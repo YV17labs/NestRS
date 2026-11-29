@@ -2323,7 +2323,11 @@ anyone.
   a token fetch's `401` and gave it to an outer policy as the dependency's
   answer, refused by the tenth review. One of the six statuses a retry may cure
   — `408`, `429`, `500`, `502`, `503`, `504` — is the dependency failing: a
-  failure, sent again when idempotent, after the wait asked; any other status is
+  failure, sent again when idempotent, after the wait asked, and so is a status
+  past `599`, which RFC 9110 §15 calls invalid and has a client process as a
+  server's error — read as the dependency's answer, a dependency answering
+  `999` to every call held the breaker shut, refused by the twenty-fifth review
+  (security decided it); any other status is
   its answer: counted in neither direction, sent once, no fallback in its place;
   an `Err` saying no class is a failure, the net nothing unread slips through. A
   timeout and a panic are unchanged. Written, `retry_if`, `record_if` and
@@ -2339,7 +2343,7 @@ anyone.
   twenty-second reviews; the hygiene witnesses `opaque_fixed_by_a_later_path`
   and `opaque_fixed_by_a_later_path_beside_a_macro`). The six are one table
   (`class::transient`), which the middleware reads a response's status by, and a
-  test passes every status from `100` to `599` through both paths. The reading
+  test passes every status from `100` to `999` through both paths. The reading
   is made on an `Err` alone, once, with the wait it asks, in the walk
   `verdict::asked` made before: nothing is read on a call that answers, which
   reads no slower, measured below.
@@ -2568,7 +2572,7 @@ anyone.
 
 | The reference | Here | Differs by |
 |---|---|---|
-| `retry.retryIf(error, attempt)` | `retry_if = F`, `F: Fn(&E) -> bool` | left out, the class the `Err` carries: one of `408`, `429`, `500`, `502`, `503`, `504`, or no class, is sent again — where the reference skips an `HttpException` under `500` and any error carrying a 4xx but `408` and `429`, so here a `501` or a `505` is the dependency's answer and an `Err` saying no class a failure; written, it decides alone; an inner policy's refusal unsent is not sent again, as there, and its `TimedOut` is, as there; no attempt number |
+| `retry.retryIf(error, attempt)` | `retry_if = F`, `F: Fn(&E) -> bool` | left out, the class the `Err` carries: one of `408`, `429`, `500`, `502`, `503`, `504`, a status past `599`, or no class, is sent again — where the reference skips an `HttpException` under `500` and any error carrying a 4xx but `408` and `429`, so here a `501` or a `505` is the dependency's answer and an `Err` saying no class a failure; written, it decides alone; an inner policy's refusal unsent is not sent again, as there, and its `TimedOut` is, as there; no attempt number |
 | `recordIf(error)` | `record_if = F`, `F: Fn(&E) -> bool` | left out, the same class decides: an answer and an inner refusal unsent are counted in neither direction, as the reference never records an inner rejection; an inner timeout is recorded, as there |
 | `isClientError()` as the default filter | the class an `Err` carries, read off its own `ToProblem`, a `Problem` in its chain or a reqwest error's status, the six the middleware sends again being failures | an `Err` saying no class is a failure here, where the reference reads a status alone; a run by hand reads its error's chain alone |
 | `@Fallback(method \| fn, { handleIf })` | `fallback = method`, `fallback_if = F` | default: every error but the dependency's answer, the policy's refusals and an inner one included; the reference skips a client error alone, so a `501` or a `505` it answers is the dependency's answer here |
@@ -2714,7 +2718,7 @@ main's. Under a fallback, `judged/bare/ok_under_fallback` 52.7 → 52.5 and
 71.0.
 
 Each test below was seen failing under the one mutation of the code it holds
-(sixty-six, run one at a time, a probe typed early refused by the hygiene
+(sixty-eight, run one at a time, a probe typed early refused by the hygiene
 witnesses' `E0277`, and the `#[resilient]` example's doctest seen failing under
 an answer counted as a failure): a mutation removing the explicit stop at an
 `OpaqueCause` failed nothing, the cause beneath it being handed out said, so the

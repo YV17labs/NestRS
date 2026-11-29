@@ -420,7 +420,7 @@ mod tests {
         type Sent<E> = std::result::Result<(), ResilienceError<E>>;
 
         let asked = Some(Duration::from_secs(7));
-        for status in 100..=599 {
+        for status in 100..=999 {
             let Ok(code) = StatusCode::from_u16(status) else {
                 continue;
             };
@@ -448,7 +448,9 @@ mod tests {
                 assert_eq!(by_method, Verdict::Failed { asked }, "{status}");
             }
 
-            if status < 400 {
+            // reqwest's own `error_for_status` answers a status past `599` as a success,
+            // and a `Problem` holds none.
+            if !(400..=599).contains(&status) {
                 continue;
             }
             let refused = answer(code, None)

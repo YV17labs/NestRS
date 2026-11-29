@@ -128,8 +128,12 @@ fn phrases_cut(text: &str) -> Option<String> {
 
 /// The length, at the start of `rest`, of a byte string and the parenthesis
 /// closing it — `b"…")`, with the whitespace and the comma `{:#?}` writes
-/// around it — or `None` where `rest` opens no byte string that closes.
+/// around it, or the `..)` a cut already wrote, so a sentence told twice says
+/// the same — or `None` where `rest` opens no byte string that closes.
 fn closed_phrase(rest: &str) -> Option<usize> {
+    if rest.starts_with("..)") {
+        return Some(3);
+    }
     let bytes = rest.as_bytes();
     let spaces = |at: usize| {
         at + bytes[at..]
@@ -330,6 +334,9 @@ mod tests {
         );
         let open = Said("kind: Status(401, Some(ReasonPhrase(b\"ada locked", None);
         assert_eq!(told(&open), "kind: Status(401, Some(ReasonPhrase(..)");
+        let once = told(&compact);
+        let again = Said(Box::leak(once.clone().into_boxed_str()), None);
+        assert_eq!(told(&again), once, "a sentence told twice says the same");
     }
 
     #[test]

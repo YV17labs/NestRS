@@ -73,10 +73,13 @@ impl Reading {
 }
 
 /// What an answer of `status` failed on when a retry may cure it — `408`,
-/// `429`, `500`, `502`, `503` or `504` — its code, the one value of the answer
-/// a line says; `None` for any other status, the dependency's answer.
+/// `429`, `500`, `502`, `503` or `504`, and a status past `599`, which RFC 9110
+/// §15 calls invalid and has a client process as a server's error — its code,
+/// the one value of the answer a line says; `None` for any other status, the
+/// dependency's answer.
 pub(crate) const fn transient(status: u16) -> Option<&'static str> {
     match status {
+        600.. => Some("the dependency answered a status past 599"),
         408 => Some("the dependency answered 408"),
         429 => Some("the dependency answered 429"),
         500 => Some("the dependency answered 500"),
@@ -254,7 +257,8 @@ mod tests {
         )
     }
 
-    /// The table is the six statuses a retry may cure, and no other.
+    /// The table is the six statuses a retry may cure, and every status past
+    /// `599`, read as a server's error as RFC 9110 has a client read one.
     #[test]
     fn a_retry_may_cure_408_429_500_502_503_and_504_alone() {
         let cured: Vec<u16> = (100..=599)
@@ -262,6 +266,7 @@ mod tests {
             .collect();
         assert_eq!(cured, [408, 429, 500, 502, 503, 504]);
         assert_eq!(transient(503), Some("the dependency answered 503"));
+        assert!((600..=999).all(|status| transient(status).is_some()));
     }
 
     /// An `Err` saying nothing has no class, and stays a failure; an answer

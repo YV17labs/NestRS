@@ -33,12 +33,11 @@ own `ToProblem` comes first, then a `nest_rs::core::Problem` in its chain. Under
 `reqwest::Error` there, inside an I/O error too, which hides any other. Under that
 feature, a failure of the client's middlewares is a boundary,
 `reqwest_middleware::Error` or a `ReqwestError` made of one. Beneath it only a
-policy's refusal is read: a status or a problem there may be another request's, a
-token fetch's.
+policy's refusal is read: a status or a problem there may be a token fetch's.
 
 | The `Err` carries | In the breaker | Sent again when `idempotent` | A fallback left unfiltered |
 |---|---|---|---|
-| `408`, `429`, `500`, `502`, `503` or `504` | a failure | yes | answers |
+| `408`, `429`, `500`, `502`, `503` or `504`, or a status past `599`, which RFC 9110 reads as a server's error | a failure | yes | answers |
 | any other status — a revoked key's `401`, a `501`, a proxy's `52x` — the dependency's answer | neither | no | does not answer |
 | no class | a failure | yes | answers |
 | another policy's refusal unsent — its run sent nothing — its client's included but [one for its middlewares' order](/fundamentals/resilience-middleware/) | neither | no | answers |
@@ -48,7 +47,7 @@ token fetch's.
 A refusal unsent is read before any status, its client still answered its `503`
 and `Retry-After`; an inner `TimedOut` stays a failure, its call out of time.
 A retry waits at least the first `Retry-After` the `Err` asks; one past
-`BACKOFF_CEILING_MS` ends the run. An `Err` not sent again ends it, a fallback answering as its `fallback_if` says.
+`BACKOFF_CEILING_MS` ends the run. An `Err` not sent again ends it, a fallback answering as its `fallback_if`, or left out its class, says.
 
 **A key written decides its axis alone**: `retry_if` says which `Err` is sent
 again, `record_if` which one is a failure in the breaker, and the axis left out
@@ -227,8 +226,8 @@ a bulkhead of one with a wait, pages failing in turn are the import's one failur
   edge cuts the unit in, and the fallback is never asked. One that answers at once
   answers for the unit where no rollback is sent: outside a transaction, or after
   an attempt that sent no statement.
-- **An inner refusal a key written sends again** waits its whole `Retry-After`,
-  and one past `BACKOFF_CEILING_MS` ends the run.
+- **An inner refusal a key written sends again** waits the first `Retry-After`
+  said, its error's own before the refusal's; one past `BACKOFF_CEILING_MS` ends the run.
 - **A class its type or its chain hides says nothing**, a failure. The error's own
   `ToProblem` decides first: one mapping every failure to one status classes them
   alike, one handing its cause's problem on leaves the class beneath. A call run by
@@ -243,7 +242,8 @@ a bulkhead of one with a wait, pages failing in turn are the import's one failur
   `#[source]`. Answer `ReqwestError`, never `reqwest_middleware::Error`: its own
   status goes unread, and an edge answers its middleware's own problem.
 - **reqwest's `error_for_status()` drops the `Retry-After`** of a `429` or a
-  `503`, sent again on the backoff; `ReqwestError::for_status` keeps it.
+  `503`, sent again on the backoff, and answers a status past `599` as a
+  success; `ReqwestError::for_status` keeps the one and fails on the other.
 - **A policy's breaker times its dependency out at its tightest caller's bound.**
   An inner attempt in flight when the outer policy's timeout cuts the call it runs
   in counts as a timeout in its own breaker: under an outer timeout of two

@@ -123,8 +123,10 @@ the failures of every caller. ([Resilience](https://nestrs.dev/fundamentals/resi
   `ReqwestError` made of one — only a policy's refusal is read: a status
   or a problem there may be another request's, a token fetch's, and says no
   class. One of the six statuses a retry may cure — `408`,
-  `429`, `500`, `502`, `503`, `504` — is the dependency failing: counted in the
-  breaker and, under `idempotent`, sent again after the wait asked. Any other
+  `429`, `500`, `502`, `503`, `504` — is the dependency failing, and so is a
+  status past `599`, which RFC 9110 calls invalid and has a client read as a
+  server's error: counted in the breaker and, under `idempotent`, sent again
+  after the wait asked. Any other
   status is the dependency's answer: counted in neither direction, sent once,
   no fallback in its place — a burst of requests for missing pages opens no
   breaker. An `Err` saying no class is a failure. A call run by hand, generic
@@ -178,8 +180,8 @@ the failures of every caller. ([Resilience](https://nestrs.dev/fundamentals/resi
   dependency reached: with its keys left out it is
   counted in neither direction and sent once, whatever `Retry-After` it holds,
   its fallback still answering and its client still answered its `503` and its
-  wait; keys taking it send it again after the whole `Retry-After`, and not at
-  all past `BACKOFF_CEILING_MS`. The `TimedOut` of the inner policy's own bound
+  wait; keys taking it send it again after the first `Retry-After` said, its
+  error's own before the refusal's, and not at all past `BACKOFF_CEILING_MS`. The `TimedOut` of the inner policy's own bound
   stays a failure, sent again. A refusal of the same policy passed on counts
   nowhere too — a probe passing on the `Open` a call it made met beside it hands
   its turn on — but a nested call whose failure was sent again, then refused
@@ -366,8 +368,8 @@ the failures of every caller. ([Resilience](https://nestrs.dev/fundamentals/resi
 - **`ResilienceMiddleware`, beside the `reqwest` feature,** runs the app's own
   reqwest client under a policy: it sends again what its method (RFC 9110
   §9.2.2's, and `QUERY`) or an `Idempotency-Key` declares idempotent, its body
-  one that can be sent twice, on a transport error, a timeout or a `408`,
-  `429`, `500`, `502`, `503` or `504` — the one table a key left out reads an
+  one that can be sent twice, on a transport error, a timeout, a `408`, `429`,
+  `500`, `502`, `503` or `504` and a status past `599` — the one table a key left out reads an
   `Err` by, any other answer the dependency's, a success — honouring a
   `Retry-After` up to the backoff's ceiling, in seconds or as an HTTP-date; an
   `Err` a middleware below answers is a failure — a transport's, or a

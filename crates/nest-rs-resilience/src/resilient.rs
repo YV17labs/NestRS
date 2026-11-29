@@ -1785,6 +1785,65 @@ mod tests {
         );
     }
 
+    /// A quote's error: the carrier down, or another policy's refusal its call
+    /// met, passed on.
+    #[derive(Debug, thiserror::Error)]
+    enum Relayed {
+        #[error("the carrier is down")]
+        Down,
+        #[error("another policy refused the call")]
+        Refused(#[source] ResilienceError<std::convert::Infallible>),
+    }
+
+    /// What an attempt passes on of a quote it made: that quote's error.
+    #[derive(Debug, thiserror::Error)]
+    #[error("a quote it made failed")]
+    struct Passed(#[source] ResilienceError<Relayed>);
+
+    /// A nested call that failed, then was sent again by a written `retry_if`
+    /// into another policy's refusal unsent, owes its failure to the attempt
+    /// around it, as one its class sends once does: the refusal is no answer
+    /// of the dependency, whichever key sent it.
+    #[tokio::test(start_paused = true)]
+    async fn a_call_a_written_retry_if_sent_again_into_a_refusal_unsent_still_fails_its_attempt() {
+        type Relaying = Result<(), ResilienceError<Relayed>>;
+
+        let policy = guarded(1);
+        let other = self::policy(ResilienceConfig::default());
+        other
+            .open_breaker(Duration::from_secs(30))
+            .expect("a breaker");
+        let sent = AtomicU32::new(0);
+        let passed = policy
+            .run(|| async {
+                run_idempotent::<Relaying, _, _, _, _, _, _>(
+                    &policy,
+                    &QUOTE,
+                    judging(PhantomData::<Relaying>).retry_if(every),
+                    || async {
+                        if sent.fetch_add(1, Ordering::Relaxed) == 0 {
+                            return Err(Relayed::Down);
+                        }
+                        other
+                            .run(|| async { Ok::<_, std::convert::Infallible>(()) })
+                            .await
+                            .map_err(Relayed::Refused)
+                    },
+                    unsaid(),
+                )
+                .await
+                .map_err(Passed)
+            })
+            .await;
+        assert!(passed.is_err(), "{passed:?}");
+        assert_eq!(sent.load(Ordering::Relaxed), 2, "sent again, then refused");
+        assert!(
+            matches!(policy.breaker_state(), Some(BreakerState::Open { .. })),
+            "the failure the call was sent again past, the attempt's: {:?}",
+            policy.breaker_state()
+        );
+    }
+
     /// `refusal`, as the default instance's policy answers it.
     fn default_refusal(refusal: ResilienceRefusal) -> ResilienceError<Quote> {
         ResilienceError::refused(refusal, "")

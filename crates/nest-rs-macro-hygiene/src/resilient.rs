@@ -14,8 +14,8 @@
 //! handed arguments a `macro_rules!` wrote apart from the decorator, a body
 //! declaring items under the names its method answers in, in each form the
 //! keys expand to, one opening on an inner attribute, an answer holding an
-//! `impl Trait` in each shape a key changes, and a policy held in a field named
-//! as a key is.
+//! `impl Trait` in each shape a key changes, a policy held in a field named as
+//! a key is, and a method beside items named as the expansion's locals were.
 
 use std::sync::Arc;
 
@@ -1137,6 +1137,59 @@ pub mod hooks {
         #[resilient(upstream)]
         async fn warm(&self) -> HygieneAnswer<()> {
             Ok(())
+        }
+    }
+}
+
+/// A module whose items are named as the expansion's own locals were: a local
+/// resolves where the expansion writes it and an item where the method is, so
+/// a constant of a local's name would read as a pattern of that constant.
+pub mod named_as_locals {
+    #![expect(
+        non_upper_case_globals,
+        reason = "the witness: items named as the expansion's locals were"
+    )]
+
+    use std::sync::Arc;
+
+    use nest_rs::resilience::{ResilienceError, ResiliencePolicy, resilient};
+
+    use super::{HygieneAnswer, HygieneCarrier, HygieneCarrierDown};
+
+    pub const __problem: () = ();
+    pub const __run: () = ();
+    pub const __error: () = ();
+    pub const __handed_0: () = ();
+    pub const __cancel: () = ();
+
+    /// A host beside those items.
+    pub struct HygieneNamedAsLocals {
+        /// The policy each call runs under.
+        pub carrier: Arc<ResiliencePolicy<HygieneCarrier>>,
+    }
+
+    impl HygieneNamedAsLocals {
+        /// Sent once, its probe tied at once.
+        #[resilient(carrier)]
+        pub async fn once(&self, parcel: &str) -> HygieneAnswer<usize> {
+            Ok(parcel.len())
+        }
+
+        /// Sent again under a token, a fallback handed its argument.
+        #[resilient(carrier, idempotent, fallback = unsent, cancel = token)]
+        pub async fn again(&self, parcel: &str) -> HygieneAnswer<usize> {
+            if token.is_cancelled() {
+                return Err(HygieneCarrierDown);
+            }
+            Ok(parcel.len())
+        }
+
+        async fn unsent(
+            &self,
+            parcel: &str,
+            _error: ResilienceError<HygieneCarrierDown>,
+        ) -> HygieneAnswer<usize> {
+            Ok(parcel.len())
         }
     }
 }

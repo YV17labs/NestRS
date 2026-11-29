@@ -219,8 +219,9 @@ impl<I: Instance> ResiliencePolicy<I> {
     /// Run the idempotent `call`, attempting it again after a failed or timed
     /// out attempt, up to the policy's retries, each retry waiting the
     /// policy's backoff first — or longer, the first `Retry-After` its error's
-    /// chain says, a [`Problem`](nest_rs_core::Problem)'s or the one a
-    /// `ReqwestError` built by `ReqwestError::for_status` kept. An attempt
+    /// chain says, a [`Problem`](nest_rs_core::Problem)'s or, under the
+    /// `reqwest` feature, the one a `ReqwestError` built by
+    /// `ReqwestError::for_status` kept. An attempt
     /// the circuit breaker refuses ends the run at once, as does one finding no
     /// token of the rate limit free that cannot wait for the next.
     ///

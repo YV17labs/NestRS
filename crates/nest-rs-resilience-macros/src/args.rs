@@ -751,7 +751,7 @@ mod tests {
         )
         .to_string();
         assert!(
-            bound.contains("| __cancel | async { let token = __cancel ; if false"),
+            bound.contains("| __nestrs_cancel | async { let token = __nestrs_cancel ; if false"),
             "{bound}"
         );
     }
@@ -1010,7 +1010,7 @@ mod tests {
         assert!(
             resilient(quote!(carrier, fallback = r#try, cancel = r#type), track())
                 .to_string()
-                .contains("| __error | { self . r#try (__error) }")
+                .contains("| __nestrs_error | { self . r#try (__nestrs_error) }")
         );
     }
 

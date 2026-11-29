@@ -282,7 +282,7 @@ pub(crate) fn expand(
         (None, _) => (None, None),
         (Some(name), None) => (Some(name.to_token_stream()), None),
         (Some(name), Some(_)) => {
-            let handed = mixed_site_ident("__cancel");
+            let handed = mixed_site_ident("__nestrs_cancel");
             let bound: Stmt = syn::parse_quote!(let #name = #handed;);
             (Some(handed.into_token_stream()), Some(bound))
         }
@@ -320,8 +320,8 @@ pub(crate) fn expand(
     let judging = quote_spanned!(at=> ::nest_rs_resilience::__private::judging(#named));
     let judging = quote!(#judging #keys);
     let own = Span::mixed_site().located_at(at);
-    let probe = Ident::new("__problem", own);
-    let shared = Ident::new("__run", own);
+    let probe = Ident::new("__nestrs_problem", own);
+    let shared = Ident::new("__nestrs_run", own);
     // The run's probe, which a closure rustc types after the attempt's ties: with no
     // fallback, at once; under one, shared with the method's, tied after the fallback's.
     let tie = match &plan.fallback {
@@ -363,7 +363,10 @@ pub(crate) fn expand(
         (Some(fallback), Some(handed)) => {
             let Fallback { method, when, .. } = fallback;
             let receiver = this(method.span());
-            let error = Ident::new("__error", Span::mixed_site().located_at(method.span()));
+            let error = Ident::new(
+                "__nestrs_error",
+                Span::mixed_site().located_at(method.span()),
+            );
             // Last declared first: a fallback never called drops what its closure
             // took in the order these name it, as the method would its arguments.
             let bound = handed.iter().rev().map(|Handed { name, under, cfgs }| {
@@ -443,7 +446,7 @@ fn arguments(method: &ImplItemFn, at: Span) -> Vec<Handed> {
             let mut name = bound.clone();
             name.set_span(bound.span().located_at(at));
             let under = Ident::new(
-                &format!("__handed_{index}"),
+                &format!("__nestrs_handed_{index}"),
                 Span::mixed_site().located_at(at),
             );
             Handed { name, under, cfgs }
@@ -798,7 +801,7 @@ mod tests {
                 quote(zone).await
             }
         };
-        let tie = "| __problem | __problem . __nestrs_tie (__problem . __nestrs_own_problem ())";
+        let tie = "| __nestrs_problem | __nestrs_problem . __nestrs_tie (__nestrs_problem . __nestrs_own_problem ())";
         for keys in [
             quote!(carrier),
             quote!(carrier, idempotent, cancel = token),
@@ -814,10 +817,11 @@ mod tests {
                 "#[resilient({keys})]: {expanded}"
             );
         }
-        let probe = "let __problem = :: nest_rs_resilience :: __private :: ProblemProbe :: < \
+        let probe = "let __nestrs_problem = :: nest_rs_resilience :: __private :: ProblemProbe :: < \
                      Answer , _ > :: new () ;";
-        let shared = "move | __run | __run . __nestrs_share (__problem) ,) . await)";
-        let tied = ", move || __problem . __nestrs_tie (__problem . __nestrs_own_problem ())) . \
+        let shared =
+            "move | __nestrs_run | __nestrs_run . __nestrs_share (__nestrs_problem) ,) . await)";
+        let tied = ", move || __nestrs_problem . __nestrs_tie (__nestrs_problem . __nestrs_own_problem ())) . \
                     await }";
         for keys in [
             quote!(carrier, fallback = stale),
@@ -840,7 +844,7 @@ mod tests {
         }
         let unfiltered = resilient(quote!(carrier, fallback = stale), item.clone()).to_string();
         assert!(
-            unfiltered.contains(" . await) , __problem ,) , | __error |"),
+            unfiltered.contains(" . await) , __nestrs_problem ,) , | __nestrs_error |"),
             "{unfiltered}"
         );
         for keys in [quote!(carrier), quote!(carrier, fallback = stale)] {
@@ -874,9 +878,9 @@ mod tests {
             "run :: < Answer , _ , _ , _ , _ , _ , _ >",
             "|| async { if false",
             "Fallback :: in_place_of (:: nest_rs_resilience :: __private :: fall_back_by_class (",
-            ", __problem ,) , | __error | { let __handed_1 = weight ; let __handed_0 = zone ; self \
-             . stale (__handed_0 , __handed_1 , __error) }) , move || __problem . __nestrs_tie \
-             (__problem . __nestrs_own_problem ())) . await",
+            ", __nestrs_problem ,) , | __nestrs_error | { let __nestrs_handed_1 = weight ; let __nestrs_handed_0 = zone ; self \
+             . stale (__nestrs_handed_0 , __nestrs_handed_1 , __nestrs_error) }) , move || __nestrs_problem . __nestrs_tie \
+             (__nestrs_problem . __nestrs_own_problem ())) . await",
         ] {
             assert!(once.contains(written), "{written} in {once}");
         }
@@ -893,9 +897,9 @@ mod tests {
         for written in [
             "run_idempotent :: < Answer , _ , _ , _ , _ , _ , _ >",
             ":: nest_rs_resilience :: __private :: fall_back (",
-            ", refused) , | __error | { let __handed_1 = weight ; let __handed_0 = zone ; self . \
-             stale (__handed_0 , __handed_1 , __error) }) , move || __problem . __nestrs_tie \
-             (__problem . __nestrs_own_problem ())) . await",
+            ", refused) , | __nestrs_error | { let __nestrs_handed_1 = weight ; let __nestrs_handed_0 = zone ; self . \
+             stale (__nestrs_handed_0 , __nestrs_handed_1 , __nestrs_error) }) , move || __nestrs_problem . __nestrs_tie \
+             (__nestrs_problem . __nestrs_own_problem ())) . await",
         ] {
             assert!(again.contains(written), "{written} in {again}");
         }
@@ -920,9 +924,9 @@ mod tests {
         let weights = "# [cfg_attr (unix , cfg (feature = \"weights\"))]";
         let handed = resilient(quote!(carrier, fallback = stale), item).to_string();
         let answering = format!(
-            "| __error | {{ let __handed_2 = parcel ; {weights} let __handed_1 = weight ; {zones} \
-             let __handed_0 = zone ; self . stale ({zones} __handed_0 , {weights} __handed_1 , \
-             __handed_2 , __error) }}"
+            "| __nestrs_error | {{ let __nestrs_handed_2 = parcel ; {weights} let __nestrs_handed_1 = weight ; {zones} \
+             let __nestrs_handed_0 = zone ; self . stale ({zones} __nestrs_handed_0 , {weights} __nestrs_handed_1 , \
+             __nestrs_handed_2 , __nestrs_error) }}"
         );
         assert!(handed.contains(&answering), "{answering} in {handed}");
     }
@@ -961,7 +965,7 @@ mod tests {
             let lent = resilient(lending, item.clone()).to_string();
             assert!(
                 lent.contains(
-                    "| __cancel | async { let token = __cancel ; if false { return :: \
+                    "| __nestrs_cancel | async { let token = __nestrs_cancel ; if false { return :: \
                      nest_rs_resilience :: __private :: attempt :: < Answer > () ; } ({ use std :: \
                      fmt :: Write as _ ;"
                 ),
@@ -1050,7 +1054,7 @@ mod tests {
             ),
             (
                 quote!(carrier, idempotent, cancel = token),
-                "| __cancel | async { let token = __cancel ;".to_owned(),
+                "| __nestrs_cancel | async { let token = __nestrs_cancel ;".to_owned(),
             ),
         ] {
             let expanded = resilient(keys.clone(), item.clone()).to_string();

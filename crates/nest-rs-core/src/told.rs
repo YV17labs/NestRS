@@ -17,8 +17,10 @@ use crate::error_message;
 /// sentence: a client's error, with or without a `SafeLink` of its driver's
 /// linked in, or an error handing that sentence on as its own
 /// (`#[error(transparent)]`), which hides the client's error from the chain.
-/// How the framework says a failure of a call to another service: a
-/// resilience policy's lines, the cause a `ReqwestError` keeps.
+/// Every sentence the framework says of a failure of a call to another service
+/// is cut here: a resilience policy's lines, the cause a `ReqwestError` keeps,
+/// and what `nest-rs-reqwest`'s `SafeLink` says of a middleware's own failure
+/// inside reqwest-middleware's error.
 ///
 /// A URL is read wherever `://` is written, whatever precedes it, up to the
 /// next whitespace, control character, double quote or angle bracket. A

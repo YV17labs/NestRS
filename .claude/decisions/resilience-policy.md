@@ -2731,7 +2731,7 @@ main's. Under a fallback, `judged/bare/ok_under_fallback` 52.7 → 52.5 and
 71.0.
 
 Each test below was seen failing under the one mutation of the code it holds
-(seventy-two, run one at a time, a probe typed early refused by the hygiene
+(seventy-five, run one at a time, a probe typed early refused by the hygiene
 witnesses' `E0277`, and the `#[resilient]` example's doctest seen failing under
 an answer counted as a failure): a mutation removing the explicit stop at an
 `OpaqueCause` failed nothing, the cause beneath it being handed out said, so the
@@ -2760,6 +2760,7 @@ and `a_clients_refusal_of_a_retry_once_sent_fails_the_method_calling_through_it`
 run.rs's `another_policys_refusal_of_a_retry_once_sent_fails_the_attempt_around_it`,
 run.rs's four rows of that table, resilient.rs's
 `a_failure_owed_is_weighed_without_the_errors_own_problem`,
+`a_call_a_written_retry_if_sent_again_into_a_refusal_unsent_still_fails_its_attempt`,
 `an_errors_own_problem_that_panics_fails_its_attempt_as_a_panic` and
 `an_errors_own_problem_that_panics_where_the_fallback_reads_it_fails_nothing_more`,
 `tests/integration/class.rs` (the burst of `404`s, the six, an `Err` saying
@@ -2779,8 +2780,11 @@ crate's `the_probe_is_asked_in_a_closure_rustc_types_last`, the hygiene
 witnesses `opaque_inferred_unsaid`, `opaque_fixed_by_its_fallback`,
 `opaque_fixed_by_its_filter`, `opaque_fixed_by_its_key`,
 `opaque_fixed_by_a_later_path`, `opaque_fixed_by_a_later_path_beside_a_macro`,
-`sent_again_on_its_answer_and_counted_on_its_error`, the snapshot of a constant
-refused beside a key written well, `opaque_once` and
+`sent_again_on_its_answer_and_counted_on_its_error`, `named_as_locals` (an
+app's items named as the expansion's locals were, which a local now prefixed
+`__nestrs_` no longer reads as a pattern), the snapshot of a constant refused
+beside a key written well, the snapshot of an error left open (rustc's `E0283`
+at the body, the probe adding none), `opaque_once` and
 `opaque_once_cancellable`, `label_or_not` and `label_or_not_filtered`, an
 `impl Trait` answered under a fallback, and `unused_imports` forbidden on every
 form, the `#[resilient]` re-export's example, nest-rs-reqwest's `error.rs` tests

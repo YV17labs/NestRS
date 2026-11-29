@@ -2412,8 +2412,9 @@ anyone.
   dependency wrote, in its `Display` (`the dependency answered 404`, `the
   request failed`) as in its `Debug` and its chain, its cause told as the
   policy's lines tell a failure — each URL cut to its origin, each status
-  reqwest's sentence says cut at its code, since a middleware's own sentence
-  may quote either, a token fetch's query and all; the cut the policy's lines
+  reqwest says, in its sentence or its `Debug`, by its code, since a
+  middleware's own sentence may quote any of them, a token fetch's query and
+  all; the cut the policy's lines
   make, moved to `nest-rs-core`'s tier 2 (`__private::told`) so both read one.
   Beneath that cause one link is handed out, the marked problem of a policy's
   refusal its request met, so every reader of the chain, an edge answering an
@@ -2628,8 +2629,8 @@ anyone.
   method counts that answer in neither direction.
 - **A value another middleware's sentence quotes that is no URL and no
   status's phrase** is said as it reads in a `ReqwestError`'s chain and
-  `Debug`, as `error_message` says any error: the cut reads URLs and reqwest's
-  sentence for a status alone.
+  `Debug`, as `error_message` says any error: the cut reads URLs, and a status
+  in reqwest's sentence or its `Debug`, alone.
 - **A status outside the six is the dependency's answer, an outage it says
   included**: a `401` or a `403` every call meets once the app's own key is
   revoked, a `501`, a `505`, a `507`, and a proxy's own `520` to `524` while the
@@ -2688,14 +2689,15 @@ class read, `judged/bare/err_by_default` 48.8 → 71.8. A run its policy refuses
 → 79.1, was measured before each mark took an allocation of its own.
 
 Each test below was seen failing under the one mutation of the code it holds
-(fifty-four, run one at a time, a probe typed early refused by the hygiene
+(fifty-seven, run one at a time, a probe typed early refused by the hygiene
 witnesses' `E0277`, and the `#[resilient]` example's doctest seen failing under
 an answer counted as a failure): a mutation removing the explicit stop at an
 `OpaqueCause` failed nothing, the cause beneath it being handed out said, so the
 stop was dead and went. Held by `src/class.rs`'s unit tests (the table, the
 order, the refusal read first, nothing read beneath an opaque cause, an I/O
 error read as the error it holds, a misordered client's refusal no class, nor
-a refusal that is the middleware's own failure,
+a refusal that is the middleware's own failure, an inner timeout inside a
+`ReqwestError` a failure,
 reqwest's links, a class read through a pointer and an anyhow error, beneath a
 middleware's failure no status and no problem saying a class, what
 `#[error(transparent)]` hides and shows, and an anyhow error boxed by
@@ -2736,7 +2738,8 @@ form, the `#[resilient]` re-export's example, nest-rs-reqwest's `error.rs` tests
 problem alone, a newtype's and one levels beneath a middleware's own error
 included, another middleware's problem and a marked problem of another shape
 answered opaquely, a middleware's own failure told as the policy's lines tell
-one against a live TLS peer's reason phrase and certificate, a status a
+one against a live TLS peer's reason phrase and certificate, that phrase
+quoted by reqwest's `Debug` included, a status a
 middleware's own request was answered none of the request's, and the cause
 kept without its URL on both paths) and
 `safe_link.rs`'s

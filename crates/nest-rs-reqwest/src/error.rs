@@ -28,13 +28,13 @@ use reqwest::{Response, StatusCode};
 ///
 /// It holds no URL past its origin, no reason phrase and no text a dependency
 /// wrote, in its `Display` as in its `Debug`, which prints the status's code
-/// and the wait it read off the answer: a status is said by its code, and
-/// a failure as a resilience policy's lines tell one — by what
-/// `nest-rs-reqwest` reads of reqwest's errors, a middleware's own sentence
-/// with each URL in it cut to its origin and each status reqwest says cut at
-/// its code — so every reader of its chain, a line, a `{:?}`, a report, says
-/// the same. A value another middleware's sentence quotes that is no URL and no
-/// status's phrase is said as it reads.
+/// and the wait it read off the answer: a status is said by its code, and a
+/// failure as a resilience policy's lines tell one — by what `nest-rs-reqwest`
+/// reads of reqwest's errors, a middleware's own sentence with each URL in it
+/// cut to its origin and each status reqwest says, in its sentence or its
+/// `Debug`, by its code — so every reader of its chain, a line, a `{:?}`, a
+/// report, says the same. A value another middleware's sentence quotes that is
+/// no URL and no status's phrase is said as it reads.
 ///
 /// It answers every edge opaquely through [`ToProblem`], the server's own
 /// failure, but for a resilience policy's refusal its request met — its
@@ -890,5 +890,26 @@ mod tests {
             )),
             format!("the request failed: the download failed: {CAUSE}")
         );
+    }
+
+    /// A middleware's own sentence quoting reqwest's `Debug` of a status error
+    /// — `{:?}`, as a token fetch failing writes it — is said without the
+    /// reason phrase the peer wrote, by every reader of the chain.
+    #[cfg(feature = "middleware")]
+    #[tokio::test]
+    async fn a_reason_phrase_a_middlewares_own_sentence_quotes_by_debug_is_cut() {
+        let quoted = format!("the token fetch failed: {:?}", answered_503().await);
+        assert!(
+            quoted.contains(r#"ReasonPhrase(b"Answer")"#),
+            "reqwest's own `Debug` quotes the peer's phrase: {quoted}"
+        );
+        let failed = ReqwestError::from(reqwest_middleware::Error::middleware(
+            std::io::Error::other(quoted),
+        ));
+        for printed in [nest_rs_testing::printed(&failed), format!("{failed:?}")] {
+            assert!(!printed.contains("Answer"), "{printed}");
+            assert!(printed.contains("ReasonPhrase(..)"), "{printed}");
+            assert!(!printed.contains(SENT), "{printed}");
+        }
     }
 }

@@ -491,7 +491,8 @@ since a status there may be another request's, a token fetch's. Its `Display`,
 its `Debug` and its chain hold no URL past its origin and no word the dependency
 wrote, but for what a middleware's own sentence quotes: that sentence is told as
 the policy's lines tell one, each URL in it cut to its origin and each status
-reqwest's sentence says cut at its code. It answers every edge opaquely through
+reqwest says, in its sentence or its `Debug`, by its code. It answers every edge
+opaquely through
 `ToProblem`, the server's own failure, but for a resilience policy's refusal
 its request met, whose `503` and `Retry-After` it hands on, there and to
 every reader of its chain. It is `Clone`, for a `#[dataloader]`. An error of the

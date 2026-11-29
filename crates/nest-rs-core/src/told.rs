@@ -41,7 +41,11 @@ use crate::error_message;
 /// A status reqwest's own sentence says, where an error hands that sentence
 /// on and no `SafeLink` reads it, is told by its class and its code, and the
 /// chain no further: reqwest writes after the code the reason phrase the
-/// dependency answered with, which can end anywhere.
+/// dependency answered with, which can end anywhere. The phrase its `Debug`
+/// quotes — a sentence formatting reqwest's error with `{:?}` — is hyper's
+/// `ReasonPhrase` holding a byte string, whose escapes say where it ends: it is
+/// told `ReasonPhrase(..)`, and the chain after it as it is, but for one that
+/// does not close, where the chain ends.
 ///
 /// Not caught: a URL holding a whitespace, a control character, a double
 /// quote or an angle bracket unencoded — it is read as ending there, so a
@@ -57,6 +61,7 @@ use crate::error_message;
 pub fn told(error: &(dyn Error + 'static)) -> String {
     let chain = error_message(error);
     let chain = ended_at_a_status(&chain).unwrap_or(chain);
+    let chain = phrases_cut(&chain).unwrap_or(chain);
     match origins(&chain) {
         Cow::Borrowed(_) => chain,
         Cow::Owned(cut) => cut,
@@ -91,6 +96,63 @@ fn ended_at_a_status(text: &str) -> Option<String> {
         }
     }
     None
+}
+
+/// What reqwest's `Debug` of a status writes before the reason phrase the
+/// dependency answered with: hyper's type, holding its bytes.
+const PHRASE_QUOTED: &str = "ReasonPhrase(";
+
+/// `text`, each reason phrase reqwest's `Debug` quotes in it told
+/// `ReasonPhrase(..)` — `None` where none is. One that does not close as a byte
+/// string ends the text there: nothing after it can be told from the phrase.
+fn phrases_cut(text: &str) -> Option<String> {
+    let mut cut = String::new();
+    // Up to `kept`, `text` is in `cut` as it is told.
+    let mut kept = 0;
+    while let Some(found) = text[kept..].find(PHRASE_QUOTED) {
+        let opened = kept + found + PHRASE_QUOTED.len();
+        cut.push_str(&text[kept..opened]);
+        cut.push_str("..)");
+        let Some(quoted) = closed_phrase(&text[opened..]) else {
+            return Some(cut);
+        };
+        kept = opened + quoted;
+    }
+    if kept == 0 {
+        return None;
+    }
+    cut.push_str(&text[kept..]);
+    Some(cut)
+}
+
+/// The length, at the start of `rest`, of a byte string and the parenthesis
+/// closing it — `b"…")`, with the whitespace and the comma `{:#?}` writes
+/// around it — or `None` where `rest` opens no byte string that closes.
+fn closed_phrase(rest: &str) -> Option<usize> {
+    let bytes = rest.as_bytes();
+    let spaces = |at: usize| {
+        at + bytes[at..]
+            .iter()
+            .take_while(|byte| byte.is_ascii_whitespace())
+            .count()
+    };
+    let mut at = spaces(0);
+    if !rest[at..].starts_with("b\"") {
+        return None;
+    }
+    at += 2;
+    loop {
+        match bytes.get(at)? {
+            b'\\' => at += 2,
+            b'"' => break,
+            _ => at += 1,
+        }
+    }
+    at = spaces(at + 1);
+    if bytes.get(at) == Some(&b',') {
+        at = spaces(at + 1);
+    }
+    (bytes.get(at) == Some(&b')')).then_some(at + 1)
 }
 
 /// Where RFC 3986 writes a URL's authority: after its scheme.
@@ -242,6 +304,32 @@ mod tests {
     #[derive(Debug, thiserror::Error)]
     #[error("{0}")]
     struct Said(&'static str, #[source] Option<Box<Said>>);
+
+    /// A reason phrase reqwest's `Debug` quotes — a sentence formatting a
+    /// status error with `{:?}` or `{:#?}` — is told `ReasonPhrase(..)`, an
+    /// escaped quote and a parenthesis in it included, and the chain after it
+    /// as it is; one that does not close ends the chain there.
+    #[test]
+    fn a_reason_phrase_reqwests_debug_quotes_is_told_without_its_bytes() {
+        let compact = Said(
+            r#"token fetch failed: reqwest::Error { kind: Status(401, Some(ReasonPhrase(b"ada@example.com \"locked\" (2)"))), url: "https://idp.example/token?id=s3cr3t" }"#,
+            Some(Box::new(Said("the partner", None))),
+        );
+        assert_eq!(
+            told(&compact),
+            r#"token fetch failed: reqwest::Error { kind: Status(401, Some(ReasonPhrase(..))), url: "https://idp.example" }: the partner"#
+        );
+        let pretty = Said(
+            "kind: Status(\n    401,\n    Some(\n        ReasonPhrase(\n            b\"ada locked\",\n        ),\n    ),\n)",
+            None,
+        );
+        assert_eq!(
+            told(&pretty),
+            "kind: Status(\n    401,\n    Some(\n        ReasonPhrase(..),\n    ),\n)"
+        );
+        let open = Said("kind: Status(401, Some(ReasonPhrase(b\"ada locked", None);
+        assert_eq!(told(&open), "kind: Status(401, Some(ReasonPhrase(..)");
+    }
 
     #[test]
     fn every_link_of_a_chain_is_told_with_its_urls_cut() {

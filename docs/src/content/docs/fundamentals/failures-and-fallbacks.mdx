@@ -231,11 +231,11 @@ a bulkhead of one with a wait, pages failing in turn are the import's one failur
   and one past `BACKOFF_CEILING_MS` ends the run.
 - **A class its type or its chain hides says nothing**, a failure. The error's own
   `ToProblem` decides first: one mapping every failure to one status classes them
-  alike, one handing its cause's problem on leaves the class beneath. A call run
-  by hand, and a method generic over an error it bounds by no `ToProblem`, read
-  the chain alone: decorate the method, bound the error, or carry a `Problem`. An
-  anyhow error boxed by `.into()` hides its chain: `nest_rs::core::boxed_error`
-  keeps it. Nothing beneath an opaque failure is read, nor an inner policy's
+  alike, one handing its cause's problem on leaves the class beneath. A call run by
+  hand, and a method generic over an error it bounds by no `ToProblem`, read the
+  chain alone: decorate the method, bound the error, or carry a `Problem`. An anyhow
+  error boxed by `.into()` hides its chain: `nest_rs::core::boxed_error` keeps it.
+  Nothing beneath `ServiceError::internal_because`'s cause is read, nor an inner
   `Unsettled`. A refusal outside the chain, or only its `Problem`, is a `503`.
 - **`#[error(transparent)]` hides a status or a `Problem` it wraps**, a refusal
   still read through it. Over `reqwest_middleware::Error` it shows a middleware's

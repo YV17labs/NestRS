@@ -505,6 +505,49 @@ mod tests {
         assert!(reading.fails() && reading.falls_back());
     }
 
+    /// A body failing with the error it holds at its first read, as one the
+    /// client's own policy cut fails.
+    #[cfg(feature = "reqwest")]
+    struct CutBody(Option<ResilienceError<Infallible>>);
+
+    #[cfg(feature = "reqwest")]
+    impl http_body::Body for CutBody {
+        type Data = &'static [u8];
+        type Error = ResilienceError<Infallible>;
+
+        fn poll_frame(
+            mut self: std::pin::Pin<&mut Self>,
+            _: &mut std::task::Context<'_>,
+        ) -> std::task::Poll<Option<Result<http_body::Frame<Self::Data>, Self::Error>>> {
+            std::task::Poll::Ready(self.0.take().map(Err))
+        }
+    }
+
+    /// An inner `TimedOut` reaching the method inside a `ReqwestError` — the
+    /// client's own policy giving the request up, or cutting its body — stays
+    /// a failure of the dependency's, counted and sent again.
+    #[cfg(feature = "reqwest")]
+    #[tokio::test]
+    async fn an_inner_timeout_inside_a_reqwest_error_stays_a_failure() {
+        use nest_rs_reqwest::ReqwestError;
+
+        let cut = || {
+            ResilienceError::<Infallible>::refused(
+                ResilienceRefusal::TimedOut {
+                    timeout: Duration::from_secs(2),
+                },
+                "partner",
+            )
+        };
+        let given_up = ReqwestError::from(reqwest_middleware::Error::middleware(cut()));
+        assert_eq!(read(&given_up, None).class, Some(Class::Transient));
+        let answer: reqwest::Response =
+            http::Response::new(reqwest::Body::wrap(CutBody(Some(cut())))).into();
+        let read_cut = answer.text().await.expect_err("its body was cut");
+        let kept = ReqwestError::from(read_cut);
+        assert_eq!(read(&kept, None).class, Some(Class::Transient));
+    }
+
     /// The refusal read beneath a failure of the client's middlewares is a
     /// link beneath it: a refusal's problem that is that failure itself says no
     /// class, a failure, bare as in a `ReqwestError` made of it.

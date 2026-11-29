@@ -30,20 +30,20 @@
 //! connection or a proxy that opened no tunnel by a constant sentence; and a
 //! middleware's own failure reqwest-middleware's error holds by its sentence,
 //! told as a resilience policy's lines tell one: each URL in it cut to its
-//! origin, each status reqwest says cut at its code. A log line names what
-//! failed and why, never the URL a request carried, the reason phrase a peer
-//! wrote on its status line, a value its answer held or the names, the dates
-//! and the bytes its certificate holds; a cause this crate cannot read —
-//! hyper's, a redirect policy's, a serializer's — is not said, but one another
-//! crate's `SafeLink` claims, which that crate says: a body a resilience policy
-//! gave up says its timeout. An app's own `SafeLink` of `reqwest::Error` beside
-//! this crate's refuses the boot: it claims an error type of its own holding
-//! reqwest's as its source.
-//! An error handing reqwest's sentence on as its own (`#[error(transparent)]`)
-//! hides it from the chain and is said as reqwest writes it: built from
-//! `reqwest::Error::without_url` it holds no URL, and still a status's reason
-//! phrase and its causes' own sentences, which an error naming reqwest's as
-//! its `#[source]` leaves to this crate.
+//! origin, each status reqwest says, in its sentence or its `Debug`, by its
+//! code. A log line names what failed and why, never the URL a request carried,
+//! the reason phrase a peer wrote on its status line, a value its answer held
+//! or the names, the dates and the bytes its certificate holds; a cause this
+//! crate cannot read — hyper's, a redirect policy's, a serializer's — is not
+//! said, but one another crate's `SafeLink` claims, which that crate says: a
+//! body a resilience policy gave up says its timeout. An app's own `SafeLink`
+//! of `reqwest::Error` beside this crate's refuses the boot: it claims an error
+//! type of its own holding reqwest's as its source. An error handing reqwest's
+//! sentence on as its own (`#[error(transparent)]`) hides it from the chain and
+//! is said as reqwest writes it: built from `reqwest::Error::without_url` it
+//! holds no URL, and still a status's reason phrase and its causes' own
+//! sentences, which an error naming reqwest's as its `#[source]` leaves to this
+//! crate.
 #![warn(missing_docs)]
 #![doc(test(attr(deny(warnings), allow(dead_code, unused_variables))))]
 

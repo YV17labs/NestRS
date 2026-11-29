@@ -58,7 +58,7 @@ latest a major can come; a better design brings it sooner.** The table is their 
 | `async-graphql` | `=7.2` | 8.0.0-rc.5, unchanged since 2026-04-21 (point 2) | 7.0 in January 2024; last stable release on 2026-01-20 | resolvers, derives, `Context` |
 | `rmcp` | 3.11 | none on its roadmap | 1.0, 2.0 and 3.0 between March and July 2026, the last with the MCP `2026-07-28` rewrite | MCP tool and model types |
 | `validator` | 0.21 | its next minor (a `0.x`) | 0.20 in January 2025, 0.21 in July 2026 | `#[validate(…)]` |
-| `reqwest` | 0.13 | its next minor (a `0.x`) | 0.12 in 2024, 0.13 in December 2025 | the client an app builds |
+| `reqwest` | 0.13 | its next minor (a `0.x`) | 0.12 in 2024, 0.13 in December 2025 | the client an app builds; `ReqwestError` reads its `Response`, says its `StatusCode` and converts its `Error` |
 | `reqwest-middleware` | 0.5 | its next minor (a `0.x`) | about once a year | `ReqwestMiddleware` and `ResilienceMiddleware` implement its `Middleware`; `ReqwestError` converts its error |
 | `rustls`, `tokio-rustls` | 0.23, 0.26 | 0.24 in development builds, no release candidate | — | `nest-rs-testing` alone |
 | `sea-orm` | `=2.0` | — | 1.0 in 2024, 2.0 in July 2026 | entities, `Repo`'s builder |

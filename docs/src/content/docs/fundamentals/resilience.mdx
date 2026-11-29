@@ -216,7 +216,7 @@ member per mechanism that refuses:
 | `Refused`, `Open` | the breaker is open, or half-open with another call holding its probe's turn; the call was not sent | the time until it lets a call through, or what is left of that probe's bound, all of it while its response is held, rounded up to whole seconds |
 | `Refused`, `Full` | every slot of the bulkhead stayed taken for as long as the call waits, or as many calls as may wait were waiting; the call was not sent | none |
 | `Refused`, `Limited` | the rate limit had no token free, and the one due the attempt, behind the attempts already waiting, came past what it may wait or past its unit's deadline; the call was not sent, nor attempted again | the time until that token is free, rounded up to whole seconds |
-| `Failed` | the call answered its own error on its last attempt | what that error's `ToProblem` says, else a `Problem` its chain carries — under the `reqwest` feature, a policy's refusal alone beneath a failure of the client's middlewares; opaque `500` otherwise |
+| `Failed` | the call answered its own error on its last attempt | what that error's `ToProblem` says, else a `Problem` its chain carries — under the `reqwest` feature, beneath a failure of the client's middlewares a policy's refusal alone, where the error is `ToProblem`; opaque `500` otherwise |
 | `Unsettled` | an attempt's savepoint could not be settled | none: the server's own error, an opaque `500` |
 
 `matches!(error, ResilienceError::Refused { .. })` reads any refusal, which a

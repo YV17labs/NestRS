@@ -2592,8 +2592,10 @@ anyone.
   middleware's own failure holds beneath a `reqwest_middleware::Error` an app's
   error holds — or behind `#[error(transparent)]`, which hides that link from
   every reader — reaches the client, a token fetch's `401` told as its own,
-  and a job reads it as its own. `ReqwestError` and `ResilienceError` answer
-  it opaquely, the server's outbound failure. Closing it is a boundary of
+  and a job reads it as its own. `ReqwestError`, and `ResilienceError<E>`
+  where `E` is `ToProblem`, answer it opaquely, the server's outbound failure;
+  a `ResilienceError` of an error that is none is answered by core's chain, as
+  every error that is no `ToProblem` is. Closing it is a boundary of
   core's chain readers a crate declares for a type, as a `SafeLink` claims
   one; the transparent wrapper no reader can see past. A method calling with
   reqwest answers `ReqwestError`.
@@ -2607,10 +2609,6 @@ anyone.
   it counts it, sends it again where idempotent and lets an unfiltered fallback
   answer, where its own `Unsettled` reaches no fallback; the unit commits
   nothing either way. Its keys written take it out.
-- **A snapshot of a key's refusal prints the first builder method's doc
-  line**, as it prints the method's signature and bound: rustc's frame runs
-  from the impl's head to the bound, so rewording `Judging::retry_if`'s doc
-  moves two blocks of one snapshot.
 - **The wait `for_status` keeps is a policy's alone**: no `Problem` holds it,
   since every edge would answer one, so a queue job failing with a
   `ReqwestError` waits its queue's own backoff, never the dependency's
@@ -2630,7 +2628,9 @@ anyone.
 - **A value another middleware's sentence quotes that is no URL and no
   status's phrase** is said as it reads in a `ReqwestError`'s chain and
   `Debug`, as `error_message` says any error: the cut reads URLs, and a status
-  in reqwest's sentence or its `Debug`, alone.
+  in reqwest's sentence or its `Debug`, alone — but after a status reqwest's
+  sentence says with its phrase, where nothing is said: the phrase may end
+  anywhere.
 - **A status outside the six is the dependency's answer, an outage it says
   included**: a `401` or a `403` every call meets once the app's own key is
   revoked, a `501`, a `505`, a `507`, and a proxy's own `520` to `524` while the
@@ -2675,18 +2675,17 @@ anyone.
   instructions it did.
 
 **Measured**, release, `benches/policy.rs` unchanged, A/B in the dev container
-— the code before this entry (`27503064e`) against this entry as its third
-review left it — two runs each, alternated, nanoseconds per call as the mean
-of each run's median. A call
-answering under no fallback reads no slower, its loops compiling to the
-instructions they did (`run/bare` 46.7 → 44.7, `resilient_idempotent/rate`
-68.3 → 67.4; the faster figures are the layout's). Under a fallback,
-`judged/bare/ok_under_fallback` 52.9 → 55.0 and
-`judged/breaker/ok_under_fallback` 63.6 → 67.1, one of the two runs of this
-entry's reading 58.7 and 70.2, the other 51.4 and 64.0. A call failing pays its
-class read, `judged/bare/err_by_default` 48.8 → 71.8. A run its policy refuses,
-`refused/run/no_subscription` 59.1 → 66.2 and `refused/run/subscription` 71.1
-→ 79.1, was measured before each mark took an allocation of its own.
+— the code before this entry (`27503064e`) against this entry as committed
+(`6b3822bc0`, the commits after it changing no code a call runs) — two runs
+each, alternated, nanoseconds per call as the mean of each run's median. A call
+that answers is no slower: `run/bare` 46.0 → 44.2, `resilient/bare` 47.4 →
+46.1, `resilient_idempotent/rate` 67.1 → 66.2, every success figure at or below
+main's, the lower ones the layout's, no gain this entry claims. Under a
+fallback, `judged/bare/ok_under_fallback` 52.5 → 51.5 and
+`judged/breaker/ok_under_fallback` 63.2 → 63.7. A call failing pays its class
+read, `judged/bare/err_by_default` 47.2 → 68.3. A run its policy refuses,
+`refused/run/no_subscription` 62.8 → 61.0 and `refused/run/subscription` 74.7
+→ 73.0.
 
 Each test below was seen failing under the one mutation of the code it holds
 (fifty-seven, run one at a time, a probe typed early refused by the hygiene

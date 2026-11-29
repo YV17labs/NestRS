@@ -168,9 +168,12 @@ app on Redis reads step 9 too, and one calling through reqwest-middleware step
     failure of a reqwest client's middlewares — a token fetch's, a signing
     middleware's own — says each URL its sentence quotes by its scheme, host and
     port alone, and each status reqwest says by its code, where the published
-    release said that sentence whole. This step changes behaviour alone: a query
-    or an alert matching a path, a query string or a reason phrase there matches
-    the origin, or the status's code.
+    release said that sentence whole; after a status reqwest's own sentence says
+    with its phrase, it says nothing more, that request's URL and every cause
+    after it included. This step changes behaviour alone: a query or an alert
+    matching a path, a query string or a reason phrase there matches the origin,
+    or the status's code, and one matching what followed such a status matches
+    nothing.
 
 </Steps>
 
@@ -206,7 +209,8 @@ app on Redis reads step 9 too, and one calling through reqwest-middleware step
 - **A filter on `instance=""` over `nest_rs::redis`** matches nothing: the
   default instance's lines carry no `instance`.
 - **A query matching a path in a reqwest middleware's own failure** matches
-  nothing: the line says that URL's origin alone.
+  nothing: the line says that URL's origin alone, and nothing after a status
+  reqwest's sentence says with its phrase.
 
 ## Reference
 

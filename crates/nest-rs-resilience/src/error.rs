@@ -100,8 +100,8 @@ pub enum ResilienceError<E> {
     /// The call answered its own error on its last attempt. Every edge answers
     /// it as the error's own [`to_problem`](ToProblem::to_problem) says, else
     /// by a problem its chain carries — under the `reqwest` feature, beneath a
-    /// failure of the client's middlewares a policy's refusal alone — opaquely
-    /// when neither does: a partner's answer that did not decode is the
+    /// failure of the client's middlewares a policy's refusal alone, where the
+    /// error is `ToProblem` — opaquely when neither does: a partner's answer that did not decode is the
     /// server's failure on every edge, its chain filed.
     Failed(E),
     /// The policy answered in place of the call: its last attempt given up at

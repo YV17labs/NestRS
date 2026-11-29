@@ -616,7 +616,10 @@ pub fn judging<R: ResilientAnswer>(_: PhantomData<R>) -> Judging<R::Ok, R::Err> 
 }
 
 impl<T, E, RI, RO, RC> Judging<T, E, RI, RO, RC> {
-    /// `retry_if` written: which `Err` is sent again, whatever its class.
+    // Two lines at least: rustc prints a single one between the impl's head and a
+    // bound in every snapshot of the key's refusal.
+    /// `retry_if` written: which `Err` is sent again, whatever its class, an
+    /// `Err` it refuses ending the run.
     pub fn retry_if<P, PS, PW>(self, retry_if: P) -> Judging<T, E, Checked<P, PW>, RO, RC>
     where
         P: RetryIf<E, PS, PW>,

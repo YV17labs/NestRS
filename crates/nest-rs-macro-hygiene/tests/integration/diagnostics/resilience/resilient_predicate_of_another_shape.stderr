@@ -22,7 +22,7 @@ note: required by a bound in `nest_rs::resilience::__private::Judging::<T, E, RI
   --> $WORKSPACE/crates/nest-rs-resilience/src/resilient.rs
    |
    | impl<T, E, RI, RO, RC> Judging<T, E, RI, RO, RC> {
-   |     /// `retry_if` written: which `Err` is sent again, whatever its class.
+...
    |     pub fn retry_if<P, PS, PW>(self, retry_if: P) -> Judging<T, E, Checked<P, PW>, RO, RC>
    |     where
    |         P: RetryIf<E, PS, PW>,
@@ -104,7 +104,7 @@ note: required by a bound in `nest_rs::resilience::__private::Judging::<T, E, RI
   --> $WORKSPACE/crates/nest-rs-resilience/src/resilient.rs
    |
    | impl<T, E, RI, RO, RC> Judging<T, E, RI, RO, RC> {
-   |     /// `retry_if` written: which `Err` is sent again, whatever its class.
+...
    |     pub fn retry_if<P, PS, PW>(self, retry_if: P) -> Judging<T, E, Checked<P, PW>, RO, RC>
    |     where
    |         P: RetryIf<E, PS, PW>,

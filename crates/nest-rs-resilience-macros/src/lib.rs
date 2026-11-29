@@ -94,7 +94,8 @@ mod testing;
 ///   neither close nor reopen the breaker, so it stays half-open, one
 ///   call at a time, until an `Ok` or a counted `Err`. It says nothing of the
 ///   retry, which is `retry_if`'s: an `Err` counted for no failure is still
-///   sent again by an `idempotent` method whose `retry_if` takes it. Run once
+///   sent again by an `idempotent` method whose `retry_if` takes it or, that
+///   key left out, whose class is the dependency failing. Run once
 ///   under a predicate naming an argument — read by its tokens, a macro's
 ///   arguments and a format string's captures included — the one attempt
 ///   borrows each argument its body only reads, so the predicate reads it

@@ -1064,6 +1064,10 @@ where
 /// `Err` of the call's whose class is a status a retry does not cure, read with
 /// the problem it says of itself as `probe` ties it — and an unsettled
 /// savepoint.
+///
+/// The error's own problem that panics unwinds from here, as a filter does
+/// from [`fall_back`]: the fallback is never asked, and the run stays counted
+/// as it ended.
 // The probe's answer is a parameter of its own, `Q`, which the run tied: two arguments
 // naming `R` leave rustc no argument to blame for an answer refused, and it says the
 // refusal once more at the attribute.

@@ -107,11 +107,12 @@ pub enum ResilienceError<E> {
     Failed(E),
     /// The policy answered in place of the call: its last attempt given up at
     /// its bound, or the call refused unsent. Passed on in the `Err` of a
-    /// method under another policy, a refusal unsent — `Open`, `Full`,
-    /// `Limited`, its run having sent nothing — is read there as its
-    /// dependency sent nothing: counted in neither direction and sent once
-    /// where that method leaves its keys out; a timeout, and a retry refused
-    /// once an attempt was sent, as the failure each is.
+    /// decorated method — of another policy, or of its own inside an attempt —
+    /// a refusal unsent — `Open`, `Full`, `Limited`, its run having sent
+    /// nothing — is read there as its dependency sent nothing: counted in
+    /// neither direction and sent once where that method leaves its keys out;
+    /// a timeout, and a retry refused once an attempt was sent, as the failure
+    /// each is.
     #[non_exhaustive]
     Refused {
         /// Which mechanism refused, and the wait it knows.

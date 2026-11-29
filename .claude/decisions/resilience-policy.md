@@ -2332,7 +2332,11 @@ anyone.
   (security decided it); any other status is
   its answer: counted in neither direction, sent once, no fallback in its place;
   an `Err` saying no class is a failure, the net nothing unread slips through. A
-  timeout and a panic are unchanged. Written, `retry_if`, `record_if` and
+  timeout and a panic are unchanged; the error's own `ToProblem` that panics
+  is a panic of the attempt it is read in, one failure unwinding, and read in
+  place of a `fallback_if` left out, once the run is over, it unwinds from the
+  method as a filter does, the fallback never asked, counting nothing more.
+  Written, `retry_if`, `record_if` and
   `fallback_if` decide their axis alone, the keys written together handed to
   the judging in one call, the method named for them — one key's its own — so
   rustc types their values as one call's arguments, every closure, a macro's
@@ -2549,8 +2553,8 @@ anyone.
   lose the `Retry-After` the dependency asked, which its chain still carries;
   the first wait said is waited, a sub-call's past the ceiling ending the run
   as a dependency's would.
-- **The middleware counting a status outside the six in neither direction**,
-  as a decorated method counts it: a probe answered `404` would hand its turn
+- **The middleware counting a status outside the six and below `600` in
+  neither direction**, as a decorated method counts it: a probe answered `404` would hand its turn
   on, so a dependency answering its probes `4xx` would hold a half-open breaker
   one call at a time, every other request refused, and the middleware has no
   `Ok(None)` to say an answer is one. Liveness decided it; the window a burst
@@ -2580,7 +2584,7 @@ anyone.
 |---|---|---|
 | `retry.retryIf(error, attempt)` | `retry_if = F`, `F: Fn(&E) -> bool` | left out, the class the `Err` carries: one of `408`, `429`, `500`, `502`, `503`, `504`, a status past `599`, or no class, is sent again — where the reference skips an `HttpException` under `500` and any error carrying a 4xx but `408` and `429`, so here a `501` or a `505` is the dependency's answer and an `Err` saying no class a failure; written, it decides alone; an inner policy's refusal unsent is not sent again, as there, and its `TimedOut` is, as there; no attempt number |
 | `recordIf(error)` | `record_if = F`, `F: Fn(&E) -> bool` | left out, the same class decides: an answer and an inner refusal unsent are counted in neither direction, as the reference never records an inner rejection; an inner timeout is recorded, as there |
-| `isClientError()` as the default filter | the class an `Err` carries, read off its own `ToProblem`, a `Problem` in its chain or a reqwest error's status, the six the middleware sends again and a status past `599` being failures | an `Err` saying no class is a failure here, where the reference reads a status alone; a run by hand reads its error's chain alone |
+| `isClientError()` as the default filter | the class an `Err` carries, read off its own `ToProblem`, a `Problem` in its chain or a reqwest error's status, the statuses the middleware sends again — the six and any past `599` — being failures | an `Err` saying no class is a failure here, where the reference reads a status alone; a run by hand reads its error's chain alone |
 | `@Fallback(method \| fn, { handleIf })` | `fallback = method`, `fallback_if = F` | default: every error but the dependency's answer, the policy's refusals and an inner one included; the reference skips a client error alone, so a `501` or a `505` it answers is the dependency's answer here |
 
 **That table**, four rows added, each held by run.rs:
@@ -2660,7 +2664,8 @@ anyone.
   before this entry: the middleware files nothing of its refusal, which is its
   caller's error. Closing it is a line the middleware files at its first
   refusal, a capability of its own.
-- **The middleware counts a status outside the six as a success**, as before it:
+- **The middleware counts a status outside the six and below `600` as a
+  success**, as before it:
   a burst of a client's requests a dependency answers `404` fills its window,
   holding the breaker closed against the failures it counts, where a decorated
   method counts that answer in neither direction.
@@ -2671,8 +2676,8 @@ anyone.
   sentence says with its phrase, where nothing is said: the phrase may end
   anywhere. A URL written in parts, with no `://` — `url::Url`'s `Debug`,
   which reqwest's `Request` prints beside its headers — is such a value.
-- **A status outside the six is the dependency's answer, an outage it says
-  included**: a `401` or a `403` every call meets once the app's own key is
+- **A status outside the six and below `600` is the dependency's answer, an
+  outage it says included**: a `401` or a `403` every call meets once the app's own key is
   revoked, a `501`, a `505`, a `507`, and a proxy's own `520` to `524` while the
   origin behind it is down — counted nowhere, sent once and answered by no
   unfiltered fallback, so such an outage opens no breaker and the policy files

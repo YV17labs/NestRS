@@ -2297,8 +2297,10 @@ own", point 4 of the 2026-11-24 entry, "By default every `Err` stays a failure;
 classifying is the developer's line, never the framework's guess", and, of the
 2026-11-26 entry settling what the earlier ones left, the item standing "a
 refusal of an inner policy counted as the outer call's `Err` (every `Err` is the
-dependency failing)". The resilience crate is unpublished: nothing breaks for
-anyone.
+dependency failing)". The resilience crate is unpublished, so its default
+breaks nothing for anyone; the one published element that moves, the line
+`nest-rs-reqwest` files for a middleware's own failure, is stated below as the
+break it is.
 
 - **A key left out reads the class the `Err` carries** (`src/class.rs`), nearest
   first: the problem the error says of itself through its own `ToProblem`, then

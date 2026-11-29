@@ -39,7 +39,7 @@ policy's refusal is read: a status or a problem there may be a token fetch's.
 | `408`, `429`, `500`, `502`, `503` or `504`, or a status past `599`, which RFC 9110 reads as a server's error | a failure | yes | answers |
 | any other status — a revoked key's `401`, a `501`, a proxy's `52x` — the dependency's answer | neither | no | does not answer |
 | no class | a failure | yes | answers |
-| another policy's refusal unsent, made before that policy's run sent anything — the method's own client's included, but [one for its middlewares' order](/fundamentals/resilience-middleware/) | neither | no | answers |
+| another policy's refusal unsent, made before that policy's run sent anything — the method's own client's included, but [one for its middlewares' order](/fundamentals/resilience-middleware/#what-it-sends-again) | neither | no | answers |
 
 `page` answers its `404` as `Err(ResilienceError::Failed(error))`, read with
 `error.status()` ([the call's error](/fundamentals/calling-another-service/#the-error-of-a-call)).

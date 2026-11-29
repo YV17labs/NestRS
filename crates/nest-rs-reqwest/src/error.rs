@@ -137,20 +137,34 @@ impl Error for Cause {
 #[cfg(feature = "middleware")]
 nest_rs_core::inventory::submit! { nest_rs_core::__private::AnswerBoundary::new(refused_beneath) }
 
-/// Where `link` is reqwest-middleware's error, the refusal of a resilience
-/// policy in the failure it holds, the one link read beneath it, if any;
-/// `None` for any other link.
+/// Where `link` is reqwest-middleware's error, or an I/O error holding it at
+/// any depth, the refusal of a resilience policy in the failure it holds, the
+/// one link read beneath it, if any; `None` for any other link.
 #[cfg(feature = "middleware")]
 fn refused_beneath<'e>(
     link: &'e (dyn Error + 'static),
 ) -> Option<Option<&'e (dyn Error + 'static)>> {
-    let sent = link_as::<reqwest_middleware::Error>(link)?;
+    let sent = link_as::<reqwest_middleware::Error>(link).or_else(|| held_by_io(link))?;
     // Its `source()` is the held error's own: the link is the error it holds.
     let held: &(dyn Error + 'static) = match sent {
         reqwest_middleware::Error::Reqwest(failed) => failed,
         reqwest_middleware::Error::Middleware(failed) => &**failed,
     };
     Some(refusal(held))
+}
+
+/// The reqwest-middleware error an I/O error `link` holds, through I/O errors
+/// holding it: an I/O error's `source()` is the held error's own, so a search
+/// stepping by `source()` would pass the boundary unseen.
+#[cfg(feature = "middleware")]
+fn held_by_io<'e>(link: &'e (dyn Error + 'static)) -> Option<&'e reqwest_middleware::Error> {
+    let mut held: &(dyn Error + 'static) = link_as::<std::io::Error>(link)?.get_ref()?;
+    loop {
+        if let Some(sent) = link_as::<reqwest_middleware::Error>(held) {
+            return Some(sent);
+        }
+        held = link_as::<std::io::Error>(held)?.get_ref()?;
+    }
 }
 
 /// The problem of a resilience policy's refusal beneath `failure` — the
@@ -719,6 +733,57 @@ mod tests {
                 open()
             )
         );
+    }
+
+    /// A token fetch a middleware sent, failed on the `401` it was answered.
+    #[cfg(feature = "middleware")]
+    #[derive(Debug)]
+    struct Fetching(Problem);
+
+    #[cfg(feature = "middleware")]
+    impl fmt::Display for Fetching {
+        fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+            f.write_str("fetching the token failed")
+        }
+    }
+
+    #[cfg(feature = "middleware")]
+    impl Error for Fetching {
+        fn source(&self) -> Option<&(dyn Error + 'static)> {
+            Some(&self.0)
+        }
+    }
+
+    /// Beneath reqwest-middleware's error, core's search for what to answer —
+    /// which every edge and the queue read — finds a policy's refusal alone,
+    /// the error bare or held inside I/O errors, as a reader over a body's
+    /// stream holds it: the `401` a middleware's own fetch was answered is no
+    /// answer of the request's.
+    #[cfg(feature = "middleware")]
+    #[test]
+    fn beneath_reqwest_middlewares_error_a_search_answers_a_refusal_alone() {
+        let fetch = || {
+            reqwest_middleware::Error::middleware(Fetching(Problem::new(
+                401,
+                nest_rs_core::code::UNAUTHENTICATED,
+            )))
+        };
+        let held = |error: reqwest_middleware::Error| -> Box<dyn Error + Send + Sync> {
+            Box::new(std::io::Error::other(error))
+        };
+        let rewrapped = |error: reqwest_middleware::Error| -> Box<dyn Error + Send + Sync> {
+            Box::new(std::io::Error::other(std::io::Error::other(error)))
+        };
+        let bare: Box<dyn Error + Send + Sync> = Box::new(fetch());
+        for failed in [bare, held(fetch()), rewrapped(fetch())] {
+            assert_eq!(find_in_chain::<Problem>(&*failed), None, "{failed:?}");
+        }
+        for refused in [
+            held(refused_by_the_clients_policy()),
+            rewrapped(refused_by_the_clients_policy()),
+        ] {
+            assert_eq!(find_in_chain::<Problem>(&*refused), Some(&open()));
+        }
     }
 
     /// A status a middleware's own request was answered — a token fetch sent

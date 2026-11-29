@@ -83,6 +83,10 @@ request met. That refusal's `503` and `Retry-After` are handed on, there and to
 every reader of its chain
 ([what the client is told](/fundamentals/resilience/#what-the-client-is-told)). It
 is `Clone`, its cause shared, so a dataloader's method answers it as well.
+Beneath reqwest-middleware's error itself, however an error of yours holds it,
+every reader of a chain — an edge, a job — answers such a refusal alone: a
+problem a middleware's own request was answered, a token fetch's `401`, is the
+server's own failure.
 
 ## Limits
 

@@ -407,38 +407,12 @@ impl<E: ToProblem> ToProblem for ResilienceError<E> {
         let carried = match self {
             Self::Failed(error) => match error.to_problem() {
                 Some(said) => return Some(said),
-                None => carried_problem(error),
+                None => nest_rs_core::__private::find_in_chain::<Problem>(error),
             },
             refused => nest_rs_core::__private::find_in_chain::<Problem>(refused),
         };
         carried.cloned()
     }
-}
-
-/// The problem `error`'s chain carries, as an edge finds one and as the class
-/// reads it, an I/O error hiding the error it holds but a reqwest error — but
-/// beneath a link a boundary claims, as `nest-rs-reqwest` claims a failure of a
-/// client's middlewares, where the refusal of a policy on that client is the
-/// one problem answered: one a middleware's own failure holds — a token
-/// fetch's `401` — is the server's outbound failure, never its client's, and no
-/// class of the dependency's.
-fn carried_problem<'e>(error: &'e (dyn Error + 'static)) -> Option<&'e Problem> {
-    use nest_rs_core::__private::{OpaqueCause, beneath_a_boundary, link_as};
-
-    let mut link = Some(error);
-    while let Some(current) = link {
-        if let Some(beneath) = beneath_a_boundary(current) {
-            return beneath.and_then(link_as::<Problem>);
-        }
-        if let Some(problem) = link_as::<Problem>(current) {
-            return Some(problem);
-        }
-        link = match link_as::<OpaqueCause>(current) {
-            Some(_) => None,
-            None => crate::class::held_reqwest(current).or_else(|| current.source()),
-        };
-    }
-    None
 }
 
 #[cfg(test)]
@@ -854,6 +828,11 @@ mod tests {
             None,
             "a middleware's failure an I/O error holds is bounded alike"
         );
+        assert_eq!(
+            nest_rs_core::__private::find_in_chain::<Problem>(&failed),
+            None,
+            "and so is every edge's search of the chain"
+        );
         let said = failed.to_problem();
         assert_eq!(
             crate::class::read(&failed, said),
@@ -869,6 +848,10 @@ mod tests {
         assert_eq!(
             (answered.status(), answered.code()),
             (503, code::UNAVAILABLE)
+        );
+        assert_eq!(
+            nest_rs_core::__private::find_in_chain::<Problem>(&failed),
+            Some(&answered)
         );
     }
 }

@@ -746,9 +746,10 @@ is, `RedisModule<Cache>`, spelled as the field injecting what it opens spells
   holds, so an app's error holding one as its `#[source]` answered a token
   fetch's `401` as its client's own credentials refused, and a job failing on
   it was dead-lettered at its first attempt. `nest-rs-reqwest` now declares
-  that error a boundary of core's readers, as it declares how it is said:
-  beneath it only a policy's refusal is answered, anything else being the
-  server's outbound failure, answered opaquely and retried.
+  that error a boundary of core's readers, as it declares how it is said, bare
+  or held by an I/O error, as a reader over a body's stream holds it: beneath
+  it only a policy's refusal is answered, anything else being the server's
+  outbound failure, answered opaquely and retried.
   `#[error(transparent)]` over the error hides it from every reader, the
   boundary included. **Breaking** for a client branching on such a status: it
   reads `500` `INTERNAL`.

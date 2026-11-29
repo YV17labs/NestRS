@@ -150,9 +150,7 @@ fn step<'e>(link: &'e (dyn Error + 'static)) -> Step<'e> {
 /// read through, at any depth. Any other error it holds stays hidden, as core's
 /// chain readers find it.
 #[cfg(feature = "reqwest")]
-pub(crate) fn held_reqwest<'e>(
-    link: &'e (dyn Error + 'static),
-) -> Option<&'e (dyn Error + 'static)> {
+fn held_reqwest<'e>(link: &'e (dyn Error + 'static)) -> Option<&'e (dyn Error + 'static)> {
     let mut held: &(dyn Error + 'static) = link_as::<std::io::Error>(link)?.get_ref()?;
     while let Some(inner) = link_as::<std::io::Error>(held).and_then(std::io::Error::get_ref) {
         held = inner;
@@ -165,9 +163,7 @@ pub(crate) fn held_reqwest<'e>(
 
 /// No reqwest error to read inside an I/O error without the `reqwest` feature.
 #[cfg(not(feature = "reqwest"))]
-pub(crate) const fn held_reqwest<'e>(
-    _: &'e (dyn Error + 'static),
-) -> Option<&'e (dyn Error + 'static)> {
+const fn held_reqwest<'e>(_: &'e (dyn Error + 'static)) -> Option<&'e (dyn Error + 'static)> {
     None
 }
 

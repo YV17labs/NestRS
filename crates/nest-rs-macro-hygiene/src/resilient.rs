@@ -1185,9 +1185,11 @@ impl HygieneDiverging {
     }
 }
 
-/// A module whose items are named as the expansion's own locals were: a local
-/// resolves where the expansion writes it and an item where the method is, so
-/// a constant of a local's name would read as a pattern of that constant.
+/// A module whose items are named as the expansion's own locals were before
+/// they took the macro ABI's `__nestrs_` prefix, which no app's item takes: a
+/// local resolves where the expansion writes it and an item where the method
+/// is, so a constant of a local's name reads as a pattern of that constant, and
+/// the prefix is what keeps the two apart.
 pub mod named_as_locals {
     #![expect(
         non_upper_case_globals,

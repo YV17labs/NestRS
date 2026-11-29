@@ -2322,10 +2322,12 @@ break it is.
   and says no class, a failure, as every `Err` was before; one the client's own
   send answers carries none. `ResilienceError`'s own `ToProblem`, which an edge
   answers by and a policy around a call passing it on reads first, finds a
-  problem in its error's chain with the same boundary: a build reading the chain
-  as core's `find_in_chain` did before this entry, past reqwest-middleware's error, told a client
-  a token fetch's `401` and gave it to an outer policy as the dependency's
-  answer, refused by the tenth review. One of the six statuses a retry may cure
+  problem in its error's chain through core's `find_in_chain`, the one search
+  every reader makes, the boundary included: a build reading the chain as core
+  did before this entry, past reqwest-middleware's error, told a client a token
+  fetch's `401` and gave it to an outer policy as the dependency's answer,
+  refused by the tenth review, and a walk of its own beside core's, stepping
+  into an I/O error, said one chain two ways until the boundary held there too. One of the six statuses a retry may cure
   — `408`, `429`, `500`, `502`, `503`, `504` — is the dependency failing: a
   failure, sent again when idempotent, after the wait asked, and so is a status
   past `599`, which RFC 9110 §15 calls invalid and has a client process as a
@@ -2481,7 +2483,10 @@ break it is.
   `find_in_chain`, which every edge, the queue and a `ResilienceError`'s
   `ToProblem` read, takes from `nest-rs-reqwest` a boundary for the type
   (`AnswerBoundary`, linked as a `SafeLink` is), beneath which a policy's
-  refusal alone is answered; the class reads the same boundary. A build where
+  refusal alone is answered, the error bare or held by I/O errors at any depth
+  (a build claiming the bare error alone let a body stream's I/O error pass a
+  token fetch's `401` on, its `source()` the held error's own, refused by the
+  thirty-fourth review); the class reads the same boundary. A build where
   `ReqwestError` and a `ResilienceError` of a `ToProblem` error held it alone
   answered a token fetch's `401` a middleware's own failure held to the client
   of an `anyhow` route, as its own credentials refused, and dead-lettered a job
@@ -2744,7 +2749,7 @@ where it costs any: `refused/run/no_subscription` 58.9 → 59.3,
 103.7, and `refused/run/subscription` 71.6 → 71.2.
 
 Each test below was seen failing under the one mutation of the code it holds
-(seventy-eight, run one at a time, a probe typed early refused by the hygiene
+(seventy-nine, run one at a time, a probe typed early refused by the hygiene
 witnesses' `E0277`, and the `#[resilient]` example's doctest seen failing under
 an answer counted as a failure): a mutation removing the explicit stop at an
 `OpaqueCause` failed nothing, the cause beneath it being handed out said, so the
@@ -2778,6 +2783,7 @@ the route edge's
 `a_route_reading_its_errors_chain_answers_a_middlewares_own_problem_opaquely`,
 the processor edge's `a_job_failing_on_a_middlewares_own_problem_is_retried`,
 core's `beneath_a_boundary_a_search_reads_only_the_link_it_hands_on`,
+nest-rs-reqwest's `beneath_reqwest_middlewares_error_a_search_answers_a_refusal_alone`,
 `an_errors_own_problem_that_panics_fails_its_attempt_as_a_panic` and
 `an_errors_own_problem_that_panics_where_the_fallback_reads_it_fails_nothing_more`,
 `tests/integration/class.rs` (the burst of `404`s, the six, an `Err` saying

@@ -227,7 +227,9 @@ line its failure gets: a `ServiceError`'s database error, a `SignError` or a
 instead — its status, its `type` and `title`, its `detail` and field map on a
 `4xx`, its `code` as an extension member and its `Retry-After` — the same
 contract GraphQL, WebSockets and MCP answer it by
-(`ProblemDetails::from_problem` builds the document).
+(`ProblemDetails::from_problem` builds the document). Beneath a failure of a
+reqwest client's middlewares [only a resilience policy's refusal does](/fundamentals/calling-another-service/#the-error-of-a-call):
+a problem a middleware's own request was answered is the server's failure.
 
 A handler that panics answers that same opaque `500`, with nothing of the panic
 in it, and its connection serves the next request. The panic is filed once at

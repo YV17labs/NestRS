@@ -108,6 +108,21 @@ fn upstream_down() -> UpstreamDown {
     UpstreamDown::for_status(answered).expect_err("a 502")
 }
 
+/// An app's error holding a client's middlewares' failure as it came, with no
+/// `ToProblem` of its own: every edge reads its chain.
+#[derive(Debug, thiserror::Error)]
+#[error("the partner failed")]
+struct PartnerFailed(#[from] reqwest_middleware::Error);
+
+/// A token middleware's own failure: the `401` its fetch was answered, beneath
+/// the sentence it wrote — the server's outbound failure, never its client's.
+fn token_fetch_refused() -> PartnerFailed {
+    let answered = nest_rs_core::Problem::new(401, nest_rs_core::code::UNAUTHENTICATED);
+    PartnerFailed::from(reqwest_middleware::Error::Middleware(
+        anyhow::Error::new(answered).context("fetching the token"),
+    ))
+}
+
 /// How many times the decorated methods below ran, each failing its first
 /// attempt and answering its retry.
 #[injectable]

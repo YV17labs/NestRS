@@ -101,9 +101,9 @@ pub enum ResilienceError<E> {
     /// it as the error's own [`to_problem`](ToProblem::to_problem) says, else
     /// by a problem its chain carries, opaquely when neither does: a partner's
     /// answer that did not decode is the server's failure on every edge, its
-    /// chain filed. Where the error is `ToProblem`, that chain is read under
-    /// the `reqwest` feature with a boundary: beneath a failure of the client's
-    /// middlewares, a policy's refusal alone.
+    /// chain filed. Beneath a failure of the client's middlewares, a boundary
+    /// every reader of a chain holds under the umbrella's `reqwest` feature, a
+    /// policy's refusal alone is answered.
     Failed(E),
     /// The policy answered in place of the call: its last attempt given up at
     /// its bound, or the call refused unsent. Passed on in the `Err` of a
@@ -416,20 +416,19 @@ impl<E: ToProblem> ToProblem for ResilienceError<E> {
 }
 
 /// The problem `error`'s chain carries, as an edge finds one and as the class
-/// reads it, an I/O error hiding the error it holds but a reqwest error — but,
-/// under the `reqwest` feature, beneath a failure of a client's middlewares,
-/// where the refusal of a policy on that client is the one problem answered:
-/// one a middleware's own failure holds — a token fetch's `401` — is the
-/// server's outbound failure, never its client's, and no class of the
-/// dependency's.
+/// reads it, an I/O error hiding the error it holds but a reqwest error — but
+/// beneath a link a boundary claims, as `nest-rs-reqwest` claims a failure of a
+/// client's middlewares, where the refusal of a policy on that client is the
+/// one problem answered: one a middleware's own failure holds — a token
+/// fetch's `401` — is the server's outbound failure, never its client's, and no
+/// class of the dependency's.
 fn carried_problem<'e>(error: &'e (dyn Error + 'static)) -> Option<&'e Problem> {
-    use nest_rs_core::__private::{OpaqueCause, link_as};
+    use nest_rs_core::__private::{OpaqueCause, beneath_a_boundary, link_as};
 
     let mut link = Some(error);
     while let Some(current) = link {
-        #[cfg(feature = "reqwest")]
-        if let Some(refused) = crate::class::refused_beneath(current) {
-            return refused.and_then(link_as::<Problem>);
+        if let Some(beneath) = beneath_a_boundary(current) {
+            return beneath.and_then(link_as::<Problem>);
         }
         if let Some(problem) = link_as::<Problem>(current) {
             return Some(problem);

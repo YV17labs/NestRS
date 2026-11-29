@@ -395,28 +395,61 @@ pub(crate) mod __private {
     impl<E: AsRef<dyn Error + Send + Sync>> Error for SaidFailure<E> {}
 
     /// The first `T` in `error`'s chain, `error` itself first, down to an
-    /// opaque failure's cause: how an edge finds the framework vocabulary a
-    /// failure carries wherever it was wrapped, a link handed out as a pointer
-    /// to it included ([`link_as`]).
+    /// opaque failure's cause and, beneath a link an [`AnswerBoundary`]
+    /// claims, the one link it hands on: how an edge finds the framework
+    /// vocabulary a failure carries wherever it was wrapped, a link handed out
+    /// as a pointer to it included ([`link_as`]).
     pub fn find_in_chain<'e, T: Error + 'static>(
         error: &'e (dyn Error + 'static),
     ) -> Option<&'e T> {
         answerable_links(error).find_map(link_as::<T>)
     }
 
+    /// A link type beneath which a chain may hold what another request was
+    /// answered — a client's middlewares' failure, a token fetch's `401` in it
+    /// — so every search for what to answer reads beneath it only the link
+    /// `beneath` hands on: a driver's crate submits one per type through
+    /// `inventory`, as it does a [`SafeLink`](crate::SafeLink).
+    pub struct AnswerBoundary {
+        beneath: for<'e> fn(&'e (dyn Error + 'static)) -> Option<Option<&'e (dyn Error + 'static)>>,
+    }
+
+    impl AnswerBoundary {
+        /// The boundary whose `beneath` answers `None` for a link it does not
+        /// claim, and for one it claims the link a search reads beneath it,
+        /// if any.
+        pub const fn new(
+            beneath: for<'e> fn(
+                &'e (dyn Error + 'static),
+            ) -> Option<Option<&'e (dyn Error + 'static)>>,
+        ) -> Self {
+            Self { beneath }
+        }
+    }
+
+    inventory::collect!(AnswerBoundary);
+
+    /// What a search for what to answer reads beneath `link`: `None` where no
+    /// [`AnswerBoundary`] claims it, else the one link handed on, if any.
+    pub fn beneath_a_boundary<'e>(
+        link: &'e (dyn Error + 'static),
+    ) -> Option<Option<&'e (dyn Error + 'static)>> {
+        inventory::iter::<AnswerBoundary>().find_map(|boundary| (boundary.beneath)(link))
+    }
+
     /// `error`'s chain, `error` itself first, ending at an
     /// [`OpaqueCause`](crate::__private::OpaqueCause), bare or behind a
     /// pointer: what is beneath one is the operator's to read, never the
-    /// client's to be answered.
+    /// client's to be answered; beneath a link an [`AnswerBoundary`] claims,
+    /// only the link it hands on.
     pub(crate) fn answerable_links<'e>(
         error: &'e (dyn Error + 'static),
     ) -> impl Iterator<Item = &'e (dyn Error + 'static)> {
         std::iter::successors(Some(error), |&link| {
             if link_as::<crate::__private::OpaqueCause>(link).is_some() {
-                None
-            } else {
-                link.source()
+                return None;
             }
+            beneath_a_boundary(link).unwrap_or_else(|| link.source())
         })
     }
 }
@@ -491,6 +524,62 @@ mod tests {
         assert_eq!(
             format!("{:?}", MarkedProblem::new::<Mine>(problem.clone())),
             format!("{problem:?}")
+        );
+    }
+
+    /// A failure whose chain holds another request's answer, beneath which its
+    /// boundary hands on one link alone, or none.
+    #[derive(Debug, thiserror::Error)]
+    #[error("the token fetch failed")]
+    struct Bounded {
+        #[source]
+        theirs: Problem,
+        handed: Option<Problem>,
+    }
+
+    fn handed_on<'e>(link: &'e (dyn Error + 'static)) -> Option<Option<&'e (dyn Error + 'static)>> {
+        let bounded = link_as::<Bounded>(link)?;
+        Some(
+            bounded
+                .handed
+                .as_ref()
+                .map(|problem| problem as &(dyn Error + 'static)),
+        )
+    }
+
+    inventory::submit! { super::__private::AnswerBoundary::new(handed_on) }
+
+    /// Beneath a link a boundary claims, a search for what to answer reads the
+    /// link it hands on alone: another request's problem there is no answer,
+    /// and the boundary's own link is still found.
+    #[test]
+    fn beneath_a_boundary_a_search_reads_only_the_link_it_hands_on() {
+        use crate::__private::find_in_chain;
+        use crate::code;
+
+        let theirs = || Problem::new(401, code::UNAUTHENTICATED);
+        let refused = Problem::new(503, code::UNAVAILABLE).with_retry_after(30);
+        let hiding = Wrapped {
+            message: "the call failed",
+            cause: Some(Box::new(Bounded {
+                theirs: theirs(),
+                handed: None,
+            })),
+        };
+        assert_eq!(find_in_chain::<Problem>(&hiding), None);
+        assert!(find_in_chain::<Bounded>(&hiding).is_some());
+        let handing = Wrapped {
+            message: "the call failed",
+            cause: Some(Box::new(Bounded {
+                theirs: theirs(),
+                handed: Some(refused.clone()),
+            })),
+        };
+        assert_eq!(find_in_chain::<Problem>(&handing), Some(&refused));
+        assert_eq!(
+            error_message(&hiding),
+            "the call failed: the token fetch failed: 401 UNAUTHENTICATED",
+            "what a line says of the chain is not the answer's search"
         );
     }
 

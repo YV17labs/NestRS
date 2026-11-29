@@ -2323,7 +2323,7 @@ break it is.
   send answers carries none. `ResilienceError`'s own `ToProblem`, which an edge
   answers by and a policy around a call passing it on reads first, finds a
   problem in its error's chain with the same boundary: a build reading the chain
-  as core's `find_in_chain` does, past reqwest-middleware's error, told a client
+  as core's `find_in_chain` did before this entry, past reqwest-middleware's error, told a client
   a token fetch's `401` and gave it to an outer policy as the dependency's
   answer, refused by the tenth review. One of the six statuses a retry may cure
   — `408`, `429`, `500`, `502`, `503`, `504` — is the dependency failing: a
@@ -2477,6 +2477,17 @@ break it is.
   of another library's; it refuses a name for the dependency (`UpstreamError`)
   or for the transport (`HttpCallError`), which another library's client
   would share. Held by review.
+- **reqwest-middleware's error is a boundary of every reader of a chain**: core's
+  `find_in_chain`, which every edge, the queue and a `ResilienceError`'s
+  `ToProblem` read, takes from `nest-rs-reqwest` a boundary for the type
+  (`AnswerBoundary`, linked as a `SafeLink` is), beneath which a policy's
+  refusal alone is answered; the class reads the same boundary. A build where
+  `ReqwestError` and a `ResilienceError` of a `ToProblem` error held it alone
+  answered a token fetch's `401` a middleware's own failure held to the client
+  of an `anyhow` route, as its own credentials refused, and dead-lettered a job
+  on it at its first attempt, refused by the thirty-third review. A published
+  reader's answer moves, a break the changelog and the upgrading page state.
+  Security decided it.
 - **reqwest-middleware's error is said as a policy's lines tell it, by every
   reader**: the `SafeLink` nest-rs-reqwest gives it said a middleware's own
   failure as `error_message` says it, a URL its sentence quotes whole, in an
@@ -2622,18 +2633,16 @@ break it is.
   an anyhow error boxed by `.into()`, whose wrapper's `source()` skips the
   error it holds, which no reader can name: `nest_rs::core::boxed_error` keeps
   each link.
-- **What an edge and a job answer of a raw reqwest-middleware error is core's
-  chain**: they answer the first `Problem` an error's chain carries, so one a
-  middleware's own failure holds beneath a `reqwest_middleware::Error` an app's
-  error holds — or behind `#[error(transparent)]`, which hides that link from
-  every reader — reaches the client, a token fetch's `401` told as its own,
-  and a job reads it as its own. `ReqwestError`, and `ResilienceError<E>`
-  where `E` is `ToProblem`, answer it opaquely, the server's outbound failure;
-  a `ResilienceError` of an error that is none is answered by core's chain, as
-  every error that is no `ToProblem` is. Closing it is a boundary of
-  core's chain readers a crate declares for a type, as a `SafeLink` claims
-  one; the transparent wrapper no reader can see past. A method calling with
-  reqwest answers `ReqwestError`.
+- **`#[error(transparent)]` over a raw reqwest-middleware error hides its
+  boundary**: its `source()` skips that link, so what a middleware's own
+  failure holds beneath it — a token fetch's `401` — reaches the client and a
+  job as any chain's problem does; no reader can see past the wrapper. A
+  method calling with reqwest answers `ReqwestError`, an app's error naming it
+  as its `#[source]`.
+- **A status past `599` is a failure, where the ask named the six alone**:
+  RFC 9110 §15 has a client read one as a server's error (above), so the
+  default sends it again and counts it, the middleware too. Security decided
+  it.
 - **A method answering reqwest-middleware's error reads no status beneath it**:
   `error_for_status()?` converts the app's own status error into its
   `Reqwest` variant, where a middleware's own request's lands too, so a `404`
@@ -2735,7 +2744,7 @@ read, `judged/bare/err_by_default` 48.1 → 70.4, and written keys read none,
 72.2 → 72.4.
 
 Each test below was seen failing under the one mutation of the code it holds
-(seventy-six, run one at a time, a probe typed early refused by the hygiene
+(seventy-eight, run one at a time, a probe typed early refused by the hygiene
 witnesses' `E0277`, and the `#[resilient]` example's doctest seen failing under
 an answer counted as a failure): a mutation removing the explicit stop at an
 `OpaqueCause` failed nothing, the cause beneath it being handed out said, so the
@@ -2765,6 +2774,10 @@ run.rs's `another_policys_refusal_of_a_retry_once_sent_fails_the_attempt_around_
 run.rs's four rows of that table, resilient.rs's
 `a_failure_owed_is_weighed_without_the_errors_own_problem`,
 `a_call_a_written_retry_if_sent_again_into_a_refusal_unsent_still_fails_its_attempt`,
+the route edge's
+`a_route_reading_its_errors_chain_answers_a_middlewares_own_problem_opaquely`,
+the processor edge's `a_job_failing_on_a_middlewares_own_problem_is_retried`,
+core's `beneath_a_boundary_a_search_reads_only_the_link_it_hands_on`,
 `an_errors_own_problem_that_panics_fails_its_attempt_as_a_panic` and
 `an_errors_own_problem_that_panics_where_the_fallback_reads_it_fails_nothing_more`,
 `tests/integration/class.rs` (the burst of `404`s, the six, an `Err` saying

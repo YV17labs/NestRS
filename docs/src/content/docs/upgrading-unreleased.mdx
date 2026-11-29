@@ -1,6 +1,6 @@
 ---
 title: Upgrading to the unreleased changes
-description: "The order that moves a project on the published release onto the changes not yet released — manifest, GraphQL attributes, decode failures, a SafeLink, a data driver, a route's posture, an HTTP error's detail, a 503 tick's level, a default Redis instance's lines, a reqwest middleware's own failure — and what fails when a step is missed."
+description: "The order that moves a project on the published release onto the changes not yet released — manifest, GraphQL attributes, decode failures, a SafeLink, a data driver, a route's posture, an HTTP error's detail, a 503 tick's level, a default Redis instance's lines, a reqwest middleware's own failure and its problem — and what fails when a step is missed."
 ---
 
 import { Steps } from '@astrojs/starlight/components';
@@ -12,7 +12,8 @@ on a GraphQL operation applies to the method you wrote, a `Problem` is the one t
 only a route's decorator opens its reads, an HTTP reply's `detail` is a
 sentence written for the client, a tick or listener failing with a `503`
 is filed at `warn`, a Redis line of the default instance names none, and a
-reqwest middleware's own failure says each URL by its origin.
+reqwest middleware's own failure says each URL by its origin and answers no
+client its problem.
 This page is the order to take the changes in; the
 [changelog](https://github.com/YV17labs/NestRS/blob/main/changelog/unreleased.md) says
 why each was made. The release holding them is numbered when it is cut, and
@@ -25,8 +26,8 @@ boot, a log or the wire shows when one is missed. An app on SeaORM with no
 `SafeLink` of its own takes steps 1 to 3, then reads steps 6 to 8: step 6 is a
 compile error only where a route read through one of the types it names, and
 steps 7 and 8 change behaviour alone, so no compiler sends you back to them; an
-app on Redis reads step 9 too, and one calling through reqwest-middleware step
-10, each of which changes behaviour alone.
+app on Redis reads step 9 too, and one calling through reqwest-middleware steps
+10 and 11, each of which changes behaviour alone.
 
 <Steps>
 
@@ -166,8 +167,9 @@ app on Redis reads step 9 too, and one calling through reqwest-middleware step
 
 10. **Match a reqwest middleware's own failure by its origin.** A line filing a
     failure of a reqwest client's middlewares — a token fetch's, a signing
-    middleware's own — says each URL its sentence quotes by its scheme, host and
-    port alone, where the published release said that sentence whole. A status
+    middleware's own — says each URL its sentence writes whole by its scheme,
+    host and port alone, where the published release said that sentence whole; a
+    URL written in parts, as a request's `{:?}` prints one, is said as it reads. A status
     reqwest's own sentence says is told by its code, and nothing after it — that
     request's URL and every cause after it included; a reason phrase reqwest's
     `{:?}` quotes is told `ReasonPhrase(..)`, the rest of the sentence said on.
@@ -176,6 +178,15 @@ app on Redis reads step 9 too, and one calling through reqwest-middleware step
     the status's code, or `ReasonPhrase(..)` where the sentence quoted reqwest's
     `{:?}`; and one matching what followed reqwest's own sentence for a status
     matches nothing.
+
+11. **Expect a reqwest middleware's own problem answered as the server's
+    failure.** Beneath a failure of a reqwest client's middlewares, an edge, a
+    job and every reader of an error's chain answer a resilience policy's
+    refusal alone: a problem a middleware's own request was answered — a token
+    fetch's `401` — is the server's outbound failure, answered opaquely, and a
+    job failing on it is retried, where the published release answered it as
+    the client's own and dead-lettered the job. This step changes behaviour
+    alone: a client branching on that status reads `500` `INTERNAL`.
 
 </Steps>
 
@@ -211,8 +222,12 @@ app on Redis reads step 9 too, and one calling through reqwest-middleware step
 - **A filter on `instance=""` over `nest_rs::redis`** matches nothing: the
   default instance's lines carry no `instance`.
 - **A query matching a path in a reqwest middleware's own failure** matches
-  nothing: the line says that URL's origin alone, and nothing after a status
-  reqwest's sentence says with its phrase.
+  nothing where the sentence wrote the URL whole: the line says that URL's
+  origin alone, and nothing after a status reqwest's sentence says with its
+  phrase.
+- **A client branching on a token fetch's `401`** that a reqwest middleware's
+  own failure held reads `500` `INTERNAL`, and a job dead-lettered on it is
+  retried on its backoff.
 
 ## Reference
 

@@ -16,8 +16,8 @@ use nest_rs_resilience::{
 use nest_rs_testing::{LogCapture, TestApp};
 
 use super::{
-    Attempts, UpstreamDown, opening_on_the_first_failure, retried_once, retrying_once,
-    upstream_down,
+    Attempts, PartnerFailed, UpstreamDown, opening_on_the_first_failure, retried_once,
+    retrying_once, token_fetch_refused, upstream_down,
 };
 
 #[controller(path = "/decorated")]
@@ -250,4 +250,53 @@ async fn a_route_reading_its_errors_chain_answers_a_clients_refusal_503_with_its
         .object()
         .get("code")
         .assert_string(code::UNAVAILABLE.as_str());
+}
+
+#[controller(path = "/token-fetch")]
+struct TokenFetchController {
+    #[inject]
+    upstream: Arc<ResiliencePolicy>,
+}
+
+#[routes]
+impl TokenFetchController {
+    #[get("/")]
+    #[public]
+    async fn fetched(&self) -> anyhow::Result<String> {
+        Ok(self.call().await?)
+    }
+}
+
+impl TokenFetchController {
+    /// A call whose client's token middleware failed.
+    #[resilient(upstream)]
+    async fn call(&self) -> Result<String, ResilienceError<PartnerFailed>> {
+        Err(token_fetch_refused())
+    }
+}
+
+#[module(
+    imports = [ResilienceModule::for_root(opening_on_the_first_failure())],
+    providers = [TokenFetchController],
+)]
+struct TokenFetchHttpModule;
+
+/// The `401` a token middleware's own fetch was answered is the server's
+/// outbound failure: a route answering `anyhow`, which reads its error's chain
+/// alone, answers it opaquely, never as its client's credentials refused.
+#[tokio::test(start_paused = true)]
+async fn a_route_reading_its_errors_chain_answers_a_middlewares_own_problem_opaquely() {
+    let app = TestApp::for_module::<TokenFetchHttpModule>()
+        .await
+        .expect("a relaying route boots");
+
+    let failed = app.http().get("/token-fetch").send().await;
+    failed.assert_status(StatusCode::INTERNAL_SERVER_ERROR);
+    failed
+        .json()
+        .await
+        .value()
+        .object()
+        .get("code")
+        .assert_string(code::INTERNAL.as_str());
 }

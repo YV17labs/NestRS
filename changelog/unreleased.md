@@ -494,10 +494,11 @@ does, and a queue job failing with the error its own backoff, no `Problem`
 holding that wait. It says its status and that wait (`status()`, `retry_after()`), the status
 read off an answer alone: one built from reqwest-middleware's error says none,
 since a status there may be another request's, a token fetch's. Its `Display`,
-its `Debug` and its chain hold no URL past its origin and no word the dependency
-wrote, but for what a middleware's own sentence quotes: that sentence is told as
-the policy's lines tell one, each URL in it cut to its origin and each status
-reqwest's sentence says by its code, the phrase its `{:?}` quotes told
+its `Debug` and its chain hold no URL written whole past its origin and no word
+the dependency wrote, but for what a middleware's own sentence quotes: that
+sentence is told as the policy's lines tell one, each URL it writes whole cut to
+its origin, one written in parts said as it reads, and each status reqwest's
+sentence says by its code, the phrase its `{:?}` quotes told
 `ReasonPhrase(..)`. It answers every edge
 opaquely through
 `ToProblem`, the server's own failure, but for a resilience policy's refusal
@@ -737,6 +738,20 @@ is, `RedisModule<Cache>`, spelled as the field injecting what it opens spells
   alert on those lines' level or message reads the new pair.
 
 ### Security
+
+- **Beneath a failure of a reqwest client's middlewares, every reader of an
+  error's chain answers a resilience policy's refusal alone.** Core's chain
+  search, which every edge, the queue and `ResilienceError`'s `ToProblem` read,
+  walked past `reqwest_middleware::Error` into what a middleware's own failure
+  holds, so an app's error holding one as its `#[source]` answered a token
+  fetch's `401` as its client's own credentials refused, and a job failing on
+  it was dead-lettered at its first attempt. `nest-rs-reqwest` now declares
+  that error a boundary of core's readers, as it declares how it is said:
+  beneath it only a policy's refusal is answered, anything else being the
+  server's outbound failure, answered opaquely and retried.
+  `#[error(transparent)]` over the error hides it from every reader, the
+  boundary included. **Breaking** for a client branching on such a status: it
+  reads `500` `INTERNAL`.
 
 - **rustls says nothing on a line.** Its default `logging` feature, which the
   workspace's requirement turned on for every crate taking rustls or

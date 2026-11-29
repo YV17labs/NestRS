@@ -131,6 +131,28 @@ impl Error for Cause {
     }
 }
 
+// Beneath reqwest-middleware's error, which holds a middleware's own failure, every
+// search for what to answer reads a policy's refusal alone: a status or a problem
+// there may be another request's, a token fetch's `401`.
+#[cfg(feature = "middleware")]
+nest_rs_core::inventory::submit! { nest_rs_core::__private::AnswerBoundary::new(refused_beneath) }
+
+/// Where `link` is reqwest-middleware's error, the refusal of a resilience
+/// policy in the failure it holds, the one link read beneath it, if any;
+/// `None` for any other link.
+#[cfg(feature = "middleware")]
+fn refused_beneath<'e>(
+    link: &'e (dyn Error + 'static),
+) -> Option<Option<&'e (dyn Error + 'static)>> {
+    let sent = link_as::<reqwest_middleware::Error>(link)?;
+    // Its `source()` is the held error's own: the link is the error it holds.
+    let held: &(dyn Error + 'static) = match sent {
+        reqwest_middleware::Error::Reqwest(failed) => failed,
+        reqwest_middleware::Error::Middleware(failed) => &**failed,
+    };
+    Some(refusal(held))
+}
+
 /// The problem of a resilience policy's refusal beneath `failure` — the
 /// client's own policy's, or one a middleware's own request met: a link of its
 /// chain, never `failure` itself, which says a sentence of its own.
@@ -286,19 +308,6 @@ impl ToProblem for ReqwestError {
     fn to_problem(&self) -> Option<Problem> {
         let refused = self.cause.as_deref()?.handed_out()?;
         link_as::<Problem>(refused).cloned()
-    }
-}
-
-/// Re-exported through the crate's `__private`.
-pub(crate) mod __private {
-    use std::error::Error;
-
-    /// The problem of a resilience policy's refusal in the chain of `failure`,
-    /// the failure of a client's middlewares: the one link beneath it a
-    /// resilience policy around the call reads, a status or a problem there
-    /// being maybe another request's.
-    pub fn refusal<'e>(failure: &'e (dyn Error + 'static)) -> Option<&'e (dyn Error + 'static)> {
-        super::refusal(failure)
     }
 }
 

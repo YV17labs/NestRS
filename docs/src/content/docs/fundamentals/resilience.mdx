@@ -244,7 +244,8 @@ its `#[source]` and hands its problem on with `self.0.to_problem()`, so a refusa
 beneath keeps its mark. An error that is no `ToProblem` is
 answered by the `Problem` its chain carries, opaquely where it carries none: an
 upstream's answer that does not decode is the server's failure on every edge, its
-chain filed. A queue job refused by an open
+chain filed. Beneath a failure of the client's middlewares only a policy's refusal
+is answered: a token fetch's `401` there is the server's own failure. A queue job refused by an open
 breaker or a reached rate limit waits at least the refusal's `Retry-After`, up to
 an hour ([how a job honours it](/queue/retries-and-failure/)).
 

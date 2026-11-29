@@ -16,8 +16,8 @@ use nest_rs_testing::LogCapture;
 use serde::{Deserialize, Serialize};
 
 use super::{
-    Attempts, UpstreamDown, opening_on_the_first_failure, retried_once, retrying_once,
-    upstream_down,
+    Attempts, PartnerFailed, UpstreamDown, opening_on_the_first_failure, retried_once,
+    retrying_once, token_fetch_refused, upstream_down,
 };
 
 static BARE: QueueBackend = QueueBackend::new("bare", Capabilities::NONE);
@@ -139,4 +139,51 @@ async fn a_job_failing_once_is_done_on_its_retry_within_its_one_attempt() {
     let job = logs.expect_one(OPERATIONS, nest_rs_queue::unit::JOB.name());
     assert_eq!(job.field("outcome").as_deref(), Some(OK), "{job:?}");
     assert_eq!(job.field("attempt").as_deref(), Some("1"), "{job:?}");
+}
+
+#[queue(name = "token-refreshes", job = RefreshCommand)]
+struct TokenRefreshesQueue;
+
+#[nest_rs_core::injectable]
+struct TokenRefreshProcessor {
+    #[inject]
+    upstream: Arc<ResiliencePolicy>,
+}
+
+#[processor]
+impl TokenRefreshProcessor {
+    #[process(queue = TokenRefreshesQueue, retries = 3)]
+    #[resilient(upstream)]
+    async fn refresh(&self, job: RefreshCommand) -> Result<(), ResilienceError<PartnerFailed>> {
+        drop(job);
+        Err(token_fetch_refused())
+    }
+}
+
+/// The `401` a token middleware's own fetch was answered is no answer of the
+/// job's: the job is retried as any failure is, never dead-lettered on it.
+#[tokio::test(start_paused = true)]
+async fn a_job_failing_on_a_middlewares_own_problem_is_retried() {
+    let (_app, upstream) = crate::policy(retrying_once()).await;
+    let container = Container::builder()
+        .provide(TokenRefreshProcessor { upstream })
+        .build()
+        .expect("the container builds");
+    let method = nest_rs_core::inventory::iter::<ProcessMethod>()
+        .find(|method| method.name() == "TokenRefreshProcessor::refresh")
+        .expect("the method is submitted");
+    let mut delivery = Delivery::new(
+        &BARE,
+        QueueName::new("token-refreshes").expect("a valid name"),
+        serde_json::json!({
+            "v": WIRE_FORMAT_VERSION,
+            "payload": { "url": "https://example.com" },
+        }),
+    );
+
+    let outcome = consume::attempt(method, &mut delivery, container, None).await;
+    assert!(
+        matches!(outcome, AttemptOutcome::Retry { .. }),
+        "another request's 401 dead-letters no job: {outcome:?}"
+    );
 }

@@ -23,7 +23,7 @@
 use std::error::Error;
 use std::time::Duration;
 
-use nest_rs_core::__private::{MarkedProblem, link_as};
+use nest_rs_core::__private::{MarkedProblem, beneath_a_boundary, link_as};
 use nest_rs_core::Problem;
 
 use crate::error::Unsent;
@@ -133,6 +133,9 @@ fn step<'e>(link: &'e (dyn Error + 'static)) -> Step<'e> {
     if let Some(held) = held_reqwest(link) {
         return (None, None, Some(held));
     }
+    if let Some(beneath) = beneath_a_boundary(link) {
+        return (None, None, beneath);
+    }
     #[cfg(feature = "reqwest")]
     if let Some(stepped) = step_reqwest(link) {
         return stepped;
@@ -177,9 +180,9 @@ type Step<'e> = (
 
 /// [`step`] over the links of reqwest's crates: a `ReqwestError` by its status
 /// and the wait it kept, whose cause hands out nothing beneath it but a
-/// refusal; a reqwest error by its status; and reqwest-middleware's error,
-/// whose `source()` skips the error it holds, by the refusal that error holds
-/// alone. `None` for any other link.
+/// refusal, and a reqwest error by its status. `None` for any other link:
+/// reqwest-middleware's error is a boundary core's readers know, beneath which
+/// only the refusal the error it holds carries is read.
 #[cfg(feature = "reqwest")]
 fn step_reqwest<'e>(link: &'e (dyn Error + 'static)) -> Option<Step<'e>> {
     let class = |status: reqwest::StatusCode| of_status(status.as_u16());
@@ -190,27 +193,8 @@ fn step_reqwest<'e>(link: &'e (dyn Error + 'static)) -> Option<Step<'e>> {
             failed.source(),
         ));
     }
-    if let Some(failed) = link_as::<reqwest::Error>(link) {
-        return Some((failed.status().map(class), None, failed.source()));
-    }
-    Some((None, None, refused_beneath(link)?))
-}
-
-/// Where `link` is reqwest-middleware's error, the one link of the failure it
-/// holds read beneath it — a policy's refusal, where there is one — and `None`
-/// for any other link: a status or a problem a middleware's
-/// own failure holds may be another request's, a token fetch's.
-#[cfg(feature = "reqwest")]
-pub(crate) fn refused_beneath<'e>(
-    link: &'e (dyn Error + 'static),
-) -> Option<Option<&'e (dyn Error + 'static)>> {
-    let sent = link_as::<reqwest_middleware::Error>(link)?;
-    // Its `source()` is the held error's own: the link is the error it holds.
-    let held: &(dyn Error + 'static) = match sent {
-        reqwest_middleware::Error::Reqwest(failed) => failed,
-        reqwest_middleware::Error::Middleware(failed) => &**failed,
-    };
-    Some(nest_rs_reqwest::__private::refusal(held))
+    let failed = link_as::<reqwest::Error>(link)?;
+    Some((failed.status().map(class), None, failed.source()))
 }
 
 #[cfg(test)]

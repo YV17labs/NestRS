@@ -55,12 +55,11 @@ preview: `retry_if = |error| error.status() == Some(reqwest::StatusCode::LOCKED)
 sends it again and no other `Err`, so a `503` is sent once, still a failure.
 
 A predicate reads `self` and the arguments by reference, and `E`, the call's own
-error: a timeout is no `E`, read by `fallback_if` alone, as
-`ResilienceError::Refused` holding `ResilienceRefusal::TimedOut`. A predicate or
-the error's own `ToProblem` that panics in an attempt fails it as a panic in the
-body does: one failure, its savepoint rolled back, the panic unwinding. Once the
-run is over, a panic in `fallback_if`, the class read in its place or the
-fallback fails nothing more.
+error: a timeout is no `E`, read by `fallback_if` alone, as `ResilienceError::Refused`
+holding `ResilienceRefusal::TimedOut`. A predicate or the error's own `ToProblem` that
+panics in an attempt fails it as a panic in the body does: one failure, its savepoint
+rolled back, the panic unwinding. Once the run is over, a panic in `fallback_if`, the
+class read in its place or the fallback fails nothing more.
 
 **An `Err` that is no failure is counted in neither direction**, whether its
 class says so or `record_if` refuses it. It is no success either: a half-open
@@ -86,25 +85,27 @@ card for a refusal, files it at `warn` with its chain, and leaves the upstream's
 own error to its caller:
 
 ```rust title="crates/features/src/posts/service.rs"
-#[resilient(
-    upstream,
-    fallback = no_card,
-    fallback_if = |error| matches!(error, ResilienceError::Refused { .. })
-)]
-pub async fn card(&self, post: Uuid) -> Result<Option<String>, ResilienceError<ReqwestError>> {
-    let url = format!("{}/previews/{post}", self.config.upstream_url);
-    let page = reqwest::get(url).await?.error_for_status()?;
-    Ok(Some(page.text().await?))
-}
+impl PostsService {
+    #[resilient(
+        upstream,
+        fallback = no_card,
+        fallback_if = |error| matches!(error, ResilienceError::Refused { .. })
+    )]
+    pub async fn card(&self, post: Uuid) -> Result<Option<String>, ResilienceError<ReqwestError>> {
+        let url = format!("{}/previews/{post}", self.config.upstream_url);
+        let page = reqwest::get(url).await?.error_for_status()?;
+        Ok(Some(page.text().await?))
+    }
 
-async fn no_card(
-    &self,
-    post: Uuid,
-    refused: ResilienceError<ReqwestError>,
-) -> Result<Option<String>, ResilienceError<ReqwestError>> {
-    let error = nest_rs::core::error_message(&refused);
-    tracing::warn!(target: crate::posts::TARGET, %post, %error, "link preview refused; answering no card");
-    Ok(None)
+    async fn no_card(
+        &self,
+        post: Uuid,
+        refused: ResilienceError<ReqwestError>,
+    ) -> Result<Option<String>, ResilienceError<ReqwestError>> {
+        let error = nest_rs::core::error_message(&refused);
+        tracing::warn!(target: crate::posts::TARGET, %post, %error, "link preview refused; answering no card");
+        Ok(None)
+    }
 }
 ```
 
@@ -232,15 +233,14 @@ a bulkhead of one with a wait, pages failing in turn are the import's one failur
   mapping every failure to one status classes them alike; one handing its cause's
   problem on leaves the class beneath. A call run by hand, and a method generic over
   an error it bounds by no `ToProblem`, read the chain alone: decorate the method,
-  bound the error, or carry a `Problem`. An anyhow error boxed by `.into()` hides
-  its chain: `nest_rs::core::boxed_error` keeps it. Nothing beneath
+  bound the error, or carry a `Problem`. An anyhow error boxed by `.into()` hides its
+  chain: `nest_rs::core::boxed_error` keeps it. Nothing beneath
   `ServiceError::internal_because`'s cause is read, nor an inner `Unsettled`. A
   refusal outside the chain, or only its `Problem`, is a `503`.
-- **`#[error(transparent)]` hides a status or a `Problem` it wraps**, a refusal
-  still read through it. Over `reqwest_middleware::Error` it hands out what a
-  middleware's own failure holds, so a token fetch's `401` reads as an answer. Name the error as the
-  `#[source]`. Answer `ReqwestError`, never `reqwest_middleware::Error`: its own
-  status goes unread, and an edge answers its middleware's own problem.
+- **`#[error(transparent)]` hides a status or a `Problem` it wraps**, a refusal still
+  read through it, and over `reqwest_middleware::Error` the boundary beneath it, so a
+  token fetch's `401` reads as an answer: name the error as the `#[source]`. Answer
+  `ReqwestError`, never `reqwest_middleware::Error`, whose own status goes unread.
 - **reqwest's `error_for_status()` drops the `Retry-After`** of a `429` or a
   `503`, sent again on the backoff, and answers a status past `599` as a
   success; `ReqwestError::for_status` keeps the one and fails on the other.

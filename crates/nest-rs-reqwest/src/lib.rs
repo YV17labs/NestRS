@@ -63,7 +63,6 @@ pub use middleware::ReqwestMiddleware;
 #[doc(hidden)]
 pub mod __private {
     pub use crate::delay_seconds::delay_seconds;
-    pub use crate::error::__private::refusal;
     pub use crate::retry_after::{asked, retry_after};
     pub use crate::traced::{Resent, Traced, traced};
 }

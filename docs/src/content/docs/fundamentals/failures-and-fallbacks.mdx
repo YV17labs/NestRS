@@ -30,7 +30,7 @@ impl PostsService {
 An `Err` is read nearest first, and the first link that says a class decides. Its
 own `ToProblem` comes first, then a `nest_rs::core::Problem` in its chain, then,
 under the `reqwest` feature, the status of a `nest_rs::reqwest::ReqwestError` or a
-`reqwest::Error` there. An I/O error reads as the error it holds. Under that
+`reqwest::Error` there, inside an I/O error too, which hides any other. Under that
 feature, a failure of the client's middlewares is a boundary,
 `reqwest_middleware::Error` or a `ReqwestError` made of one: beneath it only a
 policy's refusal is read, since a status or a problem there may be another

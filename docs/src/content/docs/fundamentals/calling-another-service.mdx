@@ -66,7 +66,9 @@ builds from reqwest's error and reqwest-middleware's; built from the latter it
 says no status, since one there may be another request's.
 `ReqwestError::for_status(response)` makes one of an answer whose status is a
 client's or a server's error, keeping the `Retry-After` a `429` or a `503`
-asks, which reqwest's `error_for_status()` drops.
+asks, which reqwest's `error_for_status()` drops. A resilience policy reads that
+wait; no `Problem` holds it, so a queue job failing with the error waits its
+queue's own backoff.
 
 It holds no URL past its origin, no reason phrase and no word the dependency
 wrote but what a middleware's own sentence quotes, in its `Display` as in its

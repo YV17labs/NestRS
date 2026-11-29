@@ -34,8 +34,9 @@ use reqwest::{Response, StatusCode};
 /// cut to its origin and each status reqwest says, in its sentence or its
 /// `Debug`, by its code — so every reader of its chain, a line, a `{:?}`, a
 /// report, says the same. A value another middleware's sentence quotes that is
-/// no URL and no status's phrase is said as it reads, but after a status
-/// reqwest's sentence says with its phrase, where nothing more is said.
+/// no URL and no status's phrase is said as it reads — a URL written in parts,
+/// as a request's `{:?}` prints one, among them — but after a status reqwest's
+/// sentence says with its phrase, where nothing more is said.
 ///
 /// It answers every edge opaquely through [`ToProblem`], the server's own
 /// failure, but for a resilience policy's refusal its request met — its

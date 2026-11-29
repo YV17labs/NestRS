@@ -2304,8 +2304,11 @@ anyone.
   first: the problem the error says of itself through its own `ToProblem`, then
   a `Problem` in its chain, then, under the `reqwest` feature, the status of a
   reqwest error in it — a `ReqwestError` or `reqwest::Error` — the first that
-  says one deciding; an I/O error is read as the error it holds, its `source()`
-  skipping it too, as `SafeLink` reads one; nothing is read beneath an
+  says one deciding; an I/O error is read as core's chain readers read it, the
+  error it holds hidden, but for a reqwest error, read as the link beneath it,
+  as `SafeLink` reads one (a build reading any error it held answered a
+  `Problem` there through `ToProblem` that every other reading of the error
+  missed, refused by the twenty-first review); nothing is read beneath an
   `OpaqueCause`, which hands what it keeps for the operator out said. Under that
   feature, beneath a failure of the client's middlewares —
   `reqwest_middleware::Error`, whose `source()` skips the error it holds, and
@@ -2324,13 +2327,17 @@ anyone.
   its answer: counted in neither direction, sent once, no fallback in its place;
   an `Err` saying no class is a failure, the net nothing unread slips through. A
   timeout and a panic are unchanged. Written, `retry_if`, `record_if` and
-  `fallback_if` decide their axis alone. The six are one table
+  `fallback_if` decide their axis alone, each handed to the judging by its
+  builder method, every value that is no closure first, as rustc checks a
+  call's arguments: a chain in the keys' order typed a closure before a path
+  written for a later key fixed the error it reads, and refused with `E0282` a
+  method main compiled (the twenty-first review; the hygiene witness
+  `opaque_fixed_by_a_later_path`). The six are one table
   (`class::transient`), which the middleware reads a response's status by, and a
   test passes every status from `100` to `599` through both paths. The reading
   is made on an `Err` alone, once, with the wait it asks, in the walk
-  `verdict::asked` made before: nothing is read on a call that answers, and one
-  answering under no fallback compiles to the instructions it did before; under
-  a fallback, measured below.
+  `verdict::asked` made before: nothing is read on a call that answers, which
+  reads no slower, measured below.
 - **The wait is the first one said**, in that order: the error's own
   `ToProblem`, then the chain's, a `ReqwestError`'s included. A written
   `retry_if` sending an `Err` again waits it too.
@@ -2384,8 +2391,9 @@ anyone.
   `let answered = call; tie; answered` — were a build of the first review's,
   refused by the bench: correct, but the answer was copied once more on every
   call in the loop `resilient_idempotent` runs. The method's tail is the awaited
-  call it was, and the release build's loops of a call answering compile to the
-  instructions they did, but under a fallback. The arms are inherent methods,
+  call it was, at the third review the release build's loops of a call
+  answering compiled to the instructions they did, and the final bench reads
+  them no slower (below). The arms are inherent methods,
   the second reached through `Deref`: arms a trait carries need its import in
   the expansion, whose `#[allow]` of `unused_imports` a crate forbidding the
   lint refuses with `E0453` — the expansion before it wrote no `#[allow]`.
@@ -2630,7 +2638,8 @@ anyone.
   `Debug`, as `error_message` says any error: the cut reads URLs, and a status
   in reqwest's sentence or its `Debug`, alone — but after a status reqwest's
   sentence says with its phrase, where nothing is said: the phrase may end
-  anywhere.
+  anywhere. A URL written in parts, with no `://` — `url::Url`'s `Debug`,
+  which reqwest's `Request` prints beside its headers — is such a value.
 - **A status outside the six is the dependency's answer, an outage it says
   included**: a `401` or a `403` every call meets once the app's own key is
   revoked, a `501`, a `505`, a `507`, and a proxy's own `520` to `524` while the
@@ -2668,33 +2677,30 @@ anyone.
   handing on only the `Problem` it answers says a `503`, which a key left out
   reads as the dependency failing, as every `Err` was before. Holding the
   refusal as the `#[source]` keeps its mark.
-- **Under a fallback a call answering is a few nanoseconds slower**, measured
-  below: its loop's code moved around the class read its error path adds. The
-  ask wanted nothing added to a call that succeeds; a fallback named is the one
-  case it is not met, and closing it is that loop compiling to the
-  instructions it did.
 
 **Measured**, release, `benches/policy.rs` unchanged, A/B in the dev container
 — the code before this entry (`27503064e`) against this entry as committed
 (`6b3822bc0`, the commits after it changing no code a call runs) — two runs
 each, alternated, nanoseconds per call as the mean of each run's median. A call
 that answers is no slower: `run/bare` 46.0 → 44.2, `resilient/bare` 47.4 →
-46.1, `resilient_idempotent/rate` 67.1 → 66.2, every success figure at or below
-main's, the lower ones the layout's, no gain this entry claims. Under a
-fallback, `judged/bare/ok_under_fallback` 52.5 → 51.5 and
-`judged/breaker/ok_under_fallback` 63.2 → 63.7. A call failing pays its class
+46.1, `resilient_idempotent/rate` 67.1 → 66.2, every figure of a call
+answering under no fallback at or below main's, the lower ones the layout's, no
+gain this entry claims. Under a fallback, `judged/bare/ok_under_fallback` 52.5 →
+51.5 and `judged/breaker/ok_under_fallback` 63.2 → 63.7, within the runs'
+spread (63.3 and 63.1 against 62.9 and 64.4). A call failing pays its class
 read, `judged/bare/err_by_default` 47.2 → 68.3. A run its policy refuses,
 `refused/run/no_subscription` 62.8 → 61.0 and `refused/run/subscription` 74.7
 → 73.0.
 
 Each test below was seen failing under the one mutation of the code it holds
-(fifty-seven, run one at a time, a probe typed early refused by the hygiene
+(sixty-one, run one at a time, a probe typed early refused by the hygiene
 witnesses' `E0277`, and the `#[resilient]` example's doctest seen failing under
 an answer counted as a failure): a mutation removing the explicit stop at an
 `OpaqueCause` failed nothing, the cause beneath it being handed out said, so the
 stop was dead and went. Held by `src/class.rs`'s unit tests (the table, the
 order, the refusal read first, nothing read beneath an opaque cause, an I/O
-error read as the error it holds, a misordered client's refusal no class, nor
+error hiding the error it holds but a reqwest one, a misordered client's
+refusal no class, nor
 a refusal that is the middleware's own failure, an inner timeout inside a
 `ReqwestError` a failure,
 reqwest's links, a class read through a pointer and an anyhow error, beneath a
@@ -2729,7 +2735,8 @@ policy.rs's
 `a_fallback_left_unfiltered_answers_an_inner_refusal_counted_nowhere`, the macro
 crate's `the_probe_is_asked_in_a_closure_rustc_types_last`, the hygiene
 witnesses `opaque_inferred_unsaid`, `opaque_fixed_by_its_fallback`,
-`opaque_fixed_by_its_filter`, `opaque_fixed_by_its_key`, `opaque_once` and
+`opaque_fixed_by_its_filter`, `opaque_fixed_by_its_key`,
+`opaque_fixed_by_a_later_path`, `opaque_once` and
 `opaque_once_cancellable`, `label_or_not` and `label_or_not_filtered`, an
 `impl Trait` answered under a fallback, and `unused_imports` forbidden on every
 form, the `#[resilient]` re-export's example, nest-rs-reqwest's `error.rs` tests
@@ -2747,4 +2754,4 @@ and core's `a_marked_problem_is_read_and_said_as_the_problem_it_holds` and
 `told.rs` tests, moved with the cut from the resilience crate's `told.rs`, and
 error.rs's `beneath_a_middlewares_failure_only_a_refusal_is_answered`, an I/O
 error holding the middleware's failure included, and
-`a_problem_an_io_error_holds_is_answered_as_its_class_reads_it`.
+`a_problem_an_io_error_holds_is_read_as_cores_chain_search_reads_it`.

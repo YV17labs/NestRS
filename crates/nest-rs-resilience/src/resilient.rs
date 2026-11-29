@@ -331,9 +331,9 @@ impl<E: ToProblem> OwnProblem<E> for OwnProblemRead<E> {
 
 /// An error whose type tells nothing of itself — one that is no `ToProblem`, or
 /// one a generic method bounds by none — read through its chain alone.
-pub struct OwnProblemNone;
+pub struct OwnProblemUnread;
 
-impl<E> OwnProblem<E> for OwnProblemNone {
+impl<E> OwnProblem<E> for OwnProblemUnread {
     fn of(_: &E) -> Option<Problem> {
         None
     }
@@ -415,8 +415,8 @@ impl<R, S> Copy for ProblemProbeFallback<R, S> {}
 impl<R, S> ProblemProbeFallback<R, S> {
     /// An error that is no `ToProblem`, or none its method can prove one, read
     /// through its chain alone.
-    pub const fn __nestrs_own_problem(&self) -> OwnProblemNone {
-        OwnProblemNone
+    pub const fn __nestrs_own_problem(&self) -> OwnProblemUnread {
+        OwnProblemUnread
     }
 }
 
@@ -816,7 +816,7 @@ where
 /// handed last typed after the fallback's, which rustc types first: it ties the
 /// method's probe, and is never called.
 #[inline]
-pub fn tied<F, T: FnOnce()>(answered: F, _tie: T) -> F {
+pub fn tied<F, Tie: FnOnce()>(answered: F, _tie: Tie) -> F {
     answered
 }
 
@@ -833,12 +833,12 @@ pub fn attempt<R: ResilientAnswer>() -> R::Attempt {
 /// last takes is tied: a closure never called, which rustc types after `call`,
 /// so an error the body infers is known there. The body reads no token, so
 /// none is made.
-pub fn run<R, I, J, C, F, S, T>(
+pub fn run<R, I, J, C, F, S, Tie>(
     policy: &ResiliencePolicy<I>,
     method: &'static ResilientMethod,
     judging: J,
     call: C,
-    _tie: T,
+    _tie: Tie,
 ) -> impl Future<Output = R>
 where
     R: ResilientAnswer,
@@ -848,19 +848,19 @@ where
     C: FnOnce() -> F,
     F: Future<Output = R::Attempt>,
     S: OwnProblem<R::Err>,
-    T: FnOnce(ProblemProbe<R, S>),
+    Tie: FnOnce(ProblemProbe<R, S>),
 {
     let judging = Probed::<J, S>::new(judging);
     policy.run_once::<R, _, Uncancelled, C>(Some(method), judging, call)
 }
 
 /// [`run`], its body handed the attempt's token, which its `cancel` names.
-pub fn run_cancellable<R, I, J, C, F, S, T>(
+pub fn run_cancellable<R, I, J, C, F, S, Tie>(
     policy: &ResiliencePolicy<I>,
     method: &'static ResilientMethod,
     judging: J,
     call: C,
-    _tie: T,
+    _tie: Tie,
 ) -> impl Future<Output = R>
 where
     R: ResilientAnswer,
@@ -870,7 +870,7 @@ where
     C: FnOnce(CancellationToken) -> F,
     F: Future<Output = R::Attempt>,
     S: OwnProblem<R::Err>,
-    T: FnOnce(ProblemProbe<R, S>),
+    Tie: FnOnce(ProblemProbe<R, S>),
 {
     let judging = Probed::<J, S>::new(judging);
     policy.run_once::<R, _, Cancellable, C>(Some(method), judging, call)
@@ -882,12 +882,12 @@ where
 /// tied, as [`run`] ties it. The body reads no token, so none is made.
 // An `async fn`, holding its closure of borrows twice (rust-lang/rust#62958), so that
 // rustc's error for a future not `Send` points at the `idempotent` it is spanned at.
-pub async fn run_idempotent<R, I, J, C, F, S, T>(
+pub async fn run_idempotent<R, I, J, C, F, S, Tie>(
     policy: &ResiliencePolicy<I>,
     method: &'static ResilientMethod,
     judging: J,
     mut call: C,
-    _tie: T,
+    _tie: Tie,
 ) -> R
 where
     R: ResilientAnswer,
@@ -897,7 +897,7 @@ where
     C: FnMut() -> F,
     F: Future<Output = R::Attempt>,
     S: OwnProblem<R::Err>,
-    T: FnOnce(ProblemProbe<R, S>),
+    Tie: FnOnce(ProblemProbe<R, S>),
 {
     let judging = Probed::<J, S>::new(judging);
     policy
@@ -908,12 +908,12 @@ where
 /// [`run_idempotent`], each attempt of its body handed its own token, which
 /// its `cancel` names.
 // An `async fn` for the reason `run_idempotent` is one.
-pub async fn run_idempotent_cancellable<R, I, J, C, F, S, T>(
+pub async fn run_idempotent_cancellable<R, I, J, C, F, S, Tie>(
     policy: &ResiliencePolicy<I>,
     method: &'static ResilientMethod,
     judging: J,
     mut call: C,
-    _tie: T,
+    _tie: Tie,
 ) -> R
 where
     R: ResilientAnswer,
@@ -923,7 +923,7 @@ where
     C: FnMut(CancellationToken) -> F,
     F: Future<Output = R::Attempt>,
     S: OwnProblem<R::Err>,
-    T: FnOnce(ProblemProbe<R, S>),
+    Tie: FnOnce(ProblemProbe<R, S>),
 {
     let judging = Probed::<J, S>::new(judging);
     policy
@@ -1149,7 +1149,7 @@ mod tests {
 
     /// The tie a run is handed of an error whose type says nothing of itself:
     /// the carrier's `Quote` is no `ToProblem`, as the probe reads it.
-    fn unsaid<R>() -> impl FnOnce(ProblemProbe<R, OwnProblemNone>) {
+    fn unsaid<R>() -> impl FnOnce(ProblemProbe<R, OwnProblemUnread>) {
         |_| ()
     }
 

@@ -47,17 +47,18 @@ use crate::error_message;
 /// told `ReasonPhrase(..)`, and the chain after it as it is, but for one that
 /// does not close, where the chain ends.
 ///
-/// Not caught: a URL holding a whitespace, a control character, a double
-/// quote or an angle bracket unencoded — it is read as ending there, so a
-/// userinfo holding one is told as a host before it and as the sentence's
-/// after it; an address with no `://` — a URI with no authority (`mailto:`),
-/// a reference with no scheme (`//host/path`), a bare `user@host`, a path or a
-/// query quoted alone; and a value an error quotes that is no URL and no
-/// status's phrase — what a cause beneath a sentence handed on says of its
-/// own, which only an error naming its client's as its source — bare, behind
-/// an `Arc` or a `Box`, or inside the I/O error a reader over a body makes of
-/// it — leaves to that client's `SafeLink`. The line an edge files for an
-/// error an app returns is [`error_message`](fn@error_message)'s to say.
+/// Not caught: a URL holding a whitespace, a control character, a double quote
+/// or an angle bracket unencoded — it is read as ending there, so a userinfo
+/// holding one is told as a host before it and as the sentence's after it; an
+/// address with no `://` — a URI with no authority (`mailto:`), a reference
+/// with no scheme (`//host/path`), a bare `user@host`, a path or a query quoted
+/// alone, a URL written in parts — `url::Url`'s `Debug`, which a request's
+/// `{:?}` prints beside its headers; and a value an error quotes that is no URL
+/// and no status's phrase — what a cause beneath a sentence handed on says of
+/// its own, which only an error naming its client's as its source — bare,
+/// behind an `Arc` or a `Box`, or inside the I/O error a reader over a body
+/// makes of it — leaves to that client's `SafeLink`. The line an edge files for
+/// an error an app returns is [`error_message`](fn@error_message)'s to say.
 pub fn told(error: &(dyn Error + 'static)) -> String {
     let chain = error_message(error);
     let chain = ended_at_a_status(&chain).unwrap_or(chain);

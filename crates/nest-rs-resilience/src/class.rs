@@ -4,9 +4,10 @@
 //!
 //! The class is read nearest first: the problem the error says of itself
 //! through its own `ToProblem`, where a decorated method's type tells it, then
-//! each link of its chain — the error an I/O error holds read in its place, and
-//! none beneath an opaque cause, which hands what it keeps for the operator out
-//! said — a `Problem` by its status, and under the `reqwest` feature a
+//! each link of its chain as core's chain readers find it — an I/O error hiding
+//! the error it holds but a reqwest error, read in its place as reqwest's
+//! `SafeLink` reads one, and none beneath an opaque cause, which hands what it
+//! keeps for the operator out said — a `Problem` by its status, and under the `reqwest` feature a
 //! `ReqwestError` and a reqwest error by theirs — the first that says one
 //! deciding. Under that feature, beneath the failure of a client's middlewares
 //! — reqwest-middleware's error, and the cause a `ReqwestError` holds of one —
@@ -31,8 +32,8 @@ use crate::error::Unsent;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Class {
     /// The dependency failed in a way a retry may cure: a status [`transient`]
-    /// names — the `503` of a policy's attempt given up at its bound among
-    /// them, its dependency having been slow.
+    /// names — the `503` of an inner policy's timeout among them, its
+    /// dependency slow or its unit out of time.
     Transient,
     /// The dependency answered, and another attempt would answer it again: any
     /// other status.
@@ -135,8 +136,7 @@ fn step<'e>(link: &'e (dyn Error + 'static)) -> Step<'e> {
         };
         return (Some(class), waited(problem), link.source());
     }
-    // An I/O error's `source()` is the held error's own: the link is the error it holds.
-    if let Some(held) = link_as::<std::io::Error>(link).and_then(std::io::Error::get_ref) {
+    if let Some(held) = held_reqwest(link) {
         return (None, None, Some(held));
     }
     #[cfg(feature = "reqwest")]
@@ -144,6 +144,30 @@ fn step<'e>(link: &'e (dyn Error + 'static)) -> Step<'e> {
         return stepped;
     }
     (None, None, link.source())
+}
+
+/// The reqwest error an I/O error `link` holds — reqwest's own, a
+/// `ReqwestError`, reqwest-middleware's — read as the link beneath it, as a
+/// reader over a body's stream makes of one and reqwest's `SafeLink` reads it:
+/// the I/O error's `source()` is the held error's own. Any other error it holds
+/// stays hidden, as core's chain readers find it.
+#[cfg(feature = "reqwest")]
+pub(crate) fn held_reqwest<'e>(
+    link: &'e (dyn Error + 'static),
+) -> Option<&'e (dyn Error + 'static)> {
+    let held: &(dyn Error + 'static) = link_as::<std::io::Error>(link)?.get_ref()?;
+    let reqwest = link_as::<nest_rs_reqwest::ReqwestError>(held).is_some()
+        || link_as::<reqwest::Error>(held).is_some()
+        || link_as::<reqwest_middleware::Error>(held).is_some();
+    reqwest.then_some(held)
+}
+
+/// No reqwest error to read inside an I/O error without the `reqwest` feature.
+#[cfg(not(feature = "reqwest"))]
+pub(crate) const fn held_reqwest<'e>(
+    _: &'e (dyn Error + 'static),
+) -> Option<&'e (dyn Error + 'static)> {
+    None
 }
 
 /// A link's class, its wait, and the link beneath it.
@@ -321,22 +345,23 @@ mod tests {
         );
     }
 
-    /// An I/O error holding another is read as the error it holds, which its
-    /// `source()` skips: a status, a wait, a refusal unsent; one holding none
-    /// says nothing.
+    /// An I/O error hides the error it holds, as core's chain readers find it —
+    /// its `source()` is that error's own — so a problem it holds says no class
+    /// and no wait, as no edge answers it, while a refusal beneath the error it
+    /// holds is read; one holding none says nothing. A reqwest error it holds is
+    /// read in its place (`a_reqwest_error_is_read_by_its_status_through_…`).
     #[test]
-    fn an_io_error_is_read_as_the_error_it_holds() {
+    fn an_io_error_hides_the_error_it_holds_as_cores_readers_find_it() {
         let held = |cause: Box<dyn Error + Send + Sync>| holding(std::io::Error::other(cause));
+        let hidden = held(Box::new(problem(429).with_retry_after(5)));
+        assert_eq!(read(&hidden, None), Reading::default());
         assert_eq!(
-            read(&held(Box::new(problem(404))), None).class,
-            Some(Class::Answer)
+            nest_rs_core::__private::find_in_chain::<Problem>(&hidden),
+            None
         );
         assert_eq!(
-            read(&held(Box::new(problem(429).with_retry_after(5))), None),
-            Reading {
-                class: Some(Class::Transient),
-                asked: Some(Duration::from_secs(5)),
-            }
+            read(&held(Box::new(problem(404))), None),
+            Reading::default()
         );
         assert_eq!(
             read(&held(Box::new(unsent())), None).class,
@@ -458,6 +483,10 @@ mod tests {
         assert_eq!(read(&kept, None).class, Some(Class::Answer));
         let wrapped = Wrapping(anyhow::Error::new(ReqwestError::from(status(503))));
         assert_eq!(read(&wrapped, None).class, Some(Class::Transient));
+        let streamed = holding(std::io::Error::other(status(404)));
+        assert_eq!(read(&streamed, None).class, Some(Class::Answer));
+        let streamed = holding(std::io::Error::other(ReqwestError::from(status(503))));
+        assert_eq!(read(&streamed, None).class, Some(Class::Transient));
 
         let refused = || {
             reqwest_middleware::Error::middleware(ResilienceError::<Infallible>::refused(

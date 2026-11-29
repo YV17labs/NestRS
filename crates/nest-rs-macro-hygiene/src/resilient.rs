@@ -426,6 +426,18 @@ impl HygieneResilientShipments {
         Ok(stocked(&parcel)?)
     }
 
+    #[resilient(
+        carrier,
+        idempotent,
+        retry_if = |error| error.busy(),
+        record_if = HygieneCarrierDown::busy
+    )]
+    pub async fn opaque_fixed_by_a_later_path(
+        &self,
+    ) -> Result<u32, ResilienceError<impl std::error::Error + use<>>> {
+        Ok(1)
+    }
+
     #[resilient(carrier, idempotent, retry_if = |_error: &HygieneDepotFailed| true)]
     pub async fn opaque_fixed_by_its_key(
         &self,

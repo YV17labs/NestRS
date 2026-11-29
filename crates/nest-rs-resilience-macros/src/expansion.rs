@@ -298,16 +298,20 @@ pub(crate) fn expand(
     let block = body(&mut method, &answer, at, owned, bound);
     let named = quote_spanned!(at=> ::core::marker::PhantomData::<#answer>);
     // A key left out is no value: `retry_if` and `record_if` read the class its `Err`
-    // carries, and `retry_ok_if` sends no `Ok` again.
-    let keys = [
+    // carries, and `retry_ok_if` sends no `Ok` again. Every value that is no closure
+    // goes first, as rustc checks a call's arguments, so a path written for a later
+    // key fixes the error an earlier key's closure reads.
+    let (closures, others): (Vec<_>, Vec<_>) = [
         (RETRY_IF, plan.retry_if),
         (RETRY_OK_IF, plan.retry_ok_if),
         (RECORD_IF, plan.record_if),
     ]
     .into_iter()
-    .filter_map(|(key, value)| {
+    .filter_map(|(key, value)| Some((key, value?)))
+    .partition(|&(_, value)| is_closure(value));
+    let keys = others.into_iter().chain(closures).map(|(key, value)| {
         let key = Ident::new(key, Span::call_site());
-        value.map(|value| quote!(.#key(#value)))
+        quote!(.#key(#value))
     });
     // At the answer: an answer the decorator refuses is refused there once, its
     // `Ok` and `Err` the judging names unread.
@@ -474,6 +478,17 @@ fn respanned(tokens: TokenStream, span: Span) -> TokenStream {
             }
         })
         .collect()
+}
+
+/// Whether rustc checks `value` as a closure argument, after every other: a
+/// closure, or one in parentheses or a macro's invisible group.
+fn is_closure(value: &Expr) -> bool {
+    match value {
+        Expr::Closure(_) => true,
+        Expr::Paren(inner) => is_closure(&inner.expr),
+        Expr::Group(inner) => is_closure(&inner.expr),
+        _ => false,
+    }
 }
 
 #[cfg(test)]
@@ -716,9 +731,10 @@ mod tests {
     }
 
     /// Each predicate key the method writes hands its value to the judging as
-    /// written, a path or a closure, through the key's own method, in one
-    /// order whatever the list's; a key left out hands nothing, the judging
-    /// reading the class an `Err` carries in its place.
+    /// written, a path or a closure, through the key's own method: every value
+    /// that is no closure first, as rustc checks a call's arguments, then the
+    /// closures, each in one order whatever the list's; a key left out hands
+    /// nothing, the judging reading the class an `Err` carries in its place.
     #[test]
     fn a_predicate_is_handed_to_the_judging_as_written_and_one_left_out_hands_nothing() {
         let item = quote! {
@@ -747,9 +763,22 @@ mod tests {
                 retry_if = |error| matches!(error, Down::Busy | Down::Away)
             )),
             format!(
-                "{named} . retry_if (| error | matches ! (error , Down :: Busy | Down :: Away)) . \
-                 retry_ok_if (| quote : & Quote | quote . pending (1 , 2)) . record_if (Down :: \
-                 counts)"
+                "{named} . record_if (Down :: counts) . retry_if (| error | matches ! (error , \
+                 Down :: Busy | Down :: Away)) . retry_ok_if (| quote : & Quote | quote . \
+                 pending (1 , 2))"
+            )
+        );
+        assert_eq!(
+            judged(quote!(
+                carrier,
+                idempotent,
+                retry_ok_if = Quote::pending_now,
+                retry_if = (|error| matches!(error, Down::Busy)),
+                record_if = Down::counts
+            )),
+            format!(
+                "{named} . retry_ok_if (Quote :: pending_now) . record_if (Down :: counts) . \
+                 retry_if ((| error | matches ! (error , Down :: Busy)))"
             )
         );
     }

@@ -99,10 +99,11 @@ pub(crate) const PANICKED: &str = "the call panicked";
 pub enum ResilienceError<E> {
     /// The call answered its own error on its last attempt. Every edge answers
     /// it as the error's own [`to_problem`](ToProblem::to_problem) says, else
-    /// by a problem its chain carries — under the `reqwest` feature, beneath a
-    /// failure of the client's middlewares a policy's refusal alone, where the
-    /// error is `ToProblem` — opaquely when neither does: a partner's answer that did not decode is the
-    /// server's failure on every edge, its chain filed.
+    /// by a problem its chain carries, opaquely when neither does: a partner's
+    /// answer that did not decode is the server's failure on every edge, its
+    /// chain filed. Where the error is `ToProblem`, that chain is read under
+    /// the `reqwest` feature with a boundary: beneath a failure of the client's
+    /// middlewares, a policy's refusal alone.
     Failed(E),
     /// The policy answered in place of the call: its last attempt given up at
     /// its bound, or the call refused unsent. Passed on in the `Err` of a
@@ -290,8 +291,9 @@ impl<E> ResilienceError<E> {
 /// nothing (`crate::class`).
 pub(crate) enum Unsent {}
 
-/// The mark of a refusal's problem whose attempt its policy gave up at its
-/// bound: read as the `503` it is, a failure.
+/// The mark of a timeout's refusal — an attempt its policy gave up at its
+/// bound, or a call its unit had no time left to send: read as the `503` it
+/// is, a failure.
 enum GivenUp {}
 
 impl<E> fmt::Display for ResilienceError<E> {
@@ -393,11 +395,12 @@ impl<E: ToProblem> ToProblem for ResilienceError<E> {
 }
 
 /// The problem `error`'s chain carries, as an edge finds one and as the class
-/// reads it, an I/O error read as the error it holds — but, under the `reqwest`
-/// feature, beneath a failure of a client's middlewares, where the refusal of a
-/// policy on that client is the one problem answered: one a middleware's own
-/// failure holds — a token fetch's `401` — is the server's outbound failure,
-/// never its client's, and no class of the dependency's.
+/// reads it, an I/O error hiding the error it holds but a reqwest error — but,
+/// under the `reqwest` feature, beneath a failure of a client's middlewares,
+/// where the refusal of a policy on that client is the one problem answered:
+/// one a middleware's own failure holds — a token fetch's `401` — is the
+/// server's outbound failure, never its client's, and no class of the
+/// dependency's.
 fn carried_problem<'e>(error: &'e (dyn Error + 'static)) -> Option<&'e Problem> {
     use nest_rs_core::__private::{OpaqueCause, link_as};
 
@@ -412,11 +415,7 @@ fn carried_problem<'e>(error: &'e (dyn Error + 'static)) -> Option<&'e Problem> 
         }
         link = match link_as::<OpaqueCause>(current) {
             Some(_) => None,
-            // An I/O error's `source()` is the held error's own: the link is the error it holds.
-            None => match link_as::<std::io::Error>(current).and_then(std::io::Error::get_ref) {
-                Some(held) => Some(held),
-                None => current.source(),
-            },
+            None => crate::class::held_reqwest(current).or_else(|| current.source()),
         };
     }
     None
@@ -781,19 +780,22 @@ mod tests {
         }
     }
 
-    /// A problem an I/O error holds is answered as the class reads it, under
-    /// any feature: the I/O error's `source()` skips the error it holds.
+    /// A problem an I/O error holds is answered as core's chain search, which
+    /// every other edge's reading of the error makes, answers it — not at all,
+    /// the I/O error's `source()` skipping the error it holds — and says no
+    /// class, so the policy and the client read one error alike.
     #[test]
-    fn a_problem_an_io_error_holds_is_answered_as_its_class_reads_it() {
+    fn a_problem_an_io_error_holds_is_read_as_cores_chain_search_reads_it() {
         let held = std::io::Error::other(Problem::new(404, code::NOT_FOUND));
         let failed = ResilienceError::Failed(Streamed(held));
-        let answered = failed
-            .to_problem()
-            .expect("the problem the I/O error holds");
-        assert_eq!((answered.status(), answered.code()), (404, code::NOT_FOUND));
+        assert_eq!(failed.to_problem(), None);
         assert_eq!(
-            crate::class::read(&failed, None).class,
-            Some(crate::class::Class::Answer)
+            nest_rs_core::__private::find_in_chain::<Problem>(&failed),
+            None
+        );
+        assert_eq!(
+            crate::class::read(&failed, None),
+            crate::class::Reading::default()
         );
     }
 

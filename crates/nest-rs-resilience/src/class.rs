@@ -72,29 +72,20 @@ impl Reading {
     }
 }
 
-/// What an answer of `status` failed on when a retry may cure it — `408`,
+/// Whether an answer of `status` failed in a way a retry may cure — `408`,
 /// `429`, `500`, `502`, `503` or `504`, and a status past `599`, which RFC 9110
-/// §15 calls invalid and has a client process as a server's error — its code,
-/// the one value of the answer a line says, a status past `599` said as one;
-/// `None` for any other status, the dependency's answer.
-pub(crate) const fn transient(status: u16) -> Option<&'static str> {
-    match status {
-        600.. => Some("the dependency answered a status past 599"),
-        408 => Some("the dependency answered 408"),
-        429 => Some("the dependency answered 429"),
-        500 => Some("the dependency answered 500"),
-        502 => Some("the dependency answered 502"),
-        503 => Some("the dependency answered 503"),
-        504 => Some("the dependency answered 504"),
-        _ => None,
-    }
+/// §15 calls invalid and has a client process as a server's error; any other
+/// status is the dependency's answer.
+pub(crate) const fn transient(status: u16) -> bool {
+    matches!(status, 408 | 429 | 500 | 502 | 503 | 504 | 600..)
 }
 
 /// The class `status` says.
 const fn of_status(status: u16) -> Class {
-    match transient(status) {
-        Some(_) => Class::Transient,
-        None => Class::Answer,
+    if transient(status) {
+        Class::Transient
+    } else {
+        Class::Answer
     }
 }
 
@@ -152,13 +143,17 @@ fn step<'e>(link: &'e (dyn Error + 'static)) -> Step<'e> {
 /// The reqwest error an I/O error `link` holds — reqwest's own, a
 /// `ReqwestError`, reqwest-middleware's — read as the link beneath it, as a
 /// reader over a body's stream makes of one and reqwest's `SafeLink` reads it:
-/// the I/O error's `source()` is the held error's own. Any other error it holds
-/// stays hidden, as core's chain readers find it.
+/// the I/O error's `source()` is the held error's own. An I/O error it holds is
+/// read through, at any depth. Any other error it holds stays hidden, as core's
+/// chain readers find it.
 #[cfg(feature = "reqwest")]
 pub(crate) fn held_reqwest<'e>(
     link: &'e (dyn Error + 'static),
 ) -> Option<&'e (dyn Error + 'static)> {
-    let held: &(dyn Error + 'static) = link_as::<std::io::Error>(link)?.get_ref()?;
+    let mut held: &(dyn Error + 'static) = link_as::<std::io::Error>(link)?.get_ref()?;
+    while let Some(inner) = link_as::<std::io::Error>(held).and_then(std::io::Error::get_ref) {
+        held = inner;
+    }
     let reqwest = link_as::<nest_rs_reqwest::ReqwestError>(held).is_some()
         || link_as::<reqwest::Error>(held).is_some()
         || link_as::<reqwest_middleware::Error>(held).is_some();
@@ -261,12 +256,9 @@ mod tests {
     /// `599`, read as a server's error as RFC 9110 has a client read one.
     #[test]
     fn a_retry_may_cure_408_429_500_502_503_and_504_alone() {
-        let cured: Vec<u16> = (100..=599)
-            .filter(|&status| transient(status).is_some())
-            .collect();
+        let cured: Vec<u16> = (100..=599).filter(|&status| transient(status)).collect();
         assert_eq!(cured, [408, 429, 500, 502, 503, 504]);
-        assert_eq!(transient(503), Some("the dependency answered 503"));
-        assert!((600..=999).all(|status| transient(status).is_some()));
+        assert!((600..=999).all(transient));
     }
 
     /// An `Err` saying nothing has no class, and stays a failure; an answer
@@ -503,6 +495,17 @@ mod tests {
         assert_eq!(read(&streamed, None).class, Some(Class::Answer));
         let streamed = holding(std::io::Error::other(ReqwestError::from(status(503))));
         assert_eq!(read(&streamed, None).class, Some(Class::Transient));
+        let rewrapped = |held: Box<dyn Error + Send + Sync>| {
+            holding(std::io::Error::other(std::io::Error::other(held)))
+        };
+        let streamed = rewrapped(Box::new(ReqwestError::from(status(404))));
+        assert_eq!(read(&streamed, None).class, Some(Class::Answer));
+        let streamed = rewrapped(Box::new(status(503)));
+        assert_eq!(read(&streamed, None).class, Some(Class::Transient));
+        assert_eq!(
+            read(&rewrapped(Box::new(problem(404))), None),
+            Reading::default()
+        );
 
         let refused = || {
             reqwest_middleware::Error::middleware(ResilienceError::<Infallible>::refused(

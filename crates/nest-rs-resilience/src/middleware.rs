@@ -61,8 +61,8 @@ const IDEMPOTENCY_KEY: HeaderName = HeaderName::from_static("idempotency-key");
 /// The line a retry files and the `warn` of the breaker such a failure opens
 /// say it as their `error`: a transport failure by reqwest's kind and what
 /// `nest-rs-reqwest` reads of the causes beneath it, never the URL it was sent
-/// to nor a word the dependency wrote, and a status by its code alone — one
-/// past `599` as one — never a header or a body. A
+/// to nor a word the dependency wrote, and a status by its code alone, as a
+/// `ReqwestError` says one, never a header or a body. A
 /// `429`'s or a `503`'s `Retry-After` is waited whole — in seconds, or an
 /// HTTP-date counted from the answer's own `Date` — and one past the policy's
 /// backoff ceiling ends the run with that answer. An answer the run sends
@@ -275,7 +275,10 @@ impl Reads<Answer> for Statuses {
 
     fn failure<'a>(&self, answer: &'a Result<Response>) -> Option<Failure<'a>> {
         match answer {
-            Ok(response) => class::transient(response.status().as_u16()).map(Failure::Said),
+            Ok(response) => {
+                let status = response.status().as_u16();
+                class::transient(status).then_some(Failure::Status(status))
+            }
             Err(error) => Some(Failure::Error(error)),
         }
     }
@@ -320,7 +323,7 @@ pub(crate) struct TracedOutside;
 /// failure as its chain, without the URL it was sent to, a status by its code.
 fn judged(answer: &Result<Response>) -> Verdict {
     match answer {
-        Ok(response) if class::transient(response.status().as_u16()).is_some() => Verdict::Failed {
+        Ok(response) if class::transient(response.status().as_u16()) => Verdict::Failed {
             asked: asked(response),
         },
         Ok(_) => Verdict::Succeeded,
@@ -359,11 +362,13 @@ mod tests {
         Ok(answer.body("").expect("an answer").into())
     }
 
-    /// Each status a retry may cure fails saying its code, a `429` and a `503`
-    /// alone asking the wait their `Retry-After` says; any other answer, a
-    /// client's error included, is the dependency's.
+    /// Each status a retry may cure fails saying its code, in the sentence a
+    /// `ReqwestError` says of it, a `429` and a `503` alone asking the wait
+    /// their `Retry-After` says; any other answer, a client's error included,
+    /// is the dependency's.
     #[test]
     fn a_status_a_retry_may_cure_fails_saying_its_code_and_any_other_is_an_answer() {
+        let past = |status| StatusCode::from_u16(status).expect("a status http takes");
         for (status, asks) in [
             (StatusCode::REQUEST_TIMEOUT, false),
             (StatusCode::TOO_MANY_REQUESTS, true),
@@ -371,6 +376,8 @@ mod tests {
             (StatusCode::BAD_GATEWAY, false),
             (StatusCode::SERVICE_UNAVAILABLE, true),
             (StatusCode::GATEWAY_TIMEOUT, false),
+            (past(600), false),
+            (past(999), false),
         ] {
             let answered = answer(status, Some("7"));
             assert_eq!(
@@ -387,6 +394,9 @@ mod tests {
                 said.as_deref(),
                 Some(format!("the dependency answered {}", status.as_str()).as_str()),
             );
+            let told = answer(status, None).expect("an answer");
+            let told = nest_rs_reqwest::ReqwestError::for_status(told).expect_err("an error");
+            assert_eq!(said.as_deref(), Some(told.to_string().as_str()), "{status}");
         }
         for status in [
             StatusCode::OK,

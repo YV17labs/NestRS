@@ -29,10 +29,9 @@ impl PostsService {
 
 An `Err` is read nearest first, and the first link that says a class decides. Its
 own `ToProblem` comes first, then a `nest_rs::core::Problem` in its chain. Under the
-`reqwest` feature comes the status of a `nest_rs::reqwest::ReqwestError` or a
-`reqwest::Error` there, inside an I/O error too, which hides any other. Under that
-feature, a failure of the client's middlewares is a boundary,
-`reqwest_middleware::Error` or a `ReqwestError` made of one. Beneath it only a
+`reqwest` feature comes the status of a `ReqwestError` or a `reqwest::Error` there,
+inside an I/O error too, which hides any other. Beneath a failure of the client's
+middlewares, `reqwest_middleware::Error` or a `ReqwestError` made of one, only a
 policy's refusal is read: a status or a problem there may be a token fetch's.
 
 | The `Err` carries | In the breaker | Sent again when `idempotent` | A fallback left unfiltered |
@@ -40,14 +39,14 @@ policy's refusal is read: a status or a problem there may be a token fetch's.
 | `408`, `429`, `500`, `502`, `503` or `504`, or a status past `599`, which RFC 9110 reads as a server's error | a failure | yes | answers |
 | any other status — a revoked key's `401`, a `501`, a proxy's `52x` — the dependency's answer | neither | no | does not answer |
 | no class | a failure | yes | answers |
-| another policy's refusal unsent — its run sent nothing — its client's included but [one for its middlewares' order](/fundamentals/resilience-middleware/) | neither | no | answers |
+| another policy's refusal unsent, made before that policy's run sent anything — the method's own client's included, but [one for its middlewares' order](/fundamentals/resilience-middleware/) | neither | no | answers |
 
 `page` answers its `404` as `Err(ResilienceError::Failed(error))`, read with
 `error.status()` ([the call's error](/fundamentals/calling-another-service/#the-error-of-a-call)).
 A refusal unsent is read before any status, its client still answered its `503`
 and `Retry-After`; an inner `TimedOut` stays a failure, its call out of time.
-A retry waits at least the first `Retry-After` the `Err` asks; one past
-`BACKOFF_CEILING_MS` ends the run. An `Err` not sent again ends it, a fallback answering as its `fallback_if`, or left out its class, says.
+A retry waits at least the first `Retry-After` the `Err` asks, its own before an
+inner refusal's; one past `BACKOFF_CEILING_MS` ends the run.
 
 **A key written decides its axis alone**: `retry_if` says which `Err` is sent
 again, `record_if` which one is a failure in the breaker, and the axis left out
@@ -226,16 +225,17 @@ a bulkhead of one with a wait, pages failing in turn are the import's one failur
   edge cuts the unit in, and the fallback is never asked. One that answers at once
   answers for the unit where no rollback is sent: outside a transaction, or after
   an attempt that sent no statement.
-- **An inner refusal a key written sends again** waits the first `Retry-After`
-  said, its error's own before the refusal's; one past `BACKOFF_CEILING_MS` ends the run.
-- **A class its type or its chain hides says nothing**, a failure. The error's own
-  `ToProblem` decides first: one mapping every failure to one status classes them
-  alike, one handing its cause's problem on leaves the class beneath. A call run by
-  hand, and a method generic over an error it bounds by no `ToProblem`, read the
-  chain alone: decorate the method, bound the error, or carry a `Problem`. An anyhow
-  error boxed by `.into()` hides its chain: `nest_rs::core::boxed_error` keeps it.
-  Nothing beneath `ServiceError::internal_because`'s cause is read, nor an inner
-  `Unsettled`. A refusal outside the chain, or only its `Problem`, is a `503`.
+- **A refusal unsent is read by its mark**: passed on after an attempt failed, it
+  counts nowhere around the method, whose breaker counted the failure; a retry its
+  policy refuses fails around it, even after attempts that only passed refusals on.
+- **A class its type or its chain hides says nothing**, a failure. A `ToProblem`
+  mapping every failure to one status classes them alike; one handing its cause's
+  problem on leaves the class beneath. A call run by hand, and a method generic over
+  an error it bounds by no `ToProblem`, read the chain alone: decorate the method,
+  bound the error, or carry a `Problem`. An anyhow error boxed by `.into()` hides
+  its chain: `nest_rs::core::boxed_error` keeps it. Nothing beneath
+  `ServiceError::internal_because`'s cause is read, nor an inner `Unsettled`. A
+  refusal outside the chain, or only its `Problem`, is a `503`.
 - **`#[error(transparent)]` hides a status or a `Problem` it wraps**, a refusal
   still read through it. Over `reqwest_middleware::Error` it hands out what a
   middleware's own failure holds, so a token fetch's `401` reads as an answer. Name the error as the

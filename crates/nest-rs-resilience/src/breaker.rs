@@ -717,8 +717,12 @@ mod published {
 /// breaker's opening, a retry's line or its event.
 #[derive(Clone, Copy)]
 pub(crate) enum Failure<'a> {
-    /// A sentence of the policy's own: a timeout, a panic, a status.
+    /// A sentence of the policy's own: a timeout, a panic.
     Said(&'static str),
+    /// The status the dependency answered, said by its code in the sentence
+    /// a `ReqwestError` says of it.
+    #[cfg(feature = "reqwest")]
+    Status(u16),
     /// The error the call answered, told as its chain is
     /// ([`told`]).
     Error(&'a (dyn Error + 'static)),
@@ -734,6 +738,8 @@ impl Failure<'_> {
     pub(crate) fn said(self) -> Result<Cow<'static, str>, Unwound> {
         match self {
             Self::Said(said) => Ok(Cow::Borrowed(said)),
+            #[cfg(feature = "reqwest")]
+            Self::Status(status) => Ok(Cow::Owned(format!("the dependency answered {status}"))),
             Self::Error(error) => catch_unwind(AssertUnwindSafe(|| told(error))).map(Cow::Owned),
             Self::Told(told) => Ok(Cow::Owned(told.to_owned())),
         }

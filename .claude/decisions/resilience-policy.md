@@ -2305,8 +2305,10 @@ anyone.
   a `Problem` in its chain, then, under the `reqwest` feature, the status of a
   reqwest error in it — a `ReqwestError` or `reqwest::Error` — the first that
   says one deciding; an I/O error is read as core's chain readers read it, the
-  error it holds hidden, but for a reqwest error, read as the link beneath it,
-  as `SafeLink` reads one (a build reading any error it held answered a
+  error it holds hidden, but for a reqwest error, read as the link beneath it
+  under any depth of I/O errors, as `SafeLink` reads one (a build reading one
+  I/O error deep lost a status wrapped twice, refused by the twenty-seventh
+  review; a build reading any error it held answered a
   `Problem` there through `ToProblem` that every other reading of the error
   missed, refused by the twenty-first review); nothing is read beneath an
   `OpaqueCause`, which hands what it keeps for the operator out said. Under that
@@ -2343,7 +2345,11 @@ anyone.
   twenty-second reviews; the hygiene witnesses `opaque_fixed_by_a_later_path`
   and `opaque_fixed_by_a_later_path_beside_a_macro`). The six are one table
   (`class::transient`), which the middleware reads a response's status by, and a
-  test passes every status from `100` to `999` through both paths. The reading
+  test passes every status from `100` to `999` through both paths. A status the
+  middleware fails on is told by its code, in the sentence a `ReqwestError`
+  says of it, a test holding the two equal: a status past `599` told by a
+  constant sentence said one fact two ways on one filter's lines, refused by
+  the twenty-seventh review. The reading
   is made on an `Err` alone, once, with the wait it asks, in the walk
   `verdict::asked` made before: nothing is read on a call that answers, which
   reads no slower, measured below.
@@ -2720,13 +2726,13 @@ main's. Under a fallback, `judged/bare/ok_under_fallback` 52.7 → 52.5 and
 71.0.
 
 Each test below was seen failing under the one mutation of the code it holds
-(sixty-nine, run one at a time, a probe typed early refused by the hygiene
+(seventy-two, run one at a time, a probe typed early refused by the hygiene
 witnesses' `E0277`, and the `#[resilient]` example's doctest seen failing under
 an answer counted as a failure): a mutation removing the explicit stop at an
 `OpaqueCause` failed nothing, the cause beneath it being handed out said, so the
 stop was dead and went. Held by `src/class.rs`'s unit tests (the table, the
 order, the refusal read first, nothing read beneath an opaque cause, an I/O
-error hiding the error it holds but a reqwest one, a misordered client's
+error hiding the error it holds but a reqwest one, at any depth, a misordered client's
 refusal no class, nor
 a refusal that is the middleware's own failure, an inner timeout inside a
 `ReqwestError` a failure,
@@ -2735,6 +2741,8 @@ middleware's failure no status and no problem saying a class, what
 `#[error(transparent)]` hides and shows, and an anyhow error boxed by
 `boxed_error` read where anyhow's own `.into()` hides it), call.rs's
 `keys_left_out_read_the_class_an_err_carries`, middleware.rs's
+`a_status_a_retry_may_cure_fails_saying_its_code_and_any_other_is_an_answer`
+(in the sentence a `ReqwestError` says),
 `the_middleware_and_a_method_leaving_its_keys_out_fail_on_the_same_statuses`,
 `a_refusal_unsent_a_middleware_below_answers_is_counted_nowhere`,
 `a_failure_below_holding_a_status_or_a_problem_is_a_failure` and

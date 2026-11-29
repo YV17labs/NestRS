@@ -702,9 +702,9 @@ is, `RedisModule<Cache>`, spelled as the field injecting what it opens spells
   the error it holds: reqwest's as above, and a middleware's own failure by its
   sentence, each URL in it cut to its origin and each status reqwest says cut at
   its code, nothing said after a status reqwest's sentence says with its phrase,
-  as a resilience policy's lines tell one — where the published release said
-  that sentence whole, so a query matching a path there matches the origin
-  (upgrading, step 10). An error handing reqwest's sentence on as its own
+  as a resilience policy's lines tell one. **Breaking** for a log filter, query
+  or alert: the published release said that sentence whole, so one matching a
+  path there matches the origin (upgrading, step 10). An error handing reqwest's sentence on as its own
   (`#[error(transparent)]`) holds it as no link: on a resilience policy's lines its URL is cut to its origin and its status to its code, its
   causes said as they write themselves, and on an edge's own line nothing is cut.
   No reply carries such an error's sentence: an `HttpError::new(e, status)` over

@@ -7,18 +7,18 @@
 //! each link of its chain as core's chain readers find it — an I/O error hiding
 //! the error it holds but a reqwest error, read in its place as reqwest's
 //! `SafeLink` reads one, and none beneath an opaque cause, which hands what it
-//! keeps for the operator out said — a `Problem` by its status, and under the `reqwest` feature a
-//! `ReqwestError` and a reqwest error by theirs — the first that says one
-//! deciding. Under that feature, beneath the failure of a client's middlewares
-//! — reqwest-middleware's error, and the cause a `ReqwestError` holds of one —
-//! only a policy's refusal is read, its client's own or one a middleware's own
-//! request met: a status or a problem there may be another request's, a token
-//! fetch's, and says no class. A policy's refusal unsent
-//! anywhere in that chain is read before any status: the `503` its error hands
-//! on above it, through a `ToProblem` or beneath it, is that refusal's, never
-//! the dependency's. An `Err` saying nothing has no class, and a key left out
-//! counts it a failure — a client's refusal of a request for its middlewares'
-//! order among them.
+//! keeps for the operator out said — a `Problem` by its status, and under the
+//! `reqwest` feature a `ReqwestError` and a reqwest error by theirs — the first
+//! that says one deciding. Under that feature, beneath the failure of a
+//! client's middlewares — reqwest-middleware's error, and the cause a
+//! `ReqwestError` holds of one — only a policy's refusal is read, its client's
+//! own or one a middleware's own request met: a status or a problem there may
+//! be another request's, a token fetch's, and says no class. A policy's refusal
+//! unsent anywhere in that chain is read before any status: the `503` its error
+//! hands on above it, through a `ToProblem` or beneath it, is that refusal's,
+//! never the dependency's. An `Err` saying nothing has no class, and a key left
+//! out counts it a failure — a client's refusal of a request for its
+//! middlewares' order among them.
 
 use std::error::Error;
 use std::time::Duration;

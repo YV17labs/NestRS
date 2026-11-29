@@ -660,6 +660,92 @@ impl<T, E, RI, RO, RC> Judging<T, E, RI, RO, RC> {
     }
 }
 
+// Two keys or three are handed in one call, never one call each: rustc types a call's
+// arguments that are no closure before its closures — a macro's closure included —
+// so a path written for a later key fixes the error an earlier key's closure reads.
+impl<T, E> Judging<T, E> {
+    /// `retry_if` and `retry_ok_if` written, each checked as its own method
+    /// checks it.
+    pub fn retry_if_retry_ok_if<P1, S1, W1, P2, S2, W2>(
+        self,
+        retry_if: P1,
+        retry_ok_if: P2,
+    ) -> Judging<T, E, Checked<P1, W1>, Checked<P2, W2>, LeftOut>
+    where
+        P1: RetryIf<E, S1, W1>,
+        P2: RetryOkIf<T, S2, W2>,
+    {
+        Judging {
+            retry_if: Checked::new(retry_if),
+            retry_ok_if: Checked::new(retry_ok_if),
+            record_if: LeftOut,
+            answers: PhantomData,
+        }
+    }
+
+    /// `retry_if` and `record_if` written, each checked as its own method
+    /// checks it.
+    pub fn retry_if_record_if<P1, S1, W1, P3, S3, W3>(
+        self,
+        retry_if: P1,
+        record_if: P3,
+    ) -> Judging<T, E, Checked<P1, W1>, LeftOut, Checked<P3, W3>>
+    where
+        P1: RetryIf<E, S1, W1>,
+        P3: RecordIf<E, S3, W3>,
+    {
+        Judging {
+            retry_if: Checked::new(retry_if),
+            retry_ok_if: LeftOut,
+            record_if: Checked::new(record_if),
+            answers: PhantomData,
+        }
+    }
+
+    /// `retry_ok_if` and `record_if` written, each checked as its own method
+    /// checks it.
+    pub fn retry_ok_if_record_if<P2, S2, W2, P3, S3, W3>(
+        self,
+        retry_ok_if: P2,
+        record_if: P3,
+    ) -> Judging<T, E, LeftOut, Checked<P2, W2>, Checked<P3, W3>>
+    where
+        P2: RetryOkIf<T, S2, W2>,
+        P3: RecordIf<E, S3, W3>,
+    {
+        Judging {
+            retry_if: LeftOut,
+            retry_ok_if: Checked::new(retry_ok_if),
+            record_if: Checked::new(record_if),
+            answers: PhantomData,
+        }
+    }
+
+    /// The three keys written, each checked as its own method checks it.
+    #[expect(
+        clippy::type_complexity,
+        reason = "the judging names each key's value and proof, as each key's own method does"
+    )]
+    pub fn retry_if_retry_ok_if_record_if<P1, S1, W1, P2, S2, W2, P3, S3, W3>(
+        self,
+        retry_if: P1,
+        retry_ok_if: P2,
+        record_if: P3,
+    ) -> Judging<T, E, Checked<P1, W1>, Checked<P2, W2>, Checked<P3, W3>>
+    where
+        P1: RetryIf<E, S1, W1>,
+        P2: RetryOkIf<T, S2, W2>,
+        P3: RecordIf<E, S3, W3>,
+    {
+        Judging {
+            retry_if: Checked::new(retry_if),
+            retry_ok_if: Checked::new(retry_ok_if),
+            record_if: Checked::new(record_if),
+            answers: PhantomData,
+        }
+    }
+}
+
 /// How a run answering `R` counts each answer when no key says otherwise: a
 /// call run through its policy, generic over its error, so read through its
 /// chain alone.

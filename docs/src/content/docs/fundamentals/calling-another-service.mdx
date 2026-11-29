@@ -71,16 +71,16 @@ wait; no `Problem` holds it, so a queue job failing with the error waits its
 queue's own backoff.
 
 It holds no URL past its origin, no reason phrase and no word the dependency
-wrote but what a middleware's own sentence quotes, in its `Display` as in its
-`Debug`: a status is said by its code, `the dependency answered 404`, and any
-other failure as `the request failed`, its cause said as [a line tells
-it](/fundamentals/resilience-events/#a-reqwest-error-on-a-line). Its
+wrote, in its `Display` as in its `Debug`, but for what a middleware's own
+sentence quotes. A status is said by its code, `the dependency answered 404`. Any
+other failure is `the request failed`, its cause said as
+[a line tells it](/fundamentals/resilience-events/#a-reqwest-error-on-a-line). Its
 `ToProblem` answers opaquely, the server's own failure, but for a resilience
-policy's refusal its request met — its client's own, or one a middleware's own
-request met — whose `503` and `Retry-After` it hands on, there and to every
-reader of its chain ([what the client is
-told](/fundamentals/resilience/#what-the-client-is-told)). It is `Clone`, its
-cause shared, so a dataloader's method answers it as well.
+policy's refusal its request met: its client's own, or one a middleware's own
+request met. That refusal's `503` and `Retry-After` are handed on, there and to
+every reader of its chain
+([what the client is told](/fundamentals/resilience/#what-the-client-is-told)). It
+is `Clone`, its cause shared, so a dataloader's method answers it as well.
 
 ## Limits
 

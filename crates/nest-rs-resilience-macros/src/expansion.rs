@@ -298,25 +298,27 @@ pub(crate) fn expand(
     let block = body(&mut method, &answer, at, owned, bound);
     let named = quote_spanned!(at=> ::core::marker::PhantomData::<#answer>);
     // A key left out is no value: `retry_if` and `record_if` read the class its `Err`
-    // carries, and `retry_ok_if` sends no `Ok` again. Every value that is no closure
-    // goes first, as rustc checks a call's arguments, so a path written for a later
-    // key fixes the error an earlier key's closure reads.
-    let (closures, others): (Vec<_>, Vec<_>) = [
+    // carries, and `retry_ok_if` sends no `Ok` again. Keys written together go in one
+    // call, the method named for them, so rustc types their values as one call's
+    // arguments, every closure after every other value.
+    let written: Vec<_> = [
         (RETRY_IF, plan.retry_if),
         (RETRY_OK_IF, plan.retry_ok_if),
         (RECORD_IF, plan.record_if),
     ]
     .into_iter()
     .filter_map(|(key, value)| Some((key, value?)))
-    .partition(|&(_, value)| is_closure(value));
-    let keys = others.into_iter().chain(closures).map(|(key, value)| {
-        let key = Ident::new(key, Span::call_site());
-        quote!(.#key(#value))
+    .collect();
+    let keys = (!written.is_empty()).then(|| {
+        let names: Vec<&str> = written.iter().map(|&(key, _)| key).collect();
+        let method = Ident::new(&names.join("_"), Span::call_site());
+        let values = written.iter().map(|&(_, value)| value);
+        quote!(.#method(#(#values),*))
     });
     // At the answer: an answer the decorator refuses is refused there once, its
     // `Ok` and `Err` the judging names unread.
     let judging = quote_spanned!(at=> ::nest_rs_resilience::__private::judging(#named));
-    let judging = quote!(#judging #(#keys)*);
+    let judging = quote!(#judging #keys);
     let own = Span::mixed_site().located_at(at);
     let probe = Ident::new("__problem", own);
     let shared = Ident::new("__run", own);
@@ -478,17 +480,6 @@ fn respanned(tokens: TokenStream, span: Span) -> TokenStream {
             }
         })
         .collect()
-}
-
-/// Whether rustc checks `value` as a closure argument, after every other: a
-/// closure, or one in parentheses or a macro's invisible group.
-fn is_closure(value: &Expr) -> bool {
-    match value {
-        Expr::Closure(_) => true,
-        Expr::Paren(inner) => is_closure(&inner.expr),
-        Expr::Group(inner) => is_closure(&inner.expr),
-        _ => false,
-    }
 }
 
 #[cfg(test)]
@@ -731,10 +722,11 @@ mod tests {
     }
 
     /// Each predicate key the method writes hands its value to the judging as
-    /// written, a path or a closure, through the key's own method: every value
-    /// that is no closure first, as rustc checks a call's arguments, then the
-    /// closures, each in one order whatever the list's; a key left out hands
-    /// nothing, the judging reading the class an `Err` carries in its place.
+    /// written, a path or a closure, in one order whatever the list's: one key
+    /// through its own method, keys written together through the one method
+    /// named for them, so rustc types their values as one call's arguments; a
+    /// key left out hands nothing, the judging reading the class an `Err`
+    /// carries in its place.
     #[test]
     fn a_predicate_is_handed_to_the_judging_as_written_and_one_left_out_hands_nothing() {
         let item = quote! {
@@ -763,9 +755,9 @@ mod tests {
                 retry_if = |error| matches!(error, Down::Busy | Down::Away)
             )),
             format!(
-                "{named} . record_if (Down :: counts) . retry_if (| error | matches ! (error , \
-                 Down :: Busy | Down :: Away)) . retry_ok_if (| quote : & Quote | quote . \
-                 pending (1 , 2))"
+                "{named} . retry_if_retry_ok_if_record_if (| error | matches ! (error , Down :: \
+                 Busy | Down :: Away) , | quote : & Quote | quote . pending (1 , 2) , Down :: \
+                 counts)"
             )
         );
         assert_eq!(
@@ -777,9 +769,18 @@ mod tests {
                 record_if = Down::counts
             )),
             format!(
-                "{named} . retry_ok_if (Quote :: pending_now) . record_if (Down :: counts) . \
-                 retry_if ((| error | matches ! (error , Down :: Busy)))"
+                "{named} . retry_if_retry_ok_if_record_if ((| error | matches ! (error , Down :: \
+                 Busy)) , Quote :: pending_now , Down :: counts)"
             )
+        );
+        assert_eq!(
+            judged(quote!(
+                carrier,
+                record_if = Down::counts,
+                idempotent,
+                retry_if = transient!()
+            )),
+            format!("{named} . retry_if_record_if (transient ! () , Down :: counts)")
         );
     }
 

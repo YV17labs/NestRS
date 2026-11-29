@@ -38,16 +38,16 @@
 //!   again — it keeps its own retries, which nothing around it multiplies.
 //! - **Counting.** The attempt counts once in the breaker: a failure when its
 //!   own answer fails or a call sharing its turn ended on a failure, the first
-//!   one kept, and otherwise as its own answer is judged. A failure the call
-//!   is sent again past is [owed](Owed): forgiven when a later attempt answers,
+//!   one kept, and otherwise as its own answer is judged. A failure the call is
+//!   sent again past is [owed](Owed): forgiven when a later attempt answers,
 //!   replaced by a later failure, the attempt's should the call end on it — its
 //!   retry given up or refused unsent, the call cut, or answered by an `Err`
 //!   passing on a refusal unsent, its policy's own or another's, which is no
-//!   answer of the dependency. A call sharing the turn that a policy between cuts once sent
-//!   has timed out in the attempt ([`SharedSent`]); one cut before it is sent,
-//!   waiting for its token, or dropped by its caller counts nothing; a panic
-//!   is a failure; an answer counted in neither direction fails nothing of its
-//!   own. Each call is sent under its own timeout.
+//!   answer of the dependency. A call sharing the turn that a policy between
+//!   cuts once sent has timed out in the attempt ([`SharedSent`]); one cut
+//!   before it is sent, waiting for its token, or dropped by its caller counts
+//!   nothing; a panic is a failure; an answer counted in neither direction
+//!   fails nothing of its own. Each call is sent under its own timeout.
 //! - **Past the attempt.** What a call holds once the attempt it shares with
 //!   has answered — a response handed out of a `run`, its body read
 //!   afterwards — is shared with nothing: its slot was freed with the

@@ -25,6 +25,13 @@ use nest_rs::resilience::{CancellationToken, ResilienceError, ResiliencePolicy, 
 #[instance]
 pub struct HygieneCarrier;
 
+/// A predicate built by a macro, which rustc reads as the closure it expands to.
+macro_rules! busy_closure {
+    () => {
+        |error| error.busy()
+    };
+}
+
 /// What the carrier answers when it fails: an error whose chain a retry reads.
 #[derive(Debug)]
 pub struct HygieneCarrierDown;
@@ -433,6 +440,18 @@ impl HygieneResilientShipments {
         record_if = HygieneCarrierDown::busy
     )]
     pub async fn opaque_fixed_by_a_later_path(
+        &self,
+    ) -> Result<u32, ResilienceError<impl std::error::Error + use<>>> {
+        Ok(1)
+    }
+
+    #[resilient(
+        carrier,
+        idempotent,
+        retry_if = busy_closure!(),
+        record_if = HygieneCarrierDown::busy
+    )]
+    pub async fn opaque_fixed_by_a_later_path_beside_a_macro(
         &self,
     ) -> Result<u32, ResilienceError<impl std::error::Error + use<>>> {
         Ok(1)

@@ -192,7 +192,8 @@ impl ReqwestError {
     }
 
     /// The status the dependency answered, or `None` for a request it answered
-    /// none to.
+    /// none to — and for an error built from reqwest-middleware's, whatever it
+    /// answered, a status there being maybe another request's.
     #[must_use]
     pub const fn status(&self) -> Option<StatusCode> {
         self.status

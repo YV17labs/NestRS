@@ -28,13 +28,13 @@ impl PostsService {
 ## What counts as a failure
 
 An `Err` is read nearest first, and the first link that says a class decides. Its
-own `ToProblem` comes first, then a `nest_rs::core::Problem` in its chain, then,
-under the `reqwest` feature, the status of a `nest_rs::reqwest::ReqwestError` or a
+own `ToProblem` comes first, then a `nest_rs::core::Problem` in its chain. Under the
+`reqwest` feature comes the status of a `nest_rs::reqwest::ReqwestError` or a
 `reqwest::Error` there, inside an I/O error too, which hides any other. Under that
 feature, a failure of the client's middlewares is a boundary,
-`reqwest_middleware::Error` or a `ReqwestError` made of one: beneath it only a
-policy's refusal is read, since a status or a problem there may be another
-request's, a token fetch's.
+`reqwest_middleware::Error` or a `ReqwestError` made of one. Beneath it only a
+policy's refusal is read: a status or a problem there may be another request's, a
+token fetch's.
 
 | The `Err` carries | In the breaker | Sent again when `idempotent` | A fallback left unfiltered |
 |---|---|---|---|
@@ -48,7 +48,7 @@ request's, a token fetch's.
 A refusal unsent is read before any status, its client still answered its `503`
 and `Retry-After`; an inner `TimedOut` stays a failure, its call out of time.
 A retry waits at least the first `Retry-After` the `Err` asks; one past
-`BACKOFF_CEILING_MS` ends the run. An `Err` not sent again is the method's answer.
+`BACKOFF_CEILING_MS` ends the run. An `Err` not sent again ends it, its fallback answering where it has one.
 
 **A key written decides its axis alone**: `retry_if` says which `Err` is sent
 again, `record_if` which one is a failure in the breaker, and the axis left out

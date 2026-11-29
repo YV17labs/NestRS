@@ -2327,12 +2327,16 @@ anyone.
   its answer: counted in neither direction, sent once, no fallback in its place;
   an `Err` saying no class is a failure, the net nothing unread slips through. A
   timeout and a panic are unchanged. Written, `retry_if`, `record_if` and
-  `fallback_if` decide their axis alone, each handed to the judging by its
-  builder method, every value that is no closure first, as rustc checks a
-  call's arguments: a chain in the keys' order typed a closure before a path
-  written for a later key fixed the error it reads, and refused with `E0282` a
-  method main compiled (the twenty-first review; the hygiene witness
-  `opaque_fixed_by_a_later_path`). The six are one table
+  `fallback_if` decide their axis alone, the keys written together handed to
+  the judging in one call, the method named for them — one key's its own — so
+  rustc types their values as one call's arguments, every closure, a macro's
+  included, after every other value, as main's one call did: a chain in the
+  keys' order typed a closure before a path written for a later key fixed the
+  error it reads, and refused with `E0282` a method main compiled, and a
+  chain putting every value that is no closure first missed a closure a
+  macro builds, which no expansion can tell from a path (the twenty-first and
+  twenty-second reviews; the hygiene witnesses `opaque_fixed_by_a_later_path`
+  and `opaque_fixed_by_a_later_path_beside_a_macro`). The six are one table
   (`class::transient`), which the middleware reads a response's status by, and a
   test passes every status from `100` to `599` through both paths. The reading
   is made on an `Err` alone, once, with the wait it asks, in the walk
@@ -2736,7 +2740,8 @@ policy.rs's
 crate's `the_probe_is_asked_in_a_closure_rustc_types_last`, the hygiene
 witnesses `opaque_inferred_unsaid`, `opaque_fixed_by_its_fallback`,
 `opaque_fixed_by_its_filter`, `opaque_fixed_by_its_key`,
-`opaque_fixed_by_a_later_path`, `opaque_once` and
+`opaque_fixed_by_a_later_path`, `opaque_fixed_by_a_later_path_beside_a_macro`,
+`opaque_once` and
 `opaque_once_cancellable`, `label_or_not` and `label_or_not_filtered`, an
 `impl Trait` answered under a fallback, and `unused_imports` forbidden on every
 form, the `#[resilient]` re-export's example, nest-rs-reqwest's `error.rs` tests

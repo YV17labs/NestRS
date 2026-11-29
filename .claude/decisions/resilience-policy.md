@@ -2699,17 +2699,19 @@ anyone.
 
 **Measured**, release, `benches/policy.rs` unchanged, A/B in the dev container
 — the code before this entry (`27503064e`) against this entry as committed
-(`6b3822bc0`, the commits after it changing no code a call runs) — two runs
-each, alternated, nanoseconds per call as the mean of each run's median. A call
-that answers is no slower: `run/bare` 46.0 → 44.2, `resilient/bare` 47.4 →
-46.1, `resilient_idempotent/rate` 67.1 → 66.2, every figure of a call
-answering under no fallback at or below main's, the lower ones the layout's, no
-gain this entry claims. Under a fallback, `judged/bare/ok_under_fallback` 52.5 →
-51.5 and `judged/breaker/ok_under_fallback` 63.2 → 63.7, within the runs'
-spread (63.3 and 63.1 against 62.9 and 64.4). A call failing pays its class
-read, `judged/bare/err_by_default` 47.2 → 68.3. A run its policy refuses,
-`refused/run/no_subscription` 62.8 → 61.0 and `refused/run/subscription` 74.7
-→ 73.0.
+(`4a8df8064`), nothing else running — two runs each, alternated, nanoseconds per
+call as the mean of each run's median. A call that answers is no slower:
+`run/bare` 46.3 → 45.0, `resilient/bare` 48.1 → 45.5,
+`resilient_idempotent/rate` 66.8 → 65.2, the figures below main's the layout's,
+no gain this entry claims. The run idempotent by hand reads 46.9 → 47.7 and
+57.5 → 59.9 (`run_idempotent/bare`, `/breaker`): its two runs 50.0 and 45.5,
+62.3 and 57.4, against main's 46.5 and 47.3, 57.2 and 57.7, the second below
+main's. Under a fallback, `judged/bare/ok_under_fallback` 52.7 → 52.5 and
+`judged/breaker/ok_under_fallback` 63.3 → 64.7, its runs 66.7 and 62.7 against
+63.7 and 63.0. A call failing pays its class read,
+`judged/bare/err_by_default` 48.3 → 67.8. A run its policy refuses,
+`refused/run/no_subscription` 58.8 → 59.8 and `refused/run/subscription` 71.3 →
+71.0.
 
 Each test below was seen failing under the one mutation of the code it holds
 (sixty-six, run one at a time, a probe typed early refused by the hygiene

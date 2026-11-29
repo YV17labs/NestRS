@@ -17,8 +17,8 @@ mod testing;
 /// field say how an answer counts, which method answers in place of the error a
 /// run ends on, and under what name the body reads its attempt's token. A key
 /// left out reads the class an `Err` carries, as `nest-rs-resilience`'s
-/// re-export says: a status a retry may cure, or no class at all, is the
-/// dependency failing; any other status is its answer; and another policy's
+/// re-export says: a status a retry may cure — the six, or one past `599` — or
+/// no class at all, is the dependency failing; any other status is its answer; and another policy's
 /// refusal unsent, which sent it nothing, is no failure.
 ///
 /// The field holds an `Arc<ResiliencePolicy<I>>`, which a provider takes

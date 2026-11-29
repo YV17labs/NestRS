@@ -75,8 +75,8 @@ impl Reading {
 /// What an answer of `status` failed on when a retry may cure it — `408`,
 /// `429`, `500`, `502`, `503` or `504`, and a status past `599`, which RFC 9110
 /// §15 calls invalid and has a client process as a server's error — its code,
-/// the one value of the answer a line says; `None` for any other status, the
-/// dependency's answer.
+/// the one value of the answer a line says, a status past `599` said as one;
+/// `None` for any other status, the dependency's answer.
 pub(crate) const fn transient(status: u16) -> Option<&'static str> {
     match status {
         600.. => Some("the dependency answered a status past 599"),

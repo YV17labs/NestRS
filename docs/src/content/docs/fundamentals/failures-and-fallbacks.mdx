@@ -43,7 +43,7 @@ policy's refusal is read: a status or a problem there may be a token fetch's.
 | another policy's refusal unsent — its run sent nothing — its client's included but [one for its middlewares' order](/fundamentals/resilience-middleware/) | neither | no | answers |
 
 `page` answers its `404` as `Err(ResilienceError::Failed(error))`, read with
-`error.status()` ([the call's error](/fundamentals/resilience/#what-the-client-is-told)).
+`error.status()` ([the call's error](/fundamentals/calling-another-service/#the-error-of-a-call)).
 A refusal unsent is read before any status, its client still answered its `503`
 and `Retry-After`; an inner `TimedOut` stays a failure, its call out of time.
 A retry waits at least the first `Retry-After` the `Err` asks; one past

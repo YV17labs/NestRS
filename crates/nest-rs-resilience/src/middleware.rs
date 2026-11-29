@@ -51,7 +51,8 @@ const IDEMPOTENCY_KEY: HeaderName = HeaderName::from_static("idempotency-key");
 /// What is sent again is a failure below it — a transport's, or a
 /// middleware's own, whatever status or problem it holds, which may be another
 /// request's, a token fetch's — a timeout, or a `408`, `429`, `500`, `502`,
-/// `503` or `504`, read off the answer's head, and each counts as a failure in
+/// `503` or `504` or a status past `599`, which RFC 9110 has a client read as a
+/// server's error, read off the answer's head, and each counts as a failure in
 /// the breaker; any other answer is the dependency's answer: the one table a
 /// `#[resilient]` method leaving its keys out reads an `Err` by. A refusal
 /// unsent of a policy below it — another `ResilienceMiddleware`, a call of
@@ -60,8 +61,8 @@ const IDEMPOTENCY_KEY: HeaderName = HeaderName::from_static("idempotency-key");
 /// The line a retry files and the `warn` of the breaker such a failure opens
 /// say it as their `error`: a transport failure by reqwest's kind and what
 /// `nest-rs-reqwest` reads of the causes beneath it, never the URL it was sent
-/// to nor a word the dependency wrote, and a status by its code alone, never a
-/// header or a body. A
+/// to nor a word the dependency wrote, and a status by its code alone — one
+/// past `599` as one — never a header or a body. A
 /// `429`'s or a `503`'s `Retry-After` is waited whole — in seconds, or an
 /// HTTP-date counted from the answer's own `Date` — and one past the policy's
 /// backoff ceiling ends the run with that answer. An answer the run sends
@@ -308,8 +309,9 @@ fn covered(response: Response, held: Held) -> Response {
 )]
 pub(crate) struct TracedOutside;
 
-/// The statuses a retry may cure fail, after the wait a `429` or a `503`
-/// asks, and any other answer is the dependency's: the one table a key left
+/// The statuses a retry may cure fail — the six, and every status past `599`
+/// — after the wait a `429` or a `503` asks, and any other answer is the
+/// dependency's: the one table a key left
 /// out reads an `Err` by ([`class::transient`]). A request's own failure is
 /// read as a key left out reads an `Err` ([`class::read`]): a transport's and
 /// a middleware's fail, whatever status or problem the latter holds, and a

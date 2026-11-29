@@ -2574,7 +2574,7 @@ anyone.
 |---|---|---|
 | `retry.retryIf(error, attempt)` | `retry_if = F`, `F: Fn(&E) -> bool` | left out, the class the `Err` carries: one of `408`, `429`, `500`, `502`, `503`, `504`, a status past `599`, or no class, is sent again — where the reference skips an `HttpException` under `500` and any error carrying a 4xx but `408` and `429`, so here a `501` or a `505` is the dependency's answer and an `Err` saying no class a failure; written, it decides alone; an inner policy's refusal unsent is not sent again, as there, and its `TimedOut` is, as there; no attempt number |
 | `recordIf(error)` | `record_if = F`, `F: Fn(&E) -> bool` | left out, the same class decides: an answer and an inner refusal unsent are counted in neither direction, as the reference never records an inner rejection; an inner timeout is recorded, as there |
-| `isClientError()` as the default filter | the class an `Err` carries, read off its own `ToProblem`, a `Problem` in its chain or a reqwest error's status, the six the middleware sends again being failures | an `Err` saying no class is a failure here, where the reference reads a status alone; a run by hand reads its error's chain alone |
+| `isClientError()` as the default filter | the class an `Err` carries, read off its own `ToProblem`, a `Problem` in its chain or a reqwest error's status, the six the middleware sends again and a status past `599` being failures | an `Err` saying no class is a failure here, where the reference reads a status alone; a run by hand reads its error's chain alone |
 | `@Fallback(method \| fn, { handleIf })` | `fallback = method`, `fallback_if = F` | default: every error but the dependency's answer, the policy's refusals and an inner one included; the reference skips a client error alone, so a `501` or a `505` it answers is the dependency's answer here |
 
 **That table**, four rows added, each held by run.rs:
@@ -2594,7 +2594,9 @@ anyone.
   decorated, or the error carrying a `Problem` in its chain.
 - **`error_for_status()` drops the `Retry-After`**: reqwest's status error
   keeps no header, so a `429` or a `503` read through it is sent again on the
-  backoff. `ReqwestError::for_status` keeps it.
+  backoff; and it answers a status past `599` as a success, where the
+  middleware fails one. `ReqwestError::for_status` keeps the one and fails on
+  the other.
 - **`#[error(transparent)]` hands out the wrapped error's own `source()` in
   its place**, so the wrapped error is no link of the chain. A link saying its
   class with no source of its own — a `Problem`, a reqwest status error, a
@@ -2718,7 +2720,7 @@ main's. Under a fallback, `judged/bare/ok_under_fallback` 52.7 → 52.5 and
 71.0.
 
 Each test below was seen failing under the one mutation of the code it holds
-(sixty-eight, run one at a time, a probe typed early refused by the hygiene
+(sixty-nine, run one at a time, a probe typed early refused by the hygiene
 witnesses' `E0277`, and the `#[resilient]` example's doctest seen failing under
 an answer counted as a failure): a mutation removing the explicit stop at an
 `OpaqueCause` failed nothing, the cause beneath it being handed out said, so the

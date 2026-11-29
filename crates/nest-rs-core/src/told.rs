@@ -32,7 +32,7 @@ use crate::error_message;
 /// - the authority ends at a `/`, `?` or `#`, or at the `\` a browser reads as
 ///   a `/`; an `@` after one is a userinfo's that holds it unencoded, or the
 ///   path's own: the host cannot be told from either, and the URL is told by
-///   its scheme alone;
+///   its scheme alone, as one whose IPv6 literal does not close;
 /// - no byte of the path, the query or the fragment is told, nor a port that
 ///   is no number.
 ///
@@ -287,10 +287,13 @@ fn host_and_port(url: &str) -> &str {
         .rsplit_once('@')
         .map_or(authority, |(_userinfo, host_and_port)| host_and_port);
     let host_ends = match host_and_port.strip_prefix('[') {
-        Some(literal) => literal.find(']').map(|closing| closing + 2),
-        None => host_and_port.find(':'),
-    }
-    .unwrap_or(host_and_port.len());
+        // A literal that does not close tells no host apart from a port: the scheme alone.
+        Some(literal) => match literal.find(']') {
+            Some(closing) => closing + 2,
+            None => return "",
+        },
+        None => host_and_port.find(':').unwrap_or(host_and_port.len()),
+    };
     let (host, port) = host_and_port.split_at(host_ends);
     let numbered = port
         .strip_prefix(':')
@@ -525,6 +528,10 @@ mod tests {
                 "for url (https://[::1]): refused",
             ),
             ("https://[::1]:s3cr3t/x", "https://[::1]"),
+            (
+                "connect to https://[::1:s3cr3t/x failed",
+                "connect to https:// failed",
+            ),
         ] {
             assert_eq!(origins(text), told);
         }

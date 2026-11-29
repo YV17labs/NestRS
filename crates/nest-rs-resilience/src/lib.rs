@@ -24,7 +24,8 @@
 //! method's type tells it, then a [`Problem`](nest_rs_core::Problem) in its
 //! chain, then, under the `reqwest` feature, a reqwest error's status, none
 //! beneath a failure of the client's middlewares: one of the six statuses a
-//! retry may cure — `408`, `429`, `500`, `502`, `503`, `504` — is its
+//! retry may cure — `408`, `429`, `500`, `502`, `503`, `504` — or a status
+//! past `599`, which RFC 9110 has a client read as a server's error, is its
 //! dependency failing, counted in the breaker and sent again when the call is
 //! idempotent, and so is an `Err` saying no class at all; any other status is
 //! the dependency's answer, counted in neither direction, sent once and
@@ -149,7 +150,8 @@ pub use policy::ResiliencePolicy;
 /// `ToProblem` says what its client is told, so one mapping every failure of
 /// its dependency to one status classes them all alike; handing its cause's
 /// problem on leaves the class to the status beneath. A status a retry may cure
-/// (`408`, `429`, `500`, `502`, `503`, `504`) is the dependency failing: a
+/// (`408`, `429`, `500`, `502`, `503`, `504`, and one past `599`, which RFC 9110
+/// has a client read as a server's error) is the dependency failing: a
 /// failure in the breaker, sent again when the method is idempotent, after the
 /// wait asked. Any other status is the dependency's answer: counted in neither
 /// direction, sent once, and answered as it is, no fallback in its place. A

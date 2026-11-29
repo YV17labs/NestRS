@@ -2728,20 +2728,20 @@ break it is.
 
 **Measured**, release, `benches/policy.rs` unchanged, A/B in the dev container
 — the code before this entry (`27503064e`) against this entry as committed
-(`5ac95e07f`), nothing else running — three runs each, alternated, nanoseconds
+(`5c9a93fc4`), nothing else running — three runs each, alternated, nanoseconds
 per call as the median of the runs' medians, so a run an outside load slowed
-moves no figure (two earlier passes of two runs each, one run in each slowed
-so, `token/new`'s included, are not quoted). A call that answers is no slower:
-`run/bare` 46.9 → 45.0, `resilient/bare` 48.4 → 46.2, `run_idempotent/bare`
-47.9 → 46.4, `resilient_idempotent/rate` 68.1 → 66.5, the figures below main's
-the layout's, no gain this entry claims. Under a fallback,
-`judged/bare/ok_under_fallback` 53.3 → 52.6 and
-`judged/breaker/ok_under_fallback` 64.1 → 62.9. A call failing pays its class
-read, `judged/bare/err_by_default` 48.1 → 70.4, and written keys read none,
-`judged/bare/err_by_keys` 47.2 → 44.5. A refusal costs a few nanoseconds more:
-`refused/run/no_subscription` 59.3 → 61.3, `refused/resilient/no_subscription`
-60.1 → 62.4, `contended/refused` 99.7 → 104.2, and `refused/run/subscription`
-72.2 → 72.4.
+moves no figure: main's third was, and passes of two runs each, one run in each
+slowed so, `token/new`'s included, are not quoted. A call that answers is no
+slower: `run/bare` 46.5 → 45.1, `resilient/bare` 48.0 → 45.9,
+`run_idempotent/bare` 46.9 → 45.4, `resilient_idempotent/rate` 68.2 → 65.2, the
+figures below main's the layout's, no gain this entry claims. Under a fallback,
+`judged/bare/ok_under_fallback` 52.6 → 51.6 and
+`judged/breaker/ok_under_fallback` 64.8 → 62.2. A call failing pays its class
+read, `judged/bare/err_by_default` 47.5 → 69.3, and written keys read none,
+`judged/bare/err_by_keys` 46.6 → 44.3. A refusal costs a few nanoseconds more
+where it costs any: `refused/run/no_subscription` 58.9 → 59.3,
+`refused/resilient/no_subscription` 60.0 → 60.9, `contended/refused` 99.4 →
+103.7, and `refused/run/subscription` 71.6 → 71.2.
 
 Each test below was seen failing under the one mutation of the code it holds
 (seventy-eight, run one at a time, a probe typed early refused by the hygiene

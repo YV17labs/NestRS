@@ -26,17 +26,18 @@ use reqwest::{Response, StatusCode};
 /// client's middlewares and says none, since a status there may be another
 /// request's — a token fetch's a middleware sent with `?`.
 ///
-/// It holds no URL past its origin, no reason phrase and no text a dependency
+/// It says no URL past its origin, no reason phrase and no text a dependency
 /// wrote, in its `Display` as in its `Debug`, which prints the status's code
-/// and the wait it read off the answer: a status is said by its code, and a
-/// failure as a resilience policy's lines tell one — by what `nest-rs-reqwest`
-/// reads of reqwest's errors, a middleware's own sentence with each URL in it
-/// cut to its origin and each status reqwest says, in its sentence or its
-/// `Debug`, by its code — so every reader of its chain, a line, a `{:?}`, a
-/// report, says the same. A value another middleware's sentence quotes that is
-/// no URL and no status's phrase is said as it reads — a URL written in parts,
-/// as a request's `{:?}` prints one, among them — but after a status reqwest's
-/// sentence says with its phrase, where nothing more is said.
+/// and the wait it read off the answer; the failure of a middleware it keeps is
+/// told at every read. A status is said by its code, and a failure as a
+/// resilience policy's lines tell one — by what `nest-rs-reqwest` reads of
+/// reqwest's errors, a middleware's own sentence with each URL in it cut to its
+/// origin and each status reqwest says, in its sentence or its `Debug`, by its
+/// code — so every reader of its chain, a line, a `{:?}`, a report, says the
+/// same. A value another middleware's sentence quotes that is no URL and no
+/// status's phrase is said as it reads — a URL written in parts, as a request's
+/// `{:?}` prints one, among them — but after a status reqwest's sentence says
+/// with its phrase, where nothing more is said.
 ///
 /// It answers every edge opaquely through [`ToProblem`], the server's own
 /// failure, but for a resilience policy's refusal its request met — its

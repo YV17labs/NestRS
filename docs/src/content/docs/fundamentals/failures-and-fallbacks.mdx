@@ -41,14 +41,14 @@ token fetch's.
 | `408`, `429`, `500`, `502`, `503` or `504` | a failure | yes | answers |
 | any other status — a revoked key's `401`, a `501`, a proxy's `52x` — the dependency's answer | neither | no | does not answer |
 | no class | a failure | yes | answers |
-| another policy's refusal unsent, its client's included but [one for its middlewares' order](/fundamentals/resilience-middleware/) | neither | no | answers |
+| another policy's refusal unsent — its run sent nothing — its client's included but [one for its middlewares' order](/fundamentals/resilience-middleware/) | neither | no | answers |
 
 `page` answers its `404` as `Err(ResilienceError::Failed(error))`, read with
 `error.status()` ([the call's error](/fundamentals/resilience/#what-the-client-is-told)).
 A refusal unsent is read before any status, its client still answered its `503`
 and `Retry-After`; an inner `TimedOut` stays a failure, its call out of time.
 A retry waits at least the first `Retry-After` the `Err` asks; one past
-`BACKOFF_CEILING_MS` ends the run. An `Err` not sent again ends it, its fallback answering where it has one.
+`BACKOFF_CEILING_MS` ends the run. An `Err` not sent again ends it, a fallback answering as its `fallback_if` says.
 
 **A key written decides its axis alone**: `retry_if` says which `Err` is sent
 again, `record_if` which one is a failure in the breaker, and the axis left out
@@ -238,8 +238,8 @@ a bulkhead of one with a wait, pages failing in turn are the import's one failur
   Nothing beneath `ServiceError::internal_because`'s cause is read, nor an inner
   `Unsettled`. A refusal outside the chain, or only its `Problem`, is a `503`.
 - **`#[error(transparent)]` hides a status or a `Problem` it wraps**, a refusal
-  still read through it. Over `reqwest_middleware::Error` it shows a middleware's
-  own failure, so a token fetch's `401` reads as an answer. Name the error as the
+  still read through it. Over `reqwest_middleware::Error` it hands out what a
+  middleware's own failure holds, so a token fetch's `401` reads as an answer. Name the error as the
   `#[source]`. Answer `ReqwestError`, never `reqwest_middleware::Error`: its own
   status goes unread, and an edge answers its middleware's own problem.
 - **reqwest's `error_for_status()` drops the `Retry-After`** of a `429` or a

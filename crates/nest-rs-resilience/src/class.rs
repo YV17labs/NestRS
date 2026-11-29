@@ -335,6 +335,17 @@ mod tests {
             Some(Class::Transient),
             "an attempt given up was sent, to a dependency that was slow"
         );
+        let once_sent: ResilienceError<Holding> = ResilienceError::refused_once_sent(
+            ResilienceRefusal::Open {
+                retry_after: Duration::from_secs(30),
+            },
+            "partner",
+        );
+        assert_eq!(
+            read(&holding(once_sent), None).class,
+            Some(Class::Transient),
+            "a retry refused once its call was sent: its dependency was reached"
+        );
         let out_of_time: ResilienceError<Holding> =
             ResilienceError::refused(ResilienceRefusal::OUT_OF_TIME, "partner");
         assert_eq!(

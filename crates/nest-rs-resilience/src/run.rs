@@ -496,7 +496,6 @@ impl<'p> Run<'p> {
     }
 
     /// How many times the run attempted its call again so far.
-    #[cfg(feature = "reqwest")]
     pub(crate) const fn resent(&self) -> u32 {
         self.resent
     }
@@ -1301,9 +1300,10 @@ where
         let ran = match (over, answer) {
             (Over::Answered, Some(answer)) => answer.map_err(ResilienceError::Failed),
             (Over::Answered, None) => unreachable!("a run over at its call's answer holds it"),
-            (Over::Refused(refusal), _) => {
-                Err(ResilienceError::refused(refusal, this.run.instance()))
-            }
+            (Over::Refused(refusal), _) => Err(match this.run.resent() {
+                0 => ResilienceError::refused(refusal, this.run.instance()),
+                _ => ResilienceError::refused_once_sent(refusal, this.run.instance()),
+            }),
             (Over::Unsettled(cause), _) => Err(ResilienceError::unsettled(cause)),
         };
         this.run.over();
@@ -7470,6 +7470,52 @@ mod tests {
             matches!(partner.breaker_state(), Some(BreakerState::Open { .. })),
             "the failure the call was sent again past, the attempt's: {:?}",
             partner.breaker_state()
+        );
+    }
+
+    /// A call of another policy that was sent, then had its retry refused,
+    /// passes on a refusal its dependency was sent: the attempt around it
+    /// fails on it, where one refused before any attempt counts nowhere.
+    #[tokio::test(start_paused = true)]
+    async fn another_policys_refusal_of_a_retry_once_sent_fails_the_attempt_around_it() {
+        let partner = policy(ResilienceConfig {
+            retries: Some(1),
+            rate_limit: Some(1),
+            rate_window: Duration::from_secs(60),
+            ..ResilienceConfig::default()
+        });
+        let outer = policy(ResilienceConfig {
+            breaker_window: Some(2),
+            breaker_failures: 1,
+            ..ResilienceConfig::default()
+        });
+        let sent = AtomicU32::new(0);
+        let passed = outer
+            .run(|| async {
+                partner
+                    .run_idempotent(|| async {
+                        sent.fetch_add(1, Ordering::Relaxed);
+                        Err::<(), _>(Refused)
+                    })
+                    .await
+                    .map_err(Passed)
+            })
+            .await;
+        assert!(
+            matches!(
+                passed,
+                Err(ResilienceError::Failed(Passed(ResilienceError::Refused {
+                    refusal: ResilienceRefusal::Limited { .. },
+                    ..
+                })))
+            ),
+            "{passed:?}"
+        );
+        assert_eq!(sent.load(Ordering::Relaxed), 1, "its retry refused");
+        assert!(
+            matches!(outer.breaker_state(), Some(BreakerState::Open { .. })),
+            "a retry refused once its call was sent fails the attempt: {:?}",
+            outer.breaker_state()
         );
     }
 

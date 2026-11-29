@@ -2346,7 +2346,11 @@ anyone.
   `ToProblem`, then the chain's, a `ReqwestError`'s included. A written
   `retry_if` sending an `Err` again waits it too.
 - **A refusal unsent of another policy is read before any status**: an
-  `Open`, a `Full` or a `Limited` an `Err` carries sent its dependency nothing,
+  `Open`, a `Full` or a `Limited` an `Err` carries, of a run that sent its call
+  nothing, sent its dependency nothing — one refusing a retry once an attempt
+  was sent is marked given up, a failure, the dependency reached (a build
+  marking every such refusal unsent hid that failure from the policy around
+  it, refused by the twenty-third review) —
   so the policy around it counts it nowhere and sends it once, whatever
   `Retry-After` it holds; its fallback still answers, and its client is still
   answered its `503` and its wait. It is read first because its `503` is what
@@ -2697,7 +2701,7 @@ read, `judged/bare/err_by_default` 47.2 → 68.3. A run its policy refuses,
 → 73.0.
 
 Each test below was seen failing under the one mutation of the code it holds
-(sixty-one, run one at a time, a probe typed early refused by the hygiene
+(sixty-four, run one at a time, a probe typed early refused by the hygiene
 witnesses' `E0277`, and the `#[resilient]` example's doctest seen failing under
 an answer counted as a failure): a mutation removing the explicit stop at an
 `OpaqueCause` failed nothing, the cause beneath it being handed out said, so the
@@ -2719,7 +2723,9 @@ middleware's failure no status and no problem saying a class, what
 suite's
 `a_request_its_own_policy_refuses_inside_its_attempt_passed_on_counts_nowhere`
 and
-`a_misordered_clients_refusal_opens_the_breaker_of_a_method_calling_through_it`,
+`a_misordered_clients_refusal_opens_the_breaker_of_a_method_calling_through_it`
+and `a_clients_refusal_of_a_retry_once_sent_fails_the_method_calling_through_it`,
+run.rs's `another_policys_refusal_of_a_retry_once_sent_fails_the_attempt_around_it`,
 run.rs's four rows of that table, resilient.rs's
 `a_failure_owed_is_weighed_without_the_errors_own_problem`,
 `an_errors_own_problem_that_panics_fails_its_attempt_as_a_panic` and
@@ -2741,7 +2747,8 @@ crate's `the_probe_is_asked_in_a_closure_rustc_types_last`, the hygiene
 witnesses `opaque_inferred_unsaid`, `opaque_fixed_by_its_fallback`,
 `opaque_fixed_by_its_filter`, `opaque_fixed_by_its_key`,
 `opaque_fixed_by_a_later_path`, `opaque_fixed_by_a_later_path_beside_a_macro`,
-`opaque_once` and
+`sent_again_on_its_answer_and_counted_on_its_error`, the snapshot of a constant
+refused beside a key written well, `opaque_once` and
 `opaque_once_cancellable`, `label_or_not` and `label_or_not_filtered`, an
 `impl Trait` answered under a fallback, and `unused_imports` forbidden on every
 form, the `#[resilient]` re-export's example, nest-rs-reqwest's `error.rs` tests

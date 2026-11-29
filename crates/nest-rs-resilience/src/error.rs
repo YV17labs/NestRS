@@ -108,9 +108,10 @@ pub enum ResilienceError<E> {
     /// The policy answered in place of the call: its last attempt given up at
     /// its bound, or the call refused unsent. Passed on in the `Err` of a
     /// method under another policy, a refusal unsent — `Open`, `Full`,
-    /// `Limited` — is read there as its dependency sent nothing: counted in
-    /// neither direction and sent once where that method leaves its keys out,
-    /// and a timeout as the failure it is.
+    /// `Limited`, its run having sent nothing — is read there as its
+    /// dependency sent nothing: counted in neither direction and sent once
+    /// where that method leaves its keys out; a timeout, and a retry refused
+    /// once an attempt was sent, as the failure each is.
     #[non_exhaustive]
     Refused {
         /// Which mechanism refused, and the wait it knows.
@@ -261,8 +262,22 @@ impl<E> ResilienceError<E> {
         }
     }
 
-    /// `refusal`, made by the policy of `instance`, as its caller is answered.
+    /// `refusal`, made by the policy of `instance` before its run sent its call,
+    /// as its caller is answered.
     pub(crate) fn refused(refusal: ResilienceRefusal, instance: &'static str) -> Self {
+        Self::refused_by(refusal, instance, false)
+    }
+
+    /// `refusal`, made by the policy of `instance` once its run had sent its
+    /// call — a retry refused after an attempt reached the dependency — as its
+    /// caller is answered.
+    pub(crate) fn refused_once_sent(refusal: ResilienceRefusal, instance: &'static str) -> Self {
+        Self::refused_by(refusal, instance, true)
+    }
+
+    /// `refusal`, made by the policy of `instance`, its problem marked unsent
+    /// where its run sent its call nothing and given up otherwise.
+    fn refused_by(refusal: ResilienceRefusal, instance: &'static str, sent: bool) -> Self {
         let problem = match refusal.retry_after() {
             Some(wait) => {
                 UNAVAILABLE.with_retry_after(nest_rs_core::__private::retry_after_secs(wait))
@@ -272,10 +287,14 @@ impl<E> ResilienceError<E> {
         // One `Arc::new` per arm: one over the `match` copies the problem once more on
         // every refusal.
         let __problem = match refusal {
-            ResilienceRefusal::TimedOut { .. } => Arc::new(MarkedProblem::new::<GivenUp>(problem)),
             ResilienceRefusal::Open { .. }
             | ResilienceRefusal::Full
-            | ResilienceRefusal::Limited { .. } => Arc::new(MarkedProblem::new::<Unsent>(problem)),
+            | ResilienceRefusal::Limited { .. }
+                if !sent =>
+            {
+                Arc::new(MarkedProblem::new::<Unsent>(problem))
+            }
+            _ => Arc::new(MarkedProblem::new::<GivenUp>(problem)),
         };
         Self::Refused {
             refusal,
@@ -285,15 +304,16 @@ impl<E> ResilienceError<E> {
     }
 }
 
-/// The mark of a refusal's problem whose call its policy sent nothing of — an
-/// open breaker's, a full bulkhead's, a reached rate limit's — which a policy
-/// around that call reads, whatever error carries it, as its dependency sent
-/// nothing (`crate::class`).
+/// The mark of a refusal's problem whose run sent its call nothing — an open
+/// breaker's, a full bulkhead's, a reached rate limit's, before any attempt —
+/// which a policy around that call reads, whatever error carries it, as its
+/// dependency sent nothing (`crate::class`).
 pub(crate) enum Unsent {}
 
-/// The mark of a timeout's refusal — an attempt its policy gave up at its
-/// bound, or a call its unit had no time left to send: read as the `503` it
-/// is, a failure.
+/// The mark of any other refusal's problem — a timeout's, an attempt its
+/// policy gave up at its bound or a call its unit had no time left to send,
+/// and a retry refused once an attempt reached the dependency: read as the
+/// `503` it is, a failure.
 enum GivenUp {}
 
 impl<E> fmt::Display for ResilienceError<E> {

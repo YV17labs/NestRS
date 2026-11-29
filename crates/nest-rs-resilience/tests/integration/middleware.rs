@@ -714,19 +714,56 @@ async fn a_middleware_added_after_the_trace_refuses_every_request_unsent_saying_
     assert_eq!(peer.requests().len(), 0, "nothing is sent");
 }
 
-/// A host whose decorated method sends through a client whose middlewares
-/// are in the wrong order, under a policy of its own.
-struct Misordered {
+/// A host whose decorated method sends through a client, under a policy of
+/// its own.
+struct Calling {
     upstream: Arc<ResiliencePolicy>,
     http: ClientWithMiddleware,
     parcel: String,
 }
 
-impl Misordered {
+impl Calling {
     #[resilient(upstream)]
     async fn parcel(&self) -> Result<u16, ResilienceError<nest_rs_reqwest::ReqwestError>> {
         Ok(self.http.get(&self.parcel).send().await?.status().as_u16())
     }
+}
+
+/// A request its client's own policy sent, then refused a retry of — its
+/// breaker opened by what the first attempt met — passes on a refusal its
+/// dependency was sent: the method calling through it counts it a failure,
+/// where a request refused before any attempt counts nowhere.
+#[tokio::test]
+async fn a_clients_refusal_of_a_retry_once_sent_fails_the_method_calling_through_it() {
+    let peer = answering([PeerAnswer::status(503)]).await;
+    let (_client_app, on_the_client) = policy(ResilienceConfig {
+        breaker_window: Some(1),
+        breaker_failures: 1,
+        ..retrying()
+    })
+    .await;
+    let (_app, upstream) = policy(ResilienceConfig {
+        breaker_window: Some(1),
+        breaker_failures: 1,
+        ..quiet()
+    })
+    .await;
+    let host = Calling {
+        upstream: Arc::clone(&upstream),
+        http: client(on_the_client),
+        parcel: peer.url(PARCEL),
+    };
+    let refused = host.parcel().await;
+    assert!(
+        matches!(refused, Err(ResilienceError::Failed(_))),
+        "{refused:?}"
+    );
+    assert_eq!(peer.requests().len(), 1, "sent once, its retry refused");
+    assert!(
+        matches!(upstream.breaker_state(), Some(BreakerState::Open { .. })),
+        "{:?}",
+        upstream.breaker_state()
+    );
 }
 
 /// The refusal of a client whose middlewares are in the wrong order says no
@@ -753,7 +790,7 @@ async fn a_misordered_clients_refusal_opens_the_breaker_of_a_method_calling_thro
     .with(ReqwestMiddleware::new())
     .with(ResilienceMiddleware::new(on_the_client))
     .build();
-    let host = Misordered {
+    let host = Calling {
         upstream: Arc::clone(&upstream),
         http,
         parcel: peer.url(PARCEL),

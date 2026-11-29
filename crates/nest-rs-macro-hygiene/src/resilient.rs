@@ -448,6 +448,18 @@ impl HygieneResilientShipments {
     #[resilient(
         carrier,
         idempotent,
+        retry_ok_if = |answer: &u32| *answer == 0,
+        record_if = |error: &HygieneCarrierDown| error.busy()
+    )]
+    pub async fn sent_again_on_its_answer_and_counted_on_its_error(
+        &self,
+    ) -> Result<u32, ResilienceError<HygieneCarrierDown>> {
+        Ok(1)
+    }
+
+    #[resilient(
+        carrier,
+        idempotent,
         retry_if = busy_closure!(),
         record_if = HygieneCarrierDown::busy
     )]

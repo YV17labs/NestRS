@@ -172,8 +172,10 @@ the failures of every caller. ([Resilience](https://nestrs.dev/fundamentals/resi
   the breaker opened counts nowhere once it has closed again, by its probes or
   by `close_breaker()`.
 - **An inner policy's refusal unsent is no failure of the policy around it.**
-  One (`Open`, `Full`, `Limited`) carried by the `Err` of an enclosing decorated
-  method sent that method's dependency nothing: with its keys left out it is
+  One (`Open`, `Full`, `Limited`) of a run that sent its call nothing, carried
+  by the `Err` of an enclosing decorated method, sent that method's dependency
+  nothing — one refusing a retry once an attempt was sent is a failure, the
+  dependency reached: with its keys left out it is
   counted in neither direction and sent once, whatever `Retry-After` it holds,
   its fallback still answering and its client still answered its `503` and its
   wait; keys taking it send it again after the whole `Retry-After`, and not at

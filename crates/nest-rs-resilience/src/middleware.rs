@@ -252,7 +252,13 @@ where
             }
             None => unreachable!("an attempt judged holds its answer"),
         },
-        Ended::Refused(refusal) => Err(refused(run.finish(refusal), run.instance())),
+        Ended::Refused(refusal) => {
+            let refusal = run.finish(refusal);
+            Err(Error::middleware(match run.resent() {
+                0 => ResilienceError::<Infallible>::refused(refusal, run.instance()),
+                _ => ResilienceError::<Infallible>::refused_once_sent(refusal, run.instance()),
+            }))
+        }
         Ended::Unwound(payload) => resume_unwind(payload),
     }
 }
@@ -325,7 +331,8 @@ fn judged(answer: &Result<Response>) -> Verdict {
     }
 }
 
-/// `refusal`, made by the policy of `instance`, as reqwest's error carries it.
+/// `refusal`, made by the policy of `instance` before its run sent the request,
+/// as reqwest's error carries it.
 fn refused(refusal: ResilienceRefusal, instance: &'static str) -> Error {
     Error::middleware(ResilienceError::<Infallible>::refused(refusal, instance))
 }

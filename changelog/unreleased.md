@@ -485,8 +485,8 @@ both carried into this one.
 `nest_rs::reqwest::ReqwestError`, beside the `reqwest` feature, is what a method
 calling another service with reqwest answers in error, with no wrapper to write.
 `?` builds it from `reqwest::Error` and `reqwest_middleware::Error`, and
-`ReqwestError::for_status(response)` from an answer whose status is a client's
-or a server's error, keeping the wait a `429`'s or a `503`'s `Retry-After` asks,
+`ReqwestError::for_status(response)` from an answer whose status is `400` or
+above, keeping the wait a `429`'s or a `503`'s `Retry-After` asks,
 which `error_for_status()` drops: a decorated method waits it as the middleware
 does, and a queue job failing with the error its own backoff, no `Problem`
 holding that wait. It says its status and that wait (`status()`, `retry_after()`), the status
@@ -495,7 +495,8 @@ since a status there may be another request's, a token fetch's. Its `Display`,
 its `Debug` and its chain hold no URL past its origin and no word the dependency
 wrote, but for what a middleware's own sentence quotes: that sentence is told as
 the policy's lines tell one, each URL in it cut to its origin and each status
-reqwest says, in its sentence or its `Debug`, by its code. It answers every edge
+reqwest's sentence says by its code, the phrase its `{:?}` quotes told
+`ReasonPhrase(..)`. It answers every edge
 opaquely through
 `ToProblem`, the server's own failure, but for a resilience policy's refusal
 its request met, whose `503` and `Retry-After` it hands on, there and to
@@ -702,9 +703,9 @@ is, `RedisModule<Cache>`, spelled as the field injecting what it opens spells
   it refuses the boot: an app wording reqwest's errors its own way claims an error
   type of its own holding one as its source. reqwest-middleware's error is said as
   the error it holds: reqwest's as above, and a middleware's own failure by its
-  sentence, each URL in it cut to its origin and each status reqwest says cut at
-  its code, nothing said after a status reqwest's sentence says with its phrase,
-  as a resilience policy's lines tell one. **Breaking** for a log filter, query
+  sentence, each URL in it cut to its origin, a status reqwest's sentence says
+  cut at its code and nothing said after it, and a reason phrase reqwest's `{:?}`
+  quotes told `ReasonPhrase(..)`, as a resilience policy's lines tell one. **Breaking** for a log filter, query
   or alert: the published release said that sentence whole, so one matching a
   path there matches the origin (upgrading, step 10). An error handing reqwest's sentence on as its own
   (`#[error(transparent)]`) holds it as no link: on a resilience policy's lines its URL is cut to its origin and its status to its code, its

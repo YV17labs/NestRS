@@ -2330,7 +2330,8 @@ anyone.
   `fallback_if` decide their axis alone, the keys written together handed to
   the judging in one call, the method named for them — one key's its own — so
   rustc types their values as one call's arguments, every closure, a macro's
-  included, after every other value, as main's one call did: a chain in the
+  included, after every other value, as main's one call did, every builder
+  method on a judging no key was handed yet, so none chains on another: a chain in the
   keys' order typed a closure before a path written for a later key fixed the
   error it reads, and refused with `E0282` a method main compiled, and a
   chain putting every value that is no closure first missed a closure a
@@ -2428,7 +2429,7 @@ anyone.
   dependency wrote, in its `Display` (`the dependency answered 404`, `the
   request failed`) as in its `Debug` and its chain, its cause told as the
   policy's lines tell a failure — each URL cut to its origin, each status
-  reqwest says, in its sentence or its `Debug`, by its code, since a
+  reqwest says, in its sentence or its `Debug`, without its phrase, since a
   middleware's own sentence may quote any of them, a token fetch's query and
   all; the cut the policy's lines
   make, moved to `nest-rs-core`'s tier 2 (`__private::told`) so both read one.
@@ -2625,6 +2626,16 @@ anyone.
   it counts it, sends it again where idempotent and lets an unfiltered fallback
   answer, where its own `Unsettled` reaches no fallback; the unit commits
   nothing either way. Its keys written take it out.
+- **A run that sent its call, then ended on an answer passing on another
+  policy's refusal unsent**, hands its caller that answer: a policy around it
+  reads the refusal's unsent mark and counts nothing of the failure its earlier
+  attempt met, which its own breaker counts, the failure owed. Closing it is a
+  mark on the run's own `Failed`, which holds the call's error alone.
+- **A run's resends stand for its call having reached its dependency**: one
+  whose earlier attempts only passed on another policy's refusal unsent, sent
+  again by a written `retry_if`, marks a later refusal of its retry given up, a
+  failure to a policy around it. Closing it is a class read of every attempt
+  sent again.
 - **The wait `for_status` keeps is a policy's alone**: no `Problem` holds it,
   since every edge would answer one, so a queue job failing with a
   `ReqwestError` waits its queue's own backoff, never the dependency's
@@ -2701,7 +2712,7 @@ read, `judged/bare/err_by_default` 47.2 → 68.3. A run its policy refuses,
 → 73.0.
 
 Each test below was seen failing under the one mutation of the code it holds
-(sixty-four, run one at a time, a probe typed early refused by the hygiene
+(sixty-six, run one at a time, a probe typed early refused by the hygiene
 witnesses' `E0277`, and the `#[resilient]` example's doctest seen failing under
 an answer counted as a failure): a mutation removing the explicit stop at an
 `OpaqueCause` failed nothing, the cause beneath it being handed out said, so the
@@ -2733,8 +2744,8 @@ run.rs's four rows of that table, resilient.rs's
 `tests/integration/class.rs` (the burst of `404`s, the six, an `Err` saying
 nothing, a domain error's `ToProblem` and the same read however the error's type
 is named — inferred, named by the fallback alone, a generic bound, under a
-fallback too — and by every run its keys choose, once, cancellable, under a
-`fallback_if`, the keys both ways, the fallback, the wait kept, a refusal of the
+fallback too — and by every run its keys choose, once, cancellable, sent again and
+cancellable, under a `fallback_if`, the keys both ways, the fallback, the wait kept, a refusal of the
 client's policy, a run by hand), the route edge's
 `a_route_reading_its_errors_chain_answers_a_clients_refusal_503_with_its_wait`,
 policy.rs's

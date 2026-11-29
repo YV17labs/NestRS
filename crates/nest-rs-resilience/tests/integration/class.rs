@@ -164,6 +164,19 @@ impl Pages {
         Err(failed)
     }
 
+    /// [`parcel`](Self::parcel), its run handing it a cancellation token.
+    #[resilient(upstream, idempotent, cancel = token)]
+    async fn parcel_again_cancellable(
+        &self,
+        failed: NoParcel,
+    ) -> Result<String, ResilienceError<NoParcel>> {
+        self.sending();
+        if token.is_cancelled() {
+            return Ok("cancelled".to_owned());
+        }
+        Err(failed)
+    }
+
     /// [`parcel`](Self::parcel), under a fallback its `fallback_if` takes for
     /// every error, its retries and its breaker reading the class.
     #[resilient(upstream, idempotent, fallback = parcel_cached, fallback_if = |_| true)]
@@ -481,6 +494,26 @@ async fn an_errors_own_to_problem_is_read_by_every_run_its_keys_choose() {
             .is_err()
     );
     assert_eq!((pages.sent(), pages.counted()), (1, (1, 1)), "a failure");
+
+    let (_app, pages) = hosted().await;
+    assert!(
+        pages
+            .parcel_again_cancellable(NoParcel::Unknown)
+            .await
+            .is_err()
+    );
+    assert_eq!(
+        (pages.sent(), pages.counted()),
+        (1, (0, 0)),
+        "sent again and cancellable"
+    );
+    assert!(
+        pages
+            .parcel_again_cancellable(NoParcel::Overloaded)
+            .await
+            .is_err()
+    );
+    assert_eq!((pages.sent(), pages.counted()), (3, (3, 3)), "sent again");
 
     let (_app, pages) = hosted().await;
     let answered = pages.parcel_filtered(NoParcel::Unknown).await;

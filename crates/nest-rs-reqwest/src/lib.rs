@@ -30,8 +30,8 @@
 //! connection or a proxy that opened no tunnel by a constant sentence; and a
 //! middleware's own failure reqwest-middleware's error holds by its sentence,
 //! told as a resilience policy's lines tell one: each URL in it cut to its
-//! origin, each status reqwest says, in its sentence or its `Debug`, by its
-//! code. A log line names what failed and why, never the URL a request carried,
+//! origin, each status reqwest says, in its sentence or its `Debug`, without
+//! its phrase. A log line names what failed and why, never the URL a request carried,
 //! the reason phrase a peer wrote on its status line, a value its answer held
 //! or the names, the dates and the bytes its certificate holds; a cause this
 //! crate cannot read — hyper's, a redirect policy's, a serializer's — is not

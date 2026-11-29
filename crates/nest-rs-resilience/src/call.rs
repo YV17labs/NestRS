@@ -645,17 +645,16 @@ mod tests {
                      retry_ok_if: fn(&u32) -> bool,
                      record_if: fn(&Throttled) -> bool,
                      answer: &Result<u32, Throttled>| {
-            let judging = judging(PhantomData::<Quoted>)
-                .retry_if(retry_if)
-                .retry_ok_if(retry_ok_if)
-                .record_if(record_if);
+            let judging = judging(PhantomData::<Quoted>).retry_if_retry_ok_if_record_if(
+                retry_if,
+                retry_ok_if,
+                record_if,
+            );
             judged::<Quoted, _>(&judging, true, answer)
         };
         let once = |record_if: fn(&Throttled) -> bool, answer: &Result<u32, Throttled>| {
             let judging = judging(PhantomData::<Quoted>)
-                .retry_if(every)
-                .retry_ok_if(none)
-                .record_if(record_if);
+                .retry_if_retry_ok_if_record_if(every, none, record_if);
             judged::<Quoted, _>(&judging, false, answer)
         };
 

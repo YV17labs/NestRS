@@ -4998,10 +4998,7 @@ mod tests {
         let ignored = policy
             .run_again::<Polled, _, Cancellable, _>(
                 None,
-                judging(PhantomData::<Polled>)
-                    .retry_if(every)
-                    .retry_ok_if(none)
-                    .record_if(none),
+                judging(PhantomData::<Polled>).retry_if_retry_ok_if_record_if(every, none, none),
                 |_| async { Err(Refused) },
             )
             .await;
@@ -5021,10 +5018,7 @@ mod tests {
         let polled = policy
             .run_again::<Polled, _, Cancellable, _>(
                 None,
-                judging(PhantomData::<Polled>)
-                    .retry_if(every)
-                    .retry_ok_if(every)
-                    .record_if(every),
+                judging(PhantomData::<Polled>).retry_if_retry_ok_if_record_if(every, every, every),
                 |_| async { Ok(40) },
             )
             .await;
@@ -5217,10 +5211,7 @@ mod tests {
             Some(tokio::time::Instant::now() + Duration::from_millis(1)),
             policy.run_again::<Polled, _, Cancellable, _>(
                 None,
-                judging(PhantomData::<Polled>)
-                    .retry_if(every)
-                    .retry_ok_if(every)
-                    .record_if(every),
+                judging(PhantomData::<Polled>).retry_if_retry_ok_if_record_if(every, every, every),
                 |_| async { Ok(40) },
             ),
         )
@@ -5357,10 +5348,7 @@ mod tests {
         let polled = retrying
             .run_again::<Polled, _, Cancellable, _>(
                 None,
-                judging(PhantomData::<Polled>)
-                    .retry_if(every)
-                    .retry_ok_if(every)
-                    .record_if(every),
+                judging(PhantomData::<Polled>).retry_if_retry_ok_if_record_if(every, every, every),
                 |_| async { Ok(40) },
             )
             .await;
@@ -5502,10 +5490,7 @@ mod tests {
         let once = policy
             .run_once::<Polled, _, Cancellable, _>(
                 None,
-                judging(PhantomData::<Polled>)
-                    .retry_if(every)
-                    .retry_ok_if(none)
-                    .record_if(none),
+                judging(PhantomData::<Polled>).retry_if_retry_ok_if_record_if(every, none, none),
                 |_| async { Err(Refused) },
             )
             .await;
@@ -5513,10 +5498,7 @@ mod tests {
         let again = policy
             .run_again::<Polled, _, Cancellable, _>(
                 None,
-                judging(PhantomData::<Polled>)
-                    .retry_if(every)
-                    .retry_ok_if(none)
-                    .record_if(none),
+                judging(PhantomData::<Polled>).retry_if_retry_ok_if_record_if(every, none, none),
                 |_| async {
                     sent.fetch_add(1, Ordering::Relaxed);
                     Err(Refused)
@@ -6747,9 +6729,7 @@ mod tests {
         let run = policy.run_again::<Answered, _, Cancellable, _>(
             None,
             judging(PhantomData::<Answered>)
-                .retry_if(every)
-                .retry_ok_if(panics_on)
-                .record_if(every),
+                .retry_if_retry_ok_if_record_if(every, panics_on, every),
             |_| {
                 let journal = Arc::clone(&journal);
                 async move { Ok(Noted(journal)) }
@@ -8323,9 +8303,7 @@ mod tests {
                     .run_once::<Polled, _, Cancellable, _>(
                         None,
                         judging(PhantomData::<Polled>)
-                            .retry_if(every)
-                            .retry_ok_if(none)
-                            .record_if(none),
+                            .retry_if_retry_ok_if_record_if(every, none, none),
                         |_| async { Err(Refused) },
                     )
                     .await;

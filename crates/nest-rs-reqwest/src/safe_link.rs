@@ -34,7 +34,7 @@
 //! - reqwest-middleware's error by the error it holds: reqwest's as above, and
 //!   a middleware's own failure by its sentence, told as a resilience policy's
 //!   lines tell one — each URL in it cut to its origin, each status reqwest
-//!   says, in its sentence or its `Debug`, by its code — since that sentence
+//!   says, in its sentence or its `Debug`, without its phrase — since that sentence
 //!   may quote any of them.
 //!
 //! An error handing reqwest's sentence on as its own (`#[error(transparent)]`)

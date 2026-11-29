@@ -615,12 +615,15 @@ pub fn judging<R: ResilientAnswer>(_: PhantomData<R>) -> Judging<R::Ok, R::Err> 
     }
 }
 
-impl<T, E, RI, RO, RC> Judging<T, E, RI, RO, RC> {
-    // Two lines at least: rustc prints a single one between the impl's head and a
-    // bound in every snapshot of the key's refusal.
+// One key is handed by its own method, keys written together in one call, never one
+// call each — every method on a judging no key was handed yet, so none chains on
+// another: rustc types a call's arguments that are no closure before its closures,
+// a macro's included, so a path written for a later key fixes the error an earlier
+// key's closure reads.
+impl<T, E> Judging<T, E> {
     /// `retry_if` written: which `Err` is sent again, whatever its class, an
     /// `Err` it refuses ending the run.
-    pub fn retry_if<P, PS, PW>(self, retry_if: P) -> Judging<T, E, Checked<P, PW>, RO, RC>
+    pub fn retry_if<P, PS, PW>(self, retry_if: P) -> Judging<T, E, Checked<P, PW>, LeftOut, LeftOut>
     where
         P: RetryIf<E, PS, PW>,
     {
@@ -633,7 +636,10 @@ impl<T, E, RI, RO, RC> Judging<T, E, RI, RO, RC> {
     }
 
     /// `retry_ok_if` written: which `Ok` is sent again.
-    pub fn retry_ok_if<P, PS, PW>(self, retry_ok_if: P) -> Judging<T, E, RI, Checked<P, PW>, RC>
+    pub fn retry_ok_if<P, PS, PW>(
+        self,
+        retry_ok_if: P,
+    ) -> Judging<T, E, LeftOut, Checked<P, PW>, LeftOut>
     where
         P: RetryOkIf<T, PS, PW>,
     {
@@ -647,7 +653,10 @@ impl<T, E, RI, RO, RC> Judging<T, E, RI, RO, RC> {
 
     /// `record_if` written: which `Err` is a failure in the breaker, whatever
     /// its class, any other counting there in neither direction.
-    pub fn record_if<P, PS, PW>(self, record_if: P) -> Judging<T, E, RI, RO, Checked<P, PW>>
+    pub fn record_if<P, PS, PW>(
+        self,
+        record_if: P,
+    ) -> Judging<T, E, LeftOut, LeftOut, Checked<P, PW>>
     where
         P: RecordIf<E, PS, PW>,
     {
@@ -658,12 +667,7 @@ impl<T, E, RI, RO, RC> Judging<T, E, RI, RO, RC> {
             answers: PhantomData,
         }
     }
-}
 
-// Two keys or three are handed in one call, never one call each: rustc types a call's
-// arguments that are no closure before its closures — a macro's closure included —
-// so a path written for a later key fixes the error an earlier key's closure reads.
-impl<T, E> Judging<T, E> {
     /// `retry_if` and `retry_ok_if` written, each checked as its own method
     /// checks it.
     pub fn retry_if_retry_ok_if<P1, S1, W1, P2, S2, W2>(
@@ -1310,10 +1314,7 @@ mod tests {
             let ran = quoted(
                 &policy,
                 &attempts,
-                judging(ANSWER)
-                    .retry_if(every)
-                    .retry_ok_if(none)
-                    .record_if(none),
+                judging(ANSWER).retry_if_retry_ok_if_record_if(every, none, none),
                 |_| Err(Quote::NoZone),
             )
             .await;
@@ -1356,10 +1357,7 @@ mod tests {
             let ran = quoted(
                 &policy,
                 &attempts,
-                judging(ANSWER)
-                    .retry_if(none)
-                    .retry_ok_if(none)
-                    .record_if(is_down),
+                judging(ANSWER).retry_if_retry_ok_if_record_if(none, none, is_down),
                 |_| Err(Quote::Down),
             )
             .await;
@@ -1383,10 +1381,7 @@ mod tests {
     /// One run of a call sent once answering `answer`, an `Err` a failure when
     /// the carrier is down.
     async fn quoted_once(policy: &ResiliencePolicy<Carrier>, answer: Result<u32, Quote>) -> Answer {
-        let judging = judging(ANSWER)
-            .retry_if(every)
-            .retry_ok_if(none)
-            .record_if(is_down);
+        let judging = judging(ANSWER).retry_if_retry_ok_if_record_if(every, none, is_down);
         run::<Answer, _, _, _, _, _, _>(policy, &QUOTE, judging, || ready(answer), unsaid()).await
     }
 
@@ -1465,10 +1460,7 @@ mod tests {
         let spent = quoted(
             &policy,
             &attempts,
-            judging(ANSWER)
-                .retry_if(every)
-                .retry_ok_if(pending)
-                .record_if(every),
+            judging(ANSWER).retry_if_retry_ok_if_record_if(every, pending, every),
             Ok,
         )
         .await;
@@ -1495,10 +1487,7 @@ mod tests {
         let passed = quoted(
             &policy,
             &attempts,
-            judging(ANSWER)
-                .retry_if(every)
-                .retry_ok_if(|quote| *quote < 2)
-                .record_if(every),
+            judging(ANSWER).retry_if_retry_ok_if_record_if(every, |quote| *quote < 2, every),
             Ok,
         )
         .await;
@@ -1520,10 +1509,7 @@ mod tests {
         let ran = quoted(
             &policy,
             &attempts,
-            judging(ANSWER)
-                .retry_if(every)
-                .retry_ok_if(none)
-                .record_if(none),
+            judging(ANSWER).retry_if_retry_ok_if_record_if(every, none, none),
             |attempt| match attempt {
                 1 => Err(Quote::Throttled(
                     Problem::new(429, code::RATE_LIMITED).with_retry_after(3),
@@ -1551,7 +1537,7 @@ mod tests {
             0
         );
         assert_eq!(
-            size_of_val(&judging(ANSWER).retry_if(is_down).record_if(is_down)),
+            size_of_val(&judging(ANSWER).retry_if_record_if(is_down, is_down)),
             0
         );
         let floor = 3_u32;
@@ -1572,10 +1558,7 @@ mod tests {
 
         let policy = guarded(3);
         let attempts = AtomicU32::new(0);
-        let unread = judging(ANSWER)
-            .retry_if(unread)
-            .retry_ok_if(unread)
-            .record_if(unread);
+        let unread = judging(ANSWER).retry_if_retry_ok_if_record_if(unread, unread, unread);
         let ran = run_idempotent::<Answer, _, _, _, _, _, _>(
             &policy,
             &QUOTE,
@@ -1625,10 +1608,7 @@ mod tests {
         let up = || ready(Ok::<_, Quote>(7));
         let unwound = match site {
             Site::RetryIf => {
-                let judging = judging(ANSWER)
-                    .retry_if(panics)
-                    .retry_ok_if(none)
-                    .record_if(none);
+                let judging = judging(ANSWER).retry_if_retry_ok_if_record_if(panics, none, none);
                 contain(run_idempotent::<Answer, _, _, _, _, _, _>(
                     policy,
                     &QUOTE,
@@ -1639,10 +1619,7 @@ mod tests {
                 .await
             }
             Site::RetryOkIf => {
-                let judging = judging(ANSWER)
-                    .retry_if(every)
-                    .retry_ok_if(panics)
-                    .record_if(every);
+                let judging = judging(ANSWER).retry_if_retry_ok_if_record_if(every, panics, every);
                 contain(run_idempotent::<Answer, _, _, _, _, _, _>(
                     policy,
                     &QUOTE,
@@ -1653,10 +1630,7 @@ mod tests {
                 .await
             }
             Site::RecordIf => {
-                let judging = judging(ANSWER)
-                    .retry_if(none)
-                    .retry_ok_if(none)
-                    .record_if(panics);
+                let judging = judging(ANSWER).retry_if_retry_ok_if_record_if(none, none, panics);
                 contain(run_idempotent::<Answer, _, _, _, _, _, _>(
                     policy,
                     &QUOTE,
@@ -1667,10 +1641,7 @@ mod tests {
                 .await
             }
             Site::RecordIfOnce => {
-                let judging = judging(ANSWER)
-                    .retry_if(every)
-                    .retry_ok_if(none)
-                    .record_if(panics);
+                let judging = judging(ANSWER).retry_if_retry_ok_if_record_if(every, none, panics);
                 contain(run::<Answer, _, _, _, _, _, _>(
                     policy,
                     &QUOTE,
@@ -1783,7 +1754,7 @@ mod tests {
                 let nested = run_idempotent::<Answer, _, _, _, _, _, _>(
                     &policy,
                     &QUOTE,
-                    judging(ANSWER).retry_if(down).record_if(down),
+                    judging(ANSWER).retry_if_record_if(down, down),
                     || async {
                         if sent.fetch_add(1, Ordering::Relaxed) == 0 {
                             Err(Quote::Down)
@@ -2050,10 +2021,7 @@ mod tests {
         let ran = quoted(
             &retried,
             &attempts,
-            judging(ANSWER)
-                .retry_if(every)
-                .retry_ok_if(none)
-                .record_if(every),
+            judging(ANSWER).retry_if_retry_ok_if_record_if(every, none, every),
             |_| Err(Quote::Down),
         )
         .await;
@@ -2348,10 +2316,7 @@ mod tests {
         let policy = unguarded();
         let method = const { &QUOTE.with_fallback() };
         with_request_executor(unit, async {
-            let unrecorded = judging(ANSWER)
-                .retry_if(every)
-                .retry_ok_if(none)
-                .record_if(none);
+            let unrecorded = judging(ANSWER).retry_if_retry_ok_if_record_if(every, none, none);
             let ran = run::<Answer, _, _, _, _, _, _>(
                 &policy,
                 method,
@@ -2499,10 +2464,7 @@ mod tests {
                 let ran = run::<Answer, _, _, _, _, _, _>(
                     &policy,
                     method,
-                    judging(ANSWER)
-                        .retry_if(every)
-                        .retry_ok_if(none)
-                        .record_if(every),
+                    judging(ANSWER).retry_if_retry_ok_if_record_if(every, none, every),
                     || {
                         seen.saw(Saw::Called { inside: inside() });
                         ready(Err(Quote::Down))
@@ -2574,10 +2536,7 @@ mod tests {
             quoted(
                 &policy,
                 &attempts,
-                judging(ANSWER)
-                    .retry_if(every)
-                    .retry_ok_if(|quote| *quote < 2)
-                    .record_if(every),
+                judging(ANSWER).retry_if_retry_ok_if_record_if(every, |quote| *quote < 2, every),
                 |attempt| {
                     seen.saw(Saw::Called { inside: inside() });
                     Ok(attempt)
@@ -2605,10 +2564,7 @@ mod tests {
             quoted(
                 &policy,
                 &attempts,
-                judging(ANSWER)
-                    .retry_if(every)
-                    .retry_ok_if(panics)
-                    .record_if(every),
+                judging(ANSWER).retry_if_retry_ok_if_record_if(every, panics, every),
                 |attempt| {
                     seen.saw(Saw::Called { inside: inside() });
                     Ok(attempt)

@@ -167,13 +167,15 @@ app on Redis reads step 9 too, and one calling through reqwest-middleware step
 10. **Match a reqwest middleware's own failure by its origin.** A line filing a
     failure of a reqwest client's middlewares — a token fetch's, a signing
     middleware's own — says each URL its sentence quotes by its scheme, host and
-    port alone, and each status reqwest says by its code, where the published
-    release said that sentence whole; after a status reqwest's own sentence says
-    with its phrase, it says nothing more, that request's URL and every cause
-    after it included. This step changes behaviour alone: a query or an alert
-    matching a path, a query string or a reason phrase there matches the origin,
-    or the status's code, and one matching what followed such a status matches
-    nothing.
+    port alone, where the published release said that sentence whole. A status
+    reqwest's own sentence says is told by its code, and nothing after it — that
+    request's URL and every cause after it included; a reason phrase reqwest's
+    `{:?}` quotes is told `ReasonPhrase(..)`, the rest of the sentence said on.
+    This step changes behaviour alone: a query or an alert matching a path or a
+    query string there matches the origin; one matching a reason phrase matches
+    the status's code, or `ReasonPhrase(..)` where the sentence quoted reqwest's
+    `{:?}`; and one matching what followed reqwest's own sentence for a status
+    matches nothing.
 
 </Steps>
 

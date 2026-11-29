@@ -18,8 +18,8 @@ use reqwest::{Response, StatusCode};
 /// that did not decode, a middleware's.
 ///
 /// Built by `?` from `reqwest::Error` and, under the `middleware` feature,
-/// `reqwest_middleware::Error`, and from an answer whose status is a client's
-/// or a server's error by [`for_status`](Self::for_status), which keeps the
+/// `reqwest_middleware::Error`, and from an answer whose status is `400` or
+/// above by [`for_status`](Self::for_status), which keeps the
 /// `Retry-After` a `429` or a `503` asks, where reqwest's own
 /// `error_for_status` drops every header. The status is read off the answer
 /// alone: one built from reqwest-middleware's error holds the failure of the
@@ -32,9 +32,9 @@ use reqwest::{Response, StatusCode};
 /// told at every read. A status is said by its code, and a failure as a
 /// resilience policy's lines tell one — by what `nest-rs-reqwest` reads of
 /// reqwest's errors, a middleware's own sentence with each URL in it cut to its
-/// origin and each status reqwest says, in its sentence or its `Debug`, by its
-/// code — so every reader of its chain, a line, a `{:?}`, a report, says the
-/// same. A value another middleware's sentence quotes that is no URL and no
+/// origin and each status reqwest says, in its sentence or its `Debug`, without
+/// its phrase — so every reader of its chain, a line, a `{:?}`, a report, says
+/// the same. A value another middleware's sentence quotes that is no URL and no
 /// status's phrase is said as it reads — a URL written in parts, as a request's
 /// `{:?}` prints one, among them — but after a status reqwest's sentence says
 /// with its phrase, where nothing more is said.
@@ -172,17 +172,18 @@ fn refused(problem: &Problem) -> bool {
 }
 
 impl ReqwestError {
-    /// `response` as it came when its status is no client's or server's error,
-    /// else the error that status is, with the wait a `429`'s or a `503`'s
-    /// `Retry-After` asks, in seconds or as an HTTP-date counted from the
-    /// answer's own `Date`.
+    /// `response` as it came when its status is under `400`, else the error
+    /// that status is — a client's, a server's, or one past `599` — with the
+    /// wait a `429`'s or a `503`'s `Retry-After` asks, in seconds or as an
+    /// HTTP-date counted from the answer's own `Date`.
     ///
     /// # Errors
     ///
-    /// The error the answer's status is, a `4xx` or a `5xx`.
+    /// The error the answer's status is, from `400` up.
     pub fn for_status(response: Response) -> Result<Response, Self> {
         let status = response.status();
-        if !(status.is_client_error() || status.is_server_error()) {
+        // From `400` up: a status past `599`, which `http` takes, answers no success.
+        if status.as_u16() < 400 {
             return Ok(response);
         }
         Err(Self {
@@ -346,8 +347,9 @@ mod tests {
         kept.url()
     }
 
-    /// A client's or a server's error is the error, its wait read off a `429`
-    /// or a `503` alone; any other answer is handed back as it came.
+    /// A status from `400` up, one past `599` included, is the error, its wait
+    /// read off a `429` or a `503` alone; any other answer is handed back as it
+    /// came.
     #[test]
     fn an_answer_failing_by_its_status_is_the_error_and_a_429_or_a_503_keeps_its_wait() {
         for (status, waits) in [
@@ -359,6 +361,8 @@ mod tests {
             (502, false),
             (503, true),
             (504, false),
+            (600, false),
+            (999, false),
         ] {
             let failed = ReqwestError::for_status(answer(status, Some("7"))).expect_err("an error");
             assert_eq!(failed.status().map(|status| status.as_u16()), Some(status));

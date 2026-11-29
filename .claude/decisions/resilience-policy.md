@@ -2716,19 +2716,20 @@ anyone.
 
 **Measured**, release, `benches/policy.rs` unchanged, A/B in the dev container
 — the code before this entry (`27503064e`) against this entry as committed
-(`4a8df8064`), nothing else running — two runs each, alternated, nanoseconds per
-call as the mean of each run's median. A call that answers is no slower:
-`run/bare` 46.3 → 45.0, `resilient/bare` 48.1 → 45.5,
-`resilient_idempotent/rate` 66.8 → 65.2, the figures below main's the layout's,
-no gain this entry claims. The run idempotent by hand reads 46.9 → 47.7 and
-57.5 → 59.9 (`run_idempotent/bare`, `/breaker`): its two runs 50.0 and 45.5,
-62.3 and 57.4, against main's 46.5 and 47.3, 57.2 and 57.7, the second below
-main's. Under a fallback, `judged/bare/ok_under_fallback` 52.7 → 52.5 and
-`judged/breaker/ok_under_fallback` 63.3 → 64.7, its runs 66.7 and 62.7 against
-63.7 and 63.0. A call failing pays its class read,
-`judged/bare/err_by_default` 48.3 → 67.8. A run its policy refuses,
-`refused/run/no_subscription` 58.8 → 59.8 and `refused/run/subscription` 71.3 →
-71.0.
+(`5ac95e07f`), nothing else running — three runs each, alternated, nanoseconds
+per call as the median of the runs' medians, so a run an outside load slowed
+moves no figure (two earlier passes of two runs each, one run in each slowed
+so, `token/new`'s included, are not quoted). A call that answers is no slower:
+`run/bare` 46.9 → 45.0, `resilient/bare` 48.4 → 46.2, `run_idempotent/bare`
+47.9 → 46.4, `resilient_idempotent/rate` 68.1 → 66.5, the figures below main's
+the layout's, no gain this entry claims. Under a fallback,
+`judged/bare/ok_under_fallback` 53.3 → 52.6 and
+`judged/breaker/ok_under_fallback` 64.1 → 62.9. A call failing pays its class
+read, `judged/bare/err_by_default` 48.1 → 70.4, and written keys read none,
+`judged/bare/err_by_keys` 47.2 → 44.5. A refusal costs a few nanoseconds more:
+`refused/run/no_subscription` 59.3 → 61.3, `refused/resilient/no_subscription`
+60.1 → 62.4, `contended/refused` 99.7 → 104.2, and `refused/run/subscription`
+72.2 → 72.4.
 
 Each test below was seen failing under the one mutation of the code it holds
 (seventy-five, run one at a time, a probe typed early refused by the hygiene

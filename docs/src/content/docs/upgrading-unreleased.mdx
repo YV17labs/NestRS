@@ -11,7 +11,8 @@ on a GraphQL operation applies to the method you wrote, a `Problem` is the one t
 `SafeLink` names the type it says, a data driver says what each handle holds,
 only a route's decorator opens its reads, an HTTP reply's `detail` is a
 sentence written for the client, a tick or listener failing with a `503`
-is filed at `warn`, and a Redis line of the default instance names none.
+is filed at `warn`, a Redis line of the default instance names none, and a
+reqwest middleware's own failure says each URL by its origin.
 This page is the order to take the changes in; the
 [changelog](https://github.com/YV17labs/NestRS/blob/main/changelog/unreleased.md) says
 why each was made. The release holding them is numbered when it is cut, and
@@ -24,7 +25,8 @@ boot, a log or the wire shows when one is missed. An app on SeaORM with no
 `SafeLink` of its own takes steps 1 to 3, then reads steps 6 to 8: step 6 is a
 compile error only where a route read through one of the types it names, and
 steps 7 and 8 change behaviour alone, so no compiler sends you back to them; an
-app on Redis reads step 9 too, which changes behaviour alone.
+app on Redis reads step 9 too, and one calling through reqwest-middleware step
+10, each of which changes behaviour alone.
 
 <Steps>
 
@@ -162,6 +164,14 @@ app on Redis reads step 9 too, which changes behaviour alone.
    `instance = "cache"`. This step changes behaviour alone: a log filter, a
    query or an alert matching `instance=""` matches a line with no `instance`.
 
+10. **Match a reqwest middleware's own failure by its origin.** A line filing a
+    failure of a reqwest client's middlewares — a token fetch's, a signing
+    middleware's own — says each URL its sentence quotes by its scheme, host and
+    port alone, and each status reqwest says by its code, where the published
+    release said that sentence whole. This step changes behaviour alone: a query
+    or an alert matching a path, a query string or a reason phrase there matches
+    the origin, or the status's code.
+
 </Steps>
 
 ## What fails if you get it wrong
@@ -195,6 +205,8 @@ app on Redis reads step 9 too, which changes behaviour alone.
   filed at `warn`, under the `; unavailable` pair.
 - **A filter on `instance=""` over `nest_rs::redis`** matches nothing: the
   default instance's lines carry no `instance`.
+- **A query matching a path in a reqwest middleware's own failure** matches
+  nothing: the line says that URL's origin alone.
 
 ## Reference
 

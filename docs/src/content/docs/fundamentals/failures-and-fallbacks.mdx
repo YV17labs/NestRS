@@ -5,65 +5,77 @@ sidebar:
   order: 11.65
 ---
 
-By default every `Err` a decorated method answers is the dependency failing: the
-breaker counts it and an idempotent call sends it again. Two keys say otherwise
-for the dependency's own answers, and a fallback answers in place of an error. In
-`page`, a missing post's `404` is sent once and counted for no failure:
+By default a decorated method reads each `Err` by the class it carries: a
+failure is counted and, when `idempotent`, sent again; the dependency's answer
+is sent once and counted nowhere. A key takes one axis over, a fallback answers
+in place of an error. In `page`, a `404` is sent once and a `503` again:
 
 ```rust title="crates/features/src/posts/service.rs"
-#[resilient(
-    upstream,
-    idempotent,
-    retry_if = |error| !error.missing(),
-    record_if = |error| !error.missing()
-)]
-pub async fn page(&self, post: Uuid) -> Result<String, ResilienceError<UpstreamError>> {
-    let url = format!("{}/previews/{post}", self.config.upstream_url);
-    let page = reqwest::get(url).await?.error_for_status()?;
-    Ok(page.text().await?)
+use nest_rs::reqwest::ReqwestError;
+use nest_rs::resilience::{ResilienceError, resilient};
+use uuid::Uuid;
+
+impl PostsService {
+    #[resilient(upstream, idempotent)]
+    pub async fn page(&self, post: Uuid) -> Result<String, ResilienceError<ReqwestError>> {
+        let url = format!("{}/previews/{post}", self.config.upstream_url);
+        let page = ReqwestError::for_status(reqwest::get(url).await?)?;
+        Ok(page.text().await?)
+    }
 }
 ```
 
 ## What counts as a failure
 
-`retry_if` says which `Err` is sent again, `record_if` which one is a failure in
-the breaker, and the two are independent: one says nothing of the other. A `404`
-is the upstream's answer, and `page` answers it as
-`Err(ResilienceError::Failed(error))` for its caller to read with
-`error.missing()` ([the call's error](/fundamentals/resilience/#what-the-client-is-told));
-a `503` is attempted again and counted as a failure. An `Err` that `retry_if`
-refuses ends the run and is the method's answer.
+An `Err` is read nearest first, and the first link that says a class decides. Its
+own `ToProblem` comes first, then a `nest_rs::core::Problem` in its chain, then,
+under the `reqwest` feature, the status of a `nest_rs::reqwest::ReqwestError` or a
+`reqwest::Error` there. An I/O error reads as the error it holds. Under that
+feature, a failure of the client's middlewares is a boundary,
+`reqwest_middleware::Error` or a `ReqwestError` made of one: beneath it only a
+policy's refusal is read, since a status or a problem there may be another
+request's, a token fetch's.
 
-A predicate reads `self` and the arguments by reference, and `E` is the call's
-own error: a timeout is no `E`, so neither `retry_if` nor `record_if` reads it,
-and `fallback_if` reads it as `ResilienceError::Refused` holding
-`ResilienceRefusal::TimedOut`. A `retry_if`,
-`retry_ok_if` or `record_if` that panics fails its attempt as a panic in the body
-does: one failure in the breaker, its savepoint rolled back, and the panic
-unwinds from the method. `fallback_if` and the fallback are asked once the run
-is over, so a panic in either unwinds from the method and fails nothing more.
+| The `Err` carries | In the breaker | Sent again when `idempotent` | A fallback left unfiltered |
+|---|---|---|---|
+| `408`, `429`, `500`, `502`, `503` or `504` | a failure | yes | answers |
+| any other status — a revoked key's `401`, a `501`, a proxy's `52x` — the dependency's answer | neither | no | does not answer |
+| no class | a failure | yes | answers |
+| another policy's refusal unsent, its client's included but [one for its middlewares' order](/fundamentals/resilience-middleware/) | neither | no | answers |
 
-**An `Err` that `record_if` refuses is counted in neither direction.** It is no
-failure and no success either: a closed breaker's window holds nothing of it,
-and a half-open breaker's probe answering it hands its turn to the next call.
-While half-open, such answers neither close nor reopen the breaker, which stays
-half-open, one call at a time, until an `Ok` or a counted `Err` answers.
+`page` answers its `404` as `Err(ResilienceError::Failed(error))`, read with
+`error.status()` ([the call's error](/fundamentals/resilience/#what-the-client-is-told)).
+A refusal unsent is read before any status, its client still answered its `503`
+and `Retry-After`; an inner `TimedOut` stays a failure, its call out of time.
+A retry waits at least the first `Retry-After` the `Err` asks; one past
+`BACKOFF_CEILING_MS` ends the run. An `Err` not sent again is the method's answer.
+
+**A key written decides its axis alone**: `retry_if` says which `Err` is sent
+again, `record_if` which one is a failure in the breaker, and the axis left out
+still reads the class. The upstream answers `423 Locked` while it renders a
+preview: `retry_if = |error| error.status() == Some(reqwest::StatusCode::LOCKED)`
+sends it again and no other `Err`, so a `503` is sent once, still a failure.
+
+A predicate reads `self` and the arguments by reference, and `E`, the call's own
+error: a timeout is no `E`, read by `fallback_if` alone, as
+`ResilienceError::Refused` holding `ResilienceRefusal::TimedOut`. A predicate or
+the error's own `ToProblem` that panics in an attempt fails it as a panic in the
+body does: one failure, its savepoint rolled back, the panic unwinding. Once the
+run is over, a panic in `fallback_if`, the class read in its place or the
+fallback fails nothing more.
+
+**An `Err` that is no failure is counted in neither direction**, whether its
+class says so or `record_if` refuses it. It is no success either: a half-open
+breaker's probe answering it hands its turn on, so the breaker stays half-open,
+one call at a time, until an `Ok` or a counted `Err` answers. An answer the
+dependency gave can be the call's `Ok` instead — `Ok(None)` for a page it does
+not have — a success, which closes a half-open breaker.
 
 `retry_ok_if` asks the same of an `Ok`, for a dependency answering "not ready
 yet" as a success: one it takes is sent again, and once the retries are spent the
-last `Ok` is the method's answer. A timeout is always a failure in the breaker,
-and no predicate keeps an idempotent method from sending it again, but for [a
-call inside an attempt of its own policy](#a-call-inside-an-attempt-of-its-own-policy)
-that may still be sent again.
-
-An error whose chain carries a `Problem` with a `Retry-After` — an upstream's
-`429` passed on — holds its retry back at least that long. One asking past
-`BACKOFF_CEILING_MS` ends the run.
-
-An answer the dependency gave can also be the call's `Ok` — `Ok(None)` for a
-page it does not have, `Ok(Err(declined))` for a card it declined — neither
-attempted again nor counted as a failure. That is how a call run by hand, which
-reads no key, says it.
+last `Ok` is the method's answer. A timeout is always a failure, which an
+idempotent method sends again whatever its predicates, [nested in an attempt of
+its policy](#a-call-inside-an-attempt-of-its-own-policy) aside.
 
 ## A fallback
 
@@ -81,7 +93,7 @@ own error to its caller:
     fallback = no_card,
     fallback_if = |error| matches!(error, ResilienceError::Refused { .. })
 )]
-pub async fn card(&self, post: Uuid) -> Result<Option<String>, ResilienceError<UpstreamError>> {
+pub async fn card(&self, post: Uuid) -> Result<Option<String>, ResilienceError<ReqwestError>> {
     let url = format!("{}/previews/{post}", self.config.upstream_url);
     let page = reqwest::get(url).await?.error_for_status()?;
     Ok(Some(page.text().await?))
@@ -89,42 +101,39 @@ pub async fn card(&self, post: Uuid) -> Result<Option<String>, ResilienceError<U
 
 async fn no_card(
     &self,
-    _post: Uuid,
-    refused: ResilienceError<UpstreamError>,
-) -> Result<Option<String>, ResilienceError<UpstreamError>> {
+    post: Uuid,
+    refused: ResilienceError<ReqwestError>,
+) -> Result<Option<String>, ResilienceError<ReqwestError>> {
     let error = nest_rs::core::error_message(&refused);
-    tracing::warn!(target: crate::posts::TARGET, %error, "link preview refused; answering no card");
+    tracing::warn!(target: crate::posts::TARGET, %post, %error, "link preview refused; answering no card");
     Ok(None)
 }
 ```
 
-`fallback_if` is asked first; left out, every error is answered, the policy's
-refusals included, and an error it refuses is the method's answer. The fallback
-runs once the run is over, under no policy: no timeout, no retry, counted in no
+`fallback_if` is asked first, and an error it refuses is the method's answer.
+Left out, the fallback answers the policy's refusals, an inner policy's refusal
+unsent and every failure of the call, never the dependency's own answer. It runs
+once the run is over, under no policy: no timeout, no retry, counted in no
 breaker. `ResilienceError::Unsettled` never reaches it.
 
 Every attempt lends the arguments the fallback is then handed (one under a
 `#[cfg]` is handed under that condition, the fallback declaring it under the
-same), so the method
-binds each to a plain name, none `mut`, takes no `&mut`, and clones what an
-attempt consumes, which rustc answers with `E0382` at the fallback's name. A
-handler naming its extractor whole, `id: Path<u32>`, takes it apart in its body;
-one binding it by a pattern, `Path(id): Path<u32>`, is refused, a pattern binding
-`mut` included, in one error. A fallback is called as a method, so it takes
-`&self` or `self: &Arc<Self>`; its type parameters are fixed by its arguments and
-its answer, one they leave open being rustc's `E0283`, and a `fallback` written
-with type arguments or as a call is refused saying to name the method alone. An argument
-the method hands on is read, so one named with a leading `_` is
-`clippy::used_underscore_binding`'s at the key: drop the underscore. A
-fallback taking other arguments is rustc's `E0308` at the key or `E0061` at the
-fallback's name, one naming no method of `Self`, a function of `Self` taking no
-`self` included, is its `E0599`, and one naming the method it answers for is
-refused. The fallback is always a method, whose signature is
+same), so the method binds each to a plain name, none `mut`, takes no `&mut`,
+and clones what an attempt consumes, which rustc answers with `E0382` at the
+fallback's name. A handler naming its extractor whole, `id: Path<u32>`, takes it
+apart in its body; one binding it by a pattern, `Path(id): Path<u32>`, is
+refused, a pattern binding `mut` included, in one error. A fallback is called as
+a method, so it takes `&self` or `self: &Arc<Self>`; its type parameters are
+fixed by its arguments and its answer, one they leave open being rustc's
+`E0283`, and a `fallback` written with type arguments or as a call is refused
+saying to name the method alone. An argument the method hands on is read, so one
+named with a leading `_` is `clippy::used_underscore_binding`'s at the key: drop
+the underscore. A fallback taking other arguments is rustc's `E0308` at the key
+or `E0061` at the fallback's name, one naming no method of `Self`, a function of
+`Self` taking no `self` included, is its `E0599`, and one naming the method it
+answers for is refused. The fallback is always a method, whose signature is
 checked against the decorated one's: a closure or a free function answers
 through a method that calls it.
-
-A call run by hand has no key, and its `Result` is its fallback: an
-`.or_else(…)` on what `run` answers chooses what stands in for a refusal.
 
 ## A unit's transaction
 
@@ -135,10 +144,10 @@ whatever its retries, none included, and so does each attempt of
 the method answers that attempt's `Ok`, and rolled back otherwise, an `Ok` sent
 again by `retry_ok_if` included: an attempt leaves no write for the next to
 repeat, nor beside the error the method answers. The last attempt is rolled back
-before a fallback runs, and before the method answers an error `fallback_if`
-refused. A method run once with no fallback opens none, nor does any outside a
-transaction — a safe route, which runs on the pool: an `Err` there leaves what the
-body wrote, as it does with no policy.
+before a fallback runs, and before the method answers an error the fallback
+does not answer for. A method run once with no fallback opens none, nor does any outside a
+transaction — a safe route, which runs on the pool: an `Err` there leaves what
+the body wrote, as it does with no policy.
 
 A savepoint the database cannot settle ends the method on
 `ResilienceError::Unsettled`, attempted no further and handed to no fallback: the
@@ -146,12 +155,11 @@ unit cannot commit what the attempt wrote. Another statement of the unit, issued
 beside the method, waits until an attempt that sent a statement has settled; a
 method's future dropped mid-attempt, once the attempt's savepoint was answered,
 leaves what holds that savepoint unable to commit, as an
-[atomic block](/database/transactions/#atomic-blocks) dropped does: its unit
-or, for a method nested in another attempt's savepoint or in an atomic block,
-that savepoint or that block alone, which can only roll back while the unit goes
-on to commit what it wrote beside it. Dropped sooner, waiting for its unit's
-turn, a connection or that `SAVEPOINT`'s answer, it leaves what it sits in as it
-was.
+[atomic block](/database/transactions/#atomic-blocks) dropped does: its unit or,
+for a method nested in another attempt's savepoint or in an atomic block, that
+savepoint or that block alone, which can only roll back while the unit commits
+what it wrote beside it. Dropped sooner, waiting for its unit's turn, a
+connection or that `SAVEPOINT`'s answer, it leaves what it sits in as it was.
 
 ## A call inside an attempt of its own policy
 
@@ -167,16 +175,14 @@ the attempt it is made in makes, and the attempt shares with it what it holds:
 | Turn of the breaker | A call let through while the attempt's turn is free shares it, a probe's included, and asks the breaker nothing, while the breaker has neither opened, nor been switched by hand, nor had an overdue probe's turn taken since the attempt was let through. After that it meets the breaker as any call does, refused `Open` unsent while it is open, so a job looping over a dead partner stops sending the moment the breaker opens beside it. A call made while another shares the turn meets the breaker on its own: refused `Open` beside a probe, counting its own outcome while it is closed. The turn goes back before the slot, so a call that waited for the attempt's slot takes its turn too. |
 | Token of the rate | The first call sent goes out on the attempt's token, and every later one takes its own. A call refused unsent gives back the turn and spends no token. |
 | Retries | Inside an attempt its policy may still send again, an `idempotent` one with retries left or one inside such an attempt, an idempotent call is sent once, so two retrying methods do not multiply their sends. Inside one it never sends again, a method run once, a last attempt, a request the middleware cannot send again, it is sent again as its own `RETRIES` say. |
-| Counting | The attempt counts once in the breaker: a failure when its own answer fails or a call sharing its turn ended on a failure, otherwise as its own answer is judged. A failure the call was sent again past, then answered, fails nothing. A call the timeout of another policy between it and its attempt cuts once it was sent has timed out in the attempt; one cut while it waits for its token, or dropped by its caller, counts nothing; a panic is a failure. Each call is sent under its own timeout. |
+| Counting | The attempt counts once in the breaker: a failure when its own answer fails or a call sharing its turn ended on a failure, otherwise as its own answer is judged. A failure the call was sent again past, then answered, fails nothing. A refusal unsent a call of the policy met, passed on as the attempt's `Err`, counts nothing, a probe so shaped handing its turn on; a call that failed, then had its retry refused unsent or answered by another policy's refusal unsent, still fails the attempt. A call the timeout of another policy between it and its attempt cuts once it was sent has timed out in the attempt; one cut while it waits for its token, or dropped by its caller, counts nothing; a panic is a failure. Each call is sent under its own timeout. |
 
-So a `charge()` that fails after its token helper answered counts a failure, a
-failure propagated counts once, and a probe so shaped closes the breaker only if
-both succeed. A `sync()` reading twenty pages one after the other through a
-decorated `fetch_page()` of its policy sends all twenty on its attempt's slot and
-turn, a probe's included, counted as one outcome; twenty pages fanned out inside
-one `import()` meet `CONCURRENCY` and `RATE_LIMIT` as twenty read alone do. Under a
-bulkhead of one with a wait, pages failing in turn count as the import's one
-failure: `BREAKER_FAILURES` counts imports there, not pages.
+So a `charge()` failing after its token helper answered counts one failure, and
+a probe so shaped closes the breaker only if both succeed. A `sync()` reading
+twenty pages in turn through a decorated `fetch_page()` of its policy sends all
+twenty on its attempt's slot and turn, one outcome; twenty fanned out inside one
+`import()` meet `CONCURRENCY` and `RATE_LIMIT` as twenty read alone do, and under
+a bulkhead of one with a wait, pages failing in turn are the import's one failure.
 
 **Where the rule stops:**
 
@@ -185,16 +191,13 @@ failure: `BREAKER_FAILURES` counts imports there, not pages.
 - **A call outliving the attempt** — a response handed out of a `run`, its body
   read afterwards — holds nothing of the policy once the attempt has answered:
   its slot was freed with the attempt's, and its body's failure counts nowhere.
-  Read the body inside the attempt, or send the request outside any `run` of its
-  policy.
-- **A nested idempotent call is sent once whatever its attempt then does**:
-  whether that attempt is sent again is decided only once it answers, after the
-  call has returned. Where it is not, the call has been sent once: when the
-  attempt's `retry_if` refuses the error the call led to, as the one under
-  [Limits](#limits) refuses a `TimedOut`, when its retry is given up past
-  `BACKOFF_CEILING_MS` or the deadline, or when it swallows the call's error and
-  answers `Ok`. A method whose nested calls must keep their own retries is run
-  once.
+  Read the body inside the attempt, or send it outside any `run` of its policy.
+- **A nested idempotent call is sent once whatever its attempt then does**,
+  decided once the attempt answers, after the call returned. Where the attempt
+  is not sent again — its `retry_if` or its class sending the error once, its
+  retry given up past `BACKOFF_CEILING_MS` or the deadline, its error swallowed
+  into an `Ok` — the call was sent once. A method whose nested calls must keep
+  their own retries is run once.
 
 ## Limits
 
@@ -224,16 +227,23 @@ failure: `BREAKER_FAILURES` counts imports there, not pages.
   edge cuts the unit in, and the fallback is never asked. One that answers at once
   answers for the unit where no rollback is sent: outside a transaction, or after
   an attempt that sent no statement.
-- **A decorated method calling another is two runs, one inside the other's
-  attempt.** A refusal the inner policy answers (`Open`, `Full`, `Limited`, or the
-  `TimedOut` of its own bound), carried by the outer method's `Err`, is an `Err`
-  like any other: its breaker counts it as a failure and an idempotent method sends
-  it again, unless its `record_if` and `retry_if` refuse it, as in
-  `|error| !matches!(error, PostError::Upstream(e) if e.refusal().is_some())`,
-  written for the variant of the error that holds the `ResilienceError`. The
-  `Retry-After` an `Open` or a `Limited` carries is waited whole before the call is
-  sent again, and one past `BACKOFF_CEILING_MS`, as a fresh opening's is by default,
-  ends the run.
+- **An inner refusal a key written sends again** waits its whole `Retry-After`,
+  and one past `BACKOFF_CEILING_MS` ends the run.
+- **A class its type or its chain hides says nothing**, a failure. The error's own
+  `ToProblem` decides first: one mapping every failure to one status classes them
+  alike, one handing its cause's problem on leaves the class beneath. A call run
+  by hand, and a method generic over an error it bounds by no `ToProblem`, read
+  the chain alone: decorate the method, bound the error, or carry a `Problem`. An
+  anyhow error boxed by `.into()` hides its chain: `nest_rs::core::boxed_error`
+  keeps it. Nothing beneath an opaque failure is read, nor an inner policy's
+  `Unsettled`. A refusal outside the chain, or only its `Problem`, is a `503`.
+- **`#[error(transparent)]` hides a status or a `Problem` it wraps**, a refusal
+  still read through it. Over `reqwest_middleware::Error` it shows a middleware's
+  own failure, so a token fetch's `401` reads as an answer. Name the error as the
+  `#[source]`. Answer `ReqwestError`, never `reqwest_middleware::Error`: its own
+  status goes unread, and an edge answers its middleware's own problem.
+- **reqwest's `error_for_status()` drops the `Retry-After`** of a `429` or a
+  `503`, sent again on the backoff; `ReqwestError::for_status` keeps it.
 - **A policy's breaker times its dependency out at its tightest caller's bound.**
   An inner attempt in flight when the outer policy's timeout cuts the call it runs
   in counts as a timeout in its own breaker: under an outer timeout of two
@@ -241,9 +251,6 @@ failure: `BREAKER_FAILURES` counts imports there, not pages.
   timeout. One on a task the call spawned goes to its own bound. A call still
   waiting for its token of the rate limit there was never sent and counts
   nothing.
-- **A call made inside an attempt of its own policy shares what that attempt
-  holds**, as [its own section](#a-call-inside-an-attempt-of-its-own-policy)
-  says.
 - **Arguments drop last declared first**, as the undecorated method's do, however
   the run ends, but for the cases that follow. Of a method run once, under no
   `fallback` and no `record_if` naming an argument, an argument the body reads nowhere and the part
@@ -272,12 +279,11 @@ failure: `BREAKER_FAILURES` counts imports there, not pages.
   shutdown phases, are filed by their edge — a tick's and a listener's at
   `warn`, a `503` as every edge files one, a tick's at every occurrence while
   the refusal lasts, a hook's at `error` — and a listener's rolls its
-  transaction back. An init or bootstrap hook's fails the boot naming the hook, the chain
-  in the error `init` returns and on no log line. A refused readiness
-  indicator answers down, the chain in a `warn`, and so does one whose attempt
-  ends at [its check's
-  deadline](/health/indicators/#a-check-under-a-policy), a timeout its breaker
-  counts.
+  transaction back. An init or bootstrap hook's fails the boot naming the
+  hook, the chain in the error `init` returns and on no log line. A refused
+  readiness indicator answers down, the chain in a `warn`, and so does one whose
+  attempt ends at [its check's deadline](/health/indicators/#a-check-under-a-policy),
+  a timeout its breaker counts.
 - **A decorated `#[liveness]` indicator its policy refuses fails the liveness
   probe**, and the orchestrator restarts the process for a dependency's outage:
   decorate readiness checks, never liveness ones. A refused `#[startup]`

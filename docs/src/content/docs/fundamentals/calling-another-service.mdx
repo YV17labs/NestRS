@@ -1,6 +1,6 @@
 ---
 title: Calling another service
-description: "Carry the unit's trace onto every request your own reqwest client sends, and see each one as a client span and a duration."
+description: "Carry the unit's trace onto every request your own reqwest client sends, see each one as a client span and a duration, and read the error a call fails with."
 sidebar:
   order: 11.5
 ---
@@ -30,6 +30,8 @@ cargo add reqwest@0.13 reqwest-middleware@0.5
 The second line is there because the client is yours: your code builds it and
 calls it in reqwest's own words, so it names both crates, at the versions
 NestRS holds for the whole of a major ([semver policy](/semver/#third-party-libraries)).
+The same feature brings `nest_rs::reqwest::ReqwestError`, [the error of a
+call](#the-error-of-a-call) made with reqwest.
 
 ## What a request carries
 
@@ -56,6 +58,27 @@ requests the same way.
 
 With telemetry off, nothing reads a clock: the middleware sets the headers and
 gets out of the way.
+
+## The error of a call
+
+A call made with reqwest answers `nest_rs::reqwest::ReqwestError`, which `?`
+builds from reqwest's error and reqwest-middleware's; built from the latter it
+says no status, since one there may be another request's.
+`ReqwestError::for_status(response)` makes one of an answer whose status is a
+client's or a server's error, keeping the `Retry-After` a `429` or a `503`
+asks, which reqwest's `error_for_status()` drops.
+
+It holds no URL past its origin, no reason phrase and no word the dependency
+wrote but what a middleware's own sentence quotes, in its `Display` as in its
+`Debug`: a status is said by its code, `the dependency answered 404`, and any
+other failure as `the request failed`, its cause said as [a line tells
+it](/fundamentals/resilience-events/#a-reqwest-error-on-a-line). Its
+`ToProblem` answers opaquely, the server's own failure, but for a resilience
+policy's refusal its request met — its client's own, or one a middleware's own
+request met — whose `503` and `Retry-After` it hands on, there and to every
+reader of its chain ([what the client is
+told](/fundamentals/resilience/#what-the-client-is-told)). It is `Clone`, its
+cause shared, so a dataloader's method answers it as well.
 
 ## Limits
 

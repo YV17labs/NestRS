@@ -19,12 +19,12 @@ use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::Arc;
 use std::time::Duration;
 
+use nest_rs_core::__private::told;
 use tokio::time::Instant;
 
 use self::published::{Holding, Published};
 use crate::error::{PANICKED, TIMED_OUT};
 use crate::teller::{Teller, Transition};
-use crate::told::told;
 
 /// The least a call refused beside a probe is told, one tick of the timer:
 /// what is left of a probe's bound once it has passed, the probe's own timer
@@ -139,9 +139,11 @@ pub struct BreakerStats {
     /// attempts, up to
     /// [`breaker_window`](crate::ResilienceConfig::breaker_window), none older
     /// than [`breaker_age`](crate::ResilienceConfig::breaker_age) when
-    /// outcomes have an age. An attempt answering an `Err` its method's
-    /// `record_if` refuses is neither, and none of them, nor is one let
-    /// through before the breaker last opened or was switched by hand.
+    /// outcomes have an age. An attempt answering an `Err` counted in neither
+    /// direction — one its method's `record_if` refuses, or with the key left
+    /// out the dependency's own answer or another policy's refusal unsent — is
+    /// neither, and none of them, nor is one let through before the breaker
+    /// last opened or was switched by hand.
     pub outcomes: usize,
     /// The failures among them: the breaker opens once a failure brings them
     /// to [`breaker_failures`](crate::ResilienceConfig::breaker_failures).
@@ -910,7 +912,9 @@ impl Sent<'_> {
     }
 
     /// The attempt answered what counts in neither direction — an `Err` its
-    /// method's `record_if` refuses: nothing is counted, whenever it answered,
+    /// method's `record_if` refuses, or with the key left out one whose class
+    /// is the dependency's answer or a refusal unsent: nothing is counted,
+    /// whenever it answered,
     /// and a probe hands its turn to the next call, its series keeping what
     /// it counted and the breaker half-open as the answer found it, with no
     /// transition — where a probe its caller dropped, the dependency saying

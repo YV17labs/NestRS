@@ -5,6 +5,8 @@
 use std::error::Error;
 use std::time::Duration;
 
+use nest_rs_core::__private::told;
+
 use crate::TARGET;
 use crate::breaker::BreakerPhase;
 use crate::counters::Counters;
@@ -12,7 +14,6 @@ use crate::error::ResilienceRefusal;
 use crate::events::{ResilienceEvent, ResilienceEvents, Subscribers};
 use crate::millis::millis;
 use crate::resilient::ResilientMethod;
-use crate::told::told;
 
 // The message of each line a policy files on `TARGET`, its breaker's transition
 // apart: what happened, then what the call does, which names the constant.

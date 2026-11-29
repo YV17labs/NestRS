@@ -21,11 +21,11 @@ pub(crate) const IDEMPOTENT: &str = "idempotent";
 
 /// The keys saying how an attempt's answer counts: sent again, an `Err` or an
 /// `Ok`, and a failure in the circuit breaker.
-const RETRY_IF: &str = "retry_if";
+pub(crate) const RETRY_IF: &str = "retry_if";
 
-const RETRY_OK_IF: &str = "retry_ok_if";
+pub(crate) const RETRY_OK_IF: &str = "retry_ok_if";
 
-const RECORD_IF: &str = "record_if";
+pub(crate) const RECORD_IF: &str = "record_if";
 
 /// The key naming the method answering in place of the run's error, and the
 /// one saying which errors it answers for.
@@ -260,7 +260,8 @@ pub(crate) fn parse_args(args: TokenStream, refusals: &mut Refusals) -> Option<A
                             arg.ident().span(),
                             format!(
                                 "{} takes no value — it is a flag, and what it declares is its \
-                                 presence: the call is sent again after an `Err` or a timeout",
+                                 presence: the call is sent again after a timeout or an `Err` \
+                                 that `retry_if` takes — left out, a failing one",
                                 site(RESILIENT, Some(IDEMPOTENT)),
                             ),
                         ));
@@ -705,7 +706,10 @@ mod tests {
             quote!(|_| tracing::enabled!("{order:?}")),
         ] {
             let once = resilient(quote!(carrier, record_if = #record_if), item.clone()).to_string();
-            assert!(once.contains("run :: < Answer , _ , _ , _ , _ >"), "{once}");
+            assert!(
+                once.contains("run :: < Answer , _ , _ , _ , _ , _ , _ >"),
+                "{once}"
+            );
             assert!(
                 once.contains(&format!("{record_if}) , || async {{ if false")),
                 "{once}"

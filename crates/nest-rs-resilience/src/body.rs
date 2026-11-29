@@ -380,6 +380,10 @@ mod tests {
         fn failure<'a>(&self, _head: &'a Result<(), io::Error>) -> Option<Failure<'a>> {
             Some(Failure::Said("the dependency answered 503"))
         }
+
+        fn unsent(&self, _head: &Result<(), io::Error>) -> bool {
+            false
+        }
     }
 
     /// `body` as the body of a response to a request run under `policy`,

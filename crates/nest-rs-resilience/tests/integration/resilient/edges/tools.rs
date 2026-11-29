@@ -12,7 +12,10 @@ use nest_rs_testing::mcp::{call_method, call_tool, open_session, result};
 use nest_rs_testing::{LogCapture, TestApp};
 use serde_json::{Value, json};
 
-use super::{Attempts, UpstreamDown, opening_on_the_first_failure, retried_once, retrying_once};
+use super::{
+    Attempts, UpstreamDown, opening_on_the_first_failure, retried_once, retrying_once,
+    upstream_down,
+};
 
 const PATH: &str = "/mcp/decorated";
 
@@ -32,7 +35,7 @@ impl DecoratedTools {
     #[public]
     #[resilient(upstream)]
     async fn decorated(&self) -> Result<String, ResilienceError<UpstreamDown>> {
-        Err(UpstreamDown)
+        Err(upstream_down())
     }
 
     #[resources]
@@ -40,7 +43,7 @@ impl DecoratedTools {
     #[resilient(upstream)]
     async fn parcels(&self) -> Result<Vec<Resource>, ResilienceError<UpstreamDown>> {
         if self.attempts.first() {
-            return Err(UpstreamDown);
+            return Err(upstream_down());
         }
         Ok(vec![Resource::new("parcel://7", "parcel 7")])
     }
@@ -132,7 +135,7 @@ impl RetriedTools {
     #[resilient(upstream, idempotent)]
     async fn track(&self) -> Result<String, ResilienceError<UpstreamDown>> {
         if self.attempts.first() {
-            return Err(UpstreamDown);
+            return Err(upstream_down());
         }
         Ok("in transit".to_owned())
     }
@@ -143,7 +146,7 @@ impl RetriedTools {
     #[resilient(upstream, idempotent)]
     async fn draft(&self) -> Result<GetPromptResult, ResilienceError<UpstreamDown>> {
         if self.attempts.first() {
-            return Err(UpstreamDown);
+            return Err(upstream_down());
         }
         Ok(GetPromptResult::new(vec![PromptMessage::new_text(
             Role::User,
@@ -157,7 +160,7 @@ impl RetriedTools {
     #[resilient(upstream, idempotent)]
     async fn parcel(&self, id: u32) -> Result<String, ResilienceError<UpstreamDown>> {
         if self.attempts.first() {
-            return Err(UpstreamDown);
+            return Err(upstream_down());
         }
         Ok(format!("parcel {id} waits in Lyon"))
     }
@@ -167,7 +170,7 @@ impl RetriedTools {
     #[resilient(upstream, idempotent)]
     async fn parcels(&self) -> Result<Vec<Resource>, ResilienceError<UpstreamDown>> {
         if self.attempts.first() {
-            return Err(UpstreamDown);
+            return Err(upstream_down());
         }
         Ok(vec![Resource::new("parcel://7", "parcel 7")])
     }

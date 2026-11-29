@@ -291,6 +291,157 @@ impl HygieneResilientShipments {
         Ok(format!("{label}, labelled"))
     }
 
+    /// An `impl Trait` inside the answer under a fallback, its hidden type
+    /// fixed by the body and the fallback both, with no key filtering it or
+    /// one.
+    #[resilient(carrier, fallback = unlabelled)]
+    pub async fn label_or_not(
+        &self,
+        parcel: String,
+    ) -> HygieneAnswer<impl std::fmt::Display + use<>> {
+        let label = depot(&parcel)?;
+        Ok(format!("{label}, labelled"))
+    }
+
+    #[resilient(carrier, idempotent, fallback = unlabelled, fallback_if = |_error| true)]
+    pub async fn label_or_not_filtered(
+        &self,
+        parcel: String,
+    ) -> HygieneAnswer<impl std::fmt::Display + use<>> {
+        let label = depot(&parcel)?;
+        Ok(format!("{label}, labelled"))
+    }
+
+    async fn unlabelled(
+        &self,
+        parcel: String,
+        _error: ResilienceError<HygieneCarrierDown>,
+    ) -> HygieneAnswer<String> {
+        Ok(parcel)
+    }
+
+    /// An `impl Error` the body infers, a `ToProblem` one, and one that is
+    /// not: the probe asking what the error says of itself is typed once the
+    /// body has fixed it, so either compiles.
+    #[resilient(carrier, idempotent)]
+    pub async fn opaque(
+        &self,
+        parcel: &str,
+    ) -> Result<usize, ResilienceError<impl std::error::Error + use<>>> {
+        if parcel.is_empty() {
+            return Err(HygieneCarrierDown);
+        }
+        Ok(parcel.len())
+    }
+
+    #[resilient(carrier, fallback = unstocked)]
+    pub async fn opaque_unsaid(
+        &self,
+        parcel: String,
+    ) -> Result<usize, ResilienceError<impl std::error::Error + use<>>> {
+        if parcel.is_empty() {
+            return Err(HygieneDepotFailed(parcel.clone().into()));
+        }
+        Ok(parcel.len())
+    }
+
+    /// An `impl Error` the body infers, run once and run once with its token:
+    /// each run's probe is tied after its attempt's closure, which rustc types
+    /// first.
+    #[resilient(carrier)]
+    pub async fn opaque_once(
+        &self,
+        parcel: &str,
+    ) -> Result<usize, ResilienceError<impl std::error::Error + use<>>> {
+        if parcel.is_empty() {
+            return Err(HygieneDepotFailed("no parcel".into()));
+        }
+        Ok(parcel.len())
+    }
+
+    #[resilient(carrier, cancel = token)]
+    pub async fn opaque_once_cancellable(
+        &self,
+        parcel: &str,
+    ) -> Result<usize, ResilienceError<impl std::error::Error + use<>>> {
+        if parcel.is_empty() || token.is_cancelled() {
+            return Err(HygieneDepotFailed("no parcel".into()));
+        }
+        Ok(parcel.len())
+    }
+
+    /// An `impl Error` the body fixes to one that is no `ToProblem`, under no
+    /// fallback: its probe is tied after the attempt's closure, which rustc
+    /// types first.
+    #[resilient(carrier, idempotent)]
+    pub async fn opaque_inferred_unsaid(
+        &self,
+        parcel: &str,
+    ) -> Result<usize, ResilienceError<impl std::error::Error + use<>>> {
+        if parcel.is_empty() {
+            return Err(HygieneDepotFailed("no parcel".into()));
+        }
+        Ok(parcel.len())
+    }
+
+    /// An `impl Error` the body leaves open, each `?` asking only a `From`,
+    /// fixed by the error its fallback takes, with no key filtering it or one.
+    #[resilient(carrier, fallback = unstocked)]
+    pub async fn opaque_fixed_by_its_fallback(
+        &self,
+        parcel: String,
+    ) -> Result<usize, ResilienceError<impl std::error::Error + use<>>> {
+        Ok(stocked(&parcel)?)
+    }
+
+    #[resilient(carrier, idempotent, fallback = unstocked, fallback_if = |_error| true)]
+    pub async fn opaque_fixed_by_its_filtered_fallback(
+        &self,
+        parcel: String,
+    ) -> Result<usize, ResilienceError<impl std::error::Error + use<>>> {
+        Ok(stocked(&parcel)?)
+    }
+
+    async fn unstocked(
+        &self,
+        _parcel: String,
+        _error: ResilienceError<HygieneDepotFailed>,
+    ) -> Result<usize, ResilienceError<HygieneDepotFailed>> {
+        Ok(0)
+    }
+
+    /// An `impl Error` the body leaves open, fixed by the error a key's closure
+    /// names alone: a `fallback_if` beside a fallback generic over its error,
+    /// and a `retry_if` under no fallback.
+    #[resilient(
+        carrier,
+        idempotent,
+        fallback = unstocked_whatever,
+        fallback_if = |_error: &ResilienceError<HygieneDepotFailed>| true
+    )]
+    pub async fn opaque_fixed_by_its_filter(
+        &self,
+        parcel: String,
+    ) -> Result<usize, ResilienceError<impl std::error::Error + use<>>> {
+        Ok(stocked(&parcel)?)
+    }
+
+    #[resilient(carrier, idempotent, retry_if = |_error: &HygieneDepotFailed| true)]
+    pub async fn opaque_fixed_by_its_key(
+        &self,
+        parcel: String,
+    ) -> Result<usize, ResilienceError<impl std::error::Error + use<>>> {
+        Ok(stocked(&parcel)?)
+    }
+
+    async fn unstocked_whatever<X: std::error::Error>(
+        &self,
+        _parcel: String,
+        _error: ResilienceError<X>,
+    ) -> Result<usize, ResilienceError<X>> {
+        Ok(0)
+    }
+
     /// Sent again with its token, an `impl Iterator` borrowing the host.
     #[resilient(carrier, idempotent, cancel = token)]
     pub async fn manifest(&self) -> HygieneAnswer<impl Iterator<Item = usize> + '_> {

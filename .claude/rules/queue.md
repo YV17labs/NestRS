@@ -246,7 +246,7 @@ scheduler is a `Transport` attached with `ContainerBuilder::provide_transport`.
   on.
 - **The scheduler gives a tick no retry** — its retry is the next occurrence,
   though a `#[resilient(_, idempotent)]` tick's policy attempts its call again
-  within the one run — and **a replica runs one occurrence of a job at a time**;
+  within the one run when the dependency failed it — and **a replica runs one occurrence of a job at a time**;
   an occurrence falling inside a run is skipped and counted, so `#[every]` and
   `#[cron]` refuse `concurrency`. Work that must not be lost is a queue job the
   tick pushes.

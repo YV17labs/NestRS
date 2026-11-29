@@ -1,6 +1,8 @@
 # nest-rs-reqwest
 
-W3C Trace Context and HTTP client telemetry on the reqwest client a NestRS app builds itself.
+W3C Trace Context, HTTP client telemetry and the error of a call on the reqwest client a NestRS app builds itself.
+
+A call made with that client fails as `nest_rs::reqwest::ReqwestError`, built by `?` from reqwest's error and reqwest-middleware's: it says the status the dependency answered and the wait a `429` or a `503` asks, which `ReqwestError::for_status` keeps, never the URL it was sent to nor a word that dependency wrote but what a middleware's own sentence quotes, its URLs and status phrases cut. One built from reqwest-middleware's says no status, a status there being maybe another request's, a token fetch's.
 
 Part of [NestRS](https://nestrs.dev) — every framework crate ships at the same version in lockstep, under one [semver policy](https://nestrs.dev/semver/).
 

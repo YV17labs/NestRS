@@ -208,7 +208,8 @@ opentelemetry = ["dep:nest-rs-opentelemetry", "nest-rs-resilience?/opentelemetry
 # The trace and the client telemetry on the reqwest client an app builds itself:
 # no HTTP stack of the framework's, and no exporter — a request records through
 # whatever `opentelemetry` installs, and carries its `traceparent` without it.
-# Beside `resilience`, `ResilienceMiddleware` runs that client under a policy.
+# Beside `resilience`, `ResilienceMiddleware` runs that client under a policy;
+# `ReqwestError` is the error a call made with it fails with.
 reqwest = [
     "dep:nest-rs-reqwest",
     "nest-rs-reqwest/middleware",

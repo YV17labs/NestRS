@@ -185,7 +185,9 @@ as the literal does. Behaviour is decided through a type probe —
 `nest_rs_ws::__private::ReplyValue` at `#[messages]`, `nest_rs_events::__private::ListenerAnswer` at `#[listeners]`,
 `nest_rs_queue::__private::ProcessAnswer` at `#[processor]`,
 `nest_rs_schedule::__private::TickAnswer` at `#[scheduled]`,
-`nest_rs_resilience::__private::ResilientAnswer` at `#[resilient]`.
+`nest_rs_resilience::__private::ResilientAnswer` at `#[resilient]`, beside its
+`ProblemProbe`, asked once every type the expansion infers is known (held by the
+hygiene witnesses).
 What a parameter resolves is read the same way: an extractor that resolves a
 provider implements `nest_rs_core::ResolvesProvider`, and the impl half asks
 `nest_rs_core::__private::ParamProbe` per parameter type — called on

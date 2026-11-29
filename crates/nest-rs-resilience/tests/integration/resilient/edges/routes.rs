@@ -2,16 +2,23 @@
 //! refused, and each attempted again within its one request.
 
 use std::sync::Arc;
+use std::time::Duration;
 
 use http::StatusCode;
 use nest_rs_core::operation_log::TARGET as OPERATIONS;
-use nest_rs_core::{code, module};
+use nest_rs_core::{code, instance, module};
 use nest_rs_http::futures_util::stream;
 use nest_rs_http::{SseEvent, SseStream, controller, routes};
-use nest_rs_resilience::{ResilienceError, ResilienceModule, ResiliencePolicy, resilient};
+use nest_rs_reqwest::ReqwestError;
+use nest_rs_resilience::{
+    ResilienceError, ResilienceMiddleware, ResilienceModule, ResiliencePolicy, resilient,
+};
 use nest_rs_testing::{LogCapture, TestApp};
 
-use super::{Attempts, UpstreamDown, opening_on_the_first_failure, retried_once, retrying_once};
+use super::{
+    Attempts, UpstreamDown, opening_on_the_first_failure, retried_once, retrying_once,
+    upstream_down,
+};
 
 #[controller(path = "/decorated")]
 struct DecoratedController {
@@ -27,7 +34,7 @@ impl DecoratedController {
     #[public]
     #[resilient(upstream)]
     async fn preview(&self) -> Result<String, ResilienceError<UpstreamDown>> {
-        Err(UpstreamDown)
+        Err(upstream_down())
     }
 
     /// A stream whose opening calls the upstream.
@@ -36,7 +43,7 @@ impl DecoratedController {
     #[resilient(upstream)]
     async fn feed(&self) -> Result<SseStream, ResilienceError<UpstreamDown>> {
         if self.attempts.first() {
-            return Err(UpstreamDown);
+            return Err(upstream_down());
         }
         Ok(SseStream::new(stream::iter([SseEvent::message("moved")])))
     }
@@ -111,7 +118,7 @@ impl RetriedController {
     #[resilient(upstream, idempotent)]
     async fn preview(&self) -> Result<String, ResilienceError<UpstreamDown>> {
         if self.attempts.first() {
-            return Err(UpstreamDown);
+            return Err(upstream_down());
         }
         Ok("previewed".to_owned())
     }
@@ -122,7 +129,7 @@ impl RetriedController {
     #[resilient(upstream, idempotent)]
     async fn feed(&self) -> Result<SseStream, ResilienceError<UpstreamDown>> {
         if self.attempts.first() {
-            return Err(UpstreamDown);
+            return Err(upstream_down());
         }
         Ok(SseStream::new(stream::iter([SseEvent::message("moved")])))
     }
@@ -173,4 +180,74 @@ async fn a_route_failing_once_answers_on_its_retry_within_its_one_request() {
         Some("200"),
         "{request:?}"
     );
+}
+
+#[instance]
+struct Partner;
+
+#[controller(path = "/relayed")]
+struct RelayedController {
+    #[inject]
+    upstream: Arc<ResiliencePolicy>,
+    #[inject]
+    partner: Arc<ResiliencePolicy<Partner>>,
+}
+
+#[routes]
+impl RelayedController {
+    /// A route answering `anyhow`, whose error an edge reads by its chain
+    /// alone, relaying what a decorated method answers.
+    #[get("/")]
+    #[public]
+    async fn relayed(&self) -> anyhow::Result<String> {
+        Ok(self.relay().await?)
+    }
+}
+
+impl RelayedController {
+    /// A call through a client of the partner's policy.
+    #[resilient(upstream)]
+    async fn relay(&self) -> Result<String, ResilienceError<ReqwestError>> {
+        let client = reqwest_middleware::ClientBuilder::new(reqwest::Client::new())
+            .with(ResilienceMiddleware::new(Arc::clone(&self.partner)))
+            .build();
+        let answered = client.get("https://partner.example/").send().await?;
+        Ok(ReqwestError::for_status(answered)?.text().await?)
+    }
+}
+
+#[module(
+    imports = [
+        ResilienceModule::for_root(opening_on_the_first_failure()),
+        ResilienceModule<Partner>,
+    ],
+    providers = [RelayedController],
+)]
+struct RelayedHttpModule;
+
+/// The refusal a client's own policy made, carried by a `ReqwestError` a
+/// decorated method passes on, reaches a route answering `anyhow`, which reads
+/// its error's chain alone: its client is answered the refusal's `503` and its
+/// wait, never an opaque `500`.
+#[tokio::test(start_paused = true)]
+async fn a_route_reading_its_errors_chain_answers_a_clients_refusal_503_with_its_wait() {
+    let app = TestApp::for_module::<RelayedHttpModule>()
+        .await
+        .expect("a relaying route boots");
+    app.container()
+        .get::<ResiliencePolicy<Partner>>()
+        .expect("the partner's policy")
+        .open_breaker(Duration::from_secs(30))
+        .expect("a breaker");
+
+    let refused = app.http().get("/relayed").send().await;
+    refused.assert_status(StatusCode::SERVICE_UNAVAILABLE);
+    refused.assert_header("retry-after", "30");
+    refused
+        .json()
+        .await
+        .value()
+        .object()
+        .get("code")
+        .assert_string(code::UNAVAILABLE.as_str());
 }

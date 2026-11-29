@@ -15,7 +15,10 @@ use nest_rs_resilience::{ResilienceError, ResiliencePolicy, resilient};
 use nest_rs_testing::LogCapture;
 use serde::{Deserialize, Serialize};
 
-use super::{Attempts, UpstreamDown, opening_on_the_first_failure, retried_once, retrying_once};
+use super::{
+    Attempts, UpstreamDown, opening_on_the_first_failure, retried_once, retrying_once,
+    upstream_down,
+};
 
 static BARE: QueueBackend = QueueBackend::new("bare", Capabilities::NONE);
 
@@ -39,7 +42,7 @@ impl RefreshProcessor {
     #[resilient(upstream)]
     async fn refresh(&self, job: RefreshCommand) -> Result<(), ResilienceError<UpstreamDown>> {
         drop(job);
-        Err(UpstreamDown)
+        Err(upstream_down())
     }
 }
 
@@ -96,7 +99,7 @@ impl RetriedProcessor {
     #[resilient(upstream, idempotent)]
     async fn refresh(&self, job: RefreshCommand) -> Result<(), ResilienceError<UpstreamDown>> {
         if self.attempts.first() {
-            return Err(UpstreamDown);
+            return Err(upstream_down());
         }
         assert_eq!(job.url, "https://example.com");
         Ok(())

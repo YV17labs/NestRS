@@ -526,10 +526,57 @@ impl ToProblem for std::convert::Infallible {
 
 /// Re-exported through the crate's `__private`.
 pub(crate) mod __private {
+    use std::any::TypeId;
     use std::error::Error;
+    use std::fmt;
     use std::time::Duration;
 
     use super::Problem;
+
+    /// A problem as the link of a chain, marked by the crate that made it with
+    /// a type `M` only that crate names: displayed and debugged as the
+    /// problem, and read as one by this crate's readers of a chain —
+    /// `find_in_chain::<Problem>` and `link_as::<Problem>` — so the crate tells
+    /// the problems it made apart from any other a chain holds, and no reader
+    /// says the link twice. A `downcast_ref::<Problem>()` of the link misses it.
+    pub struct MarkedProblem {
+        problem: Problem,
+        mark: TypeId,
+    }
+
+    impl MarkedProblem {
+        /// `problem`, marked `M`.
+        pub fn new<M: 'static>(problem: Problem) -> Self {
+            Self {
+                problem,
+                mark: TypeId::of::<M>(),
+            }
+        }
+
+        /// Whether the problem is marked `M`.
+        pub fn is<M: 'static>(&self) -> bool {
+            self.mark == TypeId::of::<M>()
+        }
+
+        /// The problem.
+        pub const fn problem(&self) -> &Problem {
+            &self.problem
+        }
+    }
+
+    impl fmt::Display for MarkedProblem {
+        fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+            fmt::Display::fmt(&self.problem, f)
+        }
+    }
+
+    impl fmt::Debug for MarkedProblem {
+        fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+            fmt::Debug::fmt(&self.problem, f)
+        }
+    }
+
+    impl Error for MarkedProblem {}
 
     /// The `Retry-After` a `wait` answers with, in whole seconds: rounded up,
     /// since a client that waits less may collide with the attempt, and never

@@ -13,9 +13,13 @@ mod testing;
 
 /// Runs an `async fn` method's body under the policy a field of `self` holds:
 /// `#[resilient(field)]` sends the call once, `#[resilient(field, idempotent)]`
-/// again after an `Err` or a timeout, and the keys after the field say how an
-/// answer counts, which method answers in place of the error a run ends on,
-/// and under what name the body reads its attempt's token.
+/// again after a timeout or a failing `Err`, and the keys after the
+/// field say how an answer counts, which method answers in place of the error a
+/// run ends on, and under what name the body reads its attempt's token. A key
+/// left out reads the class an `Err` carries, as `nest-rs-resilience`'s
+/// re-export says: a status a retry may cure, or no class at all, is the
+/// dependency failing; any other status is its answer; and another policy's
+/// refusal unsent, which sent it nothing, is no failure.
 ///
 /// The field holds an `Arc<ResiliencePolicy<I>>`, which a provider takes
 /// under `#[inject]`, so the boot refuses an app whose modules do not import
@@ -31,55 +35,63 @@ mod testing;
 ///
 /// The method answers `Result<T, ResilienceError<E>>` — read by its type, so an
 /// alias reads as the literal does, and where its signature is, whatever items
-/// the body declares — and its body is written as if it answered `Result<T, E>`:
-/// `?`, `Ok(..)`, `Err(e)` and an early `return` answer one attempt, each
-/// answer coerced as the undecorated method's would be — a `&String` into the
-/// `&str` it returns, a box into its `Box<dyn …>` — and each `?` converting its
-/// error into `E`. That `E` is a `std::error::Error` owning what it says
-/// (`'static`), run once or again: its chain, read as one, is the `error` of
-/// the `warn` the breaker files when that failure opens it and of the line
-/// each retry files, and a retry reads it for the `Retry-After` of a `Problem`
-/// it carries. An error that is none — `anyhow::Error`, a `Box<dyn Error>` —
-/// is held in a type of the app's own that is, which each `?` converts into.
-/// One borrowing an argument, or generic over a type that is not `'static`, is
+/// the body declares — and its body is written as if it answered
+/// `Result<T, E>`: `?`, `Ok(..)`, `Err(e)` and an early `return` answer one
+/// attempt, each answer coerced as the undecorated method's would be — a
+/// `&String` into the `&str` it returns, a box into its `Box<dyn …>` — and each
+/// `?` converting its error into `E`. That `E` is a `std::error::Error` owning
+/// what it says (`'static`), run once or again: its chain, read as one, is the
+/// `error` of the `warn` the breaker files when that failure opens it and of
+/// the line each retry files, and a key left out reads its class off it — what
+/// its own `ToProblem` says, read where its type is known here, then a
+/// `Problem` in its chain or, under the `reqwest` feature, a reqwest error's
+/// status, none beneath a failure of the client's middlewares — and a retry the
+/// `Retry-After` it asks. A method generic over its error reads its own
+/// `ToProblem` where it bounds the error by it, and its chain alone where it
+/// does not. An error that is none — `anyhow::Error`, a `Box<dyn Error>` — is
+/// held in a type of the app's own that is, which each `?` converts into. One
+/// borrowing an argument, or generic over a type that is not `'static`, is
 /// rustc's lifetime error at the answer — `E0310` for the generic one, whose
 /// help adds the bound — and owns the value instead. `T` may hold an
 /// `impl Trait` — `Result<impl Stream<Item = u32>, ResilienceError<E>>` on a
-/// `#[subscription]` — whose hidden type rustc infers from the body, as for
-/// the undecorated method; an answer that is an `impl Trait` whole names no
-/// `T` nor `E`, and is refused at it.
+/// `#[subscription]` — whose hidden type rustc infers from the body, as for the
+/// undecorated method; an answer that is an `impl Trait` whole names no `T` nor
+/// `E`, and is refused at it.
 ///
-/// - `idempotent` — the call is sent again after an `Err` or a timeout, up to
-///   its retries. Only the developer declares it: sending again a call that is
-///   not idempotent would charge a card twice. Each attempt reads the
-///   arguments again, so the method binds none `mut` and takes no `&mut` (read
-///   by spelling: a type alias hiding a `&mut` is not seen), and clones what an
-///   attempt consumes — rustc answers a consumed argument with `E0507`, whose
-///   help shows the clone. Every attempt borrows the arguments across its
-///   waits, so the method's future is `Send` only where each argument taken by
-///   value is `Sync`; run once under no `fallback` and no `record_if` naming
-///   one, the method moves them, and its future is `Send` as the undecorated
-///   method's is.
+/// - `idempotent` — the call is sent again after a timeout or an `Err` that
+///   `retry_if` takes — left out, a failing one — up to its retries. Only the
+///   developer declares it: sending again a call that is not idempotent would
+///   charge a card twice. Each attempt reads the arguments again, so the method
+///   binds none `mut` and takes no `&mut` (read by spelling: a type alias
+///   hiding a `&mut` is not seen), and clones what an attempt consumes — rustc
+///   answers a consumed argument with `E0507`, whose help shows the clone.
+///   Every attempt borrows the arguments across its waits, so the method's
+///   future is `Send` only where each argument taken by value is `Sync`; run
+///   once under no `fallback` and no `record_if` naming one, the method moves
+///   them, and its future is `Send` as the undecorated method's is.
 /// - `timeout = "2s"` — how long each attempt of this method waits, in place
 ///   of the policy's, from `"1ms"` to `"10m"`. The unit's deadline still ends
 ///   every attempt.
 /// - `retries = 3` — this method's retries, in place of the policy's, from 1
 ///   to 10, beside `idempotent` alone: a call run once is never sent again.
 /// - `retry_if = F` — which `Err` is sent again: a `Fn(&E) -> bool`, a
-///   function's path or a closure, asked of each `Err` an attempt answers. Left
-///   out, every `Err` is. An `Err` it refuses ends the run and is the method's
-///   answer. Beside `idempotent` alone.
+///   function's path or a closure, asked of each `Err` an attempt answers,
+///   whatever its class. Left out, an `Err` whose class is the dependency
+///   failing is. An `Err` it refuses ends the run and is the method's answer.
+///   Beside `idempotent` alone.
 /// - `retry_ok_if = F` — which `Ok` is sent again: a `Fn(&T) -> bool`, for a
 ///   dependency answering "not ready yet" as a success. Left out, none is. Once
 ///   the retries are spent, the last `Ok` is the method's answer. Beside
 ///   `idempotent` alone.
 /// - `record_if = F` — which `Err` counts as a failure in the circuit breaker:
-///   a `Fn(&E) -> bool`. Left out, every `Err` does. An `Err` it refuses is the
-///   dependency's answer — a declined card, a missing record — and counts in
-///   neither direction, no failure and no success either: a closed breaker's
+///   a `Fn(&E) -> bool`, whatever its class. Left out, an `Err` whose class is
+///   the dependency failing does, and one whose class is its answer counts as
+///   one `record_if` refuses. An `Err` it refuses is the dependency's
+///   answer — a declined card, a missing record — and counts in neither
+///   direction, no failure and no success either: a closed breaker's
 ///   window holds nothing of it, and a probe answering it hands its turn to
-///   the next call, its series as it was. While half-open, answers `record_if`
-///   refuses neither close nor reopen the breaker, so it stays half-open, one
+///   the next call, its series as it was. While half-open, such answers
+///   neither close nor reopen the breaker, so it stays half-open, one
 ///   call at a time, until an `Ok` or a counted `Err`. It says nothing of the
 ///   retry, which is `retry_if`'s: an `Err` counted for no failure is still
 ///   sent again by an `idempotent` method whose `retry_if` takes it. Run once
@@ -101,7 +113,8 @@ mod testing;
 ///   the other arguments, or the method takes what the predicate needs as an
 ///   argument of its own.
 /// - `fallback = method` — the method of `Self`, named alone, answering in
-///   place of the error the run ends on: the call's own, from its last attempt,
+///   place of the error the run ends on: the call's own, from its last attempt
+///   — but for the dependency's own answer where `fallback_if` is left out —
 ///   or the policy's refusal — a timeout, an open breaker, a full bulkhead, a
 ///   reached rate limit. It is an `async fn` taking the decorated method's
 ///   arguments, in order, then that error by value, and answering what the
@@ -130,8 +143,10 @@ mod testing;
 ///   fallback's future is held as an attempt's is, in place in a release
 ///   build and boxed in a debug build.
 /// - `fallback_if = F` — which errors the fallback answers for: a
-///   `Fn(&ResilienceError<E>) -> bool`. Left out, every one, the policy's
-///   refusals included. An error it refuses is the method's answer. It is
+///   `Fn(&ResilienceError<E>) -> bool`. Left out, every one but the
+///   dependency's own answer — an `Err` whose class is a status a retry does
+///   not cure — the policy's refusals included. An error it refuses is the
+///   method's answer. It is
 ///   asked before the fallback is handed the arguments, so it reads one the
 ///   fallback then takes by value. Beside `fallback` alone.
 /// - `cancel = name` — the body reads its attempt's `CancellationToken` under
@@ -155,15 +170,17 @@ mod testing;
 /// sent again by an `idempotent` method as its retries allow, but for [a call
 /// inside an attempt of its own
 /// policy](https://nestrs.dev/fundamentals/failures-and-fallbacks/#a-call-inside-an-attempt-of-its-own-policy)
-/// that may still be sent again. `retry_if`, `retry_ok_if` and
-/// `record_if` judge an attempt's answer, so one that panics fails its attempt
-/// as a panic in the body does: one failure in the breaker, the savepoint it
-/// ran in rolled back, and the panic unwinds from the method. `fallback_if`
-/// and the fallback are asked once the run is over, outside every attempt: a
-/// panic in either unwinds from the method and fails none — the run stays
-/// counted as it ended, the breaker's window and the bulkhead as it left them,
-/// its last attempt's savepoint already rolled back — and files no line of its
-/// own, the fallback's coming after the line and the count saying it answers.
+/// that may still be sent again. `retry_if`, `retry_ok_if` and `record_if`
+/// judge an attempt's answer, and so does the error's own `ToProblem`, read for
+/// the class a key left out takes and for the wait a retry asks, so one that
+/// panics fails its attempt as a panic in the body does: one failure in the
+/// breaker, the savepoint it ran in rolled back, and the panic unwinds from the
+/// method. `fallback_if`, the class read in its place where it is left out, and
+/// the fallback are asked once the run is over, outside every attempt: a panic
+/// in any unwinds from the method and fails none — the run stays counted as it
+/// ended, the breaker's window and the bulkhead as it left them, its last
+/// attempt's savepoint already rolled back — and files no line of its own, the
+/// fallback's coming after the line and the count saying it answers.
 ///
 /// Every other setting is the policy's, shared by every caller of the
 /// dependency — the backoff's, the circuit breaker's, the bulkhead's and the
@@ -179,7 +196,7 @@ mod testing;
 /// attempt leaves no write for the next to repeat, nor beside the error the
 /// method answers, nor under what its fallback writes: the last attempt is
 /// rolled back before the fallback runs, and before the method answers an
-/// error `fallback_if` refused. Once an attempt sent a statement, another
+/// error the fallback does not answer for. Once an attempt sent a statement, another
 /// statement of that unit, issued beside the method, waits until the savepoint
 /// settles; the method's future dropped mid-attempt, once that attempt's
 /// savepoint was answered, leaves what holds that savepoint unable to commit,

@@ -172,6 +172,7 @@ pub mod target;
 mod tenant;
 #[cfg(test)]
 mod testing;
+mod told;
 mod trace_context;
 mod transport;
 mod type_name;
@@ -322,7 +323,9 @@ pub mod __private {
         TailParam,
     };
     pub use crate::probe_runtime::ProbeRuntime;
-    pub use crate::problem::__private::{Withheld, retry_after_secs, withheld, withheld_over};
+    pub use crate::problem::__private::{
+        MarkedProblem, Withheld, retry_after_secs, withheld, withheld_over,
+    };
     pub use crate::process_start::ProcessStart;
     pub use crate::remedy::{RemedyProbe, RemedyProbeCarries, RemedyProbeFallback};
     pub use crate::request_scope::__private::{
@@ -335,6 +338,7 @@ pub mod __private {
         declare_site,
     };
     pub use crate::tenant::TenantId;
+    pub use crate::told::told;
     pub use crate::trace_context::__private::{
         client_operation_of, client_spans, count_client_spans, current_correlation, hex, link_span,
         minted_unsampled, pending_ids, pending_starts_unsampled, pending_unit, set_actor_id,

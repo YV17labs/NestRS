@@ -15,6 +15,7 @@
 )]
 
 mod breaker;
+mod class;
 mod config;
 mod error;
 mod events;

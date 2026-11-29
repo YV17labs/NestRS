@@ -1,0 +1,894 @@
+//! [`ReqwestError`] — a request sent through reqwest that failed, as an app's
+//! call to another service answers it: the status its dependency answered and
+//! the wait it asked, never the URL it was sent to nor a word that dependency
+//! wrote but what a middleware's own sentence quotes, its URLs and status
+//! phrases cut.
+
+use std::error::Error;
+use std::fmt;
+use std::sync::Arc;
+use std::time::Duration;
+
+use nest_rs_core::__private::{MarkedProblem, link_as, told};
+use nest_rs_core::{Problem, ToProblem};
+use reqwest::{Response, StatusCode};
+
+/// A request sent through reqwest that failed: the status its dependency
+/// answered, or the failure that left it with none — a transport's, a body's
+/// that did not decode, a middleware's.
+///
+/// Built by `?` from `reqwest::Error` and, under the `middleware` feature,
+/// `reqwest_middleware::Error`, and from an answer whose status is a client's
+/// or a server's error by [`for_status`](Self::for_status), which keeps the
+/// `Retry-After` a `429` or a `503` asks, where reqwest's own
+/// `error_for_status` drops every header. The status is read off the answer
+/// alone: one built from reqwest-middleware's error holds the failure of the
+/// client's middlewares and says none, since a status there may be another
+/// request's — a token fetch's a middleware sent with `?`.
+///
+/// It holds no URL past its origin, no reason phrase and no text a dependency
+/// wrote, in its `Display` as in its `Debug`, which prints the status's code
+/// and the wait it read off the answer: a status is said by its code, and
+/// a failure as a resilience policy's lines tell one — by what
+/// `nest-rs-reqwest` reads of reqwest's errors, a middleware's own sentence
+/// with each URL in it cut to its origin and each status reqwest says cut at
+/// its code — so every reader of its chain, a line, a `{:?}`, a report, says
+/// the same. A value another middleware's sentence quotes that is no URL and no
+/// status's phrase is said as it reads.
+///
+/// It answers every edge opaquely through [`ToProblem`], the server's own
+/// failure, but for a resilience policy's refusal its request met — its
+/// client's own policy's, or one a middleware's own request met — whose `503`
+/// and `Retry-After` it hands on, there and to every reader of its chain; and
+/// it is `Clone`, its cause shared between the clones. A method calling
+/// another service answers it as its error,
+/// `Result<String, ResilienceError<ReqwestError>>`; an error of the app's own
+/// holds it as its `#[source]` (`#[from]`), never behind
+/// `#[error(transparent)]`, whose `source()` skips it, where no policy reads
+/// its status.
+///
+/// ```
+/// use nest_rs_reqwest::ReqwestError;
+///
+/// async fn page(url: &str) -> Result<String, ReqwestError> {
+///     let answered = ReqwestError::for_status(reqwest::get(url).await?)?;
+///     Ok(answered.text().await?)
+/// }
+///
+/// let answer = http::Response::builder()
+///     .status(503)
+///     .header("retry-after", "7")
+///     .body("down for maintenance")
+///     .expect("an answer");
+/// let failed = ReqwestError::for_status(answer.into()).expect_err("a 503");
+/// assert_eq!(failed.status(), Some(reqwest::StatusCode::SERVICE_UNAVAILABLE));
+/// assert_eq!(failed.retry_after(), Some(std::time::Duration::from_secs(7)));
+/// assert_eq!(failed.to_string(), "the dependency answered 503");
+/// ```
+#[derive(Clone)]
+pub struct ReqwestError {
+    status: Option<StatusCode>,
+    retry_after: Option<Duration>,
+    cause: Option<Arc<Cause>>,
+}
+
+/// What a `ReqwestError` keeps of the failure that left it with no status, as
+/// every reader of its chain reads it: told as a resilience policy's lines tell
+/// a failure — a middleware's own sentence may quote a URL or reqwest's
+/// sentence for a status — and, beneath it, the refusal of a resilience policy
+/// on the client alone.
+struct Cause(Box<dyn Error + Send + Sync>);
+
+impl Cause {
+    /// The refusal's problem it hands out, where the failure holds one beneath
+    /// a sentence of its own.
+    fn handed_out(&self) -> Option<&(dyn Error + 'static)> {
+        refusal(&*self.0)
+    }
+
+    /// What it says of the failure: its chain as a line tells it, but for the
+    /// problem it hands out, which that link says, so a reader joining every
+    /// link's sentence — anyhow's `{:#}` — says it once.
+    fn said(&self) -> String {
+        let chain = told(&*self.0);
+        let Some(refused) = self.handed_out() else {
+            return chain;
+        };
+        let problem = nest_rs_core::error_message(refused);
+        match chain
+            .strip_suffix(problem.as_str())
+            .and_then(|above| above.strip_suffix(": "))
+        {
+            Some(above) => above.to_owned(),
+            None => chain,
+        }
+    }
+}
+
+impl fmt::Display for Cause {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(&self.said())
+    }
+}
+
+impl fmt::Debug for Cause {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        fmt::Debug::fmt(&self.said(), f)
+    }
+}
+
+// The refusal's problem is the one link handed out as it is, for an edge and a job
+// to read its `503` and its wait: a problem the framework marked, holding no value.
+// Every link above it, a middleware's own sentence among them, is told in this one's.
+impl Error for Cause {
+    fn source(&self) -> Option<&(dyn Error + 'static)> {
+        self.handed_out()
+    }
+}
+
+/// The problem of a resilience policy's refusal beneath `failure` — the
+/// client's own policy's, or one a middleware's own request met: a link of its
+/// chain, never `failure` itself, which says a sentence of its own.
+fn refusal<'e>(failure: &'e (dyn Error + 'static)) -> Option<&'e (dyn Error + 'static)> {
+    // By position: a newtype holding the problem shares its address.
+    links(failure).skip(1).find(|&link| is_refusal(link))
+}
+
+/// `failure`'s chain, `failure` first, an I/O error read as the error it holds.
+fn links<'e>(
+    failure: &'e (dyn Error + 'static),
+) -> impl Iterator<Item = &'e (dyn Error + 'static)> {
+    std::iter::successors(Some(failure), |&link| {
+        let held = link_as::<std::io::Error>(link).and_then(std::io::Error::get_ref);
+        held.map(|held| held as &(dyn Error + 'static))
+            .or_else(|| link.source())
+    })
+}
+
+/// Whether `link` is a refusal's problem: marked by the framework, and only of
+/// the shape every refusal answers.
+fn is_refusal(link: &(dyn Error + 'static)) -> bool {
+    link_as::<MarkedProblem>(link).is_some_and(|marked| refused(marked.problem()))
+}
+
+/// Whether `problem` has the one shape a refusal answers: a `503`
+/// `UNAVAILABLE`, at most its `Retry-After`. The mark is tier 2, so a problem
+/// forged under it over anything else — another status, a detail or errors a
+/// dependency wrote — stays the failure's own, answered opaquely.
+fn refused(problem: &Problem) -> bool {
+    // Whole, never field by field: a server error's `detail()` and `errors()` read `None`.
+    let shape = Problem::new(
+        StatusCode::SERVICE_UNAVAILABLE.as_u16(),
+        nest_rs_core::code::UNAVAILABLE,
+    );
+    let shape = match problem.retry_after() {
+        Some(seconds) => shape.with_retry_after(seconds),
+        None => shape,
+    };
+    *problem == shape
+}
+
+impl ReqwestError {
+    /// `response` as it came when its status is no client's or server's error,
+    /// else the error that status is, with the wait a `429`'s or a `503`'s
+    /// `Retry-After` asks, in seconds or as an HTTP-date counted from the
+    /// answer's own `Date`.
+    ///
+    /// # Errors
+    ///
+    /// The error the answer's status is, a `4xx` or a `5xx`.
+    pub fn for_status(response: Response) -> Result<Response, Self> {
+        let status = response.status();
+        if !(status.is_client_error() || status.is_server_error()) {
+            return Ok(response);
+        }
+        Err(Self {
+            status: Some(status),
+            retry_after: crate::retry_after::asked(&response),
+            cause: None,
+        })
+    }
+
+    /// The status the dependency answered, or `None` for a request it answered
+    /// none to.
+    #[must_use]
+    pub const fn status(&self) -> Option<StatusCode> {
+        self.status
+    }
+
+    /// The wait the dependency asked before the request is sent again: what
+    /// [`for_status`](Self::for_status) read off a `429` or a `503`, and `None`
+    /// for an error built from reqwest's, which keeps no header. A resilience
+    /// policy reads it; no `Problem` holds it, since every edge would answer
+    /// one, so a queue job failing with the error waits its own backoff.
+    #[must_use]
+    pub const fn retry_after(&self) -> Option<Duration> {
+        self.retry_after
+    }
+}
+
+impl From<reqwest::Error> for ReqwestError {
+    fn from(error: reqwest::Error) -> Self {
+        match error.status() {
+            // Its URL and the phrase the peer wrote are all it holds beside.
+            Some(status) => Self {
+                status: Some(status),
+                retry_after: None,
+                cause: None,
+            },
+            None => Self {
+                status: None,
+                retry_after: None,
+                cause: Some(Arc::new(Cause(Box::new(error.without_url())))),
+            },
+        }
+    }
+}
+
+// The failure of the client's middlewares says no status: one there may be another
+// request's, a token fetch's a middleware sent with `?`.
+#[cfg(feature = "middleware")]
+impl From<reqwest_middleware::Error> for ReqwestError {
+    fn from(error: reqwest_middleware::Error) -> Self {
+        let failure: Box<dyn Error + Send + Sync> = match error {
+            reqwest_middleware::Error::Reqwest(error) => Box::new(error.without_url()),
+            reqwest_middleware::Error::Middleware(error) => nest_rs_core::boxed_error(error),
+        };
+        Self {
+            status: None,
+            retry_after: None,
+            cause: Some(Arc::new(Cause(failure))),
+        }
+    }
+}
+
+impl fmt::Display for ReqwestError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self.status {
+            Some(status) => write!(f, "the dependency answered {}", status.as_str()),
+            None => f.write_str("the request failed"),
+        }
+    }
+}
+
+impl fmt::Debug for ReqwestError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("ReqwestError")
+            .field("status", &self.status.map(|status| status.as_u16()))
+            .field("retry_after", &self.retry_after)
+            .field("cause", &self.cause.as_deref())
+            .finish()
+    }
+}
+
+// The cause is handed out told: reqwest's own `Display` and `Debug`, which a report
+// and a `{:?}` print, quote what its peer wrote.
+impl Error for ReqwestError {
+    fn source(&self) -> Option<&(dyn Error + 'static)> {
+        self.cause
+            .as_deref()
+            .map(|cause| cause as &(dyn Error + 'static))
+    }
+}
+
+/// Opaque, the server's own failure, but for a refusal of a resilience policy
+/// the request met on its client, whose problem it answers: a problem any
+/// other middleware answered with is the server's outbound failure, never the
+/// client's.
+impl ToProblem for ReqwestError {
+    fn to_problem(&self) -> Option<Problem> {
+        let refused = self.cause.as_deref()?.handed_out()?;
+        link_as::<Problem>(refused).cloned()
+    }
+}
+
+/// Re-exported through the crate's `__private`.
+pub(crate) mod __private {
+    use std::error::Error;
+
+    /// The problem of a resilience policy's refusal in the chain of `failure`,
+    /// the failure of a client's middlewares: the one link beneath it a
+    /// resilience policy around the call reads, a status or a problem there
+    /// being maybe another request's.
+    pub fn refusal<'e>(failure: &'e (dyn Error + 'static)) -> Option<&'e (dyn Error + 'static)> {
+        super::refusal(failure)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::time::Duration;
+
+    #[cfg(feature = "middleware")]
+    use nest_rs_core::__private::find_in_chain;
+    use reqwest::ResponseBuilderExt;
+
+    use super::*;
+
+    /// Where the tests' answers come from: a URL whose path holds a token, as
+    /// a webhook's does.
+    const SENT_TO: &str = "https://upstream.example/previews/secret-token";
+
+    /// An answer of `status` to a request sent to [`SENT_TO`], asking
+    /// `retry_after` when given one, its body `body`.
+    fn answered(status: u16, retry_after: Option<&str>, body: &'static str) -> Response {
+        let mut answer = http::Response::builder()
+            .status(status)
+            .url(SENT_TO.parse().expect("a URL"));
+        if let Some(asked) = retry_after {
+            answer = answer.header(reqwest::header::RETRY_AFTER, asked);
+        }
+        answer.body(body).expect("an answer").into()
+    }
+
+    /// An answer of `status`, asking `retry_after` when given one.
+    fn answer(status: u16, retry_after: Option<&str>) -> Response {
+        answered(status, retry_after, "")
+    }
+
+    /// Whether `printed` says nothing of where the request was sent.
+    fn holds_no_url(printed: &str) -> bool {
+        !printed.contains("secret-token") && !printed.contains("upstream.example")
+    }
+
+    /// The URL of the reqwest error `failed` keeps as its cause, which no
+    /// reader of its chain reaches.
+    fn kept_url(failed: &ReqwestError) -> Option<&reqwest::Url> {
+        let cause = failed.cause.as_deref().expect("a cause");
+        let kept = cause
+            .0
+            .downcast_ref::<reqwest::Error>()
+            .expect("reqwest's error");
+        kept.url()
+    }
+
+    /// A client's or a server's error is the error, its wait read off a `429`
+    /// or a `503` alone; any other answer is handed back as it came.
+    #[test]
+    fn an_answer_failing_by_its_status_is_the_error_and_a_429_or_a_503_keeps_its_wait() {
+        for (status, waits) in [
+            (400, false),
+            (404, false),
+            (408, false),
+            (429, true),
+            (500, false),
+            (502, false),
+            (503, true),
+            (504, false),
+        ] {
+            let failed = ReqwestError::for_status(answer(status, Some("7"))).expect_err("an error");
+            assert_eq!(failed.status().map(|status| status.as_u16()), Some(status));
+            assert_eq!(
+                failed.retry_after(),
+                waits.then_some(Duration::from_secs(7)),
+                "{status}"
+            );
+            assert_eq!(
+                failed.to_string(),
+                format!("the dependency answered {status}")
+            );
+        }
+        for status in [200, 204, 301, 304] {
+            let answered = ReqwestError::for_status(answer(status, Some("7"))).expect("no error");
+            assert_eq!(answered.status().as_u16(), status);
+        }
+    }
+
+    /// reqwest's status error keeps its status, and nothing of the URL it was
+    /// sent to, by any reader.
+    #[test]
+    fn a_status_error_of_reqwests_keeps_its_status_alone() {
+        let refused = answer(404, None).error_for_status().expect_err("a 404");
+        assert!(
+            refused.to_string().contains("secret-token"),
+            "reqwest's own says it"
+        );
+        let failed = ReqwestError::from(refused);
+        assert_eq!(failed.status(), Some(StatusCode::NOT_FOUND));
+        assert_eq!(failed.retry_after(), None);
+        let printed = nest_rs_testing::printed(&failed);
+        assert!(holds_no_url(&printed), "{printed}");
+        assert_eq!(
+            nest_rs_core::error_message(&failed),
+            "the dependency answered 404"
+        );
+    }
+
+    /// A failure with no status — here a body that did not decode — keeps its
+    /// cause said as `nest-rs-reqwest` says it, and nothing of the URL, in its
+    /// `Display`, its `Debug`, its chain and its clones.
+    #[tokio::test]
+    async fn a_failure_with_no_status_holds_no_url_by_any_reader() {
+        let undecoded = answered(200, None, "{\"post\": \"sk_live_51\"")
+            .json::<u32>()
+            .await
+            .expect_err("not a number");
+        assert!(
+            undecoded.to_string().contains("secret-token"),
+            "reqwest's own says it"
+        );
+        let failed = ReqwestError::from(undecoded);
+        assert_eq!(failed.status(), None);
+        assert_eq!(
+            kept_url(&failed),
+            None,
+            "kept without it, whatever reads it"
+        );
+        for printed in [
+            nest_rs_testing::printed(&failed),
+            nest_rs_testing::printed(&failed.clone()),
+            format!("{failed:?}"),
+        ] {
+            assert!(holds_no_url(&printed), "{printed}");
+            assert!(!printed.contains("sk_live_51"), "{printed}");
+        }
+        assert_eq!(
+            nest_rs_core::error_message(&failed),
+            "the request failed: error decoding response body: invalid type: a map, expected u32 \
+             at line 1 column 0"
+        );
+    }
+
+    /// A body whose decoder quotes the value it refused — a string where a
+    /// number was expected — is said without it by every reader, reqwest's own
+    /// `Debug` quoting it.
+    #[tokio::test]
+    async fn a_body_its_decoder_quotes_is_said_without_its_value_by_any_reader() {
+        let undecoded = answered(200, None, "\"sk_live_51\"")
+            .json::<u32>()
+            .await
+            .expect_err("not a number");
+        assert!(
+            format!("{undecoded:?}").contains("sk_live_51"),
+            "serde_json's own error quotes it: {undecoded:?}"
+        );
+        let failed = ReqwestError::from(undecoded);
+        for printed in [nest_rs_testing::printed(&failed), format!("{failed:?}")] {
+            assert!(!printed.contains("sk_live_51"), "{printed}");
+        }
+    }
+
+    /// A body whose read fails with an I/O error quoting what its peer sent,
+    /// which reqwest's own `Debug` prints of its cause.
+    struct Quoting;
+
+    impl http_body::Body for Quoting {
+        type Data = &'static [u8];
+        type Error = std::io::Error;
+
+        fn poll_frame(
+            self: std::pin::Pin<&mut Self>,
+            _: &mut std::task::Context<'_>,
+        ) -> std::task::Poll<Option<Result<http_body::Frame<Self::Data>, Self::Error>>> {
+            std::task::Poll::Ready(Some(Err(std::io::Error::other("the peer sent sk_live_51"))))
+        }
+    }
+
+    /// A failure's cause is said as this crate says reqwest's errors, by every
+    /// reader, `Debug` included, never as it debugs itself.
+    #[tokio::test]
+    async fn a_failures_cause_is_said_by_what_this_crate_reads_never_as_it_debugs_itself() {
+        let answered: Response = http::Response::builder()
+            .body(reqwest::Body::wrap(Quoting))
+            .expect("an answer")
+            .into();
+        let unread = answered.text().await.expect_err("the body failed");
+        assert!(
+            format!("{unread:?}").contains("sk_live_51"),
+            "reqwest's own `Debug` quotes it: {unread:?}"
+        );
+        let failed = ReqwestError::from(unread);
+        for printed in [nest_rs_testing::printed(&failed), format!("{failed:?}")] {
+            assert!(!printed.contains("sk_live_51"), "{printed}");
+        }
+    }
+
+    /// An error built from a status answers opaquely; it holds no problem.
+    #[test]
+    fn a_failed_request_answers_opaquely() {
+        let failed = ReqwestError::for_status(answer(503, Some("7"))).expect_err("a 503");
+        assert_eq!(failed.to_problem(), None);
+    }
+
+    /// A middleware's own failure is said as `error_message` says it, each URL
+    /// its sentence quotes cut to its origin, by every reader: a token fetch
+    /// failing quotes the address it was sent to, query and all.
+    #[cfg(feature = "middleware")]
+    #[test]
+    fn a_middlewares_failure_quoting_a_url_is_said_with_it_cut_to_its_origin() {
+        let quoted = std::io::Error::other(
+            "token refresh against https://idp.example/token?client_secret=s3cr3t failed",
+        );
+        let failed = ReqwestError::from(reqwest_middleware::Error::middleware(quoted));
+        for printed in [nest_rs_testing::printed(&failed), format!("{failed:?}")] {
+            assert!(!printed.contains("s3cr3t"), "{printed}");
+            assert!(!printed.contains("/token"), "{printed}");
+        }
+        assert_eq!(
+            nest_rs_core::error_message(&failed),
+            "the request failed: token refresh against https://idp.example failed"
+        );
+    }
+
+    /// A refusal of a resilience policy on the client, as `nest-rs-resilience`
+    /// makes one: a sentence of the framework's, its problem beneath it,
+    /// marked.
+    #[cfg(feature = "middleware")]
+    #[derive(Debug)]
+    struct Refused(nest_rs_core::__private::MarkedProblem);
+
+    #[cfg(feature = "middleware")]
+    impl fmt::Display for Refused {
+        fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+            f.write_str("the circuit breaker is open")
+        }
+    }
+
+    #[cfg(feature = "middleware")]
+    impl Error for Refused {
+        fn source(&self) -> Option<&(dyn Error + 'static)> {
+            Some(&self.0)
+        }
+    }
+
+    /// The `503` an open breaker answers, asking thirty seconds.
+    #[cfg(feature = "middleware")]
+    fn open() -> Problem {
+        Problem::new(503, nest_rs_core::code::UNAVAILABLE).with_retry_after(30)
+    }
+
+    /// A request the client's own policy refused, as reqwest-middleware hands
+    /// the refusal back.
+    #[cfg(feature = "middleware")]
+    fn refused_by_the_clients_policy() -> reqwest_middleware::Error {
+        enum Unsent {}
+        let marked = nest_rs_core::__private::MarkedProblem::new::<Unsent>(open());
+        reqwest_middleware::Error::middleware(Refused(marked))
+    }
+
+    /// A refusal of the client's own policy is handed on to every reader of
+    /// the chain — an edge's search for what to answer, a job's for the wait it
+    /// asks, a report — as the refusal's sentence and its problem, and through
+    /// `ToProblem` as the problem it answers.
+    #[cfg(feature = "middleware")]
+    #[test]
+    fn a_refusal_of_the_clients_policy_is_handed_on_to_every_reader_of_the_chain() {
+        let failed = ReqwestError::from(refused_by_the_clients_policy());
+        assert_eq!(find_in_chain::<Problem>(&failed), Some(&open()));
+        assert_eq!(failed.to_problem(), Some(open()));
+        assert_eq!(
+            nest_rs_core::error_message(&failed),
+            format!(
+                "the request failed: the circuit breaker is open: {}",
+                open()
+            )
+        );
+        let shared = failed.clone();
+        assert_eq!(find_in_chain::<Problem>(&shared), Some(&open()));
+        let joined = std::iter::successors(Some(&failed as &(dyn Error + 'static)), |&link| {
+            link.source()
+        })
+        .map(ToString::to_string)
+        .collect::<Vec<_>>()
+        .join(": ");
+        assert_eq!(
+            joined,
+            format!(
+                "the request failed: the circuit breaker is open: {}",
+                open()
+            ),
+            "each link said once by a reader joining them, as anyhow's `{{:#}}` does"
+        );
+    }
+
+    /// A marked problem of another shape than a refusal's — forged through
+    /// the tier-2 mark over another status, or over a `503` carrying what a
+    /// dependency wrote — is answered opaquely, and found by no reader.
+    #[cfg(feature = "middleware")]
+    #[test]
+    fn a_marked_problem_of_another_shape_is_answered_opaquely() {
+        enum Forged {}
+        let unavailable = || Problem::new(503, nest_rs_core::code::UNAVAILABLE);
+        for forged in [
+            Problem::new(401, nest_rs_core::code::UNAUTHENTICATED),
+            Problem::new(500, nest_rs_core::code::UNAVAILABLE),
+            Problem::new(503, nest_rs_core::code::INTERNAL),
+            unavailable().with_detail("the partner said: shard db-7 holds sk_live_51"),
+            unavailable().with_errors(serde_json::json!({ "token": "sk_live_51" })),
+        ] {
+            let marked = nest_rs_core::__private::MarkedProblem::new::<Forged>(forged);
+            let failed = ReqwestError::from(reqwest_middleware::Error::middleware(Refused(marked)));
+            assert_eq!(failed.to_problem(), None);
+            assert_eq!(find_in_chain::<Problem>(&failed), None);
+        }
+    }
+
+    /// A problem another middleware answers with is the server's own failure:
+    /// answered opaquely, and found by no reader of the chain, so no client is
+    /// told its own credentials were refused when the server's were.
+    #[cfg(feature = "middleware")]
+    #[test]
+    fn a_problem_another_middleware_answers_with_is_answered_opaquely() {
+        let unauthenticated = Problem::new(401, nest_rs_core::code::UNAUTHENTICATED);
+        let failed = ReqwestError::from(reqwest_middleware::Error::middleware(unauthenticated));
+        assert_eq!(failed.to_problem(), None);
+        assert_eq!(find_in_chain::<Problem>(&failed), None);
+    }
+
+    /// A token fetch the client's policy refused, under a sentence quoting
+    /// where it was sent and handing out the refusal's own source, the level
+    /// it holds skipped: the marked problem.
+    #[cfg(feature = "middleware")]
+    #[derive(Debug)]
+    struct TokenRefused(Refused);
+
+    #[cfg(feature = "middleware")]
+    impl fmt::Display for TokenRefused {
+        fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+            f.write_str("token fetch to https://idp.example/token?client_secret=s3cr3t refused")
+        }
+    }
+
+    #[cfg(feature = "middleware")]
+    impl Error for TokenRefused {
+        fn source(&self) -> Option<&(dyn Error + 'static)> {
+            self.0.source()
+        }
+    }
+
+    /// A refusal of the client's policy is handed on as its problem alone:
+    /// every link above it, a middleware's own sentence quoting an address
+    /// among them, is told with that address cut to its origin, never handed
+    /// out as it is.
+    #[cfg(feature = "middleware")]
+    #[test]
+    fn a_refusal_beneath_a_middlewares_own_sentence_is_handed_on_that_sentence_told() {
+        enum Unsent {}
+        let marked = nest_rs_core::__private::MarkedProblem::new::<Unsent>(open());
+        let failed = ReqwestError::from(reqwest_middleware::Error::middleware(TokenRefused(
+            Refused(marked),
+        )));
+        for printed in [nest_rs_testing::printed(&failed), format!("{failed:?}")] {
+            assert!(!printed.contains("s3cr3t"), "{printed}");
+            assert!(!printed.contains("/token"), "{printed}");
+        }
+        assert_eq!(find_in_chain::<Problem>(&failed), Some(&open()));
+        assert_eq!(failed.to_problem(), Some(open()));
+    }
+
+    /// A middleware's own error keeping the refusal's error as its source, the
+    /// level it holds kept, as an `anyhow` context over it does.
+    #[cfg(feature = "middleware")]
+    #[derive(Debug)]
+    struct Above(Refused);
+
+    #[cfg(feature = "middleware")]
+    impl fmt::Display for Above {
+        fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+            f.write_str("fetching the token failed")
+        }
+    }
+
+    #[cfg(feature = "middleware")]
+    impl Error for Above {
+        fn source(&self) -> Option<&(dyn Error + 'static)> {
+            Some(&self.0)
+        }
+    }
+
+    /// Levels beneath a middleware's own error, the refusal's problem is the
+    /// link handed out, never the error holding it, and it is said once.
+    #[cfg(feature = "middleware")]
+    #[test]
+    fn a_refusal_levels_beneath_a_middlewares_error_is_handed_out_alone() {
+        enum Unsent {}
+        let marked = nest_rs_core::__private::MarkedProblem::new::<Unsent>(open());
+        let held = Above(Refused(marked));
+        let failed = ReqwestError::from(reqwest_middleware::Error::middleware(held));
+        assert_eq!(failed.to_problem(), Some(open()));
+        assert_eq!(
+            nest_rs_core::error_message(&failed),
+            format!(
+                "the request failed: fetching the token failed: the circuit breaker is open: {}",
+                open()
+            )
+        );
+    }
+
+    /// A status a middleware's own request was answered — a token fetch sent
+    /// with `?`, which reqwest-middleware carries as its `Reqwest` — is no
+    /// status of the request: the error says none, and that status beneath it
+    /// by its code.
+    #[cfg(feature = "middleware")]
+    #[test]
+    fn a_status_a_middlewares_own_request_was_answered_is_none_of_the_requests() {
+        let refused = answer(401, None).error_for_status().expect_err("a 401");
+        let failed = ReqwestError::from(reqwest_middleware::Error::Reqwest(refused));
+        assert_eq!(failed.status(), None);
+        assert_eq!(kept_url(&failed), None);
+        assert_eq!(failed.to_string(), "the request failed");
+        assert_eq!(
+            nest_rs_core::error_message(&failed),
+            "the request failed: HTTP status client error (401)"
+        );
+        let printed = nest_rs_testing::printed(&failed);
+        assert!(holds_no_url(&printed), "{printed}");
+    }
+
+    /// What a URL a request below is sent to carries past its origin.
+    #[cfg(feature = "middleware")]
+    const SENT: &str = "s3cr3t";
+
+    /// What `#[error(transparent)]` expands to: reqwest's sentence as its own,
+    /// and reqwest's cause as its source, so the reqwest error is no link of
+    /// its chain.
+    #[cfg(feature = "middleware")]
+    #[derive(Debug)]
+    struct HandedOn(reqwest::Error);
+
+    #[cfg(feature = "middleware")]
+    impl fmt::Display for HandedOn {
+        fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+            fmt::Display::fmt(&self.0, f)
+        }
+    }
+
+    #[cfg(feature = "middleware")]
+    impl Error for HandedOn {
+        fn source(&self) -> Option<&(dyn Error + 'static)> {
+            self.0.source()
+        }
+    }
+
+    /// An error saying its sentence over the source it names, as `#[source]`
+    /// makes of a field: the field, bare or the pointer sharing it, handed out
+    /// as the link.
+    #[cfg(feature = "middleware")]
+    #[derive(Debug)]
+    struct Naming<S>(&'static str, S);
+
+    #[cfg(feature = "middleware")]
+    impl<S> fmt::Display for Naming<S> {
+        fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+            f.write_str(self.0)
+        }
+    }
+
+    #[cfg(feature = "middleware")]
+    impl<S: Error + 'static> Error for Naming<S> {
+        fn source(&self) -> Option<&(dyn Error + 'static)> {
+            Some(&self.1)
+        }
+    }
+
+    /// reqwest's own error, refused before it is sent: nothing listens, and
+    /// nothing is asked of the network.
+    #[cfg(feature = "middleware")]
+    async fn unsent() -> reqwest::Error {
+        reqwest::Client::new()
+            .get(format!("ftp://files.example/{SENT}?token={SENT}"))
+            .send()
+            .await
+            .expect_err("no HTTP scheme")
+    }
+
+    /// A client trusting `authority` alone.
+    #[cfg(feature = "middleware")]
+    fn trusting(authority: &nest_rs_testing::TestAuthority) -> reqwest::Client {
+        let trusted =
+            reqwest::Certificate::from_pem(authority.pem().as_bytes()).expect("the authority");
+        reqwest::Client::builder()
+            .tls_certs_only([trusted])
+            .build()
+            .expect("a client")
+    }
+
+    /// What a peer answering `503` makes of `error_for_status`: reqwest's
+    /// error for a status, whose sentence quotes the phrase the peer wrote.
+    #[cfg(feature = "middleware")]
+    async fn answered_503() -> reqwest::Error {
+        use nest_rs_testing::{HttpsPeer, PeerAnswer, TestAuthority};
+
+        let authority = TestAuthority::new();
+        let peer =
+            HttpsPeer::answering(&authority.server(&["127.0.0.1"]), [PeerAnswer::status(503)])
+                .await;
+        let error = trusting(&authority)
+            .get(peer.url(&format!("/parcels/{SENT}")))
+            .send()
+            .await
+            .expect("the peer answers")
+            .error_for_status()
+            .expect_err("a 503");
+        assert!(
+            error.to_string().contains("(503 Answer)"),
+            "reqwest's own sentence quotes the peer's phrase: {error}"
+        );
+        error
+    }
+
+    /// reqwest's error for a peer presenting another name's certificate,
+    /// whose cause is rustls's, naming the certificate's own names.
+    #[cfg(feature = "middleware")]
+    async fn another_names() -> reqwest::Error {
+        use nest_rs_testing::{HttpsPeer, PeerAnswer, TestAuthority};
+
+        let authority = TestAuthority::new();
+        let peer = HttpsPeer::answering(
+            &authority.server(&["ledger.internal"]),
+            [PeerAnswer::status(200)],
+        )
+        .await;
+        let error = trusting(&authority)
+            .get(peer.url(&format!("/parcels/{SENT}?token={SENT}")))
+            .send()
+            .await
+            .expect_err("not this host's certificate");
+        assert!(
+            format!("{error:?}").contains("ledger.internal"),
+            "its cause names the certificate's names: {error:?}"
+        );
+        error
+    }
+
+    /// What every reader says of the `ReqwestError` a middleware's own
+    /// `failure` makes, which no reader prints past a URL's origin, nor the
+    /// phrase a peer wrote after a status's code.
+    #[cfg(feature = "middleware")]
+    fn said_of<E: Error + Send + Sync + 'static>(failure: E) -> String {
+        let failed = ReqwestError::from(reqwest_middleware::Error::middleware(failure));
+        for printed in [nest_rs_testing::printed(&failed), format!("{failed:?}")] {
+            assert!(!printed.contains(SENT), "{printed}");
+            assert!(!printed.contains("503 Answer"), "{printed}");
+        }
+        nest_rs_core::error_message(&failed)
+    }
+
+    /// A middleware's own failure is told as a resilience policy's lines tell
+    /// one: a status reqwest's sentence says by its code, never the phrase the
+    /// dependency wrote, and a URL by its origin, whether the failure hands
+    /// reqwest's sentence on as its own or names reqwest's error as its source
+    /// — bare, behind the pointer sharing it, inside the I/O error a reader
+    /// over a body makes of it — which this crate's `SafeLink` says.
+    #[cfg(feature = "middleware")]
+    #[tokio::test]
+    async fn a_middlewares_failure_is_told_as_a_policys_lines_tell_it() {
+        const CAUSE: &str =
+            "error sending request: invalid peer certificate: certificate not valid for name";
+        assert_eq!(
+            said_of(HandedOn(answered_503().await)),
+            "the request failed: HTTP status server error (503)"
+        );
+        assert_eq!(
+            said_of(HandedOn(answered_503().await.without_url())),
+            "the request failed: HTTP status server error (503)"
+        );
+        assert_eq!(
+            said_of(Naming("the tracker failed", answered_503().await)),
+            "the request failed: the tracker failed: HTTP status server error (503)"
+        );
+        assert_eq!(
+            said_of(HandedOn(unsent().await)),
+            "the request failed: builder error for url (ftp://files.example): URL scheme is not \
+             allowed"
+        );
+        assert_eq!(
+            said_of(Naming("the tracker failed", another_names().await)),
+            format!("the request failed: the tracker failed: {CAUSE}")
+        );
+        assert_eq!(
+            said_of(Naming(
+                "the tracker failed",
+                Arc::new(another_names().await)
+            )),
+            format!("the request failed: the tracker failed: {CAUSE}")
+        );
+        assert_eq!(
+            said_of(Naming(
+                "the download failed",
+                std::io::Error::other(another_names().await)
+            )),
+            format!("the request failed: the download failed: {CAUSE}")
+        );
+    }
+}

@@ -9,7 +9,10 @@ use nest_rs_resilience::{ResilienceError, ResilienceModule, ResiliencePolicy, re
 use nest_rs_testing::{LogCapture, TestApp};
 use nest_rs_ws::{WsModule, gateway, messages};
 
-use super::{Attempts, UpstreamDown, opening_on_the_first_failure, retried_once, retrying_at_once};
+use super::{
+    Attempts, UpstreamDown, opening_on_the_first_failure, retried_once, retrying_at_once,
+    upstream_down,
+};
 
 #[gateway(path = "/ws/decorated")]
 struct DecoratedGateway {
@@ -23,7 +26,7 @@ impl DecoratedGateway {
     #[public]
     #[resilient(upstream)]
     async fn decorated(&self) -> Result<String, ResilienceError<UpstreamDown>> {
-        Err(UpstreamDown)
+        Err(upstream_down())
     }
 }
 
@@ -79,7 +82,7 @@ impl RetriedGateway {
     #[resilient(upstream, idempotent)]
     async fn track(&self) -> Result<String, ResilienceError<UpstreamDown>> {
         if self.attempts.first() {
-            return Err(UpstreamDown);
+            return Err(upstream_down());
         }
         Ok("in transit".to_owned())
     }

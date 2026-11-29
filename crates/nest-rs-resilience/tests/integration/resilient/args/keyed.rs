@@ -248,7 +248,7 @@ impl Journal {
     /// Notes the error a run ended on, after `what` it was handed with it.
     fn note(&self, what: &str, error: &ResilienceError<UpstreamDown>) {
         let ended_on = match error {
-            ResilienceError::Failed(UpstreamDown) => "failed".to_owned(),
+            ResilienceError::Failed(_) => "failed".to_owned(),
             ResilienceError::Refused {
                 refusal: ResilienceRefusal::Open { .. },
                 ..
@@ -299,7 +299,7 @@ mod scheduled {
     use nest_rs_schedule::{Scheduler, scheduled};
     use nest_rs_testing::{HeadlessApp, LogCapture};
 
-    use super::super::UpstreamDown;
+    use super::super::{UpstreamDown, upstream_down};
     use super::{Journal, counting, fell_back};
 
     #[injectable]
@@ -340,7 +340,7 @@ mod scheduled {
         async fn refresh(&self) -> Result<(), ResilienceError<UpstreamDown>> {
             drop(token);
             self.attempts.fetch_add(1, Ordering::Relaxed);
-            Err(UpstreamDown)
+            Err(upstream_down())
         }
     }
 
@@ -410,7 +410,7 @@ mod listeners {
     };
     use nest_rs_testing::{HeadlessApp, LogCapture};
 
-    use super::super::UpstreamDown;
+    use super::super::{UpstreamDown, upstream_down};
     use super::{Journal, counting, fell_back};
 
     /// A parcel left the depot, which the listener tells the carrier.
@@ -492,7 +492,7 @@ mod listeners {
             if event.parcel.is_empty() {
                 return Ok(());
             }
-            Err(UpstreamDown)
+            Err(upstream_down())
         }
 
         /// A carrier that never answers, asked for as long as the unit
@@ -634,7 +634,7 @@ mod indicators {
     };
     use nest_rs_testing::{HeadlessApp, LogCapture};
 
-    use super::super::UpstreamDown;
+    use super::super::{UpstreamDown, upstream_down};
     use super::{Journal, counting, fell_back};
 
     #[injectable]
@@ -672,7 +672,7 @@ mod indicators {
         )]
         async fn upstream_answers(&self) -> Result<(), ResilienceError<UpstreamDown>> {
             drop(token);
-            Err(UpstreamDown)
+            Err(upstream_down())
         }
     }
 
@@ -741,7 +741,7 @@ mod hooks {
     };
     use nest_rs_testing::{HeadlessApp, LogCapture};
 
-    use super::super::UpstreamDown;
+    use super::super::{UpstreamDown, upstream_down};
     use super::{Journal, counting, fell_back};
 
     #[injectable]
@@ -781,7 +781,7 @@ mod hooks {
         async fn warm(&self) -> Result<(), ResilienceError<UpstreamDown>> {
             drop(token);
             self.attempts.fetch_add(1, Ordering::Relaxed);
-            Err(UpstreamDown)
+            Err(upstream_down())
         }
     }
 
@@ -842,7 +842,7 @@ mod routes {
     };
     use nest_rs_testing::TestApp;
 
-    use super::super::UpstreamDown;
+    use super::super::{UpstreamDown, upstream_down};
     use super::{closed, counting};
 
     type Preview = Result<String, ResilienceError<UpstreamDown>>;
@@ -870,7 +870,7 @@ mod routes {
         #[resilient(upstream, record_if = |_| false, fallback = cached, cancel = token)]
         async fn preview(&self) -> Preview {
             drop(token);
-            Err(UpstreamDown)
+            Err(upstream_down())
         }
 
         /// An extractor named whole, as its fallback is handed it, and taken
@@ -883,7 +883,7 @@ mod routes {
             if *id == 0 {
                 return Ok("no parcel".to_owned());
             }
-            Err(UpstreamDown)
+            Err(upstream_down())
         }
     }
 
@@ -921,7 +921,7 @@ mod operations {
     use nest_rs_testing::TestApp;
     use serde_json::{Value, json};
 
-    use super::super::UpstreamDown;
+    use super::super::{UpstreamDown, upstream_down};
     use super::{closed, counting};
 
     #[resolver]
@@ -950,7 +950,7 @@ mod operations {
             if number.is_empty() {
                 return Ok(number.clone());
             }
-            Err(UpstreamDown)
+            Err(upstream_down())
         }
     }
 
@@ -992,7 +992,7 @@ mod messages {
     use nest_rs_testing::TestApp;
     use nest_rs_ws::{WsModule, gateway, messages};
 
-    use super::super::UpstreamDown;
+    use super::super::{UpstreamDown, upstream_down};
     use super::counting;
 
     type Preview = Result<String, ResilienceError<UpstreamDown>>;
@@ -1016,7 +1016,7 @@ mod messages {
         #[resilient(upstream, record_if = |_| false, fallback = cached, cancel = token)]
         async fn keyed(&self) -> Preview {
             drop(token);
-            Err(UpstreamDown)
+            Err(upstream_down())
         }
     }
 
@@ -1060,7 +1060,7 @@ mod tools {
     use nest_rs_testing::mcp::{call_method, call_tool, open_session, result};
     use serde_json::json;
 
-    use super::super::UpstreamDown;
+    use super::super::{UpstreamDown, upstream_down};
     use super::{closed, counting};
 
     const PATH: &str = "/mcp/keyed";
@@ -1097,7 +1097,7 @@ mod tools {
         #[resilient(upstream, record_if = |_| false, fallback = cached, cancel = token)]
         async fn keyed(&self) -> Result<String, ResilienceError<UpstreamDown>> {
             drop(token);
-            Err(UpstreamDown)
+            Err(upstream_down())
         }
 
         /// Where a parcel stands, or where it was last seen.
@@ -1108,7 +1108,7 @@ mod tools {
             if id == 0 {
                 return Ok("no parcel".to_owned());
             }
-            Err(UpstreamDown)
+            Err(upstream_down())
         }
     }
 
@@ -1160,7 +1160,7 @@ mod processor {
     use nest_rs_resilience::{BreakerState, ResilienceError, ResiliencePolicy, resilient};
     use serde::{Deserialize, Serialize};
 
-    use super::super::UpstreamDown;
+    use super::super::{UpstreamDown, upstream_down};
     use super::counting;
 
     static BARE: QueueBackend = QueueBackend::new("bare", Capabilities::NONE);
@@ -1202,7 +1202,7 @@ mod processor {
             if job.url.is_empty() {
                 return Ok(());
             }
-            Err(UpstreamDown)
+            Err(upstream_down())
         }
     }
 

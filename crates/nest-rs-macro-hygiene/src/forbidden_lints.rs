@@ -159,20 +159,20 @@ pub mod scheduled {
 }
 
 /// A method of each form `#[resilient]` expands to — run once, its one attempt
-/// owning the arguments or lending them to a predicate, sent again, answered
-/// by a fallback its filter chooses, its token read — each opening on a
-/// `return` never taken, and each future only the expansion awaits past
-/// `large_futures`' threshold: a body's, a fallback's under a method run once
-/// and again, and a run's whose predicates own what they read. A release
-/// build holds a body's and a fallback's in place, where `nest-rs-resilience`'s
-/// own suite denies the lint on the same shapes, its clippy run in both
-/// profiles. The lints a binding nothing reads trips are forbidden on the
-/// methods beside the file's, and so is the one braces around one expression
-/// trip, a body written on one line being kept in the braces it was written
-/// in; and the two a path or a closure of the expansion's trips where a lint
-/// reads it as the developer's, a path written out in full and a closure
-/// answering an `async` block, which no method here writes itself. One method
-/// run once names two arguments it owns, which its attempt reads first.
+/// owning the arguments or lending them to a predicate, sent again, answered by
+/// a fallback its filter chooses, its token read — each opening on a `return`
+/// never taken, and each future only the expansion awaits past `large_futures`'
+/// threshold: a body's, a fallback's under a method run once and again, and a
+/// run's whose predicates own what they read. A release build holds a body's
+/// and a fallback's in place, where `nest-rs-resilience`'s own suite denies the
+/// lint on the same shapes, its clippy run in both profiles. The lints a
+/// binding or an import nothing reads trips are forbidden on the methods beside
+/// the file's, and so is the one braces around one expression trip, a body
+/// written on one line being kept in the braces it was written in; and the two
+/// a path or a closure of the expansion's trips where a lint reads it as the
+/// developer's, a path written out in full and a closure answering an `async`
+/// block, which no method here writes itself. One method run once names two
+/// arguments it owns, which its attempt reads first.
 ///
 /// A body keeps the braces it was written in, inside parentheses of the
 /// expansion's, in a crate of edition 2021 as in this one; the example is that
@@ -182,6 +182,7 @@ pub mod scheduled {
 /// ```edition2021
 /// #![forbid(
 ///     unreachable_code,
+///     unused_imports,
 ///     unused_mut,
 ///     unused_braces,
 ///     unused_parens,
@@ -274,6 +275,7 @@ pub mod resilient {
     }
 
     #[forbid(
+        unused_imports,
         unused_variables,
         unused_mut,
         unused_braces,

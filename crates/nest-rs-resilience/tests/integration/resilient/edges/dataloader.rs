@@ -16,23 +16,7 @@ use nest_rs_resilience::{
 use nest_rs_testing::TestApp;
 use serde_json::{Value, json};
 
-use super::Attempts;
-
-/// What the partners' API answers when it is down: a failure no client reads,
-/// which a loader's error clones.
-#[derive(Clone, Debug, thiserror::Error)]
-#[error("the partners' API answered 502")]
-#[expect(
-    unreachable_pub,
-    reason = "the loader `#[dataloader]` emits is `pub`, and so is the error its `Loader` impl names"
-)]
-pub struct PartnersDown;
-
-impl nest_rs_core::ToProblem for PartnersDown {
-    fn to_problem(&self) -> Option<nest_rs_core::Problem> {
-        None
-    }
-}
+use super::{Attempts, UpstreamDown, upstream_down};
 
 #[injectable]
 struct Partners {
@@ -49,9 +33,9 @@ impl Partners {
     async fn names(
         &self,
         ids: &[u32],
-    ) -> Result<HashMap<u32, String>, ResilienceError<PartnersDown>> {
+    ) -> Result<HashMap<u32, String>, ResilienceError<UpstreamDown>> {
         if self.attempts.first() {
-            return Err(PartnersDown);
+            return Err(upstream_down());
         }
         Ok(ids
             .iter()
@@ -71,7 +55,7 @@ impl PartnersResolver {
         &self,
         id: u32,
         names: &DataLoader<PartnersNames>,
-    ) -> Result<Option<String>, ResilienceError<PartnersDown>> {
+    ) -> Result<Option<String>, ResilienceError<UpstreamDown>> {
         names.load_one(id).await
     }
 }

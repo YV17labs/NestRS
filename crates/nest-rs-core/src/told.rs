@@ -1,22 +1,24 @@
-//! What the policy tells of a failure, wherever it puts one in a line: the
-//! error's chain, no URL in it past its origin and no status past its code.
-//! An HTTP client's error quotes the URL its request was sent to, whose
-//! userinfo, path and query hold what the caller sent — a password, an
-//! identifier, a token — and, of a status, the reason phrase the dependency
-//! wrote; the dependency's error rides the retry's line and the breaker's
-//! opening.
+//! [`told`] — a failure of a call to another service as a line tells it: its
+//! chain, no URL in it past its origin and no status past its code. An HTTP
+//! client's error quotes the URL its request was sent to, whose userinfo, path
+//! and query hold what the caller sent — a password, an identifier, a token —
+//! and, of a status, the reason phrase the dependency wrote; a middleware's or
+//! an app's own sentence may quote either, and whoever tells such a failure
+//! cuts it here.
 
 use std::borrow::Cow;
 use std::error::Error;
 
-use nest_rs_core::error_message;
+use crate::error_message;
 
-/// What the policy tells of `error`: its chain, as [`error_message`] says it,
-/// with every URL in it cut to its origin — its scheme, its host and a port of
-/// digits — whatever wrote the sentence: a client's error, with or without a
-/// `SafeLink` of its driver's linked in, or an app's error handing that
-/// sentence on as its own (`#[error(transparent)]`), which hides the client's
-/// error from the chain.
+/// What a line tells of `error`: its chain, as
+/// [`error_message`](fn@error_message) says it, with every URL in it cut to
+/// its origin — its scheme, its host and a port of digits — whatever wrote the
+/// sentence: a client's error, with or without a `SafeLink` of its driver's
+/// linked in, or an error handing that sentence on as its own
+/// (`#[error(transparent)]`), which hides the client's error from the chain.
+/// How the framework says a failure of a call to another service: a
+/// resilience policy's lines, the cause a `ReqwestError` keeps.
 ///
 /// A URL is read wherever `://` is written, whatever precedes it, up to the
 /// next whitespace, control character, double quote or angle bracket. A
@@ -50,10 +52,9 @@ use nest_rs_core::error_message;
 /// status's phrase — what a cause beneath a sentence handed on says of its
 /// own, which only an error naming its client's as its source — bare, behind
 /// an `Arc` or a `Box`, or inside the I/O error a reader over a body makes of
-/// it — leaves to that client's `SafeLink`. This covers the lines this crate
-/// files; the line an edge files for an error an app returns is
-/// `nest-rs-core`'s to say.
-pub(crate) fn told(error: &(dyn Error + 'static)) -> String {
+/// it — leaves to that client's `SafeLink`. The line an edge files for an
+/// error an app returns is [`error_message`](fn@error_message)'s to say.
+pub fn told(error: &(dyn Error + 'static)) -> String {
     let chain = error_message(error);
     let chain = ended_at_a_status(&chain).unwrap_or(chain);
     match origins(&chain) {
@@ -98,7 +99,7 @@ const AUTHORITY_FOLLOWS: &str = "://";
 /// What may end a sentence, or a clause of it, after a URL.
 const PUNCTUATION: [char; 6] = ['.', ',', ';', ':', '!', '?'];
 
-/// `text`, each URL in it cut to its origin.
+/// `text`, each URL in it cut to its origin, as [`told`] reads one.
 fn origins(text: &str) -> Cow<'_, str> {
     let mut cut = String::new();
     // Up to `kept`, `text` is in `cut` as it is told.
@@ -241,6 +242,69 @@ mod tests {
     #[derive(Debug, thiserror::Error)]
     #[error("{0}")]
     struct Said(&'static str, #[source] Option<Box<Said>>);
+
+    #[test]
+    fn every_link_of_a_chain_is_told_with_its_urls_cut() {
+        let chain = Said(
+            "the tracker could not be reached",
+            Some(Box::new(Said(
+                "error sending request for url (https://tracker.example/parcels/s3cr3t)",
+                Some(Box::new(Said(
+                    "redirected to https://user:s3cr3t@login.example/?next=s3cr3t",
+                    None,
+                ))),
+            ))),
+        );
+        assert_eq!(
+            told(&chain),
+            "the tracker could not be reached: error sending request for url \
+             (https://tracker.example): redirected to https://login.example"
+        );
+        assert_eq!(
+            told(&Said("the ledger refused the entry", None)),
+            "the ledger refused the entry"
+        );
+    }
+
+    #[test]
+    fn a_status_reqwests_own_sentence_says_is_told_by_its_code_and_nothing_after_it() {
+        for (text, told) in [
+            (
+                "HTTP status server error (503 shard db-7 refused token=s3cr3t) for url \
+                 (https://host/parcels/s3cr3t)",
+                "HTTP status server error (503)",
+            ),
+            (
+                "the tracker failed: HTTP status client error (404 no parcel (s3cr3t) here)",
+                "the tracker failed: HTTP status client error (404)",
+            ),
+            (
+                "HTTP status server error (502): then HTTP status server error (503 s3cr3t)",
+                "HTTP status server error (502): then HTTP status server error (503)",
+            ),
+        ] {
+            assert_eq!(ended_at_a_status(text).as_deref(), Some(told), "{text}");
+        }
+        for as_said in [
+            "the tracker failed: HTTP status server error (503)",
+            "HTTP status server error (503): see https://host/parcels",
+            "HTTP status server error (unknown s3cr3t)",
+            "HTTP status server error (",
+            "HTTP status of the tracker: client error",
+            "HTTP status ",
+        ] {
+            assert_eq!(ended_at_a_status(as_said), None, "{as_said}");
+        }
+        assert_eq!(
+            told(&Said(
+                "token refused: HTTP status client error (401 user ada@example.com locked) for \
+                 url (https://idp.example/token?client_secret=s3cr3t)",
+                None,
+            )),
+            "token refused: HTTP status client error (401)",
+            "the phrase cut first, the chain no further"
+        );
+    }
 
     #[test]
     fn a_url_is_cut_to_its_scheme_host_and_port_wherever_the_sentence_holds_it() {
@@ -591,208 +655,5 @@ mod tests {
                 .expect("a megabyte is cut in one pass");
             assert!(as_told, "{shape}");
         }
-    }
-
-    #[test]
-    fn every_link_of_a_chain_is_told_with_its_urls_cut() {
-        let chain = Said(
-            "the tracker could not be reached",
-            Some(Box::new(Said(
-                "error sending request for url (https://tracker.example/parcels/s3cr3t)",
-                Some(Box::new(Said(
-                    "redirected to https://user:s3cr3t@login.example/?next=s3cr3t",
-                    None,
-                ))),
-            ))),
-        );
-        assert_eq!(
-            told(&chain),
-            "the tracker could not be reached: error sending request for url \
-             (https://tracker.example): redirected to https://login.example"
-        );
-        assert_eq!(
-            told(&Said("the ledger refused the entry", None)),
-            "the ledger refused the entry"
-        );
-    }
-
-    /// An error handing on the sentence of the one it holds, and that one's
-    /// cause: the error it holds is no link of its chain, so no `SafeLink`
-    /// reads it.
-    #[derive(Debug, thiserror::Error)]
-    #[error(transparent)]
-    struct HandedOn(#[from] reqwest::Error);
-
-    /// reqwest's own error, refused before it is sent: nothing listens, and
-    /// nothing is asked of the network.
-    async fn unsent() -> reqwest::Error {
-        reqwest::Client::new()
-            .get(format!("ftp://files.example/{SENT}?token={SENT}"))
-            .send()
-            .await
-            .expect_err("no HTTP scheme")
-    }
-
-    #[test]
-    fn a_status_reqwests_own_sentence_says_is_told_by_its_code_and_nothing_after_it() {
-        for (text, told) in [
-            (
-                "HTTP status server error (503 shard db-7 refused token=s3cr3t) for url \
-                 (https://host/parcels/s3cr3t)",
-                "HTTP status server error (503)",
-            ),
-            (
-                "the tracker failed: HTTP status client error (404 no parcel (s3cr3t) here)",
-                "the tracker failed: HTTP status client error (404)",
-            ),
-            (
-                "HTTP status server error (502): then HTTP status server error (503 s3cr3t)",
-                "HTTP status server error (502): then HTTP status server error (503)",
-            ),
-        ] {
-            assert_eq!(ended_at_a_status(text).as_deref(), Some(told), "{text}");
-        }
-        for as_said in [
-            "the tracker failed: HTTP status server error (503)",
-            "HTTP status server error (503): see https://host/parcels",
-            "HTTP status server error (unknown s3cr3t)",
-            "HTTP status server error (",
-            "HTTP status of the tracker: client error",
-            "HTTP status ",
-        ] {
-            assert_eq!(ended_at_a_status(as_said), None, "{as_said}");
-        }
-    }
-
-    /// An error naming reqwest's as its source, under a sentence of its own.
-    #[derive(Debug, thiserror::Error)]
-    #[error("the tracker failed")]
-    struct Named(#[source] reqwest::Error);
-
-    /// What a peer answering `503` makes of `error_for_status`: reqwest's
-    /// error for a status, whose sentence quotes the phrase the peer wrote.
-    async fn answered_503() -> reqwest::Error {
-        use nest_rs_testing::{HttpsPeer, PeerAnswer, TestAuthority};
-
-        let authority = TestAuthority::new();
-        let peer =
-            HttpsPeer::answering(&authority.server(&["127.0.0.1"]), [PeerAnswer::status(503)])
-                .await;
-        let trusted =
-            reqwest::Certificate::from_pem(authority.pem().as_bytes()).expect("the authority");
-        let error = reqwest::Client::builder()
-            .tls_certs_only([trusted])
-            .build()
-            .expect("a client")
-            .get(peer.url(&format!("/parcels/{SENT}")))
-            .send()
-            .await
-            .expect("the peer answers")
-            .error_for_status()
-            .expect_err("a 503");
-        assert!(
-            error.to_string().contains("(503 Answer)"),
-            "reqwest's own sentence quotes the peer's phrase: {error}"
-        );
-        error
-    }
-
-    /// The phrase after a status's code is the dependency's own words: no
-    /// line tells it, whether the error names reqwest's as its source, which
-    /// its `SafeLink` then says, or hands its sentence on, which hides it.
-    #[tokio::test]
-    async fn a_status_error_is_told_by_its_code_never_the_phrase_its_dependency_wrote() {
-        assert_eq!(
-            told(&Named(answered_503().await)),
-            "the tracker failed: HTTP status server error (503)"
-        );
-        assert_eq!(
-            told(&HandedOn(answered_503().await)),
-            "HTTP status server error (503)"
-        );
-        assert_eq!(
-            told(&HandedOn(answered_503().await.without_url())),
-            "HTTP status server error (503)"
-        );
-    }
-
-    /// An error naming reqwest's as its source behind the pointer sharing it,
-    /// which is the link it hands out.
-    #[derive(Debug, thiserror::Error)]
-    #[error("the tracker failed")]
-    struct Shared(#[source] std::sync::Arc<reqwest::Error>);
-
-    /// An error holding the I/O error a reader over a body's stream makes of
-    /// reqwest's.
-    #[derive(Debug, thiserror::Error)]
-    #[error("the download failed")]
-    struct Unread(#[from] std::io::Error);
-
-    /// reqwest's error for a peer presenting another name's certificate,
-    /// whose cause is rustls's, naming the certificate's own names.
-    async fn another_names() -> reqwest::Error {
-        use nest_rs_testing::{HttpsPeer, PeerAnswer, TestAuthority};
-
-        let authority = TestAuthority::new();
-        let peer = HttpsPeer::answering(
-            &authority.server(&["ledger.internal"]),
-            [PeerAnswer::status(200)],
-        )
-        .await;
-        let trusted =
-            reqwest::Certificate::from_pem(authority.pem().as_bytes()).expect("the authority");
-        let error = reqwest::Client::builder()
-            .tls_certs_only([trusted])
-            .build()
-            .expect("a client")
-            .get(peer.url(&format!("/parcels/{SENT}?token={SENT}")))
-            .send()
-            .await
-            .expect_err("not this host's certificate");
-        assert!(
-            format!("{error:?}").contains("ledger.internal"),
-            "its cause names the certificate's names: {error:?}"
-        );
-        error
-    }
-
-    /// reqwest's error held behind a pointer, or inside an I/O error, is the
-    /// link an error naming it hands out: told as one named bare, its causes
-    /// by what their types tell, never rustls's quote of a certificate.
-    #[tokio::test]
-    async fn a_reqwest_error_held_behind_a_pointer_is_told_as_one_named_bare() {
-        const CAUSE: &str =
-            "error sending request: invalid peer certificate: certificate not valid for name";
-        assert_eq!(
-            told(&Named(another_names().await)),
-            format!("the tracker failed: {CAUSE}")
-        );
-        assert_eq!(
-            told(&Shared(std::sync::Arc::new(another_names().await))),
-            format!("the tracker failed: {CAUSE}")
-        );
-        assert_eq!(
-            told(&Unread(std::io::Error::other(another_names().await))),
-            format!("the download failed: {CAUSE}")
-        );
-        assert_eq!(
-            told(&Shared(std::sync::Arc::new(answered_503().await))),
-            "the tracker failed: HTTP status server error (503)"
-        );
-    }
-
-    #[tokio::test]
-    async fn an_error_handing_reqwests_sentence_on_is_told_without_its_path_and_query() {
-        let handed_on = HandedOn(unsent().await);
-        assert!(
-            error_message(&handed_on).contains(SENT),
-            "the chain quotes the URL: {}",
-            error_message(&handed_on)
-        );
-
-        assert_eq!(
-            told(&handed_on),
-            "builder error for url (ftp://files.example): URL scheme is not allowed"
-        );
     }
 }

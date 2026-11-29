@@ -11,14 +11,15 @@ use std::sync::Arc;
 
 use http::Extensions;
 use nest_rs_core::{Instance, Unnamed};
-use nest_rs_reqwest::__private::{Resent, Traced, retry_after};
-use reqwest::header::{DATE, HeaderName, HeaderValue, RETRY_AFTER};
-use reqwest::{Request, Response, ResponseBuilderExt, StatusCode};
+use nest_rs_reqwest::__private::{Resent, Traced, asked};
+use reqwest::header::HeaderName;
+use reqwest::{Request, Response, ResponseBuilderExt};
 use reqwest_middleware::{Error, Middleware, Next, Result};
 
 use crate::body::ResilienceBody;
 use crate::breaker::Failure;
 use crate::call::{Calling, Judged, Once, Reads, Uncancelled};
+use crate::class;
 use crate::error::{ResilienceError, ResilienceRefusal};
 use crate::held::Held;
 use crate::policy::ResiliencePolicy;
@@ -47,9 +48,15 @@ const IDEMPOTENCY_KEY: HeaderName = HeaderName::from_static("idempotency-key");
 /// only when it is idempotent — its method is RFC 9110 §9.2.2's `GET`, `HEAD`,
 /// `PUT`, `DELETE`, `OPTIONS` or `TRACE`, or `QUERY`, or it carries an
 /// `Idempotency-Key` — and its body can be sent twice (a streamed body cannot).
-/// What is sent again is a transport failure, a timeout, or a `408`, `429`,
-/// `500`, `502`, `503` or `504`, read off the answer's head, and each counts
-/// as a failure in the breaker; any other answer is the dependency's answer.
+/// What is sent again is a failure below it — a transport's, or a
+/// middleware's own, whatever status or problem it holds, which may be another
+/// request's, a token fetch's — a timeout, or a `408`, `429`, `500`, `502`,
+/// `503` or `504`, read off the answer's head, and each counts as a failure in
+/// the breaker; any other answer is the dependency's answer: the one table a
+/// `#[resilient]` method leaving its keys out reads an `Err` by. A refusal
+/// unsent of a policy below it — another `ResilienceMiddleware`, a call of
+/// another policy a middleware below makes — sent the dependency nothing, and
+/// counts in neither direction.
 /// The line a retry files and the `warn` of the breaker such a failure opens
 /// say it as their `error`: a transport failure by reqwest's kind and what
 /// `nest-rs-reqwest` reads of the causes beneath it, never the URL it was sent
@@ -261,9 +268,13 @@ impl Reads<Answer> for Statuses {
 
     fn failure<'a>(&self, answer: &'a Result<Response>) -> Option<Failure<'a>> {
         match answer {
-            Ok(response) => status_failure(response.status()).map(Failure::Said),
+            Ok(response) => class::transient(response.status().as_u16()).map(Failure::Said),
             Err(error) => Some(Failure::Error(error)),
         }
+    }
+
+    fn unsent(&self, answer: &Result<Response>) -> bool {
+        matches!(answer, Err(error) if class::read(error, None).unsent())
     }
 }
 
@@ -289,45 +300,28 @@ fn covered(response: Response, held: Held) -> Response {
     "ResilienceMiddleware was added after ReqwestMiddleware: add it before, so each attempt is a \
      client span of its own"
 )]
-struct TracedOutside;
+pub(crate) struct TracedOutside;
 
-/// A transport failure and the statuses a retry may cure fail; any other
-/// answer is the dependency's. What each failed on is read where it is told
-/// ([`Statuses`]'s `failure`): a transport failure as its chain, without the
-/// URL it was sent to, a status by its code.
+/// The statuses a retry may cure fail, after the wait a `429` or a `503`
+/// asks, and any other answer is the dependency's: the one table a key left
+/// out reads an `Err` by ([`class::transient`]). A request's own failure is
+/// read as a key left out reads an `Err` ([`class::read`]): a transport's and
+/// a middleware's fail, whatever status or problem the latter holds, and a
+/// refusal unsent a policy below made counts in neither direction. What each
+/// failed on is read where it is told ([`Statuses`]'s `failure`): a transport
+/// failure as its chain, without the URL it was sent to, a status by its code.
 fn judged(answer: &Result<Response>) -> Verdict {
-    let Ok(response) = answer else {
-        return Verdict::Failed { asked: None };
-    };
-    let status = response.status();
-    if status_failure(status).is_none() {
-        return Verdict::Succeeded;
-    }
-    let asked = match status {
-        StatusCode::TOO_MANY_REQUESTS | StatusCode::SERVICE_UNAVAILABLE => {
-            response.headers().get(RETRY_AFTER).and_then(|asked| {
-                retry_after(
-                    asked.as_bytes(),
-                    response.headers().get(DATE).map(HeaderValue::as_bytes),
-                )
-            })
-        }
-        _ => None,
-    };
-    Verdict::Failed { asked }
-}
-
-/// What an answer of `status` failed on, for a status a retry may cure: its
-/// code, the one value of the answer a line says.
-fn status_failure(status: StatusCode) -> Option<&'static str> {
-    match status {
-        StatusCode::REQUEST_TIMEOUT => Some("the dependency answered 408"),
-        StatusCode::TOO_MANY_REQUESTS => Some("the dependency answered 429"),
-        StatusCode::INTERNAL_SERVER_ERROR => Some("the dependency answered 500"),
-        StatusCode::BAD_GATEWAY => Some("the dependency answered 502"),
-        StatusCode::SERVICE_UNAVAILABLE => Some("the dependency answered 503"),
-        StatusCode::GATEWAY_TIMEOUT => Some("the dependency answered 504"),
-        _ => None,
+    match answer {
+        Ok(response) if class::transient(response.status().as_u16()).is_some() => Verdict::Failed {
+            asked: asked(response),
+        },
+        Ok(_) => Verdict::Succeeded,
+        Err(error) => match class::read(error, None) {
+            reading if reading.fails() => Verdict::Failed {
+                asked: reading.asked,
+            },
+            _ => Verdict::Ignored,
+        },
     }
 }
 
@@ -342,6 +336,9 @@ mod tests {
     use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
     use std::task::{Context, Poll};
     use std::time::Duration;
+
+    use reqwest::StatusCode;
+    use reqwest::header::RETRY_AFTER;
 
     use super::*;
 
@@ -393,6 +390,147 @@ mod tests {
                 Verdict::Succeeded,
                 "{status}"
             );
+        }
+    }
+
+    /// The one table, read on both paths: every status the middleware sends
+    /// again and counts, a decorated method answering it as its `Err` — a
+    /// `ReqwestError` built off the answer, reqwest's own status error, a
+    /// `Problem` — sends again and counts, after the same wait; every status
+    /// the middleware takes for the dependency's answer, an `Ok` it counts a
+    /// success, the method sends once and answers as it is, an `Err` counted
+    /// in neither direction, as one `record_if` refuses.
+    #[test]
+    fn the_middleware_and_a_method_leaving_its_keys_out_fail_on_the_same_statuses() {
+        use std::marker::PhantomData;
+
+        use nest_rs_core::{Problem, code};
+        use nest_rs_reqwest::ReqwestError;
+
+        use crate::call::judged as by_default;
+        use crate::resilient::judging;
+
+        type Sent<E> = std::result::Result<(), ResilienceError<E>>;
+
+        let asked = Some(Duration::from_secs(7));
+        for status in 100..=599 {
+            let Ok(code) = StatusCode::from_u16(status) else {
+                continue;
+            };
+            let by_middleware = judged(&answer(code, Some("7")));
+            let failed = matches!(by_middleware, Verdict::Failed { .. });
+            assert!(
+                failed || by_middleware == Verdict::Succeeded,
+                "{status}: {by_middleware:?}"
+            );
+
+            let answered = answer(code, Some("7")).expect("an answer");
+            let kept = ReqwestError::for_status(answered).map(drop);
+            let by_method = by_default::<Sent<ReqwestError>, _>(
+                &judging(PhantomData::<Sent<ReqwestError>>),
+                true,
+                &kept,
+            );
+            let expected = match (status >= 400, failed) {
+                (_, true) => by_middleware,
+                (true, false) => Verdict::Ignored,
+                (false, false) => Verdict::Succeeded,
+            };
+            assert_eq!(by_method, expected, "{status}");
+            if status == 429 || status == 503 {
+                assert_eq!(by_method, Verdict::Failed { asked }, "{status}");
+            }
+
+            if status < 400 {
+                continue;
+            }
+            let refused = answer(code, None)
+                .expect("an answer")
+                .error_for_status()
+                .map(drop);
+            let by_reqwest = by_default::<Sent<reqwest::Error>, _>(
+                &judging(PhantomData::<Sent<reqwest::Error>>),
+                true,
+                &refused,
+            );
+            let problem: std::result::Result<(), Problem> =
+                Err(Problem::new(status, code::UNAVAILABLE));
+            let by_problem = by_default::<Sent<Problem>, _>(
+                &judging(PhantomData::<Sent<Problem>>),
+                true,
+                &problem,
+            );
+            let unasked = match expected {
+                Verdict::Failed { .. } => Verdict::Failed { asked: None },
+                other => other,
+            };
+            assert_eq!(by_reqwest, unasked, "{status}: reqwest's status error");
+            assert_eq!(by_problem, unasked, "{status}: a `Problem`");
+        }
+    }
+
+    /// A request a policy below this one refused unsent — another
+    /// `ResilienceMiddleware`, or a call of another policy a middleware below
+    /// makes — sent the dependency nothing: counted nowhere, not sent again.
+    #[test]
+    fn a_refusal_unsent_a_middleware_below_answers_is_counted_nowhere() {
+        let refused: Result<Response> = Err(Error::middleware(
+            ResilienceError::<Infallible>::refused(ResilienceRefusal::Full, "partner"),
+        ));
+        assert_eq!(judged(&refused), Verdict::Ignored);
+        assert!(Statuses.unsent(&refused), "and no answer of the dependency");
+        let cut: Result<Response> = Err(Error::middleware(ResilienceError::<Infallible>::refused(
+            ResilienceRefusal::TimedOut {
+                timeout: Duration::from_secs(1),
+            },
+            "partner",
+        )));
+        assert_eq!(judged(&cut), Verdict::Failed { asked: None });
+        assert!(!Statuses.unsent(&cut));
+    }
+
+    /// A refusal the middleware answers, held by the `ReqwestError` its
+    /// request fails with, says its problem once to a reader joining every
+    /// link's sentence — anyhow's `{:#}` — though its own sayer's sentence ends
+    /// on that problem, which is handed out beneath for an edge to answer.
+    #[test]
+    fn a_refusal_through_a_reqwest_error_says_its_problem_once() {
+        let open = ResilienceRefusal::Open {
+            retry_after: Duration::from_secs(30),
+        };
+        let failed = nest_rs_reqwest::ReqwestError::from(refused(open, "partner"));
+        let joined = std::iter::successors(
+            Some(&failed as &(dyn std::error::Error + 'static)),
+            |&link| link.source(),
+        )
+        .map(ToString::to_string)
+        .collect::<Vec<_>>()
+        .join(": ");
+        assert_eq!(joined.matches("503").count(), 1, "{joined}");
+        assert_eq!(nest_rs_core::error_message(&failed), joined);
+        let problem = nest_rs_core::__private::find_in_chain::<nest_rs_core::Problem>(&failed);
+        assert_eq!(
+            problem.and_then(nest_rs_core::Problem::retry_after),
+            Some(30)
+        );
+    }
+
+    /// A failure below is a failure, counted and sent again, whatever status or
+    /// problem it holds: a token fetch a middleware sent with `?` answered
+    /// `401`, a problem a middleware answered of its own — neither is the
+    /// dependency's answer.
+    #[test]
+    fn a_failure_below_holding_a_status_or_a_problem_is_a_failure() {
+        let fetched = answer(StatusCode::UNAUTHORIZED, None)
+            .and_then(|response| response.error_for_status().map_err(Error::Reqwest));
+        let own: Result<Response> = Err(Error::middleware(nest_rs_core::Problem::new(
+            404,
+            nest_rs_core::code::NOT_FOUND,
+        )));
+        for failed in [fetched, own] {
+            assert!(failed.is_err());
+            assert_eq!(judged(&failed), Verdict::Failed { asked: None });
+            assert!(!Statuses.unsent(&failed));
         }
     }
 

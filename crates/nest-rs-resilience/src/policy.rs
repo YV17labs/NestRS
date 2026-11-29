@@ -73,15 +73,27 @@ use crate::run::{Run, Running};
 /// pool, open none: an `Err` there leaves what its body wrote, as it does with
 /// no policy.
 ///
-/// Every `Err` a call run through [`run`](Self::run) or
-/// [`run_idempotent`](Self::run_idempotent) answers counts as the dependency
-/// failing, and is sent again when the call is idempotent: an answer the
-/// dependency gave — a declined card, a parcel not found — belongs in such a
-/// call's `Ok`, so it is neither retried nor counted a failure. A decorated
-/// method says otherwise of its own answers, key by key — `retry_if`,
-/// `retry_ok_if` and `record_if`, an `Err` `record_if` refuses counting in the
-/// breaker as neither a failure nor a success — and names the `fallback`
-/// answering in place of the error its run ends on. The error is a
+/// An `Err` a call run through [`run`](Self::run) or
+/// [`run_idempotent`](Self::run_idempotent) answers counts as the class its
+/// chain carries says, a run being generic over its error: a `Problem`, or
+/// under the `reqwest` feature the status of a reqwest error or a
+/// `ReqwestError`, the first link that says one deciding but a refusal unsent
+/// anywhere in it, read before any status — none beneath a failure of the
+/// client's middlewares but a policy's refusal, a status there being maybe
+/// another request's. A status a retry may
+/// cure — `408`, `429`, `500`, `502`, `503`, `504` — and an `Err` saying no
+/// class are the dependency failing, counted in the breaker and sent again when
+/// the call is idempotent; any other status is the dependency's answer, counted
+/// in neither direction and sent once; another policy's refusal unsent in the
+/// chain sent this dependency nothing, and counts nowhere. An error saying its
+/// class only through its own `ToProblem` is read so by a decorated method,
+/// whose type is known where it expands, and is a failure here; an answer the
+/// dependency gave can also be such a call's `Ok` — a declined card, a parcel
+/// not found. A decorated method says otherwise of its own answers, key by
+/// key — `retry_if`, `retry_ok_if` and `record_if`, an `Err` `record_if`
+/// refuses counting in the breaker as neither a failure nor a success — and
+/// names the `fallback` answering in place of the error its run ends on. The
+/// error is a
 /// [`std::error::Error`]: its chain is the `error` of the line a retry files,
 /// at `debug`, and of the `warn` the breaker files when that failure opens it,
 /// where an operator reads what the dependency answered once every caller is
@@ -205,8 +217,9 @@ impl<I: Instance> ResiliencePolicy<I> {
 
     /// Run the idempotent `call`, attempting it again after a failed or timed
     /// out attempt, up to the policy's retries, each retry waiting the
-    /// policy's backoff first — or longer, the `Retry-After` of a
-    /// [`Problem`](nest_rs_core::Problem) its error's chain carries. An attempt
+    /// policy's backoff first — or longer, the first `Retry-After` its error's
+    /// chain says, a [`Problem`](nest_rs_core::Problem)'s or the one a
+    /// `ReqwestError` built by `ReqwestError::for_status` kept. An attempt
     /// the circuit breaker refuses ends the run at once, as does one finding no
     /// token of the rate limit free that cannot wait for the next.
     ///
@@ -280,7 +293,7 @@ impl<I: Instance> ResiliencePolicy<I> {
     /// breaker when `judging` records it and counted in neither direction
     /// otherwise: what [`run`](Self::run) and
     /// [`run_cancellable`](Self::run_cancellable) run, with no method and every
-    /// `Err` a failure.
+    /// key left out.
     pub(crate) fn run_once<R, J, K, F>(
         &self,
         method: Option<&'static ResilientMethod>,
@@ -306,7 +319,7 @@ impl<I: Instance> ResiliencePolicy<I> {
     /// it and counted in neither direction otherwise: what
     /// [`run_idempotent`](Self::run_idempotent) and
     /// [`run_idempotent_cancellable`](Self::run_idempotent_cancellable) run,
-    /// with no method and every `Err` a failure sent again.
+    /// with no method and every key left out.
     pub(crate) fn run_again<R, J, K, F>(
         &self,
         method: Option<&'static ResilientMethod>,

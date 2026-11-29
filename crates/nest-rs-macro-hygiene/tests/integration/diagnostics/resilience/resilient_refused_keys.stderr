@@ -58,7 +58,7 @@ error: #[resilient] `retries` takes an expression after its `=`, and this reads 
 78 |     #[resilient(carrier, idempotent, retries = =)]
    |                                                ^
 
-error: #[resilient] `idempotent` takes no value — it is a flag, and what it declares is its presence: the call is sent again after an `Err` or a timeout
+error: #[resilient] `idempotent` takes no value — it is a flag, and what it declares is its presence: the call is sent again after a timeout or an `Err` that `retry_if` takes — left out, a failing one
   --> tests/integration/diagnostics/resilience/resilient_refused_keys.rs:83:26
    |
 83 |     #[resilient(carrier, idempotent = true)]

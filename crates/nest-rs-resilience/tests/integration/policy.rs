@@ -4,7 +4,9 @@
 //! by the cut of the indicator sending it, a probe's turn included; under a
 //! method of another dependency's policy, by that one's timeout, which a
 //! fallback runs outside; an inner policy's refusal met by an idempotent
-//! method, sent again as the `Err` it is; at its unit's deadline, told before
+//! method, unsent and so neither counted nor sent again but where its keys
+//! say otherwise, and its timeout a failure sent again; at its unit's deadline,
+//! told before
 //! its savepoint settles; and, under no edge, what a
 //! run's future holds — its size against its call's, what it allocates, alone,
 //! through every mechanism its policy takes and inside a unit of work whose
@@ -340,12 +342,14 @@ const CEILING: Duration = Duration::from_secs(5);
 
 /// A host the test builds itself: methods under its `outer` policy, declared
 /// idempotent, calling one under its `inner` policy, which answers at once
-/// whenever that policy lets it through.
+/// whenever that policy lets it through, or never, for [`late`](Self::late).
 struct Relayed {
     inner: Arc<ResiliencePolicy>,
     outer: Arc<ResiliencePolicy>,
     /// How many attempts the outer policy made.
     sent: AtomicU32,
+    /// How many times a fallback answered.
+    fell_back: AtomicU32,
 }
 
 impl Relayed {
@@ -354,23 +358,45 @@ impl Relayed {
         Ok(7)
     }
 
+    #[resilient(inner)]
+    async fn late(&self) -> Result<u32, ResilienceError<Silent>> {
+        std::future::pending().await
+    }
+
     #[resilient(outer, idempotent)]
     async fn relay(&self) -> Result<u32, ResilienceError<Forwarded>> {
         self.sent.fetch_add(1, Ordering::Relaxed);
         Ok(self.quote().await?)
     }
 
-    /// [`relay`](Self::relay), reading the inner policy's refusal as no
-    /// failure and nothing to send again.
-    #[resilient(
-        outer,
-        idempotent,
-        retry_if = |forwarded| matches!(forwarded.0, ResilienceError::Failed(_)),
-        record_if = |forwarded| matches!(forwarded.0, ResilienceError::Failed(_))
-    )]
-    async fn relay_what_answered(&self) -> Result<u32, ResilienceError<Forwarded>> {
+    #[resilient(outer, idempotent)]
+    async fn relay_late(&self) -> Result<u32, ResilienceError<Forwarded>> {
+        self.sent.fetch_add(1, Ordering::Relaxed);
+        Ok(self.late().await?)
+    }
+
+    /// [`relay`](Self::relay), its keys reading the inner policy's refusal as
+    /// a failure to send again, whatever it says.
+    #[resilient(outer, idempotent, retry_if = |_| true, record_if = |_| true)]
+    async fn relay_every_err(&self) -> Result<u32, ResilienceError<Forwarded>> {
         self.sent.fetch_add(1, Ordering::Relaxed);
         Ok(self.quote().await?)
+    }
+
+    /// [`relay`](Self::relay) sent once, a stale quote answering in place of
+    /// any error but its dependency's own answer.
+    #[resilient(outer, fallback = stale)]
+    async fn relay_or_stale(&self) -> Result<u32, ResilienceError<Forwarded>> {
+        self.sent.fetch_add(1, Ordering::Relaxed);
+        Ok(self.quote().await?)
+    }
+
+    async fn stale(
+        &self,
+        _error: ResilienceError<Forwarded>,
+    ) -> Result<u32, ResilienceError<Forwarded>> {
+        self.fell_back.fetch_add(1, Ordering::Relaxed);
+        Ok(1)
     }
 
     fn sent(&self) -> u32 {
@@ -378,16 +404,22 @@ impl Relayed {
     }
 }
 
-/// A [`Relayed`] whose inner policy has one slot and a breaker, and whose
-/// outer one sends again once, after about 100 ms of its own or the wait a
-/// dependency asks up to [`CEILING`], and counts each attempt in a breaker
-/// the two of a run never open.
+/// A [`Relayed`] whose inner policy has one slot, a breaker and a timeout of
+/// a second, and whose outer one sends again once, after about 100 ms of its
+/// own or the wait a dependency asks up to [`CEILING`], and counts each attempt
+/// in a breaker the two of a run never open.
 async fn relayed() -> ([HeadlessApp; 2], Relayed) {
-    let (inner_app, inner) = crate::policy(ResilienceConfig {
+    relayed_under(ResilienceConfig {
         concurrency: Some(1),
+        timeout: Duration::from_secs(1),
         ..counting()
     })
-    .await;
+    .await
+}
+
+/// A [`Relayed`] whose inner policy is `inner`, its outer one [`relayed`]'s.
+async fn relayed_under(inner: ResilienceConfig) -> ([HeadlessApp; 2], Relayed) {
+    let (inner_app, inner) = crate::policy(inner).await;
     let (outer_app, outer) = crate::policy(ResilienceConfig {
         retries: Some(1),
         backoff_first: Duration::from_millis(100),
@@ -401,22 +433,108 @@ async fn relayed() -> ([HeadlessApp; 2], Relayed) {
         inner,
         outer,
         sent: AtomicU32::new(0),
+        fell_back: AtomicU32::new(0),
     };
     ([inner_app, outer_app], relayed)
 }
 
-/// An inner policy's open breaker is an `Err` like any other to the method
-/// calling it: a failure in the outer breaker, sent again after the whole
-/// `Retry-After` it carries when that is within the backoff's ceiling — the
-/// retry then the inner breaker's probe — and not at all past it.
+/// A [`Relayed`] refusing each way an inner policy refuses unsent — its
+/// breaker opened for `within`, its one slot held, the one token of its rate
+/// spent — with what holds the refusal.
+async fn refusing(
+    refusal: &str,
+    within: Duration,
+) -> (
+    [HeadlessApp; 2],
+    Relayed,
+    Option<tokio::task::JoinHandle<()>>,
+) {
+    match refusal {
+        "open" => {
+            let (apps, host) = relayed().await;
+            host.inner.open_breaker(within).expect("a breaker");
+            (apps, host, None)
+        }
+        "full" => {
+            let (apps, host) = relayed().await;
+            let inner = Arc::clone(&host.inner);
+            let holding = tokio::spawn(async move {
+                let _ = inner.run(std::future::pending::<Result<(), Silent>>).await;
+            });
+            tokio::task::yield_now().await;
+            assert_eq!(host.inner.concurrency_running(), Some(1));
+            (apps, host, Some(holding))
+        }
+        _ => {
+            let (apps, host) = relayed_under(ResilienceConfig {
+                rate_limit: Some(1),
+                rate_window: Duration::from_secs(60),
+                ..counting()
+            })
+            .await;
+            host.quote().await.expect("the inner policy's one token");
+            (apps, host, None)
+        }
+    }
+}
+
+/// An inner policy's refusal unsent — an open breaker, a full bulkhead, a
+/// reached rate — carried by the `Err` of the method calling it, is no
+/// failure of the outer policy's dependency, which was sent nothing: by
+/// default it is counted in neither direction and not sent again, whatever
+/// `Retry-After` it carries, and reaches the caller as it is.
 #[tokio::test(start_paused = true)]
-async fn an_inner_policys_open_breaker_is_sent_again_after_its_whole_wait_or_not_at_all_past_the_ceiling()
- {
+async fn an_inner_policys_refusal_unsent_is_neither_counted_nor_sent_again_by_default() {
+    for refusal in ["open", "full", "limited"] {
+        let (_apps, host, holding) = refusing(refusal, Duration::from_secs(2)).await;
+        let started = tokio::time::Instant::now();
+        let refused = host.relay().await;
+        assert!(
+            matches!(
+                refused,
+                Err(ResilienceError::Failed(Forwarded(
+                    ResilienceError::Refused {
+                        refusal: ResilienceRefusal::Open { .. }
+                            | ResilienceRefusal::Full
+                            | ResilienceRefusal::Limited { .. },
+                        ..
+                    }
+                )))
+            ),
+            "{refusal}: {refused:?}"
+        );
+        assert_eq!(host.sent(), 1, "{refusal}: sent once, a retry left");
+        assert_eq!(started.elapsed(), Duration::ZERO, "{refusal}");
+        assert_eq!(counted(&host.outer), (0, 0), "{refusal}: counted nowhere");
+        let answered = refused
+            .as_ref()
+            .err()
+            .and_then(|failed| nest_rs_core::__private::find_in_chain::<Problem>(failed))
+            .expect("the refusal's problem, which its client is answered");
+        assert_eq!(answered.status(), 503, "{refusal}");
+        assert_eq!(
+            answered.retry_after().is_some(),
+            refusal != "full",
+            "{refusal}: the wait it knows"
+        );
+        if let Some(holding) = holding {
+            holding.abort();
+        }
+    }
+}
+
+/// Written keys take the inner refusal back: one `retry_if` and `record_if`
+/// take is a failure in the outer breaker, sent again after the whole
+/// `Retry-After` it carries when that is within the backoff's ceiling — the
+/// retry then the inner breaker's probe — on the outer policy's own backoff
+/// where it carries none, and not at all past the ceiling.
+#[tokio::test(start_paused = true)]
+async fn an_inner_refusal_its_callers_keys_take_is_a_failure_sent_again_after_its_whole_wait() {
     let within = Duration::from_secs(2);
     let (_apps, host) = relayed().await;
     host.inner.open_breaker(within).expect("a breaker");
     let started = tokio::time::Instant::now();
-    let answered = host.relay().await;
+    let answered = host.relay_every_err().await;
     assert!(matches!(answered, Ok(7)), "{answered:?}");
     assert_eq!(host.sent(), 2);
     let waited = started.elapsed();
@@ -426,43 +544,10 @@ async fn an_inner_policys_open_breaker_is_sent_again_after_its_whole_wait_or_not
     );
     assert_eq!(counted(&host.outer), (2, 1), "the refusal, then the answer");
 
-    let (_apps, host) = relayed().await;
-    host.inner
-        .open_breaker(CEILING + Duration::from_secs(1))
-        .expect("a breaker");
+    let (_apps, host, holding) = refusing("full", within).await;
+    let holding = holding.expect("the slot held");
     let started = tokio::time::Instant::now();
-    let refused = host.relay().await;
-    assert!(
-        matches!(
-            refused,
-            Err(ResilienceError::Failed(Forwarded(
-                ResilienceError::Refused {
-                    refusal: ResilienceRefusal::Open { .. },
-                    ..
-                }
-            )))
-        ),
-        "{refused:?}"
-    );
-    assert_eq!(host.sent(), 1, "a retry left, given up");
-    assert_eq!(started.elapsed(), Duration::ZERO);
-    assert_eq!(counted(&host.outer), (1, 1));
-}
-
-/// An inner policy's full bulkhead says no `Retry-After`: the method calling
-/// it is sent again on the outer policy's own backoff, each refusal a failure
-/// in the outer breaker.
-#[tokio::test(start_paused = true)]
-async fn an_inner_policys_full_bulkhead_is_sent_again_on_the_plain_backoff() {
-    let (_apps, host) = relayed().await;
-    let inner = Arc::clone(&host.inner);
-    let holding =
-        tokio::spawn(async move { inner.run(std::future::pending::<Result<(), Silent>>).await });
-    tokio::task::yield_now().await;
-    assert_eq!(host.inner.concurrency_running(), Some(1));
-
-    let started = tokio::time::Instant::now();
-    let refused = host.relay().await;
+    let refused = host.relay_every_err().await;
     assert!(
         matches!(
             refused,
@@ -483,19 +568,13 @@ async fn an_inner_policys_full_bulkhead_is_sent_again_on_the_plain_backoff() {
     );
     assert_eq!(counted(&host.outer), (2, 2));
     holding.abort();
-}
 
-/// An inner policy's refusal its caller's `retry_if` and `record_if` refuse
-/// ends the run at its one attempt, counted in neither direction in the
-/// outer breaker: a wait within the ceiling, or none, is waited by no retry.
-#[tokio::test(start_paused = true)]
-async fn an_inner_policys_refusal_its_callers_predicates_refuse_is_sent_once_and_counted_nowhere() {
     let (_apps, host) = relayed().await;
     host.inner
-        .open_breaker(Duration::from_secs(2))
+        .open_breaker(CEILING + Duration::from_secs(1))
         .expect("a breaker");
     let started = tokio::time::Instant::now();
-    let refused = host.relay_what_answered().await;
+    let refused = host.relay_every_err().await;
     assert!(
         matches!(
             refused,
@@ -508,8 +587,45 @@ async fn an_inner_policys_refusal_its_callers_predicates_refuse_is_sent_once_and
         ),
         "{refused:?}"
     );
-    assert_eq!(host.sent(), 1);
+    assert_eq!(host.sent(), 1, "a retry left, given up");
     assert_eq!(started.elapsed(), Duration::ZERO);
+    assert_eq!(counted(&host.outer), (1, 1));
+}
+
+/// An inner attempt given up at its bound was sent, and its dependency was
+/// slow: by default the method calling it fails in the outer breaker and is
+/// sent again.
+#[tokio::test(start_paused = true)]
+async fn an_inner_policys_timeout_is_a_failure_sent_again_by_default() {
+    let (_apps, host) = relayed().await;
+    let cut = host.relay_late().await;
+    assert!(
+        matches!(
+            cut,
+            Err(ResilienceError::Failed(Forwarded(
+                ResilienceError::Refused {
+                    refusal: ResilienceRefusal::TimedOut { .. },
+                    ..
+                }
+            )))
+        ),
+        "{cut:?}"
+    );
+    assert_eq!(host.sent(), 2, "sent again after the inner timeout");
+    assert_eq!(counted(&host.outer), (2, 2), "each attempt a failure");
+}
+
+/// A fallback left unfiltered answers in place of an inner refusal, which its
+/// method's dependency was sent nothing of, and counts it nowhere.
+#[tokio::test(start_paused = true)]
+async fn a_fallback_left_unfiltered_answers_an_inner_refusal_counted_nowhere() {
+    let (_apps, host) = relayed().await;
+    host.inner
+        .open_breaker(Duration::from_secs(2))
+        .expect("a breaker");
+    let answered = host.relay_or_stale().await;
+    assert!(matches!(answered, Ok(1)), "{answered:?}");
+    assert_eq!(host.fell_back.load(Ordering::Relaxed), 1);
     assert_eq!(counted(&host.outer), (0, 0));
 }
 

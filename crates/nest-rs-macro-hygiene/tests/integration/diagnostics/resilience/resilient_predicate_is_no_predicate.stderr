@@ -39,10 +39,12 @@ error[E0277]: a `#[resilient]` method's `record_if` is a `Fn(&CarrierDown) -> bo
    |
    = help: the trait `nest_rs::resilience::__private::RecordIf<CarrierDown, _, _>` is not implemented for `bool`
    = note: it says whether an `Err` the method answered counts as a failure in the circuit breaker: a function's path, or a closure such as `|error| !error.is_declined()` — a method of `self` is called from one, `|error| !self.is_declined(error)`
-note: required by a bound in `nest_rs::resilience::__private::judging`
+note: required by a bound in `nest_rs::resilience::__private::Judging::<T, E, RI, RO, RC>::record_if`
   --> $WORKSPACE/crates/nest-rs-resilience/src/resilient.rs
    |
-   | pub fn judging<R, RI, RO, RC, S1, S2, S3, W1, W2, W3>(
+   | impl<T, E, RI, RO, RC> Judging<T, E, RI, RO, RC> {
 ...
-   |     RC: RecordIf<R::Err, S3, W3>,
-   |         ^^^^^^^^^^^^^^^^^^^^^^^^ required by this bound in `judging`
+   |     pub fn record_if<P, PS, PW>(self, record_if: P) -> Judging<T, E, RI, RO, Checked<P, PW>>
+   |     where
+   |         P: RecordIf<E, PS, PW>,
+   |            ^^^^^^^^^^^^^^^^^^^ required by this bound in `Judging::<T, E, RI, RO, RC>::record_if`

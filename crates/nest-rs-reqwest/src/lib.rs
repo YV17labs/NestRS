@@ -8,6 +8,14 @@
 //! `middleware` feature, on by default, brings [`ReqwestMiddleware`]; the
 //! framework's own reqwest clients take this crate without it.
 //!
+//! A call made with reqwest fails as [`ReqwestError`], built by `?` from
+//! reqwest's error and, under `middleware`, reqwest-middleware's: it says the
+//! status its dependency answered and the wait a `429` or a `503` asks, which
+//! [`ReqwestError::for_status`] keeps, never the URL it was sent to nor a word
+//! that dependency wrote but what a middleware's own sentence quotes, its URLs
+//! and status phrases cut. One built from reqwest-middleware's says no status:
+//! a status there may be another request's, a token fetch's.
+//!
 //! In a program linking this crate, [`nest_rs_core::error_message`] says a
 //! reqwest error — and reqwest-middleware's, under `middleware` — where that
 //! error is a link of the chain, bare, behind an `Arc` or a `Box`, or inside
@@ -19,15 +27,18 @@
 //! a certificate this client refuses by its constant reason (a bad signature,
 //! an unknown issuer, an authority's certificate presented as a server's, a
 //! usage it does not allow) — and a timeout, a failed lookup, a closed
-//! connection or a proxy that opened no tunnel by a constant sentence. A log
-//! line names what failed and why, never the URL a request carried, the reason
-//! phrase a peer wrote on its status line, a value its answer held or the
-//! names, the dates and the bytes its certificate holds; a cause this crate
-//! cannot read — hyper's, a redirect policy's, a serializer's — is not said,
-//! but one another crate's `SafeLink` claims, which that crate says: a body a
-//! resilience policy gave up says its timeout. An app's own `SafeLink` of
-//! `reqwest::Error` beside this crate's refuses the boot: it claims an error
-//! type of its own holding reqwest's as its source.
+//! connection or a proxy that opened no tunnel by a constant sentence; and a
+//! middleware's own failure reqwest-middleware's error holds by its sentence,
+//! told as a resilience policy's lines tell one: each URL in it cut to its
+//! origin, each status reqwest says cut at its code. A log line names what
+//! failed and why, never the URL a request carried, the reason phrase a peer
+//! wrote on its status line, a value its answer held or the names, the dates
+//! and the bytes its certificate holds; a cause this crate cannot read —
+//! hyper's, a redirect policy's, a serializer's — is not said, but one another
+//! crate's `SafeLink` claims, which that crate says: a body a resilience policy
+//! gave up says its timeout. An app's own `SafeLink` of `reqwest::Error` beside
+//! this crate's refuses the boot: it claims an error type of its own holding
+//! reqwest's as its source.
 //! An error handing reqwest's sentence on as its own (`#[error(transparent)]`)
 //! hides it from the chain and is said as reqwest writes it: built from
 //! `reqwest::Error::without_url` it holds no URL, and still a status's reason
@@ -37,12 +48,14 @@
 #![doc(test(attr(deny(warnings), allow(dead_code, unused_variables))))]
 
 mod delay_seconds;
+mod error;
 #[cfg(feature = "middleware")]
 mod middleware;
 mod retry_after;
 mod safe_link;
 mod traced;
 
+pub use error::ReqwestError;
 #[cfg(feature = "middleware")]
 pub use middleware::ReqwestMiddleware;
 
@@ -50,6 +63,7 @@ pub use middleware::ReqwestMiddleware;
 #[doc(hidden)]
 pub mod __private {
     pub use crate::delay_seconds::delay_seconds;
-    pub use crate::retry_after::retry_after;
+    pub use crate::error::__private::refusal;
+    pub use crate::retry_after::{asked, retry_after};
     pub use crate::traced::{Resent, Traced, traced};
 }

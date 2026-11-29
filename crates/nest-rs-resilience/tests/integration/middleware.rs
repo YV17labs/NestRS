@@ -714,6 +714,75 @@ async fn a_middleware_added_after_the_trace_refuses_every_request_unsent_saying_
     assert_eq!(peer.requests().len(), 0, "nothing is sent");
 }
 
+/// A host whose decorated method sends through a client whose middlewares
+/// are in the wrong order, under a policy of its own.
+struct Misordered {
+    upstream: Arc<ResiliencePolicy>,
+    http: ClientWithMiddleware,
+    parcel: String,
+}
+
+impl Misordered {
+    #[resilient(upstream)]
+    async fn parcel(&self) -> Result<u16, ResilienceError<nest_rs_reqwest::ReqwestError>> {
+        Ok(self.http.get(&self.parcel).send().await?.status().as_u16())
+    }
+}
+
+/// The refusal of a client whose middlewares are in the wrong order says no
+/// class to the method calling through it: a failure, so the method's breaker
+/// opens on it, and the `warn` it files names the order to fix.
+#[tokio::test]
+async fn a_misordered_clients_refusal_opens_the_breaker_of_a_method_calling_through_it() {
+    let peer = answering([]).await;
+    let (_client_app, on_the_client) = policy(retrying()).await;
+    let (_app, upstream) = policy(ResilienceConfig {
+        breaker_window: Some(1),
+        breaker_failures: 1,
+        ..quiet()
+    })
+    .await;
+    let authority =
+        reqwest::Certificate::from_pem(AUTHORITY.pem().as_bytes()).expect("the authority");
+    let http = reqwest_middleware::ClientBuilder::new(
+        reqwest::Client::builder()
+            .tls_certs_only([authority])
+            .build()
+            .expect("a client"),
+    )
+    .with(ReqwestMiddleware::new())
+    .with(ResilienceMiddleware::new(on_the_client))
+    .build();
+    let host = Misordered {
+        upstream: Arc::clone(&upstream),
+        http,
+        parcel: peer.url(PARCEL),
+    };
+    let logs = LogCapture::install();
+
+    let refused = host.parcel().await;
+    assert!(
+        matches!(refused, Err(ResilienceError::Failed(_))),
+        "{refused:?}"
+    );
+    assert!(
+        matches!(upstream.breaker_state(), Some(BreakerState::Open { .. })),
+        "{:?}",
+        upstream.breaker_state()
+    );
+    let opened = logs
+        .find(TARGET, "circuit breaker changed state")
+        .into_iter()
+        .find(|line| line.field("state").as_deref() == Some("open"))
+        .expect("the breaker's opening is filed");
+    let error = opened.field("error").unwrap_or_default();
+    assert!(
+        error.contains("ResilienceMiddleware was added after ReqwestMiddleware"),
+        "{error}"
+    );
+    assert_eq!(peer.requests().len(), 0, "nothing is sent");
+}
+
 /// What the line of a retry says under the middleware, every time: it sends
 /// again a transport failure, a timeout or a status judged a failure, never an
 /// answer it took, so the line of an `Ok` sent again is none of its own.
@@ -1772,6 +1841,56 @@ async fn a_request_sent_inside_an_attempt_of_its_own_policy_is_counted_once_by_t
         (2, 0),
         "each attempt counted once, a success"
     );
+}
+
+/// A host whose decorated method sends two requests at once through a client
+/// under the very policy it runs under, its error the call's `ReqwestError`.
+struct Pair {
+    upstream: Arc<ResiliencePolicy>,
+    http: ClientWithMiddleware,
+    parcel: String,
+}
+
+impl Pair {
+    #[resilient(upstream)]
+    async fn both(&self) -> Result<u16, ResilienceError<nest_rs_reqwest::ReqwestError>> {
+        let (first, second) = tokio::join!(
+            self.http.get(&self.parcel).send(),
+            self.http.get(&self.parcel).send(),
+        );
+        let (first, second) = (first?, second?);
+        Ok(first.status().as_u16() + second.status().as_u16())
+    }
+}
+
+/// A request its own policy refuses unsent inside an attempt of that policy —
+/// the attempt's one slot already shared with a request, under a bulkhead
+/// with no wait — passed on as the method's `ReqwestError`, sent its
+/// dependency nothing: the attempt counts nowhere.
+#[tokio::test]
+async fn a_request_its_own_policy_refuses_inside_its_attempt_passed_on_counts_nowhere() {
+    let peer = answering([PeerAnswer::body(200, "a parcel")]).await;
+    let (_app, policy) = policy(ResilienceConfig {
+        concurrency: Some(1),
+        breaker_window: Some(4),
+        breaker_failures: 1,
+        ..quiet()
+    })
+    .await;
+    let pair = Pair {
+        upstream: Arc::clone(&policy),
+        http: client(Arc::clone(&policy)),
+        parcel: peer.url(PARCEL),
+    };
+    let refused = pair.both().await;
+    assert!(
+        matches!(&refused, Err(ResilienceError::Failed(failed)) if failed.status().is_none()),
+        "the second request refused unsent: {refused:?}"
+    );
+    assert_eq!(peer.requests().len(), 1, "one sent");
+    let stats = policy.breaker_stats().expect("the policy has a breaker");
+    assert_eq!((stats.outcomes, stats.failures), (0, 0), "counted nowhere");
+    assert_eq!(policy.concurrency_running(), Some(0), "every slot freed");
 }
 
 /// An idempotent request sent inside an attempt its policy never sends again

@@ -30,7 +30,11 @@
 //!   the dates or the bytes the certificate holds;
 //! - a cause of any other type by the opening of its sentence when that is
 //!   one of [`KNOWN`], and by nothing otherwise — hyper's, HTTP/2's, a
-//!   redirect policy's, a serializer's — the chain being read on beneath it.
+//!   redirect policy's, a serializer's — the chain being read on beneath it;
+//! - reqwest-middleware's error by the error it holds: reqwest's as above, and
+//!   a middleware's own failure by its sentence, told as a resilience policy's
+//!   lines tell one — each URL in it cut to its origin, each status reqwest
+//!   says cut at its code — since that sentence may quote either.
 //!
 //! An error handing reqwest's sentence on as its own (`#[error(transparent)]`)
 //! holds it as no link, so nothing here reads it — reqwest-middleware's
@@ -91,12 +95,15 @@ fn say(error: &reqwest::Error) -> Option<String> {
 
 /// reqwest-middleware's error said as the error it holds. Both variants are
 /// transparent: they display that error, URL included, and `source()` skips
-/// it.
+/// it. A middleware's own failure is told as a resilience policy's lines tell
+/// one, its sentence free to quote a URL or reqwest's sentence for a status.
 #[cfg(feature = "middleware")]
 fn say_middleware(error: &reqwest_middleware::Error) -> Option<String> {
     Some(match error {
         reqwest_middleware::Error::Reqwest(error) => said(error),
-        reqwest_middleware::Error::Middleware(error) => nest_rs_core::error_message(error.as_ref()),
+        reqwest_middleware::Error::Middleware(error) => {
+            nest_rs_core::__private::told(error.as_ref())
+        }
     })
 }
 
@@ -771,5 +778,24 @@ mod tests {
 
         let own = reqwest_middleware::Error::middleware(std::io::Error::other("no route to host"));
         assert_eq!(error_message(&own), "no route to host");
+    }
+
+    /// A middleware's own failure is told as a resilience policy's lines tell
+    /// one: a URL its sentence quotes by its origin, and a status reqwest's
+    /// sentence says, which it hands on, by its code.
+    #[cfg(feature = "middleware")]
+    #[test]
+    fn a_middlewares_own_sentence_is_said_without_a_urls_path_or_a_statuss_phrase() {
+        let quoted = reqwest_middleware::Error::middleware(std::io::Error::other(format!(
+            "token refresh against https://idp.example/token?client_secret={SENT} failed"
+        )));
+        assert_eq!(
+            error_message(&quoted),
+            "token refresh against https://idp.example failed"
+        );
+        let handed_on = reqwest_middleware::Error::middleware(std::io::Error::other(format!(
+            "HTTP status client error (401 user {SENT} locked) for url (https://idp.example/token)"
+        )));
+        assert_eq!(error_message(&handed_on), "HTTP status client error (401)");
     }
 }

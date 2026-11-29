@@ -13,7 +13,9 @@ use ref_cast::ref_cast_custom;
 use tokio::task::JoinError;
 
 use self::__private::link_as;
+use crate::Problem;
 use crate::error::{DecodeError, Redactions};
+use crate::problem::__private::MarkedProblem;
 
 const NO_MESSAGE: &str = "an error with no message";
 
@@ -267,11 +269,22 @@ fn pointed<'e>(mut link: &'e (dyn Error + 'static)) -> &'e (dyn Error + 'static)
 }
 
 /// The `T` that `link` is, or that an `Arc<T>` or a `Box<T>` handed out as the
-/// link holds.
+/// link holds — and, for a `Problem`, the one a `MarkedProblem` holds.
 fn read_as<'e, T: Error + 'static>(link: &'e (dyn Error + 'static)) -> Option<&'e T> {
     link.downcast_ref::<T>()
         .or_else(|| link.downcast_ref::<Arc<T>>().map(|held| &**held))
         .or_else(|| link.downcast_ref::<Box<T>>().map(|held| &**held))
+        .or_else(|| marked(link))
+}
+
+/// The problem a `MarkedProblem` that `link` is, or that a pointer to one holds,
+/// read as `T` where `T` is a `Problem`.
+fn marked<'e, T: 'static>(link: &'e (dyn Error + 'static)) -> Option<&'e T> {
+    if TypeId::of::<T>() != TypeId::of::<Problem>() {
+        return None;
+    }
+    let marked = read_as::<MarkedProblem>(link)?;
+    (marked.problem() as &dyn Any).downcast_ref::<T>()
 }
 
 /// How a joined task ended, as tokio says it of a panic whose payload is no
@@ -436,6 +449,49 @@ mod tests {
 
     fn io(message: &str) -> Box<dyn Error + Send + Sync> {
         Box::new(std::io::Error::other(message.to_owned()))
+    }
+
+    /// A problem a crate marked is read as the problem it holds by every reader
+    /// of a chain, bare or behind a pointer, and said once, as that problem:
+    /// its mark alone tells it apart.
+    #[test]
+    fn a_marked_problem_is_read_and_said_as_the_problem_it_holds() {
+        use crate::__private::{MarkedProblem, find_in_chain};
+        use crate::code;
+
+        enum Mine {}
+        enum Another {}
+
+        let problem = Problem::new(503, code::UNAVAILABLE).with_retry_after(7);
+        let bare = Wrapped {
+            message: "the dependency refused",
+            cause: Some(Box::new(MarkedProblem::new::<Mine>(problem.clone()))),
+        };
+        let shared: Arc<dyn Error + Send + Sync> =
+            Arc::new(MarkedProblem::new::<Mine>(problem.clone()));
+        let behind = Wrapped {
+            message: "the dependency refused",
+            cause: Some(Box::new(Wrapped {
+                message: "the call failed",
+                cause: Some(Box::new(shared)),
+            })),
+        };
+        for error in [&bare, &behind] {
+            assert_eq!(find_in_chain::<Problem>(error), Some(&problem));
+            let error: &(dyn Error + 'static) = error;
+            let marked = std::iter::successors(Some(error), |&link| link.source())
+                .find_map(link_as::<MarkedProblem>)
+                .expect("the marked link");
+            assert!(marked.is::<Mine>() && !marked.is::<Another>());
+        }
+        assert_eq!(
+            error_message(&bare),
+            "the dependency refused: 503 UNAVAILABLE"
+        );
+        assert_eq!(
+            format!("{:?}", MarkedProblem::new::<Mine>(problem.clone())),
+            format!("{problem:?}")
+        );
     }
 
     #[test]

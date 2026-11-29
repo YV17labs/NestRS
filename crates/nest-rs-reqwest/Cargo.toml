@@ -6,7 +6,7 @@ license.workspace = true
 rust-version.workspace = true
 repository.workspace = true
 homepage.workspace = true
-description = "W3C Trace Context and HTTP client telemetry on the reqwest client a NestRS app builds itself."
+description = "W3C Trace Context, HTTP client telemetry and the error of a call on the reqwest client a NestRS app builds itself."
 keywords = ["framework", "nestrs", "reqwest", "tracing", "http"]
 categories = ["web-programming::http-client"]
 
@@ -19,8 +19,9 @@ all-features = true
 
 [features]
 default = ["middleware"]
-# `ReqwestMiddleware`, for an app's own client; the framework's own reqwest
-# clients take the crate without it.
+# `ReqwestMiddleware`, for an app's own client, and `ReqwestError` built from
+# reqwest-middleware's error; the framework's own reqwest clients take the
+# crate without it.
 middleware = ["dep:reqwest-middleware", "dep:async-trait", "dep:http"]
 
 [dependencies]
@@ -52,6 +53,13 @@ http = { workspace = true, optional = true }
 [dev-dependencies]
 nest-rs-testing = { path = "../nest-rs-testing", features = ["tls"] }
 tokio.workspace = true
+# The answers `ReqwestError` is built off, whatever the features, and a body
+# whose read fails, so its cause is one reqwest debugs quoting what its peer
+# sent.
+http.workspace = true
+http-body.workspace = true
+# A problem carrying the errors a dependency wrote, which no refusal hands on.
+serde_json.workspace = true
 
 [lints]
 workspace = true

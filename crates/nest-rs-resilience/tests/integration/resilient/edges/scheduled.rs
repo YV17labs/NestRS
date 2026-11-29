@@ -13,7 +13,9 @@ use nest_rs_resilience::{
 use nest_rs_schedule::{Scheduler, scheduled};
 use nest_rs_testing::{HeadlessApp, LogCapture};
 
-use super::{Attempts, Dependency, Refusing, UpstreamDown, refusing_for, retrying_once};
+use super::{
+    Attempts, Dependency, Refusing, UpstreamDown, refusing_for, retrying_once, upstream_down,
+};
 
 #[injectable]
 struct RefreshTasks {
@@ -29,7 +31,7 @@ impl RefreshTasks {
     #[resilient(upstream, idempotent)]
     async fn refresh(&self) -> Result<(), ResilienceError<UpstreamDown>> {
         if self.attempts.first() {
-            return Err(UpstreamDown);
+            return Err(upstream_down());
         }
         Ok(())
     }

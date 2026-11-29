@@ -11,6 +11,7 @@
 use std::cell::Cell;
 use std::sync::LazyLock;
 
+use nest_rs_reqwest::ReqwestError;
 use nest_rs_testing::{HttpsPeer, PeerAnswer, TestAuthority, TestCertificate};
 
 use super::*;
@@ -870,17 +871,6 @@ async fn a_method_run_once_dropped_while_its_probe_is_out_hands_the_turn_on_befo
     );
 }
 
-/// What a call to a dependency that refuses every connection fails with.
-#[derive(Debug, thiserror::Error)]
-#[error("the upstream failed")]
-struct UpstreamFailed(#[source] reqwest::Error);
-
-impl From<reqwest::Error> for UpstreamFailed {
-    fn from(error: reqwest::Error) -> Self {
-        Self(error.without_url())
-    }
-}
-
 /// Where the docs' feature reaches its upstream: the address a deployment sets,
 /// never one a caller passes.
 #[nest_rs_config::config(namespace = "posts")]
@@ -906,11 +896,11 @@ struct LinksService {
 
 impl LinksService {
     /// The docs' first call: the one host the config names, a post's id in
-    /// its path.
+    /// its path, reqwest's status error a `ReqwestError`.
     #[resilient(courier, idempotent)]
-    async fn preview(&self, post: u64) -> Result<String, ResilienceError<UpstreamFailed>> {
+    async fn preview(&self, post: u64) -> Result<String, ResilienceError<ReqwestError>> {
         let url = format!("{}/previews/{post}", self.config.upstream_url);
-        Ok(reqwest::get(url).await?.text().await?)
+        Ok(reqwest::get(url).await?.error_for_status()?.text().await?)
     }
 }
 
@@ -994,31 +984,6 @@ struct Previewer;
 /// The target the docs' feature files its lines on.
 const POSTS: &str = "features::posts";
 
-/// What a call to the previewer fails with: reqwest's error without the URL it
-/// quotes, as the docs' error keeps it.
-#[derive(Debug, thiserror::Error)]
-#[error("the previewer failed")]
-struct PreviewFailed(#[source] reqwest::Error);
-
-impl From<reqwest::Error> for PreviewFailed {
-    fn from(error: reqwest::Error) -> Self {
-        Self(error.without_url())
-    }
-}
-
-impl nest_rs_core::ToProblem for PreviewFailed {
-    fn to_problem(&self) -> Option<nest_rs_core::Problem> {
-        None
-    }
-}
-
-impl PreviewFailed {
-    /// Whether the previewer answered that it has no preview of the post.
-    fn missing(&self) -> bool {
-        self.0.status() == Some(reqwest::StatusCode::NOT_FOUND)
-    }
-}
-
 /// A host the test builds itself: the previewer's policy, the upstream's
 /// address the app's config holds, and a client trusting the peer's authority.
 struct Previews {
@@ -1044,49 +1009,79 @@ impl Previews {
         }
     }
 
-    /// The docs' answer that is no failure: a post the previewer has no
-    /// preview of is its answer, `None`, and any other failing status an `Err`.
+    /// The docs' first example, its keys left out: reqwest's status error is a
+    /// `ReqwestError`, a `404` the previewer's answer and a `503` its failure.
     #[resilient(previewer, idempotent)]
-    async fn preview(&self, post: u64) -> Result<Option<String>, ResilienceError<PreviewFailed>> {
+    async fn preview(&self, post: u64) -> Result<String, ResilienceError<ReqwestError>> {
         let url = format!("{}/previews/{post}", self.config.upstream_url);
-        let page = self.http.get(url).send().await?;
-        if page.status() == reqwest::StatusCode::NOT_FOUND {
-            return Ok(None);
-        }
-        let page = page.error_for_status()?;
-        Ok(Some(page.text().await?))
+        Ok(self
+            .http
+            .get(url)
+            .send()
+            .await?
+            .error_for_status()?
+            .text()
+            .await?)
     }
 
-    /// The docs' fallback: no card while the policy refuses the call, the
-    /// refusal filed at `warn` with its chain, and the previewer's own failure
-    /// kept as the caller's error.
-    async fn link_card(&self, post: u64) -> Result<Option<String>, PreviewFailed> {
-        self.preview(post).await.or_else(|error| match error {
-            ResilienceError::Failed(failed) => Err(failed),
-            refused => {
-                let error = error_message(&refused);
-                tracing::warn!(
-                    target: POSTS,
-                    %error,
-                    "link preview refused; answering no card",
-                );
-                Ok(None)
-            }
-        })
+    /// The events page's call, instrumented below its policy: one span over
+    /// the whole run, the post recorded on it, and `err` recording what the
+    /// method answers.
+    #[resilient(previewer, idempotent)]
+    #[tracing::instrument(skip(self), err)]
+    async fn traced(&self, post: u64) -> Result<String, ResilienceError<ReqwestError>> {
+        let url = format!("{}/previews/{post}", self.config.upstream_url);
+        Ok(self
+            .http
+            .get(url)
+            .send()
+            .await?
+            .error_for_status()?
+            .text()
+            .await?)
     }
 
-    /// The docs' answer among the errors: a post the previewer has no preview
-    /// of is `error_for_status`'s `Err`, which the predicates take for its
-    /// answer — sent once, and no failure.
+    /// The `Result` of a run as its fallback: no card while the policy
+    /// refuses the call, the refusal filed at `warn` with its chain, and the
+    /// previewer's own failure kept as the caller's error.
+    async fn link_card(&self, post: u64) -> Result<Option<String>, ReqwestError> {
+        self.preview(post)
+            .await
+            .map(Some)
+            .or_else(|error| match error {
+                ResilienceError::Failed(failed) => Err(failed),
+                refused => {
+                    let error = error_message(&refused);
+                    tracing::warn!(
+                        target: POSTS,
+                        %error,
+                        "link preview refused; answering no card",
+                    );
+                    Ok(None)
+                }
+            })
+    }
+
+    /// The failures page's first example: the answer's status read by
+    /// `ReqwestError`, which keeps the wait a `429` or a `503` asks.
+    #[resilient(previewer, idempotent)]
+    async fn page(&self, post: u64) -> Result<String, ResilienceError<ReqwestError>> {
+        let url = format!("{}/previews/{post}", self.config.upstream_url);
+        let page = ReqwestError::for_status(self.http.get(url).send().await?)?;
+        Ok(page.text().await?)
+    }
+
+    /// The failures page's key written: the previewer answers `423` while it
+    /// renders, which `retry_if` sends again, and nothing else; the breaker's
+    /// axis left out, a `503` is still counted.
     #[resilient(
         previewer,
         idempotent,
-        retry_if = |error| !error.missing(),
-        record_if = |error| !error.missing()
+        retry_if = |error| error.status() == Some(reqwest::StatusCode::LOCKED)
     )]
-    async fn page(&self, post: u64) -> Result<String, ResilienceError<PreviewFailed>> {
+    async fn rendered(&self, post: u64) -> Result<String, ResilienceError<ReqwestError>> {
         let url = format!("{}/previews/{post}", self.config.upstream_url);
-        let page = self.http.get(url).send().await?.error_for_status()?;
+        let page = ReqwestError::for_status(self.http.get(url).send().await?)?;
         Ok(page.text().await?)
     }
 
@@ -1097,7 +1092,7 @@ impl Previews {
         fallback = no_card,
         fallback_if = |error| matches!(error, ResilienceError::Refused { .. })
     )]
-    async fn card(&self, post: u64) -> Result<Option<String>, ResilienceError<PreviewFailed>> {
+    async fn card(&self, post: u64) -> Result<Option<String>, ResilienceError<ReqwestError>> {
         let url = format!("{}/previews/{post}", self.config.upstream_url);
         let page = self.http.get(url).send().await?.error_for_status()?;
         Ok(Some(page.text().await?))
@@ -1106,8 +1101,8 @@ impl Previews {
     async fn no_card(
         &self,
         post: u64,
-        refused: ResilienceError<PreviewFailed>,
-    ) -> Result<Option<String>, ResilienceError<PreviewFailed>> {
+        refused: ResilienceError<ReqwestError>,
+    ) -> Result<Option<String>, ResilienceError<ReqwestError>> {
         let error = error_message(&refused);
         tracing::warn!(
             target: POSTS,
@@ -1131,12 +1126,12 @@ impl Previews {
 }))])]
 struct AnsweringModule;
 
-/// The `What counts as a failure` recipe, as it runs: a `404` is the
-/// previewer's answer, `Ok(None)`, sent once and counted as no failure, so two
-/// in a row leave closed a breaker two failures open; a `503` is an `Err`,
-/// attempted again and counted, its two failures opening the breaker.
+/// The docs' first example, as it runs: a `404` is the previewer's answer,
+/// sent once and counted nowhere, so two in a row leave closed a breaker two
+/// failures open; a `503` is its failure, attempted again and counted, its
+/// two failures opening the breaker.
 #[tokio::test]
-async fn an_answer_the_dependency_gave_is_the_calls_ok_never_attempted_again_nor_a_failure() {
+async fn the_first_example_sends_a_404_once_counted_nowhere_and_a_503_again_counted() {
     let peer = HttpsPeer::answering(
         &CERTIFICATE,
         [
@@ -1151,12 +1146,12 @@ async fn an_answer_the_dependency_gave_is_the_calls_ok_never_attempted_again_nor
 
     for sent in 1..=2 {
         let missing = previews.preview(7).await;
-        assert!(matches!(missing, Ok(None)), "{missing:?}");
-        assert_eq!(
-            peer.requests().len(),
-            sent,
-            "an answer is never attempted again"
+        assert!(
+            matches!(&missing, Err(ResilienceError::Failed(failed))
+                if failed.status() == Some(reqwest::StatusCode::NOT_FOUND)),
+            "{missing:?}"
         );
+        assert_eq!(peer.requests().len(), sent, "an answer is sent once");
     }
     assert_eq!(
         peer.requests()[0].line,
@@ -1185,6 +1180,30 @@ async fn an_answer_the_dependency_gave_is_the_calls_ok_never_attempted_again_nor
     );
 }
 
+/// The events page's instrumented call, as it runs: the `404` it is answered
+/// is sent once, under one span recording the post, and `err` records the
+/// error the method answers.
+#[tokio::test]
+async fn an_instrumented_call_records_its_answer_under_one_span() {
+    let peer = HttpsPeer::answering(&CERTIFICATE, [PeerAnswer::status(404)]).await;
+    let app = boot_reaching::<AnsweringModule>(&peer.url("")).await;
+    let previews = Previews::of(&app);
+    let logs = LogCapture::install();
+
+    let missing = previews.traced(7).await;
+    assert_eq!(peer.requests().len(), 1, "an answer is sent once");
+    let failed = missing.expect_err("the previewer's `404`");
+    let span = logs.expect_span(module_path!(), "traced");
+    assert_eq!(span.field("post").as_deref(), Some("7"), "{span:?}");
+    let recorded = logs
+        .events()
+        .into_iter()
+        .filter(|event| event.target == module_path!() && event.level == "error")
+        .filter_map(|event| event.field("error"))
+        .collect::<Vec<_>>();
+    assert_eq!(recorded, [failed.to_string()]);
+}
+
 #[module(imports = [ResilienceModule::for_root((Previewer, opening_on_the_first_failure()))])]
 struct FallbackModule;
 
@@ -1199,7 +1218,11 @@ async fn the_methods_result_is_its_fallback_a_refusal_answered_and_a_failure_kep
     let logs = LogCapture::install();
 
     let failed = previews.link_card(7).await;
-    assert!(matches!(failed, Err(PreviewFailed(_))), "{failed:?}");
+    assert!(
+        matches!(&failed, Err(failed)
+            if failed.status() == Some(reqwest::StatusCode::SERVICE_UNAVAILABLE)),
+        "{failed:?}"
+    );
     logs.expect_none(POSTS, "link preview refused; answering no card");
     let refused = previews.link_card(7).await;
     assert!(
@@ -1220,17 +1243,56 @@ async fn the_methods_result_is_its_fallback_a_refusal_answered_and_a_failure_kep
     );
 }
 
-/// The same answer told by key, as it runs: a `404` stays the `Err` reqwest
-/// makes of it, and `retry_if` and `record_if` take it for the previewer's
-/// answer — sent once, and no failure in a breaker two failures open; a `503`
-/// is attempted again and counted.
+/// The failures page's first example, as it runs: `ReqwestError` reads the
+/// status off the answer, a `404` sent once and counted nowhere, and a `429`
+/// sent again after the wait its `Retry-After` asks, kept where reqwest's own
+/// status error drops it.
 #[tokio::test]
-async fn an_err_the_predicates_take_for_the_dependencys_answer_is_sent_once_and_no_failure() {
+async fn the_failures_example_reads_the_answers_status_and_keeps_the_wait_it_asks() {
     let peer = HttpsPeer::answering(
         &CERTIFICATE,
         [
             PeerAnswer::status(404),
-            PeerAnswer::status(404),
+            PeerAnswer::status(429).header("retry-after", "0"),
+            PeerAnswer::status(200),
+        ],
+    )
+    .await;
+    let app = boot_reaching::<AnsweringModule>(&peer.url("")).await;
+    let previews = Previews::of(&app);
+
+    let missing = previews.page(7).await;
+    assert!(
+        matches!(&missing, Err(ResilienceError::Failed(failed))
+            if failed.status() == Some(reqwest::StatusCode::NOT_FOUND)),
+        "{missing:?}"
+    );
+    assert_eq!(peer.requests().len(), 1, "its answer is sent once");
+    let answered = previews.page(8).await;
+    assert!(answered.is_ok(), "{answered:?}");
+    assert_eq!(
+        peer.requests().len(),
+        3,
+        "a `429` sent again once its wait passed"
+    );
+    let counted = previews.previewer.breaker_stats().expect("a breaker");
+    assert_eq!(
+        (counted.outcomes, counted.failures),
+        (2, 1),
+        "the `429` and the answer"
+    );
+}
+
+/// The failures page's key, as it runs: the `423` it takes is sent again,
+/// counted nowhere, its class left to decide the breaker's axis; the `503` it
+/// refuses ends the run on its one attempt, counted as the failure it is.
+#[tokio::test]
+async fn a_key_written_decides_its_axis_alone_and_leaves_the_other_to_the_class() {
+    let peer = HttpsPeer::answering(
+        &CERTIFICATE,
+        [
+            PeerAnswer::status(423),
+            PeerAnswer::status(200),
             PeerAnswer::status(503),
         ],
     )
@@ -1238,33 +1300,17 @@ async fn an_err_the_predicates_take_for_the_dependencys_answer_is_sent_once_and_
     let app = boot_reaching::<AnsweringModule>(&peer.url("")).await;
     let previews = Previews::of(&app);
 
-    for sent in 1..=2 {
-        let missing = previews.page(7).await;
-        assert!(
-            matches!(&missing, Err(ResilienceError::Failed(failed)) if failed.missing()),
-            "{missing:?}"
-        );
-        assert_eq!(peer.requests().len(), sent, "its answer is sent once");
-    }
-    assert_eq!(
-        previews.previewer.breaker_state(),
-        Some(BreakerState::Closed),
-        "nor counted as a failure: two would have opened the breaker"
-    );
-
-    let down = previews.page(8).await;
+    let rendered = previews.rendered(7).await;
+    assert!(rendered.is_ok(), "{rendered:?}");
+    assert_eq!(peer.requests().len(), 2, "the `423` sent again");
+    let down = previews.rendered(8).await;
     assert!(matches!(down, Err(ResilienceError::Failed(_))), "{down:?}");
+    assert_eq!(peer.requests().len(), 3, "the `503` sent once");
+    let counted = previews.previewer.breaker_stats().expect("a breaker");
     assert_eq!(
-        peer.requests().len(),
-        4,
-        "a failing status is attempted again"
-    );
-    assert!(
-        matches!(
-            previews.previewer.breaker_state(),
-            Some(BreakerState::Open { .. })
-        ),
-        "its two failures opened the breaker"
+        (counted.outcomes, counted.failures),
+        (2, 1),
+        "the answer and the `503`, the `423` counted nowhere"
     );
 }
 
@@ -1281,7 +1327,7 @@ async fn a_fallback_named_by_key_answers_no_card_for_a_refusal_and_keeps_the_pre
 
     let failed = previews.card(7).await;
     assert!(
-        matches!(failed, Err(ResilienceError::Failed(PreviewFailed(_)))),
+        matches!(failed, Err(ResilienceError::Failed(_))),
         "{failed:?}"
     );
     logs.expect_none(POSTS, "link preview refused; answering no card");
@@ -1325,7 +1371,7 @@ impl CardsController {
     #[get("/")]
     #[public]
     #[resilient(previewer)]
-    async fn card(&self) -> Result<String, ResilienceError<PreviewFailed>> {
+    async fn card(&self) -> Result<String, ResilienceError<ReqwestError>> {
         let authority =
             reqwest::Certificate::from_pem(AUTHORITY.pem().as_bytes()).expect("the authority");
         let http = reqwest::Client::builder()
@@ -1346,9 +1392,9 @@ impl CardsController {
 )]
 struct CardsModule;
 
-/// The docs' error keeps reqwest's error without its URL, so the edge filing a
-/// failed preview — the line and the span's status — quotes no credential its
-/// query carries.
+/// `ReqwestError` keeps nothing of the URL reqwest's error quotes, so the edge
+/// filing a failed preview — the line and the span's status — quotes no
+/// credential its query carries.
 #[tokio::test]
 async fn a_failed_preview_is_filed_without_the_url_it_requested() {
     let peer = HttpsPeer::answering(&CERTIFICATE, [PeerAnswer::status(503)]).await;
@@ -1367,7 +1413,7 @@ async fn a_failed_preview_is_filed_without_the_url_it_requested() {
     assert!(
         filed
             .field("error")
-            .is_some_and(|error| error.contains("the previewer failed")),
+            .is_some_and(|error| error.contains("the dependency answered 503")),
         "the failure's chain is filed: {filed:?}"
     );
     assert!(

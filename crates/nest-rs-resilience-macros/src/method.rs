@@ -641,8 +641,9 @@ mod tests {
             .to_string();
             assert!(
                 expanded.contains(
-                    "run :: < Result < _ , Down > , _ , _ , _ , _ > (:: nest_rs_resilience"
-                ) || expanded.contains("_cancellable :: < Result < _ , Down > , _ , _ , _ , _ >"),
+                    "run :: < Result < _ , Down > , _ , _ , _ , _ , _ , _ > (:: nest_rs_resilience"
+                ) || expanded
+                    .contains("_cancellable :: < Result < _ , Down > , _ , _ , _ , _ , _ , _ >"),
                 "#[resilient({args})]: {expanded}"
             );
             assert!(

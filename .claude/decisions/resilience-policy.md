@@ -2584,10 +2584,10 @@ break it is.
 
 | The reference | Here | Differs by |
 |---|---|---|
-| `retry.retryIf(error, attempt)` | `retry_if = F`, `F: Fn(&E) -> bool` | left out, the class the `Err` carries: one of `408`, `429`, `500`, `502`, `503`, `504`, a status past `599`, or no class, is sent again — where the reference skips an `HttpException` under `500` and any error carrying a 4xx but `408` and `429`, so here a `501` or a `505` is the dependency's answer and an `Err` saying no class a failure; written, it decides alone; an inner policy's refusal unsent is not sent again, as there, and its `TimedOut` is, as there; no attempt number |
+| `retry.retryIf(error, attempt)` | `retry_if = F`, `F: Fn(&E) -> bool` | left out, the class the `Err` carries: one of `408`, `429`, `500`, `502`, `503`, `504`, a status past `599`, or no class, is sent again — where the reference skips an `HttpException` under `500` and any error carrying a 4xx but `408` and `429`, so here a `501` or a `505` is the dependency's answer, an `HttpException` carrying a `408` or a `429` it skips is sent again, and an `Err` saying no class a failure; written, it decides alone; an inner policy's refusal unsent is not sent again, as there, and its `TimedOut` is, as there; no attempt number |
 | `recordIf(error)` | `record_if = F`, `F: Fn(&E) -> bool` | left out, the same class decides: an answer and an inner refusal unsent are counted in neither direction, as the reference never records an inner rejection; an inner timeout is recorded, as there |
 | `isClientError()` as the default filter | the class an `Err` carries, read off its own `ToProblem`, a `Problem` in its chain or a reqwest error's status, the statuses the middleware sends again — the six and any past `599` — being failures | an `Err` saying no class is a failure here, where the reference reads a status alone; a run by hand reads its error's chain alone |
-| `@Fallback(method \| fn, { handleIf })` | `fallback = method`, `fallback_if = F` | default: every error but the dependency's answer, the policy's refusals and an inner one included; the reference skips a client error alone, so a `501` or a `505` it answers is the dependency's answer here |
+| `@Fallback(method \| fn, { handleIf })` | `fallback = method`, `fallback_if = F` | default: every error but the dependency's answer, the policy's refusals and an inner one included; the reference skips a client error alone, so a `501` or a `505` it answers is the dependency's answer here, and an `HttpException` carrying a `408` or a `429` it skips is answered here |
 
 **That table**, four rows added, each held by run.rs:
 
@@ -2712,9 +2712,10 @@ break it is.
   `ResilienceRefusal::retry_after` say it.
 - **A refusal is known by the mark its chain carries**: an error holding a
   `ResilienceError` outside its chain — a field no `#[source]` names — or
-  handing on only the `Problem` it answers says a `503`, which a key left out
-  reads as the dependency failing, as every `Err` was before. Holding the
-  refusal as the `#[source]` keeps its mark.
+  handing on only the `Problem` it answers, in its chain or through its own
+  `ToProblem` delegating to the refusal's, says a `503`, which a key left out
+  reads as the dependency failing, as every `Err` was before: a `Problem` holds
+  no mark. Holding the refusal as the `#[source]` keeps its mark.
 
 **Measured**, release, `benches/policy.rs` unchanged, A/B in the dev container
 — the code before this entry (`27503064e`) against this entry as committed
@@ -2734,7 +2735,7 @@ read, `judged/bare/err_by_default` 48.1 → 70.4, and written keys read none,
 72.2 → 72.4.
 
 Each test below was seen failing under the one mutation of the code it holds
-(seventy-five, run one at a time, a probe typed early refused by the hygiene
+(seventy-six, run one at a time, a probe typed early refused by the hygiene
 witnesses' `E0277`, and the `#[resilient]` example's doctest seen failing under
 an answer counted as a failure): a mutation removing the explicit stop at an
 `OpaqueCause` failed nothing, the cause beneath it being handed out said, so the
@@ -2789,12 +2790,13 @@ app's items named as the expansion's locals were, which a local now prefixed
 `impl Error` only a diverging expression fixes, sent again and under a
 fallback, which main compiles), the snapshot of a constant refused beside a key
 written well, the snapshot of an error left open (rustc's `E0283` at the body,
-the probe adding none), `opaque_once` and
+or at the fallback's name, sent once or again, under a token or a fallback, the
+probe adding none), `opaque_once` and
 `opaque_once_cancellable`, `label_or_not` and `label_or_not_filtered`, an
 `impl Trait` answered under a fallback, and `unused_imports` forbidden on every
 form, the `#[resilient]` re-export's example, nest-rs-reqwest's `error.rs` tests
 (a refusal of the client's policy handed to every reader of the chain as its
-problem alone, a newtype's and one levels beneath a middleware's own error
+problem alone, a `{:?}`, which reads no link, saying it too, a newtype's and one levels beneath a middleware's own error
 included, another middleware's problem and a marked problem of another shape
 answered opaquely, a middleware's own failure told as the policy's lines tell
 one against a live TLS peer's reason phrase and certificate, that phrase

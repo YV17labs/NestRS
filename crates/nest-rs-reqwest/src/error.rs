@@ -116,7 +116,9 @@ impl fmt::Display for Cause {
 
 impl fmt::Debug for Cause {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        fmt::Debug::fmt(&self.said(), f)
+        // A `{:?}` reads no link: the problem `said` leaves to the one handing it out
+        // is said here.
+        fmt::Debug::fmt(&told(&*self.0), f)
     }
 }
 
@@ -556,8 +558,8 @@ mod tests {
 
     /// A refusal of the client's own policy is handed on to every reader of
     /// the chain — an edge's search for what to answer, a job's for the wait it
-    /// asks, a report — as the refusal's sentence and its problem, and through
-    /// `ToProblem` as the problem it answers.
+    /// asks, a report, a `{:?}`, which reads no link — as the refusal's sentence
+    /// and its problem, and through `ToProblem` as the problem it answers.
     #[cfg(feature = "middleware")]
     #[test]
     fn a_refusal_of_the_clients_policy_is_handed_on_to_every_reader_of_the_chain() {
@@ -569,6 +571,13 @@ mod tests {
             format!(
                 "the request failed: the circuit breaker is open: {}",
                 open()
+            )
+        );
+        assert_eq!(
+            format!("{failed:?}"),
+            format!(
+                "ReqwestError {{ status: None, retry_after: None, cause: Some({:?}) }}",
+                format!("the circuit breaker is open: {}", open())
             )
         );
         let shared = failed.clone();

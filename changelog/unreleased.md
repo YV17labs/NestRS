@@ -406,9 +406,8 @@ the failures of every caller. ([Resilience](https://nestrs.dev/fundamentals/resi
   counts as a timeout in a unit or outside one, in its own breaker or in the
   attempt whose turn it shares; one cut still waiting for its token counts nothing.
   A call's own error answers as its `ToProblem` says or, where it is none, by
-  the `Problem` its chain carries — under the `reqwest` feature and where the
-  error is `ToProblem`, a policy's refusal alone beneath a failure of the
-  client's middlewares — opaquely where
+  the `Problem` its chain carries — under the `reqwest` feature, a policy's
+  refusal alone beneath a failure of the client's middlewares — opaquely where
   it carries none, and the first `Retry-After` the error says — a decorated
   method's own `ToProblem`'s, then its chain's — holds its retry back.
 - **The dependency's error is on the policy's lines**: the method's error is a

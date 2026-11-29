@@ -363,9 +363,9 @@ impl<R, S> ProblemProbe<R, S> {
     /// type takes the call.
     pub fn __nestrs_tie(&self, _: S) {}
 
-    /// The reader `_method`'s answer is tied to taken for this probe's: the
-    /// probe a run under a fallback is handed shares the method's own, which
-    /// is tied once the fallback is typed.
+    /// Takes the method's own probe, so this probe's answer and reader are the
+    /// method's: a run under a fallback ties nothing itself, and `tied` fixes
+    /// the reader once the fallback is typed.
     pub fn __nestrs_share(&self, _method: Self) {}
 }
 

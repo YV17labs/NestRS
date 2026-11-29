@@ -2298,9 +2298,10 @@ classifying is the developer's line, never the framework's guess", and, of the
 2026-11-26 entry settling what the earlier ones left, the item standing "a
 refusal of an inner policy counted as the outer call's `Err` (every `Err` is the
 dependency failing)". The resilience crate is unpublished, so its default
-breaks nothing for anyone; the one published element that moves, the line
-`nest-rs-reqwest` files for a middleware's own failure, is stated below as the
-break it is.
+breaks nothing for anyone; the two published elements that move, the line
+`nest-rs-reqwest` files for a middleware's own failure and what every reader
+of a chain answers beneath that failure, are stated below as the breaks they
+are.
 
 - **A key left out reads the class the `Err` carries** (`src/class.rs`), nearest
   first: the problem the error says of itself through its own `ToProblem`, then
@@ -2811,7 +2812,9 @@ app's items named as the expansion's locals were, which a local now prefixed
 fallback, which main compiles), the snapshot of a constant refused beside a key
 written well, the snapshot of an error left open (rustc's `E0283` at the body,
 or at the fallback's name, sent once or again, under a token or a fallback, the
-probe adding none), `opaque_once` and
+probe adding none), the snapshot of a misuse of each shape under a fallback, its
+filter written (each refused as with the filter left out, main's errors to the
+one), `opaque_once` and
 `opaque_once_cancellable`, `label_or_not` and `label_or_not_filtered`, an
 `impl Trait` answered under a fallback, and `unused_imports` forbidden on every
 form, the `#[resilient]` re-export's example, nest-rs-reqwest's `error.rs` tests

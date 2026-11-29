@@ -186,7 +186,9 @@ app on Redis reads step 9 too, and one calling through reqwest-middleware steps
     fetch's `401` — is the server's outbound failure, answered opaquely, and a
     job failing on it is retried, where the published release answered it as
     the client's own and dead-lettered the job. This step changes behaviour
-    alone: a client branching on that status reads `500` `INTERNAL`.
+    alone: a client branching on that status reads `500` `INTERNAL`. An error
+    holding reqwest-middleware's behind `#[error(transparent)]` hides it from
+    every reader and still answers that problem: hold it as the `#[source]`.
 
 </Steps>
 

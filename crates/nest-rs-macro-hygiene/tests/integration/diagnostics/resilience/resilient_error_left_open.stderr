@@ -1,39 +1,23 @@
 error[E0283]: type annotations needed
-  --> tests/integration/diagnostics/resilience/resilient_error_left_open.rs:27:9
+  --> tests/integration/diagnostics/resilience/resilient_error_left_open.rs:23:9
    |
-27 |         Ok(parcel.len())
+23 |         Ok(parcel.len())
    |         ^^ cannot infer type of the type parameter `E` declared on the enum `Result`
    |
    = note: the type must implement `StdError`
 help: consider specifying the generic arguments
    |
-27 |         Ok::<usize, E>(parcel.len())
+23 |         Ok::<usize, E>(parcel.len())
    |           ++++++++++++
 
 error[E0283]: type annotations needed
-  --> tests/integration/diagnostics/resilience/resilient_error_left_open.rs:35:9
+  --> tests/integration/diagnostics/resilience/resilient_error_left_open.rs:31:9
    |
-35 |         Ok(stocked(&parcel)?)
+31 |         Ok(parcel.len())
    |         ^^ cannot infer type of the type parameter `E` declared on the enum `Result`
    |
    = note: the type must implement `StdError`
 help: consider specifying the generic arguments
    |
-35 |         Ok::<usize, E>(stocked(&parcel)?)
-   |           ++++++++++++
-
-error[E0283]: type annotations needed
-  --> tests/integration/diagnostics/resilience/resilient_error_left_open.rs:35:9
-   |
-35 |         Ok(stocked(&parcel)?)
-   |         ^^                 - type must be known at this point
-   |         |
-   |         cannot infer type of the type parameter `E` declared on the enum `Result`
-   |
-   = note: multiple `impl`s satisfying `_: From<Box<dyn StdError + std::marker::Send + Sync>>` found in the following crates: `signature`, `tracing_subscriber`:
-           - impl From<Box<(dyn StdError + std::marker::Send + Sync + 'static)>> for signature::error::Error;
-           - impl From<Box<(dyn StdError + std::marker::Send + Sync + 'static)>> for tracing_subscriber::filter::directive::ParseError;
-help: consider specifying the generic arguments
-   |
-35 |         Ok::<usize, E>(stocked(&parcel)?)
+31 |         Ok::<usize, E>(parcel.len())
    |           ++++++++++++

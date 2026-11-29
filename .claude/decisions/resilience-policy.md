@@ -2785,9 +2785,11 @@ witnesses `opaque_inferred_unsaid`, `opaque_fixed_by_its_fallback`,
 `opaque_fixed_by_a_later_path`, `opaque_fixed_by_a_later_path_beside_a_macro`,
 `sent_again_on_its_answer_and_counted_on_its_error`, `named_as_locals` (an
 app's items named as the expansion's locals were, which a local now prefixed
-`__nestrs_` no longer reads as a pattern), the snapshot of a constant refused
-beside a key written well, the snapshot of an error left open (rustc's `E0283`
-at the body, the probe adding none), `opaque_once` and
+`__nestrs_` no longer reads as a pattern), `HygieneDiverging`'s two methods (an
+`impl Error` only a diverging expression fixes, sent again and under a
+fallback, which main compiles), the snapshot of a constant refused beside a key
+written well, the snapshot of an error left open (rustc's `E0283` at the body,
+the probe adding none), `opaque_once` and
 `opaque_once_cancellable`, `label_or_not` and `label_or_not_filtered`, an
 `impl Trait` answered under a fallback, and `unused_imports` forbidden on every
 form, the `#[resilient]` re-export's example, nest-rs-reqwest's `error.rs` tests

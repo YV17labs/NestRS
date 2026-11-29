@@ -8,10 +8,6 @@ use std::sync::Arc;
 use nest_rs::core::injectable;
 use nest_rs::resilience::{ResilienceError, ResiliencePolicy, resilient};
 
-fn stocked(parcel: &str) -> Result<usize, Box<dyn std::error::Error + Send + Sync>> {
-    Ok(parcel.parse::<usize>()?)
-}
-
 #[injectable]
 struct ShipmentsService {
     #[inject]
@@ -28,11 +24,11 @@ impl ShipmentsService {
     }
 
     #[resilient(carrier, idempotent)]
-    async fn stocked(
+    async fn recounted(
         &self,
         parcel: String,
     ) -> Result<usize, ResilienceError<impl std::error::Error + use<>>> {
-        Ok(stocked(&parcel)?)
+        Ok(parcel.len())
     }
 }
 

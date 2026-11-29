@@ -14,8 +14,9 @@
 //! handed arguments a `macro_rules!` wrote apart from the decorator, a body
 //! declaring items under the names its method answers in, in each form the
 //! keys expand to, one opening on an inner attribute, an answer holding an
-//! `impl Trait` in each shape a key changes, a policy held in a field named as
-//! a key is, and a method beside items named as the expansion's locals were.
+//! `impl Trait` in each shape a key changes, an error only a diverging
+//! expression fixes, a policy held in a field named as a key is, and a method
+//! beside items named as the expansion's locals were.
 
 use std::sync::Arc;
 
@@ -1138,6 +1139,49 @@ pub mod hooks {
         async fn warm(&self) -> HygieneAnswer<()> {
             Ok(())
         }
+    }
+}
+
+/// A host whose errors only a diverging expression fixes: an `impl Error` the
+/// body answers by `unreachable!()` alone, which rustc falls back to `!`.
+pub struct HygieneDiverging {
+    /// The policy each call runs under.
+    pub carrier: Arc<ResiliencePolicy<HygieneCarrier>>,
+}
+
+impl HygieneDiverging {
+    /// Sent again, its error fixed beside an answer.
+    #[resilient(carrier, idempotent)]
+    #[expect(
+        unreachable_code,
+        clippy::diverging_sub_expression,
+        reason = "the witness: an error only a diverging expression fixes"
+    )]
+    pub async fn half(
+        &self,
+        ready: bool,
+    ) -> Result<u32, ResilienceError<impl std::error::Error + use<>>> {
+        if !ready {
+            return Err(unreachable!());
+        }
+        Ok(1)
+    }
+
+    /// Under a fallback generic over the error.
+    #[resilient(carrier, fallback = stubbed)]
+    #[expect(
+        unreachable_code,
+        reason = "the witness: an error only a diverging expression fixes"
+    )]
+    pub async fn fallen(&self) -> Result<u32, ResilienceError<impl std::error::Error + use<>>> {
+        Err(unreachable!())
+    }
+
+    async fn stubbed<E: std::error::Error + 'static>(
+        &self,
+        _error: ResilienceError<E>,
+    ) -> Result<u32, ResilienceError<E>> {
+        Ok(0)
     }
 }
 

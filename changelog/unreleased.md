@@ -763,9 +763,9 @@ is, `RedisModule<Cache>`, spelled as the field injecting what it opens spells
   (upgrading, step 11). `nest_rs::core::Failure::find`, the search an exception
   filter's `Exception` is found by and an interceptor or a layer calls, holds
   the boundary too, so a type beneath that error — reqwest's own, an I/O error,
-  a `Problem` — is no longer found there, nor a filter catching it reached, and
-  a job no longer waits a `Retry-After` a middleware's own problem asks, its
-  queue's own backoff waited instead.
+  a `Problem` but a policy's refusal — is no longer found there, nor a filter
+  catching it reached, and a job no longer waits a `Retry-After` a middleware's
+  own problem asks, its queue's own backoff waited instead.
 
 - **rustls says nothing on a line.** Its default `logging` feature, which the
   workspace's requirement turned on for every crate taking rustls or

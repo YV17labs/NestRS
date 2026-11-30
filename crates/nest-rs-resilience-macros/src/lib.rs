@@ -57,16 +57,16 @@ mod testing;
 ///
 /// - `idempotent` — the call is sent again after a timeout or an `Err` that
 ///   `retry_if` takes, or with no `retry_if` one whose class is the dependency
-///   failing, up to its retries. Only the
-///   developer declares it: sending again a call that is not idempotent would
-///   charge a card twice. Each attempt reads the arguments again, so the method
-///   binds none `mut` and takes no `&mut` (read by spelling: a type alias
-///   hiding a `&mut` is not seen), and clones what an attempt consumes — rustc
-///   answers a consumed argument with `E0507`, whose help shows the clone.
-///   Every attempt borrows the arguments across its waits, so the method's
-///   future is `Send` only where each argument taken by value is `Sync`; run
-///   once under no `fallback` and no `record_if` naming one, the method moves
-///   them, and its future is `Send` as the undecorated method's is.
+///   failing or that says none, up to its retries. Only the developer declares
+///   it: sending again a call that is not idempotent would charge a card twice.
+///   Each attempt reads the arguments again, so the method binds none `mut` and
+///   takes no `&mut` (read by spelling: a type alias hiding a `&mut` is not
+///   seen), and clones what an attempt consumes — rustc answers a consumed
+///   argument with `E0507`, whose help shows the clone. Every attempt borrows
+///   the arguments across its waits, so the method's future is `Send` only
+///   where each argument taken by value is `Sync`; run once under no `fallback`
+///   and no `record_if` naming one, the method moves them, and its future is
+///   `Send` as the undecorated method's is.
 /// - `timeout = "2s"` — how long each attempt of this method waits, in place
 ///   of the policy's, from `"1ms"` to `"10m"`. The unit's deadline still ends
 ///   every attempt.
@@ -75,7 +75,9 @@ mod testing;
 /// - `retry_if = F` — which `Err` is sent again: a `Fn(&E) -> bool`, a
 ///   function's path or a closure, asked of each `Err` an attempt answers,
 ///   whatever its class. Left out, an `Err` whose class is the dependency
-///   failing is, and one that says no class. An `Err` it refuses ends the run and is the method's answer.
+///   failing is, and one that says no class; one passing on another policy's
+///   refusal unsent — `Open`, `Full`, `Limited` — is not, that call having sent
+///   nothing. An `Err` it refuses ends the run and is the method's answer.
 ///   Beside `idempotent` alone.
 /// - `retry_ok_if = F` — which `Ok` is sent again: a `Fn(&T) -> bool`, for a
 ///   dependency answering "not ready yet" as a success. Left out, none is. Once
@@ -84,8 +86,8 @@ mod testing;
 /// - `record_if = F` — which `Err` counts as a failure in the circuit breaker:
 ///   a `Fn(&E) -> bool`, whatever its class. Left out, an `Err` whose class is
 ///   the dependency failing does, and one that says no class; one whose class
-///   is its answer counts as
-///   one `record_if` refuses. An `Err` it refuses is the dependency's
+///   is its answer, or that passes on another policy's refusal unsent, counts
+///   as one `record_if` refuses. An `Err` it refuses is the dependency's
 ///   answer — a declined card, a missing record — and counts in neither
 ///   direction, no failure and no success either: a closed breaker's
 ///   window holds nothing of it, and a probe answering it hands its turn to

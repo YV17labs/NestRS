@@ -197,12 +197,12 @@ behaviour alone.
     says it is retried where it said it was dead-lettered. An alert on an edge's
     `error` lines or its `5xx` rate counts those requests.
     `nest_rs::core::Failure::find` finds no type beneath that error — reqwest's
-    own, an I/O error, a `Problem` — so an interceptor or a layer reading one
-    there reads `None`, and an exception filter whose `Exception` is one is no
-    longer reached; a job waits its queue's backoff, never a `Retry-After` such
-    a problem asks. An error holding reqwest-middleware's behind
-    `#[error(transparent)]` hides it from every reader and still answers that
-    problem: hold it as the `#[source]`.
+    own, an I/O error, a `Problem` but a policy's refusal — so an interceptor or
+    a layer reading one there reads `None`, and an exception filter whose
+    `Exception` is one is no longer reached; a job waits its queue's backoff,
+    never a `Retry-After` such a problem asks. An error holding
+    reqwest-middleware's behind `#[error(transparent)]` hides it from every
+    reader and still answers that problem: hold it as the `#[source]`.
 
 </Steps>
 
@@ -247,7 +247,8 @@ behaviour alone.
   lines counts each such request, its chain filed there as any opaque failure's
   is. **An exception filter catching a type beneath reqwest-middleware's error**
   is not reached under that feature, the request answering as if it were absent,
-  and **`Failure::find`** of such a type reads `None`.
+  and **`Failure::find`** of such a type reads `None`, but for the `Problem` of
+  a policy's refusal, the one link read there.
 
 ## Reference
 

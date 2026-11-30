@@ -190,8 +190,9 @@ The `ToProblem` impl is what lets a route return `DomainError`; the problem
 it says is the **default** the filter replaces, here none. Drop the filter and
 the same handler answers the opaque `500` — `code: INTERNAL`, no `detail`.
 Under the `reqwest` feature, beneath a failure of a reqwest client's
-middlewares a filter's type is not found: there [a policy's refusal alone is
-read](/fundamentals/calling-another-service/#the-error-of-a-call).
+middlewares a filter's type is not found, but a `Problem` that is [a policy's
+refusal](/fundamentals/calling-another-service/#the-error-of-a-call), the one
+link read there.
 
 A filter reads the request it answers through the same view, `view.request()`
 in the match above — its method, its headers, its extensions — so it can

@@ -2642,8 +2642,8 @@ holding a space, for a userinfo, by the one read on to its `@`.
   `run_idempotent` are generic over their error, so an error saying its class
   only through its own `ToProblem` is a failure there. Closing it is the call
   decorated, or the error carrying a `Problem` in its chain — which is also what
-  its client is answered: only a `ReqwestError` carries a class it keeps from
-  the client, so a call by hand to anything but reqwest keeps its status from
+  its client is answered: only a reqwest error — a `ReqwestError` or
+  reqwest's own — carries a class it keeps from the client, so a call by hand to anything but reqwest keeps its status from
   the client only decorated, its keys written.
 - **`error_for_status()` drops the `Retry-After`**: reqwest's status error
   keeps no header, so a `429` or a `503` read through it is sent again on the
@@ -2809,8 +2809,15 @@ any: `refused/run/no_subscription` 58.1 → 59.2, `contended/refused` 99.3 →
 102.3, `refused/resilient/no_subscription` 60.6 → 61.0, and
 `refused/run/subscription` 70.7 → 70.2.
 
+The compile cost per use site was measured against `27503064e` too (`macros.md`
+asks it): a crate of a thousand `#[resilient]` methods, half under a fallback,
+each future boxed so its poll is generated, built in debug and checked with
+incremental compilation off, three passes each. Each tree stays within the
+other's spread, and far below the rule's bound. No figure is cited here: no
+committed bench reproduces it.
+
 Each test below was seen failing under the one mutation of the code it holds
-(eighty, run one at a time, a probe typed early refused by the hygiene
+(eighty-eight, run one at a time, a probe typed early refused by the hygiene
 witnesses' `E0277`, and the `#[resilient]` example's doctest seen failing under
 an answer counted as a failure): a mutation removing the explicit stop at an
 `OpaqueCause` failed nothing, the cause beneath it being handed out said, so the

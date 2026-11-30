@@ -119,6 +119,28 @@ impl Pages {
         Err(failed)
     }
 
+    /// [`parcel`](Self::parcel), its retries written to take no `Err`, its
+    /// breaker left to the class.
+    #[resilient(upstream, idempotent, retry_if = |_| false)]
+    async fn parcel_never_resent(
+        &self,
+        failed: NoParcel,
+    ) -> Result<String, ResilienceError<NoParcel>> {
+        self.sending();
+        Err(failed)
+    }
+
+    /// [`parcel`](Self::parcel), its breaker written to count every `Err`, its
+    /// retries left to the class.
+    #[resilient(upstream, idempotent, record_if = |_| true)]
+    async fn parcel_always_recorded(
+        &self,
+        failed: NoParcel,
+    ) -> Result<String, ResilienceError<NoParcel>> {
+        self.sending();
+        Err(failed)
+    }
+
     /// [`parcel`](Self::parcel), its answer named by an alias.
     #[resilient(upstream, idempotent)]
     async fn parcel_aliased(&self, failed: NoParcel) -> Parcel {
@@ -590,6 +612,59 @@ async fn written_keys_decide_their_axis_alone_either_way() {
     let (_app, pages) = hosted().await;
     let _ = pages.page_no_err(503).await;
     assert_eq!((pages.sent(), pages.counted()), (1, (0, 0)));
+}
+
+/// One key written decides its axis, and the axis left out reads the class
+/// the error says through its own `ToProblem` alone, no `Problem` in its chain:
+/// `retry_if` taking no `Err` leaves a `404` counted nowhere and a `503` counted
+/// once; `record_if` taking every `Err` leaves a `404` sent once and a `503`
+/// sent again.
+#[tokio::test(start_paused = true)]
+async fn the_axis_a_written_key_leaves_reads_the_errors_own_to_problem() {
+    let (_app, pages) = hosted().await;
+    assert!(pages.parcel_never_resent(NoParcel::Unknown).await.is_err());
+    assert_eq!(
+        (pages.sent(), pages.counted()),
+        (1, (0, 0)),
+        "a 404, retries written"
+    );
+    let (_app, pages) = hosted().await;
+    assert!(
+        pages
+            .parcel_never_resent(NoParcel::Overloaded)
+            .await
+            .is_err()
+    );
+    assert_eq!(
+        (pages.sent(), pages.counted()),
+        (1, (1, 1)),
+        "a 503, retries written"
+    );
+
+    let (_app, pages) = hosted().await;
+    assert!(
+        pages
+            .parcel_always_recorded(NoParcel::Unknown)
+            .await
+            .is_err()
+    );
+    assert_eq!(
+        (pages.sent(), pages.counted()),
+        (1, (1, 1)),
+        "a 404, breaker written"
+    );
+    let (_app, pages) = hosted().await;
+    assert!(
+        pages
+            .parcel_always_recorded(NoParcel::Overloaded)
+            .await
+            .is_err()
+    );
+    assert_eq!(
+        (pages.sent(), pages.counted()),
+        (3, (3, 3)),
+        "a 503, breaker written"
+    );
 }
 
 /// A fallback left unfiltered answers in place of the dependency failing and

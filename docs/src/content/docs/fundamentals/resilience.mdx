@@ -154,9 +154,10 @@ reads an `Err`'s class off its chain alone, never off the error's own
 class to count ([what counts as a failure](/fundamentals/failures-and-fallbacks/#what-counts-as-a-failure)).
 That `Problem` is also what every edge answers the client and what a job reads.
 A status of a call made with reqwest that the client must not read is carried,
-under the `reqwest` feature, by a `ReqwestError`: its class is read off the status
-it keeps, and it answers every edge opaquely. Any other call carries its class only
-in a `Problem` the client reads too: decorate the method and write its keys.
+under the `reqwest` feature, by a reqwest error in the chain, a `ReqwestError` or
+reqwest's own: its class is read off the status it keeps, and every edge answers
+it opaquely. Any other call carries its class only in a `Problem` the client reads
+too: decorate the method and write its keys.
 
 ### The keys
 

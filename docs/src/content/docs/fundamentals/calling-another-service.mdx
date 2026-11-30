@@ -92,8 +92,9 @@ Under the `reqwest` feature, reqwest-middleware's error is a boundary. Held as
 your error's `#[source]`, it has every reader of a chain — an edge, a job —
 answer such a refusal alone beneath it. A problem a middleware's own request was
 answered, a token fetch's `401`, is the server's own failure. Without the
-feature nothing declares that boundary, and `#[error(transparent)]` hides the
-error from every reader. Either way, what it holds is read as any chain is.
+feature nothing declares that boundary, and what the error holds is read as any
+chain is. With the feature or without it, `#[error(transparent)]` hides the
+error from every reader, the boundary included.
 
 ## Limits
 

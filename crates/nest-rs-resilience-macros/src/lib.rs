@@ -15,8 +15,8 @@ mod testing;
 /// `#[resilient(field)]` sends the call once, `#[resilient(field, idempotent)]`
 /// again after a timeout or a failing `Err`, and the keys after the field say
 /// how an answer counts, which method answers in place of the error a run ends
-/// on, and under what name the body reads its attempt's token. A key left out
-/// reads the class an `Err` carries.
+/// on, and under what name the body reads its attempt's token. Left out,
+/// `retry_if`, `record_if` and `fallback_if` read the class an `Err` carries.
 ///
 /// The field holds an `Arc<ResiliencePolicy<I>>`, which a provider takes
 /// under `#[inject]`, so the boot refuses an app whose modules do not import

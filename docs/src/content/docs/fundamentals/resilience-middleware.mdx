@@ -157,6 +157,10 @@ what was sent again and what each attempt carried.
   read slowly, keeps its slot for as long as you take, and a probe's keeps the
   half-open breaker's one turn: read it or drop it. A call refused meanwhile is
   told the probe's whole bound, however long the response has been held.
+- A middleware below that sends the request, then hands on another policy's
+  refusal unsent — a failover whose second region's breaker is open — makes the
+  request read as sent nothing: the first answer counts nowhere and is not sent
+  again.
 
 ## Going further
 

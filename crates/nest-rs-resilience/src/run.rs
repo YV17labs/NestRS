@@ -7410,9 +7410,9 @@ mod tests {
         assert_eq!((counted.outcomes, counted.failures), (0, 0));
     }
 
-    /// A nested call that failed, then had its retry refused unsent, owes its
-    /// failure to the attempt around it: passing the refusal on, that attempt
-    /// still fails on what was sent.
+    /// A nested call that failed, then had its retry refused by its policy,
+    /// passes on a refusal given up, its call having been sent: the attempt
+    /// around it fails on what was sent.
     #[tokio::test(start_paused = true)]
     async fn an_attempt_passing_on_the_refused_retry_of_a_call_that_failed_still_fails() {
         let partner = policy(ResilienceConfig {

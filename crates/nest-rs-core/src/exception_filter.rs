@@ -55,7 +55,9 @@ use crate::unit_context::UnitContext;
 )]
 #[async_trait]
 pub trait ExceptionFilter: Layer {
-    /// An error type found anywhere in the failure's source chain, or
+    /// An error type found in the failure's source chain as every edge
+    /// searches it — down to an opaque failure's cause and, beneath a reqwest
+    /// client's middlewares' failure, a policy's refusal alone — or
     /// `dyn Error + Send + Sync` to catch every failure.
     type Exception: Catch + ?Sized;
 

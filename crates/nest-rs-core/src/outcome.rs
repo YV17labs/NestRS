@@ -92,7 +92,9 @@ impl Failure {
         &*self.error
     }
 
-    /// The first `E` in the error's chain, the error itself first.
+    /// The first `E` in the error's chain, the error itself first, as every
+    /// edge searches it: down to an opaque failure's cause and, beneath a link
+    /// an answer boundary claims, the one link it hands on.
     pub fn find<E: Error + 'static>(&self) -> Option<&E> {
         crate::error_message::__private::find_in_chain(self.error())
     }

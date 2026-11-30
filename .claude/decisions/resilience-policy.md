@@ -2492,7 +2492,9 @@ are.
   answered a token fetch's `401` a middleware's own failure held to the client
   of an `anyhow` route, as its own credentials refused, and dead-lettered a job
   on it at its first attempt, refused by the thirty-third review. A published
-  reader's answer moves, a break the changelog and the upgrading page state.
+  reader's answer moves — what an edge answers, an exception filter's typed
+  catch (`Failure::find`), a job's dead letter and the wait it reads — a break
+  the changelog and the upgrading page state.
   Security decided it.
 - **reqwest-middleware's error is said as a policy's lines tell it, by every
   reader**: the `SafeLink` nest-rs-reqwest gives it said a middleware's own
@@ -2612,7 +2614,7 @@ are.
 |---|---|---|
 | A probe passing on the `Open` a call it made met beside it | counted in neither direction: the turn handed on, the next probe closing it | `a_probe_passing_on_a_refusal_unsent_of_its_own_policy_fails_nothing` |
 | An attempt passing on the `Full` a page it fanned out met | counted nowhere | `an_attempt_passing_on_a_full_bulkhead_of_its_own_policy_counts_nowhere` |
-| A nested call failing, its retry refused unsent, the refusal passed on | the owed failure is the attempt's | `an_attempt_passing_on_the_refused_retry_of_a_call_that_failed_still_fails` |
+| A nested call failing, its retry refused by its policy, the refusal passed on | a failure of the attempt: the refusal, made once the call was sent, is given up | `an_attempt_passing_on_the_refused_retry_of_a_call_that_failed_still_fails` |
 | A nested call failing, its retry answering another policy's refusal unsent | the owed failure is the attempt's | `an_attempt_whose_call_retried_into_another_policys_refusal_still_fails` |
 
 **Limits, named:**
@@ -2664,11 +2666,21 @@ are.
   reads the refusal's unsent mark and counts nothing of the failure its earlier
   attempt met, which its own breaker counts, the failure owed. Closing it is a
   mark on the run's own `Failed`, which holds the call's error alone.
-- **A run's resends stand for its call having reached its dependency**: one
-  whose earlier attempts only passed on another policy's refusal unsent, sent
-  again by a written `retry_if`, marks a later refusal of its retry given up, a
-  failure to a policy around it. Closing it is a class read of every attempt
-  sent again.
+- **A run's resends stand for its call having reached its dependency**: a
+  refusal of its retry is marked given up, a failure to a policy around it,
+  whatever the attempts before it answered — another policy's refusal unsent a
+  written `retry_if` sent again, an `Ok` `retry_ok_if` sends again while a
+  dependency says it is not ready, an answer a written `retry_if` sends again.
+  A poll its own rate limit refuses so counts a failure around it, which an
+  idempotent policy there sends again after the refusal's wait. Closing it is a
+  class read of every attempt sent again.
+- **A refusal unsent a middleware below hands on is read as nothing sent,
+  whatever that middleware sent first**: one that sent the request, met an
+  answer, then called through a client of another policy that refused unsent —
+  a failover to a second region whose breaker is open — passes that mark on,
+  so the first answer counts in neither direction and is not sent again, by
+  the middleware or a method calling through it. Closing it is a refusal
+  saying whether anything below sent the request, which no policy can know.
 - **The wait `for_status` keeps is a policy's alone**: no `Problem` holds it,
   since every edge would answer one, so a queue job failing with a
   `ReqwestError` waits its queue's own backoff, never the dependency's

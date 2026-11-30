@@ -57,7 +57,8 @@ const IDEMPOTENCY_KEY: HeaderName = HeaderName::from_static("idempotency-key");
 /// `#[resilient]` method leaving its keys out reads an `Err` by. A refusal
 /// unsent of a policy below it — another `ResilienceMiddleware`, a call of
 /// another policy a middleware below makes — sent the dependency nothing, and
-/// counts in neither direction.
+/// counts in neither direction, even where that middleware sent the request
+/// before it called the policy that refused.
 /// The line a retry files and the `warn` of the breaker such a failure opens
 /// say it as their `error`: a transport failure by reqwest's kind and what
 /// `nest-rs-reqwest` reads of the causes beneath it, never the URL it was sent

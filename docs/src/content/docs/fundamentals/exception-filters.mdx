@@ -25,7 +25,7 @@ across the global, host and method scopes.
 ```rust title="nest_rs::core::ExceptionFilter"
 #[async_trait]
 pub trait ExceptionFilter: Layer {
-    /// The error it catches, found anywhere in the failure's source chain —
+    /// The error it catches, found in the failure's source chain as an edge searches it —
     /// `dyn Error + Send + Sync` for every one.
     type Exception: Catch + ?Sized;
 

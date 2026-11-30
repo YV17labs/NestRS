@@ -85,6 +85,8 @@ The worker says how long it chose, on the line that reports the failure:
 A failure can ask for longer. A `Problem` carrying `with_retry_after(30)` — the
 upstream's `429` or `503` passed on — holds the next attempt back at least that
 long, so the job does not spend its budget while the upstream is still refusing.
+Beneath a failure of a reqwest client's middlewares, [only a policy's refusal
+does](/fundamentals/calling-another-service/#the-error-of-a-call).
 The wait is the longer of the two, what it asks counts up to an hour and is
 stretched by up to a fifth — 30 to 36 seconds here, drawn from the job's id
 like the jitter — so the jobs one `429` refused together do not all come back at

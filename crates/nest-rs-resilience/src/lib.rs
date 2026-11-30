@@ -144,9 +144,9 @@ pub use policy::ResiliencePolicy;
 /// where it bounds the error by `ToProblem` — then a
 /// [`Problem`](nest_rs_core::Problem) in its chain, then, under the `reqwest`
 /// feature, the status of a reqwest error in it — reqwest's own, as its
-/// `error_for_status` makes one, or a `ReqwestError`, which
-/// `ReqwestError::for_status` builds keeping the `Retry-After` a `429` or a
-/// `503` asked, a wait reqwest's own drops. Beneath a failure of the
+/// `error_for_status` makes one, or a `nest_rs::reqwest::ReqwestError`, which
+/// its `for_status` builds keeping the `Retry-After` a `429` or a `503` asked,
+/// a wait reqwest's own drops. Beneath a failure of the
 /// client's middlewares only a policy's refusal is read: a status or a
 /// problem there may be another request's, a token fetch's. The error's own
 /// `ToProblem` says what its client is told, so one mapping every failure of

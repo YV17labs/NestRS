@@ -2711,6 +2711,12 @@ are.
   is read as any chain is, a class and the client's answer, where under the
   feature it is neither. The feature is what an app calling with reqwest
   already takes for `ReqwestError`.
+- **A fallback left unfiltered reads the class of the error its run ended on
+  once more**: the last attempt's judging read it, and `fall_back_by_class`
+  reads it again to choose, so the error's own `ToProblem` runs twice on that
+  path — one more class read on a call that failed, a `ToProblem` with a side
+  effect seeing two calls. Closing it is the run handing its last reading to
+  the fallback, a seam of the run's of its own.
 - **Beneath an `OpaqueCause` nothing is read**: an error hiding a status or a
   refusal there says no class, a failure.
 - **The error's own `ToProblem` decides first**, as the ask orders the

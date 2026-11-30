@@ -409,7 +409,9 @@ pub(crate) mod __private {
     /// answered — a client's middlewares' failure, a token fetch's `401` in it
     /// — so every search for what to answer reads beneath it only the link
     /// `beneath` hands on: a driver's crate submits one per type through
-    /// `inventory`, as it does a [`SafeLink`](crate::SafeLink).
+    /// `inventory`, as it does a [`SafeLink`](crate::SafeLink). A type has one
+    /// boundary: the first claiming a link decides, and no boot refuses a
+    /// second.
     pub struct AnswerBoundary {
         beneath: for<'e> fn(&'e (dyn Error + 'static)) -> Option<Option<&'e (dyn Error + 'static)>>,
     }

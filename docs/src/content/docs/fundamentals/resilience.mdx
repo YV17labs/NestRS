@@ -239,17 +239,15 @@ A call made with reqwest answers [`nest_rs::reqwest::ReqwestError`](/fundamental
 which hands its client a policy's refusal alone.
 
 A route, a resolver, a gateway's message or a tool then returns
-`ResilienceError<ReqwestError>` as it is; a domain error of your own names it as
-its `#[source]` and hands its problem on with `self.0.to_problem()`, so a refusal
-beneath keeps its mark. An error that is no `ToProblem` is
-answered by the `Problem` its chain carries, opaquely where it carries none: an
-upstream's answer that does not decode is the server's failure on every edge, its
-chain filed. Beneath a failure of the client's middlewares only a policy's refusal
-is answered: a token fetch's `401` there is the server's own failure, where your
-error holds it as its `#[source]`. `#[error(transparent)]` hides that boundary,
-and the `401` is answered as the client's own. A queue job refused by an open
-breaker or a reached rate limit waits at least the refusal's `Retry-After`, up to
-an hour ([how a job honours it](/queue/retries-and-failure/)).
+`ResilienceError<ReqwestError>` as it is; a domain error of your own names it as its
+`#[source]` and hands its problem on with `self.0.to_problem()`, so a refusal
+beneath keeps its mark. An error that is no `ToProblem` is answered by the `Problem`
+its chain carries, opaquely where it carries none: an upstream's answer that does
+not decode is the server's failure on every edge, its chain filed. Beneath a failure
+of the client's middlewares [a policy's refusal alone is
+answered](/fundamentals/calling-another-service/#the-error-of-a-call). A queue job
+refused by an open breaker or a reached rate limit waits at least the refusal's
+`Retry-After`, up to an hour ([how a job honours it](/queue/retries-and-failure/)).
 
 ## The circuit breaker
 

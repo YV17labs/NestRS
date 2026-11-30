@@ -2706,11 +2706,17 @@ are.
   a run by hand does.
 - **Without the `reqwest` feature a reqwest error's status is unread**: an
   app's own error holding reqwest's says no class, a failure. Nor is
-  reqwest-middleware's error a boundary there, its type unknown: what a
-  middleware's own failure holds beneath it — a token fetch's `401` `Problem` —
-  is read as any chain is, a class and the client's answer, where under the
-  feature it is neither. The feature is what an app calling with reqwest
+  reqwest-middleware's error a boundary where no crate links `nest-rs-reqwest`'s
+  `middleware` feature, which submits it — the umbrella's `reqwest` feature
+  and this crate's both do: what a middleware's own failure holds beneath it —
+  a token fetch's `401` `Problem` — is then read as any chain is, a class and
+  the client's answer. The feature is what an app calling with reqwest
   already takes for `ReqwestError`.
+- **A type has one boundary, the first a link meets deciding**:
+  `beneath_a_boundary` takes the first `AnswerBoundary` claiming a link, and,
+  unlike a `SafeLink`, no boot refuses two for one type. It is tier 2, and
+  `nest-rs-reqwest` submits the one there is; a second is a framework crate's
+  defect, held by review.
 - **A fallback left unfiltered reads the class of the error its run ended on
   once more**: the last attempt's judging read it, and `fall_back_by_class`
   reads it again to choose, so the error's own `ToProblem` runs twice on that

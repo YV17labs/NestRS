@@ -500,8 +500,8 @@ none, since a status there may be another request's, a token fetch's. Its
 and no word the dependency wrote, but for what a middleware's own sentence
 quotes: that sentence is told as the policy's lines tell one, each URL it writes
 whole cut to its origin, one written in parts said as it reads, as is what
-follows a whitespace, a double quote or an angle bracket a URL's path, query or
-fragment holds unencoded, and each status reqwest's sentence says by its code,
+follows a whitespace, a control character, a double quote or an angle bracket a
+URL's path, query or fragment holds unencoded, and each status reqwest's sentence says by its code,
 the phrase its `{:?}` quotes told `ReasonPhrase(..)`. It answers every edge
 opaquely through `ToProblem`, the server's own failure, but for a resilience
 policy's refusal its request met, whose `503` and `Retry-After` it hands on,

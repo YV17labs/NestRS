@@ -2542,8 +2542,9 @@ are.
   saying "read the class": a second way to say what a key says, and a
   deployment's value deciding what a call is.
 - **A wider table** — a `409`, a `425`, a `423` sent again: a conflict and a
-  lock are the dependency's answer, which its caller resolves; the six are the
-  middleware's, which the market's clients send again (`@nestjs/resilience`'s
+  lock are the dependency's answer, which its caller resolves; the six — with
+  what RFC 9110 has a client read as a server's error — are the middleware's,
+  which the market's clients send again (`@nestjs/resilience`'s
   default skips a client error but `408` and `429`).
 - **The `Retry-After` of every failing status** read by `for_status`: RFC 9110
   §10.2.3 and RFC 6585 §4 give it to a `503` and a `429`, as the middleware

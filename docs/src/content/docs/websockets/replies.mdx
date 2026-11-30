@@ -38,8 +38,8 @@ someone meant it to read:
   names a problem type of its own, `retryAfterSeconds` when it names a wait
   and `errors` when it carries a field map); `ServiceError` is one;
 - a `Problem` found in the chain answers in its own form — a pipe rejection
-  carries one — but beneath a failure of a reqwest client's middlewares,
-  where [a policy's refusal alone does](/fundamentals/calling-another-service/#the-error-of-a-call);
+  carries one — but beneath a failure of a reqwest client's middlewares under
+  the `reqwest` feature, where [a policy's refusal alone does](/fundamentals/calling-another-service/#the-error-of-a-call);
 - **anything else answers `"internal error"`** under `code: "INTERNAL"`, and
   its whole chain is filed once at `error` on `nest_rs::ws`. A decode failure a
   chain holds is one: an upstream's answer or a stored value that does not

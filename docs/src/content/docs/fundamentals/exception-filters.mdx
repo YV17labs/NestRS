@@ -186,8 +186,8 @@ impl ExceptionFilter for DomainErrorFilter {
 The `ToProblem` impl is what lets a route return `DomainError`; the problem
 it says is the **default** the filter replaces, here none. Drop the filter and
 the same handler answers the opaque `500` — `code: INTERNAL`, no `detail`.
-Beneath a failure of a reqwest client's middlewares a filter's type is not
-found: there [a policy's refusal alone is
+Under the `reqwest` feature, beneath a failure of a reqwest client's
+middlewares a filter's type is not found: there [a policy's refusal alone is
 read](/fundamentals/calling-another-service/#the-error-of-a-call).
 
 A filter reads the request it answers through the same view, `view.request()`

@@ -89,9 +89,9 @@ The wait is the longer of the two, what it asks counts up to an hour and is
 stretched by up to a fifth — 30 to 36 seconds here, drawn from the job's id
 like the jitter — so the jobs one `429` refused together do not all come back at
 the instant it named, and none comes back before it. The line adds
-`retry_after_asked_ms=30000` beside the wait it chose. Beneath a failure of a
-reqwest client's middlewares, [only a policy's refusal asks for
-longer](/fundamentals/calling-another-service/#the-error-of-a-call).
+`retry_after_asked_ms=30000` beside the wait it chose. Under the `reqwest`
+feature, beneath a failure of a reqwest client's middlewares, [only a policy's
+refusal asks for longer](/fundamentals/calling-another-service/#the-error-of-a-call).
 
 On Redis the next attempt waits off the stream, due on Redis's clock, until a
 running worker files it back — see [Delayed jobs](/queue/delivery/#delayed-jobs)
@@ -134,7 +134,8 @@ What decides, in order:
    `ToProblem` error — `Result<(), ServiceError>` — by the problem it says
    (`ServiceError::Conflict` is a `409`, so it dead-letters), and any other —
    an `anyhow::Error` above — by a `Problem` in its chain, beneath a failure
-   of a reqwest client's middlewares [a policy's refusal alone](/fundamentals/calling-another-service/#the-error-of-a-call).
+   of a reqwest client's middlewares under the `reqwest` feature [a policy's
+   refusal alone](/fundamentals/calling-another-service/#the-error-of-a-call).
 4. Anything else retries within the budget.
 
 A method returning `Result<(), ServiceError>` dead-letters a `NotFound`, a

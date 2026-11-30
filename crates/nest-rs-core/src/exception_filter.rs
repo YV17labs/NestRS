@@ -57,8 +57,9 @@ use crate::unit_context::UnitContext;
 pub trait ExceptionFilter: Layer {
     /// An error type found in the failure's source chain as every edge
     /// searches it — down to an opaque failure's cause and, beneath a reqwest
-    /// client's middlewares' failure, a policy's refusal alone — or
-    /// `dyn Error + Send + Sync` to catch every failure.
+    /// client's middlewares' failure under the umbrella's `reqwest` feature, a
+    /// policy's refusal alone — or `dyn Error + Send + Sync` to catch every
+    /// failure.
     type Exception: Catch + ?Sized;
 
     /// Answer `exception`, or decline it for the next filter.

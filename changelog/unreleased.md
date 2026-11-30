@@ -739,28 +739,31 @@ is, `RedisModule<Cache>`, spelled as the field injecting what it opens spells
 
 ### Security
 
-- **Beneath a failure of a reqwest client's middlewares, every reader of an
-  error's chain answers a resilience policy's refusal alone.** Core's chain
-  search, which every edge, the queue and `ResilienceError`'s `ToProblem` read,
-  walked past `reqwest_middleware::Error` into what a middleware's own failure
-  holds, so an app's error holding one as its `#[source]` answered a token
-  fetch's `401` as its client's own credentials refused, and a job failing on
-  it was dead-lettered at its first attempt. `nest-rs-reqwest` now declares
-  that error a boundary of core's readers, as it declares how it is said, bare
-  or held by an I/O error, as a reader over a body's stream holds it: beneath
-  it only a policy's refusal is answered, anything else being the server's
-  outbound failure, answered opaquely and retried.
-  `#[error(transparent)]` over the error hides it from every reader, the
-  boundary included. **Breaking** for a client branching on such a status,
-  which reads `500` `INTERNAL`, and for an alert on an edge's `error` lines or
-  its `5xx` rate: the edge files that request's chain once at `error`, as it
-  files any opaque failure, and a job's line says a retry where it said a dead
-  letter (upgrading, step 11). `nest_rs::core::Failure::find`, the search an
-  exception filter's `Exception` is found by and an interceptor or a layer
-  calls, holds the boundary too, so a type beneath that error — reqwest's own,
-  an I/O error, a `Problem` — is no longer found there, nor a filter catching
-  it reached, and a job no longer waits a `Retry-After` a middleware's own problem
-  asks, its queue's own backoff waited instead.
+- **Under the `reqwest` feature, beneath a failure of a reqwest client's
+  middlewares, every reader of an error's chain answers a resilience policy's
+  refusal alone.** Core's chain search, which every edge, the queue and
+  `ResilienceError`'s `ToProblem` read, walked past `reqwest_middleware::Error`
+  into what a middleware's own failure holds, so an app's error holding one as
+  its `#[source]` answered a token fetch's `401` as its client's own credentials
+  refused, and a job failing on it was dead-lettered at its first attempt.
+  `nest-rs-reqwest` now declares that error a boundary of core's readers, as it
+  declares how it is said, bare or held by an I/O error, as a reader over a
+  body's stream holds it: beneath it only a policy's refusal is answered,
+  anything else being the server's outbound failure, answered opaquely and
+  retried. The boundary is declared under `nest-rs-reqwest`'s `middleware`
+  feature, which the `reqwest` feature turns on: without it no crate names the
+  error, and a chain is read beneath it as before. `#[error(transparent)]` over
+  the error hides it from every reader, the boundary included. **Breaking** for
+  a client branching on such a status, which reads `500` `INTERNAL`, and for an
+  alert on an edge's `error` lines or its `5xx` rate: the edge files that
+  request's chain once at `error`, as it files any opaque failure, and a job's
+  line says a retry where it said a dead letter (upgrading, step 11).
+  `nest_rs::core::Failure::find`, the search an exception filter's `Exception`
+  is found by and an interceptor or a layer calls, holds the boundary too, so a
+  type beneath that error — reqwest's own, an I/O error, a `Problem` — is no
+  longer found there, nor a filter catching it reached, and a job no longer
+  waits a `Retry-After` a middleware's own problem asks, its queue's own backoff
+  waited instead.
 
 - **rustls says nothing on a line.** Its default `logging` feature, which the
   workspace's requirement turned on for every crate taking rustls or

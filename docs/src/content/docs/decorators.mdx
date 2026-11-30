@@ -183,7 +183,7 @@ payload, a WS message and a tool's arguments all take them, from one path:
 
 | Decorator | Goes on | Summary | Read more |
 |---|---|---|---|
-| `#[resilient]` | method | Runs an `async fn`'s body under the policy a field holds: once, or `idempotent` again after a timeout or an `Err` that `retry_if` takes, or with no `retry_if` one whose class is the dependency failing. Keys: `timeout`, and beside `idempotent` `retries`, `retry_if` and `retry_ok_if`, in place of the policy's or to say which answer is sent again; `record_if` for which `Err` is a failure in the breaker, in place of its class; `fallback` and `fallback_if` for the method answering in place of the error a run ends on; `cancel` for the attempt's `CancellationToken` in the body | [Resilience](/fundamentals/resilience/), [Failures and fallbacks](/fundamentals/failures-and-fallbacks/) |
+| `#[resilient]` | method | Runs an `async fn`'s body under the policy a field holds: once, or `idempotent` again after a timeout or an `Err` that `retry_if` takes, or with no `retry_if` one whose class is the dependency failing or that says none. Keys: `timeout`, and beside `idempotent` `retries`, `retry_if` and `retry_ok_if`, in place of the policy's or to say which answer is sent again; `record_if` for which `Err` is a failure in the breaker, in place of its class; `fallback` and `fallback_if` for the method answering in place of the error a run ends on; `cancel` for the attempt's `CancellationToken` in the body | [Resilience](/fundamentals/resilience/), [Failures and fallbacks](/fundamentals/failures-and-fallbacks/) |
 
 ## Config
 

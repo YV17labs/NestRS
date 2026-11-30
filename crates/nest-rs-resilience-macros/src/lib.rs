@@ -75,7 +75,7 @@ mod testing;
 /// - `retry_if = F` — which `Err` is sent again: a `Fn(&E) -> bool`, a
 ///   function's path or a closure, asked of each `Err` an attempt answers,
 ///   whatever its class. Left out, an `Err` whose class is the dependency
-///   failing is. An `Err` it refuses ends the run and is the method's answer.
+///   failing is, and one that says no class. An `Err` it refuses ends the run and is the method's answer.
 ///   Beside `idempotent` alone.
 /// - `retry_ok_if = F` — which `Ok` is sent again: a `Fn(&T) -> bool`, for a
 ///   dependency answering "not ready yet" as a success. Left out, none is. Once
@@ -83,7 +83,8 @@ mod testing;
 ///   `idempotent` alone.
 /// - `record_if = F` — which `Err` counts as a failure in the circuit breaker:
 ///   a `Fn(&E) -> bool`, whatever its class. Left out, an `Err` whose class is
-///   the dependency failing does, and one whose class is its answer counts as
+///   the dependency failing does, and one that says no class; one whose class
+///   is its answer counts as
 ///   one `record_if` refuses. An `Err` it refuses is the dependency's
 ///   answer — a declined card, a missing record — and counts in neither
 ///   direction, no failure and no success either: a closed breaker's
@@ -93,7 +94,7 @@ mod testing;
 ///   call at a time, until an `Ok` or a counted `Err`. It says nothing of the
 ///   retry, which is `retry_if`'s: an `Err` counted for no failure is still
 ///   sent again by an `idempotent` method whose `retry_if` takes it or, that
-///   key left out, whose class is the dependency failing. Run once
+///   key left out, whose class is the dependency failing or says none. Run once
 ///   under a predicate naming an argument — read by its tokens, a macro's
 ///   arguments and a format string's captures included — the one attempt
 ///   borrows each argument its body only reads, so the predicate reads it

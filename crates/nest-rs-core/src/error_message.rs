@@ -91,7 +91,9 @@ fn said(link: &(dyn Error + 'static), redactions: &Redactions) -> (String, bool)
 /// a `Box` of it, which an error naming its source behind one hands out, and
 /// an `Arc<dyn Error>` holding any of those, `Send` and `Sync` or not — and
 /// where it is an I/O error holding one, which displays the error it holds
-/// whole. A sayer names its type in its signature and downcasts nothing.
+/// whole. A sayer of `Problem` says a policy's refusal too, whose link is the
+/// problem marked, read as the problem it holds. A sayer names its type in its
+/// signature and downcasts nothing.
 ///
 /// **A type has one sayer.** Two functions claiming one type refuse the boot,
 /// naming the type and both ([`ContestedSafeLinkError`]): which of two would
@@ -333,7 +335,9 @@ pub(crate) mod __private {
     /// [`SafeLink`](crate::SafeLink) of its own claims — a sayer the causes
     /// beneath its error: `std` makes each of those pointers an error
     /// displaying the one it holds, so an error naming its source behind one
-    /// hands out the pointer, which a downcast to `T` misses.
+    /// hands out the pointer, which a downcast to `T` misses. A `Problem` is
+    /// also read off a [`MarkedProblem`](crate::__private::MarkedProblem), the
+    /// link a policy's refusal hands on, as the problem it holds.
     pub fn link_as<'e, T: Error + 'static>(link: &'e (dyn Error + 'static)) -> Option<&'e T> {
         super::read_as(super::pointed(link))
     }

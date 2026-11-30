@@ -152,9 +152,9 @@ stands in for an error is the `Result` it answers. Generic over its error, it
 reads an `Err`'s class off its chain alone, never off the error's own
 `ToProblem`: decorate the method, or carry a `Problem` in the chain, for that
 class to count ([what counts as a failure](/fundamentals/failures-and-fallbacks/#what-counts-as-a-failure)).
-That `Problem` is also what every edge answers the client and what a job reads,
-so an outbound failure the client must not read is a `ReqwestError`, or a
-decorated method's error whose own `ToProblem` answers `None`.
+That `Problem` is also what every edge answers the client and what a job reads.
+A status the client must not read is carried by a `ReqwestError`: its class is
+read off the status it keeps, and it answers every edge opaquely.
 
 ### The keys
 

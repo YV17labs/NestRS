@@ -2744,7 +2744,9 @@ figures below main's the layout's, no gain this entry claims. Under a fallback,
 `judged/bare/ok_under_fallback` 52.3 → 51.4 and
 `judged/breaker/ok_under_fallback` 63.0 → 62.4. A call failing pays its class
 read, the boundary's at each link included, `judged/bare/err_by_default` 47.1
-→ 74.2, and written keys read none, `judged/bare/err_by_keys` 46.3 → 44.0. A
+→ 74.2, and written keys read none where they send the `Err` once,
+`judged/bare/err_by_keys` 46.3 → 44.0 — one a written `retry_if` sends again
+reads its wait (above). A
 refusal costs a few nanoseconds more where it costs any:
 `refused/run/no_subscription` 59.2 → 61.3, `contended/refused` 100.1 → 103.0,
 `refused/resilient/no_subscription` 62.5 → 60.6, and `refused/run/subscription`

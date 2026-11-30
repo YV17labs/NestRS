@@ -186,7 +186,12 @@ app on Redis reads step 9 too, and one calling through reqwest-middleware steps
     fetch's `401` — is the server's outbound failure, answered opaquely, and a
     job failing on it is retried, where the published release answered it as
     the client's own and dead-lettered the job. This step changes behaviour
-    alone: a client branching on that status reads `500` `INTERNAL`. An error
+    alone: a client branching on that status reads `500` `INTERNAL`; the edge
+    files that request's chain once at `error` on its target, as it files any
+    opaque failure, where the published release filed nothing, and the unit's
+    line says it failed, a `500` on HTTP; a job's line says it is retried where
+    it said it was dead-lettered. An alert on an edge's `error` lines or its `5xx` rate counts
+    those requests. An error
     holding reqwest-middleware's behind `#[error(transparent)]` hides it from
     every reader and still answers that problem: hold it as the `#[source]`.
 
@@ -229,7 +234,8 @@ app on Redis reads step 9 too, and one calling through reqwest-middleware steps
   phrase.
 - **A client branching on a token fetch's `401`** that a reqwest middleware's
   own failure held reads `500` `INTERNAL`, and a job dead-lettered on it is
-  retried on its backoff.
+  retried on its backoff; an alert on an edge's `error` lines counts each such
+  request, its chain filed there as any opaque failure's is.
 
 ## Reference
 

@@ -103,7 +103,8 @@ pub enum ResilienceError<E> {
     /// answer that did not decode is the server's failure on every edge, its
     /// chain filed. Beneath a failure of the client's middlewares, a boundary
     /// every reader of a chain holds under the umbrella's `reqwest` feature, a
-    /// policy's refusal alone is answered.
+    /// policy's refusal alone is answered, where the error holds that failure
+    /// as a link of its chain: `#[error(transparent)]` hides it.
     Failed(E),
     /// The policy answered in place of the call: its last attempt given up at
     /// its bound, or the call refused unsent. Passed on in the `Err` of a

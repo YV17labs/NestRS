@@ -36,8 +36,8 @@ policy's refusal is read: a status or a problem there may be a token fetch's.
 
 | The `Err` carries | In the breaker | Sent again when `idempotent` | A fallback left unfiltered |
 |---|---|---|---|
-| `408`, `429`, `500`, `502`, `503` or `504`, or a status past `599`, which RFC 9110 has a client read as a server's error | a failure | yes | answers |
-| any other status — a revoked key's `401`, a `501`, a proxy's `52x` — the dependency's answer | neither | no | does not answer |
+| `408`, `429`, `500`, `502`, `503` or `504`, or what RFC 9110 has a client read as a server's error: a `5xx` no registry names — a proxy's `52x` — and a status past `599` | a failure | yes | answers |
+| any other status — a revoked key's `401`, a `501`, a `507` — the dependency's answer | neither | no | does not answer |
 | no class | a failure | yes | answers |
 | another policy's refusal unsent, made before that policy's run sent anything — the method's own client's included, but [one for its middlewares' order](/fundamentals/resilience-middleware/#what-it-sends-again) | neither | no | answers |
 
@@ -114,24 +114,23 @@ unsent and every failure of the call, never the dependency's own answer. It runs
 once the run is over, under no policy: no timeout, no retry, counted in no
 breaker. `ResilienceError::Unsettled` never reaches it.
 
-Every attempt lends the arguments the fallback is then handed (one under a
-`#[cfg]` is handed under that condition, the fallback declaring it under the
-same), so the method binds each to a plain name, none `mut`, takes no `&mut`,
-and clones what an attempt consumes, which rustc answers with `E0382` at the
-fallback's name. A handler naming its extractor whole, `id: Path<u32>`, takes it
-apart in its body; one binding it by a pattern, `Path(id): Path<u32>`, is
-refused, a pattern binding `mut` included, in one error. A fallback is called as
-a method, so it takes `&self` or `self: &Arc<Self>`; its type parameters are
-fixed by its arguments and its answer, one they leave open being rustc's
-`E0283`, and a `fallback` written with type arguments or as a call is refused
-saying to name the method alone. An argument the method hands on is read, so one
-named with a leading `_` is `clippy::used_underscore_binding`'s at the key: drop
-the underscore. A fallback taking other arguments is rustc's `E0308` at the key
-or `E0061` at the fallback's name, one naming no method of `Self`, a function of
-`Self` taking no `self` included, is its `E0599`, and one naming the method it
-answers for is refused. The fallback is always a method, whose signature is
-checked against the decorated one's: a closure or a free function answers
-through a method that calls it.
+Every attempt lends the arguments the fallback is then handed (one under a `#[cfg]`
+is handed under that condition, the fallback declaring it under the same), so the
+method binds each to a plain name, none `mut`, takes no `&mut`, and clones what an
+attempt consumes, which rustc answers with `E0382` at the fallback's name. A handler
+naming its extractor whole, `id: Path<u32>`, takes it apart in its body; one binding
+it by a pattern, `Path(id): Path<u32>`, is refused, a pattern binding `mut`
+included, in one error. A fallback is called as a method, so it takes `&self` or
+`self: &Arc<Self>`; its type parameters are fixed by its arguments and its answer,
+one they leave open being rustc's `E0283`, and a `fallback` written with type
+arguments or as a call is refused saying to name the method alone. An argument the
+method hands on is read, so one named with a leading `_` is
+`clippy::used_underscore_binding`'s at the key: drop the underscore. A fallback
+taking other arguments is rustc's `E0308` at the key or `E0061` at the fallback's
+name, one naming no method of `Self`, a function of `Self` taking no `self`
+included, is its `E0599`, and one naming the method it answers for is refused. The
+fallback is always a method, whose signature is checked against the decorated one's:
+a closure or a free function answers through a method that calls it.
 
 ## A unit's transaction
 
@@ -226,8 +225,9 @@ a bulkhead of one with a wait, pages failing in turn are the import's one failur
   answers for the unit where no rollback is sent: outside a transaction, or after
   an attempt that sent no statement.
 - **A refusal unsent is read by its mark**: passed on after an attempt failed, it
-  counts nowhere around the method, whose breaker counted the failure; a retry its
-  policy refuses fails around it, even after attempts that only passed refusals on.
+  counts nowhere around the method, whose breaker counted the failure, and after a
+  call the body made itself failed, nowhere at all; a retry its policy refuses fails
+  around it, even after attempts that only passed refusals on.
 - **A class its type or its chain hides says nothing**, a failure. A `ToProblem`
   mapping every failure to one status classes them alike; one handing its cause's
   problem on leaves the class beneath. A call run by hand, and a method generic over

@@ -81,8 +81,9 @@ use crate::run::{Run, Running};
 /// anywhere in it, read before any status — none beneath a failure of the
 /// client's middlewares but a policy's refusal, a status there being maybe
 /// another request's. A status a retry may
-/// cure — `408`, `429`, `500`, `502`, `503`, `504`, and one past `599`, which
-/// RFC 9110 has a client read as a server's error — and an `Err` saying no
+/// cure — `408`, `429`, `500`, `502`, `503`, `504`, and what RFC 9110 has a
+/// client read as a server's error, a `5xx` no registry names and one past
+/// `599` — and an `Err` saying no
 /// class are the dependency failing, counted in the breaker and sent again when
 /// the call is idempotent; any other status is the dependency's answer, counted
 /// in neither direction and sent once; another policy's refusal unsent in the

@@ -51,8 +51,8 @@ const IDEMPOTENCY_KEY: HeaderName = HeaderName::from_static("idempotency-key");
 /// What is sent again is a failure below it — a transport's, or a
 /// middleware's own, whatever status or problem it holds, which may be another
 /// request's, a token fetch's — a timeout, or a `408`, `429`, `500`, `502`,
-/// `503` or `504` or a status past `599`, which RFC 9110 has a client read as a
-/// server's error, read off the answer's head, and each counts as a failure in
+/// `503` or `504` or what RFC 9110 has a client read as a server's error, a
+/// `5xx` no registry names and a status past `599`, read off the answer's head, and each counts as a failure in
 /// the breaker; any other answer is the dependency's answer: the one table a
 /// `#[resilient]` method leaving its keys out reads an `Err` by. A refusal
 /// unsent of a policy below it — another `ResilienceMiddleware`, a call of
@@ -313,10 +313,10 @@ fn covered(response: Response, held: Held) -> Response {
 )]
 pub(crate) struct TracedOutside;
 
-/// The statuses a retry may cure fail — the six, and every status past `599`
-/// — after the wait a `429` or a `503` asks, and any other answer is the
-/// dependency's: the one table a key left
-/// out reads an `Err` by ([`class::transient`]). A request's own failure is
+/// The statuses a retry may cure fail — the six, a `5xx` no registry names and
+/// every status past `599` — after the wait a `429` or a `503` asks, and any
+/// other answer is the dependency's: the one table a key left out reads an
+/// `Err` by ([`class::transient`]). A request's own failure is
 /// read as a key left out reads an `Err` ([`class::read`]): a transport's and
 /// a middleware's fail, whatever status or problem the latter holds, and a
 /// refusal unsent a policy below made counts in neither direction. What each
@@ -377,6 +377,7 @@ mod tests {
             (StatusCode::BAD_GATEWAY, false),
             (StatusCode::SERVICE_UNAVAILABLE, true),
             (StatusCode::GATEWAY_TIMEOUT, false),
+            (past(521), false),
             (past(600), false),
             (past(999), false),
         ] {

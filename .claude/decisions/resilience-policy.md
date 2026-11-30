@@ -2334,7 +2334,10 @@ are.
   past `599`, which RFC 9110 §15 calls invalid and has a client process as a
   server's error — read as the dependency's answer, a dependency answering
   `999` to every call held the breaker shut, refused by the twenty-fifth review
-  (security decided it); any other status is
+  (security decided it) — and so is a `5xx` no registry names, which the same
+  section has a client read as its class's `500` — read as an answer, a proxy
+  answering `521` while the origin behind it is down held the breaker shut,
+  refused by the forty-third review; any other status is
   its answer: counted in neither direction, sent once, no fallback in its place;
   an `Err` saying no class is a failure, the net nothing unread slips through. A
   timeout and a panic are unchanged; the error's own `ToProblem` that panics
@@ -2574,8 +2577,8 @@ are.
   lose the `Retry-After` the dependency asked, which its chain still carries;
   the first wait said is waited, a sub-call's past the ceiling ending the run
   as a dependency's would.
-- **The middleware counting a status outside the six and below `600` in
-  neither direction**, as a decorated method counts it: a probe answered `404` would hand its turn
+- **The middleware counting a status outside the table — a registered one but
+  the six — in neither direction**, as a decorated method counts it: a probe answered `404` would hand its turn
   on, so a dependency answering its probes `4xx` would hold a half-open breaker
   one call at a time, every other request refused, and the middleware has no
   `Ok(None)` to say an answer is one. Liveness decided it; the window a burst
@@ -2603,9 +2606,9 @@ are.
 
 | The reference | Here | Differs by |
 |---|---|---|
-| `retry.retryIf(error, attempt)` | `retry_if = F`, `F: Fn(&E) -> bool` | left out, the class the `Err` carries: one of `408`, `429`, `500`, `502`, `503`, `504`, a status past `599`, or no class, is sent again — where the reference skips an `HttpException` under `500` and any error carrying a 4xx but `408` and `429`, so here a `501` or a `505` is the dependency's answer, an `HttpException` carrying a `408` or a `429` it skips is sent again, and an `Err` saying no class a failure; written, it decides alone; an inner policy's refusal unsent is not sent again, as there, and its `TimedOut` is, as there; no attempt number |
+| `retry.retryIf(error, attempt)` | `retry_if = F`, `F: Fn(&E) -> bool` | left out, the class the `Err` carries: one of `408`, `429`, `500`, `502`, `503`, `504`, a `5xx` no registry names, a status past `599`, or no class, is sent again — where the reference skips an `HttpException` under `500` and any error carrying a 4xx but `408` and `429`, so here a `501` or a `505` is the dependency's answer, an `HttpException` carrying a `408` or a `429` it skips is sent again, and an `Err` saying no class a failure; written, it decides alone; an inner policy's refusal unsent is not sent again, as there, and its `TimedOut` is, as there; no attempt number |
 | `recordIf(error)` | `record_if = F`, `F: Fn(&E) -> bool` | left out, the same class decides: an answer and an inner refusal unsent are counted in neither direction, as the reference never records an inner rejection; an inner timeout is recorded, as there |
-| `isClientError()` as the default filter | the class an `Err` carries, read off its own `ToProblem`, a `Problem` in its chain or a reqwest error's status, the statuses the middleware sends again — the six and any past `599` — being failures | an `Err` saying no class is a failure here, where the reference reads a status alone; a run by hand reads its error's chain alone |
+| `isClientError()` as the default filter | the class an `Err` carries, read off its own `ToProblem`, a `Problem` in its chain or a reqwest error's status, the statuses the middleware sends again — the six, a `5xx` no registry names and any past `599` — being failures | an `Err` saying no class is a failure here, where the reference reads a status alone; a run by hand reads its error's chain alone |
 | `@Fallback(method \| fn, { handleIf })` | `fallback = method`, `fallback_if = F` | default: every error but the dependency's answer, the policy's refusals and an inner one included; the reference skips a client error alone, so a `501` or a `505` it answers is the dependency's answer here, and an `HttpException` carrying a `408` or a `429` it skips is answered here |
 
 **That table**, four rows added, each held by run.rs:
@@ -2647,10 +2650,11 @@ are.
   job as any chain's problem does; no reader can see past the wrapper. A
   method calling with reqwest answers `ReqwestError`, an app's error naming it
   as its `#[source]`.
-- **A status past `599` is a failure, where the ask named the six alone**:
-  RFC 9110 §15 has a client read one as a server's error (above), so the
-  default sends it again and counts it, the middleware too. Security decided
-  it.
+- **A status past `599`, and a `5xx` no registry names, is a failure, where
+  the ask named the six alone**: RFC 9110 §15 has a client read the one as a
+  server's error and the other as its class's `500` (above), so the default
+  sends each again and counts it, the middleware too. Security decided it,
+  the RFC followed.
 - **A method answering reqwest-middleware's error reads no status beneath it**:
   `error_for_status()?` converts the app's own status error into its
   `Reqwest` variant, where a middleware's own request's lands too, so a `404`
@@ -2674,13 +2678,14 @@ are.
   A poll its own rate limit refuses so counts a failure around it, which an
   idempotent policy there sends again after the refusal's wait. Closing it is a
   class read of every attempt sent again.
-- **A refusal unsent a middleware below hands on is read as nothing sent,
-  whatever that middleware sent first**: one that sent the request, met an
-  answer, then called through a client of another policy that refused unsent —
-  a failover to a second region whose breaker is open — passes that mark on,
-  so the first answer counts in neither direction and is not sent again, by
-  the middleware or a method calling through it. Closing it is a refusal
-  saying whether anything below sent the request, which no policy can know.
+- **A refusal unsent an `Err` hands on is read as nothing sent, whatever its
+  attempt sent first**: a body that called its dependency, met its failure,
+  then fell back to a call of another policy that refused unsent — a mirror
+  whose breaker is open — passes that mark on, and so does a middleware below
+  doing the same, a failover to a second region; the first failure counts in
+  neither direction, is not sent again, and the policy files nothing of it.
+  Closing it is a refusal saying whether anything before it in the attempt sent
+  the request, which no policy can know.
 - **The wait `for_status` keeps is a policy's alone**: no `Problem` holds it,
   since every edge would answer one, so a queue job failing with a
   `ReqwestError` waits its queue's own backoff, never the dependency's
@@ -2693,8 +2698,8 @@ are.
   before this entry: the middleware files nothing of its refusal, which is its
   caller's error. Closing it is a line the middleware files at its first
   refusal, a capability of its own.
-- **The middleware counts a status outside the six and below `600` as a
-  success**, as before it:
+- **The middleware counts a status outside the table — a registered one but
+  the six — as a success**, as before it:
   a burst of a client's requests a dependency answers `404` fills its window,
   holding the breaker closed against the failures it counts, where a decorated
   method counts that answer in neither direction.
@@ -2705,10 +2710,9 @@ are.
   sentence says with its phrase, where nothing is said: the phrase may end
   anywhere. A URL written in parts, with no `://` — `url::Url`'s `Debug`,
   which reqwest's `Request` prints beside its headers — is such a value.
-- **A status outside the six and below `600` is the dependency's answer, an
-  outage it says included**: a `401` or a `403` every call meets once the app's own key is
-  revoked, a `501`, a `505`, a `507`, and a proxy's own `520` to `524` while the
-  origin behind it is down — counted nowhere, sent once and answered by no
+- **A registered status outside the six is the dependency's answer, an outage
+  it says included**: a `401` or a `403` every call meets once the app's own key is
+  revoked, a `501`, a `505`, a `507` — counted nowhere, sent once and answered by no
   unfiltered fallback, so such an outage opens no breaker and the policy files
   no line of it, each edge's line saying its call alone. The six are the
   middleware's and the market's (above); a method whose dependency answers so
@@ -2778,7 +2782,7 @@ refusal costs a few nanoseconds more where it costs any:
 73.0 → 72.6.
 
 Each test below was seen failing under the one mutation of the code it holds
-(seventy-nine, run one at a time, a probe typed early refused by the hygiene
+(eighty, run one at a time, a probe typed early refused by the hygiene
 witnesses' `E0277`, and the `#[resilient]` example's doctest seen failing under
 an answer counted as a failure): a mutation removing the explicit stop at an
 `OpaqueCause` failed nothing, the cause beneath it being handed out said, so the

@@ -24,20 +24,21 @@
 //! method's type tells it, then a [`Problem`](nest_rs_core::Problem) in its
 //! chain, then, under the `reqwest` feature, a reqwest error's status, none
 //! beneath a failure of the client's middlewares: one of the six statuses a
-//! retry may cure — `408`, `429`, `500`, `502`, `503`, `504` — or a status
-//! past `599`, which RFC 9110 has a client read as a server's error, is its
-//! dependency failing, counted in the breaker and sent again when the call is
-//! idempotent, and so is an `Err` saying no class at all; any other status is
-//! the dependency's answer, counted in neither direction, sent once and
-//! answered as it is; and a refusal unsent of another policy that error carries
-//! sent the dependency nothing, counted nowhere and sent once. A method's keys
+//! retry may cure — `408`, `429`, `500`, `502`, `503`, `504` — or a status RFC
+//! 9110 has a client read as a server's error — a `5xx` no registry names, as
+//! its class's `500`, and one past `599` — is its dependency failing, counted
+//! in the breaker and sent again when the call is idempotent, and so is an
+//! `Err` saying no class at all; any other status is the dependency's answer,
+//! counted in neither direction, sent once and answered as it is; and a refusal
+//! unsent of another policy that error carries sent the dependency nothing,
+//! counted nowhere and sent once. A method's keys
 //! say otherwise, each on its own axis: `retry_if` says which `Err` is sent
 //! again and `retry_ok_if` which `Ok`, and `record_if` which `Err` is a failure
 //! in the breaker, one it refuses counting there as neither a failure nor a
 //! success; and `fallback` names the method answering in place of the error a
 //! run ends on — the call's own, or the policy's refusal — `fallback_if`
 //! saying which, and with it left out every error but the dependency's
-//! answer. A refusal — a timeout, an
+//! answer and an unsettled savepoint. A refusal — a timeout, an
 //! open breaker, a full bulkhead, a reached rate limit — is a
 //! [`ResilienceError`] every edge answers `503`, an open breaker's and a
 //! reached rate limit's with the `Retry-After` each knows. A breaker's state is
@@ -152,8 +153,9 @@ pub use policy::ResiliencePolicy;
 /// `ToProblem` says what its client is told, so one mapping every failure of
 /// its dependency to one status classes them all alike; handing its cause's
 /// problem on leaves the class to the status beneath. A status a retry may cure
-/// (`408`, `429`, `500`, `502`, `503`, `504`, and one past `599`, which RFC 9110
-/// has a client read as a server's error) is the dependency failing: a
+/// (`408`, `429`, `500`, `502`, `503`, `504`, and what RFC 9110 has a client
+/// read as a server's error, a `5xx` no registry names and one past `599`) is
+/// the dependency failing: a
 /// failure in the breaker, sent again when the method is idempotent, after the
 /// wait asked. Any other status is the dependency's answer: counted in neither
 /// direction, sent once, and answered as it is, no fallback in its place. A

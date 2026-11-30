@@ -47,8 +47,9 @@ It sends again only a request its method declares idempotent (`GET`, `HEAD`,
 `Idempotency-Key`, and only when its body can be sent twice.
 
 A transport error, a timeout, and a `408`, `429`, `500`, `502`, `503` or `504` are
-attempted again and count in the breaker, and so is a status past `599`, which RFC
-9110 has a client read as a server's error. Any other answer is the dependency's, a
+attempted again and count in the breaker, and so is what RFC 9110 has a client read
+as a server's error: a `5xx` no registry names — a proxy's `52x` — as its class's
+`500`, and a status past `599`. Any other answer is the dependency's, a
 success, so a burst of requests it answers `404` fills the window against the
 failures it counts. A decorated method leaving its keys out reads an `Err` by this
 one table

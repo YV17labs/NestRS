@@ -123,9 +123,10 @@ the failures of every caller. ([Resilience](https://nestrs.dev/fundamentals/resi
   `ReqwestError` made of one — only a policy's refusal is read: a status
   or a problem there may be another request's, a token fetch's, and says no
   class. One of the six statuses a retry may cure — `408`,
-  `429`, `500`, `502`, `503`, `504` — is the dependency failing, and so is a
-  status past `599`, which RFC 9110 calls invalid and has a client read as a
-  server's error: counted in the breaker and, under `idempotent`, sent again
+  `429`, `500`, `502`, `503`, `504` — is the dependency failing, and so is what
+  RFC 9110 has a client read as a server's error: a `5xx` no registry names —
+  a proxy's `52x` — as its class's `500`, and a status past `599`, which it
+  calls invalid: counted in the breaker and, under `idempotent`, sent again
   after the wait asked. Any other
   status is the dependency's answer: counted in neither direction, sent once,
   no fallback in its place — a burst of requests for missing pages opens no
@@ -369,7 +370,7 @@ the failures of every caller. ([Resilience](https://nestrs.dev/fundamentals/resi
   reqwest client under a policy: it sends again what its method (RFC 9110
   §9.2.2's, and `QUERY`) or an `Idempotency-Key` declares idempotent, its body
   one that can be sent twice, on a transport error, a timeout, a `408`, `429`,
-  `500`, `502`, `503` or `504` and a status past `599` — the one table a key left out reads an
+  `500`, `502`, `503` or `504`, a `5xx` no registry names and a status past `599` — the one table a key left out reads an
   `Err` by, any other answer the dependency's, a success — honouring a
   `Retry-After` up to the backoff's ceiling, in seconds or as an HTTP-date; an
   `Err` a middleware below answers is a failure — a transport's, or a

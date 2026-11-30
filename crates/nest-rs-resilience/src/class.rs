@@ -16,9 +16,10 @@
 //! be another request's, a token fetch's, and says no class. A policy's refusal
 //! unsent anywhere in that chain is read before any status: the `503` its error
 //! hands on above it, through a `ToProblem` or beneath it, is that refusal's,
-//! never the dependency's. An `Err` saying nothing has no class, and a key left
-//! out counts it a failure — a client's refusal of a request for its
-//! middlewares' order among them.
+//! never the dependency's — even where the attempt's body met its dependency's
+//! failure before passing such a refusal on, a limit the decision names. An
+//! `Err` saying nothing has no class, and a key left out counts it a failure —
+//! a client's refusal of a request for its middlewares' order among them.
 
 use std::error::Error;
 use std::time::Duration;
@@ -73,11 +74,13 @@ impl Reading {
 }
 
 /// Whether an answer of `status` failed in a way a retry may cure — `408`,
-/// `429`, `500`, `502`, `503` or `504`, and a status past `599`, which RFC 9110
-/// §15 calls invalid and has a client process as a server's error; any other
-/// status is the dependency's answer.
+/// `429`, `500`, `502`, `503` or `504`, and what RFC 9110 §15 has a client read
+/// as a server's error: a `5xx` no registry names, as its class's `500`, and a
+/// status past `599`, which it calls invalid; any other status is the
+/// dependency's answer.
 pub(crate) const fn transient(status: u16) -> bool {
-    matches!(status, 408 | 429 | 500 | 502 | 503 | 504 | 600..)
+    // `509` and `512` to `599` are the `5xx` IANA's registry leaves unassigned.
+    matches!(status, 408 | 429 | 500 | 502 | 503 | 504 | 509 | 512..)
 }
 
 /// The class `status` says.
@@ -232,13 +235,25 @@ mod tests {
         )
     }
 
-    /// The table is the six statuses a retry may cure, and every status past
-    /// `599`, read as a server's error as RFC 9110 has a client read one.
+    /// The table is the six statuses a retry may cure, and what RFC 9110 has a
+    /// client read as a server's error: a `5xx` no registry names, as its
+    /// class's `500`, and every status past `599`. A `5xx` the registry names
+    /// keeps its meaning.
     #[test]
-    fn a_retry_may_cure_408_429_500_502_503_and_504_alone() {
+    fn a_retry_may_cure_the_six_and_what_rfc_9110_reads_as_a_servers_error() {
         let cured: Vec<u16> = (100..=599).filter(|&status| transient(status)).collect();
-        assert_eq!(cured, [408, 429, 500, 502, 503, 504]);
+        let unassigned = std::iter::once(509).chain(512..=599);
+        let table: Vec<u16> = [408, 429, 500, 502, 503, 504]
+            .into_iter()
+            .chain(unassigned)
+            .collect();
+        assert_eq!(cured, table);
         assert!((600..=999).all(transient));
+        assert!(
+            ![501, 505, 506, 507, 508, 510, 511]
+                .into_iter()
+                .any(transient)
+        );
     }
 
     /// An `Err` saying nothing has no class, and stays a failure; an answer

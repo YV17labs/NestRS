@@ -169,7 +169,7 @@ answer.
 | `retry_ok_if = F` | `Fn(&T) -> bool` | `idempotent` | which `Ok` is sent again |
 | `record_if = F` | `Fn(&E) -> bool` | | which `Err` is a failure in the breaker; left out, the class it carries says |
 | `fallback = method` | a method of `Self`, named alone | | what answers in place of the error a run ends on |
-| `fallback_if = F` | `Fn(&ResilienceError<E>) -> bool` | `fallback` | which errors the fallback answers for; left out, every one but the dependency's own answer |
+| `fallback_if = F` | `Fn(&ResilienceError<E>) -> bool` | `fallback` | which errors the fallback answers for; left out, every one but the dependency's own answer and an unsettled savepoint |
 | `cancel = token` | a name | | the local under which the body reads its attempt's token |
 
 A key written without the one it needs is refused naming it. The list's first

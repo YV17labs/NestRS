@@ -64,7 +64,8 @@ occurrence for as long as the breaker stays open, so an alert on it fires once
 per occurrence through the dependency's outage. A tick that should answer for
 the dependency instead names a `fallback` on its `#[resilient]`: an occurrence
 it answers for is then reported `ok`, and `fallback_if` chooses which errors it
-answers for — left out, every one but the dependency's own answer.
+answers for — left out, every one but the dependency's own answer and an
+unsettled savepoint.
 
 ## At shutdown
 

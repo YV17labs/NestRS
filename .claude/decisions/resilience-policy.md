@@ -2763,23 +2763,23 @@ are.
 
 **Measured**, release, `benches/policy.rs` unchanged, A/B in the dev container
 — the code before this entry (`27503064e`) against this entry as committed
-(`40605a12f`), nothing else running — three runs each, alternated, nanoseconds
-per call as the median of the runs' medians, so a run an outside load slowed
-moves no figure: one of main's was, and passes of two runs each, one run in
-each slowed so, `token/new`'s included, are not quoted. A call that answers is
-no slower: `run/bare` 46.6 → 44.9, `resilient/bare` 47.6 → 46.3,
-`run_idempotent/bare` 47.3 → 45.5, `resilient_idempotent/rate` 67.1 → 66.2, the
-figures below main's the layout's, no gain this entry claims. Under a fallback,
-`judged/bare/ok_under_fallback` 52.3 → 51.4 and
-`judged/breaker/ok_under_fallback` 63.0 → 62.4. A call failing pays its class
-read, the boundary's at each link included, `judged/bare/err_by_default` 47.1
-→ 74.2, and written keys read none where they send the `Err` once,
-`judged/bare/err_by_keys` 46.3 → 44.0 — one a written `retry_if` sends again
-reads its wait (above). A
-refusal costs a few nanoseconds more where it costs any:
-`refused/run/no_subscription` 59.2 → 61.3, `contended/refused` 100.1 → 103.0,
-`refused/resilient/no_subscription` 62.5 → 60.6, and `refused/run/subscription`
-73.0 → 72.6.
+(`775c3a230`), nothing else running — three runs each, alternated, nanoseconds
+per call as the median of the runs' medians, quoted where each tree's runs
+agree within a twentieth: the `run` and `run_idempotent` rows, two of main's
+runs slowed there by an outside load, are not, nor are passes of two runs
+each, one run in each slowed so, `token/new`'s included. A call that answers is
+no slower: `resilient/bare` 47.6 → 46.2, `judged/bare/ok_by_default` 48.6 →
+46.6, `judged/breaker/ok_by_default` 59.5 → 56.8, the figures below main's the
+layout's, no gain this entry claims. Under a fallback,
+`judged/bare/ok_under_fallback` 52.3 → 51.2 and
+`judged/breaker/ok_under_fallback` 62.8 → 62.2. A call failing pays its class
+read, the boundary's at each link included, `judged/bare/err_by_default` 46.6
+→ 74.5, and written keys read none where they send the `Err` once,
+`judged/bare/err_by_keys` 45.9 → 44.0 — one a written `retry_if` sends again
+reads its wait (above). A refusal costs a few nanoseconds more where it costs
+any: `refused/run/no_subscription` 58.1 → 59.2, `contended/refused` 99.3 →
+102.3, `refused/resilient/no_subscription` 60.6 → 61.0, and
+`refused/run/subscription` 70.7 → 70.2.
 
 Each test below was seen failing under the one mutation of the code it holds
 (eighty, run one at a time, a probe typed early refused by the hygiene

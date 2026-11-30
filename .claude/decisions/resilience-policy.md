@@ -2509,6 +2509,20 @@ are.
   origin alone and each status reqwest says its code — a published line's
   `error`, a break the changelog and the upgrading page state. Security decided
   it.
+- **A userinfo holding what ends a run is read on to its `@`**: the cut read a
+  URL up to its first whitespace, control character, double quote or angle
+  bracket, so a password holding one unencoded — one with a space, which a
+  parser encodes, quoted raw from a configured URL by a middleware's own
+  sentence — was told as a host before it and as prose after it, the rest of
+  the password, the host, the path and the query included. A run ending on an
+  authority alone, with an `@` after it ahead of the next `/`, `?`, `#` or `\`,
+  now ends inside a userinfo: the URL is read on through that `@` and told by
+  its scheme alone. That `@` is the one mark a URL puts where such a part ends;
+  a sentence going on from an authority alone to an address of mail before any
+  of those four reads the same, its host and the words between cut — a host
+  lost, never a password. Security decided it, over the 2026-11-24 entry's "a
+  cutter reading prose cannot close it", which still holds where nothing marks
+  an end (below).
 
 **Refused:**
 
@@ -2600,7 +2614,8 @@ are.
 
 **Superseded above:** the 2026-11-24 correspondence's `retryIf`, `recordIf`,
 `isClientError()` and `@Fallback` rows, by the four this entry writes; the docs'
-`UpstreamError` and the two `missing()` predicates.
+`UpstreamError` and the two `missing()` predicates; the 2026-11-24 limit on a URL
+holding a space, for a userinfo, by the one read on to its `@`.
 
 **Correspondence**, the rows this entry moves:
 
@@ -2625,7 +2640,10 @@ are.
 - **A call run by hand reads its error's chain alone**: `run` and
   `run_idempotent` are generic over their error, so an error saying its class
   only through its own `ToProblem` is a failure there. Closing it is the call
-  decorated, or the error carrying a `Problem` in its chain.
+  decorated, or the error carrying a `Problem` in its chain — which is also what
+  its client is answered: only a `ReqwestError` carries a class it keeps from
+  the client, so a call by hand to anything but reqwest keeps its status from
+  the client only decorated, its keys written.
 - **`error_for_status()` drops the `Retry-After`**: reqwest's status error
   keeps no header, so a `429` or a `503` read through it is sent again on the
   backoff; and it answers a status past `599` as a success, where the
@@ -2710,6 +2728,13 @@ are.
   sentence says with its phrase, where nothing is said: the phrase may end
   anywhere. A URL written in parts, with no `://` — `url::Url`'s `Debug`,
   which reqwest's `Request` prints beside its headers — is such a value.
+- **A path, a query or a fragment holding a whitespace, a control character, a
+  double quote or an angle bracket unencoded** is read as ending there, what
+  follows said as written, a token in a query included: nothing marks where
+  such a part ends, and a run read on to the next would cut the sentence after
+  every URL. So is a userinfo holding one beside a `/`, `?`, `#` or `\`, which no
+  parser reads as a URL's. The error's writer closes it, encoding its URL or
+  quoting none.
 - **A registered status outside the six is the dependency's answer, an outage
   it says included**: a `401` or a `403` every call meets once the app's own key is
   revoked, a `501`, a `505`, a `507` — counted nowhere, sent once and answered by no

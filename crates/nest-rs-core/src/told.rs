@@ -35,6 +35,11 @@ use crate::error_message;
 ///   a `/`; an `@` after one is a userinfo's that holds it unencoded, or the
 ///   path's own: the host cannot be told from either, and the URL is told by
 ///   its scheme alone, as one whose IPv6 literal does not close;
+/// - a run that ends on an authority alone, with an `@` after it ahead of the
+///   next `/`, `?`, `#` or `\`, ends inside a userinfo holding what ended it
+///   unencoded — a password with a space in it, which a parser encodes: the URL
+///   goes on through that `@` and is told by its scheme alone, and so is one a
+///   sentence goes on from to an address of mail, the words between cut too;
 /// - no byte of the path, the query or the fragment is told, nor a port that
 ///   is no number.
 ///
@@ -49,9 +54,10 @@ use crate::error_message;
 /// told `ReasonPhrase(..)`, and the chain after it as it is, but for one that
 /// does not close, where the chain ends.
 ///
-/// Not caught: a URL holding a whitespace, a control character, a double quote
-/// or an angle bracket unencoded — it is read as ending there, so a userinfo
-/// holding one is told as a host before it and as the sentence's after it; an
+/// Not caught: a path, a query or a fragment holding a whitespace, a control
+/// character, a double quote or an angle bracket unencoded — read as ending
+/// there, what follows it said as the sentence's — and a userinfo holding one
+/// beside a `/`, `?`, `#` or `\`, which no parser reads as a URL's; an
 /// address with no `://` — a URI with no authority (`mailto:`), a reference
 /// with no scheme (`//host/path`), a bare `user@host`, a path or a query quoted
 /// alone, a URL written in parts — `url::Url`'s `Debug`, which a request's
@@ -177,8 +183,13 @@ fn origins(text: &str) -> Cow<'_, str> {
     while let Some(found) = text[from..].find(AUTHORITY_FOLLOWS) {
         let after = from + found + AUTHORITY_FOLLOWS.len();
         let rest = &text[after..];
-        let url = unclosed(&rest[..rest.find(ends_a_url).unwrap_or(rest.len())]);
-        let origin = host_and_port(url);
+        let (url, origin) = match through_a_userinfo(rest) {
+            Some(url) => (url, ""),
+            None => {
+                let url = unclosed(&rest[..rest.find(ends_a_url).unwrap_or(rest.len())]);
+                (url, host_and_port(url))
+            }
+        };
         from = after + url.len();
         if origin.len() < url.len() {
             cut.push_str(&text[kept..after]);
@@ -203,6 +214,27 @@ fn authority_end(url: &str) -> Option<usize> {
 /// Whether no URL holds `character` unencoded, in any of its parts.
 fn ends_a_url(character: char) -> bool {
     character.is_whitespace() || character.is_control() || matches!(character, '"' | '<' | '>')
+}
+
+/// The URL `rest` starts with where what ends its run is a userinfo's, held
+/// unencoded as a password may hold a space, which a parser encodes: the run up
+/// to it an authority alone, and an `@` following before the next `/`, `?`,
+/// `#` or `\`. The URL goes on through the last such `@`, the host after it and
+/// what follows up to the next character ending a run, and is told by its
+/// scheme alone, the host being no more told apart from a sentence's words
+/// going on to an address of mail. `None` where the run is the whole URL.
+fn through_a_userinfo(rest: &str) -> Option<&str> {
+    let run = rest.find(ends_a_url)?;
+    if authority_end(&rest[..run]).is_some() {
+        return None;
+    }
+    let past = &rest[run..];
+    let at = run + past[..authority_end(past).unwrap_or(past.len())].rfind('@')?;
+    let host = at + 1;
+    let ends = rest[host..]
+        .find(ends_a_url)
+        .map_or(rest.len(), |ends| host + ends);
+    Some(unclosed(&rest[..ends]))
 }
 
 /// `run` without what the sentence around it closes it with: a bracket or a
@@ -660,19 +692,97 @@ mod tests {
         }
     }
 
-    /// The limit `told` names: a URL is read as ending at a whitespace, a
-    /// double quote or an angle bracket, so a userinfo holding one unencoded
-    /// is told as a host before it and left as the sentence's after it.
+    /// A userinfo holding a whitespace, a double quote or an angle bracket
+    /// unencoded — a password a parser encodes — is read on to the `@` ahead
+    /// of the authority's end, and the URL told by its scheme alone, as is one
+    /// a sentence goes on from to an address of mail.
     #[test]
-    fn a_userinfo_holding_what_ends_a_url_is_read_as_ending_there() {
+    fn a_userinfo_holding_what_ends_a_run_is_read_on_to_its_at() {
         for (text, told) in [
             (
                 "postgres://ledger:s3 cr3t@db.internal/ledger refused",
-                "postgres://ledger cr3t@db.internal/ledger refused",
+                "postgres:// refused",
             ),
             (
+                "postgres://ledger:correct horse s3cr3t@db/ledger?sslmode=require refused",
+                "postgres:// refused",
+            ),
+            (
+                "token refresh against https://svc:pa ss@idp.example/token?client_secret=s3cr3t failed",
+                "token refresh against https:// failed",
+            ),
+            ("https://Ada Lovelace:s3cr3t@host/x", "https://"),
+            ("https:// ledger:s3cr3t@host", "https://"),
+            (
                 "invalid URL \"https://ledger:s3\"cr3t@host/x\"",
-                "invalid URL \"https://ledger\"cr3t@host/x\"",
+                "invalid URL \"https://\"",
+            ),
+            ("see <https://ledger:s3<cr3t@host>.", "see <https://>."),
+            ("(https://ledger:s3 cr3t@host:8443).", "(https://)."),
+            (
+                "request to https://api.example failed; ask ledger@corp.example for help",
+                "request to https:// for help",
+            ),
+        ] {
+            assert_eq!(origins(text), told);
+            for kept in ["ledger", "s3", "cr3t", "horse", "Lovelace", "pa", "ss"] {
+                assert!(!origins(text).contains(kept), "`{kept}` of {text}");
+            }
+        }
+        for (text, told) in [
+            (
+                "https://host/x failed; ask ledger@corp.example",
+                "https://host failed; ask ledger@corp.example",
+            ),
+            (
+                "from https://a.example to https://b.example",
+                "from https://a.example to https://b.example",
+            ),
+            (
+                "https://a.example and https://ledger@b.example/x",
+                "https://a.example and https://b.example",
+            ),
+        ] {
+            assert_eq!(
+                origins(text),
+                told,
+                "an `@` past an authority's end, or none"
+            );
+        }
+    }
+
+    /// Every userinfo of a few characters — a name, digits, the `:` and `@` it
+    /// may hold and what ends a run that a parser encodes in it — before a host
+    /// and a port: none of its letters and none of its digits is told.
+    #[test]
+    fn no_userinfo_tells_a_byte_of_itself_whatever_ends_a_run_in_it() {
+        for userinfo in strings(&['U', '7', ':', '@', ' ', '"', '<', '>'], 4) {
+            for rest in ["", "/p", ":5432/p?q#f"] {
+                let text = format!("refused x://{userinfo}@h{rest} twice");
+                let told = origins(&text);
+                assert!(!told.contains(['U', '7']), "{text} is told {told}");
+                assert!(
+                    told.starts_with("refused x://") && told.ends_with(" twice"),
+                    "{text} is told {told}"
+                );
+            }
+        }
+    }
+
+    /// The limit `told` names: a path, a query or a fragment holding a
+    /// whitespace, a double quote or an angle bracket unencoded is read as
+    /// ending there, what follows said as the sentence's, and so is a userinfo
+    /// holding one beside a `/`, which no parser reads as a URL's.
+    #[test]
+    fn a_path_holding_what_ends_a_run_is_read_as_ending_there() {
+        for (text, told) in [
+            (
+                "could not fetch https://host/my s3cr3t?token=s3cr3t",
+                "could not fetch https://host s3cr3t?token=s3cr3t",
+            ),
+            (
+                "postgres://ledger:s3/cr3t pw@db/ledger refused",
+                "postgres://ledger pw@db/ledger refused",
             ),
         ] {
             assert_eq!(origins(text), told);
@@ -736,6 +846,16 @@ mod tests {
             (
                 "userinfo marks in a path",
                 format!("x://a/{}", of("@")),
+                Some("x://".to_owned()),
+            ),
+            (
+                "userinfos holding what ends a run",
+                of("x://a @b "),
+                Some("x:// ".repeat(MEGABYTE / "x://a @b ".len())),
+            ),
+            (
+                "what ends a run before one userinfo mark",
+                format!("x://a{}@b", of(" ")),
                 Some("x://".to_owned()),
             ),
             ("one run", format!("x://{}", of("a")), None),

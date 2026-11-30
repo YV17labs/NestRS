@@ -36,7 +36,9 @@ use reqwest::{Response, StatusCode};
 /// its phrase — so every reader of its chain, a line, a `{:?}`, a report, says
 /// the same. A value another middleware's sentence quotes that is no URL and no
 /// status's phrase is said as it reads — a URL written in parts, as a request's
-/// `{:?}` prints one, among them — but after a status reqwest's sentence says
+/// `{:?}` prints one, among them, and what follows a whitespace, a double quote
+/// or an angle bracket a URL's path, query or fragment holds unencoded, where
+/// that URL is read as ending — but after a status reqwest's sentence says
 /// with its phrase, where nothing more is said.
 ///
 /// It answers every edge opaquely through [`ToProblem`], the server's own

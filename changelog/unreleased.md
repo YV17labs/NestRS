@@ -416,9 +416,11 @@ the failures of every caller. ([Resilience](https://nestrs.dev/fundamentals/resi
   after it files and of the `warn` filed when it opens the
   breaker, every URL in it told by its scheme, host and numeric port and by no byte of a
   userinfo, a path, a query or a fragment (the scheme alone where an `@` follows the
-  authority's end; a URL holding a space, a control character, a double quote or an
-  angle bracket unencoded is read as ending there, so a userinfo holding one is told
-  in part; an address with no `://` is left as written), and a status reqwest's own
+  authority's end, or where a userinfo holds a whitespace, a control character, a
+  double quote or an angle bracket unencoded — a password with a space in it — read
+  on to its `@`, as is a URL a sentence goes on from to an address of mail; a path,
+  a query or a fragment holding one is read as ending there, what follows said as
+  written; an address with no `://` is left as written), and a status reqwest's own
   sentence says by its code, never the reason phrase after it; under
   `ResilienceMiddleware` a status is said by its code alone, never a header or a body.
   The chain is put in words only where something tells it: the breaker's opening,
@@ -488,26 +490,26 @@ both carried into this one.
 calling another service with reqwest answers in error, with no wrapper to write.
 `?` builds it from `reqwest::Error` and `reqwest_middleware::Error`, and
 `ReqwestError::for_status(response)` from an answer whose status is `400` or
-above, keeping the wait a `429`'s or a `503`'s `Retry-After` asks,
-which `error_for_status()` drops: a decorated method waits it as the middleware
-does, and a queue job failing with the error its own backoff, no `Problem`
-holding that wait. It says its status and that wait (`status()`, `retry_after()`), the status
-read off an answer alone: one built from reqwest-middleware's error says none,
-since a status there may be another request's, a token fetch's. Its `Display`,
-its `Debug` and its chain hold no URL written whole past its origin and no word
-the dependency wrote, but for what a middleware's own sentence quotes: that
-sentence is told as the policy's lines tell one, each URL it writes whole cut to
-its origin, one written in parts said as it reads, and each status reqwest's
-sentence says by its code, the phrase its `{:?}` quotes told
-`ReasonPhrase(..)`. It answers every edge
-opaquely through
-`ToProblem`, the server's own failure, but for a resilience policy's refusal
-its request met, whose `503` and `Retry-After` it hands on, there and to
-every reader of its chain. It is `Clone`, for a `#[dataloader]`. An error of the
-app's own holds it as its `#[source]` (`#[from]`): behind
+above, keeping the wait a `429`'s or a `503`'s `Retry-After` asks, which
+`error_for_status()` drops: a decorated method waits it as the middleware does,
+and a queue job failing with the error its own backoff, no `Problem` holding
+that wait. It says its status and that wait (`status()`, `retry_after()`), the
+status read off an answer alone: one built from reqwest-middleware's error says
+none, since a status there may be another request's, a token fetch's. Its
+`Display`, its `Debug` and its chain hold no URL written whole past its origin
+and no word the dependency wrote, but for what a middleware's own sentence
+quotes: that sentence is told as the policy's lines tell one, each URL it writes
+whole cut to its origin, one written in parts said as it reads, as is what
+follows a whitespace, a double quote or an angle bracket a URL's path, query or
+fragment holds unencoded, and each status reqwest's sentence says by its code,
+the phrase its `{:?}` quotes told `ReasonPhrase(..)`. It answers every edge
+opaquely through `ToProblem`, the server's own failure, but for a resilience
+policy's refusal its request met, whose `503` and `Retry-After` it hands on,
+there and to every reader of its chain. It is `Clone`, for a `#[dataloader]`. An
+error of the app's own holds it as its `#[source]` (`#[from]`): behind
 `#[error(transparent)]` no policy reads its status. A method answers it as
-`Result<String, ResilienceError<ReqwestError>>`.
-([Calling another service](https://nestrs.dev/fundamentals/calling-another-service/#the-error-of-a-call))
+`Result<String, ResilienceError<ReqwestError>>`. ([Calling another
+service](https://nestrs.dev/fundamentals/calling-another-service/#the-error-of-a-call))
 
 #### A tick answers an error of its own
 
@@ -751,19 +753,19 @@ is, `RedisModule<Cache>`, spelled as the field injecting what it opens spells
   body's stream holds it: beneath it only a policy's refusal is answered,
   anything else being the server's outbound failure, answered opaquely and
   retried. The boundary is declared under `nest-rs-reqwest`'s `middleware`
-  feature, which the `reqwest` feature turns on: without it no crate names the
-  error, and a chain is read beneath it as before. `#[error(transparent)]` over
-  the error hides it from every reader, the boundary included. **Breaking** for
-  a client branching on such a status, which reads `500` `INTERNAL`, and for an
-  alert on an edge's `error` lines or its `5xx` rate: the edge files that
-  request's chain once at `error`, as it files any opaque failure, and a job's
-  line says a retry where it said a dead letter (upgrading, step 11).
-  `nest_rs::core::Failure::find`, the search an exception filter's `Exception`
-  is found by and an interceptor or a layer calls, holds the boundary too, so a
-  type beneath that error — reqwest's own, an I/O error, a `Problem` — is no
-  longer found there, nor a filter catching it reached, and a job no longer
-  waits a `Retry-After` a middleware's own problem asks, its queue's own backoff
-  waited instead.
+  feature, which the `reqwest` feature turns on: without it nothing declares
+  that boundary, and a chain is read beneath the error as before.
+  `#[error(transparent)]` over the error hides it from every reader, the
+  boundary included. **Breaking** for a client branching on such a status, which
+  reads `500` `INTERNAL`, and for an alert on an edge's `error` lines or its
+  `5xx` rate: the edge files that request's chain once at `error`, as it files
+  any opaque failure, and a job's line says a retry where it said a dead letter
+  (upgrading, step 11). `nest_rs::core::Failure::find`, the search an exception
+  filter's `Exception` is found by and an interceptor or a layer calls, holds
+  the boundary too, so a type beneath that error — reqwest's own, an I/O error,
+  a `Problem` — is no longer found there, nor a filter catching it reached, and
+  a job no longer waits a `Retry-After` a middleware's own problem asks, its
+  queue's own backoff waited instead.
 
 - **rustls says nothing on a line.** Its default `logging` feature, which the
   workspace's requirement turned on for every crate taking rustls or

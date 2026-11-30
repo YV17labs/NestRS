@@ -103,12 +103,13 @@ use crate::run::{Run, Running};
 /// up to the next whitespace, control character, double quote or angle
 /// bracket — is told by its scheme, its host and a port of digits, and by its
 /// scheme alone where an `@` past its authority's end leaves its host
-/// impossible to tell from a userinfo: no byte of the userinfo, the path, the
+/// impossible to tell from a userinfo, or where a userinfo holds one of those
+/// four unencoded, read on to its `@`: no byte of the userinfo, the path, the
 /// query or the fragment a request carried. A status reqwest's own sentence
 /// says is told by its class and its code, and the chain no further: the
 /// phrase reqwest writes after the code is the dependency's. A value an error
-/// quotes otherwise is the error's to keep out, a URL holding one of those
-/// four unencoded included, which is read as ending there.
+/// quotes otherwise is the error's to keep out, a path, a query or a fragment
+/// holding one of those four unencoded included, read as ending there.
 ///
 /// A call made inside an attempt of its own policy is a call that attempt
 /// makes, sharing what the attempt holds and counting in it as [a call inside

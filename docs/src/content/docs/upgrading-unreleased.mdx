@@ -170,15 +170,18 @@ behaviour alone.
     `reqwest` feature, a line filing a failure of a reqwest client's middlewares
     — a token fetch's, a signing middleware's own — says each URL its sentence
     writes whole by its scheme, host and port alone, where the published release
-    said that sentence whole; a URL written in parts, as a request's `{:?}`
-    prints one, is said as it reads. A status reqwest's own sentence says is
-    told by its code, and nothing after it — that request's URL and every cause
-    after it included; a reason phrase reqwest's `{:?}` quotes is told
-    `ReasonPhrase(..)`, the rest of the sentence said on. This step changes
-    behaviour alone: a query or an alert matching a path or a query string there
-    matches the origin; one matching a reason phrase matches the status's code,
-    or `ReasonPhrase(..)` where the sentence quoted reqwest's `{:?}`; and one
-    matching what followed reqwest's own sentence for a status matches nothing.
+    said that sentence whole — by its scheme alone where its userinfo holds a
+    whitespace, a double quote or an angle bracket unencoded; a URL written in
+    parts, as a request's `{:?}` prints one, is said as it reads, and so is what
+    follows such a character in a path, a query or a fragment. A status
+    reqwest's own sentence says is told by its code, and nothing after it — that
+    request's URL and every cause after it included; a reason phrase reqwest's
+    `{:?}` quotes is told `ReasonPhrase(..)`, the rest of the sentence said on.
+    This step changes behaviour alone: a query or an alert matching a path or a
+    query string there matches the origin; one matching a reason phrase matches
+    the status's code, or `ReasonPhrase(..)` where the sentence quoted reqwest's
+    `{:?}`; and one matching what followed reqwest's own sentence for a status
+    matches nothing.
 
 11. **Expect a reqwest middleware's own problem answered as the server's
     failure.** Under the `reqwest` feature, beneath a failure of a reqwest

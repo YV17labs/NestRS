@@ -32,10 +32,9 @@
 //!   one of [`KNOWN`], and by nothing otherwise — hyper's, HTTP/2's, a
 //!   redirect policy's, a serializer's — the chain being read on beneath it;
 //! - reqwest-middleware's error by the error it holds: reqwest's as above, and
-//!   a middleware's own failure by its sentence, told as a resilience policy's
-//!   lines tell one — each URL in it cut to its origin, each status reqwest
-//!   says, in its sentence or its `Debug`, without its phrase — since that sentence
-//!   may quote any of them.
+//!   a middleware's own failure by its sentence, told as a
+//!   [`ReqwestError`](crate::ReqwestError) tells the failure it keeps, since
+//!   that sentence may quote a URL or a status's phrase.
 //!
 //! An error handing reqwest's sentence on as its own (`#[error(transparent)]`)
 //! holds it as no link, so nothing here reads it — reqwest-middleware's

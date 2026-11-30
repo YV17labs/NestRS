@@ -114,9 +114,13 @@ password on a line, so a URL is read wherever `://` is written and told by its
 scheme, its host and a numeric port, and by no byte of a userinfo, a path, a
 query or a fragment. Where an `@` follows the end of the authority (a `/`, `?`,
 `#` or backslash), the host cannot be told from a userinfo, and the URL is told
-by its scheme alone. An address with no `://` is left as written. One limit: a
-URL holding a space, a control character, a double quote or an angle bracket
-unencoded is read as ending there, so a userinfo holding one is told in part.
+by its scheme alone. An address with no `://` is left as written. A URL is read
+up to a whitespace, a control character, a double quote or an angle bracket. A
+userinfo holding one unencoded, as a password with a space in it, is read on to
+its `@` before the authority's end, and the URL told by its scheme alone, as is
+one a sentence goes on from to an address of mail, the words between cut too.
+One limit: a path, a query or a fragment holding one is read as ending there,
+what follows said as written.
 
 ### A reqwest error on a line
 

@@ -10,6 +10,7 @@
 //! run by hand, generic over its error, reads its chain alone.
 
 use std::convert::Infallible;
+use std::result::Result as Outcome;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::Duration;
@@ -68,6 +69,12 @@ impl From<LookedUp> for NoParcel {
 #[error("the upstream failed")]
 struct Mute;
 
+/// [`Pages::parcel`]'s answer under a name of the app's own.
+type Parcel = Result<String, ResilienceError<NoParcel>>;
+
+/// [`Pages::parcel`]'s answer under a generic name of the app's own.
+type Looked<T> = Result<T, ResilienceError<NoParcel>>;
+
 /// A host the test builds itself: methods under its `upstream` policy.
 struct Pages {
     upstream: Arc<ResiliencePolicy>,
@@ -108,6 +115,27 @@ impl Pages {
 
     #[resilient(upstream, idempotent)]
     async fn parcel(&self, failed: NoParcel) -> Result<String, ResilienceError<NoParcel>> {
+        self.sending();
+        Err(failed)
+    }
+
+    /// [`parcel`](Self::parcel), its answer named by an alias.
+    #[resilient(upstream, idempotent)]
+    async fn parcel_aliased(&self, failed: NoParcel) -> Parcel {
+        self.sending();
+        Err(failed)
+    }
+
+    /// [`parcel`](Self::parcel), its answer named by a generic alias.
+    #[resilient(upstream, idempotent)]
+    async fn parcel_looked_up(&self, failed: NoParcel) -> Looked<String> {
+        self.sending();
+        Err(failed)
+    }
+
+    /// [`parcel`](Self::parcel), its `Result` renamed.
+    #[resilient(upstream, idempotent)]
+    async fn parcel_renamed(&self, failed: NoParcel) -> Outcome<String, ResilienceError<NoParcel>> {
         self.sending();
         Err(failed)
     }
@@ -395,12 +423,34 @@ async fn a_domain_error_says_its_class_through_its_own_to_problem() {
 }
 
 /// What a method's error says of itself through its own `ToProblem` is read
-/// however its type is named: inferred by the body, an `impl Error`; named by
-/// the error its fallback takes alone, the body's `?` leaving it open; or a
-/// bound of a method generic over it. One generic over an error it bounds by
-/// no `ToProblem` reads its chain alone, where that `404` says nothing.
+/// however its type is named: an alias of its answer, plain or generic, or a
+/// `Result` renamed, as the type written out; inferred by the body, an `impl
+/// Error`; named by the error its fallback takes alone, the body's `?` leaving
+/// it open; or a bound of a method generic over it. One generic over an error
+/// it bounds by no `ToProblem` reads its chain alone, where that `404` says
+/// nothing.
 #[tokio::test(start_paused = true)]
 async fn an_errors_own_to_problem_is_read_however_its_type_is_named() {
+    let (_app, pages) = hosted().await;
+    assert!(pages.parcel_aliased(NoParcel::Unknown).await.is_err());
+    assert_eq!((pages.sent(), pages.counted()), (1, (0, 0)), "an alias");
+
+    let (_app, pages) = hosted().await;
+    assert!(pages.parcel_looked_up(NoParcel::Unknown).await.is_err());
+    assert_eq!(
+        (pages.sent(), pages.counted()),
+        (1, (0, 0)),
+        "a generic alias"
+    );
+
+    let (_app, pages) = hosted().await;
+    assert!(pages.parcel_renamed(NoParcel::Unknown).await.is_err());
+    assert_eq!(
+        (pages.sent(), pages.counted()),
+        (1, (0, 0)),
+        "a `Result` renamed"
+    );
+
     let (_app, pages) = hosted().await;
     assert!(pages.parcel_inferred(NoParcel::Unknown).await.is_err());
     assert_eq!((pages.sent(), pages.counted()), (1, (0, 0)), "inferred");

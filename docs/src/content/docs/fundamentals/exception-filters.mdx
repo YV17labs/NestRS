@@ -139,7 +139,8 @@ When the answer should depend on the concrete error type — `DomainError`
 becomes `422`, every other failure keeps its own answer — write an exception
 filter. It names the type it claims in `Exception`; a failure whose chain does
 not carry that type never reaches it, and one that does gets the filter's
-`catch`:
+`catch` — but beneath a failure of a reqwest client's middlewares, where [a
+policy's refusal alone is read](/fundamentals/calling-another-service/#the-error-of-a-call):
 
 ```rust title="apps/api/src/exception_filter.rs"
 use nest_rs::core::{

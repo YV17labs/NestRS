@@ -2749,7 +2749,8 @@ are.
   `ToProblem`: an app's own `downcast_ref::<Problem>()` on a link of the chain
   misses it, where the link was a bare `Problem` before; `ToProblem` and
   `ResilienceRefusal::retry_after` say it.
-- **A refusal is known by the mark its chain carries**: an error holding a
+- **A refusal is known by the mark its chain carries, never by a `Problem` a
+  `ToProblem` hands on**: an error holding a
   `ResilienceError` outside its chain — a field no `#[source]` names — or
   handing on only the `Problem` it answers, in its chain or through its own
   `ToProblem` delegating to the refusal's, says a `503`, which a key left out
@@ -2843,7 +2844,7 @@ filter written (each refused as with the filter left out, main's errors to the
 one), `opaque_once` and
 `opaque_once_cancellable`, `label_or_not` and `label_or_not_filtered`, an
 `impl Trait` answered under a fallback, and `unused_imports` forbidden on every
-form, the `#[resilient]` re-export's example, nest-rs-reqwest's `error.rs` tests
+form, over an error saying its own problem and one saying none, in edition 2021 too, the `#[resilient]` re-export's example, nest-rs-reqwest's `error.rs` tests
 (a refusal of the client's policy handed to every reader of the chain as its
 problem alone, a `{:?}`, which reads no link, saying it too, a newtype's and one levels beneath a middleware's own error
 included, another middleware's problem and a marked problem of another shape

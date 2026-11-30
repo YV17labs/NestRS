@@ -16,11 +16,7 @@ mod testing;
 /// again after a timeout or a failing `Err`, and the keys after the field say
 /// how an answer counts, which method answers in place of the error a run ends
 /// on, and under what name the body reads its attempt's token. A key left out
-/// reads the class an `Err` carries, as `nest-rs-resilience`'s re-export says:
-/// a status a retry may cure — `408`, `429`, `500`, `502`, `503`, `504`, or
-/// one past `599` — or no class at all is the dependency failing; any other
-/// status is its answer; and another policy's refusal unsent, which sent it
-/// nothing, is no failure.
+/// reads the class an `Err` carries.
 ///
 /// The field holds an `Arc<ResiliencePolicy<I>>`, which a provider takes
 /// under `#[inject]`, so the boot refuses an app whose modules do not import

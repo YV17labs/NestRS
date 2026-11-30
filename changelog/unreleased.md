@@ -754,10 +754,11 @@ is, `RedisModule<Cache>`, spelled as the field injecting what it opens spells
   which reads `500` `INTERNAL`, and for an alert on an edge's `error` lines or
   its `5xx` rate: the edge files that request's chain once at `error`, as it
   files any opaque failure, and a job's line says a retry where it said a dead
-  letter (upgrading, step 11). The search an exception filter's `Exception` is
-  found by holds the boundary too, so a filter catching a type beneath that
-  error — reqwest's own, an I/O error, a `Problem` — is no longer reached
-  there, and a job no longer waits a `Retry-After` a middleware's own problem
+  letter (upgrading, step 11). `nest_rs::core::Failure::find`, the search an
+  exception filter's `Exception` is found by and an interceptor or a layer
+  calls, holds the boundary too, so a type beneath that error — reqwest's own,
+  an I/O error, a `Problem` — is no longer found there, nor a filter catching
+  it reached, and a job no longer waits a `Retry-After` a middleware's own problem
   asks, its queue's own backoff waited instead.
 
 - **rustls says nothing on a line.** Its default `logging` feature, which the

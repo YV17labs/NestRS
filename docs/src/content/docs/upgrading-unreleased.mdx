@@ -191,10 +191,11 @@ app on Redis reads step 9 too, and one calling through reqwest-middleware steps
     opaque failure, where the published release filed nothing, and the unit's
     line says it failed, a `500` on HTTP; a job's line says it is retried where
     it said it was dead-lettered. An alert on an edge's `error` lines or its
-    `5xx` rate counts those requests. An exception filter whose `Exception` is a
-    type beneath that error — reqwest's own, an I/O error, a `Problem` — is no
-    longer reached there, and a job waits its queue's backoff, never a
-    `Retry-After` such a problem asks. An error holding reqwest-middleware's
+    `5xx` rate counts those requests. `nest_rs::core::Failure::find` finds no
+    type beneath that error — reqwest's own, an I/O error, a `Problem` — so an
+    interceptor or a layer reading one there reads `None`, and an exception
+    filter whose `Exception` is one is no longer reached; a job waits its
+    queue's backoff, never a `Retry-After` such a problem asks. An error holding reqwest-middleware's
     behind `#[error(transparent)]` hides it from every reader and still answers
     that problem: hold it as the `#[source]`.
 
@@ -239,8 +240,9 @@ app on Redis reads step 9 too, and one calling through reqwest-middleware steps
   own failure held reads `500` `INTERNAL`, and a job dead-lettered on it is
   retried on its backoff; an alert on an edge's `error` lines counts each such
   request, its chain filed there as any opaque failure's is. **An exception
-  filter catching a type beneath reqwest-middleware's error** is not reached:
-  the request answers as if it were absent.
+  filter catching a type beneath reqwest-middleware's error** is not reached,
+  the request answering as if it were absent, and **`Failure::find`** of such
+  a type reads `None`.
 
 ## Reference
 

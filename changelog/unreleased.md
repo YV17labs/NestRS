@@ -754,7 +754,7 @@ is, `RedisModule<Cache>`, spelled as the field injecting what it opens spells
   which reads `500` `INTERNAL`, and for an alert on an edge's `error` lines or
   its `5xx` rate: the edge files that request's chain once at `error`, as it
   files any opaque failure, and a job's line says a retry where it said a dead
-  letter.
+  letter (upgrading, step 11).
 
 - **rustls says nothing on a line.** Its default `logging` feature, which the
   workspace's requirement turned on for every crate taking rustls or

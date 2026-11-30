@@ -261,7 +261,8 @@ pub(crate) fn parse_args(args: TokenStream, refusals: &mut Refusals) -> Option<A
                             format!(
                                 "{} takes no value — it is a flag, and what it declares is its \
                                  presence: the call is sent again after a timeout or an `Err` \
-                                 that `retry_if` takes — left out, a failing one",
+                                 that `retry_if` takes, or with no `retry_if` one whose class is \
+                                 the dependency failing",
                                 site(RESILIENT, Some(IDEMPOTENT)),
                             ),
                         ));

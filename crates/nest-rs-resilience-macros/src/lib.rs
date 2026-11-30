@@ -60,7 +60,8 @@ mod testing;
 /// `E`, and is refused at it.
 ///
 /// - `idempotent` — the call is sent again after a timeout or an `Err` that
-///   `retry_if` takes — left out, a failing one — up to its retries. Only the
+///   `retry_if` takes, or with no `retry_if` one whose class is the dependency
+///   failing, up to its retries. Only the
 ///   developer declares it: sending again a call that is not idempotent would
 ///   charge a card twice. Each attempt reads the arguments again, so the method
 ///   binds none `mut` and takes no `&mut` (read by spelling: a type alias

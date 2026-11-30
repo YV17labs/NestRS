@@ -162,7 +162,7 @@ answer.
 
 | Key | Takes | Needs | Says |
 |---|---|---|---|
-| `idempotent` | no value | | the call is sent again after a timeout or an `Err` that `retry_if` takes — left out, a failing one |
+| `idempotent` | no value | | the call is sent again after a timeout or an `Err` that `retry_if` takes, or with no `retry_if` one whose class is the dependency failing |
 | `timeout = "2s"` | `"1ms"` to `"10m"` | | how long each attempt of this method waits |
 | `retries = 3` | `1` to `10` | `idempotent` | this method's retries |
 | `retry_if = F` | `Fn(&E) -> bool` | `idempotent` | which `Err` is sent again; left out, the class it carries says |
@@ -246,7 +246,8 @@ answered by the `Problem` its chain carries, opaquely where it carries none: an
 upstream's answer that does not decode is the server's failure on every edge, its
 chain filed. Beneath a failure of the client's middlewares only a policy's refusal
 is answered: a token fetch's `401` there is the server's own failure, where your
-error holds it as its `#[source]` — `#[error(transparent)]` hides it. A queue job refused by an open
+error holds it as its `#[source]`. `#[error(transparent)]` hides that boundary,
+and the `401` is answered as the client's own. A queue job refused by an open
 breaker or a reached rate limit waits at least the refusal's `Retry-After`, up to
 an hour ([how a job honours it](/queue/retries-and-failure/)).
 

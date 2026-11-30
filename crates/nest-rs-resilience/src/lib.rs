@@ -35,8 +35,9 @@
 //! again and `retry_ok_if` which `Ok`, and `record_if` which `Err` is a failure
 //! in the breaker, one it refuses counting there as neither a failure nor a
 //! success; and `fallback` names the method answering in place of the error a
-//! run ends on — the call's own, but for the dependency's answer, or the
-//! policy's refusal — `fallback_if` saying which. A refusal — a timeout, an
+//! run ends on — the call's own, or the policy's refusal — `fallback_if`
+//! saying which, and with it left out every error but the dependency's
+//! answer. A refusal — a timeout, an
 //! open breaker, a full bulkhead, a reached rate limit — is a
 //! [`ResilienceError`] every edge answers `503`, an open breaker's and a
 //! reached rate limit's with the `Retry-After` each knows. A breaker's state is

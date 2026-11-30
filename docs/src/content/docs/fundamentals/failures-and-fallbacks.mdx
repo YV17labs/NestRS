@@ -232,10 +232,10 @@ a bulkhead of one with a wait, pages failing in turn are the import's one failur
   mapping every failure to one status classes them alike; one handing its cause's
   problem on leaves the class beneath. A call run by hand, and a method generic over
   an error it bounds by no `ToProblem`, read the chain alone: decorate the method,
-  bound the error, or carry a `Problem`. `nest_rs::core::boxed_error` keeps the chain
-  an anyhow error boxed by `.into()` hides. Nothing beneath
-  `ServiceError::internal_because`'s cause is read, nor an inner `Unsettled`. A
-  refusal outside the chain, or only its `Problem`, is a `503`.
+  bound the error, or carry a `Problem`, the client's answer too.
+  `nest_rs::core::boxed_error` keeps the chain an anyhow error boxed by `.into()`
+  hides. Nothing beneath `ServiceError::internal_because`'s cause is read, nor an
+  inner `Unsettled`. A refusal outside the chain, or only its `Problem`, is a `503`.
 - **`#[error(transparent)]` hides a status or a `Problem` it wraps**, a refusal still
   read through it, and over `reqwest_middleware::Error` [its
   boundary](/fundamentals/calling-another-service/#the-error-of-a-call): a token

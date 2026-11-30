@@ -16,7 +16,8 @@
 //! keys expand to, one opening on an inner attribute, an answer holding an
 //! `impl Trait` in each shape a key changes, an error only a diverging
 //! expression fixes, a policy held in a field named as a key is, and a method
-//! beside items named as the expansion's locals were.
+//! beside items whose names take a leading `__` but not the macro ABI's
+//! `__nestrs_`.
 
 use std::sync::Arc;
 
@@ -1185,11 +1186,10 @@ impl HygieneDiverging {
     }
 }
 
-/// A module whose items are named as the expansion's own locals were before
-/// they took the macro ABI's `__nestrs_` prefix, which no app's item takes: a
-/// local resolves where the expansion writes it and an item where the method
-/// is, so a constant of a local's name reads as a pattern of that constant, and
-/// the prefix is what keeps the two apart.
+/// A module whose items take names with a leading `__` but not the macro ABI's
+/// `__nestrs_`: a local resolves where the expansion writes it and an item where
+/// the method is, so only a constant of a local's own name would read as a
+/// pattern of that constant, and the expansion's locals take that prefix.
 pub mod named_as_locals {
     #![expect(
         non_upper_case_globals,

@@ -2577,8 +2577,8 @@ are.
   lose the `Retry-After` the dependency asked, which its chain still carries;
   the first wait said is waited, a sub-call's past the ceiling ending the run
   as a dependency's would.
-- **The middleware counting a status outside the table — a registered one but
-  the six — in neither direction**, as a decorated method counts it: a probe answered `404` would hand its turn
+- **The middleware counting a status outside the table — any but the six, an
+  unregistered `5xx` and one past `599` — in neither direction**, as a decorated method counts it: a probe answered `404` would hand its turn
   on, so a dependency answering its probes `4xx` would hold a half-open breaker
   one call at a time, every other request refused, and the middleware has no
   `Ok(None)` to say an answer is one. Liveness decided it; the window a burst
@@ -2698,8 +2698,8 @@ are.
   before this entry: the middleware files nothing of its refusal, which is its
   caller's error. Closing it is a line the middleware files at its first
   refusal, a capability of its own.
-- **The middleware counts a status outside the table — a registered one but
-  the six — as a success**, as before it:
+- **The middleware counts a status outside the table — any but the six, an
+  unregistered `5xx` and one past `599` — as a success**, as before it:
   a burst of a client's requests a dependency answers `404` fills its window,
   holding the breaker closed against the failures it counts, where a decorated
   method counts that answer in neither direction.
@@ -2757,7 +2757,9 @@ are.
   `ToProblem` hands on**: an error holding a
   `ResilienceError` outside its chain — a field no `#[source]` names — or
   handing on only the `Problem` it answers, in its chain or through its own
-  `ToProblem` delegating to the refusal's, says a `503`, which a key left out
+  `ToProblem` delegating to the refusal's — `QuoteError(#[source] Problem)`
+  built from `error.to_problem()`, a `ReqwestError`'s problem kept in its
+  place — says a `503`, which a key left out
   reads as the dependency failing, as every `Err` was before: a `Problem` holds
   no mark. Holding the refusal as the `#[source]` keeps its mark.
 

@@ -129,8 +129,9 @@ and every feature taking `authn`,
 a reqwest error that is a link of the chain, reqwest-middleware's under the
 `reqwest` feature, is said by what that crate reads of it wherever the framework says an error —
 and so is the cause a `ReqwestError` keeps of a failure with no status, in
-every reader, a `{:?}` included, a status being said `the dependency answered
-503`:
+every reader, a `{:?}` included. A `ReqwestError` holding a status says it in
+its own sentence, `the dependency answered 503`; a reqwest error in the chain
+says:
 
 - its kind, in reqwest's words (`error sending request`), and of a status its
   class and its numeric code, `HTTP status server error (503)` — never the URL,

@@ -25,8 +25,11 @@ across the global, host and method scopes.
 ```rust title="nest_rs::core::ExceptionFilter"
 #[async_trait]
 pub trait ExceptionFilter: Layer {
-    /// The error it catches, found in the failure's source chain as an edge searches it —
-    /// `dyn Error + Send + Sync` for every one.
+    /// An error type found in the failure's source chain as every edge
+    /// searches it — down to an opaque failure's cause and, beneath a reqwest
+    /// client's middlewares' failure under the umbrella's `reqwest` feature, a
+    /// policy's refusal alone — or `dyn Error + Send + Sync` to catch every
+    /// failure.
     type Exception: Catch + ?Sized;
 
     async fn catch(&self, exception: &Self::Exception, cx: &mut UnitContext<'_>) -> Caught;

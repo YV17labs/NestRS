@@ -138,13 +138,16 @@ sea-orm-migration = { version = "=2.0", default-features = false, features = ["s
 sqlx = { version = "0.9", default-features = false, features = ["tls-rustls-aws-lc-rs"] }
 
 # Public through `nest_rs::reqwest::ReqwestMiddleware`, which an app adds to its
-# own client: the request and the response it writes are reqwest's. Every other
+# own client: the request and the response it writes are reqwest's; and through
+# `ReqwestError`, built from `reqwest::Error` and from a `reqwest::Response`, its
+# status a `StatusCode`. Every other
 # reqwest client the framework opens is private to the crate whose protocol
 # needs it.
 reqwest = { version = "0.13", default-features = false, features = ["json", "rustls"] }  # public
 # Public in `nest-rs-reqwest` and `nest-rs-resilience`: `ReqwestMiddleware` and
 # `ResilienceMiddleware` implement its `Middleware`, the market's seam for a
-# layer around a reqwest client, which reqwest itself has none of.
+# layer around a reqwest client, which reqwest itself has none of; and
+# `ReqwestError` is built from its `Error`.
 reqwest-middleware = { version = "0.5", default-features = false }  # public
 
 trybuild = "1.0"

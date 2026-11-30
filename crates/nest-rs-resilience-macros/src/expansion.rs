@@ -322,8 +322,9 @@ pub(crate) fn expand(
     let own = Span::mixed_site().located_at(at);
     let probe = Ident::new("__nestrs_problem", own);
     let shared = Ident::new("__nestrs_run", own);
-    // The run's probe, which a closure rustc types after the attempt's ties: with no
-    // fallback, at once; under one, shared with the method's, tied after the fallback's.
+    // The run's probe, a closure rustc types after the attempt's closure, which fixes an
+    // error the body infers: with no fallback, at once; under one, shared with the
+    // method's, tied after the fallback's closure.
     let tie = match &plan.fallback {
         None => quote_spanned! {own=>
             |#probe| #probe.__nestrs_tie(#probe.__nestrs_own_problem())

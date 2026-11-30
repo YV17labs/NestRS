@@ -27,12 +27,12 @@ impl PostsService {
 
 ## What counts as a failure
 
-An `Err` is read nearest first, and the first link that says a class decides: its
-own `ToProblem`, then a `nest_rs::core::Problem` in its chain. Under the `reqwest`
-feature comes the status of a `ReqwestError` or a `reqwest::Error` there, inside an
-I/O error too, which hides the error it holds. That feature reads a policy's refusal
-alone beneath a failure of the client's middlewares, `reqwest_middleware::Error` or
-a `ReqwestError` made of one: a status or a problem there may be a token fetch's.
+An `Err` is read nearest first, and the first link that says a class decides: its own
+`ToProblem`, then a `nest_rs::core::Problem` in its chain. Under the `reqwest`
+feature comes the status of a `ReqwestError` or a `reqwest::Error` there, through I/O
+errors, which hide any other error they hold. That feature reads a policy's refusal
+alone beneath a failure of the client's middlewares, `reqwest_middleware::Error` or a
+`ReqwestError` made of one: a status or a problem there may be a token fetch's.
 
 | The `Err` carries | In the breaker | Sent again when `idempotent` | A fallback left unfiltered |
 |---|---|---|---|

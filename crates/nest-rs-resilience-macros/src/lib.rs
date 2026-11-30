@@ -86,8 +86,9 @@ mod testing;
 /// - `record_if = F` — which `Err` counts as a failure in the circuit breaker:
 ///   a `Fn(&E) -> bool`, whatever its class. Left out, an `Err` whose class is
 ///   the dependency failing does, and one that says no class; one whose class
-///   is its answer, or that passes on another policy's refusal unsent, counts
-///   as one `record_if` refuses. An `Err` it refuses is the dependency's
+///   is its answer counts as one `record_if` refuses, and one passing on
+///   another policy's refusal unsent counts in neither direction too, though it
+///   forgives no failure a nested call of the policy owes its attempt. An `Err` it refuses is the dependency's
 ///   answer — a declined card, a missing record — and counts in neither
 ///   direction, no failure and no success either: a closed breaker's
 ///   window holds nothing of it, and a probe answering it hands its turn to

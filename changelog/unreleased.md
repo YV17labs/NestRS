@@ -417,10 +417,11 @@ the failures of every caller. ([Resilience](https://nestrs.dev/fundamentals/resi
   breaker, every URL in it told by its scheme, host and numeric port and by no byte of a
   userinfo, a path, a query or a fragment (the scheme alone where an `@` follows the
   authority's end, or where a userinfo holds a whitespace, a control character, a
-  double quote or an angle bracket unencoded — a password with a space in it — read
-  on to its `@`, as is a URL a sentence goes on from to an address of mail; a path,
-  a query or a fragment holding one is read as ending there, what follows said as
-  written; an address with no `://` is left as written), and a status reqwest's own
+  double quote or an angle bracket unencoded and no `/`, `?`, `#` or `\` — a
+  password with a space in it — read on to its `@`, as is a URL a sentence goes on
+  from to an address of mail; a path, a query or a fragment holding one, or a
+  userinfo holding one beside a `/`, `?`, `#` or `\`, is read as ending there, what
+  follows said as written; an address with no `://` is left as written), and a status reqwest's own
   sentence says by its code, never the reason phrase after it; under
   `ResilienceMiddleware` a status is said by its code alone, never a header or a body.
   The chain is put in words only where something tells it: the breaker's opening,
@@ -501,7 +502,8 @@ and no word the dependency wrote, but for what a middleware's own sentence
 quotes: that sentence is told as the policy's lines tell one, each URL it writes
 whole cut to its origin, one written in parts said as it reads, as is what
 follows a whitespace, a control character, a double quote or an angle bracket a
-URL's path, query or fragment holds unencoded, and each status reqwest's sentence says by its code,
+URL's path, query or fragment holds unencoded, or its userinfo beside a `/`,
+`?`, `#` or `\`, and each status reqwest's sentence says by its code,
 the phrase its `{:?}` quotes told `ReasonPhrase(..)`. It answers every edge
 opaquely through `ToProblem`, the server's own failure, but for a resilience
 policy's refusal its request met, whose `503` and `Retry-After` it hands on,

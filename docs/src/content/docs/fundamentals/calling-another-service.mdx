@@ -75,7 +75,8 @@ reason phrase reqwest writes, a middleware's own sentence included. They hold no
 word the dependency wrote, but for what that sentence quotes in its own words. A
 URL written in parts, as a request's `{:?}` prints one, is such a quote. So is
 what follows a whitespace, a control character, a double quote or an angle
-bracket that a URL's path, query or fragment holds unencoded: [the URL is read
+bracket that a URL's path, query or fragment holds unencoded, or its userinfo
+beside a `/`, `?`, `#` or `\`: [the URL is read
 as ending there](/fundamentals/resilience-events/#what-a-line-tells-of-a-url). A
 status is said by its code, `the dependency answered 404`. Any other failure is
 `the request failed`, its cause said as [a line tells

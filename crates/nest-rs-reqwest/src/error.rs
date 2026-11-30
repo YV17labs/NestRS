@@ -38,8 +38,8 @@ use reqwest::{Response, StatusCode};
 /// status's phrase is said as it reads — a URL written in parts, as a request's
 /// `{:?}` prints one, among them, and what follows a whitespace, a control
 /// character, a double quote or an angle bracket a URL's path, query or
-/// fragment holds unencoded, where
-/// that URL is read as ending — but after a status reqwest's sentence says
+/// fragment holds unencoded, or its userinfo beside a `/`, `?`, `#` or `\`,
+/// where that URL is read as ending — but after a status reqwest's sentence says
 /// with its phrase, where nothing more is said.
 ///
 /// It answers every edge opaquely through [`ToProblem`], the server's own

@@ -120,7 +120,8 @@ userinfo holding one unencoded, as a password with a space in it, is read on to
 its `@` before the authority's end, and the URL told by its scheme alone, as is
 one a sentence goes on from to an address of mail, the words between cut too.
 One limit: a path, a query or a fragment holding one is read as ending there,
-what follows said as written.
+what follows said as written, and so is a userinfo holding one beside a `/`,
+`?`, `#` or backslash, which no parser reads as a URL's.
 
 ### A reqwest error on a line
 

@@ -171,17 +171,19 @@ behaviour alone.
     — a token fetch's, a signing middleware's own — cuts each URL its sentence
     writes whole to its scheme, host and port. The published release said that
     sentence whole. A URL whose userinfo holds a whitespace, a control
-    character, a double quote or an angle bracket unencoded is said by its
-    scheme alone. A URL written in parts, as a request's `{:?}` prints one, is
-    said as it reads, and so is what follows such a character in a path, a query
-    or a fragment. A status reqwest's own sentence says is told by its code, and
-    nothing after it: neither that request's URL nor any cause after it. A
-    reason phrase reqwest's `{:?}` quotes is told `ReasonPhrase(..)`, and the
-    rest of the sentence is said on. This step changes behaviour alone. A query
-    or an alert matching a path or a query string there matches the origin. One
-    matching a reason phrase matches the status's code, or `ReasonPhrase(..)`
-    where the sentence quoted reqwest's `{:?}`. One matching what followed
-    reqwest's own sentence for a status matches nothing.
+    character, a double quote or an angle bracket unencoded, and no `/`, `?`,
+    `#` or `\`, is said by its scheme alone. A URL written in parts, as a
+    request's `{:?}` prints one, is said as it reads, and so is what follows
+    such a character in a path, a query, a fragment, or a userinfo holding a
+    `/`, `?`, `#` or `\` beside it. A status reqwest's own sentence says is told
+    by its code, and nothing after it: neither that request's URL nor any cause
+    after it. A reason phrase reqwest's `{:?}` quotes is told
+    `ReasonPhrase(..)`, and the rest of the sentence is said on. This step
+    changes behaviour alone. A query or an alert matching a path or a query
+    string there matches the origin. One matching a reason phrase matches the
+    status's code, or `ReasonPhrase(..)` where the sentence quoted reqwest's
+    `{:?}`. One matching what followed reqwest's own sentence for a status
+    matches nothing.
 
 11. **Expect a reqwest middleware's own problem answered as the server's
     failure.** Under the `reqwest` feature, beneath a failure of a reqwest

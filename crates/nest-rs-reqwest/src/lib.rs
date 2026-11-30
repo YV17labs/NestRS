@@ -6,7 +6,12 @@
 //! The framework opens no outbound HTTP surface of its own for an app: the app
 //! builds and injects its reqwest client, in reqwest's own words. The
 //! `middleware` feature, on by default, brings [`ReqwestMiddleware`]; the
-//! framework's own reqwest clients take this crate without it.
+//! framework's own reqwest clients take this crate without it. It also makes
+//! reqwest-middleware's error a boundary of every reader of a chain in the
+//! program: beneath it an edge, a job, an exception filter's type and
+//! `nest_rs_core::Failure::find` meet a resilience policy's refusal alone, a
+//! middleware's own problem — a token fetch's `401` — being the server's
+//! failure.
 //!
 //! A call made with reqwest fails as [`ReqwestError`], built by `?` from
 //! reqwest's error and, under `middleware`, reqwest-middleware's: it says the

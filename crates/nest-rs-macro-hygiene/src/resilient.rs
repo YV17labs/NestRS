@@ -1239,3 +1239,49 @@ pub mod named_as_locals {
         }
     }
 }
+
+/// A client whose error the methods calling it name by projection.
+pub trait HygieneParcelClient {
+    /// What the client fails with.
+    type Error: std::error::Error + Send + Sync + 'static;
+
+    /// The parcel the client looks up.
+    fn parcel(&self) -> Result<u32, Self::Error>;
+}
+
+/// A host generic over its client: a method answering the client's error by
+/// projection, bounded by `std::error::Error` alone, and one bounded by
+/// `ToProblem` too, under a fallback.
+pub struct HygieneResilientCourier<C> {
+    upstream: Arc<ResiliencePolicy>,
+    client: C,
+}
+
+impl<C: HygieneParcelClient + Send + Sync> HygieneResilientCourier<C> {
+    /// A courier calling `client` under `upstream`.
+    pub fn new(upstream: Arc<ResiliencePolicy>, client: C) -> Self {
+        Self { upstream, client }
+    }
+
+    #[resilient(upstream, idempotent)]
+    pub async fn parcel(&self) -> Result<u32, ResilienceError<C::Error>> {
+        self.client.parcel()
+    }
+}
+
+impl<C: HygieneParcelClient + Send + Sync> HygieneResilientCourier<C>
+where
+    C::Error: ToProblem,
+{
+    #[resilient(upstream, idempotent, fallback = no_parcel)]
+    pub async fn parcel_said(&self) -> Result<u32, ResilienceError<C::Error>> {
+        self.client.parcel()
+    }
+
+    async fn no_parcel(
+        &self,
+        _error: ResilienceError<C::Error>,
+    ) -> Result<u32, ResilienceError<C::Error>> {
+        Ok(0)
+    }
+}

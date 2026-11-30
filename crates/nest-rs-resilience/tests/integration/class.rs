@@ -347,6 +347,78 @@ impl Pages {
     }
 }
 
+/// A client a [`Courier`] calls, the error its methods answer named by it.
+trait Carrier {
+    type Error: std::error::Error + Copy + Send + Sync + 'static;
+
+    fn failed(&self) -> Self::Error;
+}
+
+/// A [`Carrier`] failing with what it was handed.
+struct Failing(NoParcel);
+
+impl Carrier for Failing {
+    type Error = NoParcel;
+
+    fn failed(&self) -> NoParcel {
+        self.0
+    }
+}
+
+/// A host generic over its carrier: its methods' error is the carrier's, a
+/// projection the decorator sees as such.
+struct Courier<C> {
+    upstream: Arc<ResiliencePolicy>,
+    carrier: C,
+    sent: AtomicU32,
+}
+
+impl<C: Carrier + Send + Sync> Courier<C> {
+    /// The carrier's error, bounded by `std::error::Error` alone.
+    #[resilient(upstream, idempotent)]
+    async fn fetch(&self) -> Result<String, ResilienceError<C::Error>> {
+        self.sent.fetch_add(1, Ordering::Relaxed);
+        Err(self.carrier.failed())
+    }
+
+    fn sent(&self) -> u32 {
+        self.sent.swap(0, Ordering::Relaxed)
+    }
+
+    fn counted(&self) -> (usize, usize) {
+        let stats = self.upstream.breaker_stats().expect("a breaker");
+        (stats.outcomes, stats.failures)
+    }
+}
+
+impl<C: Carrier + Send + Sync> Courier<C>
+where
+    C::Error: ToProblem,
+{
+    /// The carrier's error, bounded by `ToProblem` too.
+    #[resilient(upstream, idempotent)]
+    async fn fetch_said(&self) -> Result<String, ResilienceError<C::Error>> {
+        self.sent.fetch_add(1, Ordering::Relaxed);
+        Err(self.carrier.failed())
+    }
+}
+
+/// A [`Courier`] over a carrier failing with `failed`, under the default
+/// breaker and retries.
+async fn couriered(failed: NoParcel) -> (HeadlessApp, Courier<Failing>) {
+    let (app, upstream) = crate::policy(ResilienceConfig {
+        backoff_first: Duration::from_millis(100),
+        ..ResilienceConfig::default()
+    })
+    .await;
+    let courier = Courier {
+        upstream,
+        carrier: Failing(failed),
+        sent: AtomicU32::new(0),
+    };
+    (app, courier)
+}
+
 /// A [`Pages`] under the default breaker and retries, the first retry after
 /// about 100 ms and a `Retry-After` honoured up to 5 s.
 async fn hosted() -> (HeadlessApp, Pages) {
@@ -612,6 +684,35 @@ async fn written_keys_decide_their_axis_alone_either_way() {
     let (_app, pages) = hosted().await;
     let _ = pages.page_no_err(503).await;
     assert_eq!((pages.sent(), pages.counted()), (1, (0, 0)));
+}
+
+/// An error named by projection, `<C as Carrier>::Error`, is read as any
+/// other: bounded by `ToProblem`, by what it says of itself, a `404` sent once
+/// and counted nowhere and a `503` sent again; bounded by `std::error::Error`
+/// alone, by its chain, where that `404` says nothing.
+#[tokio::test(start_paused = true)]
+async fn an_error_named_by_projection_is_read_by_its_bound() {
+    let (_app, courier) = couriered(NoParcel::Unknown).await;
+    assert!(courier.fetch_said().await.is_err());
+    assert_eq!(
+        (courier.sent(), courier.counted()),
+        (1, (0, 0)),
+        "a 404, bounded"
+    );
+    let (_app, courier) = couriered(NoParcel::Overloaded).await;
+    assert!(courier.fetch_said().await.is_err());
+    assert_eq!(
+        (courier.sent(), courier.counted()),
+        (3, (3, 3)),
+        "a 503, bounded"
+    );
+    let (_app, courier) = couriered(NoParcel::Unknown).await;
+    assert!(courier.fetch().await.is_err());
+    assert_eq!(
+        (courier.sent(), courier.counted()),
+        (3, (3, 3)),
+        "a 404, unbounded"
+    );
 }
 
 /// One key written decides its axis, and the axis left out reads the class

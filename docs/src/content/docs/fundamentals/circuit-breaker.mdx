@@ -59,8 +59,8 @@ not this mapping of half the calls after ten, which opens on five: a breaker
 moved here from that rule sets `BREAKER_FAILURES=5`.
 
 **An error the method does not count.** An attempt given up at its timeout always
-counts. With `record_if` left out, the dependency's answer — a `404` — and another policy's refusal unsent
-count [in neither direction](/fundamentals/failures-and-fallbacks/#what-counts-as-a-failure),
+counts. With `record_if` left out, the dependency's answer — a `404` — another policy's refusal unsent
+and a header reqwest refused count [in neither direction](/fundamentals/failures-and-fallbacks/#what-counts-as-a-failure),
 as an `Err` a written `record_if` refuses does: the breaker files, counts and tells
 nothing of it, and a probe answering it hands its turn on, the breaker half-open.
 

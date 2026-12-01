@@ -6,8 +6,10 @@
 //! a reqwest error's status; a key written decides its axis alone, either way;
 //! a fallback left unfiltered answers all but the dependency's own answer; the
 //! wait a `ReqwestError` kept is waited as the middleware waits it; a refusal
-//! of the policy on the method's client is no failure of its own; and a call
-//! run by hand, generic over its error, reads its chain alone.
+//! of the policy on the method's client is no failure of its own; a request
+//! reqwest refused a header of counts nowhere and is left to its caller,
+//! whatever its error says above it; and a call run by hand, generic over its
+//! error, reads its chain alone.
 
 use std::convert::Infallible;
 use std::result::Result as Outcome;
@@ -68,10 +70,30 @@ impl From<LookedUp> for NoParcel {
 static CLIENT: std::sync::LazyLock<reqwest::Client> =
     std::sync::LazyLock::new(reqwest::Client::new);
 
+/// A request whose header carries a client's `tenant`, which reqwest may refuse.
+fn for_tenant(tenant: &str) -> reqwest::Result<reqwest::Request> {
+    CLIENT
+        .get("https://upstream.example/")
+        .header("x-tenant", tenant)
+        .build()
+}
+
 /// An error saying nothing of itself.
 #[derive(Debug, thiserror::Error)]
 #[error("the upstream failed")]
 struct Mute;
+
+/// What a tenant's page failed on: the app's own error, answering its client
+/// the status it was made with, whatever it holds.
+#[derive(Debug, thiserror::Error)]
+#[error("the tenant's page failed")]
+struct BadTenant(u16, #[source] ReqwestError);
+
+impl ToProblem for BadTenant {
+    fn to_problem(&self) -> Option<Problem> {
+        Some(Problem::new(self.0, code::UNAVAILABLE))
+    }
+}
 
 /// [`Pages::parcel`]'s answer under a name of the app's own.
 type Parcel = Result<String, ResilienceError<NoParcel>>;
@@ -300,15 +322,64 @@ impl Pages {
     }
 
     /// A request whose header carries a client's input, which reqwest may
-    /// refuse to build.
+    /// refuse.
     #[resilient(upstream, idempotent)]
     async fn page_for(&self, tenant: &str) -> Result<String, ResilienceError<ReqwestError>> {
         self.sending();
-        let built = CLIENT
-            .get("https://upstream.example/")
-            .header("x-tenant", tenant)
-            .build()?;
+        Ok(for_tenant(tenant)?.url().to_string())
+    }
+
+    /// [`page_for`](Self::page_for), its error the app's own, answering its
+    /// client `status`, under a fallback left unfiltered.
+    #[resilient(upstream, idempotent, fallback = tenant_cached)]
+    async fn tenant_page(
+        &self,
+        tenant: &str,
+        status: u16,
+    ) -> Result<String, ResilienceError<BadTenant>> {
+        self.sending();
+        let built = for_tenant(tenant).map_err(|refused| BadTenant(status, refused.into()))?;
         Ok(built.url().to_string())
+    }
+
+    async fn tenant_cached(
+        &self,
+        _tenant: &str,
+        _status: u16,
+        _error: ResilienceError<BadTenant>,
+    ) -> Result<String, ResilienceError<BadTenant>> {
+        self.fell_back.fetch_add(1, Ordering::Relaxed);
+        Ok("the cached page".to_owned())
+    }
+
+    /// [`page_for`](Self::page_for) under a fallback left unfiltered.
+    #[resilient(upstream, idempotent, fallback = cached_for)]
+    async fn page_for_or_cached(
+        &self,
+        tenant: &str,
+    ) -> Result<String, ResilienceError<ReqwestError>> {
+        self.sending();
+        Ok(for_tenant(tenant)?.url().to_string())
+    }
+
+    /// [`page_for_or_cached`](Self::page_for_or_cached), its `fallback_if`
+    /// taking every error.
+    #[resilient(upstream, idempotent, fallback = cached_for, fallback_if = |_| true)]
+    async fn page_for_or_cached_always(
+        &self,
+        tenant: &str,
+    ) -> Result<String, ResilienceError<ReqwestError>> {
+        self.sending();
+        Ok(for_tenant(tenant)?.url().to_string())
+    }
+
+    async fn cached_for(
+        &self,
+        _tenant: &str,
+        _error: ResilienceError<ReqwestError>,
+    ) -> Result<String, ResilienceError<ReqwestError>> {
+        self.fell_back.fetch_add(1, Ordering::Relaxed);
+        Ok("the cached page".to_owned())
     }
 
     /// [`page`](Self::page), its keys taking no `Err` for one.
@@ -784,11 +855,11 @@ async fn the_axis_a_written_key_leaves_reads_the_errors_own_to_problem() {
     );
 }
 
-/// A request reqwest refused to build sent its dependency nothing: counted
-/// nowhere and not sent again, so a client's input reaching a header opens
-/// no breaker however often it is sent.
+/// A request reqwest refused a header of was never built: counted nowhere and
+/// not sent again, so a client's input reaching a header opens no breaker
+/// however often it is sent.
 #[tokio::test(start_paused = true)]
-async fn a_request_reqwest_refused_to_build_opens_no_breaker() {
+async fn a_header_reqwest_refused_opens_no_breaker() {
     let (_app, pages) = hosted().await;
     for _ in 0..20 {
         assert!(pages.page_for("a\nb").await.is_err());
@@ -798,6 +869,31 @@ async fn a_request_reqwest_refused_to_build_opens_no_breaker() {
         (20, (0, 0)),
         "each built once"
     );
+    assert_eq!(pages.upstream.breaker_state(), Some(BreakerState::Closed));
+}
+
+/// A refused header is read before the status its error says above it: an
+/// app's error answering `400`, or `502` as it answers every failure of its
+/// upstream, is counted nowhere, sent once and left to its caller, whose
+/// client is told that status, no fallback answering in its place.
+#[tokio::test(start_paused = true)]
+async fn a_refused_header_is_read_before_the_status_its_error_says() {
+    let (_app, pages) = hosted().await;
+    for status in [400, 502] {
+        for _ in 0..20 {
+            let Err(refused) = pages.tenant_page("a\nb", status).await else {
+                panic!("reqwest refused the header");
+            };
+            let told = refused.to_problem().map(|problem| problem.status());
+            assert_eq!(told, Some(status));
+        }
+        assert_eq!(
+            (pages.sent(), pages.counted()),
+            (20, (0, 0)),
+            "{status}: each built once"
+        );
+        assert_eq!(pages.fell_back.swap(0, Ordering::Relaxed), 0, "{status}");
+    }
     assert_eq!(pages.upstream.breaker_state(), Some(BreakerState::Closed));
 }
 
@@ -817,6 +913,25 @@ async fn a_fallback_left_unfiltered_leaves_the_dependencys_answer_to_its_caller(
     assert_eq!(down.ok().as_deref(), Some("the cached page"));
     assert_eq!(pages.fell_back.swap(0, Ordering::Relaxed), 1);
     let taken = pages.page_or_cached_always(404).await;
+    assert_eq!(taken.ok().as_deref(), Some("the cached page"));
+    assert_eq!(pages.fell_back.swap(0, Ordering::Relaxed), 1);
+}
+
+/// A request reqwest refused a header of is the call's own to mend: a
+/// fallback left unfiltered does not answer in its place, so a credential
+/// that builds no header fails every call aloud; `fallback_if` written takes
+/// it.
+#[tokio::test(start_paused = true)]
+async fn a_fallback_left_unfiltered_leaves_a_refused_header_to_its_caller() {
+    let (_app, pages) = hosted().await;
+    let refused = pages.page_for_or_cached("a\nb").await;
+    assert!(
+        matches!(&refused, Err(ResilienceError::Failed(failed)) if failed.is_unbuilt()),
+        "{refused:?}"
+    );
+    assert_eq!(pages.fell_back.swap(0, Ordering::Relaxed), 0);
+    assert_eq!((pages.sent(), pages.counted()), (1, (0, 0)));
+    let taken = pages.page_for_or_cached_always("a\nb").await;
     assert_eq!(taken.ok().as_deref(), Some("the cached page"));
     assert_eq!(pages.fell_back.swap(0, Ordering::Relaxed), 1);
 }

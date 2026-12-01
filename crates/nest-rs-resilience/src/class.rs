@@ -19,9 +19,15 @@
 //! never the dependency's — even where the attempt's body met its dependency's
 //! failure before passing such a refusal on, a limit the decision names. An
 //! `Err` saying nothing has no class, and a key left out counts it a failure —
-//! a client's refusal of a request for its middlewares' order among them. A
-//! request reqwest refused to build sent nothing, and is read as a refusal
-//! unsent is: before any status, and answered by a fallback left unfiltered.
+//! a client's refusal of a request for its middlewares' order among them, and
+//! a URL reqwest refuses, raised as it raises a redirect it will not follow
+//! once the request was sent. A request reqwest refused a header of was never
+//! built: read at a reqwest error's own link — bare, in a `ReqwestError`, in
+//! reqwest-middleware's — and, as a refusal is, before any status its error
+//! says above it, it counts nowhere and is not sent again; the call's own to
+//! mend, it is answered by no fallback left unfiltered. A reqwest error
+//! reqwest's own holds says nothing: each is read at its top alone, as a
+//! `ReqwestError` is built off it.
 
 use std::error::Error;
 use std::time::Duration;
@@ -44,6 +50,10 @@ pub(crate) enum Class {
     /// A call was refused unsent by a policy — an open breaker, a full
     /// bulkhead, a reached rate limit — so the dependency was sent nothing.
     Unsent,
+    /// The call's own request was never built: reqwest refused a header of
+    /// it, so the dependency was sent nothing and no retry would build it.
+    #[cfg(feature = "reqwest")]
+    Unbuilt,
 }
 
 /// What an `Err` says: its class, where anything says one, and the wait it
@@ -62,16 +72,31 @@ impl Reading {
         matches!(self.class, None | Some(Class::Transient))
     }
 
-    /// Whether the `Err` read passes on a refusal unsent, no answer of its
-    /// dependency: one forgives no failure a nested call owes its attempt.
+    /// Whether the `Err` read sent its dependency nothing — a refusal unsent
+    /// passed on, or a request never built — no answer of the dependency: one
+    /// forgives no failure a nested call owes its attempt.
     pub(crate) const fn unsent(self) -> bool {
-        matches!(self.class, Some(Class::Unsent))
+        matches!(self.class, Some(Class::Unsent)) || self.unbuilt()
+    }
+
+    /// Whether the `Err` read is a request never built, the call's own to
+    /// mend: a failure to the middleware, whose own request came built.
+    #[cfg(feature = "reqwest")]
+    pub(crate) const fn unbuilt(self) -> bool {
+        matches!(self.class, Some(Class::Unbuilt))
+    }
+
+    /// No request is read as never built without the `reqwest` feature.
+    #[cfg(not(feature = "reqwest"))]
+    pub(crate) const fn unbuilt(self) -> bool {
+        false
     }
 
     /// Whether a fallback whose `fallback_if` is left out answers in place of
-    /// the `Err` read: any but its dependency's own answer.
+    /// the `Err` read: any but its dependency's own answer and a request
+    /// never built.
     pub(crate) const fn falls_back(self) -> bool {
-        !matches!(self.class, Some(Class::Answer))
+        !(matches!(self.class, Some(Class::Answer)) || self.unbuilt())
     }
 }
 
@@ -106,7 +131,8 @@ pub(crate) fn read(error: &(dyn Error + 'static), said: Option<Problem>) -> Read
     while let Some(current) = link {
         let (class, asked, beneath) = step(current);
         reading.asked = reading.asked.or(asked);
-        if class == Some(Class::Unsent) {
+        // Sent nothing, whatever its error says above it: read before any status.
+        if (Reading { class, asked }).unsent() {
             reading.class = class;
             return reading;
         }
@@ -183,19 +209,22 @@ type Step<'e> = (
 
 /// [`step`] over the links of reqwest's crates: a `ReqwestError` by its status
 /// and the wait it kept, whose cause hands out nothing beneath it but a
-/// refusal, and a reqwest error by its status. A request reqwest refused to
-/// build — a header value or a URL a client's input made — sent its dependency
-/// nothing and is read unsent, so that input opens no breaker: bare, in a
-/// `ReqwestError`, or in reqwest-middleware's error, whose client's request or a
-/// middleware's own failed to build, neither reaching the dependency. `None`
-/// for any other link: reqwest-middleware's error is a boundary core's readers
-/// know, beneath which only the refusal the error it holds carries is read.
+/// refusal, and a reqwest error by its status, the reqwest errors it holds
+/// passed over. A request reqwest refused a
+/// header of — a value a client's input made — was never built and is read
+/// so, that input opening no breaker: bare, in a `ReqwestError`, or in
+/// reqwest-middleware's error, its client's request or a middleware's own. The
+/// kind alone says less: a URL reqwest refuses, and a redirect it will not
+/// follow once the request was sent, are builder errors too, and say no
+/// class. `None` for any other link: reqwest-middleware's error is a boundary
+/// core's readers know, beneath which only the refusal the error it holds
+/// carries is read.
 #[cfg(feature = "reqwest")]
 fn step_reqwest<'e>(link: &'e (dyn Error + 'static)) -> Option<Step<'e>> {
-    const UNBUILT: Step<'static> = (Some(Class::Unsent), None, None);
+    const UNBUILT: Step<'static> = (Some(Class::Unbuilt), None, None);
     let class = |status: reqwest::StatusCode| of_status(status.as_u16());
     if let Some(failed) = link_as::<nest_rs_reqwest::ReqwestError>(link) {
-        if failed.is_builder() {
+        if failed.is_unbuilt() {
             return Some(UNBUILT);
         }
         return Some((
@@ -205,15 +234,28 @@ fn step_reqwest<'e>(link: &'e (dyn Error + 'static)) -> Option<Step<'e>> {
         ));
     }
     if let Some(failed) = link_as::<reqwest::Error>(link) {
-        if failed.is_builder() {
+        if nest_rs_reqwest::__private::unbuilt(failed) {
             return Some(UNBUILT);
         }
-        return Some((failed.status().map(class), None, failed.source()));
+        return Some((failed.status().map(class), None, beneath_reqwest(failed)));
     }
     match link_as::<reqwest_middleware::Error>(link)? {
-        reqwest_middleware::Error::Reqwest(failed) if failed.is_builder() => Some(UNBUILT),
+        reqwest_middleware::Error::Reqwest(failed)
+            if nest_rs_reqwest::__private::unbuilt(failed) =>
+        {
+            Some(UNBUILT)
+        }
         _ => None,
     }
+}
+
+/// The first link beneath `failed` that is no reqwest error: one reqwest's own
+/// holds — a redirect's refusal, a body's failure — is read at its top alone,
+/// as a `ReqwestError` is built off it.
+#[cfg(feature = "reqwest")]
+fn beneath_reqwest(failed: &reqwest::Error) -> Option<&(dyn Error + 'static)> {
+    std::iter::successors(failed.source(), |&link| link.source())
+        .find(|&link| link_as::<reqwest::Error>(link).is_none())
 }
 
 #[cfg(test)]
@@ -460,42 +502,96 @@ mod tests {
         assert_eq!(read(&hidden, None), Reading::default());
     }
 
-    /// A request reqwest refused to build — a header value a client's input
-    /// made — sent its dependency nothing: read unsent, bare, in a
-    /// `ReqwestError`, beneath reqwest-middleware's error and held by an error
-    /// of the app's own, so that input opens no breaker.
+    /// The client the tests' requests are built with: one, its TLS set up once.
+    #[cfg(feature = "reqwest")]
+    static CLIENT: std::sync::LazyLock<reqwest::Client> =
+        std::sync::LazyLock::new(reqwest::Client::new);
+
+    /// reqwest's error for a request it refused a header of, a value a client's
+    /// input made.
+    #[cfg(feature = "reqwest")]
+    fn header_refused() -> reqwest::Error {
+        CLIENT
+            .get("https://upstream.example/")
+            .header("x-tenant", "a\nb")
+            .build()
+            .expect_err("a header value reqwest refuses")
+    }
+
+    /// A request reqwest refused a header of was never built: read so bare, in
+    /// a `ReqwestError`, beneath reqwest-middleware's error and held by an
+    /// error of the app's own, whatever status that error says above it. It
+    /// fails nothing, forgives nothing owed, and no fallback left unfiltered
+    /// answers in its place.
     #[cfg(feature = "reqwest")]
     #[test]
-    fn a_request_reqwest_refused_to_build_is_read_unsent() {
-        let client = reqwest::Client::new();
-        let unbuilt = || {
-            client
-                .get("https://upstream.example/")
-                .header("x-tenant", "a\nb")
-                .build()
-                .expect_err("a header value reqwest refuses")
-        };
-        assert!(unbuilt().is_builder());
-        assert!(read(&unbuilt(), None).unsent(), "bare");
-        assert!(read(&holding(unbuilt()), None).unsent(), "held");
-        let kept = nest_rs_reqwest::ReqwestError::from(unbuilt());
-        assert!(kept.is_builder());
-        assert!(read(&kept, None).unsent(), "a ReqwestError");
-        let sent = reqwest_middleware::Error::Reqwest(unbuilt());
-        assert!(
-            read(&sent, None).unsent(),
-            "beneath reqwest-middleware's error"
+    fn a_request_reqwest_refused_a_header_of_is_read_unbuilt() {
+        use nest_rs_reqwest::ReqwestError;
+
+        let unbuilt = Some(Class::Unbuilt);
+        let reading = read(&header_refused(), None);
+        assert_eq!(
+            reading,
+            Reading {
+                class: unbuilt,
+                asked: None,
+            },
+            "bare"
         );
-        let kept =
-            nest_rs_reqwest::ReqwestError::from(reqwest_middleware::Error::Reqwest(unbuilt()));
-        assert!(kept.is_builder());
-        assert!(read(&kept, None).unsent(), "a ReqwestError made of one");
-        let other =
-            nest_rs_reqwest::ReqwestError::from(reqwest_middleware::Error::middleware(mute()));
+        assert!(!reading.fails() && reading.unsent() && !reading.falls_back());
+        assert_eq!(read(&holding(header_refused()), None).class, unbuilt);
+        let kept = ReqwestError::from(header_refused());
+        assert!(kept.is_unbuilt());
+        assert_eq!(read(&kept, None).class, unbuilt, "a ReqwestError");
+        let sent = reqwest_middleware::Error::Reqwest(header_refused());
+        assert_eq!(
+            read(&sent, None).class,
+            unbuilt,
+            "in reqwest-middleware's error"
+        );
+        let kept = ReqwestError::from(reqwest_middleware::Error::Reqwest(header_refused()));
+        assert_eq!(
+            read(&kept, None).class,
+            unbuilt,
+            "a ReqwestError made of one"
+        );
+        for said in [400, 502] {
+            assert_eq!(
+                read(&holding(header_refused()), Some(problem(said))).class,
+                unbuilt,
+                "{said} said above it"
+            );
+        }
+        let other = ReqwestError::from(reqwest_middleware::Error::middleware(mute()));
         assert!(
-            !other.is_builder() && !read(&other, None).unsent(),
+            !other.is_unbuilt() && read(&other, None).class.is_none(),
             "a middleware's own failure"
         );
+    }
+
+    /// A URL reqwest refuses says no class, a failure: reqwest raises it as a
+    /// builder error, as it raises a redirect it will not follow once the
+    /// request was sent, so neither tells a request never built.
+    #[cfg(feature = "reqwest")]
+    #[tokio::test]
+    async fn a_url_reqwest_refused_says_no_class() {
+        let refused = CLIENT
+            .get("ftp://files.example/x")
+            .send()
+            .await
+            .expect_err("no HTTP scheme");
+        assert!(refused.is_builder());
+        assert_eq!(read(&refused, None), Reading::default(), "bare");
+        let kept = nest_rs_reqwest::ReqwestError::from(refused);
+        assert!(!kept.is_unbuilt());
+        assert_eq!(read(&kept, None), Reading::default(), "a ReqwestError");
+        let unparsed = CLIENT
+            .get("upstream.example")
+            .build()
+            .expect_err("no scheme");
+        assert!(unparsed.is_builder());
+        let sent = reqwest_middleware::Error::Reqwest(unparsed);
+        assert_eq!(read(&sent, None), Reading::default());
     }
 
     /// Of reqwest's links: a status error by its status, and a `ReqwestError`
@@ -609,12 +705,12 @@ mod tests {
     /// A body failing with the error it holds at its first read, as one the
     /// client's own policy cut fails.
     #[cfg(feature = "reqwest")]
-    struct CutBody(Option<ResilienceError<Infallible>>);
+    struct CutBody<E>(Option<E>);
 
     #[cfg(feature = "reqwest")]
-    impl http_body::Body for CutBody {
+    impl<E: Unpin> http_body::Body for CutBody<E> {
         type Data = &'static [u8];
-        type Error = ResilienceError<Infallible>;
+        type Error = E;
 
         fn poll_frame(
             mut self: std::pin::Pin<&mut Self>,
@@ -647,6 +743,22 @@ mod tests {
         let read_cut = answer.text().await.expect_err("its body was cut");
         let kept = ReqwestError::from(read_cut);
         assert_eq!(read(&kept, None).class, Some(Class::Transient));
+    }
+
+    /// A reqwest error is read at its own link alone, as a `ReqwestError` is
+    /// built off it: one reqwest's own holds — here a body failing with the
+    /// error of another request, a header of which reqwest refused — says
+    /// nothing of the request that was sent.
+    #[cfg(feature = "reqwest")]
+    #[tokio::test]
+    async fn a_reqwest_error_reqwests_own_holds_says_nothing() {
+        let answer: reqwest::Response =
+            http::Response::new(reqwest::Body::wrap(CutBody(Some(header_refused())))).into();
+        let failed = answer.text().await.expect_err("its body failed");
+        assert_eq!(read(&failed, None), Reading::default(), "bare");
+        let kept = nest_rs_reqwest::ReqwestError::from(failed);
+        assert!(!kept.is_unbuilt());
+        assert_eq!(read(&kept, None), Reading::default(), "a ReqwestError");
     }
 
     /// The refusal read beneath a failure of the client's middlewares is a

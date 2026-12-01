@@ -133,9 +133,9 @@ pub(crate) trait Calling {
     /// sent again in error: read where it is told, never before.
     fn failure(&self) -> Option<Failure<'_>>;
 
-    /// Whether the answer kept passes on a refusal unsent, no answer of the
-    /// dependency, so it forgives no failure an attempt before it owes: read
-    /// where one is owed, never before.
+    /// Whether the answer kept passes on a refusal unsent or is a request
+    /// never built, no answer of the dependency, so it forgives no failure an
+    /// attempt before it owes: read where one is owed, never before.
     fn unsent(&self) -> bool;
 
     /// The answer kept let go: its retry is decided, or a predicate judging
@@ -463,8 +463,8 @@ pub(crate) trait Reads<R: ResilientAnswer> {
     /// What `answer` failed on, read where it is told.
     fn failure<'a>(&self, answer: &'a Result<R::Ok, R::Err>) -> Option<Failure<'a>>;
 
-    /// Whether `answer` passes on a refusal unsent, read where a failure owed
-    /// is weighed.
+    /// Whether `answer` passes on a refusal unsent or is a request never
+    /// built, read where a failure owed is weighed.
     fn unsent(&self, answer: &Result<R::Ok, R::Err>) -> bool;
 }
 

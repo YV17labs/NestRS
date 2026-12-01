@@ -122,9 +122,12 @@ the failures of every caller. ([Resilience](https://nestrs.dev/fundamentals/resi
   failure of the client's middlewares — reqwest-middleware's error, and a
   `ReqwestError` made of one — only a policy's refusal is read: a status
   or a problem there may be another request's, a token fetch's, and says no
-  class. A request reqwest refused to build — a header value a client's input
-  made — sent nothing and is read as a refusal unsent, counted nowhere and not
-  sent again, so that input opens no breaker. One of the six statuses a retry
+  class. A request reqwest refused a header of — a name or a value it does not
+  take, as a client's input makes — was never built: read before any status,
+  counted nowhere, not sent again and left to its caller, no fallback left
+  unfiltered answering for it, so that input opens no breaker. A URL reqwest
+  refuses says no class: reqwest raises it as it raises a redirect it will not
+  follow once the request was sent. One of the six statuses a retry
   may cure — `408`,
   `429`, `500`, `502`, `503`, `504` — is the dependency failing, and so is what
   RFC 9110 has a client read as a server's error: a `5xx` no registry names —
@@ -208,7 +211,8 @@ the failures of every caller. ([Resilience](https://nestrs.dev/fundamentals/resi
   refusals — a timeout, an open breaker, a full bulkhead, a reached rate limit —
   and the call's own error from its last attempt reach it, but for the
   dependency's own answer, an `Err` whose class is a status a retry does not
-  cure; `fallback_if = F` (`Fn(&ResilienceError<E>) -> bool`) written decides
+  cure, and a request reqwest refused a header of; `fallback_if = F`
+  (`Fn(&ResilienceError<E>) -> bool`) written decides
   which reach it alone. An error kept from it is the method's answer, as is an
   `Err` the fallback answers. It
   runs once the run is over, under no policy — no timeout, no retry, counted
@@ -498,9 +502,11 @@ above, keeping the wait a `429`'s or a `503`'s `Retry-After` asks, which
 `error_for_status()` drops: a decorated method waits it as the middleware does,
 and a queue job failing with the error its own backoff, no `Problem` holding
 that wait. It says its status and that wait (`status()`, `retry_after()`), and
-whether reqwest refused to build the request, sending nothing (`is_builder()`),
-the status read off an answer alone: one built from reqwest-middleware's error
-says none, since a status there may be another request's, a token fetch's. Its
+whether reqwest refused a header of the request, which was then never built
+(`is_unbuilt()`; a URL it refuses says `false`, raised as a redirect it will not
+follow is), the status read off an answer alone: one built from
+reqwest-middleware's error says none, since a status there may be another
+request's, a token fetch's. Its
 `Display`, its `Debug` and its chain hold no URL written whole past its origin
 and no word the dependency wrote, but for what a middleware's own sentence
 quotes: that sentence is told as the policy's lines tell one, each URL it writes

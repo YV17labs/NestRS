@@ -3062,6 +3062,7 @@ dependencies = [
 name = "nest-rs-reqwest"
 version = "7.0.0"
 dependencies = [
+ "http",
  "nest-rs-core",
  "reqwest",
  "rustls",

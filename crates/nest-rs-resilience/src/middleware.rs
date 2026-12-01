@@ -319,9 +319,11 @@ pub(crate) struct TracedOutside;
 /// every status past `599` — after the wait a `429` or a `503` asks, and any
 /// other answer is the dependency's: the one table a key left out reads an
 /// `Err` by ([`class::transient`]). A request's own failure is
-/// read as a key left out reads an `Err` ([`class::read`]): a transport's and
-/// a middleware's fail, whatever status or problem the latter holds, and a
-/// refusal unsent a policy below made counts in neither direction. What each
+/// read as a key left out reads an `Err` ([`class::read`]), but for a header
+/// reqwest refused: a transport's and a middleware's fail, whatever status or
+/// problem the latter holds — a header refused of its own request too, the
+/// client's having come built — and a refusal unsent a policy below made
+/// counts in neither direction. What each
 /// failed on is read where it is told ([`Statuses`]'s `failure`): a transport
 /// failure as its chain, without the URL it was sent to, a status by its code.
 fn judged(answer: &Result<Response>) -> Verdict {
@@ -331,7 +333,9 @@ fn judged(answer: &Result<Response>) -> Verdict {
         },
         Ok(_) => Verdict::Succeeded,
         Err(error) => match class::read(error, None) {
-            reading if reading.fails() => Verdict::Failed {
+            // The client's own request came built: a header refused below is a
+            // middleware's own request's, a failure as any other of its own.
+            reading if reading.fails() || reading.unbuilt() => Verdict::Failed {
                 asked: reading.asked,
             },
             _ => Verdict::Ignored,
@@ -602,6 +606,23 @@ mod tests {
             assert_eq!(judged(&failed), Verdict::Failed { asked: None });
             assert!(!Statuses.unsent(&failed));
         }
+    }
+
+    /// The client's own request came built, so a header reqwest refused below
+    /// is a middleware's own request's — a token fetch whose credential holds a
+    /// newline: a failure, counted and sent again, where a method calling
+    /// through the client reads it as never built.
+    #[test]
+    fn a_header_reqwest_refused_below_is_a_failure() {
+        let refused = reqwest::Client::new()
+            .get("https://idp.example/token")
+            .header("authorization", "a\nb")
+            .build()
+            .expect_err("a header value reqwest refuses");
+        let error = Error::Reqwest(refused);
+        assert!(class::read(&error, None).unbuilt());
+        let failed: Result<Response> = Err(error);
+        assert_eq!(judged(&failed), Verdict::Failed { asked: None });
     }
 
     /// A failure an inner middleware answers is told as its own chain.

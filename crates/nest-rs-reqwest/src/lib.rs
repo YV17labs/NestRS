@@ -15,11 +15,13 @@
 //!
 //! A call made with reqwest fails as [`ReqwestError`], built by `?` from
 //! reqwest's error and, under `middleware`, reqwest-middleware's: it says the
-//! status its dependency answered and the wait a `429` or a `503` asks, which
-//! [`ReqwestError::for_status`] keeps, never the URL it was sent to nor a word
-//! that dependency wrote but what a middleware's own sentence quotes, its URLs
-//! and status phrases cut. One built from reqwest-middleware's says no status:
-//! a status there may be another request's, a token fetch's.
+//! status its dependency answered, the wait a `429` or a `503` asks, which
+//! [`ReqwestError::for_status`] keeps, and whether reqwest refused a header of
+//! the request, never built ([`ReqwestError::is_unbuilt`]), never the URL it
+//! was sent to nor a word that dependency wrote but what a middleware's own
+//! sentence quotes, its URLs and status phrases cut. One built from
+//! reqwest-middleware's says no status: a status there may be another
+//! request's, a token fetch's.
 //!
 //! In a program linking this crate, [`nest_rs_core::error_message`] says a
 //! reqwest error — and reqwest-middleware's, under `middleware` — where that
@@ -62,10 +64,12 @@ pub use error::ReqwestError;
 #[cfg(feature = "middleware")]
 pub use middleware::ReqwestMiddleware;
 
-/// Tier 2: what the framework's own reqwest clients send through. Not API.
+/// Tier 2: what the framework's own reqwest clients send through, and what a
+/// resilience policy reads of reqwest's error. Not API.
 #[doc(hidden)]
 pub mod __private {
     pub use crate::delay_seconds::delay_seconds;
+    pub use crate::error::unbuilt;
     pub use crate::retry_after::{asked, retry_after};
     pub use crate::traced::{Resent, Traced, traced};
 }

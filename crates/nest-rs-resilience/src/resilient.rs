@@ -1060,8 +1060,8 @@ where
 /// [`fall_back`] for a method leaving `fallback_if` out: its fallback answers in
 /// place of every error its run ends on but the dependency's own answer — an
 /// `Err` of the call's whose class is a status a retry does not cure, read with
-/// the problem it says of itself as `problem_probe` ties it — and an unsettled
-/// savepoint.
+/// the problem it says of itself as `problem_probe` ties it — a request never
+/// built and an unsettled savepoint.
 ///
 /// The error's own problem that panics unwinds from here, as a filter does
 /// from [`fall_back`]: the fallback is never asked, and the run stays counted
@@ -1090,7 +1090,8 @@ where
 
 /// Whether a fallback whose `fallback_if` is left out answers in place of
 /// `error`: every refusal of the policy's, and every failure of the call's but
-/// its dependency's own answer, read as `O` reads its own problem. Cold, off
+/// its dependency's own answer and a request never built, read as `O` reads
+/// its own problem. Cold, off
 /// the path of a run that answers, which the class's walk leaves as it was.
 #[cold]
 fn answered_by_fallback<E, O>(error: &ResilienceError<E>) -> bool

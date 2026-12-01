@@ -9,6 +9,7 @@
     reason = "a suite fails by panicking and discards what it does not assert; clippy.toml's allow-*-in-tests reaches #[test] bodies, not their helpers"
 )]
 
+mod error;
 #[cfg(feature = "middleware")]
 mod middleware;
 mod safe_link;
@@ -16,11 +17,15 @@ mod safe_link;
 use std::sync::LazyLock;
 
 use nest_rs_testing::{TestAuthority, TestCertificate};
-// The crate's `SafeLink`s are linked only where a path names it, which nothing
-// else here does without `middleware`.
-use nest_rs_reqwest as _;
 
 /// The authority the peer's certificate chains to, and the client trusts.
 static AUTHORITY: LazyLock<TestAuthority> = LazyLock::new(TestAuthority::new);
 
 static CERTIFICATE: LazyLock<TestCertificate> = LazyLock::new(|| AUTHORITY.server(&["127.0.0.1"]));
+
+/// A builder of clients trusting the peer's authority alone.
+fn trusting() -> reqwest::ClientBuilder {
+    let authority =
+        reqwest::Certificate::from_pem(AUTHORITY.pem().as_bytes()).expect("the authority");
+    reqwest::Client::builder().tls_certs_only([authority])
+}

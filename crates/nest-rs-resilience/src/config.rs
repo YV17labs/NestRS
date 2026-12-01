@@ -289,13 +289,13 @@ pub struct ResilienceConfig {
     /// never sent — refused by the rate, or its unit out of time before it —
     /// whose caller drops it unanswered before then, or which answers an `Err`
     /// counted in neither direction — one its method's `record_if` refuses, or
-    /// with the key left out the dependency's own answer or another policy's
-    /// refusal unsent — counts as neither a success nor a failure, and the
-    /// series keeps its count. A caller's drop past the
+    /// with the key left out the dependency's own answer, another policy's
+    /// refusal unsent or a request never built — counts as neither a success
+    /// nor a failure, and the series keeps its count. A caller's drop past the
     /// timeout counts as that timeout only inside a unit whose edge set a
-    /// deadline — a request, a job, a tick, a health indicator's check;
-    /// outside one, as on a task the app spawned or in a streamed body, it
-    /// counts as neither.
+    /// deadline — a request, a job, a tick, a health indicator's check; outside
+    /// one, as on a task the app spawned or in a streamed body, it counts as
+    /// neither.
     #[config(bounds = BREAKER_PROBES)]
     pub breaker_probes: usize,
     /// How many calls run inside the policy at once, the bulkhead,

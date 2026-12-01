@@ -4,7 +4,8 @@
 //! what it does not, and is refused at once — never sent — while the breaker
 //! is open or once its rate has no token free, but for a request whose token
 //! comes within the rate's wait, which waits for it; the rate counts a redirect
-//! the client follows inside the attempt that met it. It gives each attempt up
+//! the client follows inside the attempt that met it, and one it will not
+//! follow is a failure. It gives each attempt up
 //! at its unit's deadline, and tells what an attempt failed on in the retry's
 //! line and the breaker's opening: a status by its code, a transport failure
 //! without the URL it was sent to, a reqwest error an app's error holds behind
@@ -96,6 +97,15 @@ fn retrying() -> ResilienceConfig {
         retries: Some(2),
         backoff_first: Duration::from_millis(1),
         backoff_ceiling: Duration::from_millis(2),
+        ..quiet()
+    }
+}
+
+/// A policy whose breaker opens on its first failure, its retries none.
+fn opening() -> ResilienceConfig {
+    ResilienceConfig {
+        breaker_window: Some(1),
+        breaker_failures: 1,
         ..quiet()
     }
 }
@@ -742,12 +752,7 @@ async fn a_clients_refusal_of_a_retry_once_sent_fails_the_method_calling_through
         ..retrying()
     })
     .await;
-    let (_app, upstream) = policy(ResilienceConfig {
-        breaker_window: Some(1),
-        breaker_failures: 1,
-        ..quiet()
-    })
-    .await;
+    let (_app, upstream) = policy(opening()).await;
     let host = Calling {
         upstream: Arc::clone(&upstream),
         http: client(on_the_client),
@@ -773,12 +778,7 @@ async fn a_clients_refusal_of_a_retry_once_sent_fails_the_method_calling_through
 async fn a_misordered_clients_refusal_opens_the_breaker_of_a_method_calling_through_it() {
     let peer = answering([]).await;
     let (_client_app, on_the_client) = policy(retrying()).await;
-    let (_app, upstream) = policy(ResilienceConfig {
-        breaker_window: Some(1),
-        breaker_failures: 1,
-        ..quiet()
-    })
-    .await;
+    let (_app, upstream) = policy(opening()).await;
     let authority =
         reqwest::Certificate::from_pem(AUTHORITY.pem().as_bytes()).expect("the authority");
     let http = reqwest_middleware::ClientBuilder::new(
@@ -818,6 +818,38 @@ async fn a_misordered_clients_refusal_opens_the_breaker_of_a_method_calling_thro
         "{error}"
     );
     assert_eq!(peer.requests().len(), 0, "nothing is sent");
+}
+
+/// A redirect the client will not follow — its `Location` of another scheme —
+/// reqwest raises as a builder error once the request was sent and answered:
+/// a failure of the client's policy and of the method calling through it,
+/// each breaker counting it, never a request read as never built.
+#[tokio::test]
+async fn a_redirect_the_client_will_not_follow_fails_its_policy_and_the_method_calling_through_it()
+{
+    let moved = PeerAnswer::status(302).header("location", "ftp://mirror.example/parcels/42");
+    let peer = answering([moved]).await;
+    let (_client_app, on_the_client) = policy(opening()).await;
+    let (_app, upstream) = policy(opening()).await;
+    let host = Calling {
+        upstream: Arc::clone(&upstream),
+        http: client(Arc::clone(&on_the_client)),
+        parcel: peer.url(PARCEL),
+    };
+
+    let refused = host.parcel().await;
+    assert!(
+        matches!(refused, Err(ResilienceError::Failed(_))),
+        "{refused:?}"
+    );
+    assert_eq!(peer.requests().len(), 1, "sent, and answered");
+    for counted in [&on_the_client, &upstream] {
+        assert!(
+            matches!(counted.breaker_state(), Some(BreakerState::Open { .. })),
+            "{:?}",
+            counted.breaker_state()
+        );
+    }
 }
 
 /// What the line of a retry says under the middleware, every time: it sends
@@ -2101,12 +2133,7 @@ async fn a_body_held_unread_inside_an_attempt_of_its_own_policy_keeps_its_slot()
 #[tokio::test]
 async fn a_body_cut_short_inside_an_attempt_of_its_own_policy_fails_that_attempt() {
     let peer = answering([PeerAnswer::truncated(200)]).await;
-    let (_app, policy) = policy(ResilienceConfig {
-        breaker_window: Some(1),
-        breaker_failures: 1,
-        ..quiet()
-    })
-    .await;
+    let (_app, policy) = policy(opening()).await;
     let http = client(Arc::clone(&policy));
     let url = peer.url(PARCEL);
 
@@ -2268,12 +2295,7 @@ async fn a_body_its_indicator_reads_as_the_health_edge_cuts_it_has_timed_out() {
 #[tokio::test]
 async fn a_body_cut_short_by_the_dependency_is_a_failure_told_as_its_chain() {
     let peer = answering([PeerAnswer::truncated(200)]).await;
-    let (_app, policy) = policy(ResilienceConfig {
-        breaker_window: Some(1),
-        breaker_failures: 1,
-        ..quiet()
-    })
-    .await;
+    let (_app, policy) = policy(opening()).await;
     let logs = LogCapture::install();
 
     let answered = client(Arc::clone(&policy))
@@ -2311,12 +2333,7 @@ async fn a_body_cut_short_by_the_dependency_is_a_failure_told_as_its_chain() {
 #[tokio::test]
 async fn a_body_cut_short_by_the_dependency_is_told_by_the_breakers_opening_alone() {
     let peer = answering([PeerAnswer::truncated(200)]).await;
-    let (_app, policy) = policy(ResilienceConfig {
-        breaker_window: Some(1),
-        breaker_failures: 1,
-        ..quiet()
-    })
-    .await;
+    let (_app, policy) = policy(opening()).await;
     let mut events = policy.events();
 
     let answered = client(policy)

@@ -152,11 +152,11 @@ stands in for an error is the `Result` it answers. Generic over its error, it
 reads an `Err`'s class off its chain alone, never off the error's own
 `ToProblem`: decorate the method, or carry a `Problem` in the chain, for that
 class to count ([what counts as a failure](/fundamentals/failures-and-fallbacks/#what-counts-as-a-failure)).
-A `Problem` the closure's error carries is read inside the run; what the method
-returns afterwards is what the client is answered, so a `map_err` on the run's
-`Result` keeps that status from the client. A reqwest error in the chain, under
-the `reqwest` feature, carries its status the same way, every edge answering it
-opaquely.
+A `Problem` the closure's error carries is read inside the run, and stays the
+client's answer while the error the method returns holds it in its chain: only a
+`map_err` dropping the run's error keeps that status from the client. A reqwest
+error in the chain, under the `reqwest` feature, carries a status the run reads
+and every edge answers opaquely.
 
 ### The keys
 
@@ -174,7 +174,7 @@ answer.
 | `retry_ok_if = F` | `Fn(&T) -> bool` | `idempotent` | which `Ok` is sent again |
 | `record_if = F` | `Fn(&E) -> bool` | | which `Err` is a failure in the breaker; left out, the class it carries says |
 | `fallback = method` | a method of `Self`, named alone | | what answers in place of the error a run ends on |
-| `fallback_if = F` | `Fn(&ResilienceError<E>) -> bool` | `fallback` | which errors the fallback answers for; left out, every one but the dependency's own answer and an unsettled savepoint |
+| `fallback_if = F` | `Fn(&ResilienceError<E>) -> bool` | `fallback` | which errors the fallback answers for; left out, every one but the dependency's own answer, a header reqwest refused and an unsettled savepoint |
 | `cancel = token` | a name | | the local under which the body reads its attempt's token |
 
 A key written without the one it needs is refused naming it. The list's first

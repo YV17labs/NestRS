@@ -32,28 +32,28 @@ mod testing;
 ///
 /// The method answers `Result<T, ResilienceError<E>>` — read by its type, so an
 /// alias reads as the literal does, and where its signature is, whatever items
-/// the body declares — and its body is written as if it answered
-/// `Result<T, E>`: `?`, `Ok(..)`, `Err(e)` and an early `return` answer one
-/// attempt, each answer coerced as the undecorated method's would be — a
-/// `&String` into the `&str` it returns, a box into its `Box<dyn …>` — and each
-/// `?` converting its error into `E`. That `E` is a `std::error::Error` owning
-/// what it says (`'static`), run once or again: its chain, read as one, is the
-/// `error` of the `warn` the breaker files when that failure opens it and of
-/// the line each retry files, and a key left out reads its class off it — what
-/// its own `ToProblem` says, read where its type is known here, then a
-/// `Problem` in its chain or, under the `reqwest` feature, a reqwest error's
-/// status, none beneath a failure of the client's middlewares — and a retry the
-/// `Retry-After` it asks. A method generic over its error reads its own
-/// `ToProblem` where it bounds the error by it, and its chain alone where it
-/// does not. An error that is none — `anyhow::Error`, a `Box<dyn Error>` — is
-/// held in a type of the app's own that is, which each `?` converts into. One
-/// borrowing an argument, or generic over a type that is not `'static`, is
-/// rustc's lifetime error at the answer — `E0310` for the generic one, whose
-/// help adds the bound — and owns the value instead. `T` may hold an
-/// `impl Trait` — `Result<impl Stream<Item = u32>, ResilienceError<E>>` on a
-/// `#[subscription]` — whose hidden type rustc infers from the body, as for the
-/// undecorated method; an answer that is an `impl Trait` whole names no `T` nor
-/// `E`, and is refused at it.
+/// the body declares — and its body is written as if it answered `Result<T,
+/// E>`: `?`, `Ok(..)`, `Err(e)` and an early `return` answer one attempt, each
+/// answer coerced as the undecorated method's would be — a `&String` into the
+/// `&str` it returns, a box into its `Box<dyn …>` — and each `?` converting its
+/// error into `E`. That `E` is a `std::error::Error` owning what it says
+/// (`'static`), run once or again: its chain, read as one, is the `error` of
+/// the `warn` the breaker files when that failure opens it and of the line each
+/// retry files, and a key left out reads its class off it — what its own
+/// `ToProblem` says, read where its type is known here, then a `Problem` in its
+/// chain or, under the `reqwest` feature, a reqwest error's status, no status
+/// and no problem beneath a failure of the client's middlewares but a policy's
+/// refusal — and a retry the `Retry-After` it asks. A method generic over its
+/// error reads its own `ToProblem` where it bounds the error by it, and its
+/// chain alone where it does not. An error that is none — `anyhow::Error`, a
+/// `Box<dyn Error>` — is held in a type of the app's own that is, which each
+/// `?` converts into. One borrowing an argument, or generic over a type that is
+/// not `'static`, is rustc's lifetime error at the answer — `E0310` for the
+/// generic one, whose help adds the bound — and owns the value instead. `T` may
+/// hold an `impl Trait` — `Result<impl Stream<Item = u32>, ResilienceError<E>>`
+/// on a `#[subscription]` — whose hidden type rustc infers from the body, as
+/// for the undecorated method; an answer that is an `impl Trait` whole names no
+/// `T` nor `E`, and is refused at it.
 ///
 /// - `idempotent` — the call is sent again after a timeout or an `Err` that
 ///   `retry_if` takes, or with no `retry_if` one whose class is the dependency

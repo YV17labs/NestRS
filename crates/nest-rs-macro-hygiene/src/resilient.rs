@@ -379,6 +379,17 @@ impl HygieneResilientShipments {
         Ok(parcel.len())
     }
 
+    #[resilient(carrier, idempotent, cancel = token)]
+    pub async fn opaque_again_cancellable(
+        &self,
+        parcel: &str,
+    ) -> Result<usize, ResilienceError<impl std::error::Error + use<>>> {
+        if parcel.is_empty() || token.is_cancelled() {
+            return Err(HygieneDepotFailed("no parcel".into()));
+        }
+        Ok(parcel.len())
+    }
+
     /// An `impl Error` the body fixes to one that is no `ToProblem`, under no
     /// fallback: its probe is tied after the attempt's closure, which rustc
     /// types first.

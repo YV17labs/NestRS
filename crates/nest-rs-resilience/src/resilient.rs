@@ -341,7 +341,7 @@ impl<E> OwnProblem<E> for OwnProblemUnread {
 
 /// What a decorated method answers, `R`, held so the compiler can be asked,
 /// where the method expands, whether its error says its own problem, and how
-/// that problem is read, `O`, which the probe's answer is tied to. The answer,
+/// that problem is read, `O`, which the problem probe's answer is tied to. The answer,
 /// never the error alone, so an answer the decorator refuses is asked
 /// nothing.
 ///
@@ -351,7 +351,7 @@ impl<E> OwnProblem<E> for OwnProblemUnread {
 pub struct ProblemProbe<R, O>(ProblemProbeFallback<R, O>);
 
 impl<R, O> ProblemProbe<R, O> {
-    /// The probe of a method answering `R`.
+    /// The problem probe of a method answering `R`.
     #[must_use]
     pub const fn new() -> Self {
         Self(ProblemProbeFallback(PhantomData))
@@ -363,7 +363,7 @@ impl<R, O> ProblemProbe<R, O> {
     /// type takes the call.
     pub fn __nestrs_tie(&self, _: O) {}
 
-    /// Takes the method's own probe, so this probe's answer and reader are the
+    /// Takes the method's own problem probe, so this one's answer and reader are the
     /// method's: a run under a fallback ties nothing itself, and `tied` fixes
     /// the reader once the fallback is typed.
     pub fn __nestrs_share(&self, _method: Self) {}
@@ -905,7 +905,7 @@ where
 
 /// `answered`, a method's future under its fallback, as it is, the closure
 /// handed last typed after the fallback's, which rustc types first: it ties the
-/// method's probe, and is never called.
+/// method's problem probe, and is never called.
 #[inline]
 pub fn tied<F, Tie: FnOnce()>(answered: F, _tie: Tie) -> F {
     answered
@@ -920,7 +920,7 @@ pub fn attempt<R: ResilientAnswer>() -> R::Attempt {
 
 /// `call` run once under `policy`, as `method`'s body, an `Err` it answers
 /// counting as `judging` says, the problem its error says of itself — read
-/// wherever a class or a wait is read — read as the probe the closure handed
+/// wherever a class or a wait is read — read as the problem probe the closure handed
 /// last takes is tied: a closure never called, which rustc types after `call`,
 /// so an error the body infers is known there. The body reads no token, so
 /// none is made.
@@ -969,7 +969,7 @@ where
 
 /// `call` run under `policy` as `method`'s idempotent body, attempted again
 /// after a timeout or an answer `judging` says to send again, the problem its
-/// error says of itself read as the probe the closure handed last takes is
+/// error says of itself read as the problem probe the closure handed last takes is
 /// tied, as [`run`] ties it. The body reads no token, so none is made.
 // An `async fn`, holding its closure of borrows twice (rust-lang/rust#62958), so that
 // rustc's error for a future not `Send` points at the `idempotent` it is spanned at.
@@ -1063,20 +1063,20 @@ where
 /// [`fall_back`] for a method leaving `fallback_if` out: its fallback answers in
 /// place of every error its run ends on but the dependency's own answer — an
 /// `Err` of the call's whose class is a status a retry does not cure, read with
-/// the problem it says of itself as `probe` ties it — and an unsettled
+/// the problem it says of itself as `problem_probe` ties it — and an unsettled
 /// savepoint.
 ///
 /// The error's own problem that panics unwinds from here, as a filter does
 /// from [`fall_back`]: the fallback is never asked, and the run stays counted
 /// as it ended.
-// The probe's answer is a parameter of its own, `Q`, which the run tied: two arguments
+// The problem probe's answer is a parameter of its own, `Q`, which the run tied: two arguments
 // naming `R` leave rustc no argument to blame for an answer refused, and it says the
 // refusal once more at the attribute.
 pub fn fall_back_by_class<R, T, E, I, Q, O>(
     policy: &ResiliencePolicy<I>,
     method: &'static ResilientMethod,
     ran: R,
-    _probe: ProblemProbe<Q, O>,
+    _problem_probe: ProblemProbe<Q, O>,
 ) -> Ended<R, T, E>
 where
     R: ResilientAnswer<Ok = T, Err = E>,
@@ -1243,7 +1243,7 @@ mod tests {
     const ANSWER: PhantomData<Answer> = PhantomData;
 
     /// The tie a run is handed of an error whose type says nothing of itself:
-    /// the carrier's `Quote` is no `ToProblem`, as the probe reads it.
+    /// the carrier's `Quote` is no `ToProblem`, as the problem probe reads it.
     fn unsaid<R>() -> impl FnOnce(ProblemProbe<R, OwnProblemUnread>) {
         |_| ()
     }

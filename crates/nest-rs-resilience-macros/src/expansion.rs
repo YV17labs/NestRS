@@ -322,7 +322,7 @@ pub(crate) fn expand(
     let own = Span::mixed_site().located_at(at);
     let probe = Ident::new("__nestrs_problem", own);
     let shared = Ident::new("__nestrs_run", own);
-    // The run's probe, a closure rustc types after the attempt's closure, which fixes an
+    // The run's problem probe, a closure rustc types after the attempt's closure, which fixes an
     // error the body infers: with no fallback, at once; under one, shared with the
     // method's, tied after the fallback's closure.
     let tie = match &plan.fallback {
@@ -398,7 +398,7 @@ pub(crate) fn expand(
             let fell_back = quote! {
                 ::nest_rs_resilience::__private::Fallback::in_place_of(#ended, #answering)
             };
-            // The method's probe tied after the fallback's closure, which rustc types first.
+            // The method's problem probe tied after the fallback's closure, which rustc types first.
             let tied = quote_spanned! {own=>
                 move || #probe.__nestrs_tie(#probe.__nestrs_own_problem())
             };
@@ -788,11 +788,11 @@ mod tests {
         );
     }
 
-    /// The probe of the method's answer is asked in a closure rustc types
+    /// The problem probe of the method's answer is asked in a closure rustc types
     /// after every other of the expansion: with no fallback, the one a run is
     /// handed after the attempt's; under a fallback, the one the method's
     /// answer passes through after the fallback's, the run and an unfiltered
-    /// fallback sharing the method's probe. The method answers that call's
+    /// fallback sharing the method's problem probe. The method answers that call's
     /// `.await` as its own, and no import, nor an `#[allow]` a crate forbidding
     /// its lint would refuse, is written.
     #[test]

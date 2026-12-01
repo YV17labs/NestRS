@@ -431,7 +431,7 @@ mod tests {
         use nest_rs_reqwest::ReqwestError;
 
         use crate::call::judged as by_default;
-        use crate::resilient::judging;
+        use crate::resilient::{OwnProblemRead, Probed, judging};
 
         type Sent<E> = std::result::Result<(), ResilienceError<E>>;
 
@@ -449,8 +449,11 @@ mod tests {
 
             let answered = answer(code, Some("7")).expect("an answer");
             let kept = ReqwestError::for_status(answered).map(drop);
+            // Judged as the expansion judges it, `ReqwestError`'s own problem read first.
             let by_method = by_default::<Sent<ReqwestError>, _>(
-                &judging(PhantomData::<Sent<ReqwestError>>),
+                &Probed::<_, OwnProblemRead<ReqwestError>>::new(judging(
+                    PhantomData::<Sent<ReqwestError>>,
+                )),
                 true,
                 &kept,
             );

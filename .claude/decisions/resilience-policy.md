@@ -2818,7 +2818,7 @@ other's spread, and far below the rule's bound. No figure is cited here: no
 committed bench reproduces it.
 
 Each test below was seen failing under the one mutation of the code it holds
-(ninety, run one at a time, a probe typed early refused by the hygiene
+(ninety-one, run one at a time, a probe typed early refused by the hygiene
 witnesses' `E0277`, and the `#[resilient]` example's doctest seen failing under
 an answer counted as a failure): a mutation removing the explicit stop at an
 `OpaqueCause` failed nothing, the cause beneath it being handed out said, so the

@@ -108,11 +108,12 @@ impl PostsService {
 }
 ```
 
-`fallback_if` is asked first, and an error it refuses is the method's answer.
-Left out, the fallback answers the policy's refusals, an inner policy's refusal
-unsent and every failure of the call, never the dependency's own answer. It runs
-once the run is over, under no policy: no timeout, no retry, counted in no
-breaker. `ResilienceError::Unsettled` never reaches it.
+`fallback_if` is asked first, and an error it refuses is the method's answer. Left
+out, the fallback answers the policy's refusals, an inner policy's refusal unsent
+and every failure of the call, never the dependency's own answer. It runs once the
+run is over, under no policy: no timeout, no retry, counted in no breaker.
+`ResilienceError::Unsettled` never reaches it. A call run by hand takes no key: an
+`.or_else(…)` on what `run` answers is its fallback.
 
 Every attempt lends the arguments the fallback is then handed (one under a `#[cfg]`
 is handed under that condition, the fallback declaring it under the same), so the
@@ -244,13 +245,12 @@ a bulkhead of one with a wait, pages failing in turn are the import's one failur
 - **reqwest's `error_for_status()` drops the `Retry-After`** of a `429` or a
   `503`, sent again on the backoff, and answers a status past `599` as a
   success; `ReqwestError::for_status` keeps the one and fails on the other.
-- **A policy's breaker times its dependency out at its tightest caller's bound.**
-  An inner attempt in flight when the outer policy's timeout cuts the call it runs
-  in counts as a timeout in its own breaker: under an outer timeout of two
-  seconds, an answer due after three is a failure there, whatever the inner
-  timeout. One on a task the call spawned goes to its own bound. A call still
-  waiting for its token of the rate limit there was never sent and counts
-  nothing.
+- **A policy's breaker times its dependency out at its tightest caller's bound.** An
+  inner attempt in flight when the outer policy's timeout cuts the call it runs in
+  counts as a timeout in its own breaker: under an outer timeout of two seconds, an
+  answer due after three is a failure there, whatever the inner timeout. One on a
+  task the call spawned goes to its own bound. A call still waiting for its token of
+  the rate limit there was never sent and counts nothing.
 - **Arguments drop last declared first**, as the undecorated method's do, however
   the run ends, but for the cases that follow. Of a method run once, under no
   `fallback` and no `record_if` naming an argument, an argument the body reads nowhere and the part

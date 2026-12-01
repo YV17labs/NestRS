@@ -1,3 +1,8 @@
 # mold links far faster than GNU ld.
 [target.'cfg(target_os = "linux")']
 rustflags = ["-C", "link-arg=-fuse-ld=mold"]
+
+# Incremental caches multiply what a build keeps per feature set and per suite,
+# more than the dev container's target volume holds.
+[build]
+incremental = false

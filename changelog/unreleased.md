@@ -132,8 +132,8 @@ the failures of every caller. ([Resilience](https://nestrs.dev/fundamentals/resi
   no fallback in its place — a burst of requests for missing pages opens no
   breaker. An `Err` saying no class is a failure. A call run by hand, generic
   over its error, reads the class of its error's chain alone, so an error saying
-  its class only through its own `ToProblem` is a failure there; so does a
-  decorated method generic over an error it bounds by no `ToProblem`. Nothing is
+  its class only through its own `ToProblem` is a failure there, and so it is in
+  a decorated method generic over an error it bounds by no `ToProblem`. Nothing is
   read on a call that answers.
 - **Classifying an answer, key by key.** A key written decides its axis alone,
   whatever the class. `retry_if = F` (`Fn(&E) -> bool`) says which `Err` is sent again, an

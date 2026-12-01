@@ -288,9 +288,9 @@ pub struct ResilienceConfig {
     /// policy, the one the method calling it runs under. A probe whose call is
     /// never sent — refused by the rate, or its unit out of time before it —
     /// whose caller drops it unanswered before then, or which answers an `Err`
-    /// counted in neither direction — one its method's `record_if` refuses, or
-    /// with the key left out the dependency's own answer, another policy's
-    /// refusal unsent or a request never built — counts as neither a success
+    /// counted in neither direction — one its method's `record_if` refuses or,
+    /// the key left out, one whose [class](macro@crate::resilient) is no
+    /// failure — counts as neither a success
     /// nor a failure, and the series keeps its count. A caller's drop past the
     /// timeout counts as that timeout only inside a unit whose edge set a
     /// deadline — a request, a job, a tick, a health indicator's check; outside

@@ -28,25 +28,25 @@ impl PostsService {
 ## What counts as a failure
 
 An `Err` is read nearest first, and the first link that says a class decides: its own
-`ToProblem`, then a `nest_rs::core::Problem` in its chain. Under the `reqwest`
-feature comes the status of a `ReqwestError` or a `reqwest::Error` there, through I/O
-errors, which hide any other error they hold. Beneath a failure of the client's
-middlewares, `reqwest_middleware::Error` or a `ReqwestError` made of one, only a policy's
-refusal and a header reqwest refused are read: a status or a problem may be a token fetch's.
+`ToProblem`, then each link of its chain, a `nest_rs::core::Problem` by its status. Under
+the `reqwest` feature a `ReqwestError` or a `reqwest::Error` says its own request's status,
+through I/O errors, which hide a `Problem` they hold. A failure of the client's
+middlewares, `reqwest_middleware::Error` or a `ReqwestError` made of one, says no status:
+one there may be a token fetch's. A refusal unsent and a refused header are read first.
 
 | The `Err` carries | In the breaker | Sent again when `idempotent` | A fallback left unfiltered |
 |---|---|---|---|
 | `408`, `429`, `500`, `502`, `503` or `504`, or what RFC 9110 has a client read as a server's error: a `5xx` no registry names — a proxy's `52x` — and a status past `599` | a failure | yes | answers |
-| any other status — a revoked key's `401`, a `501`, a `507` — the dependency's answer; or a header reqwest refused, the request never built ([`ReqwestError::is_unbuilt`](/fundamentals/calling-another-service/#the-error-of-a-call)) | neither | no | does not answer |
-| no class | a failure | yes | answers |
+| any other status — a revoked key's `401`, a `501`, a `507` — the dependency's answer | neither | no | does not answer |
 | another policy's refusal unsent, made before that policy's run sent anything — the method's own client's included, but [one for its middlewares' order](/fundamentals/resilience-middleware/#what-it-sends-again) | neither | no | answers |
+| a header `http` refused, a name or a value it does not take: the request was never built, whoever converted the header — reqwest, your own `HeaderValue::from_str`, a middleware of the client ([`ReqwestError::is_unbuilt`](/fundamentals/calling-another-service/#the-error-of-a-call)) | neither | no | does not answer |
+| no class | a failure | yes | answers |
 
 `page` answers its `404` as `Err(ResilienceError::Failed(error))`, read with
 `error.status()` ([the call's error](/fundamentals/calling-another-service/#the-error-of-a-call)).
-A refusal unsent and a refused header are read before any status, a refusal's client
-still answered its `503` and `Retry-After`; an inner `TimedOut` stays a failure.
-A retry waits at least the first `Retry-After` the `Err` asks, its own before an
-inner refusal's; one past `BACKOFF_CEILING_MS` ends the run.
+A refusal's client is still answered its `503` and `Retry-After`, and an inner `TimedOut`
+stays a failure. A retry waits at least the first `Retry-After` the `Err` asks, its own
+before an inner refusal's; one past `BACKOFF_CEILING_MS` ends the run.
 
 **A key written decides its axis alone**: `retry_if` says which `Err` is sent
 again, `record_if` which one is a failure in the breaker, and the axis left out
@@ -109,8 +109,8 @@ impl PostsService {
 ```
 
 `fallback_if` is asked first, and an error it refuses is the method's answer. Left
-out, the fallback answers the policy's refusals, an inner policy's refusal unsent
-and every failure of the call, never the dependency's own answer nor a refused header.
+out, the fallback answers the policy's refusals and, of the call's own error, what
+[its class says](#what-counts-as-a-failure).
 It runs once the run is over, under no policy: no timeout, no retry, counted in no breaker.
 `ResilienceError::Unsettled` never reaches it. A call run by hand takes no key: an
 `.or_else(…)` on what `run` answers is its fallback.
@@ -173,7 +173,7 @@ the attempt it is made in makes, and the attempt shares with it what it holds:
 | Turn of the breaker | A call let through while the attempt's turn is free shares it, a probe's included, and asks the breaker nothing, while the breaker has neither opened, nor been switched by hand, nor had an overdue probe's turn taken since the attempt was let through. After that it meets the breaker as any call does, refused `Open` unsent while it is open, so a job looping over a dead partner stops sending the moment the breaker opens beside it. A call made while another shares the turn meets the breaker on its own: refused `Open` beside a probe, counting its own outcome while it is closed. The turn goes back before the slot, so a call that waited for the attempt's slot takes its turn too. |
 | Token of the rate | The first call sent goes out on the attempt's token, and every later one takes its own. A call refused unsent gives back the turn and spends no token. |
 | Retries | Inside an attempt its policy may still send again, an `idempotent` one with retries left or one inside such an attempt, an idempotent call is sent once, so two retrying methods do not multiply their sends. Inside one it never sends again, a method run once, a last attempt, a request the middleware cannot send again, it is sent again as its own `RETRIES` say. |
-| Counting | The attempt counts once in the breaker: a failure when its own answer fails or a call sharing its turn ended on a failure, otherwise as its own answer is judged. A failure the call was sent again past, then answered, fails nothing. A refusal unsent a call of the policy met, passed on as the attempt's `Err`, counts nothing where `record_if` is left out, a probe so shaped handing its turn on; a call that failed, then had its retry refused unsent or answered by another policy's refusal unsent or a refused header, still fails the attempt. A call the timeout of another policy between it and its attempt cuts once it was sent has timed out in the attempt; one cut while it waits for its token, or dropped by its caller, counts nothing; a panic is a failure. Each call is sent under its own timeout. |
+| Counting | The attempt counts once in the breaker: a failure when its own answer fails or a call sharing its turn ended on a failure, otherwise as its own answer is judged. A failure the call was sent again past, then answered, fails nothing. A refusal unsent a call of the policy met, passed on as the attempt's `Err`, counts nothing where `record_if` is left out, a probe so shaped handing its turn on; a call that failed, then had its retry refused unsent or answered by an `Err` [that sent nothing](#what-counts-as-a-failure), still fails the attempt. A call the timeout of another policy between it and its attempt cuts once it was sent has timed out in the attempt; one cut while it waits for its token, or dropped by its caller, counts nothing; a panic is a failure. Each call is sent under its own timeout. |
 
 So a `charge()` failing after its token helper answered counts one failure, and
 a probe so shaped closes the breaker only if both succeed. A `sync()` reading
@@ -231,13 +231,13 @@ a bulkhead of one with a wait, pages failing in turn are the import's one failur
   around it, even after attempts that only passed refusals on.
 - **A class its type or its chain hides says nothing**, a failure. A `ToProblem`
   mapping every failure to one status classes them alike; one handing its cause's
-  problem on leaves the class beneath. A call run by hand, and a method generic over
-  an error it bounds by no `ToProblem`, read the chain alone: decorate the method,
-  bound the error, or carry a `Problem`, the client's answer unless a `map_err` drops it.
+  problem on leaves the class beneath. A call run by hand, and a method generic over an
+  error it bounds by no `ToProblem`, read the chain alone: decorate the method, bound the
+  error, or carry a `Problem`, the client's answer unless a `map_err` drops it or the error's own `ToProblem` answers first.
   `nest_rs::core::boxed_error` keeps the chain an anyhow error boxed by `.into()`
   hides. Nothing beneath `ServiceError::internal_because`'s cause is read, nor an
   inner `Unsettled`. A refusal outside the chain, or only its `Problem`, is a `503`.
-- **`#[error(transparent)]` hides a status or a `Problem` it wraps**, a refusal still
+- **`#[error(transparent)]` hides a status, a `Problem` or a refused header it wraps**, a refusal still
   read through it, and over `reqwest_middleware::Error` [its
   boundary](/fundamentals/calling-another-service/#the-error-of-a-call): a token
   fetch's `401` reads as an answer. Hold the error as the `#[source]`, and answer

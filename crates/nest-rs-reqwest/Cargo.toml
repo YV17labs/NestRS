@@ -45,8 +45,7 @@ rustls.workspace = true
 rustls-webpki.workspace = true
 # `Middleware` is an `async_trait`.
 async-trait = { workspace = true, optional = true }
-# The error reqwest holds for a header it refused, read by its type, and the
-# `Extensions` `Middleware::handle` takes: already in every build through
+# The `Extensions` `Middleware::handle` takes: already in every build through
 # reqwest.
 http.workspace = true
 

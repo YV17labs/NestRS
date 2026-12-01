@@ -319,11 +319,11 @@ pub(crate) struct TracedOutside;
 /// every status past `599` — after the wait a `429` or a `503` asks, and any
 /// other answer is the dependency's: the one table a key left out reads an
 /// `Err` by ([`class::transient`]). A request's own failure is
-/// read as a key left out reads an `Err` ([`class::read`]), but for a header
-/// reqwest refused: a transport's and a middleware's fail, whatever status or
-/// problem the latter holds — a header refused of its own request too, the
-/// client's having come built — and a refusal unsent a policy below made
-/// counts in neither direction. What each
+/// read as a key left out reads an `Err` ([`class::read`]), but for a request
+/// never built: a transport's and a middleware's fail, whatever status or
+/// problem the latter holds — a header a middleware below refused too, the
+/// client's own request having come built — and a refusal unsent a policy
+/// below made counts in neither direction. What each
 /// failed on is read where it is told ([`Statuses`]'s `failure`): a transport
 /// failure as its chain, without the URL it was sent to, a status by its code.
 fn judged(answer: &Result<Response>) -> Verdict {
@@ -619,10 +619,12 @@ mod tests {
             .header("authorization", "a\nb")
             .build()
             .expect_err("a header value reqwest refuses");
-        let error = Error::Reqwest(refused);
-        assert!(class::read(&error, None).unbuilt());
-        let failed: Result<Response> = Err(error);
-        assert_eq!(judged(&failed), Verdict::Failed { asked: None });
+        let own = http::HeaderValue::from_str("a\nb").expect_err("a header value http refuses");
+        for error in [Error::Reqwest(refused), Error::middleware(own)] {
+            assert!(class::read(&error, None).unbuilt());
+            let failed: Result<Response> = Err(error);
+            assert_eq!(judged(&failed), Verdict::Failed { asked: None });
+        }
     }
 
     /// A failure an inner middleware answers is told as its own chain.

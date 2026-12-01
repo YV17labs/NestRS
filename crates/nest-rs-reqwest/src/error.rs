@@ -9,14 +9,14 @@ use std::fmt;
 use std::sync::Arc;
 use std::time::Duration;
 
-use nest_rs_core::__private::{MarkedProblem, link_as, told};
+use nest_rs_core::__private::{MarkedProblem, header_refused, held_by_io, link_as, told};
 use nest_rs_core::{Problem, ToProblem};
 use reqwest::{Response, StatusCode};
 
 /// A request made with reqwest that failed: the status its dependency
 /// answered, or the failure that left it with none — a transport's, a body's
-/// that did not decode, a middleware's, or reqwest's own refusal of a header,
-/// the request then never built ([`is_unbuilt`](Self::is_unbuilt)).
+/// that did not decode, a middleware's, or a header refused, the request then
+/// never built ([`is_unbuilt`](Self::is_unbuilt)).
 ///
 /// Built by `?` from `reqwest::Error` and, under the `middleware` feature,
 /// `reqwest_middleware::Error`, and from an answer whose status is `400` or
@@ -149,32 +149,25 @@ nest_rs_core::inventory::submit! { nest_rs_core::__private::AnswerBoundary::new(
 fn refused_beneath<'e>(
     link: &'e (dyn Error + 'static),
 ) -> Option<Option<&'e (dyn Error + 'static)>> {
-    let sent = link_as::<reqwest_middleware::Error>(link).or_else(|| held_by_io(link))?;
-    // Its `source()` is the held error's own: the link is the error it holds.
-    let held: &(dyn Error + 'static) = match sent {
-        reqwest_middleware::Error::Reqwest(failed) => failed,
-        reqwest_middleware::Error::Middleware(failed) => &**failed,
-    };
-    Some(refusal(held))
+    let sent = link_as::<reqwest_middleware::Error>(link)
+        .or_else(|| held_by_io(link).and_then(link_as::<reqwest_middleware::Error>))?;
+    Some(refusal(held(sent)))
 }
 
-/// The reqwest-middleware error an I/O error `link` holds, through I/O errors
-/// holding it: an I/O error's `source()` is the held error's own, so a search
-/// stepping by `source()` would pass the boundary unseen.
+/// The failure reqwest-middleware's `error` holds, the link it is read as:
+/// its `source()` is that failure's own.
 #[cfg(feature = "middleware")]
-fn held_by_io<'e>(link: &'e (dyn Error + 'static)) -> Option<&'e reqwest_middleware::Error> {
-    let mut held: &(dyn Error + 'static) = link_as::<std::io::Error>(link)?.get_ref()?;
-    loop {
-        if let Some(sent) = link_as::<reqwest_middleware::Error>(held) {
-            return Some(sent);
-        }
-        held = link_as::<std::io::Error>(held)?.get_ref()?;
+fn held(error: &reqwest_middleware::Error) -> &(dyn Error + 'static) {
+    match error {
+        reqwest_middleware::Error::Reqwest(failed) => failed,
+        reqwest_middleware::Error::Middleware(failed) => &**failed,
     }
 }
 
 /// The problem of a resilience policy's refusal beneath `failure` — the
 /// client's own policy's, or one a middleware's own request met: a link of its
-/// chain, never `failure` itself, which says a sentence of its own.
+/// chain, never `failure` itself, which says a sentence of its own. The one
+/// link the cause of a [`ReqwestError`] hands out.
 fn refusal<'e>(failure: &'e (dyn Error + 'static)) -> Option<&'e (dyn Error + 'static)> {
     // By position: a newtype holding the problem shares its address.
     links(failure).skip(1).find(|&link| is_refusal(link))
@@ -185,9 +178,7 @@ fn links<'e>(
     failure: &'e (dyn Error + 'static),
 ) -> impl Iterator<Item = &'e (dyn Error + 'static)> {
     std::iter::successors(Some(failure), |&link| {
-        let held = link_as::<std::io::Error>(link).and_then(std::io::Error::get_ref);
-        held.map(|held| held as &(dyn Error + 'static))
-            .or_else(|| link.source())
+        held_by_io(link).or_else(|| link.source())
     })
 }
 
@@ -215,20 +206,103 @@ fn refused(problem: &Problem) -> bool {
 }
 
 /// Whether `error` is reqwest refusing a header of a request it was building —
-/// a name or a value it does not take — which sent nothing. Read off its
-/// cause, `http`'s refusal of one: the kind alone says less, reqwest raising a
-/// URL it refuses, and a redirect it will not follow once the request was
-/// sent, as builder errors too (`.claude/upstream/reqwest.md`).
-pub fn unbuilt(error: &reqwest::Error) -> bool {
-    use reqwest::header::{InvalidHeaderName, InvalidHeaderValue};
+/// a name or a value it does not take — which sent nothing. Read off its kind
+/// and its cause together, `http`'s refusal of one as every reader of a chain
+/// tells it: the kind alone says less, reqwest raising a URL it refuses, a
+/// body it cannot serialize, and a redirect it will not follow once the
+/// request was sent, as builder errors too (`.claude/upstream/reqwest.md`).
+/// Read at this error alone: what it holds beneath is another request's.
+fn unbuilt(error: &reqwest::Error) -> bool {
+    error.is_builder() && error.source().is_some_and(header_refused)
+}
 
-    error.is_builder()
-        && error
-            .source()
-            .and_then(link_as::<http::Error>)
-            .is_some_and(|header| {
-                header.is::<InvalidHeaderName>() || header.is::<InvalidHeaderValue>()
-            })
+/// Whether the failure of a client's middlewares `error` holds a request never
+/// built: reqwest's refusal of a header of the client's own, or a header
+/// refused in a middleware's own failure — a token fetch's — whoever converted
+/// it.
+#[cfg(feature = "middleware")]
+fn unbuilt_beneath(error: &reqwest_middleware::Error) -> bool {
+    never_built(held(error))
+}
+
+/// Whether a link of `failure`'s chain, `failure` first, says a request was
+/// never built: `http`'s refusal of a header, or the first error of reqwest's
+/// crates the chain holds, which says it of its own request and ends the
+/// reading — what a request that was sent holds beneath is another's.
+#[cfg(feature = "middleware")]
+fn never_built(failure: &(dyn Error + 'static)) -> bool {
+    for link in links(failure) {
+        if header_refused(link) {
+            return true;
+        }
+        if let Some(own) = own_request(link) {
+            return matches!(own, OwnRequest::Unbuilt);
+        }
+    }
+    false
+}
+
+/// What an error of reqwest's crates says of its own request.
+#[derive(Clone, Copy, Debug)]
+#[expect(
+    clippy::exhaustive_enums,
+    reason = "tier 2: a resilience policy matches it, and a new member must reach its class"
+)]
+pub enum OwnRequest<'e> {
+    /// A header of it was refused, so it was never built.
+    Unbuilt,
+    /// It failed otherwise.
+    Failed {
+        /// The status it was answered, where that status is its own.
+        status: Option<StatusCode>,
+        /// The wait the answer asked.
+        retry_after: Option<Duration>,
+        /// The one link read beneath: a resilience policy's refusal.
+        beneath: Option<&'e (dyn Error + 'static)>,
+    },
+}
+
+/// What `link` says of its own request where it is an error of reqwest's
+/// crates — a [`ReqwestError`], reqwest's own, reqwest-middleware's — read as
+/// a `ReqwestError` built off it reads, and `None` for any other link: the one
+/// reading of those errors a resilience policy meeting one in a chain makes.
+pub fn own_request<'e>(link: &'e (dyn Error + 'static)) -> Option<OwnRequest<'e>> {
+    if let Some(kept) = link_as::<ReqwestError>(link) {
+        return Some(if kept.is_unbuilt() {
+            OwnRequest::Unbuilt
+        } else {
+            OwnRequest::Failed {
+                status: kept.status(),
+                retry_after: kept.retry_after(),
+                beneath: kept.source(),
+            }
+        });
+    }
+    if let Some(failed) = link_as::<reqwest::Error>(link) {
+        return Some(if unbuilt(failed) {
+            OwnRequest::Unbuilt
+        } else {
+            OwnRequest::Failed {
+                status: failed.status(),
+                retry_after: None,
+                beneath: refusal(failed),
+            }
+        });
+    }
+    #[cfg(feature = "middleware")]
+    if let Some(sent) = link_as::<reqwest_middleware::Error>(link) {
+        // No status: one there may be another request's, a token fetch's.
+        return Some(if unbuilt_beneath(sent) {
+            OwnRequest::Unbuilt
+        } else {
+            OwnRequest::Failed {
+                status: None,
+                retry_after: None,
+                beneath: refusal(held(sent)),
+            }
+        });
+    }
+    None
 }
 
 impl ReqwestError {
@@ -272,14 +346,15 @@ impl ReqwestError {
         self.retry_after
     }
 
-    /// Whether the request is one reqwest refused a header of — a name or a
-    /// value it does not take, as a client's input makes — so it was never
-    /// built and nothing was sent. A resilience policy counts it nowhere, does
-    /// not send it again and lets no fallback left unfiltered answer in its
-    /// place. A URL reqwest refuses says `false`: reqwest raises it as it
-    /// raises a redirect it will not follow, once the request was sent. Built
-    /// from reqwest-middleware's error, it says so of the client's request or
-    /// of one a middleware made of its own.
+    /// Whether the request was never built, so nothing was sent: reqwest
+    /// refused a header of it — a name or a value it does not take, as a
+    /// client's input makes — or, built from reqwest-middleware's error, a
+    /// middleware of the client refused one, of the client's request or of one
+    /// it made of its own. A resilience policy reads it [as the call's own to
+    /// mend](https://nestrs.dev/fundamentals/failures-and-fallbacks/#what-counts-as-a-failure).
+    /// A URL reqwest refuses, and a body it cannot serialize, say `false`:
+    /// reqwest raises each as it raises a redirect it will not follow, once the
+    /// request was sent.
     #[must_use]
     pub const fn is_unbuilt(&self) -> bool {
         self.unbuilt
@@ -311,13 +386,10 @@ impl From<reqwest::Error> for ReqwestError {
 #[cfg(feature = "middleware")]
 impl From<reqwest_middleware::Error> for ReqwestError {
     fn from(error: reqwest_middleware::Error) -> Self {
-        let (unbuilt, failure): (bool, Box<dyn Error + Send + Sync>) = match error {
-            reqwest_middleware::Error::Reqwest(error) => {
-                (unbuilt(&error), Box::new(error.without_url()))
-            }
-            reqwest_middleware::Error::Middleware(error) => {
-                (false, nest_rs_core::boxed_error(error))
-            }
+        let unbuilt = unbuilt_beneath(&error);
+        let failure: Box<dyn Error + Send + Sync> = match error {
+            reqwest_middleware::Error::Reqwest(error) => Box::new(error.without_url()),
+            reqwest_middleware::Error::Middleware(error) => nest_rs_core::boxed_error(error),
         };
         Self {
             status: None,
@@ -342,6 +414,7 @@ impl fmt::Debug for ReqwestError {
         f.debug_struct("ReqwestError")
             .field("status", &self.status.map(|status| status.as_u16()))
             .field("retry_after", &self.retry_after)
+            .field("unbuilt", &self.unbuilt)
             .field("cause", &self.cause.as_deref())
             .finish()
     }
@@ -539,6 +612,11 @@ mod tests {
             assert!(ReqwestError::from(sent).is_unbuilt());
             let own = reqwest_middleware::Error::middleware(std::io::Error::other("no route"));
             assert!(!ReqwestError::from(own).is_unbuilt());
+            let fetched = reqwest_middleware::Error::middleware(refused("authorization", "a\nb"));
+            assert!(unbuilt_beneath(&fetched) && ReqwestError::from(fetched).is_unbuilt());
+            let converted = reqwest::header::HeaderValue::from_str("a\nb").expect_err("no value");
+            let converted = reqwest_middleware::Error::middleware(std::io::Error::other(converted));
+            assert!(unbuilt_beneath(&converted) && ReqwestError::from(converted).is_unbuilt());
         }
 
         let no_scheme = client
@@ -572,6 +650,68 @@ mod tests {
             .find(|held| held.source().is_some_and(|cause| cause.is::<http::Error>()))
             .expect("the reqwest error holding http's");
         assert!(!body.is_builder() && !unbuilt(body), "{body:?}");
+        #[cfg(feature = "middleware")]
+        {
+            let sent = reqwest_middleware::Error::middleware(unread);
+            assert!(
+                !ReqwestError::from(sent).is_unbuilt(),
+                "a request that was sent says nothing of a header beneath it"
+            );
+        }
+    }
+
+    /// A header reqwest refused is told as one — its cause by `http`'s constant
+    /// sentence, the request `unbuilt` in its `Debug` — and never by its name
+    /// or its value; a URL reqwest refuses prints as the builder error it is.
+    #[test]
+    fn a_refused_header_is_told_without_its_name_or_its_value() {
+        let client = reqwest::Client::new();
+        let value = client
+            .get(SENT_TO)
+            .bearer_auth("sk_live_51\n")
+            .build()
+            .expect_err("no header value");
+        let name = client
+            .get(SENT_TO)
+            .header("x sk_live_51", "a")
+            .build()
+            .expect_err("no header name");
+        for (refused, cause) in [
+            (value, "failed to parse header value"),
+            (name, "invalid HTTP header name"),
+        ] {
+            let failed = ReqwestError::from(refused);
+            assert_eq!(
+                nest_rs_core::error_message(&failed),
+                format!("the request failed: builder error: {cause}")
+            );
+            assert_eq!(
+                format!("{failed:?}"),
+                format!(
+                    "ReqwestError {{ status: None, retry_after: None, unbuilt: true, cause: \
+                     Some({:?}) }}",
+                    format!("builder error: {cause}")
+                )
+            );
+            let printed = nest_rs_testing::printed(&failed);
+            assert!(
+                !printed.contains("sk_live_51") && holds_no_url(&printed),
+                "{printed}"
+            );
+        }
+        let url = client
+            .get("upstream.example/previews")
+            .build()
+            .expect_err("no scheme");
+        let failed = ReqwestError::from(url);
+        assert_eq!(
+            nest_rs_core::error_message(&failed),
+            "the request failed: builder error"
+        );
+        assert!(
+            format!("{failed:?}").contains("unbuilt: false"),
+            "{failed:?}"
+        );
     }
 
     /// A failure with no status — here a body that did not decode — keeps its
@@ -746,7 +886,7 @@ mod tests {
         assert_eq!(
             format!("{failed:?}"),
             format!(
-                "ReqwestError {{ status: None, retry_after: None, cause: Some({:?}) }}",
+                "ReqwestError {{ status: None, retry_after: None, unbuilt: false, cause: Some({:?}) }}",
                 format!("the circuit breaker is open: {}", open())
             )
         );

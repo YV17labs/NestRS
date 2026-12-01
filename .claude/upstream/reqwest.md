@@ -22,9 +22,11 @@
   which a client's input in a path can make — says no class and counts as the
   dependency failing.
 - **Our side** — `unbuilt` in `crates/nest-rs-reqwest/src/error.rs` reads a
-  request as never built by its cause alone, `http`'s refusal of a header's
-  name or value, which reqwest raises from `RequestBuilder::header` and nowhere
-  past a send; the limit is named in `.claude/decisions/resilience-policy.md`
+  reqwest error as a request never built by its kind and its cause together:
+  a builder error whose cause is `http`'s refusal of a header's name or value,
+  which reqwest raises from `RequestBuilder::header` and `ClientBuilder`'s
+  default headers and nowhere past a send; the limit is named in
+  `.claude/decisions/resilience-policy.md`
   (2026-11-27, *Limits*) and on
   `docs/src/content/docs/fundamentals/calling-another-service.mdx`. On a
   reqwest bump, `src/redirect.rs` and `RequestBuilder::header_sensitive` are
@@ -35,9 +37,12 @@
   of a redirect to another scheme against a live peer, so it fails the day
   that kind moves.
 - **Upstream** — not filed.
-- **When fixed** — `unbuilt` reads the kind alone, a URL refused before the
-  send joining the refused header, and the limit leaves the decision and the
-  page. An hour.
+- **When fixed** — `unbuilt` takes a builder error whose cause is a URL's
+  refusal too, a URL refused before the send joining the refused header, and
+  that limit leaves the decision and the page. It still reads the cause, never
+  the kind alone: a body reqwest could not serialize and a `ClientBuilder`'s
+  own refusals are builder errors the decision keeps failures (2026-11-27,
+  *Limits*). An hour.
 - **Ticket** —
 
   > **A redirect the policy refuses is `Kind::Builder`**

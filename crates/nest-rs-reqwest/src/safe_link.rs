@@ -67,10 +67,12 @@ const UNREAD: &str = "the HTTP client failed";
 /// to it (a bound of the client's that passed, a scheme it does not speak, a
 /// name that did not resolve, a redirect followed past its limit); `std`'s
 /// for a lookup that failed; hyper's for a connection closed under a request;
-/// and hyper-util's for a proxy that opened no tunnel, a type it keeps
+/// hyper-util's for a proxy that opened no tunnel, a type it keeps
 /// private, whose sentences are constants — all but `missing destination
-/// host`, which no request meets, reqwest refusing a URL with no host first.
-const KNOWN: [&str; 12] = [
+/// host`, which no request meets, reqwest refusing a URL with no host first;
+/// and `http`'s for a header it refused, a name or a value, said by the
+/// constant here so a line holds neither, whatever `http` comes to write.
+const KNOWN: [&str; 14] = [
     "operation timed out",
     "URL scheme is not allowed",
     "error resolving DNS",
@@ -83,6 +85,8 @@ const KNOWN: [&str; 12] = [
     "tunnel error: unsuccessful",
     "tunnel error: failed to create underlying connection",
     "tunnel error: io error establishing tunnel",
+    "failed to parse header value",
+    "invalid HTTP header name",
 ];
 
 /// rustls's opening for a certificate it refuses, before the reason.

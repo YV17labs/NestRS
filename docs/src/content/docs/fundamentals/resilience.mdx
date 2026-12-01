@@ -152,9 +152,9 @@ stands in for an error is the `Result` it answers. Generic over its error, it
 reads an `Err`'s class off its chain alone, never off the error's own
 `ToProblem`: decorate the method, or carry a `Problem` in the chain, for that
 class to count ([what counts as a failure](/fundamentals/failures-and-fallbacks/#what-counts-as-a-failure)).
-A `Problem` the closure's error carries is read inside the run, and stays the
-client's answer while the error the method returns holds it in its chain: only a
-`map_err` dropping the run's error keeps that status from the client. A reqwest
+A `Problem` the closure's error carries is read inside the run, and stays the client's
+answer while the error the method returns holds it in its chain: its own `ToProblem`
+answers first, and a `map_err` dropping the run's error drops that status. A reqwest
 error in the chain, under the `reqwest` feature, carries a status the run reads
 and every edge answers opaquely.
 
@@ -167,14 +167,14 @@ answer.
 
 | Key | Takes | Needs | Says |
 |---|---|---|---|
-| `idempotent` | no value | | the call is sent again after a timeout or an `Err` that `retry_if` takes, or with no `retry_if` one whose class is the dependency failing or that says none |
+| `idempotent` | no value | | the call is sent again after a timeout or an `Err` that `retry_if` takes, or with no `retry_if` one its class sends again |
 | `timeout = "2s"` | `"1ms"` to `"10m"` | | how long each attempt of this method waits |
 | `retries = 3` | `1` to `10` | `idempotent` | this method's retries |
 | `retry_if = F` | `Fn(&E) -> bool` | `idempotent` | which `Err` is sent again; left out, the class it carries says |
 | `retry_ok_if = F` | `Fn(&T) -> bool` | `idempotent` | which `Ok` is sent again |
 | `record_if = F` | `Fn(&E) -> bool` | | which `Err` is a failure in the breaker; left out, the class it carries says |
 | `fallback = method` | a method of `Self`, named alone | | what answers in place of the error a run ends on |
-| `fallback_if = F` | `Fn(&ResilienceError<E>) -> bool` | `fallback` | which errors the fallback answers for; left out, every one but the dependency's own answer, a header reqwest refused and an unsettled savepoint |
+| `fallback_if = F` | `Fn(&ResilienceError<E>) -> bool` | `fallback` | which errors the fallback answers for; left out, the policy's refusals and what the class of the call's own error says |
 | `cancel = token` | a name | | the local under which the body reads its attempt's token |
 
 A key written without the one it needs is refused naming it. The list's first

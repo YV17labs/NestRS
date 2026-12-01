@@ -6,9 +6,9 @@
 //! a reqwest error's status; a key written decides its axis alone, either way;
 //! a fallback left unfiltered answers all but the dependency's own answer; the
 //! wait a `ReqwestError` kept is waited as the middleware waits it; a refusal
-//! of the policy on the method's client is no failure of its own; a request
-//! reqwest refused a header of counts nowhere and is left to its caller,
-//! whatever its error says above it; and a call run by hand, generic over its
+//! of the policy on the method's client is no failure of its own; a header
+//! refused, by reqwest or by the method itself, counts nowhere and is left to
+//! its caller, whatever its error says above it; and a call run by hand, generic over its
 //! error, reads its chain alone.
 
 use std::convert::Infallible;
@@ -78,6 +78,13 @@ fn for_tenant(tenant: &str) -> reqwest::Result<reqwest::Request> {
         .build()
 }
 
+/// A client's `tenant` as the header value the method converts it to itself,
+/// which `http` may refuse.
+fn converted(tenant: &str) -> Result<String, NoHeader> {
+    let tenant = reqwest::header::HeaderValue::from_str(tenant)?;
+    Ok(tenant.to_str().unwrap_or_default().to_owned())
+}
+
 /// An error saying nothing of itself.
 #[derive(Debug, thiserror::Error)]
 #[error("the upstream failed")]
@@ -94,6 +101,11 @@ impl ToProblem for BadTenant {
         Some(Problem::new(self.0, code::UNAVAILABLE))
     }
 }
+
+/// What a tenant's page failed on where the method converts the header itself.
+#[derive(Debug, thiserror::Error)]
+#[error("the tenant names no header")]
+struct NoHeader(#[from] reqwest::header::InvalidHeaderValue);
 
 /// [`Pages::parcel`]'s answer under a name of the app's own.
 type Parcel = Result<String, ResilienceError<NoParcel>>;
@@ -378,6 +390,33 @@ impl Pages {
         _tenant: &str,
         _error: ResilienceError<ReqwestError>,
     ) -> Result<String, ResilienceError<ReqwestError>> {
+        self.fell_back.fetch_add(1, Ordering::Relaxed);
+        Ok("the cached page".to_owned())
+    }
+
+    /// [`page_for`](Self::page_for), the method converting the header itself.
+    #[resilient(upstream, idempotent)]
+    async fn page_for_converted(&self, tenant: &str) -> Result<String, ResilienceError<NoHeader>> {
+        self.sending();
+        converted(tenant)
+    }
+
+    /// [`page_for_converted`](Self::page_for_converted) under a fallback left
+    /// unfiltered.
+    #[resilient(upstream, idempotent, fallback = cached_converted)]
+    async fn page_for_converted_or_cached(
+        &self,
+        tenant: &str,
+    ) -> Result<String, ResilienceError<NoHeader>> {
+        self.sending();
+        converted(tenant)
+    }
+
+    async fn cached_converted(
+        &self,
+        _tenant: &str,
+        _error: ResilienceError<NoHeader>,
+    ) -> Result<String, ResilienceError<NoHeader>> {
         self.fell_back.fetch_add(1, Ordering::Relaxed);
         Ok("the cached page".to_owned())
     }
@@ -934,6 +973,30 @@ async fn a_fallback_left_unfiltered_leaves_a_refused_header_to_its_caller() {
     let taken = pages.page_for_or_cached_always("a\nb").await;
     assert_eq!(taken.ok().as_deref(), Some("the cached page"));
     assert_eq!(pages.fell_back.swap(0, Ordering::Relaxed), 1);
+}
+
+/// A header the method refuses itself, with `http`, was never built either:
+/// counted nowhere and not sent again however often a client sends it, and
+/// left to its caller under a fallback left unfiltered.
+#[tokio::test(start_paused = true)]
+async fn a_header_the_method_refused_itself_opens_no_breaker_and_reaches_its_caller() {
+    let (_app, pages) = hosted().await;
+    for _ in 0..20 {
+        assert!(pages.page_for_converted("a\nb").await.is_err());
+    }
+    assert_eq!(
+        (pages.sent(), pages.counted()),
+        (20, (0, 0)),
+        "each converted once"
+    );
+    assert_eq!(pages.upstream.breaker_state(), Some(BreakerState::Closed));
+    let refused = pages.page_for_converted_or_cached("a\nb").await;
+    assert!(
+        matches!(&refused, Err(ResilienceError::Failed(NoHeader(_)))),
+        "{refused:?}"
+    );
+    assert_eq!(pages.fell_back.swap(0, Ordering::Relaxed), 0);
+    assert_eq!((pages.sent(), pages.counted()), (1, (0, 0)));
 }
 
 /// `ReqwestError::for_status` keeps the `Retry-After` a `429` asks, which

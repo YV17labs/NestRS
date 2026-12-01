@@ -16,7 +16,8 @@ mod testing;
 /// again after a timeout or a failing `Err`, and the keys after the field say
 /// how an answer counts, which method answers in place of the error a run ends
 /// on, and under what name the body reads its attempt's token. Left out,
-/// `retry_if`, `record_if` and `fallback_if` read the class an `Err` carries.
+/// `retry_if`, `record_if` and `fallback_if` read [the class an `Err`
+/// carries](https://nestrs.dev/fundamentals/failures-and-fallbacks/#what-counts-as-a-failure).
 ///
 /// The field holds an `Arc<ResiliencePolicy<I>>`, which a provider takes
 /// under `#[inject]`, so the boot refuses an app whose modules do not import
@@ -40,11 +41,8 @@ mod testing;
 /// (`'static`), run once or again: its chain, read as one, is the `error` of
 /// the `warn` the breaker files when that failure opens it and of the line each
 /// retry files, and a key left out reads its class off it — what its own
-/// `ToProblem` says, read where its type is known here, then a `Problem` in its
-/// chain or, under the `reqwest` feature, a reqwest error's status, no status
-/// and no problem beneath a failure of the client's middlewares but a policy's
-/// refusal, and before any status a header reqwest refused, the request never
-/// built — and a retry the `Retry-After` it asks. A method generic over its
+/// `ToProblem` says, read where its type is known here, then its chain — and a
+/// retry the `Retry-After` it asks. A method generic over its
 /// error reads its own `ToProblem` where it bounds the error by it, and its
 /// chain alone where it does not. An error that is none — `anyhow::Error`, a
 /// `Box<dyn Error>` — is held in a type of the app's own that is, which each
@@ -57,8 +55,8 @@ mod testing;
 /// `T` nor `E`, and is refused at it.
 ///
 /// - `idempotent` — the call is sent again after a timeout or an `Err` that
-///   `retry_if` takes, or with no `retry_if` one whose class is the dependency
-///   failing or that says none, up to its retries. Only the developer declares
+///   `retry_if` takes, or with no `retry_if` one its class sends again, up to
+///   its retries. Only the developer declares
 ///   it: sending again a call that is not idempotent would charge a card twice.
 ///   Each attempt reads the arguments again, so the method binds none `mut` and
 ///   takes no `&mut` (read by spelling: a type alias hiding a `&mut` is not
@@ -75,23 +73,17 @@ mod testing;
 ///   to 10, beside `idempotent` alone: a call run once is never sent again.
 /// - `retry_if = F` — which `Err` is sent again: a `Fn(&E) -> bool`, a
 ///   function's path or a closure, asked of each `Err` an attempt answers,
-///   whatever its class. Left out, an `Err` whose class is the dependency
-///   failing is, and one that says no class; one passing on another policy's
-///   refusal unsent — `Open`, `Full`, `Limited` — is not, that call having sent
-///   nothing, nor one of a request reqwest refused a header of, which no retry
-///   would build. An `Err` it refuses ends the run and is the method's answer.
-///   Beside `idempotent` alone.
+///   whatever its class. Left out, the class the `Err` carries says. An `Err`
+///   it refuses ends the run and is the method's answer. Beside `idempotent`
+///   alone.
 /// - `retry_ok_if = F` — which `Ok` is sent again: a `Fn(&T) -> bool`, for a
 ///   dependency answering "not ready yet" as a success. Left out, none is. Once
 ///   the retries are spent, the last `Ok` is the method's answer. Beside
 ///   `idempotent` alone.
 /// - `record_if = F` — which `Err` counts as a failure in the circuit breaker:
-///   a `Fn(&E) -> bool`, whatever its class. Left out, an `Err` whose class is
-///   the dependency failing does, and one that says no class; one whose class
-///   is its answer counts as one `record_if` refuses, and one passing on
-///   another policy's refusal unsent, or of a request reqwest refused a header
-///   of, counts in neither direction too, though it forgives no failure a
-///   nested call of the policy owes its attempt. An `Err`
+///   a `Fn(&E) -> bool`, whatever its class. Left out, the class the `Err`
+///   carries says, one it counts in neither direction counting as one
+///   `record_if` refuses. An `Err`
 ///   it refuses is the dependency's answer — a declined card, a missing record
 ///   — and counts in neither direction, no failure and no success either: a
 ///   closed breaker's window holds nothing of it, and a probe answering it
@@ -100,7 +92,7 @@ mod testing;
 ///   one call at a time, until an `Ok` or a counted `Err`. It says nothing of
 ///   the retry, which is `retry_if`'s: an `Err` counted for no failure is still
 ///   sent again by an `idempotent` method whose `retry_if` takes it or, that
-///   key left out, whose class is the dependency failing or says none. Run once
+///   key left out, whose class sends it again. Run once
 ///   under a predicate naming an argument — read by its tokens, a macro's
 ///   arguments and a format string's captures included — the one attempt
 ///   borrows each argument its body only reads, so the predicate reads it once
@@ -118,9 +110,7 @@ mod testing;
 ///   the predicate reads the error and the other arguments, or the method takes
 ///   what the predicate needs as an argument of its own.
 /// - `fallback = method` — the method of `Self`, named alone, answering in
-///   place of the error the run ends on: the call's own, from its last attempt
-///   — but for the dependency's own answer and a request reqwest refused a
-///   header of where `fallback_if` is left out —
+///   place of the error the run ends on: the call's own, from its last attempt,
 ///   or the policy's refusal — a timeout, an open breaker, a full bulkhead, a
 ///   reached rate limit. It is an `async fn` taking the decorated method's
 ///   arguments, in order, then that error by value, and answering what the
@@ -149,10 +139,9 @@ mod testing;
 ///   fallback's future is held as an attempt's is, in place in a release
 ///   build and boxed in a debug build.
 /// - `fallback_if = F` — which errors the fallback answers for: a
-///   `Fn(&ResilienceError<E>) -> bool`. Left out, every one but the
-///   dependency's own answer — an `Err` whose class is a status a retry does
-///   not cure — and a request reqwest refused a header of, the call's own to
-///   mend, the policy's refusals included. An error it refuses is the
+///   `Fn(&ResilienceError<E>) -> bool`. Left out, the fallback answers for
+///   every refusal of the policy's and, of the call's own error, for what the
+///   class it carries says. An error it refuses is the
 ///   method's answer. It is
 ///   asked before the fallback is handed the arguments, so it reads one the
 ///   fallback then takes by value. Beside `fallback` alone.

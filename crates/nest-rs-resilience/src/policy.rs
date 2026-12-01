@@ -75,21 +75,8 @@ use crate::run::{Run, Running};
 ///
 /// An `Err` a call run through [`run`](Self::run) or
 /// [`run_idempotent`](Self::run_idempotent) answers counts as the class its
-/// chain carries says, a run being generic over its error: a `Problem`, or
-/// under the `reqwest` feature the status of a reqwest error or a
-/// `ReqwestError`, the first link that says one deciding but a refusal unsent
-/// anywhere in it, or under that feature a request reqwest refused a header
-/// of, each read before any status — and none beneath a failure of the
-/// client's middlewares but those two, a status there being maybe another
-/// request's. A status a retry may
-/// cure — `408`, `429`, `500`, `502`, `503`, `504`, and what RFC 9110 has a
-/// client read as a server's error, a `5xx` no registry names and one past
-/// `599` — and an `Err` saying no
-/// class are the dependency failing, counted in the breaker and sent again when
-/// the call is idempotent; any other status is the dependency's answer, counted
-/// in neither direction and sent once; another policy's refusal unsent in the
-/// chain sent this dependency nothing, and counts nowhere, as does a request
-/// reqwest refused a header of, never built. An error saying its
+/// chain carries says, the one [`#[resilient]`](macro@crate::resilient)
+/// tabulates, a run being generic over its error. An error saying its
 /// class only through its own `ToProblem` is read so by a decorated method,
 /// whose type is known where it expands, and is a failure here; an answer the
 /// dependency gave can also be such a call's `Ok` — a declined card, a parcel

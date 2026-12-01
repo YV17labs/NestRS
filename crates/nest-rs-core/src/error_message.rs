@@ -358,6 +358,36 @@ pub(crate) mod __private {
         crate::SafeLink::said(link)
     }
 
+    /// Whether `link` is `http`'s refusal of a header — a name or a value it
+    /// does not take — bare, behind a pointer, or as the `http::Error` holding
+    /// one, whose `source()` skips it: the request the header was for was
+    /// never built, whoever converted it, so the link says nothing of the
+    /// service that request was for. Neither type holds the name or the value.
+    pub fn header_refused(link: &(dyn Error + 'static)) -> bool {
+        use http::header::{InvalidHeaderName, InvalidHeaderValue};
+
+        use super::read_as;
+
+        let link = super::pointed(link);
+        read_as::<InvalidHeaderName>(link).is_some()
+            || read_as::<InvalidHeaderValue>(link).is_some()
+            || read_as::<http::Error>(link).is_some_and(|held| {
+                held.is::<InvalidHeaderName>() || held.is::<InvalidHeaderValue>()
+            })
+    }
+
+    /// The error an I/O error `link` holds, through I/O errors holding one
+    /// another and the pointers handing one out, or `None` where `link` is no
+    /// I/O error holding one: an I/O error's `source()` is the held error's own,
+    /// so a reader stepping by `source()` passes the held error unseen.
+    pub fn held_by_io<'e>(link: &'e (dyn Error + 'static)) -> Option<&'e (dyn Error + 'static)> {
+        let mut held: &(dyn Error + 'static) = link_as::<std::io::Error>(link)?.get_ref()?;
+        while let Some(inner) = link_as::<std::io::Error>(held).and_then(std::io::Error::get_ref) {
+            held = inner;
+        }
+        Some(super::pointed(held))
+    }
+
     /// A failure as every reader of a chain reads it: its `Display` and its
     /// `Debug` are what [`error_message`](fn@crate::error_message) says of it,
     /// and it hands out nothing below.
@@ -554,6 +584,44 @@ mod tests {
     }
 
     inventory::submit! { super::__private::AnswerBoundary::new(handed_on) }
+
+    /// `http`'s refusal of a header's name or value is told bare, behind a
+    /// pointer and inside the `http::Error` holding it, whose `source()` skips
+    /// it; any other refusal of `http`'s, and any other error, is not.
+    #[test]
+    fn a_header_http_refused_is_told_bare_behind_a_pointer_and_in_https_error() {
+        use http::header::{HeaderName, HeaderValue};
+
+        use crate::__private::header_refused;
+
+        let value = || HeaderValue::from_str("a\nb").expect_err("no header value");
+        let name = || HeaderName::from_bytes(b"x tenant").expect_err("no header name");
+        assert!(header_refused(&value()) && header_refused(&name()));
+        assert!(header_refused(&http::Error::from(value())));
+        assert!(header_refused(&http::Error::from(name())));
+        let shared: Arc<dyn Error + Send + Sync> = Arc::new(http::Error::from(value()));
+        assert!(header_refused(&shared));
+        assert!(header_refused(&Box::new(value())));
+        let method = http::Method::from_bytes(b"A B").expect_err("no method");
+        assert!(!header_refused(&method));
+        assert!(!header_refused(&http::Error::from(method)));
+        assert!(!header_refused(&std::io::Error::other("no route")));
+    }
+
+    /// An I/O error is read as the error it holds, through I/O errors and
+    /// pointers holding it; one holding nothing, and any other link, hold none.
+    #[test]
+    fn an_io_error_is_read_as_the_error_it_holds_at_any_depth() {
+        use crate::__private::held_by_io;
+
+        let refused = || http::HeaderValue::from_str("a\nb").expect_err("no header value");
+        let shared: Arc<dyn Error + Send + Sync> = Arc::new(refused());
+        let nested = std::io::Error::other(std::io::Error::other(shared));
+        let held = held_by_io(&nested).expect("the error held two I/O errors down");
+        assert!(held.is::<http::header::InvalidHeaderValue>());
+        assert!(held_by_io(&std::io::Error::from(std::io::ErrorKind::TimedOut)).is_none());
+        assert!(held_by_io(&refused()).is_none());
+    }
 
     /// Beneath a link a boundary claims, a search for what to answer reads the
     /// link it hands on alone: another request's problem there is no answer,

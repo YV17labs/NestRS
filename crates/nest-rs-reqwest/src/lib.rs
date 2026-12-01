@@ -16,8 +16,8 @@
 //! A call made with reqwest fails as [`ReqwestError`], built by `?` from
 //! reqwest's error and, under `middleware`, reqwest-middleware's: it says the
 //! status its dependency answered, the wait a `429` or a `503` asks, which
-//! [`ReqwestError::for_status`] keeps, and whether reqwest refused a header of
-//! the request, never built ([`ReqwestError::is_unbuilt`]), never the URL it
+//! [`ReqwestError::for_status`] keeps, and whether a header of the request was
+//! refused, never built ([`ReqwestError::is_unbuilt`]), never the URL it
 //! was sent to nor a word that dependency wrote but what a middleware's own
 //! sentence quotes, its URLs and status phrases cut. One built from
 //! reqwest-middleware's says no status: a status there may be another
@@ -34,7 +34,8 @@
 //! a certificate this client refuses by its constant reason (a bad signature,
 //! an unknown issuer, an authority's certificate presented as a server's, a
 //! usage it does not allow) — and a timeout, a failed lookup, a closed
-//! connection or a proxy that opened no tunnel by a constant sentence; and a
+//! connection, a proxy that opened no tunnel or a header `http` refused by a
+//! constant sentence; and a
 //! middleware's own failure reqwest-middleware's error holds by its sentence,
 //! told as a [`ReqwestError`] tells the failure it keeps. A log line names what
 //! failed and why, never the URL a request carried, the reason phrase a peer
@@ -69,7 +70,7 @@ pub use middleware::ReqwestMiddleware;
 #[doc(hidden)]
 pub mod __private {
     pub use crate::delay_seconds::delay_seconds;
-    pub use crate::error::unbuilt;
+    pub use crate::error::{OwnRequest, own_request};
     pub use crate::retry_after::{asked, retry_after};
     pub use crate::traced::{Resent, Traced, traced};
 }

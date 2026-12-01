@@ -757,7 +757,7 @@ impl<'p> Run<'p> {
         }
         let idempotent = *this.idempotent;
         let owes = this.owed.is_some();
-        // An answer that sent nothing, a refusal unsent or a request never built, is no
+        // An answer that sent nothing (`Reading::unsent`) is no
         // answer of the dependency, so what an attempt before it owes stays owed: read where
         // one is, inside the containment the answer is judged in, since it walks the chain.
         let judged = answered.and_then(|()| {

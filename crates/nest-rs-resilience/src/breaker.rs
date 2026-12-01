@@ -140,9 +140,9 @@ pub struct BreakerStats {
     /// [`breaker_window`](crate::ResilienceConfig::breaker_window), none older
     /// than [`breaker_age`](crate::ResilienceConfig::breaker_age) when outcomes
     /// have an age. An attempt answering an `Err` counted in neither direction
-    /// — one its method's `record_if` refuses, or with the key left out the
-    /// dependency's own answer, another policy's refusal unsent or a request
-    /// never built — is neither, and none of them, nor is one let through
+    /// — one its method's `record_if` refuses or, the key left out, one whose
+    /// [class](macro@crate::resilient) is no failure — is neither, and none of
+    /// them, nor is one let through
     /// before the breaker last opened or was switched by hand.
     pub outcomes: usize,
     /// The failures among them: the breaker opens once a failure brings them
@@ -918,8 +918,8 @@ impl Sent<'_> {
     }
 
     /// The attempt answered what counts in neither direction — an `Err` its
-    /// method's `record_if` refuses, or with the key left out one whose class
-    /// is the dependency's answer, a refusal unsent or a request never built:
+    /// method's `record_if` refuses or, the key left out, one whose class is no
+    /// failure (`crate::class`):
     /// nothing is counted,
     /// whenever it answered,
     /// and a probe hands its turn to the next call, its series keeping what

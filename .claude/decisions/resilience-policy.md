@@ -2523,25 +2523,58 @@ are.
   lost, never a password. Security decided it, over the 2026-11-24 entry's "a
   cutter reading prose cannot close it", which still holds where nothing marks
   an end (below).
-- **A request reqwest refused a header of is read as never built**: a name or
-  a value reqwest does not take — a client's input in a header — fails before
-  anything is sent, and said no class, so it counted as the dependency failing
-  and was sent again: four such requests opened the breaker for every caller.
-  It is a class of its own (`Class::Unbuilt`), read before any status its
-  error says above it, counted nowhere, not sent again, forgiving no failure
-  owed, and answered by no fallback left unfiltered: it is the call's own to
-  mend, as the dependency's answer is, and reaches its caller as it is. It is
-  told by its cause, `http`'s refusal of a header's name or value
-  (`nest_rs_reqwest::__private::unbuilt`, the one predicate
-  `ReqwestError::is_unbuilt()` and the class reader share), at a reqwest
-  error's own link — bare, in a `ReqwestError`, in reqwest-middleware's
-  `Reqwest` variant — the reqwest errors one holds passed over, as
-  `ReqwestError::from` reads its top alone. `ResilienceMiddleware` reads one
-  below it as a failure: its client's own request came built, so the header
-  is a middleware's own request's. Security decided it.
+- **A header `http` refused is read as a request never built, whoever
+  converted it**: a name or a value `http` does not take — a client's input in
+  a header — fails before anything is sent, and said no class, so it counted
+  as the dependency failing and was sent again: four such requests opened the
+  breaker for every caller. It is a class of its own (`Class::Unbuilt`), read
+  before any status its error says above it, counted nowhere, not sent again,
+  forgiving no failure owed, and answered by no fallback left unfiltered: it
+  is the call's own to mend, as the dependency's answer is, and reaches its
+  caller as it is. It is told by its type, `http`'s `InvalidHeaderName` or
+  `InvalidHeaderValue`, bare or in an `http::Error`
+  (`nest_rs_core::__private::header_refused`, the one reader), at every link
+  the class reader reads, inside I/O errors too, with or without the `reqwest`
+  feature: an error proving the request never left says nothing of the
+  dependency, whichever code made the conversion. A build reading it at a
+  reqwest error's own link alone left the method's own `HeaderValue::from_str`
+  and a header in a middleware's own failure counting as the dependency
+  failing, the attack this bullet closes, refused by the sixty-seventh review.
+  An error of reqwest's crates is read at its own link as a `ReqwestError`
+  built off it reads, through the one reader of those errors
+  (`nest_rs_reqwest::__private::own_request`), built on the functions a
+  `ReqwestError` is built with, an I/O error read as the error it holds by
+  core's one reader
+  (`nest_rs_core::__private::held_by_io`):
+  reqwest's own says a refused header of its own request alone, a builder
+  error whose cause is `http`'s refusal, and beneath it only a policy's
+  refusal is read — a status or a refused header a body's stream failed with
+  there is another request's, and a bare error walked past its top classed
+  apart from the `ReqwestError` made of it, refused by the same review; a
+  failure of the client's middlewares says it of the client's request or of
+  one a middleware made, the first error of reqwest's in it ending the
+  reading. `ResilienceMiddleware` reads one below it as a failure: its
+  client's own request came built, so the header is a middleware's own
+  request's. A `ReqwestError` says it in its `Debug` (`unbuilt`) and its
+  cause by `http`'s constant sentence, one of `safe_link.rs`'s `KNOWN`, which
+  holds neither the name nor the value. Security decided it.
 
 **Refused:**
 
+- **The per-class rule restated where each item meets it** — the crate's
+  `//!`, each key's rustdoc, `ResiliencePolicy`, the tier-2 helpers, six
+  pages, three comparison rows, the changelog: every change of the reading
+  left a copy behind, and sixty-seven reviews found them one at a time. The
+  rule has one home in rustdoc, `#[resilient]`'s on its re-export
+  (`crates/nest-rs-resilience/src/lib.rs`), and one on the site, *What counts
+  as a failure* (`failures-and-fallbacks.mdx`); every other site says what its
+  own item does, naming no class it does not decide, and links. Elegance
+  decided it: one place to be found.
+- **`http`'s refusal of a header read by `nest-rs-reqwest` alone, under the
+  `reqwest` feature**: `nest-rs-core` already depends on `http` and holds the
+  chain's readers, so the reader costs no build a dependency; under the
+  feature, an app calling with another client still opened its breaker on a
+  client's header.
 - **A bound on the method's error** (`E: ToProblem`) to read its class:
   methods that compile today would be refused; the probe reads it with none.
 - **The dependency's answer counted as a success** through a decorated method,
@@ -2656,14 +2689,14 @@ are.
 `UpstreamError` and the two `missing()` predicates; the 2026-11-24 limit on a URL
 holding a space, for a userinfo, by the one read on to its `@`.
 
-**Correspondence**, the rows this entry moves:
+**Correspondence**, the rows this entry moves, each saying where the reference differs and none the rule, which `#[resilient]`'s table holds:
 
 | The reference | Here | Differs by |
 |---|---|---|
-| `retry.retryIf(error, attempt)` | `retry_if = F`, `F: Fn(&E) -> bool` | left out, the class the `Err` carries: one of `408`, `429`, `500`, `502`, `503`, `504`, a `5xx` no registry names, a status past `599`, or no class, is sent again — where the reference skips an `HttpException` under `500` and any error carrying a 4xx but `408` and `429`, so here a `501` or a `505` is the dependency's answer, an `HttpException` carrying a `408` or a `429` it skips is sent again, and an `Err` saying no class a failure; written, it decides alone; an inner policy's refusal unsent is not sent again, as there, and its `TimedOut` is, as there; no attempt number |
-| `recordIf(error)` | `record_if = F`, `F: Fn(&E) -> bool` | left out, the same class decides: an answer and an inner refusal unsent are counted in neither direction, as the reference never records an inner rejection; an inner timeout is recorded, as there |
-| `isClientError()` as the default filter | the class an `Err` carries, read off its own `ToProblem`, a `Problem` in its chain or a reqwest error's status, the statuses the middleware sends again — the six, a `5xx` no registry names and any past `599` — being failures | an `Err` saying no class is a failure here, where the reference reads a status alone, so a `501` or a `505` it records is the dependency's answer here, and an `HttpException` carrying a `408` or a `429` it leaves out is recorded here; a run by hand reads its error's chain alone |
-| `@Fallback(method \| fn, { handleIf })` | `fallback = method`, `fallback_if = F` | default: every error but the dependency's answer, the policy's refusals and an inner one included; the reference skips a client error alone, so a `501` or a `505` it answers is the dependency's answer here, and an `HttpException` carrying a `408` or a `429` it skips is answered here |
+| `retry.retryIf(error, attempt)` | `retry_if = F`, `F: Fn(&E) -> bool` | left out, the class the `Err` carries decides — where the reference skips an `HttpException` under `500` and any error carrying a 4xx but `408` and `429`, so here a `501` or a `505` is the dependency's answer, an `HttpException` carrying a `408` or a `429` it skips is sent again, and an `Err` saying no class a failure; written, it decides alone; an inner policy's refusal unsent is not sent again, as there, and its `TimedOut` is, as there; no attempt number |
+| `recordIf(error)` | `record_if = F`, `F: Fn(&E) -> bool` | left out, the same class decides: an inner refusal unsent is counted in neither direction, as the reference never records an inner rejection; an inner timeout is recorded, as there |
+| `isClientError()` as the default filter | the class an `Err` carries | an `Err` saying no class is a failure here, where the reference reads a status alone, so a `501` or a `505` it records is the dependency's answer here, and an `HttpException` carrying a `408` or a `429` it leaves out is recorded here; a run by hand reads its error's chain alone |
+| `@Fallback(method \| fn, { handleIf })` | `fallback = method`, `fallback_if = F` | default: the policy's refusals and, of the call's own error, what its class says; the reference skips a client error alone, so a `501` or a `505` it answers is the dependency's answer here, and an `HttpException` carrying a `408` or a `429` it skips is answered here |
 
 **That table**, four rows added, each held by run.rs:
 
@@ -2681,9 +2714,12 @@ holding a space, for a userinfo, by the one read on to its `@`.
   only through its own `ToProblem` is a failure there. Closing it is the call
   decorated, or the closure's error carrying a `Problem` in its chain, which
   the run reads and the client is answered while the error the method returns
-  holds it in its chain (`ResilienceError`'s `source()` is the call's error):
-  a `map_err` dropping what the run answers keeps it from the client, one
-  holding it as its `#[source]` hands it on.
+  holds it in its chain and says no problem of its own (`ResilienceError`'s
+  `source()` is the call's error, and its `ToProblem` asks that error's own
+  first): an error whose own `ToProblem` says another status answers the
+  client that one while the run read the chain's, and a `map_err` dropping
+  what the run answers keeps it from the client, one holding it as its
+  `#[source]` hands it on.
 - **`error_for_status()` drops the `Retry-After`**: reqwest's status error
   keeps no header, so a `429` or a `503` read through it is sent again on the
   backoff; and it answers a status past `599` as a success, where the
@@ -2692,7 +2728,7 @@ holding a space, for a userinfo, by the one read on to its `@`.
 - **`#[error(transparent)]` hands out the wrapped error's own `source()` in
   its place**, so the wrapped error is no link of the chain. A link saying its
   class with no source of its own — a `Problem`, a reqwest status error, a
-  `ReqwestError` built from a status — is hidden: such an `Err` says no class
+  `ReqwestError` built from a status, `http`'s refusal of a header — is hidden: such an `Err` says no class
   and is a failure, its `ToProblem` deciding where it has one. A refusal is
   read through one, its mark being its source. Over reqwest-middleware's error
   the wrapper hands out what a middleware's own failure holds, read as any
@@ -2764,12 +2800,21 @@ holding a space, for a userinfo, by the one read on to its `@`.
   defect of the app's; the predicate reads a header alone, the one refusal a
   client's input makes routinely.
 - **A header a middleware refused of its own request reads as the client's**
-  to a method calling through that client: reqwest-middleware hands both on as
-  its `Reqwest` variant, so a token fetch whose credential holds a newline
-  counts nowhere around the method and is not sent again, whatever the
-  middleware sent first. It reaches the caller as its error, and a
+  to a method calling through that client: reqwest-middleware's error holds
+  the client's request and a middleware's own alike, in its `Reqwest` variant
+  or in the middleware's own failure, so a token fetch whose credential holds
+  a newline counts nowhere around the method and is not sent again, whatever
+  the middleware sent first. It reaches the caller as its error, and a
   `ResilienceMiddleware` on the client counts it a failure. Closing it is
   reqwest-middleware saying which request failed.
+- **A refused header is read as nothing sent, whatever its attempt sent
+  first**, as a refusal unsent is (above): a body that called its dependency,
+  then built a header from what it was answered and saw `http` refuse it,
+  counts nowhere and is not sent again. Closing it is the same: a link saying
+  whether anything before it in the attempt was sent.
+- **`http`'s refusal of a URI or a method says no class**, a failure, as a
+  URL reqwest refuses does (above): one family, read together the day reqwest
+  tells a URL it refused before the send from a redirect's.
 - **A misordered client under a policy with no breaker**, or before its breaker
   opens, is answered by a fallback left unfiltered, each request said at
   `debug` alone and counted on the fallback's counter, as every `Err` was
@@ -2806,7 +2851,10 @@ holding a space, for a userinfo, by the one read on to its `@`.
   bounds the error by it**: one bounding it by none reads its chain alone, as
   a run by hand does.
 - **Without the `reqwest` feature a reqwest error's status is unread**: an
-  app's own error holding reqwest's says no class, a failure. Nor is
+  app's own error holding reqwest's says no class, a failure; a refused header
+  is still read, and a reqwest error is then walked as any chain is, so one a
+  body's stream failed with beneath a request that was sent reads as never
+  built there. Nor is
   reqwest-middleware's error a boundary where no crate links `nest-rs-reqwest`'s
   `middleware` feature, which submits it — the umbrella's `reqwest` feature
   and this crate's both do: what a middleware's own failure holds beneath it —
@@ -2881,9 +2929,10 @@ witnesses' `E0277`, and the `#[resilient]` example's doctest seen failing under
 an answer counted as a failure): a mutation removing the explicit stop at an
 `OpaqueCause` failed nothing, the cause beneath it being handed out said, so the
 stop was dead and went. Held by `src/class.rs`'s unit tests (the table, the
-order, the refusal read first, a request reqwest refused a header of read
-unbuilt before any status said above it and answered by no fallback, a URL
-reqwest refuses no class, a reqwest error reqwest's own holds saying nothing,
+order, the refusal read first, a header `http` refused read unbuilt whoever
+converted it, before any status said above it and answered by no fallback, in a
+middleware's own failure too, a URL reqwest refuses no class, a reqwest error
+saying its own request alone, bare as kept,
 nothing read beneath an opaque cause, an I/O
 error hiding the error it holds but a reqwest one, at any depth, a misordered client's
 refusal no class, nor
@@ -2899,7 +2948,7 @@ middleware's failure no status and no problem saying a class, what
 `the_middleware_and_a_method_leaving_its_keys_out_fail_on_the_same_statuses`,
 `a_refusal_unsent_a_middleware_below_answers_is_counted_nowhere`,
 `a_failure_below_holding_a_status_or_a_problem_is_a_failure`,
-`a_header_reqwest_refused_below_is_a_failure` and
+`a_header_reqwest_refused_below_is_a_failure` (a middleware's own conversion included) and
 `a_refusal_through_a_reqwest_error_says_its_problem_once`, the middleware
 suite's
 `a_redirect_the_client_will_not_follow_fails_its_policy_and_the_method_calling_through_it`,
@@ -2956,13 +3005,15 @@ answered opaquely, a middleware's own failure told as the policy's lines tell
 one against a live TLS peer's reason phrase and certificate, that phrase
 quoted by reqwest's `Debug` included, a status a
 middleware's own request was answered none of the request's, and the cause
-kept without its URL on both paths, and a refused header alone said unbuilt),
+kept without its URL on both paths, a refused header alone said unbuilt, in a
+middleware's own failure too, and told by `http`'s constant sentence without its name or its value),
 its suite's
 `a_redirect_reqwest_will_not_follow_is_a_builder_error_and_no_request_unbuilt`,
 and
 `safe_link.rs`'s
 `a_middlewares_own_sentence_is_said_without_a_urls_path_or_a_statuss_phrase`,
 and core's `a_marked_problem_is_read_and_said_as_the_problem_it_holds` and
+`a_header_http_refused_is_told_bare_behind_a_pointer_and_in_https_error`, the decorated `a_header_the_method_refused_itself_opens_no_breaker_and_reaches_its_caller`, and
 `told.rs` tests, moved with the cut from the resilience crate's `told.rs`, and
 error.rs's `beneath_a_middlewares_failure_only_a_refusal_is_answered`, an I/O
 error holding the middleware's failure included, and

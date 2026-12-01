@@ -20,27 +20,14 @@
 //! circuit breaker; the bulkhead bounds how many run at once and how many wait
 //! for a slot, and the rate limit how many attempts are sent per window, a
 //! retry included. An `Err` a call answers is read by the class it carries,
-//! nearest first — the problem its error says of itself, where a decorated
-//! method's type tells it, then a [`Problem`](nest_rs_core::Problem) in its
-//! chain, then, under the `reqwest` feature, a reqwest error's status, no
-//! status and no problem beneath a failure of the client's middlewares but a
-//! policy's refusal: one of the six statuses a retry may cure — `408`, `429`,
-//! `500`, `502`, `503`, `504` — or a status RFC 9110 has a client read as a
-//! server's error — a `5xx` no registry names, as its class's `500`, and one
-//! past `599` — is its dependency failing, counted in the breaker and sent
-//! again when the call is idempotent, and so is an `Err` saying no class at
-//! all; any other status is the dependency's answer, counted in neither
-//! direction, sent once and answered as it is; a refusal unsent of another
-//! policy that error carries sent the dependency nothing, counted nowhere and
-//! sent once; and so is a request reqwest refused a header of, never built and
-//! read before any status, which no fallback answers for either. A method's
+//! which [`#[resilient]`](macro@resilient) tabulates: what counts in the
+//! breaker, what is sent again and what a fallback answers for. A method's
 //! keys say otherwise, each on its own axis: `retry_if` says which `Err` is
 //! sent again and `retry_ok_if` which `Ok`, and `record_if` which `Err` is a
 //! failure in the breaker, one it refuses counting there as neither a failure
 //! nor a success; and `fallback` names the method answering in place of the
 //! error a run ends on — the call's own, or the policy's refusal —
-//! `fallback_if` saying which, and with it left out every error but the
-//! dependency's answer, a request never built and an unsettled savepoint. A
+//! `fallback_if` saying which. A
 //! refusal — a timeout, an open breaker, a full bulkhead, a reached rate limit
 //! — is a [`ResilienceError`] every edge answers `503`, an open breaker's and a
 //! reached rate limit's with the `Retry-After` each knows. A breaker's state is
@@ -141,34 +128,37 @@ pub use policy::ResiliencePolicy;
 /// once, `#[resilient(field, idempotent)]` again after a timeout or a failing
 /// `Err`, and `timeout` and `retries` pin this method's own.
 ///
-/// With no key, an `Err` counts as the class it carries says, read nearest
-/// first: the error's own [`ToProblem`](nest_rs_core::ToProblem) — where the
-/// method's type tells it, so a method generic over its error reads it only
-/// where it bounds the error by `ToProblem` — then a
-/// [`Problem`](nest_rs_core::Problem) in its chain, then, under the `reqwest`
-/// feature, the status of a reqwest error in it — reqwest's own, as its
-/// `error_for_status` makes one, or a `nest_rs::reqwest::ReqwestError`, which
-/// its `for_status` builds keeping the `Retry-After` a `429` or a `503` asked,
-/// a wait reqwest's own drops. Under that feature, beneath a failure of the
-/// client's middlewares only a policy's refusal is read: a status or a
-/// problem there may be another request's, a token fetch's. A request reqwest
-/// refused a header of — a name or a value it does not take, as a client's
-/// input makes — was never built, and is read before any status the error
-/// says: counted nowhere and sent once, no fallback in its place, the call's
-/// own to mend; a URL reqwest refuses says no class. The error's own
+/// With no key, an `Err` counts as the class it carries says. The class is read
+/// nearest first, the first link saying one deciding: the error's own
+/// [`ToProblem`](nest_rs_core::ToProblem) — where the method's type tells it, so
+/// a method generic over its error reads it only where it bounds the error by
+/// `ToProblem` — then each link of its chain, a
+/// [`Problem`](nest_rs_core::Problem) by its status. The error's own
 /// `ToProblem` says what its client is told, so one mapping every failure of
 /// its dependency to one status classes them all alike; handing its cause's
-/// problem on leaves the class to the status beneath. A status a retry may cure
-/// (`408`, `429`, `500`, `502`, `503`, `504`, and what RFC 9110 has a client
-/// read as a server's error, a `5xx` no registry names and one past `599`) is
-/// the dependency failing: a
-/// failure in the breaker, sent again when the method is idempotent, after the
-/// wait asked. Any other status is the dependency's answer: counted in neither
-/// direction, sent once, and answered as it is, no fallback in its place. A
-/// refusal unsent of another policy the error passes on — an open breaker, a
-/// full bulkhead, a reached rate limit — sent this dependency nothing: counted
-/// nowhere and sent once, its fallback still answering. An `Err` saying no
-/// class is a failure.
+/// problem on leaves the class to the status beneath. Two links say the call
+/// sent its dependency nothing, and are read before any status: the refusal
+/// unsent of another policy the error passes on, and a header `http` refused —
+/// a name or a value it does not take, as a client's input makes — whoever
+/// converted it: reqwest building the request, the method's own
+/// `HeaderValue::from_str`, a middleware of its client.
+///
+/// Under the `reqwest` feature an error of reqwest's is read at its own link
+/// alone. reqwest's own, as its `error_for_status` makes one, and a
+/// `nest_rs::reqwest::ReqwestError`, which its `for_status` builds keeping the
+/// `Retry-After` a `429` or a `503` asked, say their request's status, or that
+/// reqwest refused a header of it; beneath either only a policy's refusal is
+/// read. A failure of the client's middlewares says no status — one there may
+/// be another request's, a token fetch's — and only a policy's refusal and a
+/// refused header are read in it. A URL reqwest refuses says no class.
+///
+/// | The `Err` carries | In the breaker | Sent again when `idempotent` | A fallback, `fallback_if` left out |
+/// |---|---|---|---|
+/// | a status a retry may cure: `408`, `429`, `500`, `502`, `503`, `504`, and what RFC 9110 has a client read as a server's error, a `5xx` no registry names and one past `599` | a failure | yes, after the first wait asked | answers |
+/// | any other status, the dependency's answer | neither | no | does not answer |
+/// | another policy's refusal unsent — an open breaker, a full bulkhead, a reached rate limit; its timeout is a `503`, the first row | neither | no | answers |
+/// | a refused header, the request never built | neither | no | does not answer |
+/// | no class | a failure | yes | answers |
 ///
 /// `retry_if`, `retry_ok_if` and `record_if` written decide their axis alone —
 /// which `Err` and which `Ok` is sent again, which `Err` is a failure in the

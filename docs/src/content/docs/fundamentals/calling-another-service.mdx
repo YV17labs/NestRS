@@ -73,15 +73,15 @@ edge answers opaquely, the dependency's `404` included, and sends the request
 again at each attempt. To stop that, map such a status to a `Problem`, or return
 [`JobError::abort`](/queue/retries-and-failure/).
 
-`is_unbuilt()` says reqwest refused a header of the request, a name or a value it
+`is_unbuilt()` says a header of the request was refused, a name or a value `http`
 does not take, so the request was never built and nothing was sent. A client's
-input in a header does that. A resilience policy counts such a request nowhere,
-does not send it again and lets no unfiltered fallback answer for it
-([what counts as a failure](/fundamentals/failures-and-fallbacks/#what-counts-as-a-failure)):
-it is your call's to mend, so validate what reaches a header. A URL reqwest
-refuses says `false` and stays a failure: reqwest raises it as it raises a
-redirect it will not follow, once the request was sent. A header a middleware
-refused of its own request, a token fetch's, reads as yours.
+input in a header does that. A resilience policy reads such a request as your
+call's to mend, never as the dependency failing
+([what counts as a failure](/fundamentals/failures-and-fallbacks/#what-counts-as-a-failure)),
+whoever converted the header, so validate what reaches one. A URL reqwest
+refuses, and a body it cannot serialize, say `false` and stay failures: reqwest
+raises each as it raises a redirect it will not follow, once the request was sent.
+A header a middleware refused of its own request, a token fetch's, reads as yours.
 
 Its `Display` and its `Debug` hold no URL written whole past its origin and no
 reason phrase reqwest writes, a middleware's own sentence included. They hold no

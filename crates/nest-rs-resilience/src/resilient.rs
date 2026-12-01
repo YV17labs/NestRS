@@ -616,11 +616,8 @@ pub fn judging<R: ResilientAnswer>(_: PhantomData<R>) -> Judging<R::Ok, R::Err> 
     }
 }
 
-// One key is handed by its own method, keys written together in one call, never one
-// call each — every method on a judging no key was handed yet, so none chains on
-// another: rustc types a call's arguments that are no closure before its closures,
-// a macro's included, so a path written for a later key fixes the error an earlier
-// key's closure reads.
+// Keys written together go in one call, which rustc types paths before closures in
+// (`decisions/resilience-policy.md`, 2026-11-27): a later key's path fixes the error.
 impl<T, E> Judging<T, E> {
     /// `retry_if` written: which `Err` is sent again, whatever its class, an
     /// `Err` it refuses ending the run.
@@ -1069,9 +1066,7 @@ where
 /// The error's own problem that panics unwinds from here, as a filter does
 /// from [`fall_back`]: the fallback is never asked, and the run stays counted
 /// as it ended.
-// The problem probe's answer is a parameter of its own, `Q`, which the run tied: two arguments
-// naming `R` leave rustc no argument to blame for an answer refused, and it says the
-// refusal once more at the attribute.
+// `Q`, not `R`: two arguments naming `R` would have rustc say a refused answer twice.
 pub fn fall_back_by_class<R, T, E, I, Q, O>(
     policy: &ResiliencePolicy<I>,
     method: &'static ResilientMethod,

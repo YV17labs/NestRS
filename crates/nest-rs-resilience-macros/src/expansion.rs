@@ -297,10 +297,7 @@ pub(crate) fn expand(
     };
     let block = body(&mut method, &answer, at, owned, bound);
     let named = quote_spanned!(at=> ::core::marker::PhantomData::<#answer>);
-    // A key left out is no value: `retry_if` and `record_if` read the class its `Err`
-    // carries, and `retry_ok_if` sends no `Ok` again. Keys written together go in one
-    // call, the method named for them, so rustc types their values as one call's
-    // arguments, every closure after every other value.
+    // Keys written together go in one call, so rustc types every closure among them last.
     let written: Vec<_> = [
         (RETRY_IF, plan.retry_if),
         (RETRY_OK_IF, plan.retry_ok_if),
@@ -322,9 +319,8 @@ pub(crate) fn expand(
     let own = Span::mixed_site().located_at(at);
     let probe = Ident::new("__nestrs_problem", own);
     let shared = Ident::new("__nestrs_run", own);
-    // The run's problem probe, a closure rustc types after the attempt's closure, which fixes an
-    // error the body infers: with no fallback, at once; under one, shared with the
-    // method's, tied after the fallback's closure.
+    // Typed after the attempt's closure, which fixes an error the body infers; under a
+    // fallback, tied after the fallback's closure.
     let tie = match &plan.fallback {
         None => quote_spanned! {own=>
             |#probe| #probe.__nestrs_tie(#probe.__nestrs_own_problem())

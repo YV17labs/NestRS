@@ -2523,6 +2523,14 @@ are.
   lost, never a password. Security decided it, over the 2026-11-24 entry's "a
   cutter reading prose cannot close it", which still holds where nothing marks
   an end (below).
+- **A request reqwest refused to build is read unsent**: a header value or a
+  URL reqwest does not take — a client's input in a header among them — fails
+  before anything is sent, and said no class, so it counted as the dependency
+  failing and was sent again: four such requests opened the breaker for every
+  caller. It sent the dependency nothing, which is what a refusal unsent says;
+  bare, in a `ReqwestError` (whose `is_builder()` lets a written key tell it
+  apart) and in reqwest-middleware's `Reqwest` variant, whose client builds the
+  request before any middleware. Security decided it.
 
 **Refused:**
 
@@ -2642,10 +2650,8 @@ holding a space, for a userinfo, by the one read on to its `@`.
 - **A call run by hand reads its error's chain alone**: `run` and
   `run_idempotent` are generic over their error, so an error saying its class
   only through its own `ToProblem` is a failure there. Closing it is the call
-  decorated, or the error carrying a `Problem` in its chain — which is also what
-  its client is answered: only a reqwest error — a `ReqwestError` or
-  reqwest's own — carries a class it keeps from the client, so a call by hand to anything but reqwest keeps its status from
-  the client only decorated, its keys written.
+  decorated, or the closure's error carrying a `Problem` in its chain, which
+  the run reads; a `map_err` on what the run answers keeps it from the client.
 - **`error_for_status()` drops the `Retry-After`**: reqwest's status error
   keeps no header, so a `429` or a `503` read through it is sent again on the
   backoff; and it answers a status past `599` as a success, where the
@@ -2818,7 +2824,7 @@ other's spread, and far below the rule's bound. No figure is cited here: no
 committed bench reproduces it.
 
 Each test below was seen failing under the one mutation of the code it holds
-(ninety-one, run one at a time, a probe typed early refused by the hygiene
+(ninety-four, run one at a time, a probe typed early refused by the hygiene
 witnesses' `E0277`, and the `#[resilient]` example's doctest seen failing under
 an answer counted as a failure): a mutation removing the explicit stop at an
 `OpaqueCause` failed nothing, the cause beneath it being handed out said, so the

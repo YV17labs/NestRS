@@ -152,12 +152,11 @@ stands in for an error is the `Result` it answers. Generic over its error, it
 reads an `Err`'s class off its chain alone, never off the error's own
 `ToProblem`: decorate the method, or carry a `Problem` in the chain, for that
 class to count ([what counts as a failure](/fundamentals/failures-and-fallbacks/#what-counts-as-a-failure)).
-That `Problem` is also what every edge answers the client and what a job reads.
-A status of a call made with reqwest that the client must not read is carried,
-under the `reqwest` feature, by a reqwest error in the chain, a `ReqwestError` or
-reqwest's own: its class is read off the status it keeps, and every edge answers
-it opaquely. Any other call carries its class only in a `Problem` the client reads
-too: decorate the method and write its keys.
+A `Problem` the closure's error carries is read inside the run; what the method
+returns afterwards is what the client is answered, so a `map_err` on the run's
+`Result` keeps that status from the client. A reqwest error in the chain, under
+the `reqwest` feature, carries its status the same way, every edge answering it
+opaquely.
 
 ### The keys
 

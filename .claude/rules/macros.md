@@ -52,7 +52,9 @@ file's `pub(crate) mod __private`, so no other path reaches it. What an
 expansion emits on the developer's type and calls there — its constructors
 `__nestrs_from_container` and `__nestrs_from_scope`, the `__nestrs_injected*`
 helpers — is `#[doc(hidden)]` and `__nestrs_`-prefixed: the macro ABI, which
-no developer and no framework crate calls by hand. Everything else
+no developer and no framework crate calls by hand. So are the methods a tier-2
+probe answers by method syntax, which its autoderef needs, inherent on the
+probe so no app's trait method takes the call (`ProblemProbe::__nestrs_tie`). Everything else
 is API or `pub(crate)` (`decisions/visibility-tiers.md`). A public doc names
 no `__private` item, linked or in code, and says what it does in words: rustdoc
 renders a link into a hidden module as its bare path, dead and without a

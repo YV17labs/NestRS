@@ -122,7 +122,10 @@ the failures of every caller. ([Resilience](https://nestrs.dev/fundamentals/resi
   failure of the client's middlewares — reqwest-middleware's error, and a
   `ReqwestError` made of one — only a policy's refusal is read: a status
   or a problem there may be another request's, a token fetch's, and says no
-  class. One of the six statuses a retry may cure — `408`,
+  class. A request reqwest refused to build — a header value a client's input
+  made — sent nothing and is read as a refusal unsent, counted nowhere and not
+  sent again, so that input opens no breaker. One of the six statuses a retry
+  may cure — `408`,
   `429`, `500`, `502`, `503`, `504` — is the dependency failing, and so is what
   RFC 9110 has a client read as a server's error: a `5xx` no registry names —
   a proxy's `52x` — as its class's `500`, and a status past `599`, which it
@@ -494,21 +497,22 @@ calling another service with reqwest answers in error, with no wrapper to write.
 above, keeping the wait a `429`'s or a `503`'s `Retry-After` asks, which
 `error_for_status()` drops: a decorated method waits it as the middleware does,
 and a queue job failing with the error its own backoff, no `Problem` holding
-that wait. It says its status and that wait (`status()`, `retry_after()`), the
-status read off an answer alone: one built from reqwest-middleware's error says
-none, since a status there may be another request's, a token fetch's. Its
+that wait. It says its status and that wait (`status()`, `retry_after()`), and
+whether reqwest refused to build the request, sending nothing (`is_builder()`),
+the status read off an answer alone: one built from reqwest-middleware's error
+says none, since a status there may be another request's, a token fetch's. Its
 `Display`, its `Debug` and its chain hold no URL written whole past its origin
 and no word the dependency wrote, but for what a middleware's own sentence
 quotes: that sentence is told as the policy's lines tell one, each URL it writes
 whole cut to its origin, one written in parts said as it reads, as is what
 follows a whitespace, a control character, a double quote or an angle bracket a
 URL's path, query or fragment holds unencoded, or its userinfo beside a `/`,
-`?`, `#` or `\`, and each status reqwest's sentence says by its code,
-the phrase its `{:?}` quotes told `ReasonPhrase(..)`. It answers every edge
-opaquely through `ToProblem`, the server's own failure, but for a resilience
-policy's refusal its request met, whose `503` and `Retry-After` it hands on,
-there and to every reader of its chain. It is `Clone`, for a `#[dataloader]`. An
-error of the app's own holds it as its `#[source]` (`#[from]`): behind
+`?`, `#` or `\`, and each status reqwest's sentence says by its code, the phrase
+its `{:?}` quotes told `ReasonPhrase(..)`. It answers every edge opaquely
+through `ToProblem`, the server's own failure, but for a resilience policy's
+refusal its request met, whose `503` and `Retry-After` it hands on, there and to
+every reader of its chain. It is `Clone`, for a `#[dataloader]`. An error of the
+app's own holds it as its `#[source]` (`#[from]`): behind
 `#[error(transparent)]` no policy reads its status. A method answers it as
 `Result<String, ResilienceError<ReqwestError>>`. ([Calling another
 service](https://nestrs.dev/fundamentals/calling-another-service/#the-error-of-a-call))

@@ -64,6 +64,10 @@ impl From<LookedUp> for NoParcel {
     }
 }
 
+/// The client every request a test builds comes from: one, its TLS set up once.
+static CLIENT: std::sync::LazyLock<reqwest::Client> =
+    std::sync::LazyLock::new(reqwest::Client::new);
+
 /// An error saying nothing of itself.
 #[derive(Debug, thiserror::Error)]
 #[error("the upstream failed")]
@@ -293,6 +297,18 @@ impl Pages {
     async fn page_every_err(&self, status: u16) -> Result<String, ResilienceError<ReqwestError>> {
         self.sending();
         Ok(answer(status, None).error_for_status()?.text().await?)
+    }
+
+    /// A request whose header carries a client's input, which reqwest may
+    /// refuse to build.
+    #[resilient(upstream, idempotent)]
+    async fn page_for(&self, tenant: &str) -> Result<String, ResilienceError<ReqwestError>> {
+        self.sending();
+        let built = CLIENT
+            .get("https://upstream.example/")
+            .header("x-tenant", tenant)
+            .build()?;
+        Ok(built.url().to_string())
     }
 
     /// [`page`](Self::page), its keys taking no `Err` for one.
@@ -766,6 +782,23 @@ async fn the_axis_a_written_key_leaves_reads_the_errors_own_to_problem() {
         (3, (3, 3)),
         "a 503, breaker written"
     );
+}
+
+/// A request reqwest refused to build sent its dependency nothing: counted
+/// nowhere and not sent again, so a client's input reaching a header opens
+/// no breaker however often it is sent.
+#[tokio::test(start_paused = true)]
+async fn a_request_reqwest_refused_to_build_opens_no_breaker() {
+    let (_app, pages) = hosted().await;
+    for _ in 0..20 {
+        assert!(pages.page_for("a\nb").await.is_err());
+    }
+    assert_eq!(
+        (pages.sent(), pages.counted()),
+        (20, (0, 0)),
+        "each built once"
+    );
+    assert_eq!(pages.upstream.breaker_state(), Some(BreakerState::Closed));
 }
 
 /// A fallback left unfiltered answers in place of the dependency failing and

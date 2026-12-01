@@ -75,6 +75,7 @@ use reqwest::{Response, StatusCode};
 pub struct ReqwestError {
     status: Option<StatusCode>,
     retry_after: Option<Duration>,
+    unbuilt: bool,
     cause: Option<Arc<Cause>>,
 }
 
@@ -230,6 +231,7 @@ impl ReqwestError {
         Err(Self {
             status: Some(status),
             retry_after: crate::retry_after::asked(&response),
+            unbuilt: false,
             cause: None,
         })
     }
@@ -251,6 +253,14 @@ impl ReqwestError {
     pub const fn retry_after(&self) -> Option<Duration> {
         self.retry_after
     }
+
+    /// Whether reqwest refused to build the request — a header value or a URL
+    /// it does not take — so nothing was sent: a resilience policy counts it
+    /// nowhere and does not send it again, as a refusal unsent.
+    #[must_use]
+    pub const fn is_builder(&self) -> bool {
+        self.unbuilt
+    }
 }
 
 impl From<reqwest::Error> for ReqwestError {
@@ -260,11 +270,13 @@ impl From<reqwest::Error> for ReqwestError {
             Some(status) => Self {
                 status: Some(status),
                 retry_after: None,
+                unbuilt: false,
                 cause: None,
             },
             None => Self {
                 status: None,
                 retry_after: None,
+                unbuilt: error.is_builder(),
                 cause: Some(Arc::new(Cause(Box::new(error.without_url())))),
             },
         }
@@ -276,13 +288,18 @@ impl From<reqwest::Error> for ReqwestError {
 #[cfg(feature = "middleware")]
 impl From<reqwest_middleware::Error> for ReqwestError {
     fn from(error: reqwest_middleware::Error) -> Self {
-        let failure: Box<dyn Error + Send + Sync> = match error {
-            reqwest_middleware::Error::Reqwest(error) => Box::new(error.without_url()),
-            reqwest_middleware::Error::Middleware(error) => nest_rs_core::boxed_error(error),
+        let (unbuilt, failure): (bool, Box<dyn Error + Send + Sync>) = match error {
+            reqwest_middleware::Error::Reqwest(error) => {
+                (error.is_builder(), Box::new(error.without_url()))
+            }
+            reqwest_middleware::Error::Middleware(error) => {
+                (false, nest_rs_core::boxed_error(error))
+            }
         };
         Self {
             status: None,
             retry_after: None,
+            unbuilt,
             cause: Some(Arc::new(Cause(failure))),
         }
     }

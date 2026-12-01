@@ -225,10 +225,12 @@ a bulkhead of one with a wait, pages failing in turn are the import's one failur
   edge cuts the unit in, and the fallback is never asked. One that answers at once
   answers for the unit where no rollback is sent: outside a transaction, or after
   an attempt that sent no statement.
-- **A refusal unsent is read by its mark, a refused header by its type**: after a call
-  the body made itself failed, either leaves that failure counted nowhere at all; passed
-  on after an attempt failed, a refusal counts nowhere around the method, whose breaker
-  counted it. A retry its policy refuses fails around it, after refusals passed on too.
+- **A refusal unsent is read by its mark, a refused header by its type**, whatever the
+  attempt sent first. After a call the body made itself failed, either leaves that
+  failure counted nowhere and the call not sent again. Passed on after an attempt
+  failed, a refusal counts nowhere around the method, whose breaker counted the
+  failure. A retry its policy refuses fails around it, even after attempts that only
+  passed refusals on.
 - **A class its type or its chain hides says nothing**, a failure. A `ToProblem`
   mapping every failure to one status classes them alike; one handing its cause's
   problem on leaves the class beneath. A call run by hand, and a method generic over an
@@ -251,36 +253,34 @@ a bulkhead of one with a wait, pages failing in turn are the import's one failur
   answer due after three is a failure there, whatever the inner timeout. One on a
   task the call spawned goes to its own bound. A call still waiting for its token of
   the rate limit there was never sent and counts nothing.
-- **Arguments drop last declared first**, as the undecorated method's do, however
-  the run ends, but for the cases that follow. Of a method run once, under no
-  `fallback` and no `record_if` naming an argument, an argument the body reads nowhere and the part
-  of a pattern it leaves unbound drop once the attempt has, and one it names under
-  a leading `_` drops with the attempt, after the others. The body is read by its
-  words there: a local or a struct literal's field spelled as an argument reads as
-  it, and can cost rustc's `unused variable` warning on that argument. Run once
-  under a `record_if` naming an argument and no `fallback`, an argument the body
-  consumes is the attempt's own: one it has not consumed when the attempt ends (failed sooner,
-  cut, or refused unsent) drops with the attempt, ahead of the arguments the body
-  only reads and in the order the body first names them. A body opening on
-  `let _ = (&out, &held);`, its arguments declared `held` then `out`, sets that
-  order last declared first. Below a `#[tracing::instrument]`, whose future takes
-  the arguments in the order the expansion first names them, they drop last
-  declared first too, under every key: the method opens on that statement
-  itself where its attempts borrow them.
+- **Arguments drop last declared first**, as the undecorated method's do, however the
+  run ends, but for the cases that follow. Of a method run once, under no `fallback`
+  and no `record_if` naming an argument, an argument the body reads nowhere and the
+  part of a pattern it leaves unbound drop once the attempt has, and one it names
+  under a leading `_` drops with the attempt, after the others. The body is read by
+  its words there: a local or a struct literal's field spelled as an argument reads as
+  it, and can cost rustc's `unused variable` warning on that argument. Run once under
+  a `record_if` naming an argument and no `fallback`, an argument the body consumes is
+  the attempt's own: one it has not consumed when the attempt ends (failed sooner,
+  cut, or refused unsent) drops with the attempt, ahead of the arguments the body only
+  reads and in the order the body first names them. A body opening on `let _ = (&out,
+  &held);`, its arguments declared `held` then `out`, sets that order last declared
+  first. Below a `#[tracing::instrument]`, whose future takes the arguments in the
+  order the expansion first names them, they drop last declared first too, under every
+  key: the method opens on that statement itself where its attempts borrow them.
 - **Two decorated calls joined in one unit's transaction take its turn in
   order**: an attempt's savepoint holds the unit until it settles, its call to
   the dependency included, so the other waits inside its own bound and can be
   given up having sent nothing. That timeout is counted against a dependency
   that answered, in its breaker, which can open for every caller. Send them one
   after the other, or outside the transaction.
-- **A refusal reaching a tick, a listener or a hook is that unit's error**,
-  whichever refused: an open breaker, a timeout, a full bulkhead or a reached
-  rate. A tick's, a listener's and a shutdown hook's, in any of the three
-  shutdown phases, are filed by their edge — a tick's and a listener's at
-  `warn`, a `503` as every edge files one, a tick's at every occurrence while
-  the refusal lasts, a hook's at `error` — and a listener's rolls its
-  transaction back. An init or bootstrap hook's fails the boot naming the
-  hook, the chain in the error `init` returns and on no log line. A refused
+- **A refusal reaching a tick, a listener or a hook is that unit's error**, whichever
+  refused: an open breaker, a timeout, a full bulkhead or a reached rate. A tick's, a
+  listener's and a shutdown hook's, in any of the three shutdown phases, are filed by
+  their edge — a tick's and a listener's at `warn`, a `503` as every edge files one, a
+  tick's at every occurrence while the refusal lasts, a hook's at `error` — and a
+  listener's rolls its transaction back. An init or bootstrap hook's fails the boot
+  naming the hook, the chain in the error `init` returns and on no log line. A refused
   readiness indicator answers down, the chain in a `warn`, and so does one whose
   attempt ends at [its check's deadline](/health/indicators/#a-check-under-a-policy),
   a timeout its breaker counts.

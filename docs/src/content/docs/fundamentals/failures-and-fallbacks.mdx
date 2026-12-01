@@ -225,10 +225,10 @@ a bulkhead of one with a wait, pages failing in turn are the import's one failur
   edge cuts the unit in, and the fallback is never asked. One that answers at once
   answers for the unit where no rollback is sent: outside a transaction, or after
   an attempt that sent no statement.
-- **A refusal unsent is read by its mark**: passed on after an attempt failed, it
-  counts nowhere around the method, whose breaker counted the failure, and after a
-  call the body made itself failed, nowhere at all; a retry its policy refuses fails
-  around it, even after attempts that only passed refusals on.
+- **A refusal unsent is read by its mark, a refused header by its type**: after a call
+  the body made itself failed, either leaves that failure counted nowhere at all; passed
+  on after an attempt failed, a refusal counts nowhere around the method, whose breaker
+  counted it. A retry its policy refuses fails around it, after refusals passed on too.
 - **A class its type or its chain hides says nothing**, a failure. A `ToProblem`
   mapping every failure to one status classes them alike; one handing its cause's
   problem on leaves the class beneath. A call run by hand, and a method generic over an

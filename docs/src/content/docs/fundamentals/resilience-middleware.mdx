@@ -165,7 +165,7 @@ what was sent again and what each attempt carried.
 - A middleware below that sends the request, then hands on another policy's
   refusal unsent — a failover whose second region's breaker is open — or a
   header `http` refused for its second request, makes the request read as sent
-  nothing: the first answer counts nowhere and is not sent again.
+  nothing: the first answer counts nowhere and the request is not sent again.
 
 ## Going further
 

@@ -2824,9 +2824,9 @@ holding a space, for a userinfo, by the one read on to its `@`.
   first**, as a refusal unsent is (above): a body that called its dependency,
   then built a header from what it was answered and saw `http` refuse it, and
   a middleware below `ResilienceMiddleware` that sent the request, then built a
-  second region's with a header `http` refused, make the answer they met count
-  nowhere and go unsent again. Closing it is the same: a link saying whether
-  anything before it in the attempt was sent.
+  second region's with a header `http` refused, leave the answer they met
+  counted nowhere and their request not sent again. Closing it is the same: a
+  link saying whether anything before it in the attempt was sent.
 - **`http`'s refusal of a URI or a method says no class**, a failure, as a
   URL reqwest refuses does (above): one family, read together the day reqwest
   tells a URL it refused before the send from a redirect's.

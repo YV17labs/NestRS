@@ -274,7 +274,7 @@ pub fn own_request<'e>(link: &'e (dyn Error + 'static)) -> Option<OwnRequest<'e>
             OwnRequest::Failed {
                 status: kept.status(),
                 retry_after: kept.retry_after(),
-                beneath: kept.source(),
+                beneath: kept.cause.as_deref().and_then(Cause::handed_out),
             }
         });
     }

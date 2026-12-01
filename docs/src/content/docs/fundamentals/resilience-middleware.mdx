@@ -56,10 +56,11 @@ one table
 ([what counts as a failure](/fundamentals/failures-and-fallbacks/#what-counts-as-a-failure));
 there, such an answer counts in neither direction. An `Err` from a middleware
 below fails, a transport's or a middleware's own, whatever status or problem it
-holds: one there may be another request's, a token fetch's. A request another
-policy refused unsent below this one counts nowhere and is not sent again. That
-policy is another `ResilienceMiddleware` added after this one, or the policy of a
-call a middleware below makes. A `ResilienceMiddleware` added after
+holds: one there may be another request's, a token fetch's. What sent nothing
+counts nowhere and is not sent again: a request another policy refused unsent
+below this one, and a header refused below, a middleware writing a client's
+input into your request included. That policy is another `ResilienceMiddleware`
+added after this one, or the policy of a call a middleware below makes. A `ResilienceMiddleware` added after
 `ReqwestMiddleware` refuses on its order instead, a failure to this one.
 
 A `429`'s or a `503`'s `Retry-After` is waited whole, whether in

@@ -23,7 +23,7 @@
 
 use std::convert::Infallible;
 use std::future::Future;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, LazyLock, Mutex};
 use std::time::{Duration, Instant};
 
@@ -818,6 +818,88 @@ async fn a_misordered_clients_refusal_opens_the_breaker_of_a_method_calling_thro
         "{error}"
     );
     assert_eq!(peer.requests().len(), 0, "nothing is sent");
+}
+
+/// The tenant a client named, which a middleware writes into the request.
+#[derive(Clone)]
+struct TenantName(&'static str);
+
+/// A middleware after the policy's writing the tenant a request names into
+/// the client's own request, counting each request it is handed.
+struct Tenant(Arc<AtomicUsize>);
+
+#[async_trait::async_trait]
+impl reqwest_middleware::Middleware for Tenant {
+    async fn handle(
+        &self,
+        mut req: reqwest::Request,
+        extensions: &mut http::Extensions,
+        next: reqwest_middleware::Next<'_>,
+    ) -> reqwest_middleware::Result<reqwest::Response> {
+        self.0.fetch_add(1, Ordering::Relaxed);
+        if let Some(TenantName(tenant)) = extensions.get::<TenantName>().cloned() {
+            let tenant = http::HeaderValue::from_str(tenant)
+                .map_err(reqwest_middleware::Error::middleware)?;
+            req.headers_mut().insert("x-tenant", tenant);
+        }
+        next.run(req, extensions).await
+    }
+}
+
+/// A header a middleware after the policy's refuses for the client's own
+/// request — a tenant a client named holding a newline — sent nothing: counted
+/// nowhere and not sent again, so no client's input opens the breaker, and
+/// the request reaches its caller as the error it is.
+#[tokio::test]
+async fn a_header_a_middleware_refuses_for_the_clients_request_opens_no_breaker() {
+    let peer = answering([]).await;
+    let (_app, policy) = policy(ResilienceConfig {
+        breaker_window: Some(1),
+        breaker_failures: 1,
+        ..retrying()
+    })
+    .await;
+    let handed = Arc::new(AtomicUsize::new(0));
+    let authority =
+        reqwest::Certificate::from_pem(AUTHORITY.pem().as_bytes()).expect("the authority");
+    let http = reqwest_middleware::ClientBuilder::new(
+        reqwest::Client::builder()
+            .tls_certs_only([authority])
+            .build()
+            .expect("a client"),
+    )
+    .with(ResilienceMiddleware::new(Arc::clone(&policy)))
+    .with(ReqwestMiddleware::new())
+    .with(Tenant(Arc::clone(&handed)))
+    .build();
+
+    for _ in 0..3 {
+        let refused = http
+            .get(peer.url(PARCEL))
+            .with_extension(TenantName("a\nb"))
+            .send()
+            .await;
+        assert!(
+            matches!(&refused, Err(reqwest_middleware::Error::Middleware(error))
+                if error.is::<http::header::InvalidHeaderValue>()),
+            "{refused:?}"
+        );
+    }
+    assert_eq!(handed.load(Ordering::Relaxed), 3, "each sent once");
+    assert!(
+        !matches!(policy.breaker_state(), Some(BreakerState::Open { .. })),
+        "{:?}",
+        policy.breaker_state()
+    );
+    assert_eq!(peer.requests().len(), 0, "nothing is sent");
+    let answered = http
+        .get(peer.url(PARCEL))
+        .with_extension(TenantName("acme"))
+        .send()
+        .await
+        .expect("an answer");
+    assert_eq!(answered.status(), StatusCode::OK);
+    assert_eq!(header(&peer, 0, "x-tenant").as_deref(), Some("acme"));
 }
 
 /// A redirect the client will not follow — its `Location` of another scheme —

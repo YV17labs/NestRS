@@ -23,7 +23,7 @@ default = ["middleware"]
 # reqwest-middleware's error, and that error a boundary beneath which every
 # reader of a chain meets a policy's refusal alone; the framework's own reqwest
 # clients take the crate without it.
-middleware = ["dep:reqwest-middleware", "dep:async-trait"]
+middleware = ["dep:reqwest-middleware", "dep:async-trait", "dep:http"]
 
 [dependencies]
 # `HttpClientRequest`: the trace a request carries and the client operation it
@@ -47,7 +47,7 @@ rustls-webpki.workspace = true
 async-trait = { workspace = true, optional = true }
 # The `Extensions` `Middleware::handle` takes: already in every build through
 # reqwest.
-http.workspace = true
+http = { workspace = true, optional = true }
 
 # The suite sends real requests to a TLS double whose certificate a
 # `TestAuthority` issued. Path-only intra-workspace dev edges, per the
@@ -60,6 +60,8 @@ tokio.workspace = true
 http-body.workspace = true
 # A problem carrying the errors a dependency wrote, which no refusal hands on.
 serde_json.workspace = true
+# Answers built by hand, and `http`'s refusal of a header reqwest holds.
+http.workspace = true
 
 [lints]
 workspace = true

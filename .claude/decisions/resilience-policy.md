@@ -2554,9 +2554,13 @@ are.
   apart from the `ReqwestError` made of it, refused by the same review; a
   failure of the client's middlewares says it of the client's request or of
   one a middleware made, the first error of reqwest's in it ending the
-  reading. `ResilienceMiddleware` reads one below it as a failure: its
-  client's own request came built, so the header is a middleware's own
-  request's. A `ReqwestError` says it in its `Debug` (`unbuilt`) and its
+  reading. `ResilienceMiddleware` reads one below it as sent nothing, counted
+  nowhere and not sent again, whoever's request it was for: a middleware below
+  writes headers into the client's own request, a client's input among them,
+  and a middleware's own request refused sends the dependency nothing either.
+  A build counting it a failure, on the premise that the client's request came
+  built, let a middleware writing a client's tenant open the breaker for
+  every caller, refused by the sixty-eighth review. A `ReqwestError` says it in its `Debug` (`unbuilt`) and its
   cause by `http`'s constant sentence, one of `safe_link.rs`'s `KNOWN`, which
   holds neither the name nor the value. Security decided it.
 
@@ -2696,7 +2700,7 @@ holding a space, for a userinfo, by the one read on to its `@`.
 |---|---|---|
 | `retry.retryIf(error, attempt)` | `retry_if = F`, `F: Fn(&E) -> bool` | left out, the class the `Err` carries decides — where the reference skips an `HttpException` under `500` and any error carrying a 4xx but `408` and `429`, so here a `501` or a `505` is the dependency's answer, an `HttpException` carrying a `408` or a `429` it skips is sent again, and an `Err` saying no class a failure; written, it decides alone; an inner policy's refusal unsent is not sent again, as there, and its `TimedOut` is, as there; no attempt number |
 | `recordIf(error)` | `record_if = F`, `F: Fn(&E) -> bool` | left out, the same class decides: an inner refusal unsent is counted in neither direction, as the reference never records an inner rejection; an inner timeout is recorded, as there |
-| `isClientError()` as the default filter | the class an `Err` carries | an `Err` saying no class is a failure here, where the reference reads a status alone, so a `501` or a `505` it records is the dependency's answer here, and an `HttpException` carrying a `408` or a `429` it leaves out is recorded here; a run by hand reads its error's chain alone |
+| `isClientError()` as the default filter | the class an `Err` carries | the reference reads a status alone, so a `501` or a `505` it records is the dependency's answer here, and an `HttpException` carrying a `408` or a `429` it leaves out is recorded here |
 | `@Fallback(method \| fn, { handleIf })` | `fallback = method`, `fallback_if = F` | default: the policy's refusals and, of the call's own error, what its class says; the reference skips a client error alone, so a `501` or a `505` it answers is the dependency's answer here, and an `HttpException` carrying a `408` or a `429` it skips is answered here |
 
 **That table**, four rows added, each held by run.rs:
@@ -2956,10 +2960,11 @@ middleware's failure no status and no problem saying a class, what
 `the_middleware_and_a_method_leaving_its_keys_out_fail_on_the_same_statuses`,
 `a_refusal_unsent_a_middleware_below_answers_is_counted_nowhere`,
 `a_failure_below_holding_a_status_or_a_problem_is_a_failure`,
-`a_header_reqwest_refused_below_is_a_failure` (a middleware's own conversion included) and
+`a_header_refused_below_is_counted_nowhere` (a middleware's own conversion included) and
 `a_refusal_through_a_reqwest_error_says_its_problem_once`, the middleware
 suite's
 `a_redirect_the_client_will_not_follow_fails_its_policy_and_the_method_calling_through_it`,
+`a_header_a_middleware_refuses_for_the_clients_request_opens_no_breaker`,
 `a_request_its_own_policy_refuses_inside_its_attempt_passed_on_counts_nowhere`
 and
 `a_misordered_clients_refusal_opens_the_breaker_of_a_method_calling_through_it`

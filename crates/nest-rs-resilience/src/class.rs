@@ -64,7 +64,7 @@ impl Reading {
     }
 
     /// Whether the `Err` read is a request never built, the call's own to
-    /// mend: a failure to the middleware, whose own request came built.
+    /// mend.
     pub(crate) const fn unbuilt(self) -> bool {
         matches!(self.class, Some(Class::Unbuilt))
     }

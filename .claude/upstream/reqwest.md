@@ -40,9 +40,9 @@
 - **When fixed** — `unbuilt` takes a builder error whose cause is a URL's
   refusal too, a URL refused before the send joining the refused header, and
   that limit leaves the decision and the page. It still reads the cause, never
-  the kind alone: a body reqwest could not serialize and a `ClientBuilder`'s
-  own refusals are builder errors the decision keeps failures (2026-11-27,
-  *Limits*). An hour.
+  the kind alone: a body reqwest could not serialize is a builder error the
+  decision keeps a failure (2026-11-27, *Limits*), and so is every builder
+  error whose cause is no header's. An hour.
 - **Ticket** —
 
   > **A redirect the policy refuses is `Kind::Builder`**

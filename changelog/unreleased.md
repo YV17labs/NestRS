@@ -365,8 +365,10 @@ the failures of every caller. ([Resilience](https://nestrs.dev/fundamentals/resi
   `Retry-After` up to the backoff's ceiling, in seconds or as an HTTP-date; an
   `Err` a middleware below answers is a failure — a transport's, or a
   middleware's own whatever status or problem it holds, which may be another
-  request's, a token fetch's — but for a refusal unsent of a policy below,
-  which counts nowhere, one added after `ReqwestMiddleware` refusing on its
+  request's, a token fetch's — but for what sent nothing, which counts
+  nowhere and is not sent again: a refusal unsent of a policy below, and a
+  header refused below, a middleware writing a client's input into the
+  request included; one added after `ReqwestMiddleware` refuses on its
   order instead, a failure; an answer sent again is
   dropped unread before the wait for its retry, holding no connection or
   stream through it. The policy covers the

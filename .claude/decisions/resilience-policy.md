@@ -2932,7 +2932,7 @@ other's spread, and far below the rule's bound. No figure is cited here: no
 committed bench reproduces it.
 
 Each test below was seen failing under the one mutation of the code it holds
-(one hundred and five, run one at a time, a probe typed early refused by the hygiene
+(one hundred and twelve, run one at a time, a probe typed early refused by the hygiene
 witnesses' `E0277`, and the `#[resilient]` example's doctest seen failing under
 an answer counted as a failure): a mutation removing the explicit stop at an
 `OpaqueCause` failed nothing, the cause beneath it being handed out said, so the
@@ -3020,8 +3020,9 @@ its suite's
 and
 `safe_link.rs`'s
 `a_middlewares_own_sentence_is_said_without_a_urls_path_or_a_statuss_phrase`,
-and core's `a_marked_problem_is_read_and_said_as_the_problem_it_holds` and
-`a_header_http_refused_is_told_bare_behind_a_pointer_and_in_https_error`, the decorated `a_header_the_method_refused_itself_opens_no_breaker_and_reaches_its_caller`, and
+and core's `a_marked_problem_is_read_and_said_as_the_problem_it_holds`,
+`a_header_http_refused_is_told_bare_behind_a_pointer_and_in_https_error` and
+`an_io_error_is_read_as_the_error_it_holds_at_any_depth`, the decorated `a_header_the_method_refused_itself_opens_no_breaker_and_reaches_its_caller`, and
 `told.rs` tests, moved with the cut from the resilience crate's `told.rs`, and
 error.rs's `beneath_a_middlewares_failure_only_a_refusal_is_answered`, an I/O
 error holding the middleware's failure included, and

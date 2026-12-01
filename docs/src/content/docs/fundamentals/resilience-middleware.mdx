@@ -57,11 +57,12 @@ one table
 there, such an answer counts in neither direction. An `Err` from a middleware
 below fails, a transport's or a middleware's own, whatever status or problem it
 holds: one there may be another request's, a token fetch's. What sent nothing
-counts nowhere and is not sent again: a request another policy refused unsent
-below this one, and a header refused below, a middleware writing a client's
-input into your request included. That policy is another `ResilienceMiddleware`
-added after this one, or the policy of a call a middleware below makes. A `ResilienceMiddleware` added after
-`ReqwestMiddleware` refuses on its order instead, a failure to this one.
+counts nowhere and is not sent again: a header refused below, a middleware
+writing a client's input into your request included, and a request another
+policy refused unsent below this one — another `ResilienceMiddleware` added after
+this one, or the policy of a call a middleware below makes. A
+`ResilienceMiddleware` added after `ReqwestMiddleware` refuses on its order
+instead, a failure to this one.
 
 A `429`'s or a `503`'s `Retry-After` is waited whole, whether in
 seconds or an HTTP-date counted from the answer's own `Date`, so no clock skew
@@ -162,9 +163,9 @@ what was sent again and what each attempt carried.
   half-open breaker's one turn: read it or drop it. A call refused meanwhile is
   told the probe's whole bound, however long the response has been held.
 - A middleware below that sends the request, then hands on another policy's
-  refusal unsent — a failover whose second region's breaker is open — makes the
-  request read as sent nothing: the first answer counts nowhere and is not sent
-  again.
+  refusal unsent — a failover whose second region's breaker is open — or a
+  header `http` refused for its second request, makes the request read as sent
+  nothing: the first answer counts nowhere and is not sent again.
 
 ## Going further
 

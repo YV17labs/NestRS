@@ -2815,15 +2815,18 @@ holding a space, for a userinfo, by the one read on to its `@`.
   to a method calling through that client: reqwest-middleware's error holds
   the client's request and a middleware's own alike, in its `Reqwest` variant
   or in the middleware's own failure, so a token fetch whose credential holds
-  a newline counts nowhere around the method and is not sent again, whatever
-  the middleware sent first. It reaches the caller as its error, and a
-  `ResilienceMiddleware` on the client counts it a failure. Closing it is
-  reqwest-middleware saying which request failed.
+  a newline reaches the caller as a request never built, `is_unbuilt()`,
+  whatever the middleware sent first, and counts as every reader counts a
+  refused header (above). Closing it is reqwest-middleware saying which request
+  failed, which would tell the caller whose header it was, never how it counts:
+  a client's input reaches either request.
 - **A refused header is read as nothing sent, whatever its attempt sent
   first**, as a refusal unsent is (above): a body that called its dependency,
-  then built a header from what it was answered and saw `http` refuse it,
-  counts nowhere and is not sent again. Closing it is the same: a link saying
-  whether anything before it in the attempt was sent.
+  then built a header from what it was answered and saw `http` refuse it, and
+  a middleware below `ResilienceMiddleware` that sent the request, then built a
+  second region's with a header `http` refused, make the answer they met count
+  nowhere and go unsent again. Closing it is the same: a link saying whether
+  anything before it in the attempt was sent.
 - **`http`'s refusal of a URI or a method says no class**, a failure, as a
   URL reqwest refuses does (above): one family, read together the day reqwest
   tells a URL it refused before the send from a redirect's.

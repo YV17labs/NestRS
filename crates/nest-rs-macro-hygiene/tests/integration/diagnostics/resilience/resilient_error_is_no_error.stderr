@@ -16,7 +16,7 @@ help: the trait `nest_rs::resilience::__private::ChainedError` is not implemente
 note: required by a bound in `nest_rs::resilience::__private::run`
   --> $WORKSPACE/crates/nest-rs-resilience/src/resilient.rs
    |
-   | pub fn run<R, I, J, C, F, S, Tie>(
+   | pub fn run<R, I, J, C, F, O, Tie>(
 ...
    |     R::Err: ChainedError,
    |             ^^^^^^^^^^^^ required by this bound in `run`
@@ -40,7 +40,7 @@ help: the trait `nest_rs::resilience::__private::ChainedError` is not implemente
 note: required by a bound in `nest_rs::resilience::__private::run_idempotent`
   --> $WORKSPACE/crates/nest-rs-resilience/src/resilient.rs
    |
-   | pub async fn run_idempotent<R, I, J, C, F, S, Tie>(
+   | pub async fn run_idempotent<R, I, J, C, F, O, Tie>(
 ...
    |     R::Err: ChainedError,
    |             ^^^^^^^^^^^^ required by this bound in `run_idempotent`
@@ -64,7 +64,7 @@ help: the trait `nest_rs::resilience::__private::ChainedError` is not implemente
 note: required by a bound in `nest_rs::resilience::__private::run_cancellable`
   --> $WORKSPACE/crates/nest-rs-resilience/src/resilient.rs
    |
-   | pub fn run_cancellable<R, I, J, C, F, S, Tie>(
+   | pub fn run_cancellable<R, I, J, C, F, O, Tie>(
 ...
    |     R::Err: ChainedError,
    |             ^^^^^^^^^^^^ required by this bound in `run_cancellable`
@@ -84,7 +84,7 @@ error[E0277]: a `#[resilient]` method's error is a `std::error::Error`, and `any
 note: required by a bound in `nest_rs::resilience::__private::run`
   --> $WORKSPACE/crates/nest-rs-resilience/src/resilient.rs
    |
-   | pub fn run<R, I, J, C, F, S, Tie>(
+   | pub fn run<R, I, J, C, F, O, Tie>(
 ...
    |     R::Err: ChainedError,
    |             ^^^^^^^^^^^^ required by this bound in `run`
@@ -105,7 +105,7 @@ error[E0277]: a `#[resilient]` method's error is a `std::error::Error`, and `Box
 note: required by a bound in `nest_rs::resilience::__private::run_idempotent`
   --> $WORKSPACE/crates/nest-rs-resilience/src/resilient.rs
    |
-   | pub async fn run_idempotent<R, I, J, C, F, S, Tie>(
+   | pub async fn run_idempotent<R, I, J, C, F, O, Tie>(
 ...
    |     R::Err: ChainedError,
    |             ^^^^^^^^^^^^ required by this bound in `run_idempotent`

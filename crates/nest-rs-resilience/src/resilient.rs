@@ -341,27 +341,27 @@ impl<E> OwnProblem<E> for OwnProblemUnread {
 
 /// What a decorated method answers, `R`, held so the compiler can be asked,
 /// where the method expands, whether its error says its own problem, and how
-/// that problem is read, `S`, which the probe's answer is tied to. The answer,
+/// that problem is read, `O`, which the probe's answer is tied to. The answer,
 /// never the error alone, so an answer the decorator refuses is asked
 /// nothing.
 ///
 /// Asked by autoderef, never through a trait an expansion would bring in
 /// scope: the import nothing reads would need an `#[allow]`, which a crate
 /// forbidding the lint refuses.
-pub struct ProblemProbe<R, S>(ProblemProbeFallback<R, S>);
+pub struct ProblemProbe<R, O>(ProblemProbeFallback<R, O>);
 
-impl<R, S> ProblemProbe<R, S> {
+impl<R, O> ProblemProbe<R, O> {
     /// The probe of a method answering `R`.
     #[must_use]
     pub const fn new() -> Self {
         Self(ProblemProbeFallback(PhantomData))
     }
 
-    /// How the error is read, tied to `S`. Called by method syntax on `&self`
+    /// How the error is read, tied to `O`. Called by method syntax on `&self`
     /// in the method's scope, this method and its siblings are named in the
     /// macro ABI, so no method of the same name a trait in scope gives every
     /// type takes the call.
-    pub fn __nestrs_tie(&self, _: S) {}
+    pub fn __nestrs_tie(&self, _: O) {}
 
     /// Takes the method's own probe, so this probe's answer and reader are the
     /// method's: a run under a fallback ties nothing itself, and `tied` fixes
@@ -369,29 +369,29 @@ impl<R, S> ProblemProbe<R, S> {
     pub fn __nestrs_share(&self, _method: Self) {}
 }
 
-impl<R, S> Default for ProblemProbe<R, S> {
+impl<R, O> Default for ProblemProbe<R, O> {
     fn default() -> Self {
         Self::new()
     }
 }
 
-impl<R, S> Clone for ProblemProbe<R, S> {
+impl<R, O> Clone for ProblemProbe<R, O> {
     fn clone(&self) -> Self {
         *self
     }
 }
 
-impl<R, S> Copy for ProblemProbe<R, S> {}
+impl<R, O> Copy for ProblemProbe<R, O> {}
 
-impl<T, E: ToProblem, S> ProblemProbe<Result<T, ResilienceError<E>>, S> {
+impl<T, E: ToProblem, O> ProblemProbe<Result<T, ResilienceError<E>>, O> {
     /// An error that is `ToProblem`, read through it.
     pub const fn __nestrs_own_problem(&self) -> OwnProblemRead<E> {
         OwnProblemRead(PhantomData)
     }
 }
 
-impl<R, S> Deref for ProblemProbe<R, S> {
-    type Target = ProblemProbeFallback<R, S>;
+impl<R, O> Deref for ProblemProbe<R, O> {
+    type Target = ProblemProbeFallback<R, O>;
 
     fn deref(&self) -> &Self::Target {
         &self.0
@@ -402,17 +402,17 @@ impl<R, S> Deref for ProblemProbe<R, S> {
 /// second arm, named as every probe's is (`nest-rs-core`'s
 /// `ParamProbeFallback`) and never a method's fallback — here a struct reached
 /// through `Deref`, where that one is a trait an expansion imports.
-pub struct ProblemProbeFallback<R, S>(PhantomData<fn() -> (R, S)>);
+pub struct ProblemProbeFallback<R, O>(PhantomData<fn() -> (R, O)>);
 
-impl<R, S> Clone for ProblemProbeFallback<R, S> {
+impl<R, O> Clone for ProblemProbeFallback<R, O> {
     fn clone(&self) -> Self {
         *self
     }
 }
 
-impl<R, S> Copy for ProblemProbeFallback<R, S> {}
+impl<R, O> Copy for ProblemProbeFallback<R, O> {}
 
-impl<R, S> ProblemProbeFallback<R, S> {
+impl<R, O> ProblemProbeFallback<R, O> {
     /// An error that is no `ToProblem`, or none its method can prove one, read
     /// through its chain alone.
     pub const fn __nestrs_own_problem(&self) -> OwnProblemUnread {
@@ -798,15 +798,15 @@ where
     }
 }
 
-/// A method's judging, beside how its error's own problem is read, `S`: what
+/// A method's judging, beside how its error's own problem is read, `O`: what
 /// a decorated method's run counts its answers by.
-pub(crate) struct Probed<J, S> {
+pub(crate) struct Probed<J, O> {
     judging: J,
-    own: PhantomData<fn() -> S>,
+    own: PhantomData<fn() -> O>,
 }
 
-impl<J, S> Probed<J, S> {
-    /// `judging`, the error's own problem read as `S` reads it.
+impl<J, O> Probed<J, O> {
+    /// `judging`, the error's own problem read as `O` reads it.
     pub(crate) const fn new(judging: J) -> Self {
         Self {
             judging,
@@ -815,11 +815,11 @@ impl<J, S> Probed<J, S> {
     }
 }
 
-impl<R, J, S> Judge<R> for Probed<J, S>
+impl<R, J, O> Judge<R> for Probed<J, O>
 where
     R: ResilientAnswer,
     J: Judge<R>,
-    S: OwnProblem<R::Err>,
+    O: OwnProblem<R::Err>,
 {
     fn retries(&self, error: &R::Err, fails: impl FnOnce() -> bool) -> bool {
         self.judging.retries(error, fails)
@@ -834,7 +834,7 @@ where
     }
 
     fn own_problem(&self, error: &R::Err) -> Option<Problem> {
-        S::of(error)
+        O::of(error)
     }
 }
 
@@ -924,7 +924,7 @@ pub fn attempt<R: ResilientAnswer>() -> R::Attempt {
 /// last takes is tied: a closure never called, which rustc types after `call`,
 /// so an error the body infers is known there. The body reads no token, so
 /// none is made.
-pub fn run<R, I, J, C, F, S, Tie>(
+pub fn run<R, I, J, C, F, O, Tie>(
     policy: &ResiliencePolicy<I>,
     method: &'static ResilientMethod,
     judging: J,
@@ -938,15 +938,15 @@ where
     J: Judge<R>,
     C: FnOnce() -> F,
     F: Future<Output = R::Attempt>,
-    S: OwnProblem<R::Err>,
-    Tie: FnOnce(ProblemProbe<R, S>),
+    O: OwnProblem<R::Err>,
+    Tie: FnOnce(ProblemProbe<R, O>),
 {
-    let judging = Probed::<J, S>::new(judging);
+    let judging = Probed::<J, O>::new(judging);
     policy.run_once::<R, _, Uncancelled, C>(Some(method), judging, call)
 }
 
 /// [`run`], its body handed the attempt's token, which its `cancel` names.
-pub fn run_cancellable<R, I, J, C, F, S, Tie>(
+pub fn run_cancellable<R, I, J, C, F, O, Tie>(
     policy: &ResiliencePolicy<I>,
     method: &'static ResilientMethod,
     judging: J,
@@ -960,10 +960,10 @@ where
     J: Judge<R>,
     C: FnOnce(CancellationToken) -> F,
     F: Future<Output = R::Attempt>,
-    S: OwnProblem<R::Err>,
-    Tie: FnOnce(ProblemProbe<R, S>),
+    O: OwnProblem<R::Err>,
+    Tie: FnOnce(ProblemProbe<R, O>),
 {
-    let judging = Probed::<J, S>::new(judging);
+    let judging = Probed::<J, O>::new(judging);
     policy.run_once::<R, _, Cancellable, C>(Some(method), judging, call)
 }
 
@@ -973,7 +973,7 @@ where
 /// tied, as [`run`] ties it. The body reads no token, so none is made.
 // An `async fn`, holding its closure of borrows twice (rust-lang/rust#62958), so that
 // rustc's error for a future not `Send` points at the `idempotent` it is spanned at.
-pub async fn run_idempotent<R, I, J, C, F, S, Tie>(
+pub async fn run_idempotent<R, I, J, C, F, O, Tie>(
     policy: &ResiliencePolicy<I>,
     method: &'static ResilientMethod,
     judging: J,
@@ -987,10 +987,10 @@ where
     J: Judge<R>,
     C: FnMut() -> F,
     F: Future<Output = R::Attempt>,
-    S: OwnProblem<R::Err>,
-    Tie: FnOnce(ProblemProbe<R, S>),
+    O: OwnProblem<R::Err>,
+    Tie: FnOnce(ProblemProbe<R, O>),
 {
-    let judging = Probed::<J, S>::new(judging);
+    let judging = Probed::<J, O>::new(judging);
     policy
         .run_again::<R, _, Uncancelled, _>(Some(method), judging, &mut call)
         .await
@@ -999,7 +999,7 @@ where
 /// [`run_idempotent`], each attempt of its body handed its own token, which
 /// its `cancel` names.
 // An `async fn` for the reason `run_idempotent` is one.
-pub async fn run_idempotent_cancellable<R, I, J, C, F, S, Tie>(
+pub async fn run_idempotent_cancellable<R, I, J, C, F, O, Tie>(
     policy: &ResiliencePolicy<I>,
     method: &'static ResilientMethod,
     judging: J,
@@ -1013,10 +1013,10 @@ where
     J: Judge<R>,
     C: FnMut(CancellationToken) -> F,
     F: Future<Output = R::Attempt>,
-    S: OwnProblem<R::Err>,
-    Tie: FnOnce(ProblemProbe<R, S>),
+    O: OwnProblem<R::Err>,
+    Tie: FnOnce(ProblemProbe<R, O>),
 {
-    let judging = Probed::<J, S>::new(judging);
+    let judging = Probed::<J, O>::new(judging);
     policy
         .run_again::<R, _, Cancellable, _>(Some(method), judging, &mut call)
         .await
@@ -1072,39 +1072,39 @@ where
 // The probe's answer is a parameter of its own, `Q`, which the run tied: two arguments
 // naming `R` leave rustc no argument to blame for an answer refused, and it says the
 // refusal once more at the attribute.
-pub fn fall_back_by_class<R, T, E, I, Q, S>(
+pub fn fall_back_by_class<R, T, E, I, Q, O>(
     policy: &ResiliencePolicy<I>,
     method: &'static ResilientMethod,
     ran: R,
-    _probe: ProblemProbe<Q, S>,
+    _probe: ProblemProbe<Q, O>,
 ) -> Ended<R, T, E>
 where
     R: ResilientAnswer<Ok = T, Err = E>,
     // Written of `R`, so rustc blames the answer handed in, as `run` does.
     R::Err: ChainedError,
     I: Instance,
-    S: OwnProblem<E>,
+    O: OwnProblem<E>,
 {
     let error = match ran.failed() {
         Ok(answered) => return Ended::on(Ok(answered)),
         Err(error) => error,
     };
-    let answers = answered_by_fallback::<E, S>(&error);
+    let answers = answered_by_fallback::<E, O>(&error);
     ended_on::<R, T, E, I>(policy, method, error, answers)
 }
 
 /// Whether a fallback whose `fallback_if` is left out answers in place of
 /// `error`: every refusal of the policy's, and every failure of the call's but
-/// its dependency's own answer, read as `S` reads its own problem. Cold, off
+/// its dependency's own answer, read as `O` reads its own problem. Cold, off
 /// the path of a run that answers, which the class's walk leaves as it was.
 #[cold]
-fn answered_by_fallback<E, S>(error: &ResilienceError<E>) -> bool
+fn answered_by_fallback<E, O>(error: &ResilienceError<E>) -> bool
 where
     E: Error + 'static,
-    S: OwnProblem<E>,
+    O: OwnProblem<E>,
 {
     match error {
-        ResilienceError::Failed(failed) => crate::class::read(failed, S::of(failed)).falls_back(),
+        ResilienceError::Failed(failed) => crate::class::read(failed, O::of(failed)).falls_back(),
         ResilienceError::Refused { .. } => true,
         ResilienceError::Unsettled { .. } => false,
     }

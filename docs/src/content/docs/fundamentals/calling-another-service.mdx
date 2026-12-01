@@ -68,9 +68,9 @@ says no status, since one there may be another request's.
 `400` or above, keeping the `Retry-After` a `429` or a `503` asks, which
 reqwest's `error_for_status()` drops. A resilience policy reads that wait; no
 `Problem` holds it, so a queue job failing with the error waits its queue's own
-backoff. A job retries the error within its budget, as any every edge answers
-opaquely, the dependency's `404` included, and sends the request again at each
-attempt. To stop that, map such a status to a `Problem`, or return
+backoff. A job retries the error within its budget, as it does any error every
+edge answers opaquely, the dependency's `404` included, and sends the request
+again at each attempt. To stop that, map such a status to a `Problem`, or return
 [`JobError::abort`](/queue/retries-and-failure/).
 
 Its `Display` and its `Debug` hold no URL written whole past its origin and no

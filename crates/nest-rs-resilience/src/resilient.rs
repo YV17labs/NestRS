@@ -603,8 +603,9 @@ pub struct Judging<T, E, RI = LeftOut, RO = LeftOut, RC = LeftOut> {
 /// key: an `Err` its class says is the dependency failing — a status a retry
 /// may cure, or no class at all — a failure in the breaker, sent again when
 /// the run may, and any other counted in neither direction and its run's
-/// answer; no `Ok` sent again. Each key the method writes is added by its own
-/// method, which checks its value's shape where the key wrote it. The argument
+/// answer; no `Ok` sent again. A key the method writes alone is added by its
+/// own method, keys written together by the one method named for them, which
+/// checks each value's shape where its key wrote it. The argument
 /// names `R` with no turbofish, so that rustc points a refusal at the answer.
 pub fn judging<R: ResilientAnswer>(_: PhantomData<R>) -> Judging<R::Ok, R::Err> {
     Judging {

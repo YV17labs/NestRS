@@ -2490,7 +2490,8 @@ are.
   refusal alone is answered, the error bare or held by I/O errors at any depth
   (a build claiming the bare error alone let a body stream's I/O error pass a
   token fetch's `401` on, its `source()` the held error's own, refused by the
-  thirty-fourth review); the class reads the same boundary. A build where
+  thirty-fourth review); the class reads the same rule, through the one
+  reader of reqwest's errors. A build where
   `ReqwestError` and a `ResilienceError` of a `ToProblem` error held it alone
   answered a token fetch's `401` a middleware's own failure held to the client
   of an `anyhow` route, as its own credentials refused, and dead-lettered a job
@@ -2780,6 +2781,13 @@ holding a space, for a userinfo, by the one read on to its `@`.
   neither direction, is not sent again, and the policy files nothing of it.
   Closing it is a refusal saying whether anything before it in the attempt sent
   the request, which no policy can know.
+- **Beneath a bare `reqwest::Error`, what an edge answers reads the whole
+  chain**: core's `find_in_chain` knows no boundary for reqwest's own error, so
+  a problem a body's stream failed with beneath it is answered, where the class
+  and a `ReqwestError` made of it read a policy's refusal alone there. Closing
+  it is a boundary `nest-rs-reqwest` submits for `reqwest::Error`, as it does
+  for reqwest-middleware's: a change to what an edge answers on `main`, a
+  decision of its own.
 - **The wait `for_status` keeps is a policy's alone**: no `Problem` holds it,
   since every edge would answer one, so a queue job failing with a
   `ReqwestError` waits its queue's own backoff, never the dependency's

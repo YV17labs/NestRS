@@ -216,6 +216,11 @@ name it: don't write it. Then one or two lines. History and reasoning go in the
 commit message, never beside the code; never paraphrase the code. A public item
 gets a one-sentence `///` (a published crate's root warns on `missing_docs`, and
 `just lint` denies warnings), plus an example when it helps. `demo/` Rust carries none.
+A behaviour is stated once: in full in the rustdoc of the item holding it, and
+on its one docs page (`docs/STYLE.md`, DRY). Every other doc comment, page,
+changelog line or decision row says its own part and links there, since a
+restated list drifts with the next change. A stale restatement is replaced by a
+link, never updated. Held by review.
 
 ## Testing
 

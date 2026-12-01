@@ -88,33 +88,32 @@ mod testing;
 ///   the dependency failing does, and one that says no class; one whose class
 ///   is its answer counts as one `record_if` refuses, and one passing on
 ///   another policy's refusal unsent counts in neither direction too, though it
-///   forgives no failure a nested call of the policy owes its attempt. An `Err` it refuses is the dependency's
-///   answer — a declined card, a missing record — and counts in neither
-///   direction, no failure and no success either: a closed breaker's
-///   window holds nothing of it, and a probe answering it hands its turn to
-///   the next call, its series as it was. While half-open, such answers
-///   neither close nor reopen the breaker, so it stays half-open, one
-///   call at a time, until an `Ok` or a counted `Err`. It says nothing of the
-///   retry, which is `retry_if`'s: an `Err` counted for no failure is still
+///   forgives no failure a nested call of the policy owes its attempt. An `Err`
+///   it refuses is the dependency's answer — a declined card, a missing record
+///   — and counts in neither direction, no failure and no success either: a
+///   closed breaker's window holds nothing of it, and a probe answering it
+///   hands its turn to the next call, its series as it was. While half-open,
+///   such answers neither close nor reopen the breaker, so it stays half-open,
+///   one call at a time, until an `Ok` or a counted `Err`. It says nothing of
+///   the retry, which is `retry_if`'s: an `Err` counted for no failure is still
 ///   sent again by an `idempotent` method whose `retry_if` takes it or, that
 ///   key left out, whose class is the dependency failing or says none. Run once
 ///   under a predicate naming an argument — read by its tokens, a macro's
 ///   arguments and a format string's captures included — the one attempt
-///   borrows each argument its body only reads, so the predicate reads it
-///   once that attempt answered, and the method's future is `Send` only where
-///   such an argument, taken by value, is `Sync`; under one naming none, a
-///   function's path or a closure over the error alone, the attempt owns
-///   them, as with no key. An argument the body consumes or changes, a
-///   predicate naming it does not read too: its tokens say which argument it
-///   names, never how it reads it, so the refusal is rustc's borrow error at
-///   the key, one code per case. Consumed,
-///   it is `E0505`, and the body consumes a clone. Bound `mut` and changed, it
-///   is `E0502`, and the method binds it without `mut` and changes a copy
-///   inside the body, the predicate reading the argument as the method was
-///   called with it. A `&mut` the body writes through is `E0500`, where a copy
-///   would keep the change from the caller: the predicate reads the error and
-///   the other arguments, or the method takes what the predicate needs as an
-///   argument of its own.
+///   borrows each argument its body only reads, so the predicate reads it once
+///   that attempt answered, and the method's future is `Send` only where such
+///   an argument, taken by value, is `Sync`; under one naming none, a
+///   function's path or a closure over the error alone, the attempt owns them,
+///   as with no key. An argument the body consumes or changes, a predicate
+///   naming it does not read too: its tokens say which argument it names, never
+///   how it reads it, so the refusal is rustc's borrow error at the key, one
+///   code per case. Consumed, it is `E0505`, and the body consumes a clone.
+///   Bound `mut` and changed, it is `E0502`, and the method binds it without
+///   `mut` and changes a copy inside the body, the predicate reading the
+///   argument as the method was called with it. A `&mut` the body writes
+///   through is `E0500`, where a copy would keep the change from the caller:
+///   the predicate reads the error and the other arguments, or the method takes
+///   what the predicate needs as an argument of its own.
 /// - `fallback = method` — the method of `Self`, named alone, answering in
 ///   place of the error the run ends on: the call's own, from its last attempt
 ///   — but for the dependency's own answer where `fallback_if` is left out —
@@ -198,8 +197,8 @@ mod testing;
 /// `Ok`, and rolled back otherwise — an `Ok` sent again included — so a failed
 /// attempt leaves no write for the next to repeat, nor beside the error the
 /// method answers, nor under what its fallback writes: the last attempt is
-/// rolled back before the fallback runs, and before the method answers an
-/// error the fallback does not answer for. Once an attempt sent a statement, another
+/// rolled back before the fallback runs, and before the method answers an error
+/// the fallback does not answer for. Once an attempt sent a statement, another
 /// statement of that unit, issued beside the method, waits until the savepoint
 /// settles; the method's future dropped mid-attempt, once that attempt's
 /// savepoint was answered, leaves what holds that savepoint unable to commit,

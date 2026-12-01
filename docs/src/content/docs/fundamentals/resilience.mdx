@@ -249,9 +249,7 @@ A route, a resolver, a gateway's message or a tool then returns
 `#[source]` and hands its problem on with `self.0.to_problem()`, so a refusal
 beneath keeps its mark. An error that is no `ToProblem` is answered by the `Problem`
 its chain carries, opaquely where it carries none: an upstream's answer that does
-not decode is the server's failure on every edge, its chain filed. Under the
-`reqwest` feature, beneath a failure of the client's middlewares [a policy's refusal
-alone is answered](/fundamentals/calling-another-service/#the-error-of-a-call). A queue job
+not decode is the server's failure on every edge, its chain filed. A queue job
 refused by an open breaker or a reached rate limit waits at least the refusal's
 `Retry-After`, up to an hour ([how a job honours it](/queue/retries-and-failure/)).
 

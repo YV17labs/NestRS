@@ -354,6 +354,29 @@ mod tests {
         answer.body(body).expect("an answer").into()
     }
 
+    /// A `503` asking its wait as an HTTP-date thirty seconds past its own
+    /// `Date`, both in 1994: a wait read off the local clock would be none.
+    fn answered_by_date() -> Response {
+        http::Response::builder()
+            .status(503)
+            .header(reqwest::header::DATE, "Sun, 06 Nov 1994 08:49:37 GMT")
+            .header(
+                reqwest::header::RETRY_AFTER,
+                "Sun, 06 Nov 1994 08:50:07 GMT",
+            )
+            .body("")
+            .expect("an answer")
+            .into()
+    }
+
+    /// `for_status` reads a `Retry-After` HTTP-date against the answer's own
+    /// `Date`, never the local clock.
+    #[test]
+    fn an_http_date_is_counted_from_the_answers_own_date() {
+        let failed = ReqwestError::for_status(answered_by_date()).expect_err("a 503");
+        assert_eq!(failed.retry_after(), Some(Duration::from_secs(30)));
+    }
+
     /// An answer of `status`, asking `retry_after` when given one.
     fn answer(status: u16, retry_after: Option<&str>) -> Response {
         answered(status, retry_after, "")

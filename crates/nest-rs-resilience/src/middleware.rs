@@ -514,6 +514,28 @@ mod tests {
         assert!(!Statuses.unsent(&cut));
     }
 
+    /// A `503` asking its wait as an HTTP-date is waited as long as its own
+    /// `Date` says, never as the local clock does: both lie in 1994.
+    #[test]
+    fn an_answers_http_date_is_waited_from_its_own_date() {
+        let answer: Result<Response> = Ok(http::Response::builder()
+            .status(503)
+            .header(reqwest::header::DATE, "Sun, 06 Nov 1994 08:49:37 GMT")
+            .header(
+                reqwest::header::RETRY_AFTER,
+                "Sun, 06 Nov 1994 08:50:07 GMT",
+            )
+            .body("")
+            .expect("an answer")
+            .into());
+        assert_eq!(
+            judged(&answer),
+            Verdict::Failed {
+                asked: Some(Duration::from_secs(30))
+            }
+        );
+    }
+
     /// A refusal a policy below made once its run sent the request is a
     /// failure, and the `Retry-After` it carries is the wait before this one
     /// sends again, as an answer's is.

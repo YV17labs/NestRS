@@ -112,8 +112,8 @@ pub enum ResilienceError<E> {
     /// a refusal unsent — `Open`, `Full`, `Limited`, its run having sent
     /// nothing — is read there as its dependency sent nothing: counted in
     /// neither direction and sent once where that method leaves its keys out;
-    /// a timeout, and a retry refused once an attempt was sent, as the failure
-    /// each is.
+    /// a timeout, and a retry refused once its run sent its call again, as the
+    /// failure each is.
     #[non_exhaustive]
     Refused {
         /// Which mechanism refused, and the wait it knows.

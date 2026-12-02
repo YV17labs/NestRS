@@ -166,8 +166,8 @@ the failures of every caller. ([Resilience](https://nestrs.dev/fundamentals/resi
 - **An inner policy's refusal unsent is no failure of the policy around it.**
   One (`Open`, `Full`, `Limited`) of a run that sent its call nothing, carried
   by the `Err` of an enclosing decorated method, sent that method's dependency
-  nothing — one refusing a retry once an attempt was sent is a failure, the
-  dependency reached: with its keys left out it is
+  nothing ([what counts as a failure](https://nestrs.dev/fundamentals/failures-and-fallbacks/#what-counts-as-a-failure)):
+  with its keys left out it is
   counted in neither direction and sent once, whatever `Retry-After` it holds,
   its fallback still answering and its client still answered its `503` and its
   wait; keys taking it send it again after the first `Retry-After` said, its

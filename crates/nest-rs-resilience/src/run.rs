@@ -5823,7 +5823,7 @@ mod tests {
                     ..
                 })
             ),
-            "its retry, refused unsent by the breaker its failure opened: {open:?}"
+            "its retry, refused by the breaker its failure opened: {open:?}"
         );
 
         let narrow = policy(ResilienceConfig {
@@ -5904,7 +5904,7 @@ mod tests {
                     ..
                 })
             ),
-            "its retry, refused unsent by the bucket its first attempt emptied: {limited:?}"
+            "its retry, refused by the bucket its first attempt emptied: {limited:?}"
         );
 
         let gated = policy(ResilienceConfig {

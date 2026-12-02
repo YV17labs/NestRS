@@ -2867,10 +2867,15 @@ holding a space, for a userinfo, by the one read on to its `@`.
   bounds the error by it**: one bounding it by none reads its chain alone, as
   a run by hand does.
 - **Without the `reqwest` feature a reqwest error's status is unread**: an
-  app's own error holding reqwest's says no class, a failure; a refused header
-  is still read, and a reqwest error is then walked as any chain is, so one a
-  body's stream failed with beneath a request that was sent reads as never
-  built there. Nor is
+  app's own error holding reqwest's says no class, a failure. A refused header
+  is still read where it is a link of the chain — the method's own
+  `HeaderValue::from_str`, reqwest's builder error — but never inside a
+  `ReqwestError`, whose cause hands out a policy's refusal alone: its
+  `is_unbuilt()` is read under the feature only, so an app taking
+  `nest-rs-reqwest` beside this crate without it counts a client's input in a
+  header as a failure, which opens the breaker. A reqwest error is then walked
+  as any chain is, so one a body's stream failed with beneath a request that
+  was sent reads as never built there. Nor is
   reqwest-middleware's error a boundary where no crate links `nest-rs-reqwest`'s
   `middleware` feature, which submits it — the umbrella's `reqwest` feature
   and this crate's both do: what a middleware's own failure holds beneath it —

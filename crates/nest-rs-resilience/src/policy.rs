@@ -88,18 +88,11 @@ use crate::run::{Run, Running};
 /// [`std::error::Error`]: its chain is the `error` of the line a retry files,
 /// at `debug`, and of the `warn` the breaker files when that failure opens it,
 /// where an operator reads what the dependency answered once every caller is
-/// told the breaker is open. A URL in that chain — whatever follows a `://`,
-/// up to the next whitespace, control character, double quote or angle
-/// bracket — is told by its scheme, its host and a port of digits, and by its
-/// scheme alone where an `@` past its authority's end leaves its host
-/// impossible to tell from a userinfo, or where a userinfo holds one of those
-/// four unencoded and no `/`, `?`, `#` or `\`, read on to its `@`: no byte of the userinfo, the path, the
-/// query or the fragment a request carried. A status reqwest's own sentence
-/// says is told by its class and its code, and the chain no further: the
-/// phrase reqwest writes after the code is the dependency's. A value an error
-/// quotes otherwise is the error's to keep out, a path, a query, a fragment or
-/// a userinfo beside a `/`, `?`, `#` or `\` holding one of those four unencoded
-/// included, read as ending there.
+/// told the breaker is open. The chain says no byte of the userinfo, the path,
+/// the query or the fragment of a URL it quotes, nor the phrase reqwest writes
+/// after a status's code, which are the dependency's: what it says of each is
+/// [what a line tells of a URL](https://nestrs.dev/fundamentals/resilience-events/#what-a-line-tells-of-a-url).
+/// A value an error quotes otherwise is the error's to keep out.
 ///
 /// A call made inside an attempt of its own policy is a call that attempt
 /// makes, sharing what the attempt holds and counting in it as [a call inside

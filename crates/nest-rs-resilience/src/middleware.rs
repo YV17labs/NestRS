@@ -67,8 +67,8 @@ const IDEMPOTENCY_KEY: HeaderName = HeaderName::from_static("idempotency-key");
 /// `ReqwestError` says one, never a header or a body. A
 /// `429`'s or a `503`'s `Retry-After` is waited whole — in seconds, or an
 /// HTTP-date counted from the answer's own `Date` — and so is the one a
-/// refusal of a policy below carries where that policy's run sent the request
-/// first, a failure; one past the policy's backoff ceiling ends the run with
+/// policy below carries refusing a retry, a failure; one past the policy's
+/// backoff ceiling ends the run with
 /// that answer. An answer the run sends
 /// again is dropped unread before the wait for its retry, which so holds no
 /// connection and no stream of it; the last one is returned as it came, and a
@@ -542,9 +542,9 @@ mod tests {
         );
     }
 
-    /// A refusal a policy below made once its run sent the request is a
-    /// failure, and the `Retry-After` it carries is the wait before this one
-    /// sends again, as an answer's is.
+    /// A policy below refusing a retry is a failure, and the `Retry-After` its
+    /// refusal carries is the wait before this one sends again, as an answer's
+    /// is.
     #[test]
     fn a_refusal_once_sent_below_is_a_failure_waiting_its_retry_after() {
         let open = ResilienceRefusal::Open {

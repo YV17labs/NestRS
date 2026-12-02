@@ -175,8 +175,9 @@ the failures of every caller. ([Resilience](https://nestrs.dev/fundamentals/resi
   stays a failure, sent again. A refusal of the same policy passed on counts
   nowhere too — a probe passing on the `Open` a call it made met beside it hands
   its turn on — but a nested call whose failure was sent again, then refused
-  unsent or answered by another policy's refusal unsent, still fails its
-  attempt. An attempt the enclosing policy's timeout cuts counts
+  or answered by an `Err` that sent nothing, still fails its attempt
+  ([a call inside an attempt of its own policy](https://nestrs.dev/fundamentals/failures-and-fallbacks/#a-call-inside-an-attempt-of-its-own-policy)).
+  An attempt the enclosing policy's timeout cuts counts
   as a timeout in its own breaker, which so times its dependency out at its tightest
   caller's bound. A call made inside an attempt of its own policy — a decorated
   method calling another of its policy, directly or through a call under another,
@@ -407,13 +408,9 @@ the failures of every caller. ([Resilience](https://nestrs.dev/fundamentals/resi
   `std::error::Error` owning what it says (`'static`), and its whole chain is the `error` of the line a retry
   after it files and of the `warn` filed when it opens the
   breaker, every URL in it told by its scheme, host and numeric port and by no byte of a
-  userinfo, a path, a query or a fragment (the scheme alone where an `@` follows the
-  authority's end, or where a userinfo holds a whitespace, a control character, a
-  double quote or an angle bracket unencoded and no `/`, `?`, `#` or `\` — a
-  password with a space in it — read on to its `@`, as is a URL a sentence goes on
-  from to an address of mail; a path, a query or a fragment holding one, or a
-  userinfo holding one beside a `/`, `?`, `#` or `\`, is read as ending there, what
-  follows said as written; an address with no `://` is left as written), and a status reqwest's own
+  userinfo, a path, a query or a fragment
+  ([what a line tells of a URL](https://nestrs.dev/fundamentals/resilience-events/#what-a-line-tells-of-a-url)),
+  and a status reqwest's own
   sentence says by its code, never the reason phrase after it; under
   `ResilienceMiddleware` a status is said by its code alone, never a header or a body.
   The chain is put in words only where something tells it: the breaker's opening,

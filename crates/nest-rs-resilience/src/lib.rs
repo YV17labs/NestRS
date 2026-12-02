@@ -156,7 +156,7 @@ pub use policy::ResiliencePolicy;
 /// |---|---|---|---|
 /// | a status a retry may cure: `408`, `429`, `500`, `502`, `503`, `504`, and what RFC 9110 has a client read as a server's error, a `5xx` no registry names and one past `599` | a failure | yes, after the first wait asked | answers |
 /// | any other status, the dependency's answer | neither | no | does not answer |
-/// | another policy's refusal unsent — an open breaker, a full bulkhead, a reached rate limit; its timeout is a `503`, the first row | neither | no | answers |
+/// | another policy's refusal unsent — an open breaker, a full bulkhead, a reached rate limit; its timeout, and a retry it refuses, are a `503`, the first row | neither | no | answers |
 /// | a refused header, the request never built | neither | no | does not answer |
 /// | no class | a failure | yes | answers |
 ///

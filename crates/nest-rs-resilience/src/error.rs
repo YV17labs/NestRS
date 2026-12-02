@@ -271,8 +271,8 @@ impl<E> ResilienceError<E> {
     }
 
     /// `refusal`, made by the policy of `instance` once its run had sent its
-    /// call — a retry refused after an attempt reached the dependency — as its
-    /// caller is answered.
+    /// call again — a retry refused, its call taken as having reached the
+    /// dependency — as its caller is answered.
     pub(crate) fn refused_once_sent(refusal: ResilienceRefusal, instance: &'static str) -> Self {
         Self::refused_by(refusal, instance, true)
     }
@@ -314,8 +314,8 @@ pub(crate) enum Unsent {}
 
 /// The mark of any other refusal's problem — a timeout's, an attempt its
 /// policy gave up at its bound or a call its unit had no time left to send,
-/// and a retry refused once an attempt reached the dependency: read as the
-/// `503` it is, a failure.
+/// and a retry refused once its run sent its call again, the dependency taken
+/// as reached: read as the `503` it is, a failure.
 enum GivenUp {}
 
 impl<E> fmt::Display for ResilienceError<E> {

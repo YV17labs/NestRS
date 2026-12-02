@@ -327,7 +327,7 @@ mod tests {
         assert_eq!(
             read(&holding(once_sent), None).class,
             Some(Class::Transient),
-            "a retry refused once its call was sent again: its dependency taken as reached"
+            "a retry refused: its dependency taken as reached"
         );
         let out_of_time: ResilienceError<Holding> =
             ResilienceError::refused(ResilienceRefusal::OUT_OF_TIME, "partner");

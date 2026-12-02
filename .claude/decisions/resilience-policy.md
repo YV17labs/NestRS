@@ -2370,9 +2370,9 @@ are.
   `retry_if` sending an `Err` again waits it too.
 - **A refusal unsent of another policy is read before any status**: an
   `Open`, a `Full` or a `Limited` an `Err` carries, of a run that sent its call
-  nothing, sent its dependency nothing — one refusing a retry once its run
-  sent its call again is marked given up, a failure, the dependency taken as
-  reached (*Limits*: a run's resends stand for it; a build marking every such
+  nothing, sent its dependency nothing — one refusing a retry, the first
+  included, is marked given up, a failure, the dependency taken as reached
+  (*Limits*: a run's resends stand for it; a build marking every such
   refusal unsent hid that failure from the policy around it, refused by the
   twenty-third review) —
   so the policy around it counts it nowhere and sends it once, whatever

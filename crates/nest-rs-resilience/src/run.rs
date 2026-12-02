@@ -7445,7 +7445,11 @@ mod tests {
             ),
             "{passed:?}"
         );
-        assert_eq!(sent.load(Ordering::Relaxed), 1, "the retry refused unsent");
+        assert_eq!(
+            sent.load(Ordering::Relaxed),
+            1,
+            "its retry refused, never sent"
+        );
         assert!(
             matches!(partner.breaker_state(), Some(BreakerState::Open { .. })),
             "the failure the call was sent again past, the attempt's: {:?}",

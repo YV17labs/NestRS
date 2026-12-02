@@ -41,7 +41,7 @@
 //!   one kept, and otherwise as its own answer is judged. A failure the call is
 //!   sent again past is [owed](Owed): forgiven when a later attempt answers,
 //!   replaced by a later failure, the attempt's should the call end on it — its
-//!   retry given up or refused unsent, the call cut, or answered by an `Err`
+//!   retry given up or refused, the call cut, or answered by an `Err`
 //!   whose class says nothing was sent (`Reading::unsent`), no answer of the
 //!   dependency. A call sharing
 //!   the turn that a policy between cuts once sent has timed out in the attempt

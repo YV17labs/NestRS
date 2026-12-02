@@ -125,7 +125,8 @@ to what NestRS already ships:
 ## 4. Not planned, and why
 
 - **An outbound `HttpModule` / `@nestjs/http-client`**: it is a hard "no" in `CLAUDE.md`. The app keeps its own `reqwest`.
-- **`@nestjs/drizzle`**: NestRS supports one ORM: SeaORM today, its own once item 11 ships.
+- **`@nestjs/drizzle`**: NestRS supports one ORM: SeaORM today, its own once item 11 ships; Drizzle is one of that
+  item's references.
 - **`@nestjs/mau` (`nest deploy`) and the hosted `@nestjs/observe` dashboard**: they are SaaS. Operating an app is its
   backend's tooling.
 - **MCP over stdio**: a server run as a subprocess of an AI client is a local tool, not a backend.
@@ -159,13 +160,12 @@ is in engineering hours, review and gates included. It is a guess calibrated on 
 | 8 | Authentication flows | `nest-rs-authn`, plus new crates where a port is new | 70–110 h | item 4 | Proposed |
 | 9 | Language models | `nest-rs-ai` | 50–80 h | — | Proposed |
 | 10 | Durable workflows | `nest-rs-workflows` | 100–180 h | item 2 helps | Proposed |
-| 11 | An ORM of our own | `nest-rs-database`, plus `nest-rs-database-macros` | 250–400 h | — | Accepted |
+| 11 | An ORM of our own | `nest-rs-orm`, `nest-rs-orm-macros`; `nest-rs-database` gains the connection and the engines | 250–400 h | — | Accepted |
 | 12 | A second engine: MySQL and MariaDB | `nest-rs-database` | 80–130 h | item 11 | Accepted |
 
 **Item 11 comes first.** Items 2, 5, 6, 8 and 10 store data, so started after it, each writes its store once, on it; items 2
-and 5 then bind to it where they name SeaORM. Mail (item 4) stores nothing and need not wait. Item 12 follows item 11. Their
-crate is the port that already exists, `nest-rs-database`, whose variable is already `<PREFIX>_DATABASE__URL`;
-`nest-rs-database-macros` is the one new name.
+and 5 then bind to it where they name SeaORM. Mail (item 4) stores nothing and need not wait. Item 12 follows item 11.
+`nest-rs-orm` and `nest-rs-orm-macros` are the two new names, the owner's (2026-12-02).
 
 Every crate name follows `.claude/rules/naming.md`. The shared word is read off the NestJS package name, the market's
 word, as `storage-port-by-url.md` did for `nest-rs-storage`. A new crate's name is the owner's to confirm.
@@ -332,40 +332,51 @@ is settled before it ships, not iterated in public.
   - each guarantee is proved by killing the worker between steps.
 - **The largest item, and the most speculative**: it is built in parts that each ship green.
 
-### 11. An ORM of our own — `nest-rs-database`
+### 11. An ORM of our own — `nest-rs-orm`
 
-- **References**: SeaORM 2.0, which NestRS runs on today, and Laravel Rust's ORM (`laravel-rust-database` 0.1, MIT, on
-  SQLx, in beta since 2026-12-01). The latter offers a `#[model]` whose columns are typed constants the compiler checks,
-  conditions combined with `&`, `|` and `!` into parenthesized, parameterized SQL, relations loaded eagerly with `with` and
-  never lazily, input structs that fill a model, and migrations compiled into the binary. The design takes the best of
-  each and leaves the rest.
+- **References**, each read for what it does best and what it costs, before the design takes or refuses it:
+  - SeaORM 2.0, which NestRS runs on today: its entities, relations and loaders, `ActiveModel`, sea-query's dialects, its
+    migrations, and the surface NestRS had to fence (`repo-hands-out-no-connection.md`);
+  - Laravel Rust's ORM (`laravel-rust-database` 0.1, MIT, on SQLx, in beta since 2026-12-01): a `#[model]` whose columns
+    are typed constants the compiler checks, conditions combined with `&`, `|` and `!` into parenthesized, parameterized
+    SQL, relations loaded eagerly with `with` and never lazily, input structs that fill a model, migrations compiled into
+    the binary; and what it leaves open, migrations without a lock and raw SQL through `db::query!`;
+  - Drizzle, what users of NestJS 12's `@nestjs/drizzle` write: a schema in code, a builder shaped like SQL, relational
+    queries, migrations generated from the schema's difference, and dialects kept apart from drivers;
+  - Diesel, Rust's query builder checked by types: what its guarantees give, and what they cost in compile time.
 - **Today**:
-  - `nest-rs-seaorm` and its macros put about 19k lines of ours on SeaORM (`Repo`, the row-level filter, masking, the outbox, typed
-    errors, bounded waits), behind `nest-rs-database`, the ORM-agnostic port whose extension contract already admits
-    another implementation;
+  - `nest-rs-seaorm` and its macros put about 19k lines of ours on SeaORM (`Repo`, the row-level filter, masking, the
+    outbox, typed errors, bounded waits), behind `nest-rs-database`, the ORM-agnostic port whose extension contract
+    already admits another implementation; about 720 tests pin them;
   - an app writes SeaORM's vocabulary beside ours: `DeriveEntityModel`, `ActiveModel`, `DeriveActiveEnum`, `DeriveIden`,
     then `#[expose]`;
-  - `repo-hands-out-no-connection.md` fences SeaORM's surface item by item, and `crates/nest-rs-authz/src/contained.rs`
-    checks at run time that a predicate stays inside its parentheses;
+  - `crates/nest-rs-authz/src/contained.rs` checks at run time that a predicate stays inside its parentheses;
   - SeaORM builds every statement per request.
 - **What it serves**:
   - an entity written in one grammar, ours: `#[entity]`, the role's word, beside `#[expose]`;
   - security held by types: no raw statement left to fence, and a predicate that cannot leave its parentheses;
   - a statement whose shape is static, built at compile time, so a request pays nothing to build it;
+  - a new engine added in one place, whose every obligation the compiler lists, so none can skip a guarantee (item 12
+    is the first);
   - majors on NestRS's own clock, since sea-orm is a public dependency (§ 2), and jiff no longer waiting on it (§ 2,
     point 3).
-- **Builds on**: sqlx, already in the tree and the market's driver; the port `nest-rs-database` and its contract; `Repo`
-  and each of its guarantees, carried over with their tests; the URL's scheme picking the engine, as `nest-rs-storage`
-  does (`architecture.md`), so item 12 adds one without a driver trait.
+- **Builds on**: sqlx, already in the tree and the market's driver, its backend picked by the URL's scheme as
+  `nest-rs-storage` does (`architecture.md`). `nest-rs-orm` holds entities, queries, relations, `Repo` and migrations,
+  and `nest-rs-orm-macros` its decorators. `nest-rs-database`, the port, gains the connection and the engines, so its
+  variable is read off its stem, `<PREFIX>_DATABASE__URL`, in place of today's `<PREFIX>_SEAORM__URL`.
+- **First, the investigation**, its design a `.claude/decisions/` entry before any code: what each reference gives and
+  what is refused; one entity, one query and one migration in the target's API beside today's; the engine seam and how a
+  new engine is added; the names with their sets; SeaORM's cost per statement against raw sqlx in `bench/`, and the
+  compile time of an app with many entities; and how each of today's tests is carried over.
 - **Constraints**:
   - a major: `nest-rs-seaorm` and sea-orm leave whole in one change, with no alias, an upgrading entry that rewrites an
     entity and a migration, and the demo and `nestrs g` moved in the same change;
-  - evidence before the design is fixed: SeaORM's cost per statement measured against raw sqlx in `bench/`, and one
-    entity and one query written side by side in today's style and the target's;
+  - a rewrite that keeps the work: every guarantee of today keeps its test, carried over first, and the rewrite is done
+    when they pass;
   - `Repo` stays the one door to the database (`CLAUDE.md`);
   - migrations take a lock, so two instances never apply the same one;
-  - Postgres alone first, its dialect in one place.
-- **History**: the owner said yes on 2026-12-02.
+  - Postgres alone first; `architecture.md`'s "no driver trait" is amended in the change that builds the engine seam.
+- **History**: the owner said yes on 2026-12-02, and named the crates the same day.
 
 ### 12. A second engine: MySQL and MariaDB — `nest-rs-database`
 
@@ -374,7 +385,7 @@ is settled before it ships, not iterated in public.
   `Repo`, the outbox's `FOR UPDATE SKIP LOCKED`, a unique key read from `pg_class`, and the predicate check run on
   Postgres's writer.
 - **What it serves**: the most used open-source SQL server after Postgres, and the apps already running on it.
-- **Builds on**: item 11's dialect, kept in one place; `mysql://` and `mariadb://` pick the engine, with no driver trait.
+- **Builds on**: item 11's engine seam, in `nest-rs-database`; `mysql://` and `mariadb://` pick the engine.
 - **Constraints**:
   - supported whole (`CLAUDE.md`): MySQL standalone, replicated and in InnoDB Cluster, MariaDB standalone, replicated and
     in Galera, each over verified TLS; one server of each in CI, and every other shape a dev container environment of its

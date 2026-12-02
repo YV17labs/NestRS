@@ -22,7 +22,7 @@ own.
 
 ## Install
 
-```bash frame="terminal"
+```bash
 cargo add nest-rs --features health
 cargo add anyhow
 ```
@@ -43,7 +43,7 @@ pub struct ApiModule;
 
 Three routes appear at boot:
 
-```bash frame="terminal"
+```console
 $ curl -s http://localhost:3000/health/live
 {"status":"up","info":{},"error":{},"details":{}}
 $ curl -s http://localhost:3000/health/ready
@@ -87,7 +87,7 @@ Every probe returns the same body. `info` holds the up indicators,
 `error` holds the down ones, `details` carries the union so an
 operator can grep one bucket without iterating a list.
 
-```bash frame="terminal"
+```console
 $ curl -s http://localhost:3000/health/ready | jq
 {
   "status": "up",
@@ -111,7 +111,7 @@ probe is routinely unauthenticated and a connection error carries a DSN or
 an internal hostname. The real cause goes to the log, `warn` on
 `nest_rs::health` (see [Indicators](/health/indicators/)).
 
-```bash frame="terminal"
+```console
 $ curl -s -o /dev/null -w "%{http_code}\n" http://localhost:3000/health/ready
 503
 $ curl -s http://localhost:3000/health/ready | jq

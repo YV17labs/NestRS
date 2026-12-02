@@ -20,7 +20,7 @@ providers like any other struct, and serves it over its own HTTP transport.
 
 ## Install
 
-```bash frame="terminal"
+```bash
 cargo add nest-rs --features graphql,seaorm,authz
 ```
 
@@ -112,10 +112,10 @@ resolvers bring it, the endpoint mounts once; the app writes
 
 ## Run it
 
-```bash frame="terminal"
+```console
 $ curl -sX POST http://localhost:3000/graphql \
-    -H 'Content-Type: application/json' \
-    -d '{"query":"{ greeting(name: \"Ada\") }"}'
+>     -H 'Content-Type: application/json' \
+>     -d '{"query":"{ greeting(name: \"Ada\") }"}'
 {"data":{"greeting":"Hello, Ada!"}}
 ```
 

@@ -178,15 +178,15 @@ pub struct SignInConfig {
 
 ### Run it
 
-```bash frame="terminal"
+```console
 $ NESTRS_OAUTH__SERVER__CLIENTS='[{"client_id":"web","client_secret":"...","payload":{"org_id":"00000000-0000-0000-0000-000000000000","roles":["user"]},"scopes":["posts:read"],"resources":["http://localhost:3003"]}]' \
-  nestrs run dev auth
+>   nestrs run dev auth
 2026-06-03T10:42:11Z INFO nest_rs::routes: mounted host="SignInController" method="token" verb="POST" path="/token"
 ```
 
 A bad value fails the boot before any port opens, naming the variable:
 
-```bash frame="terminal"
+```console
 $ NESTRS_SIGN_IN__DEFAULT_ORG_ID=not-a-uuid nestrs run dev auth
 Error: invalid value for NESTRS_SIGN_IN__DEFAULT_ORG_ID: is not a UUID
 ```
@@ -194,7 +194,7 @@ Error: invalid value for NESTRS_SIGN_IN__DEFAULT_ORG_ID: is not a UUID
 A failed validation runs after the load, each field beside the variable that
 sets it — for anything inside a field read whole as JSON, that field's own:
 
-```bash frame="terminal"
+```console
 $ nestrs run dev auth   # no clients configured
 Error: configuration validation failed for `NESTRS_OAUTH__SERVER__*`
   - clients (NESTRS_OAUTH__SERVER__CLIENTS): at_least_one_client
@@ -204,7 +204,7 @@ What only the product knows — a registered scope outside the set its rules
 gate on, a client id a UUID parses, which would read as a user — it refuses
 from its service's module-init hook, in the same words:
 
-```bash frame="terminal"
+```console
 $ NESTRS_OAUTH__SERVER__CLIENTS='[{"client_id":"web",…,"scopes":["admin"]}]' nestrs run dev auth
 Error: …
     configuration validation failed for `NESTRS_OAUTH__SERVER__*`

@@ -148,7 +148,7 @@ none, and refuse or misread every message while reading as a protection.
 `#[use_guards]`. Declare it next to the `check` it covers. If you get this
 error, the guard almost certainly belongs on the **gateway struct** instead:
 
-```text frame="terminal"
+```console
 $ cargo check -p features
 error[E0277]: `nest_rs::authn::AuthnGuard<JwtStrategy<Claims>>` does not declare that it checks `WsView` units
    --> crates/features/src/users/ws/gateway.rs:21:18

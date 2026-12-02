@@ -85,8 +85,10 @@ Skeletons live in `docs/templates/`.
 - `<Tabs syncKey=…>` only for genuine alternatives (workspace/standalone).
 - **Every fence of file content carries a `title=`** — `rust`, `toml`, `sql`, `graphql`, `ts`,
   `yaml`. Code with no file name is code the reader cannot place. A `bash`
-  block is a command, a `json`/`http`/`text` block is a payload or an output, `mermaid` is a
-  picture: none is a file, so none takes one.
+  block is a command, written bare so its copy runs; a `console` block is a session — `$ `
+  before each command, `> ` before each line continuing one, then what it printed. A
+  `json`/`http`/`text` block is a payload or an output, `mermaid` is a picture: none is a file,
+  so none takes one.
 
   The title is **one of three shapes, and there is no fourth**:
 

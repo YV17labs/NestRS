@@ -69,10 +69,10 @@ A malformed body comes back as an RFC 9457 `application/problem+json`
 the header and the answer is a `401` that never reaches the rules this page is
 about.
 
-```bash frame="terminal"
+```console
 $ curl -i -X POST http://localhost:3001/posts -H "Authorization: Bearer $TOKEN" \
-    -H 'Content-Type: application/json' \
-    -d '{"title":"","body":"World"}'
+>     -H 'Content-Type: application/json' \
+>     -d '{"title":"","body":"World"}'
 HTTP/1.1 400 Bad Request
 content-type: application/problem+json
 
@@ -107,10 +107,10 @@ A well-formed body flows straight through — a body keeping its rules is
 handed over untouched — and, with the database wired on the previous
 page, the handler persists the post and returns it.
 
-```bash frame="terminal"
+```console
 $ curl -i -X POST http://localhost:3001/posts -H "Authorization: Bearer $TOKEN" \
-    -H 'Content-Type: application/json' \
-    -d '{"title":"Hello","body":"World"}'
+>     -H 'Content-Type: application/json' \
+>     -d '{"title":"Hello","body":"World"}'
 HTTP/1.1 201 Created
 location: /posts/018f…
 content-type: application/json

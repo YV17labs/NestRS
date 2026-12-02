@@ -209,7 +209,7 @@ filter for the e2e suite.
    [Persist through Postgres](/tutorial/database/). The suite migrates its
    own throwaway database, so it needs no `nestrs run db up`.
 
-   ```bash frame="terminal"
+   ```console
    $ docker compose up -d
    ✔ Container hello-postgres-1         Running
    ✔ Container hello-redis-1            Running
@@ -218,7 +218,7 @@ filter for the e2e suite.
 
 2. Run the e2e suite.
 
-   ```bash frame="terminal"
+   ```console
    $ nestrs run test e2e
    ────────────
         Starting 3 tests across 1 binary

@@ -49,7 +49,7 @@ From the workspace root:
 
 3. Hit the root route — use the port from `apps/blog/.env`.
 
-   ```bash frame="terminal"
+   ```console
    $ curl -i http://localhost:3001/
    HTTP/1.1 200 OK
 
@@ -206,7 +206,7 @@ nextest rejects a filterset naming a binary the workspace does not have.
 
 1. From the workspace root:
 
-   ```bash frame="terminal"
+   ```console
    $ nestrs run dev blog
        Compiling blog v0.1.0
         Running `target/debug/blog`
@@ -220,7 +220,7 @@ nextest rejects a filterset naming a binary the workspace does not have.
 
 2. In another terminal:
 
-   ```bash frame="terminal"
+   ```console
    $ curl -i http://localhost:3001/
    HTTP/1.1 200 OK
 

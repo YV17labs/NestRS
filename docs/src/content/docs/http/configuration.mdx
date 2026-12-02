@@ -126,7 +126,7 @@ fall back to plaintext. Setting both spellings of one half — `TLS_CERT` and
 nothing says which was meant. Across tiers the process environment chooses,
 [as it does for every variable](/configuration/variables/#configservice-api).
 
-```bash frame="terminal"
+```bash
 # Inline (suits k8s secrets, systemd EnvironmentFile, …)
 NESTRS_HTTP__TLS_CERT="$(cat fullchain.pem)" \
 NESTRS_HTTP__TLS_KEY="$(cat privkey.pem)" \

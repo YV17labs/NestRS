@@ -60,8 +60,8 @@ pub struct Model {
 
 That is the whole declaration — both directions now query:
 
-```bash frame="terminal"
-$ curl -sX POST http://localhost:3000/graphql -d \
+```bash
+curl -sX POST http://localhost:3000/graphql -d \
     '{"query":"{ users { id org { id name } } orgs { users { edges { node { name } } } } }"}'
 ```
 
@@ -112,9 +112,9 @@ page at a time. Pass `endCursor` back as `after` to read the next page; an
 `after` no page issued is an `INVALID_ARGUMENT` field error naming `after`,
 never the first page.
 
-```bash frame="terminal"
+```console
 $ curl -sX POST http://localhost:3000/graphql -d \
-    '{"query":"{ users { id posts(first: 1) { edges { cursor node { id } } pageInfo { hasNextPage endCursor } } } }"}'
+>     '{"query":"{ users { id posts(first: 1) { edges { cursor node { id } } pageInfo { hasNextPage endCursor } } } }"}'
 {"data":{"users":[
   {"id":"…ac00","posts":{"edges":[{"cursor":"019ff…","node":{"id":"019ff…"}}],
                           "pageInfo":{"hasNextPage":false,"endCursor":"019ff…"}}},

@@ -134,7 +134,7 @@ that believes a signal ships where nothing ships is what the boot refuses. An
 `OTEL_SDK_DISABLED` that is neither `true` nor `false` leaves the SDK on, as
 the specification orders, and is said at `warn`.
 
-```bash frame="terminal"
+```bash
 OTEL_EXPORTER_OTLP_ENDPOINT=http://otel-collector:4318 \
 OTEL_TRACES_EXPORTER=none \
   nestrs run start api
@@ -149,7 +149,7 @@ console, `traces="off (no endpoint)"`, so a logfmt reader takes it whole. Its
 what chose it, that variable or `trace_sample_ratio`, `sample_ratio` the share it
 samples on a sampler reading one, and `log_format` what the console writes.
 
-```bash frame="terminal"
+```bash
 OTEL_EXPORTER_OTLP_ENDPOINT=http://otel-collector:4318 \
 OTEL_RESOURCE_ATTRIBUTES=deployment.environment.name=production \
 OTEL_TRACES_SAMPLER=parentbased_traceidratio \
@@ -245,7 +245,7 @@ past any proxy `HTTP_PROXY`, `HTTPS_PROXY` or `ALL_PROXY` names, which would
 reach its own host's loopback instead. Every other collector is reached
 through the environment's proxy, as any client is.
 
-```bash frame="terminal"
+```bash
 OTEL_EXPORTER_OTLP_ENDPOINT=https://otel-collector.internal:4318 \
 OTEL_EXPORTER_OTLP_CERTIFICATE=/run/secrets/collector-ca.pem \
   nestrs run start api

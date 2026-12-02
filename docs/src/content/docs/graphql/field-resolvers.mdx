@@ -47,9 +47,9 @@ impl UsersResolver {
 }
 ```
 
-```bash frame="terminal"
+```console
 $ curl -sX POST http://localhost:3000/graphql -d \
-    '{"query":"{ user(id:\"1\") { name displayName } }"}'
+>     '{"query":"{ user(id:\"1\") { name displayName } }"}'
 {"data":{"user":{"name":"Ada","displayName":"ADA"}}}
 ```
 

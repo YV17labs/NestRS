@@ -39,7 +39,7 @@ Three categories, Rust's standard model plus the app e2e:
 
 ## Install
 
-```bash frame="terminal"
+```bash
 cargo add --dev nest-rs --features testing
 ```
 
@@ -49,7 +49,7 @@ app already enables. A crate built without `http` — a worker, a queue driver �
 keeps its suite headless too: it boots through `HeadlessApp::builder()`, and
 its dev-dependency leaves the default features off:
 
-```bash frame="terminal"
+```bash
 cargo add --dev nest-rs --no-default-features --features queue,testing
 ```
 
@@ -77,21 +77,21 @@ what it doesn't.
 
 ## Run it
 
-```bash frame="terminal"
+```console
 $ nestrs run test integration            # in process, no database
    Compiling api v0.1.0
     Finished `test` profile in 12.4s
 test result: ok. 142 passed in 0.21s
 ```
 
-```bash frame="terminal"
+```console
 $ nestrs run test e2e               # e2e — Postgres required
 test create_then_list_users ... ok
 test result: ok. 14 passed in 4.31s
 ```
 
-```bash frame="terminal"
-$ nestrs run test cov               # full suite with coverage (llvm-cov)
+```bash
+nestrs run test cov               # full suite with coverage (llvm-cov)
 ```
 
 `cov` shells out to the LLVM tools. The CLI's first-run bootstrap installs

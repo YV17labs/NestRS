@@ -163,7 +163,7 @@ said without its value and a database error by its SQLSTATE and the names the
 server reported (`database error 22P02`), never by the server's message, which
 quotes the input it refused:
 
-```bash frame="terminal"
+```console
 $ valkey-cli XRANGE 'nestrs:queue:{audio}:dead' - +
 1) 1) "1790442140102-0"
    2) 1) "job"

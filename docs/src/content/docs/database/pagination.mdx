@@ -36,7 +36,7 @@ wire rows, each judged for the caller. The link is in the
 [OpenAPI document](/openapi/) and, under CORS, exposed to a browser on another
 origin without being listed.
 
-```bash frame="terminal"
+```console
 $ curl -si '/posts?first=20'
 HTTP/1.1 200 OK
 link: </posts?first=20&after=0193f1b2-...>; rel="next"
@@ -56,7 +56,7 @@ back as given; absent or empty for the first page). A cursor no page issued
 is a `400`, never the first page — a sync loop following `next` never
 restarts the collection silently:
 
-```bash frame="terminal"
+```console
 $ curl -si '/posts?first=20&after=0193f1b2'
 HTTP/1.1 400 Bad Request
 content-type: application/problem+json

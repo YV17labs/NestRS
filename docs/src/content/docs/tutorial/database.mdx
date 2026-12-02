@@ -130,7 +130,7 @@ are the **workspace** name, not the app's — a workspace scaffolded with
 apps are called. Bring the services up once — `blog` reaches Postgres alone;
 the store and Valkey wait for a feature that needs them:
 
-```bash frame="terminal"
+```console
 $ docker compose up -d
 ✔ Container hello-postgres-1         Started
 ✔ Container hello-redis-1            Started
@@ -164,7 +164,7 @@ unwind — a `GET` that writes keeps its write, whatever it answers. No
 
 ## Run the binary
 
-```bash frame="terminal"
+```console
 $ nestrs run dev blog
 INFO nest_rs::app: app starting app="blog" version="0.1.0" framework="7.0.0"
 INFO nest_rs::orm: connecting to database endpoint=localhost:5432 max_connections=10
@@ -189,7 +189,7 @@ INFO nest_rs::routes: mounted host="PostsController" method="delete" verb="DELET
 Every route is behind the guards `nestrs g resource` bound, which you read on the
 previous page, so an anonymous call stops at the door:
 
-```bash frame="terminal"
+```console
 $ curl -s -o /dev/null -w '%{http_code}\n' http://localhost:3001/posts
 401
 ```
@@ -207,8 +207,8 @@ signed with the `<PREFIX>_AUTHN__SECRET` drawn into `.env.local` and issued by
 `blog` to itself (its origin, which `apps/blog/.env` names as both issuer and
 audience):
 
-```bash frame="terminal"
-$ TOKEN=$(curl -s -X POST http://localhost:3001/auth/dev-token \
+```bash
+TOKEN=$(curl -s -X POST http://localhost:3001/auth/dev-token \
     -H 'Content-Type: application/json' -d '{}' | jq -r .access_token)
 ```
 
@@ -217,9 +217,9 @@ The real login is yours to write — what counts as a credential and where users
 live are domain decisions, and [Add a login route](/security/add-login/) is the
 pattern.
 
-```bash frame="terminal"
+```console
 $ curl -s -X POST http://localhost:3001/posts -H "Authorization: Bearer $TOKEN" \
-    -H 'Content-Type: application/json' -d '{"title":"Hello","body":"World"}'
+>     -H 'Content-Type: application/json' -d '{"title":"Hello","body":"World"}'
 {"id":"019f9bd5-725d-7ee2-8031-b45d3aa4cc7a","title":"Hello","body":"World","created_at":"2026-…","updated_at":"2026-…"}
 
 $ curl -s http://localhost:3001/posts -H "Authorization: Bearer $TOKEN"

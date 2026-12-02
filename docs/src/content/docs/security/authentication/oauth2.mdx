@@ -25,7 +25,7 @@ The OAuth 2.0 *client* role — this app obtaining a token from somebody else's
 authorization server — is its own capability. RFC 6749 §1.1 names four roles,
 and the crate that answers *who the caller is* is a different one.
 
-```bash frame="terminal"
+```bash
 cargo add nest-rs --features oauth-client
 ```
 
@@ -37,7 +37,7 @@ capability of its own: `/callback` below answers with its `AccessTokenResponse`,
 and [Token endpoint](/security/authentication/oauth2-token-endpoint/) is that endpoint whole, so
 `nest_rs::oauth::server` needs its feature beside this one.
 
-```bash frame="terminal"
+```bash
 cargo add nest-rs --features oauth-server
 ```
 

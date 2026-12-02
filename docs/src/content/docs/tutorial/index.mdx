@@ -69,10 +69,10 @@ Two `curl`s against the running binary, carrying the development token
 `Repo` filters every read by the caller's ability, so the guards go on with
 the database, not later.
 
-```bash frame="terminal"
+```console
 $ curl -s -X POST http://localhost:3001/posts -H "Authorization: Bearer $TOKEN" \
-    -H 'Content-Type: application/json' \
-    -d '{"title":"Hello","body":"World"}'
+>     -H 'Content-Type: application/json' \
+>     -d '{"title":"Hello","body":"World"}'
 {"id":"018f…","title":"Hello","body":"World","created_at":"2026-…","updated_at":"2026-…"}
 
 $ curl -s http://localhost:3001/posts/018f… -H "Authorization: Bearer $TOKEN"
@@ -81,7 +81,7 @@ $ curl -s http://localhost:3001/posts/018f… -H "Authorization: Bearer $TOKEN"
 
 And a passing e2e suite:
 
-```bash frame="terminal"
+```console
 $ nestrs run test e2e
          PASS [   …] blog::e2e posts::posts_round_trip
 ```

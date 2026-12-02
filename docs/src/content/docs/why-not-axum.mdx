@@ -80,7 +80,7 @@ decorator emitted — plain Rust, compiled by rustc like anything you write by
 hand, with doc comments naming the attribute argument each item came from.
 Nothing is resolved by reflection and nothing is generated at runtime.
 
-```bash frame="terminal"
+```console
 $ cargo expand -p features orgs::http::controller
 pub struct OrgsController {
     svc: Arc<OrgsService>,
@@ -97,7 +97,7 @@ impl OrgsController {
 is not a cryptic trait error deep in the expansion — the first error names
 the option and the accepted set, at the line and column you typed it:
 
-```bash frame="terminal"
+```console
 $ cargo check -p features
 error: unknown #[crud] argument `servcie`; expected `service`, `ops`, `paginate` or `api`
   --> crates/features/src/orgs/http/controller.rs:16:8

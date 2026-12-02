@@ -55,10 +55,10 @@ The toy examples on this page are `#[public]`; the service-backed ones on
 
 On the wire this reads as:
 
-```bash frame="terminal"
+```console
 $ curl -sX POST http://localhost:3000/graphql \
-    -H 'Content-Type: application/json' \
-    -d '{"query":"{ userCount }"}'
+>     -H 'Content-Type: application/json' \
+>     -d '{"query":"{ userCount }"}'
 {"data":{"userCount":42}}
 ```
 
@@ -88,9 +88,9 @@ impl UsersResolver {
 }
 ```
 
-```bash frame="terminal"
+```console
 $ curl -sX POST http://localhost:3000/graphql -d \
-    '{"query":"{ label(id: \"42\", locale: \"fr\") }"}'
+>     '{"query":"{ label(id: \"42\", locale: \"fr\") }"}'
 {"data":{"label":"user 42 in fr"}}
 ```
 
@@ -153,9 +153,9 @@ impl UsersResolver {
 
 Every field of `User` is queryable independently:
 
-```bash frame="terminal"
+```console
 $ curl -sX POST http://localhost:3000/graphql -d \
-    '{"query":"{ user(id:\"1\") { name email } }"}'
+>     '{"query":"{ user(id:\"1\") { name email } }"}'
 {"data":{"user":{"name":"Ada","email":"ada@example.com"}}}
 ```
 
@@ -202,9 +202,9 @@ impl UsersResolver {
 }
 ```
 
-```bash frame="terminal"
+```console
 $ curl -sX POST http://localhost:3000/graphql -d \
-    '{"query":"mutation { createUser(input: {name: \"Ada\", email: \"ada@example.com\"}) { id name } }"}'
+>     '{"query":"mutation { createUser(input: {name: \"Ada\", email: \"ada@example.com\"}) { id name } }"}'
 {"data":{"createUser":{"id":"u-001","name":"Ada"}}}
 ```
 

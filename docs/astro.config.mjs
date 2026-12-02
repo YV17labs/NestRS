@@ -58,6 +58,11 @@ function codeTheme({ type, background, foreground, comment, string, keyword, att
         settings: { foreground },
       },
       {
+        // A `console` session's prompts and output recede behind the command.
+        scope: ['meta.output.shell-session', 'punctuation.separator.prompt.shell-session'],
+        settings: { foreground: comment },
+      },
+      {
         scope: [
           'keyword.other',
           'keyword.control',

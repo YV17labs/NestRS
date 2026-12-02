@@ -49,7 +49,7 @@ signals, most of it the traces — is
 
 ## Install
 
-```bash frame="terminal"
+```bash
 cargo add nest-rs --features opentelemetry
 ```
 
@@ -118,11 +118,11 @@ reads it in the conventions' names its own dashboards expect. For a first look,
 Grafana's open-source all-in-one image — Tempo, Prometheus, Loki and Grafana in
 one container — takes the export as it comes:
 
-```bash frame="terminal"
+```bash
 docker run --rm -p 3000:3000 -p 4318:4318 grafana/otel-lgtm:0.40.0
 ```
 
-```bash frame="terminal"
+```bash
 OTEL_EXPORTER_OTLP_ENDPOINT=http://localhost:4318 OTEL_METRIC_EXPORT_INTERVAL=5000 nestrs run dev api
 ```
 

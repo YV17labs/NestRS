@@ -21,7 +21,7 @@ wraps it for cron expression parsing (5/6/7-field), with
 
 ## Install
 
-```bash frame="terminal"
+```bash
 cargo add nest-rs --features schedule
 ```
 
@@ -29,7 +29,7 @@ Every replica of an app runs its own scheduler, so four pods fire a job four
 times. A job that must fire **once** across them claims each occurrence in
 Redis — a second feature on the same page:
 
-```bash frame="terminal"
+```bash
 cargo add nest-rs --features redis-schedule
 ```
 
@@ -241,7 +241,7 @@ it never runs a worker's schedule.
 
 ## Run it
 
-```bash frame="terminal"
+```console
 $ nestrs run dev api
 …
  INFO nest_rs::app: transport attached transport="schedule"
@@ -269,7 +269,7 @@ a layer answered ([Layers around a tick](/schedule/ticks/#layers-around-a-tick))
 
 A bad cron **literal** never reaches boot — it fails `cargo build`:
 
-```bash frame="terminal"
+```console
 $ nestrs run dev api
 error: #[cron]: "every monday" is not a cron expression: Invalid pattern: Pattern must have between 5 and 7 fields.
   --> crates/features/src/audio/schedule/tasks.rs:40:12

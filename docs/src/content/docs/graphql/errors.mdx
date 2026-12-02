@@ -232,9 +232,9 @@ saying why, the way GraphQL-over-HTTP answers a request it cannot accept. No
 edge says one — where and of what kind, never the value sent, under
 `INVALID_ARGUMENT`:
 
-```bash frame="terminal"
+```console
 $ curl -s localhost:3000/graphql -H 'content-type: application/json' \
-    -d '{"query":"{ tag }","variables":"sk_live_secret"}'
+>     -d '{"query":"{ tag }","variables":"sk_live_secret"}'
 {"errors":[{"message":"the body is not a GraphQL request: the JSON body at `variables`: invalid type: a string, expected a map","extensions":{"code":"INVALID_ARGUMENT"}}]}
 ```
 

@@ -28,7 +28,7 @@ pub struct ApiModule;
 
 ## Install
 
-```bash frame="terminal"
+```bash
 cargo add nest-rs --features static-files
 ```
 
@@ -39,7 +39,7 @@ resolved at boot — so a file changed under it is served as it now is. Leave it
 out of the pin, or import `StaticFilesModule`, and the
 deployment sets it:
 
-```bash frame="terminal"
+```bash
 NESTRS_STATIC_FILES__ROOT=web/dist nestrs run dev api
 ```
 

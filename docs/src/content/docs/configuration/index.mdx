@@ -20,7 +20,7 @@ trait lets you ship one when you need Vault, K8s, or AWS Parameter Store.
 
 ## Install
 
-```bash frame="terminal"
+```bash
 cargo add nest-rs --features config
 ```
 
@@ -205,7 +205,7 @@ pub struct ApiModule;
 A bad value fails the boot before any port opens, and the first line names
 the variable you set:
 
-```bash frame="terminal"
+```console
 $ NESTRS_POSTS__PAGE_SIZE=lots nestrs run dev api
 Error: invalid value for NESTRS_POSTS__PAGE_SIZE: does not parse as u32
 ```

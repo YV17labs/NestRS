@@ -54,7 +54,7 @@ minimum; anything shorter fails the boot), and the issuer and the audience
 every token names, here the app's own origin, since it both mints and
 verifies:
 
-```bash frame="terminal"
+```bash
 export NESTRS_AUTHN__SECRET="$(openssl rand -hex 32)"
 export NESTRS_AUTHN__ISSUER='https://api.example.com'
 export NESTRS_AUTHN__AUDIENCE='https://api.example.com'
@@ -206,7 +206,7 @@ the resource server at the JWK Set
 ([RFC 7517](https://datatracker.ietf.org/doc/html/rfc7517)) it publishes, the
 `jwks_uri` of its discovery document:
 
-```bash frame="terminal"
+```bash
 export NESTRS_AUTHN__JWKS_URI='https://auth.example.com/.well-known/jwks.json'
 export NESTRS_AUTHN__ISSUER='https://auth.example.com'
 export NESTRS_AUTHN__AUDIENCE='https://api.example.com'

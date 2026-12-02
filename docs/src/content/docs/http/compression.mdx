@@ -34,7 +34,7 @@ NESTRS_HTTP__COMPRESSION=true
 A client that advertises support gets an encoded body; one that does not
 gets plain bytes — the same route, negotiated per request:
 
-```bash frame="terminal"
+```console
 $ curl -sS -H 'Accept-Encoding: gzip' -D - -o /dev/null localhost:3002/api-json
 HTTP/1.1 200 OK
 content-type: application/json

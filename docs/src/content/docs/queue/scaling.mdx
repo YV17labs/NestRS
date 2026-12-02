@@ -124,7 +124,7 @@ After 125 pushes to the method above on one replica, 120 started and the
 window's count had 42 seconds left; the other five wait on the stream for it to
 end, and nothing was held back:
 
-```text frame="terminal"
+```console
 $ valkey-cli GET 'nestrs:queue:{notifications}:throttle'
 "120"
 $ valkey-cli PTTL 'nestrs:queue:{notifications}:throttle'
@@ -151,8 +151,8 @@ method and the backend.
 Throughput past one replica's permits comes from running more replicas of the
 worker app — the unit the platform already schedules, meters and restarts:
 
-```bash frame="terminal"
-$ kubectl scale deploy/worker --replicas=6
+```bash
+kubectl scale deploy/worker --replicas=6
 ```
 
 Every replica reads each queue as a consumer of its own in the queue's

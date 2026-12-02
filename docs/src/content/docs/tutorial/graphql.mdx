@@ -129,11 +129,11 @@ reaches — no central `queries = [...]` list to keep in sync.
 
 ## Run a query
 
-```bash frame="terminal"
+```console
 $ curl -s -H "Authorization: Bearer $TOKEN" \
-    -H 'Content-Type: application/json' \
-    -d '{"query":"{ users { id name email } }"}' \
-    http://localhost:3002/graphql
+>     -H 'Content-Type: application/json' \
+>     -d '{"query":"{ users { id name email } }"}' \
+>     http://localhost:3002/graphql
 {"data":{"users":[{"id":"018f…","name":"Ada","email":"ada@acme.test"}]}}
 ```
 
@@ -172,11 +172,11 @@ pub struct Model {
 A nested query batches through the loader rather than issuing one
 query per parent:
 
-```bash frame="terminal"
+```console
 $ curl -s -H "Authorization: Bearer $TOKEN" \
-    -H 'Content-Type: application/json' \
-    -d '{"query":"{ users { id name org { id } } }"}' \
-    http://localhost:3002/graphql
+>     -H 'Content-Type: application/json' \
+>     -d '{"query":"{ users { id name org { id } } }"}' \
+>     http://localhost:3002/graphql
 {"data":{"users":[
   {"id":"018f…","name":"Ada","org":{"id":"018e…"}}
 ]}}
@@ -200,7 +200,7 @@ framework writes one beside the app's `Cargo.toml` as a side effect of every
 development run — the profile opens `<PREFIX>_GRAPHQL__EMIT`, and nothing
 else does:
 
-```bash frame="terminal"
+```console
 $ nestrs run dev api
 INFO nest_rs::graphql: wrote GraphQL SDL path=/home/dev/blog/apps/api/schema.graphql
 
@@ -222,8 +222,8 @@ Commit the file and assert on it if you want a drift gate.
 `posts` already has the entity, the service and the policy — a resolver is one
 more adapter over them:
 
-```bash frame="terminal"
-$ nestrs g graphql posts --app blog
+```bash
+nestrs g graphql posts --app blog
 ```
 
 That writes `crates/features/src/posts/graphql/{resolver.rs,module.rs,mod.rs}`
@@ -234,11 +234,11 @@ GraphQL authz module under `authz/graphql/`, flags the entity
 same ability your HTTP routes go through — a plain token reads, an admin's
 writes:
 
-```bash frame="terminal"
+```console
 $ curl -s -H "Authorization: Bearer $TOKEN" \
-    -H 'Content-Type: application/json' \
-    -d '{"query":"{ posts { id title } }"}' \
-    http://localhost:3001/graphql
+>     -H 'Content-Type: application/json' \
+>     -d '{"query":"{ posts { id title } }"}' \
+>     http://localhost:3001/graphql
 {"data":{"posts":[{"id":"019f…","title":"Hello"}]}}
 ```
 

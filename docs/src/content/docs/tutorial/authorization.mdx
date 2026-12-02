@@ -223,13 +223,13 @@ reaches the wire row, so no handler can forget to redact it.
 
 A short check from the reference e2e:
 
-```bash frame="terminal"
+```console
 $ curl -i -H 'Authorization: Bearer <plain-user-token-for-org-A>' \
-    http://localhost:3002/users/<user-in-org-B>
+>     http://localhost:3002/users/<user-in-org-B>
 HTTP/1.1 403 Forbidden
 
 $ curl -s -H 'Authorization: Bearer <plain-user-token>' \
-    http://localhost:3002/users
+>     http://localhost:3002/users
 [{"id":"018f…","org_id":null,"name":"Bob","email":null,"created_at":null,"updated_at":null}]
 ```
 

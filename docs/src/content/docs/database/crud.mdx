@@ -18,7 +18,7 @@ just wires the endpoints.
 
 ## Install
 
-```bash frame="terminal"
+```bash
 cargo add nest-rs --features seaorm
 ```
 
@@ -86,7 +86,7 @@ there answers `405`, its `Allow` naming `PUT`. `Update<Name>` mirrors the column
 types the entity exposed with `input(update)`, so a non-`Option` column is
 **required**:
 
-```bash frame="terminal"
+```console
 $ curl -X PUT …/posts/$ID -H 'content-type: application/json' -d '{"title":"Updated"}'
 {"type":"about:blank","title":"Bad Request","status":400,"detail":"JSON body at `body`: missing","code":"INVALID_ARGUMENT"}
 ```

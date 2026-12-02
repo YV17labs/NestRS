@@ -30,11 +30,11 @@ recipe uses [Hey API](https://heyapi.dev) and its
 
 2. **Generate the client.** Hey API is pre-1.0 and asks to be pinned exactly:
 
-   ```bash frame="terminal"
+   ```console
    $ npm install -D -E @hey-api/openapi-ts@0.99.0
    $ npm install @tanstack/react-query
    $ npx openapi-ts -i ../apps/api/openapi.json -o src/api \
-       -p @hey-api/client-fetch -p @hey-api/typescript -p @hey-api/sdk -p @tanstack/react-query
+   >     -p @hey-api/client-fetch -p @hey-api/typescript -p @hey-api/sdk -p @tanstack/react-query
    [Job 1] ✓ src/api · 5 files
    ```
 

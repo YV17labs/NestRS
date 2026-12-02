@@ -20,7 +20,7 @@ aggregations, reach for [OpenTelemetry](/opentelemetry/).
 
 ## Install
 
-```bash frame="terminal"
+```bash
 cargo add nest-rs --features server-timing
 ```
 
@@ -39,7 +39,7 @@ pub struct ApiModule;
 In the development and test profiles, every response now carries a
 `Server-Timing` header. The minimum, unstructured form is one entry:
 
-```bash frame="terminal"
+```console
 $ curl -i http://localhost:3002/posts -H "Authorization: Bearer $TOKEN" | grep -i server-timing
 server-timing: total;dur=12.34
 ```
@@ -106,7 +106,7 @@ computes. Attributing a slow request across two backends is the case this
 header exists for; a controller that also transformed rows would be timing its
 own layering mistake.
 
-```bash frame="terminal"
+```console
 $ curl -i http://localhost:3002/posts -H "Authorization: Bearer $TOKEN" | grep -i server-timing
 server-timing: db;dur=7.82, covers;dur=0.41;desc="object-store lookup", total;dur=8.96
 ```
@@ -129,8 +129,8 @@ says so — the posture the [OpenAPI documentation](/openapi/configuration/) has
 The profile is `<PREFIX>_ENV` ([the env cascade](/configuration/env-cascade/)),
 production when the process declares none, and one variable opens the header:
 
-```bash frame="terminal"
-$ NESTRS_ENV=staging NESTRS_SERVER_TIMING__ENABLED=true nestrs run start api
+```bash
+NESTRS_ENV=staging NESTRS_SERVER_TIMING__ENABLED=true nestrs run start api
 ```
 
 The boot then logs one `warn` on `nest_rs::server_timing`, with the

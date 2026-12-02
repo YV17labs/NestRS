@@ -33,7 +33,7 @@ boot, which names each. Beside an authentication guard, it needs nothing more.
 
 ## Install
 
-```bash frame="terminal"
+```bash
 cargo add nest-rs --features throttler
 ```
 
@@ -41,7 +41,7 @@ One replica, one counter. Across replicas each process keeps its own, so four
 pods let four times the configured rate through — the cross-process store is a
 second feature on the same page:
 
-```bash frame="terminal"
+```bash
 cargo add nest-rs --features redis-throttler
 ```
 
@@ -83,7 +83,7 @@ on the same dual-path rule the rest of the framework follows. The limit runs fro
 `1` to a billion requests per window and the window from a second to a day, and a
 value outside either range fails the boot naming its variable.
 
-```bash frame="terminal"
+```bash
 NESTRS_THROTTLER__LIMIT=120
 NESTRS_THROTTLER__WINDOW_SECS=60
 # Not a throttler setting — the transport's, shared with `ClientIp`.
@@ -157,11 +157,11 @@ the rightmost hop it did not write:
 This is what an over-limit response looks like — the eleventh call
 in a minute, against the default window:
 
-```bash frame="terminal"
+```console
 $ for i in {1..11}; do
-    curl -s -o /dev/null -w "%{http_code} retry=%{header.retry-after}s\n" \
-      -X POST http://localhost:3002/posts -H "Authorization: Bearer $TOKEN" -d '{...}'
-  done
+>     curl -s -o /dev/null -w "%{http_code} retry=%{header.retry-after}s\n" \
+>       -X POST http://localhost:3002/posts -H "Authorization: Bearer $TOKEN" -d '{...}'
+>   done
 200 retry=s
 200 retry=s
 … (8 more 200s)
@@ -215,7 +215,7 @@ HMAC-SHA256 of its subject, in hex (`nestrs:throttler:buckets:3f9c…`), keyed b
 `<PREFIX>_THROTTLER__PSEUDONYM_KEY`. Set it to the same 32 bytes or more on every
 replica, as a secret:
 
-```bash frame="terminal"
+```bash
 NESTRS_THROTTLER__PSEUDONYM_KEY_FILE=/run/secrets/throttler-pseudonym-key   # openssl rand -base64 32
 ```
 

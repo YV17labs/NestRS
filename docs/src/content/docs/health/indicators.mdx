@@ -123,7 +123,7 @@ use nest_rs::storage::StorageModule;
 pub struct ApiModule;
 ```
 
-```bash frame="terminal"
+```console
 $ curl -s http://localhost:3000/health/ready | jq '.details | keys'
 [ "redis", "seaorm", "storage" ]
 ```

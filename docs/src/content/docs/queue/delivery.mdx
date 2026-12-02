@@ -18,7 +18,7 @@ Lua script. What a job attempt *is* — its id, its retries, its trace, the drai
 what Redis adds. A queue named `audio`, after one job completed, one
 dead-lettered and one held back for an hour:
 
-```text frame="terminal"
+```console
 $ valkey-cli --scan --pattern 'nestrs:queue:{audio}:*' | sort
 nestrs:queue:{audio}:dead
 nestrs:queue:{audio}:delayed

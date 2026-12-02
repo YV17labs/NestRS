@@ -144,7 +144,7 @@ health adapter.
 A second check: the response body. With the indicator's module
 imported, the indicator's name appears under `details` on its probe:
 
-```bash frame="terminal"
+```console
 $ curl -s http://localhost:3000/health/ready | jq '.details | keys'
 [ "seaorm", "upstream" ]
 ```

@@ -37,7 +37,7 @@ authenticates a client there — over an authn `Strategy`, so the feature brings
 resource server's credential verdict, and a resource server that compiled them
 would carry a token endpoint it never serves.
 
-```bash frame="terminal"
+```bash
 # the issuer — signs tokens, so it serves a token endpoint
 cargo add nest-rs --features oauth-server
 
@@ -50,7 +50,7 @@ RFC 9728 document and the `401` challenge describe the *deployment*, are served
 to callers with no credential at all, and mount an HTTP controller a worker
 would never reach.
 
-```bash frame="terminal"
+```bash
 cargo add nest-rs --features oauth-resource
 ```
 

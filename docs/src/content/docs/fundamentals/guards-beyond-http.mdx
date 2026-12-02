@@ -108,7 +108,7 @@ the guard it catches most often: its decision is the HTTP request's, which is
 why a resolver binds `AuthzGuard` alone and leaves authentication to the
 guards at the `/graphql` request. Bound on one anyway:
 
-```text frame="terminal"
+```console
 $ cargo check -p features
 error[E0277]: `nest_rs::authn::AuthnGuard<JwtStrategy<Claims>>` does not declare that it checks `GraphqlView` units
    --> crates/features/src/users/graphql/resolver.rs:14:14

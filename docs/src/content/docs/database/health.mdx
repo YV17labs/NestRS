@@ -52,7 +52,7 @@ database — a brief DB outage should not kill the pod.
 
 ## A passing probe
 
-```bash frame="terminal"
+```console
 $ curl -s http://localhost:3000/health/ready
 {"status":"up","info":{"seaorm":{"name":"seaorm","status":"up"}},"error":{},
  "details":{"seaorm":{"name":"seaorm","status":"up"}}}

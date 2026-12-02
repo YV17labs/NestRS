@@ -112,7 +112,7 @@ bare, pinned with `for_root`, or a named instance — keeps its own line, as one
 pinning a resource does. And the auth adapter's token route: a generator that wrote the adapter on the way
 writes `AuthnHttpModule`.
 
-```text frame="terminal"
+```console
 $ nestrs g resource posts --app blog
 …
   3. PostsHttpModule is wired into `blog`, beside SeaOrmDatabaseModule and AuthnHttpModule.

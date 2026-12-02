@@ -37,7 +37,7 @@ Routes mount under `/v1/posts`. The boot log, the OpenAPI document and the
 served path all build that path the same way, so under the default strategy
 they cannot drift:
 
-```bash frame="terminal"
+```console
 $ nestrs run dev api
 INFO nest_rs::routes: mounted host="PostsV1Controller" method="list" verb="GET" path="/v1/posts" version="1"
 ```
@@ -136,7 +136,7 @@ is **declared**:
 | `header` | `GET /posts` + `X-API-Version: 2` |
 | `media_type` | `GET /posts` + `Accept: application/json; version=2` |
 
-```bash frame="terminal"
+```bash
 NESTRS_HTTP__VERSIONING=header \
 NESTRS_HTTP__VERSION_HEADER=X-API-Version \
 NESTRS_HTTP__DEFAULT_VERSION=1 \
@@ -149,7 +149,7 @@ serves every strategy. The boot log says where the route mounts under every
 strategy, as a denial and the `http.request` line do, so all three join on one
 `path`, and carries the version as its own field.
 
-```bash frame="terminal"
+```console
 $ NESTRS_HTTP__VERSIONING=header nestrs run dev api
 INFO nest_rs::routes: mounted host="PostsV1Controller" method="list" verb="GET" path="/v1/posts" version="1"
 ```
@@ -194,7 +194,7 @@ Six behaviours worth knowing before you switch:
 Because OpenAPI 3.1 keys operations by path, two versions of `/posts` cannot both
 be described in one document — so the document is published per version:
 
-```bash frame="terminal"
+```console
 $ curl -s localhost:3000/api-json/v2 | jq '.paths."/posts".get.parameters[0]'
 {
   "name": "x-api-version",

@@ -20,11 +20,11 @@ the subprotocols a client offers in `Sec-WebSocket-Protocol`, the first one
 async-graphql speaks is chosen — `graphql-transport-ws`, or the legacy
 `graphql-ws` — and a handshake offering neither is refused `400`:
 
-```bash frame="terminal"
+```console
 $ curl -i --http1.1 -H 'Connection: Upgrade' -H 'Upgrade: websocket' \
-    -H 'Sec-WebSocket-Version: 13' -H 'Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==' \
-    -H 'Sec-WebSocket-Protocol: graphql-transport-ws' \
-    http://localhost:3002/graphql
+>     -H 'Sec-WebSocket-Version: 13' -H 'Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==' \
+>     -H 'Sec-WebSocket-Protocol: graphql-transport-ws' \
+>     http://localhost:3002/graphql
 HTTP/1.1 101 Switching Protocols
 connection: upgrade
 upgrade: websocket

@@ -28,7 +28,7 @@ run in [`live`](/publish/) on port **3004**.
 
 ## Install
 
-```bash frame="terminal"
+```bash
 cargo add nest-rs --features ws
 ```
 
@@ -102,7 +102,7 @@ nestrs run dev live
 Drive it from any WebSocket client. With
 [`websocat`](https://github.com/vi/websocat):
 
-```bash frame="terminal"
+```console
 $ websocat ws://localhost:3004/ws
 {"event":"ping","data":null}
 {"event":"ping","data":"pong"}

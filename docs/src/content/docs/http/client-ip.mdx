@@ -55,7 +55,7 @@ or neither is believed. A proxy writing `X-Real-IP` and passing the caller's own
 With no trusted proxy configured — the default — step 2 always wins, so
 `forwarded` stays `false` and a header a caller sets changes nothing.
 
-```bash frame="terminal"
+```bash
 # The deployment's ingress, named once. Read by ClientIp *and* the throttler.
 NESTRS_HTTP__TRUSTED_PROXIES=10.0.0.1,10.42.0.0/16
 ```

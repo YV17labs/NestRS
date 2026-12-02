@@ -161,7 +161,7 @@ Each client sends its text alone, `{"text":"hi"}`. Drive it from two
 terminals at once, each holding a user's token, and the picture comes
 through:
 
-```text frame="terminal"
+```console
 $ websocat ws://localhost:3004/ws       # tab A, Ada
 {"event":"message","data":{"author":"0192b6f0-7c1e-7a40-9d3e-5f1c2a8b4d61","text":"hi"}}
 {"event":"typing","data":{"author":"0192b6f1-02aa-7f13-8c55-1d9e7b3c0a42","text":"..."}}

@@ -2917,25 +2917,25 @@ holding a space, for a userinfo, by the one read on to its `@`.
   reads as the dependency failing, as every `Err` was before: a `Problem` holds
   no mark. Holding the refusal as the `#[source]` keeps its mark.
 
-**Measured**, release, `benches/policy.rs` unchanged, A/B in the dev container
-— the code before this entry (`27503064e`) against this entry as committed
-(`775c3a230`), nothing else running — three runs each, alternated, nanoseconds
-per call as the median of the runs' medians, quoted where each tree's runs
-agree within a twentieth: the `run` and `run_idempotent` rows, two of main's
-runs slowed there by an outside load, are not, nor are passes of two runs
-each, one run in each slowed so, `token/new`'s included. A call that answers is
-no slower: `resilient/bare` 47.6 → 46.2, `judged/bare/ok_by_default` 48.6 →
-46.6, `judged/breaker/ok_by_default` 59.5 → 56.8, the figures below main's the
-layout's, no gain this entry claims. Under a fallback,
-`judged/bare/ok_under_fallback` 52.3 → 51.2 and
-`judged/breaker/ok_under_fallback` 62.8 → 62.2. A call failing pays its class
-read, the boundary's at each link included, `judged/bare/err_by_default` 46.6
-→ 74.5, and written keys read none where they send the `Err` once,
-`judged/bare/err_by_keys` 45.9 → 44.0 — one a written `retry_if` sends again
-reads its wait (above). A refusal costs a few nanoseconds more where it costs
-any: `refused/run/no_subscription` 58.1 → 59.2, `contended/refused` 99.3 →
-102.3, `refused/resilient/no_subscription` 60.6 → 61.0, and
-`refused/run/subscription` 70.7 → 70.2.
+**Measured**, release, `benches/policy.rs` unchanged but for a comment, A/B in
+the dev container — the code before this entry (`27503064e`) against this entry
+as committed (`adc254347`) — three runs each, alternated, nanoseconds per call
+as the median of the runs' medians, quoted where each tree's runs agree within
+a twentieth. An outside load slowed one or two of main's runs on the success
+path, in that A/B and in a second of the success path's five benches alone, so
+of those `resilient/bare` alone is quoted, 47.4 → 45.7, from the second; on the
+four others no median is, and in each A/B every run of the branch's read below
+main's fastest (`judged/bare/ok_by_default` and `judged/breaker/ok_by_default`,
+each under a fallback too): a call that answers is no slower. The `run`,
+`run_idempotent` and `resilient_idempotent` rows, slowed so, are not quoted. A
+call failing pays its class read, each link read for a refusal, a refused header
+and an error of reqwest's crates: `judged/bare/err_by_default` 47.1 → 88.1.
+Written keys read none where they send the `Err` once,
+`judged/bare/err_by_keys` 46.4 → 44.2 and `judged/breaker/err_by_keys` 55.9 →
+53.5 — one a written `retry_if` sends again reads its wait (above). A refusal
+costs a few nanoseconds more where it costs any: `refused/run/no_subscription`
+59.6 → 60.4, `refused/run/subscription` 72.0 → 72.5, `contended/refused` 98.4
+→ 103.2. `token/new`, the control, reads 16.4 and 16.3.
 
 The compile cost per use site was measured against `27503064e` too (`macros.md`
 asks it): a crate of a thousand `#[resilient]` methods, half under a fallback,

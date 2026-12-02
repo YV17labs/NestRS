@@ -251,14 +251,12 @@ sits in — the index is where that reader already is. Order stays in each page'
 reader more than they save. One section is exempt at any size — `tutorial/` is an ordered path,
 where a tier boundary mid-sequence would claim something false.
 
-## H. The menu — two levels, everything shown, no name said twice
+## H. The menu — two levels, the reader's section open, no name said twice
 
-**The sidebar lists every section and every page in it, always.** Nothing unfolds: a group is a
-section, its items are that section's pages, and the reader sees the whole map rather than the
-branch they happen to be standing on.
+**The sidebar is one row per section, with the reader's own open** (`src/components/Sidebar.astro`).
 
-That has one consequence and it is the whole of this section: **a label is read against the
-entire column, not against its own header.** Two rules follow, and both are absolute.
+**A label is read away from its header** — alone in the pagination under every page, at the end
+of the breadcrumb, in a search result. Two rules follow, and both are absolute.
 
 - **No item repeats its group's label.** A section's index would otherwise say the section's
   name directly under the section's name — `HTTP › HTTP`, nine times over. When the group is
@@ -266,10 +264,10 @@ entire column, not against its own header.** Two rules follow, and both are abso
   and what the reader is actually being offered. Where the group is *broader* than its index the
   index keeps its own name, because there it carries information the header does not:
   `Data › Database`, `Background work › Queue`, `Operations › OpenTelemetry`.
-- **No two items share a label.** A short label was only ever legible because the rest of the
-  menu was hidden. `Configuration` under HTTP, GraphQL and MCP — with a top-level
-  `Configuration` group in the same column — is three pages and a section wearing one word. The
-  page's own qualified `title` is the fix: `HTTP configuration`, `GraphQL errors`,
+- **No two items share a label.** A short label is legible only under its header, and the
+  pagination prints it without one. `Configuration` under HTTP, GraphQL and MCP — with a
+  top-level `Configuration` group in the same menu — is three pages and a section wearing one
+  word. The page's own qualified `title` is the fix: `HTTP configuration`, `GraphQL errors`,
   `WebSocket guards`. A short `sidebar.label` is for a name nothing else in the menu claims.
 
 **A page has one navigation name, and the breadcrumb uses it too.** The trail is read out of the

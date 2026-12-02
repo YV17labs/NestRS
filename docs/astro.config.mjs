@@ -18,62 +18,94 @@ const defaultDescription = DEFAULT_DESCRIPTION;
 const ogImage = new URL(asset('social-preview.png'), site).href;
 const ogImageAlt = 'NestRS — The Rust framework for modular, scalable backends';
 
-// The code palette the redesign specifies: decorators carry the accent,
-// keywords are cool, strings green, comments the faintest text. Written as a
-// TextMate theme so one declaration serves every fence Expressive Code renders
-// — a per-page override would be the same decision spelled twice.
-const nestrsCodeTheme = {
-  name: 'nestrs-dark',
-  type: 'dark',
-  colors: {
-    'editor.background': '#1a191d',
-    'editor.foreground': '#c9c4bb',
-  },
-  // Four colours, and everything else is prose.
-  //
-  // The design's code cards ink exactly four things — an attribute, a keyword,
-  // a string, a comment — and leave types, function names, variables, numbers
-  // and punctuation at the body colour. A highlighter's instinct is to paint
-  // all of those too, which is what made these cards look busy beside the
-  // mockup. The scopes below were read off Shiki's own Rust grammar rather than
-  // guessed, which is why they are narrow: `keyword.operator` covers `=`, `::`,
-  // `.` and `->`, so the keyword rule names its branches instead of the root.
-  tokenColors: [
-    {
-      scope: ['comment', 'punctuation.definition.comment'],
-      settings: { foreground: '#5f5b54', fontStyle: 'italic' },
+// The code palette, one rule in both themes: decorators carry the accent,
+// keywords are cool, strings green, comments the quietest text. Written as
+// TextMate themes so one declaration serves every fence Expressive Code renders
+// — a per-page override would be the same decision spelled twice. Expressive
+// Code adjusts each colour for contrast, so a theme takes literals, not CSS
+// variables: each value is the custom.css token named beside it.
+function codeTheme({ type, background, foreground, comment, string, keyword, attribute }) {
+  return {
+    name: `nestrs-${type}`,
+    type,
+    colors: {
+      'editor.background': background,
+      'editor.foreground': foreground,
     },
-    {
-      scope: ['string', 'string.quoted', 'constant.character', 'punctuation.definition.string'],
-      settings: { foreground: '#9fc490' },
-    },
-    {
-      scope: [
-        'keyword.other',
-        'keyword.control',
-        'keyword.declaration',
-        'storage.type',
-        'storage.modifier',
-      ],
-      settings: { foreground: '#8ab4d8' },
-    },
-    {
-      // The attribute, brackets and name together. The grammar gives the name
-      // itself no scope of its own — it is only `meta.attribute` — so reaching
-      // it means taking the wrapper, which also inks an attribute's arguments.
-      // That is the closer of the two misses: a decorator whose name reads grey
-      // is the thing the eye notices on these pages.
-      scope: [
-        'meta.attribute',
-        'punctuation.definition.attribute',
-        'punctuation.brackets.attribute',
-        'entity.name.function.macro',
-        'support.function.macro',
-      ],
-      settings: { foreground: '#ff6e5a' },
-    },
-  ],
-};
+    // Four colours, and everything else is prose.
+    //
+    // The design's code cards ink exactly four things — an attribute, a keyword,
+    // a string, a comment — and leave types, function names, variables, numbers
+    // and punctuation at the body colour. A highlighter's instinct is to paint
+    // all of those too, which is what made these cards look busy beside the
+    // mockup. The scopes below were read off Shiki's own Rust grammar rather than
+    // guessed, which is why they are narrow: `keyword.operator` covers `=`, `::`,
+    // `.` and `->`, so the keyword rule names its branches instead of the root.
+    tokenColors: [
+      {
+        scope: ['comment', 'punctuation.definition.comment'],
+        settings: { foreground: comment, fontStyle: 'italic' },
+      },
+      {
+        scope: ['string', 'string.quoted', 'constant.character', 'punctuation.definition.string'],
+        settings: { foreground: string },
+      },
+      {
+        // Grammars scope a bare word a string too — a shell argument, a YAML
+        // value, a GraphQL enum — which inked whole command lines green. Only a
+        // quoted literal is a string to the reader.
+        scope: ['string.unquoted'],
+        settings: { foreground },
+      },
+      {
+        scope: [
+          'keyword.other',
+          'keyword.control',
+          'keyword.declaration',
+          'storage.type',
+          'storage.modifier',
+        ],
+        settings: { foreground: keyword },
+      },
+      {
+        // The attribute, brackets and name together. The grammar gives the name
+        // itself no scope of its own — it is only `meta.attribute` — so reaching
+        // it means taking the wrapper, which also inks an attribute's arguments.
+        // That is the closer of the two misses: a decorator whose name reads grey
+        // is the thing the eye notices on these pages.
+        scope: [
+          'meta.attribute',
+          'punctuation.definition.attribute',
+          'punctuation.brackets.attribute',
+          'entity.name.function.macro',
+          'support.function.macro',
+        ],
+        settings: { foreground: attribute },
+      },
+    ],
+  };
+}
+
+const codeThemes = [
+  codeTheme({
+    type: 'dark',
+    background: '#1a191d', // --rs-card
+    foreground: '#c9c4bb', // --rs-prose
+    comment: '#7d786f', // --rs-text-3
+    string: '#9fc490', // --rs-syn-str
+    keyword: '#8ab4d8', // --rs-syn-kw
+    attribute: '#ff6e5a', // --nestrs-accent
+  }),
+  codeTheme({
+    type: 'light',
+    background: '#ffffff', // --rs-card
+    foreground: '#3c3a3f', // --rs-prose
+    comment: '#7d786f', // --rs-text-3
+    string: '#4a7c40', // --rs-syn-str
+    keyword: '#2f6f9f', // --rs-syn-kw
+    attribute: '#d64a34', // --nestrs-accent
+  }),
+];
 
 export default defineConfig({
   site,
@@ -103,9 +135,7 @@ export default defineConfig({
       routeMiddleware: './src/routeData.ts',
       head: [
         { tag: 'meta', attrs: { name: 'theme-color', content: '#121114' } },
-        // Schibsted Grotesk (UI/prose) and Martian Mono (code, labels, figures)
-        // are the redesign's two faces. Google Fonts serves both; the preconnects
-        // buy the handshake back on the first paint.
+        // The preconnects buy the font handshake back on the first paint.
         { tag: 'link', attrs: { rel: 'preconnect', href: 'https://fonts.googleapis.com' } },
         {
           tag: 'link',
@@ -117,7 +147,7 @@ export default defineConfig({
             rel: 'stylesheet',
             href:
               'https://fonts.googleapis.com/css2?family=Schibsted+Grotesk:wght@400;500;600;700;800' +
-              '&family=Martian+Mono:wght@300;400;500;700&display=swap',
+              '&family=JetBrains+Mono:wght@400;500;600;700&display=swap',
           },
         },
         {
@@ -161,7 +191,7 @@ export default defineConfig({
         { icon: 'github', label: 'GitHub', href: 'https://github.com/YV17labs/NestRS' },
       ],
       expressiveCode: {
-        themes: [nestrsCodeTheme, 'github-light'],
+        themes: codeThemes,
         styleOverrides: {
           borderRadius: '12px',
           codePaddingBlock: '1.125rem',
@@ -170,14 +200,13 @@ export default defineConfig({
           codeBackground: 'var(--nestrs-code-bg)',
           codeFontFamily: 'var(--sl-font-mono)',
           uiFontFamily: 'var(--sl-font)',
-          // The design sets code at 12.5px on a 1.8 measure, and that has to be
-          // said here rather than in `custom.css`: Expressive Code puts the
-          // text in a `pre > code` it resets with `all: unset` and then sizes
-          // from `--ec-codeFontSize`, so a rule on the `<pre>` never reaches the
+          // Code is set at 13px on a 1.8 measure, and that has to be said here
+          // rather than in `custom.css`: Expressive Code puts the text in a
+          // `pre > code` it resets with `all: unset` and then sizes from
+          // `--ec-codeFontSize`, so a rule on the `<pre>` never reaches the
           // lines. Left unsaid, the block inherited Starlight's 14px/1.75 —
-          // a face and a half larger than the landing's own cards, and wide
-          // enough to put a horizontal scrollbar under snippets the design fits.
-          codeFontSize: '0.78125rem',
+          // wide enough to put a horizontal scrollbar under snippets that fit.
+          codeFontSize: '0.8125rem',
           codeLineHeight: '1.8',
           // A code card is one surface with a header rule across it, not an
           // editor with a tab: the filename says which file, and a tab shape

@@ -1,10 +1,13 @@
-/* NestRS — the 6.0 visual system.
+/* NestRS — the visual system.
  *
- * Two faces (Schibsted Grotesk for prose, Martian Mono for code, labels and
+ * Two faces (Schibsted Grotesk for prose, JetBrains Mono for code, labels and
  * figures), one accent (#ff6e5a) over the brand gradient, and a page built out
  * of hairline-separated bands rather than floating cards. Every colour below is
  * a token: the dark palette is the design, the light one mirrors it, and no
- * rule reaches for a literal.
+ * rule reaches for a literal. On a documentation page the accent says where
+ * the reader is, what answers a click, and where a sample points — a
+ * decorator, a marked line — never what a word is: code, links and headings
+ * keep the ink of the text around them.
  */
 
 /* ---------------------------------------------------------------------------
@@ -27,8 +30,8 @@
 
   --sl-font: 'Schibsted Grotesk', ui-sans-serif, system-ui, -apple-system,
     BlinkMacSystemFont, 'Segoe UI', Roboto, 'Helvetica Neue', sans-serif;
-  --sl-font-mono: 'Martian Mono', ui-monospace, 'JetBrains Mono', SFMono-Regular,
-    Menlo, Monaco, Consolas, 'Liberation Mono', monospace;
+  --sl-font-mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Monaco,
+    Consolas, 'Liberation Mono', monospace;
 
   --sl-nav-height: 3.8125rem; /* 61px — the design's sticky bar */
   --sl-sidebar-width: 16.5rem; /* 264px */
@@ -346,10 +349,6 @@ site-search kbd {
 }
 
 /* ---------------------------------------------------------------------------
-   Sidebar — mono group labels, an accent bar on the page you are reading
-   --------------------------------------------------------------------------- */
-
-/* ---------------------------------------------------------------------------
    Documentation layout — 264px sidebar, fluid column, 220px table of contents
    --------------------------------------------------------------------------- */
 
@@ -437,28 +436,19 @@ site-search kbd {
   padding-bottom: 5.625rem;
 }
 
+/* ---------------------------------------------------------------------------
+   Sidebar — one row per section, the reader's own section open on a rail
+   --------------------------------------------------------------------------- */
+
 .sidebar-pane {
   border-inline-end: 1px solid var(--rs-hairline);
 }
 
 .sidebar-content {
+  /* A row's inset, and so where the rail starts: under the section's first
+     letter. */
+  --rs-sidebar-inset: 0.625rem;
   padding: 1.75rem 1.25rem 3.75rem;
-}
-
-/* Group labels — Martian Mono, uppercase, spaced. Top level only: a nested
-   group is a page's parent, and shouting it would flatten the hierarchy the
-   indentation draws. */
-.sidebar-content ul.top-level > li > .group-label > .large,
-.sidebar-content ul.top-level > li > a.large {
-  display: block;
-  padding-left: 0.625rem;
-  margin-bottom: 0.625rem;
-  font-family: var(--sl-font-mono);
-  font-size: 0.65625rem;
-  font-weight: 500;
-  letter-spacing: 0.09em;
-  text-transform: uppercase;
-  color: var(--rs-text-3);
 }
 
 /* The lists are ours now, so their reset is too — Starlight's lived inside the
@@ -470,95 +460,99 @@ site-search kbd {
 }
 
 .sidebar-content ul.top-level > li + li {
-  margin-top: 1.625rem;
+  margin-top: 0.125rem;
 }
 
-.sidebar-content li + li {
+/* A section is a row in full ink; its pages, a step quieter, hang on a rail. */
+.sidebar-content summary {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  padding: 0.4375rem var(--rs-sidebar-inset);
+  border-radius: 7px;
+  font-size: 0.875rem;
+  font-weight: 600;
+  color: var(--rs-text);
+  cursor: pointer;
+  transition: background 0.15s ease;
+}
+
+.sidebar-content summary::-webkit-details-marker {
+  display: none;
+}
+
+.sidebar-content summary:hover {
+  background: color-mix(in srgb, var(--rs-text) 5%, transparent);
+}
+
+.sidebar-content summary .caret {
+  flex-shrink: 0;
+  color: var(--rs-text-3);
+  transition: transform 0.2s ease;
+}
+
+.sidebar-content details[open] > summary .caret {
+  transform: rotate(90deg);
+}
+
+.sidebar-content ul ul {
+  margin-block: 0.25rem 0.75rem;
+  margin-inline-start: var(--rs-sidebar-inset);
+}
+
+.sidebar-content ul ul li + li {
   margin-top: 1px;
 }
 
-/* A nested group is a heading over its own list, not a second kind of item:
-   quiet, unindented, and without the rail that made three levels read as five.
-   A section's pages sit at the label's own margin — the label is the grouping,
-   exactly as the design draws it — and only a third level takes a step. */
-.sidebar-content ul ul {
-  padding-inline-start: 0;
-}
-
-.sidebar-content ul ul ul {
-  padding-inline-start: 0.5rem;
-}
-
-.sidebar-content ul ul li {
-  border-inline-start: 0;
-  margin-inline-start: 0;
-  padding-inline-start: 0;
-}
-
-.sidebar-content ul ul .large {
-  display: block;
-  font-family: var(--sl-font);
-  font-size: 0.8125rem;
-  font-weight: 600;
-  letter-spacing: 0;
-  text-transform: none;
-  color: var(--rs-text-2);
-  padding: 0.375rem 0.625rem 0.25rem;
-}
-
-.sidebar-content ul ul li + li:has(> .group-label) {
-  margin-top: 0.75rem;
-}
-
-/* A section's name: a link that reads as a heading. The one holding the page
-   being read takes the page's own ink, so the column says where you are before
-   you reach the highlighted item. */
-.sidebar-content a.group-label {
-  display: block;
-  text-decoration: none;
-  padding: 0;
-}
-
-.sidebar-content a.group-label:hover .large {
-  color: var(--rs-text);
-}
-
-.sidebar-content ul.top-level > li > a.group-label.is-open .large {
-  color: var(--rs-text-2);
-}
-
-.sidebar-content a {
-  display: block;
+.sidebar-content ul ul a {
+  padding-inline-end: var(--rs-sidebar-inset);
+  border-start-end-radius: 7px;
+  border-end-end-radius: 7px;
   font-size: 0.84375rem;
-  padding: 0.375rem 0.625rem;
-  border-radius: 7px;
   color: var(--rs-text-2);
-  text-decoration: none;
-  transition: color 0.15s ease, background 0.15s ease;
 }
 
-.sidebar-content a:hover {
-  background: var(--rs-card);
-  color: var(--rs-text);
-}
-
-.sidebar-content a[aria-current='page'],
-.sidebar-content a[aria-current='page']:hover {
-  color: var(--nestrs-accent);
-  font-weight: 700;
+.sidebar-content ul ul a[aria-current='page'] {
   background: color-mix(in srgb, var(--nestrs-accent) 8%, transparent);
-  box-shadow: inset 2px 0 0 var(--nestrs-accent);
 }
-
-/* The caret is a control, not a heading — it reads at the label's weight. */
-.sidebar-content ul.top-level > li > details > summary .caret {
-  color: var(--rs-text-4);
-}
-
-
 
 /* ---------------------------------------------------------------------------
-   Table of contents — mono heading, one rule, an accent bar on the active entry
+   Rails — the menu's open section and the table of contents mark the entry
+   being read alike: an accent bar laid over a hairline rail
+   --------------------------------------------------------------------------- */
+
+.sidebar-content ul ul,
+starlight-toc nav > ul {
+  border-inline-start: 1px solid var(--rs-hairline-strong);
+}
+
+.sidebar-content ul ul a,
+starlight-toc nav ul a {
+  display: block;
+  margin-inline-start: -1px;
+  padding-block: 0.3125rem;
+  padding-inline-start: 0.875rem;
+  border-inline-start: 2px solid transparent;
+  text-decoration: none;
+  transition: color 0.15s ease, background 0.15s ease, border-color 0.15s ease;
+}
+
+.sidebar-content ul ul a:hover,
+starlight-toc nav ul a:hover {
+  border-inline-start-color: var(--rs-hairline-hover);
+  color: var(--rs-text);
+}
+
+.sidebar-content ul ul a[aria-current='page'],
+starlight-toc nav ul a[aria-current='true'] {
+  border-inline-start-color: var(--nestrs-accent);
+  color: var(--nestrs-accent);
+  font-weight: 600;
+}
+
+/* ---------------------------------------------------------------------------
+   Table of contents — mono heading over the rail
    --------------------------------------------------------------------------- */
 
 .right-sidebar-panel h2,
@@ -572,29 +566,10 @@ starlight-toc > nav > h2 {
   margin-bottom: 0.875rem;
 }
 
-starlight-toc nav > ul {
-  border-inline-start: 1px solid var(--rs-hairline);
-}
-
 starlight-toc nav ul a {
-  display: block;
+  padding-inline-end: 0;
   font-size: 0.78125rem;
-  padding: 0.3125rem 0 0.3125rem 0.875rem;
-  margin-inline-start: -1px;
-  border-inline-start: 2px solid transparent;
   color: var(--rs-text-3);
-  text-decoration: none;
-  transition: color 0.15s ease, border-color 0.15s ease;
-}
-
-starlight-toc nav ul a:hover {
-  color: var(--rs-text);
-}
-
-starlight-toc nav a[aria-current='true'] {
-  color: var(--nestrs-accent);
-  font-weight: 600;
-  border-inline-start-color: var(--nestrs-accent);
 }
 
 /* Mobile TOC bar. */
@@ -667,49 +642,14 @@ mobile-starlight-toc nav > button {
   scroll-margin-top: 6rem;
 }
 
-/* Gradient tick before every h2 — on the wrapper, not the h2, so a wrapped
-   line on mobile stays clear of the bar. */
-/* The tick is the heading's full height, so the row must be the heading's
-   height: Starlight's heading line-height lives on the wrapper, where the
-   anchor link inherits it and stretches the row past the text it marks. */
-.sl-markdown-content .sl-heading-wrapper.level-h2 {
-  display: flex;
-  align-items: stretch;
-  gap: 0.75rem;
-  line-height: 1.2;
-}
-
 .sl-markdown-content .sl-heading-wrapper.level-h2 + * {
   margin-top: 1rem;
 }
 
-.sl-markdown-content .sl-heading-wrapper.level-h2::before {
-  content: '';
-  flex: 0 0 4px;
-  width: 4px;
-  border-radius: 4px;
-  background: var(--nestrs-gradient);
-}
-
-.sl-markdown-content .sl-heading-wrapper.level-h2 h2 {
-  flex: 1;
-  min-width: 0;
-  padding-left: 0;
-}
-
-.sl-markdown-content .sl-heading-wrapper.level-h2 .sl-anchor-link {
-  flex: 0 0 auto;
-  align-self: center;
-  margin-top: 0;
-  line-height: 1;
-}
-
-/* The thesis quote — an accent rule and a wash, never a grey slab. */
+/* The thesis quote — set large on a rule, in the text's own ink. */
 .sl-markdown-content blockquote {
-  border-inline-start: 3px solid var(--nestrs-accent);
-  border-radius: 0 12px 12px 0;
-  background: color-mix(in srgb, var(--nestrs-accent) 5%, transparent);
-  padding: 1.125rem 1.5rem;
+  border-inline-start: 3px solid var(--rs-hairline-hover);
+  padding: 0.25rem 1.5rem;
   font-size: 1.03125rem;
   font-style: italic;
   font-weight: 600;
@@ -720,8 +660,12 @@ mobile-starlight-toc nav > button {
   margin: 0;
 }
 
-/* Asides — a card with a mono accent header, matching the code cards. */
+/* Asides — a card with a mono header, matching the code cards. Starlight paints
+   a variant's title, icon and nested rules from these two tokens; only a tip
+   and a warning take a colour. */
 .sl-markdown-content .starlight-aside {
+  --sl-color-asides-text-accent: var(--rs-text-2);
+  --sl-color-asides-border: var(--rs-hairline);
   border: 1px solid var(--rs-hairline);
   border-inline-start-width: 1px;
   border-radius: 12px;
@@ -742,7 +686,6 @@ mobile-starlight-toc nav > button {
   font-weight: 500;
   letter-spacing: 0.08em;
   text-transform: uppercase;
-  color: var(--nestrs-accent);
 }
 
 .sl-markdown-content .starlight-aside__content {
@@ -752,13 +695,13 @@ mobile-starlight-toc nav > button {
   color: var(--rs-text-2);
 }
 
-.sl-markdown-content .starlight-aside--caution .starlight-aside__title,
-.sl-markdown-content .starlight-aside--danger .starlight-aside__title {
-  color: #e0705f;
+.sl-markdown-content .starlight-aside--tip {
+  --sl-color-asides-text-accent: var(--nestrs-teal);
 }
 
-.sl-markdown-content .starlight-aside--tip .starlight-aside__title {
-  color: var(--nestrs-teal);
+.sl-markdown-content .starlight-aside--caution,
+.sl-markdown-content .starlight-aside--danger {
+  --sl-color-asides-text-accent: var(--rs-syn-err);
 }
 
 /* Tables — hairline grid, mono figures. */
@@ -821,28 +764,35 @@ mobile-starlight-toc nav > button {
   color: var(--rs-text-4);
 }
 
-/* Inline code reads as a chip, not as coloured prose. */
+/* JetBrains Mono joins `#[`, `->` and `::` into ligatures; a page teaching the
+   syntax shows each character as it is typed. */
+code,
+pre {
+  font-variant-ligatures: none;
+}
+
+/* Inline code reads as a chip in the ink of the text around it. */
 :not(pre) > code {
-  font-size: 0.86em;
+  font-size: 0.875em;
   padding: 0.15em 0.4em;
   border-radius: 5px;
   background: var(--rs-inline);
-  color: var(--sl-color-accent-high);
 }
 
-/* A link looks like a link, whatever it wraps.
- *
- * `text-decoration` is painted by the element that declares it — the `<a>`, in
- * its accent — while an inner `<strong>` or `<code>` paints its own glyphs in
- * its own colour. So `[**Publish**](/publish/)` came out white type under an
- * orange rule, and a linked code chip came out at the chip's colour: 229 links
- * across 76 pages wearing two colours each, with the underline as the only
- * thing saying they were links at all. The inner element inherits, so the pair
- * agrees — including on hover, where the `<a>` goes white and the inside
- * follows. */
-.sl-markdown-content a strong,
-.sl-markdown-content a em,
-.sl-markdown-content a code {
+/* A prose link is the text's ink, underlined in it, and the accent under the
+   pointer: Starlight's own two link rules, recoloured on their selector so
+   `.not-content` stays the one opt-out and a component's own underline holds. */
+.sl-markdown-content a:not(:where(.not-content *)) {
+  color: var(--rs-text);
+  text-underline-offset: 0.2em;
+}
+
+.sl-markdown-content a:hover:not(:where(.not-content *)) {
+  color: var(--nestrs-accent);
+}
+
+/* `strong` sets its own ink, which would hold under the link's hover. */
+.sl-markdown-content a strong {
   color: inherit;
 }
 
@@ -1094,16 +1044,6 @@ mobile-starlight-toc nav > button {
    would add a second one on top of it. */
 .rs-label + .sl-heading-wrapper {
   margin-top: 0;
-}
-
-/* The gradient tick is a documentation-page mark; the landing's bands are
-   already labelled, so it would be a second cue for one heading. */
-:root[data-has-hero] .sl-markdown-content .sl-heading-wrapper.level-h2::before {
-  display: none;
-}
-
-:root[data-has-hero] .sl-markdown-content .sl-heading-wrapper.level-h2 {
-  gap: 0;
 }
 
 :root[data-has-hero] .sl-markdown-content h2 {
@@ -1523,7 +1463,7 @@ mobile-starlight-toc nav > button {
 
 .rs-t-kw { color: var(--rs-syn-kw); }
 .rs-t-str { color: var(--rs-syn-str); }
-.rs-t-com { color: var(--rs-text-4); }
+.rs-t-com { color: var(--rs-text-3); }
 .rs-t-attr { color: var(--nestrs-accent); }
 .rs-t-bright { color: var(--rs-text); }
 .rs-t-dim { color: var(--rs-text-4); }
@@ -1804,7 +1744,6 @@ mobile-starlight-toc nav > button {
   font-size: 0.9em;
   background: none;
   padding: 0;
-  color: inherit;
 }
 
 .rs-tier {
@@ -2259,10 +2198,6 @@ mobile-starlight-toc nav > button {
   padding-block: 6.25rem 6.875rem;
 }
 
-:root[data-has-hero] .rs-band--cta .sl-heading-wrapper.level-h2 {
-  justify-content: center;
-}
-
 :root[data-has-hero] .rs-band--cta h2 {
   font-size: clamp(2.125rem, calc(1.2rem + 2.4vw), 2.875rem);
   letter-spacing: -0.03em;
@@ -2416,8 +2351,8 @@ mobile-starlight-toc nav > button {
   padding-inline: max(var(--rs-gutter), calc(50vw - var(--rs-max) / 2));
 }
 
-/* The trail above an h1 — the section a page sits in, the page itself in
-   accent. Rendered by `PageTitle.astro`, which reads the hydrated sidebar. */
+/* The trail above an h1 — the section a page sits in, then the page itself.
+   Rendered by `PageTitle.astro`, which reads the hydrated sidebar. */
 .rs-breadcrumb {
   display: flex;
   flex-wrap: wrap;
@@ -2434,5 +2369,5 @@ mobile-starlight-toc nav > button {
 }
 
 .rs-breadcrumb-current {
-  color: var(--nestrs-accent);
+  color: var(--rs-text-2);
 }

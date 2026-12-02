@@ -29,7 +29,7 @@ search index, and the `llms.txt` family). `npm run preview` serves it.
 | `src/content/docs/` | every page — one directory per section |
 | `STYLE.md` | **the law** for docs prose and structure; read it before editing a page |
 | `templates/` | the five skeletons `STYLE.md` §B names — T-CONCEPT, T-INDEX, T-TUTORIAL, T-RECIPE, T-SINGLE |
-| `src/components/Sidebar.astro` | the menu: two levels, every section listing its pages, nothing to unfold |
+| `src/components/Sidebar.astro` | the menu: two levels, one row per section, the reader's own section open |
 | `src/redirects.mjs` | one entry per route that ever shipped and moved |
 
 ## Editorial rules

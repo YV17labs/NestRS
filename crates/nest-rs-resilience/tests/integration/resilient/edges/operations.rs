@@ -14,7 +14,10 @@ use nest_rs_resilience::{ResilienceError, ResilienceModule, ResiliencePolicy, re
 use nest_rs_testing::{LogCapture, TestApp};
 use serde_json::{Value, json};
 
-use super::{Attempts, UpstreamDown, opening_on_the_first_failure, retried_once, retrying_once};
+use super::{
+    Attempts, UpstreamDown, opening_on_the_first_failure, retried_once, retrying_once,
+    upstream_down,
+};
 
 #[resolver]
 struct DecoratedResolver {
@@ -30,7 +33,7 @@ impl DecoratedResolver {
     #[public]
     #[resilient(upstream)]
     async fn decorated(&self) -> Result<String, ResilienceError<UpstreamDown>> {
-        Err(UpstreamDown)
+        Err(upstream_down())
     }
 
     /// An instrument on an operation is the method's, as on a route: written
@@ -40,7 +43,7 @@ impl DecoratedResolver {
     #[resilient(upstream)]
     #[tracing::instrument(skip_all, err, ret)]
     async fn traced_below(&self) -> Result<String, ResilienceError<UpstreamDown>> {
-        Err(UpstreamDown)
+        Err(upstream_down())
     }
 
     #[subscription]
@@ -48,7 +51,7 @@ impl DecoratedResolver {
     #[resilient(upstream)]
     async fn movements(&self) -> Result<BoxStream<'static, i32>, ResilienceError<UpstreamDown>> {
         if self.attempts.first() {
-            return Err(UpstreamDown);
+            return Err(upstream_down());
         }
         Ok(stream::iter([1]).boxed())
     }
@@ -182,7 +185,7 @@ impl ArrivalsResolver {
         &self,
     ) -> Result<impl Stream<Item = i32> + use<>, ResilienceError<UpstreamDown>> {
         if self.attempts.first() {
-            return Err(UpstreamDown);
+            return Err(upstream_down());
         }
         Ok(stream::iter([7]))
     }
@@ -264,7 +267,7 @@ impl RetriedResolver {
     #[resilient(upstream, idempotent)]
     async fn tracked(&self) -> Result<String, ResilienceError<UpstreamDown>> {
         if self.attempts.first() {
-            return Err(UpstreamDown);
+            return Err(upstream_down());
         }
         Ok("in transit".to_owned())
     }
@@ -274,7 +277,7 @@ impl RetriedResolver {
     #[resilient(upstream, idempotent)]
     async fn reroute(&self) -> Result<String, ResilienceError<UpstreamDown>> {
         if self.attempts.first() {
-            return Err(UpstreamDown);
+            return Err(upstream_down());
         }
         Ok("rerouted".to_owned())
     }
@@ -283,7 +286,7 @@ impl RetriedResolver {
     #[resilient(upstream, idempotent)]
     async fn depot(&self, parent: &Parcel) -> Result<String, ResilienceError<UpstreamDown>> {
         if self.attempts.first() {
-            return Err(UpstreamDown);
+            return Err(upstream_down());
         }
         Ok(format!("{} waits in Lyon", parent.number))
     }
@@ -296,7 +299,7 @@ impl RetriedResolver {
         number: String,
     ) -> Result<Parcel, ResilienceError<UpstreamDown>> {
         if self.attempts.first() {
-            return Err(UpstreamDown);
+            return Err(upstream_down());
         }
         Ok(Parcel {
             number: number.clone(),
@@ -309,7 +312,7 @@ impl RetriedResolver {
     #[resilient(upstream, idempotent)]
     async fn arrivals(&self) -> Result<BoxStream<'static, i32>, ResilienceError<UpstreamDown>> {
         if self.attempts.first() {
-            return Err(UpstreamDown);
+            return Err(upstream_down());
         }
         Ok(Box::pin(stream::iter([7])))
     }

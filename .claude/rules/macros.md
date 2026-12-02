@@ -52,7 +52,9 @@ file's `pub(crate) mod __private`, so no other path reaches it. What an
 expansion emits on the developer's type and calls there — its constructors
 `__nestrs_from_container` and `__nestrs_from_scope`, the `__nestrs_injected*`
 helpers — is `#[doc(hidden)]` and `__nestrs_`-prefixed: the macro ABI, which
-no developer and no framework crate calls by hand. Everything else
+no developer and no framework crate calls by hand. So are the methods a tier-2
+probe answers by method syntax, which its autoderef needs, inherent on the
+probe so no app's trait method takes the call (`ProblemProbe::__nestrs_tie`). Everything else
 is API or `pub(crate)` (`decisions/visibility-tiers.md`). A public doc names
 no `__private` item, linked or in code, and says what it does in words: rustdoc
 renders a link into a hidden module as its bare path, dead and without a
@@ -185,7 +187,9 @@ as the literal does. Behaviour is decided through a type probe —
 `nest_rs_ws::__private::ReplyValue` at `#[messages]`, `nest_rs_events::__private::ListenerAnswer` at `#[listeners]`,
 `nest_rs_queue::__private::ProcessAnswer` at `#[processor]`,
 `nest_rs_schedule::__private::TickAnswer` at `#[scheduled]`,
-`nest_rs_resilience::__private::ResilientAnswer` at `#[resilient]`.
+`nest_rs_resilience::__private::ResilientAnswer` at `#[resilient]`, beside its
+`ProblemProbe`, asked once every type the expansion infers is known (held by the
+hygiene witnesses).
 What a parameter resolves is read the same way: an extractor that resolves a
 provider implements `nest_rs_core::ResolvesProvider`, and the impl half asks
 `nest_rs_core::__private::ParamProbe` per parameter type — called on

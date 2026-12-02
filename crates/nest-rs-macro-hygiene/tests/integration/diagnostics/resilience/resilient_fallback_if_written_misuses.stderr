@@ -1,0 +1,100 @@
+error[E0277]: a `#[resilient]` method answers `Result<T, ResilienceError<E>>`, and this one answers `Result<std::string::String, CarrierDown>`
+  --> tests/integration/diagnostics/resilience/resilient_fallback_if_written_misuses.rs:45:34
+   |
+44 |     #[resilient(carrier, fallback = stale, fallback_if = |_| true)]
+   |     --------------------------------------------------------------- in this attribute macro expansion
+45 |     async fn own_error(&self) -> Result<String, CarrierDown> {
+   |                                  ^^^^^^ what the method answers
+   |
+   = help: the trait `nest_rs::resilience::__private::ResilientAnswer` is not implemented for `Result<std::string::String, CarrierDown>`
+   = note: the body is written as answering `Result<T, E>`, and the policy's refusal is the `ResilienceError`'s; a method answering an error of its own calls a decorated one and maps its error
+help: the trait `nest_rs::resilience::__private::ResilientAnswer` is implemented for `Result<T, ResilienceError<E>>`
+  --> $WORKSPACE/crates/nest-rs-resilience/src/resilient.rs
+   |
+   | impl<T, E> ResilientAnswer for Result<T, ResilienceError<E>> {
+   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+note: required by a bound in `nest_rs::resilience::__private::run`
+  --> $WORKSPACE/crates/nest-rs-resilience/src/resilient.rs
+   |
+   | pub fn run<R, I, J, C, F, O, Tie>(
+...
+   |     R: ResilientAnswer,
+   |        ^^^^^^^^^^^^^^^ required by this bound in `run`
+   = note: this error originates in the attribute macro `resilient` (in Nightly builds, run with -Z macro-backtrace for more info)
+
+error[E0277]: a `#[resilient]` method's error is a `std::error::Error`, and `Declined` is not one
+  --> tests/integration/diagnostics/resilience/resilient_fallback_if_written_misuses.rs:57:30
+   |
+56 |     #[resilient(carrier, fallback = held, fallback_if = |_| true)]
+   |     -------------------------------------------------------------- in this attribute macro expansion
+57 |     async fn weigh(&self) -> Result<(), ResilienceError<Declined>> {
+   |                              ^^^^^^ what the method answers
+   |
+help: the trait `nest_rs::resilience::__private::ChainedError` is not implemented for `Declined`
+  --> tests/integration/diagnostics/resilience/resilient_fallback_if_written_misuses.rs:25:1
+   |
+25 | struct Declined;
+   | ^^^^^^^^^^^^^^^
+   = note: the policy tells the error's chain in the line a retry files and in its breaker's opening, and reads it: a key left out for the class it says, a retry for the `Retry-After` it asks
+   = note: give the method an error implementing `std::error::Error`, as a `thiserror` derive does; one that cannot — `anyhow::Error`, a `Box<dyn Error>` — is held in a type of the app's own that does, as its `#[source]`
+note: required by a bound in `nest_rs::resilience::__private::run`
+  --> $WORKSPACE/crates/nest-rs-resilience/src/resilient.rs
+   |
+   | pub fn run<R, I, J, C, F, O, Tie>(
+...
+   |     R::Err: ChainedError,
+   |             ^^^^^^^^^^^^ required by this bound in `run`
+   = note: this error originates in the attribute macro `resilient` (in Nightly builds, run with -Z macro-backtrace for more info)
+
+error[E0277]: a `#[resilient]` method's `fallback` takes the error its run ended on and answers what the method answers, `Result<usize, ResilienceError<CarrierDown>>`, and this one does not
+  --> tests/integration/diagnostics/resilience/resilient_fallback_if_written_misuses.rs:61:37
+   |
+61 |     #[resilient(carrier, fallback = stale, fallback_if = |_| true)]
+   |                                     ^^^^^ the fallback
+   |
+   = help: the trait `nest_rs::resilience::__private::Fallback<usize, CarrierDown, ResilienceError<CarrierDown>, impl std::future::Future<Output = Result<std::string::String, ResilienceError<CarrierDown>>>, _>` is not implemented for closure `{closure@$DIR/tests/integration/diagnostics/resilience/resilient_fallback_if_written_misuses.rs:61:37: 61:42}`
+   = note: the fallback is an `async fn` of `Self` taking the method's arguments, in order, then the error by value, a `ResilienceError<CarrierDown>`
+
+error[E0283]: type annotations needed
+  --> tests/integration/diagnostics/resilience/resilient_fallback_if_written_misuses.rs:71:37
+   |
+71 |     #[resilient(carrier, fallback = zoned_stale, fallback_if = |_| true)]
+   |                                     ^^^^^^^^^^^ cannot infer type of the type parameter `T` declared on the method `zoned_stale`
+   |
+   = note: the type must implement `std::default::Default`
+note: required by a bound in `ShipmentsService::zoned_stale`
+  --> tests/integration/diagnostics/resilience/resilient_fallback_if_written_misuses.rs:66:29
+   |
+39 | impl ShipmentsService {
+...
+66 |     async fn zoned_stale<T: Default>(&self, _zone: &str, _error: ResilienceError<CarrierDown>) -> Answer {
+   |                             ^^^^^^^ required by this bound in `ShipmentsService::zoned_stale`
+help: consider specifying a concrete type for the type parameter `T`
+   |
+71 |     #[resilient(carrier, fallback = zoned_stale::</* Type */>, fallback_if = |_| true)]
+   |                                                ++++++++++++++
+
+error[E0382]: use of moved value: `order`
+  --> tests/integration/diagnostics/resilience/resilient_fallback_if_written_misuses.rs:81:37
+   |
+81 |     #[resilient(carrier, fallback = queued, fallback_if = |_| true)]
+   |                          --------   ^^^^^^ value used here after move
+   |                          |
+   |                          value moved into closure here
+   |                          use occurs due to use in closure
+82 |     async fn sent(&self, order: String) -> Answer<usize> {
+   |                          ----- move occurs because `order` has type `std::string::String`, which does not implement the `Copy` trait
+83 |         send(order).await
+   |              ----- variable moved due to use in closure
+   |
+note: consider changing this parameter type in function `send` to borrow instead if owning the value isn't necessary
+  --> tests/integration/diagnostics/resilience/resilient_fallback_if_written_misuses.rs:35:22
+   |
+35 | async fn send(order: String) -> Result<usize, CarrierDown> {
+   |          ----        ^^^^^^ this parameter takes ownership of the value
+   |          |
+   |          in this function
+help: consider cloning the value if the performance cost is acceptable
+   |
+83 |         send(order.clone()).await
+   |                   ++++++++

@@ -10,7 +10,9 @@ use nest_rs_core::{BootStep, Container, LifecyclePhase, Module, hooks, injectabl
 use nest_rs_resilience::{ResilienceError, ResilienceModule, ResiliencePolicy, resilient};
 use nest_rs_testing::{HeadlessApp, LogCapture};
 
-use super::{Attempts, Dependency, Refusable, Refusing, UpstreamDown, refusing, retrying_once};
+use super::{
+    Attempts, Dependency, Refusable, Refusing, UpstreamDown, refusing, retrying_once, upstream_down,
+};
 
 #[injectable]
 struct CacheWarmer {
@@ -26,7 +28,7 @@ impl CacheWarmer {
     #[resilient(upstream, idempotent)]
     async fn warm(&self) -> Result<(), ResilienceError<UpstreamDown>> {
         if self.attempts.first() {
-            return Err(UpstreamDown);
+            return Err(upstream_down());
         }
         Ok(())
     }

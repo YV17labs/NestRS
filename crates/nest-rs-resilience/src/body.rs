@@ -378,7 +378,11 @@ mod tests {
         }
 
         fn failure<'a>(&self, _head: &'a Result<(), io::Error>) -> Option<Failure<'a>> {
-            Some(Failure::Said("the dependency answered 503"))
+            Some(Failure::Status(503))
+        }
+
+        fn unsent(&self, _head: &Result<(), io::Error>) -> bool {
+            false
         }
     }
 

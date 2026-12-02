@@ -3297,12 +3297,14 @@ version = "7.0.0"
 dependencies = [
  "async-trait",
  "http",
+ "http-body",
  "nest-rs-core",
  "nest-rs-testing",
  "reqwest",
  "reqwest-middleware",
  "rustls",
  "rustls-webpki",
+ "serde_json",
  "tokio",
 ]
 

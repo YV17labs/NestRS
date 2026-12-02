@@ -21,11 +21,11 @@ pub(crate) const IDEMPOTENT: &str = "idempotent";
 
 /// The keys saying how an attempt's answer counts: sent again, an `Err` or an
 /// `Ok`, and a failure in the circuit breaker.
-const RETRY_IF: &str = "retry_if";
+pub(crate) const RETRY_IF: &str = "retry_if";
 
-const RETRY_OK_IF: &str = "retry_ok_if";
+pub(crate) const RETRY_OK_IF: &str = "retry_ok_if";
 
-const RECORD_IF: &str = "record_if";
+pub(crate) const RECORD_IF: &str = "record_if";
 
 /// The key naming the method answering in place of the run's error, and the
 /// one saying which errors it answers for.
@@ -260,7 +260,7 @@ pub(crate) fn parse_args(args: TokenStream, refusals: &mut Refusals) -> Option<A
                             arg.ident().span(),
                             format!(
                                 "{} takes no value — it is a flag, and what it declares is its \
-                                 presence: the call is sent again after an `Err` or a timeout",
+                                 presence: the call may be sent again",
                                 site(RESILIENT, Some(IDEMPOTENT)),
                             ),
                         ));
@@ -705,7 +705,10 @@ mod tests {
             quote!(|_| tracing::enabled!("{order:?}")),
         ] {
             let once = resilient(quote!(carrier, record_if = #record_if), item.clone()).to_string();
-            assert!(once.contains("run :: < Answer , _ , _ , _ , _ >"), "{once}");
+            assert!(
+                once.contains("run :: < Answer , _ , _ , _ , _ , _ , _ >"),
+                "{once}"
+            );
             assert!(
                 once.contains(&format!("{record_if}) , || async {{ if false")),
                 "{once}"
@@ -747,7 +750,7 @@ mod tests {
         )
         .to_string();
         assert!(
-            bound.contains("| __cancel | async { let token = __cancel ; if false"),
+            bound.contains("| __nestrs_cancel | async { let token = __nestrs_cancel ; if false"),
             "{bound}"
         );
     }
@@ -1006,7 +1009,7 @@ mod tests {
         assert!(
             resilient(quote!(carrier, fallback = r#try, cancel = r#type), track())
                 .to_string()
-                .contains("| __error | { self . r#try (__error) }")
+                .contains("| __nestrs_error | { self . r#try (__nestrs_error) }")
         );
     }
 

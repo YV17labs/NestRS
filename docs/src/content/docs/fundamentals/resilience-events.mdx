@@ -83,8 +83,8 @@ and `method` of the decorated method that ran it, and neither when `run`,
 | `the call ended on an error; its fallback answers` | `debug` | `error` |
 | `circuit breaker changed state` | `warn` | `state`; an opening by failures adds `failed`, `window`, `open_ms` and `error`, a switch by hand `manual`, and an opening by hand its `open_ms` |
 
-The first is a retry after an `Err` or a timeout — or, through the middleware,
-after a status it sends again — and the second a retry of an `Ok` sent again by
+The first is a retry after a timeout or an `Err` the run sends again — or,
+through the middleware, after a status it sends again — and the second a retry of an `Ok` sent again by
 `retry_ok_if`, which has no `error`. The third and fourth are a retry left but
 not made, with the `error` of the attempt that was to be sent again: the third
 has none after an `Ok` `retry_ok_if` was to send again, and the fourth follows
@@ -104,8 +104,8 @@ a zero `timeout`. Each mechanism's page says what it files:
 [the bulkhead's and the rate's](/fundamentals/bulkhead-and-rate-limit/).
 
 A line carries the error's sentence, so an error quoting a payload value puts it
-on the line: keep it out of the error's message, as `UpstreamError` keeps the URL
-out ([Resilience](/fundamentals/resilience/#what-the-client-is-told)).
+on the line: keep it out of the error's message, as `ReqwestError` quotes no URL
+written whole past its origin ([the error of a call](/fundamentals/calling-another-service/#the-error-of-a-call)).
 
 ### What a line tells of a URL
 
@@ -114,16 +114,26 @@ password on a line, so a URL is read wherever `://` is written and told by its
 scheme, its host and a numeric port, and by no byte of a userinfo, a path, a
 query or a fragment. Where an `@` follows the end of the authority (a `/`, `?`,
 `#` or backslash), the host cannot be told from a userinfo, and the URL is told
-by its scheme alone. An address with no `://` is left as written. One limit: a
-URL holding a space, a control character, a double quote or an angle bracket
-unencoded is read as ending there, so a userinfo holding one is told in part.
+by its scheme alone. So is one whose IPv6 literal does not close. An address
+with no `://` is left as written. A URL is read up to a whitespace, a control
+character, a double quote or an angle bracket. A userinfo holding one unencoded,
+as a password with a space in it, is read on to its `@` before the authority's
+end, and the URL is told by its scheme alone. So is one a sentence goes on from
+to an address of mail: the words between are cut too. One limit: a path, a query
+or a fragment holding one is read as ending there, and what follows is said as
+written. So is a userinfo holding one beside a `/`, `?`, `#` or backslash, which
+no parser reads as a URL's.
 
 ### A reqwest error on a line
 
 In a program linking `nest-rs-reqwest`, as the `reqwest` and `authn` features do
 and every feature taking `authn`,
-a reqwest error that is a link of the chain, reqwest-middleware's included, is
-said by what that crate reads of it wherever the framework says an error:
+a reqwest error that is a link of the chain, reqwest-middleware's under the
+`reqwest` feature, is said by what that crate reads of it wherever the framework says an error —
+and so is the cause a `ReqwestError` keeps of a failure with no status, in
+every reader, a `{:?}` included. A `ReqwestError` holding a status says it in
+its own sentence, `the dependency answered 503`; a reqwest error in the chain
+says:
 
 - its kind, in reqwest's words (`error sending request`), and of a status its
   class and its numeric code, `HTTP status server error (503)` — never the URL,
@@ -142,11 +152,18 @@ said by what that crate reads of it wherever the framework says an error:
 - a proxy that opened no tunnel, by one of six constant sentences
   (`tunnel error: proxy authorization required`, `tunnel error: unsuccessful`),
   then the cause beneath it where there is one, said as any other;
-- a timeout, a failed lookup, a closed connection, too many redirects and a scheme
-  reqwest does not speak, each by a constant sentence;
+- a timeout, a failed lookup, a closed connection, too many redirects, a scheme
+  reqwest does not speak and a header `http` refused (`builder error: failed to
+  parse header value`), each by a constant sentence, never the name or the value;
 - a cause another crate's `SafeLink` claims, as that crate says it: a response
   body the policy cut says the policy's own sentence, and an HTTP/2 `GOAWAY` is
-  said without its debug data in a program linking `nest-rs-http`.
+  said without its debug data in a program linking `nest-rs-http`;
+- under the `reqwest` feature, a middleware's own failure reqwest-middleware's
+  error holds, by its sentence, each URL in it cut to its origin and each status reqwest says, in its sentence
+  or its `Debug`, without its phrase, as the policy's lines tell one: nothing after a
+  status reqwest's sentence says with its phrase, and any other value the
+  sentence quotes as it is written — a URL written in parts, as a request's
+  `{:?}` prints one, among them.
 
 A cause of any other type is not said: hyper's other reasons, HTTP/2's other
 codes, a rejected Encrypted Client Hello and rustls's catch-alls, a serializer's
@@ -159,8 +176,8 @@ An error handing reqwest's sentence on as its own (`#[error(transparent)]`) hide
 it from the chain, and without that crate every reqwest error is said as it writes
 itself. On the policy's lines and events its URL is then cut to its origin and its
 status to its code, its causes said as they write themselves; on an edge's own
-line nothing is cut. Name reqwest's error as your error's `#[source]`, as
-`UpstreamError` does. A `SafeLink` of your own over `reqwest::Error` refuses the
+line nothing is cut. Answer `ReqwestError`, or name reqwest's error as your
+error's `#[source]`. A `SafeLink` of your own over `reqwest::Error` refuses the
 boot beside that crate's, a type having one sayer: word it your way through an
 error type of your own.
 
@@ -217,12 +234,18 @@ instance's.
 fallback — and its `err` and `ret` record what the method answers. The token
 `cancel` names is no argument, so no span records it.
 
-```rust
-#[resilient(upstream, idempotent)]
-#[tracing::instrument(skip(self), err)]
-pub async fn preview(&self, post: Uuid) -> Result<String, ResilienceError<UpstreamError>> {
-    let url = format!("{}/previews/{post}", self.config.upstream_url);
-    Ok(reqwest::get(url).await?.text().await?)
+```rust title="crates/features/src/posts/service.rs"
+use nest_rs::reqwest::ReqwestError;
+use nest_rs::resilience::{ResilienceError, resilient};
+use uuid::Uuid;
+
+impl PostsService {
+    #[resilient(upstream, idempotent)]
+    #[tracing::instrument(skip(self), err)]
+    pub async fn preview(&self, post: Uuid) -> Result<String, ResilienceError<ReqwestError>> {
+        let url = format!("{}/previews/{post}", self.config.upstream_url);
+        Ok(reqwest::get(url).await?.error_for_status()?.text().await?)
+    }
 }
 ```
 

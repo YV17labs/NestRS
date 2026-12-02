@@ -71,7 +71,8 @@ constant_time_eq.workspace = true
 ref-cast.workspace = true
 sea-orm = { workspace = true, optional = true }
 # `HttpClientRequest` reads the method, status and version every HTTP client
-# the framework or an app opens already holds as `http`'s.
+# the framework or an app opens already holds as `http`'s, and a chain's reader
+# tells its refusal of a header by its type.
 http.workspace = true
 
 [dev-dependencies]

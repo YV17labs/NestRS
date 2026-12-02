@@ -1,10 +1,7 @@
 //! [`Verdict`] — how an attempt's answer counts — and [`Ended`], what an
 //! attempt ended on.
 
-use std::error::Error;
 use std::time::Duration;
-
-use nest_rs_core::Problem;
 
 use crate::breaker::Unwound;
 use crate::error::ResilienceRefusal;
@@ -54,11 +51,4 @@ pub(crate) enum Ended {
     /// error panicked: a failure in the breaker, unwinding on once its
     /// savepoint is rolled back.
     Unwound(Unwound),
-}
-
-/// The wait a [`Problem`] in `error`'s chain asks before a retry.
-pub(crate) fn asked(error: &(dyn Error + 'static)) -> Option<Duration> {
-    nest_rs_core::__private::find_in_chain::<Problem>(error)
-        .and_then(Problem::retry_after)
-        .map(|seconds| Duration::from_secs(seconds.into()))
 }

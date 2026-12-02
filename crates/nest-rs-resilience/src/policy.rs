@@ -73,28 +73,26 @@ use crate::run::{Run, Running};
 /// pool, open none: an `Err` there leaves what its body wrote, as it does with
 /// no policy.
 ///
-/// Every `Err` a call run through [`run`](Self::run) or
-/// [`run_idempotent`](Self::run_idempotent) answers counts as the dependency
-/// failing, and is sent again when the call is idempotent: an answer the
-/// dependency gave — a declined card, a parcel not found — belongs in such a
-/// call's `Ok`, so it is neither retried nor counted a failure. A decorated
-/// method says otherwise of its own answers, key by key — `retry_if`,
-/// `retry_ok_if` and `record_if`, an `Err` `record_if` refuses counting in the
-/// breaker as neither a failure nor a success — and names the `fallback`
-/// answering in place of the error its run ends on. The error is a
+/// An `Err` a call run through [`run`](Self::run) or
+/// [`run_idempotent`](Self::run_idempotent) answers counts as the class its
+/// chain carries says, the one [`#[resilient]`](macro@crate::resilient)
+/// tabulates, a run being generic over its error. An error saying its
+/// class only through its own `ToProblem` is read so by a decorated method,
+/// whose type is known where it expands, and is a failure here; an answer the
+/// dependency gave can also be such a call's `Ok` — a declined card, a parcel
+/// not found. A decorated method says otherwise of its own answers, key by
+/// key — `retry_if`, `retry_ok_if` and `record_if`, an `Err` `record_if`
+/// refuses counting in the breaker as neither a failure nor a success — and
+/// names the `fallback` answering in place of the error its run ends on. The
+/// error is a
 /// [`std::error::Error`]: its chain is the `error` of the line a retry files,
 /// at `debug`, and of the `warn` the breaker files when that failure opens it,
 /// where an operator reads what the dependency answered once every caller is
-/// told the breaker is open. A URL in that chain — whatever follows a `://`,
-/// up to the next whitespace, control character, double quote or angle
-/// bracket — is told by its scheme, its host and a port of digits, and by its
-/// scheme alone where an `@` past its authority's end leaves its host
-/// impossible to tell from a userinfo: no byte of the userinfo, the path, the
-/// query or the fragment a request carried. A status reqwest's own sentence
-/// says is told by its class and its code, and the chain no further: the
-/// phrase reqwest writes after the code is the dependency's. A value an error
-/// quotes otherwise is the error's to keep out, a URL holding one of those
-/// four unencoded included, which is read as ending there.
+/// told the breaker is open. The chain says no byte of the userinfo, the path,
+/// the query or the fragment of a URL it quotes, nor the phrase reqwest writes
+/// after a status's code, which are the dependency's: what it says of each is
+/// [what a line tells of a URL](https://nestrs.dev/fundamentals/resilience-events/#what-a-line-tells-of-a-url).
+/// A value an error quotes otherwise is the error's to keep out.
 ///
 /// A call made inside an attempt of its own policy is a call that attempt
 /// makes, sharing what the attempt holds and counting in it as [a call inside
@@ -205,8 +203,10 @@ impl<I: Instance> ResiliencePolicy<I> {
 
     /// Run the idempotent `call`, attempting it again after a failed or timed
     /// out attempt, up to the policy's retries, each retry waiting the
-    /// policy's backoff first — or longer, the `Retry-After` of a
-    /// [`Problem`](nest_rs_core::Problem) its error's chain carries. An attempt
+    /// policy's backoff first — or longer, the first `Retry-After` its error's
+    /// chain says, a [`Problem`](nest_rs_core::Problem)'s or, under the
+    /// `reqwest` feature, the one a `ReqwestError` built by
+    /// `ReqwestError::for_status` kept. An attempt
     /// the circuit breaker refuses ends the run at once, as does one finding no
     /// token of the rate limit free that cannot wait for the next.
     ///
@@ -280,7 +280,7 @@ impl<I: Instance> ResiliencePolicy<I> {
     /// breaker when `judging` records it and counted in neither direction
     /// otherwise: what [`run`](Self::run) and
     /// [`run_cancellable`](Self::run_cancellable) run, with no method and every
-    /// `Err` a failure.
+    /// key left out.
     pub(crate) fn run_once<R, J, K, F>(
         &self,
         method: Option<&'static ResilientMethod>,
@@ -306,7 +306,7 @@ impl<I: Instance> ResiliencePolicy<I> {
     /// it and counted in neither direction otherwise: what
     /// [`run_idempotent`](Self::run_idempotent) and
     /// [`run_idempotent_cancellable`](Self::run_idempotent_cancellable) run,
-    /// with no method and every `Err` a failure sent again.
+    /// with no method and every key left out.
     pub(crate) fn run_again<R, J, K, F>(
         &self,
         method: Option<&'static ResilientMethod>,

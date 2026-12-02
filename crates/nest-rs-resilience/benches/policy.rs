@@ -243,8 +243,8 @@ fn judged_on<I: Instance>(
 fn judged(c: &mut Criterion, rt: &tokio::runtime::Runtime, app: &App) {
     judged_on::<Bare>(c, rt, app, "bare");
     judged_on::<Breaker>(c, rt, app, "breaker");
-    // On no breaker alone: by default an `Err` is a failure, and a breaker
-    // counting them opens, so there no two calls take the same path.
+    // On no breaker alone: an `Err` saying no class, as `Down` does, is a failure, and a
+    // breaker counting them opens, so there no two calls would take the same path.
     let dependency = dependency::<Bare>(app);
     c.benchmark_group("judged/bare")
         .bench_function("err_by_default", |b| {

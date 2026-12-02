@@ -496,7 +496,6 @@ impl<'p> Run<'p> {
     }
 
     /// How many times the run attempted its call again so far.
-    #[cfg(feature = "reqwest")]
     pub(crate) const fn resent(&self) -> u32 {
         self.resent
     }
@@ -757,10 +756,24 @@ impl<'p> Run<'p> {
             Err(_elapsed) => Cut::dropping(|| call.as_mut().spend()),
         }
         let idempotent = *this.idempotent;
+        let owes = this.owed.is_some();
+        // An answer that sent nothing (`Reading::unsent`) is no
+        // answer of the dependency, so what an attempt before it owes stays owed: read where
+        // one is, inside the containment the answer is judged in, since it walks the chain.
         let judged = answered.and_then(|()| {
-            catch_unwind(AssertUnwindSafe(|| call.judge(idempotent))).map_err(Unanswered::Panicked)
+            catch_unwind(AssertUnwindSafe(|| {
+                let verdict = call.judge(idempotent);
+                let unsent = owes
+                    && matches!(verdict, Verdict::Ignored | Verdict::IgnoredAgain { .. })
+                    && call.unsent();
+                (verdict, unsent)
+            }))
+            .map_err(Unanswered::Panicked)
         });
-        let mut judged = judged;
+        let (mut judged, unsent) = match judged {
+            Ok((verdict, unsent)) => (Ok(verdict), unsent),
+            Err(unanswered) => (Err(unanswered), false),
+        };
         // A call that shared the attempt's turn failed: the attempt has failed,
         // whatever it answered.
         let shared = this.lent.failed();
@@ -773,6 +786,7 @@ impl<'p> Run<'p> {
             Err(_) => Some(Failure::Said(TIMED_OUT)),
         };
         if failed.is_none()
+            && !unsent
             && let Some(owed) = this.owed.take()
         {
             owed.forgive();
@@ -814,8 +828,12 @@ impl<'p> Run<'p> {
                     }
                     Ok(())
                 }
+                // A failure counted in its place forgives what is owed; an
+                // answer forgave it above, and a refusal unsent forgives nothing.
                 Ok(said) => {
-                    if let Some(owed) = this.owed.take() {
+                    if said.is_some()
+                        && let Some(owed) = this.owed.take()
+                    {
                         owed.forgive();
                     }
                     turn.ended(said);
@@ -1282,9 +1300,10 @@ where
         let ran = match (over, answer) {
             (Over::Answered, Some(answer)) => answer.map_err(ResilienceError::Failed),
             (Over::Answered, None) => unreachable!("a run over at its call's answer holds it"),
-            (Over::Refused(refusal), _) => {
-                Err(ResilienceError::refused(refusal, this.run.instance()))
-            }
+            (Over::Refused(refusal), _) => Err(match this.run.resent() {
+                0 => ResilienceError::refused(refusal, this.run.instance()),
+                _ => ResilienceError::refused_once_sent(refusal, this.run.instance()),
+            }),
             (Over::Unsettled(cause), _) => Err(ResilienceError::unsettled(cause)),
         };
         this.run.over();
@@ -1350,7 +1369,8 @@ mod tests {
     const REFUSED: &str = "the upstream refused";
 
     /// How the answer of a call sent once counts with no predicate of its
-    /// own: every `Err` a failure.
+    /// own: by the class its error's chain carries, a test's `Refused` saying
+    /// none, so a failure.
     fn judged<T, E: Error + 'static>(answer: &Result<T, E>) -> Verdict {
         crate::call::judged::<Answer<T, E>, _>(&judging_by_default(), false, answer)
     }
@@ -1371,6 +1391,10 @@ mod tests {
 
         fn failure<'a>(&self, _answer: &'a Result<T, E>) -> Option<Failure<'a>> {
             Some(Failure::Said(REFUSED))
+        }
+
+        fn unsent(&self, _answer: &Result<T, E>) -> bool {
+            false
         }
     }
 
@@ -4974,7 +4998,7 @@ mod tests {
         let ignored = policy
             .run_again::<Polled, _, Cancellable, _>(
                 None,
-                judging(PhantomData::<Polled>, every, none, none),
+                judging(PhantomData::<Polled>).retry_if_retry_ok_if_record_if(every, none, none),
                 |_| async { Err(Refused) },
             )
             .await;
@@ -4994,7 +5018,7 @@ mod tests {
         let polled = policy
             .run_again::<Polled, _, Cancellable, _>(
                 None,
-                judging(PhantomData::<Polled>, every, every, every),
+                judging(PhantomData::<Polled>).retry_if_retry_ok_if_record_if(every, every, every),
                 |_| async { Ok(40) },
             )
             .await;
@@ -5187,7 +5211,7 @@ mod tests {
             Some(tokio::time::Instant::now() + Duration::from_millis(1)),
             policy.run_again::<Polled, _, Cancellable, _>(
                 None,
-                judging(PhantomData::<Polled>, every, every, every),
+                judging(PhantomData::<Polled>).retry_if_retry_ok_if_record_if(every, every, every),
                 |_| async { Ok(40) },
             ),
         )
@@ -5324,7 +5348,7 @@ mod tests {
         let polled = retrying
             .run_again::<Polled, _, Cancellable, _>(
                 None,
-                judging(PhantomData::<Polled>, every, every, every),
+                judging(PhantomData::<Polled>).retry_if_retry_ok_if_record_if(every, every, every),
                 |_| async { Ok(40) },
             )
             .await;
@@ -5466,7 +5490,7 @@ mod tests {
         let once = policy
             .run_once::<Polled, _, Cancellable, _>(
                 None,
-                judging(PhantomData::<Polled>, every, none, none),
+                judging(PhantomData::<Polled>).retry_if_retry_ok_if_record_if(every, none, none),
                 |_| async { Err(Refused) },
             )
             .await;
@@ -5474,7 +5498,7 @@ mod tests {
         let again = policy
             .run_again::<Polled, _, Cancellable, _>(
                 None,
-                judging(PhantomData::<Polled>, every, none, none),
+                judging(PhantomData::<Polled>).retry_if_retry_ok_if_record_if(every, none, none),
                 |_| async {
                     sent.fetch_add(1, Ordering::Relaxed);
                     Err(Refused)
@@ -5799,7 +5823,7 @@ mod tests {
                     ..
                 })
             ),
-            "its retry, refused unsent by the breaker its failure opened: {open:?}"
+            "its retry, refused by the breaker its failure opened: {open:?}"
         );
 
         let narrow = policy(ResilienceConfig {
@@ -5880,7 +5904,7 @@ mod tests {
                     ..
                 })
             ),
-            "its retry, refused unsent by the bucket its first attempt emptied: {limited:?}"
+            "its retry, refused by the bucket its first attempt emptied: {limited:?}"
         );
 
         let gated = policy(ResilienceConfig {
@@ -6704,7 +6728,8 @@ mod tests {
         let journal = Journal::default();
         let run = policy.run_again::<Answered, _, Cancellable, _>(
             None,
-            judging(PhantomData::<Answered>, every, panics_on, every),
+            judging(PhantomData::<Answered>)
+                .retry_if_retry_ok_if_record_if(every, panics_on, every),
             |_| {
                 let journal = Arc::clone(&journal);
                 async move { Ok(Noted(journal)) }
@@ -7295,6 +7320,234 @@ mod tests {
             "the first shared the slot, the others found none and no wait: {imported:?}"
         );
         assert_eq!(partner.concurrency_running(), Some(0), "every slot freed");
+    }
+
+    /// What an attempt answers when it passes on a refusal a call of its own
+    /// policy met.
+    #[derive(Debug, thiserror::Error)]
+    #[error("a page was refused")]
+    struct Passed(#[source] ResilienceError<Refused>);
+
+    /// A probe passing on the refusal a call it made met beside it — the
+    /// probe's turn shared out, so `Open` unsent — sent its dependency nothing
+    /// more: counted in neither direction, it hands its turn on, and the next
+    /// probe closes the breaker, where the refusal failed it and reopened it.
+    #[tokio::test(start_paused = true)]
+    async fn a_probe_passing_on_a_refusal_unsent_of_its_own_policy_fails_nothing() {
+        let probed = policy(probing(Duration::from_secs(5)));
+        probe_due(&probed).await;
+        let read = || {
+            probed.run(|| async {
+                tokio::time::sleep(Duration::from_millis(10)).await;
+                Ok::<_, Refused>(())
+            })
+        };
+        let passed = probed
+            .run(|| async {
+                let (shared, beside) = tokio::join!(read(), read());
+                shared.map_err(Passed)?;
+                beside.map_err(Passed)
+            })
+            .await;
+        assert!(
+            matches!(
+                passed,
+                Err(ResilienceError::Failed(Passed(ResilienceError::Refused {
+                    refusal: ResilienceRefusal::Open { .. },
+                    ..
+                })))
+            ),
+            "{passed:?}"
+        );
+        assert_eq!(
+            probed.breaker_state(),
+            Some(BreakerState::HalfOpen),
+            "the probe's turn handed on"
+        );
+        let probe = probed.run(|| async { Ok::<_, Refused>(()) }).await;
+        assert!(probe.is_ok(), "{probe:?}");
+        assert_eq!(probed.breaker_state(), Some(BreakerState::Closed));
+    }
+
+    /// An attempt passing on the `Full` a page it fanned out met — its one
+    /// slot shared with the page before — counts nowhere: the dependency was
+    /// sent nothing of that page.
+    #[tokio::test(start_paused = true)]
+    async fn an_attempt_passing_on_a_full_bulkhead_of_its_own_policy_counts_nowhere() {
+        let partner = policy(ResilienceConfig {
+            retries: None,
+            concurrency: Some(1),
+            breaker_window: Some(2),
+            breaker_failures: 1,
+            ..ResilienceConfig::default()
+        });
+        let page = || {
+            partner.run(|| async {
+                tokio::time::sleep(Duration::from_millis(10)).await;
+                Ok::<_, Refused>(())
+            })
+        };
+        let imported = partner
+            .run(|| async {
+                for page in all((0..2).map(|_| page())).await {
+                    page.map_err(Passed)?;
+                }
+                Ok::<_, Passed>(())
+            })
+            .await;
+        assert!(
+            matches!(
+                imported,
+                Err(ResilienceError::Failed(Passed(ResilienceError::Refused {
+                    refusal: ResilienceRefusal::Full,
+                    ..
+                })))
+            ),
+            "{imported:?}"
+        );
+        assert_eq!(partner.breaker_state(), Some(BreakerState::Closed));
+        let counted = partner.breaker_stats().expect("a breaker");
+        assert_eq!((counted.outcomes, counted.failures), (0, 0));
+    }
+
+    /// A nested call that failed, then had its retry refused by its policy,
+    /// passes on a refusal given up, its call having been sent: the attempt
+    /// around it fails on what was sent.
+    #[tokio::test(start_paused = true)]
+    async fn an_attempt_passing_on_the_refused_retry_of_a_call_that_failed_still_fails() {
+        let partner = policy(ResilienceConfig {
+            retries: Some(1),
+            rate_limit: Some(1),
+            rate_window: Duration::from_secs(60),
+            breaker_window: Some(2),
+            breaker_failures: 1,
+            ..ResilienceConfig::default()
+        });
+        let sent = AtomicU32::new(0);
+        let passed = partner
+            .run(|| async {
+                let token = partner
+                    .run_idempotent(|| async {
+                        sent.fetch_add(1, Ordering::Relaxed);
+                        Err::<(), _>(Refused)
+                    })
+                    .await;
+                token.map_err(Passed)
+            })
+            .await;
+        assert!(
+            matches!(
+                passed,
+                Err(ResilienceError::Failed(Passed(ResilienceError::Refused {
+                    refusal: ResilienceRefusal::Limited { .. },
+                    ..
+                })))
+            ),
+            "{passed:?}"
+        );
+        assert_eq!(
+            sent.load(Ordering::Relaxed),
+            1,
+            "its retry refused, never sent"
+        );
+        assert!(
+            matches!(partner.breaker_state(), Some(BreakerState::Open { .. })),
+            "the failure the call was sent again past, the attempt's: {:?}",
+            partner.breaker_state()
+        );
+    }
+
+    /// A call of another policy that was sent, then had its retry refused,
+    /// passes on a refusal its dependency was sent: the attempt around it
+    /// fails on it, where one refused before any attempt counts nowhere.
+    #[tokio::test(start_paused = true)]
+    async fn another_policys_refusal_of_a_retry_once_sent_fails_the_attempt_around_it() {
+        let partner = policy(ResilienceConfig {
+            retries: Some(1),
+            rate_limit: Some(1),
+            rate_window: Duration::from_secs(60),
+            ..ResilienceConfig::default()
+        });
+        let outer = policy(ResilienceConfig {
+            breaker_window: Some(2),
+            breaker_failures: 1,
+            ..ResilienceConfig::default()
+        });
+        let sent = AtomicU32::new(0);
+        let passed = outer
+            .run(|| async {
+                partner
+                    .run_idempotent(|| async {
+                        sent.fetch_add(1, Ordering::Relaxed);
+                        Err::<(), _>(Refused)
+                    })
+                    .await
+                    .map_err(Passed)
+            })
+            .await;
+        assert!(
+            matches!(
+                passed,
+                Err(ResilienceError::Failed(Passed(ResilienceError::Refused {
+                    refusal: ResilienceRefusal::Limited { .. },
+                    ..
+                })))
+            ),
+            "{passed:?}"
+        );
+        assert_eq!(sent.load(Ordering::Relaxed), 1, "its retry refused");
+        assert!(
+            matches!(outer.breaker_state(), Some(BreakerState::Open { .. })),
+            "a retry refused once its call was sent fails the attempt: {:?}",
+            outer.breaker_state()
+        );
+    }
+
+    /// What an attempt passes on of a nested call it made: that call's error.
+    #[derive(Debug, thiserror::Error)]
+    #[error("a call it made failed")]
+    struct Relayed(#[source] ResilienceError<Passed>);
+
+    /// A nested call that failed, then was sent again into another policy's
+    /// refusal unsent, owes its failure to the attempt around it: the refusal
+    /// is no answer of the dependency, so that attempt fails on what was sent,
+    /// as the same call failing outside any attempt counts its failure.
+    #[tokio::test(start_paused = true)]
+    async fn an_attempt_whose_call_retried_into_another_policys_refusal_still_fails() {
+        let partner = policy(ResilienceConfig {
+            retries: Some(1),
+            breaker_window: Some(2),
+            breaker_failures: 1,
+            ..ResilienceConfig::default()
+        });
+        let other = policy(ResilienceConfig::default());
+        other
+            .open_breaker(Duration::from_secs(30))
+            .expect("a breaker");
+        let sent = AtomicU32::new(0);
+        let relayed = partner
+            .run(|| async {
+                partner
+                    .run_idempotent(|| async {
+                        if sent.fetch_add(1, Ordering::Relaxed) == 0 {
+                            return Err(Passed(ResilienceError::Failed(Refused)));
+                        }
+                        other
+                            .run(|| async { Ok::<_, Refused>(()) })
+                            .await
+                            .map_err(Passed)
+                    })
+                    .await
+                    .map_err(Relayed)
+            })
+            .await;
+        assert!(relayed.is_err(), "{relayed:?}");
+        assert_eq!(sent.load(Ordering::Relaxed), 2, "sent again, then refused");
+        assert!(
+            matches!(partner.breaker_state(), Some(BreakerState::Open { .. })),
+            "the failure the call was sent again past, the attempt's: {:?}",
+            partner.breaker_state()
+        );
     }
 
     /// A call sharing a probe's turn and refused before it is sent gives the
@@ -8053,7 +8306,8 @@ mod tests {
                 let declined = partner
                     .run_once::<Polled, _, Cancellable, _>(
                         None,
-                        judging(PhantomData::<Polled>, every, none, none),
+                        judging(PhantomData::<Polled>)
+                            .retry_if_retry_ok_if_record_if(every, none, none),
                         |_| async { Err(Refused) },
                     )
                     .await;

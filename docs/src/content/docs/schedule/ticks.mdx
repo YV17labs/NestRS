@@ -41,7 +41,9 @@ settles the tick without running it, and the next occurrence fires as usual.
 
 The scheduler gives a tick no retry, so a failure is reported, never acted on.
 A tick decorated `#[resilient(upstream, idempotent)]` has its policy attempt its
-call again within the one occurrence, before a failure is reported. A failure a filter
+call again within the one occurrence when the dependency [failed
+it](/fundamentals/failures-and-fallbacks/#what-counts-as-a-failure), before a
+failure is reported. A failure a filter
 answers with `tick.skip()`, or with a client's `Problem` (a `4xx`), is one the
 app expected: it is said at `warn` as `scheduled job failed; a layer answered
 it` rather than at `error`. A `503` — a filter's, or one the failure's chain
@@ -60,8 +62,9 @@ on `nest_rs::resilience`, and the failures that opened it the ticks' own. An ope
 the first occurrence after its open time is the probe. The line repeats on every
 occurrence for as long as the breaker stays open, so an alert on it fires once
 per occurrence through the dependency's outage. A tick that should answer for
-the dependency instead names a `fallback` on its `#[resilient]`: the occurrence
-is then reported `ok`, and `fallback_if` chooses which errors it answers for.
+the dependency instead names a `fallback` on its `#[resilient]`: an occurrence
+it answers for is then reported `ok`, and `fallback_if` chooses which errors it
+answers for ([a fallback](/fundamentals/failures-and-fallbacks/#a-fallback)).
 
 ## At shutdown
 

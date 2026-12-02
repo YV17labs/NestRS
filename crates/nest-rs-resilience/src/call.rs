@@ -8,6 +8,7 @@
 //! that closure makes. A debug build boxes both. A run moves neither once it
 //! holds it, and drops the closure as it answers.
 
+use std::cell::OnceCell;
 use std::error::Error;
 use std::future::Future;
 use std::marker::PhantomData;
@@ -19,8 +20,9 @@ use tokio_util::sync::{CancellationToken, DropGuard};
 use self::placed::{Placed, placed, placed_mut, unplaced};
 pub(crate) use self::placed::{PlacedFuture, placed_future, placed_future_mut};
 use crate::breaker::Failure;
+use crate::class;
 use crate::resilient::{Judge, ResilientAnswer};
-use crate::verdict::{Verdict, asked};
+use crate::verdict::Verdict;
 
 /// Past this size a release build boxes the closure of a call sent once:
 /// tokio's own threshold for a future it spawns in a release build, read off
@@ -130,6 +132,11 @@ pub(crate) trait Calling {
     /// What the answer kept failed on, for an answer judged a failure or
     /// sent again in error: read where it is told, never before.
     fn failure(&self) -> Option<Failure<'_>>;
+
+    /// Whether the answer kept is an `Err` whose class says nothing was sent
+    /// (`Reading::unsent`), no answer of the dependency, so it forgives no
+    /// failure an attempt before it owes: read where one is owed, never before.
+    fn unsent(&self) -> bool;
 
     /// The answer kept let go: its retry is decided, or a predicate judging
     /// it panicked.
@@ -455,6 +462,10 @@ pub(crate) trait Reads<R: ResilientAnswer> {
 
     /// What `answer` failed on, read where it is told.
     fn failure<'a>(&self, answer: &'a Result<R::Ok, R::Err>) -> Option<Failure<'a>>;
+
+    /// Whether `answer` is an `Err` whose class says nothing was sent
+    /// (`Reading::unsent`), read where a failure owed is weighed.
+    fn unsent(&self, answer: &Result<R::Ok, R::Err>) -> bool;
 }
 
 impl<R, J> Reads<R> for J
@@ -470,16 +481,25 @@ where
     fn failure<'a>(&self, answer: &'a Result<R::Ok, R::Err>) -> Option<Failure<'a>> {
         answer.as_ref().err().map(|error| Failure::Error(error))
     }
+
+    // The error's own problem is no link, so it marks no refusal: it is not asked.
+    fn unsent(&self, answer: &Result<R::Ok, R::Err>) -> bool {
+        answer
+            .as_ref()
+            .err()
+            .is_some_and(|error| class::read(error, None).unsent())
+    }
 }
 
 /// How one answer counts, on `judging`'s two axes: an `Ok` is a success,
 /// sent again when the run may send its call `again` and `judging` retries
 /// it; an `Err` is a failure when it records it and counts in neither
 /// direction otherwise, and is sent again when the run may and `judging`
-/// retries it, after the wait a [`Problem`](nest_rs_core::Problem) in its
-/// chain asks, whichever it counts for. A call sent once asks neither retry
-/// predicate. No chain is said here: what an `Err` failed on is read off the
-/// answer where it is told.
+/// retries it, after the wait it asks, whichever it counts for. A key left
+/// out reads the class the `Err` carries, which is read once, on an `Err`
+/// alone, with that wait ([`class::read`]). A call sent once asks neither
+/// retry predicate. No chain is said here: what an `Err` failed on is read
+/// off the answer where it is told.
 pub(crate) fn judged<R, J>(judging: &J, again: bool, answer: &Result<R::Ok, R::Err>) -> Verdict
 where
     R: ResilientAnswer,
@@ -491,13 +511,17 @@ where
         Ok(_) => return Verdict::Succeeded,
         Err(error) => error,
     };
-    match (judging.records(error), again && judging.retries(error)) {
+    let reading = OnceCell::new();
+    let read = || *reading.get_or_init(|| class::read(error, judging.own_problem(error)));
+    let records = judging.records(error, || read().fails());
+    let retries = again && judging.retries(error, || read().fails());
+    match (records, retries) {
         (true, true) => Verdict::Failed {
-            asked: asked(error),
+            asked: read().asked,
         },
         (true, false) => Verdict::Final,
         (false, true) => Verdict::IgnoredAgain {
-            asked: asked(error),
+            asked: read().asked,
         },
         (false, false) => Verdict::Ignored,
     }
@@ -574,6 +598,12 @@ where
             .and_then(|answer| self.judging.failure(answer))
     }
 
+    fn unsent(&self) -> bool {
+        self.answer
+            .as_ref()
+            .is_some_and(|answer| self.judging.unsent(answer))
+    }
+
     fn let_go(self: Pin<&mut Self>) {
         *self.project().answer = None;
     }
@@ -615,18 +645,23 @@ mod tests {
                      retry_ok_if: fn(&u32) -> bool,
                      record_if: fn(&Throttled) -> bool,
                      answer: &Result<u32, Throttled>| {
-            let judging = judging(PhantomData::<Quoted>, retry_if, retry_ok_if, record_if);
+            let judging = judging(PhantomData::<Quoted>).retry_if_retry_ok_if_record_if(
+                retry_if,
+                retry_ok_if,
+                record_if,
+            );
             judged::<Quoted, _>(&judging, true, answer)
         };
         let once = |record_if: fn(&Throttled) -> bool, answer: &Result<u32, Throttled>| {
-            let judging = judging(PhantomData::<Quoted>, every, none, record_if);
+            let judging = judging(PhantomData::<Quoted>)
+                .retry_if_retry_ok_if_record_if(every, none, record_if);
             judged::<Quoted, _>(&judging, false, answer)
         };
 
         assert_eq!(
             again(every, none, every, &err),
             Verdict::Failed { asked },
-            "by default an `Err` is a failure, sent again"
+            "an `Err` both take is a failure, sent again"
         );
         assert_eq!(
             again(none, none, every, &err),
@@ -646,7 +681,7 @@ mod tests {
         assert_eq!(
             again(every, none, every, &ok),
             Verdict::Succeeded,
-            "by default an `Ok` is the run's answer"
+            "an `Ok` `retry_ok_if` refuses is the run's answer"
         );
         assert_eq!(
             again(every, every, every, &ok),
@@ -671,5 +706,59 @@ mod tests {
         );
         assert_eq!(once(every, &ok), Verdict::Succeeded);
         assert_eq!(once(none, &ok), Verdict::Succeeded);
+    }
+
+    /// Keys left out read the class the `Err` carries, once, with its wait: a
+    /// status a retry may cure is a failure sent again after the wait asked,
+    /// any other the run's answer counted in neither direction, and an `Err`
+    /// saying none a failure. A key written still decides its axis alone.
+    #[test]
+    fn keys_left_out_read_the_class_an_err_carries() {
+        type Quoted = Answer<u32, Throttled>;
+
+        let asked = Some(Duration::from_secs(7));
+        let throttled = Err::<u32, _>(Throttled(
+            Problem::new(429, nest_rs_core::code::RATE_LIMITED).with_retry_after(7),
+        ));
+        let missing = Err::<u32, _>(Throttled(Problem::new(404, nest_rs_core::code::NOT_FOUND)));
+        let left_out = judging(PhantomData::<Quoted>);
+        assert_eq!(
+            judged::<Quoted, _>(&left_out, true, &throttled),
+            Verdict::Failed { asked }
+        );
+        assert_eq!(
+            judged::<Quoted, _>(&left_out, false, &throttled),
+            Verdict::Final
+        );
+        assert_eq!(
+            judged::<Quoted, _>(&left_out, true, &missing),
+            Verdict::Ignored
+        );
+        assert_eq!(
+            judged::<Quoted, _>(&left_out, false, &missing),
+            Verdict::Ignored
+        );
+
+        let recorded = judging(PhantomData::<Quoted>).record_if(every);
+        assert_eq!(
+            judged::<Quoted, _>(&recorded, true, &missing),
+            Verdict::Final,
+            "`record_if` takes the `404`, the retry still left out"
+        );
+        let retried = judging(PhantomData::<Quoted>).retry_if(every);
+        assert_eq!(
+            judged::<Quoted, _>(&retried, true, &missing),
+            Verdict::IgnoredAgain { asked: None },
+            "`retry_if` sends it again, the breaker's axis still left out"
+        );
+
+        #[derive(Debug, thiserror::Error)]
+        #[error("the upstream failed")]
+        struct Mute;
+        type Muted = Answer<u32, Mute>;
+        assert_eq!(
+            judged::<Muted, _>(&judging(PhantomData::<Muted>), true, &Err(Mute)),
+            Verdict::Failed { asked: None }
+        );
     }
 }

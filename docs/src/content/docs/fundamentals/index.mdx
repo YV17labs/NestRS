@@ -252,7 +252,8 @@ processors, MCP tools) are transport-specific and live in their own categories:
 - [Correlation](/fundamentals/correlation/) — the W3C trace every unit of
   work runs under, readable anywhere.
 - [Calling another service](/fundamentals/calling-another-service/) — the
-  trace carried onto your own reqwest client, each request a client span.
+  trace carried onto your own reqwest client, each request a client span, and
+  `ReqwestError`, the error a call fails with.
 - [Resilience](/fundamentals/resilience/) — a named policy around each call to
   a dependency: a timeout per attempt, retries when idempotent, and a `503`
   when it refuses.

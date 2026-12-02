@@ -1,22 +1,26 @@
-//! What the policy tells of a failure, wherever it puts one in a line: the
-//! error's chain, no URL in it past its origin and no status past its code.
-//! An HTTP client's error quotes the URL its request was sent to, whose
-//! userinfo, path and query hold what the caller sent — a password, an
-//! identifier, a token — and, of a status, the reason phrase the dependency
-//! wrote; the dependency's error rides the retry's line and the breaker's
-//! opening.
+//! [`told`] — a failure of a call to another service as a line tells it: its
+//! chain, no URL in it past its origin and no status past its code. An HTTP
+//! client's error quotes the URL its request was sent to, whose userinfo, path
+//! and query hold what the caller sent — a password, an identifier, a token —
+//! and, of a status, the reason phrase the dependency wrote; a middleware's or
+//! an app's own sentence may quote either, and whoever tells such a failure
+//! cuts it here.
 
 use std::borrow::Cow;
 use std::error::Error;
 
-use nest_rs_core::error_message;
+use crate::error_message;
 
-/// What the policy tells of `error`: its chain, as [`error_message`] says it,
-/// with every URL in it cut to its origin — its scheme, its host and a port of
-/// digits — whatever wrote the sentence: a client's error, with or without a
-/// `SafeLink` of its driver's linked in, or an app's error handing that
-/// sentence on as its own (`#[error(transparent)]`), which hides the client's
-/// error from the chain.
+/// What a line tells of `error`: its chain, as
+/// [`error_message`](fn@error_message) says it, with every URL in it cut to
+/// its origin — its scheme, its host and a port of digits — whatever wrote the
+/// sentence: a client's error, with or without a `SafeLink` of its driver's
+/// linked in, or an error handing that sentence on as its own
+/// (`#[error(transparent)]`), which hides the client's error from the chain.
+/// Every sentence the framework says of a failure of a call to another service
+/// is cut here: a resilience policy's lines, the cause a `ReqwestError` keeps,
+/// and what `nest-rs-reqwest`'s `SafeLink` says of a middleware's own failure
+/// inside reqwest-middleware's error.
 ///
 /// A URL is read wherever `://` is written, whatever precedes it, up to the
 /// next whitespace, control character, double quote or angle bracket. A
@@ -30,7 +34,12 @@ use nest_rs_core::error_message;
 /// - the authority ends at a `/`, `?` or `#`, or at the `\` a browser reads as
 ///   a `/`; an `@` after one is a userinfo's that holds it unencoded, or the
 ///   path's own: the host cannot be told from either, and the URL is told by
-///   its scheme alone;
+///   its scheme alone, as one whose IPv6 literal does not close;
+/// - a run that ends on an authority alone, with an `@` after it ahead of the
+///   next `/`, `?`, `#` or `\`, ends inside a userinfo holding what ended it
+///   unencoded — a password with a space in it, which a parser encodes: the URL
+///   goes on through that `@` and is told by its scheme alone, and so is one a
+///   sentence goes on from to an address of mail, the words between cut too;
 /// - no byte of the path, the query or the fragment is told, nor a port that
 ///   is no number.
 ///
@@ -39,23 +48,29 @@ use nest_rs_core::error_message;
 /// A status reqwest's own sentence says, where an error hands that sentence
 /// on and no `SafeLink` reads it, is told by its class and its code, and the
 /// chain no further: reqwest writes after the code the reason phrase the
-/// dependency answered with, which can end anywhere.
+/// dependency answered with, which can end anywhere. The phrase its `Debug`
+/// quotes — a sentence formatting reqwest's error with `{:?}` — is hyper's
+/// `ReasonPhrase` holding a byte string, whose escapes say where it ends: it is
+/// told `ReasonPhrase(..)`, and the chain after it as it is, but for one that
+/// does not close, where the chain ends.
 ///
-/// Not caught: a URL holding a whitespace, a control character, a double
-/// quote or an angle bracket unencoded — it is read as ending there, so a
-/// userinfo holding one is told as a host before it and as the sentence's
-/// after it; an address with no `://` — a URI with no authority (`mailto:`),
-/// a reference with no scheme (`//host/path`), a bare `user@host`, a path or a
-/// query quoted alone; and a value an error quotes that is no URL and no
-/// status's phrase — what a cause beneath a sentence handed on says of its
-/// own, which only an error naming its client's as its source — bare, behind
-/// an `Arc` or a `Box`, or inside the I/O error a reader over a body makes of
-/// it — leaves to that client's `SafeLink`. This covers the lines this crate
-/// files; the line an edge files for an error an app returns is
-/// `nest-rs-core`'s to say.
-pub(crate) fn told(error: &(dyn Error + 'static)) -> String {
+/// Not caught: a path, a query or a fragment holding a whitespace, a control
+/// character, a double quote or an angle bracket unencoded — read as ending
+/// there, what follows it said as the sentence's — and a userinfo holding one
+/// beside a `/`, `?`, `#` or `\`, which no parser reads as a URL's; an
+/// address with no `://` — a URI with no authority (`mailto:`), a reference
+/// with no scheme (`//host/path`), a bare `user@host`, a path or a query quoted
+/// alone, a URL written in parts — `url::Url`'s `Debug`, which a request's
+/// `{:?}` prints beside its headers; and a value an error quotes that is no URL
+/// and no status's phrase — what a cause beneath a sentence handed on says of
+/// its own, which only an error naming its client's as its source — bare,
+/// behind an `Arc` or a `Box`, or inside the I/O error a reader over a body
+/// makes of it — leaves to that client's `SafeLink`. The line an edge files for
+/// an error an app returns is [`error_message`](fn@error_message)'s to say.
+pub fn told(error: &(dyn Error + 'static)) -> String {
     let chain = error_message(error);
     let chain = ended_at_a_status(&chain).unwrap_or(chain);
+    let chain = phrases_cut(&chain).unwrap_or(chain);
     match origins(&chain) {
         Cow::Borrowed(_) => chain,
         Cow::Owned(cut) => cut,
@@ -92,13 +107,74 @@ fn ended_at_a_status(text: &str) -> Option<String> {
     None
 }
 
+/// What reqwest's `Debug` of a status writes before the reason phrase the
+/// dependency answered with: hyper's type, holding its bytes.
+const PHRASE_QUOTED: &str = "ReasonPhrase(";
+
+/// `text`, each reason phrase reqwest's `Debug` quotes in it told
+/// `ReasonPhrase(..)` — `None` where none is. One that does not close as a byte
+/// string ends the text there: nothing after it can be told from the phrase.
+fn phrases_cut(text: &str) -> Option<String> {
+    let mut cut = String::new();
+    // Up to `kept`, `text` is in `cut` as it is told.
+    let mut kept = 0;
+    while let Some(found) = text[kept..].find(PHRASE_QUOTED) {
+        let opened = kept + found + PHRASE_QUOTED.len();
+        cut.push_str(&text[kept..opened]);
+        cut.push_str("..)");
+        let Some(quoted) = closed_phrase(&text[opened..]) else {
+            return Some(cut);
+        };
+        kept = opened + quoted;
+    }
+    if kept == 0 {
+        return None;
+    }
+    cut.push_str(&text[kept..]);
+    Some(cut)
+}
+
+/// The length, at the start of `rest`, of a byte string and the parenthesis
+/// closing it — `b"…")`, with the whitespace and the comma `{:#?}` writes
+/// around it, or the `..)` a cut already wrote, so a sentence told twice says
+/// the same — or `None` where `rest` opens no byte string that closes.
+fn closed_phrase(rest: &str) -> Option<usize> {
+    if rest.starts_with("..)") {
+        return Some(3);
+    }
+    let bytes = rest.as_bytes();
+    let spaces = |at: usize| {
+        at + bytes[at..]
+            .iter()
+            .take_while(|byte| byte.is_ascii_whitespace())
+            .count()
+    };
+    let mut at = spaces(0);
+    if !rest[at..].starts_with("b\"") {
+        return None;
+    }
+    at += 2;
+    loop {
+        match bytes.get(at)? {
+            b'\\' => at += 2,
+            b'"' => break,
+            _ => at += 1,
+        }
+    }
+    at = spaces(at + 1);
+    if bytes.get(at) == Some(&b',') {
+        at = spaces(at + 1);
+    }
+    (bytes.get(at) == Some(&b')')).then_some(at + 1)
+}
+
 /// Where RFC 3986 writes a URL's authority: after its scheme.
 const AUTHORITY_FOLLOWS: &str = "://";
 
 /// What may end a sentence, or a clause of it, after a URL.
 const PUNCTUATION: [char; 6] = ['.', ',', ';', ':', '!', '?'];
 
-/// `text`, each URL in it cut to its origin.
+/// `text`, each URL in it cut to its origin, as [`told`] reads one.
 fn origins(text: &str) -> Cow<'_, str> {
     let mut cut = String::new();
     // Up to `kept`, `text` is in `cut` as it is told.
@@ -107,8 +183,13 @@ fn origins(text: &str) -> Cow<'_, str> {
     while let Some(found) = text[from..].find(AUTHORITY_FOLLOWS) {
         let after = from + found + AUTHORITY_FOLLOWS.len();
         let rest = &text[after..];
-        let url = unclosed(&rest[..rest.find(ends_a_url).unwrap_or(rest.len())]);
-        let origin = host_and_port(url);
+        let (url, origin) = match through_a_userinfo(rest) {
+            Some(url) => (url, ""),
+            None => {
+                let url = unclosed(&rest[..rest.find(ends_a_url).unwrap_or(rest.len())]);
+                (url, host_and_port(url))
+            }
+        };
         from = after + url.len();
         if origin.len() < url.len() {
             cut.push_str(&text[kept..after]);
@@ -133,6 +214,27 @@ fn authority_end(url: &str) -> Option<usize> {
 /// Whether no URL holds `character` unencoded, in any of its parts.
 fn ends_a_url(character: char) -> bool {
     character.is_whitespace() || character.is_control() || matches!(character, '"' | '<' | '>')
+}
+
+/// The URL `rest` starts with where what ends its run is a userinfo's, held
+/// unencoded as a password may hold a space, which a parser encodes: the run up
+/// to it an authority alone, and an `@` following before the next `/`, `?`,
+/// `#` or `\`. The URL goes on through the last such `@`, the host after it and
+/// what follows up to the next character ending a run, and is told by its
+/// scheme alone, the host being no more told apart from a sentence's words
+/// going on to an address of mail. `None` where the run is the whole URL.
+fn through_a_userinfo(rest: &str) -> Option<&str> {
+    let run = rest.find(ends_a_url)?;
+    if authority_end(&rest[..run]).is_some() {
+        return None;
+    }
+    let past = &rest[run..];
+    let at = run + past[..authority_end(past).unwrap_or(past.len())].rfind('@')?;
+    let host = at + 1;
+    let ends = rest[host..]
+        .find(ends_a_url)
+        .map_or(rest.len(), |ends| host + ends);
+    Some(unclosed(&rest[..ends]))
 }
 
 /// `run` without what the sentence around it closes it with: a bracket or a
@@ -219,10 +321,13 @@ fn host_and_port(url: &str) -> &str {
         .rsplit_once('@')
         .map_or(authority, |(_userinfo, host_and_port)| host_and_port);
     let host_ends = match host_and_port.strip_prefix('[') {
-        Some(literal) => literal.find(']').map(|closing| closing + 2),
-        None => host_and_port.find(':'),
-    }
-    .unwrap_or(host_and_port.len());
+        // A literal that does not close tells no host apart from a port: the scheme alone.
+        Some(literal) => match literal.find(']') {
+            Some(closing) => closing + 2,
+            None => return "",
+        },
+        None => host_and_port.find(':').unwrap_or(host_and_port.len()),
+    };
     let (host, port) = host_and_port.split_at(host_ends);
     let numbered = port
         .strip_prefix(':')
@@ -241,6 +346,98 @@ mod tests {
     #[derive(Debug, thiserror::Error)]
     #[error("{0}")]
     struct Said(&'static str, #[source] Option<Box<Said>>);
+
+    /// A reason phrase reqwest's `Debug` quotes — a sentence formatting a
+    /// status error with `{:?}` or `{:#?}` — is told `ReasonPhrase(..)`, an
+    /// escaped quote and a parenthesis in it included, and the chain after it
+    /// as it is; one that does not close ends the chain there.
+    #[test]
+    fn a_reason_phrase_reqwests_debug_quotes_is_told_without_its_bytes() {
+        let compact = Said(
+            r#"token fetch failed: reqwest::Error { kind: Status(401, Some(ReasonPhrase(b"ada@example.com \"locked\" (2)"))), url: "https://idp.example/token?id=s3cr3t" }"#,
+            Some(Box::new(Said("the partner", None))),
+        );
+        assert_eq!(
+            told(&compact),
+            r#"token fetch failed: reqwest::Error { kind: Status(401, Some(ReasonPhrase(..))), url: "https://idp.example" }: the partner"#
+        );
+        let pretty = Said(
+            "kind: Status(\n    401,\n    Some(\n        ReasonPhrase(\n            b\"ada locked\",\n        ),\n    ),\n)",
+            None,
+        );
+        assert_eq!(
+            told(&pretty),
+            "kind: Status(\n    401,\n    Some(\n        ReasonPhrase(..),\n    ),\n)"
+        );
+        let open = Said("kind: Status(401, Some(ReasonPhrase(b\"ada locked", None);
+        assert_eq!(told(&open), "kind: Status(401, Some(ReasonPhrase(..)");
+        let once = told(&compact);
+        let again = Said(Box::leak(once.clone().into_boxed_str()), None);
+        assert_eq!(told(&again), once, "a sentence told twice says the same");
+    }
+
+    #[test]
+    fn every_link_of_a_chain_is_told_with_its_urls_cut() {
+        let chain = Said(
+            "the tracker could not be reached",
+            Some(Box::new(Said(
+                "error sending request for url (https://tracker.example/parcels/s3cr3t)",
+                Some(Box::new(Said(
+                    "redirected to https://user:s3cr3t@login.example/?next=s3cr3t",
+                    None,
+                ))),
+            ))),
+        );
+        assert_eq!(
+            told(&chain),
+            "the tracker could not be reached: error sending request for url \
+             (https://tracker.example): redirected to https://login.example"
+        );
+        assert_eq!(
+            told(&Said("the ledger refused the entry", None)),
+            "the ledger refused the entry"
+        );
+    }
+
+    #[test]
+    fn a_status_reqwests_own_sentence_says_is_told_by_its_code_and_nothing_after_it() {
+        for (text, told) in [
+            (
+                "HTTP status server error (503 shard db-7 refused token=s3cr3t) for url \
+                 (https://host/parcels/s3cr3t)",
+                "HTTP status server error (503)",
+            ),
+            (
+                "the tracker failed: HTTP status client error (404 no parcel (s3cr3t) here)",
+                "the tracker failed: HTTP status client error (404)",
+            ),
+            (
+                "HTTP status server error (502): then HTTP status server error (503 s3cr3t)",
+                "HTTP status server error (502): then HTTP status server error (503)",
+            ),
+        ] {
+            assert_eq!(ended_at_a_status(text).as_deref(), Some(told), "{text}");
+        }
+        for as_said in [
+            "the tracker failed: HTTP status server error (503)",
+            "HTTP status server error (503): see https://host/parcels",
+            "HTTP status server error (unknown s3cr3t)",
+            "HTTP status server error (",
+            "HTTP status of the tracker: client error",
+            "HTTP status ",
+        ] {
+            assert_eq!(ended_at_a_status(as_said), None, "{as_said}");
+        }
+        assert_eq!(
+            told(&Said(
+                "token refused: HTTP status client error (401 user ada@example.com locked) for \
+                 url (https://idp.example/token?client_secret=s3cr3t)",
+                None,
+            )),
+            "token refused: HTTP status client error (401)",
+            "the phrase cut first, the chain no further"
+        );
+    }
 
     #[test]
     fn a_url_is_cut_to_its_scheme_host_and_port_wherever_the_sentence_holds_it() {
@@ -365,6 +562,10 @@ mod tests {
                 "for url (https://[::1]): refused",
             ),
             ("https://[::1]:s3cr3t/x", "https://[::1]"),
+            (
+                "connect to https://[::1:s3cr3t/x failed",
+                "connect to https:// failed",
+            ),
         ] {
             assert_eq!(origins(text), told);
         }
@@ -491,19 +692,97 @@ mod tests {
         }
     }
 
-    /// The limit `told` names: a URL is read as ending at a whitespace, a
-    /// double quote or an angle bracket, so a userinfo holding one unencoded
-    /// is told as a host before it and left as the sentence's after it.
+    /// A userinfo holding a whitespace, a double quote or an angle bracket
+    /// unencoded — a password a parser encodes — is read on to the `@` ahead
+    /// of the authority's end, and the URL told by its scheme alone, as is one
+    /// a sentence goes on from to an address of mail.
     #[test]
-    fn a_userinfo_holding_what_ends_a_url_is_read_as_ending_there() {
+    fn a_userinfo_holding_what_ends_a_run_is_read_on_to_its_at() {
         for (text, told) in [
             (
                 "postgres://ledger:s3 cr3t@db.internal/ledger refused",
-                "postgres://ledger cr3t@db.internal/ledger refused",
+                "postgres:// refused",
             ),
             (
+                "postgres://ledger:correct horse s3cr3t@db/ledger?sslmode=require refused",
+                "postgres:// refused",
+            ),
+            (
+                "token refresh against https://svc:pa ss@idp.example/token?client_secret=s3cr3t failed",
+                "token refresh against https:// failed",
+            ),
+            ("https://Ada Lovelace:s3cr3t@host/x", "https://"),
+            ("https:// ledger:s3cr3t@host", "https://"),
+            (
                 "invalid URL \"https://ledger:s3\"cr3t@host/x\"",
-                "invalid URL \"https://ledger\"cr3t@host/x\"",
+                "invalid URL \"https://\"",
+            ),
+            ("see <https://ledger:s3<cr3t@host>.", "see <https://>."),
+            ("(https://ledger:s3 cr3t@host:8443).", "(https://)."),
+            (
+                "request to https://api.example failed; ask ledger@corp.example for help",
+                "request to https:// for help",
+            ),
+        ] {
+            assert_eq!(origins(text), told);
+            for kept in ["ledger", "s3", "cr3t", "horse", "Lovelace", "pa", "ss"] {
+                assert!(!origins(text).contains(kept), "`{kept}` of {text}");
+            }
+        }
+        for (text, told) in [
+            (
+                "https://host/x failed; ask ledger@corp.example",
+                "https://host failed; ask ledger@corp.example",
+            ),
+            (
+                "from https://a.example to https://b.example",
+                "from https://a.example to https://b.example",
+            ),
+            (
+                "https://a.example and https://ledger@b.example/x",
+                "https://a.example and https://b.example",
+            ),
+        ] {
+            assert_eq!(
+                origins(text),
+                told,
+                "an `@` past an authority's end, or none"
+            );
+        }
+    }
+
+    /// Every userinfo of a few characters — a name, digits, the `:` and `@` it
+    /// may hold and what ends a run that a parser encodes in it — before a host
+    /// and a port: none of its letters and none of its digits is told.
+    #[test]
+    fn no_userinfo_tells_a_byte_of_itself_whatever_ends_a_run_in_it() {
+        for userinfo in strings(&['U', '7', ':', '@', ' ', '"', '<', '>'], 4) {
+            for rest in ["", "/p", ":5432/p?q#f"] {
+                let text = format!("refused x://{userinfo}@h{rest} twice");
+                let told = origins(&text);
+                assert!(!told.contains(['U', '7']), "{text} is told {told}");
+                assert!(
+                    told.starts_with("refused x://") && told.ends_with(" twice"),
+                    "{text} is told {told}"
+                );
+            }
+        }
+    }
+
+    /// The limit `told` names: a path, a query or a fragment holding a
+    /// whitespace, a double quote or an angle bracket unencoded is read as
+    /// ending there, what follows said as the sentence's, and so is a userinfo
+    /// holding one beside a `/`, which no parser reads as a URL's.
+    #[test]
+    fn a_path_holding_what_ends_a_run_is_read_as_ending_there() {
+        for (text, told) in [
+            (
+                "could not fetch https://host/my s3cr3t?token=s3cr3t",
+                "could not fetch https://host s3cr3t?token=s3cr3t",
+            ),
+            (
+                "postgres://ledger:s3/cr3t pw@db/ledger refused",
+                "postgres://ledger pw@db/ledger refused",
             ),
         ] {
             assert_eq!(origins(text), told);
@@ -569,6 +848,16 @@ mod tests {
                 format!("x://a/{}", of("@")),
                 Some("x://".to_owned()),
             ),
+            (
+                "userinfos holding what ends a run",
+                of("x://a @b "),
+                Some("x:// ".repeat(MEGABYTE / "x://a @b ".len())),
+            ),
+            (
+                "what ends a run before one userinfo mark",
+                format!("x://a{}@b", of(" ")),
+                Some("x://".to_owned()),
+            ),
             ("one run", format!("x://{}", of("a")), None),
             (
                 "one scheme",
@@ -591,208 +880,5 @@ mod tests {
                 .expect("a megabyte is cut in one pass");
             assert!(as_told, "{shape}");
         }
-    }
-
-    #[test]
-    fn every_link_of_a_chain_is_told_with_its_urls_cut() {
-        let chain = Said(
-            "the tracker could not be reached",
-            Some(Box::new(Said(
-                "error sending request for url (https://tracker.example/parcels/s3cr3t)",
-                Some(Box::new(Said(
-                    "redirected to https://user:s3cr3t@login.example/?next=s3cr3t",
-                    None,
-                ))),
-            ))),
-        );
-        assert_eq!(
-            told(&chain),
-            "the tracker could not be reached: error sending request for url \
-             (https://tracker.example): redirected to https://login.example"
-        );
-        assert_eq!(
-            told(&Said("the ledger refused the entry", None)),
-            "the ledger refused the entry"
-        );
-    }
-
-    /// An error handing on the sentence of the one it holds, and that one's
-    /// cause: the error it holds is no link of its chain, so no `SafeLink`
-    /// reads it.
-    #[derive(Debug, thiserror::Error)]
-    #[error(transparent)]
-    struct HandedOn(#[from] reqwest::Error);
-
-    /// reqwest's own error, refused before it is sent: nothing listens, and
-    /// nothing is asked of the network.
-    async fn unsent() -> reqwest::Error {
-        reqwest::Client::new()
-            .get(format!("ftp://files.example/{SENT}?token={SENT}"))
-            .send()
-            .await
-            .expect_err("no HTTP scheme")
-    }
-
-    #[test]
-    fn a_status_reqwests_own_sentence_says_is_told_by_its_code_and_nothing_after_it() {
-        for (text, told) in [
-            (
-                "HTTP status server error (503 shard db-7 refused token=s3cr3t) for url \
-                 (https://host/parcels/s3cr3t)",
-                "HTTP status server error (503)",
-            ),
-            (
-                "the tracker failed: HTTP status client error (404 no parcel (s3cr3t) here)",
-                "the tracker failed: HTTP status client error (404)",
-            ),
-            (
-                "HTTP status server error (502): then HTTP status server error (503 s3cr3t)",
-                "HTTP status server error (502): then HTTP status server error (503)",
-            ),
-        ] {
-            assert_eq!(ended_at_a_status(text).as_deref(), Some(told), "{text}");
-        }
-        for as_said in [
-            "the tracker failed: HTTP status server error (503)",
-            "HTTP status server error (503): see https://host/parcels",
-            "HTTP status server error (unknown s3cr3t)",
-            "HTTP status server error (",
-            "HTTP status of the tracker: client error",
-            "HTTP status ",
-        ] {
-            assert_eq!(ended_at_a_status(as_said), None, "{as_said}");
-        }
-    }
-
-    /// An error naming reqwest's as its source, under a sentence of its own.
-    #[derive(Debug, thiserror::Error)]
-    #[error("the tracker failed")]
-    struct Named(#[source] reqwest::Error);
-
-    /// What a peer answering `503` makes of `error_for_status`: reqwest's
-    /// error for a status, whose sentence quotes the phrase the peer wrote.
-    async fn answered_503() -> reqwest::Error {
-        use nest_rs_testing::{HttpsPeer, PeerAnswer, TestAuthority};
-
-        let authority = TestAuthority::new();
-        let peer =
-            HttpsPeer::answering(&authority.server(&["127.0.0.1"]), [PeerAnswer::status(503)])
-                .await;
-        let trusted =
-            reqwest::Certificate::from_pem(authority.pem().as_bytes()).expect("the authority");
-        let error = reqwest::Client::builder()
-            .tls_certs_only([trusted])
-            .build()
-            .expect("a client")
-            .get(peer.url(&format!("/parcels/{SENT}")))
-            .send()
-            .await
-            .expect("the peer answers")
-            .error_for_status()
-            .expect_err("a 503");
-        assert!(
-            error.to_string().contains("(503 Answer)"),
-            "reqwest's own sentence quotes the peer's phrase: {error}"
-        );
-        error
-    }
-
-    /// The phrase after a status's code is the dependency's own words: no
-    /// line tells it, whether the error names reqwest's as its source, which
-    /// its `SafeLink` then says, or hands its sentence on, which hides it.
-    #[tokio::test]
-    async fn a_status_error_is_told_by_its_code_never_the_phrase_its_dependency_wrote() {
-        assert_eq!(
-            told(&Named(answered_503().await)),
-            "the tracker failed: HTTP status server error (503)"
-        );
-        assert_eq!(
-            told(&HandedOn(answered_503().await)),
-            "HTTP status server error (503)"
-        );
-        assert_eq!(
-            told(&HandedOn(answered_503().await.without_url())),
-            "HTTP status server error (503)"
-        );
-    }
-
-    /// An error naming reqwest's as its source behind the pointer sharing it,
-    /// which is the link it hands out.
-    #[derive(Debug, thiserror::Error)]
-    #[error("the tracker failed")]
-    struct Shared(#[source] std::sync::Arc<reqwest::Error>);
-
-    /// An error holding the I/O error a reader over a body's stream makes of
-    /// reqwest's.
-    #[derive(Debug, thiserror::Error)]
-    #[error("the download failed")]
-    struct Unread(#[from] std::io::Error);
-
-    /// reqwest's error for a peer presenting another name's certificate,
-    /// whose cause is rustls's, naming the certificate's own names.
-    async fn another_names() -> reqwest::Error {
-        use nest_rs_testing::{HttpsPeer, PeerAnswer, TestAuthority};
-
-        let authority = TestAuthority::new();
-        let peer = HttpsPeer::answering(
-            &authority.server(&["ledger.internal"]),
-            [PeerAnswer::status(200)],
-        )
-        .await;
-        let trusted =
-            reqwest::Certificate::from_pem(authority.pem().as_bytes()).expect("the authority");
-        let error = reqwest::Client::builder()
-            .tls_certs_only([trusted])
-            .build()
-            .expect("a client")
-            .get(peer.url(&format!("/parcels/{SENT}?token={SENT}")))
-            .send()
-            .await
-            .expect_err("not this host's certificate");
-        assert!(
-            format!("{error:?}").contains("ledger.internal"),
-            "its cause names the certificate's names: {error:?}"
-        );
-        error
-    }
-
-    /// reqwest's error held behind a pointer, or inside an I/O error, is the
-    /// link an error naming it hands out: told as one named bare, its causes
-    /// by what their types tell, never rustls's quote of a certificate.
-    #[tokio::test]
-    async fn a_reqwest_error_held_behind_a_pointer_is_told_as_one_named_bare() {
-        const CAUSE: &str =
-            "error sending request: invalid peer certificate: certificate not valid for name";
-        assert_eq!(
-            told(&Named(another_names().await)),
-            format!("the tracker failed: {CAUSE}")
-        );
-        assert_eq!(
-            told(&Shared(std::sync::Arc::new(another_names().await))),
-            format!("the tracker failed: {CAUSE}")
-        );
-        assert_eq!(
-            told(&Unread(std::io::Error::other(another_names().await))),
-            format!("the download failed: {CAUSE}")
-        );
-        assert_eq!(
-            told(&Shared(std::sync::Arc::new(answered_503().await))),
-            "the tracker failed: HTTP status server error (503)"
-        );
-    }
-
-    #[tokio::test]
-    async fn an_error_handing_reqwests_sentence_on_is_told_without_its_path_and_query() {
-        let handed_on = HandedOn(unsent().await);
-        assert!(
-            error_message(&handed_on).contains(SENT),
-            "the chain quotes the URL: {}",
-            error_message(&handed_on)
-        );
-
-        assert_eq!(
-            told(&handed_on),
-            "builder error for url (ftp://files.example): URL scheme is not allowed"
-        );
     }
 }

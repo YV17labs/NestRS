@@ -156,7 +156,8 @@ pub mod opentelemetry {
     pub use nest_rs_opentelemetry::*;
 }
 
-/// W3C Trace Context and client telemetry on the reqwest client an app builds.
+/// W3C Trace Context and client telemetry on the reqwest client an app builds,
+/// and `ReqwestError`, the error a call made with it fails with.
 #[cfg(feature = "reqwest")]
 pub mod reqwest {
     #[doc(no_inline)]

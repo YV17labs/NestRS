@@ -26,7 +26,7 @@ the failures of every caller. ([Resilience](https://nestrs.dev/fundamentals/resi
 
 - **`#[resilient]` runs the method making the call under its policy**, with no
   closure to write: `#[resilient(carrier)]` sends the call once,
-  `#[resilient(carrier, idempotent)]` again after an `Err` or a timeout. It
+  `#[resilient(carrier, idempotent)]` again after a failure or a timeout. It
   takes nine keys after the field — `idempotent`, `timeout` and `retries` (a
   method pins its own, `retries` beside `idempotent`), `retry_if`,
   `retry_ok_if`, `record_if`, `fallback`, `fallback_if` and `cancel`, each
@@ -112,9 +112,20 @@ the failures of every caller. ([Resilience](https://nestrs.dev/fundamentals/resi
   future is large is still told, at its own `.await`. A run lets its closure and its attempt's timer go as it answers.
   `nest_rs::prelude` brings it beside the `resilience` feature, and `run` and
   `run_idempotent` stay for a call that is not a whole method.
-- **Classifying an answer, key by key.** By default every `Err` is the
-  dependency failing: counted in the breaker and, under `idempotent`, sent
-  again. `retry_if = F` (`Fn(&E) -> bool`) says which `Err` is sent again, an
+- **An `Err` is read by the class it carries**, a key left out reading it:
+  nearest first, its own `ToProblem`, a `Problem` in its chain, then, under the
+  `reqwest` feature, a reqwest error's status. One of the statuses a retry may
+  cure — `408`, `429`, `500`, `502`, `503`, `504`, and what RFC 9110 has a
+  client read as a server's error — is a failure, sent again under
+  `idempotent` after the wait asked; any other status is the dependency's
+  answer, counted nowhere and sent once, so a burst of requests for missing
+  pages opens no breaker. Another policy's refusal unsent and a header `http`
+  refused sent the dependency nothing and count nowhere either, so a client's
+  input reaching a header opens no breaker; an `Err` saying no class stays a
+  failure, and nothing is read on a call that answers. The rule whole:
+  [what counts as a failure](https://nestrs.dev/fundamentals/failures-and-fallbacks/#what-counts-as-a-failure).
+- **Classifying an answer, key by key.** A key written decides its axis alone,
+  whatever the class. `retry_if = F` (`Fn(&E) -> bool`) says which `Err` is sent again, an
   `Err` it refuses ending the run, and `retry_ok_if = F` (`Fn(&T) -> bool`)
   which `Ok` is — a dependency answering "not ready yet" as a success — the
   last `Ok` answering once the retries are spent, both beside `idempotent`
@@ -129,9 +140,10 @@ the failures of every caller. ([Resilience](https://nestrs.dev/fundamentals/resi
   `idempotent` method as its retries allow, but for [a call inside an attempt
   of its own policy](https://nestrs.dev/fundamentals/failures-and-fallbacks/#a-call-inside-an-attempt-of-its-own-policy) that may still be sent again. A predicate is a function's path or a closure,
   reading `self` and the arguments by reference. A `retry_if`, `retry_ok_if`
-  or `record_if` that panics fails its attempt as a panic in the body does; a
-  `fallback_if` or a fallback that panics, asked once the run is over, unwinds
-  from the method and fails nothing more. A method declaring `idempotent`, a
+  or `record_if` that panics fails its attempt as a panic in the body does, and
+  so does the error's own `ToProblem` read for a class or a wait; a
+  `fallback_if`, the class read in its place, or a fallback that panics, asked
+  once the run is over, unwinds from the method and fails nothing more. A method declaring `idempotent`, a
   `fallback` or a `record_if` naming an argument — read by its tokens, a
   macro's arguments and a format string's captures included — lends its
   arguments to each attempt, so its future is `Send` only where each argument
@@ -151,12 +163,21 @@ the failures of every caller. ([Resilience](https://nestrs.dev/fundamentals/resi
   counts in the breaker only in the phase its attempt was let through in: one sent before
   the breaker opened counts nowhere once it has closed again, by its probes or
   by `close_breaker()`.
-- **An inner policy's refusal is an `Err` like any other.** One (`Open`, `Full`,
-  `Limited`, or the `TimedOut` of its own bound) carried by the `Err` of an enclosing
-  decorated method is counted as a failure, and sent again by an `idempotent` one —
-  after the whole `Retry-After` an `Open` or a `Limited` carries, and not at all past
-  `BACKOFF_CEILING_MS` — unless its `record_if` and `retry_if` refuse it, with a
-  `matches!` on the error's own variant holding the `ResilienceError`. An attempt the enclosing policy's timeout cuts counts
+- **An inner policy's refusal unsent is no failure of the policy around it.**
+  One (`Open`, `Full`, `Limited`) of a run that sent its call nothing, carried
+  by the `Err` of an enclosing decorated method, sent that method's dependency
+  nothing ([what counts as a failure](https://nestrs.dev/fundamentals/failures-and-fallbacks/#what-counts-as-a-failure)):
+  with its keys left out it is
+  counted in neither direction and sent once, whatever `Retry-After` it holds,
+  its fallback still answering and its client still answered its `503` and its
+  wait; keys taking it send it again after the first `Retry-After` said, its
+  error's own before the refusal's, and not at all past `BACKOFF_CEILING_MS`. The `TimedOut` of the inner policy's own bound
+  stays a failure, sent again. A refusal of the same policy passed on counts
+  nowhere too — a probe passing on the `Open` a call it made met beside it hands
+  its turn on — but a nested call whose failure was sent again, then refused
+  or answered by an `Err` that sent nothing, still fails its attempt
+  ([a call inside an attempt of its own policy](https://nestrs.dev/fundamentals/failures-and-fallbacks/#a-call-inside-an-attempt-of-its-own-policy)).
+  An attempt the enclosing policy's timeout cuts counts
   as a timeout in its own breaker, which so times its dependency out at its tightest
   caller's bound. A call made inside an attempt of its own policy — a decorated
   method calling another of its policy, directly or through a call under another,
@@ -170,11 +191,14 @@ the failures of every caller. ([Resilience](https://nestrs.dev/fundamentals/resi
 - **A fallback answers in place of the error a run ends on.**
   `fallback = method` names an `async fn` of `Self`, handed the decorated
   method's arguments, in order, then the error by value
-  (`ResilienceError<E>`), and answering what the method answers; the call's own
-  error from its last attempt and the policy's refusals — a timeout, an open
-  breaker, a full bulkhead, a reached rate limit — each reach it unless
-  `fallback_if = F` (`Fn(&ResilienceError<E>) -> bool`) refuses them, an error
-  it refuses being the method's answer, as is an `Err` the fallback answers. It
+  (`ResilienceError<E>`), and answering what the method answers. The policy's
+  refusals — a timeout, an open breaker, a full bulkhead, a reached rate limit —
+  and the call's own error from its last attempt reach it, the latter as its
+  [class says](https://nestrs.dev/fundamentals/failures-and-fallbacks/#what-counts-as-a-failure);
+  `fallback_if = F`
+  (`Fn(&ResilienceError<E>) -> bool`) written decides
+  which reach it alone. An error kept from it is the method's answer, as is an
+  `Err` the fallback answers. It
   runs once the run is over, under no policy — no timeout, no retry, counted
   in no breaker — and on an edge has no time past its unit's deadline: one that waits
   is cut with it; where the attempt given up at that deadline had sent a statement in
@@ -224,11 +248,11 @@ the failures of every caller. ([Resilience](https://nestrs.dev/fundamentals/resi
   zero for a `_SECS` one, under a second included; the two waits are an
   `Option<Duration>`, `None` for none.
 - **A call is attempted again only where the caller declares it idempotent**:
-  `run` sends it once, `run_idempotent` again after an `Err` or a timeout, up to
-  `RETRIES`, never inferred from a method's name. Every `Err` counts as the
-  dependency failing unless the method says otherwise (`record_if`,
-  `retry_if`); an answer the dependency gave belongs in the call's `Ok`, or in
-  an `Err` its `record_if` refuses.
+  `run` sends it once, `run_idempotent` again after a failure or a timeout, up
+  to `RETRIES`, never inferred from a method's name. An `Err` is a failure as
+  its class says, unless the method says otherwise (`record_if`, `retry_if`);
+  an answer the dependency gave is a status no retry cures, or the call's
+  `Ok`.
 - **A circuit breaker** counts the latest `BREAKER_WINDOW` attempts, opens once
   `BREAKER_FAILURES` of them failed — ten of twenty by default, so a failure
   rate of 50 % after ten calls is `BREAKER_FAILURES=5` — refuses every call
@@ -336,9 +360,17 @@ the failures of every caller. ([Resilience](https://nestrs.dev/fundamentals/resi
 - **`ResilienceMiddleware`, beside the `reqwest` feature,** runs the app's own
   reqwest client under a policy: it sends again what its method (RFC 9110
   §9.2.2's, and `QUERY`) or an `Idempotency-Key` declares idempotent, its body
-  one that can be sent twice, on a transport error, a timeout or a `408`,
-  `429`, `500`, `502`, `503` or `504`, honouring a `Retry-After` up to the
-  backoff's ceiling, in seconds or as an HTTP-date; an answer sent again is
+  one that can be sent twice, on a transport error, a timeout, a `408`, `429`,
+  `500`, `502`, `503` or `504`, a `5xx` no registry names and a status past `599` — the one table a key left out reads an
+  `Err` by, any other answer the dependency's, a success — honouring a
+  `Retry-After` up to the backoff's ceiling, in seconds or as an HTTP-date; an
+  `Err` a middleware below answers is a failure — a transport's, or a
+  middleware's own whatever status or problem it holds, which may be another
+  request's, a token fetch's — but for what sent nothing, which counts
+  nowhere and is not sent again: a refusal unsent of a policy below, and a
+  header refused below, a middleware writing a client's input into the
+  request included; one added after `ReqwestMiddleware` refuses on its
+  order instead, a failure; an answer sent again is
   dropped unread before the wait for its retry, holding no connection or
   stream through it. The policy covers the
   answer's body, read as it comes and never buffered: until it ends it holds
@@ -356,7 +388,8 @@ the failures of every caller. ([Resilience](https://nestrs.dev/fundamentals/resi
   dependency, so such a client goes without the middleware or under a policy
   of its own. Added before `ReqwestMiddleware`, each attempt is a client span of
   its own carrying `http.request.resend_count`; added after it, it refuses every
-  request, unsent, saying so. Each request is one attempt of the rate limit, a
+  request, unsent, saying so — a failure to a decorated method around it, never
+  a refusal unsent. Each request is one attempt of the rate limit, a
   redirect the client follows sent inside it.
 - **No attempt outlives its unit**: each ends at the policy's timeout or the
   unit's deadline, whichever comes first, a health indicator's check included,
@@ -366,17 +399,18 @@ the failures of every caller. ([Resilience](https://nestrs.dev/fundamentals/resi
   time and as a timeout otherwise, and one another policy's timeout cuts once sent
   counts as a timeout in a unit or outside one, in its own breaker or in the
   attempt whose turn it shares; one cut still waiting for its token counts nothing.
-  A call's own error answers as its `ToProblem` says or, where it is none, by the
-  `Problem` its chain carries, opaquely where it carries none, and a `Retry-After`
-  the error's chain carries holds its retry back.
+  A call's own error answers as its `ToProblem` says or, where it is none, by
+  the `Problem` its chain carries — under the `reqwest` feature, a policy's
+  refusal alone beneath a failure of the client's middlewares — opaquely where
+  it carries none, and the first `Retry-After` the error says — a decorated
+  method's own `ToProblem`'s, then its chain's — holds its retry back.
 - **The dependency's error is on the policy's lines**: the method's error is a
   `std::error::Error` owning what it says (`'static`), and its whole chain is the `error` of the line a retry
   after it files and of the `warn` filed when it opens the
   breaker, every URL in it told by its scheme, host and numeric port and by no byte of a
-  userinfo, a path, a query or a fragment (the scheme alone where an `@` follows the
-  authority's end; a URL holding a space, a control character, a double quote or an
-  angle bracket unencoded is read as ending there, so a userinfo holding one is told
-  in part; an address with no `://` is left as written), and a status reqwest's own
+  userinfo, a path, a query or a fragment
+  ([what a line tells of a URL](https://nestrs.dev/fundamentals/resilience-events/#what-a-line-tells-of-a-url)),
+  and a status reqwest's own
   sentence says by its code, never the reason phrase after it; under
   `ResilienceMiddleware` a status is said by its code alone, never a header or a body.
   The chain is put in words only where something tells it: the breaker's opening,
@@ -439,6 +473,38 @@ the failures of every caller. ([Resilience](https://nestrs.dev/fundamentals/resi
 Thanks to Just-Replicant, whose resilience proposal (#7) brought the bulkhead's
 wait bounded by the call's deadline and the counters of retries and refusals,
 both carried into this one.
+
+#### `ReqwestError`, the error of a call made with reqwest
+
+`nest_rs::reqwest::ReqwestError`, beside the `reqwest` feature, is what a method
+calling another service with reqwest answers in error, with no wrapper to write.
+`?` builds it from `reqwest::Error` and `reqwest_middleware::Error`, and
+`ReqwestError::for_status(response)` from an answer whose status is `400` or
+above, keeping the wait a `429`'s or a `503`'s `Retry-After` asks, which
+`error_for_status()` drops: a decorated method waits it as the middleware does,
+and a queue job failing with the error its own backoff, no `Problem` holding
+that wait. It says its status and that wait (`status()`, `retry_after()`), and
+whether a header of the request was refused, by reqwest or by a middleware of
+the client, the request then never built (`is_unbuilt()`, which its `Debug`
+prints; a URL reqwest refuses says `false`, raised as a redirect it will not
+follow is), the status read off an answer alone: one built from
+reqwest-middleware's error says none, since a status there may be another
+request's, a token fetch's. Its
+`Display`, its `Debug` and its chain hold no URL written whole past its origin
+and no word the dependency wrote, but for what a middleware's own sentence
+quotes: that sentence is told as the policy's lines tell one, each URL it writes
+whole cut to its origin, one written in parts said as it reads, as is what
+follows a whitespace, a control character, a double quote or an angle bracket a
+URL's path, query or fragment holds unencoded, or its userinfo beside a `/`,
+`?`, `#` or `\`, and each status reqwest's sentence says by its code, the phrase
+its `{:?}` quotes told `ReasonPhrase(..)`. It answers every edge opaquely
+through `ToProblem`, the server's own failure, but for a resilience policy's
+refusal its request met, whose `503` and `Retry-After` it hands on, there and to
+every reader of its chain. It is `Clone`, for a `#[dataloader]`. An error of the
+app's own holds it as its `#[source]` (`#[from]`): behind
+`#[error(transparent)]` no policy reads its status. A method answers it as
+`Result<String, ResilienceError<ReqwestError>>`. ([Calling another
+service](https://nestrs.dev/fundamentals/calling-another-service/#the-error-of-a-call))
 
 #### A tick answers an error of its own
 
@@ -621,7 +687,8 @@ is, `RedisModule<Cache>`, spelled as the field injecting what it opens spells
   nothing the peer wrote (the alert a peer refusing the handshake sent, by its name;
   a port that speaks no TLS; a peer sharing no version or suite), a constant
   sentence for a timeout, a failed lookup, a closed connection, too many redirects,
-  a scheme reqwest does not speak and a proxy that opened no tunnel, a certificate
+  a scheme reqwest does not speak, a header `http` refused and a proxy that opened
+  no tunnel, a certificate
   the client refuses by the constant reason rustls gives
   (`invalid peer certificate: BadSignature`, `: UnknownIssuer`,
   `: CaUsedAsEndEntity`,
@@ -635,7 +702,13 @@ is, `RedisModule<Cache>`, spelled as the field injecting what it opens spells
   through an `Arc`, a `Box` or an `Arc<dyn Error>` around it, and inside an I/O error
   holding one, one pointer deep. An app's own `SafeLink` of `reqwest::Error` beside
   it refuses the boot: an app wording reqwest's errors its own way claims an error
-  type of its own holding one as its source. An error handing reqwest's sentence on as its own
+  type of its own holding one as its source. reqwest-middleware's error is said as
+  the error it holds: reqwest's as above, and a middleware's own failure by its
+  sentence, each URL in it cut to its origin, a status reqwest's sentence says
+  cut at its code and nothing said after it, and a reason phrase reqwest's `{:?}`
+  quotes told `ReasonPhrase(..)`, as a resilience policy's lines tell one. **Breaking** for a log filter, query
+  or alert: the published release said that sentence whole, so one matching a
+  path there matches the origin (upgrading, step 10). An error handing reqwest's sentence on as its own
   (`#[error(transparent)]`) holds it as no link: on a resilience policy's lines its URL is cut to its origin and its status to its code, its
   causes said as they write themselves, and on an edge's own line nothing is cut.
   No reply carries such an error's sentence: an `HttpError::new(e, status)` over
@@ -663,6 +736,32 @@ is, `RedisModule<Cache>`, spelled as the field injecting what it opens spells
   alert on those lines' level or message reads the new pair.
 
 ### Security
+
+- **Under the `reqwest` feature, beneath a failure of a reqwest client's
+  middlewares, every reader of an error's chain answers a resilience policy's
+  refusal alone.** Core's chain search, which every edge, the queue and
+  `ResilienceError`'s `ToProblem` read, walked past `reqwest_middleware::Error`
+  into what a middleware's own failure holds, so an app's error holding one as
+  its `#[source]` answered a token fetch's `401` as its client's own credentials
+  refused, and a job failing on it was dead-lettered at its first attempt.
+  `nest-rs-reqwest` now declares that error a boundary of core's readers, as it
+  declares how it is said, bare or held by an I/O error, as a reader over a
+  body's stream holds it: beneath it only a policy's refusal is answered,
+  anything else being the server's outbound failure, answered opaquely and
+  retried. The boundary is declared under `nest-rs-reqwest`'s `middleware`
+  feature, which the `reqwest` feature turns on: without it nothing declares
+  that boundary, and a chain is read beneath the error as before.
+  `#[error(transparent)]` over the error hides it from every reader, the
+  boundary included. **Breaking** for a client branching on such a status, which
+  reads `500` `INTERNAL`, and for an alert on an edge's `error` lines or its
+  `5xx` rate: the edge files that request's chain once at `error`, as it files
+  any opaque failure, and a job's line says a retry where it said a dead letter
+  (upgrading, step 11). `nest_rs::core::Failure::find`, the search an exception
+  filter's `Exception` is found by and an interceptor or a layer calls, holds
+  the boundary too, so a type beneath that error — reqwest's own, an I/O error,
+  a `Problem` but a policy's refusal — is no longer found there, nor a filter
+  catching it reached, and a job no longer waits a `Retry-After` a middleware's
+  own problem asks, its queue's own backoff waited instead.
 
 - **rustls says nothing on a line.** Its default `logging` feature, which the
   workspace's requirement turned on for every crate taking rustls or

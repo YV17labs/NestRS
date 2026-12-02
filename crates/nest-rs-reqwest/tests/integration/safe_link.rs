@@ -28,13 +28,10 @@ const PARCEL: &str = "/parcels/s3cr3t?token=s3cr3t";
 /// Long enough for any answer the peer gives on loopback.
 const ANSWERED: Duration = Duration::from_secs(10);
 
-/// A builder of clients trusting the peer's authority alone.
+/// A builder of clients trusting the peer's authority alone, giving up on an
+/// answer past [`ANSWERED`].
 fn trusting() -> reqwest::ClientBuilder {
-    let authority =
-        reqwest::Certificate::from_pem(AUTHORITY.pem().as_bytes()).expect("the authority");
-    reqwest::Client::builder()
-        .tls_certs_only([authority])
-        .timeout(ANSWERED)
+    crate::trusting().timeout(ANSWERED)
 }
 
 async fn peer(script: impl IntoIterator<Item = PeerAnswer>) -> HttpsPeer {

@@ -19,12 +19,12 @@ use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::Arc;
 use std::time::Duration;
 
+use nest_rs_core::__private::told;
 use tokio::time::Instant;
 
 use self::published::{Holding, Published};
 use crate::error::{PANICKED, TIMED_OUT};
 use crate::teller::{Teller, Transition};
-use crate::told::told;
 
 /// The least a call refused beside a probe is told, one tick of the timer:
 /// what is left of a probe's bound once it has passed, the probe's own timer
@@ -138,10 +138,12 @@ pub struct BreakerStats {
     /// The outcomes the window holds, each a success or a failure: its latest
     /// attempts, up to
     /// [`breaker_window`](crate::ResilienceConfig::breaker_window), none older
-    /// than [`breaker_age`](crate::ResilienceConfig::breaker_age) when
-    /// outcomes have an age. An attempt answering an `Err` its method's
-    /// `record_if` refuses is neither, and none of them, nor is one let
-    /// through before the breaker last opened or was switched by hand.
+    /// than [`breaker_age`](crate::ResilienceConfig::breaker_age) when outcomes
+    /// have an age. An attempt answering an `Err` counted in neither direction
+    /// — one its method's `record_if` refuses or, the key left out, one whose
+    /// [class](macro@crate::resilient) is no failure — is neither, and none of
+    /// them, nor is one let through
+    /// before the breaker last opened or was switched by hand.
     pub outcomes: usize,
     /// The failures among them: the breaker opens once a failure brings them
     /// to [`breaker_failures`](crate::ResilienceConfig::breaker_failures).
@@ -715,8 +717,12 @@ mod published {
 /// breaker's opening, a retry's line or its event.
 #[derive(Clone, Copy)]
 pub(crate) enum Failure<'a> {
-    /// A sentence of the policy's own: a timeout, a panic, a status.
+    /// A sentence of the policy's own: a timeout, a panic.
     Said(&'static str),
+    /// The status the dependency answered, said by its code in the sentence
+    /// a `ReqwestError` says of it.
+    #[cfg(feature = "reqwest")]
+    Status(u16),
     /// The error the call answered, told as its chain is
     /// ([`told`]).
     Error(&'a (dyn Error + 'static)),
@@ -732,6 +738,8 @@ impl Failure<'_> {
     pub(crate) fn said(self) -> Result<Cow<'static, str>, Unwound> {
         match self {
             Self::Said(said) => Ok(Cow::Borrowed(said)),
+            #[cfg(feature = "reqwest")]
+            Self::Status(status) => Ok(Cow::Owned(format!("the dependency answered {status}"))),
             Self::Error(error) => catch_unwind(AssertUnwindSafe(|| told(error))).map(Cow::Owned),
             Self::Told(told) => Ok(Cow::Owned(told.to_owned())),
         }
@@ -910,7 +918,10 @@ impl Sent<'_> {
     }
 
     /// The attempt answered what counts in neither direction — an `Err` its
-    /// method's `record_if` refuses: nothing is counted, whenever it answered,
+    /// method's `record_if` refuses or, the key left out, one whose class is no
+    /// failure (`crate::class`):
+    /// nothing is counted,
+    /// whenever it answered,
     /// and a probe hands its turn to the next call, its series keeping what
     /// it counted and the breaker half-open as the answer found it, with no
     /// transition — where a probe its caller dropped, the dependency saying

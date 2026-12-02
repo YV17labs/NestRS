@@ -8,7 +8,7 @@ use syn::ext::IdentExt;
 use syn::spanned::Spanned;
 use syn::{Expr, Ident, ImplItemFn, ReturnType, Stmt, Token, Type};
 
-use crate::args::{Fallback, Plan};
+use crate::args::{Fallback, Plan, RECORD_IF, RETRY_IF, RETRY_OK_IF};
 use crate::method::{Bound, infer_impl_traits, plain_name, typed_inputs};
 use crate::resilient::run_mark;
 
@@ -282,7 +282,7 @@ pub(crate) fn expand(
         (None, _) => (None, None),
         (Some(name), None) => (Some(name.to_token_stream()), None),
         (Some(name), Some(_)) => {
-            let handed = mixed_site_ident("__cancel");
+            let handed = mixed_site_ident("__nestrs_cancel");
             let bound: Stmt = syn::parse_quote!(let #name = #handed;);
             (Some(handed.into_token_stream()), Some(bound))
         }
@@ -296,19 +296,36 @@ pub(crate) fn expand(
         Some(_) => None,
     };
     let block = body(&mut method, &answer, at, owned, bound);
-    let every = quote_spanned!(at=> ::nest_rs_resilience::__private::every);
-    let written = |predicate: Option<&Expr>| match predicate {
-        Some(predicate) => predicate.to_token_stream(),
-        None => every.clone(),
-    };
-    let (retry_if, record_if) = (written(plan.retry_if), written(plan.record_if));
-    let retry_ok_if = match plan.retry_ok_if {
-        Some(predicate) => predicate.to_token_stream(),
-        None => quote_spanned!(at=> ::nest_rs_resilience::__private::none),
-    };
     let named = quote_spanned!(at=> ::core::marker::PhantomData::<#answer>);
-    let judging = quote! {
-        ::nest_rs_resilience::__private::judging(#named, #retry_if, #retry_ok_if, #record_if)
+    // Keys written together go in one call, so rustc types every closure among them last.
+    let written: Vec<_> = [
+        (RETRY_IF, plan.retry_if),
+        (RETRY_OK_IF, plan.retry_ok_if),
+        (RECORD_IF, plan.record_if),
+    ]
+    .into_iter()
+    .filter_map(|(key, value)| Some((key, value?)))
+    .collect();
+    let keys = (!written.is_empty()).then(|| {
+        let names: Vec<&str> = written.iter().map(|&(key, _)| key).collect();
+        let method = Ident::new(&names.join("_"), Span::call_site());
+        let values = written.iter().map(|&(_, value)| value);
+        quote!(.#method(#(#values),*))
+    });
+    // At the answer: an answer the decorator refuses is refused there once, its
+    // `Ok` and `Err` the judging names unread.
+    let judging = quote_spanned!(at=> ::nest_rs_resilience::__private::judging(#named));
+    let judging = quote!(#judging #keys);
+    let own = Span::mixed_site().located_at(at);
+    let probe = Ident::new("__nestrs_problem", own);
+    let shared = Ident::new("__nestrs_run", own);
+    // Typed after the attempt's closure, which fixes an error the body infers; under a
+    // fallback, tied after the fallback's closure.
+    let tie = match &plan.fallback {
+        None => quote_spanned! {own=>
+            |#probe| #probe.__nestrs_tie(#probe.__nestrs_own_problem())
+        },
+        Some(_) => quote_spanned!(own=> move |#shared| #shared.__nestrs_share(#probe)),
     };
     // Spanned at the key lending the arguments, where rustc's words for a body consuming
     // one point; its head alone is the expansion's, or a lint offers `async` in the key.
@@ -334,8 +351,8 @@ pub(crate) fn expand(
     };
     let run = Ident::new(run, at);
     let run = quote_spanned! {at=>
-        ::nest_rs_resilience::__private::#run::<#answer, _, _, _, _>(
-            #policy, #site, #judging, #attempt,
+        ::nest_rs_resilience::__private::#run::<#answer, _, _, _, _, _, _>(
+            #policy, #site, #judging, #attempt, #tie,
         )
         .await
     };
@@ -343,8 +360,10 @@ pub(crate) fn expand(
         (Some(fallback), Some(handed)) => {
             let Fallback { method, when, .. } = fallback;
             let receiver = this(method.span());
-            let error = Ident::new("__error", Span::mixed_site().located_at(method.span()));
-            let when = written(*when);
+            let error = Ident::new(
+                "__nestrs_error",
+                Span::mixed_site().located_at(method.span()),
+            );
             // Last declared first: a fallback never called drops what its closure
             // took in the order these name it, as the method would its arguments.
             let bound = handed.iter().rev().map(|Handed { name, under, cfgs }| {
@@ -362,19 +381,38 @@ pub(crate) fn expand(
             let ran = quote_spanned!(at=> ::core::convert::identity(#run));
             // Two calls: the filter's borrow of an argument ends with the first, and
             // the closure moving that argument into the fallback is built for the second.
-            let ended = quote! {
-                ::nest_rs_resilience::__private::fall_back(#policy, #site, #ran, #when)
+            let ended = match when {
+                Some(when) => quote! {
+                    ::nest_rs_resilience::__private::fall_back(#policy, #site, #ran, #when)
+                },
+                None => quote! {
+                    ::nest_rs_resilience::__private::fall_back_by_class(
+                        #policy, #site, #ran, #probe,
+                    )
+                },
             };
             let fell_back = quote! {
                 ::nest_rs_resilience::__private::Fallback::in_place_of(#ended, #answering)
             };
-            quote_spanned!(at=> ::core::convert::identity(#fell_back).await)
+            // The method's problem probe tied after the fallback's closure, which rustc types first.
+            let tied = quote_spanned! {own=>
+                move || #probe.__nestrs_tie(#probe.__nestrs_own_problem())
+            };
+            quote_spanned!(at=> ::nest_rs_resilience::__private::tied(#fell_back, #tied).await)
         }
         _ => run,
     };
     let mut stmts = vec![run_mark()];
     if lends.is_some() {
         stmts.extend(captured(&method, &call));
+    }
+    if plan.fallback.is_some() {
+        stmts.push(Stmt::Expr(
+            Expr::Verbatim(quote_spanned! {own=>
+                let #probe = ::nest_rs_resilience::__private::ProblemProbe::<#answer, _>::new();
+            }),
+            None,
+        ));
     }
     stmts.push(Stmt::Expr(Expr::Verbatim(call), None));
     method.block.stmts = stmts;
@@ -405,7 +443,7 @@ fn arguments(method: &ImplItemFn, at: Span) -> Vec<Handed> {
             let mut name = bound.clone();
             name.set_span(bound.span().located_at(at));
             let under = Ident::new(
-                &format!("__handed_{index}"),
+                &format!("__nestrs_handed_{index}"),
                 Span::mixed_site().located_at(at),
             );
             Handed { name, under, cfgs }
@@ -464,7 +502,7 @@ mod tests {
         )
         .to_string();
         for written in [
-            "run_idempotent :: < Result < u32 , ResilienceError < E > > , _ , _ , _ , _ >",
+            "run_idempotent :: < Result < u32 , ResilienceError < E > > , _ , _ , _ , _ , _ , _ >",
             "policy (& self . carrier)",
             "const { & :: nest_rs_resilience :: __private :: resilient_method (:: core :: any :: \
              type_name :: < Self > , \"rates\" , :: core :: option :: Option :: Some (2000u64) , :: \
@@ -488,7 +526,9 @@ mod tests {
         )
         .to_string();
         assert!(
-            expanded.contains("run :: < Result < () , ResilienceError < E > > , _ , _ , _ , _ >"),
+            expanded.contains(
+                "run :: < Result < () , ResilienceError < E > > , _ , _ , _ , _ , _ , _ >"
+            ),
             "{expanded}"
         );
         assert!(
@@ -681,10 +721,14 @@ mod tests {
         );
     }
 
-    /// Each predicate key hands its value to the judging as written, a path or
-    /// a closure, and a key left out its default.
+    /// Each predicate key the method writes hands its value to the judging as
+    /// written, a path or a closure, in one order whatever the list's: one key
+    /// through its own method, keys written together through the one method
+    /// named for them, so rustc types their values as one call's arguments; a
+    /// key left out hands nothing, the judging reading the class an `Err`
+    /// carries in its place.
     #[test]
-    fn a_predicate_is_handed_to_the_judging_as_written_and_one_left_out_as_its_default() {
+    fn a_predicate_is_handed_to_the_judging_as_written_and_one_left_out_hands_nothing() {
         let item = quote! {
             async fn rates(&self, zone: &str) -> Answer {
                 quote(zone).await
@@ -693,33 +737,124 @@ mod tests {
         let judged = |args: TokenStream| {
             let expanded = resilient(args, item.clone()).to_string();
             let (_, judging) = expanded.split_once("judging (").expect("a judging");
-            let attempt = judging.find(") , move ||").or(judging.find(") , ||"));
+            let attempt = judging.find(" , move ||").or(judging.find(" , ||"));
             judging[..attempt.expect("then the attempt")].to_owned()
         };
-        let named = ":: core :: marker :: PhantomData :: < Answer >";
-        let every = ":: nest_rs_resilience :: __private :: every";
-        let none = ":: nest_rs_resilience :: __private :: none";
-        assert_eq!(
-            judged(quote!(carrier, idempotent)),
-            format!("{named} , {every} , {none} , {every}")
-        );
+        let named = ":: core :: marker :: PhantomData :: < Answer >)";
+        assert_eq!(judged(quote!(carrier, idempotent)), named);
         assert_eq!(
             judged(quote!(carrier, record_if = Down::counts)),
-            format!("{named} , {every} , {none} , Down :: counts")
+            format!("{named} . record_if (Down :: counts)")
         );
         assert_eq!(
             judged(quote!(
                 carrier,
-                retry_if = |error| matches!(error, Down::Busy | Down::Away),
-                idempotent,
+                record_if = Down::counts,
                 retry_ok_if = |quote: &Quote| quote.pending(1, 2),
+                idempotent,
+                retry_if = |error| matches!(error, Down::Busy | Down::Away)
+            )),
+            format!(
+                "{named} . retry_if_retry_ok_if_record_if (| error | matches ! (error , Down :: \
+                 Busy | Down :: Away) , | quote : & Quote | quote . pending (1 , 2) , Down :: \
+                 counts)"
+            )
+        );
+        assert_eq!(
+            judged(quote!(
+                carrier,
+                idempotent,
+                retry_ok_if = Quote::pending_now,
+                retry_if = (|error| matches!(error, Down::Busy)),
                 record_if = Down::counts
             )),
             format!(
-                "{named} , | error | matches ! (error , Down :: Busy | Down :: Away) , | quote : \
-                 & Quote | quote . pending (1 , 2) , Down :: counts"
+                "{named} . retry_if_retry_ok_if_record_if ((| error | matches ! (error , Down :: \
+                 Busy)) , Quote :: pending_now , Down :: counts)"
             )
         );
+        assert_eq!(
+            judged(quote!(
+                carrier,
+                record_if = Down::counts,
+                idempotent,
+                retry_if = transient!()
+            )),
+            format!("{named} . retry_if_record_if (transient ! () , Down :: counts)")
+        );
+    }
+
+    /// The problem probe of the method's answer is asked in a closure rustc types
+    /// after every other of the expansion: with no fallback, the one a run is
+    /// handed after the attempt's; under a fallback, the one the method's
+    /// answer passes through after the fallback's, the run and an unfiltered
+    /// fallback sharing the method's problem probe. The method answers that call's
+    /// `.await` as its own, and no import, nor an `#[allow]` a crate forbidding
+    /// its lint would refuse, is written.
+    #[test]
+    fn the_probe_is_asked_in_a_closure_rustc_types_last() {
+        let item = quote! {
+            async fn rates(&self, zone: &str) -> Answer {
+                quote(zone).await
+            }
+        };
+        let tie = "| __nestrs_problem | __nestrs_problem . __nestrs_tie (__nestrs_problem . __nestrs_own_problem ())";
+        for keys in [
+            quote!(carrier),
+            quote!(carrier, idempotent, cancel = token),
+            quote!(carrier, record_if = Down::counts),
+        ] {
+            let expanded = resilient(keys.clone(), item.clone()).to_string();
+            assert!(
+                expanded.ends_with(&format!("(zone) . await }}) }} , {tie} ,) . await }}")),
+                "#[resilient({keys})]: {expanded}"
+            );
+            assert!(
+                !expanded.contains("ProblemProbe"),
+                "#[resilient({keys})]: {expanded}"
+            );
+        }
+        let probe = "let __nestrs_problem = :: nest_rs_resilience :: __private :: ProblemProbe :: < \
+                     Answer , _ > :: new () ;";
+        let shared =
+            "move | __nestrs_run | __nestrs_run . __nestrs_share (__nestrs_problem) ,) . await)";
+        let tied = ", move || __nestrs_problem . __nestrs_tie (__nestrs_problem . __nestrs_own_problem ())) . \
+                    await }";
+        for keys in [
+            quote!(carrier, fallback = stale),
+            quote!(carrier, fallback = stale, fallback_if = refused),
+        ] {
+            let expanded = resilient(keys.clone(), item.clone()).to_string();
+            for written in [
+                probe,
+                shared,
+                tied,
+                ":: nest_rs_resilience :: __private :: tied (",
+            ] {
+                assert_eq!(
+                    expanded.matches(written).count(),
+                    1,
+                    "{written} in #[resilient({keys})]: {expanded}"
+                );
+            }
+            assert!(expanded.ends_with(tied), "#[resilient({keys})]: {expanded}");
+        }
+        let unfiltered = resilient(quote!(carrier, fallback = stale), item.clone()).to_string();
+        assert!(
+            unfiltered.contains(" . await) , __nestrs_problem ,) , | __nestrs_error |"),
+            "{unfiltered}"
+        );
+        for keys in [quote!(carrier), quote!(carrier, fallback = stale)] {
+            let expanded = resilient(keys.clone(), item.clone()).to_string();
+            assert!(
+                !expanded.contains("allow"),
+                "#[resilient({keys})]: {expanded}"
+            );
+            assert!(
+                !expanded.contains(" use "),
+                "#[resilient({keys})]: {expanded}"
+            );
+        }
     }
 
     /// The fallback is called on `self` with the method's arguments, by the
@@ -737,16 +872,19 @@ mod tests {
         let once = resilient(quote!(carrier, fallback = stale), item.clone()).to_string();
         assert_eq!(once.matches(". with_fallback ()").count(), 2, "{once}");
         for written in [
-            "run :: < Answer , _ , _ , _ , _ >",
+            "run :: < Answer , _ , _ , _ , _ , _ , _ >",
             "|| async { if false",
-            "Fallback :: in_place_of (:: nest_rs_resilience :: __private :: fall_back (",
-            ":: nest_rs_resilience :: __private :: every) , | __error | { let __handed_1 = weight \
-             ; let __handed_0 = zone ; self . stale (__handed_0 , __handed_1 , __error) })) . \
-             await",
+            "Fallback :: in_place_of (:: nest_rs_resilience :: __private :: fall_back_by_class (",
+            ", __nestrs_problem ,) , | __nestrs_error | { let __nestrs_handed_1 = weight ; let __nestrs_handed_0 = zone ; self \
+             . stale (__nestrs_handed_0 , __nestrs_handed_1 , __nestrs_error) }) , move || __nestrs_problem . __nestrs_tie \
+             (__nestrs_problem . __nestrs_own_problem ())) . await",
         ] {
             assert!(once.contains(written), "{written} in {once}");
         }
-        assert!(!once.contains("move"), "{once}");
+        assert!(
+            !once.contains("move || async"),
+            "the attempt lends them: {once}"
+        );
 
         let again = resilient(
             quote!(carrier, idempotent, fallback = stale, fallback_if = refused),
@@ -754,9 +892,11 @@ mod tests {
         )
         .to_string();
         for written in [
-            "run_idempotent :: < Answer , _ , _ , _ , _ >",
-            ", refused) , | __error | { let __handed_1 = weight ; let __handed_0 = zone ; self . \
-             stale (__handed_0 , __handed_1 , __error) })) . await",
+            "run_idempotent :: < Answer , _ , _ , _ , _ , _ , _ >",
+            ":: nest_rs_resilience :: __private :: fall_back (",
+            ", refused) , | __nestrs_error | { let __nestrs_handed_1 = weight ; let __nestrs_handed_0 = zone ; self . \
+             stale (__nestrs_handed_0 , __nestrs_handed_1 , __nestrs_error) }) , move || __nestrs_problem . __nestrs_tie \
+             (__nestrs_problem . __nestrs_own_problem ())) . await",
         ] {
             assert!(again.contains(written), "{written} in {again}");
         }
@@ -781,9 +921,9 @@ mod tests {
         let weights = "# [cfg_attr (unix , cfg (feature = \"weights\"))]";
         let handed = resilient(quote!(carrier, fallback = stale), item).to_string();
         let answering = format!(
-            "| __error | {{ let __handed_2 = parcel ; {weights} let __handed_1 = weight ; {zones} \
-             let __handed_0 = zone ; self . stale ({zones} __handed_0 , {weights} __handed_1 , \
-             __handed_2 , __error) }}"
+            "| __nestrs_error | {{ let __nestrs_handed_2 = parcel ; {weights} let __nestrs_handed_1 = weight ; {zones} \
+             let __nestrs_handed_0 = zone ; self . stale ({zones} __nestrs_handed_0 , {weights} __nestrs_handed_1 , \
+             __nestrs_handed_2 , __nestrs_error) }}"
         );
         assert!(handed.contains(&answering), "{answering} in {handed}");
     }
@@ -822,7 +962,7 @@ mod tests {
             let lent = resilient(lending, item.clone()).to_string();
             assert!(
                 lent.contains(
-                    "| __cancel | async { let token = __cancel ; if false { return :: \
+                    "| __nestrs_cancel | async { let token = __nestrs_cancel ; if false { return :: \
                      nest_rs_resilience :: __private :: attempt :: < Answer > () ; } ({ use std :: \
                      fmt :: Write as _ ;"
                 ),
@@ -842,7 +982,7 @@ mod tests {
             let expanded = resilient(keys.clone(), item.clone()).to_string();
             assert!(
                 expanded.contains(&format!(
-                    ":: __private :: {run} :: < Answer , _ , _ , _ , _ >"
+                    ":: __private :: {run} :: < Answer , _ , _ , _ , _ , _ , _ >"
                 )),
                 "#[resilient({keys})]: {expanded}"
             );
@@ -877,7 +1017,7 @@ mod tests {
             )
             .to_string();
             for written in [
-                format!("run_idempotent_cancellable :: < {inferred} , _ , _ , _ , _ >"),
+                format!("run_idempotent_cancellable :: < {inferred} , _ , _ , _ , _ , _ , _ >"),
                 format!("PhantomData :: < {inferred} >"),
                 format!("attempt :: < {inferred} > ()"),
             ] {
@@ -911,7 +1051,7 @@ mod tests {
             ),
             (
                 quote!(carrier, idempotent, cancel = token),
-                "| __cancel | async { let token = __cancel ;".to_owned(),
+                "| __nestrs_cancel | async { let token = __nestrs_cancel ;".to_owned(),
             ),
         ] {
             let expanded = resilient(keys.clone(), item.clone()).to_string();

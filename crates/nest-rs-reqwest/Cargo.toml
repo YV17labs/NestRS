@@ -6,7 +6,7 @@ license.workspace = true
 rust-version.workspace = true
 repository.workspace = true
 homepage.workspace = true
-description = "W3C Trace Context and HTTP client telemetry on the reqwest client a NestRS app builds itself."
+description = "W3C Trace Context, HTTP client telemetry and the error of a call on the reqwest client a NestRS app builds itself."
 keywords = ["framework", "nestrs", "reqwest", "tracing", "http"]
 categories = ["web-programming::http-client"]
 
@@ -19,7 +19,9 @@ all-features = true
 
 [features]
 default = ["middleware"]
-# `ReqwestMiddleware`, for an app's own client; the framework's own reqwest
+# `ReqwestMiddleware`, for an app's own client, `ReqwestError` built from
+# reqwest-middleware's error, and that error a boundary beneath which every
+# reader of a chain meets a policy's refusal alone; the framework's own reqwest
 # clients take the crate without it.
 middleware = ["dep:reqwest-middleware", "dep:async-trait", "dep:http"]
 
@@ -43,7 +45,8 @@ rustls.workspace = true
 rustls-webpki.workspace = true
 # `Middleware` is an `async_trait`.
 async-trait = { workspace = true, optional = true }
-# The `Extensions` `Middleware::handle` takes.
+# The `Extensions` `Middleware::handle` takes: already in every build through
+# reqwest.
 http = { workspace = true, optional = true }
 
 # The suite sends real requests to a TLS double whose certificate a
@@ -52,6 +55,13 @@ http = { workspace = true, optional = true }
 [dev-dependencies]
 nest-rs-testing = { path = "../nest-rs-testing", features = ["tls"] }
 tokio.workspace = true
+# A body whose read fails, so its cause is one reqwest debugs quoting what its
+# peer sent.
+http-body.workspace = true
+# A problem carrying the errors a dependency wrote, which no refusal hands on.
+serde_json.workspace = true
+# Answers built by hand, and `http`'s refusal of a header reqwest holds.
+http.workspace = true
 
 [lints]
 workspace = true

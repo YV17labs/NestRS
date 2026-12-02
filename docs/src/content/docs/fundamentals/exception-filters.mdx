@@ -25,8 +25,11 @@ across the global, host and method scopes.
 ```rust title="nest_rs::core::ExceptionFilter"
 #[async_trait]
 pub trait ExceptionFilter: Layer {
-    /// The error it catches, found anywhere in the failure's source chain —
-    /// `dyn Error + Send + Sync` for every one.
+    /// An error type found in the failure's source chain as every edge
+    /// searches it — down to an opaque failure's cause and, beneath a reqwest
+    /// client's middlewares' failure under the umbrella's `reqwest` feature, a
+    /// policy's refusal alone — or `dyn Error + Send + Sync` to catch every
+    /// failure.
     type Exception: Catch + ?Sized;
 
     async fn catch(&self, exception: &Self::Exception, cx: &mut UnitContext<'_>) -> Caught;
@@ -186,6 +189,9 @@ impl ExceptionFilter for DomainErrorFilter {
 The `ToProblem` impl is what lets a route return `DomainError`; the problem
 it says is the **default** the filter replaces, here none. Drop the filter and
 the same handler answers the opaque `500` — `code: INTERNAL`, no `detail`.
+Under the `reqwest` feature, [beneath a failure of a reqwest client's
+middlewares](/fundamentals/calling-another-service/#the-error-of-a-call) a
+filter meets a policy's refusal alone.
 
 A filter reads the request it answers through the same view, `view.request()`
 in the match above — its method, its headers, its extensions — so it can

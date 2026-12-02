@@ -15,10 +15,11 @@ client is then answered `503` with a `Retry-After` instead of a hung request.
 use std::sync::Arc;
 
 use nest_rs::core::injectable;
+use nest_rs::reqwest::ReqwestError;
 use nest_rs::resilience::{ResilienceError, ResiliencePolicy, resilient};
 use uuid::Uuid;
 
-use crate::posts::{config::PostsConfig, error::UpstreamError, upstream::Upstream};
+use crate::posts::{config::PostsConfig, upstream::Upstream};
 
 #[injectable]
 pub struct PostsService {
@@ -30,9 +31,9 @@ pub struct PostsService {
 
 impl PostsService {
     #[resilient(upstream, idempotent)]
-    pub async fn preview(&self, post: Uuid) -> Result<String, ResilienceError<UpstreamError>> {
+    pub async fn preview(&self, post: Uuid) -> Result<String, ResilienceError<ReqwestError>> {
         let url = format!("{}/previews/{post}", self.config.upstream_url);
-        Ok(reqwest::get(url).await?.text().await?)
+        Ok(reqwest::get(url).await?.error_for_status()?.text().await?)
     }
 }
 ```
@@ -40,12 +41,13 @@ impl PostsService {
 ## Install
 
 ```bash frame="terminal"
-cargo add nest-rs --features resilience
-cargo add reqwest@0.13 thiserror@2.0 uuid@1.29
+cargo add nest-rs --features resilience,reqwest
+cargo add reqwest@0.13 uuid@1.29
 ```
 
-The second line is there because the client, the call's error and the post's id
-are yours, as [calling another service](/fundamentals/calling-another-service/#install) says.
+The `reqwest` feature brings the call's error, `ReqwestError`, and reads the
+status of a reqwest error. The second line is there because the client and the
+post's id are yours, as [calling another service](/fundamentals/calling-another-service/#install) says.
 
 ## Wire it in
 
@@ -81,10 +83,13 @@ address is the deployment's, [`PostsConfig`](/configuration/)'s `upstream_url`:
 ## Run a call
 
 `#[resilient(upstream)]` runs the method's body once. `#[resilient(upstream,
-idempotent)]` runs it again after an `Err` or a timeout, up to the policy's
-retries, each retry waiting a jittered backoff first. The choice is yours to
-make, and nothing else makes it: replaying a call that is not idempotent would
-charge a card twice.
+idempotent)]` runs it again after a timeout or a failing `Err`, up to the
+policy's retries, each retry waiting a jittered backoff first. A failure is
+what the class an `Err` carries says: a `503` is the dependency failing, sent
+again, and a `404` its answer, sent once and counted in neither direction
+([what counts as a failure](/fundamentals/failures-and-fallbacks/#what-counts-as-a-failure)).
+Idempotence is yours to declare, and nothing else declares it: replaying a call
+that is not idempotent would charge a card twice.
 
 The field is the method's own `#[inject]`, so a boot whose modules do not import
 `ResilienceModule<Upstream>` is refused, naming the import. It is read by its
@@ -142,8 +147,16 @@ A call that is part of a method takes the policy's own `run` or `run_idempotent`
 work beyond its future — a spawned task, a request another client sends — takes
 the attempt's `CancellationToken` through `run_cancellable` or
 `run_idempotent_cancellable`, `|cancel| async move { … }`, as `cancel` names it
-on the decorator; no other run makes one. A run by hand takes no key: every
-`Err` is a failure, and what stands in for an error is the `Result` it answers.
+on the decorator; no other run makes one. A run by hand takes no key, and what
+stands in for an error is the `Result` it answers. Generic over its error, it
+reads an `Err`'s class off its chain alone, never off the error's own
+`ToProblem`: decorate the method, or carry a `Problem` in the chain, for that
+class to count ([what counts as a failure](/fundamentals/failures-and-fallbacks/#what-counts-as-a-failure)).
+A `Problem` the closure's error carries is read inside the run, and stays the client's
+answer while the error the method returns holds it in its chain: its own `ToProblem`
+answers first, and a `map_err` dropping the run's error drops that status. A reqwest
+error in the chain, under the `reqwest` feature, carries a status the run reads
+and every edge answers opaquely.
 
 ### The keys
 
@@ -154,14 +167,14 @@ answer.
 
 | Key | Takes | Needs | Says |
 |---|---|---|---|
-| `idempotent` | no value | | the call is sent again after an `Err` or a timeout |
+| `idempotent` | no value | | the call is sent again after a timeout or an `Err` that `retry_if` takes, or with no `retry_if` one its class sends again |
 | `timeout = "2s"` | `"1ms"` to `"10m"` | | how long each attempt of this method waits |
 | `retries = 3` | `1` to `10` | `idempotent` | this method's retries |
-| `retry_if = F` | `Fn(&E) -> bool` | `idempotent` | which `Err` is sent again |
+| `retry_if = F` | `Fn(&E) -> bool` | `idempotent` | which `Err` is sent again; left out, the class it carries says |
 | `retry_ok_if = F` | `Fn(&T) -> bool` | `idempotent` | which `Ok` is sent again |
-| `record_if = F` | `Fn(&E) -> bool` | | which `Err` is a failure in the breaker |
+| `record_if = F` | `Fn(&E) -> bool` | | which `Err` is a failure in the breaker; left out, the class it carries says |
 | `fallback = method` | a method of `Self`, named alone | | what answers in place of the error a run ends on |
-| `fallback_if = F` | `Fn(&ResilienceError<E>) -> bool` | `fallback` | which errors the fallback answers for |
+| `fallback_if = F` | `Fn(&ResilienceError<E>) -> bool` | `fallback` | which errors the fallback answers for; left out, the policy's refusals and what the class of the call's own error says |
 | `cancel = token` | a name | | the local under which the body reads its attempt's token |
 
 A key written without the one it needs is refused naming it. The list's first
@@ -208,7 +221,7 @@ member per mechanism that refuses:
 | `Refused`, `Open` | the breaker is open, or half-open with another call holding its probe's turn; the call was not sent | the time until it lets a call through, or what is left of that probe's bound, all of it while its response is held, rounded up to whole seconds |
 | `Refused`, `Full` | every slot of the bulkhead stayed taken for as long as the call waits, or as many calls as may wait were waiting; the call was not sent | none |
 | `Refused`, `Limited` | the rate limit had no token free, and the one due the attempt, behind the attempts already waiting, came past what it may wait or past its unit's deadline; the call was not sent, nor attempted again | the time until that token is free, rounded up to whole seconds |
-| `Failed` | the call answered its own error on its last attempt | what that error's `ToProblem` says, else a `Problem` its chain carries; opaque `500` otherwise |
+| `Failed` | the call answered its own error on its last attempt | what that error's `ToProblem` says, else a `Problem` its chain carries — under the `reqwest` feature, beneath a failure of the client's middlewares a policy's refusal alone; opaque `500` otherwise |
 | `Unsettled` | an attempt's savepoint could not be settled | none: the server's own error, an opaque `500` |
 
 `matches!(error, ResilienceError::Refused { .. })` reads any refusal, which a
@@ -227,48 +240,17 @@ answers its `503` whichever policy made it. `ResilienceError<E>` is `Clone`
 where `E` is, so a [`#[dataloader]`](/database/dataloaders/#writing-a-custom-loader)
 method takes `#[resilient]` too.
 
-The call's error says what it tells a client, so it implements `ToProblem` —
-answering nothing, for an error no client should read — names reqwest's error as
-its `#[source]`, without the URL that error quotes, and says whether the upstream
-had no page. [What a line tells](/fundamentals/resilience-events/#a-reqwest-error-on-a-line)
-of reqwest's error is read off that source:
-
-```rust title="crates/features/src/posts/error.rs"
-use nest_rs::core::{Problem, ToProblem};
-
-#[derive(Debug, thiserror::Error)]
-#[error("the upstream failed")]
-pub struct UpstreamError(#[source] reqwest::Error);
-
-impl UpstreamError {
-    /// Whether the upstream answered that it has nothing at that address.
-    pub fn missing(&self) -> bool {
-        self.0.status() == Some(reqwest::StatusCode::NOT_FOUND)
-    }
-}
-
-impl From<reqwest::Error> for UpstreamError {
-    fn from(error: reqwest::Error) -> Self {
-        // A URL can carry a token, and no payload value reaches a line.
-        Self(error.without_url())
-    }
-}
-
-impl ToProblem for UpstreamError {
-    fn to_problem(&self) -> Option<Problem> {
-        None
-    }
-}
-```
+A call made with reqwest answers [`nest_rs::reqwest::ReqwestError`](/fundamentals/calling-another-service/#the-error-of-a-call),
+which hands its client a policy's refusal alone.
 
 A route, a resolver, a gateway's message or a tool then returns
-`ResilienceError<UpstreamError>` as it is; a domain error of your own wrapping it
-hands its problem on with `self.0.to_problem()`. An error that is no `ToProblem` is
-answered by the `Problem` its chain carries, opaquely where it carries none: an
-upstream's answer that does not decode is the server's failure on every edge, its
-chain filed. A queue job refused by an open
-breaker or a reached rate limit waits at least the refusal's `Retry-After`, up to
-an hour ([how a job honours it](/queue/retries-and-failure/)).
+`ResilienceError<ReqwestError>` as it is; a domain error of your own names it as its
+`#[source]` and hands its problem on with `self.0.to_problem()`, so a refusal
+beneath keeps its mark. An error that is no `ToProblem` is answered by the `Problem`
+its chain carries, opaquely where it carries none: an upstream's answer that does
+not decode is the server's failure on every edge, its chain filed. A queue job
+refused by an open breaker or a reached rate limit waits at least the refusal's
+`Retry-After`, up to an hour ([how a job honours it](/queue/retries-and-failure/)).
 
 ## The circuit breaker
 

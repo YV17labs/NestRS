@@ -265,6 +265,9 @@ guard, filter or interceptor loop of its own.
     held by the compiler on HTTP, and a hand-written `ResponseError` is an
     answer that is no problem (another protocol's body, a challenge); a
     `Problem` its chain carries answers itself — a `PipeError` carries one —
+    but beneath a link its crate declares an `AnswerBoundary` of, where another
+    request's problem may sit (reqwest-middleware's error), only the link that
+    boundary hands on, one boundary per type, held by review —
     HTTP reading the chain of what it would otherwise render as text; a
     decode failure a chain holds is no word of the client's — an upstream's
     answer, a stored value — and is answered opaquely and filed on every

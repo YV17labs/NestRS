@@ -10,6 +10,7 @@ use std::fmt;
 use std::sync::Arc;
 use std::time::Duration;
 
+use nest_rs_core::__private::MarkedProblem;
 use nest_rs_core::{Problem, SafeLink, ToProblem, code};
 use nest_rs_database::AtomicError;
 
@@ -38,9 +39,10 @@ pub(crate) const PANICKED: &str = "the call panicked";
 /// [`ResilienceRefusal`] names, answered on every edge as a `503`,
 /// `UNAVAILABLE`, an open breaker's and a reached rate limit's with the
 /// `Retry-After` each knows. The problem also rides the error's chain: a
-/// domain error wrapping this one answers it by handing its
-/// [`to_problem`](ToProblem::to_problem) on, and a queue job failing with it
-/// waits at least that long before its retry, up to an hour.
+/// domain error naming this one as its `#[source]` answers it by handing its
+/// [`to_problem`](ToProblem::to_problem) on, a refusal beneath keeping its mark
+/// for a policy around it, and a queue job failing with it waits at least that
+/// long before its retry, up to an hour.
 ///
 /// A refusal names the policy that made it by the instance that policy is named
 /// for, its `instance`, and so does its sentence, which every line filing the
@@ -99,10 +101,19 @@ pub enum ResilienceError<E> {
     /// it as the error's own [`to_problem`](ToProblem::to_problem) says, else
     /// by a problem its chain carries, opaquely when neither does: a partner's
     /// answer that did not decode is the server's failure on every edge, its
-    /// chain filed.
+    /// chain filed. Beneath a failure of the client's middlewares, a boundary
+    /// every reader of a chain holds under the umbrella's `reqwest` feature, a
+    /// policy's refusal alone is answered, where the error holds that failure
+    /// as a link of its chain: `#[error(transparent)]` hides it.
     Failed(E),
     /// The policy answered in place of the call: its last attempt given up at
-    /// its bound, or the call refused unsent.
+    /// its bound, or the call refused unsent. Passed on in the `Err` of a
+    /// decorated method — of another policy, or of its own inside an attempt —
+    /// a refusal unsent — `Open`, `Full`, `Limited`, its run having sent
+    /// nothing — is read there as its dependency sent nothing: counted in
+    /// neither direction and sent once where that method leaves its keys out;
+    /// a timeout, and a retry refused, its call taken as having reached the
+    /// dependency, as the failure each is.
     #[non_exhaustive]
     Refused {
         /// Which mechanism refused, and the wait it knows.
@@ -112,7 +123,7 @@ pub enum ResilienceError<E> {
         /// default one.
         instance: &'static str,
         #[doc(hidden)]
-        __problem: Arc<Problem>,
+        __problem: Arc<MarkedProblem>,
     },
     /// An attempt ran in a savepoint of its unit's transaction, and the
     /// database could not settle it: keep what the attempt wrote once it
@@ -253,21 +264,58 @@ impl<E> ResilienceError<E> {
         }
     }
 
-    /// `refusal`, made by the policy of `instance`, as its caller is answered.
+    /// `refusal`, made by the policy of `instance` before its run sent its call,
+    /// as its caller is answered.
     pub(crate) fn refused(refusal: ResilienceRefusal, instance: &'static str) -> Self {
+        Self::refused_by(refusal, instance, false)
+    }
+
+    /// `refusal`, made by the policy of `instance` of a retry — its call taken
+    /// as having reached the dependency — as its caller is answered.
+    pub(crate) fn refused_once_sent(refusal: ResilienceRefusal, instance: &'static str) -> Self {
+        Self::refused_by(refusal, instance, true)
+    }
+
+    /// `refusal`, made by the policy of `instance`, its problem marked unsent
+    /// where its run sent its call nothing and given up otherwise.
+    fn refused_by(refusal: ResilienceRefusal, instance: &'static str, sent: bool) -> Self {
         let problem = match refusal.retry_after() {
             Some(wait) => {
                 UNAVAILABLE.with_retry_after(nest_rs_core::__private::retry_after_secs(wait))
             }
             None => UNAVAILABLE,
         };
+        // One `Arc::new` per arm: one over the `match` copies the problem once more on
+        // every refusal.
+        let __problem = match refusal {
+            ResilienceRefusal::Open { .. }
+            | ResilienceRefusal::Full
+            | ResilienceRefusal::Limited { .. }
+                if !sent =>
+            {
+                Arc::new(MarkedProblem::new::<Unsent>(problem))
+            }
+            _ => Arc::new(MarkedProblem::new::<GivenUp>(problem)),
+        };
         Self::Refused {
             refusal,
             instance,
-            __problem: Arc::new(problem),
+            __problem,
         }
     }
 }
+
+/// The mark of a refusal's problem whose run sent its call nothing — an open
+/// breaker's, a full bulkhead's, a reached rate limit's, before any attempt —
+/// which a policy around that call reads, whatever error carries it, as its
+/// dependency sent nothing (`crate::class`).
+pub(crate) enum Unsent {}
+
+/// The mark of any other refusal's problem — a timeout's, an attempt its
+/// policy gave up at its bound or a call its unit had no time left to send,
+/// and a retry refused, its call taken as having reached the dependency: read
+/// as the `503` it is, a failure.
+enum GivenUp {}
 
 impl<E> fmt::Display for ResilienceError<E> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
@@ -698,5 +746,112 @@ mod tests {
             panic!("an unsettled savepoint clones as one: {unsettled:?}");
         };
         assert!(Arc::ptr_eq(cause, &cloned), "one cause, shared");
+    }
+
+    /// An error holding reqwest-middleware's as its source, saying nothing of
+    /// itself.
+    #[cfg(feature = "reqwest")]
+    #[derive(Debug, thiserror::Error)]
+    #[error("the upstream failed")]
+    struct Sent(#[source] reqwest_middleware::Error);
+
+    #[cfg(feature = "reqwest")]
+    impl ToProblem for Sent {
+        fn to_problem(&self) -> Option<Problem> {
+            None
+        }
+    }
+
+    /// An error holding an I/O error as its source, as a body stream's does,
+    /// saying nothing of itself.
+    #[derive(Debug, thiserror::Error)]
+    #[error("the upstream's stream failed")]
+    struct Streamed(#[source] std::io::Error);
+
+    impl ToProblem for Streamed {
+        fn to_problem(&self) -> Option<Problem> {
+            None
+        }
+    }
+
+    /// A problem an I/O error holds is answered as core's chain search, which
+    /// every other edge's reading of the error makes, answers it — not at all,
+    /// the I/O error's `source()` skipping the error it holds — and says no
+    /// class, so the policy and the client read one error alike.
+    #[test]
+    fn a_problem_an_io_error_holds_is_read_as_cores_chain_search_reads_it() {
+        let held = std::io::Error::other(Problem::new(404, code::NOT_FOUND));
+        let failed = ResilienceError::Failed(Streamed(held));
+        assert_eq!(failed.to_problem(), None);
+        assert_eq!(
+            nest_rs_core::__private::find_in_chain::<Problem>(&failed),
+            None
+        );
+        assert_eq!(
+            crate::class::read(&failed, None),
+            crate::class::Reading::default()
+        );
+    }
+
+    /// Beneath a failure of a client's middlewares the one problem answered is
+    /// a refusal of a policy on that client: a token fetch's `401` a
+    /// middleware's own failure holds is the server's outbound failure,
+    /// answered opaquely, and says no class to a policy around the call that
+    /// reads its error's own problem.
+    #[cfg(feature = "reqwest")]
+    #[test]
+    fn beneath_a_middlewares_failure_only_a_refusal_is_answered() {
+        let token = anyhow::Error::new(Problem::new(401, code::UNAUTHENTICATED))
+            .context("fetching the token");
+        let failed = ResilienceError::Failed(Sent(reqwest_middleware::Error::Middleware(token)));
+        assert_eq!(failed.to_problem(), None);
+        let said = failed.to_problem();
+        assert_eq!(
+            crate::class::read(&failed, said),
+            crate::class::Reading::default()
+        );
+
+        let refused = ResilienceError::<Infallible>::refused(ResilienceRefusal::Full, "partner");
+        let failed = ResilienceError::Failed(Sent(reqwest_middleware::Error::middleware(refused)));
+        let answered = failed.to_problem().expect("the refusal's problem");
+        assert_eq!(
+            (answered.status(), answered.code()),
+            (503, code::UNAVAILABLE)
+        );
+
+        let token = anyhow::Error::new(Problem::new(401, code::UNAUTHENTICATED))
+            .context("fetching the token");
+        let held = std::io::Error::other(reqwest_middleware::Error::Middleware(token));
+        let failed = ResilienceError::Failed(Streamed(held));
+        assert_eq!(
+            failed.to_problem(),
+            None,
+            "a middleware's failure an I/O error holds is bounded alike"
+        );
+        assert_eq!(
+            nest_rs_core::__private::find_in_chain::<Problem>(&failed),
+            None,
+            "and so is every edge's search of the chain"
+        );
+        let said = failed.to_problem();
+        assert_eq!(
+            crate::class::read(&failed, said),
+            crate::class::Reading::default()
+        );
+
+        let refused = ResilienceError::<Infallible>::refused(ResilienceRefusal::Full, "partner");
+        let held = std::io::Error::other(reqwest_middleware::Error::middleware(refused));
+        let failed = ResilienceError::Failed(Streamed(held));
+        let answered = failed
+            .to_problem()
+            .expect("the refusal's problem, through the I/O error");
+        assert_eq!(
+            (answered.status(), answered.code()),
+            (503, code::UNAVAILABLE)
+        );
+        assert_eq!(
+            nest_rs_core::__private::find_in_chain::<Problem>(&failed),
+            Some(&answered)
+        );
     }
 }

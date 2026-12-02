@@ -2,7 +2,8 @@
 //! does not tell. What its own tokens say is the decorator's refusal, at the
 //! value: a literal, a closure taking no argument or two, an `async` closure.
 //! A closure whose body answers no `bool` is rustc's `E0308` at that body,
-//! and a constant, which is not callable, the key's sentence at the value.
+//! and a constant, which is not callable, the key's sentence at the value —
+//! beside a key written well too, the two handed in one call.
 
 use std::sync::Arc;
 
@@ -48,6 +49,11 @@ impl ShipmentsService {
 
     #[resilient(carrier, record_if = ALWAYS)]
     async fn constant(&self) -> Answer {
+        Err(CarrierDown)
+    }
+
+    #[resilient(carrier, idempotent, retry_if = |_error| true, record_if = ALWAYS)]
+    async fn constant_beside_a_key(&self) -> Answer {
         Err(CarrierDown)
     }
 

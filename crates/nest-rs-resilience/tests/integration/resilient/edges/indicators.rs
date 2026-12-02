@@ -11,7 +11,9 @@ use nest_rs_resilience::{ResilienceError, ResilienceModule, ResiliencePolicy, re
 use nest_rs_testing::{HeadlessApp, LogCapture, TestApp};
 use serde_json::Value;
 
-use super::{Attempts, Dependency, Refusable, Refusing, UpstreamDown, refusing, retrying_once};
+use super::{
+    Attempts, Dependency, Refusable, Refusing, UpstreamDown, refusing, retrying_once, upstream_down,
+};
 
 #[injectable]
 struct UpstreamIndicator {
@@ -27,7 +29,7 @@ impl UpstreamIndicator {
     #[resilient(upstream, idempotent)]
     async fn upstream_reachable(&self) -> Result<(), ResilienceError<UpstreamDown>> {
         if self.attempts.first() {
-            return Err(UpstreamDown);
+            return Err(upstream_down());
         }
         Ok(())
     }

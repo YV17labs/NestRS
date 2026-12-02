@@ -13,7 +13,9 @@ use ref_cast::ref_cast_custom;
 use tokio::task::JoinError;
 
 use self::__private::link_as;
+use crate::Problem;
 use crate::error::{DecodeError, Redactions};
+use crate::problem::__private::MarkedProblem;
 
 const NO_MESSAGE: &str = "an error with no message";
 
@@ -89,7 +91,9 @@ fn said(link: &(dyn Error + 'static), redactions: &Redactions) -> (String, bool)
 /// a `Box` of it, which an error naming its source behind one hands out, and
 /// an `Arc<dyn Error>` holding any of those, `Send` and `Sync` or not — and
 /// where it is an I/O error holding one, which displays the error it holds
-/// whole. A sayer names its type in its signature and downcasts nothing.
+/// whole. A sayer of `Problem` says a policy's refusal too, whose link is the
+/// problem marked, read as the problem it holds. A sayer names its type in its
+/// signature and downcasts nothing.
 ///
 /// **A type has one sayer.** Two functions claiming one type refuse the boot,
 /// naming the type and both ([`ContestedSafeLinkError`]): which of two would
@@ -267,11 +271,22 @@ fn pointed<'e>(mut link: &'e (dyn Error + 'static)) -> &'e (dyn Error + 'static)
 }
 
 /// The `T` that `link` is, or that an `Arc<T>` or a `Box<T>` handed out as the
-/// link holds.
+/// link holds — and, for a `Problem`, the one a `MarkedProblem` holds.
 fn read_as<'e, T: Error + 'static>(link: &'e (dyn Error + 'static)) -> Option<&'e T> {
     link.downcast_ref::<T>()
         .or_else(|| link.downcast_ref::<Arc<T>>().map(|held| &**held))
         .or_else(|| link.downcast_ref::<Box<T>>().map(|held| &**held))
+        .or_else(|| marked(link))
+}
+
+/// The problem a `MarkedProblem` that `link` is, or that a pointer to one holds,
+/// read as `T` where `T` is a `Problem`.
+fn marked<'e, T: 'static>(link: &'e (dyn Error + 'static)) -> Option<&'e T> {
+    if TypeId::of::<T>() != TypeId::of::<Problem>() {
+        return None;
+    }
+    let marked = read_as::<MarkedProblem>(link)?;
+    (marked.problem() as &dyn Any).downcast_ref::<T>()
 }
 
 /// How a joined task ended, as tokio says it of a panic whose payload is no
@@ -320,7 +335,9 @@ pub(crate) mod __private {
     /// [`SafeLink`](crate::SafeLink) of its own claims — a sayer the causes
     /// beneath its error: `std` makes each of those pointers an error
     /// displaying the one it holds, so an error naming its source behind one
-    /// hands out the pointer, which a downcast to `T` misses.
+    /// hands out the pointer, which a downcast to `T` misses. A `Problem` is
+    /// also read off a [`MarkedProblem`](crate::__private::MarkedProblem), the
+    /// link a policy's refusal hands on, as the problem it holds.
     pub fn link_as<'e, T: Error + 'static>(link: &'e (dyn Error + 'static)) -> Option<&'e T> {
         super::read_as(super::pointed(link))
     }
@@ -339,6 +356,36 @@ pub(crate) mod __private {
     /// another driver's.
     pub fn claimed_link(link: &(dyn Error + 'static)) -> Option<String> {
         crate::SafeLink::said(link)
+    }
+
+    /// Whether `link` is `http`'s refusal of a header — a name or a value it
+    /// does not take — bare, behind a pointer, or as the `http::Error` holding
+    /// one, whose `source()` skips it: the request the header was for was
+    /// never built, whoever converted it, so the link says nothing of the
+    /// service that request was for. Neither type holds the name or the value.
+    pub fn header_refused(link: &(dyn Error + 'static)) -> bool {
+        use http::header::{InvalidHeaderName, InvalidHeaderValue};
+
+        use super::read_as;
+
+        let link = super::pointed(link);
+        read_as::<InvalidHeaderName>(link).is_some()
+            || read_as::<InvalidHeaderValue>(link).is_some()
+            || read_as::<http::Error>(link).is_some_and(|held| {
+                held.is::<InvalidHeaderName>() || held.is::<InvalidHeaderValue>()
+            })
+    }
+
+    /// The error an I/O error `link` holds, through I/O errors holding one
+    /// another and the pointers handing one out, or `None` where `link` is no
+    /// I/O error holding one: an I/O error's `source()` is the held error's own,
+    /// so a reader stepping by `source()` passes the held error unseen.
+    pub fn held_by_io<'e>(link: &'e (dyn Error + 'static)) -> Option<&'e (dyn Error + 'static)> {
+        let mut held: &(dyn Error + 'static) = link_as::<std::io::Error>(link)?.get_ref()?;
+        while let Some(inner) = link_as::<std::io::Error>(held).and_then(std::io::Error::get_ref) {
+            held = inner;
+        }
+        Some(super::pointed(held))
     }
 
     /// A failure as every reader of a chain reads it: its `Display` and its
@@ -382,28 +429,63 @@ pub(crate) mod __private {
     impl<E: AsRef<dyn Error + Send + Sync>> Error for SaidFailure<E> {}
 
     /// The first `T` in `error`'s chain, `error` itself first, down to an
-    /// opaque failure's cause: how an edge finds the framework vocabulary a
-    /// failure carries wherever it was wrapped, a link handed out as a pointer
-    /// to it included ([`link_as`]).
+    /// opaque failure's cause and, beneath a link an [`AnswerBoundary`]
+    /// claims, the one link it hands on: how an edge finds the framework
+    /// vocabulary a failure carries wherever it was wrapped, a link handed out
+    /// as a pointer to it included ([`link_as`]).
     pub fn find_in_chain<'e, T: Error + 'static>(
         error: &'e (dyn Error + 'static),
     ) -> Option<&'e T> {
         answerable_links(error).find_map(link_as::<T>)
     }
 
+    /// A link type beneath which a chain may hold what another request was
+    /// answered — a client's middlewares' failure, a token fetch's `401` in it
+    /// — so every search for what to answer reads beneath it only the link
+    /// `beneath` hands on: a driver's crate submits one per type through
+    /// `inventory`, as it does a [`SafeLink`](crate::SafeLink). A type has one
+    /// boundary: the first claiming a link decides, and no boot refuses a
+    /// second.
+    pub struct AnswerBoundary {
+        beneath: for<'e> fn(&'e (dyn Error + 'static)) -> Option<Option<&'e (dyn Error + 'static)>>,
+    }
+
+    impl AnswerBoundary {
+        /// The boundary whose `beneath` answers `None` for a link it does not
+        /// claim, and for one it claims the link a search reads beneath it,
+        /// if any.
+        pub const fn new(
+            beneath: for<'e> fn(
+                &'e (dyn Error + 'static),
+            ) -> Option<Option<&'e (dyn Error + 'static)>>,
+        ) -> Self {
+            Self { beneath }
+        }
+    }
+
+    inventory::collect!(AnswerBoundary);
+
+    /// What a search for what to answer reads beneath `link`: `None` where no
+    /// [`AnswerBoundary`] claims it, else the one link handed on, if any.
+    pub fn beneath_a_boundary<'e>(
+        link: &'e (dyn Error + 'static),
+    ) -> Option<Option<&'e (dyn Error + 'static)>> {
+        inventory::iter::<AnswerBoundary>().find_map(|boundary| (boundary.beneath)(link))
+    }
+
     /// `error`'s chain, `error` itself first, ending at an
     /// [`OpaqueCause`](crate::__private::OpaqueCause), bare or behind a
     /// pointer: what is beneath one is the operator's to read, never the
-    /// client's to be answered.
+    /// client's to be answered; beneath a link an [`AnswerBoundary`] claims,
+    /// only the link it hands on.
     pub(crate) fn answerable_links<'e>(
         error: &'e (dyn Error + 'static),
     ) -> impl Iterator<Item = &'e (dyn Error + 'static)> {
         std::iter::successors(Some(error), |&link| {
             if link_as::<crate::__private::OpaqueCause>(link).is_some() {
-                None
-            } else {
-                link.source()
+                return None;
             }
+            beneath_a_boundary(link).unwrap_or_else(|| link.source())
         })
     }
 }
@@ -436,6 +518,143 @@ mod tests {
 
     fn io(message: &str) -> Box<dyn Error + Send + Sync> {
         Box::new(std::io::Error::other(message.to_owned()))
+    }
+
+    /// A problem a crate marked is read as the problem it holds by every reader
+    /// of a chain, bare or behind a pointer, and said once, as that problem:
+    /// its mark alone tells it apart.
+    #[test]
+    fn a_marked_problem_is_read_and_said_as_the_problem_it_holds() {
+        use crate::__private::{MarkedProblem, find_in_chain};
+        use crate::code;
+
+        enum Mine {}
+        enum Another {}
+
+        let problem = Problem::new(503, code::UNAVAILABLE).with_retry_after(7);
+        let bare = Wrapped {
+            message: "the dependency refused",
+            cause: Some(Box::new(MarkedProblem::new::<Mine>(problem.clone()))),
+        };
+        let shared: Arc<dyn Error + Send + Sync> =
+            Arc::new(MarkedProblem::new::<Mine>(problem.clone()));
+        let behind = Wrapped {
+            message: "the dependency refused",
+            cause: Some(Box::new(Wrapped {
+                message: "the call failed",
+                cause: Some(Box::new(shared)),
+            })),
+        };
+        for error in [&bare, &behind] {
+            assert_eq!(find_in_chain::<Problem>(error), Some(&problem));
+            let error: &(dyn Error + 'static) = error;
+            let marked = std::iter::successors(Some(error), |&link| link.source())
+                .find_map(link_as::<MarkedProblem>)
+                .expect("the marked link");
+            assert!(marked.is::<Mine>() && !marked.is::<Another>());
+        }
+        assert_eq!(
+            error_message(&bare),
+            "the dependency refused: 503 UNAVAILABLE"
+        );
+        assert_eq!(
+            format!("{:?}", MarkedProblem::new::<Mine>(problem.clone())),
+            format!("{problem:?}")
+        );
+    }
+
+    /// A failure whose chain holds another request's answer, beneath which its
+    /// boundary hands on one link alone, or none.
+    #[derive(Debug, thiserror::Error)]
+    #[error("the token fetch failed")]
+    struct Bounded {
+        #[source]
+        theirs: Problem,
+        handed: Option<Problem>,
+    }
+
+    fn handed_on<'e>(link: &'e (dyn Error + 'static)) -> Option<Option<&'e (dyn Error + 'static)>> {
+        let bounded = link_as::<Bounded>(link)?;
+        Some(
+            bounded
+                .handed
+                .as_ref()
+                .map(|problem| problem as &(dyn Error + 'static)),
+        )
+    }
+
+    inventory::submit! { super::__private::AnswerBoundary::new(handed_on) }
+
+    /// `http`'s refusal of a header's name or value is told bare, behind a
+    /// pointer and inside the `http::Error` holding it, whose `source()` skips
+    /// it; any other refusal of `http`'s, and any other error, is not.
+    #[test]
+    fn a_header_http_refused_is_told_bare_behind_a_pointer_and_in_https_error() {
+        use http::header::{HeaderName, HeaderValue};
+
+        use crate::__private::header_refused;
+
+        let value = || HeaderValue::from_str("a\nb").expect_err("no header value");
+        let name = || HeaderName::from_bytes(b"x tenant").expect_err("no header name");
+        assert!(header_refused(&value()) && header_refused(&name()));
+        assert!(header_refused(&http::Error::from(value())));
+        assert!(header_refused(&http::Error::from(name())));
+        let shared: Arc<dyn Error + Send + Sync> = Arc::new(http::Error::from(value()));
+        assert!(header_refused(&shared));
+        assert!(header_refused(&Box::new(value())));
+        let method = http::Method::from_bytes(b"A B").expect_err("no method");
+        assert!(!header_refused(&method));
+        assert!(!header_refused(&http::Error::from(method)));
+        assert!(!header_refused(&std::io::Error::other("no route")));
+    }
+
+    /// An I/O error is read as the error it holds, through I/O errors and
+    /// pointers holding it; one holding nothing, and any other link, hold none.
+    #[test]
+    fn an_io_error_is_read_as_the_error_it_holds_at_any_depth() {
+        use crate::__private::held_by_io;
+
+        let refused = || http::HeaderValue::from_str("a\nb").expect_err("no header value");
+        let shared: Arc<dyn Error + Send + Sync> = Arc::new(refused());
+        let nested = std::io::Error::other(std::io::Error::other(shared));
+        let held = held_by_io(&nested).expect("the error held two I/O errors down");
+        assert!(held.is::<http::header::InvalidHeaderValue>());
+        assert!(held_by_io(&std::io::Error::from(std::io::ErrorKind::TimedOut)).is_none());
+        assert!(held_by_io(&refused()).is_none());
+    }
+
+    /// Beneath a link a boundary claims, a search for what to answer reads the
+    /// link it hands on alone: another request's problem there is no answer,
+    /// and the boundary's own link is still found.
+    #[test]
+    fn beneath_a_boundary_a_search_reads_only_the_link_it_hands_on() {
+        use crate::__private::find_in_chain;
+        use crate::code;
+
+        let theirs = || Problem::new(401, code::UNAUTHENTICATED);
+        let refused = Problem::new(503, code::UNAVAILABLE).with_retry_after(30);
+        let hiding = Wrapped {
+            message: "the call failed",
+            cause: Some(Box::new(Bounded {
+                theirs: theirs(),
+                handed: None,
+            })),
+        };
+        assert_eq!(find_in_chain::<Problem>(&hiding), None);
+        assert!(find_in_chain::<Bounded>(&hiding).is_some());
+        let handing = Wrapped {
+            message: "the call failed",
+            cause: Some(Box::new(Bounded {
+                theirs: theirs(),
+                handed: Some(refused.clone()),
+            })),
+        };
+        assert_eq!(find_in_chain::<Problem>(&handing), Some(&refused));
+        assert_eq!(
+            error_message(&hiding),
+            "the call failed: the token fetch failed: 401 UNAUTHENTICATED",
+            "what a line says of the chain is not the answer's search"
+        );
     }
 
     #[test]

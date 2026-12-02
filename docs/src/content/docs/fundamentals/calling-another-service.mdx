@@ -1,6 +1,6 @@
 ---
 title: Calling another service
-description: "Carry the unit's trace onto every request your own reqwest client sends, and see each one as a client span and a duration."
+description: "Call another service with your own reqwest client, each request traced and each failure a ReqwestError."
 sidebar:
   order: 11.5
 ---
@@ -30,6 +30,8 @@ cargo add reqwest@0.13 reqwest-middleware@0.5
 The second line is there because the client is yours: your code builds it and
 calls it in reqwest's own words, so it names both crates, at the versions
 NestRS holds for the whole of a major ([semver policy](/semver/#third-party-libraries)).
+The same feature brings `nest_rs::reqwest::ReqwestError`, [the error of a
+call](#the-error-of-a-call) made with reqwest.
 
 ## What a request carries
 
@@ -56,6 +58,54 @@ requests the same way.
 
 With telemetry off, nothing reads a clock: the middleware sets the headers and
 gets out of the way.
+
+## The error of a call
+
+A call made with reqwest answers `nest_rs::reqwest::ReqwestError`, which `?`
+builds from reqwest's error and reqwest-middleware's; built from the latter it
+says no status, since one there may be another request's.
+`ReqwestError::for_status(response)` makes one of an answer whose status is
+`400` or above, keeping the `Retry-After` a `429` or a `503` asks, which
+reqwest's `error_for_status()` drops. A resilience policy reads that wait; no
+`Problem` holds it, so a queue job failing with the error waits its queue's own
+backoff. A job retries the error within its budget, as it does any error every
+edge answers opaquely, the dependency's `404` included, and sends the request
+again at each attempt. To stop that, map such a status to a `Problem`, or return
+[`JobError::abort`](/queue/retries-and-failure/).
+
+`is_unbuilt()` says a header of the request was refused, a name or a value `http`
+does not take, so the request was never built and nothing was sent. A client's
+input in a header does that. A resilience policy reads such a request as your
+call's to mend, never as the dependency failing
+([what counts as a failure](/fundamentals/failures-and-fallbacks/#what-counts-as-a-failure)),
+whoever converted the header, so validate what reaches one. A URL reqwest
+refuses, and a body it cannot serialize, say `false` and stay failures: reqwest
+raises each as it raises a redirect it will not follow, once the request was sent.
+A header a middleware refused of its own request, a token fetch's, reads as yours.
+
+Its `Display` and its `Debug` hold no URL written whole past its origin and no
+reason phrase reqwest writes, a middleware's own sentence included. They hold no
+word the dependency wrote, but for what that sentence quotes in its own words,
+[as a line cuts
+it](/fundamentals/resilience-events/#what-a-line-tells-of-a-url). A status is
+said by its code, `the dependency answered 404`. Any other failure is `the
+request failed`, its cause said as [a line tells
+it](/fundamentals/resilience-events/#a-reqwest-error-on-a-line).
+
+Its `ToProblem` answers opaquely, the server's own failure, but for a resilience
+policy's refusal its request met: its client's own, or one a middleware's own
+request met. That refusal's `503` and `Retry-After` are handed on, there and to
+every reader of its chain ([what the client is
+told](/fundamentals/resilience/#what-the-client-is-told)). It is `Clone`, its
+cause shared, so a dataloader's method answers it as well.
+
+Under the `reqwest` feature, reqwest-middleware's error is a boundary. Held as
+your error's `#[source]`, it has every reader of a chain — an edge, a job —
+answer such a refusal alone beneath it. A problem a middleware's own request was
+answered, a token fetch's `401`, is the server's own failure. Without the
+feature nothing declares that boundary, and what the error holds is read as any
+chain is. With the feature or without it, `#[error(transparent)]` hides the
+error from every reader, the boundary included.
 
 ## Limits
 

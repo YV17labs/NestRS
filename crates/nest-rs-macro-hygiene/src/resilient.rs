@@ -14,8 +14,10 @@
 //! handed arguments a `macro_rules!` wrote apart from the decorator, a body
 //! declaring items under the names its method answers in, in each form the
 //! keys expand to, one opening on an inner attribute, an answer holding an
-//! `impl Trait` in each shape a key changes, and a policy held in a field named
-//! as a key is.
+//! `impl Trait` in each shape a key changes, an error only a diverging
+//! expression fixes, a policy held in a field named as a key is, and a method
+//! beside items whose names take a leading `__` but not the macro ABI's
+//! `__nestrs_`.
 
 use std::sync::Arc;
 
@@ -24,6 +26,13 @@ use nest_rs::resilience::{CancellationToken, ResilienceError, ResiliencePolicy, 
 
 #[instance]
 pub struct HygieneCarrier;
+
+/// A predicate built by a macro, which rustc reads as the closure it expands to.
+macro_rules! busy_closure {
+    () => {
+        |error| error.busy()
+    };
+}
 
 /// What the carrier answers when it fails: an error whose chain a retry reads.
 #[derive(Debug)]
@@ -289,6 +298,204 @@ impl HygieneResilientShipments {
     pub async fn label(&self, parcel: String) -> HygieneAnswer<impl std::fmt::Display + use<>> {
         let label = depot(&parcel)?;
         Ok(format!("{label}, labelled"))
+    }
+
+    /// An `impl Trait` inside the answer under a fallback, its hidden type
+    /// fixed by the body and the fallback both, with no key filtering it or
+    /// one.
+    #[resilient(carrier, fallback = unlabelled)]
+    pub async fn label_or_not(
+        &self,
+        parcel: String,
+    ) -> HygieneAnswer<impl std::fmt::Display + use<>> {
+        let label = depot(&parcel)?;
+        Ok(format!("{label}, labelled"))
+    }
+
+    #[resilient(carrier, idempotent, fallback = unlabelled, fallback_if = |_error| true)]
+    pub async fn label_or_not_filtered(
+        &self,
+        parcel: String,
+    ) -> HygieneAnswer<impl std::fmt::Display + use<>> {
+        let label = depot(&parcel)?;
+        Ok(format!("{label}, labelled"))
+    }
+
+    async fn unlabelled(
+        &self,
+        parcel: String,
+        _error: ResilienceError<HygieneCarrierDown>,
+    ) -> HygieneAnswer<String> {
+        Ok(parcel)
+    }
+
+    /// An `impl Error` the body infers, a `ToProblem` one, and one that is
+    /// not: the probe asking what the error says of itself is typed once the
+    /// body has fixed it, so either compiles.
+    #[resilient(carrier, idempotent)]
+    pub async fn opaque(
+        &self,
+        parcel: &str,
+    ) -> Result<usize, ResilienceError<impl std::error::Error + use<>>> {
+        if parcel.is_empty() {
+            return Err(HygieneCarrierDown);
+        }
+        Ok(parcel.len())
+    }
+
+    #[resilient(carrier, fallback = unstocked)]
+    pub async fn opaque_unsaid(
+        &self,
+        parcel: String,
+    ) -> Result<usize, ResilienceError<impl std::error::Error + use<>>> {
+        if parcel.is_empty() {
+            return Err(HygieneDepotFailed(parcel.clone().into()));
+        }
+        Ok(parcel.len())
+    }
+
+    /// An `impl Error` the body infers, run once and run once with its token:
+    /// each run's probe is tied after its attempt's closure, which rustc types
+    /// first.
+    #[resilient(carrier)]
+    pub async fn opaque_once(
+        &self,
+        parcel: &str,
+    ) -> Result<usize, ResilienceError<impl std::error::Error + use<>>> {
+        if parcel.is_empty() {
+            return Err(HygieneDepotFailed("no parcel".into()));
+        }
+        Ok(parcel.len())
+    }
+
+    #[resilient(carrier, cancel = token)]
+    pub async fn opaque_once_cancellable(
+        &self,
+        parcel: &str,
+    ) -> Result<usize, ResilienceError<impl std::error::Error + use<>>> {
+        if parcel.is_empty() || token.is_cancelled() {
+            return Err(HygieneDepotFailed("no parcel".into()));
+        }
+        Ok(parcel.len())
+    }
+
+    #[resilient(carrier, idempotent, cancel = token)]
+    pub async fn opaque_again_cancellable(
+        &self,
+        parcel: &str,
+    ) -> Result<usize, ResilienceError<impl std::error::Error + use<>>> {
+        if parcel.is_empty() || token.is_cancelled() {
+            return Err(HygieneDepotFailed("no parcel".into()));
+        }
+        Ok(parcel.len())
+    }
+
+    /// An `impl Error` the body fixes to one that is no `ToProblem`, under no
+    /// fallback: its probe is tied after the attempt's closure, which rustc
+    /// types first.
+    #[resilient(carrier, idempotent)]
+    pub async fn opaque_inferred_unsaid(
+        &self,
+        parcel: &str,
+    ) -> Result<usize, ResilienceError<impl std::error::Error + use<>>> {
+        if parcel.is_empty() {
+            return Err(HygieneDepotFailed("no parcel".into()));
+        }
+        Ok(parcel.len())
+    }
+
+    /// An `impl Error` the body leaves open, each `?` asking only a `From`,
+    /// fixed by the error its fallback takes, with no key filtering it or one.
+    #[resilient(carrier, fallback = unstocked)]
+    pub async fn opaque_fixed_by_its_fallback(
+        &self,
+        parcel: String,
+    ) -> Result<usize, ResilienceError<impl std::error::Error + use<>>> {
+        Ok(stocked(&parcel)?)
+    }
+
+    #[resilient(carrier, idempotent, fallback = unstocked, fallback_if = |_error| true)]
+    pub async fn opaque_fixed_by_its_filtered_fallback(
+        &self,
+        parcel: String,
+    ) -> Result<usize, ResilienceError<impl std::error::Error + use<>>> {
+        Ok(stocked(&parcel)?)
+    }
+
+    async fn unstocked(
+        &self,
+        _parcel: String,
+        _error: ResilienceError<HygieneDepotFailed>,
+    ) -> Result<usize, ResilienceError<HygieneDepotFailed>> {
+        Ok(0)
+    }
+
+    /// An `impl Error` the body leaves open, fixed by the error a key's closure
+    /// names alone: a `fallback_if` beside a fallback generic over its error,
+    /// and a `retry_if` under no fallback.
+    #[resilient(
+        carrier,
+        idempotent,
+        fallback = unstocked_whatever,
+        fallback_if = |_error: &ResilienceError<HygieneDepotFailed>| true
+    )]
+    pub async fn opaque_fixed_by_its_filter(
+        &self,
+        parcel: String,
+    ) -> Result<usize, ResilienceError<impl std::error::Error + use<>>> {
+        Ok(stocked(&parcel)?)
+    }
+
+    #[resilient(
+        carrier,
+        idempotent,
+        retry_if = |error| error.busy(),
+        record_if = HygieneCarrierDown::busy
+    )]
+    pub async fn opaque_fixed_by_a_later_path(
+        &self,
+    ) -> Result<u32, ResilienceError<impl std::error::Error + use<>>> {
+        Ok(1)
+    }
+
+    #[resilient(
+        carrier,
+        idempotent,
+        retry_ok_if = |answer: &u32| *answer == 0,
+        record_if = |error: &HygieneCarrierDown| error.busy()
+    )]
+    pub async fn sent_again_on_its_answer_and_counted_on_its_error(
+        &self,
+    ) -> Result<u32, ResilienceError<HygieneCarrierDown>> {
+        Ok(1)
+    }
+
+    #[resilient(
+        carrier,
+        idempotent,
+        retry_if = busy_closure!(),
+        record_if = HygieneCarrierDown::busy
+    )]
+    pub async fn opaque_fixed_by_a_later_path_beside_a_macro(
+        &self,
+    ) -> Result<u32, ResilienceError<impl std::error::Error + use<>>> {
+        Ok(1)
+    }
+
+    #[resilient(carrier, idempotent, retry_if = |_error: &HygieneDepotFailed| true)]
+    pub async fn opaque_fixed_by_its_key(
+        &self,
+        parcel: String,
+    ) -> Result<usize, ResilienceError<impl std::error::Error + use<>>> {
+        Ok(stocked(&parcel)?)
+    }
+
+    async fn unstocked_whatever<X: std::error::Error>(
+        &self,
+        _parcel: String,
+        _error: ResilienceError<X>,
+    ) -> Result<usize, ResilienceError<X>> {
+        Ok(0)
     }
 
     /// Sent again with its token, an `impl Iterator` borrowing the host.
@@ -944,5 +1151,148 @@ pub mod hooks {
         async fn warm(&self) -> HygieneAnswer<()> {
             Ok(())
         }
+    }
+}
+
+/// A host whose errors only a diverging expression fixes: an `impl Error` the
+/// body answers by `unreachable!()` alone, which rustc falls back to `!`.
+pub struct HygieneDiverging {
+    /// The policy each call runs under.
+    pub carrier: Arc<ResiliencePolicy<HygieneCarrier>>,
+}
+
+impl HygieneDiverging {
+    /// Sent again, its error fixed beside an answer.
+    #[resilient(carrier, idempotent)]
+    #[expect(
+        unreachable_code,
+        clippy::diverging_sub_expression,
+        reason = "the witness: an error only a diverging expression fixes"
+    )]
+    pub async fn half(
+        &self,
+        ready: bool,
+    ) -> Result<u32, ResilienceError<impl std::error::Error + use<>>> {
+        if !ready {
+            return Err(unreachable!());
+        }
+        Ok(1)
+    }
+
+    /// Under a fallback generic over the error.
+    #[resilient(carrier, fallback = stubbed)]
+    #[expect(
+        unreachable_code,
+        reason = "the witness: an error only a diverging expression fixes"
+    )]
+    pub async fn fallen(&self) -> Result<u32, ResilienceError<impl std::error::Error + use<>>> {
+        Err(unreachable!())
+    }
+
+    async fn stubbed<E: std::error::Error + 'static>(
+        &self,
+        _error: ResilienceError<E>,
+    ) -> Result<u32, ResilienceError<E>> {
+        Ok(0)
+    }
+}
+
+/// A module whose items take names with a leading `__` but not the macro ABI's
+/// `__nestrs_`: a local resolves where the expansion writes it and an item where
+/// the method is, so only a constant of a local's own name would read as a
+/// pattern of that constant, and the expansion's locals take that prefix.
+pub mod named_as_locals {
+    #![expect(
+        non_upper_case_globals,
+        reason = "the witness: items named as the expansion's locals were"
+    )]
+
+    use std::sync::Arc;
+
+    use nest_rs::resilience::{ResilienceError, ResiliencePolicy, resilient};
+
+    use super::{HygieneAnswer, HygieneCarrier, HygieneCarrierDown};
+
+    pub const __problem: () = ();
+    pub const __run: () = ();
+    pub const __error: () = ();
+    pub const __handed_0: () = ();
+    pub const __cancel: () = ();
+
+    /// A host beside those items.
+    pub struct HygieneNamedAsLocals {
+        /// The policy each call runs under.
+        pub carrier: Arc<ResiliencePolicy<HygieneCarrier>>,
+    }
+
+    impl HygieneNamedAsLocals {
+        /// Sent once, its probe tied at once.
+        #[resilient(carrier)]
+        pub async fn once(&self, parcel: &str) -> HygieneAnswer<usize> {
+            Ok(parcel.len())
+        }
+
+        /// Sent again under a token, a fallback handed its argument.
+        #[resilient(carrier, idempotent, fallback = unsent, cancel = token)]
+        pub async fn again(&self, parcel: &str) -> HygieneAnswer<usize> {
+            if token.is_cancelled() {
+                return Err(HygieneCarrierDown);
+            }
+            Ok(parcel.len())
+        }
+
+        async fn unsent(
+            &self,
+            parcel: &str,
+            _error: ResilienceError<HygieneCarrierDown>,
+        ) -> HygieneAnswer<usize> {
+            Ok(parcel.len())
+        }
+    }
+}
+
+/// A client whose error the methods calling it name by projection.
+pub trait HygieneParcelClient {
+    /// What the client fails with.
+    type Error: std::error::Error + Send + Sync + 'static;
+
+    /// The parcel the client looks up.
+    fn parcel(&self) -> Result<u32, Self::Error>;
+}
+
+/// A host generic over its client: a method answering the client's error by
+/// projection, bounded by `std::error::Error` alone, and one bounded by
+/// `ToProblem` too, under a fallback.
+pub struct HygieneResilientCourier<C> {
+    upstream: Arc<ResiliencePolicy>,
+    client: C,
+}
+
+impl<C: HygieneParcelClient + Send + Sync> HygieneResilientCourier<C> {
+    /// A courier calling `client` under `upstream`.
+    pub fn new(upstream: Arc<ResiliencePolicy>, client: C) -> Self {
+        Self { upstream, client }
+    }
+
+    #[resilient(upstream, idempotent)]
+    pub async fn parcel(&self) -> Result<u32, ResilienceError<C::Error>> {
+        self.client.parcel()
+    }
+}
+
+impl<C: HygieneParcelClient + Send + Sync> HygieneResilientCourier<C>
+where
+    C::Error: ToProblem,
+{
+    #[resilient(upstream, idempotent, fallback = no_parcel)]
+    pub async fn parcel_said(&self) -> Result<u32, ResilienceError<C::Error>> {
+        self.client.parcel()
+    }
+
+    async fn no_parcel(
+        &self,
+        _error: ResilienceError<C::Error>,
+    ) -> Result<u32, ResilienceError<C::Error>> {
+        Ok(0)
     }
 }

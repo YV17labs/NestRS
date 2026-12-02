@@ -1,0 +1,65 @@
+error[E0283]: type annotations needed
+  --> tests/integration/diagnostics/resilience/resilient_error_left_open.rs:24:9
+   |
+24 |         Ok(parcel.len())
+   |         ^^ cannot infer type of the type parameter `E` declared on the enum `Result`
+   |
+   = note: the type must implement `StdError`
+help: consider specifying the generic arguments
+   |
+24 |         Ok::<usize, E>(parcel.len())
+   |           ++++++++++++
+
+error[E0283]: type annotations needed
+  --> tests/integration/diagnostics/resilience/resilient_error_left_open.rs:32:9
+   |
+32 |         Ok(parcel.len())
+   |         ^^ cannot infer type of the type parameter `E` declared on the enum `Result`
+   |
+   = note: the type must implement `StdError`
+help: consider specifying the generic arguments
+   |
+32 |         Ok::<usize, E>(parcel.len())
+   |           ++++++++++++
+
+error[E0283]: type annotations needed
+  --> tests/integration/diagnostics/resilience/resilient_error_left_open.rs:41:20
+   |
+41 |             return Ok(0);
+   |                    ^^ cannot infer type of the type parameter `E` declared on the enum `Result`
+   |
+   = note: the type must implement `StdError`
+help: consider specifying the generic arguments
+   |
+41 |             return Ok::<usize, E>(0);
+   |                      ++++++++++++
+
+error[E0283]: type annotations needed
+  --> tests/integration/diagnostics/resilience/resilient_error_left_open.rs:52:20
+   |
+52 |             return Ok(0);
+   |                    ^^ cannot infer type of the type parameter `E` declared on the enum `Result`
+   |
+   = note: the type must implement `StdError`
+help: consider specifying the generic arguments
+   |
+52 |             return Ok::<usize, E>(0);
+   |                      ++++++++++++
+
+error[E0283]: type annotations needed
+  --> tests/integration/diagnostics/resilience/resilient_error_left_open.rs:57:37
+   |
+57 |       #[resilient(carrier, fallback = stubbed)]
+   |                                       ^^^^^^^ cannot infer type of the type parameter `E` declared on the method `stubbed`
+...
+61 |       ) -> Result<usize, ResilienceError<impl std::error::Error + use<>>> {
+   |  _________________________________________________________________________-
+62 | |         Ok(parcel.len())
+63 | |     }
+   | |_____- type must be known at this point
+   |
+   = note: the type must implement `StdError`
+help: consider specifying a concrete type for the type parameter `E`
+   |
+57 |     #[resilient(carrier, fallback = stubbed::</* Type */>)]
+   |                                            ++++++++++++++

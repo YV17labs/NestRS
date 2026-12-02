@@ -94,15 +94,33 @@ fn opening_on_the_first_failure() -> ResilienceConfig {
     }
 }
 
-/// What a dependency answers on every edge below: a failure no client reads.
-#[derive(Debug, thiserror::Error)]
-#[error("the upstream answered 502")]
-struct UpstreamDown;
+/// What a dependency answers on every edge below: a `502`, held as a method
+/// calling another service holds it, a failure no client reads.
+type UpstreamDown = nest_rs_reqwest::ReqwestError;
 
-impl nest_rs_core::ToProblem for UpstreamDown {
-    fn to_problem(&self) -> Option<nest_rs_core::Problem> {
-        None
-    }
+/// The `502` the upstream answers, as `ReqwestError` reads it off the answer.
+fn upstream_down() -> UpstreamDown {
+    let answered: reqwest::Response = http::Response::builder()
+        .status(502)
+        .body("")
+        .expect("an answer")
+        .into();
+    UpstreamDown::for_status(answered).expect_err("a 502")
+}
+
+/// An app's error holding a client's middlewares' failure as it came, with no
+/// `ToProblem` of its own: every edge reads its chain.
+#[derive(Debug, thiserror::Error)]
+#[error("the partner failed")]
+struct PartnerFailed(#[from] reqwest_middleware::Error);
+
+/// A token middleware's own failure: the `401` its fetch was answered, beneath
+/// the sentence it wrote — the server's outbound failure, never its client's.
+fn token_fetch_refused() -> PartnerFailed {
+    let answered = nest_rs_core::Problem::new(401, nest_rs_core::code::UNAUTHENTICATED);
+    PartnerFailed::from(reqwest_middleware::Error::Middleware(
+        anyhow::Error::new(answered).context("fetching the token"),
+    ))
 }
 
 /// How many times the decorated methods below ran, each failing its first
@@ -146,7 +164,7 @@ fn retried_once(logs: &LogCapture, host: &str, method: &str) {
     assert_eq!(retried.field("method").as_deref(), Some(method));
     assert_eq!(
         retried.field("error"),
-        Some(error_message(&UpstreamDown)),
+        Some(error_message(&upstream_down())),
         "{retried:?}"
     );
 }

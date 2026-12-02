@@ -54,7 +54,8 @@ error itself does the same — an operation answering a `Result<T, E>` answers
 an `E` that says no problem opaquely, and files it — while keeping it typed for an
 [exception filter](/mcp/#layers-around-an-operation). An `E` that is no `ToProblem`
 answers first what its chain carries: an `McpError` as built, or a `Problem` — a
-pipe rejection carries one. A decode failure in its chain is neither: an
+pipe rejection carries one — but beneath a failure of a reqwest client's
+middlewares under the `reqwest` feature, where [a policy's refusal alone does](/fundamentals/calling-another-service/#the-error-of-a-call). A decode failure in its chain is neither: an
 upstream's answer or a stored value that does not decode is the server's
 failure, answered opaquely and filed without its value. A tool decoding its
 client's own text says so with `Problem::from(DecodeError::from(e))`, answered

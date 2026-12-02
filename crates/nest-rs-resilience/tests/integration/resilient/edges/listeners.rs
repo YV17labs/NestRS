@@ -10,7 +10,7 @@ use nest_rs_events::{EventBus, EventsModule, listeners};
 use nest_rs_resilience::{ResilienceError, ResilienceModule, ResiliencePolicy, resilient};
 use nest_rs_testing::{HeadlessApp, LogCapture};
 
-use super::{Attempts, Dependency, Refusing, UpstreamDown, refusing, retrying_once};
+use super::{Attempts, Dependency, Refusing, UpstreamDown, refusing, retrying_once, upstream_down};
 
 /// A parcel left the depot, which the listener tells the carrier.
 #[derive(Clone)]
@@ -30,7 +30,7 @@ impl ShippedListener {
     #[resilient(upstream, idempotent)]
     async fn on_shipped(&self, _event: Shipped) -> Result<(), ResilienceError<UpstreamDown>> {
         if self.attempts.first() {
-            return Err(UpstreamDown);
+            return Err(upstream_down());
         }
         Ok(())
     }

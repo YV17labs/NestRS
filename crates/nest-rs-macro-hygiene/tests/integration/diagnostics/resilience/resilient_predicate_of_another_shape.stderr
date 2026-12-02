@@ -18,13 +18,15 @@ error[E0277]: a `#[resilient]` method's `retry_if` is a `Fn(&CarrierDown) -> boo
    |
    = help: the trait `nest_rs::resilience::__private::RetryIf<CarrierDown, _, _>` is not implemented for fn item `for<'a> fn(&'a Quote) -> bool {Quote::pending}`
    = note: it says whether an `Err` the method answered is sent again: a function's path, or a closure such as `|error| error.is_transient()` — a method of `self` is called from one, `|error| self.is_transient(error)`
-note: required by a bound in `nest_rs::resilience::__private::judging`
+note: required by a bound in `nest_rs::resilience::__private::Judging::<T, E>::retry_if`
   --> $WORKSPACE/crates/nest-rs-resilience/src/resilient.rs
    |
-   | pub fn judging<R, RI, RO, RC, S1, S2, S3, W1, W2, W3>(
+   | impl<T, E> Judging<T, E> {
 ...
-   |     RI: RetryIf<R::Err, S1, W1>,
-   |         ^^^^^^^^^^^^^^^^^^^^^^^ required by this bound in `judging`
+   |     pub fn retry_if<P, PS, PW>(self, retry_if: P) -> Judging<T, E, Checked<P, PW>, LeftOut, LeftOut>
+   |     where
+   |         P: RetryIf<E, PS, PW>,
+   |            ^^^^^^^^^^^^^^^^^^ required by this bound in `Judging::<T, E>::retry_if`
 
 error[E0277]: a `#[resilient]` method's `retry_ok_if` is a `Fn(&Quote) -> bool` over what it answers, and this is not one
   --> tests/integration/diagnostics/resilience/resilient_predicate_of_another_shape.rs:57:52
@@ -37,13 +39,15 @@ error[E0277]: a `#[resilient]` method's `retry_ok_if` is a `Fn(&Quote) -> bool` 
    |
    = help: the trait `nest_rs::resilience::__private::RetryOkIf<Quote, _, _>` is not implemented for fn item `for<'a> fn(&'a CarrierDown) -> bool {CarrierDown::transient}`
    = note: it says whether an `Ok` the method answered is sent again: a function's path, or a closure such as `|answer| answer.is_pending()` — a method of `self` is called from one, `|answer| self.is_pending(answer)`
-note: required by a bound in `nest_rs::resilience::__private::judging`
+note: required by a bound in `nest_rs::resilience::__private::Judging::<T, E>::retry_ok_if`
   --> $WORKSPACE/crates/nest-rs-resilience/src/resilient.rs
    |
-   | pub fn judging<R, RI, RO, RC, S1, S2, S3, W1, W2, W3>(
+   | impl<T, E> Judging<T, E> {
 ...
-   |     RO: RetryOkIf<R::Ok, S2, W2>,
-   |         ^^^^^^^^^^^^^^^^^^^^^^^^ required by this bound in `judging`
+   |     pub fn retry_ok_if<P, PS, PW>(
+...
+   |         P: RetryOkIf<T, PS, PW>,
+   |            ^^^^^^^^^^^^^^^^^^^^ required by this bound in `Judging::<T, E>::retry_ok_if`
 
 error[E0277]: a `#[resilient]` method's `record_if` is a `Fn(&CarrierDown) -> bool` over its error, and this is not one
   --> tests/integration/diagnostics/resilience/resilient_predicate_of_another_shape.rs:62:38
@@ -56,13 +60,15 @@ error[E0277]: a `#[resilient]` method's `record_if` is a `Fn(&CarrierDown) -> bo
    |
    = help: the trait `nest_rs::resilience::__private::RecordIf<CarrierDown, _, _>` is not implemented for closure `{closure@$DIR/tests/integration/diagnostics/resilience/resilient_predicate_of_another_shape.rs:62:38: 62:58}`
    = note: it says whether an `Err` the method answered counts as a failure in the circuit breaker: a function's path, or a closure such as `|error| !error.is_declined()` — a method of `self` is called from one, `|error| !self.is_declined(error)`
-note: required by a bound in `nest_rs::resilience::__private::judging`
+note: required by a bound in `nest_rs::resilience::__private::Judging::<T, E>::record_if`
   --> $WORKSPACE/crates/nest-rs-resilience/src/resilient.rs
    |
-   | pub fn judging<R, RI, RO, RC, S1, S2, S3, W1, W2, W3>(
+   | impl<T, E> Judging<T, E> {
 ...
-   |     RC: RecordIf<R::Err, S3, W3>,
-   |         ^^^^^^^^^^^^^^^^^^^^^^^^ required by this bound in `judging`
+   |     pub fn record_if<P, PS, PW>(
+...
+   |         P: RecordIf<E, PS, PW>,
+   |            ^^^^^^^^^^^^^^^^^^^ required by this bound in `Judging::<T, E>::record_if`
 
 error[E0277]: a `#[resilient]` method's `fallback_if` is a `Fn(&ResilienceError<CarrierDown>) -> bool` over the error its run ended on, and this is not one
   --> tests/integration/diagnostics/resilience/resilient_predicate_of_another_shape.rs:67:58
@@ -94,13 +100,15 @@ error[E0277]: a `#[resilient]` method's `retry_if` is a `Fn(&CarrierDown) -> boo
    |
    = help: the trait `nest_rs::resilience::__private::RetryIf<CarrierDown, _, _>` is not implemented for fn item `for<'a, 'b> fn(&'a ShipmentsService, &'b CarrierDown) -> bool {ShipmentsService::sent_again}`
    = note: it says whether an `Err` the method answered is sent again: a function's path, or a closure such as `|error| error.is_transient()` — a method of `self` is called from one, `|error| self.is_transient(error)`
-note: required by a bound in `nest_rs::resilience::__private::judging`
+note: required by a bound in `nest_rs::resilience::__private::Judging::<T, E>::retry_if`
   --> $WORKSPACE/crates/nest-rs-resilience/src/resilient.rs
    |
-   | pub fn judging<R, RI, RO, RC, S1, S2, S3, W1, W2, W3>(
+   | impl<T, E> Judging<T, E> {
 ...
-   |     RI: RetryIf<R::Err, S1, W1>,
-   |         ^^^^^^^^^^^^^^^^^^^^^^^ required by this bound in `judging`
+   |     pub fn retry_if<P, PS, PW>(self, retry_if: P) -> Judging<T, E, Checked<P, PW>, LeftOut, LeftOut>
+   |     where
+   |         P: RetryIf<E, PS, PW>,
+   |            ^^^^^^^^^^^^^^^^^^ required by this bound in `Judging::<T, E>::retry_if`
 
 error[E0277]: a `#[resilient]` method's `retry_ok_if` is a `Fn(&Quote) -> bool` over what it answers, and this is not one
   --> tests/integration/diagnostics/resilience/resilient_predicate_of_another_shape.rs:89:52
@@ -113,13 +121,15 @@ error[E0277]: a `#[resilient]` method's `retry_ok_if` is a `Fn(&Quote) -> bool` 
    |
    = help: the trait `nest_rs::resilience::__private::RetryOkIf<Quote, _, _>` is not implemented for fn item `for<'a, 'b> fn(&'a ShipmentsService, &'b Quote) -> bool {ShipmentsService::pending}`
    = note: it says whether an `Ok` the method answered is sent again: a function's path, or a closure such as `|answer| answer.is_pending()` — a method of `self` is called from one, `|answer| self.is_pending(answer)`
-note: required by a bound in `nest_rs::resilience::__private::judging`
+note: required by a bound in `nest_rs::resilience::__private::Judging::<T, E>::retry_ok_if`
   --> $WORKSPACE/crates/nest-rs-resilience/src/resilient.rs
    |
-   | pub fn judging<R, RI, RO, RC, S1, S2, S3, W1, W2, W3>(
+   | impl<T, E> Judging<T, E> {
 ...
-   |     RO: RetryOkIf<R::Ok, S2, W2>,
-   |         ^^^^^^^^^^^^^^^^^^^^^^^^ required by this bound in `judging`
+   |     pub fn retry_ok_if<P, PS, PW>(
+...
+   |         P: RetryOkIf<T, PS, PW>,
+   |            ^^^^^^^^^^^^^^^^^^^^ required by this bound in `Judging::<T, E>::retry_ok_if`
 
 error[E0277]: a `#[resilient]` method's `record_if` is a `Fn(&CarrierDown) -> bool` over its error, and this is not one
   --> tests/integration/diagnostics/resilience/resilient_predicate_of_another_shape.rs:94:38
@@ -132,13 +142,15 @@ error[E0277]: a `#[resilient]` method's `record_if` is a `Fn(&CarrierDown) -> bo
    |
    = help: the trait `nest_rs::resilience::__private::RecordIf<CarrierDown, _, _>` is not implemented for fn item `for<'a, 'b> fn(&'a ShipmentsService, &'b CarrierDown) -> bool {ShipmentsService::sent_again}`
    = note: it says whether an `Err` the method answered counts as a failure in the circuit breaker: a function's path, or a closure such as `|error| !error.is_declined()` — a method of `self` is called from one, `|error| !self.is_declined(error)`
-note: required by a bound in `nest_rs::resilience::__private::judging`
+note: required by a bound in `nest_rs::resilience::__private::Judging::<T, E>::record_if`
   --> $WORKSPACE/crates/nest-rs-resilience/src/resilient.rs
    |
-   | pub fn judging<R, RI, RO, RC, S1, S2, S3, W1, W2, W3>(
+   | impl<T, E> Judging<T, E> {
 ...
-   |     RC: RecordIf<R::Err, S3, W3>,
-   |         ^^^^^^^^^^^^^^^^^^^^^^^^ required by this bound in `judging`
+   |     pub fn record_if<P, PS, PW>(
+...
+   |         P: RecordIf<E, PS, PW>,
+   |            ^^^^^^^^^^^^^^^^^^^ required by this bound in `Judging::<T, E>::record_if`
 
 error[E0277]: a `#[resilient]` method's `fallback_if` is a `Fn(&ResilienceError<CarrierDown>) -> bool` over the error its run ended on, and this is not one
   --> tests/integration/diagnostics/resilience/resilient_predicate_of_another_shape.rs:99:58
@@ -170,13 +182,15 @@ error[E0277]: a `#[resilient]` method's `record_if` is a `Fn(&CarrierDown) -> bo
     |
     = help: the trait `nest_rs::resilience::__private::RecordIf<CarrierDown, _, _>` is not implemented for fn item `fn() -> bool {always}`
     = note: it says whether an `Err` the method answered counts as a failure in the circuit breaker: a function's path, or a closure such as `|error| !error.is_declined()` — a method of `self` is called from one, `|error| !self.is_declined(error)`
-note: required by a bound in `nest_rs::resilience::__private::judging`
+note: required by a bound in `nest_rs::resilience::__private::Judging::<T, E>::record_if`
    --> $WORKSPACE/crates/nest-rs-resilience/src/resilient.rs
     |
-    | pub fn judging<R, RI, RO, RC, S1, S2, S3, W1, W2, W3>(
+    | impl<T, E> Judging<T, E> {
 ...
-    |     RC: RecordIf<R::Err, S3, W3>,
-    |         ^^^^^^^^^^^^^^^^^^^^^^^^ required by this bound in `judging`
+    |     pub fn record_if<P, PS, PW>(
+...
+    |         P: RecordIf<E, PS, PW>,
+    |            ^^^^^^^^^^^^^^^^^^^ required by this bound in `Judging::<T, E>::record_if`
 
 error[E0615]: attempted to take value of method `sent_again` on type `&ShipmentsService`
    --> tests/integration/diagnostics/resilience/resilient_predicate_of_another_shape.rs:109:43

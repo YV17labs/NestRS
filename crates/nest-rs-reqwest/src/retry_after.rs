@@ -1,9 +1,31 @@
 //! [`retry_after`] — the wait a `Retry-After` asks, in either form RFC 9110
-//! §10.2.3 gives it, read as every framework client reads it.
+//! §10.2.3 gives it, read as every framework client reads it — and [`asked`],
+//! the wait an answer asks before its request is sent again.
 
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
+use reqwest::header::{DATE, HeaderValue, RETRY_AFTER};
+use reqwest::{Response, StatusCode};
+
 use crate::delay_seconds::delay_seconds;
+
+/// The wait `response` asks before its request is sent again: the
+/// `Retry-After` of a `429` (RFC 6585 §4) or a `503` (RFC 9110 §15.6.4), the
+/// two failing statuses that carry one, read by [`retry_after`] against the
+/// answer's own `Date`; `None` for any other answer, and for one asking in
+/// neither form.
+pub fn asked(response: &Response) -> Option<Duration> {
+    match response.status() {
+        StatusCode::TOO_MANY_REQUESTS | StatusCode::SERVICE_UNAVAILABLE => {
+            let headers = response.headers();
+            retry_after(
+                headers.get(RETRY_AFTER)?.as_bytes(),
+                headers.get(DATE).map(HeaderValue::as_bytes),
+            )
+        }
+        _ => None,
+    }
+}
 
 const SECONDS_PER_DAY: u64 = 86_400;
 

@@ -4,7 +4,8 @@
 //! probe reads, under the lints an answer of `!` trips where it is bound or
 //! read, and the one an `.await` of a large future trips outside a macro. One
 //! method decorator does too, `#[resilient]`, in each form its keys expand to,
-//! whichever of its futures is the large one.
+//! whichever of its futures is the large one, over an error saying its own
+//! problem and one saying none.
 
 #![forbid(
     unreachable_code,
@@ -159,29 +160,31 @@ pub mod scheduled {
 }
 
 /// A method of each form `#[resilient]` expands to — run once, its one attempt
-/// owning the arguments or lending them to a predicate, sent again, answered
-/// by a fallback its filter chooses, its token read — each opening on a
-/// `return` never taken, and each future only the expansion awaits past
-/// `large_futures`' threshold: a body's, a fallback's under a method run once
-/// and again, and a run's whose predicates own what they read. A release
-/// build holds a body's and a fallback's in place, where `nest-rs-resilience`'s
-/// own suite denies the lint on the same shapes, its clippy run in both
-/// profiles. The lints a binding nothing reads trips are forbidden on the
-/// methods beside the file's, and so is the one braces around one expression
-/// trip, a body written on one line being kept in the braces it was written
-/// in; and the two a path or a closure of the expansion's trips where a lint
-/// reads it as the developer's, a path written out in full and a closure
-/// answering an `async` block, which no method here writes itself. One method
-/// run once names two arguments it owns, which its attempt reads first.
+/// owning the arguments or lending them to a predicate, sent again, answered by
+/// a fallback its filter chooses, its token read — each opening on a `return`
+/// never taken, and each future only the expansion awaits past `large_futures`'
+/// threshold: a body's, a fallback's under a method run once and again, and a
+/// run's whose predicates own what they read. A release build holds a body's
+/// and a fallback's in place, where `nest-rs-resilience`'s own suite denies the
+/// lint on the same shapes, its clippy run in both profiles. The lints a
+/// binding or an import nothing reads trips are forbidden on the methods beside
+/// the file's, and so is the one braces around one expression trip, a body
+/// written on one line being kept in the braces it was written in; and the two
+/// a path or a closure of the expansion's trips where a lint reads it as the
+/// developer's, a path written out in full and a closure answering an `async`
+/// block, which no method here writes itself. One method run once names two
+/// arguments it owns, which its attempt reads first.
 ///
 /// A body keeps the braces it was written in, inside parentheses of the
-/// expansion's, in a crate of edition 2021 as in this one; the example is that
-/// crate, under rustc's lints among those above and the one parentheses
-/// around a block trip:
+/// expansion's, in a crate of edition 2021 as in this one, over an error saying
+/// its own problem and one saying none; the example is that crate, under
+/// rustc's lints among those above and the one parentheses around a block
+/// trip:
 ///
 /// ```edition2021
 /// #![forbid(
 ///     unreachable_code,
+///     unused_imports,
 ///     unused_mut,
 ///     unused_braces,
 ///     unused_parens,
@@ -203,7 +206,25 @@ pub mod scheduled {
 ///
 /// impl std::error::Error for HygieneEdition2021DepotDown {}
 ///
+/// #[derive(Debug)]
+/// pub struct HygieneEdition2021DepotFull;
+///
+/// impl std::fmt::Display for HygieneEdition2021DepotFull {
+///     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+///         f.write_str("the depot is full")
+///     }
+/// }
+///
+/// impl std::error::Error for HygieneEdition2021DepotFull {}
+///
+/// impl nest_rs::core::ToProblem for HygieneEdition2021DepotFull {
+///     fn to_problem(&self) -> Option<nest_rs::core::Problem> {
+///         Some(nest_rs::core::Problem::new(409, nest_rs::core::code::CONFLICT))
+///     }
+/// }
+///
 /// type Answer<T> = Result<T, ResilienceError<HygieneEdition2021DepotDown>>;
+/// type Reserved = Result<usize, ResilienceError<HygieneEdition2021DepotFull>>;
 ///
 /// pub struct HygieneEdition2021Depot {
 ///     depot: Arc<ResiliencePolicy>,
@@ -235,6 +256,20 @@ pub mod scheduled {
 ///     ) -> Answer<usize> {
 ///         Ok(0)
 ///     }
+///
+///     #[resilient(depot)]
+///     pub async fn reserve(&self) -> Reserved {
+///         Ok(0)
+///     }
+///
+///     #[resilient(depot, idempotent, fallback = unreserved, cancel = token)]
+///     pub async fn rereserve(&self) -> Reserved {
+///         Ok(usize::from(token.is_cancelled()))
+///     }
+///
+///     async fn unreserved(&self, _error: ResilienceError<HygieneEdition2021DepotFull>) -> Reserved {
+///         Ok(0)
+///     }
 /// }
 ///
 /// fn main() {}
@@ -245,7 +280,7 @@ pub mod resilient {
     use std::hint::black_box;
     use std::sync::Arc;
 
-    use nest_rs::core::injectable;
+    use nest_rs::core::{Problem, ToProblem, code, injectable};
     use nest_rs::resilience::{ResilienceError, ResiliencePolicy, resilient};
 
     /// What the depot answers when it fails.
@@ -260,7 +295,27 @@ pub mod resilient {
 
     impl std::error::Error for HygieneDepotDown {}
 
+    /// What the depot answers when it is full, saying its problem: the probe
+    /// reads it through the error's own `ToProblem`.
+    #[derive(Debug)]
+    pub struct HygieneDepotFull;
+
+    impl std::fmt::Display for HygieneDepotFull {
+        fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+            f.write_str("the depot is full")
+        }
+    }
+
+    impl std::error::Error for HygieneDepotFull {}
+
+    impl ToProblem for HygieneDepotFull {
+        fn to_problem(&self) -> Option<Problem> {
+            Some(Problem::new(409, code::CONFLICT))
+        }
+    }
+
     type Answer<T> = Result<T, ResilienceError<HygieneDepotDown>>;
+    type Reserved = Result<usize, ResilienceError<HygieneDepotFull>>;
 
     #[injectable]
     pub struct HygieneForbiddingDepot {
@@ -274,6 +329,7 @@ pub mod resilient {
     }
 
     #[forbid(
+        unused_imports,
         unused_variables,
         unused_mut,
         unused_braces,
@@ -404,6 +460,19 @@ pub mod resilient {
             _error: ResilienceError<HygieneDepotDown>,
         ) -> Answer<usize> {
             Ok(ledger.len())
+        }
+
+        #[resilient(depot)]
+        pub async fn reserve(&self, parcel: String) -> Reserved {
+            Ok(parcel.len())
+        }
+
+        #[rustfmt::skip]
+        #[resilient(depot, idempotent, fallback = unreserved, cancel = token)]
+        pub async fn rereserve(&self) -> Reserved { Ok(usize::from(token.is_cancelled())) }
+
+        async fn unreserved(&self, _error: ResilienceError<HygieneDepotFull>) -> Reserved {
+            Ok(0)
         }
     }
 }

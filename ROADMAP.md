@@ -28,9 +28,10 @@ New capabilities arrive as minors. [The semver policy](https://nestrs.dev/semver
 - a variant of a `#[non_exhaustive]` enum, or a field of a type with private fields;
 - a field of a `#[config]` struct, built over `..Default::default()`.
 
-**Every item in § 5 is additive.** Each one is a new crate, or new features of an existing one, with new variables and new
-`nestrs_*` tables. None of them changes something 7.0 already exposes. They build on extension points 7.0 already has,
-checked in the code on 2026-11-17:
+**Every item in § 5 but item 11 is additive.** Each one is a new crate, or new features of an existing one, with new
+variables and new `nestrs_*` tables. None of them changes something 7.0 already exposes. Item 11 replaces `sea-orm`, a
+public dependency, so it lands in a major (§ 2). The others build on extension points 7.0 already has, checked in the
+code on 2026-11-17:
 
 | Seam in 7.0 | Where | What it carries |
 |---|---|---|
@@ -61,7 +62,7 @@ latest a major can come; a better design brings it sooner.** The table is their 
 | `reqwest` | 0.13 | its next minor (a `0.x`) | 0.12 in 2024, 0.13 in December 2025 | the client an app builds; `ReqwestError` reads its `Response`, says its `StatusCode` and converts its `Error` |
 | `reqwest-middleware` | 0.5 | its next minor (a `0.x`) | about once a year | `ReqwestMiddleware` and `ResilienceMiddleware` implement its `Middleware`; `ReqwestError` converts its error |
 | `rustls`, `tokio-rustls` | 0.23, 0.26 | 0.24 in development builds, no release candidate | — | `nest-rs-testing` alone |
-| `sea-orm` | `=2.0` | — | 1.0 in 2024, 2.0 in July 2026 | entities, `Repo`'s builder |
+| `sea-orm` | `=2.0` | — (item 11 replaces sea-orm) | 1.0 in 2024, 2.0 in July 2026 | entities, `Repo`'s builder |
 | `chrono` | 0.4 | none: declared unmaintained (RUSTSEC-2026-0543), with no release to move to (point 3) | 0.4.45 in June 2026 | the instants `nest_rs::seaorm::now` and an entity's timestamps hold |
 | `syn` | 3.0 | none in sight | 2.0 in 2023, 3.0 in July 2026 | a decorator crate, through `nest-rs-codegen`'s root |
 | `tokio`, `serde`, `http`, `tracing`, `schemars`, `uuid` | — | none in sight | stable for years | — |
@@ -124,7 +125,7 @@ to what NestRS already ships:
 ## 4. Not planned, and why
 
 - **An outbound `HttpModule` / `@nestjs/http-client`**: it is a hard "no" in `CLAUDE.md`. The app keeps its own `reqwest`.
-- **`@nestjs/drizzle`**: NestRS supports one ORM, SeaORM.
+- **`@nestjs/drizzle`**: NestRS supports one ORM: SeaORM today, its own once item 11 ships.
 - **`@nestjs/mau` (`nest deploy`) and the hosted `@nestjs/observe` dashboard**: they are SaaS. Operating an app is its
   backend's tooling.
 - **MCP over stdio**: a server run as a subprocess of an AI client is a local tool, not a backend.
@@ -134,6 +135,11 @@ to what NestRS already ships:
 - **Proprietary mail HTTP APIs** (Resend, Postmark, SendGrid, SES) **and proprietary LLM APIs**: by the value "open source
   only: a backend's server is free software". Every one of those mail providers accepts SMTP, and LLMs are reached through
   the OpenAI-compatible protocol that free servers speak.
+- **MongoDB**: its server has been under the SSPL since 2018, which the OSI does not accept as open source, and Percona's
+  distribution keeps that license. The value "open source only" refuses it. A document model, once asked for, comes
+  through Postgres: DocumentDB (Linux Foundation, MIT) is an extension of it.
+- **SQLite**: an embedded engine with one writer at a time, which replicas on several hosts cannot share. The outbox they
+  relay and every claim between them need a server every replica reaches.
 
 ---
 
@@ -153,6 +159,13 @@ is in engineering hours, review and gates included. It is a guess calibrated on 
 | 8 | Authentication flows | `nest-rs-authn`, plus new crates where a port is new | 70–110 h | item 4 | Proposed |
 | 9 | Language models | `nest-rs-ai` | 50–80 h | — | Proposed |
 | 10 | Durable workflows | `nest-rs-workflows` | 100–180 h | item 2 helps | Proposed |
+| 11 | An ORM of our own | `nest-rs-database`, plus `nest-rs-database-macros` | 250–400 h | — | Accepted |
+| 12 | A second engine: MySQL and MariaDB | `nest-rs-database` | 80–130 h | item 11 | Accepted |
+
+**Item 11 comes first.** Items 2, 5, 6, 8 and 10 store data, so started after it, each writes its store once, on it; items 2
+and 5 then bind to it where they name SeaORM. Mail (item 4) stores nothing and need not wait. Item 12 follows item 11. Their
+crate is the port that already exists, `nest-rs-database`, whose variable is already `<PREFIX>_DATABASE__URL`;
+`nest-rs-database-macros` is the one new name.
 
 Every crate name follows `.claude/rules/naming.md`. The shared word is read off the NestJS package name, the market's
 word, as `storage-port-by-url.md` did for `nest-rs-storage`. A new crate's name is the owner's to confirm.
@@ -318,6 +331,63 @@ is settled before it ships, not iterated in public.
   - determinism comes through the context (`now`, `random`, `uuid`);
   - each guarantee is proved by killing the worker between steps.
 - **The largest item, and the most speculative**: it is built in parts that each ship green.
+
+### 11. An ORM of our own — `nest-rs-database`
+
+- **References**: SeaORM 2.0, which NestRS runs on today, and Laravel Rust's ORM (`laravel-rust-database` 0.1, MIT, on
+  SQLx, in beta since 2026-12-01). The latter offers a `#[model]` whose columns are typed constants the compiler checks,
+  conditions combined with `&`, `|` and `!` into parenthesized, parameterized SQL, relations loaded eagerly with `with` and
+  never lazily, input structs that fill a model, and migrations compiled into the binary. The design takes the best of
+  each and leaves the rest.
+- **Today**:
+  - `nest-rs-seaorm` and its macros put about 19k lines of ours on SeaORM (`Repo`, the row-level filter, masking, the outbox, typed
+    errors, bounded waits), behind `nest-rs-database`, the ORM-agnostic port whose extension contract already admits
+    another implementation;
+  - an app writes SeaORM's vocabulary beside ours: `DeriveEntityModel`, `ActiveModel`, `DeriveActiveEnum`, `DeriveIden`,
+    then `#[expose]`;
+  - `repo-hands-out-no-connection.md` fences SeaORM's surface item by item, and `crates/nest-rs-authz/src/contained.rs`
+    checks at run time that a predicate stays inside its parentheses;
+  - SeaORM builds every statement per request.
+- **What it serves**:
+  - an entity written in one grammar, ours: `#[entity]`, the role's word, beside `#[expose]`;
+  - security held by types: no raw statement left to fence, and a predicate that cannot leave its parentheses;
+  - a statement whose shape is static, built at compile time, so a request pays nothing to build it;
+  - majors on NestRS's own clock, since sea-orm is a public dependency (§ 2), and jiff no longer waiting on it (§ 2,
+    point 3).
+- **Builds on**: sqlx, already in the tree and the market's driver; the port `nest-rs-database` and its contract; `Repo`
+  and each of its guarantees, carried over with their tests; the URL's scheme picking the engine, as `nest-rs-storage`
+  does (`architecture.md`), so item 12 adds one without a driver trait.
+- **Constraints**:
+  - a major: `nest-rs-seaorm` and sea-orm leave whole in one change, with no alias, an upgrading entry that rewrites an
+    entity and a migration, and the demo and `nestrs g` moved in the same change;
+  - evidence before the design is fixed: SeaORM's cost per statement measured against raw sqlx in `bench/`, and one
+    entity and one query written side by side in today's style and the target's;
+  - `Repo` stays the one door to the database (`CLAUDE.md`);
+  - migrations take a lock, so two instances never apply the same one;
+  - Postgres alone first, its dialect in one place.
+- **History**: the owner said yes on 2026-12-02.
+
+### 12. A second engine: MySQL and MariaDB — `nest-rs-database`
+
+- **Today**: Postgres alone. The build compiles `sqlx-postgres` only, and each guarantee reads Postgres: SQLSTATE `40001`,
+  `40P01` and `57014` (`crates/nest-rs-seaorm/src/error.rs`), `statement_timeout`, `INSERT … ON CONFLICT … RETURNING` in
+  `Repo`, the outbox's `FOR UPDATE SKIP LOCKED`, a unique key read from `pg_class`, and the predicate check run on
+  Postgres's writer.
+- **What it serves**: the most used open-source SQL server after Postgres, and the apps already running on it.
+- **Builds on**: item 11's dialect, kept in one place; `mysql://` and `mariadb://` pick the engine, with no driver trait.
+- **Constraints**:
+  - supported whole (`CLAUDE.md`): MySQL standalone, replicated and in InnoDB Cluster, MariaDB standalone, replicated and
+    in Galera, each over verified TLS; one server of each in CI, and every other shape a dev container environment of its
+    own (`one-server-per-backend.md`);
+  - each guarantee gets its twin and its test: the error each server raises for a statement past its bound or a lock
+    wait, `SKIP LOCKED`, the unique key read from `information_schema`, and the predicate check on its quoting
+    (backticks, backslash escapes);
+  - no `RETURNING` on MySQL: a write reads its row back in its transaction;
+  - MariaDB's `max_statement_time` bounds every statement, MySQL's `max_execution_time` a `SELECT` alone: a write there
+    is bounded by the client, which stops it on the server (`KILL QUERY`), proved by a test;
+  - DDL commits implicitly, so a migration that fails halfway stays half applied: the migration runner and the docs say
+    so.
+- **History**: the owner said yes on 2026-12-02.
 
 ---
 

@@ -43,13 +43,7 @@ pub(crate) fn run(opts: DocsOptions) -> CliResult<()> {
                 }
             },
         };
-        if project != cli {
-            return Err(CliError::DocsOfAnotherLine {
-                cli: cli.to_string(),
-                project: project.to_string(),
-                file,
-            });
-        }
+        gate(cli, project, file)?;
     }
 
     match opts.page {
@@ -63,6 +57,27 @@ pub(crate) fn run(opts: DocsOptions) -> CliResult<()> {
             emit(std::io::stdout().lock(), &page.source)
         }
     }
+}
+
+/// Whether this CLI's docs are the project's: its own line prints, a line
+/// published without the command has no CLI to name, and any other is refused
+/// by the CLI to install.
+fn gate(cli: FrameworkLine, project: FrameworkLine, file: PathBuf) -> CliResult<()> {
+    if project == cli {
+        return Ok(());
+    }
+    if project <= FrameworkLine::LAST_WITHOUT_DOCS {
+        return Err(CliError::DocsOfALineShippingNone {
+            cli: cli.to_string(),
+            project: project.to_string(),
+            file,
+        });
+    }
+    Err(CliError::DocsOfAnotherLine {
+        cli: cli.to_string(),
+        project: project.to_string(),
+        file,
+    })
 }
 
 /// The list of pages, under the line naming this CLI's version.
@@ -109,6 +124,52 @@ mod tests {
         fn flush(&mut self) -> std::io::Result<()> {
             Err(self.0.into())
         }
+    }
+
+    fn line(req: &str) -> FrameworkLine {
+        FrameworkLine::of_pin(req).unwrap()
+    }
+
+    fn lock() -> PathBuf {
+        PathBuf::from("/p/Cargo.lock")
+    }
+
+    #[test]
+    fn a_line_published_before_the_command_has_no_cli_to_install() {
+        let error = gate(line("9.4"), line("7.0"), lock()).unwrap_err();
+        assert_eq!(
+            error.to_string(),
+            "this CLI ships the docs of nest-rs 9.4, and the project is on nest-rs 7.0 \
+             (`/p/Cargo.lock`): no CLI ships that line's docs — `nestrs docs` joined the \
+             published CLI after nest-rs 7.0"
+        );
+
+        let error = gate(line("9.4"), line("6.1"), lock()).unwrap_err();
+        assert!(
+            matches!(error, CliError::DocsOfALineShippingNone { .. }),
+            "{error}"
+        );
+    }
+
+    #[test]
+    fn another_line_shipping_the_command_is_refused_by_its_cli() {
+        for project in ["7.1", "9.3", "9.5", "10.0"] {
+            let error = gate(line("9.4"), line(project), lock()).unwrap_err();
+            assert_eq!(
+                error.to_string(),
+                format!(
+                    "this CLI ships the docs of nest-rs 9.4, and the project is on nest-rs \
+                     {project} (`/p/Cargo.lock`): install that line's CLI with `cargo install \
+                     --locked nest-rs-cli --version '~{project}'`"
+                )
+            );
+        }
+    }
+
+    #[test]
+    fn the_cli_s_own_line_prints() {
+        assert!(gate(line("9.4"), line("9.4"), lock()).is_ok());
+        assert!(gate(line("7.0"), line("7.0"), lock()).is_ok());
     }
 
     #[test]

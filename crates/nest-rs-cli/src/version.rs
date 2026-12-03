@@ -15,13 +15,17 @@ pub(crate) fn framework_req() -> String {
 
 /// A framework release line, `<major>.<minor>`: what a manifest pins, and what
 /// this CLI was cut from.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) struct FrameworkLine {
     major: u64,
     minor: u64,
 }
 
 impl FrameworkLine {
+    /// The last published release line whose CLI has no `docs` command: every
+    /// line published after it ships one.
+    pub(crate) const LAST_WITHOUT_DOCS: Self = Self { major: 7, minor: 0 };
+
     /// The line a `nest-rs` requirement pins: its floor's `<major>.<minor>`,
     /// read through one leading `^`, `~` or `=`. `None` for a requirement
     /// naming several lines — a comma, a comparator, a wildcard.

@@ -172,6 +172,17 @@ fn assert_another_line_is_refused(pinned: &str) {
     }
 }
 
+#[test]
+fn a_project_on_a_line_published_before_the_command_is_named_no_cli() {
+    let (_dir, app) = pinned_project("6.1");
+
+    let stderr = refused(&app, &["docs"]);
+
+    assert!(stderr.contains("is on nest-rs 6.1"), "{stderr}");
+    assert!(stderr.contains("no CLI ships that line's docs"), "{stderr}");
+    assert!(!stderr.contains("cargo install"), "{stderr}");
+}
+
 /// `root/Cargo.lock`, resolving `nest-rs` to `version`.
 fn lock(root: &Path, version: &str) {
     fs::write(

@@ -69,6 +69,19 @@ pub enum CliError {
         file: PathBuf,
     },
 
+    /// `nestrs docs` in a project on a line whose CLI was published without the
+    /// command.
+    #[error(
+        "this CLI ships the docs of nest-rs {cli}, and the project is on nest-rs {project} (`{}`): no CLI ships that line's docs — `nestrs docs` joined the published CLI after nest-rs {}",
+        file.display(),
+        crate::version::FrameworkLine::LAST_WITHOUT_DOCS
+    )]
+    DocsOfALineShippingNone {
+        cli: String,
+        project: String,
+        file: PathBuf,
+    },
+
     /// `nestrs docs` in a project whose `nest-rs` requirement names no one line
     /// and that no lock resolves.
     #[error(

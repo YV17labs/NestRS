@@ -15,6 +15,9 @@ struct Docs;
 /// Starlight's not-found page: a page of the site, not of the documentation.
 const NOT_FOUND: &str = "404";
 
+/// The slug every upgrade guide starts with: `upgrading`, then `upgrading-<release>`.
+const UPGRADE_GUIDE: &str = "upgrading";
+
 /// The site's redirects, old route to live route: `docs-redirects.json` beside
 /// the manifest links `docs/src/redirects.json`, whose build holds each side to
 /// a page's route.
@@ -104,6 +107,13 @@ pub(crate) fn page(slug: &str) -> CliResult<Option<Page>> {
     }
     let redirects = redirects_of(REDIRECTS)?;
     Ok(destination(&redirects, slug).and_then(held))
+}
+
+/// Whether `slug` names an upgrade guide, the one page written for a project on
+/// an earlier line than its own: `upgrading`, or `upgrading-<release>`.
+pub(crate) fn is_upgrade_guide(slug: &str) -> bool {
+    slug.strip_prefix(UPGRADE_GUIDE)
+        .is_some_and(|rest| rest.is_empty() || rest.starts_with('-'))
 }
 
 /// What follows the site's own URL in a link written whole, with its scheme or
@@ -221,6 +231,24 @@ mod tests {
         );
         assert!(!chain.contains("marked-value"), "{chain}");
         assert!(!chain.contains("/old/"), "{chain}");
+    }
+
+    #[test]
+    fn an_upgrade_guide_is_named_upgrading_or_upgrading_dash() {
+        for slug in ["upgrading", "upgrading-unreleased", "upgrading-8"] {
+            assert!(is_upgrade_guide(slug), "{slug}");
+        }
+        for slug in [
+            "upgradings",
+            "upgrading/7-1",
+            "cli/upgrading",
+            "upgrade",
+            "whats-new",
+            "semver",
+            "",
+        ] {
+            assert!(!is_upgrade_guide(slug), "{slug}");
+        }
     }
 
     #[test]

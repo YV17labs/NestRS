@@ -26,7 +26,7 @@ use std::path::PathBuf;
 use crate::context::{
     FrameworkPin, framework_lock, framework_lock_releases, nearest_framework_pin,
 };
-use crate::docs::{page, pages, slug_of, title};
+use crate::docs::{is_upgrade_guide, page, pages, slug_of, title};
 use crate::error::{CliError, CliResult};
 use crate::version::FrameworkLine;
 
@@ -37,17 +37,23 @@ pub(crate) struct DocsOptions {
 
 pub(crate) fn run(opts: DocsOptions) -> CliResult<()> {
     let cli = FrameworkLine::of_cli();
+    let asked = opts
+        .page
+        .as_deref()
+        .map(slug_of)
+        .map(|slug| page(slug).map(|held| (slug, held)))
+        .transpose()?;
     if let Some(pin) = nearest_framework_pin(&super::resolve_start(opts.path))?
         && let Some((file, project)) = project_line(pin, cli)?
     {
-        gate(cli, project, file)?;
+        let guide = matches!(&asked, Some((_, Some(held))) if is_upgrade_guide(&held.slug));
+        gate(cli, project, file, guide)?;
     }
 
-    match opts.page {
+    match asked {
         None => emit(std::io::stdout().lock(), index().as_bytes()),
-        Some(link) => {
-            let slug = slug_of(&link);
-            let page = page(slug)?.ok_or_else(|| CliError::DocsPageNotFound {
+        Some((slug, held)) => {
+            let page = held.ok_or_else(|| CliError::DocsPageNotFound {
                 page: slug.to_owned(),
                 cli: cli.to_string(),
             })?;
@@ -101,11 +107,12 @@ fn project_line(
     }
 }
 
-/// Whether this CLI's docs are the project's: its own line prints, a line
-/// published without the command has no CLI to name, and any other is refused
-/// by the CLI to install.
-fn gate(cli: FrameworkLine, project: FrameworkLine, file: PathBuf) -> CliResult<()> {
-    if project == cli {
+/// Whether this CLI's docs are the project's: its own line prints, as does an
+/// upgrade guide on a line below it, the project that guide is written for; a
+/// line published without the command has no CLI to name, and any other is
+/// refused by the CLI to install.
+fn gate(cli: FrameworkLine, project: FrameworkLine, file: PathBuf, guide: bool) -> CliResult<()> {
+    if project == cli || (guide && project < cli) {
         return Ok(());
     }
     if project <= FrameworkLine::LAST_WITHOUT_DOCS {
@@ -178,7 +185,7 @@ mod tests {
 
     #[test]
     fn a_line_published_before_the_command_has_no_cli_to_install() {
-        let error = gate(line("9.4"), line("7.0"), lock()).unwrap_err();
+        let error = gate(line("9.4"), line("7.0"), lock(), false).unwrap_err();
         assert_eq!(
             error.to_string(),
             "this CLI ships the docs of nest-rs 9.4, and the project is on nest-rs 7.0 \
@@ -186,7 +193,7 @@ mod tests {
              published CLI after nest-rs 7.0"
         );
 
-        let error = gate(line("9.4"), line("6.1"), lock()).unwrap_err();
+        let error = gate(line("9.4"), line("6.1"), lock(), false).unwrap_err();
         assert!(
             matches!(error, CliError::DocsOfALineShippingNone { .. }),
             "{error}"
@@ -196,7 +203,7 @@ mod tests {
     #[test]
     fn another_line_shipping_the_command_is_refused_by_its_cli() {
         for project in ["7.1", "9.3", "9.5", "10.0"] {
-            let error = gate(line("9.4"), line(project), lock()).unwrap_err();
+            let error = gate(line("9.4"), line(project), lock(), false).unwrap_err();
             assert_eq!(
                 error.to_string(),
                 format!(
@@ -242,8 +249,31 @@ mod tests {
 
     #[test]
     fn the_cli_s_own_line_prints() {
-        assert!(gate(line("9.4"), line("9.4"), lock()).is_ok());
-        assert!(gate(line("7.0"), line("7.0"), lock()).is_ok());
+        assert!(gate(line("9.4"), line("9.4"), lock(), false).is_ok());
+        assert!(gate(line("7.0"), line("7.0"), lock(), false).is_ok());
+    }
+
+    #[test]
+    fn an_upgrade_guide_prints_on_a_line_below_the_cli_s_and_on_none_above() {
+        for project in ["9.3", "8.0", "7.0", "6.1"] {
+            assert!(
+                gate(line("9.4"), line(project), lock(), true).is_ok(),
+                "{project}"
+            );
+        }
+        for project in ["9.5", "10.0"] {
+            assert!(
+                matches!(
+                    gate(line("9.4"), line(project), lock(), true),
+                    Err(CliError::DocsOfAnotherLine { .. })
+                ),
+                "{project}"
+            );
+        }
+        assert!(matches!(
+            gate(line("9.4"), line("9.3"), lock(), false),
+            Err(CliError::DocsOfAnotherLine { .. })
+        ));
     }
 
     #[test]

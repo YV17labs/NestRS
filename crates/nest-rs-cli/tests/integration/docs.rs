@@ -169,7 +169,11 @@ fn assert_another_line_is_refused(pinned: &str) {
     let (major, minor) = cli_line();
     let (dir, app) = pinned_project(pinned);
 
-    for args in [&["docs"][..], &["docs", "getting-started"][..]] {
+    for args in [
+        &["docs"][..],
+        &["docs", "getting-started"][..],
+        &["docs", "upgrading"][..],
+    ] {
         let stderr = refused(&app, args);
         assert!(
             stderr.trim_end().ends_with(&format!(
@@ -233,6 +237,40 @@ fn a_project_on_a_line_published_before_the_command_is_named_no_cli() {
     );
     assert!(stderr.contains("no CLI ships that line's docs"), "{stderr}");
     assert!(!stderr.contains("cargo install"), "{stderr}");
+}
+
+#[test]
+fn an_upgrade_guide_prints_in_a_project_on_an_earlier_line() {
+    let (_dir, app) = pinned_project("6.1");
+
+    assert_eq!(
+        printed(&app, &["docs", "upgrading"]),
+        shipped("upgrading.mdx")
+    );
+    let url = format!(
+        "{}/upgrading/#what-fails-if-you-get-it-wrong",
+        env!("CARGO_PKG_HOMEPAGE")
+    );
+    assert_eq!(printed(&app, &["docs", &url]), shipped("upgrading.mdx"));
+    let output = Command::new(env!("CARGO_BIN_EXE_nestrs"))
+        .args(["docs", "upgrading"])
+        .current_dir(&app)
+        .output()
+        .unwrap();
+    assert!(
+        output.stderr.is_empty(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+
+    for args in [
+        &["docs"][..],
+        &["docs", "getting-started"][..],
+        &["docs", "upgrading-nope"][..],
+    ] {
+        let stderr = refused(&app, args);
+        assert!(stderr.contains("is on nest-rs 6.1"), "{stderr}");
+    }
 }
 
 /// The `source` a lockfile gives a package from crates.io.

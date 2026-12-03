@@ -8,7 +8,13 @@
  * nor the gradient clipped to the glyphs. The SVGs under `assets/` carry the
  * same lockup for everything outside the page: the README, the social card, and
  * — reduced to the `RS` and its bars alone — the favicon.
+ *
+ * The version select follows the wordmark: Starlight shows this slot at every
+ * width and on every page, while its right-hand group is hidden below 50rem
+ * and its mobile menu exists only beside a sidebar, which a splash page lacks.
  */
+import LineSelect from './LineSelect.astro';
+
 const { siteTitle, siteTitleHref } = Astro.locals.starlightRoute;
 ---
 
@@ -21,3 +27,4 @@ const { siteTitle, siteTitleHref } = Astro.locals.starlightRoute;
     >
   </span>
 </a>
+<LineSelect />

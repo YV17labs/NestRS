@@ -7,7 +7,9 @@
 import DraftContentNotice from 'virtual:starlight/components/DraftContentNotice';
 import { LinkButton } from '@astrojs/starlight/components';
 import Stats from './Stats.astro';
+import { withBase } from '../base.mjs';
 
+const base = import.meta.env.BASE_URL;
 const { data } = Astro.locals.starlightRoute.entry;
 const { title = data.title, tagline, actions = [] } = data.hero || {};
 ---
@@ -25,7 +27,7 @@ const { title = data.title, tagline, actions = [] } = data.hero || {};
       <div class="rs-actions">
         {actions.map(
           ({ attrs: { class: className, ...attrs } = {}, icon, link: href, text, variant }) => (
-            <LinkButton {href} {variant} icon={icon?.name} class:list={[className]} {...attrs}>
+            <LinkButton href={withBase(base, href)} {variant} icon={icon?.name} class:list={[className]} {...attrs}>
               {text}
               {icon?.html && <Fragment set:html={icon.html} />}
             </LinkButton>
@@ -39,7 +41,7 @@ const { title = data.title, tagline, actions = [] } = data.hero || {};
 
   <p class="rs-hero-proof">
     Measured on NestRS 7.0 against NestJS 12.4 on <code>node:http</code>, its fastest adapter, one core
-    each, byte-identical contract — <a href="/benchmarks/">the harness is in the repo</a
+    each, byte-identical contract — <a href={withBase(base, '/benchmarks/')}>the harness is in the repo</a
     >.
   </p>
 </div>

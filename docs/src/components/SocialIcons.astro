@@ -10,6 +10,9 @@
  * a documentation page already has the sidebar for that and points outward
  * instead (Benchmarks, crates.io).
  */
+import { withBase } from '../base.mjs';
+
+const base = import.meta.env.BASE_URL;
 const hasSidebar = Astro.locals.starlightRoute.hasSidebar;
 
 const links = [
@@ -27,7 +30,7 @@ const links = [
       .filter((l) => (hasSidebar ? l.onDocs : !l.external))
       .map((l) => (
         <a
-          href={l.href}
+          href={withBase(base, l.href)}
           class="rs-nav-link"
           target={l.external ? '_blank' : undefined}
           rel={l.external ? 'noopener' : undefined}>

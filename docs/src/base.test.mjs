@@ -30,60 +30,18 @@ test('a root-absolute href goes under the base', () => {
   assert.equal(withBase('/main', '/x/'), '/main/x/');
   assert.equal(withBase('/main/', '/'), '/main/');
   assert.equal(withBase('/main/', '/x/#h'), '/main/x/#h');
+  assert.equal(withBase('/main/', '/my page/?a=1&b=2#h '), '/main/my page/?a=1&b=2#h ');
 });
 
-test('any other href is left as written', () => {
-  for (const href of ['https://a.b/', '//cdn.x/y', '#h', 'x/', 'mailto:a@b', undefined]) {
-    assert.equal(withBase('/main/', href), href);
+test('any other href is left as written, and no other spelling of a root-absolute one is read', () => {
+  for (const href of [
+    'https://a.b/', '//cdn.x/y', '/\\a.b/', '#h', 'x/', 'mailto:a@b', '',
+    ' /x/', '\t/x/', '\n/x/', '\u0001/x/', '\\x\\', '\\/x/', 'https:/x/', 'HTTPS:\\x\\', undefined, null,
+  ]) {
+    assert.equal(withBase('/main/', href), href, JSON.stringify(href));
   }
   const expression = { type: 'mdxJsxAttributeValueExpression' };
   assert.equal(withBase('/main/', expression), expression);
-});
-
-const PAGE = 'https://nestrs.invalid/guide/page/';
-
-test('a URL is root-absolute as the URL parser reads it', () => {
-  for (const [written, served] of [
-    ['\\x\\', '/main\\x\\'],
-    ['\\topology.svg', '/main\\topology.svg'],
-    [' /x/ ', ' /main/x/ '],
-    ['\t/x/', '\t/main/x/'],
-    ['\u0001/x/', '\u0001/main/x/'],
-    ['/\t', '/main/\t'],
-    ['/ /a.b/', '/main/ /a.b/'],
-    ['/my page/', '/main/my page/'],
-    ['https:/x/', 'https:/main/x/'],
-    ['HTTPS:\\x\\', 'HTTPS:/main\\x\\'],
-    ['ht\ttps:/x/', 'ht\ttps:/main/x/'],
-    [' https:/x/', ' https:/main/x/'],
-  ]) {
-    assert.equal(withBase('/main/', written), served, JSON.stringify(written));
-    assert.equal(withBase('/', written), written, JSON.stringify(written));
-    const [before, after] = [new URL(written, PAGE), new URL(served, PAGE)];
-    assert.equal(after.origin, before.origin, JSON.stringify(written));
-    assert.equal(after.pathname, '/main' + before.pathname, JSON.stringify(written));
-  }
-  for (const href of [
-    '/\\a.b/',
-    '\\/a.b/',
-    '\\\\a.b/',
-    '/\t/a.b/',
-    '/\n\\a.b/',
-    '/\r\n/a.b/',
-    ' //a.b/',
-    'https://a.b/',
-    'https:/\\a.b/',
-    'https:\\\\a.b/',
-    'HTTPS:/\t/a.b/',
-  ]) {
-    assert.equal(withBase('/main/', href), href, JSON.stringify(href));
-    assert.equal(new URL(href, PAGE).host, 'a.b', JSON.stringify(href));
-  }
-  for (const href of ['/\\', '//', 'http:/x/', 'https:x/', 'https:#h', 'https:', 'xhttps:/x/']) {
-    assert.equal(withBase('/main/', href), href, href);
-  }
-  assert.equal(new URL('http:/x/', PAGE).host, 'x');
-  assert.equal(new URL('https:x/', PAGE).pathname, '/guide/page/x/');
 });
 
 test('a redirect destination goes under the base, an external one stays', () => {
@@ -147,129 +105,87 @@ test('rehypeBase under / changes nothing, and needs no file', () => {
   assert.doesNotThrow(() => rehypeBase('/main/')(tree(), undefined));
 });
 
-const rawUnder = (base, value) => {
-  const t = { type: 'root', children: [{ type: 'raw', value }] };
-  rehypeBase(base)(t, undefined);
-  return t.children[0].value;
-};
+// The attributes the HTML Standard gives exactly one URL, then SVG's `xlink:href`: [HTML's name, hast's property].
+const LISTED = [
+  ['action', 'action'], ['cite', 'cite'], ['data', 'data'], ['formaction', 'formAction'], ['href', 'href'],
+  ['itemid', 'itemId'], ['poster', 'poster'], ['src', 'src'], ['xlink:href', 'xLinkHref'],
+];
+const jsx = (name, value) => ({ type: 'mdxJsxFlowElement', name: 'X', attributes: [{ type: 'mdxJsxAttribute', name, value }], children: [] });
 
-const raw = (value) => ({ type: 'raw', value });
-// The children of one paragraph after the rewrite under /main/, each as its text.
-const inParagraph = (...children) => {
-  const t = { type: 'root', children: [{ type: 'element', tagName: 'p', properties: {}, children }] };
+test('each listed attribute goes under the base whole, on an element and on an MDX element, and is a stray when it is not', () => {
+  for (const [name, property] of LISTED) {
+    const element = { type: 'element', tagName: 'x', properties: { [property]: '/u v/?a=1&b=2' }, children: [] };
+    const t = { type: 'root', children: [element, jsx(name, '/u'), jsx(property, '/u')] };
+    rehypeBase('/main/')(t, undefined);
+    assert.equal(element.properties[property], '/main/u v/?a=1&b=2', name);
+    assert.deepEqual(t.children.slice(1).map((node) => node.attributes[0].value), ['/main/u', '/main/u'], name);
+    assert.deepEqual(straysOf('/main/', `<x ${name}="/u">`, ALL), [`${name}="/u"`]);
+    assert.deepEqual(straysOf('/main/', `<x ${name}="/main/u">`, ALL), []);
+  }
+  const react = { type: 'root', children: [jsx('xlinkHref', '/i.svg#a')] };
+  rehypeBase('/main/')(react, undefined);
+  assert.equal(react.children[0].attributes[0].value, '/main/i.svg#a');
+  assert.deepEqual(straysOf('/main/', '<svg><use xlink:href="/i.svg#a"/></svg>', ALL), ['xlink:href="/i.svg#a"']);
+  assert.deepEqual(straysOf('/main/', '<x xlinkhref="/u">', ALL), []);
+});
+
+test('what the list does not name is read by neither the rewrite nor the check', () => {
+  const expression = { type: 'mdxJsxAttributeValueExpression', value: 'hero' };
+  const page = () => ({
+    type: 'root',
+    children: [
+      {
+        type: 'element',
+        tagName: 'x',
+        properties: {
+          srcSet: '/a.png 1x, /b.png 2x', imageSrcSet: '/a.png 1x', ping: ['/p', '/q'], style: 'background:url(/t.svg)',
+          content: '0;url=/x/', httpEquiv: ['refresh'], value: '/7.x/a/', title: '/t', dataHref: '/x/', className: ['/c'], alt: '/t',
+        },
+        children: [],
+      },
+      { type: 'element', tagName: 'style', properties: {}, children: [{ type: 'text', value: 'a{background:url(/t.svg)}' }] },
+      {
+        type: 'mdxJsxFlowElement',
+        name: 'X',
+        attributes: [
+          ...[['srcset', '/a.png 1x'], ['imagesrcset', '/a.png 1x'], ['ping', '/p'], ['style', 'background:url(/t.svg)'], ['content', '0;url=/x/'], ['link', '/x/'], ['title', '/t'], ['href', expression], ['src', null]].map(
+            ([name, value]) => ({ type: 'mdxJsxAttribute', name, value }),
+          ),
+          { type: 'mdxJsxExpressionAttribute', value: '...props' },
+        ],
+        children: [],
+      },
+    ],
+  });
+  const t = page();
   rehypeBase('/main/')(t, undefined);
-  return children.map((node) => node.value);
-};
-
-test('rehypeBase puts the href of an HTML element a .md page writes under the base', () => {
-  assert.equal(rawUnder('/main/', '<a href="/getting-started/">Start</a>'), '<a href="/main/getting-started/">Start</a>');
-  assert.equal(rawUnder('/main/', "<a class=\"c\" HREF='/x/#h'>"), "<a class=\"c\" HREF='/main/x/#h'>");
-  for (const html of ['<a href="https://a.b/">', '<a href="//cdn.x/y">', '<a href="#h">', '<a href="x/">', '<img src="x.png">']) {
-    assert.equal(rawUnder('/main/', html), html);
-  }
-  assert.equal(rawUnder('/', '<a href="/x/">'), '<a href="/x/">');
-});
-
-test("a URL that writes the page's scheme and no host is the page's own", () => {
-  assert.equal(rawUnder('/main/', '<a href="https:/getting-started/">Start</a>'), '<a href="https:/main/getting-started/">Start</a>');
-  assert.equal(rawUnder('/main/', '<div style="background:url(https:/t.svg)">'), '<div style="background:url(https:/main/t.svg)">');
-  assert.equal(pathUnder('/main/', 'https:/main/x/'), 'x/');
-  assert.equal(pathUnder('/main/', 'HTTPS:\\main\\x\\'), 'x/');
-  assert.equal(pathUnder('/main/', 'http:/main/x/'), undefined);
-  const written = (path) => path === 'x/';
-  assert.deepEqual(straysOf('/main/', '<a href="https:/getting-started/"><a href="https:/main/x/"><a href="https:/main/gone/">', written), [
-    'href="https:/getting-started/"',
-    'href="https:/main/gone/"',
-  ]);
-  assert.deepEqual(
-    straysOf('/', '<a href="https:/x/"><a href="https:/gone/"><a href="http:/gone/"><a href="https:gone/"><a href="https://a.b/gone/">', written),
-    ['href="https:/gone/"'],
-  );
-});
-
-const SAMPLE = '<pre><code>&lt;a href="/posts"&gt;</code></pre>';
-
-test("rehypeBase leaves what a .md page's HTML holds as text", () => {
+  assert.deepEqual(t, page());
   for (const html of [
-    SAMPLE,
-    '<!-- <a href="/x/"> -->',
+    '<img srcset="/a.png 1x, /b.png 2x">',
+    '<link imagesrcset="/a.png 1x">',
+    '<a ping="/p /q">',
+    '<div style="background:url(/t.svg)">',
+    '<style>a{background:url(/t.svg)} @import "/x.css";</style>',
+    '<meta http-equiv="refresh" content="0;url=/a/">',
+    '<option value="/7.x/a/">',
+    '<a data-href="/x/" constructor="/y/" title="/z/">',
     `<script>const a = '<a href="/x/">';</script>`,
-    '<style>a[href="/x/"] { color: red }</style>',
-    '<textarea><a href="/x/"></textarea>',
-    '<title>a <a href="/x/"></title>',
-    `<a title='say href="/x/"'>`,
+    '<svg><rect fill="url(/p.svg#g)"/></svg>',
+    `<iframe srcdoc="<a href='/x/'>"></iframe>`,
+    '<body background="/b.png"><img longdesc="/d.html">',
   ]) {
-    assert.equal(rawUnder('/main/', html), html, html);
-  }
-  assert.equal(rawUnder('/main/', `${SAMPLE}<a href="/x/">`), `${SAMPLE}<a href="/main/x/">`);
-  assert.equal(rawUnder('/main/', '<a href=/x/>'), '<a href=/main/x/>');
-  assert.equal(rawUnder('/main/', '<title-bar href="/x/">'), '<title-bar href="/main/x/">');
-  const page = `<!-- c --><SCRIPT SRC='a.js'>if (a < b) x = "<a href='/x/'>";</SCRIPT>\n<a\n  download href = "/x/"  >`;
-  assert.equal(rawUnder('/', page), page);
-});
-
-test("the rewrite reads a .md page's HTML node as the HTML Standard's parser does", () => {
-  for (const html of [
-    '<xmp><a href="/posts/"></xmp>',
-    '<iframe><a href="/posts/"></iframe>',
-    '<noembed><a href="/posts/"></noembed>',
-    '<noframes><a href="/posts/"></noframes>',
-    '<plaintext><a href="/posts/">',
-    '<svg><![CDATA[<a href="/posts/">]]></svg>',
-  ]) {
-    assert.equal(rawUnder('/main/', html), html, html);
-  }
-  for (const [written, served] of [
-    ['<xmp><a href="/posts/"></xmp><a href="/posts/">', '<xmp><a href="/posts/"></xmp><a href="/main/posts/">'],
-    ['<noscript><a href="/x/"></noscript>', '<noscript><a href="/main/x/"></noscript>'],
-    ['<template><a href="/x/"></template>', '<template><a href="/main/x/"></template>'],
-    ['<a class="c"href="/x/">', '<a class="c"href="/main/x/">'],
-    ['<a/href="/x/">', '<a/href="/main/x/">'],
-    ['<a href=/x"y>', '<a href=/main/x"y>'],
-    ['<a href="/x/" href="/y/">', '<a href="/main/x/" href="/y/">'],
-    ['<a  href = "/x/" >', '<a  href = "/main/x/" >'],
-    ['<!--><a href="/x/">-->', '<!--><a href="/main/x/">-->'],
-    ['<p><a href="/x/">one<p>two', '<p><a href="/main/x/">one<p>two'],
-  ]) {
-    assert.equal(rawUnder('/main/', written), served, written);
-    assert.equal(rawUnder('/', written), written, written);
+    assert.deepEqual(straysOf('/main/', html, () => false), [], html);
   }
 });
 
-test('a change the built page holds as text is put back as written, and each other keeps its base', () => {
-  assert.deepEqual(inParagraph(raw('<xmp>'), raw('<a href="/posts/">'), raw('</xmp>'), raw('<a href="/posts/">')), [
-    '<xmp>',
-    '<a href="/posts/">',
-    '</xmp>',
-    '<a href="/main/posts/">',
-  ]);
-  assert.deepEqual(inParagraph(raw('<script>'), { type: 'text', value: 'x = ' }, raw('<a href="/x/">'), raw('</script>'), raw('<a href="/y/">')), [
-    '<script>',
-    'x = ',
-    '<a href="/x/">',
-    '</script>',
-    '<a href="/main/y/">',
-  ]);
-  assert.deepEqual(inParagraph(raw('<textarea>'), raw('<a href="/x/"></textarea><a href="/y/">')), ['<textarea>', '<a href="/x/"></textarea><a href="/main/y/">']);
-  assert.deepEqual(inParagraph(raw('<xmp>'), raw('</xmpx><a href="/x/">'), raw('</xmp>'), raw('<a href="/y/">')), ['<xmp>', '</xmpx><a href="/x/">', '</xmp>', '<a href="/main/y/">']);
-  assert.deepEqual(inParagraph(raw('<plaintext>'), raw('</plaintext><a href="/x/">')), ['<plaintext>', '</plaintext><a href="/x/">']);
-  assert.deepEqual(inParagraph(raw('<xmp></xmp>'), raw('<a href="/x/">')), ['<xmp></xmp>', '<a href="/main/x/">']);
-  assert.deepEqual(inParagraph(raw('<svg><title>'), raw('<a href="/x/">')), ['<svg><title>', '<a href="/main/x/">']);
-  assert.deepEqual(inParagraph(raw('<iframe src="/d/">'), raw('<a href="/x/">'), raw('</iframe>')), ['<iframe src="/main/d/">', '<a href="/x/">', '</iframe>']);
-});
-
-test('the rewrite builds no page under /, nor for HTML holding no root-absolute URL', () => {
-  // rehype-raw cannot compile an MDX element, so a tree holding one throws wherever the rewrite builds its page.
-  const holding = (html) => ({ type: 'root', children: [raw(html), { type: 'mdxJsxFlowElement', name: 'X', attributes: [], children: [] }] });
-  assert.throws(() => rehypeBase('/main/')(holding('<a href="/x/">'), undefined), /mdxJsxFlowElement/);
-  for (const [base, html] of [
-    ['/', '<a href="/x/">'],
-    ['/main/', '<a href="x/"><img src="https://a.b/t.svg"> <a href="#h">'],
-  ]) {
-    const t = holding(html);
-    assert.doesNotThrow(() => rehypeBase(base)(t, undefined), `${base} ${html}`);
-    assert.deepEqual(t, holding(html));
-  }
+test('the HTML a .md page writes, a raw node, is left as written, and the check stops the build on it', () => {
+  const html = '<a href="/x/"><img src="/t.svg"></a>';
+  const inline = { type: 'raw', value: '<a href="/y/">' };
+  const t = { type: 'root', children: [{ type: 'raw', value: html }, { type: 'element', tagName: 'p', properties: {}, children: [inline] }] };
+  rehypeBase('/main/')(t, undefined);
+  assert.equal(t.children[0].value, html);
+  assert.equal(inline.value, '<a href="/y/">');
+  assert.deepEqual(straysOf('/main/', html, ALL), ['href="/x/"', 'src="/t.svg"']);
 });
 
 // A `.md` page as Astro's Markdown processor builds it under `base`, `rehypeBase` among its plugins as the config lists it.
@@ -281,95 +197,15 @@ const pageUnder = async (base, markdown) => {
   return (await (await processors.get(base)).render(markdown)).code;
 };
 
-// The page `markdown` builds under /main/ and the URLs the check stops it on, once held to what the rewrite promises:
-// it is the page built under / with `/main` added and nothing else, and each `/main` added is a URL the check no longer stops on.
-const servedUnderMain = async (markdown) => {
+test('a .md page as Astro builds it: its Markdown link and image go under the base, its HTML is left and stops the build', async () => {
+  const markdown = '[the guide](/guide/) ![t](/t.svg) <a href="/x/">x</a>\n';
   const [root, main] = [await pageUnder('/', markdown), await pageUnder('/main/', markdown)];
-  assert.equal(main.replaceAll('/main/', '/'), root, markdown);
-  const left = straysOf('/main/', main, ALL);
-  assert.equal(main.split('/main/').length - 1, straysOf('/main/', root, ALL).length - left.length, markdown);
-  return [main, left];
-};
-
-test('HTML after a raw text element that a Markdown element ended is markup, and its URL goes under the base', async () => {
-  const [page, left] = await servedUnderMain('Put it in a <script> tag, as [the guide](/guide/) shows: <img src="/diagram.svg">\n');
-  assert.deepEqual(left, []);
-  assert.match(page, /<img src="\/main\/diagram\.svg">/);
-});
-
-test('a Markdown link or image after a raw text element that a Markdown element ended goes under the base', async () => {
-  for (const markdown of [
-    'A <script> and *some* text, then [the guide](/guide/).\n',
-    'A <xmp> and *some* text, then [the guide](/guide/) and ![t](/t.svg).\n',
-  ]) {
-    const [page, left] = await servedUnderMain(markdown);
-    assert.deepEqual(left, [], markdown);
-    assert.match(page, /<a href="\/main\/guide\/">the guide<\/a>/, markdown);
-  }
-});
-
-test('a sample a raw text element holds across HTML nodes keeps its bytes, and the link beside it follows the base', async () => {
-  const [page, left] = await servedUnderMain('A sample: <xmp><a href="/posts/"></xmp> and <a href="/x/">a link</a>.\n');
-  assert.deepEqual(left, []);
-  assert.match(page, /<a href="\/main\/x\/">a link<\/a>/);
-  assert.ok(!page.includes('/main/posts/'));
-});
-
-test('whatever rehype-raw makes of an element left open, the base goes before a URL of the built page and nowhere else', async () => {
-  for (const markdown of [
-    'One <xmp>\n\n<a href="/x/">two</a>\n',
-    'A <script> and *some `code`* then <img src="/d.svg"> and </script> <a href="/y/">y</a>\n',
-    'An <iframe src="/d/"> *left* open.\n\n<a href="/x/">two</a> and <img src="/e.svg">\n',
-    '<svg viewBox="0 0 10 10">\n\n<a href="/x/"><text>x</text></a>\n\n</svg>\n',
-  ]) {
-    const [, left] = await servedUnderMain(markdown);
-    assert.deepEqual(left, [], markdown);
-  }
-});
-
-test("an inline <style>'s CSS is Markdown's text and is left for the check; a <style> block's goes under the base", async () => {
-  const [, left] = await servedUnderMain('Inline: <style>.hero{background:url(/hero.svg)}</style>\n');
-  assert.deepEqual(left, ['style="/hero.svg"']);
-  const [page, none] = await servedUnderMain('<style>.hero{background:url(/hero.svg)}</style>\n');
-  assert.deepEqual(none, []);
-  assert.match(page, /url\(\/main\/hero\.svg\)/);
-});
-
-test("a <style>'s url()s go under the base together or not at all: one past the node that opens it leaves them all for the check", async () => {
-  const [, left] = await servedUnderMain('<div class="hero">\n<style>\n.hero{background:url(/hero.svg)}\n\n.hero h1{background:url(/h1.svg)}\n</style>\n</div>\n');
-  assert.deepEqual(left, ['style="/hero.svg"', 'style="/h1.svg"']);
-  for (const whole of [
-    '<div class="hero">\n<style>\n.hero{background:url(/hero.svg)}\n.hero h1{background:url(/h1.svg)}\n</style>\n</div>\n',
-    '<div class="hero">\n\n<style>\n.hero{background:url(/hero.svg)}\n\n.hero h1{background:url(/h1.svg)}\n</style>\n\n</div>\n',
-  ]) {
-    const [page, none] = await servedUnderMain(whole);
-    assert.deepEqual(none, [], whole);
-    assert.match(page, /url\(\/main\/hero\.svg\)[^]*url\(\/main\/h1\.svg\)/, whole);
-  }
-  const [page, none] = await servedUnderMain('<div class="hero">\n<style>\n.hero{background:url(/hero.svg)}\n\n.hero h1{color:red}\n</style>\n</div>\n');
-  assert.deepEqual(none, []);
-  assert.match(page, /url\(\/main\/hero\.svg\)/);
-});
-
-test("an element an earlier block's open <svg> makes markup is left for the check; the <svg> in one block is read whole", async () => {
-  const [, left] = await servedUnderMain('<svg viewBox="0 0 10 10">\n\n<title>See <a href="/topology/">the topology</a></title>\n\n</svg>\n');
-  assert.deepEqual(left, ['href="/topology/"']);
-  const [page, none] = await servedUnderMain('<svg viewBox="0 0 10 10">\n<title>See <a href="/topology/">the topology</a></title>\n</svg>\n');
-  assert.deepEqual(none, []);
-  assert.match(page, /<a href="\/main\/topology\/">/);
-});
-
-test("a <style> inside <math> is left as written: hast says no namespace, and MathML's is no sheet", () => {
-  const html = '<math><mtext><style>a{background:url(/t.svg)}</style></mtext></math>';
-  assert.equal(rawUnder('/main/', html), html);
-  assert.deepEqual(straysOf('/main/', html, ALL), ['style="/t.svg"']);
-});
-
-test('the check reads a tag as the rewrite does', () => {
-  for (const html of ['<!-- <a href="/x/"> -->', '<textarea><a href="/x/"></textarea>', `<a title='say href="/x/"' href="/main/y/">`]) {
-    assert.deepEqual(straysOf('/main/', html, ALL), [], html);
-  }
-  assert.deepEqual(straysOf('/main/', "<a href='/x/'><img src=/y.png>", ALL), ['href="/x/"', 'src="/y.png"']);
+  assert.ok(main.includes('<a href="/main/guide/">the guide</a>'), main);
+  assert.ok(main.includes('src="/main/t.svg"'), main);
+  assert.ok(main.includes('<a href="/x/">x</a>'), main);
+  assert.equal(main.replaceAll('/main/', '/'), root);
+  assert.deepEqual(straysOf('/main/', main, ALL), ['href="/x/"']);
+  assert.deepEqual(straysOf('/', root, ALL), []);
 });
 
 test("a page is read as the HTML Standard's parser reads it: what it holds as text is no URL", () => {
@@ -380,7 +216,6 @@ test("a page is read as the HTML Standard's parser reads it: what it holds as te
     '<noframes><a href="/d/"></noframes>',
     '<plaintext><a href="/d/">',
     '<svg><![CDATA[<a href="/d/">]]></svg>',
-    '<svg><foreignObject><style>a{background:url(&quot;/d.png&quot;)}</style></foreignObject></svg>',
   ]) {
     assert.deepEqual(straysOf('/main/', html, ALL), [], html);
   }
@@ -390,14 +225,6 @@ test("a page is read as the HTML Standard's parser reads it: what it holds as te
   assert.deepEqual(straysOf('/main/', '<!-- a --!><a href="/d/">-->', ALL), ['href="/d/"']);
 });
 
-test('inside <svg> a <style> is markup: its references are decoded, and an element in it is read', () => {
-  assert.deepEqual(straysOf('/main/', '<svg><style>@import url(&quot;/x.css&quot;);</style></svg>', ALL), ['style="/x.css"']);
-  assert.deepEqual(straysOf('/main/', '<svg><style>a{fill:url(/p.svg#g)}<a href="/d/"></a></style></svg>', ALL), [
-    'style="/p.svg#g"',
-    'href="/d/"',
-  ]);
-});
-
 test('an attribute is the one the parser reads, whatever separates it from the one before', () => {
   for (const html of ['<a class="c"href="/x/">', '<a/href="/x/">', "<a class='c'href='/x/'>"]) {
     assert.deepEqual(straysOf('/main/', html, () => false), ['href="/x/"'], html);
@@ -405,229 +232,6 @@ test('an attribute is the one the parser reads, whatever separates it from the o
   assert.deepEqual(straysOf('/main/', '<a href=/x"y>', () => false), [`href=${JSON.stringify('/x"y')}`]);
   assert.deepEqual(straysOf('/main/', '<a href="/main/x/" href="/gone/">', (path) => path === 'x/'), []);
   assert.deepEqual(straysOf('/main/', '<p><a href="/d/">one<p>two', ALL), ['href="/d/"']);
-});
-
-// The HTML Standard's attribute index: every attribute whose value is a URL, a set of URLs or image candidates. Then SVG's `xlink:href`.
-const URL_ATTRIBUTES = ['action', 'cite', 'data', 'formaction', 'href', 'imagesrcset', 'itemid', 'ping', 'poster', 'src', 'srcset', 'xlink:href'];
-
-test('every URL attribute is put under the base, and is a stray when it is not', () => {
-  for (const name of URL_ATTRIBUTES) {
-    const html = `<x ${name}="/u">`;
-    assert.deepEqual(straysOf('/main/', html, ALL), [`${name}="/u"`]);
-    assert.equal(rawUnder('/main/', html), `<x ${name}="/main/u">`);
-    assert.equal(rawUnder('/', html), html);
-  }
-  const other = '<option value="/7.x/a/"><a data-href="/x/" constructor="/y/" title="/z/">';
-  assert.deepEqual(straysOf('/main/', other, ALL), []);
-  assert.equal(rawUnder('/main/', other), other);
-});
-
-test('an attribute holding several URLs is read URL by URL', () => {
-  for (const [written, served] of [
-    ['<img srcset="/a.png 1x, /b.png 2x">', '<img srcset="/main/a.png 1x, /main/b.png 2x">'],
-    ['<img srcset="/a.png 1x,/b.png 2x">', '<img srcset="/main/a.png 1x,/main/b.png 2x">'],
-    ['<img srcset="/a.png, /b.png">', '<img srcset="/main/a.png, /main/b.png">'],
-    ['<img srcset="/a,b.png 480w, https://x.y/c.png 800w, d.png">', '<img srcset="/main/a,b.png 480w, https://x.y/c.png 800w, d.png">'],
-    ['<link imagesrcset="/a.png 1x">', '<link imagesrcset="/main/a.png 1x">'],
-    ['<a ping="/p /q https://x.y/r">', '<a ping="/main/p /main/q https://x.y/r">'],
-    ['<a href=" /x/ ">', '<a href=" /main/x/ ">'],
-  ]) {
-    assert.equal(rawUnder('/main/', written), served);
-    assert.equal(rawUnder('/', written), written);
-  }
-  assert.deepEqual(straysOf('/main/', '<img srcset="/main/a.png 1x, /b.png 2x"><a ping="/main/p /q" href=" /x/ ">', ALL), [
-    'srcset="/b.png"',
-    'ping="/q"',
-    'href=" /x/ "',
-  ]);
-});
-
-test('rehypeBase puts the URL attributes of an element and of an MDX element under the base', () => {
-  const expression = { type: 'mdxJsxAttributeValueExpression', value: 'hero' };
-  const t = {
-    type: 'root',
-    children: [
-      { type: 'element', tagName: 'img', properties: { src: '/t.svg', srcSet: '/a.png 1x, /b.png 2x', alt: '/t', className: ['/c'] }, children: [] },
-      { type: 'element', tagName: 'a', properties: { href: '/x/', ping: ['/p', 'https://x.y/'] }, children: [] },
-      {
-        type: 'mdxJsxFlowElement',
-        name: 'video',
-        attributes: [
-          { type: 'mdxJsxAttribute', name: 'poster', value: '/p.png' },
-          { type: 'mdxJsxAttribute', name: 'src', value: expression },
-          { type: 'mdxJsxAttribute', name: 'controls', value: null },
-          { type: 'mdxJsxAttribute', name: 'title', value: '/t' },
-        ],
-        children: [],
-      },
-    ],
-  };
-  rehypeBase('/main/')(t, undefined);
-  assert.deepEqual(t.children[0].properties, { src: '/main/t.svg', srcSet: '/main/a.png 1x, /main/b.png 2x', alt: '/t', className: ['/c'] });
-  assert.deepEqual(t.children[1].properties, { href: '/main/x/', ping: ['/main/p', 'https://x.y/'] });
-  assert.deepEqual(
-    t.children[2].attributes.map(({ value }) => value),
-    ['/main/p.png', expression, null, '/t'],
-  );
-});
-
-test('a CSS url() of a style attribute or of a <style> element is read URL by URL', () => {
-  for (const [written, served, strays] of [
-    ['<div style="background-image:url(/t.svg)">', '<div style="background-image:url(/main/t.svg)">', ['style="/t.svg"']],
-    [
-      `<div style='background:url("/t.svg") no-repeat, url( /u.png )'>`,
-      `<div style='background:url("/main/t.svg") no-repeat, url( /main/u.png )'>`,
-      ['style="/t.svg"', 'style="/u.png"'],
-    ],
-    [
-      '<style>a{background:url("/x.png")} @import url(/y.css);</style>',
-      '<style>a{background:url("/main/x.png")} @import url(/main/y.css);</style>',
-      ['style="/x.png"', 'style="/y.css"'],
-    ],
-    [`<div style="background:url('/my page.png')">`, `<div style="background:url('/main/my page.png')">`, ['style="/my page.png"']],
-    [`<style>a{background:url("/it's (1).png")}</style>`, `<style>a{background:url("/main/it's (1).png")}</style>`, [`style="/it's (1).png"`]],
-    [`<div style="background:url('/x.png">`, `<div style="background:url('/main/x.png">`, ['style="/x.png"']],
-  ]) {
-    assert.equal(rawUnder('/main/', written), served);
-    assert.equal(rawUnder('/', written), written);
-    assert.deepEqual(straysOf('/main/', written, ALL), strays);
-    assert.deepEqual(straysOf('/main/', served, ALL), []);
-  }
-  for (const html of [
-    '<div style="color:red">',
-    '<div style="background:url(https://a.b/x.png) url(data:image/png;base64,AAAA) url(x.png) url(#g)">',
-    '<button data-code="background: url(/x.png)">',
-    '<script>a = "url(/x.png)"</script>',
-    '<style>a[href="/x/"] { color: red }</style>',
-    '<style>a{background:url("/x.png\n)}</style>',
-  ]) {
-    assert.equal(rawUnder('/main/', html), html, html);
-    assert.deepEqual(straysOf('/main/', html, ALL), [], html);
-  }
-  assert.deepEqual(straysOf('/', '<div style="background:url(&#x27;/my page.png&#x27;)">', (path) => path === 'my page.png'), []);
-});
-
-test("a <style> element's text ends at its end tag, where a url() no quote or ) closes ends too", () => {
-  const written = (path) => path === 'topology.svg';
-  for (const [html, served] of [
-    [`<style>.hero{background:url('/topology.svg</style>`, `<style>.hero{background:url('/main/topology.svg</style>`],
-    ['<style>.hero{background:url("/topology.svg</STYLE >', '<style>.hero{background:url("/main/topology.svg</STYLE >'],
-    ['<style>.hero{background:url(/topology.svg</style>', '<style>.hero{background:url(/main/topology.svg</style>'],
-  ]) {
-    assert.equal(rawUnder('/main/', html), served);
-    assert.equal(rawUnder('/', html), html);
-    assert.deepEqual(straysOf('/', html, written), [], html);
-    assert.deepEqual(straysOf('/main/', served, written), [], served);
-  }
-  assert.deepEqual(straysOf('/', `<style>a{background:url('/gone.png</style><a href="/topology.svg">`, written), ['style="/gone.png"']);
-});
-
-test('a url() holding a CSS escape is left as written, and is no stray', () => {
-  for (const html of [
-    '<div style="background:url(\\/x.png) url(/\\78.png) url(\\78.png)">',
-    '<style>a{background:url(/a\\)b.png)} b{background:url("\\2f x.png")}</style>',
-  ]) {
-    assert.equal(rawUnder('/main/', html), html, html);
-    assert.deepEqual(straysOf('/main/', html, () => false), [], html);
-  }
-});
-
-test('a CSS string outside url(), an SVG presentation attribute, srcdoc and an obsolete attribute are no URL', () => {
-  for (const html of [
-    '<style>@import "/x.css"; a{background:image-set("/x.png" 1x)}</style>',
-    `<div style='background:image-set("/x.png" 1x); content:"/x/"'>`,
-    '<svg><rect fill="url(/p.svg#g)" stroke="url(/q.svg#g)" clip-path="url(/c.svg#c)" mask="url(/m.svg#m)"/></svg>',
-    `<iframe srcdoc="<a href='/x/'>"></iframe><iframe srcdoc="/x/ is text"></iframe>`,
-    '<body background="/b.png"><img longdesc="/d.html">',
-  ]) {
-    assert.equal(rawUnder('/main/', html), html, html);
-    assert.deepEqual(straysOf('/main/', html, () => false), [], html);
-  }
-});
-
-test("a refresh pragma's URL is read, and no other content", () => {
-  for (const [written, served] of [
-    ['<meta http-equiv="refresh" content="0;url=/a/">', '<meta http-equiv="refresh" content="0;url=/main/a/">'],
-    [`<meta content='5; URL="/a/"' http-equiv=refresh>`, `<meta content='5; URL="/main/a/"' http-equiv=refresh>`],
-    ['<meta http-equiv="Refresh" content="0, /a/">', '<meta http-equiv="Refresh" content="0, /main/a/">'],
-  ]) {
-    assert.equal(rawUnder('/main/', written), served);
-    assert.equal(rawUnder('/', written), written);
-    assert.deepEqual(straysOf('/main/', written, ALL), ['content="/a/"']);
-    assert.deepEqual(straysOf('/main/', served, ALL), []);
-  }
-  for (const html of [
-    '<meta http-equiv="refresh" content="30">',
-    '<meta http-equiv="refresh" content="0;url=https://a.b/">',
-    '<meta http-equiv="content-language" content="0;url=/x/">',
-    '<meta name="description" content="0;url=/x/">',
-    '<meta property="og:image:width" content="1280">',
-  ]) {
-    assert.equal(rawUnder('/main/', html), html, html);
-    assert.deepEqual(straysOf('/main/', html, ALL), [], html);
-  }
-});
-
-test("a refresh pragma's URL is read as HTML's shared declarative refresh steps read it", () => {
-  const meta = (content) => `<meta http-equiv="refresh" content="${content}">`;
-  for (const [written, served] of [
-    ['0 /a/', '0 /main/a/'],
-    ['.5;url=/a/', '.5;url=/main/a/'],
-    ['1.5.2,/a/', '1.5.2,/main/a/'],
-    ["0;\n URL = '/a/' then text", "0;\n URL = '/main/a/' then text"],
-    ["0;'/a/'", "0;'/main/a/'"],
-    ['0; /my page/', '0; /main/my page/'],
-  ]) {
-    assert.equal(rawUnder('/main/', meta(written)), meta(served), written);
-    assert.equal(rawUnder('/', meta(written)), meta(written), written);
-    assert.deepEqual(straysOf('/main/', meta(served), ALL), [], served);
-    assert.equal(straysOf('/main/', meta(written), ALL).length, 1, written);
-  }
-  assert.deepEqual(straysOf('/main/', meta('0; /main/my page/'), (path) => path === 'my page/'), []);
-  for (const content of ['-1;url=/x/', '0x;url=/x/', '0/x/', '0;u/x/', '0;url /x/', '0;url=x/', '5']) {
-    assert.equal(rawUnder('/main/', meta(content)), meta(content), content);
-    assert.deepEqual(straysOf('/main/', meta(content), () => false), [], content);
-  }
-});
-
-test('rehypeBase puts a style url() and an xlink:href of an element and of an MDX element under the base', () => {
-  const style = { type: 'mdxJsxAttributeValueExpression', value: '{ background: "url(/e.png)" }' };
-  const t = {
-    type: 'root',
-    children: [
-      { type: 'element', tagName: 'use', properties: { xLinkHref: '/i.svg#a', style: 'mask:url(/m.svg)' }, children: [] },
-      {
-        type: 'mdxJsxFlowElement',
-        name: 'use',
-        attributes: [
-          { type: 'mdxJsxAttribute', name: 'xlinkHref', value: '/i.svg#a' },
-          { type: 'mdxJsxAttribute', name: 'xlink:href', value: '/j.svg' },
-          { type: 'mdxJsxAttribute', name: 'style', value: 'background:url(/b.png)' },
-          { type: 'mdxJsxAttribute', name: 'style', value: style },
-        ],
-        children: [],
-      },
-      {
-        type: 'mdxJsxFlowElement',
-        name: 'meta',
-        attributes: [
-          { type: 'mdxJsxAttribute', name: 'http-equiv', value: 'refresh' },
-          { type: 'mdxJsxAttribute', name: 'content', value: '0;url=/x/' },
-        ],
-        children: [],
-      },
-    ],
-  };
-  rehypeBase('/main/')(t, undefined);
-  assert.deepEqual(t.children[0].properties, { xLinkHref: '/main/i.svg#a', style: 'mask:url(/main/m.svg)' });
-  assert.deepEqual(
-    t.children[1].attributes.map(({ value }) => value),
-    ['/main/i.svg#a', '/main/j.svg', 'background:url(/main/b.png)', style],
-  );
-  assert.deepEqual(
-    t.children[2].attributes.map(({ value }) => value),
-    ['refresh', '0;url=/x/'],
-  );
 });
 
 const withFrontmatter = (frontmatter) => ({ data: { astro: { frontmatter } } });
@@ -721,7 +325,6 @@ test('a URL that resolves off the site names no path of the build', () => {
     assert.equal(pathUnder('/main/', url), undefined, JSON.stringify(url));
   }
   assert.equal(pathUnder('/', '/\\a.b/'), undefined);
-  assert.equal(pathUnder('/main/', '\\main\\x\\'), 'x/');
 });
 
 test('a URL under the base that names no file of the build is a stray', () => {
@@ -738,226 +341,20 @@ test('a URL under the base that names no file of the build is a stray', () => {
   assert.deepEqual(straysOf('/main/', '<a rel="latest-version" href="/gone/">', written), []);
 });
 
-test("a .md page's HTML and the check read a URL as the URL parser does", () => {
-  for (const [written, served] of [
-    ['<img src="\\topology.svg">', '<img src="/main\\topology.svg">'],
-    ['<a href="/my page/">', '<a href="/main/my page/">'],
-    ["<a href='\t/x/\n'>", "<a href='\t/main/x/\n'>"],
-  ]) {
-    assert.equal(rawUnder('/main/', written), served);
-    assert.equal(rawUnder('/', written), written);
+test('the check reads a root-absolute URL as the rewrite does: no other spelling is checked, and one that resolves off the site is a stray', () => {
+  for (const html of ['<a href=" /gone/">', '<a href="\\gone\\">', '<a href="https:/gone/">', '<a href="//a.b/">', '<a href="/\\a.b/">', '<a href="gone/">']) {
+    for (const base of ['/main/', '/']) assert.deepEqual(straysOf(base, html, () => false), [], html);
   }
-  for (const html of ['<a href="/\\a.b/">', '<a href="\\\\a.b/">', '<a href="/\t/a.b/">', '<a href="/\n\\a.b/">', '<img srcset="/\\a.b/c.png 1x">']) {
-    assert.equal(rawUnder('/main/', html), html, html);
-    assert.deepEqual(straysOf('/main/', html, () => false), [], html);
-    assert.deepEqual(straysOf('/', html, () => false), [], html);
+  for (const base of ['/main/', '/']) {
+    assert.deepEqual(straysOf(base, '<a href="/\t/a.b/">', ALL), ['href="/\\t/a.b/"'], base);
   }
-  const written = (path) => ['', 'x/', 'topology.svg', 'my page/'].includes(path);
-  assert.deepEqual(
-    straysOf('/', '<a href="/\\a.b/"><img src="\\topology.svg"><img src="\\gone.svg"><a href="/ /x/"><a href="/my page/"><a href="/my">', written),
-    ['src="\\\\gone.svg"', 'href="/ /x/"', 'href="/my"'],
-  );
-  assert.deepEqual(straysOf('/main/', '<img src="/main\\topology.svg"><img src="\\topology.svg">', written), ['src="\\\\topology.svg"']);
+  assert.deepEqual(straysOf('/', '<a href="/my page/"><a href="/my">', (path) => path === 'my page/'), ['href="/my"']);
 });
 
-test('the check reads an attribute as its serializer wrote it, character references decoded', () => {
-  // Astro writes `&` and `"` as `&amp;` and `&quot;`; rehype-stringify writes `&`, `"` and `'` in hexadecimal.
-  for (const [html, strays] of [
-    ['<meta http-equiv="refresh" content="0;url=&quot;/gone/&quot;">', ['content="/gone/"']],
-    ['<meta http-equiv="refresh" content="0;url=&#x27;/gone/&#x27;">', ['content="/gone/"']],
-    ['<meta http-equiv="refresh" content="0;url=&#x22;/gone/&#x22; then text">', ['content="/gone/"']],
-    ['<div style="background:url(&#x27;/gone.png&#x27;)">', ['style="/gone.png"']],
-    ['<div style="background:url(&#x22;/gone.png&#x22;)">', ['style="/gone.png"']],
-    ['<div style="background:url(&quot;/gone.png&quot;)">', ['style="/gone.png"']],
-    ['<div style="background:url(&apos;/gone.png&apos;)">', ['style="/gone.png"']],
-    ['<meta http-equiv="refresh" content="0;url=&apos;/gone/&apos;">', ['content="/gone/"']],
-    ['<a href="/a&lt;b&gt;/">', ['href="/a<b>/"']],
-    ['<a href="&#47;gone/">', ['href="/gone/"']],
-    ['<a href="&#47gone/">', ['href="/gone/"']],
-    ['<a href=&#x2F;gone/>', ['href="/gone/"']],
-    ['<a href="/a&amp;b/"><a href="/a&#x26;b/"><a href="/it&#x27;s/">', ['href="/a&b/"', 'href="/a&b/"', `href="/it's/"`]],
-  ]) {
-    assert.deepEqual(straysOf('/', html, () => false), strays, html);
-    assert.deepEqual(straysOf('/main/', html, ALL), strays, html);
-  }
-  assert.deepEqual(
-    straysOf('/', '<a href="/a&amp;b/"><a href="/it&#x27;s/#h"><a href="/it&apos;s/"><a href="/a&lt;b&gt;/">', (path) =>
-      ['a&b/', "it's/", 'a<b>/'].includes(path),
-    ),
-    [],
-  );
-  assert.deepEqual(straysOf('/', '<a href="/a&#0;/"><a href="/a&#xD800;/"><a href="/a&#x110000;/">', (path) => path === 'a�/'), []);
-});
-
-test('a numeric reference to 0x80 through 0x9F is read through Windows-1252, as HTML reads it', () => {
-  // HTML, "numeric character reference end state": what each number from 0x80 to 0x9F reads, in order. The five its
-  // table does not list (0x81, 0x8D, 0x8F, 0x90, 0x9D) are their own code point.
-  const READ =
-    '€\u0081‚ƒ„…†‡ˆ‰Š‹Œ\u008dŽ\u008f' +
-    '\u0090‘’“”•–—˜™š›œ\u009džŸ';
-  assert.equal(READ.length, 32);
-  const html = [...READ].map((_, i) => `<a href="/a&#x${(0x80 + i).toString(16)};/"><a href="/a&#${0x80 + i};/">`).join('');
-  const asked = [];
-  assert.deepEqual(straysOf('/', html, (path) => asked.push(path) > 0), []);
-  assert.deepEqual(asked, [...READ].flatMap((read) => [`a${read}/`, `a${read}/`]));
-  assert.deepEqual(straysOf('/', '<img src="/&#x80;.svg">', (path) => path === '€.svg'), []);
-  assert.deepEqual(straysOf('/', '<img src="/&#x9F;.svg">', (path) => path === '�.svg'), ['src="/Ÿ.svg"']);
-});
-
-test('every character reference is decoded as HTML decodes it, a named one included', () => {
-  assert.deepEqual(straysOf('/', '<a href="&sol;gone/"><a href="&QUOT;/gone/"><a href="&amp;#47;gone/">', () => false), ['href="/gone/"']);
-  assert.deepEqual(straysOf('/', '<a href="/caf&eacute;/">', (path) => path === 'café/'), []);
-  assert.deepEqual(straysOf('/main/', '<a href="/&sol;a.b/"><a href="/&bsol;a.b/"><a href="/&Tab;/a.b/">', () => false), []);
-  assert.deepEqual(straysOf('/', '<style>a{background:url(&#x27;/x.png&#x27;)}</style>', () => false), []);
-  assert.deepEqual(straysOf('/', '<meta http-equiv="&#114;efresh" content="0;url=/gone/">', () => false), ['content="/gone/"']);
-});
-
-test('a named reference that starts a host is no URL of the site, and one that starts a root is checked', () => {
-  for (const html of [
-    '<a href="/&sol;a.b/">',
-    '<img srcset="/&sol;a.b/c.png 1x">',
-    '<div style="background:url(/&sol;a.b/t.svg)">',
-    '<meta http-equiv="refresh" content="0;url=/&sol;a.b/">',
-  ]) {
-    assert.deepEqual(straysOf('/main/', html, () => false), [], html);
-  }
-  assert.deepEqual(straysOf('/main/', '<a href="&sol;x/"><a href="&NewLine;/y/"><img srcset="&bsol;z.png 1x">', () => false), [
-    'href="/x/"',
-    'href="\\n/y/"',
-    'srcset="\\\\z.png"',
-  ]);
-});
-
-test('a value the parser decoded is written back whole, its URL under the base', () => {
-  for (const [written, served] of [
-    ['<a href="/a&amp;b/">', '<a href="/main/a&amp;b/">'],
-    ["<a href='/a&amp;b/'>", '<a href="/main/a&amp;b/">'],
-    ['<a href=/a&amp;b/>', '<a href="/main/a&amp;b/">'],
-    ['<a href="&#47;x/">', '<a href="/main/x/">'],
-    ['<a href="/caf&eacute;/">', '<a href="/main/café/">'],
-    ['<a href="/say&quot;hi&quot;/">', '<a href="/main/say&quot;hi&quot;/">'],
-    ['<a href="/search/?a=1&b=2">', '<a href="/main/search/?a=1&b=2">'],
-    ['<a href="/search/?a=1&copy=2">', '<a href="/main/search/?a=1&copy=2">'],
-    ['<a ping="/a/ /b&amp;c/">', '<a ping="/main/a/ /main/b&amp;c/">'],
-    ['<img srcset="/a.png 1x, /b&amp;c.png 2x">', '<img srcset="/main/a.png 1x, /main/b&amp;c.png 2x">'],
-    ['<img src="/a&amp;b.png" srcset="/c.png 1x">', '<img src="/main/a&amp;b.png" srcset="/main/c.png 1x">'],
-    ['<div style="background:url(&quot;/t.svg&quot;)">', '<div style="background:url(&quot;/main/t.svg&quot;)">'],
-    ['<div style="background:url(&#x27;/t.svg&#x27;)">', `<div style="background:url('/main/t.svg')">`],
-    ['<div style="font-family:&quot;Inter&quot;;background:url(/t.svg)">', '<div style="font-family:&quot;Inter&quot;;background:url(/main/t.svg)">'],
-    ['<meta http-equiv="refresh" content="0;url=&quot;/a/&quot;">', '<meta http-equiv="refresh" content="0;url=&quot;/main/a/&quot;">'],
-    ['<meta http-equiv="refresh" content="0;url=/a/?b&amp;c">', '<meta http-equiv="refresh" content="0;url=/main/a/?b&amp;c">'],
-    ['<meta http-equiv="&#82;efresh" content="0;url=/a/">', '<meta http-equiv="&#82;efresh" content="0;url=/main/a/">'],
-    ['<a title="a &amp; b" href="/x/">', '<a title="a &amp; b" href="/main/x/">'],
-  ]) {
-    assert.equal(rawUnder('/main/', written), served, written);
-    assert.equal(rawUnder('/', written), written, written);
-    assert.deepEqual(straysOf('/main/', served, ALL), [], served);
-  }
-});
-
-test('a URL a character reference makes a host stays as written, and is not checked', () => {
-  for (const html of [
-    '<a href="/&#47;a.b/">',
-    '<a href="\\&#47;a.b/">',
-    '<a href="/&#x5C;a.b/">',
-    '<a href="/&#9;/a.b/">',
-    '<a href="https:/&#47;a.b/">',
-    '<a href=/&#47;a.b/>',
-    '<a href="/&sol;a.b/">',
-    '<a href="/&bsol;a.b/">',
-    '<a href="/&Tab;/a.b/">',
-    '<img srcset="/&#47;a.b/c.png 1x">',
-    '<div style="background:url(/&#47;a.b/t.svg)">',
-    '<meta http-equiv="refresh" content="0;url=/&#47;a.b/">',
-  ]) {
-    for (const base of ['/main/', '/']) {
-      assert.equal(rawUnder(base, html), html, html);
-      assert.deepEqual(straysOf(base, html, () => false), [], html);
-    }
-  }
-});
-
-test('each URL a reference makes a host is left and not checked, in every position a URL is read', () => {
-  const positions = [
-    (url) => `<a href="${url}">`,
-    (url) => `<img srcset="${url}c.png 1x">`,
-    (url) => `<div style="background:url(${url}t.svg)">`,
-    (url) => `<meta http-equiv="refresh" content="0;url=${url}">`,
-  ];
-  for (const url of ['/&#47;a.b/', '\\&#47;a.b/', '/&#x5C;a.b/', '/&#9;/a.b/', 'https:/&#47;a.b/', '/&sol;a.b/', '/&Tab;/a.b/']) {
-    for (const at of positions) {
-      for (const base of ['/main/', '/']) {
-        assert.equal(rawUnder(base, at(url)), at(url), at(url));
-        assert.deepEqual(straysOf(base, at(url), () => false), [], at(url));
-      }
-    }
-  }
-});
-
-test('a srcset candidate HTML drops, and a url() CSS reads as a bad URL, hold no URL', () => {
-  for (const html of [
-    '<img srcset="/\t/a.b/c.png 1x">',
-    '<img srcset="/x.png bogus">',
-    '<img srcset="/x.png 1x 2x">',
-    '<img srcset="/x.png 100w 1x">',
-    '<img srcset="/x.png 100h">',
-    '<img srcset="/x.png 0w">',
-    '<img srcset="/x.png 1x (a, /y.png)">',
-    '<div style="background:url(/\t/a.b/t.svg)">',
-    '<div style="background:url(/x.png y)">',
-    "<div style=\"background:url(/x(y).png)\">",
-    '<style>a{background:url(/x.png y)}</style>',
-  ]) {
-    assert.equal(rawUnder('/main/', html), html, html);
-    assert.deepEqual(straysOf('/main/', html, () => false), [], html);
-  }
-  for (const [written, served] of [
-    ['<img srcset="/a.png 100w 50h, /b.png 1.5x, /c.png .5e1x, /d.png,, /e.png">', '<img srcset="/main/a.png 100w 50h, /main/b.png 1.5x, /main/c.png .5e1x, /main/d.png,, /main/e.png">'],
-    ['<img srcset="/a.png 1x , /b.png">', '<img srcset="/main/a.png 1x , /main/b.png">'],
-    ['<div style="background:url( /t.svg\t)">', '<div style="background:url( /main/t.svg\t)">'],
-    ['<style>a{background:url(/t.svg</style>', '<style>a{background:url(/main/t.svg</style>'],
-  ]) {
-    assert.equal(rawUnder('/main/', written), served, written);
-    assert.deepEqual(straysOf('/main/', served, ALL), [], served);
-    assert.notDeepEqual(straysOf('/main/', written, ALL), [], written);
-  }
-});
-
-test("a <style>'s url()s go under the base: HTML's as raw text, SVG's when it is text alone, as written", () => {
-  for (const [written, served] of [
-    ['<style>a::after{content:"&amp;";background:url(/t.svg)}</style>', '<style>a::after{content:"&amp;";background:url(/main/t.svg)}</style>'],
-    ['<style>a{background:url(/t.svg)}', '<style>a{background:url(/main/t.svg)}'],
-    ['<svg><style>a{fill:url(/p.svg#g)}</style></svg>', '<svg><style>a{fill:url(/main/p.svg#g)}</style></svg>'],
-    // An SVG `<style>` ends where whatever closes it starts: its parent's end tag, an HTML element, the end of the text.
-    ['<svg><style>a{fill:url(/p.svg#g)}</svg>', '<svg><style>a{fill:url(/main/p.svg#g)}</svg>'],
-    ['<svg><style>a{fill:url(/p.svg#g)}<p>x</p>', '<svg><style>a{fill:url(/main/p.svg#g)}<p>x</p>'],
-    ['<svg><style>a{fill:url(/p.svg#g)}', '<svg><style>a{fill:url(/main/p.svg#g)}'],
-    ['<svg><foreignObject><style>a{background:url(/t.svg)}</style></foreignObject></svg>', '<svg><foreignObject><style>a{background:url(/main/t.svg)}</style></foreignObject></svg>'],
-  ]) {
-    assert.equal(rawUnder('/main/', written), served, written);
-    assert.equal(rawUnder('/', written), written, written);
-  }
-  for (const html of [
-    '<svg><style>@import url(&quot;/x.css&quot;);</style></svg>',
-    '<svg><style><!-- c -->a{fill:url(/p.svg#g)}</style></svg>',
-    '<svg><style><![CDATA[a{fill:url(/p.svg#g)}]]></style></svg>',
-  ]) {
-    assert.equal(rawUnder('/main/', html), html, html);
-    assert.equal(straysOf('/main/', html, ALL).length, 1, html);
-  }
-});
-
-test("what reaches the rewrite parsed holds no character reference: an & there is the URL's", () => {
-  const t = {
-    type: 'root',
-    children: [
-      { type: 'element', tagName: 'a', properties: { href: '/a&b/' }, children: [] },
-      { type: 'mdxJsxTextElement', name: 'a', attributes: [{ type: 'mdxJsxAttribute', name: 'href', value: '/a&amp;b/' }], children: [] },
-    ],
-  };
-  rehypeBase('/main/')(t, undefined);
-  assert.equal(t.children[0].properties.href, '/main/a&b/');
-  assert.equal(t.children[1].attributes[0].value, '/main/a&amp;b/');
+test('the check reads a value as the HTML parser decoded it, character references included', () => {
+  assert.deepEqual(straysOf('/', '<a href="&#47;gone/"><a href="&sol;gone/"><a href=&#x2F;gone/>', () => false), ['href="/gone/"', 'href="/gone/"', 'href="/gone/"']);
+  assert.deepEqual(straysOf('/', '<a href="/a&amp;b/"><a href="/caf&eacute;/">', (path) => ['a&b/', 'café/'].includes(path)), []);
+  assert.deepEqual(straysOf('/main/', '<a href="/&sol;a.b/"><a href="/&bsol;a.b/">', () => false), []);
 });
 
 test('a stray is one line of the report, whatever its URL holds', () => {
@@ -1022,6 +419,17 @@ test('the banner link is the one opening: an element whose rel holds the word la
   }
 });
 
+test('a redirect page Astro writes carries its destination in an <a href>, which the check reads', async () => {
+  // Astro's own template, a private file: when an upgrade moves or rewrites it, read what a redirect page holds again.
+  const { redirectTemplate } = await import(new URL('./core/routing/3xx.js', import.meta.resolve('astro')).href);
+  const page = (to) => redirectTemplate({ status: 301, absoluteLocation: new URL(to, 'https://nestrs.dev'), relativeLocation: to, from: '/main/a/' });
+  const written = (path) => path === 'b/';
+  assert.equal(elementsOf(page('/main/b/')).some(refreshes), true);
+  assert.deepEqual(straysOf('/main/', page('/main/b/'), written), []);
+  assert.deepEqual(straysOf('/main/', page('/b/'), written), ['href="/b/"']);
+  assert.deepEqual(straysOf('/main/', page('/main/gone/'), written), ['href="/main/gone/"']);
+});
+
 test('a build stops on a stray link, naming its file', () => {
   const dir = mkdtempSync(join(tmpdir(), 'nestrs-base-'));
   try {
@@ -1050,7 +458,7 @@ test('a stopped build says how many URLs, under which base, and who puts one the
     writeFileSync(join(dir, 'index.html'), '<video poster="/p.png"></video><img src="/main/main/t.svg">');
     assert.throws(() => linksUnderBase('/main/').hooks['astro:build:done']({ dir: pathToFileURL(dir + '/') }), {
       message: [
-        '2 URL(s) name no file this build serves under `/main/`. One written under the base is dead, or carries the base twice. One written without it was left as written: `rehypeBase` (docs/src/base.mjs) puts under the base each URL a page writes as text, in its Markdown, its HTML, a string prop of an MDX element, a hero action, `prev` or `next`, and its doc comment lists what it leaves, each with how to write it. Whatever else writes a URL (a component or the config for one of its own, another frontmatter field) passes it through `withBase` (same file), once: a prop a component receives is already under the base.',
+        '2 URL(s) name no file this build serves under `/main/`. One written under the base is dead, or carries the base twice. One written without it was left as written: `rehypeBase` (docs/src/base.mjs) puts under the base a Markdown link or image, a URL attribute of an element in an `.mdx` page, a hero action, `prev` and `next`, and its doc comment lists what it does not read. Write the URL as a Markdown link or image, or as HTML in an `.mdx` page. Whatever else writes one (a component or the config for a URL of its own, a JSX expression, another frontmatter field) passes it through `withBase` (same file), once: a URL attribute a component receives as a string is already under the base.',
         'index.html: poster="/p.png"',
         'index.html: src="/main/main/t.svg"',
       ].join('\n'),

@@ -625,6 +625,22 @@ fn docs_is_listed_in_help() {
 }
 
 #[test]
+fn docs_help_says_which_release_and_which_links_it_reads() {
+    let dir = tempfile::tempdir().unwrap();
+
+    let help = run_ok(dir.path(), &["docs", "--help"]);
+
+    let words = help.split_whitespace().collect::<Vec<_>>().join(" ");
+    for said in [
+        "at the release the project builds",
+        "read off `Cargo.lock` (off `Cargo.toml` before a first build)",
+        "the page's nestrs.dev URL with or without `https://`, works as written",
+    ] {
+        assert!(words.contains(said), "{said:?} in {help}");
+    }
+}
+
+#[test]
 fn what_a_scaffold_s_agents_md_names_prints_in_that_scaffold() {
     let dir = tempfile::tempdir().unwrap();
     run_ok(dir.path(), &["new", "acme"]);

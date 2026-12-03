@@ -144,11 +144,12 @@ pub(crate) struct CountingStore {
 /// How many random bytes tell one boot from another.
 const BOOT_ID_BYTES: usize = 16;
 
-/// A boot's id: [`BOOT_ID_BYTES`] from the system's random source, in lowercase
-/// hex.
-fn boot_id() -> anyhow::Result<String> {
+/// A boot's id: [`BOOT_ID_BYTES`] from `fill`, the system's random source, in lowercase hex.
+fn boot_id(
+    fill: impl FnOnce(&mut [u8]) -> Result<(), aws_lc_rs::error::Unspecified>,
+) -> anyhow::Result<String> {
     let mut bytes = [0; BOOT_ID_BYTES];
-    aws_lc_rs::rand::fill(&mut bytes).context(
+    fill(&mut bytes).context(
         "the system's random source gave no bytes, so `ThrottlerGuard` cannot tell this boot's \
          connections from another's: a connection's number is unique in its process alone",
     )?;
@@ -169,7 +170,7 @@ impl ThrottlerGuard {
             default: Arc::new(default),
             throttler: Arc::new(CountingStore {
                 store: PseudonymStore::wrap(throttler, pseudonym_key)?,
-                boot: boot_id()?,
+                boot: boot_id(aws_lc_rs::rand::fill)?,
             }),
         })
     }
@@ -1008,6 +1009,17 @@ mod tests {
         );
         assert_eq!(line.field("method").as_deref(), Some(LOGIN.method()));
         assert_eq!(line.field("verb").as_deref(), Some("GET"));
+    }
+
+    #[test]
+    fn a_random_source_giving_no_bytes_fails_the_boot() {
+        let Err(refused) = boot_id(|_| Err(aws_lc_rs::error::Unspecified)) else {
+            panic!("a boot with no random bytes must not mint a constant id");
+        };
+        assert!(
+            refused.to_string().contains("random source gave no bytes"),
+            "{refused:#}"
+        );
     }
 
     #[test]

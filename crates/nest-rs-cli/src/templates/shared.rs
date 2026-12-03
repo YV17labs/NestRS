@@ -368,15 +368,24 @@ async fn hello_endpoint_greets() {
 /// — the first time it grows, and both a human and an agent read it as license.
 /// Every rule below is the framework's own (`AGENTS.md`, `features.md`),
 /// restated for a project that does not have those files.
-/// The title and the one paragraph both layouts open with. Split out because
+/// The title and the paragraphs both layouts open with. Split out because
 /// a fix applied to one head would otherwise ship silently one-sided — nothing
-/// compares the two.
+/// compares the two. The intro also says where the framework's own
+/// documentation is read, since a file naming a version or a URL would be
+/// wrong the day the pin moves.
 pub(crate) const AGENTS_INTRO: &str = r#"# AGENTS.md — {{pascal}}
 
 How this project is laid out and named. `nestrs new` wrote this file; it is
 yours to edit. Read it before adding a file: the conventions below cannot be
 inferred from the tree, and drifting from them is what turns a slice into a
 folder nobody can navigate.
+
+The framework's documentation ships in the `nestrs` CLI, at the release this
+project pins: `nestrs docs` lists its pages and `nestrs docs <page>` prints
+one, offline. Read the framework there, not on nestrs.dev, which documents the
+newest release. Where `Cargo.toml` pins another release line than the CLI's,
+the command refuses and names the CLI to install; `nestrs info` says which
+line is pinned.
 
 "#;
 

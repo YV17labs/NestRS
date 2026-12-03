@@ -84,6 +84,16 @@ fn assert_agents_md_carries_the_conventions(root: &std::path::Path) {
         !claude.contains("## Reserved vocabulary"),
         "CLAUDE.md is the pointer — duplicating the conventions is what drifts:\n{claude}"
     );
+    for command in ["`nestrs docs`", "`nestrs docs <page>`"] {
+        assert!(
+            agents.contains(command),
+            "AGENTS.md must send an agent to {command}:\n{agents}"
+        );
+        assert!(
+            !claude.contains(command),
+            "CLAUDE.md is the pointer, and imports AGENTS.md's {command}:\n{claude}"
+        );
+    }
     for rule in [
         "## Names — five levels",
         "## Modules — two files, two jobs",

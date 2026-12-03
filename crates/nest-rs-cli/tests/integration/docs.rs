@@ -237,3 +237,24 @@ fn docs_is_listed_in_help() {
     let docs = command("docs").unwrap_or_else(|| panic!("{help}"));
     assert!(info < docs, "{help}");
 }
+
+#[test]
+fn what_a_scaffold_s_agents_md_names_prints_in_that_scaffold() {
+    let dir = tempfile::tempdir().unwrap();
+    run_ok(dir.path(), &["new", "acme"]);
+    let root = dir.path().join("acme");
+
+    let agents = fs::read_to_string(root.join("AGENTS.md")).unwrap();
+    assert!(agents.contains("`nestrs docs <page>`"), "{agents}");
+
+    let list = run_ok(&root.join("apps/hello"), &["docs"]);
+    assert!(
+        list.lines()
+            .any(|line| line.starts_with("getting-started ")),
+        "{list}"
+    );
+    assert_eq!(
+        printed(&root, &["docs", "getting-started"]),
+        shipped("getting-started.mdx")
+    );
+}

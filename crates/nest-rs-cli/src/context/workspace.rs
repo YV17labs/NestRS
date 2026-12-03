@@ -138,30 +138,69 @@ impl NestrsWorkspace {
 /// `None` covers both "no `nest-rs` entry" and an entry carrying no version (a
 /// `path` dependency).
 pub(crate) fn framework_pin(manifest_dir: &Path) -> CliResult<Option<String>> {
-    let Some(doc) = read_manifest(manifest_dir)? else {
-        return Ok(None);
-    };
-    let entry = dependency(&doc, &["workspace", "dependencies"], "nest-rs")
-        .or_else(|| dependency(&doc, &["dependencies"], "nest-rs"));
-    Ok(entry.and_then(|item| match item.as_str() {
-        Some(literal) => Some(literal.to_owned()),
-        None => item
-            .get("version")
-            .and_then(Item::as_str)
-            .map(str::to_owned),
-    }))
+    Ok(
+        match read_manifest(manifest_dir)?
+            .as_ref()
+            .and_then(framework_entry)
+        {
+            Some(FrameworkEntry::Version(req)) => Some(req),
+            _ => None,
+        },
+    )
 }
 
-/// The nearest manifest at or above `start` pinning a `nest-rs` version, and
-/// that requirement. A member inheriting the workspace's entry holds no
-/// version, so the climb ends at the manifest that pins.
+/// How a manifest names `nest-rs`.
+enum FrameworkEntry {
+    /// A requirement: a string, or a table's `version`.
+    Version(String),
+    /// No version, and `workspace = true`.
+    Inherited,
+    /// Neither: a `path` or `git` dependency.
+    Unversioned,
+}
+
+/// A manifest's `nest-rs` entry, from `[workspace.dependencies]`, then
+/// `[dependencies]`.
+fn framework_entry(doc: &DocumentMut) -> Option<FrameworkEntry> {
+    let item = dependency(doc, &["workspace", "dependencies"], "nest-rs")
+        .or_else(|| dependency(doc, &["dependencies"], "nest-rs"))?;
+    Some(
+        match item
+            .as_str()
+            .or_else(|| item.get("version").and_then(Item::as_str))
+        {
+            Some(req) => FrameworkEntry::Version(req.to_owned()),
+            None if item.get("workspace").and_then(Item::as_bool) == Some(true) => {
+                FrameworkEntry::Inherited
+            }
+            None => FrameworkEntry::Unversioned,
+        },
+    )
+}
+
+/// Whether a manifest is a workspace root, above which Cargo reads nothing for it.
+fn is_workspace_root(doc: &DocumentMut) -> bool {
+    doc.as_table().contains_key("workspace")
+}
+
+/// The manifest giving `nest-rs` a version for the tree `start` stands in, and
+/// that requirement: the climb passes a manifest that names none or inherits
+/// the workspace's, and ends, with no pin, at an entry carrying no version or
+/// at a workspace root.
 pub(crate) fn nearest_framework_pin(start: &Path) -> CliResult<Option<(PathBuf, String)>> {
     let mut dir = start
         .canonicalize()
         .map_err(CliError::file(FileAction::Resolve, start))?;
     loop {
-        if let Some(pin) = framework_pin(&dir)? {
-            return Ok(Some((dir.join("Cargo.toml"), pin)));
+        if let Some(doc) = read_manifest(&dir)? {
+            match framework_entry(&doc) {
+                Some(FrameworkEntry::Version(req)) => {
+                    return Ok(Some((dir.join("Cargo.toml"), req)));
+                }
+                Some(FrameworkEntry::Unversioned) => return Ok(None),
+                _ if is_workspace_root(&doc) => return Ok(None),
+                _ => {}
+            }
         }
         if !dir.pop() {
             return Ok(None);
@@ -356,5 +395,59 @@ mod tests {
         .unwrap();
 
         assert_eq!(nearest_framework_pin(dir.path()).unwrap(), None);
+    }
+
+    /// A workspace pinning `nest-rs` 7.0 that excludes `try-main`.
+    const OUTER: &str = "[workspace]\nmembers = []\nexclude = [\"try-main\"]\n\n[workspace.dependencies]\nnest-rs = \"7.0\"\n";
+
+    fn manifest(dir: &Path, source: &str) {
+        std::fs::create_dir_all(dir).unwrap();
+        std::fs::write(dir.join("Cargo.toml"), source).unwrap();
+    }
+
+    #[test]
+    fn a_tree_naming_nest_rs_without_a_version_ends_the_climb() {
+        let dir = tempfile::tempdir().unwrap();
+        let outer = dir.path();
+        manifest(outer, OUTER);
+        manifest(
+            &outer.join("try-main"),
+            "[workspace]\nmembers = []\n\n[workspace.dependencies]\nnest-rs = { git = \"https://example.invalid/fork\", branch = \"main\" }\n",
+        );
+
+        assert_eq!(
+            nearest_framework_pin(&outer.join("try-main")).unwrap(),
+            None
+        );
+    }
+
+    #[test]
+    fn a_workspace_root_naming_no_nest_rs_ends_the_climb() {
+        let dir = tempfile::tempdir().unwrap();
+        let outer = dir.path();
+        manifest(outer, OUTER);
+        manifest(&outer.join("other"), "[workspace]\nmembers = []\n");
+
+        assert_eq!(nearest_framework_pin(&outer.join("other")).unwrap(), None);
+    }
+
+    #[test]
+    fn a_member_inheriting_inline_reads_its_workspace_s_pin() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        manifest(
+            root,
+            "[workspace]\nmembers = [\"apps/*\"]\n\n[workspace.dependencies]\nnest-rs = \"7.0\"\n",
+        );
+        let app = root.join("apps/api");
+        manifest(
+            &app,
+            "[package]\nname = \"api\"\n\n[dependencies]\nnest-rs = { workspace = true, features = [\"http\"] }\n",
+        );
+
+        let found = nearest_framework_pin(&app).unwrap();
+
+        let pinning = root.canonicalize().unwrap().join("Cargo.toml");
+        assert_eq!(found, Some((pinning, "7.0".to_owned())));
     }
 }

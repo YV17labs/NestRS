@@ -6,13 +6,18 @@ import { readFileSync, readdirSync, statSync } from 'node:fs';
 import { join, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-// How the URL parser reads a URL's start on an http(s) page (URL Standard, "basic URL parser"): leading C0 controls
-// and spaces are dropped, a tab or newline is skipped wherever it sits, and `\` is a `/`. One slash is a path from the
-// site's root; two are a host.
-const ROOTED = /^[\x00-\x20]*[\/\\](?![\t\n\r]*[\/\\])/;
+// The scheme a page of the site is served over, nestrs.dev's. A URL that writes it and no host is read as if it
+// wrote none (URL Standard, "special relative or authority state"); any other scheme leaves the site.
+const SCHEME = 'https:';
+// How the URL parser reads a URL's start on such a page (URL Standard, "basic URL parser"), once `opened` has
+// dropped what it drops: `\` is a `/`, one slash is a path from the site's root, and two are a host.
+const ROOTED = new RegExp(String.raw`^(?:${SCHEME})?[/\\](?![/\\])`, 'i');
+
+/** `href` as the URL parser first reads it: leading C0 controls and spaces dropped, a tab or a newline skipped wherever it sits. */
+const opened = (href) => href.replace(/^[\x00-\x20]+/, '').replace(/[\t\n\r]/g, '');
 
 /** Whether `href` is root-absolute as a browser reads it: a path from the site's root, the one kind a base moves. */
-const rooted = (href) => typeof href === 'string' && ROOTED.test(href);
+const rooted = (href) => typeof href === 'string' && ROOTED.test(opened(href));
 
 /** `href` with `base` before its first slash when it is root-absolute, as written otherwise. Called once, by whoever writes the URL: a second call doubles the base. */
 export function withBase(base, href) {
@@ -163,13 +168,13 @@ export function paginationUnder(base, pagination, data) {
 
 const OPENING = /\srel="[^"]*\blatest-version\b/;
 
-// What a page's URL resolves against: a host no page names (RFC 6761, `.invalid`), so a URL keeping this origin is the site's own.
-const ORIGIN = 'https://nestrs.invalid';
+// What a page's URL resolves against: the site's scheme and a host no page names (RFC 6761, `.invalid`), so a URL keeping this origin is the site's own.
+const ORIGIN = `${SCHEME}//nestrs.invalid`;
 
 /**
  * The path below a build's root that `url` names on the page's own origin, as a browser resolves it (WHATWG URL: dot
  * segments resolved, query and fragment dropped, escapes decoded); `undefined` when it names another origin (`//a.b/`,
- * `/\a.b/`), leaves `base`, does not parse or holds a malformed escape. `base` names a directory, its slash written or not.
+ * `/\a.b/`, `http:/x/`), leaves `base`, does not parse or holds a malformed escape. `base` names a directory, its slash written or not.
  */
 export function pathUnder(base, url) {
   const dir = base.replace(/\/?$/, '/');

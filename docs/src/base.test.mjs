@@ -50,6 +50,10 @@ test('a URL is root-absolute as the URL parser reads it', () => {
     ['/\t', '/main/\t'],
     ['/ /a.b/', '/main/ /a.b/'],
     ['/my page/', '/main/my page/'],
+    ['https:/x/', 'https:/main/x/'],
+    ['HTTPS:\\x\\', 'HTTPS:/main\\x\\'],
+    ['ht\ttps:/x/', 'ht\ttps:/main/x/'],
+    [' https:/x/', ' https:/main/x/'],
   ]) {
     assert.equal(withBase('/main/', written), served, JSON.stringify(written));
     assert.equal(withBase('/', written), written, JSON.stringify(written));
@@ -57,13 +61,27 @@ test('a URL is root-absolute as the URL parser reads it', () => {
     assert.equal(after.origin, before.origin, JSON.stringify(written));
     assert.equal(after.pathname, '/main' + before.pathname, JSON.stringify(written));
   }
-  for (const href of ['/\\a.b/', '\\/a.b/', '\\\\a.b/', '/\t/a.b/', '/\n\\a.b/', '/\r\n/a.b/', ' //a.b/']) {
+  for (const href of [
+    '/\\a.b/',
+    '\\/a.b/',
+    '\\\\a.b/',
+    '/\t/a.b/',
+    '/\n\\a.b/',
+    '/\r\n/a.b/',
+    ' //a.b/',
+    'https://a.b/',
+    'https:/\\a.b/',
+    'https:\\\\a.b/',
+    'HTTPS:/\t/a.b/',
+  ]) {
     assert.equal(withBase('/main/', href), href, JSON.stringify(href));
     assert.equal(new URL(href, PAGE).host, 'a.b', JSON.stringify(href));
   }
-  for (const href of ['/\\', '//', 'https:/x/']) {
+  for (const href of ['/\\', '//', 'http:/x/', 'https:x/', 'https:#h', 'https:', 'xhttps:/x/']) {
     assert.equal(withBase('/main/', href), href, href);
   }
+  assert.equal(new URL('http:/x/', PAGE).host, 'x');
+  assert.equal(new URL('https:x/', PAGE).pathname, '/guide/page/x/');
 });
 
 test('a redirect destination goes under the base, an external one stays', () => {
@@ -140,6 +158,23 @@ test('rehypeBase puts the href of an HTML element a .md page writes under the ba
     assert.equal(rawUnder('/main/', html), html);
   }
   assert.equal(rawUnder('/', '<a href="/x/">'), '<a href="/x/">');
+});
+
+test("a URL that writes the page's scheme and no host is the page's own", () => {
+  assert.equal(rawUnder('/main/', '<a href="https:/getting-started/">Start</a>'), '<a href="https:/main/getting-started/">Start</a>');
+  assert.equal(rawUnder('/main/', '<div style="background:url(https:/t.svg)">'), '<div style="background:url(https:/main/t.svg)">');
+  assert.equal(pathUnder('/main/', 'https:/main/x/'), 'x/');
+  assert.equal(pathUnder('/main/', 'HTTPS:\\main\\x\\'), 'x/');
+  assert.equal(pathUnder('/main/', 'http:/main/x/'), undefined);
+  const written = (path) => path === 'x/';
+  assert.deepEqual(straysOf('/main/', '<a href="https:/getting-started/"><a href="https:/main/x/"><a href="https:/main/gone/">', written), [
+    'href="https:/getting-started/"',
+    'href="https:/main/gone/"',
+  ]);
+  assert.deepEqual(
+    straysOf('/', '<a href="https:/x/"><a href="https:/gone/"><a href="http:/gone/"><a href="https:gone/"><a href="https://a.b/gone/">', written),
+    ['href="https:/gone/"'],
+  );
 });
 
 const SAMPLE = '<pre><code>&lt;a href="/posts"&gt;</code></pre>';

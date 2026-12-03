@@ -310,6 +310,22 @@ test("an inline <style>'s CSS is Markdown's text and is left for the check; a <s
   assert.match(page, /url\(\/main\/hero\.svg\)/);
 });
 
+test("a <style>'s url()s go under the base together or not at all: one past the node that opens it leaves them all for the check", async () => {
+  const [, left] = await servedUnderMain('<div class="hero">\n<style>\n.hero{background:url(/hero.svg)}\n\n.hero h1{background:url(/h1.svg)}\n</style>\n</div>\n');
+  assert.deepEqual(left, ['style="/hero.svg"', 'style="/h1.svg"']);
+  for (const whole of [
+    '<div class="hero">\n<style>\n.hero{background:url(/hero.svg)}\n.hero h1{background:url(/h1.svg)}\n</style>\n</div>\n',
+    '<div class="hero">\n\n<style>\n.hero{background:url(/hero.svg)}\n\n.hero h1{background:url(/h1.svg)}\n</style>\n\n</div>\n',
+  ]) {
+    const [page, none] = await servedUnderMain(whole);
+    assert.deepEqual(none, [], whole);
+    assert.match(page, /url\(\/main\/hero\.svg\)[^]*url\(\/main\/h1\.svg\)/, whole);
+  }
+  const [page, none] = await servedUnderMain('<div class="hero">\n<style>\n.hero{background:url(/hero.svg)}\n\n.hero h1{color:red}\n</style>\n</div>\n');
+  assert.deepEqual(none, []);
+  assert.match(page, /url\(\/main\/hero\.svg\)/);
+});
+
 test("an element an earlier block's open <svg> makes markup is left for the check; the <svg> in one block is read whole", async () => {
   const [, left] = await servedUnderMain('<svg viewBox="0 0 10 10">\n\n<title>See <a href="/topology/">the topology</a></title>\n\n</svg>\n');
   assert.deepEqual(left, ['href="/topology/"']);

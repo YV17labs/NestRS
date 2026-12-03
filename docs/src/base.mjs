@@ -236,7 +236,8 @@ function movedOnly(before, after, under, sheet = false, math = false) {
 /**
  * The HTML nodes of a `.md` page, each URL under the base where the built page holds it as one. `editsUnder` reads a
  * node alone, and the page may read it otherwise: as the text of a raw text element an earlier node left open, which
- * rehype-raw ends at the first end tag it meets, a Markdown element's included, or inside an earlier node's `<svg>`.
+ * rehype-raw ends at the first end tag it meets, a Markdown element's included; inside an earlier node's `<svg>`; or
+ * as the start of a `<style>` whose CSS runs on past the node, a sheet `movedOnly` holds moved whole or not at all.
  * So the page is built as written and as changed (`built`). The changes stay when the two differ by URLs alone
  * (`movedOnly`); otherwise each is tried alone and one that fails is put back as written. A change adds the base
  * inside one value or one `url()`, bytes no parse turns on, so those that hold alone hold together. A plugin that
@@ -267,11 +268,16 @@ function htmlsUnder(tree, nodes, under) {
  * - in a `.md` page, the text of a `<style>` inside `<svg>` holding a character reference, a comment, a CDATA
  *   section or an element: CSS as plain text;
  * - in a `.md` page, the text of a `<style>` inside `<math>`: the `<style>` outside the `<math>`;
- * - in a `.md` page, the CSS of a `<style>` written inside a paragraph, which Markdown reads as text of its own: the
- *   `<style>` at the start of a line, where one HTML block holds it up to its end tag;
- * - in a `.md` page, an HTML block read inside an `<svg>` or a `<math>` that an earlier block left open, where what
- *   HTML reads as an element's text (`<title>`, `<style>`, `<script>`) is markup: the `<svg>` whole in one block,
- *   start tag to end tag, with no blank line in it.
+ * - in a `.md` page, whatever else the built page reads otherwise than the HTML node holding it, read alone
+ *   (`htmlsUnder`), which is what Markdown does when it cuts an element across nodes. A paragraph holds each tag as
+ *   a node and the text between two tags as its own. An HTML block ends at its first blank line, unless `<pre>`,
+ *   `<script>`, `<style>` or `<textarea>` starts it: that one runs to its end tag. So every `url()` of a `<style>`
+ *   is left once one of them lies past the node opening it: a `<style>` inside a paragraph, or one inside a block
+ *   another tag starts (`<div>`) with a blank line before `</style>`. And an element is left where only an `<svg>`
+ *   or a `<math>` an earlier block left open makes it markup (`<title>`, `<style>` and `<script>` hold text in
+ *   HTML). Each is written whole in one HTML block: the outermost element from start tag to end tag with no blank
+ *   line in it, or the `<style>` at the start of a line after a blank line, where its own block runs to
+ *   `</style>`, blank lines included.
  */
 export function rehypeBase(base) {
   const under = (url) => withBase(base, url);

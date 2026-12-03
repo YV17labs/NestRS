@@ -84,8 +84,9 @@ fn assert_agents_md_carries_the_conventions(root: &std::path::Path) {
         !claude.contains("## Reserved vocabulary"),
         "CLAUDE.md is the pointer — duplicating the conventions is what drifts:\n{claude}"
     );
-    // Right after the opening paragraph, and true whatever the pin moves to:
-    // no version, no URL path, no slug: a release cut renames pages.
+    // Right after the opening paragraph, and true whatever the pin moves to: no
+    // version and no URL path. That it names no page is asked of the resolver,
+    // in `templates::tests`.
     let paragraphs: Vec<&str> = agents.split("\n\n").collect();
     assert!(
         paragraphs[1].starts_with("How this project is laid out"),
@@ -97,17 +98,6 @@ fn assert_agents_md_carries_the_conventions(root: &std::path::Path) {
         !docs.contains("nestrs.dev/") && !docs.contains("://"),
         "{docs}"
     );
-    let words: Vec<&str> = docs
-        .split(|c: char| !(c.is_ascii_alphanumeric() || c == '-' || c == '/'))
-        .collect();
-    let listing = run_ok(root, &["docs"]);
-    for slug in listing
-        .lines()
-        .skip(2)
-        .filter_map(|line| line.split_whitespace().next())
-    {
-        assert!(!words.contains(&slug), "names the page `{slug}`:\n{docs}");
-    }
     assert!(!docs.contains("nestrs info"), "{docs}");
     let said = docs.split_whitespace().collect::<Vec<_>>().join(" ");
     assert!(

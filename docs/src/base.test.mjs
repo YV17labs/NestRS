@@ -299,6 +299,28 @@ test("a refresh pragma's URL is read, and no other content", () => {
   }
 });
 
+test("a refresh pragma's URL is read as HTML's shared declarative refresh steps read it", () => {
+  const meta = (content) => `<meta http-equiv="refresh" content="${content}">`;
+  for (const [written, served] of [
+    ['0 /a/', '0 /main/a/'],
+    ['.5;url=/a/', '.5;url=/main/a/'],
+    ['1.5.2,/a/', '1.5.2,/main/a/'],
+    ["0;\n URL = '/a/' then text", "0;\n URL = '/main/a/' then text"],
+    ["0;'/a/'", "0;'/main/a/'"],
+    ['0; /my page/', '0; /main/my page/'],
+  ]) {
+    assert.equal(rawUnder('/main/', meta(written)), meta(served), written);
+    assert.equal(rawUnder('/', meta(written)), meta(written), written);
+    assert.deepEqual(straysOf('/main/', meta(served), ALL), [], served);
+    assert.equal(straysOf('/main/', meta(written), ALL).length, 1, written);
+  }
+  assert.deepEqual(straysOf('/main/', meta('0; /main/my page/'), (path) => path === 'my page/'), []);
+  for (const content of ['-1;url=/x/', '0x;url=/x/', '0/x/', '0;u/x/', '0;url /x/', '0;url=x/', '5']) {
+    assert.equal(rawUnder('/main/', meta(content)), meta(content), content);
+    assert.deepEqual(straysOf('/main/', meta(content), () => false), [], content);
+  }
+});
+
 test('rehypeBase puts a style url() and an xlink:href of an element and of an MDX element under the base', () => {
   const style = { type: 'mdxJsxAttributeValueExpression', value: '{ background: "url(/e.png)" }' };
   const t = {

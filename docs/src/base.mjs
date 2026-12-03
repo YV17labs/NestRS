@@ -43,9 +43,15 @@ const candidates = (value, f) =>
  */
 const css = (value, f) =>
   value.replace(/(\burl\(\s*(?:["']|&(?:quot|apos|#34|#39);)?)([^"')\s&]+)/gi, (_, lead, url) => lead + (url.includes('\\') ? url : f(url)));
-/** A refresh pragma's URL (HTML, "shared declarative refresh steps"): after the delay and its `;` or `,`, with or without `url=`. */
+/**
+ * A refresh pragma's URL (HTML, "shared declarative refresh steps"): after a delay of digits and dots, and a `;`, a `,`
+ * or whitespace, the rest of the value; after `url=`, up to its closing quote. A `u` starting anything else is the URL's.
+ */
 const refresh = (value, f) =>
-  value.replace(/^(\s*\d+[\d.]*\s*[;,]\s*(?:url\s*=\s*)?["']?)([^"'\s]+)/i, (_, lead, url) => lead + f(url));
+  value.replace(
+    /^([\t\n\f\r ]*(?:\d|(?=\.))[\d.]*(?=[;,\t\n\f\r ])[\t\n\f\r ]*[;,]?[\t\n\f\r ]*(?:url[\t\n\f\r ]*=[\t\n\f\r ]*)?)(?:(["'])([^]*?)(?=\2|$)|([^]*))/i,
+    (_, lead, quote = '', quoted, bare) => lead + quote + f(quoted ?? bare),
+  );
 // A start tag declaring the refresh pragma: its `content` holds a URL, which no other `content` does.
 const REFRESH = /\shttp-equiv\s*=\s*(["']?)refresh\1(?=[\s/>])/i;
 

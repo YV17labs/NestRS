@@ -282,6 +282,9 @@ test('a CSS url() of a style attribute or of a <style> element is read URL by UR
       '<style>a{background:url("/main/x.png")} @import url(/main/y.css);</style>',
       ['style="/x.png"', 'style="/y.css"'],
     ],
+    [`<div style="background:url('/my page.png')">`, `<div style="background:url('/main/my page.png')">`, ['style="/my page.png"']],
+    [`<style>a{background:url("/it's (1).png")}</style>`, `<style>a{background:url("/main/it's (1).png")}</style>`, [`style="/it's (1).png"`]],
+    [`<div style="background:url('/x.png">`, `<div style="background:url('/main/x.png">`, ['style="/x.png"']],
   ]) {
     assert.equal(rawUnder('/main/', written), served);
     assert.equal(rawUnder('/', written), written);
@@ -294,10 +297,12 @@ test('a CSS url() of a style attribute or of a <style> element is read URL by UR
     '<button data-code="background: url(/x.png)">',
     '<script>a = "url(/x.png)"</script>',
     '<style>a[href="/x/"] { color: red }</style>',
+    '<style>a{background:url("/x.png\n)}</style>',
   ]) {
     assert.equal(rawUnder('/main/', html), html, html);
     assert.deepEqual(straysOf('/main/', html, ALL), [], html);
   }
+  assert.deepEqual(straysOf('/', '<div style="background:url(&#x27;/my page.png&#x27;)">', (path) => path === 'my page.png'), []);
 });
 
 test('a url() holding a CSS escape is left as written, and is no stray', () => {

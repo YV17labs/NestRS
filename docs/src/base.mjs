@@ -42,8 +42,17 @@ const spaced = (value, f) => value.replace(/\S+/g, (url) => f(url));
 /** Image candidates (HTML, "parse a srcset attribute"): a URL runs to the next space, its descriptor to the next comma. */
 const candidates = (value, f) =>
   value.replace(/([\s,]*)(\S*[^\s,])(,+|[^,]*)/g, (_, lead, url, rest) => lead + f(url) + rest);
-/** CSS `url()` tokens (CSS Values, `<url>`). One holding a backslash, CSS's escape, is not the URL a browser reads: it is left as written. */
-const css = (value, f) => value.replace(/(\burl\(\s*["']?)([^"')\s]+)/gi, (_, lead, url) => lead + (url.includes('\\') ? url : f(url)));
+/**
+ * CSS `url()` tokens (CSS Values, `<url>`; CSS Syntax, "consume a string token"). A quoted URL runs to its closing
+ * quote, or to the end of the text when none closes it, and a line break before either makes it no URL; a bare one
+ * runs to a space, a quote or the `)`. One holding a backslash, CSS's escape, is not the URL a browser reads: it is
+ * left as written.
+ */
+const css = (value, f) =>
+  value.replace(/(\burl\(\s*)(?:(["'])((?:(?!\2)[^\n\r\f])*)(?=\2|$)|([^"')\s]+))/gi, (_, lead, quote = '', quoted, bare) => {
+    const url = quoted ?? bare;
+    return lead + quote + (url.includes('\\') ? url : f(url));
+  });
 /**
  * A refresh pragma's URL (HTML, "shared declarative refresh steps"): after a delay of digits and dots, and a `;`, a `,`
  * or whitespace, the rest of the value; after `url=`, up to its closing quote. A `u` starting anything else is the URL's.

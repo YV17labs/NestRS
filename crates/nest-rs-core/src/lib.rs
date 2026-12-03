@@ -285,7 +285,7 @@ pub mod __private {
     pub use crate::exception_filter::__private::ErasedExceptionFilter;
     pub use crate::exception_filter::{ExceptionFilterSpec, exception_filter};
     pub use crate::handler::{
-        HandlerDeclaration, MetaLevels, MetaValue, declare_handler, meta_value,
+        HandlerDeclaration, MetaLevels, MetaValue, declare_handler, host_type_name, meta_value,
     };
     pub use crate::host_runtime::{
         HostMount, HostRuntime, RegisteredHost, RuntimeModule, import_host_runtime,
@@ -661,6 +661,7 @@ pub use nest_rs_core_macros::wire_enum;
 /// #     unit: declare_unit("nest-rs-queue", "nest_rs::queue", Kind::Consumer, "queue.job"),
 /// #     host: TypeId::of::<Jobs>(),
 /// #     host_name: "Jobs",
+/// #     host_type_name: std::any::type_name::<Jobs>,
 /// #     method: "run",
 /// #     address: "jobs",
 /// #     posture: Posture::System,

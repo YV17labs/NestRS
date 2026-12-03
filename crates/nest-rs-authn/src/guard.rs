@@ -398,6 +398,7 @@ mod tests {
             ),
             host: TypeId::of::<Field>(),
             host_name: "Field",
+            host_type_name: std::any::type_name::<Field>,
             method: "me",
             address: "me",
             posture,

@@ -48,6 +48,7 @@ static RUN: Handler = declare_handler(HandlerDeclaration {
     ),
     host: TypeId::of::<Jobs>(),
     host_name: "Jobs",
+    host_type_name: std::any::type_name::<Jobs>,
     method: "run",
     address: "jobs",
     posture: Posture::System,

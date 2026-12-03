@@ -935,6 +935,7 @@ mod tests {
             unit: crate::testing::MESSAGE,
             host: TypeId::of::<Tagging>(),
             host_name: "Tagging",
+            host_type_name: std::any::type_name::<Tagging>,
             method,
             address: method,
             posture: crate::Posture::Gated,

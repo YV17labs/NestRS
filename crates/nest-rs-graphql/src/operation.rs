@@ -653,6 +653,7 @@ mod tests {
         unit: crate::unit::FIELD,
         host: TypeId::of::<Fields>(),
         host_name: "Fields",
+        host_type_name: std::any::type_name::<Fields>,
         method: "field",
         address: "field",
         posture: Posture::Gated,

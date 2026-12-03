@@ -337,6 +337,7 @@ mod tests {
         unit: declare_unit("nest-rs-ws", "nest_rs::ws", Kind::Server, "ws.message"),
         host: TypeId::of::<Host>(),
         host_name: "Host",
+        host_type_name: std::any::type_name::<Host>,
         method: "send",
         address: "send",
         posture: Posture::Gated,

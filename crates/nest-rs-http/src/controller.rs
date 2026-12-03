@@ -448,6 +448,7 @@ mod tests {
         unit: crate::unit::REQUEST,
         host: TypeId::of::<Users>(),
         host_name: "Users",
+        host_type_name: std::any::type_name::<Users>,
         method: "show",
         address: "/{id}",
         posture: Posture::Gated,

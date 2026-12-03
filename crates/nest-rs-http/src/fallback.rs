@@ -34,6 +34,7 @@ pub(crate) static FALLBACK: Handler = declare_handler(HandlerDeclaration {
     unit: crate::unit::REQUEST,
     host: TypeId::of::<crate::HttpModule>(),
     host_name: "HttpModule",
+    host_type_name: std::any::type_name::<crate::HttpModule>,
     method: "",
     address: "*",
     posture: Posture::Public,

@@ -15,6 +15,7 @@ static HANDLER: Handler = declare_handler(HandlerDeclaration {
     unit: crate::unit::DISPATCH,
     host: TypeId::of::<Notifier>(),
     host_name: "Notifier",
+    host_type_name: std::any::type_name::<Notifier>,
     method: "on_event",
     address: "Event",
     posture: Posture::System,

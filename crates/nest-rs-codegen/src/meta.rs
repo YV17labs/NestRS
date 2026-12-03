@@ -290,6 +290,7 @@ pub fn declared_handler(declaration: &HandlerDeclaration<'_>) -> TokenStream {
                     unit: #unit,
                     host: ::core::any::TypeId::of::<#host>(),
                     host_name: #host_name,
+                    host_type_name: ::core::any::type_name::<#host>,
                     method: #method,
                     address: #address,
                     posture: ::nest_rs_core::Posture::#posture,

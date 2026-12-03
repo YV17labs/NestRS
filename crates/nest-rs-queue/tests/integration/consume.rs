@@ -1645,6 +1645,7 @@ static NEVER_RUNS: nest_rs_core::Handler =
         unit: nest_rs_queue::unit::JOB,
         host: TypeId::of::<ThrottledHost>(),
         host_name: "ThrottledHost",
+        host_type_name: std::any::type_name::<ThrottledHost>,
         method: "run",
         address: "throttled",
         posture: nest_rs_core::Posture::System,

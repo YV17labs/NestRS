@@ -42,12 +42,8 @@ const spaced = (value, f) => value.replace(/\S+/g, (url) => f(url));
 /** Image candidates (HTML, "parse a srcset attribute"): a URL runs to the next space, its descriptor to the next comma. */
 const candidates = (value, f) =>
   value.replace(/([\s,]*)(\S*[^\s,])(,+|[^,]*)/g, (_, lead, url, rest) => lead + f(url) + rest);
-/**
- * CSS `url()` tokens (CSS Values, `<url>`), the opening quote written as itself or as a character reference. One
- * holding a backslash, CSS's escape, is not the URL a browser reads: it is left as written.
- */
-const css = (value, f) =>
-  value.replace(/(\burl\(\s*(?:["']|&(?:quot|apos|#34|#39);)?)([^"')\s&]+)/gi, (_, lead, url) => lead + (url.includes('\\') ? url : f(url)));
+/** CSS `url()` tokens (CSS Values, `<url>`). One holding a backslash, CSS's escape, is not the URL a browser reads: it is left as written. */
+const css = (value, f) => value.replace(/(\burl\(\s*["']?)([^"')\s]+)/gi, (_, lead, url) => lead + (url.includes('\\') ? url : f(url)));
 /**
  * A refresh pragma's URL (HTML, "shared declarative refresh steps"): after a delay of digits and dots, and a `;`, a `,`
  * or whitespace, the rest of the value; after `url=`, up to its closing quote. A `u` starting anything else is the URL's.
@@ -59,6 +55,24 @@ const refresh = (value, f) =>
   );
 // A start tag declaring the refresh pragma: its `content` holds a URL, which no other `content` does.
 const REFRESH = /\shttp-equiv\s*=\s*(["']?)refresh\1(?=[\s/>])/i;
+// The character references a serializer writes into an attribute's value: a numeric one, decimal or hexadecimal, and
+// the five XML predefines as XML spells them. Astro writes `&amp;` and `&quot;`, rehype-stringify hexadecimal ones.
+const REFERENCE = /&(?:#(?:[xX]([0-9a-fA-F]+)|([0-9]+));?|(amp|lt|gt|quot|apos);)/g;
+const NAMED = { amp: '&', lt: '<', gt: '>', quot: '"', apos: "'" };
+
+/**
+ * An attribute's value with those references decoded, as HTML decodes them. A number HTML does not read as its own
+ * code point (0, a surrogate, U+0080 to U+009F, above U+10FFFF) is U+FFFD. Any other named reference is left as
+ * written: reading one takes the HTML Standard's table of names.
+ */
+function decoded(value) {
+  return value.replace(REFERENCE, (_, hex, decimal, name) => {
+    if (name) return NAMED[name];
+    const point = Number.parseInt(hex ?? decimal, hex ? 16 : 10);
+    const none = point === 0 || point > 0x10ffff || (point >= 0xd800 && point <= 0xdfff) || (point >= 0x80 && point <= 0x9f);
+    return none ? '�' : String.fromCodePoint(point);
+  });
+}
 
 /**
  * Every attribute a browser reads a URL from, lower case, with the grammar of its value: those the HTML Standard's
@@ -106,13 +120,15 @@ export const refreshes = (tag) => REFRESH.test(tag);
 /**
  * `html` with each URL its start tags hold (`URL_ATTRIBUTES`, a refresh pragma's `content`) and each `url()` of a
  * `<style>` body, named `style`, through `f(url, name, tag)`; text, a comment and any other raw text element's body
- * are left as written. `rehypeBase` rewrites and `straysOf` checks through this one reader.
+ * are left as written. `rehypeBase` rewrites and `straysOf` checks through this one reader. `read` is how an
+ * attribute's value is read before its URLs are: as written for the rewrite, which returns the HTML and decodes no
+ * character reference; `decoded` for the check, which reads it as a browser does and discards what this returns.
  */
-function htmlUrls(html, f) {
+function htmlUrls(html, f, read = (value) => value) {
   const inTag = (tag) => {
     const pragma = REFRESH.test(tag);
     return tag.replace(ATTRIBUTE, (_, lead, name, equals, quote = '', quoted, bare) => {
-      const value = attributeUrls(name, quoted ?? bare, (url) => f(url, name.toLowerCase(), tag), pragma);
+      const value = attributeUrls(name, read(quoted ?? bare), (url) => f(url, name.toLowerCase(), tag), pragma);
       return `${lead}${name}${equals}${quote}${value}${quote}`;
     });
   };
@@ -204,17 +220,21 @@ export function pagesIn(root) {
  * The root-absolute URLs a built page holds (`htmlUrls`) that name no file the build serves under `base`, `written`
  * saying which paths it wrote: one outside the base reads another line, one inside it is dead or carries the base
  * twice. The one opening is a link that says so, `rel="latest-version"` (RFC 5829), which the banner writes (`lines.mjs`).
- * Each is `name="url"`, the URL as the page holds it, escaped as JSON so a stray is one line.
+ * Each is `name="url"`, the URL as the check read it (`decoded`), escaped as JSON so a stray is one line.
  */
 export function straysOf(base, html, written) {
   const strays = [];
-  htmlUrls(html, (url, name, tag) => {
-    if (rooted(url) && !OPENING.test(tag)) {
-      const path = pathUnder(base, url);
-      if (path === undefined || !written(path)) strays.push(`${name}=${JSON.stringify(url)}`);
-    }
-    return url;
-  });
+  htmlUrls(
+    html,
+    (url, name, tag) => {
+      if (rooted(url) && !OPENING.test(tag)) {
+        const path = pathUnder(base, url);
+        if (path === undefined || !written(path)) strays.push(`${name}=${JSON.stringify(url)}`);
+      }
+      return url;
+    },
+    decoded,
+  );
   return strays;
 }
 

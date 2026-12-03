@@ -277,7 +277,6 @@ test('a CSS url() of a style attribute or of a <style> element is read URL by UR
       `<div style='background:url("/main/t.svg") no-repeat, url( /main/u.png )'>`,
       ['style="/t.svg"', 'style="/u.png"'],
     ],
-    ['<div style="background:url(&quot;/t.svg&quot;)">', '<div style="background:url(&quot;/main/t.svg&quot;)">', ['style="/t.svg"']],
     [
       '<style>a{background:url("/x.png")} @import url(/y.css);</style>',
       '<style>a{background:url("/main/x.png")} @import url(/main/y.css);</style>',
@@ -537,6 +536,46 @@ test("a .md page's HTML and the check read a URL as the URL parser does", () => 
     ['src="\\\\gone.svg"', 'href="/ /x/"', 'href="/my"'],
   );
   assert.deepEqual(straysOf('/main/', '<img src="/main\\topology.svg"><img src="\\topology.svg">', written), ['src="\\\\topology.svg"']);
+});
+
+test('the check reads an attribute as its serializer wrote it, character references decoded', () => {
+  // Astro writes `&` and `"` as `&amp;` and `&quot;`; rehype-stringify writes `&`, `"` and `'` in hexadecimal.
+  for (const [html, strays] of [
+    ['<meta http-equiv="refresh" content="0;url=&quot;/gone/&quot;">', ['content="/gone/"']],
+    ['<meta http-equiv="refresh" content="0;url=&#x27;/gone/&#x27;">', ['content="/gone/"']],
+    ['<meta http-equiv="refresh" content="0;url=&#x22;/gone/&#x22; then text">', ['content="/gone/"']],
+    ['<div style="background:url(&#x27;/gone.png&#x27;)">', ['style="/gone.png"']],
+    ['<div style="background:url(&#x22;/gone.png&#x22;)">', ['style="/gone.png"']],
+    ['<div style="background:url(&quot;/gone.png&quot;)">', ['style="/gone.png"']],
+    ['<a href="&#47;gone/">', ['href="/gone/"']],
+    ['<a href="&#47gone/">', ['href="/gone/"']],
+    ['<a href=&#x2F;gone/>', ['href="/gone/"']],
+    ['<a href="/a&amp;b/"><a href="/a&#x26;b/"><a href="/it&#x27;s/">', ['href="/a&b/"', 'href="/a&b/"', `href="/it's/"`]],
+  ]) {
+    assert.deepEqual(straysOf('/', html, () => false), strays, html);
+    assert.deepEqual(straysOf('/main/', html, ALL), strays, html);
+  }
+  assert.deepEqual(straysOf('/', '<a href="/a&amp;b/"><a href="/it&#x27;s/#h">', (path) => ['a&b/', "it's/"].includes(path)), []);
+  assert.deepEqual(straysOf('/', '<a href="/a&#0;/"><a href="/a&#x80;/"><a href="/a&#xD800;/"><a href="/a&#x110000;/">', (path) => path === 'a�/'), []);
+});
+
+test('a named reference other than the five, and a reference in a <style>, are read as written', () => {
+  assert.deepEqual(straysOf('/', '<a href="&sol;gone/"><a href="&QUOT;/gone/"><a href="&amp;#47;gone/">', () => false), []);
+  assert.deepEqual(straysOf('/', '<a href="/caf&eacute;/">', (path) => path === 'café/'), ['href="/caf&eacute;/"']);
+  assert.deepEqual(straysOf('/', '<style>a{background:url(&#x27;/x.png&#x27;)}</style>', () => false), []);
+  assert.deepEqual(straysOf('/', '<meta http-equiv="&#114;efresh" content="0;url=/gone/">', () => false), []);
+});
+
+test("a .md page's HTML is rewritten as written, no character reference decoded, and the check reads what it leaves", () => {
+  for (const html of [
+    '<div style="background:url(&quot;/t.svg&quot;)">',
+    '<div style="background:url(&#x27;/t.svg&#x27;)">',
+    '<meta http-equiv="refresh" content="0;url=&quot;/a/&quot;">',
+    '<a href="&#47;x/">',
+  ]) {
+    assert.equal(rawUnder('/main/', html), html, html);
+    assert.equal(straysOf('/main/', html, ALL).length, 1, html);
+  }
 });
 
 test('a stray is one line of the report, whatever its URL holds', () => {

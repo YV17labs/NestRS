@@ -154,15 +154,17 @@ fn assert_another_line_is_refused(pinned: &str) {
     for args in [&["docs"][..], &["docs", "getting-started"][..]] {
         let stderr = refused(&app, args);
         assert!(
+            stderr
+                .trim_end()
+                .ends_with(&format!("--version '~{pinned}'`")),
+            "{stderr}"
+        );
+        assert!(
             stderr.contains(&format!("docs of nest-rs {major}.{minor}")),
             "{stderr}"
         );
         assert!(
             stderr.contains(&format!("pins nest-rs {pinned}")),
-            "{stderr}"
-        );
-        assert!(
-            stderr.contains(&format!("--version '~{pinned}'")),
             "{stderr}"
         );
     }

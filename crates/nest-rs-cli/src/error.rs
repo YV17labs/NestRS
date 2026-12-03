@@ -59,7 +59,7 @@ pub enum CliError {
 
     /// `nestrs docs` in a project pinning a release line other than this CLI's.
     #[error(
-        "this CLI ships the docs of nest-rs {cli}, and `{}` pins nest-rs {pinned}: install that line's CLI with `cargo install --locked {} --version '~{pinned}'`, or move the pin to {cli}",
+        "this CLI ships the docs of nest-rs {cli}, and `{}` pins nest-rs {pinned}: install that line's CLI with `cargo install --locked {} --version '~{pinned}'`",
         manifest.display(),
         env!("CARGO_PKG_NAME")
     )]

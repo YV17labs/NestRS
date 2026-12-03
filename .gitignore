@@ -20,8 +20,9 @@ lcov.info
 *.swp
 *.swo
 
-# Claude Code local settings
+# Claude Code's local settings, and the worktrees agents keep in the checkout (AGENTS.md)
 .claude/settings.local.json
+.claude/worktrees/
 
 # OS noise
 .DS_Store

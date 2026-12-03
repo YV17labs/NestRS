@@ -22,6 +22,7 @@ static UPGRADE: Handler = declare_handler(HandlerDeclaration {
     unit: nest_rs_http::unit::REQUEST,
     host: TypeId::of::<Mount>(),
     host_name: "Mount",
+    host_type_name: std::any::type_name::<Mount>,
     method: "",
     address: "/ws",
     posture: Posture::Gated,

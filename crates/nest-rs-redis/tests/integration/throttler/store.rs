@@ -96,6 +96,7 @@ static RATED: Handler = declare_handler(HandlerDeclaration {
     unit: nest_rs_http::unit::REQUEST,
     host: std::any::TypeId::of::<Routes>(),
     host_name: "Routes",
+    host_type_name: std::any::type_name::<Routes>,
     method: "rated",
     address: "/rated",
     posture: Posture::Public,

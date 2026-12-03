@@ -198,6 +198,7 @@ mod tests {
         unit: crate::unit::OPERATION,
         host: TypeId::of::<NotesTool>(),
         host_name: "NotesTool",
+        host_type_name: std::any::type_name::<NotesTool>,
         method: "note",
         address: "note://{id}",
         posture: Posture::Gated,

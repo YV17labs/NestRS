@@ -1197,6 +1197,7 @@ mod tests {
         unit: nest_rs_http::unit::REQUEST,
         host: TypeId::of::<Routes>(),
         host_name: "Routes",
+        host_type_name: std::any::type_name::<Routes>,
         method: "route",
         address: "/",
         posture: Posture::Gated,

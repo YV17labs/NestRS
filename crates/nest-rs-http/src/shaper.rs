@@ -340,6 +340,7 @@ mod tests {
             unit: crate::unit::REQUEST,
             host: std::any::TypeId::of::<Gated>(),
             host_name: "Gated",
+            host_type_name: std::any::type_name::<Gated>,
             method: "route",
             address: "/gated",
             posture: nest_rs_core::Posture::Gated,

@@ -192,6 +192,9 @@ pub struct HandlerDeclaration {
     pub host: TypeId,
     /// The host's type name, a literal: `type_name` is not `const`.
     pub host_name: &'static str,
+    /// The host's type as `std::any::type_name` spells it, read when asked since
+    /// `type_name` is not `const`: two hosts of one ident are two types.
+    pub host_type_name: fn() -> &'static str,
     /// The dispatched method's name.
     pub method: &'static str,
     /// What a client addresses.
@@ -209,6 +212,13 @@ pub const fn declare_handler(declared: HandlerDeclaration) -> Handler {
         declared,
         levels: OnceLock::new(),
     }
+}
+
+/// The type of `handler`'s host as `std::any::type_name` spells it
+/// (`features::posts::http::controller::PostsController`): what tells two hosts of one
+/// ident apart where a string must, never the `host` a line says.
+pub fn host_type_name(handler: &Handler) -> &'static str {
+    (handler.declared.host_type_name)()
 }
 
 /// One `#[meta]` value as a level holds it: shared by every unit its site
@@ -245,6 +255,10 @@ mod tests {
 
     struct PostsController;
 
+    mod feature {
+        pub(super) struct PostsController;
+    }
+
     fn posts_levels() -> MetaLevels {
         MetaLevels {
             host: vec![meta_value(Throttle(100)), meta_value(Audit("posts"))],
@@ -256,6 +270,7 @@ mod tests {
         unit: REQUEST,
         host: TypeId::of::<PostsController>(),
         host_name: "PostsController",
+        host_type_name: std::any::type_name::<PostsController>,
         method: "create",
         address: "/posts",
         posture: Posture::Gated,
@@ -271,6 +286,27 @@ mod tests {
         assert_eq!(CREATE.method(), "create");
         assert_eq!(CREATE.address(), "/posts");
         assert_eq!(CREATE.posture(), Posture::Gated);
+    }
+
+    #[test]
+    fn two_hosts_of_one_ident_read_as_two_types() {
+        static FEATURE: Handler = declare_handler(HandlerDeclaration {
+            unit: REQUEST,
+            host: TypeId::of::<feature::PostsController>(),
+            host_name: "PostsController",
+            host_type_name: std::any::type_name::<feature::PostsController>,
+            method: "create",
+            address: "/posts",
+            posture: Posture::Gated,
+            meta: MetaLevels::default,
+        });
+
+        assert_eq!(FEATURE.host_name(), CREATE.host_name());
+        assert_eq!(
+            host_type_name(&CREATE),
+            std::any::type_name::<PostsController>()
+        );
+        assert_ne!(host_type_name(&FEATURE), host_type_name(&CREATE));
     }
 
     #[test]
@@ -297,6 +333,7 @@ mod tests {
             unit: REQUEST,
             host: TypeId::of::<PostsController>(),
             host_name: "PostsController",
+            host_type_name: std::any::type_name::<PostsController>,
             method: "health",
             address: "/posts/health",
             posture: Posture::Public,
@@ -320,6 +357,7 @@ mod tests {
             unit: REQUEST,
             host: TypeId::of::<PostsController>(),
             host_name: "PostsController",
+            host_type_name: std::any::type_name::<PostsController>,
             method: "counted",
             address: "/counted",
             posture: Posture::Gated,

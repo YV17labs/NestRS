@@ -89,6 +89,7 @@ use crate::unit_context::{UnitContext, take_pending};
 /// #     unit: declare_unit("nest-rs-ws", "nest_rs::ws", Kind::Server, "ws.message"),
 /// #     host: TypeId::of::<Chat>(),
 /// #     host_name: "Chat",
+/// #     host_type_name: std::any::type_name::<Chat>,
 /// #     method: "send",
 /// #     address: "send",
 /// #     posture: Posture::Gated,

@@ -389,6 +389,7 @@ pub const fn declare_endpoint<M: 'static>(
         unit: crate::unit::REQUEST,
         host: TypeId::of::<M>(),
         host_name: name,
+        host_type_name: std::any::type_name::<M>,
         method: "",
         address,
         posture,

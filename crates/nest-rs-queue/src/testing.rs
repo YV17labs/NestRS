@@ -15,6 +15,7 @@ static HANDLER: Handler = declare_handler(HandlerDeclaration {
     unit: crate::unit::JOB,
     host: TypeId::of::<AudioProcessor>(),
     host_name: "AudioProcessor",
+    host_type_name: std::any::type_name::<AudioProcessor>,
     method: "run",
     address: "audio",
     posture: Posture::System,

@@ -44,6 +44,7 @@ static HANDLER: Handler = declare_handler(HandlerDeclaration {
     ),
     host: TypeId::of::<Bench>(),
     host_name: "Bench",
+    host_type_name: std::any::type_name::<Bench>,
     method: "answer",
     address: "/bench",
     posture: Posture::Gated,

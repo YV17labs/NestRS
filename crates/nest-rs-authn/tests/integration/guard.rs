@@ -50,6 +50,7 @@ const fn route(method: &'static str, posture: Posture) -> Handler {
         unit: nest_rs_http::unit::REQUEST,
         host: TypeId::of::<Routes>(),
         host_name: "Routes",
+        host_type_name: std::any::type_name::<Routes>,
         method,
         address: "/",
         posture,

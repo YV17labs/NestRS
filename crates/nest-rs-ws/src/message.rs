@@ -63,6 +63,7 @@ static UNSERVED: Handler = declare_handler(HandlerDeclaration {
     unit: crate::unit::MESSAGE,
     host: TypeId::of::<crate::WsModule>(),
     host_name: "WsModule",
+    host_type_name: std::any::type_name::<crate::WsModule>,
     method: "",
     address: operation_log::OTHER,
     posture: Posture::Public,

@@ -83,6 +83,7 @@ const fn federation_field(field: &'static str) -> Handler {
         unit: crate::unit::FIELD,
         host: TypeId::of::<FederationExtension>(),
         host_name: "FederationExtension",
+        host_type_name: std::any::type_name::<FederationExtension>,
         method: "",
         address: field,
         posture: Posture::Gated,

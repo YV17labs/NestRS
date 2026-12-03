@@ -89,6 +89,7 @@ static ATTACHED: Handler = declare_handler(HandlerDeclaration {
     unit: crate::unit::TICK,
     host: TypeId::of::<CronJobMeta>(),
     host_name: "CronJobMeta",
+    host_type_name: std::any::type_name::<CronJobMeta>,
     method: "",
     address: "",
     posture: Posture::System,

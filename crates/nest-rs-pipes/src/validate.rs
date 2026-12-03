@@ -10,6 +10,8 @@
 //! them. An HTTP extractor and a list validate as their value does, so the one
 //! probe serves every edge.
 
+use std::collections::BTreeMap;
+
 use serde_json::{Map, Value};
 use validator::{Validate, ValidationError, ValidationErrors, ValidationErrorsKind};
 
@@ -53,7 +55,30 @@ impl From<ValidationErrors> for PipeError {
 /// `params.other`, a bound reading another field). Any layer putting
 /// `ValidationErrors` on a wire must use it.
 pub fn validation_details(errors: &ValidationErrors) -> Value {
-    Value::Object(fields(errors))
+    object(errors)
+}
+
+/// What one validated value says: a list's failing items by position, any
+/// other value's failing fields by name.
+fn object(errors: &ValidationErrors) -> Value {
+    Value::Object(match unnamed_list(errors) {
+        Some(items) => positions(items),
+        None => fields(errors),
+    })
+}
+
+/// The key `validator` files a list's failures under when the list is validated
+/// as a value, an argument or an item of another list, where no field names it
+/// (`.claude/upstream/validator.md`).
+const UNNAMED_LIST: &str = "_tmp_validator";
+
+/// The failing items of a list validated as a value. The key is read as a list
+/// only alone and over a list, so no failure beside it is dropped.
+fn unnamed_list(errors: &ValidationErrors) -> Option<&BTreeMap<usize, Box<ValidationErrors>>> {
+    match errors.errors().get(UNNAMED_LIST) {
+        Some(ValidationErrorsKind::List(items)) if errors.errors().len() == 1 => Some(items),
+        _ => None,
+    }
 }
 
 /// Each failing field under its name: its own failures as a list, a nested
@@ -71,18 +96,19 @@ fn fields(errors: &ValidationErrors) -> Map<String, Value> {
                 ValidationErrorsKind::Field(failures) => {
                     Value::Array(failures.iter().map(failure).collect())
                 }
-                ValidationErrorsKind::Struct(nested) => Value::Object(fields(nested)),
-                ValidationErrorsKind::List(items) => Value::Object(
-                    items
-                        .iter()
-                        .map(|(position, nested)| {
-                            (position.to_string(), Value::Object(fields(nested)))
-                        })
-                        .collect(),
-                ),
+                ValidationErrorsKind::Struct(nested) => object(nested),
+                ValidationErrorsKind::List(items) => Value::Object(positions(items)),
             };
             (field.to_string(), said)
         })
+        .collect()
+}
+
+/// Each failing item of a list under its decimal position.
+fn positions(items: &BTreeMap<usize, Box<ValidationErrors>>) -> Map<String, Value> {
+    items
+        .iter()
+        .map(|(position, nested)| (position.to_string(), object(nested)))
         .collect()
 }
 
@@ -163,21 +189,25 @@ mod tests {
         name: String,
     }
 
+    fn guarded(name: &str) -> Guarded {
+        Guarded {
+            name: name.to_owned(),
+        }
+    }
+
     struct Plain {
         _name: String,
     }
 
     #[test]
     fn a_validate_type_that_passes_is_ok() {
-        let ok = Guarded { name: "x".into() };
+        let ok = guarded("x");
         assert!((&&ValidateProbe(&ok)).maybe_validate().is_ok());
     }
 
     #[test]
     fn a_validate_type_that_fails_surfaces_the_error_with_details() {
-        let bad = Guarded {
-            name: String::new(),
-        };
+        let bad = guarded("");
         let Err(err) = (&&ValidateProbe(&bad)).maybe_validate() else {
             panic!("empty name must fail the length rule");
         };
@@ -187,9 +217,7 @@ mod tests {
 
     #[test]
     fn an_optional_value_is_validated_when_it_is_there() {
-        let given = Some(Guarded {
-            name: String::new(),
-        });
+        let given = Some(guarded(""));
         assert!((&&ValidateProbe(&given)).maybe_validate().is_err());
         let absent: Option<Guarded> = None;
         assert!((&&ValidateProbe(&absent)).maybe_validate().is_ok());
@@ -199,13 +227,65 @@ mod tests {
 
     #[test]
     fn a_list_is_validated_item_by_item() {
-        let listed = vec![
-            Guarded { name: "x".into() },
-            Guarded {
-                name: String::new(),
-            },
-        ];
-        assert!((&&ValidateProbe(&listed)).maybe_validate().is_err());
+        let listed = vec![guarded("x"), guarded("")];
+        let Err(err) = (&&ValidateProbe(&listed)).maybe_validate() else {
+            panic!("the second item must fail the length rule");
+        };
+        assert_eq!(
+            err.details(),
+            Some(&serde_json::json!({ "1": { "name": [{ "code": "length" }] } }))
+        );
+    }
+
+    #[derive(Validate)]
+    struct Grid {
+        #[validate(nested)]
+        rows: Vec<Vec<Guarded>>,
+    }
+
+    #[test]
+    fn a_list_inside_a_list_keeps_each_position_under_no_made_up_field() {
+        let grid = Grid {
+            rows: vec![
+                vec![guarded("x")],
+                vec![guarded("x"), guarded("x"), guarded("")],
+            ],
+        };
+        let Err(errors) = grid.validate() else {
+            panic!("the third item of the second row must fail the length rule");
+        };
+        assert_eq!(
+            validation_details(&errors),
+            serde_json::json!({ "rows": { "1": { "2": { "name": [{ "code": "length" }] } } } })
+        );
+    }
+
+    #[test]
+    fn a_list_merged_under_a_field_by_hand_reads_as_that_fields_list() {
+        let Err(errors) =
+            ValidationErrors::merge(Ok(()), "items", vec![guarded("x"), guarded("")].validate())
+        else {
+            panic!("the second item must fail the length rule");
+        };
+        assert_eq!(
+            validation_details(&errors),
+            serde_json::json!({ "items": { "1": { "name": [{ "code": "length" }] } } })
+        );
+    }
+
+    #[test]
+    fn a_failure_beside_validators_list_key_is_kept() {
+        let Err(mut errors) = vec![guarded("")].validate() else {
+            panic!("the item must fail the length rule");
+        };
+        errors.add("name", ValidationError::new("required"));
+        assert_eq!(
+            validation_details(&errors),
+            serde_json::json!({
+                "_tmp_validator": { "0": { "name": [{ "code": "length" }] } },
+                "name": [{ "code": "required" }],
+            })
+        );
     }
 
     #[derive(Validate)]
@@ -348,6 +428,15 @@ mod tests {
                 "params": [{ "code": "length" }],
             })
         );
+    }
+
+    /// `.claude/upstream/validator.md`: the day this fails, `UNNAMED_LIST` goes.
+    #[test]
+    fn upstream_validator_still_files_a_list_validated_as_a_value_under_a_made_up_key() {
+        let Err(errors) = vec![guarded("")].validate() else {
+            panic!("the item must fail the length rule");
+        };
+        assert!(errors.errors().contains_key(UNNAMED_LIST));
     }
 
     #[test]

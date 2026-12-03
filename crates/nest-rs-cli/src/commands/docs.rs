@@ -6,17 +6,19 @@
 //! A page is named by its path on the site, read as a link: from the first `#`
 //! dropped, the site's own URL dropped, written with its scheme or without,
 //! its slashes trimmed, the root `index`; the site's not-found page is none,
-//! nor is a file the site reads as no page. Before writing anything, the command climbs from `-p` (or the working
-//! directory) to the manifest giving `nest-rs` a version, or to the workspace
-//! root naming none, and reads the project's release line off that
-//! workspace's `Cargo.lock`: the release the requirement
-//! admits (the requirement itself before a first build), or, under a root
-//! naming none, the one line its releases are on. It prints only on the line
-//! this CLI was cut from: another line, a requirement naming no one line that
-//! no lock resolves, or a root whose lock holds several lines is refused with an
-//! empty stdout. A tree on no release — no project, a `path` or `git`
-//! dependency, a lock holding no release of `nest-rs` — prints. A reader
-//! closing the pipe early is no failure. It opens no socket and writes no file.
+//! nor is a file the site reads as no page. Before writing anything, the command
+//! reads the project as Cargo lays it out: the `nest-rs` requirement of the
+//! package `-p` (or the working directory) stands in, else of its workspace
+//! root, and the release line that workspace's `Cargo.lock` resolves it to —
+//! the release the requirement admits (the requirement itself before a first
+//! build, or once the lock no longer admits it), or, under a root naming no
+//! `nest-rs`, the one line its lock's releases are on: its lock alone, never
+//! its members' manifests. It prints only on the line this CLI was cut from:
+//! another line, a requirement naming no one line that no lock resolves, or a
+//! root whose lock holds several lines is refused with an empty stdout. A tree
+//! on no release — no project, a `path` or `git` dependency, a lock holding no
+//! release of `nest-rs` — prints. A reader closing the pipe early is no
+//! failure. It opens no socket and writes no file.
 
 use std::io::{ErrorKind, Write};
 use std::path::PathBuf;

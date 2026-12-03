@@ -230,51 +230,47 @@ pub(crate) enum FrameworkPin {
     LockAlone { manifest: PathBuf },
 }
 
-/// What the tree `start` stands in says of its `nest-rs`. The climb passes a
-/// manifest that names none or inherits the workspace's — to the root its
-/// `package.workspace` names, when it names one — and ends at a manifest giving
-/// a version, at a workspace root naming none, or, with no release to read
-/// (`None`), at an entry carrying no version. Leaving the filesystem's root,
-/// the nearest manifest passed is the root Cargo builds it as.
+/// What the tree `start` stands in says of its `nest-rs`, read off the two
+/// manifests Cargo reads a package's dependencies from: the package's own (the
+/// nearest `Cargo.toml` at or above `start`), then its workspace root's
+/// ([`workspace_root`]). The first giving a version pins; an entry carrying
+/// none (a `path`, a `git`) leaves no release to read (`None`), as does a tree
+/// holding no manifest; a package and a root both naming none, or inheriting,
+/// leave the root's lockfile alone. A manifest between the two is nothing to
+/// Cargo, and is not read.
 pub(crate) fn nearest_framework_pin(start: &Path) -> CliResult<Option<FrameworkPin>> {
-    let mut dir = start
+    let start = start
         .canonicalize()
         .map_err(CliError::file(FileAction::Resolve, start))?;
-    // Set once a manifest named its workspace root: that root ends the climb.
-    let mut named_root = false;
-    // The first manifest passed: the root Cargo builds it as when none stands above.
-    let mut nearest: Option<PathBuf> = None;
-    loop {
-        if let Some(doc) = read_manifest(&dir)? {
-            let manifest = dir.join("Cargo.toml");
-            match framework_entry(&doc) {
-                Some(FrameworkEntry::Version(req)) => {
-                    return Ok(Some(FrameworkPin::Requirement { manifest, req }));
-                }
-                Some(FrameworkEntry::Unversioned) => return Ok(None),
-                _ if named_root || is_workspace_root(&doc) => {
-                    return Ok(Some(FrameworkPin::LockAlone { manifest }));
-                }
-                _ => {}
+    let Some(package) = start
+        .ancestors()
+        .find(|dir| dir.join("Cargo.toml").is_file())
+    else {
+        return Ok(None);
+    };
+    let root = workspace_root(&package.join("Cargo.toml"))?;
+    for dir in [package, root.as_path()] {
+        match read_manifest(dir)?.as_ref().and_then(framework_entry) {
+            Some(FrameworkEntry::Version(req)) => {
+                return Ok(Some(FrameworkPin::Requirement {
+                    manifest: dir.join("Cargo.toml"),
+                    req,
+                }));
             }
-            if let Some(root) = workspace_pointer(&doc, &dir)? {
-                dir = root;
-                named_root = true;
-                continue;
-            }
-            nearest.get_or_insert(manifest);
-        }
-        if !dir.pop() {
-            return Ok(nearest.map(|manifest| FrameworkPin::LockAlone { manifest }));
+            Some(FrameworkEntry::Unversioned) => return Ok(None),
+            Some(FrameworkEntry::Inherited) | None => {}
         }
     }
+    Ok(Some(FrameworkPin::LockAlone {
+        manifest: root.join("Cargo.toml"),
+    }))
 }
 
-/// The directory Cargo keeps `manifest`'s lockfile in, its workspace root as
-/// Cargo finds it: its own when it holds a `[workspace]`, the one its
+/// The workspace root Cargo builds `manifest` in, where its lockfile is kept:
+/// its own directory when it holds a `[workspace]`, the one its
 /// `package.workspace` names, else the nearest above holding a `[workspace]`
 /// that does not exclude it, or naming a root in turn, else its own.
-fn lock_dir(manifest: &Path) -> CliResult<PathBuf> {
+fn workspace_root(manifest: &Path) -> CliResult<PathBuf> {
     let mut own = manifest.to_path_buf();
     own.pop();
     let mut dir = own.clone();
@@ -294,14 +290,14 @@ fn lock_dir(manifest: &Path) -> CliResult<PathBuf> {
     }
 }
 
-/// The lockfile of the workspace `manifest` builds in ([`lock_dir`]), and every
-/// release of `nest-rs` it holds, ascending. `None` without a lockfile there, or
-/// with no release in it: a `nest-rs` the lock gives no `source` (a `path`, a
-/// `[patch]`) or a `git+` one is a checkout, on no release line.
+/// The lockfile of the workspace `manifest` builds in ([`workspace_root`]), and
+/// every release of `nest-rs` it holds, ascending. `None` without a lockfile
+/// there, or with no release in it: a `nest-rs` the lock gives no `source` (a
+/// `path`, a `[patch]`) or a `git+` one is a checkout, on no release line.
 pub(crate) fn framework_lock_releases(
     manifest: &Path,
 ) -> CliResult<Option<(PathBuf, Vec<Version>)>> {
-    let lock = lock_dir(manifest)?.join("Cargo.lock");
+    let lock = workspace_root(manifest)?.join("Cargo.lock");
     let Some(source) = read_if_exists(&lock)? else {
         return Ok(None);
     };
@@ -750,6 +746,73 @@ mod tests {
         assert_eq!(
             framework_lock(&legacy.join("Cargo.toml"), "7.1").unwrap(),
             Some((legacy.join("Cargo.lock"), Version::new(7, 1, 4)))
+        );
+    }
+
+    #[test]
+    fn an_excluded_package_naming_no_nest_rs_is_its_own_root() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().canonicalize().unwrap();
+        manifest(&root, EXCLUDING);
+        let legacy = root.join("examples/legacy");
+        manifest(&legacy, "[package]\nname = \"legacy\"\n");
+
+        assert_eq!(
+            nearest_framework_pin(&legacy).unwrap(),
+            Some(FrameworkPin::LockAlone {
+                manifest: legacy.join("Cargo.toml")
+            })
+        );
+    }
+
+    #[test]
+    fn a_manifest_between_a_package_and_its_root_is_not_read() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().canonicalize().unwrap();
+        manifest(&root, "[workspace]\nmembers = [\"app\", \"app/inner\"]\n");
+        manifest(
+            &root.join("app"),
+            "[package]\nname = \"app\"\n\n[dependencies]\nnest-rs = \"7.1\"\n",
+        );
+        let inner = root.join("app/inner");
+        manifest(&inner, "[package]\nname = \"inner\"\n");
+
+        assert_eq!(
+            nearest_framework_pin(&inner).unwrap(),
+            Some(FrameworkPin::LockAlone {
+                manifest: root.join("Cargo.toml")
+            })
+        );
+    }
+
+    #[test]
+    fn a_package_under_one_naming_its_workspace_builds_in_that_root() {
+        let dir = tempfile::tempdir().unwrap();
+        let t = dir.path().canonicalize().unwrap();
+        manifest(
+            &t.join("root"),
+            "[workspace]\nmembers = [\"../app\", \"../app/inner\"]\n",
+        );
+        lock(&t.join("root"), &[("nest-rs", "7.2.0")]);
+        manifest(
+            &t.join("app"),
+            "[package]\nname = \"app\"\nworkspace = \"../root\"\n",
+        );
+        let inner = t.join("app/inner");
+        manifest(
+            &inner,
+            "[package]\nname = \"inner\"\n\n[dependencies]\nnest-rs = \"7.2\"\n",
+        );
+
+        assert_eq!(
+            framework_lock(&inner.join("Cargo.toml"), "7.2").unwrap(),
+            Some((t.join("root/Cargo.lock"), Version::new(7, 2, 0)))
+        );
+        assert_eq!(
+            nearest_framework_pin(&t.join("app")).unwrap(),
+            Some(FrameworkPin::LockAlone {
+                manifest: t.join("root/Cargo.toml")
+            })
         );
     }
 

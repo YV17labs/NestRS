@@ -435,21 +435,22 @@ fn a_project_whose_lock_resolves_another_line_is_refused_by_its_lock() {
     );
 }
 
-/// `dir/src/lib.rs` and a `dir/Cargo.toml` naming the package `legacy`, `extra`
-/// written inside its `[package]`, and requiring any `nest-rs` below this CLI's
-/// next major.
-fn package(dir: &Path, extra: &str) {
+/// `dir/src/lib.rs` and a `dir/Cargo.toml` naming the package `name`, `extra`
+/// written inside its `[package]`, and, when `requirement`, requiring any
+/// `nest-rs` below this CLI's next major.
+fn package(dir: &Path, name: &str, extra: &str, requirement: bool) {
     let (major, _) = cli_line();
     fs::create_dir_all(dir.join("src")).unwrap();
     fs::write(dir.join("src/lib.rs"), "").unwrap();
-    fs::write(
-        dir.join("Cargo.toml"),
-        format!(
-            "[package]\nname = \"legacy\"\nversion = \"0.1.0\"\nedition = \"2024\"\n{extra}\n[dependencies]\nnest-rs = \">=0.1, <{}.0\"\n",
+    let mut source =
+        format!("[package]\nname = \"{name}\"\nversion = \"0.1.0\"\nedition = \"2024\"\n{extra}");
+    if requirement {
+        source.push_str(&format!(
+            "\n[dependencies]\nnest-rs = \">=0.1, <{}.0\"\n",
             major + 1
-        ),
-    )
-    .unwrap();
+        ));
+    }
+    fs::write(dir.join("Cargo.toml"), source).unwrap();
 }
 
 /// The workspace root Cargo itself finds for the package in `dir`.
@@ -476,49 +477,66 @@ fn cargo_root(dir: &Path) -> PathBuf {
 #[test]
 fn the_lock_read_is_the_one_at_the_root_cargo_finds() {
     let (major, minor) = cli_line();
-    let dir = tempfile::tempdir().unwrap();
-    let t = dir.path().canonicalize().unwrap();
-    let layouts = [
-        (
-            t.join("excluded/w"),
-            "[workspace]\nmembers = [\"apps/*\"]\nexclude = [\"examples/legacy\"]\n",
-            t.join("excluded/w/examples/legacy"),
-            "",
-        ),
-        (
-            t.join("listed/w"),
-            "[workspace]\nmembers = [\"examples/legacy\"]\nexclude = [\"examples\"]\n",
-            t.join("listed/w/examples/legacy"),
-            "",
-        ),
-        (
-            t.join("pointed/root"),
-            "[workspace]\nmembers = [\"../app\"]\n",
-            t.join("pointed/app"),
-            "workspace = \"../root\"\n",
-        ),
-    ];
+    for requirement in [true, false] {
+        let dir = tempfile::tempdir().unwrap();
+        let t = dir.path().canonicalize().unwrap();
+        let layouts = [
+            (
+                t.join("excluded/w"),
+                "[workspace]\nmembers = [\"apps/*\"]\nexclude = [\"examples/legacy\"]\n",
+                t.join("excluded/w/examples/legacy"),
+                "",
+                None,
+            ),
+            (
+                t.join("listed/w"),
+                "[workspace]\nmembers = [\"examples/legacy\"]\nexclude = [\"examples\"]\n",
+                t.join("listed/w/examples/legacy"),
+                "",
+                None,
+            ),
+            (
+                t.join("pointed/root"),
+                "[workspace]\nmembers = [\"../app\"]\n",
+                t.join("pointed/app"),
+                "workspace = \"../root\"\n",
+                None,
+            ),
+            (
+                t.join("nested/root"),
+                "[workspace]\nmembers = [\"../app\", \"../app/inner\"]\n",
+                t.join("nested/app/inner"),
+                "",
+                Some((t.join("nested/app"), "workspace = \"../root\"\n")),
+            ),
+        ];
 
-    for (workspace, source, package_dir, extra) in layouts {
-        fs::create_dir_all(&workspace).unwrap();
-        fs::write(workspace.join("Cargo.toml"), source).unwrap();
-        package(&package_dir, extra);
-        let root = cargo_root(&package_dir);
-        for at in [&workspace, &package_dir] {
-            if *at == root {
-                lock(at, &format!("{major}.{}.0", minor + 1));
-            } else {
-                lock(at, env!("CARGO_PKG_VERSION"));
+        for (workspace, source, package_dir, extra, between) in layouts {
+            fs::create_dir_all(&workspace).unwrap();
+            fs::write(workspace.join("Cargo.toml"), source).unwrap();
+            package(&package_dir, "legacy", extra, requirement);
+            let mut dirs = vec![workspace, package_dir.clone()];
+            if let Some((dir, extra)) = between {
+                package(&dir, "between", extra, false);
+                dirs.push(dir);
             }
+            let root = cargo_root(&package_dir);
+            for at in &dirs {
+                if *at == root {
+                    lock(at, &format!("{major}.{}.0", minor + 1));
+                } else {
+                    lock(at, env!("CARGO_PKG_VERSION"));
+                }
+            }
+
+            let stderr = refused(&package_dir, &["docs"]);
+
+            assert!(
+                stderr.contains(&format!("(`{}`)", root.join("Cargo.lock").display())),
+                "requirement {requirement}, {}: {stderr}",
+                package_dir.display()
+            );
         }
-
-        let stderr = refused(&package_dir, &["docs"]);
-
-        assert!(
-            stderr.contains(&format!("(`{}`)", root.join("Cargo.lock").display())),
-            "{}: {stderr}",
-            package_dir.display()
-        );
     }
 }
 

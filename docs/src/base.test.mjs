@@ -152,6 +152,15 @@ const rawUnder = (base, value) => {
   return t.children[0].value;
 };
 
+const raw = (value) => ({ type: 'raw', value });
+const link = () => ({ type: 'element', tagName: 'a', properties: { href: '/x/' }, children: [] });
+// The children of one paragraph after the rewrite under /main/, each as its text or its href.
+const inParagraph = (...children) => {
+  const t = { type: 'root', children: [{ type: 'element', tagName: 'p', properties: {}, children }] };
+  rehypeBase('/main/')(t, undefined);
+  return children.map((node) => node.value ?? node.properties.href);
+};
+
 test('rehypeBase puts the href of an HTML element a .md page writes under the base', () => {
   assert.equal(rawUnder('/main/', '<a href="/getting-started/">Start</a>'), '<a href="/main/getting-started/">Start</a>');
   assert.equal(rawUnder('/main/', "<a class=\"c\" HREF='/x/#h'>"), "<a class=\"c\" HREF='/main/x/#h'>");
@@ -197,6 +206,70 @@ test("rehypeBase leaves what a .md page's HTML holds as text", () => {
   assert.equal(rawUnder('/main/', '<title-bar href="/x/">'), '<title-bar href="/main/x/">');
   const page = `<!-- c --><SCRIPT SRC='a.js'>if (a < b) x = "<a href='/x/'>";</SCRIPT>\n<a\n  download href = "/x/"  >`;
   assert.equal(rawUnder('/', page), page);
+});
+
+test("the rewrite reads a .md page's HTML node as the HTML Standard's parser does", () => {
+  for (const html of [
+    '<xmp><a href="/posts/"></xmp>',
+    '<iframe><a href="/posts/"></iframe>',
+    '<noembed><a href="/posts/"></noembed>',
+    '<noframes><a href="/posts/"></noframes>',
+    '<plaintext><a href="/posts/">',
+    '<svg><![CDATA[<a href="/posts/">]]></svg>',
+  ]) {
+    assert.equal(rawUnder('/main/', html), html, html);
+  }
+  for (const [written, served] of [
+    ['<xmp><a href="/posts/"></xmp><a href="/posts/">', '<xmp><a href="/posts/"></xmp><a href="/main/posts/">'],
+    ['<noscript><a href="/x/"></noscript>', '<noscript><a href="/main/x/"></noscript>'],
+    ['<template><a href="/x/"></template>', '<template><a href="/main/x/"></template>'],
+    ['<a class="c"href="/x/">', '<a class="c"href="/main/x/">'],
+    ['<a/href="/x/">', '<a/href="/main/x/">'],
+    ['<a href=/x"y>', '<a href=/main/x"y>'],
+    ['<a href="/x/" href="/y/">', '<a href="/main/x/" href="/y/">'],
+    ['<a  href = "/x/" >', '<a  href = "/main/x/" >'],
+    ['<!--><a href="/x/">-->', '<!--><a href="/main/x/">-->'],
+    ['<p><a href="/x/">one<p>two', '<p><a href="/main/x/">one<p>two'],
+  ]) {
+    assert.equal(rawUnder('/main/', written), served, written);
+    assert.equal(rawUnder('/', written), written, written);
+  }
+});
+
+test('a raw text element one HTML node opens holds the nodes after it under its parent, up to its end tag', () => {
+  assert.deepEqual(inParagraph(raw('<xmp>'), raw('<a href="/posts/">'), raw('</xmp>'), raw('<a href="/posts/">')), [
+    '<xmp>',
+    '<a href="/posts/">',
+    '</xmp>',
+    '<a href="/main/posts/">',
+  ]);
+  assert.deepEqual(inParagraph(raw('<script>'), { type: 'text', value: 'x = ' }, raw('<a href="/x/">'), raw('</script>'), link()), [
+    '<script>',
+    'x = ',
+    '<a href="/x/">',
+    '</script>',
+    '/main/x/',
+  ]);
+  assert.deepEqual(inParagraph(raw('<xmp>'), link(), raw('</XMP >'), link()), ['<xmp>', '/x/', '</XMP >', '/main/x/']);
+  assert.deepEqual(inParagraph(raw('<textarea>'), raw('<a href="/x/"></textarea><a href="/y/">')), [
+    '<textarea>',
+    '<a href="/x/"></textarea><a href="/main/y/">',
+  ]);
+  assert.deepEqual(inParagraph(raw('<xmp>'), raw('</xmpx><a href="/x/">'), raw('</xmp>'), link()), ['<xmp>', '</xmpx><a href="/x/">', '</xmp>', '/main/x/']);
+  assert.deepEqual(inParagraph(raw('<plaintext>'), raw('</plaintext><a href="/x/">')), ['<plaintext>', '</plaintext><a href="/x/">']);
+  assert.deepEqual(inParagraph(raw('<xmp></xmp>'), raw('<a href="/x/">')), ['<xmp></xmp>', '<a href="/main/x/">']);
+  assert.deepEqual(inParagraph(raw('<svg><title>'), raw('<a href="/x/">')), ['<svg><title>', '<a href="/main/x/">']);
+  assert.deepEqual(inParagraph(raw('<iframe src="/d/">'), raw('<a href="/x/">'), raw('</iframe>')), ['<iframe src="/main/d/">', '<a href="/x/">', '</iframe>']);
+  // The end of the parent closes it.
+  const t = {
+    type: 'root',
+    children: [
+      { type: 'element', tagName: 'p', properties: {}, children: [raw('<xmp>')] },
+      { type: 'element', tagName: 'p', properties: {}, children: [raw('<a href="/x/">')] },
+    ],
+  };
+  rehypeBase('/main/')(t, undefined);
+  assert.equal(t.children[1].children[0].value, '<a href="/main/x/">');
 });
 
 test('the check reads a tag as the rewrite does', () => {
@@ -662,20 +735,34 @@ test('a named reference that starts a host is no URL of the site, and one that s
   ]);
 });
 
-test("a .md page's HTML is rewritten as written, no character reference decoded, and the check reads what it leaves", () => {
-  for (const html of [
-    '<div style="background:url(&quot;/t.svg&quot;)">',
-    '<div style="background:url(&#x27;/t.svg&#x27;)">',
-    '<meta http-equiv="refresh" content="0;url=&quot;/a/&quot;">',
-    '<a href="&#47;x/">',
+test('a value the parser decoded is written back whole, its URL under the base', () => {
+  for (const [written, served] of [
+    ['<a href="/a&amp;b/">', '<a href="/main/a&amp;b/">'],
+    ["<a href='/a&amp;b/'>", '<a href="/main/a&amp;b/">'],
+    ['<a href=/a&amp;b/>', '<a href="/main/a&amp;b/">'],
+    ['<a href="&#47;x/">', '<a href="/main/x/">'],
+    ['<a href="/caf&eacute;/">', '<a href="/main/café/">'],
+    ['<a href="/say&quot;hi&quot;/">', '<a href="/main/say&quot;hi&quot;/">'],
+    ['<a href="/search/?a=1&b=2">', '<a href="/main/search/?a=1&b=2">'],
+    ['<a href="/search/?a=1&copy=2">', '<a href="/main/search/?a=1&copy=2">'],
+    ['<a ping="/a/ /b&amp;c/">', '<a ping="/main/a/ /main/b&amp;c/">'],
+    ['<img srcset="/a.png 1x, /b&amp;c.png 2x">', '<img srcset="/main/a.png 1x, /main/b&amp;c.png 2x">'],
+    ['<img src="/a&amp;b.png" srcset="/c.png 1x">', '<img src="/main/a&amp;b.png" srcset="/main/c.png 1x">'],
+    ['<div style="background:url(&quot;/t.svg&quot;)">', '<div style="background:url(&quot;/main/t.svg&quot;)">'],
+    ['<div style="background:url(&#x27;/t.svg&#x27;)">', `<div style="background:url('/main/t.svg')">`],
+    ['<div style="font-family:&quot;Inter&quot;;background:url(/t.svg)">', '<div style="font-family:&quot;Inter&quot;;background:url(/main/t.svg)">'],
+    ['<meta http-equiv="refresh" content="0;url=&quot;/a/&quot;">', '<meta http-equiv="refresh" content="0;url=&quot;/main/a/&quot;">'],
+    ['<meta http-equiv="refresh" content="0;url=/a/?b&amp;c">', '<meta http-equiv="refresh" content="0;url=/main/a/?b&amp;c">'],
+    ['<meta http-equiv="&#82;efresh" content="0;url=/a/">', '<meta http-equiv="&#82;efresh" content="0;url=/main/a/">'],
+    ['<a title="a &amp; b" href="/x/">', '<a title="a &amp; b" href="/main/x/">'],
   ]) {
-    assert.equal(rawUnder('/main/', html), html, html);
-    assert.equal(straysOf('/main/', html, ALL).length, 1, html);
+    assert.equal(rawUnder('/main/', written), served, written);
+    assert.equal(rawUnder('/', written), written, written);
+    assert.deepEqual(straysOf('/main/', served, ALL), [], served);
   }
 });
 
-test("a .md page's attribute holding a character reference is left as written whole, and the check reads it decoded", () => {
-  // A browser reads each as the host a.b: the reference is the second slash, or the tab skipped before it.
+test('a URL a character reference makes a host stays as written, and is not checked', () => {
   for (const html of [
     '<a href="/&#47;a.b/">',
     '<a href="\\&#47;a.b/">',
@@ -683,6 +770,9 @@ test("a .md page's attribute holding a character reference is left as written wh
     '<a href="/&#9;/a.b/">',
     '<a href="https:/&#47;a.b/">',
     '<a href=/&#47;a.b/>',
+    '<a href="/&sol;a.b/">',
+    '<a href="/&bsol;a.b/">',
+    '<a href="/&Tab;/a.b/">',
     '<img srcset="/&#47;a.b/c.png 1x">',
     '<div style="background:url(/&#47;a.b/t.svg)">',
     '<meta http-equiv="refresh" content="0;url=/&#47;a.b/">',
@@ -692,31 +782,29 @@ test("a .md page's attribute holding a character reference is left as written wh
       assert.deepEqual(straysOf(base, html, () => false), [], html);
     }
   }
-  // A slash or a tab to the parser run after the rewrite, by a table of names this file does not hold.
-  for (const html of ['<a href="/&sol;a.b/">', '<a href="/&bsol;a.b/">', '<a href="/&Tab;/a.b/">']) {
-    assert.equal(rawUnder('/main/', html), html, html);
+});
+
+test("a <style>'s url()s go under the base: HTML's as raw text, SVG's when it is text alone, as written", () => {
+  for (const [written, served] of [
+    ['<style>a::after{content:"&amp;";background:url(/t.svg)}</style>', '<style>a::after{content:"&amp;";background:url(/main/t.svg)}</style>'],
+    ['<style>a{background:url(/t.svg)}', '<style>a{background:url(/main/t.svg)}'],
+    ['<svg><style>a{fill:url(/p.svg#g)}</style></svg>', '<svg><style>a{fill:url(/main/p.svg#g)}</style></svg>'],
+    ['<svg><foreignObject><style>a{background:url(/t.svg)}</style></foreignObject></svg>', '<svg><foreignObject><style>a{background:url(/main/t.svg)}</style></foreignObject></svg>'],
+  ]) {
+    assert.equal(rawUnder('/main/', written), served, written);
+    assert.equal(rawUnder('/', written), written, written);
   }
-  // Whole: no URL of a value holding `&` is moved, and the check stops a build under another base on each.
-  for (const [html, strays] of [
-    ['<a href="/a&amp;b/">', ['href="/a&b/"']],
-    ['<a href="/search/?a=1&b=2">', ['href="/search/?a=1&b=2"']],
-    ['<a ping="/a/ /b&amp;c/">', ['ping="/a/"', 'ping="/b&c/"']],
-    ['<img srcset="/a.png 1x, /b&amp;c.png 2x">', ['srcset="/a.png"', 'srcset="/b&c.png"']],
-    ['<div style="font-family:&quot;Inter&quot;;background:url(/t.svg)">', ['style="/t.svg"']],
-    ['<meta http-equiv="refresh" content="0;url=/a/?b&amp;c">', ['content="/a/?b&c"']],
+  for (const html of [
+    '<svg><style>@import url(&quot;/x.css&quot;);</style></svg>',
+    '<svg><style><!-- c -->a{fill:url(/p.svg#g)}</style></svg>',
+    '<svg><style><![CDATA[a{fill:url(/p.svg#g)}]]></style></svg>',
   ]) {
     assert.equal(rawUnder('/main/', html), html, html);
-    assert.deepEqual(straysOf('/main/', html, ALL), strays, html);
+    assert.equal(straysOf('/main/', html, ALL).length, 1, html);
   }
-  // A value holding none is read as before, beside one that does; a <style> element's text holds no reference.
-  assert.equal(rawUnder('/main/', '<a title="a &amp; b" href="/x/">'), '<a title="a &amp; b" href="/main/x/">');
-  assert.equal(rawUnder('/main/', '<img src="/a&amp;b.png" srcset="/c.png 1x">'), '<img src="/a&amp;b.png" srcset="/main/c.png 1x">');
-  assert.equal(rawUnder('/main/', '<a href="/a&amp;b/"><a href="/x/">'), '<a href="/a&amp;b/"><a href="/main/x/">');
-  assert.equal(
-    rawUnder('/main/', '<style>a::after{content:"&amp;";background:url(/t.svg)}</style>'),
-    '<style>a::after{content:"&amp;";background:url(/main/t.svg)}</style>',
-  );
-  // What reaches the rewrite decoded holds no reference: an `&` there is the URL's.
+});
+
+test("what reaches the rewrite parsed holds no character reference: an & there is the URL's", () => {
   const t = {
     type: 'root',
     children: [

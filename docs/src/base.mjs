@@ -5,7 +5,7 @@
 import { readFileSync, readdirSync, statSync } from 'node:fs';
 import { join, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { html, parse } from 'parse5';
+import { html, parse, parseFragment } from 'parse5';
 
 // The scheme a page of the site is served over, nestrs.dev's. A URL that writes it and no host is read as if it
 // wrote none (URL Standard, "special relative or authority state"); any other scheme leaves the site.
@@ -30,12 +30,6 @@ export function redirectsUnder(base, redirects) {
   return Object.fromEntries(Object.entries(redirects).map(([from, to]) => [from, withBase(base, to)]));
 }
 
-// An HTML text's comments, raw text elements (HTML 13.1.2: `script`, `style`, `textarea`, `title`, whose body
-// is text whatever it looks like, up to its end tag) and start tags, tried in that order.
-const MARKUP =
-  /<!--[^]*?-->|(<(script|style|textarea|title)(?=[\s/>])(?:[^>"']|"[^"]*"|'[^']*')*>)([^]*?)(<\/\2\s*>)|<[a-z][^\s>]*(?:[^>"']|"[^"]*"|'[^']*')*>/gi;
-// One attribute of a start tag, its value double-quoted, single-quoted or bare.
-const ATTRIBUTE = /(\s+)([^\s"'<>/=]+)(\s*=\s*)(?:(["'])([^]*?)\4|([^\s"'=<>`]+))/g;
 /** A URL: the whole value, which the URL parser trims and reads itself (`ROOTED`). */
 const one = (value, f) => f(value);
 /** Space-separated URLs. */
@@ -63,20 +57,11 @@ const refresh = (value, f) =>
     /^([\t\n\f\r ]*(?:\d|(?=\.))[\d.]*(?=[;,\t\n\f\r ])[\t\n\f\r ]*[;,]?[\t\n\f\r ]*(?:url[\t\n\f\r ]*=[\t\n\f\r ]*)?)(?:(["'])([^]*?)(?=\2|$)|([^]*))/i,
     (_, lead, quote = '', quoted, bare) => lead + quote + f(quoted ?? bare),
   );
-// A start tag declaring the refresh pragma: its `content` holds a URL, which no other `content` does.
-const REFRESH = /\shttp-equiv\s*=\s*(["']?)refresh\1(?=[\s/>])/i;
-/**
- * An attribute's value as the rewrite reads it, as written: `undefined`, not read, for one holding `&`, where HTML
- * starts reading a character reference. The parser run after the rewrite decodes it by a table of names this file
- * does not hold, so only a value holding none is the text a browser reads. The check reads what is left.
- */
-const asWritten = (value) => (value.includes('&') ? undefined : value);
 
 /**
  * Every attribute a browser reads a URL from, lower case, with the grammar of its value: those the HTML Standard's
  * attribute index gives a URL, then `style` (CSS `url()`) and SVG's `xlink:href`. A refresh pragma's `content` is read
- * by its tag (`REFRESH`) or its element (`refreshes`). `rehypeBase` rewrites these and `straysOf` checks these: a row
- * added here reaches both.
+ * by its element (`refreshes`). `rehypeBase` rewrites these and `straysOf` checks these: a row added here reaches both.
  */
 const URL_ATTRIBUTES = new Map([
   ['action', one],
@@ -158,28 +143,54 @@ const sheetOf = (element) =>
     ? element.childNodes.map((child) => (child.nodeName === '#text' ? child.value : '')).join('')
     : undefined;
 
+// The elements whose content HTML reads as text up to their end tag: RCDATA, RAWTEXT, script data and PLAINTEXT.
+const RAW_TEXT = new Set(['iframe', 'noembed', 'noframes', 'plaintext', 'script', 'style', 'textarea', 'title', 'xmp']);
+
 /**
- * `html`, the HTML a `.md` page writes, with each URL its start tags hold (`URL_ATTRIBUTES`, a refresh pragma's
- * `content`) and each `url()` of a `<style>` body through `f`; text, a comment and any other raw text element's body
- * are left as written, and so is a value `read` answers `undefined` for (`asWritten`).
+ * `text`, one HTML node of a `.md` page, with each URL its elements hold through `under`, and the raw text element it
+ * leaves open, if any. `open` is the one a node before it left open under the same parent: this node is its text up to
+ * its end tag. The node is parsed alone, as a fragment. A value the parser read as written takes what `under` adds and
+ * changes no other byte; one it decoded (a character reference, a CR) is written back whole between double quotes,
+ * `&` and `"` escaped. HTML's `<style>` holds raw text; SVG's is read when it holds text alone, as written.
  */
-function htmlUrls(html, f, read) {
-  const inTag = (tag) => {
-    const pragma = REFRESH.test(tag);
-    return tag.replace(ATTRIBUTE, (attribute, lead, name, equals, quote = '', quoted, bare) => {
-      const value = read(quoted ?? bare);
-      if (value === undefined) return attribute;
-      const urls = attributeUrls(name, value, (url) => f(url, name.toLowerCase(), tag), pragma);
-      return `${lead}${name}${equals}${quote}${urls}${quote}`;
-    });
-  };
-  return html.replace(MARKUP, (match, open, element, body, end) => {
-    if (open) return inTag(open) + (element.toLowerCase() === 'style' ? css(body, (url) => f(url, 'style', open)) : body) + end;
-    return match.startsWith('<!--') ? match : inTag(match);
-  });
+function htmlUnder(text, under, open) {
+  const from = open ? (open === 'plaintext' ? -1 : text.search(new RegExp(String.raw`</${open}[\t\n\f\r />]`, 'i'))) : 0;
+  if (from === -1) return [text, open];
+  const fragment = text.slice(from);
+  const elements = elementsIn(parseFragment(fragment, READ));
+  const edits = [];
+  for (const element of elements) {
+    const { attrs, startTag, endTag } = element.sourceCodeLocation;
+    const pragma = refreshes(element);
+    for (const attribute of element.attrs) {
+      const name = nameOf(attribute);
+      const moved = attributeUrls(name, attribute.value, under, pragma);
+      if (moved === attribute.value) continue;
+      const { startOffset, endOffset } = attrs[name];
+      const source = fragment.slice(startOffset, endOffset);
+      const head = source.match(/^[^=]*=[\t\n\f\r ]*/)[0].length;
+      const quote = /^["']/.exec(source.slice(head))?.[0] ?? '';
+      const asWritten = source.slice(head + quote.length, source.length - quote.length) === attribute.value;
+      const value = asWritten ? quote + moved + quote : `"${moved.replace(/&/g, '&amp;').replace(/"/g, '&quot;')}"`;
+      edits.push([startOffset + head, endOffset, value]);
+    }
+    const sheet = sheetOf(element);
+    if (sheet !== undefined) {
+      const [start, end] = [startTag.endOffset, endTag ? endTag.startOffset : fragment.length];
+      const body = fragment.slice(start, end);
+      if (element.namespaceURI === HTML || sheet === body) edits.push([start, end, css(body, under)]);
+    }
+  }
+  // The last start tag of the source, which tree order does not give: a foster-parented element sits before its table.
+  const last = elements.reduce((a, b) => (a && a.sourceCodeLocation.startOffset > b.sourceCodeLocation.startOffset ? a : b), undefined);
+  const left = last && last.namespaceURI === HTML && RAW_TEXT.has(last.tagName) && !last.sourceCodeLocation.endTag ? last.tagName : undefined;
+  const moved = edits
+    .sort(([a], [b]) => b - a)
+    .reduce((out, [start, end, value]) => out.slice(0, start) + value + out.slice(end), fragment);
+  return [text.slice(0, from) + moved, left];
 }
 
-/** rehype: every URL a page writes goes under `base`: a Markdown link or image, each URL attribute (`URL_ATTRIBUTES`) of an HTML element or an MDX one, all `htmlUrls` reads in a `.md` page's HTML, and the frontmatter's links (hero actions, `prev`, `next`). */
+/** rehype: every URL a page writes goes under `base`: a Markdown link or image, each URL attribute (`URL_ATTRIBUTES`) of an HTML element or an MDX one, all `htmlUnder` reads in a `.md` page's HTML, and the frontmatter's links (hero actions, `prev`, `next`). */
 export function rehypeBase(base) {
   const under = (url) => withBase(base, url);
   const visit = (node) => {
@@ -188,10 +199,6 @@ export function rehypeBase(base) {
         node.properties[name] = attributeUrls(name, node.properties[name], under);
       }
     }
-    // A `.md` page's HTML is still text here: @astrojs/markdown-remark runs rehype-raw after the site's plugins.
-    if (node.type === 'raw') {
-      node.value = htmlUrls(node.value, under, asWritten);
-    }
     if (node.type === 'mdxJsxFlowElement' || node.type === 'mdxJsxTextElement') {
       for (const attribute of node.attributes ?? []) {
         if (attribute.type === 'mdxJsxAttribute') {
@@ -199,7 +206,13 @@ export function rehypeBase(base) {
         }
       }
     }
-    for (const child of node.children ?? []) visit(child);
+    // A `.md` page's HTML is still text here: @astrojs/markdown-remark runs rehype-raw after the site's plugins.
+    // A raw text element one node leaves open holds what follows it under this parent, as it does in the built page.
+    let open;
+    for (const child of node.children ?? []) {
+      if (child.type === 'raw') [child.value, open] = htmlUnder(child.value, under, open);
+      else if (!open) visit(child);
+    }
   };
   return (tree, file) => {
     visit(tree);

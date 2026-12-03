@@ -130,7 +130,7 @@ serves every field it fits. A count takes a `CountBounds` the same way, on a
 naming `DurationBounds`. A hand-written overlay binds its own once and reads
 through it:
 
-```rust
+```rust title="crates/features/src/posts/config.rs"
 const TTL: BoundedSetting<Option<Duration>> =
     BoundedSetting::new(CACHE_TTL, Field::new("CACHE_TTL", "PostsConfig::cache_ttl"));
 

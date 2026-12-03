@@ -225,7 +225,7 @@ A variable reads what the request sent, or its default when it sent none, as
 much in `@skip` and `@include` as in an argument. With no variables sent, this
 selects `body`:
 
-```graphql
+```graphql title="the query a client sends"
 query Post($full: Boolean = true) {
   post { title body @include(if: $full) }
 }

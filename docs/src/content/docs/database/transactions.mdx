@@ -78,7 +78,7 @@ mutation's root fields each run in a savepoint of it, kept or rolled back on
 the answer the field gives. With `createPost` returning `Result<Option<Post>>`,
 a nullable `Post`:
 
-```graphql
+```graphql title="the mutation a client sends"
 mutation {
   a: createPost(input: { title: "first" }) { id }   # kept
   b: createPost(input: { title: "" }) { id }        # null: rolled back alone

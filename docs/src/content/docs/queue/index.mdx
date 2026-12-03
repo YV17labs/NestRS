@@ -141,7 +141,7 @@ its push's receipt returned and the same on every attempt, and the attempt's
 number from 1 — and a `Checkpoint<S>`, the job's saved progress
 ([Retries and failure](/queue/retries-and-failure/)).
 
-```rust
+```rust title="crates/features/src/notifications/queue/processor.rs"
 use nest_rs::queue::Attempt;
 
 #[process(queue = NotifyQueue, retries = 3)]

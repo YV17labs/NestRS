@@ -238,7 +238,7 @@ an oversized batch. A pipe's refusal is one of them: its RFC 9457 `400`
 your API's own envelope (`{ ok: false, error: { ... } }`) through one catch-all
 bound globally, and the error itself stays pure.
 
-```rust
+```rust title="apps/api/src/exception_filter.rs"
 #[async_trait]
 impl ExceptionFilter for Envelope {
     type Exception = dyn std::error::Error + Send + Sync;

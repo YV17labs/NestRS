@@ -61,7 +61,7 @@ grants; with no
 reads the line the same way, so a `#[query]`, a `#[subscribe_message]` and a
 `#[tool]` serve the same rows and the same fields:
 
-```rust
+```rust title="on the other edges"
 #[query]
 #[public(Read, post::Entity)]
 async fn feed(&self) -> GqlResult<Vec<Post>> { /* … */ }
@@ -92,7 +92,7 @@ async fn show(&self, post: Authorized<Read, post::Entity>) -> Result<Json<Post>>
 
 A sign-in, a health check or a ticker reads no row, and keeps the bare word:
 
-```rust
+```rust title="crates/features/src/sign_in/http/controller.rs"
 #[post("/login")]
 #[public]
 async fn login(&self, Json(body): Json<LoginDto>) -> Result<Json<TokenDto>> { /* … */ }

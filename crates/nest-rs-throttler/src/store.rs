@@ -490,6 +490,43 @@ mod tests {
     }
 
     #[test]
+    fn a_bucket_reopened_takes_the_handed_window_and_forgets_its_refusal() {
+        let throttler = InMemoryThrottler::new();
+        let shard = throttler.shard("k");
+        // Off the sweep's turn, which would drop the elapsed bucket before its hit reopens it.
+        shard.hits.store(1, Ordering::Relaxed);
+        shard.windows.lock().insert(
+            "k".to_owned(),
+            Window {
+                start: Instant::now() - Duration::from_secs(2),
+                count: 5,
+                window: Duration::from_secs(1),
+                refused: true,
+            },
+        );
+        let minute = Throttle::new(1, Duration::from_secs(60));
+
+        assert!(
+            throttler.hit("k", minute).allowed,
+            "the elapsed window reopened"
+        );
+        {
+            let windows = shard.windows.lock();
+            let bucket = windows.get("k").expect("the bucket stays");
+            assert!(!bucket.refused, "a refusal lasts its own window alone");
+            assert_eq!(bucket.window, Duration::from_secs(60));
+            assert_eq!(bucket.count, 1);
+        }
+        let refused = throttler.hit("k", minute);
+        assert!(!refused.allowed);
+        assert!(
+            refused.retry_after > Duration::from_secs(59),
+            "the wait is the reopened minute's: {:?}",
+            refused.retry_after,
+        );
+    }
+
+    #[test]
     fn resets_after_the_window_elapses() {
         let throttler = InMemoryThrottler::new();
         let limit = Throttle::new(1, Duration::from_millis(20));

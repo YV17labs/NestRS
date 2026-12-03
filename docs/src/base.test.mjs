@@ -283,6 +283,17 @@ test('HTML after a raw text element that a Markdown element ended is markup, and
   assert.match(page, /<img src="\/main\/diagram\.svg">/);
 });
 
+test('a Markdown link or image after a raw text element that a Markdown element ended goes under the base', async () => {
+  for (const markdown of [
+    'A <script> and *some* text, then [the guide](/guide/).\n',
+    'A <xmp> and *some* text, then [the guide](/guide/) and ![t](/t.svg).\n',
+  ]) {
+    const [page, left] = await servedUnderMain(markdown);
+    assert.deepEqual(left, [], markdown);
+    assert.match(page, /<a href="\/main\/guide\/">the guide<\/a>/, markdown);
+  }
+});
+
 test('a sample a raw text element holds across HTML nodes keeps its bytes, and the link beside it follows the base', async () => {
   const [page, left] = await servedUnderMain('A sample: <xmp><a href="/posts/"></xmp> and <a href="/x/">a link</a>.\n');
   assert.deepEqual(left, []);

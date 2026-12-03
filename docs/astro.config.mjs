@@ -8,7 +8,7 @@ import rehypeExternalLinks from 'rehype-external-links';
 import { REDIRECTS } from './src/redirects.mjs';
 import { redirectsUnder, rehypeBase } from './src/base.mjs';
 import { LINES, branchOf } from './src/lines.mjs';
-import { DEFAULT_DESCRIPTION } from './src/brand.mjs';
+import { DEFAULT_DESCRIPTION, llmsDetails } from './src/brand.mjs';
 
 // GitHub Pages: nestrs.dev (custom domain). One tree builds at ASTRO_BASE, default /; the Docs workflow builds each documented line under its own (src/lines.mjs).
 const base = process.env.ASTRO_BASE || '/';
@@ -186,8 +186,7 @@ export default defineConfig({
           projectName: 'NestRS',
           description:
             'The Rust framework for modular, scalable backends: declarative, multi-transport, boot-time wiring checks, scoped data access by composition.',
-          details:
-            'NestRS sits on top of hyper/tokio. It is decorator-driven (procedural macros: #[module], #[controller], #[resolver], #[gateway], #[processor], #[scheduled], #[mcp]), with a flat type-id DI container verified at boot (the "access graph"), an ambient data context that installs a request-scoped executor and ability, row-level filtering and response masking via ability-based authorization, and per-binary subsets through module-gated discovery. NestRS is opinionated about layout and naming, and #[module] carries no "controllers" list, so a type\'s name is the only thing that says what it is for: read /architecture/ first and follow it when writing or reviewing NestRS code. A generated project commits the same rules as AGENTS.md at its root.',
+          details: llmsDetails(base),
           // The plugin's own default is `['index*']`; naming any value replaces
           // it, so the index has to be restated or it loses its lead position.
           promote: ['index*', 'architecture'],

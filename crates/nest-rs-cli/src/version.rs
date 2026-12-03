@@ -38,6 +38,12 @@ impl FrameworkLine {
         let mut parts = req.split('.');
         let major = number(parts.next()?)?;
         let minor = parts.next().map_or(Some(0), number)?;
+        if parts
+            .next()
+            .is_some_and(|patch| matches!(patch, "*" | "x" | "X"))
+        {
+            return None;
+        }
         Some(Self { major, minor })
     }
 
@@ -111,7 +117,18 @@ mod tests {
 
     #[test]
     fn a_requirement_naming_several_lines_reads_as_none() {
-        for req in [">=7.1, <8", "^7.2, <7.5", "*", "7.*", "7.x", "+7.0", ""] {
+        for req in [
+            ">=7.1, <8",
+            "^7.2, <7.5",
+            "*",
+            "7.*",
+            "7.x",
+            "7.0.*",
+            "7.0.x",
+            "7.0.X",
+            "+7.0",
+            "",
+        ] {
             assert_eq!(FrameworkLine::of_pin(req), None, "{req}");
         }
     }

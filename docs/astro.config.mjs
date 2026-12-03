@@ -6,7 +6,7 @@ import starlightLinksValidator from 'starlight-links-validator';
 import mermaid from 'astro-mermaid';
 import rehypeExternalLinks from 'rehype-external-links';
 import { REDIRECTS } from './src/redirects.mjs';
-import { redirectsUnder, rehypeBase } from './src/base.mjs';
+import { linksUnderBase, redirectsUnder, rehypeBase } from './src/base.mjs';
 import { LINES, branchOf } from './src/lines.mjs';
 import { DEFAULT_DESCRIPTION, llmsDetails } from './src/brand.mjs';
 
@@ -393,5 +393,6 @@ export default defineConfig({
         },
       ],
     }),
+    linksUnderBase(base),
   ],
 });

@@ -1,6 +1,11 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { paginationUnder, redirectsUnder, rehypeBase, withBase } from './base.mjs';
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { pathToFileURL } from 'node:url';
+import { linksUnderBase, paginationUnder, redirectsUnder, rehypeBase, straysOf, withBase } from './base.mjs';
+import { bannerOf } from './lines.mjs';
 
 test('a root-absolute href goes under the base', () => {
   assert.equal(withBase('/', '/x/'), '/x/');
@@ -106,4 +111,55 @@ test('a frontmatter prev or next link is rendered under the base', () => {
   const root = pagination();
   paginationUnder('/', root, { prev: { link: '/a/' }, next: { link: '/c/' } });
   assert.deepEqual(root, pagination());
+});
+
+test('a link out of the base is a stray', () => {
+  assert.deepEqual(straysOf('/main/', '<a href="/main/x/">a</a><a class="c" href="/x/#h">b</a>'), ['href="/x/#h"']);
+  assert.deepEqual(
+    straysOf(
+      '/main/',
+      '<img src="/x.png"><script type="module" src="/main/_astro/a.js"></script><script src="/_astro/b.js"></script>',
+    ),
+    ['src="/x.png"', 'src="/_astro/b.js"'],
+  );
+  assert.deepEqual(straysOf('/main/', '<a title="a > b" href="/x/">'), ['href="/x/"']);
+  for (const html of [
+    '<a href="https://a.b/">',
+    '<a href="//cdn.x/y">',
+    '<a href="#h">',
+    '<a href="x/">',
+    '<link rel="canonical" href="https://nestrs.dev/x/">',
+    '<code>&lt;a href="/posts"&gt;</code>',
+    `<script>const a = '<a href="/x/">';</script>`,
+    '<style>a{background:url("/x.png")}</style>',
+    '<option value="/7.x/a/">',
+  ]) {
+    assert.deepEqual(straysOf('/main/', html), [], html);
+  }
+  assert.deepEqual(straysOf('/', '<a href="/x/">'), []);
+});
+
+test('the banner link is the one opening', () => {
+  assert.deepEqual(straysOf('/main/', bannerOf({ line: 'main', latest: '7.x', names: ['7.x', 'main'] }, 'a', () => true)), []);
+  assert.deepEqual(straysOf('/main/', '<a rel="noopener" href="/a/">'), ['href="/a/"']);
+});
+
+test('a build stops on a stray link, naming its file', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'nestrs-base-'));
+  try {
+    mkdirSync(join(dir, 'a'));
+    mkdirSync(join(dir, 'pagefind'));
+    writeFileSync(join(dir, 'a', 'index.html'), '<a href="/x/">');
+    writeFileSync(join(dir, 'pagefind', 'p.html'), '<a href="/y/">');
+    const done = () => linksUnderBase('/main/').hooks['astro:build:done']({ dir: pathToFileURL(dir + '/') });
+    assert.throws(done, (error) => {
+      assert.match(error.message, /a\/index\.html: href="\/x\/"/);
+      assert.doesNotMatch(error.message, /pagefind/);
+      return true;
+    });
+    writeFileSync(join(dir, 'a', 'index.html'), '<a href="/main/x/">');
+    assert.doesNotThrow(done);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
 });

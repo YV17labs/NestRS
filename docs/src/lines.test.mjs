@@ -92,12 +92,12 @@ test('a page off the latest release says its line, one sentence per kind', () =>
   assert.equal(bannerOf(latest, 'a', yes), undefined);
   assert.equal(
     bannerOf(main, 'a/b', yes),
-    '<span data-line="main">This page documents unreleased work on the <code>main</code> branch, which no release holds yet. Read <a href="/a/b/">the latest release\'s docs</a>.</span>',
+    '<span data-line="main">This page documents unreleased work on the <code>main</code> branch, which no release holds yet. Read <a rel="latest-version" href="/a/b/">the latest release\'s docs</a>.</span>',
   );
-  assert.match(bannerOf(main, 'a/b', no), /<a href="\/">/);
+  assert.match(bannerOf(main, 'a/b', no), /<a rel="latest-version" href="\/">/);
   assert.equal(
     bannerOf(old, 'a', unknown),
-    '<span data-line="7.x">This page documents NestRS 7.x, an older major. Read <a href="/a/">the latest release\'s docs</a>.</span>',
+    '<span data-line="7.x">This page documents NestRS 7.x, an older major. Read <a rel="latest-version" href="/a/">the latest release\'s docs</a>.</span>',
   );
 });
 

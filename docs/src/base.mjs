@@ -2,6 +2,10 @@
 // writes alone: a line served under `/main/` would send each `/page/` link to
 // the latest release's page. This file is where the site adds it.
 
+import { readFileSync, readdirSync } from 'node:fs';
+import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+
 /** `href` under `base` when it is root-absolute, as written otherwise. */
 export function withBase(base, href) {
   if (typeof href !== 'string' || !href.startsWith('/') || href.startsWith('//')) return href;
@@ -48,4 +52,45 @@ export function paginationUnder(base, pagination, data) {
     const link = data[side]?.link;
     if (typeof link === 'string' && pagination[side]) pagination[side].href = withBase(base, link);
   }
+}
+
+const INLINE = /(<(script|style)\b[^>]*>)[^]*?(<\/\2>)/gi;
+const TAG = /<[a-z][^\s>]*(?:[^>"']|"[^"]*"|'[^']*')*>/gi;
+const URL_ATTRIBUTE = /\s(href|src)="(\/(?!\/)[^"]*)"/g;
+const OPENING = /\srel="[^"]*\blatest-version\b/;
+
+/**
+ * The root-absolute `href`s and `src`s a built page holds outside `base`: each
+ * reads another line. The one opening is a link that says so,
+ * `rel="latest-version"` (RFC 5829), which the banner writes (`lines.mjs`).
+ */
+export function straysOf(base, html) {
+  const strays = [];
+  for (const [tag] of html.replace(INLINE, '$1$3').matchAll(TAG)) {
+    if (OPENING.test(tag)) continue;
+    for (const [, name, url] of tag.matchAll(URL_ATTRIBUTE)) {
+      if (!url.startsWith(base)) strays.push(`${name}="${url}"`);
+    }
+  }
+  return strays;
+}
+
+/** Astro integration: the build stops on a page holding a link out of `base`. `pagefind/` is the vendor's, not a page. */
+export function linksUnderBase(base) {
+  return {
+    name: 'nestrs-links-under-base',
+    hooks: {
+      'astro:build:done': ({ dir }) => {
+        const root = fileURLToPath(dir);
+        const strays = readdirSync(root, { recursive: true })
+          .filter((file) => file.endsWith('.html') && !file.startsWith('pagefind'))
+          .flatMap((file) => straysOf(base, readFileSync(join(root, file), 'utf8')).map((stray) => `${file}: ${stray}`));
+        if (strays.length > 0) {
+          throw new Error(
+            `${strays.length} link(s) leave \`${base}\`, the path this build is served under; write each through \`withBase\` (docs/src/base.mjs):\n${strays.join('\n')}`,
+          );
+        }
+      },
+    },
+  };
 }

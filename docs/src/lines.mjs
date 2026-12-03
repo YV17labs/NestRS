@@ -82,8 +82,9 @@ export function bannerOf(lines, id, built) {
     kind === 'unreleased'
       ? 'This page documents unreleased work on the <code>main</code> branch, which no release holds yet.'
       : `This page documents NestRS ${lines.line}, an older major.`;
+  // `rel="latest-version"` (RFC 5829) is the one link a build lets out of its base (`straysOf`, base.mjs).
   const href = hrefIn(lines, lines.latest, id, built);
-  return `<span data-line="${lines.line}">${says} Read <a href="${href}">the latest release's docs</a>.</span>`;
+  return `<span data-line="${lines.line}">${says} Read <a rel="latest-version" href="${href}">the latest release's docs</a>.</span>`;
 }
 
 /** The latest release's same page, for a page of another line it serves too; `undefined` keeps the page's own URL. */

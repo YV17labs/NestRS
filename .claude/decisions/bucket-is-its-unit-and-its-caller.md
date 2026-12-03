@@ -29,11 +29,12 @@ and a feature's `PostsResolver` and an app's, which the naming law gives one ide
 can each serve `post` from a method of that name. The host is its type, never the
 ident a line says, for that second case.
 
-**What the `mounted` line says and the key leaves out**: the operation type
-(`kind`), which is the caller's document's — a `#[field_resolver]` reached under a
+**What the key leaves out**: the operation type (`kind`), which the `mounted` line
+says and which is the caller's document's — a `#[field_resolver]` reached under a
 query, a mutation or a subscription is one site, and one budget; and the verb at
 an entry answering every method (`route_any`, a self-mount, the fallback), one site
-whatever the method, an extension method included. A `HEAD` the router hands a
+whatever the method, an extension method included, whose line, where one is filed,
+names no verb. A `HEAD` the router hands a
 route's `GET` counts as that `GET`.
 
 **Refused:**

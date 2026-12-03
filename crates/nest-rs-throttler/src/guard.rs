@@ -105,8 +105,8 @@ mod reason {
 /// **All four request-carrying edges**, through one guard contract and no
 /// edge feature. The bucket is the unit the edge *addresses*, as its `mounted`
 /// line names it — its host and method, then the edge's coordinates — but the
-/// operation type and, at an every-method entry, the verb, which the line says
-/// and the key leaves out; joined with the caller that edge can see. The unit
+/// operation type, which the line says and the key leaves out; joined with the
+/// caller that edge can see. The unit
 /// is a site, its host counted by its Rust type and its method, so two hosts
 /// sharing a name in two modules keep their own budgets on every edge.
 ///
@@ -316,8 +316,7 @@ impl Guard for ThrottlerGuard {
     }
 }
 
-/// Where the request `view` holds is served, as its site's `mounted` line names it: a route by its
-/// verb and the template it matched; an endpoint, and an entry answering every method
+/// Where the request `view` holds is served: a route by its verb and the template it matched; an endpoint, and an entry answering every method
 /// (`route_any`), by the template alone, being one site whatever the method. A `HEAD` the router
 /// handed a route's `GET` (RFC 9110 §9.3.2) is that `GET`'s; a request no route matched states no
 /// path, so what a client wrote keys nothing.

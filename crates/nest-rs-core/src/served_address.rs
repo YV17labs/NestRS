@@ -2,7 +2,8 @@
 
 /// Where a unit is served, in the fields its edge's `mounted` line names it by:
 /// what joins a line about one unit, a guard's denial, to the line that mounted
-/// it. It holds the server's values only, never what a client addressed.
+/// it. It holds the server's values only, never what a client addressed, but
+/// [`kind`](Self::kind), the operation's.
 ///
 /// An edge's [`UnitView`](crate::UnitView) states it; on a guard's denial, a view
 /// stating none has its [`Handler::address`](crate::Handler::address) said
@@ -27,7 +28,8 @@ pub struct ServedAddress<'a> {
     pub path: Option<&'a str>,
     /// The kind of operation a GraphQL field runs under: `query`, `mutation`
     /// or `subscription`. It is the operation's, read off the caller's
-    /// document, so it identifies no site.
+    /// document — a `#[field_resolver]` runs under whichever reaches it — so
+    /// it tells no site from another.
     pub kind: Option<&'a str>,
     /// A GraphQL field, as its site declares it.
     pub field: Option<&'a str>,

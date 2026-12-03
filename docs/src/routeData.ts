@@ -2,7 +2,7 @@ import { defineRouteMiddleware } from '@astrojs/starlight/route-data';
 
 import { DEFAULT_DESCRIPTION as defaultDescription } from './brand.mjs';
 import { paginationUnder } from './base.mjs';
-import { BUILT, LINES, bannerOf, canonicalOf } from './lines.mjs';
+import { BUILT, LINES, bannerOf, canonicalOf, canonicalize } from './lines.mjs';
 
 /** Per-page Twitter tags, a frontmatter `prev`/`next` link under the base, a line's banner and canonical link; JSON-LD on the site's one home. */
 export const onRequest = defineRouteMiddleware((context) => {
@@ -12,8 +12,7 @@ export const onRequest = defineRouteMiddleware((context) => {
     const banner = bannerOf(LINES, id, BUILT);
     if (banner) entry.data.banner = { content: banner };
     const canonical = canonicalOf(LINES, id, BUILT);
-    const link = head.find((h) => h.tag === 'link' && h.attrs?.rel === 'canonical');
-    if (canonical && link?.attrs && context.site) link.attrs.href = new URL(canonical, context.site).href;
+    if (canonical && context.site) canonicalize(head, new URL(canonical, context.site).href);
   }
   const title = entry.data.title;
   const description = entry.data.description ?? defaultDescription;

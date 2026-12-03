@@ -92,6 +92,14 @@ export function canonicalOf(lines, id, built) {
   return hrefIn(lines, lines.latest, id, built);
 }
 
+/** Starlight writes the canonical link and `og:url` from one URL: both are pointed at `href`. */
+export function canonicalize(head, href) {
+  for (const { tag, attrs } of head) {
+    if (tag === 'link' && attrs?.rel === 'canonical') attrs.href = href;
+    if (tag === 'meta' && attrs?.property === 'og:url') attrs.content = href;
+  }
+}
+
 /** The select's options, newest line first. */
 export function optionsOf(lines, id, built) {
   return [...lines.names].reverse().map((name) => ({

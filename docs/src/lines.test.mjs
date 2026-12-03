@@ -9,6 +9,7 @@ import {
   branchOf,
   builtPages,
   canonicalOf,
+  canonicalize,
   hrefIn,
   kindOf,
   optionsOf,
@@ -107,6 +108,23 @@ test('a page off the latest release names its latest twin canonical', () => {
   assert.equal(canonicalOf(main, 'a', no), undefined);
   assert.equal(canonicalOf(main, '404', yes), undefined);
   assert.equal(canonicalOf(old, 'a', unknown), '/a/');
+});
+
+test('the canonical link and og:url name one URL', () => {
+  const others = () => [
+    { tag: 'meta', attrs: { property: 'og:title', content: 'A' } },
+    { tag: 'link', attrs: { rel: 'sitemap', href: '/main/sitemap-index.xml' } },
+    { tag: 'title', content: 'A' },
+  ];
+  const head = [
+    { tag: 'link', attrs: { rel: 'canonical', href: 'https://nestrs.dev/main/a/' } },
+    { tag: 'meta', attrs: { property: 'og:url', content: 'https://nestrs.dev/main/a/' } },
+    ...others(),
+  ];
+  canonicalize(head, 'https://nestrs.dev/a/');
+  assert.equal(head[0].attrs.href, 'https://nestrs.dev/a/');
+  assert.equal(head[1].attrs.content, 'https://nestrs.dev/a/');
+  assert.deepEqual(head.slice(2), others());
 });
 
 test('the select offers every line, newest first, the current one selected', () => {

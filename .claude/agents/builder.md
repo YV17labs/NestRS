@@ -22,6 +22,9 @@ in the worktree you are handed, and you redesign nothing.
 - **Tests that reach a live service wait for the lock** your brief names: two
   checkouts running them at once break each other. Unit and in-process suites
   need no lock.
+- **Stop only a container you started.** Postgres, Valkey, the store and the
+  dev container serve every worktree at once and stay up; what you ran for a
+  probe, you stop and remove once read.
 - **Check what you touched**: `cargo fmt`, clippy and the unit and in-process
   suites of the crates you changed. The whole of `just ci` is the gate's.
 - **One lot, one commit**, after the `simplify` skill on its diff: a

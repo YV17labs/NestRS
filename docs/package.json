@@ -9,7 +9,7 @@
   "scripts": {
     "dev": "astro dev --host",
     "start": "astro dev --host",
-    "build": "astro build",
+    "build": "node --test \"src/**/*.test.mjs\" && astro build",
     "preview": "astro preview --host",
     "astro": "astro"
   },

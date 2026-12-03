@@ -4,6 +4,10 @@
  * this site that documents it. Twelve cards, thirty-one features: the cards
  * group what a reader shops for, the figure below them is the gated count.
  */
+import { withBase } from '../base.mjs';
+
+const base = import.meta.env.BASE_URL;
+
 interface Capability {
   name: string;
   desc: string;
@@ -29,7 +33,7 @@ const caps: Capability[] = [
 <div class="rs-caps not-content">
   {
     caps.map((c) => (
-      <a class="rs-cap" href={c.href}>
+      <a class="rs-cap" href={withBase(base, c.href)}>
         <span class="rs-cap-name">{c.name}</span>
         <span class="rs-cap-desc">{c.desc}</span>
       </a>

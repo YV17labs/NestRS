@@ -6,6 +6,7 @@ import starlightLinksValidator from 'starlight-links-validator';
 import mermaid from 'astro-mermaid';
 import rehypeExternalLinks from 'rehype-external-links';
 import { REDIRECTS } from './src/redirects.mjs';
+import { redirectsUnder, rehypeBase } from './src/base.mjs';
 import { DEFAULT_DESCRIPTION } from './src/brand.mjs';
 
 // GitHub Pages: nestrs.dev (custom domain, base /). Local dev defaults match.
@@ -117,7 +118,7 @@ export default defineConfig({
   base,
   // One entry per moved/deleted/renamed page (audit §2.8.B). No 404 for a URL
   // that ever shipped.
-  redirects: REDIRECTS,
+  redirects: redirectsUnder(base, REDIRECTS),
   // GFM tables/strikethrough/task-lists must be enabled for .mdx. Since
   // @astrojs/mdx@7 the processor carries that — the top-level `markdown.gfm`
   // flag Astro 6 needed is deprecated and gone.
@@ -129,6 +130,7 @@ export default defineConfig({
       // are left untouched.
       rehypePlugins: [
         [rehypeExternalLinks, { target: '_blank', rel: ['noopener', 'noreferrer'] }],
+        [rehypeBase, base],
       ],
     }),
   },

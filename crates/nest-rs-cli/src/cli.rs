@@ -116,14 +116,15 @@ pub enum Command {
         path: Option<PathBuf>,
     },
 
-    /// Print the documentation this CLI ships, at the release the project pins.
+    /// Print the documentation this CLI ships, at the release the project builds.
     ///
     /// With no page it lists every page; with one it prints that page as the
     /// site's source wrote it (MDX):
     ///   nestrs docs
     ///   nestrs docs fundamentals/modules
-    /// Inside a project it prints only where `Cargo.toml` pins the release line
-    /// this CLI was cut from, and names the CLI to install otherwise.
+    /// Inside a project it prints only on the release line this CLI was cut from,
+    /// read off `Cargo.lock` (off `Cargo.toml` before a first build), and names the
+    /// CLI to install otherwise.
     #[command(verbatim_doc_comment)]
     Docs {
         /// The page, by its path on nestrs.dev (e.g. `fundamentals/modules`); a

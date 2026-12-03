@@ -6,9 +6,10 @@
 
 use std::path::{Path, PathBuf};
 
+use semver::{Version, VersionReq};
 use toml_edit::{DocumentMut, Item};
 
-use crate::error::{CliError, CliResult, FileAction};
+use crate::error::{CliError, CliResult, FileAction, read_if_exists};
 
 const NESTRS_WORKSPACE_MARKERS: &[&str] = &["crates/*", "apps/*"];
 
@@ -208,6 +209,62 @@ pub(crate) fn nearest_framework_pin(start: &Path) -> CliResult<Option<(PathBuf, 
     }
 }
 
+/// The directory Cargo keeps `manifest`'s lockfile in: its own when it is a
+/// workspace root or stands under none, else the nearest workspace root above.
+fn lock_dir(manifest: &Path) -> CliResult<PathBuf> {
+    let mut own = manifest.to_path_buf();
+    own.pop();
+    let mut dir = own.clone();
+    loop {
+        if read_manifest(&dir)?.is_some_and(|doc| is_workspace_root(&doc)) {
+            return Ok(dir);
+        }
+        if !dir.pop() {
+            return Ok(own);
+        }
+    }
+}
+
+/// The lockfile resolving the `nest-rs` requirement `manifest` pins, and the
+/// version it holds: what the next build compiles. `None` without a lockfile at
+/// the manifest's workspace root, and when it holds no `nest-rs` the
+/// requirement admits — a lock the next build rewrites.
+pub(crate) fn framework_lock(manifest: &Path, req: &str) -> CliResult<Option<(PathBuf, Version)>> {
+    let Ok(req) = VersionReq::parse(req) else {
+        return Ok(None);
+    };
+    let lock = lock_dir(manifest)?.join("Cargo.lock");
+    let Some(source) = read_if_exists(&lock)? else {
+        return Ok(None);
+    };
+    let doc = parse_toml(&lock, &source)?;
+    let mut kept: Option<Version> = None;
+    for package in doc
+        .get("package")
+        .and_then(Item::as_array_of_tables)
+        .into_iter()
+        .flatten()
+    {
+        if package.get("name").and_then(Item::as_str) != Some("nest-rs") {
+            continue;
+        }
+        let version = package
+            .get("version")
+            .and_then(Item::as_str)
+            .and_then(|text| Version::parse(text).ok())
+            .ok_or_else(|| {
+                CliError::Anyhow(anyhow::anyhow!(
+                    "cannot read `{}`: its `nest-rs` package carries no semver `version`",
+                    lock.display()
+                ))
+            })?;
+        if req.matches(&version) {
+            kept = kept.max(Some(version));
+        }
+    }
+    Ok(kept.map(|version| (lock, version)))
+}
+
 /// One dependency entry, from a table reached by `path`.
 fn dependency(doc: &DocumentMut, path: &[&str], name: &str) -> Option<Item> {
     let mut table = doc.as_table().get(path.first()?)?;
@@ -225,9 +282,14 @@ fn read_manifest(dir: &Path) -> CliResult<Option<DocumentMut>> {
     }
     let source =
         std::fs::read_to_string(&manifest).map_err(CliError::file(FileAction::Read, &manifest))?;
-    source.parse::<DocumentMut>().map(Some).map_err(|e| {
+    parse_toml(&manifest, &source).map(Some)
+}
+
+/// `source`, read from `path`, as a TOML document.
+fn parse_toml(path: &Path, source: &str) -> CliResult<DocumentMut> {
+    source.parse::<DocumentMut>().map_err(|e| {
         CliError::Anyhow(
-            anyhow::Error::new(e).context(format!("cannot parse `{}`", manifest.display())),
+            anyhow::Error::new(e).context(format!("cannot parse `{}`", path.display())),
         )
     })
 }
@@ -449,5 +511,110 @@ mod tests {
 
         let pinning = root.canonicalize().unwrap().join("Cargo.toml");
         assert_eq!(found, Some((pinning, "7.0".to_owned())));
+    }
+
+    /// A workspace root pinning `nest-rs` 7.1 for its `apps/*`.
+    const ROOT: &str =
+        "[workspace]\nmembers = [\"apps/*\"]\n\n[workspace.dependencies]\nnest-rs = \"7.1\"\n";
+
+    /// `dir/Cargo.lock`, holding each `(name, version)` from crates.io.
+    fn lock(dir: &Path, packages: &[(&str, &str)]) {
+        let mut source = "version = 4\n".to_owned();
+        for (name, version) in packages {
+            source.push_str(&format!(
+                "\n[[package]]\nname = \"{name}\"\nversion = \"{version}\"\nsource = \"registry+https://github.com/rust-lang/crates.io-index\"\n"
+            ));
+        }
+        std::fs::write(dir.join("Cargo.lock"), source).unwrap();
+    }
+
+    #[test]
+    fn the_lock_beside_a_workspace_root_resolves_its_pin() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().canonicalize().unwrap();
+        manifest(&root, ROOT);
+        lock(&root, &[("nest-rs-core", "7.2.3"), ("nest-rs", "7.2.3")]);
+
+        assert_eq!(
+            framework_lock(&root.join("Cargo.toml"), "7.1").unwrap(),
+            Some((root.join("Cargo.lock"), Version::new(7, 2, 3)))
+        );
+    }
+
+    #[test]
+    fn a_lock_the_requirement_no_longer_admits_resolves_nothing() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().canonicalize().unwrap();
+        manifest(&root, ROOT);
+        lock(&root, &[("nest-rs-core", "7.2.3"), ("nest-rs", "7.2.3")]);
+
+        assert_eq!(
+            framework_lock(&root.join("Cargo.toml"), "8.0").unwrap(),
+            None
+        );
+    }
+
+    #[test]
+    fn a_tree_with_no_lock_resolves_nothing() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().canonicalize().unwrap();
+        manifest(&root, ROOT);
+
+        assert_eq!(
+            framework_lock(&root.join("Cargo.toml"), "7.1").unwrap(),
+            None
+        );
+    }
+
+    #[test]
+    fn a_member_pinning_its_own_version_reads_its_workspace_s_lock() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().canonicalize().unwrap();
+        manifest(&root, "[workspace]\nmembers = [\"apps/*\"]\n");
+        let app = root.join("apps/api");
+        manifest(
+            &app,
+            "[package]\nname = \"api\"\n\n[dependencies]\nnest-rs = \"7.1\"\n",
+        );
+        lock(&root, &[("nest-rs", "7.2.0")]);
+
+        assert_eq!(
+            framework_lock(&app.join("Cargo.toml"), "7.1").unwrap(),
+            Some((root.join("Cargo.lock"), Version::new(7, 2, 0)))
+        );
+    }
+
+    #[test]
+    fn the_highest_version_the_requirement_admits_is_the_lock_s() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().canonicalize().unwrap();
+        manifest(&root, ROOT);
+        lock(
+            &root,
+            &[
+                ("nest-rs", "6.1.0"),
+                ("nest-rs", "7.1.4"),
+                ("nest-rs", "7.2.0"),
+            ],
+        );
+
+        assert_eq!(
+            framework_lock(&root.join("Cargo.toml"), "7.1").unwrap(),
+            Some((root.join("Cargo.lock"), Version::new(7, 2, 0)))
+        );
+    }
+
+    #[test]
+    fn a_lock_whose_nest_rs_carries_no_semver_version_is_refused() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().canonicalize().unwrap();
+        manifest(&root, ROOT);
+        lock(&root, &[("nest-rs", "seven")]);
+
+        let error = framework_lock(&root.join("Cargo.toml"), "7.1").unwrap_err();
+
+        let printed = crate::error::chain(&error);
+        assert!(printed.contains("Cargo.lock"), "{printed}");
+        assert!(!printed.contains("seven"), "{printed}");
     }
 }

@@ -2764,6 +2764,7 @@ dependencies = [
  "proc-macro2",
  "rust-embed",
  "sea-orm-migration",
+ "semver",
  "serde_json",
  "syn 3.0.10",
  "tempfile",

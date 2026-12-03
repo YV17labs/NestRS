@@ -39,6 +39,9 @@ syn.workspace = true
 proc-macro2 = { workspace = true, features = ["span-locations"] }
 # Compiles the docs folder into the binary: the pages `nestrs docs` prints.
 rust-embed.workspace = true
+# `nestrs docs` reads a project's release line off `Cargo.lock`, and asks
+# Cargo's grammar whether the manifest's requirement still admits it.
+semver.workspace = true
 thiserror.workspace = true
 toml_edit.workspace = true
 

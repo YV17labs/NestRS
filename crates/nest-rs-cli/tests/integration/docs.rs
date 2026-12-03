@@ -164,10 +164,55 @@ fn assert_another_line_is_refused(pinned: &str) {
             "{stderr}"
         );
         assert!(
-            stderr.contains(&format!("pins nest-rs {pinned}")),
+            stderr.contains(&format!("is on nest-rs {pinned}")),
             "{stderr}"
         );
+        // No lock: the manifest is the file the line was read from.
+        assert!(stderr.contains("Cargo.toml"), "{stderr}");
     }
+}
+
+/// `root/Cargo.lock`, resolving `nest-rs` to `version`.
+fn lock(root: &Path, version: &str) {
+    fs::write(
+        root.join("Cargo.lock"),
+        format!(
+            "version = 4\n\n[[package]]\nname = \"nest-rs\"\nversion = \"{version}\"\nsource = \"registry+https://github.com/rust-lang/crates.io-index\"\n"
+        ),
+    )
+    .unwrap();
+}
+
+#[test]
+fn a_project_whose_lock_resolves_this_cli_s_line_reads_its_docs() {
+    let (major, _) = cli_line();
+    let (dir, app) = pinned_project(&format!(">=0.1, <{}.0", major + 1));
+    lock(dir.path(), env!("CARGO_PKG_VERSION"));
+
+    assert_eq!(
+        printed(&app, &["docs", "getting-started"]),
+        shipped("getting-started.mdx")
+    );
+}
+
+#[test]
+fn a_project_whose_lock_resolves_another_line_is_refused_by_its_lock() {
+    let (major, minor) = cli_line();
+    let (dir, app) = pinned_project(&format!("{major}.{minor}"));
+    lock(dir.path(), &format!("{major}.{}.0", minor + 1));
+
+    let stderr = refused(&app, &["docs"]);
+
+    let locked = format!("{major}.{}", minor + 1);
+    assert!(
+        stderr.contains(&format!("is on nest-rs {locked}")),
+        "{stderr}"
+    );
+    assert!(stderr.contains("Cargo.lock"), "{stderr}");
+    assert!(
+        stderr.contains(&format!("--version '~{locked}'")),
+        "{stderr}"
+    );
 }
 
 #[test]

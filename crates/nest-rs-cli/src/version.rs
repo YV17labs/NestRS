@@ -37,6 +37,14 @@ impl FrameworkLine {
         Some(Self { major, minor })
     }
 
+    /// The line a resolved version belongs to.
+    pub(crate) fn of_version(version: &semver::Version) -> Self {
+        Self {
+            major: version.major,
+            minor: version.minor,
+        }
+    }
+
     /// The line this CLI was cut from.
     #[expect(
         clippy::expect_used,

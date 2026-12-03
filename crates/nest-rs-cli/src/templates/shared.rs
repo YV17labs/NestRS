@@ -381,11 +381,10 @@ inferred from the tree, and drifting from them is what turns a slice into a
 folder nobody can navigate.
 
 The framework's documentation ships in the `nestrs` CLI, at the release this
-project pins: `nestrs docs` lists its pages and `nestrs docs <page>` prints
+project builds: `nestrs docs` lists its pages and `nestrs docs <page>` prints
 one, offline. Read the framework there, not on nestrs.dev, which documents the
-newest release. Where `Cargo.toml` pins another release line than the CLI's,
-the command refuses and names the CLI to install; `nestrs info` says which
-line is pinned.
+newest release. Where `Cargo.lock` resolves `nest-rs` to another release line
+than the CLI's, the command refuses and names the CLI to install.
 
 "#;
 

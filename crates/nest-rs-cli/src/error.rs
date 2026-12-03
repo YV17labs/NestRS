@@ -57,21 +57,22 @@ pub enum CliError {
     #[error("feature `{name}` not found — create it first with `nestrs g feature {name}`")]
     FeatureNotFound { name: String },
 
-    /// `nestrs docs` in a project pinning a release line other than this CLI's.
+    /// `nestrs docs` in a project on a release line other than this CLI's.
     #[error(
-        "this CLI ships the docs of nest-rs {cli}, and `{}` pins nest-rs {pinned}: install that line's CLI with `cargo install --locked {} --version '~{pinned}'`",
-        manifest.display(),
+        "this CLI ships the docs of nest-rs {cli}, and the project is on nest-rs {project} (`{}`): install that line's CLI with `cargo install --locked {} --version '~{project}'`",
+        file.display(),
         env!("CARGO_PKG_NAME")
     )]
     DocsOfAnotherLine {
         cli: String,
-        pinned: String,
-        manifest: PathBuf,
+        project: String,
+        file: PathBuf,
     },
 
-    /// `nestrs docs` in a project whose `nest-rs` requirement names no one line.
+    /// `nestrs docs` in a project whose `nest-rs` requirement names no one line
+    /// and that no lock resolves.
     #[error(
-        "`{}` pins nest-rs `{pin}`, which names no one release line, so no docs are known to be its own: pin `<major>.<minor>` — this CLI ships the docs of {cli}",
+        "`{}` pins nest-rs `{pin}`, which names no one release line, and no `Cargo.lock` resolves it to one, so no docs are known to be its own: pin `<major>.<minor>` — this CLI ships the docs of {cli}",
         manifest.display()
     )]
     DocsPinUnreadable {

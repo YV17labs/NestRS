@@ -1,22 +1,23 @@
 //! `nestrs docs` — the documentation this CLI ships, at the release the project
-//! pins.
+//! builds.
 //!
 //! With no page it lists every page, sorted by slug under a line naming the
 //! CLI's version; with one it writes that page's source to stdout byte for byte.
 //! A page is named by its path on the site, read as a link: from the first `#`
 //! dropped, its slashes trimmed, the root `index`; the site's not-found page is
 //! none. Before writing anything, the command climbs from `-p` (or the working
-//! directory) to the nearest manifest pinning a `nest-rs` version, and prints
-//! only when that pin reads as the release line this CLI was cut from: another
-//! line, or a requirement naming no one line, is refused with an empty stdout.
-//! A tree pinning no version — no project, a `path` or `git` dependency —
-//! prints. A reader closing the pipe early is no failure. It opens no socket
-//! and writes no file.
+//! directory) to the manifest giving `nest-rs` a version, reads the project's
+//! release line off the `Cargo.lock` resolving that requirement (off the
+//! requirement before a first build), and prints only when it is the line this
+//! CLI was cut from: another line, or a requirement naming no one line that no
+//! lock resolves, is refused with an empty stdout. A tree pinning no version —
+//! no project, a `path` or `git` dependency — prints. A reader closing the pipe
+//! early is no failure. It opens no socket and writes no file.
 
 use std::io::{ErrorKind, Write};
 use std::path::PathBuf;
 
-use crate::context::nearest_framework_pin;
+use crate::context::{framework_lock, nearest_framework_pin};
 use crate::docs::{page, pages, slug_of, title};
 use crate::error::{CliError, CliResult};
 use crate::version::FrameworkLine;
@@ -29,22 +30,25 @@ pub(crate) struct DocsOptions {
 pub(crate) fn run(opts: DocsOptions) -> CliResult<()> {
     let cli = FrameworkLine::of_cli();
     if let Some((manifest, pin)) = nearest_framework_pin(&super::resolve_start(opts.path))? {
-        match FrameworkLine::of_pin(&pin) {
-            Some(pinned) if pinned == cli => {}
-            Some(pinned) => {
-                return Err(CliError::DocsOfAnotherLine {
-                    cli: cli.to_string(),
-                    pinned: pinned.to_string(),
-                    manifest,
-                });
-            }
-            None => {
-                return Err(CliError::DocsPinUnreadable {
-                    pin,
-                    cli: cli.to_string(),
-                    manifest,
-                });
-            }
+        let (file, project) = match framework_lock(&manifest, &pin)? {
+            Some((lock, version)) => (lock, FrameworkLine::of_version(&version)),
+            None => match FrameworkLine::of_pin(&pin) {
+                Some(line) => (manifest, line),
+                None => {
+                    return Err(CliError::DocsPinUnreadable {
+                        pin,
+                        cli: cli.to_string(),
+                        manifest,
+                    });
+                }
+            },
+        };
+        if project != cli {
+            return Err(CliError::DocsOfAnotherLine {
+                cli: cli.to_string(),
+                project: project.to_string(),
+                file,
+            });
         }
     }
 

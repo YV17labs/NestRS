@@ -163,12 +163,13 @@ const ORIGIN = 'https://nestrs.invalid';
 /**
  * The path below a build's root that `url` names on the page's own origin, as a browser resolves it (WHATWG URL: dot
  * segments resolved, query and fragment dropped, escapes decoded); `undefined` when it names another origin (`//a.b/`,
- * `/\a.b/`), leaves `base`, does not parse or holds a malformed escape.
+ * `/\a.b/`), leaves `base`, does not parse or holds a malformed escape. `base` names a directory, its slash written or not.
  */
 export function pathUnder(base, url) {
+  const dir = base.replace(/\/?$/, '/');
   try {
     const { origin, pathname } = new URL(url, ORIGIN);
-    return origin === ORIGIN && pathname.startsWith(base) ? decodeURIComponent(pathname.slice(base.length)) : undefined;
+    return origin === ORIGIN && pathname.startsWith(dir) ? decodeURIComponent(pathname.slice(dir.length)) : undefined;
   } catch {
     return undefined;
   }

@@ -412,6 +412,18 @@ test('a URL names the path a browser asks the build for', () => {
   assert.equal(pathUnder('/', '/x/'), 'x/');
 });
 
+test('a base names a directory, written with its slash or without', () => {
+  for (const base of ['/main', '/main/']) {
+    assert.equal(pathUnder(base, '/main/x/'), 'x/', base);
+    assert.equal(pathUnder(base, '/main/'), '', base);
+    for (const url of ['/mainapple-touch-icon.png', '/mainly/', '/main']) {
+      assert.equal(pathUnder(base, url), undefined, `${base} ${url}`);
+    }
+    assert.deepEqual(straysOf(base, '<link rel="icon" href="/mainapple-touch-icon.png">', ALL), ['href="/mainapple-touch-icon.png"'], base);
+    assert.equal(withBase(base, '/apple-touch-icon.png'), '/main/apple-touch-icon.png', base);
+  }
+});
+
 test('a URL that resolves off the site names no path of the build', () => {
   for (const url of ['/\\a.b/main/', '//a.b/main/', '/\t/a.b/main/', 'https://a.b/main/', 'http://nestrs.invalid/main/', '//', '/\\']) {
     assert.equal(pathUnder('/main/', url), undefined, JSON.stringify(url));

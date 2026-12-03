@@ -61,7 +61,7 @@ const DECISIONS = {
   type: 'array',
   items: {
     type: 'object',
-    properties: { what: { type: 'string' }, value: { type: 'string', description: "the value of CLAUDE.md that decided" } },
+    properties: { what: { type: 'string' }, value: { type: 'string', description: "the value of AGENTS.md that decided" } },
     required: ['what', 'value'],
   },
 }
@@ -69,7 +69,7 @@ const DECISIONS = {
 const PLAN = {
   type: 'object',
   properties: {
-    stop: { type: 'string', description: "empty, or what only the owner may decide and why CLAUDE.md does not decide it" },
+    stop: { type: 'string', description: "empty, or what only the owner may decide and why AGENTS.md does not decide it" },
     behaviour: { type: 'string', description: 'what the change must do, as sentences checked against the code, with no reasoning' },
     files: { type: 'array', items: { type: 'string' }, description: 'every source file the change edits or creates' },
     lots: LOTS,

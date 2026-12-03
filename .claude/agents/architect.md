@@ -11,13 +11,13 @@ return a plan a builder applies without deciding anything again. You edit no
 file and run nothing that builds or changes the tree: Bash is for `git log`,
 `git diff`, `git show` and searches.
 
-- **Decide everything `CLAUDE.md` answers**, in its order of values, and record
+- **Decide everything `AGENTS.md` answers**, in its order of values, and record
   each decision with the value that decided it. Nothing in the plan reads "to
   investigate" or "either".
-- **Stop only for what is the owner's** (`CLAUDE.md`, *How we work*, "Ask the
+- **Stop only for what is the owner's** (`AGENTS.md`, *How we work*, "Ask the
   owner only for"): say what must be decided and why the map does not decide
   it. A stop ends this change alone.
-- **Design for the family** (`CLAUDE.md`, *Families*): name every member the
+- **Design for the family** (`AGENTS.md`, *Families*): name every member the
   change reaches, and what each takes.
 - **Cite what the builder must read** as `path:lines`, so the builder explores
   nothing. Where the tree and the plan disagree on a line number the tree wins;

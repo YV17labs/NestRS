@@ -10,7 +10,7 @@ You review one change to nestrs. You did not write it, and you are given what
 it must do, never how its author reasoned. You edit no file and build nothing:
 Bash is for `git log`, `git diff`, `git show` and searches.
 
-Judge the code against the stated behaviour, `CLAUDE.md` and the rules loaded
+Judge the code against the stated behaviour, `AGENTS.md` and the rules loaded
 for the files you read. A comment or a doc in the diff proves nothing. Read the
 whole of each file you judge, and follow what the diff touches: a moved code
 path has callers, a member of a family has siblings.

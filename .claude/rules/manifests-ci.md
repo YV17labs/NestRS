@@ -271,3 +271,12 @@ carry: cutting the release numbers it and renames the file; a breaking change
 carries its upgrading entry. A released entry is the record of what shipped
 and is never rewritten to a later rule; `[Unreleased]` is prose like any other,
 `<PREFIX>_` included.
+
+**A published line is patched on its own branch**, `release/<major>.x`, while
+`main` carries the next release. A fix for a defect a published release holds
+starts there, through the same circuit as any change (`/feature`, from that
+branch), reaches it by a pull request and ships in its patch; the same
+commits then reach `main` by `git cherry-pick -x`, `just ci` green there, so
+the record names where each came from and `main` never loses a fix the line
+shipped. Merging the line into `main` is refused: it carries the line's own
+commits (its docs' version, its lockfile).

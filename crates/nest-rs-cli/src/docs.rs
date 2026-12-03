@@ -19,15 +19,21 @@ pub(crate) struct Page {
 }
 
 /// A page's slug: its file's path without its `.mdx` or `.md` extension, nor a
-/// trailing `/index`. `None` for a file the site's loader reads as no page
-/// (Starlight's `**/[^_]*.{md,mdx}`): another extension, or a name starting
-/// with `_`.
+/// trailing `/index`. `None` for a file that is no page: the site serves a page
+/// at its file's path because each segment of that path is lowercase ASCII
+/// letters, digits and `-` (`docs/src/content.config.ts` refuses any other name
+/// its loader reads), so a file named otherwise is one the site does not read.
 fn slug(file: &str) -> Option<&str> {
     let stem = file
         .strip_suffix(".mdx")
         .or_else(|| file.strip_suffix(".md"))?;
-    let name = stem.rsplit('/').next().unwrap_or(stem);
-    if name.starts_with('_') {
+    let named = |segment: &str| {
+        !segment.is_empty()
+            && segment
+                .bytes()
+                .all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit() || byte == b'-')
+    };
+    if !stem.split('/').all(named) {
         return None;
     }
     Some(stem.strip_suffix("/index").unwrap_or(stem))
@@ -137,6 +143,21 @@ mod tests {
             slug("fundamentals/modules.mdx"),
             Some("fundamentals/modules")
         );
+        for file in [
+            ".hidden.mdx",
+            ".drafts/page.mdx",
+            "_partials/page.mdx",
+            "upgrading/7.1.mdx",
+            "Guides/intro.mdx",
+            "guides/my page.mdx",
+            "guides/caching.markdown",
+            "guides//page.mdx",
+            ".md",
+        ] {
+            assert_eq!(slug(file), None, "{file}");
+        }
+        assert_eq!(slug("upgrading/7-1.mdx"), Some("upgrading/7-1"));
+        assert_eq!(slug("guides/index.md"), Some("guides"));
     }
 
     #[test]

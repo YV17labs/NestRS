@@ -784,6 +784,18 @@ fn docs_help_says_which_release_and_which_links_it_reads() {
 }
 
 #[test]
+fn docs_help_says_an_upgrade_guide_prints_on_an_earlier_line() {
+    let dir = tempfile::tempdir().unwrap();
+
+    let help = run_ok(dir.path(), &["docs", "--help"]);
+
+    let words = help.split_whitespace().collect::<Vec<_>>().join(" ");
+    let said = "An upgrade guide (`upgrading`, `upgrading-<release>`) also prints in a project \
+                on an earlier line";
+    assert!(words.contains(said), "{said:?} in {help}");
+}
+
+#[test]
 fn what_a_scaffold_s_agents_md_names_prints_in_that_scaffold() {
     let dir = tempfile::tempdir().unwrap();
     run_ok(dir.path(), &["new", "acme"]);

@@ -385,7 +385,8 @@ project builds: `nestrs docs` lists its pages and `nestrs docs <page>` prints
 one, offline — `<page>` is its path on nestrs.dev, or a link to it. Read the
 framework there, not on nestrs.dev, which documents the newest release. Where
 `Cargo.lock` resolves `nest-rs` to another release line than the CLI's, the
-command refuses and names the CLI to install.
+command refuses and names the CLI to install; a newer CLI still prints its
+upgrade guides, which the refusal names.
 
 "#;
 

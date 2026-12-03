@@ -98,6 +98,11 @@ fn assert_agents_md_carries_the_conventions(root: &std::path::Path) {
         "{docs}"
     );
     assert!(!docs.contains("nestrs info"), "{docs}");
+    let said = docs.split_whitespace().collect::<Vec<_>>().join(" ");
+    assert!(
+        said.contains("a newer CLI still prints its upgrade guides, which the refusal names"),
+        "{docs}"
+    );
     for command in ["`nestrs docs`", "`nestrs docs <page>`"] {
         assert!(
             docs.contains(command),

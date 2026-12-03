@@ -4,8 +4,11 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { linksUnderBase, paginationUnder, redirectsUnder, rehypeBase, straysOf, withBase } from './base.mjs';
+import { linksUnderBase, paginationUnder, pathUnder, redirectsUnder, rehypeBase, straysOf, withBase, writtenIn } from './base.mjs';
 import { bannerOf } from './lines.mjs';
+
+// Every path is a file: for the tests of which URLs are read, not of where they lead.
+const ALL = () => true;
 
 test('a root-absolute href goes under the base', () => {
   assert.equal(withBase('/', '/x/'), '/x/');
@@ -122,9 +125,9 @@ test("rehypeBase leaves what a .md page's HTML holds as text", () => {
 
 test('the check reads a tag as the rewrite does', () => {
   for (const html of ['<!-- <a href="/x/"> -->', '<textarea><a href="/x/"></textarea>', `<a title='say href="/x/"' href="/main/y/">`]) {
-    assert.deepEqual(straysOf('/main/', html), [], html);
+    assert.deepEqual(straysOf('/main/', html, ALL), [], html);
   }
-  assert.deepEqual(straysOf('/main/', "<a href='/x/'><img src=/y.png>"), ['href="/x/"', 'src="/y.png"']);
+  assert.deepEqual(straysOf('/main/', "<a href='/x/'><img src=/y.png>", ALL), ['href="/x/"', 'src="/y.png"']);
 });
 
 // The HTML Standard's attribute index: every attribute whose value is a URL, a set of URLs or image candidates.
@@ -133,12 +136,12 @@ const URL_ATTRIBUTES = ['action', 'cite', 'data', 'formaction', 'href', 'imagesr
 test('every URL attribute is put under the base, and is a stray when it is not', () => {
   for (const name of URL_ATTRIBUTES) {
     const html = `<x ${name}="/u">`;
-    assert.deepEqual(straysOf('/main/', html), [`${name}="/u"`]);
+    assert.deepEqual(straysOf('/main/', html, ALL), [`${name}="/u"`]);
     assert.equal(rawUnder('/main/', html), `<x ${name}="/main/u">`);
     assert.equal(rawUnder('/', html), html);
   }
   const other = '<option value="/7.x/a/"><a data-href="/x/" constructor="/y/" title="/z/">';
-  assert.deepEqual(straysOf('/main/', other), []);
+  assert.deepEqual(straysOf('/main/', other, ALL), []);
   assert.equal(rawUnder('/main/', other), other);
 });
 
@@ -155,7 +158,7 @@ test('an attribute holding several URLs is read URL by URL', () => {
     assert.equal(rawUnder('/main/', written), served);
     assert.equal(rawUnder('/', written), written);
   }
-  assert.deepEqual(straysOf('/main/', '<img srcset="/main/a.png 1x, /b.png 2x"><a ping="/main/p /q" href=" /x/ ">'), [
+  assert.deepEqual(straysOf('/main/', '<img srcset="/main/a.png 1x, /b.png 2x"><a ping="/main/p /q" href=" /x/ ">', ALL), [
     'srcset="/b.png"',
     'ping="/q"',
     'href="/x/"',
@@ -221,15 +224,16 @@ test('a frontmatter prev or next link is rendered under the base', () => {
 });
 
 test('a link out of the base is a stray', () => {
-  assert.deepEqual(straysOf('/main/', '<a href="/main/x/">a</a><a class="c" href="/x/#h">b</a>'), ['href="/x/#h"']);
+  assert.deepEqual(straysOf('/main/', '<a href="/main/x/">a</a><a class="c" href="/x/#h">b</a>', ALL), ['href="/x/#h"']);
   assert.deepEqual(
     straysOf(
       '/main/',
       '<img src="/x.png"><script type="module" src="/main/_astro/a.js"></script><script src="/_astro/b.js"></script>',
+      ALL,
     ),
     ['src="/x.png"', 'src="/_astro/b.js"'],
   );
-  assert.deepEqual(straysOf('/main/', '<a title="a > b" href="/x/">'), ['href="/x/"']);
+  assert.deepEqual(straysOf('/main/', '<a title="a > b" href="/x/">', ALL), ['href="/x/"']);
   for (const html of [
     '<a href="https://a.b/">',
     '<a href="//cdn.x/y">',
@@ -241,49 +245,98 @@ test('a link out of the base is a stray', () => {
     '<style>a{background:url("/x.png")}</style>',
     '<option value="/7.x/a/">',
   ]) {
-    assert.deepEqual(straysOf('/main/', html), [], html);
+    assert.deepEqual(straysOf('/main/', html, ALL), [], html);
   }
-  assert.deepEqual(straysOf('/', '<a href="/x/">'), []);
+  assert.deepEqual(straysOf('/', '<a href="/x/">', ALL), []);
+});
+
+test('a URL names the path a browser asks the build for', () => {
+  for (const [url, path] of [
+    ['/main/', ''],
+    ['/main/x/', 'x/'],
+    ['/main/x/#h', 'x/'],
+    ['/main/t.svg?v=1', 't.svg'],
+    ['/main/a%20b.png', 'a b.png'],
+    ['/main/a/../b/', 'b/'],
+    ['/main/main/t.svg', 'main/t.svg'],
+  ]) {
+    assert.equal(pathUnder('/main/', url), path, url);
+  }
+  for (const url of ['/x/', '/main', '/mainly/', '/main/../x/', '/main/%zz']) {
+    assert.equal(pathUnder('/main/', url), undefined, url);
+  }
+  assert.equal(pathUnder('/', '/'), '');
+  assert.equal(pathUnder('/', '/x/'), 'x/');
+});
+
+test('a URL under the base that names no file of the build is a stray', () => {
+  const written = (path) => ['', 'x/', 'topology.svg'].includes(path);
+  assert.deepEqual(
+    straysOf(
+      '/main/',
+      '<a href="/main/"><a href="/main/x/#h"><img src="/main/topology.svg"><img src="/main/main/topology.svg"><a href="/main/gone/"><a href="/x/">',
+      written,
+    ),
+    ['src="/main/main/topology.svg"', 'href="/main/gone/"', 'href="/x/"'],
+  );
+  assert.deepEqual(straysOf('/', '<a href="/x/"><a href="/gone/"><a href="https://a.b/gone/">', written), ['href="/gone/"']);
+  assert.deepEqual(straysOf('/main/', '<a rel="latest-version" href="/gone/">', written), []);
+});
+
+test('a build wrote a file, or the index of a directory', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'nestrs-base-'));
+  try {
+    mkdirSync(join(dir, 'x'));
+    mkdirSync(join(dir, 'empty'));
+    writeFileSync(join(dir, 'index.html'), '');
+    writeFileSync(join(dir, 'x', 'index.html'), '');
+    writeFileSync(join(dir, 'topology.svg'), '');
+    const written = writtenIn(dir);
+    for (const path of ['', 'x/', 'x', 'x/index.html', 'topology.svg']) assert.equal(written(path), true, path);
+    for (const path of ['gone/', 'gone.svg', 'empty/', 'empty', 'topology.svg/', 'main/topology.svg']) assert.equal(written(path), false, path);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
 });
 
 test('the banner link is the one opening', () => {
-  assert.deepEqual(straysOf('/main/', bannerOf({ line: 'main', latest: '7.x', names: ['7.x', 'main'] }, 'a', () => true)), []);
-  assert.deepEqual(straysOf('/main/', '<a rel="noopener" href="/a/">'), ['href="/a/"']);
+  assert.deepEqual(straysOf('/main/', bannerOf({ line: 'main', latest: '7.x', names: ['7.x', 'main'] }, 'a', () => true), ALL), []);
+  assert.deepEqual(straysOf('/main/', '<a rel="noopener" href="/a/">', ALL), ['href="/a/"']);
 });
 
 test('a build stops on a stray link, naming its file', () => {
   const dir = mkdtempSync(join(tmpdir(), 'nestrs-base-'));
   try {
-    mkdirSync(join(dir, 'a'));
-    mkdirSync(join(dir, 'pagefind'));
-    writeFileSync(join(dir, 'a', 'index.html'), '<a href="/x/">');
+    for (const page of ['a', 'x', 'pagefind']) mkdirSync(join(dir, page));
+    writeFileSync(join(dir, 'x', 'index.html'), '');
     writeFileSync(join(dir, 'pagefind', 'p.html'), '<a href="/y/">');
     const done = () => linksUnderBase('/main/').hooks['astro:build:done']({ dir: pathToFileURL(dir + '/') });
-    assert.throws(done, (error) => {
-      assert.match(error.message, /a\/index\.html: href="\/x\/"/);
-      assert.doesNotMatch(error.message, /pagefind/);
-      return true;
-    });
-    writeFileSync(join(dir, 'a', 'index.html'), '<a href="/main/x/">');
+    for (const stray of ['href="/x/"', 'href="/main/main/x/"', 'href="/main/gone/"']) {
+      writeFileSync(join(dir, 'a', 'index.html'), `<a ${stray}>`);
+      assert.throws(done, (error) => {
+        assert.ok(error.message.endsWith(`\na/index.html: ${stray}`), error.message);
+        assert.doesNotMatch(error.message, /pagefind/);
+        return true;
+      });
+    }
+    writeFileSync(join(dir, 'a', 'index.html'), '<a href="/main/x/"><a href="/main/a/#h">');
     assert.doesNotThrow(done);
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
 });
 
-test('a stopped build says who puts a URL under the base', () => {
+test('a stopped build says how many URLs, under which base, and who puts one there', () => {
   const dir = mkdtempSync(join(tmpdir(), 'nestrs-base-'));
   try {
-    writeFileSync(join(dir, 'index.html'), '<video poster="/p.png"></video>');
-    assert.throws(
-      () => linksUnderBase('/main/').hooks['astro:build:done']({ dir: pathToFileURL(dir + '/') }),
-      (error) => {
-        assert.match(error.message, /index\.html: poster="\/p\.png"/);
-        assert.match(error.message, /`rehypeBase` puts a page's body, hero actions, `prev` and `next` under it/);
-        assert.match(error.message, /a component, the config, another frontmatter field\) passes it through `withBase`/);
-        return true;
-      },
-    );
+    writeFileSync(join(dir, 'index.html'), '<video poster="/p.png"></video><img src="/main/main/t.svg">');
+    assert.throws(() => linksUnderBase('/main/').hooks['astro:build:done']({ dir: pathToFileURL(dir + '/') }), {
+      message: [
+        '2 URL(s) name no file this build serves under `/main/`. `rehypeBase` puts what a page writes under it: its body, hero actions, `prev`, `next` and each string prop of an MDX component. Whatever else writes one (a component or the config for a URL of its own, another frontmatter field) passes it through `withBase` (docs/src/base.mjs), once: a prop a component receives is already under the base.',
+        'index.html: poster="/p.png"',
+        'index.html: src="/main/main/t.svg"',
+      ].join('\n'),
+    });
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }

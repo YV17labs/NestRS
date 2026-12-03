@@ -2,14 +2,14 @@
 // writes alone: a line served under `/main/` would send each `/page/` link to
 // the latest release's page. This file is where the site adds it.
 
-import { readFileSync, readdirSync } from 'node:fs';
+import { readFileSync, readdirSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 /** Whether `href` is root-absolute: a path from the site's root, the one kind a base moves. */
 const rooted = (href) => typeof href === 'string' && href.startsWith('/') && !href.startsWith('//');
 
-/** `href` under `base` when it is root-absolute, as written otherwise. */
+/** `href` under `base` when it is root-absolute, as written otherwise. Called once, by whoever writes the URL: a second call doubles the base. */
 export function withBase(base, href) {
   return rooted(href) ? base.replace(/\/$/, '') + href : href;
 }
@@ -122,31 +122,56 @@ export function paginationUnder(base, pagination, data) {
 const OPENING = /\srel="[^"]*\blatest-version\b/;
 
 /**
- * The root-absolute URLs a built page's attributes (`URL_ATTRIBUTES`) hold outside `base`: each reads another line.
- * The one opening is a link that says so, `rel="latest-version"` (RFC 5829), which the banner writes (`lines.mjs`).
+ * The path below a build's root that a root-absolute `url` names, as a browser resolves it (WHATWG URL: dot segments
+ * resolved, query and fragment dropped, escapes decoded); `undefined` when it leaves `base` or an escape is malformed.
  */
-export function straysOf(base, html) {
+export function pathUnder(base, url) {
+  const { pathname } = new URL(url, 'https://nestrs.invalid');
+  if (!pathname.startsWith(base)) return undefined;
+  try {
+    return decodeURIComponent(pathname.slice(base.length));
+  } catch {
+    return undefined;
+  }
+}
+
+/** Whether the build in `root` wrote what a path names: that file, or its directory's `index.html`. */
+export function writtenIn(root) {
+  const file = (path) => statSync(path, { throwIfNoEntry: false })?.isFile() === true;
+  return (path) => file(join(root, path)) || file(join(root, path, 'index.html'));
+}
+
+/**
+ * The root-absolute URLs a built page holds (`htmlUrls`) that name no file the build serves under `base`, `written`
+ * saying which paths it wrote: one outside the base reads another line, one inside it is dead or carries the base
+ * twice. The one opening is a link that says so, `rel="latest-version"` (RFC 5829), which the banner writes (`lines.mjs`).
+ */
+export function straysOf(base, html, written) {
   const strays = [];
   htmlUrls(html, (url, name, tag) => {
-    if (rooted(url) && !url.startsWith(base) && !OPENING.test(tag)) strays.push(`${name}="${url}"`);
+    if (rooted(url) && !OPENING.test(tag)) {
+      const path = pathUnder(base, url);
+      if (path === undefined || !written(path)) strays.push(`${name}="${url}"`);
+    }
     return url;
   });
   return strays;
 }
 
-/** Astro integration: the build stops on a page holding a link out of `base`. `pagefind/` is the vendor's, not a page. */
+/** Astro integration: the build stops on a page holding a URL that names no file it serves under `base`. `pagefind/` is the vendor's, not a page. */
 export function linksUnderBase(base) {
   return {
     name: 'nestrs-links-under-base',
     hooks: {
       'astro:build:done': ({ dir }) => {
         const root = fileURLToPath(dir);
+        const written = writtenIn(root);
         const strays = readdirSync(root, { recursive: true })
           .filter((file) => file.endsWith('.html') && !file.startsWith('pagefind'))
-          .flatMap((file) => straysOf(base, readFileSync(join(root, file), 'utf8')).map((stray) => `${file}: ${stray}`));
+          .flatMap((file) => straysOf(base, readFileSync(join(root, file), 'utf8'), written).map((stray) => `${file}: ${stray}`));
         if (strays.length > 0) {
           throw new Error(
-            `${strays.length} URL(s) leave \`${base}\`, the path this build is served under. \`rehypeBase\` puts a page's body, hero actions, \`prev\` and \`next\` under it; whatever else wrote one (a component, the config, another frontmatter field) passes it through \`withBase\` (docs/src/base.mjs):\n${strays.join('\n')}`,
+            `${strays.length} URL(s) name no file this build serves under \`${base}\`. \`rehypeBase\` puts what a page writes under it: its body, hero actions, \`prev\`, \`next\` and each string prop of an MDX component. Whatever else writes one (a component or the config for a URL of its own, another frontmatter field) passes it through \`withBase\` (docs/src/base.mjs), once: a prop a component receives is already under the base.\n${strays.join('\n')}`,
           );
         }
       },

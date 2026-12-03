@@ -393,6 +393,7 @@ export default defineConfig({
         },
       ],
     }),
+    // After Starlight, which writes the sitemap a page's `<link rel="sitemap">` names: the check reads the files written before it.
     linksUnderBase(base),
   ],
 });

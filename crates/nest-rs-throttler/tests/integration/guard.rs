@@ -1514,3 +1514,98 @@ mod self_mount {
             .assert_status(StatusCode::TOO_MANY_REQUESTS);
     }
 }
+
+/// A controller's hand-registered entries, keyed as routes: one answering every method on its
+/// template alone, one per method on its verb too.
+mod hand_route {
+    use nest_rs_core::{ContainerBuilder, Discoverable, module};
+    use nest_rs_http::StatusCode;
+    use nest_rs_http::{Method, Response, endpoint_fn};
+    use nest_rs_testing::TestApp;
+    use nest_rs_throttler::{ThrottlerConfig, ThrottlerGuard, ThrottlerModule};
+
+    struct Hooks;
+
+    impl Discoverable for Hooks {
+        fn register(builder: ContainerBuilder) -> ContainerBuilder {
+            let meta = nest_rs_http::__private::http_controller_meta(
+                "Hooks",
+                "hooks",
+                "/hooks",
+                &[],
+                Vec::new(),
+                |_, routes| {
+                    let hook = || endpoint_fn(|_| async { Ok(Response::builder().body("hook")) });
+                    routes.route_any("/hooks/{*rest}", hook());
+                    routes.route(Method::GET, "/hooks", hook());
+                    routes.route(Method::POST, "/hooks", hook());
+                },
+            );
+            builder
+                .provide(Hooks)
+                .attach_meta::<Hooks, nest_rs_http::HttpControllerMeta>(meta)
+        }
+    }
+
+    #[module(
+        imports = [
+            ThrottlerModule::for_root(ThrottlerConfig {
+                limit: 1,
+                window: std::time::Duration::from_secs(60),
+                pseudonym_key: None,
+            }),
+        ],
+        providers = [Hooks],
+    )]
+    struct HooksModule;
+
+    #[module(
+        imports = [HooksModule],
+        providers = [nest_rs_guards::GlobalGuards<(ThrottlerGuard,)>],
+    )]
+    struct HandRoutesApp;
+
+    async fn app() -> TestApp {
+        TestApp::builder()
+            .module::<HandRoutesApp>()
+            .build()
+            .await
+            .expect("boots")
+    }
+
+    #[tokio::test]
+    async fn an_entry_answering_every_method_is_one_bucket_whatever_the_method() {
+        let app = app().await;
+
+        app.http()
+            .get("/hooks/a")
+            .send()
+            .await
+            .assert_status(StatusCode::OK);
+        for method in [Method::POST, Method::PUT, Method::DELETE, Method::HEAD] {
+            app.http()
+                .request(method, "/hooks/b")
+                .send()
+                .await
+                .assert_status(StatusCode::TOO_MANY_REQUESTS);
+        }
+    }
+
+    #[tokio::test]
+    async fn hand_registered_entries_of_two_methods_keep_their_own_budgets() {
+        let app = app().await;
+
+        for (method, status) in [
+            (Method::GET, StatusCode::OK),
+            (Method::POST, StatusCode::OK),
+            (Method::GET, StatusCode::TOO_MANY_REQUESTS),
+            (Method::POST, StatusCode::TOO_MANY_REQUESTS),
+        ] {
+            app.http()
+                .request(method, "/hooks")
+                .send()
+                .await
+                .assert_status(status);
+        }
+    }
+}

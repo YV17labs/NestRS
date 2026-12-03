@@ -13,6 +13,7 @@ use nest_rs_core::{
     injectable, within,
 };
 use nest_rs_guards::{Denial, Guard, GuardFor};
+use nest_rs_http::__private::answers_every_method;
 use nest_rs_http::{ClientOrigin, HttpView, Method};
 
 use crate::error::UncountedError;
@@ -294,14 +295,14 @@ impl Guard for ThrottlerGuard {
     }
 }
 
-/// Where the request `view` holds is served, as its site's `mounted` line names
-/// it: a route by its verb and the template it matched, an endpoint by the
-/// template alone, being one site whatever the method. A `HEAD` the router
-/// handed a route's `GET` (RFC 9110 §9.3.2) is that `GET`'s; a request no route
-/// matched states no path, so what a client wrote keys nothing.
+/// Where the request `view` holds is served, as its site's `mounted` line names it: a route by its
+/// verb and the template it matched; an endpoint, and an entry answering every method
+/// (`route_any`), by the template alone, being one site whatever the method. A `HEAD` the router
+/// handed a route's `GET` (RFC 9110 §9.3.2) is that `GET`'s; a request no route matched states no
+/// path, so what a client wrote keys nothing.
 fn served_site<'v>(handler: &Handler, view: &'v HttpView) -> ServedAddress<'v> {
     let mut site = view.served_address().unwrap_or_default();
-    site.verb = if handler.method().is_empty() {
+    site.verb = if handler.method().is_empty() || answers_every_method(view.request()) {
         None
     } else if site.verb == Some("HEAD") && *view.request().method() == Method::GET {
         Some("GET")

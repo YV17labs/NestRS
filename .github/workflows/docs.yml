@@ -126,10 +126,12 @@ jobs:
             home="$built/$line/index.html"
             if [ "$line" = "$LATEST" ]; then
               ! grep -q 'data-line=' "$home" || fail "the latest release's home carries a line banner"
+              grep -q 'application/ld+json' "$home" || fail "the latest release's home ships no JSON-LD"
             else
               [ ! -e "$site/$line" ] || fail "the latest release has a page at /$line/, a line's path"
               cp -a "$built/$line" "$site/$line"
               grep -q "data-line=\"$line\"" "$home" || fail "/$line/ carries no line banner"
+              ! grep -q 'application/ld+json' "$home" || fail "/$line/ ships the JSON-LD the latest release's home alone carries"
               grep -q "rel=\"canonical\" href=\"$ASTRO_SITE/\"" "$home" \
                 || fail "/$line/ does not name the latest release's home canonical"
             fi

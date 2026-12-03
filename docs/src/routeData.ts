@@ -2,7 +2,7 @@ import { defineRouteMiddleware } from '@astrojs/starlight/route-data';
 
 import { DEFAULT_DESCRIPTION as defaultDescription } from './brand.mjs';
 import { paginationUnder } from './base.mjs';
-import { BUILT, LINES, bannerOf, canonicalOf, canonicalize } from './lines.mjs';
+import { BUILT, LINES, bannerOf, canonicalOf, canonicalize, isSiteHome } from './lines.mjs';
 
 /** Per-page Twitter tags, a frontmatter `prev`/`next` link under the base, a line's banner and canonical link; JSON-LD on the site's one home. */
 export const onRequest = defineRouteMiddleware((context) => {
@@ -22,14 +22,7 @@ export const onRequest = defineRouteMiddleware((context) => {
     { tag: 'meta', attrs: { name: 'twitter:description', content: description } }
   );
 
-  // The docs home, whose content-collection id is the empty string — `index.mdx`
-  // sits at the collection root, so the loader gives it no path segment. This
-  // read `id !== 'index'`, which is true of every page including this one, so
-  // the block below shipped on none of them, and nothing caught it: a
-  // `head.push` that never runs renders as an absent tag rather than as an
-  // error.
-  // One home is the site's identity: the latest release's, or the only one a build has.
-  if (id !== '' || (LINES && LINES.line !== LINES.latest)) return;
+  if (!isSiteHome(LINES, id)) return;
 
   // The origin is the build's, never a literal. `ASTRO_SITE` exists so a
   // preview or a fork deploy serves a different one, and a JSON-LD `@id` is an

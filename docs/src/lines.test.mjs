@@ -11,6 +11,7 @@ import {
   canonicalOf,
   canonicalize,
   hrefIn,
+  isSiteHome,
   kindOf,
   lineOf,
   optionsOf,
@@ -116,6 +117,15 @@ test('a page off the latest release names its latest twin canonical', () => {
   assert.equal(canonicalOf(main, 'a', no), undefined);
   assert.equal(canonicalOf(main, '404', yes), undefined);
   assert.equal(canonicalOf(old, 'a', unknown), '/a/');
+});
+
+test("the site's one home is the latest release's, or a build of one tree's", () => {
+  assert.equal(isSiteHome(null, ''), true);
+  assert.equal(isSiteHome(latest, ''), true);
+  assert.equal(isSiteHome(main, ''), false);
+  assert.equal(isSiteHome(old, ''), false);
+  assert.equal(isSiteHome(null, 'a'), false);
+  assert.equal(isSiteHome(latest, 'a'), false);
 });
 
 test('the canonical link and og:url name one URL', () => {

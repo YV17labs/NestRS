@@ -94,6 +94,15 @@ export function bannerOf(lines, id, built) {
   return `<span data-line="${lines.line}">${says} Read <a rel="latest-version" href="${href}">the latest release's docs</a>.</span>`;
 }
 
+/**
+ * Whether a page is the site's one home, which carries its identity (JSON-LD):
+ * the latest release's, or a build of one tree's. A home's id is the empty
+ * string: `index.mdx` sits at the collection root.
+ */
+export function isSiteHome(lines, id) {
+  return id === '' && (!lines || lines.line === lines.latest);
+}
+
 /** The latest release's same page, for a page of another line it serves too; `undefined` keeps the page's own URL. */
 export function canonicalOf(lines, id, built) {
   if (lines.line === lines.latest || id === '404' || built(lines.latest, id) === false) return undefined;

@@ -5,7 +5,7 @@ corpus was authored across many LLM/human sessions and drifted into dialects. Re
 of it — the author, developer or agent, applies these rules; no script does. When in doubt on any
 page, apply them.
 
-On conflict about docs prose, this file wins; on conflict about code or naming, `CLAUDE.md` wins.
+On conflict about docs prose, this file wins; on conflict about code or naming, `AGENTS.md` wins.
 Where a page and the code disagree, the code wins (§F).
 
 ## The goal
@@ -154,7 +154,10 @@ Skeletons live in `docs/templates/`.
    evidence artifact appears once site-wide** — every other page links to it.
 3. **Competitor mentions.** Named competitors (NestJS, BullMQ, Socket.IO, Sidekiq, Hasura…) appear
    **only** on the landing, `why.mdx`, `whats-new.mdx`, and the comparison pages under
-   `coming-from-nestjs/`. Reference pages sell by demonstration.
+   `coming-from-nestjs/`. Reference pages sell by demonstration. Where one is named, nestrs is
+   described on its own terms: no page is set against a competitor or one of its products, and
+   `coming-from-nestjs/` maps vocabulary and reflexes with no dig at NestJS, whose community is
+   the audience we court.
 4. **Prose style charter.** Second person, present tense, active voice. Average sentence ≤ ~22
    words. **Banned words**: *blazing(ly), powerful, seamless(ly), simply, effortless(ly), easy,
    magic(al)*. **No exclamation marks in prose.** The voice is a calm senior engineer showing you

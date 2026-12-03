@@ -1,13 +1,15 @@
 ---
 paths:
+  - "AGENTS.md"
   - "CLAUDE.md"
   - ".claude/**"
 ---
 
 # Writing the rules
 
-`CLAUDE.md` is the map every session loads: the project's context, what no
-session may get wrong, and where to look. Everything else is a rule file —
+`AGENTS.md` is the map every session loads, whatever its agent — `CLAUDE.md`
+only imports it: the project's context, what no session may get wrong, and
+where to look. Everything else is a rule file —
 loaded with its `paths:`, or always when it has none (`naming.md`,
 `architecture.md`). `.claude/decisions/` is the history, never loaded.
 
@@ -18,14 +20,14 @@ loaded with its `paths:`, or always when it has none (`naming.md`,
   Rustdoc states mechanics, `.claude/decisions/` the alternatives refused — a
   rule never carries its own history, never restates code, and never names an
   item path a reader cannot open.
-- **A rule names its rung** (`CLAUDE.md`, *How a rule is held*). What a type, a
+- **A rule names its rung** (`AGENTS.md`, *How a rule is held*). What a type, a
   lint or a test holds is one pointer to the holder, never a paragraph
   explaining it again.
 - **A rule is added or changed only** when two rules disagree or the same class
   recurs in an unrelated change. A finding is fixed with its regression test,
   not with a sentence.
 - **A rule goes where it binds**: part of the tree is a zone file for those
-  paths, and `CLAUDE.md` keeps what any session would get wrong without it —
+  paths, and `AGENTS.md` keeps what any session would get wrong without it —
   commands it cannot guess, decisions specific to this project, gotchas. Moving a rule keeps it; deleting one is a decision of its
   own.
 - **Emphasis is for the security invariants.** Bold and absolutes lose their

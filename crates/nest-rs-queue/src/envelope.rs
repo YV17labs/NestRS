@@ -128,7 +128,7 @@ pub struct Envelope {
     id: JobId,
 }
 
-/// The job's id, never the payload (`CLAUDE.md`, no payload value in a line).
+/// The job's id, never the payload (`AGENTS.md`, no payload value in a line).
 impl std::fmt::Debug for Envelope {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("Envelope")

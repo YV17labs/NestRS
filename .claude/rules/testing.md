@@ -66,7 +66,7 @@ nextest prints each test's time: compare before and after.
   resolving factory and still passes its config's checks;
   **`override_dyn` / `override_value` / `override_arc`** replace a provider
   before anything is built from it, so every consumer injects the double.
-  Never the database (`CLAUDE.md`, hard "no").
+  Never the database (`AGENTS.md`, hard "no").
 - **`HeadlessApp` / `TransportHandle`** — boot with no transport, for
   lifecycle, DI and discovery assertions. A suite serving no HTTP starts from
   `HeadlessApp::builder()` and leaves `http` off, so it links no HTTP stack.

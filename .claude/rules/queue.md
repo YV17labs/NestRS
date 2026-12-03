@@ -103,7 +103,7 @@ contract (`.claude/decisions/queue-redis-streams.md`).
 
 ## Delivery is at least once
 
-`CLAUDE.md`'s hard "no" states the contract, and no rustdoc, line or page
+`AGENTS.md`'s hard "no" states the contract, and no rustdoc, line or page
 promises more; this is how the Redis backend keeps it, on Redis Streams
 (`.claude/decisions/queue-redis-streams.md`).
 
@@ -170,7 +170,7 @@ witnesses, and by review.
   a Cluster, to the primary serving its key's slot alone, which its holder
   opens afresh after a `MOVED` or a loss.
 - **TLS material beside a plaintext URL fails the boot**, since it would go
-  silently unused; verification is never an option (`CLAUDE.md`). The material
+  silently unused; verification is never an option (`AGENTS.md`). The material
   is `RedisConfig::tls`, the shared `ClientTls` (`container.md`). An encrypted
   scheme encrypts every connection its topology opens, sentinels included.
 - **Under Sentinel, every reconnection asks the sentinels again** (Valkey's

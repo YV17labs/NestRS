@@ -17,7 +17,7 @@ paths:
 
 # Observability — trace context, operation spans and lines
 
-`CLAUDE.md`, *Observability*, holds what every event obeys — its target, its
+`AGENTS.md`, *Observability*, holds what every event obeys — its target, its
 level per layer, a constant message plus fields, the error chain. This file is
 the model behind it, and the target table.
 

@@ -41,7 +41,7 @@ in the issue â€” the crate, its modules, the open questions the roadmap lists â€
 then open a draft pull request with your first commit, so the work can be seen
 while it grows.
 
-Read **[CLAUDE.md](CLAUDE.md)** before a non-trivial change: the layout, the
+Read **[AGENTS.md](AGENTS.md)** before a non-trivial change: the layout, the
 commands and the conventions. Two rules matter most:
 
 - **Reach for the macros first.** Application code stays declarative through

@@ -313,7 +313,7 @@ writes takes its op over, and a key only that op reads (`api(<op>(…))`,
 
 ## The wire row — judged where it is built
 
-Exposure is `#[expose]` (`CLAUDE.md`, hard "no"); a column a later migration
+Exposure is `#[expose]` (`AGENTS.md`, hard "no"); a column a later migration
 adds never leaks by omission, and the entity *is* the wire contract, so a
 handler returns the exposed type (`Json<User>`), never `Model`: **an `#[expose]`d
 `Model` crosses no wire**, held by rustc: `#[expose]` emits, on it and on its
@@ -477,7 +477,7 @@ work stepped outside it — an HTTP call, an S3 write — is replayed with the
 body.
 
 **The transaction bounds a retry, never a redelivery.** Delivery is at least
-once (`CLAUDE.md`, hard "no"), so a worker dying between `COMMIT` and recording
+once (`AGENTS.md`, hard "no"), so a worker dying between `COMMIT` and recording
 the outcome redelivers a job whose writes landed. The default removes the need
 for an idempotency key against the framework's retry, not against the
 backend's redelivery; `transactional = false` needs one against both.

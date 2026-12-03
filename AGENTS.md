@@ -1,11 +1,14 @@
-# CLAUDE.md — nestrs
+# AGENTS.md — nestrs
 
 NestRS is a NestJS-style framework for Rust: modules, dependency injection and
 decorators (proc macros) over hyper, sea-orm, async-graphql, rmcp and redis.
 Public repo: no machine-local paths or private references.
 
-This file is the map. The rules for a part of the tree live in
-`.claude/rules/` and load with the files they cover (`architecture.md` always);
+This file is the map every coding agent reads; `CLAUDE.md` imports it for
+Claude Code. The rules for a part of the tree live in `.claude/rules/`, each
+for the paths its `paths:` header names (`architecture.md` and `naming.md` for
+every path): Claude Code loads them with the files they cover, and any other
+agent reads the ones covering a file before editing it.
 `.claude/decisions/` holds why a design was chosen and what was refused — read
 the entry a rule cites before re-proposing what it refused.
 `.claude/upstream/` holds what a third-party library or the toolchain gets wrong
@@ -79,6 +82,15 @@ just doc    # rustdoc, private items included, warnings denied
 just ci     # every check CI runs: lint, docs and tests
 ```
 
+Cargo and `just` run in the dev container — built from `.devcontainer/` alone,
+never a local override — whose services, Linux and toolchain are CI's; it
+mounts the repository at `/workspaces/nestrs`. An agent on the host runs
+`docker exec -w <checkout> nestrs-dev-1 sh -c '<command>'`: `<checkout>` is the
+tree under test, `/workspaces/nestrs` or a worktree kept under
+`.claude/worktrees/` so the mount reaches it, and `sh -c` keeps the `PATH` a
+login shell resets. Each checkout builds into its own `target/` (`testing.md`);
+scratch goes to the container's `/tmp`, removed once read.
+
 ## How we work
 
 - A bug starts with a failing test that reproduces it; the fix covers its
@@ -90,6 +102,9 @@ just ci     # every check CI runs: lint, docs and tests
   diff. A blind spot — what the plan never designed — returns to the architect;
   the documentation is written once, after the code is clean, and reopens no
   round.
+- A claim that nestrs works with, or beats, another tool is run against the
+  real thing first — its docs prove nothing — and our side is then pinned by a
+  test.
 - **Compatibility never holds a design back.** What makes the framework
   considerably faster, safer or simpler is built whatever it breaks, and a rule
   or a decision refusing it for compatibility alone is changed with it. Such a
@@ -111,6 +126,12 @@ just ci     # every check CI runs: lint, docs and tests
 - A red check belongs to the change that turned it red: fixed at once or
   reverted. Code and a rule that drift: the code wins and the rule is fixed in
   that commit, unless the rule is a security invariant or a hard "no".
+- **The repository carries every rule.** A convention, a command or a setting
+  a contributor needs is committed — in config wherever config can hold it
+  (`.cargo/config.toml`, `.devcontainer/`, `clippy.toml`), here or in a zone
+  rule otherwise — never kept in one person's or one agent's memory: whoever
+  clones the repository, on any machine and with any agent, works under the
+  same rules.
 
 ## How a rule is held
 
@@ -156,7 +177,10 @@ A name and its path say the same thing, and a name is judged in its set.
   `ClassSerializerInterceptor`, no outbound `HttpModule`/`HttpService` (an app
   injects its own `reqwest`), no bundled `Logger` (`tracing` is the contract).
 - No renaming the umbrella (`nest-rs`, `nest-rs-*`, `nest_rs::<concern>`); the
-  `nestrs` brand (CLI, `NESTRS_*`, nestrs.dev) differs on purpose.
+  `nestrs` brand (CLI, `NESTRS_*`, nestrs.dev) differs on purpose. On
+  crates.io, `nestrs` and some `nestrs-*` names are another framework's
+  (nestcrate.dev): check which project a cited crate or page belongs to, and
+  the registry before naming a `nestrs-<word>` package.
 - No env-var name as a literal: `NESTRS_ENV_PREFIX=ACME` on the process renames
   every variable, so a name is built (`nest_rs_config::var_name`,
   `EnvPrefix::var`) and prose writes `<PREFIX>_`. `RUST_LOG` and `OTEL_*`,

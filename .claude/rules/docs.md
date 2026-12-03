@@ -13,7 +13,7 @@ paths:
 `docs/STYLE.md` is the source of truth for docs prose and structure — **read
 it before writing or editing a page**, then start from the matching skeleton
 in `docs/templates/` (T-CONCEPT, T-INDEX, T-TUTORIAL, T-RECIPE, T-SINGLE). On
-prose, `STYLE.md` wins; on code or naming, `CLAUDE.md` does. This file holds
+prose, `STYLE.md` wins; on code or naming, `AGENTS.md` does. This file holds
 only the traps a session hits before it thinks to look.
 
 ## What a page owes the code

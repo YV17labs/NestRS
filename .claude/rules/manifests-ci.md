@@ -185,7 +185,7 @@ its reason.
 A release that breaks what a program or an operator matches is a major
 (`decisions/semver.md`); `docs/src/content/docs/semver.mdx` says it to
 readers, and the two move in one change. The list decides a release's number,
-never a design: a break worth making is made when it is found (`CLAUDE.md`,
+never a design: a break worth making is made when it is found (`AGENTS.md`,
 *How we work*), and the next release is the major holding it.
 
 - **API**: every tier-1 item of a published crate — reachable through no
@@ -248,7 +248,9 @@ list.
 ## Release
 
 A release ships when the owner tags it: no cadence holds it, and no dependency's
-release candidate (`decisions/public-dependencies.md`, 2026-11-18). Every
+release candidate (`decisions/public-dependencies.md`, 2026-11-18). It ships on
+fresh lockfiles: the root's and `demo/`'s take every package's latest compatible
+version (`cargo update`) in a commit of their own, `just ci` green on it. Every
 published crate carries `LICENSE`, a link to the root's that `cargo package`
 copies into its archive, held by `just lint`; `nest-rs-openapi`, which serves
 Swagger UI, also carries its Apache-2.0 `LICENSE`, `NOTICE` and each bundle's

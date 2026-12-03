@@ -64,7 +64,7 @@ the root chooses it.
 
 **A feature that emits events declares its span target at its root** —
 `pub const TARGET: &str = "features::<feature>";` in its `mod.rs` — and every
-event names `crate::<feature>::TARGET`, never a literal (`CLAUDE.md`,
+event names `crate::<feature>::TARGET`, never a literal (`AGENTS.md`,
 *Observability*). A feature that emits nothing declares none.
 
 **The adapter shape is invariant.** One edge, one adapter folder, one

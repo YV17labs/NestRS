@@ -56,7 +56,7 @@ app-local feature.
 Splitting apps by responsibility is a goal, under two conditions: **code is
 shared through crates**, never copied — product logic lives in
 `demo/crates/features/` — and **coupling stays loose**: a self-contained token
-and a shared database, never RPC (`CLAUDE.md`, hard "no").
+and a shared database, never RPC (`AGENTS.md`, hard "no").
 
 ## Running the product
 

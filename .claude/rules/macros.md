@@ -6,7 +6,7 @@ paths:
 
 # Decorators — macros and their shared grammar
 
-Decorators are the framework's leverage (`CLAUDE.md`, *Identity*). The pair rule
+Decorators are the framework's leverage (`AGENTS.md`, *Identity*). The pair rule
 and the umbrella's front door are stated there, the expansion witness in
 `manifests-ci.md`; this file is how a decorator is written so that they hold.
 
@@ -92,7 +92,7 @@ in, so what compiles rests on the decorator alone.
 
 ## Pairs — one decorator, one item shape
 
-An edge is two decorators (`CLAUDE.md`, hard "no"). The table is closed:
+An edge is two decorators (`AGENTS.md`, hard "no"). The table is closed:
 
 | Edge | on the struct | on the impl |
 |---|---|---|
@@ -234,7 +234,7 @@ carries its `#[expect]`, on a foreign attribute alone: its keys are its owner's
 an item at once collects them in `nest_rs_codegen::Refusals`.
 An argument a decorator does not accept is a compile error naming the decorator
 and what it accepts — one shared sentence; a specific reason is added when it
-fits on one line (`CLAUDE.md`, *Families*). A value refusal opens with its site
+fits on one line (`AGENTS.md`, *Families*). A value refusal opens with its site
 (the decorator and the key or positional), because that is what a problems list
 shows without the source frame. No value is handed to `syn`'s own sentence or to
 `format_ident!`, which names neither the decorator nor the key, or panics.

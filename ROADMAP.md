@@ -124,7 +124,7 @@ to what NestRS already ships:
 
 ## 4. Not planned, and why
 
-- **An outbound `HttpModule` / `@nestjs/http-client`**: it is a hard "no" in `CLAUDE.md`. The app keeps its own `reqwest`.
+- **An outbound `HttpModule` / `@nestjs/http-client`**: it is a hard "no" in `AGENTS.md`. The app keeps its own `reqwest`.
 - **`@nestjs/drizzle`**: NestRS supports one ORM: SeaORM today, its own once item 11 ships; Drizzle is one of that
   item's references.
 - **`@nestjs/mau` (`nest deploy`) and the hosted `@nestjs/observe` dashboard**: they are SaaS. Operating an app is its
@@ -238,7 +238,7 @@ is settled before it ships, not iterated in public.
 - **What it serves**: payments, orders, anything a mobile client retries on a bad network. One `#[idempotent]` on the
   route makes a retry return the first answer instead of charging twice.
 - **Builds on**: the core pipeline (HTTP and GraphQL), and the store bindings as in item 2.
-- **Constraints**: replaying a response means storing it, and `CLAUDE.md` refuses a payload value in a stored record. The
+- **Constraints**: replaying a response means storing it, and `AGENTS.md` refuses a payload value in a stored record. The
   proposal is mandatory encryption at rest (AES-256-GCM, HKDF keys held as `Secret`s, with rotation). It needs the owner's
   yes, because it reads against a hard "no". Without it, the item ships deduplication without replay.
 
@@ -252,7 +252,7 @@ is settled before it ships, not iterated in public.
 - **Today**: `RawBody`, and a guard that can read it. No signing, no delivery and no endpoint registry.
 - **What it serves**:
   - a SaaS notifying its customers' systems, signed and retried, sent only once the change has committed;
-  - receiving Stripe or GitHub events with the signature checked in a guard, where `CLAUDE.md` puts every authentication
+  - receiving Stripe or GitHub events with the signature checked in a guard, where `AGENTS.md` puts every authentication
     decision.
 - **Constraints**:
   - delivery rides the queue;
@@ -373,7 +373,7 @@ is settled before it ships, not iterated in public.
     entity and a migration, and the demo and `nestrs g` moved in the same change;
   - a rewrite that keeps the work: every guarantee of today keeps its test, carried over first, and the rewrite is done
     when they pass;
-  - `Repo` stays the one door to the database (`CLAUDE.md`);
+  - `Repo` stays the one door to the database (`AGENTS.md`);
   - migrations take a lock, so two instances never apply the same one;
   - Postgres alone first; `architecture.md`'s "no driver trait" is amended in the change that builds the engine seam.
 - **History**: the owner said yes on 2026-12-02, and named the crates the same day.
@@ -387,7 +387,7 @@ is settled before it ships, not iterated in public.
 - **What it serves**: the most used open-source SQL server after Postgres, and the apps already running on it.
 - **Builds on**: item 11's engine seam, in `nest-rs-database`; `mysql://` and `mariadb://` pick the engine.
 - **Constraints**:
-  - supported whole (`CLAUDE.md`): MySQL standalone, replicated and in InnoDB Cluster, MariaDB standalone, replicated and
+  - supported whole (`AGENTS.md`): MySQL standalone, replicated and in InnoDB Cluster, MariaDB standalone, replicated and
     in Galera, each over verified TLS; one server of each in CI, and every other shape a dev container environment of its
     own (`one-server-per-backend.md`);
   - each guarantee gets its twin and its test: the error each server raises for a statement past its bound or a lock

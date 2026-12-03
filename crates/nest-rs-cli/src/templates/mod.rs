@@ -176,7 +176,7 @@ mod tests {
         );
     }
 
-    /// `CLAUDE.md`: a log line carries at least one field.
+    /// `AGENTS.md`: a log line carries at least one field.
     ///
     /// Matches the macro-call shape (`tracing::<level>!(target: …`), so prose
     /// mentioning `tracing::` never trips it; the next field must come before the
@@ -235,7 +235,7 @@ mod tests {
         (derives, exposed)
     }
 
-    /// `CLAUDE.md` hard "no": a `Debug` over a credential is one `?field` away
+    /// `AGENTS.md` hard "no": a `Debug` over a credential is one `?field` away
     /// from a log line, so a scaffolded struct deriving it holds a credential
     /// only as a `Secret`, whose `Debug` prints `<redacted>`.
     #[test]
@@ -272,7 +272,7 @@ mod tests {
         );
     }
 
-    /// `CLAUDE.md`: a target is a constant its owner declares, never a literal at
+    /// `AGENTS.md`: a target is a constant its owner declares, never a literal at
     /// the call site — a feature's files log on `crate::<feature>::TARGET`.
     #[test]
     fn no_scaffolded_log_spells_its_target_as_a_literal() {

@@ -161,7 +161,7 @@ tutorial, [why NestRS](https://nestrs.dev/why/), the
 capability crate.
 
 **Contributing to the framework?** This README is your entry point. For the
-layout and conventions, read [`CLAUDE.md`](CLAUDE.md) and
+layout and conventions, read [`AGENTS.md`](AGENTS.md) and
 [`CONTRIBUTING.md`](CONTRIBUTING.md).
 
 ## Contributing

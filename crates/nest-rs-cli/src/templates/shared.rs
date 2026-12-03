@@ -366,7 +366,7 @@ async fn hello_endpoint_greets() {
 /// belongs to, what a provider that is not a service is called, where a second
 /// service goes. A project without this file re-derives all of it — differently
 /// — the first time it grows, and both a human and an agent read it as license.
-/// Every rule below is the framework's own (`CLAUDE.md`, `features.md`),
+/// Every rule below is the framework's own (`AGENTS.md`, `features.md`),
 /// restated for a project that does not have those files.
 /// The title and the one paragraph both layouts open with. Split out because
 /// a fix applied to one head would otherwise ship silently one-sided — nothing

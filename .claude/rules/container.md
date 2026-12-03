@@ -9,7 +9,7 @@ paths:
 
 # The container — composition, configuration, discovery, lifecycle
 
-The DI container is internal by decision (`CLAUDE.md`, hard "no"); extend it.
+The DI container is internal by decision (`AGENTS.md`, hard "no"); extend it.
 The product-facing half — the three module shapes, the configuration ownership
 table, a `#[config]`'s namespace — is `architecture.md`. This file is the
 framework half.
@@ -326,7 +326,7 @@ arbitrates between variables or tiers.
   `nest-rs-cli`'s suite; it does not run the unclaimed report.
 - **A structured `#[config]` value is a payload**: decoded by
   `ConfigService::json`, never by a config's own `serde_json`, and redacted at
-  the `ConfigError` sink (`CLAUDE.md`, no payload value in an error).
+  the `ConfigError` sink (`AGENTS.md`, no payload value in an error).
 - **A TLS client's material is `ClientTls`**, read under its namespace's
   `TLS_CA_CERT`, `TLS_CERT` and `TLS_KEY` through a field named `tls`, the
   name every refusal gives them, so another name is refused at the read
@@ -335,7 +335,7 @@ arbitrates between variables or tiers.
   and `CLIENT_KEY`), refused under those names: the one client vocabulary lives
   beside the loader, its checks run in the consumer's one constructor, and a
   driver converts it to its library's shape rather than writing a `*Tls` of
-  its own. No switch turns verification off (`CLAUDE.md`), held by
+  its own. No switch turns verification off (`AGENTS.md`), held by
   `clippy.toml`'s disallowed methods.
 
 ## Discovery and its gate
@@ -346,7 +346,7 @@ enumeration of controllers. Where one provider owns several units sharing its
 `#[inject]` dependencies, the impl half orchestrates: the host owns the single
 `Discoverable` and each method submits its unit to link-time `inventory`.
 
-**Discovery is module-gated** (`CLAUDE.md`, hard "no"). `inventory` is link-time,
+**Discovery is module-gated** (`AGENTS.md`, hard "no"). `inventory` is link-time,
 so every transport filters its entries against `ReachableProviders`, the access
 graph's set for the running root; linked but unreachable is inert. A reader
 takes the set through `ReachableProviders::of`, and a container that carries
@@ -577,7 +577,7 @@ the queue's retry and the JWK Set's fetch.
 **An outbound client the framework
 opens follows one policy**, and is private to the crate whose protocol needs it
 (OAuth's exchange, the JWK Set, the OTLP export, storage) — never an outbound
-HTTP surface (`CLAUDE.md`, hard "no"): its TLS is `ClientTls`; it speaks
+HTTP surface (`AGENTS.md`, hard "no"): its TLS is `ClientTls`; it speaks
 `https` unless its protocol's specification lets the URL declare plaintext
 (OTLP's `http://`) or the deployment opts in (storage's `ALLOW_HTTP`), and TLS
 material beside a plaintext URL is refused; it follows no redirect, but where

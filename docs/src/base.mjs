@@ -68,18 +68,26 @@ const REFRESH = /\shttp-equiv\s*=\s*(["']?)refresh\1(?=[\s/>])/i;
 // the five XML predefines as XML spells them. Astro writes `&amp;` and `&quot;`, rehype-stringify hexadecimal ones.
 const REFERENCE = /&(?:#(?:[xX]([0-9a-fA-F]+)|([0-9]+));?|(amp|lt|gt|quot|apos);)/g;
 const NAMED = { amp: '&', lt: '<', gt: '>', quot: '"', apos: "'" };
+// HTML, "numeric character reference end state": the numbers it reads through Windows-1252, each with its code point.
+// 0x81, 0x8D, 0x8F, 0x90 and 0x9D are not in its table and keep their own.
+const WINDOWS_1252 = new Map([
+  [0x80, 0x20ac], [0x82, 0x201a], [0x83, 0x0192], [0x84, 0x201e], [0x85, 0x2026], [0x86, 0x2020], [0x87, 0x2021],
+  [0x88, 0x02c6], [0x89, 0x2030], [0x8a, 0x0160], [0x8b, 0x2039], [0x8c, 0x0152], [0x8e, 0x017d],
+  [0x91, 0x2018], [0x92, 0x2019], [0x93, 0x201c], [0x94, 0x201d], [0x95, 0x2022], [0x96, 0x2013], [0x97, 0x2014],
+  [0x98, 0x02dc], [0x99, 0x2122], [0x9a, 0x0161], [0x9b, 0x203a], [0x9c, 0x0153], [0x9e, 0x017e], [0x9f, 0x0178],
+]);
 
 /**
- * An attribute's value with those references decoded, as HTML decodes them. A number HTML does not read as its own
- * code point (0, a surrogate, U+0080 to U+009F, above U+10FFFF) is U+FFFD. Any other named reference is left as
- * written: reading one takes the HTML Standard's table of names.
+ * An attribute's value with those references decoded, as HTML decodes them. A number that is no code point (0, a
+ * surrogate, above U+10FFFF) is U+FFFD, and 0x80 to 0x9F are read through `WINDOWS_1252`. Any other named reference is
+ * left as written: reading one takes the HTML Standard's table of names.
  */
 function decoded(value) {
   return value.replace(REFERENCE, (_, hex, decimal, name) => {
     if (name) return NAMED[name];
     const point = Number.parseInt(hex ?? decimal, hex ? 16 : 10);
-    const none = point === 0 || point > 0x10ffff || (point >= 0xd800 && point <= 0xdfff) || (point >= 0x80 && point <= 0x9f);
-    return none ? '�' : String.fromCodePoint(point);
+    const none = point === 0 || point > 0x10ffff || (point >= 0xd800 && point <= 0xdfff);
+    return none ? '�' : String.fromCodePoint(WINDOWS_1252.get(point) ?? point);
   });
 }
 

@@ -561,7 +561,22 @@ test('the check reads an attribute as its serializer wrote it, character referen
     assert.deepEqual(straysOf('/main/', html, ALL), strays, html);
   }
   assert.deepEqual(straysOf('/', '<a href="/a&amp;b/"><a href="/it&#x27;s/#h">', (path) => ['a&b/', "it's/"].includes(path)), []);
-  assert.deepEqual(straysOf('/', '<a href="/a&#0;/"><a href="/a&#x80;/"><a href="/a&#xD800;/"><a href="/a&#x110000;/">', (path) => path === 'a�/'), []);
+  assert.deepEqual(straysOf('/', '<a href="/a&#0;/"><a href="/a&#xD800;/"><a href="/a&#x110000;/">', (path) => path === 'a�/'), []);
+});
+
+test('a numeric reference to 0x80 through 0x9F is read through Windows-1252, as HTML reads it', () => {
+  // HTML, "numeric character reference end state": what each number from 0x80 to 0x9F reads, in order. The five its
+  // table does not list (0x81, 0x8D, 0x8F, 0x90, 0x9D) are their own code point.
+  const READ =
+    '€\u0081‚ƒ„…†‡ˆ‰Š‹Œ\u008dŽ\u008f' +
+    '\u0090‘’“”•–—˜™š›œ\u009džŸ';
+  assert.equal(READ.length, 32);
+  const html = [...READ].map((_, i) => `<a href="/a&#x${(0x80 + i).toString(16)};/"><a href="/a&#${0x80 + i};/">`).join('');
+  const asked = [];
+  assert.deepEqual(straysOf('/', html, (path) => asked.push(path) > 0), []);
+  assert.deepEqual(asked, [...READ].flatMap((read) => [`a${read}/`, `a${read}/`]));
+  assert.deepEqual(straysOf('/', '<img src="/&#x80;.svg">', (path) => path === '€.svg'), []);
+  assert.deepEqual(straysOf('/', '<img src="/&#x9F;.svg">', (path) => path === '�.svg'), ['src="/Ÿ.svg"']);
 });
 
 test('a named reference other than the five, and a reference in a <style>, are read as written', () => {

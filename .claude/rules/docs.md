@@ -83,7 +83,7 @@ the same upgrade, and `npm ls parse5` shows the copies.
   once, and a prop it receives through untouched. The build stops on a URL
   naming no file it serves, a URL being read as the path a browser asks for
   (`pathUnder`); `rehypeBase`'s doc comment lists what is not read. A page
-  that moved is an entry of `docs/src/redirects.mjs`, never a refresh written
+  that moved is an entry of `docs/src/redirects.json`, never a refresh written
   in a page.
 - **`npm run build` is the docs' one check**, `Docs / build` on every change
   touching `docs/**`: it runs the site's unit tests first, which import parse5

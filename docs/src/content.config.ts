@@ -2,6 +2,7 @@ import { existsSync } from 'node:fs';
 import { defineCollection } from 'astro:content';
 import { docsLoader } from '@astrojs/starlight/loaders';
 import { docsSchema } from '@astrojs/starlight/schema';
+import REDIRECTS from './redirects.json';
 
 // `nestrs docs` ships every file of the folder and names a page by its file's
 // path, so the site serves a page there or refuses the build
@@ -11,6 +12,9 @@ const PAGE = /^(?:[a-z0-9-]+\/)*[a-z0-9-]+\.mdx?$/;
 // The file each id was read from. Astro's own duplicate check reads its store
 // across an await and only warns, so two files loaded together pass it.
 const served = new Map<string, string>();
+
+// astro.config.mjs holds each key to `/like/this/`.
+const redirected = new Set(Object.keys(REDIRECTS).map((from) => from.slice(1, -1) || 'index'));
 
 const route = (id: string) => (id === 'index' ? '/' : `/${id}/`);
 
@@ -39,6 +43,11 @@ function pageId({
     );
   }
   const id = entry.replace(/\.mdx?$/, '').replace(/\/index$/, '');
+  if (redirected.has(id)) {
+    throw new Error(
+      `docs page \`${entry}\` is served at \`${route(id)}\`, which \`src/redirects.json\` redirects: a route is a page or a redirect — remove the entry or move the page`,
+    );
+  }
   const other = served.get(id);
   // Under `astro dev` a renamed file leaves its old path here: only a file still on disk conflicts.
   if (other !== undefined && other !== entry && existsSync(new URL(other, base))) {

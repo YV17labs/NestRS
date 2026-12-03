@@ -157,7 +157,7 @@ jobs:
               (cd "$built/$previous" && find . -name index.html) | while read -r page; do
                 page="${page#./}"
                 [ -f "$built/$line/$page" ] \
-                  || fail "/${page%index.html} is served by $previous, and $line neither serves nor redirects it (docs/src/redirects.mjs)"
+                  || fail "/${page%index.html} is served by $previous, and $line neither serves nor redirects it (docs/src/redirects.json)"
               done
             fi
             previous="$line"

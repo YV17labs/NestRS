@@ -470,6 +470,42 @@ mod tests {
     }
 
     #[test]
+    fn a_hit_on_the_sweep_s_turn_drops_the_shard_s_elapsed_buckets() {
+        let throttler = InMemoryThrottler::new();
+        let now = Instant::now();
+        let shard = throttler.shard("newcomer");
+        shard.hits.store(SWEEP_INTERVAL, Ordering::Relaxed);
+        {
+            let mut windows = shard.windows.lock();
+            for (key, start) in [("elapsed", now - Duration::from_secs(2)), ("live", now)] {
+                windows.insert(
+                    key.to_owned(),
+                    Window {
+                        start,
+                        count: 1,
+                        window: Duration::from_secs(1),
+                        refused: false,
+                    },
+                );
+            }
+        }
+
+        assert!(
+            throttler
+                .hit("newcomer", Throttle::new(5, Duration::from_secs(30)))
+                .allowed
+        );
+
+        let windows = shard.windows.lock();
+        assert!(
+            !windows.contains_key("elapsed"),
+            "a shard far from full still drops what elapsed"
+        );
+        assert!(windows.contains_key("live"));
+        assert!(windows.contains_key("newcomer"));
+    }
+
+    #[test]
     fn a_refusal_tells_the_wait_of_the_bucket_s_own_window() {
         let throttler = InMemoryThrottler::new();
 

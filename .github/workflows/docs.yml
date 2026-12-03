@@ -139,6 +139,9 @@ jobs:
             [ "$(grep -oE '<nestrs-line-select|class="[^"]*right-group' "$home" | head -n 1)" = '<nestrs-line-select' ] \
               || fail "$line's home renders its version select inside the header group a phone hides"
             [ -d "$built/$line/pagefind" ] || fail "$line has no search index of its own"
+            branch=main
+            [ "$line" = main ] || branch="release/$line"
+            grep -q "/edit/$branch/docs/" "$home" || fail "$line's edit link does not name $branch, the branch its pages are built from"
             if [ -n "$previous" ]; then
               (cd "$built/$previous" && find . -name index.html) | while read -r page; do
                 page="${page#./}"

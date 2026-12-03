@@ -130,8 +130,8 @@ test('the check reads a tag as the rewrite does', () => {
   assert.deepEqual(straysOf('/main/', "<a href='/x/'><img src=/y.png>", ALL), ['href="/x/"', 'src="/y.png"']);
 });
 
-// The HTML Standard's attribute index: every attribute whose value is a URL, a set of URLs or image candidates.
-const URL_ATTRIBUTES = ['action', 'cite', 'data', 'formaction', 'href', 'imagesrcset', 'itemid', 'ping', 'poster', 'src', 'srcset'];
+// The HTML Standard's attribute index: every attribute whose value is a URL, a set of URLs or image candidates. Then SVG's `xlink:href`.
+const URL_ATTRIBUTES = ['action', 'cite', 'data', 'formaction', 'href', 'imagesrcset', 'itemid', 'ping', 'poster', 'src', 'srcset', 'xlink:href'];
 
 test('every URL attribute is put under the base, and is a stray when it is not', () => {
   for (const name of URL_ATTRIBUTES) {
@@ -194,6 +194,101 @@ test('rehypeBase puts the URL attributes of an element and of an MDX element und
   );
 });
 
+test('a CSS url() of a style attribute or of a <style> element is read URL by URL', () => {
+  for (const [written, served, strays] of [
+    ['<div style="background-image:url(/t.svg)">', '<div style="background-image:url(/main/t.svg)">', ['style="/t.svg"']],
+    [
+      `<div style='background:url("/t.svg") no-repeat, url( /u.png )'>`,
+      `<div style='background:url("/main/t.svg") no-repeat, url( /main/u.png )'>`,
+      ['style="/t.svg"', 'style="/u.png"'],
+    ],
+    ['<div style="background:url(&quot;/t.svg&quot;)">', '<div style="background:url(&quot;/main/t.svg&quot;)">', ['style="/t.svg"']],
+    [
+      '<style>a{background:url("/x.png")} @import url(/y.css);</style>',
+      '<style>a{background:url("/main/x.png")} @import url(/main/y.css);</style>',
+      ['style="/x.png"', 'style="/y.css"'],
+    ],
+  ]) {
+    assert.equal(rawUnder('/main/', written), served);
+    assert.equal(rawUnder('/', written), written);
+    assert.deepEqual(straysOf('/main/', written, ALL), strays);
+    assert.deepEqual(straysOf('/main/', served, ALL), []);
+  }
+  for (const html of [
+    '<div style="color:red">',
+    '<div style="background:url(https://a.b/x.png) url(data:image/png;base64,AAAA) url(x.png) url(#g)">',
+    '<button data-code="background: url(/x.png)">',
+    '<script>a = "url(/x.png)"</script>',
+    '<style>a[href="/x/"] { color: red }</style>',
+  ]) {
+    assert.equal(rawUnder('/main/', html), html, html);
+    assert.deepEqual(straysOf('/main/', html, ALL), [], html);
+  }
+});
+
+test("a refresh pragma's URL is read, and no other content", () => {
+  for (const [written, served] of [
+    ['<meta http-equiv="refresh" content="0;url=/a/">', '<meta http-equiv="refresh" content="0;url=/main/a/">'],
+    [`<meta content='5; URL="/a/"' http-equiv=refresh>`, `<meta content='5; URL="/main/a/"' http-equiv=refresh>`],
+    ['<meta http-equiv="Refresh" content="0, /a/">', '<meta http-equiv="Refresh" content="0, /main/a/">'],
+  ]) {
+    assert.equal(rawUnder('/main/', written), served);
+    assert.equal(rawUnder('/', written), written);
+    assert.deepEqual(straysOf('/main/', written, ALL), ['content="/a/"']);
+    assert.deepEqual(straysOf('/main/', served, ALL), []);
+  }
+  for (const html of [
+    '<meta http-equiv="refresh" content="30">',
+    '<meta http-equiv="refresh" content="0;url=https://a.b/">',
+    '<meta http-equiv="content-language" content="0;url=/x/">',
+    '<meta name="description" content="0;url=/x/">',
+    '<meta property="og:image:width" content="1280">',
+  ]) {
+    assert.equal(rawUnder('/main/', html), html, html);
+    assert.deepEqual(straysOf('/main/', html, ALL), [], html);
+  }
+});
+
+test('rehypeBase puts a style url() and an xlink:href of an element and of an MDX element under the base', () => {
+  const style = { type: 'mdxJsxAttributeValueExpression', value: '{ background: "url(/e.png)" }' };
+  const t = {
+    type: 'root',
+    children: [
+      { type: 'element', tagName: 'use', properties: { xLinkHref: '/i.svg#a', style: 'mask:url(/m.svg)' }, children: [] },
+      {
+        type: 'mdxJsxFlowElement',
+        name: 'use',
+        attributes: [
+          { type: 'mdxJsxAttribute', name: 'xlinkHref', value: '/i.svg#a' },
+          { type: 'mdxJsxAttribute', name: 'xlink:href', value: '/j.svg' },
+          { type: 'mdxJsxAttribute', name: 'style', value: 'background:url(/b.png)' },
+          { type: 'mdxJsxAttribute', name: 'style', value: style },
+        ],
+        children: [],
+      },
+      {
+        type: 'mdxJsxFlowElement',
+        name: 'meta',
+        attributes: [
+          { type: 'mdxJsxAttribute', name: 'http-equiv', value: 'refresh' },
+          { type: 'mdxJsxAttribute', name: 'content', value: '0;url=/x/' },
+        ],
+        children: [],
+      },
+    ],
+  };
+  rehypeBase('/main/')(t, undefined);
+  assert.deepEqual(t.children[0].properties, { xLinkHref: '/main/i.svg#a', style: 'mask:url(/main/m.svg)' });
+  assert.deepEqual(
+    t.children[1].attributes.map(({ value }) => value),
+    ['/main/i.svg#a', '/main/j.svg', 'background:url(/main/b.png)', style],
+  );
+  assert.deepEqual(
+    t.children[2].attributes.map(({ value }) => value),
+    ['refresh', '0;url=/x/'],
+  );
+});
+
 const withFrontmatter = (frontmatter) => ({ data: { astro: { frontmatter } } });
 
 test('rehypeBase puts a frontmatter prev and next link under the base', () => {
@@ -242,7 +337,6 @@ test('a link out of the base is a stray', () => {
     '<link rel="canonical" href="https://nestrs.dev/x/">',
     '<code>&lt;a href="/posts"&gt;</code>',
     `<script>const a = '<a href="/x/">';</script>`,
-    '<style>a{background:url("/x.png")}</style>',
     '<option value="/7.x/a/">',
   ]) {
     assert.deepEqual(straysOf('/main/', html, ALL), [], html);

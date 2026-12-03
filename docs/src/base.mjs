@@ -32,10 +32,19 @@ const spaced = (value, f) => value.replace(/\S+/g, (url) => f(url));
 /** Image candidates (HTML, "parse a srcset attribute"): a URL runs to the next space, its descriptor to the next comma. */
 const candidates = (value, f) =>
   value.replace(/([\s,]*)(\S*[^\s,])(,+|[^,]*)/g, (_, lead, url, rest) => lead + f(url) + rest);
+/** CSS `url()` tokens (CSS Values, `<url>`), the opening quote written as itself or as a character reference. */
+const css = (value, f) =>
+  value.replace(/(\burl\(\s*(?:["']|&(?:quot|apos|#34|#39);)?)([^"')\s&]+)/gi, (_, lead, url) => lead + f(url));
+/** A refresh pragma's URL (HTML, "shared declarative refresh steps"): after the delay and its `;` or `,`, with or without `url=`. */
+const refresh = (value, f) =>
+  value.replace(/^(\s*\d+[\d.]*\s*[;,]\s*(?:url\s*=\s*)?["']?)([^"'\s]+)/i, (_, lead, url) => lead + f(url));
+// A start tag declaring the refresh pragma: its `content` holds a URL, which no other `content` does.
+const REFRESH = /\shttp-equiv\s*=\s*(["']?)refresh\1(?=[\s/>])/i;
 
 /**
- * Every attribute the HTML Standard's attribute index gives a URL, lower case, with the grammar of its value.
- * `rehypeBase` rewrites these and `straysOf` checks these: a row added here reaches both.
+ * Every attribute a browser reads a URL from, lower case, with the grammar of its value: those the HTML Standard's
+ * attribute index gives a URL, then `style` (CSS `url()`) and SVG's `xlink:href`. A refresh pragma's `content` is read
+ * by its tag (`REFRESH`). `rehypeBase` rewrites these and `straysOf` checks these: a row added here reaches both.
  */
 const URL_ATTRIBUTES = new Map([
   ['action', one],
@@ -49,33 +58,44 @@ const URL_ATTRIBUTES = new Map([
   ['poster', one],
   ['src', one],
   ['srcset', candidates],
+  ['style', css],
+  ['xlink:href', one],
+  // hast and JSX spell it `xLinkHref`.
+  ['xlinkhref', one],
 ]);
 
-/** `value` with each URL it holds through `f` when `name` is a URL attribute, in HTML's spelling or hast's (`srcSet`); as given otherwise. */
-function attributeUrls(name, value, f) {
-  const grammar = URL_ATTRIBUTES.get(name.toLowerCase());
+/**
+ * `value` with each URL it holds through `f` when `name` is a URL attribute, in HTML's spelling or hast's (`srcSet`),
+ * or the `content` of a tag declaring the refresh pragma (`pragma`); as given otherwise.
+ */
+function attributeUrls(name, value, f, pragma = false) {
+  const key = name.toLowerCase();
+  const grammar = pragma && key === 'content' ? refresh : URL_ATTRIBUTES.get(key);
   if (!grammar) return value;
-  if (Array.isArray(value)) return value.map((item) => attributeUrls(name, item, f));
+  if (Array.isArray(value)) return value.map((item) => attributeUrls(name, item, f, pragma));
   return typeof value === 'string' ? grammar(value, f) : value;
 }
 
 /**
- * `html` with each URL its start tags hold (`URL_ATTRIBUTES`) through `f(url, name, tag)`; text, a comment and a raw
- * text element's body are left as written. `rehypeBase` rewrites and `straysOf` checks through this one reader.
+ * `html` with each URL its start tags hold (`URL_ATTRIBUTES`, a refresh pragma's `content`) and each `url()` of a
+ * `<style>` body, named `style`, through `f(url, name, tag)`; text, a comment and any other raw text element's body
+ * are left as written. `rehypeBase` rewrites and `straysOf` checks through this one reader.
  */
 function htmlUrls(html, f) {
-  const inTag = (tag) =>
-    tag.replace(ATTRIBUTE, (_, lead, name, equals, quote = '', quoted, bare) => {
-      const value = attributeUrls(name, quoted ?? bare, (url) => f(url, name.toLowerCase(), tag));
+  const inTag = (tag) => {
+    const pragma = REFRESH.test(tag);
+    return tag.replace(ATTRIBUTE, (_, lead, name, equals, quote = '', quoted, bare) => {
+      const value = attributeUrls(name, quoted ?? bare, (url) => f(url, name.toLowerCase(), tag), pragma);
       return `${lead}${name}${equals}${quote}${value}${quote}`;
     });
-  return html.replace(MARKUP, (match, open, _element, body) => {
-    if (open) return inTag(open) + body;
+  };
+  return html.replace(MARKUP, (match, open, element, body) => {
+    if (open) return inTag(open) + (element.toLowerCase() === 'style' ? css(body, (url) => f(url, 'style', open)) : body);
     return match.startsWith('<!--') ? match : inTag(match);
   });
 }
 
-/** rehype: every URL a page writes goes under `base`: a Markdown link or image, each URL attribute (`URL_ATTRIBUTES`) of an HTML element or an MDX one, and the frontmatter's links (hero actions, `prev`, `next`). */
+/** rehype: every URL a page writes goes under `base`: a Markdown link or image, each URL attribute (`URL_ATTRIBUTES`) of an HTML element or an MDX one, all `htmlUrls` reads in a `.md` page's HTML, and the frontmatter's links (hero actions, `prev`, `next`). */
 export function rehypeBase(base) {
   const under = (url) => withBase(base, url);
   const visit = (node) => {

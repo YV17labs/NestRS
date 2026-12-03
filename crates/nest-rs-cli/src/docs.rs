@@ -47,10 +47,18 @@ pub(crate) fn page(slug: &str) -> Option<Page> {
     pages().into_iter().find(|page| page.slug == slug)
 }
 
-/// The slug a link names: its fragment dropped, its slashes trimmed, the root
-/// `index`.
+/// What follows the site's own URL in a link written whole: its path, when a
+/// `/` or nothing follows the host.
+fn on_site(link: &str) -> Option<&str> {
+    let rest = link.strip_prefix(env!("CARGO_PKG_HOMEPAGE").trim_end_matches('/'))?;
+    (rest.is_empty() || rest.starts_with('/')).then_some(rest)
+}
+
+/// The slug a link names: the site's own URL and its fragment dropped, its
+/// slashes trimmed, the root `index`.
 pub(crate) fn slug_of(link: &str) -> &str {
     let path = link.split('#').next().unwrap_or_default();
+    let path = on_site(path).unwrap_or(path);
     match path.trim_matches('/') {
         "" => "index",
         slug => slug,
@@ -122,6 +130,22 @@ mod tests {
         assert_eq!(slug("cli/index.mdx"), "cli");
         assert_eq!(slug("index.mdx"), "index");
         assert_eq!(slug("404.md"), NOT_FOUND);
+    }
+
+    #[test]
+    fn a_link_written_as_the_site_s_url_names_its_page() {
+        let site = env!("CARGO_PKG_HOMEPAGE");
+        assert_eq!(
+            slug_of(&format!("{site}/configuration/env-cascade/")),
+            "configuration/env-cascade"
+        );
+        assert_eq!(slug_of(&format!("{site}/cli/#commands")), "cli");
+        assert_eq!(slug_of(site), "index");
+        assert_eq!(slug_of(&format!("{site}/")), "index");
+        assert_eq!(
+            slug_of(&format!("{site}.example/cli/")),
+            format!("{site}.example/cli")
+        );
     }
 
     #[test]

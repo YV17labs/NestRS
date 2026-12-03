@@ -119,6 +119,14 @@ fn a_page_is_named_as_a_link_names_it() {
         printed(dir.path(), &["docs", "cli/"]),
         shipped("cli/index.mdx")
     );
+    let url = format!(
+        "{}/getting-started/#prerequisites",
+        env!("CARGO_PKG_HOMEPAGE")
+    );
+    assert_eq!(
+        printed(dir.path(), &["docs", &url]),
+        shipped("getting-started.mdx")
+    );
 }
 
 #[test]

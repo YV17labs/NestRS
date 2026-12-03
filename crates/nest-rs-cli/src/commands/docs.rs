@@ -4,8 +4,8 @@
 //! With no page it lists every page, sorted by slug under a line naming the
 //! CLI's version; with one it writes that page's source to stdout byte for byte.
 //! A page is named by its path on the site, read as a link: from the first `#`
-//! dropped, its slashes trimmed, the root `index`; the site's not-found page is
-//! none. Before writing anything, the command climbs from `-p` (or the working
+//! dropped, the site's own URL dropped, its slashes trimmed, the root `index`;
+//! the site's not-found page is none. Before writing anything, the command climbs from `-p` (or the working
 //! directory) to the manifest giving `nest-rs` a version, reads the project's
 //! release line off the `Cargo.lock` resolving that requirement (off the
 //! requirement before a first build), and prints only when it is the line this

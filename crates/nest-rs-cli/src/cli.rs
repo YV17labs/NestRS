@@ -127,8 +127,8 @@ pub enum Command {
     /// CLI to install otherwise.
     #[command(verbatim_doc_comment)]
     Docs {
-        /// The page, by its path on nestrs.dev (e.g. `fundamentals/modules`); a
-        /// link copied from another page works as written.
+        /// The page, by its path on nestrs.dev (e.g. `fundamentals/modules`); a link
+        /// copied from another page, or the page's nestrs.dev URL, works as written.
         page: Option<String>,
 
         /// Project directory to inspect (default: current directory).

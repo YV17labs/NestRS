@@ -437,6 +437,39 @@ mod tests {
     }
 
     #[test]
+    fn a_new_key_meeting_a_full_shard_sweeps_the_elapsed_buckets_first() {
+        let throttler = InMemoryThrottler::new();
+        let now = Instant::now();
+        let shard = throttler.shard("newcomer");
+        // Off the sweep's turn: only a full shard may run it.
+        shard.hits.store(1, Ordering::Relaxed);
+        {
+            let mut windows = shard.windows.lock();
+            for i in 0..MAX_KEYS_PER_SHARD {
+                windows.insert(
+                    format!("elapsed{i}"),
+                    Window {
+                        start: now - Duration::from_secs(2),
+                        count: 9,
+                        window: Duration::from_secs(1),
+                        refused: true,
+                    },
+                );
+            }
+        }
+
+        assert!(
+            throttler
+                .hit("newcomer", Throttle::new(5, Duration::from_secs(30)))
+                .allowed,
+            "a refusal whose window elapsed holds no room",
+        );
+        let windows = shard.windows.lock();
+        assert_eq!(windows.len(), 1, "every elapsed bucket was swept");
+        assert!(windows.contains_key("newcomer"));
+    }
+
+    #[test]
     fn a_refusal_tells_the_wait_of_the_bucket_s_own_window() {
         let throttler = InMemoryThrottler::new();
 

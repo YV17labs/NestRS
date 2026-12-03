@@ -102,10 +102,16 @@ fn destination<'a>(redirects: &'a BTreeMap<String, String>, slug: &str) -> Optio
 /// The page `slug` names: its own, else the one the site redirects that route
 /// to.
 pub(crate) fn page(slug: &str) -> CliResult<Option<Page>> {
+    page_by(REDIRECTS, slug)
+}
+
+/// The page `slug` names under the redirect table `table`, read only when
+/// `slug` names no page.
+pub(crate) fn page_by(table: &str, slug: &str) -> CliResult<Option<Page>> {
     if let Some(page) = held(slug) {
         return Ok(Some(page));
     }
-    let redirects = redirects_of(REDIRECTS)?;
+    let redirects = redirects_of(table)?;
     Ok(destination(&redirects, slug).and_then(held))
 }
 

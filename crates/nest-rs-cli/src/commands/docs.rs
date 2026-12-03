@@ -27,7 +27,7 @@ use std::path::PathBuf;
 use crate::context::{
     FrameworkPin, framework_lock, framework_lock_releases, nearest_framework_pin,
 };
-use crate::docs::{is_upgrade_guide, page, pages, slug_of, title, upgrade_guides};
+use crate::docs::{Page, is_upgrade_guide, page, pages, slug_of, title, upgrade_guides};
 use crate::error::{CliError, CliResult};
 use crate::version::FrameworkLine;
 
@@ -47,8 +47,13 @@ pub(crate) fn run(opts: DocsOptions) -> CliResult<()> {
     if let Some(pin) = nearest_framework_pin(&super::resolve_start(opts.path))?
         && let Some((file, project)) = project_line(pin, cli)?
     {
-        let guide = matches!(&asked, Some((_, Some(held))) if is_upgrade_guide(&held.slug));
-        gate(cli, project, file, guide, upgrade_guides)?;
+        gate(
+            cli,
+            project,
+            file,
+            asks_an_upgrade_guide(asked.as_ref()),
+            upgrade_guides,
+        )?;
     }
 
     match asked {
@@ -61,6 +66,12 @@ pub(crate) fn run(opts: DocsOptions) -> CliResult<()> {
             emit(std::io::stdout().lock(), &page.source)
         }
     }
+}
+
+/// Whether the page asked for is an upgrade guide: decided on the page held, a
+/// redirect's destination, never on the route the argument named.
+fn asks_an_upgrade_guide(asked: Option<&(&str, Option<Page>)>) -> bool {
+    matches!(asked, Some((_, Some(held))) if is_upgrade_guide(&held.slug))
 }
 
 /// The project's release line and the file it was read from: the lock's where
@@ -172,6 +183,7 @@ fn emit(mut out: impl Write, bytes: &[u8]) -> CliResult<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::docs::page_by;
 
     /// A stdout refusing every write with `kind`.
     struct Refusing(ErrorKind);
@@ -285,6 +297,22 @@ mod tests {
             gate(line("9.4"), line("9.3"), lock(), false, Vec::new),
             Err(CliError::DocsOfAnotherLine { .. })
         ));
+    }
+
+    #[test]
+    fn an_upgrade_guide_is_the_page_held_never_the_route_asked() {
+        let table = r#"{"/upgrading-old/": "/whats-new/", "/migrating/": "/upgrading/"}"#;
+        let ask = |link: &'static str| {
+            let slug = slug_of(link);
+            (slug, page_by(table, slug).unwrap())
+        };
+
+        assert!(asks_an_upgrade_guide(Some(&ask("/migrating/"))));
+        assert!(asks_an_upgrade_guide(Some(&ask("upgrading"))));
+        assert!(!asks_an_upgrade_guide(Some(&ask("/upgrading-old/"))));
+        assert!(!asks_an_upgrade_guide(Some(&ask("upgrading-nope"))));
+        assert!(!asks_an_upgrade_guide(Some(&ask("whats-new"))));
+        assert!(!asks_an_upgrade_guide(None));
     }
 
     fn guides() -> Vec<String> {

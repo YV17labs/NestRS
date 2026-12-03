@@ -116,6 +116,15 @@ pub(crate) fn is_upgrade_guide(slug: &str) -> bool {
         .is_some_and(|rest| rest.is_empty() || rest.starts_with('-'))
 }
 
+/// The upgrade guides this CLI holds, by slug, sorted.
+pub(crate) fn upgrade_guides() -> Vec<String> {
+    pages()
+        .into_iter()
+        .map(|page| page.slug)
+        .filter(|slug| is_upgrade_guide(slug))
+        .collect()
+}
+
 /// What follows the site's own URL in a link written whole, with its scheme or
 /// without: its path, when a `/` or nothing follows the host.
 fn on_site(link: &str) -> Option<&str> {

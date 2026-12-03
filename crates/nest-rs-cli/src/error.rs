@@ -57,29 +57,35 @@ pub enum CliError {
     #[error("feature `{name}` not found — create it first with `nestrs g feature {name}`")]
     FeatureNotFound { name: String },
 
-    /// `nestrs docs` in a project on a release line other than this CLI's.
+    /// `nestrs docs` in a project on a release line other than this CLI's; on a
+    /// line below this CLI's it names the upgrade guides that print all the same.
     #[error(
-        "this CLI ships the docs of nest-rs {cli}, and the project is on nest-rs {project} (`{}`): install that line's CLI with `cargo install --locked {} --version '~{project}'`",
+        "this CLI ships the docs of nest-rs {cli}, and the project is on nest-rs {project} (`{}`): install that line's CLI with `cargo install --locked {} --version '~{project}'`{}",
         file.display(),
-        env!("CARGO_PKG_NAME")
+        env!("CARGO_PKG_NAME"),
+        upgrade_guides_clause(guides)
     )]
     DocsOfAnotherLine {
         cli: String,
         project: String,
         file: PathBuf,
+        guides: Vec<String>,
     },
 
     /// `nestrs docs` in a project on a line whose CLI was published without the
-    /// command.
+    /// command; on a line below this CLI's it names the upgrade guides that
+    /// print all the same.
     #[error(
-        "this CLI ships the docs of nest-rs {cli}, and the project is on nest-rs {project} (`{}`): no CLI ships that line's docs — `nestrs docs` joined the published CLI after nest-rs {}",
+        "this CLI ships the docs of nest-rs {cli}, and the project is on nest-rs {project} (`{}`): no CLI ships that line's docs — `nestrs docs` joined the published CLI after nest-rs {}{}",
         file.display(),
-        crate::version::FrameworkLine::LAST_WITHOUT_DOCS
+        crate::version::FrameworkLine::LAST_WITHOUT_DOCS,
+        upgrade_guides_clause(guides)
     )]
     DocsOfALineShippingNone {
         cli: String,
         project: String,
         file: PathBuf,
+        guides: Vec<String>,
     },
 
     /// `nestrs docs` in a project whose `nest-rs` requirement names no one line
@@ -299,6 +305,22 @@ pub(crate) fn read_if_exists(path: &Path) -> CliResult<Option<String>> {
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
         Err(e) => Err(CliError::file(FileAction::Read, path)(e)),
     }
+}
+
+/// How a refusal by the line goes on where upgrade guides print all the same:
+/// each guide as the command printing it. Empty for none.
+fn upgrade_guides_clause(guides: &[String]) -> String {
+    if guides.is_empty() {
+        return String::new();
+    }
+    let commands: Vec<String> = guides
+        .iter()
+        .map(|guide| format!("`nestrs docs {guide}`"))
+        .collect();
+    format!(
+        "; this CLI's upgrade guides print all the same: {}",
+        commands.join(", ")
+    )
 }
 
 /// Where `content` stopped parsing and why, by line and column as a compiler

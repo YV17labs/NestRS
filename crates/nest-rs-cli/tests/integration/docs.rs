@@ -270,6 +270,11 @@ fn an_upgrade_guide_prints_in_a_project_on_an_earlier_line() {
     ] {
         let stderr = refused(&app, args);
         assert!(stderr.contains("is on nest-rs 6.1"), "{stderr}");
+        assert!(
+            stderr.contains("; this CLI's upgrade guides print all the same: "),
+            "{stderr}"
+        );
+        assert!(stderr.contains("`nestrs docs upgrading`"), "{stderr}");
     }
 }
 

@@ -26,7 +26,7 @@ use std::path::PathBuf;
 use crate::context::{
     FrameworkPin, framework_lock, framework_lock_releases, nearest_framework_pin,
 };
-use crate::docs::{is_upgrade_guide, page, pages, slug_of, title};
+use crate::docs::{is_upgrade_guide, page, pages, slug_of, title, upgrade_guides};
 use crate::error::{CliError, CliResult};
 use crate::version::FrameworkLine;
 
@@ -47,7 +47,7 @@ pub(crate) fn run(opts: DocsOptions) -> CliResult<()> {
         && let Some((file, project)) = project_line(pin, cli)?
     {
         let guide = matches!(&asked, Some((_, Some(held))) if is_upgrade_guide(&held.slug));
-        gate(cli, project, file, guide)?;
+        gate(cli, project, file, guide, upgrade_guides)?;
     }
 
     match asked {
@@ -111,21 +111,31 @@ fn project_line(
 /// upgrade guide on a line below it, the project that guide is written for; a
 /// line published without the command has no CLI to name, and any other is
 /// refused by the CLI to install.
-fn gate(cli: FrameworkLine, project: FrameworkLine, file: PathBuf, guide: bool) -> CliResult<()> {
+fn gate(
+    cli: FrameworkLine,
+    project: FrameworkLine,
+    file: PathBuf,
+    guide: bool,
+    guides: impl FnOnce() -> Vec<String>,
+) -> CliResult<()> {
     if project == cli || (guide && project < cli) {
         return Ok(());
     }
+    // A guide moves a project up: on a line above this CLI's, none is its own.
+    let guides = if project < cli { guides() } else { Vec::new() };
     if project <= FrameworkLine::LAST_WITHOUT_DOCS {
         return Err(CliError::DocsOfALineShippingNone {
             cli: cli.to_string(),
             project: project.to_string(),
             file,
+            guides,
         });
     }
     Err(CliError::DocsOfAnotherLine {
         cli: cli.to_string(),
         project: project.to_string(),
         file,
+        guides,
     })
 }
 
@@ -185,7 +195,7 @@ mod tests {
 
     #[test]
     fn a_line_published_before_the_command_has_no_cli_to_install() {
-        let error = gate(line("9.4"), line("7.0"), lock(), false).unwrap_err();
+        let error = gate(line("9.4"), line("7.0"), lock(), false, Vec::new).unwrap_err();
         assert_eq!(
             error.to_string(),
             "this CLI ships the docs of nest-rs 9.4, and the project is on nest-rs 7.0 \
@@ -193,7 +203,7 @@ mod tests {
              published CLI after nest-rs 7.0"
         );
 
-        let error = gate(line("9.4"), line("6.1"), lock(), false).unwrap_err();
+        let error = gate(line("9.4"), line("6.1"), lock(), false, Vec::new).unwrap_err();
         assert!(
             matches!(error, CliError::DocsOfALineShippingNone { .. }),
             "{error}"
@@ -203,7 +213,7 @@ mod tests {
     #[test]
     fn another_line_shipping_the_command_is_refused_by_its_cli() {
         for project in ["7.1", "9.3", "9.5", "10.0"] {
-            let error = gate(line("9.4"), line(project), lock(), false).unwrap_err();
+            let error = gate(line("9.4"), line(project), lock(), false, Vec::new).unwrap_err();
             assert_eq!(
                 error.to_string(),
                 format!(
@@ -249,31 +259,75 @@ mod tests {
 
     #[test]
     fn the_cli_s_own_line_prints() {
-        assert!(gate(line("9.4"), line("9.4"), lock(), false).is_ok());
-        assert!(gate(line("7.0"), line("7.0"), lock(), false).is_ok());
+        assert!(gate(line("9.4"), line("9.4"), lock(), false, Vec::new).is_ok());
+        assert!(gate(line("7.0"), line("7.0"), lock(), false, Vec::new).is_ok());
     }
 
     #[test]
     fn an_upgrade_guide_prints_on_a_line_below_the_cli_s_and_on_none_above() {
         for project in ["9.3", "8.0", "7.0", "6.1"] {
             assert!(
-                gate(line("9.4"), line(project), lock(), true).is_ok(),
+                gate(line("9.4"), line(project), lock(), true, Vec::new).is_ok(),
                 "{project}"
             );
         }
         for project in ["9.5", "10.0"] {
             assert!(
                 matches!(
-                    gate(line("9.4"), line(project), lock(), true),
+                    gate(line("9.4"), line(project), lock(), true, Vec::new),
                     Err(CliError::DocsOfAnotherLine { .. })
                 ),
                 "{project}"
             );
         }
         assert!(matches!(
-            gate(line("9.4"), line("9.3"), lock(), false),
+            gate(line("9.4"), line("9.3"), lock(), false, Vec::new),
             Err(CliError::DocsOfAnotherLine { .. })
         ));
+    }
+
+    fn guides() -> Vec<String> {
+        vec!["upgrading".to_owned(), "upgrading-unreleased".to_owned()]
+    }
+
+    #[test]
+    fn a_refusal_on_a_line_below_names_the_upgrade_guides_that_print() {
+        let error = gate(line("9.4"), line("9.3"), lock(), false, guides).unwrap_err();
+        assert_eq!(
+            error.to_string(),
+            "this CLI ships the docs of nest-rs 9.4, and the project is on nest-rs 9.3 \
+             (`/p/Cargo.lock`): install that line's CLI with `cargo install --locked \
+             nest-rs-cli --version '~9.3'`; this CLI's upgrade guides print all the same: \
+             `nestrs docs upgrading`, `nestrs docs upgrading-unreleased`"
+        );
+
+        let error = gate(line("9.4"), line("7.0"), lock(), false, guides).unwrap_err();
+        assert_eq!(
+            error.to_string(),
+            "this CLI ships the docs of nest-rs 9.4, and the project is on nest-rs 7.0 \
+             (`/p/Cargo.lock`): no CLI ships that line's docs — `nestrs docs` joined the \
+             published CLI after nest-rs 7.0; this CLI's upgrade guides print all the same: \
+             `nestrs docs upgrading`, `nestrs docs upgrading-unreleased`"
+        );
+    }
+
+    #[test]
+    fn a_refusal_on_a_line_above_names_no_upgrade_guide() {
+        for project in ["9.5", "10.0"] {
+            let error = gate(line("9.4"), line(project), lock(), false, guides).unwrap_err();
+            let text = error.to_string();
+            assert!(
+                text.ends_with(&format!("--version '~{project}'`")),
+                "{text}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_cli_holding_no_upgrade_guide_ends_its_refusal_as_before() {
+        let error = gate(line("9.4"), line("9.3"), lock(), false, Vec::new).unwrap_err();
+        let text = error.to_string();
+        assert!(text.ends_with("--version '~9.3'`"), "{text}");
     }
 
     #[test]

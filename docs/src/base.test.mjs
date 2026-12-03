@@ -276,6 +276,19 @@ test('a url() holding a CSS escape is left as written, and is no stray', () => {
   }
 });
 
+test('a CSS string outside url(), an SVG presentation attribute, srcdoc and an obsolete attribute are no URL', () => {
+  for (const html of [
+    '<style>@import "/x.css"; a{background:image-set("/x.png" 1x)}</style>',
+    `<div style='background:image-set("/x.png" 1x); content:"/x/"'>`,
+    '<svg><rect fill="url(/p.svg#g)" stroke="url(/q.svg#g)" clip-path="url(/c.svg#c)" mask="url(/m.svg#m)"/></svg>',
+    `<iframe srcdoc="<a href='/x/'>"></iframe><iframe srcdoc="/x/ is text"></iframe>`,
+    '<body background="/b.png"><img longdesc="/d.html">',
+  ]) {
+    assert.equal(rawUnder('/main/', html), html, html);
+    assert.deepEqual(straysOf('/main/', html, () => false), [], html);
+  }
+});
+
 test("a refresh pragma's URL is read, and no other content", () => {
   for (const [written, served] of [
     ['<meta http-equiv="refresh" content="0;url=/a/">', '<meta http-equiv="refresh" content="0;url=/main/a/">'],

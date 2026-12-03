@@ -127,6 +127,70 @@ test('the check reads a tag as the rewrite does', () => {
   assert.deepEqual(straysOf('/main/', "<a href='/x/'><img src=/y.png>"), ['href="/x/"', 'src="/y.png"']);
 });
 
+// The HTML Standard's attribute index: every attribute whose value is a URL, a set of URLs or image candidates.
+const URL_ATTRIBUTES = ['action', 'cite', 'data', 'formaction', 'href', 'imagesrcset', 'itemid', 'ping', 'poster', 'src', 'srcset'];
+
+test('every URL attribute is put under the base, and is a stray when it is not', () => {
+  for (const name of URL_ATTRIBUTES) {
+    const html = `<x ${name}="/u">`;
+    assert.deepEqual(straysOf('/main/', html), [`${name}="/u"`]);
+    assert.equal(rawUnder('/main/', html), `<x ${name}="/main/u">`);
+    assert.equal(rawUnder('/', html), html);
+  }
+  const other = '<option value="/7.x/a/"><a data-href="/x/" constructor="/y/" title="/z/">';
+  assert.deepEqual(straysOf('/main/', other), []);
+  assert.equal(rawUnder('/main/', other), other);
+});
+
+test('an attribute holding several URLs is read URL by URL', () => {
+  for (const [written, served] of [
+    ['<img srcset="/a.png 1x, /b.png 2x">', '<img srcset="/main/a.png 1x, /main/b.png 2x">'],
+    ['<img srcset="/a.png 1x,/b.png 2x">', '<img srcset="/main/a.png 1x,/main/b.png 2x">'],
+    ['<img srcset="/a.png, /b.png">', '<img srcset="/main/a.png, /main/b.png">'],
+    ['<img srcset="/a,b.png 480w, https://x.y/c.png 800w, d.png">', '<img srcset="/main/a,b.png 480w, https://x.y/c.png 800w, d.png">'],
+    ['<link imagesrcset="/a.png 1x">', '<link imagesrcset="/main/a.png 1x">'],
+    ['<a ping="/p /q https://x.y/r">', '<a ping="/main/p /main/q https://x.y/r">'],
+    ['<a href=" /x/ ">', '<a href=" /main/x/ ">'],
+  ]) {
+    assert.equal(rawUnder('/main/', written), served);
+    assert.equal(rawUnder('/', written), written);
+  }
+  assert.deepEqual(straysOf('/main/', '<img srcset="/main/a.png 1x, /b.png 2x"><a ping="/main/p /q" href=" /x/ ">'), [
+    'srcset="/b.png"',
+    'ping="/q"',
+    'href="/x/"',
+  ]);
+});
+
+test('rehypeBase puts the URL attributes of an element and of an MDX element under the base', () => {
+  const expression = { type: 'mdxJsxAttributeValueExpression', value: 'hero' };
+  const t = {
+    type: 'root',
+    children: [
+      { type: 'element', tagName: 'img', properties: { src: '/t.svg', srcSet: '/a.png 1x, /b.png 2x', alt: '/t', className: ['/c'] }, children: [] },
+      { type: 'element', tagName: 'a', properties: { href: '/x/', ping: ['/p', 'https://x.y/'] }, children: [] },
+      {
+        type: 'mdxJsxFlowElement',
+        name: 'video',
+        attributes: [
+          { type: 'mdxJsxAttribute', name: 'poster', value: '/p.png' },
+          { type: 'mdxJsxAttribute', name: 'src', value: expression },
+          { type: 'mdxJsxAttribute', name: 'controls', value: null },
+          { type: 'mdxJsxAttribute', name: 'title', value: '/t' },
+        ],
+        children: [],
+      },
+    ],
+  };
+  rehypeBase('/main/')(t, undefined);
+  assert.deepEqual(t.children[0].properties, { src: '/main/t.svg', srcSet: '/main/a.png 1x, /main/b.png 2x', alt: '/t', className: ['/c'] });
+  assert.deepEqual(t.children[1].properties, { href: '/main/x/', ping: ['/main/p', 'https://x.y/'] });
+  assert.deepEqual(
+    t.children[2].attributes.map(({ value }) => value),
+    ['/main/p.png', expression, null, '/t'],
+  );
+});
+
 const withFrontmatter = (frontmatter) => ({ data: { astro: { frontmatter } } });
 
 test('rehypeBase puts a frontmatter prev and next link under the base', () => {
@@ -202,6 +266,24 @@ test('a build stops on a stray link, naming its file', () => {
     });
     writeFileSync(join(dir, 'a', 'index.html'), '<a href="/main/x/">');
     assert.doesNotThrow(done);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('a stopped build says who puts a URL under the base', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'nestrs-base-'));
+  try {
+    writeFileSync(join(dir, 'index.html'), '<video poster="/p.png"></video>');
+    assert.throws(
+      () => linksUnderBase('/main/').hooks['astro:build:done']({ dir: pathToFileURL(dir + '/') }),
+      (error) => {
+        assert.match(error.message, /index\.html: poster="\/p\.png"/);
+        assert.match(error.message, /`rehypeBase` puts a page's body, hero actions, `prev` and `next` under it/);
+        assert.match(error.message, /a component, the config, another frontmatter field\) passes it through `withBase`/);
+        return true;
+      },
+    );
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }

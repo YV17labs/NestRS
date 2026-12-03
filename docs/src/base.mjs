@@ -25,39 +25,73 @@ const MARKUP =
   /<!--[^]*?-->|(<(script|style|textarea|title)(?=[\s/>])(?:[^>"']|"[^"]*"|'[^']*')*>)([^]*?<\/\2\s*>)|<[a-z][^\s>]*(?:[^>"']|"[^"]*"|'[^']*')*>/gi;
 // One attribute of a start tag, its value double-quoted, single-quoted or bare.
 const ATTRIBUTE = /(\s+)([^\s"'<>/=]+)(\s*=\s*)(?:(["'])([^]*?)\4|([^\s"'=<>`]+))/g;
-const URL_ATTRIBUTES = new Set(['href', 'src']);
+/** A URL, potentially surrounded by spaces. */
+const one = (value, f) => value.replace(/\S+/, (url) => f(url));
+/** Space-separated URLs. */
+const spaced = (value, f) => value.replace(/\S+/g, (url) => f(url));
+/** Image candidates (HTML, "parse a srcset attribute"): a URL runs to the next space, its descriptor to the next comma. */
+const candidates = (value, f) =>
+  value.replace(/([\s,]*)(\S*[^\s,])(,+|[^,]*)/g, (_, lead, url, rest) => lead + f(url) + rest);
 
 /**
- * `html` with each `href` and `src` its start tags hold through `f(url, name, tag)`; text, a comment and a raw
+ * Every attribute the HTML Standard's attribute index gives a URL, lower case, with the grammar of its value.
+ * `rehypeBase` rewrites these and `straysOf` checks these: a row added here reaches both.
+ */
+const URL_ATTRIBUTES = new Map([
+  ['action', one],
+  ['cite', one],
+  ['data', one],
+  ['formaction', one],
+  ['href', one],
+  ['imagesrcset', candidates],
+  ['itemid', one],
+  ['ping', spaced],
+  ['poster', one],
+  ['src', one],
+  ['srcset', candidates],
+]);
+
+/** `value` with each URL it holds through `f` when `name` is a URL attribute, in HTML's spelling or hast's (`srcSet`); as given otherwise. */
+function attributeUrls(name, value, f) {
+  const grammar = URL_ATTRIBUTES.get(name.toLowerCase());
+  if (!grammar) return value;
+  if (Array.isArray(value)) return value.map((item) => attributeUrls(name, item, f));
+  return typeof value === 'string' ? grammar(value, f) : value;
+}
+
+/**
+ * `html` with each URL its start tags hold (`URL_ATTRIBUTES`) through `f(url, name, tag)`; text, a comment and a raw
  * text element's body are left as written. `rehypeBase` rewrites and `straysOf` checks through this one reader.
  */
 function htmlUrls(html, f) {
   const inTag = (tag) =>
-    tag.replace(ATTRIBUTE, (attribute, lead, name, equals, quote = '', quoted, bare) =>
-      URL_ATTRIBUTES.has(name.toLowerCase())
-        ? `${lead}${name}${equals}${quote}${f(quoted ?? bare, name.toLowerCase(), tag)}${quote}`
-        : attribute,
-    );
+    tag.replace(ATTRIBUTE, (_, lead, name, equals, quote = '', quoted, bare) => {
+      const value = attributeUrls(name, quoted ?? bare, (url) => f(url, name.toLowerCase(), tag));
+      return `${lead}${name}${equals}${quote}${value}${quote}`;
+    });
   return html.replace(MARKUP, (match, open, _element, body) => {
     if (open) return inTag(open) + body;
     return match.startsWith('<!--') ? match : inTag(match);
   });
 }
 
-/** rehype: a Markdown link, an element's `href` and the frontmatter's links (hero actions, `prev`, `next`) go under `base`. */
+/** rehype: every URL a page writes goes under `base`: a Markdown link or image, each URL attribute (`URL_ATTRIBUTES`) of an HTML element or an MDX one, and the frontmatter's links (hero actions, `prev`, `next`). */
 export function rehypeBase(base) {
+  const under = (url) => withBase(base, url);
   const visit = (node) => {
-    if (node.type === 'element' && typeof node.properties?.href === 'string') {
-      node.properties.href = withBase(base, node.properties.href);
+    if (node.type === 'element' && node.properties) {
+      for (const name of Object.keys(node.properties)) {
+        node.properties[name] = attributeUrls(name, node.properties[name], under);
+      }
     }
     // A `.md` page's HTML is still text here: @astrojs/markdown-remark runs rehype-raw after the site's plugins.
     if (node.type === 'raw') {
-      node.value = htmlUrls(node.value, (url, name) => (name === 'href' ? withBase(base, url) : url));
+      node.value = htmlUrls(node.value, under);
     }
     if (node.type === 'mdxJsxFlowElement' || node.type === 'mdxJsxTextElement') {
       for (const attribute of node.attributes ?? []) {
-        if (attribute.type === 'mdxJsxAttribute' && attribute.name === 'href') {
-          attribute.value = withBase(base, attribute.value);
+        if (attribute.type === 'mdxJsxAttribute') {
+          attribute.value = attributeUrls(attribute.name, attribute.value, under);
         }
       }
     }
@@ -88,9 +122,8 @@ export function paginationUnder(base, pagination, data) {
 const OPENING = /\srel="[^"]*\blatest-version\b/;
 
 /**
- * The root-absolute `href`s and `src`s a built page holds outside `base`: each
- * reads another line. The one opening is a link that says so,
- * `rel="latest-version"` (RFC 5829), which the banner writes (`lines.mjs`).
+ * The root-absolute URLs a built page's attributes (`URL_ATTRIBUTES`) hold outside `base`: each reads another line.
+ * The one opening is a link that says so, `rel="latest-version"` (RFC 5829), which the banner writes (`lines.mjs`).
  */
 export function straysOf(base, html) {
   const strays = [];
@@ -113,7 +146,7 @@ export function linksUnderBase(base) {
           .flatMap((file) => straysOf(base, readFileSync(join(root, file), 'utf8')).map((stray) => `${file}: ${stray}`));
         if (strays.length > 0) {
           throw new Error(
-            `${strays.length} link(s) leave \`${base}\`, the path this build is served under; write each through \`withBase\` (docs/src/base.mjs):\n${strays.join('\n')}`,
+            `${strays.length} URL(s) leave \`${base}\`, the path this build is served under. \`rehypeBase\` puts a page's body, hero actions, \`prev\` and \`next\` under it; whatever else wrote one (a component, the config, another frontmatter field) passes it through \`withBase\` (docs/src/base.mjs):\n${strays.join('\n')}`,
           );
         }
       },

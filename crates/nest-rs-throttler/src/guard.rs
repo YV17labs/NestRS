@@ -7,7 +7,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 use anyhow::Context as _;
-use nest_rs_core::__private::{retry_after_secs, shorten};
+use nest_rs_core::__private::{host_type_name, retry_after_secs, shorten};
 use nest_rs_core::{
     Edge, Handler, Layer, ServedAddress, Unanswered, UnitContext, UnitView, async_trait,
     injectable, within,
@@ -36,16 +36,16 @@ mod transport {
 /// comes last: no caller reads as another unit's.
 const KEY_SEPARATOR: char = '\u{1f}';
 
-/// Room for a route's key without growing.
-const KEY_CAPACITY: usize = 128;
+/// Room for a unit's key without growing: its host is a type's path.
+const KEY_CAPACITY: usize = 192;
 
 /// The sentence a throttled caller reads, whichever edge refused it.
 const RATE_LIMITED_MESSAGE: &str = "Too Many Requests";
 
 /// The key of the bucket counting `caller` at the unit `handler` declares on
-/// `edge`: the unit as its `mounted` line names it — `host`, `method`, then the
-/// coordinates `served` states, or the address the site declares where its
-/// view states none — then the caller.
+/// `edge`: the unit as its `mounted` line names it, its host by its type —
+/// `host`, `method`, then the coordinates `served` states, or the address the
+/// site declares where its view states none — then the caller.
 fn bucket_key(
     edge: &str,
     handler: &Handler,
@@ -55,10 +55,11 @@ fn bucket_key(
     let declared = served.is_none().then(|| handler.address());
     let served = served.unwrap_or_default();
     // Each coordinate a site declares; one `ServedAddress` gains is added here, or two units
-    // share a bucket. Never `kind`: a field's operation type is the caller's document's.
+    // share a bucket. The host is its type, never the ident a line says: a feature's host and
+    // an app's share one. Never `kind`: a field's operation type is the caller's document's.
     let unit = [
         Some(edge),
-        Some(handler.host_name()),
+        Some(host_type_name(handler)),
         Some(handler.method()),
         served.verb,
         served.path,
@@ -589,6 +590,39 @@ mod tests {
         meta: MetaLevels::default,
     });
 
+    /// A feature's host and an app's, which the naming law gives one ident.
+    mod feature {
+        pub(super) struct Posts;
+    }
+
+    mod app {
+        pub(super) struct Posts;
+    }
+
+    /// The root field `post`, from the method `post` of the feature's `Posts`.
+    static FEATURE_POST: Handler = declare_handler(HandlerDeclaration {
+        unit: nest_rs_graphql::unit::FIELD,
+        host: std::any::TypeId::of::<feature::Posts>(),
+        host_name: "Posts",
+        host_type_name: std::any::type_name::<feature::Posts>,
+        method: "post",
+        address: "post",
+        posture: nest_rs_core::Posture::Public,
+        meta: MetaLevels::default,
+    });
+
+    /// The root field `post` of another root, from the method `post` of the app's `Posts`.
+    static APP_POST: Handler = declare_handler(HandlerDeclaration {
+        unit: nest_rs_graphql::unit::FIELD,
+        host: std::any::TypeId::of::<app::Posts>(),
+        host_name: "Posts",
+        host_type_name: std::any::type_name::<app::Posts>,
+        method: "post",
+        address: "post",
+        posture: nest_rs_core::Posture::Public,
+        meta: MetaLevels::default,
+    });
+
     /// A self-mount at `/files`, which dispatches to no Rust method.
     static MOUNT: Handler = declare_handler(HandlerDeclaration {
         unit: nest_rs_http::unit::REQUEST,
@@ -624,6 +658,11 @@ mod tests {
             .check(&mut cx)
             .await
             .unwrap_or_else(|denial| panic!("a hit under the limit is allowed: {denial:?}"));
+    }
+
+    /// `Routes` as a key names it.
+    fn routes() -> &'static str {
+        std::any::type_name::<Routes>()
     }
 
     /// A key of `parts`, joined as the guard joins them.
@@ -679,7 +718,7 @@ mod tests {
             [
                 key([
                     "graphql",
-                    "Routes",
+                    routes(),
                     "tick",
                     "",
                     "",
@@ -694,7 +733,7 @@ mod tests {
                 ]),
                 key([
                     "mcp",
-                    "Routes",
+                    routes(),
                     "tick",
                     "",
                     "/mcp",
@@ -708,11 +747,23 @@ mod tests {
                     ""
                 ]),
                 key([
-                    "graphql", "Routes", "tick", "", "", "tick", "", "", "", "", "", "actor", "ada"
+                    "graphql",
+                    routes(),
+                    "tick",
+                    "",
+                    "",
+                    "tick",
+                    "",
+                    "",
+                    "",
+                    "",
+                    "",
+                    "actor",
+                    "ada"
                 ]),
                 key([
                     "graphql",
-                    "Routes",
+                    routes(),
                     "tick",
                     "",
                     "",
@@ -729,7 +780,7 @@ mod tests {
         );
         let prefix = key([
             "ws",
-            "Routes",
+            routes(),
             "tick",
             "",
             "/chat",
@@ -833,6 +884,29 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn two_hosts_of_one_ident_never_share_a_bucket() {
+        let (store, guard) = recorded();
+
+        check_unit(
+            &guard,
+            &FEATURE_POST,
+            Some(ServedAddress::field("query", "post")),
+            None,
+        )
+        .await;
+        check_unit(
+            &guard,
+            &APP_POST,
+            Some(ServedAddress::field("subscription", "post")),
+            None,
+        )
+        .await;
+
+        let keys = store.0.lock();
+        assert_ne!(keys[0], keys[1], "{keys:?}");
+    }
+
+    #[tokio::test]
     async fn a_field_is_one_bucket_whatever_operation_resolves_it() {
         let (store, guard) = recorded();
 
@@ -891,7 +965,7 @@ mod tests {
 
         let login = key([
             "http",
-            "Routes",
+            routes(),
             "login",
             "GET",
             "",
@@ -906,7 +980,7 @@ mod tests {
         ]);
         let mount = key([
             "http",
-            "Routes",
+            routes(),
             "",
             "",
             "",

@@ -749,6 +749,54 @@ mod graphql {
     )]
     struct BellGraphqlModule;
 
+    /// A feature's resolver and an app's, which the naming law gives one ident, each
+    /// serving `post` from a method of that name under another root.
+    mod feature {
+        use nest_rs_graphql::async_graphql::Result as GraphqlResult;
+        use nest_rs_graphql::{operations, resolver};
+        use nest_rs_throttler::{Throttle, ThrottlerGuard};
+
+        #[resolver]
+        #[use_guards(ThrottlerGuard)]
+        pub(super) struct PostsResolver;
+
+        #[operations]
+        impl PostsResolver {
+            #[query]
+            #[public]
+            #[meta(Throttle::per_minute(1))]
+            async fn post(&self) -> GraphqlResult<String> {
+                Ok("read".to_owned())
+            }
+        }
+    }
+
+    mod app {
+        use nest_rs_graphql::async_graphql::Result as GraphqlResult;
+        use nest_rs_graphql::{operations, resolver};
+        use nest_rs_throttler::{Throttle, ThrottlerGuard};
+
+        #[resolver]
+        #[use_guards(ThrottlerGuard)]
+        pub(super) struct PostsResolver;
+
+        #[operations]
+        impl PostsResolver {
+            #[mutation]
+            #[public]
+            #[meta(Throttle::per_minute(1))]
+            async fn post(&self) -> GraphqlResult<String> {
+                Ok("written".to_owned())
+            }
+        }
+    }
+
+    #[module(
+        imports = [GraphqlModule, ThrottlerModule::for_root(generous())],
+        providers = [feature::PostsResolver, app::PostsResolver],
+    )]
+    struct NamesakeGraphqlModule;
+
     #[module(
         imports = [
             GraphqlModule,
@@ -866,6 +914,23 @@ mod graphql {
             "the mutation spends no query's budget: {mutation}",
         );
         let again = document(&app, "mutation { tick }").await;
+        assert!(again.contains("Too Many Requests"), "{again}");
+    }
+
+    #[tokio::test]
+    async fn two_resolvers_of_one_ident_keep_their_own_budgets() {
+        let app = TestApp::for_module::<NamesakeGraphqlModule>()
+            .await
+            .expect("two resolvers of one ident boot");
+
+        let query = document(&app, "{ post }").await;
+        assert!(query.contains("\"post\":\"read\""), "{query}");
+        let mutation = document(&app, "mutation { post }").await;
+        assert!(
+            mutation.contains("\"post\":\"written\""),
+            "the app's resolver spends no feature's budget: {mutation}",
+        );
+        let again = document(&app, "mutation { post }").await;
         assert!(again.contains("Too Many Requests"), "{again}");
     }
 

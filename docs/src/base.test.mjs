@@ -305,6 +305,21 @@ test('a CSS url() of a style attribute or of a <style> element is read URL by UR
   assert.deepEqual(straysOf('/', '<div style="background:url(&#x27;/my page.png&#x27;)">', (path) => path === 'my page.png'), []);
 });
 
+test("a <style> element's text ends at its end tag, where a url() no quote or ) closes ends too", () => {
+  const written = (path) => path === 'topology.svg';
+  for (const [html, served] of [
+    [`<style>.hero{background:url('/topology.svg</style>`, `<style>.hero{background:url('/main/topology.svg</style>`],
+    ['<style>.hero{background:url("/topology.svg</STYLE >', '<style>.hero{background:url("/main/topology.svg</STYLE >'],
+    ['<style>.hero{background:url(/topology.svg</style>', '<style>.hero{background:url(/main/topology.svg</style>'],
+  ]) {
+    assert.equal(rawUnder('/main/', html), served);
+    assert.equal(rawUnder('/', html), html);
+    assert.deepEqual(straysOf('/', html, written), [], html);
+    assert.deepEqual(straysOf('/main/', served, written), [], served);
+  }
+  assert.deepEqual(straysOf('/', `<style>a{background:url('/gone.png</style><a href="/topology.svg">`, written), ['style="/gone.png"']);
+});
+
 test('a url() holding a CSS escape is left as written, and is no stray', () => {
   for (const html of [
     '<div style="background:url(\\/x.png) url(/\\78.png) url(\\78.png)">',

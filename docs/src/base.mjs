@@ -30,9 +30,9 @@ export function redirectsUnder(base, redirects) {
 }
 
 // An HTML text's comments, raw text elements (HTML 13.1.2: `script`, `style`, `textarea`, `title`, whose body
-// is text whatever it looks like) and start tags, tried in that order.
+// is text whatever it looks like, up to its end tag) and start tags, tried in that order.
 const MARKUP =
-  /<!--[^]*?-->|(<(script|style|textarea|title)(?=[\s/>])(?:[^>"']|"[^"]*"|'[^']*')*>)([^]*?<\/\2\s*>)|<[a-z][^\s>]*(?:[^>"']|"[^"]*"|'[^']*')*>/gi;
+  /<!--[^]*?-->|(<(script|style|textarea|title)(?=[\s/>])(?:[^>"']|"[^"]*"|'[^']*')*>)([^]*?)(<\/\2\s*>)|<[a-z][^\s>]*(?:[^>"']|"[^"]*"|'[^']*')*>/gi;
 // One attribute of a start tag, its value double-quoted, single-quoted or bare.
 const ATTRIBUTE = /(\s+)([^\s"'<>/=]+)(\s*=\s*)(?:(["'])([^]*?)\4|([^\s"'=<>`]+))/g;
 /** A URL: the whole value, which the URL parser trims and reads itself (`ROOTED`). */
@@ -159,8 +159,8 @@ function htmlUrls(html, f, read) {
       return `${lead}${name}${equals}${quote}${urls}${quote}`;
     });
   };
-  return html.replace(MARKUP, (match, open, element, body) => {
-    if (open) return inTag(open) + (element.toLowerCase() === 'style' ? css(body, (url) => f(url, 'style', open)) : body);
+  return html.replace(MARKUP, (match, open, element, body, end) => {
+    if (open) return inTag(open) + (element.toLowerCase() === 'style' ? css(body, (url) => f(url, 'style', open)) : body) + end;
     return match.startsWith('<!--') ? match : inTag(match);
   });
 }

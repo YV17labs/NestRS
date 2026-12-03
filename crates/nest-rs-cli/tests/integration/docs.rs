@@ -194,6 +194,33 @@ fn assert_another_line_is_refused(pinned: &str) {
 }
 
 #[test]
+fn the_climb_starts_at_the_path_given() {
+    let (major, minor) = cli_line();
+    let other = format!("{major}.{}", minor + 1);
+    let (_dir, app) = pinned_project(&other);
+    let outside = tempfile::tempdir().unwrap();
+
+    let stderr = refused(outside.path(), &["docs", "-p", app.to_str().unwrap()]);
+    assert!(
+        stderr.contains(&format!("is on nest-rs {other}")),
+        "{stderr}"
+    );
+
+    assert_eq!(
+        printed(
+            &app,
+            &[
+                "docs",
+                "--path",
+                outside.path().to_str().unwrap(),
+                "getting-started"
+            ]
+        ),
+        shipped("getting-started.mdx")
+    );
+}
+
+#[test]
 fn a_project_on_a_line_published_before_the_command_is_named_no_cli() {
     let (dir, app) = pinned_project("6.1");
 

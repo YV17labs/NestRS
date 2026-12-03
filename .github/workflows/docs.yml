@@ -1,12 +1,16 @@
-# Builds the site on every change to it, and deploys it to nestrs.dev from
-# `main` alone. Repo settings: Pages → Build and deployment → Source: GitHub
-# Actions.
+# Builds nestrs.dev on every change to it, and deploys it on a push to a
+# documented branch: `main`, the unreleased line, and each `release/<major>.x`.
+# Every line is built from its own branch under its own path, and the lines are
+# joined into the one artifact GitHub Pages takes
+# (.claude/decisions/docs-line-per-branch.md).
+# Repo settings: Pages → Build and deployment → Source: GitHub Actions;
+# Environments → github-pages → Deployment branches: `main` and `release/*.x`.
 
 name: Docs
 
 on:
   push:
-    branches: [main, 'release/**']
+    branches: [main, 'release/*.x']
     paths: &docs
       - 'docs/**'
       - '.github/workflows/docs.yml'
@@ -16,17 +20,21 @@ on:
 
 permissions: {}
 
+# A run that may deploy reads every line's head when it starts, so those runs
+# queue: the last to start has read them all.
 concurrency:
-  group: docs-${{ github.ref }}
-  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+  group: ${{ github.event_name == 'pull_request' && format('docs-{0}', github.ref) || 'docs-site' }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   build:
     name: build
     runs-on: ubuntu-24.04
-    timeout-minutes: 20
+    timeout-minutes: 30
     permissions:
       contents: read
+    outputs:
+      deploys: ${{ steps.lines.outputs.deploys }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -35,30 +43,114 @@ jobs:
         with:
           node-version: 24
           package-manager-cache: false
-      - run: npm ci
-        working-directory: docs
-      - run: npm run build
-        working-directory: docs
+      - name: Read the documented lines off the branches
+        id: lines
+        env:
+          EVENT: ${{ github.event_name }}
+          REF: ${{ github.ref }}
+          BASE_REF: ${{ github.base_ref }}
+        run: |
+          set -o pipefail
+          majors=$(git ls-remote --heads origin 'refs/heads/release/*' \
+            | sed -nE 's#^.*refs/heads/release/([0-9]+)\.x$#\1#p' | sort -n)
+          lines=
+          latest=
+          for major in $majors; do
+            latest="$major.x"
+            lines="$lines$latest "
+          done
+          own=main
+          branch="${BASE_REF:-${REF#refs/heads/}}"
+          if [[ "$branch" =~ ^release/([0-9]+\.x)$ ]]; then own="${BASH_REMATCH[1]}"; fi
+          deploys=false
+          if [[ "$EVENT" != pull_request && "$REF" =~ ^refs/heads/(main|release/[0-9]+\.x)$ ]]; then deploys=true; fi
+          {
+            echo "lines=${lines}main"
+            echo "latest=$latest"
+            echo "own=$own"
+            echo "deploys=$deploys"
+          } >> "$GITHUB_OUTPUT"
+      # Oldest major first, `main` last: a line reads which pages the older ones
+      # serve from their builds (docs/src/lines.mjs).
+      - name: Build each line under its own path
         env:
           ASTRO_SITE: https://nestrs.dev
-          ASTRO_BASE: /
-      - if: github.ref == 'refs/heads/main'
+          LINES: ${{ steps.lines.outputs.lines }}
+          LATEST: ${{ steps.lines.outputs.latest }}
+          OWN: ${{ steps.lines.outputs.own }}
+        run: |
+          built="$RUNNER_TEMP/built"
+          mkdir -p "$built" "$RUNNER_TEMP/trees"
+          if [ -z "$LATEST" ]; then
+            # No released line yet: the one tree, at the bare URL.
+            (cd docs && npm ci && ASTRO_BASE=/ npm run build)
+            cp -a docs/dist "$RUNNER_TEMP/site"
+            exit 0
+          fi
+          for line in $LINES; do
+            tree="$GITHUB_WORKSPACE"
+            if [ "$line" != "$OWN" ]; then
+              branch=main
+              [ "$line" = main ] || branch="release/$line"
+              git fetch --no-tags --depth=1 origin "refs/heads/$branch"
+              tree="$RUNNER_TEMP/trees/$line"
+              git worktree add --detach "$tree" FETCH_HEAD
+            fi
+            base="/$line/"
+            [ "$line" != "$LATEST" ] || base=/
+            (cd "$tree/docs" && npm ci \
+              && ASTRO_BASE="$base" DOCS_LINE="$line" DOCS_LINES="$LINES" DOCS_BUILT="$built" npm run build)
+            cp -a "$tree/docs/dist" "$built/$line"
+          done
+      - name: Join the lines and check what the site serves
+        env:
+          ASTRO_SITE: https://nestrs.dev
+          LINES: ${{ steps.lines.outputs.lines }}
+          LATEST: ${{ steps.lines.outputs.latest }}
+        run: |
+          set -o pipefail
+          [ -n "$LATEST" ] || exit 0
+          fail() { echo "::error::$1"; exit 1; }
+          built="$RUNNER_TEMP/built"
+          site="$RUNNER_TEMP/site"
+          cp -a "$built/$LATEST" "$site"
+          previous=
+          for line in $LINES; do
+            home="$built/$line/index.html"
+            if [ "$line" = "$LATEST" ]; then
+              ! grep -q 'data-line=' "$home" || fail "the latest release's home carries a line banner"
+            else
+              [ ! -e "$site/$line" ] || fail "the latest release has a page at /$line/, a line's path"
+              cp -a "$built/$line" "$site/$line"
+              grep -q "data-line=\"$line\"" "$home" || fail "/$line/ carries no line banner"
+              grep -q "rel=\"canonical\" href=\"$ASTRO_SITE/\"" "$home" \
+                || fail "/$line/ does not name the latest release's home canonical"
+            fi
+            grep -q '<nestrs-line-select' "$home" || fail "$line's home offers no version select"
+            [ -d "$built/$line/pagefind" ] || fail "$line has no search index of its own"
+            if [ -n "$previous" ]; then
+              (cd "$built/$previous" && find . -name index.html) | while read -r page; do
+                page="${page#./}"
+                [ -f "$built/$line/$page" ] \
+                  || fail "/${page%index.html} is served by $previous, and $line neither serves nor redirects it (docs/src/redirects.mjs)"
+              done
+            fi
+            previous="$line"
+          done
+      - if: steps.lines.outputs.deploys == 'true'
         uses: actions/upload-pages-artifact@fc324d3547104276b827a68afc52ff2a11cc49c9 # v5.0.0
         with:
-          path: docs/dist
+          path: ${{ runner.temp }}/site
 
   deploy:
     name: deploy
     needs: build
-    if: github.ref == 'refs/heads/main'
+    if: needs.build.outputs.deploys == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions:
       pages: write
       id-token: write
-    concurrency:
-      group: pages
-      cancel-in-progress: false
     environment:
       name: github-pages
       url: ${{ steps.deployment.outputs.page_url }}

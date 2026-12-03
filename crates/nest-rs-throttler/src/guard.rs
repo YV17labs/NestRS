@@ -814,6 +814,23 @@ mod tests {
         );
     }
 
+    #[tokio::test]
+    async fn a_connection_keys_its_units_before_the_actor_it_carries() {
+        let (store, guard) = recorded();
+        let message = Some(ServedAddress::event("tick").at("/chat"));
+        let seven = Some(Peer::new(None, Some(7)));
+
+        check_unit(&guard, &MESSAGE, message, seven).await;
+        as_actor("ada", check_unit(&guard, &MESSAGE, message, seven)).await;
+
+        let keys = store.0.lock();
+        assert_eq!(
+            keys[1], keys[0],
+            "an authenticated socket's unit counts in its connection's bucket"
+        );
+        assert!(keys[1].contains("\u{1f}connection\u{1f}"), "{:?}", keys[1]);
+    }
+
     /// One unit's site, where its view says it is served, and its peer.
     type Hit = (
         &'static Handler,

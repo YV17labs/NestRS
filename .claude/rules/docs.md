@@ -40,7 +40,9 @@ asset is kept outside that folder; a page of `nestrs docs` is an `.md` or
 path. A page whose slug is `upgrading` or starts `upgrading-` is an upgrade
 guide, which `nestrs docs` prints in a project on an earlier line: it says
 which line each thing it shows belongs to, before and after, no other page takes
-that prefix, and the page a cut renames for its number keeps it.
+that prefix, and the page a cut renames for its number keeps it. A guide at
+another path (`queue/upgrading`) is refused there like any page, though
+`upgrading` links to it.
 
 - **A capability's `## Install` and its crate README spell
   `cargo add nest-rs --features <x>`**; every unit of work, span target and

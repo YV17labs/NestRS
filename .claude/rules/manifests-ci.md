@@ -152,7 +152,10 @@ The CLI compiles every page in, yet no check but those a suite names reads one,
 and no test iterates the docs folder to judge a page
 (`decisions/ci-on-change.md`, 2026-12-03); a test needing a page absent asks at
 a name no page takes, one holding `_`, which `docs/src/content.config.ts`
-refuses in a page's path and `nestrs docs` reads as no page.
+refuses in a page's path and `nestrs docs` reads as no page. One test breaks
+both: `the_agents_intro_names_no_page_nestrs_docs_prints` asks at every plain
+word of the scaffold's `AGENTS.md` paragraph on `nestrs docs`, so a page added
+at one (`offline`, `project`) turns the next run red, whatever it changes.
 The cargo cache is saved by `main` and `release/**` alone.
 
 **A workflow is named for the tree a change to it triggers** (`Framework`,

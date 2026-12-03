@@ -181,7 +181,10 @@ too.
   dev-dependencies, sea-orm among them, on a Node job.
 - **A test iterating the folder, kept without its paths**: its red would land on
   the next unrelated change. A test needing a page absent asks at a name no page
-  can take, one holding `_`.
+  can take, one holding `_` — but for
+  `the_agents_intro_names_no_page_nestrs_docs_prints`, which asks at every plain
+  word of the scaffold's `AGENTS.md` paragraph on `nestrs docs`, so a page added
+  at one of them turns the next unrelated change red.
 
 **No longer held by a Rust check at the page edit**: two files sharing one
 route, which the site's build alone refuses (`docs-page-is-its-path.md`), and a

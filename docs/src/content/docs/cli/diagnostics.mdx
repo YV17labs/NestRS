@@ -117,9 +117,10 @@ own, the root's lock alone is read: one release line there prints, several are
 refused, and before a first build the CLI's own pages print. From a member, or
 with `nestrs docs -p <member>`, that member's requirement is read.
 
-On another line the command refuses with an empty stdout, its error ending on
-the CLI to install:
-`cargo install --locked nest-rs-cli --version '~<major>.<minor>'`. A project on
+On another line the command refuses with an empty stdout, its error naming the
+CLI to install:
+`cargo install --locked nest-rs-cli --version '~<major>.<minor>'`, then, on a
+line below the CLI's, the [upgrade guides](#upgrade-guides) that print. A project on
 7.0 or earlier is told that no CLI ships its line's docs, since the command
 joined the published CLI after 7.0, and a requirement naming no one line
 (`>=7.1, <9`) that no lock resolves is refused, asking for a `<major>.<minor>`
@@ -137,7 +138,10 @@ nestrs docs upgrading   # in a project on the line before the CLI's
 ```
 
 Every other page, and the list, are refused there, and the refusal names the
-guides that print. On a line above the CLI's, a guide is refused like any page.
+guides that print. A guide at another path is refused there like any page, the
+queue's [`queue/upgrading`](/queue/upgrading/) among them, though `upgrading`
+links to it: it prints once the project builds the CLI's line. On a line above
+the CLI's, a guide is refused like any page.
 
 ## Version, about, info, and update
 

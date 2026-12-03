@@ -73,8 +73,9 @@ the manifest moves, so the gate refused the guide in the one state it is read
 in. A page whose slug is `upgrading` or starts `upgrading-` now prints in a
 project on a line below the CLI's, decided on the page the argument resolves to,
 a redirect followed; there, every other page is refused, and the refusal names
-the guides that print. On a line above the CLI's a guide is refused like any
-page.
+the guides that print. A guide at another path, `queue/upgrading` which
+`upgrading` links to, is refused there like any page. On a line above the CLI's
+a guide is refused like any page.
 
 **Refused:**
 

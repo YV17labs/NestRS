@@ -540,13 +540,34 @@ fn a_pin_naming_no_one_line_is_refused() {
 
     let stderr = refused(&app, &["docs"]);
 
-    assert!(
-        stderr.contains(&format!(
-            "`{}` pins nest-rs `>=6.0, <8.0`, which names no one release line",
-            named(dir.path(), "Cargo.toml")
-        )),
-        "{stderr}"
+    assert_pin_unreadable(&stderr, dir.path(), ">=6.0, <8.0");
+}
+
+/// `stderr` is the refusal of `root`'s requirement `req`, naming no one line.
+#[track_caller]
+fn assert_pin_unreadable(stderr: &str, root: &Path, req: &str) {
+    let (major, minor) = cli_line();
+    assert_eq!(
+        stderr.trim_end(),
+        format!(
+            "error: `{}` pins nest-rs `{req}`, which names no one release line, and no \
+             `Cargo.lock` resolves it to one, so no docs are known to be its own: pin \
+             `<major>.<minor>` — this CLI ships the docs of {major}.{minor}",
+            named(root, "Cargo.toml")
+        )
     );
+}
+
+#[test]
+fn a_pin_naming_no_one_line_that_its_lock_does_not_resolve_is_refused() {
+    let (major, _) = cli_line();
+    let req = format!(">={major}.0, <{}.0", major + 1);
+    let (dir, app) = pinned_project(&req);
+    lock(dir.path(), &format!("{}.0.0", major + 1));
+
+    let stderr = refused(&app, &["docs"]);
+
+    assert_pin_unreadable(&stderr, dir.path(), &req);
 }
 
 #[test]

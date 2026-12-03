@@ -207,6 +207,21 @@ mod tests {
     }
 
     #[test]
+    fn a_pin_naming_no_one_line_names_the_manifest_and_what_to_pin() {
+        let error = CliError::DocsPinUnreadable {
+            pin: ">=6.0, <8.0".into(),
+            cli: "7.1".into(),
+            manifest: "/p/Cargo.toml".into(),
+        };
+        assert_eq!(
+            error.to_string(),
+            "`/p/Cargo.toml` pins nest-rs `>=6.0, <8.0`, which names no one release line, and \
+             no `Cargo.lock` resolves it to one, so no docs are known to be its own: pin \
+             `<major>.<minor>` — this CLI ships the docs of 7.1"
+        );
+    }
+
+    #[test]
     fn a_root_on_several_lines_names_them_and_no_cli() {
         let error = CliError::DocsOfSeveralLines {
             lines: "7.1, 8.0".into(),

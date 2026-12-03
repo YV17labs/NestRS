@@ -243,10 +243,12 @@ one Postgres, one Redis and one store. Isolation is declared, never hoped for.
   `target/scaffold-check` and serialize on its `scaffold.lock`; per-test target
   directories are not the fix, each would rebuild the tree. Two builds writing
   one directory show as a linker error on an unrelated crate.
-- **A second checkout takes its own `CARGO_TARGET_DIR`.** Sharing one, cargo
-  reuses the other checkout's test binaries, whose `CARGO_MANIFEST_DIR` still
-  points there, so every test reading the tree reads the wrong one.
-  `cargo clean -p <crate>` recovers.
+- **Each checkout builds into its own `target/`**, cargo's default, so a
+  worktree's build leaves with the worktree; no environment sets a
+  `CARGO_TARGET_DIR` checkouts share. Sharing one, cargo reuses the other
+  checkout's test binaries, whose `CARGO_MANIFEST_DIR` still points there, so
+  every test reading the tree reads the wrong one. `cargo clean -p <crate>`
+  recovers.
 - **trybuild and doctests compile the sources on disk when they run**: a file
   edited during a run voids it. Re-run rather than read its failures.
 

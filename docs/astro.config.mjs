@@ -7,10 +7,10 @@ import mermaid from 'astro-mermaid';
 import rehypeExternalLinks from 'rehype-external-links';
 import { REDIRECTS } from './src/redirects.mjs';
 import { redirectsUnder, rehypeBase } from './src/base.mjs';
+import { LINES, branchOf } from './src/lines.mjs';
 import { DEFAULT_DESCRIPTION } from './src/brand.mjs';
 
-// GitHub Pages: nestrs.dev (custom domain, base /). Local dev defaults match.
-// CI sets ASTRO_SITE + ASTRO_BASE — see .github/workflows/docs.yml.
+// GitHub Pages: nestrs.dev (custom domain). One tree builds at ASTRO_BASE, default /; the Docs workflow builds each documented line under its own (src/lines.mjs).
 const base = process.env.ASTRO_BASE || '/';
 const site = process.env.ASTRO_SITE || 'https://nestrs.dev';
 const asset = (path) => `${base}${path.replace(/^\//, '')}`;
@@ -265,7 +265,7 @@ export default defineConfig({
         Sidebar: './src/components/Sidebar.astro',
       },
       editLink: {
-        baseUrl: 'https://github.com/YV17labs/NestRS/edit/main/docs/',
+        baseUrl: `https://github.com/YV17labs/NestRS/edit/${LINES ? branchOf(LINES.line) : 'main'}/docs/`,
       },
       lastUpdated: true,
       // Two levels, and never a third: a group names a section, its items are

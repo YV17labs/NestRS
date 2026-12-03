@@ -1,0 +1,78 @@
+// The documented lines of nestrs.dev, as one build sees them
+// (.claude/decisions/docs-line-per-branch.md). A line is one branch's docs:
+// `main`, the unreleased one, or `<major>.x`, read off `release/<major>.x`.
+// The highest major is the latest release, served at the bare URL; every other
+// line is served under its own name.
+import { existsSync } from 'node:fs';
+import { join } from 'node:path';
+
+const UNRELEASED = 'main';
+const RELEASED = /^(0|[1-9]\d*)\.x$/;
+const major = (name) => Number(name.slice(0, -2));
+
+/** The lines the environment declares; `null` for a build of one tree alone. */
+export function readLines(env) {
+  if (!env.DOCS_LINE) return null;
+  const names = [...new Set((env.DOCS_LINES ?? '').split(/\s+/).filter(Boolean))];
+  for (const name of names) {
+    if (name !== UNRELEASED && !RELEASED.test(name)) {
+      throw new Error(`DOCS_LINES names \`${name}\`: a line is \`main\` or \`<major>.x\``);
+    }
+  }
+  if (!names.includes(env.DOCS_LINE)) {
+    throw new Error(`DOCS_LINE is \`${env.DOCS_LINE}\`, which DOCS_LINES does not name`);
+  }
+  const released = names.filter((name) => name !== UNRELEASED).sort((a, b) => major(a) - major(b));
+  if (released.length === 0) {
+    throw new Error('DOCS_LINES names no released line: the bare URL would serve nothing');
+  }
+  const lines = {
+    line: env.DOCS_LINE,
+    latest: released.at(-1),
+    names: names.includes(UNRELEASED) ? [...released, UNRELEASED] : released,
+  };
+  const base = env.ASTRO_BASE || '/';
+  if (base !== baseOf(lines, lines.line)) {
+    throw new Error(`ASTRO_BASE is \`${base}\`, and line \`${lines.line}\` is served at \`${baseOf(lines, lines.line)}\``);
+  }
+  return lines;
+}
+
+/** `latest`, `unreleased` or `older`. */
+export function kindOf(lines, name) {
+  if (name === UNRELEASED) return 'unreleased';
+  return name === lines.latest ? 'latest' : 'older';
+}
+
+/** Where a line is served: the latest release at the root, any other under its name. */
+export function baseOf(lines, name) {
+  return name === lines.latest ? '/' : `/${name}/`;
+}
+
+/** The branch a line's pages are committed on. */
+export function branchOf(name) {
+  return name === UNRELEASED ? 'main' : `release/${name}`;
+}
+
+/**
+ * Whether a line serves a page, read from its build under `dir`. `undefined`
+ * for a line not built yet: lines build oldest first, so it is a newer one,
+ * and a newer line serves or redirects every path an older one served (held by
+ * the Docs job).
+ */
+export function builtPages(dir) {
+  return (line, id) => {
+    if (!dir || !existsSync(join(dir, line))) return undefined;
+    return existsSync(join(dir, line, id, 'index.html'));
+  };
+}
+
+/** The same page in `target`, or `target`'s home when it does not serve it. */
+export function hrefIn(lines, target, id, built) {
+  const home = baseOf(lines, target);
+  if (id === '' || id === '404' || built(target, id) === false) return home;
+  return `${home}${id}/`;
+}
+
+export const LINES = readLines(process.env);
+export const BUILT = builtPages(process.env.DOCS_BUILT);

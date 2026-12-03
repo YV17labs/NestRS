@@ -9,7 +9,7 @@ use std::path::{Path, PathBuf};
 use semver::{Version, VersionReq};
 use toml_edit::{DocumentMut, Item};
 
-use crate::error::{CliError, CliResult, FileAction, read_if_exists};
+use crate::error::{CliError, CliResult, FileAction, read_if_exists, toml_refusal};
 
 const NESTRS_WORKSPACE_MARKERS: &[&str] = &["crates/*", "apps/*"];
 
@@ -377,12 +377,15 @@ fn read_manifest(dir: &Path) -> CliResult<Option<DocumentMut>> {
     parse_toml(&manifest, &source).map(Some)
 }
 
-/// `source`, read from `path`, as a TOML document.
+/// `source`, read from `path`, as a TOML document, refused by where it stops
+/// parsing: `toml_edit`'s `Display` quotes the offending line.
 fn parse_toml(path: &Path, source: &str) -> CliResult<DocumentMut> {
-    source.parse::<DocumentMut>().map_err(|e| {
-        CliError::Anyhow(
-            anyhow::Error::new(e).context(format!("cannot parse `{}`", path.display())),
-        )
+    source.parse::<DocumentMut>().map_err(|refused| {
+        CliError::Anyhow(anyhow::anyhow!(
+            "cannot parse `{}`: {}",
+            path.display(),
+            toml_refusal(source, &refused)
+        ))
     })
 }
 

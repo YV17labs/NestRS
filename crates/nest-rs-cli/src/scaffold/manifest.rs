@@ -2,7 +2,9 @@
 //! document it parses to, so a manifest it cannot read refuses the run rather
 //! than reading as one the edit already holds.
 
-use toml_edit::{DocumentMut, TomlError};
+use toml_edit::DocumentMut;
+
+use crate::error::toml_refusal;
 
 /// What a manifest edit does to the parsed document: `Ok(true)` when it
 /// changed it, `Ok(false)` when it held the edit already, `Err` naming what it
@@ -25,28 +27,9 @@ impl ManifestEdit {
     pub(crate) fn apply(&self, content: &str) -> Result<Option<String>, String> {
         let mut document = content
             .parse::<DocumentMut>()
-            .map_err(|refused| located(content, &refused))?;
+            .map_err(|refused| toml_refusal(content, &refused))?;
         Ok((self.0)(&mut document)?.then(|| document.to_string()))
     }
-}
-
-/// Where `content` stopped parsing and why, by line and column as a compiler
-/// says it, without quoting the file.
-fn located(content: &str, refused: &TomlError) -> String {
-    let Some(span) = refused.span() else {
-        return format!("it does not parse as TOML: {}", refused.message());
-    };
-    let before = content.get(..span.start).unwrap_or(content);
-    let line = before.matches('\n').count() + 1;
-    let column = before
-        .rsplit('\n')
-        .next()
-        .map_or(0, |last| last.chars().count())
-        + 1;
-    format!(
-        "line {line}, column {column}: it does not parse as TOML: {}",
-        refused.message()
-    )
 }
 
 #[cfg(test)]

@@ -259,6 +259,28 @@ fn lock(root: &Path, version: &str) {
 }
 
 #[test]
+fn a_lock_that_is_not_toml_is_refused_by_its_name_alone() {
+    let (major, minor) = cli_line();
+    let (dir, app) = pinned_project(&format!("{major}.{minor}"));
+    fs::write(
+        dir.path().join("Cargo.lock"),
+        format!(
+            "version = 4\n\n[[package]]\nname = \"nest-rs\"\nversion = {major}.{minor}.987654\nsource = \"{CRATES_IO}\"\n"
+        ),
+    )
+    .unwrap();
+
+    for at in [dir.path(), app.as_path()] {
+        let stderr = refused(at, &["docs"]);
+        assert!(
+            stderr.contains(&format!("`{}`", named(dir.path(), "Cargo.lock"))),
+            "{stderr}"
+        );
+        assert!(!stderr.contains("987654"), "{stderr}");
+    }
+}
+
+#[test]
 fn a_root_naming_no_nest_rs_and_its_member_read_one_line() {
     let (major, minor) = cli_line();
     let other = format!("{major}.{}", minor + 1);

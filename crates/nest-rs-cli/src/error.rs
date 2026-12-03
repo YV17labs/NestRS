@@ -301,6 +301,25 @@ pub(crate) fn read_if_exists(path: &Path) -> CliResult<Option<String>> {
     }
 }
 
+/// Where `content` stopped parsing and why, by line and column as a compiler
+/// says it, without quoting the file.
+pub(crate) fn toml_refusal(content: &str, refused: &toml_edit::TomlError) -> String {
+    let Some(span) = refused.span() else {
+        return format!("it does not parse as TOML: {}", refused.message());
+    };
+    let before = content.get(..span.start).unwrap_or(content);
+    let line = before.matches('\n').count() + 1;
+    let column = before
+        .rsplit('\n')
+        .next()
+        .map_or(0, |last| last.chars().count())
+        + 1;
+    format!(
+        "line {line}, column {column}: it does not parse as TOML: {}",
+        refused.message()
+    )
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

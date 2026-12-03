@@ -329,6 +329,39 @@ mod tests {
         assert!((&ValidateProbe(&twice)).maybe_validate().is_ok());
     }
 
+    enum Ruled {
+        One(Guarded),
+    }
+
+    impl Validate for Ruled {
+        fn validate(&self) -> Result<(), validator::ValidationErrors> {
+            match self {
+                Self::One(payload) => payload.validate(),
+            }
+        }
+    }
+
+    enum Unruled {
+        One(Guarded),
+    }
+
+    #[test]
+    fn a_tagged_union_is_held_to_the_rules_it_declares_itself_and_to_none_it_does_not() {
+        let declared = Ruled::One(guarded(""));
+        let Err(err) = (&ValidateProbe(&declared)).maybe_validate() else {
+            panic!("the payload must fail the length rule");
+        };
+        assert_eq!(err.details(), Some(&length()));
+
+        let undeclared = Unruled::One(guarded(""));
+        assert!((&ValidateProbe(&undeclared)).maybe_validate().is_ok());
+        let Unruled::One(payload) = undeclared;
+        assert!(
+            payload.validate().is_err(),
+            "the payload breaks rules no edge ran"
+        );
+    }
+
     #[test]
     fn a_shape_whose_values_keep_their_rules_passes() {
         let listed = vec![Some(guarded("x"))];

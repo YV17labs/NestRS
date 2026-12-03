@@ -5,10 +5,11 @@
 //! CLI's version; with one it writes that page's source to stdout byte for byte.
 //! A page is named by its path on the site, read as a link: from the first `#`
 //! dropped, the site's own URL dropped, its slashes trimmed, the root `index`;
-//! the site's not-found page is none. Before writing anything, the command
-//! climbs from `-p` (or the working directory) to the manifest giving `nest-rs`
-//! a version, or to the workspace root naming none, and reads the project's
-//! release line off that workspace's `Cargo.lock`: the release the requirement
+//! the site's not-found page is none, nor is a file the site reads as no page.
+//! Before writing anything, the command climbs from `-p` (or the working
+//! directory) to the manifest giving `nest-rs` a version, or to the workspace
+//! root naming none, and reads the project's release line off that
+//! workspace's `Cargo.lock`: the release the requirement
 //! admits (the requirement itself before a first build), or, under a root
 //! naming none, the one line its releases are on. It prints only on the line
 //! this CLI was cut from: another line, a requirement naming no one line that

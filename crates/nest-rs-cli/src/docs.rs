@@ -3,7 +3,8 @@
 use std::borrow::Cow;
 
 /// The site's pages. `docs/` beside the manifest is a link to them in the
-/// repository, and the pages themselves in the published package.
+/// repository, and the pages themselves in the published package. Every file of
+/// the folder is compiled in; [`slug`] says which are pages.
 #[derive(rust_embed::RustEmbed)]
 #[folder = "docs/"]
 struct Docs;
@@ -17,23 +18,28 @@ pub(crate) struct Page {
     pub source: Cow<'static, [u8]>,
 }
 
-/// A file's slug: its path without its `.mdx` or `.md` extension, nor a
-/// trailing `/index`.
-fn slug(file: &str) -> &str {
+/// A page's slug: its file's path without its `.mdx` or `.md` extension, nor a
+/// trailing `/index`. `None` for a file the site's loader reads as no page
+/// (Starlight's `**/[^_]*.{md,mdx}`): another extension, or a name starting
+/// with `_`.
+fn slug(file: &str) -> Option<&str> {
     let stem = file
         .strip_suffix(".mdx")
-        .or_else(|| file.strip_suffix(".md"))
-        .unwrap_or(file);
-    stem.strip_suffix("/index").unwrap_or(stem)
+        .or_else(|| file.strip_suffix(".md"))?;
+    let name = stem.rsplit('/').next().unwrap_or(stem);
+    if name.starts_with('_') {
+        return None;
+    }
+    Some(stem.strip_suffix("/index").unwrap_or(stem))
 }
 
 /// Every page, sorted by slug.
 pub(crate) fn pages() -> Vec<Page> {
     let mut pages: Vec<Page> = Docs::iter()
-        .filter(|file| slug(file) != NOT_FOUND)
         .filter_map(|file| {
+            let slug = slug(&file).filter(|slug| *slug != NOT_FOUND)?;
             Docs::get(&file).map(|embedded| Page {
-                slug: slug(&file).to_owned(),
+                slug: slug.to_owned(),
                 source: embedded.data,
             })
         })
@@ -99,7 +105,7 @@ mod tests {
 
     #[test]
     fn the_site_s_not_found_page_is_no_page() {
-        assert!(Docs::iter().any(|file| slug(&file) == NOT_FOUND));
+        assert!(Docs::iter().any(|file| slug(&file) == Some(NOT_FOUND)));
         assert!(page(NOT_FOUND).is_none());
         assert!(pages().iter().all(|page| page.slug != NOT_FOUND));
     }
@@ -112,9 +118,21 @@ mod tests {
         assert_eq!(slug_of("/"), "index");
         assert_eq!(slug_of(""), "index");
         assert_eq!(slug_of("#top"), "index");
-        assert_eq!(slug("cli/index.mdx"), "cli");
-        assert_eq!(slug("index.mdx"), "index");
-        assert_eq!(slug("404.md"), NOT_FOUND);
+        assert_eq!(slug("cli/index.mdx"), Some("cli"));
+        assert_eq!(slug("index.mdx"), Some("index"));
+        assert_eq!(slug("404.md"), Some(NOT_FOUND));
+    }
+
+    #[test]
+    fn a_file_the_site_reads_as_no_page_has_no_slug() {
+        assert_eq!(slug("fundamentals/lifecycle.png"), None);
+        assert_eq!(slug("fundamentals/_snippet.mdx"), None);
+        assert_eq!(slug("_draft.md"), None);
+        assert_eq!(slug("fundamentals/modules"), None);
+        assert_eq!(
+            slug("fundamentals/modules.mdx"),
+            Some("fundamentals/modules")
+        );
     }
 
     #[test]

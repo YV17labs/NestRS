@@ -10,7 +10,8 @@ name: Docs
 
 on:
   push:
-    branches: [main, 'release/*.x']
+    # `release/<major>.x`, the grammar of docs/src/lines.mjs: one digit, or several with no leading zero.
+    branches: [main, 'release/[0-9].x', 'release/[1-9][0-9]+.x']
     paths: &docs
       - 'docs/**'
       - '.github/workflows/docs.yml'
@@ -20,10 +21,17 @@ on:
 
 permissions: {}
 
-# A run that may deploy reads every line's head when it starts, so those runs
-# queue: the last to start has read them all.
+# A deploying run reads every line's head when it starts, so those runs queue in
+# `docs-site`: the last to start has read them all. GitHub keeps one waiting run
+# per group and cancels the one it replaces, so a run enters that group only
+# when it deploys: docs/src/run.mjs reads `deploys` off this very group.
 concurrency:
-  group: ${{ github.event_name == 'pull_request' && format('docs-{0}', github.ref) || 'docs-site' }}
+  group: &group >-
+    ${{
+      github.event_name != 'pull_request'
+      && (github.ref == 'refs/heads/main' || (startsWith(github.ref, 'refs/heads/release/') && endsWith(github.ref, '.x')))
+      && 'docs-site' || format('docs-{0}', github.ref)
+    }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
@@ -46,7 +54,7 @@ jobs:
       - name: Read the documented lines off the branches
         id: lines
         env:
-          EVENT: ${{ github.event_name }}
+          GROUP: *group
           REF: ${{ github.ref }}
           BASE_REF: ${{ github.base_ref }}
         run: |
@@ -64,12 +72,6 @@ jobs:
         run: |
           built="$RUNNER_TEMP/built"
           mkdir -p "$built" "$RUNNER_TEMP/trees"
-          if [ -z "$LATEST" ]; then
-            # No released line yet: the one tree, at the bare URL.
-            (cd docs && npm ci && ASTRO_BASE=/ npm run build)
-            cp -a docs/dist "$RUNNER_TEMP/site"
-            exit 0
-          fi
           for line in $LINES; do
             tree="$GITHUB_WORKSPACE"
             if [ "$line" != "$OWN" ]; then
@@ -78,6 +80,12 @@ jobs:
               git fetch --no-tags --depth=1 origin "refs/heads/$branch"
               tree="$RUNNER_TEMP/trees/$line"
               git worktree add --detach "$tree" FETCH_HEAD
+            fi
+            if [ -z "$LATEST" ]; then
+              # No released line yet: `main` alone, at the bare URL.
+              (cd "$tree/docs" && npm ci && ASTRO_BASE=/ npm run build)
+              cp -a "$tree/docs/dist" "$RUNNER_TEMP/site"
+              continue
             fi
             base="/$line/"
             [ "$line" != "$LATEST" ] || base=/

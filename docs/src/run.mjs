@@ -5,27 +5,35 @@ import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { lineOf } from './lines.mjs';
 
+/** The group docs.yml queues every deploying run in. */
+const DEPLOYING = 'docs-site';
+
 /**
  * `heads` is the output of `git ls-remote --heads`, `branch` the run's branch (a
- * pull request's base). A branch that is no line's is skipped.
+ * pull request's base). A branch that is no line's is skipped. `group` is the
+ * run's concurrency group. `own` is the line the checkout is built as: its
+ * branch's, `main` for any other branch under test, and none for a deploying
+ * run from a branch that is no line's, which builds every line from its
+ * branch's head.
  */
-export function runOf({ heads, branch, event }) {
+export function runOf({ heads, branch, group }) {
   const released = heads
     .split('\n')
     .map((head) => lineOf(head.split('refs/heads/')[1] ?? ''))
     .filter((line) => line && line !== 'main')
     .sort((a, b) => parseInt(a, 10) - parseInt(b, 10));
+  const deploys = group === DEPLOYING;
   return {
     lines: [...released, 'main'].join(' '),
     latest: released.at(-1) ?? '',
-    own: lineOf(branch) ?? 'main',
-    deploys: event !== 'pull_request' && lineOf(branch) !== undefined,
+    own: lineOf(branch) ?? (deploys ? '' : 'main'),
+    deploys,
   };
 }
 
 // Run by the workflow: the heads on stdin, one `key=value` per output.
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
-  const { BRANCH = '', EVENT = '' } = process.env;
-  const run = runOf({ heads: readFileSync(0, 'utf8'), branch: BRANCH, event: EVENT });
+  const { BRANCH = '', GROUP = '' } = process.env;
+  const run = runOf({ heads: readFileSync(0, 'utf8'), branch: BRANCH, group: GROUP });
   for (const [key, value] of Object.entries(run)) console.log(`${key}=${value}`);
 }

@@ -317,6 +317,56 @@ fn a_root_naming_no_nest_rs_and_its_member_read_one_line() {
 }
 
 #[test]
+fn a_root_naming_none_reads_its_lock_alone_and_a_member_its_own_requirement() {
+    let (major, minor) = cli_line();
+    let member = |root: &Path, req: &str| {
+        write_fake_workspace(root);
+        let app = write_fake_app(root, "api");
+        fs::write(
+            app.join("Cargo.toml"),
+            format!("[package]\nname = \"api\"\n\n[dependencies]\nnest-rs = \"{req}\"\n"),
+        )
+        .unwrap();
+        app
+    };
+
+    // Never built: no lockfile.
+    let dir = tempfile::tempdir().unwrap();
+    let other = format!("{major}.{}", minor + 1);
+    let app = member(dir.path(), &other);
+    let stderr = refused(&app, &["docs"]);
+    assert!(
+        stderr.contains(&format!(
+            "is on nest-rs {other} (`{}`)",
+            named(&app, "Cargo.toml")
+        )),
+        "{stderr}"
+    );
+    assert_eq!(
+        printed(dir.path(), &["docs", "getting-started"]),
+        shipped("getting-started.mdx")
+    );
+
+    // A lock the member's requirement no longer admits.
+    let dir = tempfile::tempdir().unwrap();
+    let app = member(dir.path(), &format!("{major}.{minor}"));
+    lock(dir.path(), &format!("{}.0.0", major + 1));
+    assert_eq!(
+        printed(&app, &["docs", "getting-started"]),
+        shipped("getting-started.mdx")
+    );
+    let stderr = refused(dir.path(), &["docs"]);
+    assert!(
+        stderr.contains(&format!(
+            "is on nest-rs {}.0 (`{}`)",
+            major + 1,
+            named(dir.path(), "Cargo.lock")
+        )),
+        "{stderr}"
+    );
+}
+
+#[test]
 fn a_member_naming_no_nest_rs_reads_its_root_s_lock() {
     let (major, minor) = cli_line();
     let other = format!("{major}.{}", minor + 1);

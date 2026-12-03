@@ -649,11 +649,9 @@ mod tests {
 
     struct Fields;
 
-    static FIELD: Handler = declare_handler(HandlerDeclaration {
+    static FIELD: Handler = declare_handler::<Fields>(HandlerDeclaration {
         unit: crate::unit::FIELD,
-        host: TypeId::of::<Fields>(),
         host_name: "Fields",
-        host_type_name: std::any::type_name::<Fields>,
         method: "field",
         address: "field",
         posture: Posture::Gated,

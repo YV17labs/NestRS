@@ -89,15 +89,12 @@ impl<'a> UnitContext<'a> {
     /// fn event(cx: &UnitContext<'_>) -> Option<&'static str> {
     ///     cx.switch_to::<SocketView>().map(|view| view.event)
     /// }
-    /// # use std::any::TypeId;
     /// # use nest_rs_core::__private::{HandlerDeclaration, MetaLevels, declare_handler, declare_unit, new_unit_context};
     /// # use nest_rs_core::{Handler, Posture, operation_log::Kind};
     /// # struct ChatGateway;
-    /// # static SEND: Handler = declare_handler(HandlerDeclaration {
+    /// # static SEND: Handler = declare_handler::<ChatGateway>(HandlerDeclaration {
     /// #     unit: declare_unit("nest-rs-ws", "nest_rs::ws", Kind::Server, "ws.message"),
-    /// #     host: TypeId::of::<ChatGateway>(),
     /// #     host_name: "ChatGateway",
-    /// #     host_type_name: std::any::type_name::<ChatGateway>,
     /// #     method: "send",
     /// #     address: "send",
     /// #     posture: Posture::Gated,
@@ -251,7 +248,6 @@ pub fn withhold_from_reads(cx: &mut UnitContext<'_>) {
 
 #[cfg(test)]
 mod tests {
-    use std::any::TypeId;
     use std::net::{IpAddr, Ipv4Addr};
 
     use super::*;
@@ -268,11 +264,9 @@ mod tests {
 
     struct ChatGateway;
 
-    static SEND: Handler = declare_handler(HandlerDeclaration {
+    static SEND: Handler = declare_handler::<ChatGateway>(HandlerDeclaration {
         unit: MESSAGE,
-        host: TypeId::of::<ChatGateway>(),
         host_name: "ChatGateway",
-        host_type_name: std::any::type_name::<ChatGateway>,
         method: "send",
         address: "send",
         posture: Posture::Gated,

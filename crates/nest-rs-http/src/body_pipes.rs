@@ -134,7 +134,6 @@ async fn apply_body_pipes(
 
 #[cfg(test)]
 mod tests {
-    use std::any::TypeId;
     use std::sync::Arc;
 
     use http::StatusCode;
@@ -146,17 +145,16 @@ mod tests {
 
     struct Routes;
 
-    static ROUTE: Handler =
-        nest_rs_core::__private::declare_handler(nest_rs_core::__private::HandlerDeclaration {
+    static ROUTE: Handler = nest_rs_core::__private::declare_handler::<Routes>(
+        nest_rs_core::__private::HandlerDeclaration {
             unit: crate::unit::REQUEST,
-            host: TypeId::of::<Routes>(),
             host_name: "Routes",
-            host_type_name: std::any::type_name::<Routes>,
             method: "route",
             address: "/x",
             posture: nest_rs_core::Posture::Gated,
             meta: nest_rs_core::__private::MetaLevels::default,
-        });
+        },
+    );
 
     #[derive(Layer)]
     struct NoopPipe;

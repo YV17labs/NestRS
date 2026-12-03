@@ -12,7 +12,6 @@
 //! composing; `_service` states no posture and has no member stating one, so its
 //! stage adds what else the `/graphql` request ran that identifies a caller.
 
-use std::any::TypeId;
 use std::collections::HashSet;
 use std::sync::{Arc, Mutex};
 
@@ -79,11 +78,9 @@ const fn federation_field_site(guard_stage: GuardStageFactory) -> SiteDeclaratio
 
 /// A federation root field's handler: a field no resolver declares.
 const fn federation_field(field: &'static str) -> Handler {
-    declare_handler(HandlerDeclaration {
+    declare_handler::<FederationExtension>(HandlerDeclaration {
         unit: crate::unit::FIELD,
-        host: TypeId::of::<FederationExtension>(),
         host_name: "FederationExtension",
-        host_type_name: std::any::type_name::<FederationExtension>,
         method: "",
         address: field,
         posture: Posture::Gated,

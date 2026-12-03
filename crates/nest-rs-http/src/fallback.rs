@@ -6,7 +6,6 @@
 //! claim — toward the API's own `404` — and never lets the fallback shadow a
 //! route.
 
-use std::any::TypeId;
 use std::borrow::Cow;
 use std::sync::Arc;
 
@@ -30,11 +29,9 @@ use crate::versioning::{VersionRefused, route_matches};
 /// What the router answers itself — a path no route claims, a method an
 /// address does not serve — and the router's fallback: one site, at no
 /// address of its own.
-pub(crate) static FALLBACK: Handler = declare_handler(HandlerDeclaration {
+pub(crate) static FALLBACK: Handler = declare_handler::<crate::HttpModule>(HandlerDeclaration {
     unit: crate::unit::REQUEST,
-    host: TypeId::of::<crate::HttpModule>(),
     host_name: "HttpModule",
-    host_type_name: std::any::type_name::<crate::HttpModule>,
     method: "",
     address: "*",
     posture: Posture::Public,

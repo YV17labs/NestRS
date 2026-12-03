@@ -285,12 +285,10 @@ pub fn declared_handler(declaration: &HandlerDeclaration<'_>) -> TokenStream {
     };
     quote! {{
         static __NESTRS_HANDLER: ::nest_rs_core::Handler =
-            ::nest_rs_core::__private::declare_handler(
+            ::nest_rs_core::__private::declare_handler::<#host>(
                 ::nest_rs_core::__private::HandlerDeclaration {
                     unit: #unit,
-                    host: ::core::any::TypeId::of::<#host>(),
                     host_name: #host_name,
-                    host_type_name: ::core::any::type_name::<#host>,
                     method: #method,
                     address: #address,
                     posture: ::nest_rs_core::Posture::#posture,

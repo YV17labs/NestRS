@@ -1263,7 +1263,6 @@ fn error_frame(event: &str, error: &crate::WsError) -> String {
 
 #[cfg(test)]
 mod tests {
-    use std::any::TypeId;
 
     use super::*;
 
@@ -1386,17 +1385,16 @@ mod tests {
 
     struct Moderated;
 
-    static MODERATED: nest_rs_core::Handler =
-        nest_rs_core::__private::declare_handler(nest_rs_core::__private::HandlerDeclaration {
+    static MODERATED: nest_rs_core::Handler = nest_rs_core::__private::declare_handler::<Moderated>(
+        nest_rs_core::__private::HandlerDeclaration {
             unit: crate::unit::MESSAGE,
-            host: TypeId::of::<Moderated>(),
             host_name: "Moderated",
-            host_type_name: std::any::type_name::<Moderated>,
             method: "moderated",
             address: "moderated",
             posture: nest_rs_core::Posture::Gated,
             meta: nest_rs_core::__private::MetaLevels::default,
-        });
+        },
+    );
 
     fn denying(
         container: &Container,
@@ -1706,17 +1704,16 @@ mod tests {
         }
     }
 
-    static HELD: nest_rs_core::Handler =
-        nest_rs_core::__private::declare_handler(nest_rs_core::__private::HandlerDeclaration {
+    static HELD: nest_rs_core::Handler = nest_rs_core::__private::declare_handler::<Moderated>(
+        nest_rs_core::__private::HandlerDeclaration {
             unit: crate::unit::MESSAGE,
-            host: TypeId::of::<Moderated>(),
             host_name: "Holding",
-            host_type_name: std::any::type_name::<Moderated>,
             method: "held",
             address: "held",
             posture: nest_rs_core::Posture::Gated,
             meta: nest_rs_core::__private::MetaLevels::default,
-        });
+        },
+    );
 
     static HELD_SITE: nest_rs_core::__private::Site = nest_rs_core::__private::declare_site(
         &HELD,

@@ -1071,7 +1071,6 @@ fn openapi_path(template: &RouteTemplate) -> Option<&str> {
 
 #[cfg(test)]
 mod tests {
-    use std::any::TypeId;
 
     use nest_rs_core::__private::{
         GlobalLayers, HandlerDeclaration, MetaLevels, Site, SiteDeclaration, SiteLayers,
@@ -1193,11 +1192,9 @@ mod tests {
 
     struct Routes;
 
-    static ROUTE: Handler = declare_handler(HandlerDeclaration {
+    static ROUTE: Handler = declare_handler::<Routes>(HandlerDeclaration {
         unit: nest_rs_http::unit::REQUEST,
-        host: TypeId::of::<Routes>(),
         host_name: "Routes",
-        host_type_name: std::any::type_name::<Routes>,
         method: "route",
         address: "/",
         posture: Posture::Gated,

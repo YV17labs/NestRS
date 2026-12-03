@@ -64,11 +64,9 @@ impl<W: RouteWrapper> SiteTail for RouteTail<W> {
 /// What a controller registers on the table by hand, outside `#[routes]`: a
 /// route all the same, run as one — the app's guard pool, its exception
 /// filters and its interceptors around the endpoint, inside a unit of work.
-pub(crate) static HAND_ROUTE: Handler = declare_handler(HandlerDeclaration {
+pub(crate) static HAND_ROUTE: Handler = declare_handler::<HttpRoutes>(HandlerDeclaration {
     unit: crate::unit::REQUEST,
-    host: TypeId::of::<HttpRoutes>(),
     host_name: "HttpRoutes",
-    host_type_name: std::any::type_name::<HttpRoutes>,
     method: "route",
     address: "*",
     posture: Posture::Gated,
@@ -279,11 +277,9 @@ mod tests {
 
     struct Routes;
 
-    static ROUTE: Handler = declare_handler(HandlerDeclaration {
+    static ROUTE: Handler = declare_handler::<Routes>(HandlerDeclaration {
         unit: crate::unit::REQUEST,
-        host: TypeId::of::<Routes>(),
         host_name: "Routes",
-        host_type_name: std::any::type_name::<Routes>,
         method: "route",
         address: "/x",
         posture: Posture::Gated,

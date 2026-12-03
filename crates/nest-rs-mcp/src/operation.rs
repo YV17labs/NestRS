@@ -105,11 +105,9 @@ pub const OPERATION_LAYERS: GlobalLayers = GlobalLayers {
 
 /// The declaration of every request's own site, behind the guards at the
 /// endpoint's request.
-static REQUEST_HANDLER: Handler = declare_handler(HandlerDeclaration {
+static REQUEST_HANDLER: Handler = declare_handler::<McpModule>(HandlerDeclaration {
     unit: crate::unit::OPERATION,
-    host: TypeId::of::<McpModule>(),
     host_name: "McpModule",
-    host_type_name: std::any::type_name::<McpModule>,
     method: "",
     address: "*",
     posture: Posture::Gated,
@@ -475,11 +473,9 @@ mod tests {
 
     struct Tools;
 
-    static PING: Handler = declare_handler(HandlerDeclaration {
+    static PING: Handler = declare_handler::<Tools>(HandlerDeclaration {
         unit: crate::unit::OPERATION,
-        host: TypeId::of::<Tools>(),
         host_name: "Tools",
-        host_type_name: std::any::type_name::<Tools>,
         method: "ping",
         address: "ping",
         posture: Posture::Public,

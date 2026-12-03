@@ -385,11 +385,9 @@ pub const fn declare_endpoint<M: 'static>(
     address: &'static str,
     posture: Posture,
 ) -> Handler {
-    declare_handler(HandlerDeclaration {
+    declare_handler::<M>(HandlerDeclaration {
         unit: crate::unit::REQUEST,
-        host: TypeId::of::<M>(),
         host_name: name,
-        host_type_name: std::any::type_name::<M>,
         method: "",
         address,
         posture,

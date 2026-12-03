@@ -4,7 +4,6 @@
 //! import order — a `#[derive(Layer)]` priority ahead of the others — and once
 //! whatever else lists it.
 
-use std::any::TypeId;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 
@@ -79,16 +78,14 @@ struct Jobs;
 struct JobView;
 impl UnitView for JobView {}
 
-static RUN: Handler = declare_handler(HandlerDeclaration {
+static RUN: Handler = declare_handler::<Jobs>(HandlerDeclaration {
     unit: declare_unit(
         "nest-rs-queue",
         "nest_rs::queue",
         Kind::Consumer,
         "queue.job",
     ),
-    host: TypeId::of::<Jobs>(),
     host_name: "Jobs",
-    host_type_name: std::any::type_name::<Jobs>,
     method: "run",
     address: "jobs",
     posture: Posture::System,

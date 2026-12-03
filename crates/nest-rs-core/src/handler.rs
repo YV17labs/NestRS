@@ -18,6 +18,9 @@ use crate::operation_log::Unit;
 /// [`reflector`](Self::reflector).
 pub struct Handler {
     declared: HandlerDeclaration,
+    host: TypeId,
+    // `type_name` is not `const`, so the name is read when asked.
+    host_type_name: fn() -> &'static str,
     levels: OnceLock<MetaLevels>,
 }
 
@@ -31,7 +34,7 @@ impl Handler {
     /// processor, scheduled or listener host, or the mounting module's type
     /// for a self-mount.
     pub fn host(&self) -> TypeId {
-        self.declared.host
+        self.host
     }
 
     /// The host's type name, as its decorator wrote it.
@@ -188,13 +191,8 @@ pub struct MetaValue {
 pub struct HandlerDeclaration {
     /// The unit the site runs as.
     pub unit: Unit,
-    /// The host provider's type.
-    pub host: TypeId,
-    /// The host's type name, a literal: `type_name` is not `const`.
+    /// The host's name as its decorator wrote it, a literal.
     pub host_name: &'static str,
-    /// The host's type as `std::any::type_name` spells it, read when asked since
-    /// `type_name` is not `const`: two hosts of one ident are two types.
-    pub host_type_name: fn() -> &'static str,
     /// The dispatched method's name.
     pub method: &'static str,
     /// What a client addresses.
@@ -206,10 +204,13 @@ pub struct HandlerDeclaration {
     pub meta: fn() -> MetaLevels,
 }
 
-/// The [`Handler`] a declaration describes, in a `static`.
-pub const fn declare_handler(declared: HandlerDeclaration) -> Handler {
+/// The [`Handler`] a declaration describes, in a `static`, for the host `Host`: the `TypeId`
+/// and the type name it answers are both `Host`'s, so they name one type.
+pub const fn declare_handler<Host: 'static>(declared: HandlerDeclaration) -> Handler {
     Handler {
         declared,
+        host: TypeId::of::<Host>(),
+        host_type_name: std::any::type_name::<Host>,
         levels: OnceLock::new(),
     }
 }
@@ -218,7 +219,7 @@ pub const fn declare_handler(declared: HandlerDeclaration) -> Handler {
 /// (`features::posts::http::controller::PostsController`): what tells two hosts of one
 /// ident apart where a string must, never the `host` a line says.
 pub fn host_type_name(handler: &Handler) -> &'static str {
-    (handler.declared.host_type_name)()
+    (handler.host_type_name)()
 }
 
 /// One `#[meta]` value as a level holds it: shared by every unit its site
@@ -266,11 +267,9 @@ mod tests {
         }
     }
 
-    static CREATE: Handler = declare_handler(HandlerDeclaration {
+    static CREATE: Handler = declare_handler::<PostsController>(HandlerDeclaration {
         unit: REQUEST,
-        host: TypeId::of::<PostsController>(),
         host_name: "PostsController",
-        host_type_name: std::any::type_name::<PostsController>,
         method: "create",
         address: "/posts",
         posture: Posture::Gated,
@@ -290,11 +289,9 @@ mod tests {
 
     #[test]
     fn two_hosts_of_one_ident_read_as_two_types() {
-        static FEATURE: Handler = declare_handler(HandlerDeclaration {
+        static FEATURE: Handler = declare_handler::<feature::PostsController>(HandlerDeclaration {
             unit: REQUEST,
-            host: TypeId::of::<feature::PostsController>(),
             host_name: "PostsController",
-            host_type_name: std::any::type_name::<feature::PostsController>,
             method: "create",
             address: "/posts",
             posture: Posture::Gated,
@@ -302,6 +299,12 @@ mod tests {
         });
 
         assert_eq!(FEATURE.host_name(), CREATE.host_name());
+        assert_eq!(FEATURE.host(), TypeId::of::<feature::PostsController>());
+        assert_ne!(FEATURE.host(), CREATE.host());
+        assert_eq!(
+            host_type_name(&FEATURE),
+            std::any::type_name::<feature::PostsController>()
+        );
         assert_eq!(
             host_type_name(&CREATE),
             std::any::type_name::<PostsController>()
@@ -329,11 +332,9 @@ mod tests {
         assert_eq!(CREATE.reflector().posture(), Posture::Gated);
         assert!(!CREATE.reflector().is_public());
 
-        static HEALTH: Handler = declare_handler(HandlerDeclaration {
+        static HEALTH: Handler = declare_handler::<PostsController>(HandlerDeclaration {
             unit: REQUEST,
-            host: TypeId::of::<PostsController>(),
             host_name: "PostsController",
-            host_type_name: std::any::type_name::<PostsController>,
             method: "health",
             address: "/posts/health",
             posture: Posture::Public,
@@ -353,11 +354,9 @@ mod tests {
                 method: vec![meta_value(Audit("counted"))],
             }
         }
-        static COUNTED: Handler = declare_handler(HandlerDeclaration {
+        static COUNTED: Handler = declare_handler::<PostsController>(HandlerDeclaration {
             unit: REQUEST,
-            host: TypeId::of::<PostsController>(),
             host_name: "PostsController",
-            host_type_name: std::any::type_name::<PostsController>,
             method: "counted",
             address: "/counted",
             posture: Posture::Gated,

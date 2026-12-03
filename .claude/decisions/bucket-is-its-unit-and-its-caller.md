@@ -64,5 +64,7 @@ route's `GET` counts as that `GET`.
   replicas of two builds that disagree count apart until the rollout ends.
 - Every bucket's subject changed with this decision, so live counters start afresh
   once at its deploy, and old and new replicas count apart during a rolling one.
+- The boot id comes from the system's random source: a source giving no bytes
+  fails the boot, naming `ThrottlerGuard`, rather than key connections without it.
 - Only the WebSocket edge sets `Peer::connection`; an edge that sets one later is
   keyed the same way, under the boot id.

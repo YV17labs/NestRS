@@ -119,10 +119,13 @@ mod reason {
 /// - **MCP**: the endpoint's path, then the tool, the prompt or the resource by
 ///   its template. The caller is the actor.
 /// - **WS**: the gateway's path and the event. The caller is the connection,
-///   under this boot's id, so no replica and no restart shares its bucket.
+///   under this boot's id, so no replica and no restart shares its bucket. The
+///   guard draws that id from the system's random source, and a source giving
+///   no bytes fails the boot.
 ///
-/// An in-band unit with no actor counts in its unit's one anonymous bucket,
-/// which no actor shares: [Rate-limit buckets](https://nestrs.dev/rate-limiting/buckets/).
+/// An in-band unit with no connection and no actor counts in its unit's one
+/// anonymous bucket, which no actor shares:
+/// [Rate-limit buckets](https://nestrs.dev/rate-limiting/buckets/).
 ///
 /// A site's `#[meta(Throttle::...)]` overrides the module default on every
 /// edge; a site that pins none counts against

@@ -766,6 +766,45 @@ mod tests {
     }
 
     #[test]
+    fn a_member_s_own_version_comes_before_its_root_s() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().canonicalize().unwrap();
+        manifest(&root, ROOT);
+        let app = root.join("apps/api");
+        manifest(
+            &app,
+            "[package]\nname = \"api\"\n\n[dependencies]\nnest-rs = \"7.2\"\n",
+        );
+
+        assert_eq!(
+            nearest_framework_pin(&app).unwrap(),
+            Some(FrameworkPin::Requirement {
+                manifest: app.join("Cargo.toml"),
+                req: "7.2".to_owned()
+            })
+        );
+    }
+
+    #[test]
+    fn a_member_s_own_checkout_is_no_pin_under_a_pinning_root() {
+        for entry in [
+            "{ path = \"../../nestrs/crates/nest-rs\" }",
+            "{ git = \"https://example.invalid/fork\", branch = \"main\" }",
+        ] {
+            let dir = tempfile::tempdir().unwrap();
+            let root = dir.path();
+            manifest(root, ROOT);
+            let app = root.join("apps/api");
+            manifest(
+                &app,
+                &format!("[package]\nname = \"api\"\n\n[dependencies]\nnest-rs = {entry}\n"),
+            );
+
+            assert_eq!(nearest_framework_pin(&app).unwrap(), None, "{entry}");
+        }
+    }
+
+    #[test]
     fn a_manifest_between_a_package_and_its_root_is_not_read() {
         let dir = tempfile::tempdir().unwrap();
         let root = dir.path().canonicalize().unwrap();

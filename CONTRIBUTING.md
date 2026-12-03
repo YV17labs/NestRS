@@ -62,9 +62,8 @@ Prefer a local toolchain? Install Rust (stable, see
 [`rust-toolchain.toml`](rust-toolchain.toml)) and the CLI:
 
 ```bash
-cargo install --locked nest-rs-cli      # `nestrs run` bootstraps just, bacon, and cargo-nextest on first use
-cargo install --locked cargo-llvm-cov   # only for coverage: `just test::cov`, `nestrs run test cov`
-rustup component add llvm-tools-preview
+cargo install --locked nest-rs-cli                 # `nestrs run` bootstraps just, bacon, cargo-nextest, and cargo-llvm-cov on first use
+cargo install --locked cargo-hack cargo-deny zizmor # required by `just lint` (with `jq` and `actionlint` on PATH)
 ```
 
 ## The workflow

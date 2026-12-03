@@ -301,6 +301,25 @@ async fn an_entry_for_every_method_dispatches_on_the_method_itself() {
     }
 }
 
+#[tokio::test]
+async fn a_routed_request_says_whether_its_entry_answers_every_method() {
+    let says = || {
+        endpoint_fn(|req: Request| async move {
+            Ok(Response::builder()
+                .body(nest_rs_http::__private::answers_every_method(&req).to_string()))
+        })
+    };
+    let client = table(move |routes| {
+        routes.route_any("/rpc", says());
+        routes.route(Method::GET, "/posts", says());
+    })
+    .await;
+
+    client.put("/rpc").send().await.assert_text("true").await;
+    client.get("/posts").send().await.assert_text("false").await;
+    client.head("/rpc").send().await.assert_status_is_ok();
+}
+
 /// Every entry sees the URI a client sent, the global prefix included, and the
 /// template it was registered under, prefix included.
 #[tokio::test]

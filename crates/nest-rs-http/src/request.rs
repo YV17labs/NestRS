@@ -77,12 +77,23 @@ impl RequestFacts {
 pub(crate) struct Routed {
     template: Arc<str>,
     params: Vec<(Arc<str>, String)>,
+    /// Whether the entry answers every method, dispatching on it itself.
+    every_method: bool,
 }
 
 impl Routed {
-    /// `template`, matched with each parameter's decoded value by name.
-    pub(crate) fn new(template: Arc<str>, params: Vec<(Arc<str>, String)>) -> Self {
-        Self { template, params }
+    /// `template`, matched with each parameter's decoded value by name, on an entry answering
+    /// every method or one.
+    pub(crate) fn new(
+        template: Arc<str>,
+        params: Vec<(Arc<str>, String)>,
+        every_method: bool,
+    ) -> Self {
+        Self {
+            template,
+            params,
+            every_method,
+        }
     }
 }
 
@@ -475,11 +486,26 @@ impl Request {
         self.facts.handler = Some(handler);
     }
 
-    /// Records the route the router matched: its template, and each
-    /// parameter's decoded value by name.
-    pub(crate) fn set_route(&mut self, template: Arc<str>, params: Vec<(Arc<str>, String)>) {
-        self.facts.route = Some(Routed::new(template, params));
+    /// Records the route the router matched: its template, each parameter's
+    /// decoded value by name, and whether the entry answers every method.
+    pub(crate) fn set_route(
+        &mut self,
+        template: Arc<str>,
+        params: Vec<(Arc<str>, String)>,
+        every_method: bool,
+    ) {
+        self.facts.route = Some(Routed::new(template, params, every_method));
     }
+}
+
+/// Whether the entry the router matched `request` on answers every method, dispatching on it
+/// itself (`route_any`): one entry whatever the verb. `false` before routing.
+pub fn answers_every_method(request: &Request) -> bool {
+    request
+        .facts
+        .route
+        .as_ref()
+        .is_some_and(|routed| routed.every_method)
 }
 
 impl fmt::Debug for Request {
@@ -822,6 +848,7 @@ mod tests {
         sent.set_route(
             "/rooms/{room}".into(),
             vec![("room".into(), "lobby".into())],
+            false,
         );
         *sent.uri_mut() = Uri::from_static("/rooms/lobby");
 

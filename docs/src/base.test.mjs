@@ -6,6 +6,7 @@ import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import {
   linksUnderBase,
+  pagesIn,
   paginationUnder,
   pathUnder,
   redirectsUnder,
@@ -483,6 +484,23 @@ test('a build wrote a file, or the index of a directory', () => {
     const written = writtenIn(dir);
     for (const path of ['', 'x/', 'x', 'x/index.html', 'topology.svg']) assert.equal(written(path), true, path);
     for (const path of ['gone/', 'gone.svg', 'empty/', 'empty', 'topology.svg/', 'main/topology.svg']) assert.equal(written(path), false, path);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('every page a build wrote is read, but those of the pagefind/ folder', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'nestrs-base-'));
+  try {
+    for (const folder of ['pagefind', 'pagefind-search', '_astro']) mkdirSync(join(dir, folder));
+    for (const file of ['index.html', 'pagefinder.html', 'pagefind/p.html', 'pagefind-search/index.html', '_astro/a.css']) {
+      writeFileSync(join(dir, file), file);
+    }
+    assert.deepEqual(pagesIn(dir), [
+      ['index.html', 'index.html'],
+      ['pagefind-search/index.html', 'pagefind-search/index.html'],
+      ['pagefinder.html', 'pagefinder.html'],
+    ]);
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }

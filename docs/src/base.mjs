@@ -3,7 +3,7 @@
 // the latest release's page. This file is where the site adds it.
 
 import { readFileSync, readdirSync, statSync } from 'node:fs';
-import { join } from 'node:path';
+import { join, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 // How the URL parser reads a URL's start on an http(s) page (URL Standard, "basic URL parser"): leading C0 controls
@@ -184,7 +184,7 @@ export function writtenIn(root) {
 /** Each page a build wrote under `root`, as `[file, html]`, in the order of their paths. `pagefind/` is the vendor's, not a page. */
 export function pagesIn(root) {
   return readdirSync(root, { recursive: true })
-    .filter((file) => file.endsWith('.html') && !file.startsWith('pagefind'))
+    .filter((file) => file.endsWith('.html') && !file.startsWith(`pagefind${sep}`))
     .sort()
     .map((file) => [file, readFileSync(join(root, file), 'utf8')]);
 }

@@ -84,7 +84,7 @@ const PLAN = {
 const ADDENDUM = {
   type: 'object',
   properties: {
-    stop: { type: 'string' },
+    stop: { type: 'string', description: "empty, or what only the owner may decide and why AGENTS.md does not decide it" },
     behaviour: { type: 'string', description: 'the sentences added to the stated behaviour' },
     lots: LOTS,
     docs: { type: 'string', description: 'what the documentation outline gains; empty when nothing' },
@@ -136,6 +136,8 @@ const source = file => file.replace(/^\.\//, '').replace(/:.*$/, '')
 const isCode = file => /\.rs$/.test(file) && /^(crates|demo|bench)\//.test(file)
 const actionable = findings => findings.filter(f => f.class !== 'prose')
 const listed = findings => JSON.stringify(findings, null, 2)
+// An architect writing "No stop" in the field has raised none: only a stop with something to decide halts a change.
+const stopped = stop => Boolean(stop && stop.trim()) && !/^\s*no stop\b/i.test(stop)
 
 phase('Intake')
 let features = args && args.features
@@ -188,7 +190,7 @@ const run = async ({ feature, plan }, from) => {
   const outcome = { slug, branch, base: from, status: 'failed', plan, decisions: [], rounds: 0, checks: [], notes: [], prose: [] }
   if (!plan) return { ...outcome, notes: ['the architect returned no plan'] }
   outcome.decisions.push(...plan.decisions)
-  if (plan.stop) return { ...outcome, status: 'stopped', notes: [plan.stop] }
+  if (stopped(plan.stop)) return { ...outcome, status: 'stopped', notes: [plan.stop] }
 
   const tree = `.claude/worktrees/${slug}`
   const inContainer = `docker exec -w ${MOUNT}/${tree} ${CONTAINER} sh -c 'J=$(( $(nproc) / ${width} )); [ "$J" -ge 2 ] || J=2; export CARGO_TARGET_DIR="$PWD/target" CARGO_BUILD_JOBS="$J" NEXTEST_TEST_THREADS="$J" NEXTEST_STATUS_LEVEL=fail NEXTEST_FINAL_STATUS_LEVEL=fail NEXTEST_HIDE_PROGRESS_BAR=1; <command>'`
@@ -269,7 +271,7 @@ ${listed(blind)}`, { label: `replan:${slug}:${outcome.rounds}`, phase: 'Plan', s
       if (!addendum) return { ...outcome, notes: [...outcome.notes, 'the architect returned no plan for a blind spot'] }
       outcome.decisions.push(...addendum.decisions)
       if (addendum.rejected) outcome.notes.push(`rejected in review: ${addendum.rejected}`)
-      if (addendum.stop) return { ...outcome, status: 'stopped', notes: [...outcome.notes, addendum.stop] }
+      if (stopped(addendum.stop)) return { ...outcome, status: 'stopped', notes: [...outcome.notes, addendum.stop] }
       behaviour = `${behaviour}\n${addendum.behaviour}`
       if (addendum.docs) docs = `${docs}\n${addendum.docs}`
       lots = addendum.lots

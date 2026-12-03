@@ -114,19 +114,42 @@ pub trait ThrottlerStore: Send + Sync + 'static {
 struct Window {
     start: Instant,
     count: u32,
-    /// The window this bucket was opened under, which eviction and reset compare
-    /// against rather than the current caller's.
+    /// The window this bucket was opened under: its reset, its expiry and the
+    /// wait a refusal tells read it, never the current caller's.
     window: Duration,
-    /// The cap this bucket was last opened under, so eviction can tell a denying
-    /// bucket without the caller's `limit`.
-    limit: u32,
+    /// Whether a hit of this window was refused: its caller was told to wait the
+    /// window out, so eviction never drops the bucket.
+    refused: bool,
 }
 
 impl Window {
-    /// Whether this bucket is currently refusing requests — over its cap, or
-    /// saturated at `u32::MAX`.
-    fn is_denying(&self) -> bool {
-        self.count > self.limit || self.count == u32::MAX
+    /// A bucket opened at `now` under `limit`'s window, nothing counted.
+    fn opened(now: Instant, limit: Throttle) -> Self {
+        Self {
+            start: now,
+            count: 0,
+            window: limit.window(),
+            refused: false,
+        }
+    }
+
+    /// Whether the window is still running at `now`.
+    fn is_live(&self, now: Instant) -> bool {
+        now.duration_since(self.start) < self.window
+    }
+
+    /// Count one hit at `now`: refused once the count passes the limit handed,
+    /// the wait what is left of this bucket's own window.
+    fn hit(&mut self, now: Instant, limit: Throttle) -> Decision {
+        if !self.is_live(now) {
+            *self = Self::opened(now, limit);
+        }
+        self.count = self.count.saturating_add(1);
+        if self.count <= limit.limit() && self.count != u32::MAX {
+            return Decision::allowed();
+        }
+        self.refused = true;
+        Decision::denied(self.window.saturating_sub(now.duration_since(self.start)))
     }
 }
 
@@ -194,51 +217,34 @@ impl InMemoryThrottler {
             .hits
             .fetch_add(1, Ordering::Relaxed)
             .is_multiple_of(SWEEP_INTERVAL);
-        if due || windows.len() >= MAX_KEYS_PER_SHARD {
-            windows.retain(|_, window| now.duration_since(window.start) < window.window);
+        if due {
+            windows.retain(|_, window| window.is_live(now));
         }
-        // At capacity, evict the oldest bucket that is NOT denying: dropping a denial
-        // would reset it for an attacker minting fresh keys. If every bucket denies,
-        // refuse the new key.
-        if !windows.contains_key(key) && windows.len() >= MAX_KEYS_PER_SHARD {
+        if let Some(window) = windows.get_mut(key) {
+            return window.hit(now, limit);
+        }
+        if windows.len() >= MAX_KEYS_PER_SHARD {
+            windows.retain(|_, window| window.is_live(now));
+        }
+        // A refused bucket is never the victim: dropping it would reset a denial
+        // for a caller minting fresh keys.
+        if windows.len() >= MAX_KEYS_PER_SHARD {
             let victim = windows
                 .iter()
-                .filter(|(_, window)| !window.is_denying())
+                .filter(|(_, window)| !window.refused)
                 .min_by_key(|(_, window)| window.start)
-                .map(|(k, _)| k.clone());
+                .map(|(key, _)| key.clone());
             match victim {
                 Some(oldest) => {
                     windows.remove(&oldest);
                 }
-                None => {
-                    return Decision::denied(limit.window());
-                }
+                None => return Decision::denied(limit.window()),
             }
         }
-        let window = windows.entry(key.to_owned()).or_insert(Window {
-            start: now,
-            count: 0,
-            window: limit.window(),
-            limit: limit.limit(),
-        });
-        if now.duration_since(window.start) >= window.window {
-            window.start = now;
-            window.count = 0;
-            // Adopt the current limit's window/cap in case the route's limit
-            // changed since this bucket was opened.
-            window.window = limit.window();
-            window.limit = limit.limit();
-        }
-        window.count = window.count.saturating_add(1);
-        if window.count > limit.limit() || window.count == u32::MAX {
-            Decision::denied(
-                limit
-                    .window()
-                    .saturating_sub(now.duration_since(window.start)),
-            )
-        } else {
-            Decision::allowed()
-        }
+        let mut window = Window::opened(now, limit);
+        let decision = window.hit(now, limit);
+        windows.insert(key.to_owned(), window);
+        decision
     }
 }
 
@@ -292,7 +298,7 @@ mod tests {
                     start: Instant::now(),
                     count: u32::MAX - 1,
                     window: Duration::from_secs(60),
-                    limit: u32::MAX,
+                    refused: false,
                 },
             );
         }
@@ -358,7 +364,7 @@ mod tests {
                     start: now - Duration::from_secs(5), // oldest
                     count: 5,
                     window: Duration::from_secs(60),
-                    limit: 1, // count 5 > limit 1 ⇒ denying
+                    refused: true,
                 },
             );
             for i in 0..(MAX_KEYS_PER_SHARD - 1) {
@@ -368,7 +374,7 @@ mod tests {
                         start: now - Duration::from_secs(1), // newer than "deny"
                         count: 1,
                         window: Duration::from_secs(60),
-                        limit: 100, // allowed
+                        refused: false,
                     },
                 );
             }
@@ -406,7 +412,7 @@ mod tests {
                         start: now,
                         count: 9,
                         window: Duration::from_secs(60),
-                        limit: 1, // all denying
+                        refused: true,
                     },
                 );
             }
@@ -427,6 +433,59 @@ mod tests {
         assert!(
             !windows.contains_key("newcomer"),
             "the refused key must not be inserted",
+        );
+    }
+
+    #[test]
+    fn a_refusal_tells_the_wait_of_the_bucket_s_own_window() {
+        let throttler = InMemoryThrottler::new();
+
+        assert!(
+            throttler
+                .hit("k", Throttle::new(1, Duration::from_secs(60)))
+                .allowed
+        );
+        std::thread::sleep(Duration::from_millis(2));
+        let refused = throttler.hit("k", Throttle::new(1, Duration::from_millis(1)));
+
+        assert!(
+            !refused.allowed,
+            "the bucket opened under a minute still counts"
+        );
+        assert!(
+            refused.retry_after > Duration::from_secs(59),
+            "the wait is what is left of the bucket's own minute, not of the caller's millisecond: {:?}",
+            refused.retry_after,
+        );
+    }
+
+    #[test]
+    fn a_bucket_that_refused_survives_eviction_whatever_limit_opened_it() {
+        let throttler = InMemoryThrottler::new();
+        let lenient = Throttle::new(100, Duration::from_secs(60));
+        let strict = Throttle::new(1, Duration::from_secs(60));
+
+        assert!(throttler.hit("victim", lenient).allowed);
+        assert!(!throttler.hit("victim", strict).allowed);
+
+        let shard = throttler.shard("victim");
+        let mut same_shard = (0..)
+            .map(|i| format!("fill{i}"))
+            .filter(|key| std::ptr::eq(throttler.shard(key), shard));
+        while shard.windows.lock().len() < MAX_KEYS_PER_SHARD {
+            let key = same_shard.next().expect("an endless supply of keys");
+            assert!(throttler.hit(&key, lenient).allowed);
+        }
+        let newcomer = same_shard.next().expect("an endless supply of keys");
+        let _ = throttler.hit(&newcomer, lenient);
+
+        assert!(
+            shard.windows.lock().contains_key("victim"),
+            "a bucket that refused a caller is never evicted, whatever limit opened it",
+        );
+        assert!(
+            !throttler.hit("victim", strict).allowed,
+            "the refusal still stands"
         );
     }
 

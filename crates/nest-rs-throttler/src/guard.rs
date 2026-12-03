@@ -6,6 +6,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
+use anyhow::Context as _;
 use nest_rs_core::__private::{retry_after_secs, shorten};
 use nest_rs_core::{
     Edge, Handler, Layer, ServedAddress, Unanswered, UnitContext, UnitView, async_trait,
@@ -48,7 +49,7 @@ fn bucket_key(
     edge: &str,
     handler: &Handler,
     served: Option<ServedAddress<'_>>,
-    caller: &Caller,
+    caller: &Caller<'_>,
 ) -> String {
     let declared = served.is_none().then(|| handler.address());
     let served = served.unwrap_or_default();
@@ -129,9 +130,31 @@ pub struct ThrottlerGuard {
     throttler: Arc<CountingStore>,
 }
 
-/// The store a guard counts in: the bound store itself when its counters stay
-/// in this process, behind its pseudonyms otherwise ([`PseudonymStore::wrap`]).
-pub(crate) struct CountingStore(Arc<dyn ThrottlerStore>);
+/// What a guard counts with, built by [`ThrottlerGuard::new`] alone.
+pub(crate) struct CountingStore {
+    /// The bound store itself when its counters stay in this process, behind its
+    /// pseudonyms otherwise ([`PseudonymStore::wrap`]).
+    store: Arc<dyn ThrottlerStore>,
+    /// 128 random bits minted with the guard, in hex. A connection's number is
+    /// unique among its registry's live connections in this process alone, so a
+    /// connection's bucket carries both.
+    boot: String,
+}
+
+/// How many random bytes tell one boot from another.
+const BOOT_ID_BYTES: usize = 16;
+
+/// A boot's id: [`BOOT_ID_BYTES`] from the system's random source, in lowercase
+/// hex.
+fn boot_id() -> anyhow::Result<String> {
+    let mut bytes = [0; BOOT_ID_BYTES];
+    aws_lc_rs::rand::fill(&mut bytes).context(
+        "the system's random source gave no bytes, so `ThrottlerGuard` cannot tell this boot's \
+         connections from another's: a connection's number is unique in its process alone",
+    )?;
+    let mut out = [0; BOOT_ID_BYTES * 2];
+    Ok(nest_rs_core::__private::hex(&bytes, &mut out).to_owned())
+}
 
 impl ThrottlerGuard {
     /// Build the guard over a store, with the default limit for routes that pin
@@ -144,10 +167,10 @@ impl ThrottlerGuard {
     ) -> anyhow::Result<Self> {
         Ok(Self {
             default: Arc::new(default),
-            throttler: Arc::new(CountingStore(PseudonymStore::wrap(
-                throttler,
-                pseudonym_key,
-            )?)),
+            throttler: Arc::new(CountingStore {
+                store: PseudonymStore::wrap(throttler, pseudonym_key)?,
+                boot: boot_id()?,
+            }),
         })
     }
 
@@ -167,7 +190,7 @@ impl ThrottlerGuard {
         key: &str,
         limit: Throttle,
     ) -> Result<Decision, Denial> {
-        let store = &*self.throttler.0;
+        let store = &*self.throttler.store;
         let name = ThrottlerStore::name(store);
         let (reason, uncounted) =
             match within(HIT_TIMEOUT, async { store.hit(key, limit).await }).await {
@@ -244,7 +267,10 @@ impl Guard for ThrottlerGuard {
         let edge = cx.edge().map_or(transport::UNIT, Edge::as_str);
         let handler = cx.handler();
         let caller = match cx.peer().and_then(|peer| peer.connection) {
-            Some(number) => Caller::Connection(number),
+            Some(number) => Caller::Connection {
+                boot: &self.throttler.boot,
+                number,
+            },
             None => unconnected_caller(cx.edge()),
         };
         let key = bucket_key(edge, handler, cx.served_address(), &caller);
@@ -295,33 +321,38 @@ impl<V: UnitView> GuardFor<V> for ThrottlerGuard {}
 
 /// Who a bucket counts, the two trailing parts of its key: the kind, then the
 /// identity, so an identity of one kind never reads as another's.
-enum Caller {
+enum Caller<'a> {
     /// An HTTP request's client, by its network.
     Client(ClientId),
-    /// The connection the unit arrived on.
-    Connection(u64),
+    /// The connection the unit arrived on, under the boot that numbered it: the
+    /// unit's own coordinates tell its registry.
+    Connection {
+        /// The boot that numbered it.
+        boot: &'a str,
+        number: u64,
+    },
     /// The authenticated principal.
     Actor(String),
     /// Neither: every such caller shares the unit's bucket.
     Anonymous,
 }
 
-impl Caller {
+impl Caller<'_> {
     fn kind(&self) -> &'static str {
         match self {
             Self::Client(_) => "client",
-            Self::Connection(_) => "connection",
+            Self::Connection { .. } => "connection",
             Self::Actor(_) => "actor",
             Self::Anonymous => "anonymous",
         }
     }
 }
 
-impl fmt::Display for Caller {
+impl fmt::Display for Caller<'_> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::Client(client) => client.fmt(f),
-            Self::Connection(number) => number.fmt(f),
+            Self::Connection { boot, number } => write!(f, "{boot}-{number}"),
             Self::Actor(actor) => f.write_str(actor),
             Self::Anonymous => Ok(()),
         }
@@ -396,7 +427,7 @@ impl From<ClientOrigin> for ClientId {
 
 /// The caller of an in-band unit with no connection to key on: the
 /// authenticated principal, or a reported shared bucket when there is none.
-fn unconnected_caller(edge: Option<Edge>) -> Caller {
+fn unconnected_caller(edge: Option<Edge>) -> Caller<'static> {
     if let Some(actor) = nest_rs_core::current_actor_id() {
         return Caller::Actor(actor);
     }
@@ -624,8 +655,10 @@ mod tests {
         as_actor("ada", check_unit(&guard, &FIELD, field, None)).await;
         check_unit(&guard, &FIELD, None, None).await;
 
+        let mut keys = store.0.lock().clone();
+        let connection = keys.remove(2);
         assert_eq!(
-            *store.0.lock(),
+            keys,
             [
                 key([
                     "graphql",
@@ -660,22 +693,6 @@ mod tests {
                     ""
                 ]),
                 key([
-                    "ws",
-                    "Routes",
-                    "tick",
-                    "",
-                    "/chat",
-                    "",
-                    "",
-                    "tick",
-                    "",
-                    "",
-                    "",
-                    "",
-                    "connection",
-                    "7"
-                ]),
-                key([
                     "graphql", "Routes", "tick", "", "", "query", "tick", "", "", "", "", "",
                     "actor", "ada"
                 ]),
@@ -696,6 +713,55 @@ mod tests {
                     ""
                 ]),
             ],
+        );
+        let prefix = key([
+            "ws",
+            "Routes",
+            "tick",
+            "",
+            "/chat",
+            "",
+            "",
+            "tick",
+            "",
+            "",
+            "",
+            "",
+            "connection",
+            "",
+        ]);
+        let boot = connection
+            .strip_prefix(&prefix)
+            .and_then(|rest| rest.strip_suffix("-7"))
+            .unwrap_or_else(|| panic!("connection 7 under the guard's boot: {connection:?}"));
+        assert_eq!(boot.len(), 32, "{boot}");
+        assert!(
+            boot.bytes()
+                .all(|digit| digit.is_ascii_digit() || (b'a'..=b'f').contains(&digit)),
+            "lowercase hex: {boot}",
+        );
+    }
+
+    #[tokio::test]
+    async fn a_connection_of_another_boot_is_another_bucket() {
+        let store = Arc::new(InProcess::default());
+        let boot = || {
+            ThrottlerGuard::new(store.clone(), DEFAULT_THROTTLE, None)
+                .expect("an in-process store needs no pseudonym key")
+        };
+        let (one, other) = (boot(), boot());
+        let message = Some(ServedAddress::event("tick").at("/chat"));
+        let seven = Some(Peer::new(None, Some(7)));
+
+        check_unit(&one, &MESSAGE, message, seven).await;
+        check_unit(&one, &MESSAGE, message, seven).await;
+        check_unit(&other, &MESSAGE, message, seven).await;
+
+        let keys = store.0.lock();
+        assert_eq!(keys[0], keys[1], "one connection, one bucket");
+        assert_ne!(
+            keys[0], keys[2],
+            "connection 7 of another boot is another connection"
         );
     }
 

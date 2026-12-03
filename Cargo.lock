@@ -2762,6 +2762,7 @@ dependencies = [
  "nest-rs-core",
  "nest-rs-seaorm",
  "proc-macro2",
+ "rust-embed",
  "sea-orm-migration",
  "serde_json",
  "syn 3.0.10",

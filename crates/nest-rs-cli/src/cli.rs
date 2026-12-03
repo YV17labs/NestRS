@@ -116,6 +116,25 @@ pub enum Command {
         path: Option<PathBuf>,
     },
 
+    /// Print the documentation this CLI ships, at the release the project pins.
+    ///
+    /// With no page it lists every page; with one it prints that page as the
+    /// site's source wrote it (MDX):
+    ///   nestrs docs
+    ///   nestrs docs fundamentals/modules
+    /// Inside a project it prints only where `Cargo.toml` pins the release line
+    /// this CLI was cut from, and names the CLI to install otherwise.
+    #[command(verbatim_doc_comment)]
+    Docs {
+        /// The page, by its path on nestrs.dev (e.g. `fundamentals/modules`); a
+        /// link copied from another page works as written.
+        page: Option<String>,
+
+        /// Project directory to inspect (default: current directory).
+        #[arg(long, short = 'p')]
+        path: Option<PathBuf>,
+    },
+
     /// Install the latest nestrs CLI from crates.io when a newer version exists.
     Update {
         /// Reinstall from `crates/nest-rs-cli` in the nestrs monorepo instead of crates.io.
@@ -328,6 +347,7 @@ pub fn run(cli: Cli) -> CliResult<()> {
             Ok(())
         }
         Command::Info { path } => commands::run_info(commands::InfoOptions { path }),
+        Command::Docs { page, path } => commands::run_docs(commands::DocsOptions { page, path }),
         Command::Update {
             from_path,
             workspace,

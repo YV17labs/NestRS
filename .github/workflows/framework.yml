@@ -10,21 +10,12 @@ on:
       - '!bench/**'
       - '!**.md'
       # Read by a build or a test all the same: a file under a crate's `src/`
-      # (the CLI compiles its rules template in), the pages whose ACL rules
-      # nest-rs-redis's e2e runs as printed, and the tutorial pages
-      # nest-rs-cli's e2e replays.
+      # (the CLI compiles its rules template in), and every page of the docs,
+      # compiled into the CLI through `crates/nest-rs-cli/docs` — the pages
+      # whose ACL rules nest-rs-redis's e2e runs and the tutorial nest-rs-cli's
+      # e2e replays among them.
       - 'crates/**/src/**'
-      - 'docs/src/content/docs/queue/delivery.mdx'
-      - 'docs/src/content/docs/rate-limiting/index.mdx'
-      - 'docs/src/content/docs/schedule/once.mdx'
-      - 'docs/src/content/docs/tutorial/scaffold.mdx'
-      - 'docs/src/content/docs/tutorial/entity.mdx'
-      - 'docs/src/content/docs/tutorial/http.mdx'
-      - 'docs/src/content/docs/tutorial/database.mdx'
-      - 'docs/src/content/docs/tutorial/validation.mdx'
-      - 'docs/src/content/docs/tutorial/testing.mdx'
-      - 'docs/src/content/docs/tutorial/security.mdx'
-      - 'docs/src/content/docs/tutorial/graphql.mdx'
+      - 'docs/src/content/docs/**'
   pull_request:
     paths: *tree
   workflow_dispatch:

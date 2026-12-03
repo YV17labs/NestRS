@@ -152,6 +152,23 @@ pub(crate) fn framework_pin(manifest_dir: &Path) -> CliResult<Option<String>> {
     }))
 }
 
+/// The nearest manifest at or above `start` pinning a `nest-rs` version, and
+/// that requirement. A member inheriting the workspace's entry holds no
+/// version, so the climb ends at the manifest that pins.
+pub(crate) fn nearest_framework_pin(start: &Path) -> CliResult<Option<(PathBuf, String)>> {
+    let mut dir = start
+        .canonicalize()
+        .map_err(CliError::file(FileAction::Resolve, start))?;
+    loop {
+        if let Some(pin) = framework_pin(&dir)? {
+            return Ok(Some((dir.join("Cargo.toml"), pin)));
+        }
+        if !dir.pop() {
+            return Ok(None);
+        }
+    }
+}
+
 /// One dependency entry, from a table reached by `path`.
 fn dependency(doc: &DocumentMut, path: &[&str], name: &str) -> Option<Item> {
     let mut table = doc.as_table().get(path.first()?)?;
@@ -300,4 +317,44 @@ pub(crate) fn validate_env_prefix(prefix: &str) -> Result<(), String> {
              yields ACME_ENV and ACME_SEAORM__URL)"
         )
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_nearest_pin_is_the_workspace_s_for_a_member_inheriting_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        std::fs::write(
+            root.join("Cargo.toml"),
+            "[workspace]\nmembers = [\"apps/*\"]\n\n[workspace.dependencies]\nnest-rs = \"7.0\"\n",
+        )
+        .unwrap();
+        let app = root.join("apps/api");
+        std::fs::create_dir_all(app.join("src")).unwrap();
+        std::fs::write(
+            app.join("Cargo.toml"),
+            "[package]\nname = \"api\"\n\n[dependencies]\nnest-rs.workspace = true\n",
+        )
+        .unwrap();
+
+        let found = nearest_framework_pin(&app.join("src")).unwrap();
+
+        let manifest = root.canonicalize().unwrap().join("Cargo.toml");
+        assert_eq!(found, Some((manifest, "7.0".to_owned())));
+    }
+
+    #[test]
+    fn a_tree_pinning_no_version_has_none() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(
+            dir.path().join("Cargo.toml"),
+            "[workspace]\nmembers = []\n\n[workspace.dependencies]\nnest-rs = { path = \"../nest-rs\" }\n",
+        )
+        .unwrap();
+
+        assert_eq!(nearest_framework_pin(dir.path()).unwrap(), None);
+    }
 }

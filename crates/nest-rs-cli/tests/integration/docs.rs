@@ -1,0 +1,239 @@
+//! `nestrs docs` — the pages a release ships, and the pin that lets them print.
+
+use std::fs;
+use std::path::Path;
+use std::process::Command;
+
+use crate::harness::{run_ok, write_fake_app, write_fake_workspace};
+
+/// This CLI's release line, `(major, minor)`.
+fn cli_line() -> (u64, u64) {
+    let mut parts = env!("CARGO_PKG_VERSION").split('.');
+    let major = parts.next().unwrap().parse().unwrap();
+    let minor = parts.next().unwrap().parse().unwrap();
+    (major, minor)
+}
+
+/// Pin `nest-rs` to `req` in the root manifest `write_fake_workspace` wrote.
+fn pin(root: &Path, req: &str) {
+    let manifest = root.join("Cargo.toml");
+    let mut source = fs::read_to_string(&manifest).unwrap();
+    source.push_str(&format!(
+        "\n[workspace.dependencies]\nnest-rs = \"{req}\"\n"
+    ));
+    fs::write(manifest, source).unwrap();
+}
+
+/// A page as the repository holds it, the bytes the CLI must print.
+fn shipped(file: &str) -> Vec<u8> {
+    fs::read(format!(
+        "{}/{file}",
+        concat!(env!("CARGO_MANIFEST_DIR"), "/docs")
+    ))
+    .unwrap()
+}
+
+/// The bytes `nestrs <args>` writes to stdout, asserting success.
+fn printed(dir: &Path, args: &[&str]) -> Vec<u8> {
+    let output = Command::new(env!("CARGO_BIN_EXE_nestrs"))
+        .args(args)
+        .current_dir(dir)
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "args {args:?} stderr: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    output.stdout
+}
+
+/// Run `nestrs <args>` asserting it fails having written nothing to stdout, and
+/// hand back its stderr.
+fn refused(dir: &Path, args: &[&str]) -> String {
+    let output = Command::new(env!("CARGO_BIN_EXE_nestrs"))
+        .args(args)
+        .current_dir(dir)
+        .output()
+        .unwrap();
+    assert!(!output.status.success(), "args {args:?} succeeded");
+    assert!(
+        output.stdout.is_empty(),
+        "args {args:?} wrote to stdout: {}",
+        String::from_utf8_lossy(&output.stdout)
+    );
+    String::from_utf8_lossy_owned(output.stderr)
+}
+
+#[test]
+fn docs_lists_every_page_under_this_cli_s_version() {
+    let dir = tempfile::tempdir().unwrap();
+
+    let stdout = run_ok(dir.path(), &["docs"]);
+
+    let first = stdout.lines().next().unwrap();
+    assert!(
+        first.contains(&format!("NestRS {}", env!("CARGO_PKG_VERSION"))),
+        "{first}"
+    );
+    assert!(
+        stdout
+            .lines()
+            .any(|line| line.starts_with("getting-started ") && line.ends_with("Getting started")),
+        "{stdout}"
+    );
+    assert!(
+        stdout
+            .lines()
+            .any(|line| line.starts_with("fundamentals/modules ")),
+        "{stdout}"
+    );
+    assert!(
+        !stdout.lines().any(|line| line.starts_with("404")),
+        "{stdout}"
+    );
+}
+
+#[test]
+fn docs_prints_a_page_as_its_release_wrote_it() {
+    let dir = tempfile::tempdir().unwrap();
+
+    let page = printed(dir.path(), &["docs", "getting-started"]);
+
+    assert_eq!(page, shipped("getting-started.mdx"));
+}
+
+#[test]
+fn a_page_is_named_as_a_link_names_it() {
+    let dir = tempfile::tempdir().unwrap();
+
+    assert_eq!(
+        printed(dir.path(), &["docs", "/getting-started/#prerequisites"]),
+        shipped("getting-started.mdx"),
+    );
+    assert_eq!(
+        printed(dir.path(), &["docs", "cli"]),
+        shipped("cli/index.mdx")
+    );
+    assert_eq!(
+        printed(dir.path(), &["docs", "cli/"]),
+        shipped("cli/index.mdx")
+    );
+}
+
+#[test]
+fn a_project_this_cli_scaffolds_reads_its_docs() {
+    let dir = tempfile::tempdir().unwrap();
+    run_ok(dir.path(), &["new", "acme"]);
+    let root = dir.path().join("acme");
+
+    for at in [root.clone(), root.join("apps/hello")] {
+        assert_eq!(
+            printed(&at, &["docs", "getting-started"]),
+            shipped("getting-started.mdx"),
+            "from {}",
+            at.display()
+        );
+    }
+}
+
+/// A workspace pinning `req`, and its `apps/api`, where the climb starts.
+fn pinned_project(req: &str) -> (tempfile::TempDir, std::path::PathBuf) {
+    let dir = tempfile::tempdir().unwrap();
+    write_fake_workspace(dir.path());
+    pin(dir.path(), req);
+    let app = write_fake_app(dir.path(), "api");
+    (dir, app)
+}
+
+#[track_caller]
+fn assert_another_line_is_refused(pinned: &str) {
+    let (major, minor) = cli_line();
+    let (_dir, app) = pinned_project(pinned);
+
+    for args in [&["docs"][..], &["docs", "getting-started"][..]] {
+        let stderr = refused(&app, args);
+        assert!(
+            stderr.contains(&format!("docs of nest-rs {major}.{minor}")),
+            "{stderr}"
+        );
+        assert!(
+            stderr.contains(&format!("pins nest-rs {pinned}")),
+            "{stderr}"
+        );
+        assert!(
+            stderr.contains(&format!("--version '~{pinned}'")),
+            "{stderr}"
+        );
+    }
+}
+
+#[test]
+fn a_project_pinning_another_minor_reads_none_of_them() {
+    let (major, minor) = cli_line();
+    assert_another_line_is_refused(&format!("{major}.{}", minor + 1));
+}
+
+#[test]
+fn a_project_pinning_another_major_reads_none_of_them() {
+    let (major, minor) = cli_line();
+    assert_another_line_is_refused(&format!("{}.{minor}", major + 1));
+}
+
+#[test]
+fn a_pin_naming_no_one_line_is_refused() {
+    let (_dir, app) = pinned_project(">=6.0, <8.0");
+
+    let stderr = refused(&app, &["docs"]);
+
+    assert!(stderr.contains("names no one release line"), "{stderr}");
+}
+
+#[test]
+fn a_pin_cargo_spells_otherwise_reads_its_line() {
+    let (major, minor) = cli_line();
+    let (_dir, app) = pinned_project(&format!("={major}.{minor}.0"));
+
+    assert_eq!(
+        printed(&app, &["docs", "getting-started"]),
+        shipped("getting-started.mdx")
+    );
+}
+
+#[test]
+fn a_project_pinning_no_version_reads_this_cli_s() {
+    let dir = tempfile::tempdir().unwrap();
+    write_fake_workspace(dir.path());
+    let app = write_fake_app(dir.path(), "api");
+
+    assert_eq!(
+        printed(&app, &["docs", "getting-started"]),
+        shipped("getting-started.mdx")
+    );
+}
+
+#[test]
+fn a_page_the_release_does_not_hold_is_named() {
+    let dir = tempfile::tempdir().unwrap();
+
+    let stderr = refused(dir.path(), &["docs", "nope"]);
+    assert!(stderr.contains("no page `nope`"), "{stderr}");
+
+    let stderr = refused(dir.path(), &["docs", "404"]);
+    assert!(stderr.contains("no page `404`"), "{stderr}");
+}
+
+#[test]
+fn docs_is_listed_in_help() {
+    let dir = tempfile::tempdir().unwrap();
+
+    let help = run_ok(dir.path(), &["--help"]);
+
+    let command = |name: &str| {
+        help.lines()
+            .position(|line| line.trim_start().starts_with(&format!("{name} ")))
+    };
+    let info = command("info").unwrap_or_else(|| panic!("{help}"));
+    let docs = command("docs").unwrap_or_else(|| panic!("{help}"));
+    assert!(info < docs, "{help}");
+}

@@ -10,5 +10,5 @@ mod workspace;
 pub(crate) use detect::{Context, TargetApp};
 pub(crate) use workspace::{
     DEFAULT_ENV_PREFIX, ENV_PREFIX_VAR, EnvPrefixSource, NestrsWorkspace, env_prefix,
-    framework_pin, validate_env_prefix, var_name,
+    framework_pin, nearest_framework_pin, validate_env_prefix, var_name,
 };

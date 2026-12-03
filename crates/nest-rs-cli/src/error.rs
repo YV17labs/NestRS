@@ -57,6 +57,33 @@ pub enum CliError {
     #[error("feature `{name}` not found — create it first with `nestrs g feature {name}`")]
     FeatureNotFound { name: String },
 
+    /// `nestrs docs` in a project pinning a release line other than this CLI's.
+    #[error(
+        "this CLI ships the docs of nest-rs {cli}, and `{}` pins nest-rs {pinned}: install that line's CLI with `cargo install --locked {} --version '~{pinned}'`, or move the pin to {cli}",
+        manifest.display(),
+        env!("CARGO_PKG_NAME")
+    )]
+    DocsOfAnotherLine {
+        cli: String,
+        pinned: String,
+        manifest: PathBuf,
+    },
+
+    /// `nestrs docs` in a project whose `nest-rs` requirement names no one line.
+    #[error(
+        "`{}` pins nest-rs `{pin}`, which names no one release line, so no docs are known to be its own: pin `<major>.<minor>` — this CLI ships the docs of {cli}",
+        manifest.display()
+    )]
+    DocsPinUnreadable {
+        pin: String,
+        cli: String,
+        manifest: PathBuf,
+    },
+
+    /// `nestrs docs <page>` naming a page this CLI's docs do not hold.
+    #[error("the docs of nest-rs {cli} hold no page `{page}` — `nestrs docs` lists them")]
+    DocsPageNotFound { page: String, cli: String },
+
     /// `g entity` adding a second entity to a feature whose lone `entity.rs`
     /// cannot move to `entities/` with certainty: a reference the move would
     /// break, by file and line.

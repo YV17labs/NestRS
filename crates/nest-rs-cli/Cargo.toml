@@ -37,6 +37,8 @@ syn.workspace = true
 # `span-locations`: the line a refused port file is named by, which syn's error
 # carries only through proc-macro2's span.
 proc-macro2 = { workspace = true, features = ["span-locations"] }
+# Compiles the docs folder into the binary: the pages `nestrs docs` prints.
+rust-embed.workspace = true
 thiserror.workspace = true
 toml_edit.workspace = true
 

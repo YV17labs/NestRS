@@ -6,6 +6,7 @@
 
 use std::path::PathBuf;
 
+mod docs;
 pub(crate) mod doctor;
 mod generate;
 mod info;
@@ -25,6 +26,7 @@ pub(crate) fn resolve_start(path: Option<PathBuf>) -> PathBuf {
     path.unwrap_or_else(|| std::env::current_dir().expect("cwd"))
 }
 
+pub(crate) use docs::{DocsOptions, run as run_docs};
 pub(crate) use doctor::{DoctorOptions, run as run_doctor};
 pub(crate) use generate::{
     AdapterOptions, AuthOptions, EntityOptions, FeatureOptions, MigrationOptions, ResourceOptions,

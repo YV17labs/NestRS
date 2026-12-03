@@ -12,11 +12,12 @@ _default:
 fmt:
     cargo fmt --all
 
-# Formatting, the workflows' hardening, clippy (nest-rs-resilience's in release too, which compiles what its debug build leaves out), each capability alone, every crate's targets without its default features, the dependency policy, and the licence every published crate carries
+# Formatting, the workflows' hardening, clippy (nest-rs-resilience's in release too, which compiles what its debug build leaves out), each capability alone, every crate's targets without its default features, the dependency policy, and the licence every published crate carries, and the docs pages the CLI's package holds
 lint:
     cargo fmt --all --check
     cargo deny check bans licenses sources
     cargo metadata --no-deps --format-version 1 | jq -r '.packages[] | select(.publish != []) | .manifest_path' | while read -r manifest; do test -f "${manifest%/Cargo.toml}/LICENSE" || { echo "${manifest%/Cargo.toml} carries no LICENSE"; exit 1; }; done
+    cargo package -p nest-rs-cli --list --allow-dirty | grep -cx 'docs/getting-started.mdx' > /dev/null || { echo "nest-rs-cli's package holds no docs page: crates/nest-rs-cli/docs links docs/src/content/docs"; exit 1; }
     actionlint
     zizmor --offline --quiet .github
     cargo clippy --workspace --all-targets --all-features --keep-going -- -D warnings

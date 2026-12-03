@@ -128,11 +128,11 @@ The payload is a plain `Clone` struct at the producer's port
 (`event.rs`) — the same feature that emits it owns its definition:
 
 ```rust title="crates/features/src/posts/event.rs (from the demo)"
-use super::entities::post::Post;
+use super::entities::post::Model;
 
 #[derive(Clone)]
 pub struct PostPublishedEvent {
-    pub post: Post,
+    pub post: Model,
 }
 ```
 
@@ -161,9 +161,7 @@ impl PostsService {
         let receipt = self.jobs.push(NotifyQueue, notification).await?;
         // …
         let post = Post::from(&published);
-        self.bus
-            .emit(PostPublishedEvent { post: post.clone() })
-            .await;
+        self.bus.emit(PostPublishedEvent { post: published }).await;
         Ok(post)
     }
 }

@@ -458,4 +458,12 @@ mod tests {
             assert_eq!(line.field(coordinate).as_deref(), Some(value), "{line:#?}");
         }
     }
+
+    #[test]
+    fn an_unserved_frame_s_host_is_the_ws_module() {
+        assert_eq!(
+            nest_rs_core::__private::host_type_name(&UNSERVED),
+            std::any::type_name::<crate::WsModule>()
+        );
+    }
 }

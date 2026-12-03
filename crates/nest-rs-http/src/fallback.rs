@@ -324,4 +324,12 @@ mod tests {
         assert!(root.answers("/posts"));
         assert!(!root.answers("/api/posts"));
     }
+
+    #[test]
+    fn the_fallback_s_host_is_the_http_module() {
+        assert_eq!(
+            nest_rs_core::__private::host_type_name(&FALLBACK),
+            std::any::type_name::<crate::HttpModule>()
+        );
+    }
 }

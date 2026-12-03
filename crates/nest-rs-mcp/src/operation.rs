@@ -538,4 +538,12 @@ mod tests {
         assert_eq!(McpOperationKind::Resource.method(), "resources/read");
         assert_eq!(McpOperationKind::Resources.method(), "resources/list");
     }
+
+    #[test]
+    fn a_request_s_host_is_the_mcp_module() {
+        assert_eq!(
+            nest_rs_core::__private::host_type_name(&REQUEST_HANDLER),
+            std::any::type_name::<McpModule>()
+        );
+    }
 }

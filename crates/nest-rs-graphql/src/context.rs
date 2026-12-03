@@ -566,4 +566,12 @@ mod tests {
             Some(&HeaderValue::from_static("application/problem+json")),
         );
     }
+
+    #[test]
+    fn the_endpoint_s_host_is_the_graphql_module() {
+        assert_eq!(
+            nest_rs_core::__private::host_type_name(&ENDPOINT),
+            std::any::type_name::<GraphqlModule>()
+        );
+    }
 }

@@ -2800,4 +2800,12 @@ mod tests {
             );
         }
     }
+
+    #[test]
+    fn an_attached_job_s_host_is_its_cron_job_meta() {
+        assert_eq!(
+            nest_rs_core::__private::host_type_name(&ATTACHED),
+            std::any::type_name::<CronJobMeta>()
+        );
+    }
 }

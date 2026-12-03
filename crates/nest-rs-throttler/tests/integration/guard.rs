@@ -71,6 +71,22 @@ impl RatedController {
     async fn item(&self) -> &'static str {
         "ok"
     }
+
+    /// One per minute to read the posts…
+    #[get("/posts")]
+    #[public]
+    #[meta(Throttle::per_minute(1))]
+    async fn list_posts(&self) -> &'static str {
+        "ok"
+    }
+
+    /// …and two to write one, at the same path.
+    #[post("/posts")]
+    #[public]
+    #[meta(Throttle::per_minute(2))]
+    async fn create_post(&self) -> &'static str {
+        "ok"
+    }
 }
 
 #[module(
@@ -226,6 +242,52 @@ async fn the_bucket_key_is_the_declared_template() {
         "the bucket is named as the route declares it, got {:?}",
         event.fields,
     );
+}
+
+#[tokio::test]
+async fn two_verbs_of_one_path_keep_their_own_budgets() {
+    let app = app().await;
+
+    app.http()
+        .get("/rated/posts")
+        .send()
+        .await
+        .assert_status_is_ok();
+    app.http()
+        .get("/rated/posts")
+        .send()
+        .await
+        .assert_status(StatusCode::TOO_MANY_REQUESTS);
+    for _ in 0..2 {
+        app.http()
+            .post("/rated/posts")
+            .send()
+            .await
+            .assert_status_is_ok();
+    }
+    app.http()
+        .post("/rated/posts")
+        .send()
+        .await
+        .assert_status(StatusCode::TOO_MANY_REQUESTS);
+}
+
+#[tokio::test]
+async fn a_head_counts_against_the_get_route_that_serves_it() {
+    let app = app().await;
+
+    for _ in 0..2 {
+        app.http()
+            .head("/rated/strict")
+            .send()
+            .await
+            .assert_status_is_ok();
+    }
+    app.http()
+        .get("/rated/strict")
+        .send()
+        .await
+        .assert_status(StatusCode::TOO_MANY_REQUESTS);
 }
 
 #[tokio::test]
@@ -608,7 +670,46 @@ mod graphql {
         async fn tock(&self) -> GraphqlResult<String> {
             Ok("ok".to_owned())
         }
+
+        #[mutation]
+        #[public]
+        #[meta(Throttle::per_minute(1))]
+        #[graphql(name = "tick")]
+        async fn tick_once(&self) -> GraphqlResult<String> {
+            Ok("ok".to_owned())
+        }
     }
+
+    #[derive(nest_rs_graphql::async_graphql::SimpleObject)]
+    #[graphql(complex)]
+    struct Clock {
+        id: i32,
+    }
+
+    #[resolver]
+    struct ClockResolver;
+
+    #[operations]
+    impl ClockResolver {
+        #[query]
+        #[public]
+        async fn clock(&self) -> Clock {
+            Clock { id: 1 }
+        }
+
+        /// A field named as the root `tick`, under the module default.
+        #[field_resolver]
+        #[use_guards(ThrottlerGuard)]
+        async fn tick(&self, parent: &Clock) -> String {
+            format!("ok-{}", parent.id)
+        }
+    }
+
+    #[module(
+        imports = [GraphqlModule, ThrottlerModule::for_root(generous())],
+        providers = [RatedResolver, ClockResolver],
+    )]
+    struct NestedGraphqlModule;
 
     #[module(
         imports = [
@@ -637,9 +738,13 @@ mod graphql {
     }
 
     async fn query(app: &TestApp, field: &str) -> String {
+        document(app, &format!("{{ {field} }}")).await
+    }
+
+    async fn document(app: &TestApp, document: &str) -> String {
         app.http()
             .post("/graphql")
-            .body_json(&serde_json::json!({ "query": format!("{{ {field} }}") }))
+            .body_json(&serde_json::json!({ "query": document }))
             .send()
             .await
             .0
@@ -711,6 +816,36 @@ mod graphql {
         );
     }
 
+    #[tokio::test]
+    async fn a_query_and_a_mutation_of_one_name_keep_their_own_budgets() {
+        let app = app().await;
+
+        let query = document(&app, "{ tick }").await;
+        assert!(query.contains("\"tick\":\"ok\""), "{query}");
+        let mutation = document(&app, "mutation { tick }").await;
+        assert!(
+            mutation.contains("\"tick\":\"ok\""),
+            "the mutation spends no query's budget: {mutation}",
+        );
+        let again = document(&app, "mutation { tick }").await;
+        assert!(again.contains("Too Many Requests"), "{again}");
+    }
+
+    #[tokio::test]
+    async fn a_field_resolver_spends_no_root_field_s_budget() {
+        let app = TestApp::for_module::<NestedGraphqlModule>()
+            .await
+            .expect("a field resolver binding ThrottlerGuard boots");
+
+        let nested = document(&app, "{ clock { tick } }").await;
+        assert!(nested.contains("\"tick\":\"ok-1\""), "{nested}");
+        let root = document(&app, "{ tick }").await;
+        assert!(
+            root.contains("\"tick\":\"ok\""),
+            "the root field spends no field resolver's budget: {root}",
+        );
+    }
+
     /// A query's, which the HTTP edge would otherwise have answered with a `503`;
     /// a subscription's fields have no such timeout at all.
     #[tokio::test(start_paused = true)]
@@ -738,7 +873,7 @@ mod mcp {
     use nest_rs_core::module;
     use nest_rs_mcp::{McpError, mcp, tools};
     use nest_rs_testing::TestApp;
-    use nest_rs_testing::mcp::call_tool;
+    use nest_rs_testing::mcp::{call_method, call_tool, open_session};
     use nest_rs_throttler::{Throttle, ThrottlerGuard, ThrottlerModule};
 
     use super::{
@@ -769,6 +904,49 @@ mod mcp {
             Ok("ok".to_owned())
         }
     }
+
+    #[mcp(path = "/mcp/rated")]
+    #[use_guards(ThrottlerGuard)]
+    #[derive(Clone, Default)]
+    struct RatedPrompt;
+
+    #[tools]
+    impl RatedPrompt {
+        /// A prompt named as the tool, at the same endpoint.
+        #[prompt]
+        #[public]
+        #[meta(Throttle::per_minute(1))]
+        async fn tick(&self) -> Result<nest_rs_mcp::model::GetPromptResult, McpError> {
+            Ok(nest_rs_mcp::model::GetPromptResult::new(vec![
+                nest_rs_mcp::model::PromptMessage::new_text(nest_rs_mcp::model::Role::User, "hi"),
+            ]))
+        }
+    }
+
+    #[mcp(path = "/mcp/other")]
+    #[use_guards(ThrottlerGuard)]
+    #[derive(Clone, Default)]
+    struct OtherTool;
+
+    #[tools]
+    impl OtherTool {
+        /// A tool named as the other endpoint's.
+        #[tool]
+        #[public]
+        #[meta(Throttle::per_minute(1))]
+        async fn tick(&self) -> Result<String, McpError> {
+            Ok("ok".to_owned())
+        }
+    }
+
+    #[module(
+        imports = [
+            nest_rs_mcp::McpModule::for_root(nest_rs_mcp::McpAccess::Public),
+            ThrottlerModule::for_root(generous()),
+        ],
+        providers = [RatedTool, RatedPrompt, OtherTool],
+    )]
+    struct KindsMcpModule;
 
     // With no guard at its request `/mcp` is deny-all, and a `401` would hide
     // whether the per-operation chain ran at all: the endpoint is opened.
@@ -848,6 +1026,37 @@ mod mcp {
         );
     }
 
+    #[tokio::test]
+    async fn a_tool_a_prompt_and_another_endpoint_s_tool_of_one_name_keep_their_own_budgets() {
+        let app = TestApp::for_module::<KindsMcpModule>()
+            .await
+            .expect("two #[mcp] endpoints binding ThrottlerGuard boot");
+
+        let tool = call_tool(app.http(), PATH, "tick", None).await;
+        assert!(tool.contains("ok"), "{tool}");
+        let session = open_session(app.http(), PATH, None).await;
+        let prompt = call_method(
+            app.http(),
+            PATH,
+            &session,
+            None,
+            "prompts/get",
+            serde_json::json!({ "name": "tick", "arguments": {} }),
+        )
+        .await;
+        assert!(
+            !prompt.contains("Too Many Requests"),
+            "a prompt spends no tool's budget: {prompt}",
+        );
+        let other = call_tool(app.http(), "/mcp/other", "tick", None).await;
+        assert!(
+            !other.contains("Too Many Requests"),
+            "another endpoint's tool spends none either: {other}",
+        );
+        let again = call_tool(app.http(), PATH, "tick", None).await;
+        assert!(again.contains("Too Many Requests"), "{again}");
+    }
+
     /// The call answers over a stream, after the handler the HTTP request timeout
     /// covers has returned: the guard's bound is the only one the operation has.
     #[tokio::test(start_paused = true)]
@@ -911,6 +1120,29 @@ mod ws {
         providers = [RatedGateway],
     )]
     struct RatedWsModule;
+
+    struct OtherNs;
+
+    /// A gateway of its own registry, whose connections it numbers from `0`.
+    #[gateway(path = "/ws/other", namespace = OtherNs)]
+    struct OtherGateway;
+
+    #[messages]
+    impl OtherGateway {
+        #[subscribe_message("tick")]
+        #[use_guards(ThrottlerGuard)]
+        #[public]
+        #[meta(Throttle::per_minute(1))]
+        async fn tick(&self) -> &'static str {
+            "ok"
+        }
+    }
+
+    #[module(
+        imports = [WsModule, ThrottlerModule::for_root(generous())],
+        providers = [RatedGateway, OtherGateway],
+    )]
+    struct TwoGatewaysModule;
 
     #[module(
         imports = [
@@ -983,6 +1215,32 @@ mod ws {
         );
         assert_eq!(event.field("client"), None, "got {:?}", event.fields);
         assert!(event.field("retry_after_ms").is_some());
+
+        app.shutdown().await.expect("the transport stops cleanly");
+    }
+
+    #[tokio::test]
+    async fn one_event_on_two_gateways_is_two_budgets() {
+        let app = TestApp::builder()
+            .module::<TwoGatewaysModule>()
+            .build_ws()
+            .await
+            .expect("two gateways binding ThrottlerGuard boot on a real port");
+        let mut rated = app.socket("/ws/rated").connect().await;
+        let mut other = app.socket("/ws/other").connect().await;
+
+        rated.send("tick", serde_json::Value::Null).await;
+        let first = rated.next_envelope().await;
+        assert_eq!(first["data"], "ok", "{first}");
+        other.send("tick", serde_json::Value::Null).await;
+        let elsewhere = other.next_envelope().await;
+        assert_eq!(
+            elsewhere["data"], "ok",
+            "the other gateway's first connection spends none of the first's budget: {elsewhere}",
+        );
+        other.send("tick", serde_json::Value::Null).await;
+        let refused = other.next_envelope().await;
+        assert_eq!(refused["data"]["error"], "Too Many Requests", "{refused}");
 
         app.shutdown().await.expect("the transport stops cleanly");
     }
@@ -1117,6 +1375,11 @@ mod self_mount {
                         "/files/{*name}",
                         endpoint_fn(|_| async { Ok(Response::builder().body("file")) }),
                     );
+                    routes.route(
+                        Method::POST,
+                        "/files/{*name}",
+                        endpoint_fn(|_| async { Ok(Response::builder().body("file")) }),
+                    );
                 })
                 .owned_by("Files"),
             )
@@ -1170,5 +1433,30 @@ mod self_mount {
         for join in ["host", "path"] {
             assert_eq!(event.field(join), mounted.field(join), "{join}");
         }
+    }
+
+    #[tokio::test]
+    async fn a_self_mount_s_methods_share_its_template_s_bucket() {
+        let app = TestApp::builder()
+            .module::<TheThrottlerBucketsASelfMountByItsTemplateApp>()
+            .build()
+            .await
+            .expect("boots");
+
+        app.http()
+            .get("/files/a.txt")
+            .send()
+            .await
+            .assert_status_is_ok();
+        app.http()
+            .post("/files/b.txt")
+            .send()
+            .await
+            .assert_status_is_ok();
+        app.http()
+            .get("/files/c.txt")
+            .send()
+            .await
+            .assert_status(StatusCode::TOO_MANY_REQUESTS);
     }
 }

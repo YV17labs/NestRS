@@ -26,7 +26,8 @@ pub struct ServedAddress<'a> {
     /// an MCP operation, the path its gateway or its endpoint is mounted at.
     pub path: Option<&'a str>,
     /// The kind of operation a GraphQL field runs under: `query`, `mutation`
-    /// or `subscription`.
+    /// or `subscription`. It is the operation's, read off the caller's
+    /// document, so it identifies no site.
     pub kind: Option<&'a str>,
     /// A GraphQL field, as its site declares it.
     pub field: Option<&'a str>,

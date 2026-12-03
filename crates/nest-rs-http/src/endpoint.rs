@@ -345,9 +345,9 @@ impl HttpEndpointMeta {
 }
 
 /// The [`Handler`] a self-mount's requests run as, for the `static` its
-/// [`HttpEndpointMeta`] names: `M`, the type that mounts it, written out as
-/// `name` (`type_name` is not `const`), at `address`, its mount path, under
-/// `posture`. Its unit is [`REQUEST`](crate::unit::REQUEST); it names no
+/// [`HttpEndpointMeta`] names: declared for `M`, the type that mounts it, with
+/// `name` its ident, what a line says as `host`, at `address`, its mount path,
+/// under `posture`. Its unit is [`REQUEST`](crate::unit::REQUEST); it names no
 /// method and declares no metadata.
 ///
 /// ```

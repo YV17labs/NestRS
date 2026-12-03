@@ -2,7 +2,9 @@
 //! [`ThrottlerStore`] trait every backend implements.
 //!
 //! Each bucket expires against **its own** window, never the current caller's,
-//! so a short-window route cannot purge a long-window route's counter.
+//! so a short-window route cannot purge a long-window route's counter; a
+//! refusal's wait is what is left of that window too, and a bucket that
+//! refused is never evicted.
 //!
 //! **Scope is per-process**: N replicas give a client up to N× the configured
 //! limit; a shared store the app binds counts across them.
@@ -28,8 +30,9 @@ const SHARDS: usize = 16;
 /// Per-shard key cap — see [`MAX_KEYS`].
 const MAX_KEYS_PER_SHARD: usize = MAX_KEYS / SHARDS;
 
-/// Run the O(n) expiry sweep only once every `SWEEP_INTERVAL` hits (and always
-/// at capacity); a key's own window still resets on its next hit.
+/// Run the O(n) expiry sweep only once every `SWEEP_INTERVAL` hits on a shard,
+/// and when a new key meets it full; a key's own window still resets on its
+/// next hit.
 const SWEEP_INTERVAL: u32 = 128;
 
 /// The outcome of counting one request against a rate limit, built through
@@ -91,8 +94,8 @@ pub const HIT_TIMEOUT: Duration = Duration::from_secs(18);
 #[async_trait]
 pub trait ThrottlerStore: Send + Sync + 'static {
     /// Count one hit for `key` under `limit`. Answers whether the request is
-    /// allowed and, when denied, the `Retry-After` duration — or why it could
-    /// not count.
+    /// allowed and, when denied, the `Retry-After`: the time left in the
+    /// bucket's own window — or why it could not count.
     async fn hit(&self, key: &str, limit: Throttle) -> Result<Decision, ThrottlerStoreError>;
 
     /// The name the guard reports this store under when it cannot count a hit:
@@ -205,7 +208,9 @@ impl InMemoryThrottler {
     }
 
     /// Count one hit for `key` under `limit`. Fixed window: the first hit opens
-    /// a window; the rest are denied until it elapses.
+    /// the bucket's window, of the handed limit's length; a hit is refused once
+    /// the count passes the limit handed with it, and told to wait what is left
+    /// of the bucket's window.
     ///
     /// **Saturation is denial**: once the counter reaches `u32::MAX` the decision
     /// is `denied` until the window elapses, even under a `u32::MAX` limit.

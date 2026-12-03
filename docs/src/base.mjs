@@ -5,7 +5,9 @@
 import { readFileSync, readdirSync, statSync } from 'node:fs';
 import { join, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { isDeepStrictEqual } from 'node:util';
 import { html, parse, parseFragment } from 'parse5';
+import rehypeRaw from 'rehype-raw';
 
 // The scheme a page of the site is served over, nestrs.dev's. A URL that writes it and no host is read as if it
 // wrote none (URL Standard, "special relative or authority state"); any other scheme leaves the site.
@@ -161,23 +163,16 @@ const sheetOf = (element) =>
     ? element.childNodes.map((child) => (child.nodeName === '#text' ? child.value : '')).join('')
     : undefined;
 
-// The elements whose content HTML reads as text up to their end tag: RCDATA, RAWTEXT, script data and PLAINTEXT.
-const RAW_TEXT = new Set(['iframe', 'noembed', 'noframes', 'plaintext', 'script', 'style', 'textarea', 'title', 'xmp']);
-
 /**
- * `text`, one HTML node of a `.md` page, with each URL its elements hold through `under`, and the raw text element it
- * leaves open, if any. `open` is the one a node before it left open under the same parent: this node is its text up to
- * its end tag. The node is parsed alone, as a fragment. A value the parser read as written takes what `under` adds and
- * changes no other byte; one it decoded (a character reference, a CR) is written back whole between double quotes,
- * `&` and `"` escaped. HTML's `<style>` holds raw text; SVG's is read when it holds text alone, as written.
+ * The changes that put under the base each URL `text` holds, one HTML node of a `.md` page parsed alone, as a
+ * fragment: `[start, end, written]`, one per attribute and per `<style>` text. A value the parser read as written
+ * takes what `under` adds and changes no other byte; one it decoded (a character reference, a CR) is written back
+ * whole between double quotes, `&` and `"` escaped. HTML's `<style>` holds raw text; SVG's is read when it holds text
+ * alone, as written.
  */
-function htmlUnder(text, under, open) {
-  const from = open ? (open === 'plaintext' ? -1 : text.search(new RegExp(String.raw`</${open}[\t\n\f\r />]`, 'i'))) : 0;
-  if (from === -1) return [text, open];
-  const fragment = text.slice(from);
-  const elements = elementsIn(parseFragment(fragment, READ));
+function editsUnder(text, under) {
   const edits = [];
-  for (const element of elements) {
+  for (const element of elementsIn(parseFragment(text, READ))) {
     const { attrs, startTag, endTag } = element.sourceCodeLocation;
     const pragma = refreshes(element);
     for (const attribute of element.attrs) {
@@ -185,7 +180,7 @@ function htmlUnder(text, under, open) {
       const moved = attributeUrls(name, attribute.value, under, pragma);
       if (moved === attribute.value) continue;
       const { startOffset, endOffset } = attrs[name];
-      const source = fragment.slice(startOffset, endOffset);
+      const source = text.slice(startOffset, endOffset);
       const head = source.match(/^[^=]*=[\t\n\f\r ]*/)[0].length;
       const quote = /^["']/.exec(source.slice(head))?.[0] ?? '';
       const asWritten = source.slice(head + quote.length, source.length - quote.length) === attribute.value;
@@ -194,23 +189,74 @@ function htmlUnder(text, under, open) {
     }
     const sheet = sheetOf(element);
     if (sheet !== undefined) {
-      const [start, end] = [startTag.endOffset, endTag ? endTag.startOffset : fragment.length];
-      const body = fragment.slice(start, end);
-      if (element.namespaceURI === HTML || sheet === body) edits.push([start, end, css(body, under)]);
+      const [start, end] = [startTag.endOffset, endTag ? endTag.startOffset : text.length];
+      const body = text.slice(start, end);
+      const moved = element.namespaceURI === HTML || sheet === body ? css(body, under) : body;
+      if (moved !== body) edits.push([start, end, moved]);
     }
   }
-  // The last start tag of the source, which tree order does not give: a foster-parented element sits before its table.
-  const last = elements.reduce((a, b) => (a && a.sourceCodeLocation.startOffset > b.sourceCodeLocation.startOffset ? a : b), undefined);
-  const left = last && last.namespaceURI === HTML && RAW_TEXT.has(last.tagName) && !last.sourceCodeLocation.endTag ? last.tagName : undefined;
-  const moved = edits
-    .sort(([a], [b]) => b - a)
-    .reduce((out, [start, end, value]) => out.slice(0, start) + value + out.slice(end), fragment);
-  return [text.slice(0, from) + moved, left];
+  return edits;
+}
+
+/** `text` with `edits` made, the last first so that no offset moves. */
+const edited = (text, edits) =>
+  edits.toSorted(([a], [b]) => b - a).reduce((out, [start, end, written]) => out.slice(0, start) + written + out.slice(end), text);
+
+// The plugin Astro's Markdown processor ends with (`@astrojs/markdown-remark`), with no option, as it runs it: the
+// page a tree builds, each HTML node parsed where it sits. It returns a new tree and leaves the one it is given alone.
+const built = rehypeRaw();
+
+/**
+ * Whether `after`, a page as rehype-raw builds it, is `before` with URLs under the base and nothing else changed:
+ * each attribute as it was or as `attributeUrls` moves it, each text as it was or, in a `<style>` outside `<math>`,
+ * as `css` moves it. hast says no namespace, and inside `<math>` a `<style>` may be MathML's, which is no sheet.
+ */
+function movedOnly(before, after, under, sheet = false, math = false) {
+  if (before.type !== after.type || before.tagName !== after.tagName) return false;
+  if (typeof before.value === 'string') {
+    return after.value === before.value || (sheet && before.type === 'text' && after.value === css(before.value, under));
+  }
+  const [was, is] = [before.properties ?? {}, after.properties ?? {}];
+  const names = Object.keys(was);
+  // hast holds `http-equiv` as a list of words.
+  const pragma = before.tagName === 'meta' && [was.httpEquiv].flat().join(' ').toLowerCase() === 'refresh';
+  const inMath = math || before.tagName === 'math';
+  const [children, others] = [before.children ?? [], after.children ?? []];
+  return (
+    names.length === Object.keys(is).length &&
+    names.every((name) => [was[name], attributeUrls(name, was[name], under, pragma)].some((value) => isDeepStrictEqual(is[name], value))) &&
+    children.length === others.length &&
+    children.every((child, at) => movedOnly(child, others[at], under, before.tagName === 'style' && !inMath, inMath)) &&
+    (before.content ? Boolean(after.content) && movedOnly(before.content, after.content, under, false, inMath) : !after.content)
+  );
+}
+
+/**
+ * The HTML nodes of a `.md` page, each URL under the base where the built page holds it as one. `editsUnder` reads a
+ * node alone, and the page may read it otherwise: as the text of a raw text element an earlier node left open, which
+ * rehype-raw ends at the first end tag it meets, a Markdown element's included, or inside an earlier node's `<svg>`.
+ * So the page is built as written and as changed (`built`). The changes stay when the two differ by URLs alone
+ * (`movedOnly`); otherwise each is tried alone and one that fails is put back as written. A change adds the base
+ * inside one value or one `url()`, bytes no parse turns on, so those that hold alone hold together. A plugin that
+ * runs between this one and rehype-raw is not seen.
+ */
+function htmlsUnder(tree, nodes, under) {
+  const written = nodes.map((node) => node.value);
+  const changes = written.flatMap((text, node) => editsUnder(text, under).map((edit) => ({ node, edit })));
+  if (changes.length === 0) return;
+  const before = built(tree);
+  const holds = (kept) => {
+    nodes.forEach((node, at) => {
+      node.value = edited(written[at], kept.filter((change) => change.node === at).map((change) => change.edit));
+    });
+    return movedOnly(before, built(tree), under);
+  };
+  if (!holds(changes)) holds(changes.filter((change) => holds([change])));
 }
 
 /**
  * rehype: every URL a page writes as text goes under `base`: a Markdown link or image, each URL attribute
- * (`URL_ATTRIBUTES`) of an HTML element or an MDX one, all `htmlUnder` reads in a `.md` page's HTML, and the
+ * (`URL_ATTRIBUTES`) of an HTML element or an MDX one, all `htmlsUnder` reads in a `.md` page's HTML, and the
  * frontmatter's links (hero actions, `prev`, `next`). What it leaves as written, and how each is written so the
  * build's check (`straysOf`) passes:
  * - a JSX expression (`href={…}`), and a prop named otherwise than a URL attribute (`link="/x/"`): `withBase` in the
@@ -218,34 +264,36 @@ function htmlUnder(text, under, open) {
  * - in an `.mdx` page, a `<style>` element's text and a refresh pragma's `content`: an expression calling `withBase`;
  * - in a `.md` page, the text of a `<style>` inside `<svg>` holding a character reference, a comment, a CDATA
  *   section or an element: CSS as plain text;
- * - in a `.md` page, what follows an HTML node leaving a raw text element open (`<xmp>`, an inline `<script>`), up
- *   to its end tag or the end of the parent: it is that element's text, and holds no URL.
+ * - in a `.md` page, the text of a `<style>` inside `<math>`: the `<style>` outside the `<math>`;
+ * - in a `.md` page, the CSS of a `<style>` written inside a paragraph, which Markdown reads as text of its own: the
+ *   `<style>` at the start of a line, where one HTML block holds it up to its end tag;
+ * - in a `.md` page, an HTML block read inside an `<svg>` or a `<math>` that an earlier block left open, where what
+ *   HTML reads as an element's text (`<title>`, `<style>`, `<script>`) is markup: the `<svg>` whole in one block,
+ *   start tag to end tag, with no blank line in it.
  */
 export function rehypeBase(base) {
   const under = (url) => withBase(base, url);
-  const visit = (node) => {
-    if (node.type === 'element' && node.properties) {
-      for (const name of Object.keys(node.properties)) {
-        node.properties[name] = attributeUrls(name, node.properties[name], under);
-      }
-    }
-    if (node.type === 'mdxJsxFlowElement' || node.type === 'mdxJsxTextElement') {
-      for (const attribute of node.attributes ?? []) {
-        if (attribute.type === 'mdxJsxAttribute') {
-          attribute.value = attributeUrls(attribute.name, attribute.value, under);
+  return (tree, file) => {
+    // A `.md` page's HTML is still text here: @astrojs/markdown-remark runs rehype-raw after the site's plugins.
+    const htmls = [];
+    const visit = (node) => {
+      if (node.type === 'raw') htmls.push(node);
+      if (node.type === 'element' && node.properties) {
+        for (const name of Object.keys(node.properties)) {
+          node.properties[name] = attributeUrls(name, node.properties[name], under);
         }
       }
-    }
-    // A `.md` page's HTML is still text here: @astrojs/markdown-remark runs rehype-raw after the site's plugins.
-    // A raw text element one node leaves open holds what follows it under this parent, as it does in the built page.
-    let open;
-    for (const child of node.children ?? []) {
-      if (child.type === 'raw') [child.value, open] = htmlUnder(child.value, under, open);
-      else if (!open) visit(child);
-    }
-  };
-  return (tree, file) => {
+      if (node.type === 'mdxJsxFlowElement' || node.type === 'mdxJsxTextElement') {
+        for (const attribute of node.attributes ?? []) {
+          if (attribute.type === 'mdxJsxAttribute') {
+            attribute.value = attributeUrls(attribute.name, attribute.value, under);
+          }
+        }
+      }
+      for (const child of node.children ?? []) visit(child);
+    };
     visit(tree);
+    htmlsUnder(tree, htmls, under);
     // starlight-links-validator reads these links off this frontmatter; `Hero.astro` and the route middleware render them under the base.
     const frontmatter = file?.data?.astro?.frontmatter;
     for (const action of frontmatter?.hero?.actions ?? []) {

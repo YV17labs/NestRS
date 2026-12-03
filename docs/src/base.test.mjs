@@ -4,6 +4,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
+import { createMarkdownProcessor } from '@astrojs/markdown-remark';
 import {
   attributeOf,
   elementsOf,
@@ -153,12 +154,11 @@ const rawUnder = (base, value) => {
 };
 
 const raw = (value) => ({ type: 'raw', value });
-const link = () => ({ type: 'element', tagName: 'a', properties: { href: '/x/' }, children: [] });
-// The children of one paragraph after the rewrite under /main/, each as its text or its href.
+// The children of one paragraph after the rewrite under /main/, each as its text.
 const inParagraph = (...children) => {
   const t = { type: 'root', children: [{ type: 'element', tagName: 'p', properties: {}, children }] };
   rehypeBase('/main/')(t, undefined);
-  return children.map((node) => node.value ?? node.properties.href);
+  return children.map((node) => node.value);
 };
 
 test('rehypeBase puts the href of an HTML element a .md page writes under the base', () => {
@@ -236,40 +236,92 @@ test("the rewrite reads a .md page's HTML node as the HTML Standard's parser doe
   }
 });
 
-test('a raw text element one HTML node opens holds the nodes after it under its parent, up to its end tag', () => {
+test('a change the built page holds as text is put back as written, and each other keeps its base', () => {
   assert.deepEqual(inParagraph(raw('<xmp>'), raw('<a href="/posts/">'), raw('</xmp>'), raw('<a href="/posts/">')), [
     '<xmp>',
     '<a href="/posts/">',
     '</xmp>',
     '<a href="/main/posts/">',
   ]);
-  assert.deepEqual(inParagraph(raw('<script>'), { type: 'text', value: 'x = ' }, raw('<a href="/x/">'), raw('</script>'), link()), [
+  assert.deepEqual(inParagraph(raw('<script>'), { type: 'text', value: 'x = ' }, raw('<a href="/x/">'), raw('</script>'), raw('<a href="/y/">')), [
     '<script>',
     'x = ',
     '<a href="/x/">',
     '</script>',
-    '/main/x/',
+    '<a href="/main/y/">',
   ]);
-  assert.deepEqual(inParagraph(raw('<xmp>'), link(), raw('</XMP >'), link()), ['<xmp>', '/x/', '</XMP >', '/main/x/']);
-  assert.deepEqual(inParagraph(raw('<textarea>'), raw('<a href="/x/"></textarea><a href="/y/">')), [
-    '<textarea>',
-    '<a href="/x/"></textarea><a href="/main/y/">',
-  ]);
-  assert.deepEqual(inParagraph(raw('<xmp>'), raw('</xmpx><a href="/x/">'), raw('</xmp>'), link()), ['<xmp>', '</xmpx><a href="/x/">', '</xmp>', '/main/x/']);
+  assert.deepEqual(inParagraph(raw('<textarea>'), raw('<a href="/x/"></textarea><a href="/y/">')), ['<textarea>', '<a href="/x/"></textarea><a href="/main/y/">']);
+  assert.deepEqual(inParagraph(raw('<xmp>'), raw('</xmpx><a href="/x/">'), raw('</xmp>'), raw('<a href="/y/">')), ['<xmp>', '</xmpx><a href="/x/">', '</xmp>', '<a href="/main/y/">']);
   assert.deepEqual(inParagraph(raw('<plaintext>'), raw('</plaintext><a href="/x/">')), ['<plaintext>', '</plaintext><a href="/x/">']);
   assert.deepEqual(inParagraph(raw('<xmp></xmp>'), raw('<a href="/x/">')), ['<xmp></xmp>', '<a href="/main/x/">']);
   assert.deepEqual(inParagraph(raw('<svg><title>'), raw('<a href="/x/">')), ['<svg><title>', '<a href="/main/x/">']);
   assert.deepEqual(inParagraph(raw('<iframe src="/d/">'), raw('<a href="/x/">'), raw('</iframe>')), ['<iframe src="/main/d/">', '<a href="/x/">', '</iframe>']);
-  // The end of the parent closes it.
-  const t = {
-    type: 'root',
-    children: [
-      { type: 'element', tagName: 'p', properties: {}, children: [raw('<xmp>')] },
-      { type: 'element', tagName: 'p', properties: {}, children: [raw('<a href="/x/">')] },
-    ],
-  };
-  rehypeBase('/main/')(t, undefined);
-  assert.equal(t.children[1].children[0].value, '<a href="/main/x/">');
+});
+
+// A `.md` page as Astro's Markdown processor builds it under `base`, `rehypeBase` among its plugins as the config lists it.
+const processors = new Map();
+const pageUnder = async (base, markdown) => {
+  if (!processors.has(base)) {
+    processors.set(base, createMarkdownProcessor({ syntaxHighlight: false, smartypants: false, rehypePlugins: [[rehypeBase, base]] }));
+  }
+  return (await (await processors.get(base)).render(markdown)).code;
+};
+
+// The page `markdown` builds under /main/ and the URLs the check stops it on, once held to what the rewrite promises:
+// it is the page built under / with `/main` added and nothing else, and each `/main` added is a URL the check no longer stops on.
+const servedUnderMain = async (markdown) => {
+  const [root, main] = [await pageUnder('/', markdown), await pageUnder('/main/', markdown)];
+  assert.equal(main.replaceAll('/main/', '/'), root, markdown);
+  const left = straysOf('/main/', main, ALL);
+  assert.equal(main.split('/main/').length - 1, straysOf('/main/', root, ALL).length - left.length, markdown);
+  return [main, left];
+};
+
+test('HTML after a raw text element that a Markdown element ended is markup, and its URL goes under the base', async () => {
+  const [page, left] = await servedUnderMain('Put it in a <script> tag, as [the guide](/guide/) shows: <img src="/diagram.svg">\n');
+  assert.deepEqual(left, []);
+  assert.match(page, /<img src="\/main\/diagram\.svg">/);
+});
+
+test('a sample a raw text element holds across HTML nodes keeps its bytes, and the link beside it follows the base', async () => {
+  const [page, left] = await servedUnderMain('A sample: <xmp><a href="/posts/"></xmp> and <a href="/x/">a link</a>.\n');
+  assert.deepEqual(left, []);
+  assert.match(page, /<a href="\/main\/x\/">a link<\/a>/);
+  assert.ok(!page.includes('/main/posts/'));
+});
+
+test('whatever rehype-raw makes of an element left open, the base goes before a URL of the built page and nowhere else', async () => {
+  for (const markdown of [
+    'One <xmp>\n\n<a href="/x/">two</a>\n',
+    'A <script> and *some `code`* then <img src="/d.svg"> and </script> <a href="/y/">y</a>\n',
+    'An <iframe src="/d/"> *left* open.\n\n<a href="/x/">two</a> and <img src="/e.svg">\n',
+    '<svg viewBox="0 0 10 10">\n\n<a href="/x/"><text>x</text></a>\n\n</svg>\n',
+  ]) {
+    const [, left] = await servedUnderMain(markdown);
+    assert.deepEqual(left, [], markdown);
+  }
+});
+
+test("an inline <style>'s CSS is Markdown's text and is left for the check; a <style> block's goes under the base", async () => {
+  const [, left] = await servedUnderMain('Inline: <style>.hero{background:url(/hero.svg)}</style>\n');
+  assert.deepEqual(left, ['style="/hero.svg"']);
+  const [page, none] = await servedUnderMain('<style>.hero{background:url(/hero.svg)}</style>\n');
+  assert.deepEqual(none, []);
+  assert.match(page, /url\(\/main\/hero\.svg\)/);
+});
+
+test("an element an earlier block's open <svg> makes markup is left for the check; the <svg> in one block is read whole", async () => {
+  const [, left] = await servedUnderMain('<svg viewBox="0 0 10 10">\n\n<title>See <a href="/topology/">the topology</a></title>\n\n</svg>\n');
+  assert.deepEqual(left, ['href="/topology/"']);
+  const [page, none] = await servedUnderMain('<svg viewBox="0 0 10 10">\n<title>See <a href="/topology/">the topology</a></title>\n</svg>\n');
+  assert.deepEqual(none, []);
+  assert.match(page, /<a href="\/main\/topology\/">/);
+});
+
+test("a <style> inside <math> is left as written: hast says no namespace, and MathML's is no sheet", () => {
+  const html = '<math><mtext><style>a{background:url(/t.svg)}</style></mtext></math>';
+  assert.equal(rawUnder('/main/', html), html);
+  assert.deepEqual(straysOf('/main/', html, ALL), ['style="/t.svg"']);
 });
 
 test('the check reads a tag as the rewrite does', () => {

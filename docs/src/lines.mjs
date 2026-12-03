@@ -54,6 +54,13 @@ export function branchOf(name) {
   return name === UNRELEASED ? 'main' : `release/${name}`;
 }
 
+/** The line a branch documents, `branchOf`'s inverse; `undefined` for a branch that is no line's. */
+export function lineOf(branch) {
+  if (branch === UNRELEASED) return UNRELEASED;
+  const name = branch.startsWith('release/') ? branch.slice('release/'.length) : '';
+  return RELEASED.test(name) ? name : undefined;
+}
+
 /**
  * Whether a line serves a page, read from its build under `dir`. `undefined`
  * for a line not built yet: lines build oldest first, so it is a newer one,

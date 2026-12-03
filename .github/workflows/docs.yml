@@ -51,25 +51,8 @@ jobs:
           BASE_REF: ${{ github.base_ref }}
         run: |
           set -o pipefail
-          majors=$(git ls-remote --heads origin 'refs/heads/release/*' \
-            | sed -nE 's#^.*refs/heads/release/([0-9]+)\.x$#\1#p' | sort -n)
-          lines=
-          latest=
-          for major in $majors; do
-            latest="$major.x"
-            lines="$lines$latest "
-          done
-          own=main
-          branch="${BASE_REF:-${REF#refs/heads/}}"
-          if [[ "$branch" =~ ^release/([0-9]+\.x)$ ]]; then own="${BASH_REMATCH[1]}"; fi
-          deploys=false
-          if [[ "$EVENT" != pull_request && "$REF" =~ ^refs/heads/(main|release/[0-9]+\.x)$ ]]; then deploys=true; fi
-          {
-            echo "lines=${lines}main"
-            echo "latest=$latest"
-            echo "own=$own"
-            echo "deploys=$deploys"
-          } >> "$GITHUB_OUTPUT"
+          git ls-remote --heads origin 'refs/heads/release/*' \
+            | BRANCH="${BASE_REF:-${REF#refs/heads/}}" node docs/src/run.mjs >> "$GITHUB_OUTPUT"
       # Oldest major first, `main` last: a line reads which pages the older ones
       # serve from their builds (docs/src/lines.mjs).
       - name: Build each line under its own path

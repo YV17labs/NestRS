@@ -12,6 +12,7 @@ import {
   canonicalize,
   hrefIn,
   kindOf,
+  lineOf,
   optionsOf,
   readLines,
 } from './lines.mjs';
@@ -56,6 +57,13 @@ test('each line has a kind, a path and a branch', () => {
   );
   assert.equal(branchOf('main'), 'main');
   assert.equal(branchOf('7.x'), 'release/7.x');
+});
+
+test('a branch names its line, and no other branch does', () => {
+  for (const name of ['main', '0.x', '7.x', '10.x']) assert.equal(lineOf(branchOf(name)), name);
+  for (const branch of ['release/07.x', 'release/7.0', 'release/next.x', 'release/7.x/fix', 'feat/x', '7.x', '']) {
+    assert.equal(lineOf(branch), undefined, branch);
+  }
 });
 
 test('a page in another line is that page, or that line home when it does not serve it', () => {

@@ -42,6 +42,9 @@ rust-embed.workspace = true
 # `nestrs docs` reads a project's release line off `Cargo.lock`, and asks
 # Cargo's grammar whether the manifest's requirement still admits it.
 semver.workspace = true
+# The site's redirect table is JSON, the one format its Astro config and this
+# crate both read: `nestrs docs` follows it to the page a moved route leads to.
+serde_json.workspace = true
 thiserror.workspace = true
 toml_edit.workspace = true
 
@@ -61,8 +64,6 @@ nest-rs-codegen = { path = "../nest-rs-codegen" }
 # `nest-rs-seaorm` gives it, which a test reads off the migration itself.
 nest-rs-seaorm = { path = "../nest-rs-seaorm", features = ["queue"] }
 sea-orm-migration.workspace = true
-# A generated binary's console lines, read back as the JSON they are.
-serde_json.workspace = true
 # `figment::Jail` sets and restores the working directory and the environment
 # the loader reads, as `nest-rs-config`'s own suite does.
 figment = { workspace = true, features = ["test"] }

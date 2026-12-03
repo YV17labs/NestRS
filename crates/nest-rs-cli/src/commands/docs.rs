@@ -47,7 +47,7 @@ pub(crate) fn run(opts: DocsOptions) -> CliResult<()> {
         None => emit(std::io::stdout().lock(), index().as_bytes()),
         Some(link) => {
             let slug = slug_of(&link);
-            let page = page(slug).ok_or_else(|| CliError::DocsPageNotFound {
+            let page = page(slug)?.ok_or_else(|| CliError::DocsPageNotFound {
                 page: slug.to_owned(),
                 cli: cli.to_string(),
             })?;

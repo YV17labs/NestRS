@@ -662,6 +662,38 @@ fn a_project_pinning_no_version_reads_this_cli_s() {
 }
 
 #[test]
+fn a_route_the_site_moved_prints_the_page_it_leads_to() {
+    let dir = tempfile::tempdir().unwrap();
+
+    assert_eq!(
+        printed(dir.path(), &["docs", "throttler"]),
+        shipped("rate-limiting/index.mdx")
+    );
+    let url = format!("{}/throttler/#limits", env!("CARGO_PKG_HOMEPAGE"));
+    assert_eq!(
+        printed(dir.path(), &["docs", &url]),
+        shipped("rate-limiting/index.mdx")
+    );
+    let output = Command::new(env!("CARGO_BIN_EXE_nestrs"))
+        .args(["docs", "throttler"])
+        .current_dir(dir.path())
+        .output()
+        .unwrap();
+    assert!(
+        output.stderr.is_empty(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let index = run_ok(dir.path(), &["docs"]);
+    assert!(
+        !index
+            .lines()
+            .any(|line| line.split_whitespace().next() == Some("throttler")),
+        "{index}"
+    );
+}
+
+#[test]
 fn a_page_the_release_does_not_hold_is_named() {
     let (major, minor) = cli_line();
     let dir = tempfile::tempdir().unwrap();

@@ -13,7 +13,9 @@ on:
       # (the CLI compiles its rules template in), the pages whose ACL rules
       # nest-rs-redis's e2e runs as printed, the tutorial pages nest-rs-cli's
       # e2e replays, and the pages its `nestrs docs` tests and `just lint`
-      # name. The CLI compiles every page in, and no check reads another.
+      # name. The CLI compiles every page in, and no check reads another; it
+      # compiles the site's redirect table in too, which a `nestrs docs` test
+      # follows.
       - 'crates/**/src/**'
       - 'docs/src/content/docs/queue/delivery.mdx'
       - 'docs/src/content/docs/rate-limiting/index.mdx'
@@ -30,6 +32,7 @@ on:
       - 'docs/src/content/docs/cli/index.mdx'
       - 'docs/src/content/docs/fundamentals/modules.mdx'
       - 'docs/src/content/docs/getting-started.mdx'
+      - 'docs/src/redirects.json'
   pull_request:
     paths: *tree
   workflow_dispatch:

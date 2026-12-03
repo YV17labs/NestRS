@@ -1,6 +1,9 @@
 //! The documentation this CLI ships: the site's pages, as its release wrote them.
 
 use std::borrow::Cow;
+use std::collections::BTreeMap;
+
+use crate::error::{CliError, CliResult};
 
 /// The site's pages. `docs/` beside the manifest is a link to them in the
 /// repository, and the pages themselves in the published package. Every file of
@@ -11,6 +14,11 @@ struct Docs;
 
 /// Starlight's not-found page: a page of the site, not of the documentation.
 const NOT_FOUND: &str = "404";
+
+/// The site's redirects, old route to live route: `docs-redirects.json` beside
+/// the manifest links `docs/src/redirects.json`, whose build holds each side to
+/// a page's route.
+const REDIRECTS: &str = include_str!("../docs-redirects.json");
 
 /// One page: the slug it is named by, and its source as the site holds it.
 pub(crate) struct Page {
@@ -54,9 +62,48 @@ pub(crate) fn pages() -> Vec<Page> {
     pages
 }
 
-/// The page named `slug`.
-pub(crate) fn page(slug: &str) -> Option<Page> {
+/// The page this CLI holds under `slug`.
+fn held(slug: &str) -> Option<Page> {
     pages().into_iter().find(|page| page.slug == slug)
+}
+
+/// A redirect table as slugs, each side read as a link names it.
+fn redirects_of(table: &str) -> CliResult<BTreeMap<String, String>> {
+    let routes: BTreeMap<String, String> = serde_json::from_str(table).map_err(|error| {
+        CliError::Anyhow(anyhow::anyhow!(
+            "the redirect table this CLI was built with does not parse: line {}, column {}",
+            error.line(),
+            error.column()
+        ))
+    })?;
+    Ok(routes
+        .iter()
+        .map(|(from, to)| (slug_of(from).to_owned(), slug_of(to).to_owned()))
+        .collect())
+}
+
+/// Where the site sends `slug`: the end of its chain of redirects, followed as
+/// a browser follows it. None for a slug no redirect names, and for a chain
+/// that never ends.
+fn destination<'a>(redirects: &'a BTreeMap<String, String>, slug: &str) -> Option<&'a str> {
+    let mut at = redirects.get(slug)?;
+    for _ in 1..redirects.len() {
+        match redirects.get(at) {
+            Some(next) => at = next,
+            None => break,
+        }
+    }
+    (!redirects.contains_key(at)).then_some(at.as_str())
+}
+
+/// The page `slug` names: its own, else the one the site redirects that route
+/// to.
+pub(crate) fn page(slug: &str) -> CliResult<Option<Page>> {
+    if let Some(page) = held(slug) {
+        return Ok(Some(page));
+    }
+    let redirects = redirects_of(REDIRECTS)?;
+    Ok(destination(&redirects, slug).and_then(held))
 }
 
 /// What follows the site's own URL in a link written whole, with its scheme or
@@ -116,8 +163,64 @@ mod tests {
     #[test]
     fn the_site_s_not_found_page_is_no_page() {
         assert!(Docs::iter().any(|file| slug(&file) == Some(NOT_FOUND)));
-        assert!(page(NOT_FOUND).is_none());
+        assert!(held(NOT_FOUND).is_none());
         assert!(pages().iter().all(|page| page.slug != NOT_FOUND));
+    }
+
+    fn table(entries: &[(&str, &str)]) -> BTreeMap<String, String> {
+        entries
+            .iter()
+            .map(|(from, to)| ((*from).to_owned(), (*to).to_owned()))
+            .collect()
+    }
+
+    #[test]
+    fn a_moved_route_leads_where_its_redirects_end() {
+        let redirects = table(&[
+            ("a", "b"),
+            ("b", "c"),
+            ("x", "y"),
+            ("loop", "back"),
+            ("back", "loop"),
+            ("self", "self"),
+        ]);
+
+        assert_eq!(destination(&redirects, "x"), Some("y"));
+        assert_eq!(destination(&redirects, "a"), Some("c"));
+        assert_eq!(destination(&redirects, "b"), Some("c"));
+        assert_eq!(destination(&redirects, "c"), None);
+        assert_eq!(destination(&redirects, "loop"), None);
+        assert_eq!(destination(&redirects, "self"), None);
+    }
+
+    #[test]
+    fn a_chain_as_long_as_the_table_is_followed_to_its_end() {
+        let redirects = table(&[("a", "b"), ("b", "c"), ("c", "d")]);
+
+        assert_eq!(destination(&redirects, "a"), Some("d"));
+    }
+
+    #[test]
+    fn a_redirect_table_reads_each_route_as_a_link_names_it() {
+        assert_eq!(
+            redirects_of(r#"{"/old/": "/new/", "/a/b/": "/c/d/", "/gone/": "/"}"#).unwrap(),
+            table(&[("old", "new"), ("a/b", "c/d"), ("gone", "index")])
+        );
+    }
+
+    #[test]
+    fn a_redirect_table_that_does_not_parse_is_refused_by_where_it_stops() {
+        let error = redirects_of("{\n  \"/old/\": [\"marked-value\"]\n}").unwrap_err();
+        let chain = crate::error::chain(&error);
+
+        assert!(
+            chain.starts_with(
+                "the redirect table this CLI was built with does not parse: line 2, column "
+            ),
+            "{chain}"
+        );
+        assert!(!chain.contains("marked-value"), "{chain}");
+        assert!(!chain.contains("/old/"), "{chain}");
     }
 
     #[test]

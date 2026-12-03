@@ -438,6 +438,10 @@ fn a_root_naming_no_nest_rs_on_this_cli_s_line_reads_its_docs() {
     );
 }
 
+/// Where the project's line is not known, the listing and an upgrade guide
+/// alike: a guide prints only on a line known to be below the CLI's.
+const UNKNOWN_LINE_REFUSES: [&[&str]; 2] = [&["docs"], &["docs", "upgrading"]];
+
 #[test]
 fn a_root_whose_lock_holds_several_lines_is_refused() {
     let (major, minor) = cli_line();
@@ -453,18 +457,20 @@ fn a_root_whose_lock_holds_several_lines_is_refused() {
         ],
     );
 
-    let stderr = refused(root, &["docs"]);
+    for args in UNKNOWN_LINE_REFUSES {
+        let stderr = refused(root, args);
 
-    assert!(
-        stderr.contains(&format!(
-            "several release lines ({major}.{minor}, {}.0)",
-            major + 1
-        )),
-        "{stderr}"
-    );
-    assert!(stderr.contains(&named(root, "Cargo.lock")), "{stderr}");
-    assert!(stderr.contains(&named(root, "Cargo.toml")), "{stderr}");
-    assert!(!stderr.contains("cargo install"), "{stderr}");
+        assert!(
+            stderr.contains(&format!(
+                "several release lines ({major}.{minor}, {}.0)",
+                major + 1
+            )),
+            "{stderr}"
+        );
+        assert!(stderr.contains(&named(root, "Cargo.lock")), "{stderr}");
+        assert!(stderr.contains(&named(root, "Cargo.toml")), "{stderr}");
+        assert!(!stderr.contains("cargo install"), "{stderr}");
+    }
 }
 
 #[test]
@@ -649,9 +655,11 @@ fn a_project_pinning_another_major_reads_none_of_them() {
 fn a_pin_naming_no_one_line_is_refused() {
     let (dir, app) = pinned_project(">=6.0, <8.0");
 
-    let stderr = refused(&app, &["docs"]);
+    for args in UNKNOWN_LINE_REFUSES {
+        let stderr = refused(&app, args);
 
-    assert_pin_unreadable(&stderr, dir.path(), ">=6.0, <8.0");
+        assert_pin_unreadable(&stderr, dir.path(), ">=6.0, <8.0");
+    }
 }
 
 /// `stderr` is the refusal of `root`'s requirement `req`, naming no one line.
@@ -676,9 +684,11 @@ fn a_pin_naming_no_one_line_that_its_lock_does_not_resolve_is_refused() {
     let (dir, app) = pinned_project(&req);
     lock(dir.path(), &format!("{}.0.0", major + 1));
 
-    let stderr = refused(&app, &["docs"]);
+    for args in UNKNOWN_LINE_REFUSES {
+        let stderr = refused(&app, args);
 
-    assert_pin_unreadable(&stderr, dir.path(), &req);
+        assert_pin_unreadable(&stderr, dir.path(), &req);
+    }
 }
 
 #[test]

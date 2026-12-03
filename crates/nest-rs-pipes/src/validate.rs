@@ -360,6 +360,33 @@ mod tests {
         );
     }
 
+    fn no_space(value: &str) -> Result<(), ValidationError> {
+        if value.contains(' ') {
+            return Err(ValidationError::new("no_space"));
+        }
+        Ok(())
+    }
+
+    #[derive(Validate)]
+    struct Credentials {
+        #[validate(length(min = 8), custom(function = "no_space"))]
+        password: String,
+    }
+
+    #[test]
+    fn a_field_failing_several_rules_lists_them_in_the_order_validator_holds_them() {
+        let credentials = Credentials {
+            password: "a b".into(),
+        };
+        let Err(errors) = credentials.validate() else {
+            panic!("the password is short and holds a space");
+        };
+        assert_eq!(
+            validation_details(&errors),
+            serde_json::json!({ "password": [{ "code": "length" }, { "code": "no_space" }] })
+        );
+    }
+
     #[derive(Validate)]
     struct Filter {
         #[validate(length(min = 1))]

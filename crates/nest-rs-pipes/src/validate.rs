@@ -49,11 +49,41 @@ impl From<ValidationErrors> for PipeError {
 
 /// The wire-safe JSON for a `validator` failure.
 ///
-/// A failure keeps its field name, `code` and the `message` its rule declares
-/// at every depth — none where the rule declares none, never a `null` a client
-/// must handle — and no `params`, which echo submitted input (`params.value`,
-/// `params.other`, a bound reading another field). Any layer putting
-/// `ValidationErrors` on a wire must use it.
+/// Always an object, `{}` when nothing failed, its failing fields in the order
+/// of their names. A field's own failures are a list of `{ "code", "message" }`,
+/// the `message` present only where its rule declares one; a nested value's are
+/// that value's object; a list's are an object keyed by each failing item's
+/// decimal position, and a list validated as the value itself answers by
+/// position alone. A field may take any name, `params`, `message` and `code`
+/// included: what a key holds is read off its kind, never its name.
+///
+/// A rule's parameters are never written: they echo submitted input
+/// (`params.value`, `params.other`, a bound reading another field). Any layer
+/// putting `ValidationErrors` on a wire must use it.
+///
+/// ```
+/// use validator::Validate;
+///
+/// #[derive(Validate)]
+/// struct Filter {
+///     #[validate(length(min = 1))]
+///     query: String,
+/// }
+///
+/// #[derive(Validate)]
+/// struct Search {
+///     #[validate(nested)]
+///     params: Filter,
+/// }
+///
+/// let errors = Search { params: Filter { query: String::new() } }
+///     .validate()
+///     .unwrap_err();
+/// assert_eq!(
+///     nest_rs_pipes::validation_details(&errors),
+///     serde_json::json!({ "params": { "query": [{ "code": "length" }] } }),
+/// );
+/// ```
 pub fn validation_details(errors: &ValidationErrors) -> Value {
     object(errors)
 }
@@ -122,7 +152,8 @@ fn positions(items: &BTreeMap<usize, Box<ValidationErrors>>) -> Map<String, Valu
 }
 
 /// A failed rule: its code, and its message when it declares one. Its
-/// parameters are never read, so no submitted value can be written.
+/// parameters are never read; a code or message a custom rule builds from the
+/// value is that rule's to keep free of it.
 fn failure(error: &ValidationError) -> Value {
     let mut said = Map::new();
     said.insert("code".to_owned(), Value::String(error.code.to_string()));

@@ -149,15 +149,18 @@ export function paginationUnder(base, pagination, data) {
 
 const OPENING = /\srel="[^"]*\blatest-version\b/;
 
+// What a page's URL resolves against: a host no page names (RFC 6761, `.invalid`), so a URL keeping this origin is the site's own.
+const ORIGIN = 'https://nestrs.invalid';
+
 /**
- * The path below a build's root that a root-absolute `url` names, as a browser resolves it (WHATWG URL: dot segments
- * resolved, query and fragment dropped, escapes decoded); `undefined` when it leaves `base` or an escape is malformed.
+ * The path below a build's root that `url` names on the page's own origin, as a browser resolves it (WHATWG URL: dot
+ * segments resolved, query and fragment dropped, escapes decoded); `undefined` when it names another origin (`//a.b/`,
+ * `/\a.b/`), leaves `base`, does not parse or holds a malformed escape.
  */
 export function pathUnder(base, url) {
-  const { pathname } = new URL(url, 'https://nestrs.invalid');
-  if (!pathname.startsWith(base)) return undefined;
   try {
-    return decodeURIComponent(pathname.slice(base.length));
+    const { origin, pathname } = new URL(url, ORIGIN);
+    return origin === ORIGIN && pathname.startsWith(base) ? decodeURIComponent(pathname.slice(base.length)) : undefined;
   } catch {
     return undefined;
   }

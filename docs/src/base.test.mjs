@@ -374,6 +374,14 @@ test('a URL names the path a browser asks the build for', () => {
   assert.equal(pathUnder('/', '/x/'), 'x/');
 });
 
+test('a URL that resolves off the site names no path of the build', () => {
+  for (const url of ['/\\a.b/main/', '//a.b/main/', '/\t/a.b/main/', 'https://a.b/main/', 'http://nestrs.invalid/main/', '//', '/\\']) {
+    assert.equal(pathUnder('/main/', url), undefined, JSON.stringify(url));
+  }
+  assert.equal(pathUnder('/', '/\\a.b/'), undefined);
+  assert.equal(pathUnder('/main/', '\\main\\x\\'), 'x/');
+});
+
 test('a URL under the base that names no file of the build is a stray', () => {
   const written = (path) => ['', 'x/', 'topology.svg'].includes(path);
   assert.deepEqual(

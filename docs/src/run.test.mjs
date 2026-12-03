@@ -45,11 +45,27 @@ test('a run deploys exactly when it is in the deploying group', () => {
   assert.equal(runOf({ heads, branch: 'release/07.x', group: 'docs-refs/pull/4/merge' }).own, 'main');
 });
 
+test("the tree under test is rehearsed under its line's path while it is served at the root", () => {
+  const one = 'a\trefs/heads/release/7.x\n';
+  for (const [remote, branch, group, rehearsal] of [
+    ['', 'main', 'docs-refs/pull/3/merge', '/main/'],
+    ['', 'feat/x', 'docs-refs/heads/feat/x', '/main/'],
+    [one, 'release/7.x', 'docs-refs/pull/3/merge', '/7.x/'],
+    [one, 'release/7.x', 'docs-site', '/7.x/'],
+    [one, 'main', 'docs-site', ''],
+    [one, 'feat/x', 'docs-refs/heads/feat/x', ''],
+    [heads, 'release/7.x', 'docs-site', ''],
+    [one, 'release/next.x', 'docs-site', ''],
+  ]) {
+    assert.equal(runOf({ heads: remote, branch, group }).rehearsal, rehearsal, `${branch} ${group}`);
+  }
+});
+
 test('the workflow reads one key=value per output', () => {
   const { stdout } = spawnSync(process.execPath, [fileURLToPath(new URL('./run.mjs', import.meta.url))], {
     input: 'a\trefs/heads/release/7.x\n',
     env: { ...process.env, BRANCH: 'main', GROUP: 'docs-site' },
     encoding: 'utf8',
   });
-  assert.equal(stdout, 'lines=7.x main\nlatest=7.x\nown=main\ndeploys=true\n');
+  assert.equal(stdout, 'lines=7.x main\nlatest=7.x\nown=main\ndeploys=true\nrehearsal=\n');
 });

@@ -1,6 +1,7 @@
 // What one run of the Docs workflow builds (.github/workflows/docs.yml), read
 // off the remote's release branches: every documented line, the latest release,
-// the line this checkout is built as, and whether the run deploys.
+// the line this checkout is built as, whether the run deploys, and the path
+// its own tree is rehearsed under.
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { lineOf } from './lines.mjs';
@@ -15,6 +16,10 @@ const DEPLOYING = 'docs-site';
  * branch's, `main` for any other branch under test, and none for a deploying
  * run from a branch that is no line's, which builds every line from its
  * branch's head.
+ * `rehearsal` is the path the checkout is built under one more time, as a build
+ * of one tree, while its line is served at `/`: the path it takes the day a newer
+ * major is the latest, where a URL that does not follow the base first shows.
+ * Empty when the line already has its path, or the run has no tree of its own.
  */
 export function runOf({ heads, branch, group }) {
   const released = heads
@@ -23,11 +28,14 @@ export function runOf({ heads, branch, group }) {
     .filter((line) => line && line !== 'main')
     .sort((a, b) => parseInt(a, 10) - parseInt(b, 10));
   const deploys = group === DEPLOYING;
+  const latest = released.at(-1) ?? '';
+  const own = lineOf(branch) ?? (deploys ? '' : 'main');
   return {
     lines: [...released, 'main'].join(' '),
-    latest: released.at(-1) ?? '',
-    own: lineOf(branch) ?? (deploys ? '' : 'main'),
+    latest,
+    own,
     deploys,
+    rehearsal: own && (latest === '' || own === latest) ? `/${own}/` : '',
   };
 }
 

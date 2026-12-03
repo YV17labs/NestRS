@@ -85,6 +85,7 @@ jobs:
           LINES: ${{ steps.lines.outputs.lines }}
           LATEST: ${{ steps.lines.outputs.latest }}
           OWN: ${{ steps.lines.outputs.own }}
+          REHEARSAL: ${{ steps.lines.outputs.rehearsal }}
         run: |
           built="$RUNNER_TEMP/built"
           mkdir -p "$built" "$RUNNER_TEMP/trees"
@@ -97,15 +98,22 @@ jobs:
               tree="$RUNNER_TEMP/trees/$line"
               git worktree add --detach "$tree" FETCH_HEAD
             fi
+            (cd "$tree/docs" && npm ci)
+            # The tree under test is served at `/` for now, and under its line's path once
+            # a newer major is the latest (docs/src/run.mjs): it is built there once and
+            # discarded, so a URL that does not follow the base stops this run.
+            if [ "$line" = "$OWN" ] && [ -n "$REHEARSAL" ]; then
+              (cd "$tree/docs" && ASTRO_BASE="$REHEARSAL" npm run build)
+            fi
             if [ -z "$LATEST" ]; then
               # No released line yet: `main` alone, at the bare URL.
-              (cd "$tree/docs" && npm ci && ASTRO_BASE=/ npm run build)
+              (cd "$tree/docs" && ASTRO_BASE=/ npm run build)
               cp -a "$tree/docs/dist" "$RUNNER_TEMP/site"
               continue
             fi
             base="/$line/"
             [ "$line" != "$LATEST" ] || base=/
-            (cd "$tree/docs" && npm ci \
+            (cd "$tree/docs" \
               && ASTRO_BASE="$base" DOCS_LINE="$line" DOCS_LINES="$LINES" DOCS_BUILT="$built" npm run build)
             cp -a "$tree/docs/dist" "$built/$line"
           done

@@ -907,7 +907,7 @@ test('a stopped build says how many URLs, under which base, and who puts one the
     writeFileSync(join(dir, 'index.html'), '<video poster="/p.png"></video><img src="/main/main/t.svg">');
     assert.throws(() => linksUnderBase('/main/').hooks['astro:build:done']({ dir: pathToFileURL(dir + '/') }), {
       message: [
-        '2 URL(s) name no file this build serves under `/main/`. `rehypeBase` puts what a page writes under it: its body, hero actions, `prev`, `next` and each string prop of an MDX component. Whatever else writes one (a component or the config for a URL of its own, another frontmatter field) passes it through `withBase` (docs/src/base.mjs), once: a prop a component receives is already under the base.',
+        '2 URL(s) name no file this build serves under `/main/`. One written under the base is dead, or carries the base twice. One written without it was left as written: `rehypeBase` (docs/src/base.mjs) puts under the base each URL a page writes as text, in its Markdown, its HTML, a string prop of an MDX element, a hero action, `prev` or `next`, and its doc comment lists what it leaves, each with how to write it. Whatever else writes a URL (a component or the config for one of its own, another frontmatter field) passes it through `withBase` (same file), once: a prop a component receives is already under the base.',
         'index.html: poster="/p.png"',
         'index.html: src="/main/main/t.svg"',
       ].join('\n'),

@@ -190,7 +190,19 @@ function htmlUnder(text, under, open) {
   return [text.slice(0, from) + moved, left];
 }
 
-/** rehype: every URL a page writes goes under `base`: a Markdown link or image, each URL attribute (`URL_ATTRIBUTES`) of an HTML element or an MDX one, all `htmlUnder` reads in a `.md` page's HTML, and the frontmatter's links (hero actions, `prev`, `next`). */
+/**
+ * rehype: every URL a page writes as text goes under `base`: a Markdown link or image, each URL attribute
+ * (`URL_ATTRIBUTES`) of an HTML element or an MDX one, all `htmlUnder` reads in a `.md` page's HTML, and the
+ * frontmatter's links (hero actions, `prev`, `next`). What it leaves as written, and how each is written so the
+ * build's check (`straysOf`) passes:
+ * - a JSX expression (`href={…}`), and a prop named otherwise than a URL attribute (`link="/x/"`): `withBase` in the
+ *   expression, or in the component reading the prop;
+ * - in an `.mdx` page, a `<style>` element's text and a refresh pragma's `content`: an expression calling `withBase`;
+ * - in a `.md` page, the text of a `<style>` inside `<svg>` holding a character reference, a comment, a CDATA
+ *   section or an element: CSS as plain text;
+ * - in a `.md` page, what follows an HTML node leaving a raw text element open (`<xmp>`, an inline `<script>`), up
+ *   to its end tag or the end of the parent: it is that element's text, and holds no URL.
+ */
 export function rehypeBase(base) {
   const under = (url) => withBase(base, url);
   const visit = (node) => {
@@ -308,7 +320,7 @@ export function linksUnderBase(base) {
         const strays = pagesIn(root).flatMap(([file, html]) => straysOf(base, html, written).map((stray) => `${file}: ${stray}`));
         if (strays.length > 0) {
           throw new Error(
-            `${strays.length} URL(s) name no file this build serves under \`${base}\`. \`rehypeBase\` puts what a page writes under it: its body, hero actions, \`prev\`, \`next\` and each string prop of an MDX component. Whatever else writes one (a component or the config for a URL of its own, another frontmatter field) passes it through \`withBase\` (docs/src/base.mjs), once: a prop a component receives is already under the base.\n${strays.join('\n')}`,
+            `${strays.length} URL(s) name no file this build serves under \`${base}\`. One written under the base is dead, or carries the base twice. One written without it was left as written: \`rehypeBase\` (docs/src/base.mjs) puts under the base each URL a page writes as text, in its Markdown, its HTML, a string prop of an MDX element, a hero action, \`prev\` or \`next\`, and its doc comment lists what it leaves, each with how to write it. Whatever else writes a URL (a component or the config for one of its own, another frontmatter field) passes it through \`withBase\` (same file), once: a prop a component receives is already under the base.\n${strays.join('\n')}`,
           );
         }
       },

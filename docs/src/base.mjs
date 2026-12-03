@@ -5,6 +5,7 @@
 import { readFileSync, readdirSync, statSync } from 'node:fs';
 import { join, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { html, parse } from 'parse5';
 
 // The scheme a page of the site is served over, nestrs.dev's. A URL that writes it and no host is read as if it
 // wrote none (URL Standard, "special relative or authority state"); any other scheme leaves the site.
@@ -64,33 +65,6 @@ const refresh = (value, f) =>
   );
 // A start tag declaring the refresh pragma: its `content` holds a URL, which no other `content` does.
 const REFRESH = /\shttp-equiv\s*=\s*(["']?)refresh\1(?=[\s/>])/i;
-// The character references a serializer writes into an attribute's value: a numeric one, decimal or hexadecimal, and
-// the five XML predefines as XML spells them. Astro writes `&amp;` and `&quot;`, rehype-stringify hexadecimal ones.
-const REFERENCE = /&(?:#(?:[xX]([0-9a-fA-F]+)|([0-9]+));?|(amp|lt|gt|quot|apos);)/g;
-const NAMED = { amp: '&', lt: '<', gt: '>', quot: '"', apos: "'" };
-// HTML, "numeric character reference end state": the numbers it reads through Windows-1252, each with its code point.
-// 0x81, 0x8D, 0x8F, 0x90 and 0x9D are not in its table and keep their own.
-const WINDOWS_1252 = new Map([
-  [0x80, 0x20ac], [0x82, 0x201a], [0x83, 0x0192], [0x84, 0x201e], [0x85, 0x2026], [0x86, 0x2020], [0x87, 0x2021],
-  [0x88, 0x02c6], [0x89, 0x2030], [0x8a, 0x0160], [0x8b, 0x2039], [0x8c, 0x0152], [0x8e, 0x017d],
-  [0x91, 0x2018], [0x92, 0x2019], [0x93, 0x201c], [0x94, 0x201d], [0x95, 0x2022], [0x96, 0x2013], [0x97, 0x2014],
-  [0x98, 0x02dc], [0x99, 0x2122], [0x9a, 0x0161], [0x9b, 0x203a], [0x9c, 0x0153], [0x9e, 0x017e], [0x9f, 0x0178],
-]);
-
-/**
- * An attribute's value with those references decoded, as HTML decodes them. A number that is no code point (0, a
- * surrogate, above U+10FFFF) is U+FFFD, and 0x80 to 0x9F are read through `WINDOWS_1252`. Any other named reference is
- * left as written: reading one takes the HTML Standard's table of names.
- */
-function decoded(value) {
-  return value.replace(REFERENCE, (_, hex, decimal, name) => {
-    if (name) return NAMED[name];
-    const point = Number.parseInt(hex ?? decimal, hex ? 16 : 10);
-    const none = point === 0 || point > 0x10ffff || (point >= 0xd800 && point <= 0xdfff);
-    return none ? '�' : String.fromCodePoint(WINDOWS_1252.get(point) ?? point);
-  });
-}
-
 /**
  * An attribute's value as the rewrite reads it, as written: `undefined`, not read, for one holding `&`, where HTML
  * starts reading a character reference. The parser run after the rewrite decodes it by a table of names this file
@@ -101,7 +75,8 @@ const asWritten = (value) => (value.includes('&') ? undefined : value);
 /**
  * Every attribute a browser reads a URL from, lower case, with the grammar of its value: those the HTML Standard's
  * attribute index gives a URL, then `style` (CSS `url()`) and SVG's `xlink:href`. A refresh pragma's `content` is read
- * by its tag (`REFRESH`). `rehypeBase` rewrites these and `straysOf` checks these: a row added here reaches both.
+ * by its tag (`REFRESH`) or its element (`refreshes`). `rehypeBase` rewrites these and `straysOf` checks these: a row
+ * added here reaches both.
  */
 const URL_ATTRIBUTES = new Map([
   ['action', one],
@@ -133,21 +108,60 @@ function attributeUrls(name, value, f, pragma = false) {
   return typeof value === 'string' ? grammar(value, f) : value;
 }
 
-/** The start tags of `html`, in order; a comment and a raw text element's body hold none. */
-export function tagsOf(html) {
-  return [...html.matchAll(MARKUP)].flatMap(([match, open]) => (open ? [open] : match.startsWith('<!--') ? [] : [match]));
-}
-
-/** Whether a start tag declares the refresh pragma: the page holding it is a redirect. */
-export const refreshes = (tag) => REFRESH.test(tag);
+// A page is read by the HTML Standard's parser (parse5, which rehype-raw builds a `.md` page with), scripting off:
+// a `<noscript>`'s content is markup, as a browser that runs no script reads it.
+const READ = { sourceCodeLocationInfo: true, scriptingEnabled: false };
+const { HTML, SVG } = html.NS;
 
 /**
- * `html` with each URL its start tags hold (`URL_ATTRIBUTES`, a refresh pragma's `content`) and each `url()` of a
- * `<style>` body, named `style`, through `f(url, name, tag)`; text, a comment and any other raw text element's body
- * are left as written. `rehypeBase` rewrites and `straysOf` checks through this one reader. `read` is how an
- * attribute's value is read before its URLs are, `undefined` for a value it does not read, which is
- * left as written whole: `asWritten` for the rewrite, which returns the HTML and decodes no character reference;
- * `decoded` for the check, which reads it as a browser does and discards what this returns.
+ * The elements a start tag opens under `root`, a parsed page or fragment, in document order, a `<template>`'s content
+ * included (a script clones it into the page). One the parser opens again from the same start tag, a formatting
+ * element it reopens, is read once.
+ */
+function elementsIn(root) {
+  const elements = [];
+  const seen = new Set();
+  const walk = (node) => {
+    for (const child of (node.content ?? node).childNodes ?? []) {
+      const at = child.sourceCodeLocation?.startTag?.startOffset;
+      if (at !== undefined && !seen.has(at)) elements.push(child);
+      seen.add(at);
+      walk(child);
+    }
+  };
+  walk(root);
+  return elements;
+}
+
+/** The elements of a built page, as the HTML parser reads it (`elementsIn`). */
+export const elementsOf = (page) => elementsIn(parse(page, READ));
+
+/** An attribute's name as HTML writes it, lower case: `xlink:href` for the one SVG reads in the XLink namespace. */
+const nameOf = ({ prefix, name }) => (prefix ? `${prefix}:${name}` : name).toLowerCase();
+
+/** An element's attribute as the parser read it, character references decoded; `undefined` when it holds none of that name. */
+export const attributeOf = (element, name) => element.attrs.find((attribute) => nameOf(attribute) === name)?.value;
+
+/** The words of a space-separated attribute (`class`, `rel`). */
+export const wordsOf = (value = '') => value.split(/[\t\n\f\r ]+/).filter(Boolean);
+
+/** Whether an element declares the refresh pragma (HTML, `http-equiv` in its Refresh state): its `content` holds a URL, and the page holding it is a redirect. */
+export const refreshes = (element) =>
+  element.namespaceURI === HTML && element.tagName === 'meta' && attributeOf(element, 'http-equiv')?.toLowerCase() === 'refresh';
+
+/** Whether an element says its URLs lead to the latest release: `latest-version` (RFC 5829), one word of its `rel`, in any case. */
+const opens = (element) => wordsOf(attributeOf(element, 'rel')).some((word) => word.toLowerCase() === 'latest-version');
+
+/** The CSS of a `<style>` element, HTML's or SVG's: its child text, which inside `<svg>` the parser read as markup, references decoded. `undefined` for any other element. */
+const sheetOf = (element) =>
+  element.tagName === 'style' && (element.namespaceURI === HTML || element.namespaceURI === SVG)
+    ? element.childNodes.map((child) => (child.nodeName === '#text' ? child.value : '')).join('')
+    : undefined;
+
+/**
+ * `html`, the HTML a `.md` page writes, with each URL its start tags hold (`URL_ATTRIBUTES`, a refresh pragma's
+ * `content`) and each `url()` of a `<style>` body through `f`; text, a comment and any other raw text element's body
+ * are left as written, and so is a value `read` answers `undefined` for (`asWritten`).
  */
 function htmlUrls(html, f, read) {
   const inTag = (tag) => {
@@ -209,8 +223,6 @@ export function paginationUnder(base, pagination, data) {
   }
 }
 
-const OPENING = /\srel="[^"]*\blatest-version\b/;
-
 // What a page's URL resolves against: the site's scheme and a host no page names (RFC 6761, `.invalid`), so a URL keeping this origin is the site's own.
 const ORIGIN = `${SCHEME}//nestrs.invalid`;
 
@@ -244,24 +256,31 @@ export function pagesIn(root) {
 }
 
 /**
- * The root-absolute URLs a built page holds (`htmlUrls`) that name no file the build serves under `base`, `written`
- * saying which paths it wrote: one outside the base reads another line, one inside it is dead or carries the base
- * twice. The one opening is a link that says so, `rel="latest-version"` (RFC 5829), which the banner writes (`lines.mjs`).
- * Each is `name="url"`, the URL as the check read it (`decoded`), escaped as JSON so a stray is one line.
+ * The root-absolute URLs a built page holds that name no file the build serves under `base`, `written` saying which
+ * paths it wrote: one outside the base reads another line, one inside it is dead or carries the base twice. The page
+ * is read as the HTML parser reads it (`elementsOf`): each URL attribute (`URL_ATTRIBUTES`), a refresh pragma's
+ * `content`, and the CSS of a `<style>` element (`sheetOf`), named `style`. The one opening is an element that says
+ * so, `rel="latest-version"` (RFC 5829), which the banner writes (`lines.mjs`). Each is `name="url"`, the URL as the
+ * parser read it, escaped as JSON so a stray is one line.
  */
-export function straysOf(base, html, written) {
+export function straysOf(base, page, written) {
   const strays = [];
-  htmlUrls(
-    html,
-    (url, name, tag) => {
-      if (rooted(url) && !OPENING.test(tag)) {
+  for (const element of elementsOf(page)) {
+    if (opens(element)) continue;
+    const stray = (name) => (url) => {
+      if (rooted(url)) {
         const path = pathUnder(base, url);
         if (path === undefined || !written(path)) strays.push(`${name}=${JSON.stringify(url)}`);
       }
       return url;
-    },
-    decoded,
-  );
+    };
+    const pragma = refreshes(element);
+    for (const attribute of element.attrs) {
+      const name = nameOf(attribute);
+      attributeUrls(name, attribute.value, stray(name), pragma);
+    }
+    css(sheetOf(element) ?? '', stray('style'));
+  }
   return strays;
 }
 

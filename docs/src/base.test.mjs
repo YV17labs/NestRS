@@ -5,6 +5,8 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import {
+  attributeOf,
+  elementsOf,
   linksUnderBase,
   pagesIn,
   paginationUnder,
@@ -13,7 +15,6 @@ import {
   refreshes,
   rehypeBase,
   straysOf,
-  tagsOf,
   withBase,
   writtenIn,
 } from './base.mjs';
@@ -203,6 +204,41 @@ test('the check reads a tag as the rewrite does', () => {
     assert.deepEqual(straysOf('/main/', html, ALL), [], html);
   }
   assert.deepEqual(straysOf('/main/', "<a href='/x/'><img src=/y.png>", ALL), ['href="/x/"', 'src="/y.png"']);
+});
+
+test("a page is read as the HTML Standard's parser reads it: what it holds as text is no URL", () => {
+  for (const html of [
+    '<xmp><a href="/d/"></xmp>',
+    '<iframe src="/main/d/"><a href="/d/">open</a></iframe>',
+    '<noembed><a href="/d/"></noembed>',
+    '<noframes><a href="/d/"></noframes>',
+    '<plaintext><a href="/d/">',
+    '<svg><![CDATA[<a href="/d/">]]></svg>',
+    '<svg><foreignObject><style>a{background:url(&quot;/d.png&quot;)}</style></foreignObject></svg>',
+  ]) {
+    assert.deepEqual(straysOf('/main/', html, ALL), [], html);
+  }
+  assert.deepEqual(straysOf('/main/', '<body><noscript><img src="/d.png"></noscript>', ALL), ['src="/d.png"']);
+  assert.deepEqual(straysOf('/main/', '<template><a href="/d/"></a></template>', ALL), ['href="/d/"']);
+  assert.deepEqual(straysOf('/main/', '<!--><a href="/d/">-->', ALL), ['href="/d/"']);
+  assert.deepEqual(straysOf('/main/', '<!-- a --!><a href="/d/">-->', ALL), ['href="/d/"']);
+});
+
+test('inside <svg> a <style> is markup: its references are decoded, and an element in it is read', () => {
+  assert.deepEqual(straysOf('/main/', '<svg><style>@import url(&quot;/x.css&quot;);</style></svg>', ALL), ['style="/x.css"']);
+  assert.deepEqual(straysOf('/main/', '<svg><style>a{fill:url(/p.svg#g)}<a href="/d/"></a></style></svg>', ALL), [
+    'style="/p.svg#g"',
+    'href="/d/"',
+  ]);
+});
+
+test('an attribute is the one the parser reads, whatever separates it from the one before', () => {
+  for (const html of ['<a class="c"href="/x/">', '<a/href="/x/">', "<a class='c'href='/x/'>"]) {
+    assert.deepEqual(straysOf('/main/', html, () => false), ['href="/x/"'], html);
+  }
+  assert.deepEqual(straysOf('/main/', '<a href=/x"y>', () => false), [`href=${JSON.stringify('/x"y')}`]);
+  assert.deepEqual(straysOf('/main/', '<a href="/main/x/" href="/gone/">', (path) => path === 'x/'), []);
+  assert.deepEqual(straysOf('/main/', '<p><a href="/d/">one<p>two', ALL), ['href="/d/"']);
 });
 
 // The HTML Standard's attribute index: every attribute whose value is a URL, a set of URLs or image candidates. Then SVG's `xlink:href`.
@@ -602,11 +638,28 @@ test('a numeric reference to 0x80 through 0x9F is read through Windows-1252, as 
   assert.deepEqual(straysOf('/', '<img src="/&#x9F;.svg">', (path) => path === '�.svg'), ['src="/Ÿ.svg"']);
 });
 
-test('a named reference other than the five, and a reference in a <style>, are read as written', () => {
-  assert.deepEqual(straysOf('/', '<a href="&sol;gone/"><a href="&QUOT;/gone/"><a href="&amp;#47;gone/">', () => false), []);
-  assert.deepEqual(straysOf('/', '<a href="/caf&eacute;/">', (path) => path === 'café/'), ['href="/caf&eacute;/"']);
+test('every character reference is decoded as HTML decodes it, a named one included', () => {
+  assert.deepEqual(straysOf('/', '<a href="&sol;gone/"><a href="&QUOT;/gone/"><a href="&amp;#47;gone/">', () => false), ['href="/gone/"']);
+  assert.deepEqual(straysOf('/', '<a href="/caf&eacute;/">', (path) => path === 'café/'), []);
+  assert.deepEqual(straysOf('/main/', '<a href="/&sol;a.b/"><a href="/&bsol;a.b/"><a href="/&Tab;/a.b/">', () => false), []);
   assert.deepEqual(straysOf('/', '<style>a{background:url(&#x27;/x.png&#x27;)}</style>', () => false), []);
-  assert.deepEqual(straysOf('/', '<meta http-equiv="&#114;efresh" content="0;url=/gone/">', () => false), []);
+  assert.deepEqual(straysOf('/', '<meta http-equiv="&#114;efresh" content="0;url=/gone/">', () => false), ['content="/gone/"']);
+});
+
+test('a named reference that starts a host is no URL of the site, and one that starts a root is checked', () => {
+  for (const html of [
+    '<a href="/&sol;a.b/">',
+    '<img srcset="/&sol;a.b/c.png 1x">',
+    '<div style="background:url(/&sol;a.b/t.svg)">',
+    '<meta http-equiv="refresh" content="0;url=/&sol;a.b/">',
+  ]) {
+    assert.deepEqual(straysOf('/main/', html, () => false), [], html);
+  }
+  assert.deepEqual(straysOf('/main/', '<a href="&sol;x/"><a href="&NewLine;/y/"><img srcset="&bsol;z.png 1x">', () => false), [
+    'href="/x/"',
+    'href="\\n/y/"',
+    'srcset="\\\\z.png"',
+  ]);
 });
 
 test("a .md page's HTML is rewritten as written, no character reference decoded, and the check reads what it leaves", () => {
@@ -713,19 +766,29 @@ test('every page a build wrote is read, but those of the pagefind/ folder', () =
   }
 });
 
-test('the start tags of a page are read without its text', () => {
-  assert.deepEqual(tagsOf('<!-- <a> --><p class="a > b">x &lt;i&gt;</p><script src=a.js>"<b>"</script><br/>'), [
-    '<p class="a > b">',
-    '<script src=a.js>',
-    '<br/>',
-  ]);
-  assert.equal(refreshes('<meta http-equiv="refresh" content="0;url=/a/">'), true);
-  assert.equal(refreshes('<meta http-equiv="content-language" content="en">'), false);
+test('the elements of a page are read as the HTML parser reads them, without its text', () => {
+  const elements = elementsOf(
+    '<!-- <a> --><p class="a > b" CLASS="c">x &lt;i&gt;</p><script src=a.js>"<b>"</script><br/><svg><use xlink:href="#a"/></svg>',
+  );
+  assert.deepEqual(elements.map((element) => element.tagName), ['p', 'script', 'br', 'svg', 'use']);
+  assert.equal(attributeOf(elements[0], 'class'), 'a > b');
+  assert.equal(attributeOf(elements[1], 'src'), 'a.js');
+  assert.equal(attributeOf(elements[2], 'class'), undefined);
+  assert.equal(attributeOf(elements[4], 'xlink:href'), '#a');
+  assert.equal(elementsOf('<meta http-equiv="refresh" content="0;url=/a/">').some(refreshes), true);
+  assert.equal(elementsOf('<meta http-equiv="&#82;EFRESH" content="0;url=/a/">').some(refreshes), true);
+  assert.equal(elementsOf('<meta http-equiv="content-language" content="en">').some(refreshes), false);
+  assert.equal(elementsOf('<div http-equiv="refresh" content="0;url=/a/">').some(refreshes), false);
 });
 
-test('the banner link is the one opening', () => {
+test('the banner link is the one opening: an element whose rel holds the word latest-version', () => {
   assert.deepEqual(straysOf('/main/', bannerOf({ line: 'main', latest: '7.x', names: ['7.x', 'main'] }, 'a', () => true), ALL), []);
-  assert.deepEqual(straysOf('/main/', '<a rel="noopener" href="/a/">', ALL), ['href="/a/"']);
+  for (const html of ['<a rel="noopener LATEST-VERSION" href="/gone/">', '<a rel=latest-version href=/gone/>', "<a rel='latest-version' href='/gone/'>"]) {
+    assert.deepEqual(straysOf('/main/', html, () => false), [], html);
+  }
+  for (const html of ['<a rel="noopener" href="/a/">', '<a rel="not-latest-version" href="/a/">', '<a data-rel="latest-version" href="/a/">']) {
+    assert.deepEqual(straysOf('/main/', html, ALL), ['href="/a/"'], html);
+  }
 });
 
 test('a build stops on a stray link, naming its file', () => {

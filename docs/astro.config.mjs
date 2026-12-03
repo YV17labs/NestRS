@@ -7,7 +7,8 @@ import mermaid from 'astro-mermaid';
 import rehypeExternalLinks from 'rehype-external-links';
 import { REDIRECTS } from './src/redirects.mjs';
 import { linksUnderBase, redirectsUnder, rehypeBase, withBase } from './src/base.mjs';
-import { LINES, branchOf, lineOnEveryPage } from './src/lines.mjs';
+import { LINES, branchOf } from './src/lines.mjs';
+import { lineOnEveryPage } from './src/faults.mjs';
 import { DEFAULT_DESCRIPTION, llmsDetails } from './src/brand.mjs';
 
 // GitHub Pages: nestrs.dev (custom domain). One tree builds at ASTRO_BASE, default /; the Docs workflow builds each documented line under its own (src/lines.mjs).

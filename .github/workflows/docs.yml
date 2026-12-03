@@ -130,7 +130,7 @@ jobs:
           site="$RUNNER_TEMP/site"
           cp -a "$built/$LATEST" "$site"
           # The select and the banner are every page's: each line's own build stops on
-          # a page without them (docs/src/lines.mjs, `faultsOf`). This step checks what
+          # a page without them (docs/src/faults.mjs, `faultsOf`). This step checks what
           # only the joined lines show.
           previous=
           for line in $LINES; do

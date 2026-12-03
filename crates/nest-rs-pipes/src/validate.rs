@@ -10,7 +10,8 @@
 //! them. An HTTP extractor and a list validate as their value does, so the one
 //! probe serves every edge.
 
-use validator::{Validate, ValidationErrors};
+use serde_json::{Map, Value};
+use validator::{Validate, ValidationError, ValidationErrors, ValidationErrorsKind};
 
 use crate::PipeError;
 
@@ -50,38 +51,50 @@ impl From<ValidationErrors> for PipeError {
 /// at every depth — none where the rule declares none, never a `null` a client
 /// must handle — and no `params`, which echo submitted input (`params.value`,
 /// `params.other`, a bound reading another field). Any layer putting
-/// `ValidationErrors` on a wire must use it. An unserializable error map
-/// collapses to `Null`.
-pub fn validation_details(errors: &ValidationErrors) -> serde_json::Value {
-    let mut details = serde_json::to_value(errors).unwrap_or(serde_json::Value::Null);
-    redact_submitted_values(&mut details);
-    details
+/// `ValidationErrors` on a wire must use it.
+pub fn validation_details(errors: &ValidationErrors) -> Value {
+    Value::Object(fields(errors))
 }
 
-/// Recursively drop the `params` of serialized `validator` errors, and a
-/// `message` no rule declared. Nested (`#[validate(nested)]`) and list
-/// validations embed further error maps, so the walk descends through every
-/// object and array.
-fn redact_submitted_values(value: &mut serde_json::Value) {
-    match value {
-        serde_json::Value::Object(map) => {
-            if matches!(map.get("params"), Some(serde_json::Value::Object(_))) {
-                map.remove("params");
-            }
-            if matches!(map.get("message"), Some(serde_json::Value::Null)) {
-                map.remove("message");
-            }
-            for nested in map.values_mut() {
-                redact_submitted_values(nested);
-            }
-        }
-        serde_json::Value::Array(items) => {
-            for item in items.iter_mut() {
-                redact_submitted_values(item);
-            }
-        }
-        _ => {}
+/// Each failing field under its name: its own failures as a list, a nested
+/// value's as that value's map, a list's as a map by each failing item's
+/// position.
+///
+/// What a key holds is read off its kind, never its name: an input may name a
+/// field `params`, `message` or `code`, the members `validator` gives a failure.
+fn fields(errors: &ValidationErrors) -> Map<String, Value> {
+    errors
+        .errors()
+        .iter()
+        .map(|(field, kind)| {
+            let said = match kind {
+                ValidationErrorsKind::Field(failures) => {
+                    Value::Array(failures.iter().map(failure).collect())
+                }
+                ValidationErrorsKind::Struct(nested) => Value::Object(fields(nested)),
+                ValidationErrorsKind::List(items) => Value::Object(
+                    items
+                        .iter()
+                        .map(|(position, nested)| {
+                            (position.to_string(), Value::Object(fields(nested)))
+                        })
+                        .collect(),
+                ),
+            };
+            (field.to_string(), said)
+        })
+        .collect()
+}
+
+/// A failed rule: its code, and its message when it declares one. Its
+/// parameters are never read, so no submitted value can be written.
+fn failure(error: &ValidationError) -> Value {
+    let mut said = Map::new();
+    said.insert("code".to_owned(), Value::String(error.code.to_string()));
+    if let Some(message) = &error.message {
+        said.insert("message".to_owned(), Value::String(message.to_string()));
     }
+    Value::Object(said)
 }
 
 /// A borrowed decoded argument, wrapped so method resolution picks the most
@@ -247,6 +260,93 @@ mod tests {
         assert_eq!(
             details["password"][0]["message"],
             "at least eight characters"
+        );
+    }
+
+    #[derive(Validate)]
+    struct Filter {
+        #[validate(length(min = 1))]
+        query: String,
+    }
+
+    #[derive(Validate)]
+    struct SearchDto {
+        #[validate(nested)]
+        params: Filter,
+    }
+
+    #[derive(Validate)]
+    struct BatchDto {
+        #[validate(nested)]
+        params: Vec<SearchDto>,
+    }
+
+    fn search(query: &str) -> SearchDto {
+        SearchDto {
+            params: Filter {
+                query: query.to_owned(),
+            },
+        }
+    }
+
+    /// `params` is also the member `validator` gives a failure: a field of
+    /// that name is a field.
+    #[test]
+    fn a_nested_input_named_params_keeps_its_failures() {
+        let Err(errors) = search("").validate() else {
+            panic!("an empty query must fail the length rule");
+        };
+        let details = validation_details(&errors);
+        assert_eq!(details["params"]["query"][0]["code"], "length");
+        assert_eq!(
+            details,
+            serde_json::json!({ "params": { "query": [{ "code": "length" }] } })
+        );
+    }
+
+    #[test]
+    fn a_list_named_params_keeps_each_failing_item_under_its_position() {
+        let batch = BatchDto {
+            params: vec![search("rust"), search("")],
+        };
+        let Err(errors) = batch.validate() else {
+            panic!("the second item must fail the length rule");
+        };
+        assert_eq!(
+            validation_details(&errors),
+            serde_json::json!({
+                "params": { "1": { "params": { "query": [{ "code": "length" }] } } }
+            })
+        );
+    }
+
+    #[derive(Validate)]
+    struct Notice {
+        #[validate(length(max = 4, message = "at most four characters"))]
+        message: String,
+        #[validate(length(max = 4))]
+        code: String,
+        #[validate(length(max = 4))]
+        params: String,
+    }
+
+    #[test]
+    fn a_field_named_as_an_entrys_member_is_a_field_and_says_no_value() {
+        let notice = Notice {
+            message: "sk_live_message".into(),
+            code: "sk_live_code".into(),
+            params: "sk_live_params".into(),
+        };
+        let Err(errors) = notice.validate() else {
+            panic!("each field is over its bound");
+        };
+        assert_eq!(
+            validation_details(&errors),
+            serde_json::json!({
+                "message": [{ "code": "length", "message": "at most four characters" }],
+                "code": [{ "code": "length" }],
+                "params": [{ "code": "length" }],
+            })
         );
     }
 

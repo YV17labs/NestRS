@@ -134,6 +134,8 @@ jobs:
               ! grep -q 'application/ld+json' "$home" || fail "/$line/ ships the JSON-LD the latest release's home alone carries"
               grep -q "rel=\"canonical\" href=\"$ASTRO_SITE/\"" "$home" \
                 || fail "/$line/ does not name the latest release's home canonical"
+              grep -q "property=\"og:url\" content=\"$ASTRO_SITE/\"" "$home" \
+                || fail "/$line/ does not name the latest release's home in its og:url"
             fi
             grep -q '<nestrs-line-select' "$home" || fail "$line's home offers no version select"
             [ "$(grep -oE '<nestrs-line-select|class="[^"]*right-group' "$home" | head -n 1)" = '<nestrs-line-select' ] \

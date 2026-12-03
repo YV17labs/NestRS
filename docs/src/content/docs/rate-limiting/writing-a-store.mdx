@@ -209,7 +209,8 @@ these cases are yours to write.
 - **A count and its expiry set in two steps** let a window lose its expiry
   between them, and that bucket then never resets.
 - **A wait computed from the limit handed** instead of the bucket's own window
-  tells a caller `Retry-After: 0` while it is still refused.
+  tells a caller to come back before that window ends — as soon as
+  `Retry-After: 1`, the guard's floor for a wait of zero — and refuses it again.
 - **A second store binding** fails the boot, its message ending in
   `BACKEND_REMEDY`.
 

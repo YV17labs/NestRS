@@ -35,6 +35,11 @@ On an endpoint `McpAccess::Public` opens, no guard runs at the request, so no
 throttler meters its sessions: `<PREFIX>_MCP__LEGACY_SESSION_MODE=false` or a
 proxy's limit does.
 
+A connection's bucket carries an id each boot draws from the system's random
+source, so connection N of two replicas, or of a process before its restart,
+never shares one; a machine whose random source gives no bytes fails the boot,
+naming `ThrottlerGuard`.
+
 Moving or renaming a host, or a toolchain that spells type names otherwise,
 starts that host's buckets afresh at the deploy, and replicas of two builds
 that disagree count apart until the rollout ends.

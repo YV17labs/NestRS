@@ -324,10 +324,15 @@ async fn a_connection_to_a_demoted_primary_is_reopened() {
         async move { write.query_async::<()>(&mut conn).await.is_ok() }
     })
     .await;
-    let said = logs.expect_one(
-        nest_rs_redis::TARGET,
-        "redis connection opened again: the server it reached answered as a read-only replica",
-    );
+    // The line is filed once the new connection serves: a write answered in
+    // between finds none yet.
+    const REOPENED: &str =
+        "redis connection opened again: the server it reached answered as a read-only replica";
+    nest_rs_testing::wait_until(HUNG, || {
+        !logs.find(nest_rs_redis::TARGET, REOPENED).is_empty()
+    })
+    .await;
+    let said = logs.expect_one(nest_rs_redis::TARGET, REOPENED);
     assert_eq!(said.level, "warn");
 }
 

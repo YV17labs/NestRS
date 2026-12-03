@@ -136,10 +136,11 @@ fn on_site(link: &str) -> Option<&str> {
     (rest.is_empty() || rest.starts_with('/')).then_some(rest)
 }
 
-/// The slug a link names: the site's own URL, with its scheme or without, and
-/// its fragment dropped, its slashes trimmed, the root `index`.
+/// The slug a link names: its query and fragment dropped (RFC 3986 section 3,
+/// from the first `?` or `#`), the site's own URL, with its scheme or without,
+/// dropped, its slashes trimmed, the root `index`.
 pub(crate) fn slug_of(link: &str) -> &str {
-    let path = link.split('#').next().unwrap_or_default();
+    let path = link.split(['?', '#']).next().unwrap_or_default();
     let path = on_site(path).unwrap_or(path);
     match path.trim_matches('/') {
         "" => "index",
@@ -334,6 +335,29 @@ mod tests {
         assert_eq!(
             slug_of(&format!("http://{host}/cli/")),
             format!("http://{host}/cli")
+        );
+    }
+
+    #[test]
+    fn a_link_s_query_is_dropped_with_its_fragment() {
+        let site = env!("CARGO_PKG_HOMEPAGE");
+        let host = site.split_once("://").unwrap().1.trim_end_matches('/');
+        assert_eq!(slug_of("/cli/?x=1#commands"), "cli");
+        assert_eq!(slug_of("cli?x"), "cli");
+        assert_eq!(slug_of("/cli/#a?b"), "cli");
+        assert_eq!(slug_of("?x"), "index");
+        assert_eq!(
+            slug_of(&format!("{site}/cli/?utm_source=newsletter")),
+            "cli"
+        );
+        assert_eq!(slug_of(&format!("{site}?x=1")), "index");
+        assert_eq!(
+            slug_of(&format!("{host}/fundamentals/modules/?x=1#y")),
+            "fundamentals/modules"
+        );
+        assert_eq!(
+            slug_of(&format!("{site}.example/cli/?x")),
+            format!("{site}.example/cli")
         );
     }
 

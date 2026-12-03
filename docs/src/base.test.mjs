@@ -258,6 +258,20 @@ test('a change the built page holds as text is put back as written, and each oth
   assert.deepEqual(inParagraph(raw('<iframe src="/d/">'), raw('<a href="/x/">'), raw('</iframe>')), ['<iframe src="/main/d/">', '<a href="/x/">', '</iframe>']);
 });
 
+test('the rewrite builds no page under /, nor for HTML holding no root-absolute URL', () => {
+  // rehype-raw cannot compile an MDX element, so a tree holding one throws wherever the rewrite builds its page.
+  const holding = (html) => ({ type: 'root', children: [raw(html), { type: 'mdxJsxFlowElement', name: 'X', attributes: [], children: [] }] });
+  assert.throws(() => rehypeBase('/main/')(holding('<a href="/x/">'), undefined), /mdxJsxFlowElement/);
+  for (const [base, html] of [
+    ['/', '<a href="/x/">'],
+    ['/main/', '<a href="x/"><img src="https://a.b/t.svg"> <a href="#h">'],
+  ]) {
+    const t = holding(html);
+    assert.doesNotThrow(() => rehypeBase(base)(t, undefined), `${base} ${html}`);
+    assert.deepEqual(t, holding(html));
+  }
+});
+
 // A `.md` page as Astro's Markdown processor builds it under `base`, `rehypeBase` among its plugins as the config lists it.
 const processors = new Map();
 const pageUnder = async (base, markdown) => {

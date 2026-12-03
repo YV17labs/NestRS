@@ -297,6 +297,14 @@ mod tests {
         );
     }
 
+    #[test]
+    fn no_failure_is_an_empty_object_never_null() {
+        assert_eq!(
+            validation_details(&ValidationErrors::new()),
+            serde_json::json!({})
+        );
+    }
+
     #[derive(Validate)]
     struct Transfer {
         ceiling: u64,

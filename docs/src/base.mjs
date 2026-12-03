@@ -6,10 +6,12 @@ import { readFileSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
+/** Whether `href` is root-absolute: a path from the site's root, the one kind a base moves. */
+const rooted = (href) => typeof href === 'string' && href.startsWith('/') && !href.startsWith('//');
+
 /** `href` under `base` when it is root-absolute, as written otherwise. */
 export function withBase(base, href) {
-  if (typeof href !== 'string' || !href.startsWith('/') || href.startsWith('//')) return href;
-  return base.replace(/\/$/, '') + href;
+  return rooted(href) ? base.replace(/\/$/, '') + href : href;
 }
 
 /** The redirects, each destination under `base`: Astro prefixes a redirect's route, never its target. */
@@ -17,7 +19,30 @@ export function redirectsUnder(base, redirects) {
   return Object.fromEntries(Object.entries(redirects).map(([from, to]) => [from, withBase(base, to)]));
 }
 
-const RAW_HREF = /(\shref=)(["'])((?:(?!\2)[^>])*)\2/gi;
+// An HTML text's comments, raw text elements (HTML 13.1.2: `script`, `style`, `textarea`, `title`, whose body
+// is text whatever it looks like) and start tags, tried in that order.
+const MARKUP =
+  /<!--[^]*?-->|(<(script|style|textarea|title)(?=[\s/>])(?:[^>"']|"[^"]*"|'[^']*')*>)([^]*?<\/\2\s*>)|<[a-z][^\s>]*(?:[^>"']|"[^"]*"|'[^']*')*>/gi;
+// One attribute of a start tag, its value double-quoted, single-quoted or bare.
+const ATTRIBUTE = /(\s+)([^\s"'<>/=]+)(\s*=\s*)(?:(["'])([^]*?)\4|([^\s"'=<>`]+))/g;
+const URL_ATTRIBUTES = new Set(['href', 'src']);
+
+/**
+ * `html` with each `href` and `src` its start tags hold through `f(url, name, tag)`; text, a comment and a raw
+ * text element's body are left as written. `rehypeBase` rewrites and `straysOf` checks through this one reader.
+ */
+function htmlUrls(html, f) {
+  const inTag = (tag) =>
+    tag.replace(ATTRIBUTE, (attribute, lead, name, equals, quote = '', quoted, bare) =>
+      URL_ATTRIBUTES.has(name.toLowerCase())
+        ? `${lead}${name}${equals}${quote}${f(quoted ?? bare, name.toLowerCase(), tag)}${quote}`
+        : attribute,
+    );
+  return html.replace(MARKUP, (match, open, _element, body) => {
+    if (open) return inTag(open) + body;
+    return match.startsWith('<!--') ? match : inTag(match);
+  });
+}
 
 /** rehype: a Markdown link, an element's `href` and the frontmatter's links (hero actions, `prev`, `next`) go under `base`. */
 export function rehypeBase(base) {
@@ -27,7 +52,7 @@ export function rehypeBase(base) {
     }
     // A `.md` page's HTML is still text here: @astrojs/markdown-remark runs rehype-raw after the site's plugins.
     if (node.type === 'raw') {
-      node.value = node.value.replace(RAW_HREF, (_, name, quote, href) => `${name}${quote}${withBase(base, href)}${quote}`);
+      node.value = htmlUrls(node.value, (url, name) => (name === 'href' ? withBase(base, url) : url));
     }
     if (node.type === 'mdxJsxFlowElement' || node.type === 'mdxJsxTextElement') {
       for (const attribute of node.attributes ?? []) {
@@ -60,9 +85,6 @@ export function paginationUnder(base, pagination, data) {
   }
 }
 
-const INLINE = /(<(script|style)\b[^>]*>)[^]*?(<\/\2>)/gi;
-const TAG = /<[a-z][^\s>]*(?:[^>"']|"[^"]*"|'[^']*')*>/gi;
-const URL_ATTRIBUTE = /\s(href|src)="(\/(?!\/)[^"]*)"/g;
 const OPENING = /\srel="[^"]*\blatest-version\b/;
 
 /**
@@ -72,12 +94,10 @@ const OPENING = /\srel="[^"]*\blatest-version\b/;
  */
 export function straysOf(base, html) {
   const strays = [];
-  for (const [tag] of html.replace(INLINE, '$1$3').matchAll(TAG)) {
-    if (OPENING.test(tag)) continue;
-    for (const [, name, url] of tag.matchAll(URL_ATTRIBUTE)) {
-      if (!url.startsWith(base)) strays.push(`${name}="${url}"`);
-    }
-  }
+  htmlUrls(html, (url, name, tag) => {
+    if (rooted(url) && !url.startsWith(base) && !OPENING.test(tag)) strays.push(`${name}="${url}"`);
+    return url;
+  });
   return strays;
 }
 

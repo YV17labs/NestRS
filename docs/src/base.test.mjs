@@ -84,19 +84,47 @@ test('rehypeBase under / changes nothing, and needs no file', () => {
   assert.doesNotThrow(() => rehypeBase('/main/')(tree(), undefined));
 });
 
+const rawUnder = (base, value) => {
+  const t = { type: 'root', children: [{ type: 'raw', value }] };
+  rehypeBase(base)(t, undefined);
+  return t.children[0].value;
+};
+
 test('rehypeBase puts the href of an HTML element a .md page writes under the base', () => {
-  const raw = (value) => ({ type: 'root', children: [{ type: 'raw', value }] });
-  const under = (base, value) => {
-    const t = raw(value);
-    rehypeBase(base)(t, undefined);
-    return t.children[0].value;
-  };
-  assert.equal(under('/main/', '<a href="/getting-started/">Start</a>'), '<a href="/main/getting-started/">Start</a>');
-  assert.equal(under('/main/', "<a class=\"c\" HREF='/x/#h'>"), "<a class=\"c\" HREF='/main/x/#h'>");
+  assert.equal(rawUnder('/main/', '<a href="/getting-started/">Start</a>'), '<a href="/main/getting-started/">Start</a>');
+  assert.equal(rawUnder('/main/', "<a class=\"c\" HREF='/x/#h'>"), "<a class=\"c\" HREF='/main/x/#h'>");
   for (const html of ['<a href="https://a.b/">', '<a href="//cdn.x/y">', '<a href="#h">', '<a href="x/">', '<img src="x.png">']) {
-    assert.equal(under('/main/', html), html);
+    assert.equal(rawUnder('/main/', html), html);
   }
-  assert.equal(under('/', '<a href="/x/">'), '<a href="/x/">');
+  assert.equal(rawUnder('/', '<a href="/x/">'), '<a href="/x/">');
+});
+
+const SAMPLE = '<pre><code>&lt;a href="/posts"&gt;</code></pre>';
+
+test("rehypeBase leaves what a .md page's HTML holds as text", () => {
+  for (const html of [
+    SAMPLE,
+    '<!-- <a href="/x/"> -->',
+    `<script>const a = '<a href="/x/">';</script>`,
+    '<style>a[href="/x/"] { color: red }</style>',
+    '<textarea><a href="/x/"></textarea>',
+    '<title>a <a href="/x/"></title>',
+    `<a title='say href="/x/"'>`,
+  ]) {
+    assert.equal(rawUnder('/main/', html), html, html);
+  }
+  assert.equal(rawUnder('/main/', `${SAMPLE}<a href="/x/">`), `${SAMPLE}<a href="/main/x/">`);
+  assert.equal(rawUnder('/main/', '<a href=/x/>'), '<a href=/main/x/>');
+  assert.equal(rawUnder('/main/', '<title-bar href="/x/">'), '<title-bar href="/main/x/">');
+  const page = `<!-- c --><SCRIPT SRC='a.js'>if (a < b) x = "<a href='/x/'>";</SCRIPT>\n<a\n  download href = "/x/"  >`;
+  assert.equal(rawUnder('/', page), page);
+});
+
+test('the check reads a tag as the rewrite does', () => {
+  for (const html of ['<!-- <a href="/x/"> -->', '<textarea><a href="/x/"></textarea>', `<a title='say href="/x/"' href="/main/y/">`]) {
+    assert.deepEqual(straysOf('/main/', html), [], html);
+  }
+  assert.deepEqual(straysOf('/main/', "<a href='/x/'><img src=/y.png>"), ['href="/x/"', 'src="/y.png"']);
 });
 
 const withFrontmatter = (frontmatter) => ({ data: { astro: { frontmatter } } });

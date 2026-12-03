@@ -84,10 +84,24 @@ fn assert_agents_md_carries_the_conventions(root: &std::path::Path) {
         !claude.contains("## Reserved vocabulary"),
         "CLAUDE.md is the pointer — duplicating the conventions is what drifts:\n{claude}"
     );
+    // Right after the opening paragraph, and true whatever the pin moves to:
+    // no version, no URL path.
+    let paragraphs: Vec<&str> = agents.split("\n\n").collect();
+    assert!(
+        paragraphs[1].starts_with("How this project is laid out"),
+        "{agents}"
+    );
+    let docs = paragraphs[2];
+    assert!(!docs.chars().any(|c| c.is_ascii_digit()), "{docs}");
+    assert!(
+        !docs.contains("nestrs.dev/") && !docs.contains("://"),
+        "{docs}"
+    );
+    assert!(!docs.contains("nestrs info"), "{docs}");
     for command in ["`nestrs docs`", "`nestrs docs <page>`"] {
         assert!(
-            agents.contains(command),
-            "AGENTS.md must send an agent to {command}:\n{agents}"
+            docs.contains(command),
+            "AGENTS.md must send an agent to {command}, right after its opening paragraph:\n{agents}"
         );
         assert!(
             !claude.contains(command),

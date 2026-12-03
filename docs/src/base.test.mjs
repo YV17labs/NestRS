@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { redirectsUnder, rehypeBase, withBase } from './base.mjs';
+import { paginationUnder, redirectsUnder, rehypeBase, withBase } from './base.mjs';
 
 test('a root-absolute href goes under the base', () => {
   assert.equal(withBase('/', '/x/'), '/x/');
@@ -77,4 +77,33 @@ test('rehypeBase under / changes nothing, and needs no file', () => {
   assert.deepEqual(t, tree());
   assert.deepEqual(f, file());
   assert.doesNotThrow(() => rehypeBase('/main/')(tree(), undefined));
+});
+
+const withFrontmatter = (frontmatter) => ({ data: { astro: { frontmatter } } });
+
+test('rehypeBase puts a frontmatter prev and next link under the base', () => {
+  const f = withFrontmatter({ prev: { link: '/a/' }, next: { link: 'https://x.y/', label: 'Out' } });
+  rehypeBase('/main/')(tree(), f);
+  assert.equal(f.data.astro.frontmatter.prev.link, '/main/a/');
+  assert.deepEqual(f.data.astro.frontmatter.next, { link: 'https://x.y/', label: 'Out' });
+  for (const frontmatter of [{ prev: false, next: 'Label' }, { next: { label: 'x' } }]) {
+    const g = withFrontmatter(structuredClone(frontmatter));
+    rehypeBase('/main/')(tree(), g);
+    assert.deepEqual(g, withFrontmatter(frontmatter));
+  }
+});
+
+test('a frontmatter prev or next link is rendered under the base', () => {
+  const pagination = () => ({ prev: { href: '/a/', label: 'A' }, next: { href: '/c/', label: 'C' } });
+  const both = pagination();
+  paginationUnder('/main/', both, { prev: { link: '/a/' }, next: { link: '/c/' } });
+  assert.equal(both.prev.href, '/main/a/');
+  assert.equal(both.next.href, '/main/c/');
+  const derived = { prev: undefined, next: { href: '/main/b/', label: 'B' } };
+  paginationUnder('/main/', derived, { next: 'Custom' });
+  assert.equal(derived.next.href, '/main/b/');
+  assert.doesNotThrow(() => paginationUnder('/main/', { prev: undefined, next: undefined }, { next: { link: '/c/' } }));
+  const root = pagination();
+  paginationUnder('/', root, { prev: { link: '/a/' }, next: { link: '/c/' } });
+  assert.deepEqual(root, pagination());
 });

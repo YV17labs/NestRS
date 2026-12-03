@@ -5,19 +5,24 @@
 //! CLI's version; with one it writes that page's source to stdout byte for byte.
 //! A page is named by its path on the site, read as a link: from the first `#`
 //! dropped, the site's own URL dropped, its slashes trimmed, the root `index`;
-//! the site's not-found page is none. Before writing anything, the command climbs from `-p` (or the working
-//! directory) to the manifest giving `nest-rs` a version, reads the project's
-//! release line off the `Cargo.lock` resolving that requirement (off the
-//! requirement before a first build), and prints only when it is the line this
-//! CLI was cut from: another line, or a requirement naming no one line that no
-//! lock resolves, is refused with an empty stdout. A tree pinning no version —
-//! no project, a `path` or `git` dependency — prints. A reader closing the pipe
-//! early is no failure. It opens no socket and writes no file.
+//! the site's not-found page is none. Before writing anything, the command
+//! climbs from `-p` (or the working directory) to the manifest giving `nest-rs`
+//! a version, or to the workspace root naming none, and reads the project's
+//! release line off that workspace's `Cargo.lock`: the release the requirement
+//! admits (the requirement itself before a first build), or, under a root
+//! naming none, the one line its releases are on. It prints only on the line
+//! this CLI was cut from: another line, a requirement naming no one line that
+//! no lock resolves, or a root whose lock holds several lines is refused with an
+//! empty stdout. A tree on no release — no project, a `path` or `git`
+//! dependency, a lock holding no release of `nest-rs` — prints. A reader
+//! closing the pipe early is no failure. It opens no socket and writes no file.
 
 use std::io::{ErrorKind, Write};
 use std::path::PathBuf;
 
-use crate::context::{framework_lock, nearest_framework_pin};
+use crate::context::{
+    FrameworkPin, framework_lock, framework_lock_releases, nearest_framework_pin,
+};
 use crate::docs::{page, pages, slug_of, title};
 use crate::error::{CliError, CliResult};
 use crate::version::FrameworkLine;
@@ -29,20 +34,9 @@ pub(crate) struct DocsOptions {
 
 pub(crate) fn run(opts: DocsOptions) -> CliResult<()> {
     let cli = FrameworkLine::of_cli();
-    if let Some((manifest, pin)) = nearest_framework_pin(&super::resolve_start(opts.path))? {
-        let (file, project) = match framework_lock(&manifest, &pin)? {
-            Some((lock, version)) => (lock, FrameworkLine::of_version(&version)),
-            None => match FrameworkLine::of_pin(&pin) {
-                Some(line) => (manifest, line),
-                None => {
-                    return Err(CliError::DocsPinUnreadable {
-                        pin,
-                        cli: cli.to_string(),
-                        manifest,
-                    });
-                }
-            },
-        };
+    if let Some(pin) = nearest_framework_pin(&super::resolve_start(opts.path))?
+        && let Some((file, project)) = project_line(pin, cli)?
+    {
         gate(cli, project, file)?;
     }
 
@@ -55,6 +49,51 @@ pub(crate) fn run(opts: DocsOptions) -> CliResult<()> {
                 cli: cli.to_string(),
             })?;
             emit(std::io::stdout().lock(), &page.source)
+        }
+    }
+}
+
+/// The project's release line and the file it was read from: the lock's where
+/// it resolves the pin, else the requirement's own. `None` under a root naming
+/// no `nest-rs` whose lock holds no release of it.
+fn project_line(
+    pin: FrameworkPin,
+    cli: FrameworkLine,
+) -> CliResult<Option<(PathBuf, FrameworkLine)>> {
+    match pin {
+        FrameworkPin::Requirement { manifest, req } => {
+            if let Some((lock, version)) = framework_lock(&manifest, &req)? {
+                return Ok(Some((lock, FrameworkLine::of_version(&version))));
+            }
+            match FrameworkLine::of_pin(&req) {
+                Some(line) => Ok(Some((manifest, line))),
+                None => Err(CliError::DocsPinUnreadable {
+                    pin: req,
+                    cli: cli.to_string(),
+                    manifest,
+                }),
+            }
+        }
+        FrameworkPin::LockAlone { manifest } => {
+            let Some((lock, releases)) = framework_lock_releases(&manifest)? else {
+                return Ok(None);
+            };
+            let mut lines: Vec<FrameworkLine> =
+                releases.iter().map(FrameworkLine::of_version).collect();
+            lines.dedup();
+            match lines.as_slice() {
+                [line] => Ok(Some((lock, *line))),
+                _ => Err(CliError::DocsOfSeveralLines {
+                    lines: lines
+                        .iter()
+                        .map(ToString::to_string)
+                        .collect::<Vec<_>>()
+                        .join(", "),
+                    cli: cli.to_string(),
+                    lock,
+                    manifest,
+                }),
+            }
         }
     }
 }
@@ -164,6 +203,23 @@ mod tests {
                 )
             );
         }
+    }
+
+    #[test]
+    fn a_root_on_several_lines_names_them_and_no_cli() {
+        let error = CliError::DocsOfSeveralLines {
+            lines: "7.1, 8.0".into(),
+            cli: "7.1".into(),
+            lock: lock(),
+            manifest: "/p/Cargo.toml".into(),
+        };
+        assert_eq!(
+            error.to_string(),
+            "`/p/Cargo.lock` resolves nest-rs to several release lines (7.1, 8.0) and \
+             `/p/Cargo.toml` pins none, so no docs are known to be the workspace's: run \
+             `nestrs docs` from a member that pins nest-rs, or name one with `-p` — this CLI \
+             ships the docs of 7.1"
+        );
     }
 
     #[test]

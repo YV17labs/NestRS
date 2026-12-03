@@ -220,25 +220,41 @@ fn excludes(doc: &DocumentMut, root: &Path, manifest: &Path) -> bool {
     holds("exclude") && !holds("members")
 }
 
-/// The manifest giving `nest-rs` a version for the tree `start` stands in, and
-/// that requirement: the climb passes a manifest that names none or inherits
-/// the workspace's, and ends, with no pin, at an entry carrying no version or
-/// at a workspace root. A manifest climbed past that names its root with
-/// `package.workspace` is followed there, and that root ends the climb.
-pub(crate) fn nearest_framework_pin(start: &Path) -> CliResult<Option<(PathBuf, String)>> {
+/// What ended the climb for a tree's `nest-rs`.
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) enum FrameworkPin {
+    /// A manifest giving it a version: that manifest, and the requirement.
+    Requirement { manifest: PathBuf, req: String },
+    /// A workspace root naming none: its manifest. Only its lockfile says what
+    /// its members build.
+    LockAlone { manifest: PathBuf },
+}
+
+/// What the tree `start` stands in says of its `nest-rs`. The climb passes a
+/// manifest that names none or inherits the workspace's — to the root its
+/// `package.workspace` names, when it names one — and ends at a manifest giving
+/// a version, at a workspace root naming none, or, with no release to read
+/// (`None`), at an entry carrying no version. Leaving the filesystem's root,
+/// the nearest manifest passed is the root Cargo builds it as.
+pub(crate) fn nearest_framework_pin(start: &Path) -> CliResult<Option<FrameworkPin>> {
     let mut dir = start
         .canonicalize()
         .map_err(CliError::file(FileAction::Resolve, start))?;
     // Set once a manifest named its workspace root: that root ends the climb.
     let mut named_root = false;
+    // The first manifest passed: the root Cargo builds it as when none stands above.
+    let mut nearest: Option<PathBuf> = None;
     loop {
         if let Some(doc) = read_manifest(&dir)? {
+            let manifest = dir.join("Cargo.toml");
             match framework_entry(&doc) {
                 Some(FrameworkEntry::Version(req)) => {
-                    return Ok(Some((dir.join("Cargo.toml"), req)));
+                    return Ok(Some(FrameworkPin::Requirement { manifest, req }));
                 }
                 Some(FrameworkEntry::Unversioned) => return Ok(None),
-                _ if named_root || is_workspace_root(&doc) => return Ok(None),
+                _ if named_root || is_workspace_root(&doc) => {
+                    return Ok(Some(FrameworkPin::LockAlone { manifest }));
+                }
                 _ => {}
             }
             if let Some(root) = workspace_pointer(&doc, &dir)? {
@@ -246,9 +262,10 @@ pub(crate) fn nearest_framework_pin(start: &Path) -> CliResult<Option<(PathBuf, 
                 named_root = true;
                 continue;
             }
+            nearest.get_or_insert(manifest);
         }
         if !dir.pop() {
-            return Ok(None);
+            return Ok(nearest.map(|manifest| FrameworkPin::LockAlone { manifest }));
         }
     }
 }
@@ -277,20 +294,19 @@ fn lock_dir(manifest: &Path) -> CliResult<PathBuf> {
     }
 }
 
-/// The lockfile resolving the `nest-rs` requirement `manifest` pins, and the
-/// version it holds: what the next build compiles. `None` without a lockfile at
-/// the manifest's workspace root as Cargo finds it ([`lock_dir`]), and when it
-/// holds no `nest-rs` the requirement admits — a lock the next build rewrites.
-pub(crate) fn framework_lock(manifest: &Path, req: &str) -> CliResult<Option<(PathBuf, Version)>> {
-    let Ok(req) = VersionReq::parse(req) else {
-        return Ok(None);
-    };
+/// The lockfile of the workspace `manifest` builds in ([`lock_dir`]), and every
+/// release of `nest-rs` it holds, ascending. `None` without a lockfile there, or
+/// with no release in it: a `nest-rs` the lock gives no `source` (a `path`, a
+/// `[patch]`) or a `git+` one is a checkout, on no release line.
+pub(crate) fn framework_lock_releases(
+    manifest: &Path,
+) -> CliResult<Option<(PathBuf, Vec<Version>)>> {
     let lock = lock_dir(manifest)?.join("Cargo.lock");
     let Some(source) = read_if_exists(&lock)? else {
         return Ok(None);
     };
     let doc = parse_toml(&lock, &source)?;
-    let mut kept: Option<Version> = None;
+    let mut releases = Vec::new();
     for package in doc
         .get("package")
         .and_then(Item::as_array_of_tables)
@@ -310,11 +326,35 @@ pub(crate) fn framework_lock(manifest: &Path, req: &str) -> CliResult<Option<(Pa
                     lock.display()
                 ))
             })?;
-        if req.matches(&version) {
-            kept = kept.max(Some(version));
+        let released = package
+            .get("source")
+            .and_then(Item::as_str)
+            .is_some_and(|source| !source.starts_with("git+"));
+        if released {
+            releases.push(version);
         }
     }
-    Ok(kept.map(|version| (lock, version)))
+    releases.sort();
+    Ok((!releases.is_empty()).then_some((lock, releases)))
+}
+
+/// The lockfile resolving the `nest-rs` requirement `manifest` pins, and the
+/// highest release it holds that the requirement admits: what the next build
+/// compiles. `None` where [`framework_lock_releases`] is, when the requirement
+/// admits none of them (a lock the next build rewrites), or when `semver`
+/// cannot parse it.
+pub(crate) fn framework_lock(manifest: &Path, req: &str) -> CliResult<Option<(PathBuf, Version)>> {
+    let Ok(req) = VersionReq::parse(req) else {
+        return Ok(None);
+    };
+    Ok(
+        framework_lock_releases(manifest)?.and_then(|(lock, releases)| {
+            releases
+                .into_iter()
+                .rfind(|version| req.matches(version))
+                .map(|version| (lock, version))
+        }),
+    )
 }
 
 /// One dependency entry, from a table reached by `path`.
@@ -496,7 +536,13 @@ mod tests {
         let found = nearest_framework_pin(&app.join("src")).unwrap();
 
         let manifest = root.canonicalize().unwrap().join("Cargo.toml");
-        assert_eq!(found, Some((manifest, "7.0".to_owned())));
+        assert_eq!(
+            found,
+            Some(FrameworkPin::Requirement {
+                manifest,
+                req: "7.0".to_owned()
+            })
+        );
     }
 
     #[test]
@@ -542,7 +588,27 @@ mod tests {
         manifest(outer, OUTER);
         manifest(&outer.join("other"), "[workspace]\nmembers = []\n");
 
-        assert_eq!(nearest_framework_pin(&outer.join("other")).unwrap(), None);
+        assert_eq!(
+            nearest_framework_pin(&outer.join("other")).unwrap(),
+            Some(FrameworkPin::LockAlone {
+                manifest: outer.canonicalize().unwrap().join("other/Cargo.toml")
+            })
+        );
+    }
+
+    #[test]
+    fn a_package_under_no_workspace_naming_no_nest_rs_is_its_own_root() {
+        let dir = tempfile::tempdir().unwrap();
+        let dir = dir.path().canonicalize().unwrap();
+        manifest(&dir, "[package]\nname = \"solo\"\n");
+        std::fs::create_dir_all(dir.join("src")).unwrap();
+
+        assert_eq!(
+            nearest_framework_pin(&dir.join("src")).unwrap(),
+            Some(FrameworkPin::LockAlone {
+                manifest: dir.join("Cargo.toml")
+            })
+        );
     }
 
     #[test]
@@ -562,7 +628,13 @@ mod tests {
         let found = nearest_framework_pin(&app).unwrap();
 
         let pinning = root.canonicalize().unwrap().join("Cargo.toml");
-        assert_eq!(found, Some((pinning, "7.0".to_owned())));
+        assert_eq!(
+            found,
+            Some(FrameworkPin::Requirement {
+                manifest: pinning,
+                req: "7.0".to_owned()
+            })
+        );
     }
 
     /// A workspace root pinning `nest-rs` 7.1 for its `apps/*`.
@@ -745,7 +817,10 @@ mod tests {
 
         assert_eq!(
             nearest_framework_pin(&app).unwrap(),
-            Some((t.join("root/Cargo.toml"), "7.1".to_owned()))
+            Some(FrameworkPin::Requirement {
+                manifest: t.join("root/Cargo.toml"),
+                req: "7.1".to_owned()
+            })
         );
     }
 
@@ -764,6 +839,50 @@ mod tests {
         let printed = crate::error::chain(&error);
         assert!(printed.starts_with("cannot resolve"), "{printed}");
         assert!(printed.contains("gone"), "{printed}");
+    }
+
+    #[test]
+    fn every_release_a_lock_holds_is_read_ascending() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().canonicalize().unwrap();
+        manifest(&root, "[workspace]\nmembers = []\n");
+        lock(
+            &root,
+            &[
+                ("nest-rs", "7.2.0"),
+                ("nest-rs-core", "7.2.0"),
+                ("nest-rs", "6.1.3"),
+            ],
+        );
+
+        assert_eq!(
+            framework_lock_releases(&root.join("Cargo.toml")).unwrap(),
+            Some((
+                root.join("Cargo.lock"),
+                vec![Version::new(6, 1, 3), Version::new(7, 2, 0)]
+            ))
+        );
+    }
+
+    #[test]
+    fn a_checkout_in_the_lock_is_no_release() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().canonicalize().unwrap();
+        manifest(&root, ROOT);
+        std::fs::write(
+            root.join("Cargo.lock"),
+            "version = 4\n\n[[package]]\nname = \"nest-rs\"\nversion = \"7.2.0\"\n\n[[package]]\nname = \"nest-rs\"\nversion = \"7.3.0\"\nsource = \"git+https://example.invalid/fork#0123\"\n",
+        )
+        .unwrap();
+
+        assert_eq!(
+            framework_lock_releases(&root.join("Cargo.toml")).unwrap(),
+            None
+        );
+        assert_eq!(
+            framework_lock(&root.join("Cargo.toml"), "7.1").unwrap(),
+            None
+        );
     }
 
     #[test]

@@ -235,15 +235,147 @@ fn a_project_on_a_line_published_before_the_command_is_named_no_cli() {
     assert!(!stderr.contains("cargo install"), "{stderr}");
 }
 
-/// `root/Cargo.lock`, resolving `nest-rs` to `version`.
+/// The `source` a lockfile gives a package from crates.io.
+const CRATES_IO: &str = "registry+https://github.com/rust-lang/crates.io-index";
+
+/// `root/Cargo.lock`, holding a `nest-rs` per `(version, source)`, its `source`
+/// line written only when one is given.
+fn lock_of(root: &Path, packages: &[(&str, Option<&str>)]) {
+    let mut source = "version = 4\n".to_owned();
+    for (version, from) in packages {
+        source.push_str(&format!(
+            "\n[[package]]\nname = \"nest-rs\"\nversion = \"{version}\"\n"
+        ));
+        if let Some(from) = from {
+            source.push_str(&format!("source = \"{from}\"\n"));
+        }
+    }
+    fs::write(root.join("Cargo.lock"), source).unwrap();
+}
+
+/// `root/Cargo.lock`, resolving `nest-rs` to `version` from crates.io.
 fn lock(root: &Path, version: &str) {
+    lock_of(root, &[(version, Some(CRATES_IO))]);
+}
+
+#[test]
+fn a_root_naming_no_nest_rs_and_its_member_read_one_line() {
+    let (major, minor) = cli_line();
+    let other = format!("{major}.{}", minor + 1);
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    write_fake_workspace(root);
+    let app = write_fake_app(root, "api");
     fs::write(
-        root.join("Cargo.lock"),
-        format!(
-            "version = 4\n\n[[package]]\nname = \"nest-rs\"\nversion = \"{version}\"\nsource = \"registry+https://github.com/rust-lang/crates.io-index\"\n"
-        ),
+        app.join("Cargo.toml"),
+        format!("[package]\nname = \"api\"\n\n[dependencies]\nnest-rs = \"{other}\"\n"),
     )
     .unwrap();
+    lock(root, &format!("{other}.0"));
+
+    for at in [root, app.as_path()] {
+        for args in [&["docs"][..], &["docs", "getting-started"][..]] {
+            let stderr = refused(at, args);
+            assert!(
+                stderr.contains(&format!("is on nest-rs {other}")),
+                "{stderr}"
+            );
+            assert!(
+                stderr.contains(&format!("(`{}`)", named(root, "Cargo.lock"))),
+                "{stderr}"
+            );
+            assert!(
+                stderr
+                    .trim_end()
+                    .ends_with(&format!("--version '~{other}'`")),
+                "{stderr}"
+            );
+        }
+    }
+}
+
+#[test]
+fn a_member_naming_no_nest_rs_reads_its_root_s_lock() {
+    let (major, minor) = cli_line();
+    let other = format!("{major}.{}", minor + 1);
+    let dir = tempfile::tempdir().unwrap();
+    write_fake_workspace(dir.path());
+    let app = write_fake_app(dir.path(), "api");
+    lock(dir.path(), &format!("{other}.0"));
+
+    let stderr = refused(&app, &["docs"]);
+
+    assert!(
+        stderr.contains(&format!("is on nest-rs {other}")),
+        "{stderr}"
+    );
+}
+
+#[test]
+fn a_root_naming_no_nest_rs_on_this_cli_s_line_reads_its_docs() {
+    let dir = tempfile::tempdir().unwrap();
+    write_fake_workspace(dir.path());
+    lock(dir.path(), env!("CARGO_PKG_VERSION"));
+
+    assert_eq!(
+        printed(dir.path(), &["docs", "getting-started"]),
+        shipped("getting-started.mdx")
+    );
+}
+
+#[test]
+fn a_root_whose_lock_holds_several_lines_is_refused() {
+    let (major, minor) = cli_line();
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    write_fake_workspace(root);
+    let next_major = format!("{}.0.0", major + 1);
+    lock_of(
+        root,
+        &[
+            (env!("CARGO_PKG_VERSION"), Some(CRATES_IO)),
+            (&next_major, Some(CRATES_IO)),
+        ],
+    );
+
+    let stderr = refused(root, &["docs"]);
+
+    assert!(
+        stderr.contains(&format!(
+            "several release lines ({major}.{minor}, {}.0)",
+            major + 1
+        )),
+        "{stderr}"
+    );
+    assert!(stderr.contains(&named(root, "Cargo.lock")), "{stderr}");
+    assert!(stderr.contains(&named(root, "Cargo.toml")), "{stderr}");
+    assert!(!stderr.contains("cargo install"), "{stderr}");
+}
+
+#[test]
+fn a_root_whose_lock_holds_only_a_checkout_reads_this_cli_s() {
+    let (major, minor) = cli_line();
+    let dir = tempfile::tempdir().unwrap();
+    write_fake_workspace(dir.path());
+    let path_checkout = format!("{major}.{}.0", minor + 1);
+    let git_checkout = format!("{}.0.0", major + 1);
+    lock_of(
+        dir.path(),
+        &[
+            (&path_checkout, None),
+            (
+                &git_checkout,
+                Some(
+                    "git+https://example.invalid/fork?branch=main#0123456789abcdef0123456789abcdef01234567",
+                ),
+            ),
+        ],
+    );
+
+    assert_eq!(
+        printed(dir.path(), &["docs", "getting-started"]),
+        shipped("getting-started.mdx")
+    );
 }
 
 #[test]

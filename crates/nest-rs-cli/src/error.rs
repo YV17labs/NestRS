@@ -94,6 +94,20 @@ pub enum CliError {
         manifest: PathBuf,
     },
 
+    /// `nestrs docs` under a workspace root naming no `nest-rs`, whose lockfile
+    /// holds releases of several lines.
+    #[error(
+        "`{}` resolves nest-rs to several release lines ({lines}) and `{}` pins none, so no docs are known to be the workspace's: run `nestrs docs` from a member that pins nest-rs, or name one with `-p` — this CLI ships the docs of {cli}",
+        lock.display(),
+        manifest.display()
+    )]
+    DocsOfSeveralLines {
+        lines: String,
+        cli: String,
+        lock: PathBuf,
+        manifest: PathBuf,
+    },
+
     /// `nestrs docs <page>` naming a page this CLI's docs do not hold.
     #[error("the docs of nest-rs {cli} hold no page `{page}` — `nestrs docs` lists them")]
     DocsPageNotFound { page: String, cli: String },

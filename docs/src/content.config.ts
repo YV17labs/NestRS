@@ -1,3 +1,4 @@
+import { existsSync } from 'node:fs';
 import { defineCollection } from 'astro:content';
 import { docsLoader } from '@astrojs/starlight/loaders';
 import { docsSchema } from '@astrojs/starlight/schema';
@@ -7,7 +8,21 @@ import { docsSchema } from '@astrojs/starlight/schema';
 // (.claude/decisions/docs-page-is-its-path.md).
 const PAGE = /^(?:[a-z0-9-]+\/)*[a-z0-9-]+\.mdx?$/;
 
-function pageId({ entry, data }: { entry: string; data: Record<string, unknown> }): string {
+// The file each id was read from. Astro's own duplicate check reads its store
+// across an await and only warns, so two files loaded together pass it.
+const served = new Map<string, string>();
+
+const route = (id: string) => (id === 'index' ? '/' : `/${id}/`);
+
+function pageId({
+  entry,
+  base,
+  data,
+}: {
+  entry: string;
+  base: URL;
+  data: Record<string, unknown>;
+}): string {
   if (!PAGE.test(entry)) {
     throw new Error(
       `docs page \`${entry}\` is not served at its path: name each folder and the file in lowercase ASCII letters, digits and \`-\`, ending \`.md\` or \`.mdx\` — \`nestrs docs\` names a page by its file's path`,
@@ -23,7 +38,16 @@ function pageId({ entry, data }: { entry: string; data: Record<string, unknown> 
       `docs page \`${entry}\` sets \`draft: true\`: the nestrs CLI ships every page of this folder, so a page here is published — keep an unfinished page on its branch`,
     );
   }
-  return entry.replace(/\.mdx?$/, '').replace(/\/index$/, '');
+  const id = entry.replace(/\.mdx?$/, '').replace(/\/index$/, '');
+  const other = served.get(id);
+  // Under `astro dev` a renamed file leaves its old path here: only a file still on disk conflicts.
+  if (other !== undefined && other !== entry && existsSync(new URL(other, base))) {
+    throw new Error(
+      `docs pages \`${other}\` and \`${entry}\` are both served at \`${route(id)}\`: keep one — \`nestrs docs\` names a page by its file's path, and one path names one page`,
+    );
+  }
+  served.set(id, entry);
+  return id;
 }
 
 export const collections = {

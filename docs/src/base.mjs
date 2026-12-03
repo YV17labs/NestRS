@@ -6,12 +6,17 @@ import { readFileSync, readdirSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-/** Whether `href` is root-absolute: a path from the site's root, the one kind a base moves. */
-const rooted = (href) => typeof href === 'string' && href.startsWith('/') && !href.startsWith('//');
+// How the URL parser reads a URL's start on an http(s) page (URL Standard, "basic URL parser"): leading C0 controls
+// and spaces are dropped, a tab or newline is skipped wherever it sits, and `\` is a `/`. One slash is a path from the
+// site's root; two are a host.
+const ROOTED = /^[\x00-\x20]*[\/\\](?![\t\n\r]*[\/\\])/;
 
-/** `href` under `base` when it is root-absolute, as written otherwise. Called once, by whoever writes the URL: a second call doubles the base. */
+/** Whether `href` is root-absolute as a browser reads it: a path from the site's root, the one kind a base moves. */
+const rooted = (href) => typeof href === 'string' && ROOTED.test(href);
+
+/** `href` with `base` before its first slash when it is root-absolute, as written otherwise. Called once, by whoever writes the URL: a second call doubles the base. */
 export function withBase(base, href) {
-  return rooted(href) ? base.replace(/\/$/, '') + href : href;
+  return rooted(href) ? href.replace(/[\/\\]/, (slash) => base.replace(/\/$/, '') + slash) : href;
 }
 
 /** The redirects, each destination under `base`: Astro prefixes a redirect's route, never its target. */
@@ -25,16 +30,19 @@ const MARKUP =
   /<!--[^]*?-->|(<(script|style|textarea|title)(?=[\s/>])(?:[^>"']|"[^"]*"|'[^']*')*>)([^]*?<\/\2\s*>)|<[a-z][^\s>]*(?:[^>"']|"[^"]*"|'[^']*')*>/gi;
 // One attribute of a start tag, its value double-quoted, single-quoted or bare.
 const ATTRIBUTE = /(\s+)([^\s"'<>/=]+)(\s*=\s*)(?:(["'])([^]*?)\4|([^\s"'=<>`]+))/g;
-/** A URL, potentially surrounded by spaces. */
-const one = (value, f) => value.replace(/\S+/, (url) => f(url));
+/** A URL: the whole value, which the URL parser trims and reads itself (`ROOTED`). */
+const one = (value, f) => f(value);
 /** Space-separated URLs. */
 const spaced = (value, f) => value.replace(/\S+/g, (url) => f(url));
 /** Image candidates (HTML, "parse a srcset attribute"): a URL runs to the next space, its descriptor to the next comma. */
 const candidates = (value, f) =>
   value.replace(/([\s,]*)(\S*[^\s,])(,+|[^,]*)/g, (_, lead, url, rest) => lead + f(url) + rest);
-/** CSS `url()` tokens (CSS Values, `<url>`), the opening quote written as itself or as a character reference. */
+/**
+ * CSS `url()` tokens (CSS Values, `<url>`), the opening quote written as itself or as a character reference. One
+ * holding a backslash, CSS's escape, is not the URL a browser reads: it is left as written.
+ */
 const css = (value, f) =>
-  value.replace(/(\burl\(\s*(?:["']|&(?:quot|apos|#34|#39);)?)([^"')\s&]+)/gi, (_, lead, url) => lead + f(url));
+  value.replace(/(\burl\(\s*(?:["']|&(?:quot|apos|#34|#39);)?)([^"')\s&]+)/gi, (_, lead, url) => lead + (url.includes('\\') ? url : f(url)));
 /** A refresh pragma's URL (HTML, "shared declarative refresh steps"): after the delay and its `;` or `,`, with or without `url=`. */
 const refresh = (value, f) =>
   value.replace(/^(\s*\d+[\d.]*\s*[;,]\s*(?:url\s*=\s*)?["']?)([^"'\s]+)/i, (_, lead, url) => lead + f(url));
@@ -184,13 +192,14 @@ export function pagesIn(root) {
  * The root-absolute URLs a built page holds (`htmlUrls`) that name no file the build serves under `base`, `written`
  * saying which paths it wrote: one outside the base reads another line, one inside it is dead or carries the base
  * twice. The one opening is a link that says so, `rel="latest-version"` (RFC 5829), which the banner writes (`lines.mjs`).
+ * Each is `name="url"`, the URL as the page holds it, escaped as JSON so a stray is one line.
  */
 export function straysOf(base, html, written) {
   const strays = [];
   htmlUrls(html, (url, name, tag) => {
     if (rooted(url) && !OPENING.test(tag)) {
       const path = pathUnder(base, url);
-      if (path === undefined || !written(path)) strays.push(`${name}="${url}"`);
+      if (path === undefined || !written(path)) strays.push(`${name}=${JSON.stringify(url)}`);
     }
     return url;
   });

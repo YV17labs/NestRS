@@ -37,6 +37,34 @@ test('any other href is left as written', () => {
   assert.equal(withBase('/main/', expression), expression);
 });
 
+const PAGE = 'https://nestrs.invalid/guide/page/';
+
+test('a URL is root-absolute as the URL parser reads it', () => {
+  for (const [written, served] of [
+    ['\\x\\', '/main\\x\\'],
+    ['\\topology.svg', '/main\\topology.svg'],
+    [' /x/ ', ' /main/x/ '],
+    ['\t/x/', '\t/main/x/'],
+    ['\u0001/x/', '\u0001/main/x/'],
+    ['/\t', '/main/\t'],
+    ['/ /a.b/', '/main/ /a.b/'],
+    ['/my page/', '/main/my page/'],
+  ]) {
+    assert.equal(withBase('/main/', written), served, JSON.stringify(written));
+    assert.equal(withBase('/', written), written, JSON.stringify(written));
+    const [before, after] = [new URL(written, PAGE), new URL(served, PAGE)];
+    assert.equal(after.origin, before.origin, JSON.stringify(written));
+    assert.equal(after.pathname, '/main' + before.pathname, JSON.stringify(written));
+  }
+  for (const href of ['/\\a.b/', '\\/a.b/', '\\\\a.b/', '/\t/a.b/', '/\n\\a.b/', '/\r\n/a.b/', ' //a.b/']) {
+    assert.equal(withBase('/main/', href), href, JSON.stringify(href));
+    assert.equal(new URL(href, PAGE).host, 'a.b', JSON.stringify(href));
+  }
+  for (const href of ['/\\', '//', 'https:/x/']) {
+    assert.equal(withBase('/main/', href), href, href);
+  }
+});
+
 test('a redirect destination goes under the base, an external one stays', () => {
   assert.deepEqual(redirectsUnder('/main/', { '/a/': '/b/', '/c/': 'https://x.y/' }), {
     '/a/': '/main/b/',
@@ -172,7 +200,7 @@ test('an attribute holding several URLs is read URL by URL', () => {
   assert.deepEqual(straysOf('/main/', '<img srcset="/main/a.png 1x, /b.png 2x"><a ping="/main/p /q" href=" /x/ ">', ALL), [
     'srcset="/b.png"',
     'ping="/q"',
-    'href="/x/"',
+    'href=" /x/ "',
   ]);
 });
 
@@ -234,6 +262,16 @@ test('a CSS url() of a style attribute or of a <style> element is read URL by UR
   ]) {
     assert.equal(rawUnder('/main/', html), html, html);
     assert.deepEqual(straysOf('/main/', html, ALL), [], html);
+  }
+});
+
+test('a url() holding a CSS escape is left as written, and is no stray', () => {
+  for (const html of [
+    '<div style="background:url(\\/x.png) url(/\\78.png) url(\\78.png)">',
+    '<style>a{background:url(/a\\)b.png)} b{background:url("\\2f x.png")}</style>',
+  ]) {
+    assert.equal(rawUnder('/main/', html), html, html);
+    assert.deepEqual(straysOf('/main/', html, () => false), [], html);
   }
 });
 
@@ -394,6 +432,32 @@ test('a URL under the base that names no file of the build is a stray', () => {
   );
   assert.deepEqual(straysOf('/', '<a href="/x/"><a href="/gone/"><a href="https://a.b/gone/">', written), ['href="/gone/"']);
   assert.deepEqual(straysOf('/main/', '<a rel="latest-version" href="/gone/">', written), []);
+});
+
+test("a .md page's HTML and the check read a URL as the URL parser does", () => {
+  for (const [written, served] of [
+    ['<img src="\\topology.svg">', '<img src="/main\\topology.svg">'],
+    ['<a href="/my page/">', '<a href="/main/my page/">'],
+    ["<a href='\t/x/\n'>", "<a href='\t/main/x/\n'>"],
+  ]) {
+    assert.equal(rawUnder('/main/', written), served);
+    assert.equal(rawUnder('/', written), written);
+  }
+  for (const html of ['<a href="/\\a.b/">', '<a href="\\\\a.b/">', '<a href="/\t/a.b/">', '<a href="/\n\\a.b/">', '<img srcset="/\\a.b/c.png 1x">']) {
+    assert.equal(rawUnder('/main/', html), html, html);
+    assert.deepEqual(straysOf('/main/', html, () => false), [], html);
+    assert.deepEqual(straysOf('/', html, () => false), [], html);
+  }
+  const written = (path) => ['', 'x/', 'topology.svg', 'my page/'].includes(path);
+  assert.deepEqual(
+    straysOf('/', '<a href="/\\a.b/"><img src="\\topology.svg"><img src="\\gone.svg"><a href="/ /x/"><a href="/my page/"><a href="/my">', written),
+    ['src="\\\\gone.svg"', 'href="/ /x/"', 'href="/my"'],
+  );
+  assert.deepEqual(straysOf('/main/', '<img src="/main\\topology.svg"><img src="\\topology.svg">', written), ['src="\\\\topology.svg"']);
+});
+
+test('a stray is one line of the report, whatever its URL holds', () => {
+  assert.deepEqual(straysOf('/main/', `<a href="/a\n/b"><a href='/c"d'>`, () => false), ['href="/a\\n/b"', 'href="/c\\"d"']);
 });
 
 test('a build wrote a file, or the index of a directory', () => {

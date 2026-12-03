@@ -3,7 +3,17 @@ import assert from 'node:assert/strict';
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { baseOf, branchOf, builtPages, hrefIn, kindOf, readLines } from './lines.mjs';
+import {
+  bannerOf,
+  baseOf,
+  branchOf,
+  builtPages,
+  canonicalOf,
+  hrefIn,
+  kindOf,
+  optionsOf,
+  readLines,
+} from './lines.mjs';
 
 test('a build with no DOCS_LINE is a build of one tree alone', () => {
   assert.equal(readLines({}), null);
@@ -68,4 +78,45 @@ test('which pages a line serves is read off its build', () => {
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
+});
+
+const main = { line: 'main', latest: '7.x', names: ['7.x', 'main'] };
+const latest = { ...main, line: '7.x' };
+const old = { line: '7.x', latest: '8.x', names: ['7.x', '8.x', 'main'] };
+const yes = () => true;
+const no = () => false;
+const unknown = () => undefined;
+
+test('a page off the latest release says its line, one sentence per kind', () => {
+  assert.equal(bannerOf(latest, 'a', yes), undefined);
+  assert.equal(
+    bannerOf(main, 'a/b', yes),
+    '<span data-line="main">This page documents unreleased work on the <code>main</code> branch, which no release holds yet. Read <a href="/a/b/">the latest release\'s docs</a>.</span>',
+  );
+  assert.match(bannerOf(main, 'a/b', no), /<a href="\/">/);
+  assert.equal(
+    bannerOf(old, 'a', unknown),
+    '<span data-line="7.x">This page documents NestRS 7.x, an older major. Read <a href="/a/">the latest release\'s docs</a>.</span>',
+  );
+});
+
+test('a page off the latest release names its latest twin canonical', () => {
+  assert.equal(canonicalOf(latest, 'a', yes), undefined);
+  assert.equal(canonicalOf(main, 'a', yes), '/a/');
+  assert.equal(canonicalOf(main, '', yes), '/');
+  assert.equal(canonicalOf(main, 'a', no), undefined);
+  assert.equal(canonicalOf(main, '404', yes), undefined);
+  assert.equal(canonicalOf(old, 'a', unknown), '/a/');
+});
+
+test('the select offers every line, newest first, the current one selected', () => {
+  assert.deepEqual(
+    optionsOf(old, 'a', (line) => (line === '7.x' ? undefined : true)),
+    [
+      { label: 'main', value: '/main/a/', selected: false },
+      { label: '8.x', value: '/a/', selected: false },
+      { label: '7.x', value: '/7.x/a/', selected: true },
+    ],
+  );
+  assert.equal(optionsOf(main, 'a', no)[1].value, '/');
 });

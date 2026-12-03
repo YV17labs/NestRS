@@ -1,10 +1,18 @@
 import { defineRouteMiddleware } from '@astrojs/starlight/route-data';
 
 import { DEFAULT_DESCRIPTION as defaultDescription } from './brand.mjs';
+import { BUILT, LINES, bannerOf, canonicalOf } from './lines.mjs';
 
-/** Per-page Twitter tags; JSON-LD on the docs home only. */
+/** Per-page Twitter tags, a line's banner and canonical link; JSON-LD on the site's one home. */
 export const onRequest = defineRouteMiddleware((context) => {
   const { head, entry, id } = context.locals.starlightRoute;
+  if (LINES) {
+    const banner = bannerOf(LINES, id, BUILT);
+    if (banner) entry.data.banner = { content: banner };
+    const canonical = canonicalOf(LINES, id, BUILT);
+    const link = head.find((h) => h.tag === 'link' && h.attrs?.rel === 'canonical');
+    if (canonical && link?.attrs && context.site) link.attrs.href = new URL(canonical, context.site).href;
+  }
   const title = entry.data.title;
   const description = entry.data.description ?? defaultDescription;
 
@@ -19,7 +27,8 @@ export const onRequest = defineRouteMiddleware((context) => {
   // the block below shipped on none of them, and nothing caught it: a
   // `head.push` that never runs renders as an absent tag rather than as an
   // error.
-  if (id !== '') return;
+  // One home is the site's identity: the latest release's, or the only one a build has.
+  if (id !== '' || (LINES && LINES.line !== LINES.latest)) return;
 
   // The origin is the build's, never a literal. `ASTRO_SITE` exists so a
   // preview or a fork deploy serves a different one, and a JSON-LD `@id` is an

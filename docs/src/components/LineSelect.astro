@@ -1,0 +1,37 @@
+---
+/**
+ * The version select: one option per documented line, each the same page there
+ * when that line serves it (`src/lines.mjs`). Nothing in a build of one tree.
+ */
+import Select from '@astrojs/starlight/components/Select.astro';
+import { BUILT, LINES, optionsOf } from '../lines.mjs';
+
+const options = LINES ? optionsOf(LINES, Astro.locals.starlightRoute.id, BUILT) : [];
+---
+
+{
+  LINES && (
+    <nestrs-line-select>
+      <Select label="Version" icon="code-branch" options={options} width="5.5em" />
+    </nestrs-line-select>
+  )
+}
+
+<script>
+  class NestrsLineSelect extends HTMLElement {
+    constructor() {
+      super();
+      const select = this.querySelector('select');
+      if (!select) return;
+      select.addEventListener('change', () => {
+        window.location.href = select.value;
+      });
+      // A page restored from the back/forward cache keeps the option the reader left on.
+      window.addEventListener('pageshow', (event) => {
+        if (!event.persisted) return;
+        select.selectedIndex = select.querySelector<HTMLOptionElement>('option[selected]')?.index ?? 0;
+      });
+    }
+  }
+  customElements.define('nestrs-line-select', NestrsLineSelect);
+</script>

@@ -9,8 +9,12 @@
  * sends a reader into the site (Docs, Tutorial, Benchmarks, Why NestRS), while
  * a documentation page already has the sidebar for that and points outward
  * instead (Benchmarks, crates.io).
+ *
+ * The version select sits here too, for the same reason: this slot renders in
+ * the header and in the mobile menu.
  */
 import { withBase } from '../base.mjs';
+import LineSelect from './LineSelect.astro';
 
 const base = import.meta.env.BASE_URL;
 const hasSidebar = Astro.locals.starlightRoute.hasSidebar;
@@ -45,3 +49,4 @@ const links = [
     rel="noopener me">GitHub <span aria-hidden="true">↗</span></a
   >
 </nav>
+<LineSelect />

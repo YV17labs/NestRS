@@ -1,7 +1,7 @@
 //! `nestrs docs` — the pages a release ships, and the pin that lets them print.
 
 use std::fs;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::Command;
 
 use crate::harness::{run_ok, write_fake_app, write_fake_workspace};
@@ -156,7 +156,7 @@ fn named(dir: &Path, file: &str) -> String {
 }
 
 /// A workspace pinning `req`, and its `apps/api`, where the climb starts.
-fn pinned_project(req: &str) -> (tempfile::TempDir, std::path::PathBuf) {
+fn pinned_project(req: &str) -> (tempfile::TempDir, PathBuf) {
     let dir = tempfile::tempdir().unwrap();
     write_fake_workspace(dir.path());
     pin(dir.path(), req);
@@ -279,6 +279,93 @@ fn a_project_whose_lock_resolves_another_line_is_refused_by_its_lock() {
         stderr.contains(&format!("--version '~{locked}'")),
         "{stderr}"
     );
+}
+
+/// `dir/src/lib.rs` and a `dir/Cargo.toml` naming the package `legacy`, `extra`
+/// written inside its `[package]`, and requiring any `nest-rs` below this CLI's
+/// next major.
+fn package(dir: &Path, extra: &str) {
+    let (major, _) = cli_line();
+    fs::create_dir_all(dir.join("src")).unwrap();
+    fs::write(dir.join("src/lib.rs"), "").unwrap();
+    fs::write(
+        dir.join("Cargo.toml"),
+        format!(
+            "[package]\nname = \"legacy\"\nversion = \"0.1.0\"\nedition = \"2024\"\n{extra}\n[dependencies]\nnest-rs = \">=0.1, <{}.0\"\n",
+            major + 1
+        ),
+    )
+    .unwrap();
+}
+
+/// The workspace root Cargo itself finds for the package in `dir`.
+#[expect(
+    clippy::disallowed_methods,
+    reason = "CARGO is the cargo that runs the suite, set by cargo itself"
+)]
+fn cargo_root(dir: &Path) -> PathBuf {
+    let cargo = std::env::var("CARGO").unwrap_or_else(|_| "cargo".to_owned());
+    let output = Command::new(cargo)
+        .args(["locate-project", "--workspace", "--message-format", "plain"])
+        .current_dir(dir)
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let manifest = PathBuf::from(String::from_utf8(output.stdout).unwrap().trim());
+    manifest.parent().unwrap().canonicalize().unwrap()
+}
+
+#[test]
+fn the_lock_read_is_the_one_at_the_root_cargo_finds() {
+    let (major, minor) = cli_line();
+    let dir = tempfile::tempdir().unwrap();
+    let t = dir.path().canonicalize().unwrap();
+    let layouts = [
+        (
+            t.join("excluded/w"),
+            "[workspace]\nmembers = [\"apps/*\"]\nexclude = [\"examples/legacy\"]\n",
+            t.join("excluded/w/examples/legacy"),
+            "",
+        ),
+        (
+            t.join("listed/w"),
+            "[workspace]\nmembers = [\"examples/legacy\"]\nexclude = [\"examples\"]\n",
+            t.join("listed/w/examples/legacy"),
+            "",
+        ),
+        (
+            t.join("pointed/root"),
+            "[workspace]\nmembers = [\"../app\"]\n",
+            t.join("pointed/app"),
+            "workspace = \"../root\"\n",
+        ),
+    ];
+
+    for (workspace, source, package_dir, extra) in layouts {
+        fs::create_dir_all(&workspace).unwrap();
+        fs::write(workspace.join("Cargo.toml"), source).unwrap();
+        package(&package_dir, extra);
+        let root = cargo_root(&package_dir);
+        for at in [&workspace, &package_dir] {
+            if *at == root {
+                lock(at, &format!("{major}.{}.0", minor + 1));
+            } else {
+                lock(at, env!("CARGO_PKG_VERSION"));
+            }
+        }
+
+        let stderr = refused(&package_dir, &["docs"]);
+
+        assert!(
+            stderr.contains(&format!("(`{}`)", root.join("Cargo.lock").display())),
+            "{}: {stderr}",
+            package_dir.display()
+        );
+    }
 }
 
 #[test]

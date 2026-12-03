@@ -184,14 +184,53 @@ fn is_workspace_root(doc: &DocumentMut) -> bool {
     doc.as_table().contains_key("workspace")
 }
 
+/// The directory a manifest's `package.workspace` names as its workspace root,
+/// resolved from `dir`, the manifest's own. `None` when it names none.
+fn workspace_pointer(doc: &DocumentMut, dir: &Path) -> CliResult<Option<PathBuf>> {
+    let Some(link) = doc
+        .get("package")
+        .and_then(|package| package.get("workspace"))
+        .and_then(Item::as_str)
+    else {
+        return Ok(None);
+    };
+    let manifest = dir.join(link).join("Cargo.toml");
+    let mut root = manifest
+        .canonicalize()
+        .map_err(CliError::file(FileAction::Resolve, &manifest))?;
+    root.pop();
+    Ok(Some(root))
+}
+
+/// Whether the `[workspace]` of the manifest in `root` leaves `manifest` out, as
+/// Cargo decides it: an `exclude` entry is a path prefix of it and no `members`
+/// entry is. Cargo expands no glob for this, so neither does this.
+fn excludes(doc: &DocumentMut, root: &Path, manifest: &Path) -> bool {
+    let holds = |key: &str| {
+        doc.get("workspace")
+            .and_then(|workspace| workspace.get(key))
+            .and_then(Item::as_array)
+            .is_some_and(|entries| {
+                entries
+                    .iter()
+                    .filter_map(|entry| entry.as_str())
+                    .any(|entry| manifest.starts_with(root.join(entry)))
+            })
+    };
+    holds("exclude") && !holds("members")
+}
+
 /// The manifest giving `nest-rs` a version for the tree `start` stands in, and
 /// that requirement: the climb passes a manifest that names none or inherits
 /// the workspace's, and ends, with no pin, at an entry carrying no version or
-/// at a workspace root.
+/// at a workspace root. A manifest climbed past that names its root with
+/// `package.workspace` is followed there, and that root ends the climb.
 pub(crate) fn nearest_framework_pin(start: &Path) -> CliResult<Option<(PathBuf, String)>> {
     let mut dir = start
         .canonicalize()
         .map_err(CliError::file(FileAction::Resolve, start))?;
+    // Set once a manifest named its workspace root: that root ends the climb.
+    let mut named_root = false;
     loop {
         if let Some(doc) = read_manifest(&dir)? {
             match framework_entry(&doc) {
@@ -199,8 +238,13 @@ pub(crate) fn nearest_framework_pin(start: &Path) -> CliResult<Option<(PathBuf, 
                     return Ok(Some((dir.join("Cargo.toml"), req)));
                 }
                 Some(FrameworkEntry::Unversioned) => return Ok(None),
-                _ if is_workspace_root(&doc) => return Ok(None),
+                _ if named_root || is_workspace_root(&doc) => return Ok(None),
                 _ => {}
+            }
+            if let Some(root) = workspace_pointer(&doc, &dir)? {
+                dir = root;
+                named_root = true;
+                continue;
             }
         }
         if !dir.pop() {
@@ -209,15 +253,23 @@ pub(crate) fn nearest_framework_pin(start: &Path) -> CliResult<Option<(PathBuf, 
     }
 }
 
-/// The directory Cargo keeps `manifest`'s lockfile in: its own when it is a
-/// workspace root or stands under none, else the nearest workspace root above.
+/// The directory Cargo keeps `manifest`'s lockfile in, its workspace root as
+/// Cargo finds it: its own when it holds a `[workspace]`, the one its
+/// `package.workspace` names, else the nearest above holding a `[workspace]`
+/// that does not exclude it, or naming a root in turn, else its own.
 fn lock_dir(manifest: &Path) -> CliResult<PathBuf> {
     let mut own = manifest.to_path_buf();
     own.pop();
     let mut dir = own.clone();
     loop {
-        if read_manifest(&dir)?.is_some_and(|doc| is_workspace_root(&doc)) {
-            return Ok(dir);
+        if let Some(doc) = read_manifest(&dir)? {
+            if is_workspace_root(&doc) {
+                if dir == own || !excludes(&doc, &dir, manifest) {
+                    return Ok(dir);
+                }
+            } else if let Some(root) = workspace_pointer(&doc, &dir)? {
+                return Ok(root);
+            }
         }
         if !dir.pop() {
             return Ok(own);
@@ -227,8 +279,8 @@ fn lock_dir(manifest: &Path) -> CliResult<PathBuf> {
 
 /// The lockfile resolving the `nest-rs` requirement `manifest` pins, and the
 /// version it holds: what the next build compiles. `None` without a lockfile at
-/// the manifest's workspace root, and when it holds no `nest-rs` the
-/// requirement admits — a lock the next build rewrites.
+/// the manifest's workspace root as Cargo finds it ([`lock_dir`]), and when it
+/// holds no `nest-rs` the requirement admits — a lock the next build rewrites.
 pub(crate) fn framework_lock(manifest: &Path, req: &str) -> CliResult<Option<(PathBuf, Version)>> {
     let Ok(req) = VersionReq::parse(req) else {
         return Ok(None);
@@ -602,6 +654,116 @@ mod tests {
             framework_lock(&root.join("Cargo.toml"), "7.1").unwrap(),
             Some((root.join("Cargo.lock"), Version::new(7, 2, 0)))
         );
+    }
+
+    /// A workspace root pinning `nest-rs` 7.2 that excludes `examples/legacy`.
+    const EXCLUDING: &str = "[workspace]\nmembers = [\"apps/*\"]\nexclude = [\"examples/legacy\"]\n\n[workspace.dependencies]\nnest-rs = \"7.2\"\n";
+
+    /// A package pinning `nest-rs` 7.1, under `examples/legacy`.
+    const LEGACY: &str = "[package]\nname = \"legacy\"\n\n[dependencies]\nnest-rs = \"7.1\"\n";
+
+    #[test]
+    fn an_excluded_package_reads_its_own_lock() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().canonicalize().unwrap();
+        manifest(&root, EXCLUDING);
+        lock(&root, &[("nest-rs", "7.2.1")]);
+        let legacy = root.join("examples/legacy");
+        manifest(&legacy, LEGACY);
+        lock(&legacy, &[("nest-rs", "7.1.4")]);
+
+        assert_eq!(
+            framework_lock(&legacy.join("Cargo.toml"), "7.1").unwrap(),
+            Some((legacy.join("Cargo.lock"), Version::new(7, 1, 4)))
+        );
+    }
+
+    #[test]
+    fn an_excluded_package_with_no_lock_of_its_own_resolves_nothing() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().canonicalize().unwrap();
+        manifest(&root, EXCLUDING);
+        lock(&root, &[("nest-rs", "7.2.1")]);
+        let legacy = root.join("examples/legacy");
+        manifest(&legacy, LEGACY);
+
+        assert_eq!(
+            framework_lock(&legacy.join("Cargo.toml"), "7.1").unwrap(),
+            None
+        );
+    }
+
+    #[test]
+    fn a_package_a_members_entry_names_is_not_excluded() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().canonicalize().unwrap();
+        manifest(
+            &root,
+            "[workspace]\nmembers = [\"examples/legacy\"]\nexclude = [\"examples\"]\n",
+        );
+        lock(&root, &[("nest-rs", "7.1.4")]);
+        let legacy = root.join("examples/legacy");
+        manifest(&legacy, LEGACY);
+
+        assert_eq!(
+            framework_lock(&legacy.join("Cargo.toml"), "7.1").unwrap(),
+            Some((root.join("Cargo.lock"), Version::new(7, 1, 4)))
+        );
+    }
+
+    #[test]
+    fn a_package_naming_its_workspace_reads_that_root_s_lock() {
+        let dir = tempfile::tempdir().unwrap();
+        let t = dir.path().canonicalize().unwrap();
+        manifest(&t.join("root"), "[workspace]\nmembers = [\"../app\"]\n");
+        lock(&t.join("root"), &[("nest-rs", "7.1.4")]);
+        let app = t.join("app");
+        manifest(
+            &app,
+            "[package]\nname = \"app\"\nworkspace = \"../root\"\n\n[dependencies]\nnest-rs = \"7.1\"\n",
+        );
+
+        assert_eq!(
+            framework_lock(&app.join("Cargo.toml"), "7.1").unwrap(),
+            Some((t.join("root/Cargo.lock"), Version::new(7, 1, 4)))
+        );
+    }
+
+    #[test]
+    fn a_member_naming_its_workspace_reads_that_root_s_pin() {
+        let dir = tempfile::tempdir().unwrap();
+        let t = dir.path().canonicalize().unwrap();
+        manifest(
+            &t.join("root"),
+            "[workspace]\nmembers = [\"../app\"]\n\n[workspace.dependencies]\nnest-rs = \"7.1\"\n",
+        );
+        let app = t.join("app");
+        manifest(
+            &app,
+            "[package]\nname = \"app\"\nworkspace = \"../root\"\n\n[dependencies]\nnest-rs.workspace = true\n",
+        );
+
+        assert_eq!(
+            nearest_framework_pin(&app).unwrap(),
+            Some((t.join("root/Cargo.toml"), "7.1".to_owned()))
+        );
+    }
+
+    #[test]
+    fn a_workspace_named_where_no_manifest_stands_is_refused() {
+        let dir = tempfile::tempdir().unwrap();
+        let t = dir.path().canonicalize().unwrap();
+        let app = t.join("app");
+        manifest(
+            &app,
+            "[package]\nname = \"app\"\nworkspace = \"../gone\"\n\n[dependencies]\nnest-rs.workspace = true\n",
+        );
+
+        let error = nearest_framework_pin(&app).unwrap_err();
+
+        let printed = crate::error::chain(&error);
+        assert!(printed.starts_with("cannot resolve"), "{printed}");
+        assert!(printed.contains("gone"), "{printed}");
     }
 
     #[test]

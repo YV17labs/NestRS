@@ -306,7 +306,10 @@ mod tests {
 
     #[test]
     fn an_upgrade_guide_is_the_page_held_never_the_route_asked() {
-        let table = r#"{"/upgrading-old/": "/getting-started/", "/migrating/": "/upgrading/"}"#;
+        // No page's path holds a `_` (`docs::slug`): no page the site gains can
+        // stand at a fixture route and be held before the table is read.
+        let table =
+            r#"{"/upgrading-old_route/": "/getting-started/", "/moved_guide/": "/upgrading/"}"#;
         let ask = |link: &'static str| {
             let slug = slug_of(link);
             (slug, page_by(table, slug).unwrap())
@@ -314,12 +317,14 @@ mod tests {
 
         // A refusal asserted on a page this CLI no longer holds passes on `None`:
         // each ask is held to the page it resolved to first.
-        let moved_guide = ask("/migrating/");
+        let moved_guide = ask("/moved_guide/");
+        assert!(!is_upgrade_guide(moved_guide.0));
         assert_eq!(page_held(&moved_guide), Some("upgrading"));
         assert!(asks_an_upgrade_guide(Some(&moved_guide)));
         assert!(asks_an_upgrade_guide(Some(&ask("upgrading"))));
 
-        let guide_shaped_route = ask("/upgrading-old/");
+        let guide_shaped_route = ask("/upgrading-old_route/");
+        assert!(is_upgrade_guide(guide_shaped_route.0));
         assert_eq!(page_held(&guide_shaped_route), Some("getting-started"));
         assert!(!asks_an_upgrade_guide(Some(&guide_shaped_route)));
 
@@ -327,7 +332,8 @@ mod tests {
         assert_eq!(page_held(&another_page), Some("getting-started"));
         assert!(!asks_an_upgrade_guide(Some(&another_page)));
 
-        let no_page = ask("upgrading-nope");
+        let no_page = ask("upgrading-no_page");
+        assert!(is_upgrade_guide(no_page.0));
         assert_eq!(page_held(&no_page), None);
         assert!(!asks_an_upgrade_guide(Some(&no_page)));
         assert!(!asks_an_upgrade_guide(None));

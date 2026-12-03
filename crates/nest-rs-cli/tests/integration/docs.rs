@@ -94,7 +94,9 @@ fn docs_lists_every_page_under_this_cli_s_version() {
         "{stdout}"
     );
     assert!(
-        !stdout.lines().any(|line| line.starts_with("404")),
+        !stdout
+            .lines()
+            .any(|line| line.split_whitespace().next() == Some("404")),
         "{stdout}"
     );
 }
@@ -266,7 +268,7 @@ fn an_upgrade_guide_prints_in_a_project_on_an_earlier_line() {
     for args in [
         &["docs"][..],
         &["docs", "getting-started"][..],
-        &["docs", "upgrading-nope"][..],
+        &["docs", "upgrading-no_page"][..],
     ] {
         let stderr = refused(&app, args);
         assert!(stderr.contains("is on nest-rs 6.1"), "{stderr}");
@@ -751,7 +753,7 @@ fn a_page_the_release_does_not_hold_is_named() {
     let (major, minor) = cli_line();
     let dir = tempfile::tempdir().unwrap();
 
-    for page in ["nope", "404"] {
+    for page in ["no_page", "404"] {
         let stderr = refused(dir.path(), &["docs", page]);
         assert!(
             stderr.contains(&format!(

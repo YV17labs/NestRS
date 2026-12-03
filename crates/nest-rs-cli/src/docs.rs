@@ -294,6 +294,8 @@ mod tests {
             ".hidden.mdx",
             ".drafts/page.mdx",
             "_partials/page.mdx",
+            "upgrading-no_page.mdx",
+            "no_page/index.mdx",
             "upgrading/7.1.mdx",
             "Guides/intro.mdx",
             "guides/my page.mdx",

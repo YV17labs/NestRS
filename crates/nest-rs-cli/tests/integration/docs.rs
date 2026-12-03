@@ -56,7 +56,12 @@ fn refused(dir: &Path, args: &[&str]) -> String {
         .current_dir(dir)
         .output()
         .unwrap();
-    assert!(!output.status.success(), "args {args:?} succeeded");
+    assert_eq!(
+        output.status.code(),
+        Some(1),
+        "args {args:?} stderr: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
     assert!(
         output.stdout.is_empty(),
         "args {args:?} wrote to stdout: {}",
@@ -145,6 +150,11 @@ fn a_project_this_cli_scaffolds_reads_its_docs() {
     }
 }
 
+/// `file` beside the workspace root `dir`, as a refusal names it.
+fn named(dir: &Path, file: &str) -> String {
+    dir.canonicalize().unwrap().join(file).display().to_string()
+}
+
 /// A workspace pinning `req`, and its `apps/api`, where the climb starts.
 fn pinned_project(req: &str) -> (tempfile::TempDir, std::path::PathBuf) {
     let dir = tempfile::tempdir().unwrap();
@@ -157,14 +167,14 @@ fn pinned_project(req: &str) -> (tempfile::TempDir, std::path::PathBuf) {
 #[track_caller]
 fn assert_another_line_is_refused(pinned: &str) {
     let (major, minor) = cli_line();
-    let (_dir, app) = pinned_project(pinned);
+    let (dir, app) = pinned_project(pinned);
 
     for args in [&["docs"][..], &["docs", "getting-started"][..]] {
         let stderr = refused(&app, args);
         assert!(
-            stderr
-                .trim_end()
-                .ends_with(&format!("--version '~{pinned}'`")),
+            stderr.trim_end().ends_with(&format!(
+                "`cargo install --locked nest-rs-cli --version '~{pinned}'`"
+            )),
             "{stderr}"
         );
         assert!(
@@ -176,17 +186,24 @@ fn assert_another_line_is_refused(pinned: &str) {
             "{stderr}"
         );
         // No lock: the manifest is the file the line was read from.
-        assert!(stderr.contains("Cargo.toml"), "{stderr}");
+        assert!(
+            stderr.contains(&format!("(`{}`)", named(dir.path(), "Cargo.toml"))),
+            "{stderr}"
+        );
     }
 }
 
 #[test]
 fn a_project_on_a_line_published_before_the_command_is_named_no_cli() {
-    let (_dir, app) = pinned_project("6.1");
+    let (dir, app) = pinned_project("6.1");
 
     let stderr = refused(&app, &["docs"]);
 
     assert!(stderr.contains("is on nest-rs 6.1"), "{stderr}");
+    assert!(
+        stderr.contains(&format!("(`{}`)", named(dir.path(), "Cargo.toml"))),
+        "{stderr}"
+    );
     assert!(stderr.contains("no CLI ships that line's docs"), "{stderr}");
     assert!(!stderr.contains("cargo install"), "{stderr}");
 }
@@ -227,7 +244,10 @@ fn a_project_whose_lock_resolves_another_line_is_refused_by_its_lock() {
         stderr.contains(&format!("is on nest-rs {locked}")),
         "{stderr}"
     );
-    assert!(stderr.contains("Cargo.lock"), "{stderr}");
+    assert!(
+        stderr.contains(&format!("(`{}`)", named(dir.path(), "Cargo.lock"))),
+        "{stderr}"
+    );
     assert!(
         stderr.contains(&format!("--version '~{locked}'")),
         "{stderr}"
@@ -248,11 +268,17 @@ fn a_project_pinning_another_major_reads_none_of_them() {
 
 #[test]
 fn a_pin_naming_no_one_line_is_refused() {
-    let (_dir, app) = pinned_project(">=6.0, <8.0");
+    let (dir, app) = pinned_project(">=6.0, <8.0");
 
     let stderr = refused(&app, &["docs"]);
 
-    assert!(stderr.contains("names no one release line"), "{stderr}");
+    assert!(
+        stderr.contains(&format!(
+            "`{}` pins nest-rs `>=6.0, <8.0`, which names no one release line",
+            named(dir.path(), "Cargo.toml")
+        )),
+        "{stderr}"
+    );
 }
 
 #[test]
@@ -280,13 +306,18 @@ fn a_project_pinning_no_version_reads_this_cli_s() {
 
 #[test]
 fn a_page_the_release_does_not_hold_is_named() {
+    let (major, minor) = cli_line();
     let dir = tempfile::tempdir().unwrap();
 
-    let stderr = refused(dir.path(), &["docs", "nope"]);
-    assert!(stderr.contains("no page `nope`"), "{stderr}");
-
-    let stderr = refused(dir.path(), &["docs", "404"]);
-    assert!(stderr.contains("no page `404`"), "{stderr}");
+    for page in ["nope", "404"] {
+        let stderr = refused(dir.path(), &["docs", page]);
+        assert!(
+            stderr.contains(&format!(
+                "the docs of nest-rs {major}.{minor} hold no page `{page}` — `nestrs docs` lists them"
+            )),
+            "{stderr}"
+        );
+    }
 }
 
 #[test]

@@ -34,17 +34,35 @@ export function redirectsUnder(base, redirects) {
 const one = (value, f) => f(value);
 /** Space-separated URLs. */
 const spaced = (value, f) => value.replace(/\S+/g, (url) => f(url));
-/** Image candidates (HTML, "parse a srcset attribute"): a URL runs to the next space, its descriptor to the next comma. */
+// A descriptor HTML keeps an image candidate for: a width or a height above zero, or a density.
+const DESCRIPTOR = /^(?:\d*[1-9]\d*[wh]|(?:\d+(?:\.\d+)?|\.\d+)(?:[eE][-+]?\d+)?x)$/;
+/**
+ * Whether HTML keeps an image candidate whose URL `rest` follows: one ending in commas has no descriptor, and any
+ * other holds at most a width or a density, a height only beside a width. A candidate it drops is fetched by none.
+ */
+const kept = (rest) =>
+  rest.startsWith(',') ||
+  ['', 'w', 'x', 'hw'].includes(
+    wordsOf(rest)
+      .map((token) => (DESCRIPTOR.test(token) ? token.at(-1) : '?'))
+      .sort()
+      .join(''),
+  );
+/**
+ * Image candidates (HTML, "parse a srcset attribute"): a URL runs to the next space, its descriptors to the next comma
+ * outside parentheses. A candidate HTML drops (`kept`) holds no URL.
+ */
 const candidates = (value, f) =>
-  value.replace(/([\s,]*)(\S*[^\s,])(,+|[^,]*)/g, (_, lead, url, rest) => lead + f(url) + rest);
+  value.replace(/([\s,]*)(\S*[^\s,])(,+|(?:[^,(]|\([^)]*\)?)*)/g, (_, lead, url, rest) => lead + (kept(rest) ? f(url) : url) + rest);
 /**
  * CSS `url()` tokens (CSS Values, `<url>`; CSS Syntax, "consume a string token"). A quoted URL runs to its closing
  * quote, or to the end of the text when none closes it, and a line break before either makes it no URL; a bare one
- * runs to a space, a quote or the `)`. One holding a backslash, CSS's escape, is not the URL a browser reads: it is
+ * runs to the `)` or the end of the text, spaces only around it: a space inside it, a quote, a `(` or a control code
+ * makes it a bad URL, which is none. One holding a backslash, CSS's escape, is not the URL a browser reads: it is
  * left as written.
  */
 const css = (value, f) =>
-  value.replace(/(\burl\(\s*)(?:(["'])((?:(?!\2)[^\n\r\f])*)(?=\2|$)|([^"')\s]+))/gi, (_, lead, quote = '', quoted, bare) => {
+  value.replace(/(\burl\(\s*)(?:(["'])((?:(?!\2)[^\n\r\f])*)(?=\2|$)|([^"'()\t\n\f\r \x00-\x08\x0b\x0e-\x1f\x7f]+)(?=[\t\n\f\r ]*(?:\)|$)))/gi, (_, lead, quote = '', quoted, bare) => {
     const url = quoted ?? bare;
     return lead + quote + (url.includes('\\') ? url : f(url));
   });

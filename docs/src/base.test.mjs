@@ -784,6 +784,52 @@ test('a URL a character reference makes a host stays as written, and is not chec
   }
 });
 
+test('each URL a reference makes a host is left and not checked, in every position a URL is read', () => {
+  const positions = [
+    (url) => `<a href="${url}">`,
+    (url) => `<img srcset="${url}c.png 1x">`,
+    (url) => `<div style="background:url(${url}t.svg)">`,
+    (url) => `<meta http-equiv="refresh" content="0;url=${url}">`,
+  ];
+  for (const url of ['/&#47;a.b/', '\\&#47;a.b/', '/&#x5C;a.b/', '/&#9;/a.b/', 'https:/&#47;a.b/', '/&sol;a.b/', '/&Tab;/a.b/']) {
+    for (const at of positions) {
+      for (const base of ['/main/', '/']) {
+        assert.equal(rawUnder(base, at(url)), at(url), at(url));
+        assert.deepEqual(straysOf(base, at(url), () => false), [], at(url));
+      }
+    }
+  }
+});
+
+test('a srcset candidate HTML drops, and a url() CSS reads as a bad URL, hold no URL', () => {
+  for (const html of [
+    '<img srcset="/\t/a.b/c.png 1x">',
+    '<img srcset="/x.png bogus">',
+    '<img srcset="/x.png 1x 2x">',
+    '<img srcset="/x.png 100w 1x">',
+    '<img srcset="/x.png 100h">',
+    '<img srcset="/x.png 0w">',
+    '<img srcset="/x.png 1x (a, /y.png)">',
+    '<div style="background:url(/\t/a.b/t.svg)">',
+    '<div style="background:url(/x.png y)">',
+    "<div style=\"background:url(/x(y).png)\">",
+    '<style>a{background:url(/x.png y)}</style>',
+  ]) {
+    assert.equal(rawUnder('/main/', html), html, html);
+    assert.deepEqual(straysOf('/main/', html, () => false), [], html);
+  }
+  for (const [written, served] of [
+    ['<img srcset="/a.png 100w 50h, /b.png 1.5x, /c.png .5e1x, /d.png,, /e.png">', '<img srcset="/main/a.png 100w 50h, /main/b.png 1.5x, /main/c.png .5e1x, /main/d.png,, /main/e.png">'],
+    ['<img srcset="/a.png 1x , /b.png">', '<img srcset="/main/a.png 1x , /main/b.png">'],
+    ['<div style="background:url( /t.svg\t)">', '<div style="background:url( /main/t.svg\t)">'],
+    ['<style>a{background:url(/t.svg</style>', '<style>a{background:url(/main/t.svg</style>'],
+  ]) {
+    assert.equal(rawUnder('/main/', written), served, written);
+    assert.deepEqual(straysOf('/main/', served, ALL), [], served);
+    assert.notDeepEqual(straysOf('/main/', written, ALL), [], written);
+  }
+});
+
 test("a <style>'s url()s go under the base: HTML's as raw text, SVG's when it is text alone, as written", () => {
   for (const [written, served] of [
     ['<style>a::after{content:"&amp;";background:url(/t.svg)}</style>', '<style>a::after{content:"&amp;";background:url(/main/t.svg)}</style>'],

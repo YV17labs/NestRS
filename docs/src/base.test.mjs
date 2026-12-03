@@ -4,7 +4,18 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { linksUnderBase, paginationUnder, pathUnder, redirectsUnder, rehypeBase, straysOf, withBase, writtenIn } from './base.mjs';
+import {
+  linksUnderBase,
+  paginationUnder,
+  pathUnder,
+  redirectsUnder,
+  refreshes,
+  rehypeBase,
+  straysOf,
+  tagsOf,
+  withBase,
+  writtenIn,
+} from './base.mjs';
 import { bannerOf } from './lines.mjs';
 
 // Every path is a file: for the tests of which URLs are read, not of where they lead.
@@ -391,6 +402,16 @@ test('a build wrote a file, or the index of a directory', () => {
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
+});
+
+test('the start tags of a page are read without its text', () => {
+  assert.deepEqual(tagsOf('<!-- <a> --><p class="a > b">x &lt;i&gt;</p><script src=a.js>"<b>"</script><br/>'), [
+    '<p class="a > b">',
+    '<script src=a.js>',
+    '<br/>',
+  ]);
+  assert.equal(refreshes('<meta http-equiv="refresh" content="0;url=/a/">'), true);
+  assert.equal(refreshes('<meta http-equiv="content-language" content="en">'), false);
 });
 
 test('the banner link is the one opening', () => {

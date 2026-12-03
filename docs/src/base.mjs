@@ -76,6 +76,14 @@ function attributeUrls(name, value, f, pragma = false) {
   return typeof value === 'string' ? grammar(value, f) : value;
 }
 
+/** The start tags of `html`, in order; a comment and a raw text element's body hold none. */
+export function tagsOf(html) {
+  return [...html.matchAll(MARKUP)].flatMap(([match, open]) => (open ? [open] : match.startsWith('<!--') ? [] : [match]));
+}
+
+/** Whether a start tag declares the refresh pragma: the page holding it is a redirect. */
+export const refreshes = (tag) => REFRESH.test(tag);
+
 /**
  * `html` with each URL its start tags hold (`URL_ATTRIBUTES`, a refresh pragma's `content`) and each `url()` of a
  * `<style>` body, named `style`, through `f(url, name, tag)`; text, a comment and any other raw text element's body
@@ -161,6 +169,14 @@ export function writtenIn(root) {
   return (path) => file(join(root, path)) || file(join(root, path, 'index.html'));
 }
 
+/** Each page a build wrote under `root`, as `[file, html]`, in the order of their paths. `pagefind/` is the vendor's, not a page. */
+export function pagesIn(root) {
+  return readdirSync(root, { recursive: true })
+    .filter((file) => file.endsWith('.html') && !file.startsWith('pagefind'))
+    .sort()
+    .map((file) => [file, readFileSync(join(root, file), 'utf8')]);
+}
+
 /**
  * The root-absolute URLs a built page holds (`htmlUrls`) that name no file the build serves under `base`, `written`
  * saying which paths it wrote: one outside the base reads another line, one inside it is dead or carries the base
@@ -178,7 +194,7 @@ export function straysOf(base, html, written) {
   return strays;
 }
 
-/** Astro integration: the build stops on a page holding a URL that names no file it serves under `base`. `pagefind/` is the vendor's, not a page. */
+/** Astro integration: the build stops on a page holding a URL that names no file it serves under `base`. */
 export function linksUnderBase(base) {
   return {
     name: 'nestrs-links-under-base',
@@ -186,9 +202,7 @@ export function linksUnderBase(base) {
       'astro:build:done': ({ dir }) => {
         const root = fileURLToPath(dir);
         const written = writtenIn(root);
-        const strays = readdirSync(root, { recursive: true })
-          .filter((file) => file.endsWith('.html') && !file.startsWith('pagefind'))
-          .flatMap((file) => straysOf(base, readFileSync(join(root, file), 'utf8'), written).map((stray) => `${file}: ${stray}`));
+        const strays = pagesIn(root).flatMap(([file, html]) => straysOf(base, html, written).map((stray) => `${file}: ${stray}`));
         if (strays.length > 0) {
           throw new Error(
             `${strays.length} URL(s) name no file this build serves under \`${base}\`. \`rehypeBase\` puts what a page writes under it: its body, hero actions, \`prev\`, \`next\` and each string prop of an MDX component. Whatever else writes one (a component or the config for a URL of its own, another frontmatter field) passes it through \`withBase\` (docs/src/base.mjs), once: a prop a component receives is already under the base.\n${strays.join('\n')}`,

@@ -121,27 +121,23 @@ jobs:
           built="$RUNNER_TEMP/built"
           site="$RUNNER_TEMP/site"
           cp -a "$built/$LATEST" "$site"
+          # The select and the banner are every page's: each line's own build stops on
+          # a page without them (docs/src/lines.mjs, `faultsOf`). This step checks what
+          # only the joined lines show.
           previous=
           for line in $LINES; do
             home="$built/$line/index.html"
             if [ "$line" = "$LATEST" ]; then
-              ! grep -q 'data-line=' "$home" || fail "the latest release's home carries a line banner"
               grep -q 'application/ld+json' "$home" || fail "the latest release's home ships no JSON-LD"
             else
               [ ! -e "$site/$line" ] || fail "the latest release has a page at /$line/, a line's path"
               cp -a "$built/$line" "$site/$line"
-              grep -q "data-line=\"$line\"" "$home" || fail "/$line/ carries no line banner"
               ! grep -q 'application/ld+json' "$home" || fail "/$line/ ships the JSON-LD the latest release's home alone carries"
               grep -q "rel=\"canonical\" href=\"$ASTRO_SITE/\"" "$home" \
                 || fail "/$line/ does not name the latest release's home canonical"
               grep -q "property=\"og:url\" content=\"$ASTRO_SITE/\"" "$home" \
                 || fail "/$line/ does not name the latest release's home in its og:url"
             fi
-            grep -q '<nestrs-line-select' "$home" || fail "$line's home offers no version select"
-            [ "$(grep -o '<nestrs-line-select' "$home" | wc -l)" -eq 1 ] \
-              || fail "$line's home renders its version select more than once"
-            [ "$(grep -oE '<nestrs-line-select|class="[^"]*right-group' "$home" | head -n 1)" = '<nestrs-line-select' ] \
-              || fail "$line's home renders its version select inside the header group a phone hides"
             [ -d "$built/$line/pagefind" ] || fail "$line has no search index of its own"
             branch=main
             [ "$line" = main ] || branch="release/$line"

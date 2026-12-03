@@ -5,6 +5,8 @@
 // line is served under its own name.
 import { existsSync } from 'node:fs';
 import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { pagesIn, refreshes, tagsOf } from './base.mjs';
 
 const UNRELEASED = 'main';
 const RELEASED = /^(0|[1-9]\d*)\.x$/;
@@ -124,6 +126,50 @@ export function optionsOf(lines, id, built) {
     value: hrefIn(lines, name, id, built),
     selected: name === lines.line,
   }));
+}
+
+const SELECT = /^<nestrs-line-select[\s>]/i;
+// The group Starlight's `Header.astro` hides below 50rem, which the select must stay out of.
+const HIDDEN_GROUP = /\sclass="(?:[^"]*\s)?right-group[\s"]/;
+const BANNER = /\sdata-line="([^"]*)"/;
+
+/**
+ * What a page a versioned build rendered gets wrong in carrying its line: the select once, ahead of the header
+ * group Starlight hides below 50rem, and the banner on every line but the latest release. A redirect carries neither.
+ */
+export function faultsOf(lines, html) {
+  const tags = tagsOf(html);
+  if (tags.some(refreshes)) return [];
+  const faults = [];
+  const selects = tags.flatMap((tag, index) => (SELECT.test(tag) ? [index] : []));
+  const group = tags.findIndex((tag) => HIDDEN_GROUP.test(tag));
+  if (selects.length !== 1) faults.push(`the version select renders ${selects.length} times, not once`);
+  if (group === -1) faults.push('no `right-group`, the header group Starlight hides below 50rem: the select is placed against it');
+  else if (selects[0] > group) faults.push('the version select renders in `right-group`, the header group Starlight hides below 50rem');
+  const banners = tags.flatMap((tag) => tag.match(BANNER)?.[1] ?? []);
+  const expected = lines.line === lines.latest ? [] : [lines.line];
+  if (banners.join() !== expected.join()) {
+    faults.push(`the line banner renders for [${banners.join(', ')}], not for [${expected.join(', ')}]`);
+  }
+  return faults;
+}
+
+/** Astro integration: a versioned build stops on a page that does not carry its line (`faultsOf`). Nothing in a build of one tree. */
+export function lineOnEveryPage(lines) {
+  return {
+    name: 'nestrs-line-on-every-page',
+    hooks: {
+      'astro:build:done': ({ dir }) => {
+        if (!lines) return;
+        const faults = pagesIn(fileURLToPath(dir)).flatMap(([file, html]) => faultsOf(lines, html).map((fault) => `${file}: ${fault}`));
+        if (faults.length > 0) {
+          throw new Error(
+            `${faults.length} fault(s) in how the pages of line \`${lines.line}\` carry it (docs/src/lines.mjs, \`faultsOf\`):\n${faults.join('\n')}`,
+          );
+        }
+      },
+    },
+  };
 }
 
 export const LINES = readLines(process.env);

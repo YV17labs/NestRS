@@ -1649,7 +1649,14 @@ mod hand_route {
             .send()
             .await
             .assert_status(StatusCode::OK);
-        for method in [Method::POST, Method::PUT, Method::DELETE, Method::HEAD] {
+        let purge = Method::from_bytes(b"PURGE").expect("an extension method");
+        for method in [
+            Method::POST,
+            Method::PUT,
+            Method::DELETE,
+            Method::HEAD,
+            purge,
+        ] {
             app.http()
                 .request(method, "/hooks/b")
                 .send()

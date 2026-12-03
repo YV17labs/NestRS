@@ -251,6 +251,7 @@ nestrs run start hello        # build + run in release
 | `nestrs version` | Print the CLI version |
 | `nestrs about` | Print NestRS metadata (tagline, docs, license, author) |
 | `nestrs info` | Report the project the current directory sits in |
+| `nestrs docs [<page>]` | List the docs this CLI ships, or print one page, at the release the project builds |
 | `nestrs update` | Install latest CLI from crates.io when a newer version exists |
 | `nestrs update --force` | Reinstall from crates.io even when already on the latest version |
 | `nestrs g feature <name>` | Transport-agnostic port in `crates/features/src/` |
@@ -267,7 +268,7 @@ Aliases: **`nestrs g`** = **`nestrs generate`**.
 **All of them require a workspace**, which is what `nestrs new` writes.
 
 Each generator is told on [Generators](/cli/generators/); `doctor`, `lint`,
-`info` and `update` on [Doctor, lint and info](/cli/diagnostics/).
+`info`, `docs` and `update` on [Doctor, lint, info and docs](/cli/diagnostics/).
 
 ## Going further
 

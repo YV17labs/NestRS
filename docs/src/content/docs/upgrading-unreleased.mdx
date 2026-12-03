@@ -35,7 +35,10 @@ behaviour alone.
 1. **Move the manifest.** In the root `Cargo.toml`, the `nest-rs` requirement
    under `[workspace.dependencies]` moves from the published major to the one
    holding these changes, at the number its changelog gives when it is cut; the
-   features you list stay as they are.
+   features you list stay as they are. Once that release's CLI is installed, it
+   prints this page offline in the project as it stands: `nestrs docs` there
+   refuses the rest and names the command
+   ([upgrade guides](/cli/diagnostics/#upgrade-guides)).
 
    The umbrella's `full` now takes `resilience`, so an app on `full` declaring a
    `#[config]` of its own in the `resilience` namespace fails its boot, its type

@@ -148,6 +148,11 @@ platform the product does not claim are a developer's, on their host — no
 workflow builds, renders, lints, audits or runs them. **A workflow skips only what no build
 or test reads**: a file under a crate's `src/` is compiled whatever its
 extension, and a docs page a test reads is listed in `framework.yml`'s paths.
+The CLI compiles every page in, yet no check but those a suite names reads one,
+and no test iterates the docs folder to judge a page
+(`decisions/ci-on-change.md`, 2026-12-03); a test needing a page absent asks at
+a name no page takes, one holding `_`, which `docs/src/content.config.ts`
+refuses in a page's path and `nestrs docs` reads as no page.
 The cargo cache is saved by `main` and `release/**` alone.
 
 **A workflow is named for the tree a change to it triggers** (`Framework`,

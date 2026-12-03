@@ -1,0 +1,335 @@
+export const meta = {
+  name: 'feature',
+  description: 'Each change is planned by the architect, built in its own worktree, reviewed until clean, documented once, then gated by just ci',
+  whenToUse: 'One or several changes to build, run side by side. Args: the asks in plain words, or { features: [{ slug, type, ask }] }.',
+  phases: [
+    { title: 'Intake', detail: 'the asks become one named change each' },
+    { title: 'Plan', detail: 'the architect designs each change and edits nothing', model: 'fable' },
+    { title: 'Build', detail: 'a builder applies each plan in a worktree of its own', model: 'opus' },
+    { title: 'Review', detail: 'a reviewer reads each diff; a blind spot returns to the architect', model: 'opus' },
+    { title: 'Close', detail: 'the architect model reads the whole branch once the review is clean', model: 'fable' },
+    { title: 'Document', detail: 'written once from the plan, read once for accuracy', model: 'opus' },
+    { title: 'Gate', detail: 'just ci, one checkout at a time', model: 'opus' },
+  ],
+}
+
+// A round that finds something is followed by another; past this many the
+// architect redesigns what the rounds keep hitting, once.
+const ROUNDS_BEFORE_REDESIGN = 3
+const ROUNDS_AT_MOST = 7
+
+const CONTAINER = 'nestrs-dev-1'
+const MOUNT = '/workspaces/nestrs'
+const LIVE_LOCK = '/tmp/nestrs-live.lock'
+
+const FEATURES = {
+  type: 'object',
+  properties: {
+    features: {
+      type: 'array',
+      items: {
+        type: 'object',
+        properties: {
+          slug: { type: 'string', description: 'kebab-case, stating what is now true, unique in this run' },
+          type: { type: 'string', enum: ['feat', 'fix', 'refactor', 'perf', 'docs', 'test', 'build', 'chore'] },
+          ask: { type: 'string', description: "the owner's ask for this change, complete, in their words" },
+        },
+        required: ['slug', 'type', 'ask'],
+      },
+    },
+  },
+  required: ['features'],
+}
+
+const LOTS = {
+  type: 'array',
+  description: 'one commit each, in the order they apply',
+  items: {
+    type: 'object',
+    properties: {
+      title: { type: 'string', description: 'the Conventional Commit subject' },
+      read: { type: 'array', items: { type: 'string' }, description: 'path:lines the builder reads' },
+      changes: { type: 'string', description: 'the edits, precise enough to apply without deciding anything' },
+      tests: { type: 'string', description: 'the test written first and what it asserts' },
+      mutant: { type: 'string', description: 'the mutation of the finished code the test must kill' },
+    },
+    required: ['title', 'read', 'changes', 'tests', 'mutant'],
+  },
+}
+
+const DECISIONS = {
+  type: 'array',
+  items: {
+    type: 'object',
+    properties: { what: { type: 'string' }, value: { type: 'string', description: "the value of CLAUDE.md that decided" } },
+    required: ['what', 'value'],
+  },
+}
+
+const PLAN = {
+  type: 'object',
+  properties: {
+    stop: { type: 'string', description: "empty, or what only the owner may decide and why CLAUDE.md does not decide it" },
+    behaviour: { type: 'string', description: 'what the change must do, as sentences checked against the code, with no reasoning' },
+    files: { type: 'array', items: { type: 'string' }, description: 'every source file the change edits or creates' },
+    lots: LOTS,
+    family: { type: 'string', description: 'the members the change reaches and what each takes' },
+    docs: { type: 'string', description: 'each page, rustdoc item, changelog entry, rule or decision owed, and what it must say' },
+    decisions: DECISIONS,
+    left_out: { type: 'string', description: 'what the plan does not cover, and what closing it takes' },
+  },
+  required: ['stop', 'behaviour', 'files', 'lots', 'family', 'docs', 'decisions', 'left_out'],
+}
+
+const ADDENDUM = {
+  type: 'object',
+  properties: {
+    stop: { type: 'string' },
+    behaviour: { type: 'string', description: 'the sentences added to the stated behaviour' },
+    lots: LOTS,
+    docs: { type: 'string', description: 'what the documentation outline gains; empty when nothing' },
+    decisions: DECISIONS,
+    rejected: { type: 'string', description: 'findings that are wrong, each with the code that says so' },
+  },
+  required: ['stop', 'behaviour', 'lots', 'docs', 'decisions', 'rejected'],
+}
+
+const BUILT = {
+  type: 'object',
+  properties: {
+    done: { type: 'boolean' },
+    head: { type: 'string', description: 'git rev-parse HEAD of the worktree once committed' },
+    checks: { type: 'string', description: 'each command run and its summary line' },
+    notes: { type: 'string', description: 'everything not done as planned, and why; a stop when the behaviour asked looks wrong' },
+  },
+  required: ['done', 'head', 'checks', 'notes'],
+}
+
+const FINDINGS = {
+  type: 'object',
+  properties: {
+    head: { type: 'string', description: 'git rev-parse HEAD of the worktree as reviewed' },
+    findings: {
+      type: 'array',
+      items: {
+        type: 'object',
+        properties: {
+          class: { type: 'string', enum: ['defect', 'blind spot', 'prose'] },
+          file: { type: 'string' },
+          line: { type: 'integer' },
+          summary: { type: 'string' },
+          scenario: { type: 'string', description: 'inputs or code that compiles, then the wrong outcome' },
+        },
+        required: ['class', 'file', 'line', 'summary', 'scenario'],
+      },
+    },
+  },
+  required: ['head', 'findings'],
+}
+
+const ARCHITECT = { agentType: 'architect', model: 'fable', effort: 'high' }
+const BUILDER = { agentType: 'builder', model: 'opus', effort: 'high' }
+const REVIEWER = { agentType: 'reviewer', model: 'opus', effort: 'xhigh' }
+
+// The stem of a path, so two plans naming one file in two spellings still meet.
+const source = file => file.replace(/^\.\//, '').replace(/:.*$/, '')
+const isCode = file => /\.rs$/.test(file) && /^(crates|demo|bench)\//.test(file)
+const actionable = findings => findings.filter(f => f.class !== 'prose')
+const listed = findings => JSON.stringify(findings, null, 2)
+
+phase('Intake')
+let features = args && args.features
+if (!features) {
+  if (typeof args !== 'string' || !args.trim()) {
+    throw new Error('feature takes the asks in plain words, or { features: [{ slug, type, ask }] }')
+  }
+  const intake = await agent(`Split the owner's message into the changes it asks for, one entry each, without adding, merging or interpreting any: two asks that cannot ship apart are one change. Keep each ask whole, in the owner's words. Read nothing and edit nothing.
+
+The message:
+${args}`, { label: 'intake', phase: 'Intake', schema: FEATURES, model: 'opus', effort: 'low' })
+  if (!intake) throw new Error('the asks could not be read')
+  features = intake.features
+}
+const base = (args && args.base) || 'main'
+log(`${features.length} change(s) from ${base}: ${features.map(f => f.slug).join(', ')}`)
+
+phase('Plan')
+const plans = await parallel(features.map(f => () =>
+  agent(`Design this change to nestrs, on ${base} as it stands. The owner's ask:
+
+${f.ask}
+
+Read ROADMAP.md before designing a capability, and the entry of .claude/decisions/ a rule cites before proposing what it may have refused.`,
+    { label: `plan:${f.slug}`, phase: 'Plan', schema: PLAN, ...ARCHITECT })))
+
+// Changes editing one source file run one after the other, the later on the
+// earlier's branch; the others run side by side.
+const chains = []
+features.forEach((feature, i) => {
+  const plan = plans[i]
+  const files = new Set(plan ? plan.files.map(source).filter(isCode) : [])
+  const meeting = chains.filter(c => [...files].some(file => c.files.has(file)))
+  const chain = meeting[0] || { files: new Set(), items: [] }
+  if (!meeting.length) chains.push(chain)
+  for (const other of meeting.slice(1)) {
+    other.files.forEach(file => chain.files.add(file))
+    chain.items.push(...other.items)
+    chains.splice(chains.indexOf(other), 1)
+  }
+  files.forEach(file => chain.files.add(file))
+  chain.items.push({ feature, plan })
+})
+const width = chains.length
+log(`${width} worktree(s) at a time`)
+
+const run = async ({ feature, plan }, from) => {
+  const slug = feature.slug
+  const branch = `${feature.type}/${slug}`
+  const outcome = { slug, branch, base: from, status: 'failed', plan, decisions: [], rounds: 0, checks: [], notes: [], prose: [] }
+  if (!plan) return { ...outcome, notes: ['the architect returned no plan'] }
+  outcome.decisions.push(...plan.decisions)
+  if (plan.stop) return { ...outcome, status: 'stopped', notes: [plan.stop] }
+
+  const tree = `.claude/worktrees/${slug}`
+  const inContainer = `docker exec -w ${MOUNT}/${tree} ${CONTAINER} sh -c 'J=$(( $(nproc) / ${width} )); [ "$J" -ge 2 ] || J=2; export CARGO_TARGET_DIR="$PWD/target" CARGO_BUILD_JOBS="$J" NEXTEST_TEST_THREADS="$J" NEXTEST_STATUS_LEVEL=fail NEXTEST_FINAL_STATUS_LEVEL=fail NEXTEST_HIDE_PROGRESS_BAR=1; <command>'`
+  const workshop = `Your worktree is ${tree}, on the branch ${branch}: work nowhere else, and leave the main checkout as it is. Every cargo and just command runs as
+${inContainer}
+(under demo/, from ${MOUNT}/${tree}/demo, so its target stays its own). A command reaching Postgres, Valkey or S3 — an e2e suite, \`just test\`, \`just ci\` — is written \`flock ${LIVE_LOCK} <command>\`.`
+  let behaviour = plan.behaviour
+  let docs = plan.docs
+  const build = async (label, phaseName, brief) => {
+    const built = await agent(`${brief}\n\n${workshop}`, { label: `${label}:${slug}`, phase: phaseName, schema: BUILT, ...BUILDER })
+    if (built) {
+      outcome.checks.push(built.checks)
+      if (built.notes) outcome.notes.push(built.notes)
+    }
+    return built
+  }
+
+  const first = await build('build', 'Build', `Create your worktree first: git worktree add ${tree} -b ${branch} ${from}. Then apply this plan, lot by lot, one commit each.
+
+The owner's ask:
+${feature.ask}
+
+The behaviour to reach:
+${behaviour}
+
+The family:
+${plan.family}
+
+The lots:
+${listed(plan.lots)}
+
+Write no page under docs/, no changelog entry, no rule and no decision: they are written once the code is clean. Rustdoc on what you add is yours.`)
+  if (!first || !first.done) return { ...outcome, notes: [...outcome.notes, 'the build did not finish'] }
+
+  let since = from
+  let closing = false
+  let closedOnce = false
+  let found = 0
+  let redesigned = false
+  while (true) {
+    if (outcome.rounds === ROUNDS_AT_MOST) return { ...outcome, status: 'not converged' }
+    outcome.rounds += 1
+    const whole = closing && !closedOnce
+    const scope = whole
+      ? `the whole branch: git diff ${from}...HEAD`
+      : `the commits since ${since}, which the rounds before did not read: git diff ${since}..HEAD, and whatever they touch or contradict anywhere in the branch (git diff ${from}...HEAD)`
+    const review = await agent(`Review the branch ${branch} in the worktree ${tree}. This round reads ${scope}. Leave out *.md and *.mdx: the documentation is not written yet.
+
+What the change must do:
+${behaviour}`,
+      closing
+        ? { label: `close:${slug}:${outcome.rounds}`, phase: 'Close', schema: FINDINGS, agentType: 'reviewer', model: 'fable', effort: 'high' }
+        : { label: `review:${slug}:${outcome.rounds}`, phase: 'Review', schema: FINDINGS, ...REVIEWER })
+    if (!review) return { ...outcome, notes: [...outcome.notes, `review round ${outcome.rounds} returned nothing`] }
+    if (closing) closedOnce = true
+    outcome.prose.push(...review.findings.filter(f => f.class === 'prose'))
+    const open = actionable(review.findings)
+    if (!open.length) {
+      since = review.head
+      if (closing) break
+      closing = true
+      continue
+    }
+    found += 1
+    const redesign = found >= ROUNDS_BEFORE_REDESIGN && !redesigned
+    if (redesign) redesigned = true
+    const blind = redesign ? open : open.filter(f => f.class === 'blind spot')
+    let defects = redesign ? [] : open.filter(f => f.class === 'defect')
+    let lots = []
+    if (blind.length) {
+      const addendum = await agent(`A review of the branch ${branch}, in the worktree ${tree}, found what its plan never designed. Design these points alone, on the branch as it stands (git diff ${from}...HEAD).${redesign ? ` ${found} rounds each found something: the fixes are not converging, so find what they keep hitting and design it once, structurally, rather than point by point.` : ''}
+
+What the change must do so far:
+${behaviour}
+
+The findings:
+${listed(blind)}`, { label: `replan:${slug}:${outcome.rounds}`, phase: 'Plan', schema: ADDENDUM, ...ARCHITECT })
+      if (!addendum) return { ...outcome, notes: [...outcome.notes, 'the architect returned no plan for a blind spot'] }
+      outcome.decisions.push(...addendum.decisions)
+      if (addendum.rejected) outcome.notes.push(`rejected in review: ${addendum.rejected}`)
+      if (addendum.stop) return { ...outcome, status: 'stopped', notes: [...outcome.notes, addendum.stop] }
+      behaviour = `${behaviour}\n${addendum.behaviour}`
+      if (addendum.docs) docs = `${docs}\n${addendum.docs}`
+      lots = addendum.lots
+    }
+    if (lots.length || defects.length) {
+      const fixed = await build('fix', 'Build', `A review of your branch found the following. Fix each with a test that fails first, one commit per lot or per defect; the fix covers its cause and its family.
+
+What the change must do:
+${behaviour}
+${lots.length ? `\nLots the architect designed for what the plan had not covered:\n${listed(lots)}\n` : ''}${defects.length ? `\nDefects, where the code misses the behaviour above:\n${listed(defects)}\n` : ''}
+Write no page under docs/, no changelog entry, no rule and no decision.`)
+      if (!fixed || !fixed.done) return { ...outcome, notes: [...outcome.notes, `the fixes of round ${outcome.rounds} did not finish`] }
+    }
+    since = review.head
+  }
+
+  const code = await build('document', 'Document', `The code of your branch is reviewed and clean: change no behaviour. Write its documentation once, from this outline, each statement checked against the code as it is (docs/STYLE.md; the changelog names no release number):
+
+${docs}
+
+${outcome.prose.length ? `Then fix this prose the reviews set aside, in one sweep:\n${listed(outcome.prose)}\n\n` : ''}Commit the documentation apart from the code. The site's build is the owner's: run no npm.`)
+  if (!code || !code.done) return { ...outcome, status: 'undocumented' }
+  const reading = await agent(`Read the documentation the last commit(s) of the branch ${branch} added, in the worktree ${tree}: git diff ${since}..HEAD, the *.md, *.mdx and rustdoc alone. One question: does each statement say what the code does? Report only a statement the code contradicts, a snippet that would not compile, or a behaviour of the change no page states — each as a 'defect'. Style, wording and length are not findings.
+
+What the change does:
+${behaviour}`, { label: `read:${slug}`, phase: 'Document', schema: FINDINGS, ...REVIEWER, effort: 'high' })
+  const untrue = reading ? reading.findings.filter(f => f.class === 'defect') : []
+  if (untrue.length) {
+    await build('correct', 'Document', `A reading of your documentation found statements the code contradicts. Correct each, and its copies, in one commit; change no behaviour. This is the last pass: it is not read again.
+
+${listed(untrue)}`)
+  }
+
+  const gate = await build('gate', 'Gate', `Your branch is reviewed and documented. Run the gate: flock ${LIVE_LOCK} just ci${[...plan.files].some(f => source(f).startsWith('demo/')) ? `, then demo's own from ${MOUNT}/${tree}/demo: just lint, then flock ${LIVE_LOCK} just test` : ''}. A red check is this change's: fix its cause, commit, and run the gate again until it is green; report done only then, with each command's summary line. Once green, remove the worktree's target directories (rm -rf target demo/target, in the container), and leave the worktree and its branch.`)
+  if (!gate || !gate.done) return { ...outcome, status: 'red' }
+  return { ...outcome, status: 'ready', head: gate.head, left_out: plan.left_out }
+}
+
+const results = await parallel(chains.map(chain => async () => {
+  const done = []
+  let from = base
+  for (const item of chain.items) {
+    const held = done.find(d => d.status !== 'ready')
+    if (held) {
+      done.push({ slug: item.feature.slug, status: 'held', notes: [`edits files ${held.slug} edits, which did not finish (${held.status})`], plan: item.plan })
+      continue
+    }
+    let result
+    try {
+      result = await run(item, from)
+    } catch (error) {
+      result = { slug: item.feature.slug, status: 'failed', notes: [String(error)], plan: item.plan }
+    }
+    done.push(result)
+    if (result.status === 'ready') from = result.branch
+  }
+  return done
+}))
+
+return {
+  changes: results.filter(Boolean).flat(),
+  lead: `Report to the owner in short, plain French: per change its status, its branch and the branch it starts from (a change stacked on another merges after it), the decisions taken with the value that decided each, every stop awaiting them, each gate's summary lines, and what is not done (left_out, notes, the docs site's build, which is theirs). Save each plan under the plans folder outside the repository. Remove the worktree of each 'ready' change (git worktree remove .claude/worktrees/<slug>); leave the others for inspection and name them.`,
+}

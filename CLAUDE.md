@@ -84,6 +84,12 @@ just ci     # every check CI runs: lint, docs and tests
 - A bug starts with a failing test that reproduces it; the fix covers its
   cause and its family. A new capability, or a change to a decision here, is
   agreed with the owner first.
+- A change runs one circuit, `/feature` (`.claude/workflows/feature.js`, the
+  roles in `.claude/agents/`): the architect plans and writes nothing, the
+  builder applies the plan in a worktree of its own, and a reviewer reads every
+  diff. A blind spot — what the plan never designed — returns to the architect;
+  the documentation is written once, after the code is clean, and reopens no
+  round.
 - **Compatibility never holds a design back.** What makes the framework
   considerably faster, safer or simpler is built whatever it breaks, and a rule
   or a decision refusing it for compatibility alone is changed with it. Such a

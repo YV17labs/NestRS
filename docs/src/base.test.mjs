@@ -567,6 +567,9 @@ test('the check reads an attribute as its serializer wrote it, character referen
     ['<div style="background:url(&#x27;/gone.png&#x27;)">', ['style="/gone.png"']],
     ['<div style="background:url(&#x22;/gone.png&#x22;)">', ['style="/gone.png"']],
     ['<div style="background:url(&quot;/gone.png&quot;)">', ['style="/gone.png"']],
+    ['<div style="background:url(&apos;/gone.png&apos;)">', ['style="/gone.png"']],
+    ['<meta http-equiv="refresh" content="0;url=&apos;/gone/&apos;">', ['content="/gone/"']],
+    ['<a href="/a&lt;b&gt;/">', ['href="/a<b>/"']],
     ['<a href="&#47;gone/">', ['href="/gone/"']],
     ['<a href="&#47gone/">', ['href="/gone/"']],
     ['<a href=&#x2F;gone/>', ['href="/gone/"']],
@@ -575,7 +578,12 @@ test('the check reads an attribute as its serializer wrote it, character referen
     assert.deepEqual(straysOf('/', html, () => false), strays, html);
     assert.deepEqual(straysOf('/main/', html, ALL), strays, html);
   }
-  assert.deepEqual(straysOf('/', '<a href="/a&amp;b/"><a href="/it&#x27;s/#h">', (path) => ['a&b/', "it's/"].includes(path)), []);
+  assert.deepEqual(
+    straysOf('/', '<a href="/a&amp;b/"><a href="/it&#x27;s/#h"><a href="/it&apos;s/"><a href="/a&lt;b&gt;/">', (path) =>
+      ['a&b/', "it's/", 'a<b>/'].includes(path),
+    ),
+    [],
+  );
   assert.deepEqual(straysOf('/', '<a href="/a&#0;/"><a href="/a&#xD800;/"><a href="/a&#x110000;/">', (path) => path === 'a�/'), []);
 });
 

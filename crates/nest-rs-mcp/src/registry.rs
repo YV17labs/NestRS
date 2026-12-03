@@ -963,4 +963,12 @@ mod tests {
             );
         }
     }
+
+    #[test]
+    fn an_endpoint_s_host_is_the_mcp_module() {
+        assert_eq!(
+            nest_rs_core::__private::host_type_name(&ENDPOINT),
+            std::any::type_name::<McpModule>()
+        );
+    }
 }

@@ -524,4 +524,14 @@ mod tests {
             line.fields,
         );
     }
+
+    #[test]
+    fn a_federation_field_s_host_is_the_federation_extension() {
+        for handler in [&SERVICE, &ENTITIES] {
+            assert_eq!(
+                nest_rs_core::__private::host_type_name(handler),
+                std::any::type_name::<FederationExtension>()
+            );
+        }
+    }
 }

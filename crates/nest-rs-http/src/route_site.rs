@@ -329,4 +329,12 @@ mod tests {
              {heavy} to a 16 KiB one",
         );
     }
+
+    #[test]
+    fn a_hand_registered_route_s_host_is_the_route_table() {
+        assert_eq!(
+            nest_rs_core::__private::host_type_name(&HAND_ROUTE),
+            std::any::type_name::<HttpRoutes>()
+        );
+    }
 }

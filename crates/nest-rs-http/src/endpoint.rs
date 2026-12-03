@@ -464,6 +464,10 @@ mod tests {
         assert_eq!(DOCUMENT.unit(), crate::unit::REQUEST);
         assert_eq!(DOCUMENT.host(), TypeId::of::<Mounts>());
         assert_eq!(DOCUMENT.host_name(), "Mounts");
+        assert_eq!(
+            nest_rs_core::__private::host_type_name(&DOCUMENT),
+            std::any::type_name::<Mounts>()
+        );
         assert_eq!(DOCUMENT.method(), "");
         assert_eq!(DOCUMENT.address(), "/api");
         assert_eq!(DOCUMENT.posture(), Posture::Public);

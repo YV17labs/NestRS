@@ -1,5 +1,6 @@
 # Builds nestrs.dev on every change to it, and deploys it on a push to a
-# documented branch: `main`, the unreleased line, and each `release/<major>.x`.
+# documented branch (`main`, the unreleased line, and each `release/<major>.x`),
+# on a release branch created or deleted, and on a manual run from one.
 # Every line is built from its own branch under its own path, and the lines are
 # joined into the one artifact GitHub Pages takes
 # (.claude/decisions/docs-line-per-branch.md).
@@ -17,6 +18,11 @@ on:
       - '.github/workflows/docs.yml'
   pull_request:
     paths: *docs
+  # A release branch created or deleted changes which lines the site holds,
+  # whatever its commit touched. Neither event takes a filter: the job's `if`
+  # skips every other branch and every tag.
+  create:
+  delete:
   workflow_dispatch:
 
 permissions: {}
@@ -24,12 +30,16 @@ permissions: {}
 # A deploying run reads every line's head when it starts, so those runs queue in
 # `docs-site`: the last to start has read them all. GitHub keeps one waiting run
 # per group and cancels the one it replaces, so a run enters that group only
-# when it deploys: docs/src/run.mjs reads `deploys` off this very group.
+# when it deploys: docs/src/run.mjs reads `deploys` off this very group. A
+# deletion runs on `main`, so the group reads the deleted branch off the event
+# (the job's `if` is the same clause).
 concurrency:
   group: &group >-
     ${{
       github.event_name != 'pull_request'
       && (github.ref == 'refs/heads/main' || (startsWith(github.ref, 'refs/heads/release/') && endsWith(github.ref, '.x')))
+      && ((github.event_name != 'create' && github.event_name != 'delete')
+        || (github.event.ref_type == 'branch' && startsWith(github.event.ref, 'release/') && endsWith(github.event.ref, '.x')))
       && 'docs-site' || format('docs-{0}', github.ref)
     }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
@@ -39,6 +49,12 @@ jobs:
     name: build
     runs-on: ubuntu-24.04
     timeout-minutes: 30
+    # The clause the concurrency group holds: a skipped run never enters `docs-site`.
+    if: >-
+      ${{
+        (github.event_name != 'create' && github.event_name != 'delete')
+        || (github.event.ref_type == 'branch' && startsWith(github.event.ref, 'release/') && endsWith(github.event.ref, '.x'))
+      }}
     permissions:
       contents: read
     outputs:

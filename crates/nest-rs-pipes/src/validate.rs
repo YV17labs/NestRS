@@ -63,7 +63,10 @@ pub fn validation_details(errors: &ValidationErrors) -> Value {
 fn object(errors: &ValidationErrors) -> Value {
     Value::Object(match unnamed_list(errors) {
         Some(items) => positions(items),
-        None => fields(errors),
+        None => fields(errors)
+            .into_iter()
+            .map(|(field, said)| (field.to_owned(), said))
+            .collect(),
     })
 }
 
@@ -87,8 +90,12 @@ fn unnamed_list(errors: &ValidationErrors) -> Option<&BTreeMap<usize, Box<Valida
 ///
 /// What a key holds is read off its kind, never its name: an input may name a
 /// field `params`, `message` or `code`, the members `validator` gives a failure.
-fn fields(errors: &ValidationErrors) -> Map<String, Value> {
-    errors
+///
+/// In the order of their names: `validator` holds them in a `HashMap`, whose
+/// order changes with every refusal, and a `Map` built with
+/// `serde_json/preserve_order` keeps the order it is given.
+fn fields(errors: &ValidationErrors) -> Vec<(&str, Value)> {
+    let mut fields: Vec<(&str, Value)> = errors
         .errors()
         .iter()
         .map(|(field, kind)| {
@@ -99,9 +106,11 @@ fn fields(errors: &ValidationErrors) -> Map<String, Value> {
                 ValidationErrorsKind::Struct(nested) => object(nested),
                 ValidationErrorsKind::List(items) => Value::Object(positions(items)),
             };
-            (field.to_string(), said)
+            (field.as_ref(), said)
         })
-        .collect()
+        .collect();
+    fields.sort_unstable_by_key(|(field, _)| *field);
+    fields
 }
 
 /// Each failing item of a list under its decimal position.
@@ -428,6 +437,26 @@ mod tests {
                 "params": [{ "code": "length" }],
             })
         );
+    }
+
+    /// A `Map` under `serde_json/preserve_order` keeps the order it is given, so the order is pinned where it is given.
+    #[test]
+    fn fields_are_said_in_the_order_of_their_names() {
+        const NAMES: [&str; 16] = [
+            "tango", "alpha", "sierra", "bravo", "romeo", "charlie", "quebec", "delta", "papa",
+            "echo", "oscar", "foxtrot", "november", "golf", "mike", "hotel",
+        ];
+        let mut errors = ValidationErrors::new();
+        for name in NAMES {
+            errors.add(name, ValidationError::new("required"));
+        }
+        let said: Vec<&str> = fields(&errors)
+            .into_iter()
+            .map(|(field, _)| field)
+            .collect();
+        let mut sorted = NAMES;
+        sorted.sort_unstable();
+        assert_eq!(said, sorted);
     }
 
     /// `.claude/upstream/validator.md`: the day this fails, `UNNAMED_LIST` goes.

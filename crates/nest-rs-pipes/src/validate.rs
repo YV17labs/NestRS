@@ -503,6 +503,41 @@ mod tests {
         assert!(errors.errors().contains_key(UNNAMED_LIST));
     }
 
+    #[derive(Validate)]
+    struct Post {
+        #[validate(nested)]
+        message: Filter,
+        #[validate(nested)]
+        code: Vec<Filter>,
+    }
+
+    #[test]
+    fn a_field_named_as_an_entrys_member_keeps_a_nested_value_or_a_list() {
+        let post = Post {
+            message: Filter {
+                query: String::new(),
+            },
+            code: vec![
+                Filter {
+                    query: "rust".into(),
+                },
+                Filter {
+                    query: String::new(),
+                },
+            ],
+        };
+        let Err(errors) = post.validate() else {
+            panic!("the message and the second code must fail the length rule");
+        };
+        assert_eq!(
+            validation_details(&errors),
+            serde_json::json!({
+                "message": { "query": [{ "code": "length" }] },
+                "code": { "1": { "query": [{ "code": "length" }] } },
+            })
+        );
+    }
+
     #[test]
     fn a_non_validate_type_is_a_no_op() {
         let plain = Plain {

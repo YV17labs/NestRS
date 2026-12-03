@@ -208,6 +208,8 @@ these cases are yours to write.
   its pseudonym — into your logs; the guard's line already names the store.
 - **A count and its expiry set in two steps** let a window lose its expiry
   between them, and that bucket then never resets.
+- **A wait computed from the limit handed** instead of the bucket's own window
+  tells a caller `Retry-After: 0` while it is still refused.
 - **A second store binding** fails the boot, its message ending in
   `BACKEND_REMEDY`.
 

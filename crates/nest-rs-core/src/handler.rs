@@ -37,7 +37,7 @@ impl Handler {
         self.host
     }
 
-    /// The host's type name, as its decorator wrote it.
+    /// The host's ident, as its decorator wrote it: what a line says as `host`.
     pub fn host_name(&self) -> &'static str {
         self.declared.host_name
     }
@@ -191,7 +191,7 @@ pub struct MetaValue {
 pub struct HandlerDeclaration {
     /// The unit the site runs as.
     pub unit: Unit,
-    /// The host's name as its decorator wrote it, a literal.
+    /// The host's ident, as its decorator wrote it, a literal: what a line says as `host`.
     pub host_name: &'static str,
     /// The dispatched method's name.
     pub method: &'static str,

@@ -6,15 +6,17 @@ description: What a rate-limit bucket is keyed on, edge by edge — the unit and
 import { Aside } from '@astrojs/starlight/components';
 
 `ThrottlerGuard` checks **all four request-carrying edges**, and each keys
-its bucket on the unit that edge addresses joined with the caller it can
-see:
+its bucket on the unit as its `mounted` line names it — its host and method,
+then the edge's coordinates — joined with the caller that edge can see. A host
+is counted by its type, so a feature's `PostsResolver` and an app's are two
+units.
 
 | Edge | Bucket |
 |---|---|
-| HTTP | the matched route's template as registered (`/users/{id}`, one bucket for every id; a surface's too, `/files/{*path}` for every file) + the client's network: its address in IPv4, its `/64` in IPv6 |
-| GraphQL | the field name + the caller's actor — an operation carries no client address, but it runs inside the request's scope |
-| MCP | the tool's or prompt's name + the caller's actor — the same, carried across the task rmcp spawns for the operation; a tool and a prompt sharing a name share its budget |
-| WS | the event name + the connection — the peer that keyed the upgrade is gone by the time a message runs |
+| HTTP | a route's verb and template as registered (`GET /users/{id}`, one bucket for every id; a `HEAD` its `GET` serves counts as that `GET`); an entry answering every method counts on its template alone, as a surface mounted whole does (`/files/{*path}`), whatever the method ([`ThrottlerGuard`](https://docs.rs/nest-rs-throttler/latest/nest_rs_throttler/struct.ThrottlerGuard.html)) + the client's network: its address in IPv4, its `/64` in IPv6 |
+| GraphQL | the field, by the resolver method that serves it: one bucket under a query, a mutation or a subscription, so `query posts` and `mutation posts`, served by two methods, are two, and a `#[field_resolver]` is apart from a root field of its name and takes its limit from its resolver's `#[meta]` or the default ([`ThrottlerGuard`](https://docs.rs/nest-rs-throttler/latest/nest_rs_throttler/struct.ThrottlerGuard.html)) + the caller's actor — an operation carries no client address, but it runs inside the request's scope |
+| MCP | the endpoint's path and the tool, the prompt or the resource by its template, so a tool and a prompt of one name, and one tool on two endpoints, are each two buckets + the caller's actor — the same, carried across the task rmcp spawns for the operation |
+| WS | the gateway's path and the event + the connection, each its own bucket on every replica and after a restart — the peer that keyed the upgrade is gone by the time a message runs |
 
 That is not a nicety: `/graphql` and `/mcp` run their guards in band, and a
 WS message runs after the upgrade's chain returned, so **none of the three
@@ -32,6 +34,10 @@ meters that traffic per address.
 On an endpoint `McpAccess::Public` opens, no guard runs at the request, so no
 throttler meters its sessions: `<PREFIX>_MCP__LEGACY_SESSION_MODE=false` or a
 proxy's limit does.
+
+Moving or renaming a host, or a toolchain that spells type names otherwise,
+starts that host's buckets afresh at the deploy, and replicas of two builds
+that disagree count apart until the rollout ends.
 
 ## What "per client" means
 

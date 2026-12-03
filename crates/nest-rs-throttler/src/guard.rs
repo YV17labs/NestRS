@@ -44,8 +44,8 @@ const RATE_LIMITED_MESSAGE: &str = "Too Many Requests";
 
 /// The key of the bucket counting `caller` at the unit `handler` declares on
 /// `edge`: the unit as its `mounted` line names it, its host by its type —
-/// `host`, `method`, then the coordinates `served` states, or the address the
-/// site declares where its view states none — then the caller.
+/// `host`, `method`, then the coordinates `served` states but `kind`, or the
+/// address the site declares where its view states none — then the caller.
 fn bucket_key(
     edge: &str,
     handler: &Handler,
@@ -103,11 +103,26 @@ mod reason {
 /// `429` + `Retry-After` on HTTP, the edge's own error frame elsewhere.
 ///
 /// **All four request-carrying edges**, through one guard contract and no
-/// edge feature. The bucket is the unit the edge *addresses*, joined with the
-/// caller that edge can see: the matched route pattern and the client's network
-/// on HTTP — its address in IPv4, its `/64` in IPv6 — the field name on
-/// GraphQL, the operation on MCP (a resource by its template), the event and
-/// the connection on WS.
+/// edge feature. The bucket is the unit the edge *addresses*, as its `mounted`
+/// line names it — its host and method, then the edge's coordinates — but the
+/// operation type and, at an every-method entry, the verb, which the line says
+/// and the key leaves out; joined with the caller that edge can see. The unit
+/// is a site, its host counted by its Rust type and its method, so two hosts
+/// sharing a name in two modules keep their own budgets on every edge.
+///
+/// - **HTTP**: a route by its verb and its template, a `HEAD` its `GET` serves
+///   counted as that `GET`; an entry answering every method is one bucket
+///   whatever the method, as a self-mount is. The caller is the client's
+///   network: its address in IPv4, its `/64` in IPv6.
+/// - **GraphQL**: the field, by the resolver method serving it: one bucket for
+///   one caller whatever operation type resolves it. The caller is the actor.
+/// - **MCP**: the endpoint's path, then the tool, the prompt or the resource by
+///   its template. The caller is the actor.
+/// - **WS**: the gateway's path and the event. The caller is the connection,
+///   under this boot's id, so no replica and no restart shares its bucket.
+///
+/// An in-band unit with no actor counts in its unit's one anonymous bucket,
+/// which no actor shares: [Rate-limit buckets](https://nestrs.dev/rate-limiting/buckets/).
 ///
 /// A site's `#[meta(Throttle::...)]` overrides the module default on every
 /// edge; a site that pins none counts against
@@ -253,9 +268,10 @@ impl Guard for ThrottlerGuard {
     }
 
     /// An in-band edge's unit — a GraphQL field, a WS message, an MCP operation —
-    /// counted once per unit, keyed on the address its site declares (the
-    /// field, the event, the MCP operation) and the caller: the connection on
-    /// an edge that holds one (WS), else the actor
+    /// counted once per unit, keyed on the unit's host, method and served
+    /// coordinates but the operation type, or its declared address where its
+    /// view states none, and on the caller: the connection under this boot's id
+    /// on an edge that holds one (WS), else the actor
     /// ([`current_actor_id`](nest_rs_core::current_actor_id)), else one shared
     /// anonymous bucket, reported once per process. The same guard in the
     /// app's `GlobalGuards` meters the request that carried the unit per client
@@ -315,8 +331,8 @@ fn served_site<'v>(handler: &Handler, view: &'v HttpView) -> ServedAddress<'v> {
 }
 
 /// `ThrottlerGuard` checks every unit: an HTTP request through
-/// [`check_http`](Guard::check_http), keyed on its route, and a unit of any
-/// other edge through [`check`](Guard::check), keyed on its address — so a
+/// [`check_http`](Guard::check_http) and a unit of any other edge through
+/// [`check`](Guard::check), both keying the unit alike — so a
 /// `#[controller]`, a `#[gateway]`, a `#[resolver]`, an `#[mcp]` host or any
 /// of their operations may bind it.
 impl<V: UnitView> GuardFor<V> for ThrottlerGuard {}

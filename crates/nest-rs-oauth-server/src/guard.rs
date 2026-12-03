@@ -324,11 +324,9 @@ mod tests {
 
     impl UnitView for Operation {}
 
-    static OPERATION: Handler = declare_handler(HandlerDeclaration {
+    static OPERATION: Handler = declare_handler::<Operation>(HandlerDeclaration {
         unit: declare_unit("nest-rs-mcp", "nest_rs::mcp", Kind::Server, "mcp.operation"),
-        host: TypeId::of::<Operation>(),
         host_name: "Operation",
-        host_type_name: std::any::type_name::<Operation>,
         method: "token",
         address: "token",
         posture: Posture::Gated,

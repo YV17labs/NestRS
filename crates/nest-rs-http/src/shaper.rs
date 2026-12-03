@@ -335,17 +335,16 @@ mod tests {
         }
     }
 
-    static GATED_ROUTE: nest_rs_core::Handler =
-        nest_rs_core::__private::declare_handler(nest_rs_core::__private::HandlerDeclaration {
+    static GATED_ROUTE: nest_rs_core::Handler = nest_rs_core::__private::declare_handler::<Gated>(
+        nest_rs_core::__private::HandlerDeclaration {
             unit: crate::unit::REQUEST,
-            host: std::any::TypeId::of::<Gated>(),
             host_name: "Gated",
-            host_type_name: std::any::type_name::<Gated>,
             method: "route",
             address: "/gated",
             posture: nest_rs_core::Posture::Gated,
             meta: nest_rs_core::__private::MetaLevels::default,
-        });
+        },
+    );
 
     /// What `gate` answers on `request`, as the route's unit.
     fn gated(

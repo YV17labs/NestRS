@@ -432,7 +432,6 @@ impl HttpControllerMeta {
 mod tests {
     use super::*;
     use crate::deprecation::deprecation_meta;
-    use std::any::TypeId;
     use std::sync::atomic::{AtomicUsize, Ordering};
 
     use nest_rs_core::__private::{
@@ -443,11 +442,9 @@ mod tests {
 
     struct Users;
 
-    static SHOW: Handler = declare_handler(HandlerDeclaration {
+    static SHOW: Handler = declare_handler::<Users>(HandlerDeclaration {
         unit: crate::unit::REQUEST,
-        host: TypeId::of::<Users>(),
         host_name: "Users",
-        host_type_name: std::any::type_name::<Users>,
         method: "show",
         address: "/{id}",
         posture: Posture::Gated,

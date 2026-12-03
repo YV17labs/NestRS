@@ -276,11 +276,9 @@ mod tests {
 
     struct Gateway;
 
-    static SEND: Handler = declare_handler(HandlerDeclaration {
+    static SEND: Handler = declare_handler::<Gateway>(HandlerDeclaration {
         unit: crate::unit::MESSAGE,
-        host: TypeId::of::<Gateway>(),
         host_name: "Gateway",
-        host_type_name: std::any::type_name::<Gateway>,
         method: "send",
         address: "send",
         posture: Posture::Gated,

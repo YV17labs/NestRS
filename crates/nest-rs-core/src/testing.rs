@@ -3,7 +3,6 @@
 //! test's code allocates on its thread.
 
 use std::alloc::{GlobalAlloc, Layout, System};
-use std::any::TypeId;
 use std::cell::Cell;
 use std::future::Future;
 use std::marker::PhantomData;
@@ -50,11 +49,9 @@ pub(crate) const JOB: Unit = declare_unit(
 struct ChatGateway;
 
 /// The site the fake edge dispatches to.
-pub(crate) static SEND: Handler = declare_handler(HandlerDeclaration {
+pub(crate) static SEND: Handler = declare_handler::<ChatGateway>(HandlerDeclaration {
     unit: MESSAGE,
-    host: TypeId::of::<ChatGateway>(),
     host_name: "ChatGateway",
-    host_type_name: std::any::type_name::<ChatGateway>,
     method: "send",
     address: "send",
     posture: Posture::Gated,
@@ -64,11 +61,9 @@ pub(crate) static SEND: Handler = declare_handler(HandlerDeclaration {
 struct Jobs;
 
 /// A site of another edge.
-pub(crate) static RUN: Handler = declare_handler(HandlerDeclaration {
+pub(crate) static RUN: Handler = declare_handler::<Jobs>(HandlerDeclaration {
     unit: JOB,
-    host: TypeId::of::<Jobs>(),
     host_name: "Jobs",
-    host_type_name: std::any::type_name::<Jobs>,
     method: "run",
     address: "jobs",
     posture: Posture::System,

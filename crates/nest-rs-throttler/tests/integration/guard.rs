@@ -1196,7 +1196,6 @@ mod mcp {
 }
 
 mod ws {
-    use std::any::TypeId;
 
     use nest_rs_core::__private::{
         HandlerDeclaration, MetaLevels, declare_handler, new_unit_context,
@@ -1367,11 +1366,9 @@ mod ws {
     struct Gateway;
 
     /// A message of the `tick` event, as `#[messages]` declares it.
-    static TICK: Handler = declare_handler(HandlerDeclaration {
+    static TICK: Handler = declare_handler::<Gateway>(HandlerDeclaration {
         unit: nest_rs_ws::unit::MESSAGE,
-        host: TypeId::of::<Gateway>(),
         host_name: "Gateway",
-        host_type_name: std::any::type_name::<Gateway>,
         method: "tick",
         address: "tick",
         posture: Posture::Public,
@@ -1476,11 +1473,9 @@ mod self_mount {
 
     struct Files;
 
-    static FILES: Handler = declare_handler(HandlerDeclaration {
+    static FILES: Handler = declare_handler::<Files>(HandlerDeclaration {
         unit: nest_rs_http::unit::REQUEST,
-        host: std::any::TypeId::of::<Files>(),
         host_name: "Files",
-        host_type_name: std::any::type_name::<Files>,
         method: "",
         address: "/files",
         posture: Posture::Gated,

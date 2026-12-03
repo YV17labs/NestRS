@@ -931,11 +931,9 @@ mod tests {
     struct Tagging;
 
     const fn tagging(method: &'static str, meta: fn() -> MetaLevels) -> Handler {
-        declare_handler(HandlerDeclaration {
+        declare_handler::<Tagging>(HandlerDeclaration {
             unit: crate::testing::MESSAGE,
-            host: TypeId::of::<Tagging>(),
             host_name: "Tagging",
-            host_type_name: std::any::type_name::<Tagging>,
             method,
             address: method,
             posture: crate::Posture::Gated,

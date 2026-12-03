@@ -193,7 +193,6 @@ pub(crate) fn error_unreached(refusal: Refusal<'_>) {
 ///
 /// ```
 /// use nest_rs_authz::{AbilityBuilder, Action, Read, class_gate};
-/// # use std::any::TypeId;
 /// # use nest_rs_core::__private::{HandlerDeclaration, MetaLevels, declare_handler, declare_unit, new_unit_context};
 /// # use nest_rs_core::{Handler, Posture, UnitView, operation_log::Kind};
 /// # mod posts {
@@ -211,11 +210,9 @@ pub(crate) fn error_unreached(refusal: Refusal<'_>) {
 /// # struct Jobs;
 /// # struct JobView;
 /// # impl UnitView for JobView {}
-/// # static REVIEW: Handler = declare_handler(HandlerDeclaration {
+/// # static REVIEW: Handler = declare_handler::<Jobs>(HandlerDeclaration {
 /// #     unit: declare_unit("acme", "acme", Kind::Server, "acme.review"),
-/// #     host: TypeId::of::<Jobs>(),
 /// #     host_name: "Jobs",
-/// #     host_type_name: std::any::type_name::<Jobs>,
 /// #     method: "review",
 /// #     address: "review",
 /// #     posture: Posture::Gated,
@@ -326,22 +323,18 @@ mod tests {
 
     const REVIEW: Unit = declare_unit("acme", "acme", Kind::Server, "acme.review");
 
-    static GATED: Handler = declare_handler(HandlerDeclaration {
+    static GATED: Handler = declare_handler::<Jobs>(HandlerDeclaration {
         unit: REVIEW,
-        host: TypeId::of::<Jobs>(),
         host_name: "Jobs",
-        host_type_name: std::any::type_name::<Jobs>,
         method: "review",
         address: "review",
         posture: Posture::Gated,
         meta: MetaLevels::default,
     });
 
-    static PUBLIC: Handler = declare_handler(HandlerDeclaration {
+    static PUBLIC: Handler = declare_handler::<Jobs>(HandlerDeclaration {
         unit: REVIEW,
-        host: TypeId::of::<Jobs>(),
         host_name: "Jobs",
-        host_type_name: std::any::type_name::<Jobs>,
         method: "preview",
         address: "preview",
         posture: Posture::Public,

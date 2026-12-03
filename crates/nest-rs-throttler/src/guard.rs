@@ -507,11 +507,9 @@ mod tests {
 
     struct Routes;
 
-    static LOGIN: Handler = declare_handler(HandlerDeclaration {
+    static LOGIN: Handler = declare_handler::<Routes>(HandlerDeclaration {
         unit: nest_rs_http::unit::REQUEST,
-        host: std::any::TypeId::of::<Routes>(),
         host_name: "Routes",
-        host_type_name: std::any::type_name::<Routes>,
         method: "login",
         address: "/login",
         posture: nest_rs_core::Posture::Public,
@@ -548,11 +546,9 @@ mod tests {
 
     /// A unit named `tick` on the edge `unit` belongs to.
     const fn tick(unit: nest_rs_core::operation_log::Unit) -> Handler {
-        declare_handler(HandlerDeclaration {
+        declare_handler::<Routes>(HandlerDeclaration {
             unit,
-            host: std::any::TypeId::of::<Routes>(),
             host_name: "Routes",
-            host_type_name: std::any::type_name::<Routes>,
             method: "tick",
             address: "tick",
             posture: nest_rs_core::Posture::Public,
@@ -567,11 +563,9 @@ mod tests {
     struct Fields;
 
     /// A `#[field_resolver]` named `tick`, on another host than the root field.
-    static NESTED: Handler = declare_handler(HandlerDeclaration {
+    static NESTED: Handler = declare_handler::<Fields>(HandlerDeclaration {
         unit: nest_rs_graphql::unit::FIELD,
-        host: std::any::TypeId::of::<Fields>(),
         host_name: "Fields",
-        host_type_name: std::any::type_name::<Fields>,
         method: "tick",
         address: "tick",
         posture: nest_rs_core::Posture::Public,
@@ -579,11 +573,9 @@ mod tests {
     });
 
     /// A `#[mutation]` served as `tick` too, by another method of the root field's host.
-    static MUTATION: Handler = declare_handler(HandlerDeclaration {
+    static MUTATION: Handler = declare_handler::<Routes>(HandlerDeclaration {
         unit: nest_rs_graphql::unit::FIELD,
-        host: std::any::TypeId::of::<Routes>(),
         host_name: "Routes",
-        host_type_name: std::any::type_name::<Routes>,
         method: "tick_once",
         address: "tick",
         posture: nest_rs_core::Posture::Public,
@@ -600,11 +592,9 @@ mod tests {
     }
 
     /// The root field `post`, from the method `post` of the feature's `Posts`.
-    static FEATURE_POST: Handler = declare_handler(HandlerDeclaration {
+    static FEATURE_POST: Handler = declare_handler::<feature::Posts>(HandlerDeclaration {
         unit: nest_rs_graphql::unit::FIELD,
-        host: std::any::TypeId::of::<feature::Posts>(),
         host_name: "Posts",
-        host_type_name: std::any::type_name::<feature::Posts>,
         method: "post",
         address: "post",
         posture: nest_rs_core::Posture::Public,
@@ -612,11 +602,9 @@ mod tests {
     });
 
     /// The root field `post` of another root, from the method `post` of the app's `Posts`.
-    static APP_POST: Handler = declare_handler(HandlerDeclaration {
+    static APP_POST: Handler = declare_handler::<app::Posts>(HandlerDeclaration {
         unit: nest_rs_graphql::unit::FIELD,
-        host: std::any::TypeId::of::<app::Posts>(),
         host_name: "Posts",
-        host_type_name: std::any::type_name::<app::Posts>,
         method: "post",
         address: "post",
         posture: nest_rs_core::Posture::Public,
@@ -624,11 +612,9 @@ mod tests {
     });
 
     /// A self-mount at `/files`, which dispatches to no Rust method.
-    static MOUNT: Handler = declare_handler(HandlerDeclaration {
+    static MOUNT: Handler = declare_handler::<Routes>(HandlerDeclaration {
         unit: nest_rs_http::unit::REQUEST,
-        host: std::any::TypeId::of::<Routes>(),
         host_name: "Routes",
-        host_type_name: std::any::type_name::<Routes>,
         method: "",
         address: "/files",
         posture: nest_rs_core::Posture::Public,

@@ -668,11 +668,9 @@ mod tests {
         }
     }
 
-    static ROUTE: Handler = declare_handler(HandlerDeclaration {
+    static ROUTE: Handler = declare_handler::<Controller>(HandlerDeclaration {
         unit: crate::unit::REQUEST,
-        host: TypeId::of::<Controller>(),
         host_name: "Controller",
-        host_type_name: std::any::type_name::<Controller>,
         method: "route",
         address: "/x",
         posture: Posture::Public,
@@ -1188,11 +1186,9 @@ mod tests {
         }
     }
 
-    static THROTTLED_TWICE: Handler = declare_handler(HandlerDeclaration {
+    static THROTTLED_TWICE: Handler = declare_handler::<Controller>(HandlerDeclaration {
         unit: crate::unit::REQUEST,
-        host: TypeId::of::<Controller>(),
         host_name: "Controller",
-        host_type_name: std::any::type_name::<Controller>,
         method: "throttled_twice",
         address: "/twice",
         posture: Posture::Public,

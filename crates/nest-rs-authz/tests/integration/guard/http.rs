@@ -1,7 +1,6 @@
 //! Covers `src/guard.rs` — the events `AbilityGuard` files when it denies,
 //! run through the HTTP edge's guard stage as the unit a route declares.
 
-use std::any::TypeId;
 use std::sync::Arc;
 
 use nest_rs_authz::__private::AmbientAbility;
@@ -23,11 +22,9 @@ impl AmbientValue for Actor {}
 struct Routes;
 
 /// A route with no posture of its own, gated by its guards alone.
-static GATED: Handler = declare_handler(HandlerDeclaration {
+static GATED: Handler = declare_handler::<Routes>(HandlerDeclaration {
     unit: nest_rs_http::unit::REQUEST,
-    host: TypeId::of::<Routes>(),
     host_name: "Routes",
-    host_type_name: std::any::type_name::<Routes>,
     method: "gated",
     address: "/",
     posture: Posture::Gated,
@@ -35,11 +32,9 @@ static GATED: Handler = declare_handler(HandlerDeclaration {
 });
 
 /// An in-band endpoint, as `/graphql` declares itself.
-static IN_BAND: Handler = declare_handler(HandlerDeclaration {
+static IN_BAND: Handler = declare_handler::<Routes>(HandlerDeclaration {
     unit: nest_rs_http::unit::REQUEST,
-    host: TypeId::of::<Routes>(),
     host_name: "Routes",
-    host_type_name: std::any::type_name::<Routes>,
     method: "in_band",
     address: "/",
     posture: Posture::InBand,

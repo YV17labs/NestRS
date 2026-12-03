@@ -403,11 +403,9 @@ mod tests {
 
     struct Routes;
 
-    static ROUTE: Handler = declare_handler(HandlerDeclaration {
+    static ROUTE: Handler = declare_handler::<Routes>(HandlerDeclaration {
         unit: crate::unit::REQUEST,
-        host: std::any::TypeId::of::<Routes>(),
         host_name: "Routes",
-        host_type_name: std::any::type_name::<Routes>,
         method: "route",
         address: "/x",
         posture: Posture::Gated,

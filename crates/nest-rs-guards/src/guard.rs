@@ -318,7 +318,6 @@ impl<T: Guard + ?Sized> Guard for Arc<T> {
 
 #[cfg(test)]
 mod tests {
-    use std::any::TypeId;
 
     use async_trait::async_trait;
     use nest_rs_core::__private::{HandlerDeclaration, MetaLevels, declare_handler, declare_unit};
@@ -333,11 +332,9 @@ mod tests {
 
     struct Host;
 
-    static MESSAGE: Handler = declare_handler(HandlerDeclaration {
+    static MESSAGE: Handler = declare_handler::<Host>(HandlerDeclaration {
         unit: declare_unit("nest-rs-ws", "nest_rs::ws", Kind::Server, "ws.message"),
-        host: TypeId::of::<Host>(),
         host_name: "Host",
-        host_type_name: std::any::type_name::<Host>,
         method: "send",
         address: "send",
         posture: Posture::Gated,

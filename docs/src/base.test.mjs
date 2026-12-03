@@ -598,6 +598,61 @@ test("a .md page's HTML is rewritten as written, no character reference decoded,
   }
 });
 
+test("a .md page's attribute holding a character reference is left as written whole, and the check reads it decoded", () => {
+  // A browser reads each as the host a.b: the reference is the second slash, or the tab skipped before it.
+  for (const html of [
+    '<a href="/&#47;a.b/">',
+    '<a href="\\&#47;a.b/">',
+    '<a href="/&#x5C;a.b/">',
+    '<a href="/&#9;/a.b/">',
+    '<a href="https:/&#47;a.b/">',
+    '<a href=/&#47;a.b/>',
+    '<img srcset="/&#47;a.b/c.png 1x">',
+    '<div style="background:url(/&#47;a.b/t.svg)">',
+    '<meta http-equiv="refresh" content="0;url=/&#47;a.b/">',
+  ]) {
+    for (const base of ['/main/', '/']) {
+      assert.equal(rawUnder(base, html), html, html);
+      assert.deepEqual(straysOf(base, html, () => false), [], html);
+    }
+  }
+  // A slash or a tab to the parser run after the rewrite, by a table of names this file does not hold.
+  for (const html of ['<a href="/&sol;a.b/">', '<a href="/&bsol;a.b/">', '<a href="/&Tab;/a.b/">']) {
+    assert.equal(rawUnder('/main/', html), html, html);
+  }
+  // Whole: no URL of a value holding `&` is moved, and the check stops a build under another base on each.
+  for (const [html, strays] of [
+    ['<a href="/a&amp;b/">', ['href="/a&b/"']],
+    ['<a href="/search/?a=1&b=2">', ['href="/search/?a=1&b=2"']],
+    ['<a ping="/a/ /b&amp;c/">', ['ping="/a/"', 'ping="/b&c/"']],
+    ['<img srcset="/a.png 1x, /b&amp;c.png 2x">', ['srcset="/a.png"', 'srcset="/b&c.png"']],
+    ['<div style="font-family:&quot;Inter&quot;;background:url(/t.svg)">', ['style="/t.svg"']],
+    ['<meta http-equiv="refresh" content="0;url=/a/?b&amp;c">', ['content="/a/?b&c"']],
+  ]) {
+    assert.equal(rawUnder('/main/', html), html, html);
+    assert.deepEqual(straysOf('/main/', html, ALL), strays, html);
+  }
+  // A value holding none is read as before, beside one that does; a <style> element's text holds no reference.
+  assert.equal(rawUnder('/main/', '<a title="a &amp; b" href="/x/">'), '<a title="a &amp; b" href="/main/x/">');
+  assert.equal(rawUnder('/main/', '<img src="/a&amp;b.png" srcset="/c.png 1x">'), '<img src="/a&amp;b.png" srcset="/main/c.png 1x">');
+  assert.equal(rawUnder('/main/', '<a href="/a&amp;b/"><a href="/x/">'), '<a href="/a&amp;b/"><a href="/main/x/">');
+  assert.equal(
+    rawUnder('/main/', '<style>a::after{content:"&amp;";background:url(/t.svg)}</style>'),
+    '<style>a::after{content:"&amp;";background:url(/main/t.svg)}</style>',
+  );
+  // What reaches the rewrite decoded holds no reference: an `&` there is the URL's.
+  const t = {
+    type: 'root',
+    children: [
+      { type: 'element', tagName: 'a', properties: { href: '/a&b/' }, children: [] },
+      { type: 'mdxJsxTextElement', name: 'a', attributes: [{ type: 'mdxJsxAttribute', name: 'href', value: '/a&amp;b/' }], children: [] },
+    ],
+  };
+  rehypeBase('/main/')(t, undefined);
+  assert.equal(t.children[0].properties.href, '/main/a&b/');
+  assert.equal(t.children[1].attributes[0].value, '/main/a&amp;b/');
+});
+
 test('a stray is one line of the report, whatever its URL holds', () => {
   assert.deepEqual(straysOf('/main/', `<a href="/a\n/b"><a href='/c"d'>`, () => false), ['href="/a\\n/b"', 'href="/c\\"d"']);
 });

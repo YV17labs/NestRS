@@ -92,6 +92,13 @@ function decoded(value) {
 }
 
 /**
+ * An attribute's value as the rewrite reads it, as written: `undefined`, not read, for one holding `&`, where HTML
+ * starts reading a character reference. The parser run after the rewrite decodes it by a table of names this file
+ * does not hold, so only a value holding none is the text a browser reads. The check reads what is left.
+ */
+const asWritten = (value) => (value.includes('&') ? undefined : value);
+
+/**
  * Every attribute a browser reads a URL from, lower case, with the grammar of its value: those the HTML Standard's
  * attribute index gives a URL, then `style` (CSS `url()`) and SVG's `xlink:href`. A refresh pragma's `content` is read
  * by its tag (`REFRESH`). `rehypeBase` rewrites these and `straysOf` checks these: a row added here reaches both.
@@ -138,15 +145,18 @@ export const refreshes = (tag) => REFRESH.test(tag);
  * `html` with each URL its start tags hold (`URL_ATTRIBUTES`, a refresh pragma's `content`) and each `url()` of a
  * `<style>` body, named `style`, through `f(url, name, tag)`; text, a comment and any other raw text element's body
  * are left as written. `rehypeBase` rewrites and `straysOf` checks through this one reader. `read` is how an
- * attribute's value is read before its URLs are: as written for the rewrite, which returns the HTML and decodes no
- * character reference; `decoded` for the check, which reads it as a browser does and discards what this returns.
+ * attribute's value is read before its URLs are, `undefined` for a value it does not read, which is
+ * left as written whole: `asWritten` for the rewrite, which returns the HTML and decodes no character reference;
+ * `decoded` for the check, which reads it as a browser does and discards what this returns.
  */
-function htmlUrls(html, f, read = (value) => value) {
+function htmlUrls(html, f, read) {
   const inTag = (tag) => {
     const pragma = REFRESH.test(tag);
-    return tag.replace(ATTRIBUTE, (_, lead, name, equals, quote = '', quoted, bare) => {
-      const value = attributeUrls(name, read(quoted ?? bare), (url) => f(url, name.toLowerCase(), tag), pragma);
-      return `${lead}${name}${equals}${quote}${value}${quote}`;
+    return tag.replace(ATTRIBUTE, (attribute, lead, name, equals, quote = '', quoted, bare) => {
+      const value = read(quoted ?? bare);
+      if (value === undefined) return attribute;
+      const urls = attributeUrls(name, value, (url) => f(url, name.toLowerCase(), tag), pragma);
+      return `${lead}${name}${equals}${quote}${urls}${quote}`;
     });
   };
   return html.replace(MARKUP, (match, open, element, body) => {
@@ -166,7 +176,7 @@ export function rehypeBase(base) {
     }
     // A `.md` page's HTML is still text here: @astrojs/markdown-remark runs rehype-raw after the site's plugins.
     if (node.type === 'raw') {
-      node.value = htmlUrls(node.value, under);
+      node.value = htmlUrls(node.value, under, asWritten);
     }
     if (node.type === 'mdxJsxFlowElement' || node.type === 'mdxJsxTextElement') {
       for (const attribute of node.attributes ?? []) {

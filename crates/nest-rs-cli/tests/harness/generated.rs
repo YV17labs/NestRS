@@ -52,7 +52,9 @@ pub(crate) fn patch_to_working_tree(workspace: &Path) {
 /// `cargo <args>` over the generated tree, with `env` on its process.
 ///
 /// Every scaffold builds into one shared target directory; nextest runs each
-/// test in its own process, so a file lock takes them one at a time.
+/// test in its own process, so a file lock takes them one at a time. The tree
+/// takes a copy of the repository's cargo config: cargo reads one only above
+/// where it runs, and a generated tree sits outside the repository.
 #[expect(
     clippy::disallowed_methods,
     reason = "CARGO is the cargo that runs the suite, set by cargo itself"
@@ -62,6 +64,15 @@ pub(crate) fn cargo(
     args: &[&str],
     env: &[(&str, &str)],
 ) -> Result<Output, String> {
+    let config = workspace.join(".cargo");
+    std::fs::create_dir_all(&config)
+        .and_then(|()| {
+            std::fs::copy(
+                repo().join(".cargo/config.toml"),
+                config.join("config.toml"),
+            )
+        })
+        .map_err(|err| format!("no cargo config: {err}"))?;
     let target = repo().join("target/scaffold-check");
     std::fs::create_dir_all(&target).map_err(|err| format!("no target dir: {err}"))?;
     let lock = std::fs::File::create(target.join("scaffold.lock"))

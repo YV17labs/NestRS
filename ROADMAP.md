@@ -16,7 +16,9 @@ side; items follow one another in the order § 5 gives.
 | Proposed | Written down and sized, with no yes yet |
 | Accepted | The owner said yes; its open questions are answered below |
 | In progress | Being built by its issue's assignee, on the branch named here |
-| Shipped | Released; its line lives in its release's `changelog/<major>.<minor>.md` |
+
+**A finished item leaves this file.** The change that finishes it removes its row and its section from § 5 and leaves
+one line in § 3; its changelog entry and its docs page hold everything else. This file lists what is left to build.
 
 ---
 
@@ -213,7 +215,7 @@ Effort is in engineering hours, review and gates included. It is a guess calibra
 | 10 | Durable workflows | `nest-rs-workflows` | 100–180 h | item 2 helps | Proposed |
 | 11 | An ORM of our own | `nest-rs-orm`, `nest-rs-orm-macros`; `nest-rs-database` gains the connection and the engines | 250–400 h | — | Accepted |
 | 12 | A second engine: MySQL and MariaDB | `nest-rs-database` | 80–130 h | item 11 | Accepted |
-| 13 | Docs that say their version | `docs/`, `nest-rs-cli` | 15–25 h | — | Accepted |
+| 13 | Docs that say their version | `docs/`, `nest-rs-cli` | 15–25 h | — | In progress: `feat/docs-say-their-version`, `feat/agents-read-the-docs-of-their-version` |
 | 14 | Docs: one page per capability, an example per idea | `docs/` | 80–140 h | item 13 helps | Accepted |
 | 15 | The benchmark races Laravel Rust | `bench/` | 15–25 h | — | Proposed |
 | 16 | Notifications | `nest-rs-notifications` | 40–70 h | item 4; item 11 for its in-app channel | Proposed |
@@ -637,6 +639,9 @@ Read in one of the two references on 2026-12-03, written down and not sized. Non
    (`CONTRIBUTING.md`, *Before you start*).
 3. It is built on its own branch, through `.claude/rules/manifests-ci.md`'s *Shipping a capability* checklist: umbrella
    feature, docs page with `## Install`, expansion and composition witnesses, and both test suites over TLS.
-4. It ships in the next release, with its line in `changelog/unreleased.md` until that release is cut. Its row moves to § 3, and the
-   comparison pages gain its mapping.
-5. A refusal met along the way, or a limit, goes into `.claude/decisions/` and is named here under the item.
+4. It ships in the next release, with its line in `changelog/unreleased.md` until that release is cut. The change that
+   finishes it, in its documentation commit, removes its row and its section from § 5, takes its number out of *The
+   order* and of any other item's `Needs`, and leaves one line in § 3; the comparison pages gain its mapping. A number
+   is never given to another item.
+5. A refusal met along the way, or a limit, goes into `.claude/decisions/`. What it leaves to build stays here, as an
+   item or a candidate of its own.

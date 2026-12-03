@@ -141,8 +141,10 @@ before the rules run. A well-formed body that breaks them is an RFC 9457
 ```
 
 A nested input's failures sit under its field, by name; a list's under its
-field, by each failing item's position (`"tags": { "2": [{ "code": "length" }] }`),
-and a list sent as the body itself answers by position alone. A field may take
+field, each failing item under its position
+(`"tags": { "2": { "name": [{ "code": "length" }] } }`), and a list sent as the
+body itself answers by position alone. A set or a map is numbered in the order
+`validator` walks it, which is not the order the client sent. A field may take
 any name, `params`, `message` and `code` included
 ([`validation_details`](https://docs.rs/nest-rs-pipes/latest/nest_rs_pipes/fn.validation_details.html)).
 

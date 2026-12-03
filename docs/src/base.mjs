@@ -17,11 +17,17 @@ export function redirectsUnder(base, redirects) {
   return Object.fromEntries(Object.entries(redirects).map(([from, to]) => [from, withBase(base, to)]));
 }
 
+const RAW_HREF = /(\shref=)(["'])((?:(?!\2)[^>])*)\2/gi;
+
 /** rehype: a Markdown link, an element's `href` and the frontmatter's links (hero actions, `prev`, `next`) go under `base`. */
 export function rehypeBase(base) {
   const visit = (node) => {
     if (node.type === 'element' && typeof node.properties?.href === 'string') {
       node.properties.href = withBase(base, node.properties.href);
+    }
+    // A `.md` page's HTML is still text here: @astrojs/markdown-remark runs rehype-raw after the site's plugins.
+    if (node.type === 'raw') {
+      node.value = node.value.replace(RAW_HREF, (_, name, quote, href) => `${name}${quote}${withBase(base, href)}${quote}`);
     }
     if (node.type === 'mdxJsxFlowElement' || node.type === 'mdxJsxTextElement') {
       for (const attribute of node.attributes ?? []) {

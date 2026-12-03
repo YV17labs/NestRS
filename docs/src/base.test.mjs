@@ -84,6 +84,21 @@ test('rehypeBase under / changes nothing, and needs no file', () => {
   assert.doesNotThrow(() => rehypeBase('/main/')(tree(), undefined));
 });
 
+test('rehypeBase puts the href of an HTML element a .md page writes under the base', () => {
+  const raw = (value) => ({ type: 'root', children: [{ type: 'raw', value }] });
+  const under = (base, value) => {
+    const t = raw(value);
+    rehypeBase(base)(t, undefined);
+    return t.children[0].value;
+  };
+  assert.equal(under('/main/', '<a href="/getting-started/">Start</a>'), '<a href="/main/getting-started/">Start</a>');
+  assert.equal(under('/main/', "<a class=\"c\" HREF='/x/#h'>"), "<a class=\"c\" HREF='/main/x/#h'>");
+  for (const html of ['<a href="https://a.b/">', '<a href="//cdn.x/y">', '<a href="#h">', '<a href="x/">', '<img src="x.png">']) {
+    assert.equal(under('/main/', html), html);
+  }
+  assert.equal(under('/', '<a href="/x/">'), '<a href="/x/">');
+});
+
 const withFrontmatter = (frontmatter) => ({ data: { astro: { frontmatter } } });
 
 test('rehypeBase puts a frontmatter prev and next link under the base', () => {

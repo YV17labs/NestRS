@@ -887,6 +887,10 @@ test("a <style>'s url()s go under the base: HTML's as raw text, SVG's when it is
     ['<style>a::after{content:"&amp;";background:url(/t.svg)}</style>', '<style>a::after{content:"&amp;";background:url(/main/t.svg)}</style>'],
     ['<style>a{background:url(/t.svg)}', '<style>a{background:url(/main/t.svg)}'],
     ['<svg><style>a{fill:url(/p.svg#g)}</style></svg>', '<svg><style>a{fill:url(/main/p.svg#g)}</style></svg>'],
+    // An SVG `<style>` ends where whatever closes it starts: its parent's end tag, an HTML element, the end of the text.
+    ['<svg><style>a{fill:url(/p.svg#g)}</svg>', '<svg><style>a{fill:url(/main/p.svg#g)}</svg>'],
+    ['<svg><style>a{fill:url(/p.svg#g)}<p>x</p>', '<svg><style>a{fill:url(/main/p.svg#g)}<p>x</p>'],
+    ['<svg><style>a{fill:url(/p.svg#g)}', '<svg><style>a{fill:url(/main/p.svg#g)}'],
     ['<svg><foreignObject><style>a{background:url(/t.svg)}</style></foreignObject></svg>', '<svg><foreignObject><style>a{background:url(/main/t.svg)}</style></foreignObject></svg>'],
   ]) {
     assert.equal(rawUnder('/main/', written), served, written);

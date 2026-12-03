@@ -189,7 +189,9 @@ function editsUnder(text, under) {
     }
     const sheet = sheetOf(element);
     if (sheet !== undefined) {
-      const [start, end] = [startTag.endOffset, endTag ? endTag.startOffset : text.length];
+      // With no end tag, HTML's raw text runs to the end of the text, where parse5 records no end; SVG's ends where
+      // whatever closed it starts, which parse5 records.
+      const [start, end] = [startTag.endOffset, endTag ? endTag.startOffset : element.namespaceURI === HTML ? text.length : element.sourceCodeLocation.endOffset];
       const body = text.slice(start, end);
       const moved = element.namespaceURI === HTML || sheet === body ? css(body, under) : body;
       if (moved !== body) edits.push([start, end, moved]);

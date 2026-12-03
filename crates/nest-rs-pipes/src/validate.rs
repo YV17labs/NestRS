@@ -298,6 +298,24 @@ mod tests {
     }
 
     #[test]
+    fn validators_list_key_alone_over_a_field_or_a_nested_value_is_a_field() {
+        let mut field = ValidationErrors::new();
+        field.add(UNNAMED_LIST, ValidationError::new("required"));
+        assert_eq!(
+            validation_details(&field),
+            serde_json::json!({ "_tmp_validator": [{ "code": "required" }] })
+        );
+        let Err(nested) = ValidationErrors::merge(Ok(()), UNNAMED_LIST, guarded("").validate())
+        else {
+            panic!("the nested value must fail the length rule");
+        };
+        assert_eq!(
+            validation_details(&nested),
+            serde_json::json!({ "_tmp_validator": { "name": [{ "code": "length" }] } })
+        );
+    }
+
+    #[test]
     fn no_failure_is_an_empty_object_never_null() {
         assert_eq!(
             validation_details(&ValidationErrors::new()),

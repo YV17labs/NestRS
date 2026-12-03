@@ -53,15 +53,19 @@ pub(crate) fn page(slug: &str) -> Option<Page> {
     pages().into_iter().find(|page| page.slug == slug)
 }
 
-/// What follows the site's own URL in a link written whole: its path, when a
-/// `/` or nothing follows the host.
+/// What follows the site's own URL in a link written whole, with its scheme or
+/// without: its path, when a `/` or nothing follows the host.
 fn on_site(link: &str) -> Option<&str> {
-    let rest = link.strip_prefix(env!("CARGO_PKG_HOMEPAGE").trim_end_matches('/'))?;
+    let site = env!("CARGO_PKG_HOMEPAGE").trim_end_matches('/');
+    let host = site.split_once("://").map_or(site, |(_, host)| host);
+    let rest = link
+        .strip_prefix(site)
+        .or_else(|| link.strip_prefix(host))?;
     (rest.is_empty() || rest.starts_with('/')).then_some(rest)
 }
 
-/// The slug a link names: the site's own URL and its fragment dropped, its
-/// slashes trimmed, the root `index`.
+/// The slug a link names: the site's own URL, with its scheme or without, and
+/// its fragment dropped, its slashes trimmed, the root `index`.
 pub(crate) fn slug_of(link: &str) -> &str {
     let path = link.split('#').next().unwrap_or_default();
     let path = on_site(path).unwrap_or(path);
@@ -148,6 +152,27 @@ mod tests {
         assert_eq!(
             slug_of(&format!("{site}.example/cli/")),
             format!("{site}.example/cli")
+        );
+    }
+
+    #[test]
+    fn a_link_written_as_the_site_s_host_names_its_page() {
+        let site = env!("CARGO_PKG_HOMEPAGE");
+        let host = site.split_once("://").unwrap().1.trim_end_matches('/');
+        assert_eq!(
+            slug_of(&format!("{host}/fundamentals/modules/")),
+            "fundamentals/modules"
+        );
+        assert_eq!(slug_of(&format!("{host}/cli/#commands")), "cli");
+        assert_eq!(slug_of(host), "index");
+        assert_eq!(slug_of(&format!("{host}/")), "index");
+        assert_eq!(
+            slug_of(&format!("{host}.example/cli/")),
+            format!("{host}.example/cli")
+        );
+        assert_eq!(
+            slug_of(&format!("http://{host}/cli/")),
+            format!("http://{host}/cli")
         );
     }
 

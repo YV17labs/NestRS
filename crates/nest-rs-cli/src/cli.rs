@@ -128,7 +128,8 @@ pub enum Command {
     #[command(verbatim_doc_comment)]
     Docs {
         /// The page, by its path on nestrs.dev (e.g. `fundamentals/modules`); a link
-        /// copied from another page, or the page's nestrs.dev URL, works as written.
+        /// copied from another page, or the page's nestrs.dev URL with or without
+        /// `https://`, works as written.
         page: Option<String>,
 
         /// Project directory to inspect (default: current directory).

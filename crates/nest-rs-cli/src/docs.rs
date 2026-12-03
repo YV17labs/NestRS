@@ -15,12 +15,14 @@ struct Docs;
 /// Starlight's not-found page: a page of the site, not of the documentation.
 const NOT_FOUND: &str = "404";
 
-/// The slug every upgrade guide starts with: `upgrading`, then `upgrading-<release>`.
-const UPGRADE_GUIDE: &str = "upgrading";
+/// The slug every upgrade guide starts with: `upgrading` alone, or followed by
+/// `-` and a name (`upgrading-unreleased`).
+const UPGRADE_GUIDE_PREFIX: &str = "upgrading";
 
 /// The site's redirects, old route to live route: `docs-redirects.json` beside
 /// the manifest links `docs/src/redirects.json`, whose build holds each side to
-/// a page's route.
+/// a route's shape and refuses a page at a redirected route. A redirect to a
+/// route no page stands at is not refused, and names no page here.
 const REDIRECTS: &str = include_str!("../docs-redirects.json");
 
 /// One page: the slug it is named by, and its source as the site holds it.
@@ -32,8 +34,9 @@ pub(crate) struct Page {
 /// A page's slug: its file's path without its `.mdx` or `.md` extension, nor a
 /// trailing `/index`. `None` for a file that is no page: the site serves a page
 /// at its file's path because each segment of that path is lowercase ASCII
-/// letters, digits and `-` (`docs/src/content.config.ts` refuses any other name
-/// its loader reads), so a file named otherwise is one the site does not read.
+/// letters, digits and `-`, so a file named otherwise is an asset, one the
+/// site's loader skips (a name led by `_` or `.`), or one whose build
+/// `docs/src/content.config.ts` refuses.
 fn slug(file: &str) -> Option<&str> {
     let stem = file
         .strip_suffix(".mdx")
@@ -115,10 +118,10 @@ pub(crate) fn page_by(table: &str, slug: &str) -> CliResult<Option<Page>> {
     Ok(destination(&redirects, slug).and_then(held))
 }
 
-/// Whether `slug` names an upgrade guide, the one page written for a project on
-/// an earlier line than its own: `upgrading`, or `upgrading-<release>`.
+/// Whether `slug` names an upgrade guide, the one kind of page written for a
+/// project on an earlier line than its own: `upgrading`, or `upgrading-<name>`.
 pub(crate) fn is_upgrade_guide(slug: &str) -> bool {
-    slug.strip_prefix(UPGRADE_GUIDE)
+    slug.strip_prefix(UPGRADE_GUIDE_PREFIX)
         .is_some_and(|rest| rest.is_empty() || rest.starts_with('-'))
 }
 
@@ -281,7 +284,7 @@ mod tests {
     }
 
     #[test]
-    fn a_file_the_site_reads_as_no_page_has_no_slug() {
+    fn a_file_named_off_a_page_s_path_has_no_slug() {
         assert_eq!(slug("fundamentals/lifecycle.png"), None);
         assert_eq!(slug("fundamentals/_snippet.mdx"), None);
         assert_eq!(slug("_draft.md"), None);

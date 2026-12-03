@@ -123,9 +123,9 @@ pub enum Command {
     ///   nestrs docs
     ///   nestrs docs fundamentals/modules
     /// Inside a project it prints only on the release line this CLI was cut from,
-    /// read off `Cargo.lock` (off `Cargo.toml` before a first build), and names the
-    /// CLI to install otherwise.
-    /// An upgrade guide (`upgrading`, `upgrading-<release>`) also prints in a project
+    /// read off `Cargo.lock` (off `Cargo.toml` before a first build); on another it
+    /// refuses, naming the CLI to install where one ships that line's docs.
+    /// An upgrade guide (`upgrading`, `upgrading-<name>`) also prints in a project
     /// on an earlier line, the one it is written for.
     #[command(verbatim_doc_comment)]
     Docs {

@@ -2,7 +2,8 @@
 //! truth, derived so it can never drift.
 //!
 //! Derived from the CLI's own version: the workspace publishes in lockstep, so
-//! the CLI's `major.minor` is the framework line it was cut from.
+//! the CLI's `major.minor` is the framework line it was cut from. The file also
+//! holds [`FrameworkLine`], the release line a project is read at.
 
 use std::fmt;
 

@@ -220,7 +220,8 @@ fn excludes(doc: &DocumentMut, root: &Path, manifest: &Path) -> bool {
     holds("exclude") && !holds("members")
 }
 
-/// What ended the climb for a tree's `nest-rs`.
+/// What a tree's manifests say of its `nest-rs`: the requirement one pins, or
+/// nothing but its workspace root's lockfile.
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) enum FrameworkPin {
     /// A manifest giving it a version: that manifest, and the requirement.
@@ -565,7 +566,7 @@ mod tests {
     }
 
     #[test]
-    fn a_tree_naming_nest_rs_without_a_version_ends_the_climb() {
+    fn a_root_naming_nest_rs_without_a_version_pins_no_release() {
         let dir = tempfile::tempdir().unwrap();
         let outer = dir.path();
         manifest(outer, OUTER);
@@ -581,7 +582,7 @@ mod tests {
     }
 
     #[test]
-    fn a_workspace_root_naming_no_nest_rs_ends_the_climb() {
+    fn a_workspace_root_naming_no_nest_rs_reads_its_lock_alone() {
         let dir = tempfile::tempdir().unwrap();
         let outer = dir.path();
         manifest(outer, OUTER);

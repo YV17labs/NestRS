@@ -114,7 +114,8 @@ const codeThemes = [
 ];
 
 // `nestrs docs` compiles this table in and follows it as a browser does, so
-// each side is a route it can name: a page's, as content.config.ts shapes it.
+// each side is written as content.config.ts shapes a page's route; that a
+// destination is a page is not checked here.
 const ROUTE = /^\/(?:[a-z0-9-]+\/)*$/;
 for (const [from, to] of Object.entries(REDIRECTS)) {
   if (!ROUTE.test(from) || typeof to !== 'string' || !ROUTE.test(to)) {

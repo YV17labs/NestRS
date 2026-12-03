@@ -157,7 +157,7 @@ fn named(dir: &Path, file: &str) -> String {
     dir.canonicalize().unwrap().join(file).display().to_string()
 }
 
-/// A workspace pinning `req`, and its `apps/api`, where the climb starts.
+/// A workspace pinning `req`, and its `apps/api`, where the command runs.
 fn pinned_project(req: &str) -> (tempfile::TempDir, PathBuf) {
     let dir = tempfile::tempdir().unwrap();
     write_fake_workspace(dir.path());
@@ -200,7 +200,7 @@ fn assert_another_line_is_refused(pinned: &str) {
 }
 
 #[test]
-fn the_climb_starts_at_the_path_given() {
+fn the_project_is_read_at_the_path_given() {
     let (major, minor) = cli_line();
     let other = format!("{major}.{}", minor + 1);
     let (_dir, app) = pinned_project(&other);
@@ -802,8 +802,8 @@ fn docs_help_says_an_upgrade_guide_prints_on_an_earlier_line() {
     let help = run_ok(dir.path(), &["docs", "--help"]);
 
     let words = help.split_whitespace().collect::<Vec<_>>().join(" ");
-    let said = "An upgrade guide (`upgrading`, `upgrading-<release>`) also prints in a project \
-                on an earlier line";
+    let said = "An upgrade guide (`upgrading`, `upgrading-<name>`) also prints in a project on \
+                an earlier line";
     assert!(words.contains(said), "{said:?} in {help}");
 }
 

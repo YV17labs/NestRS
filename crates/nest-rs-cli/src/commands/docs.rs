@@ -1,25 +1,14 @@
 //! `nestrs docs` — the documentation this CLI ships, at the release the project
 //! builds.
 //!
-//! With no page it lists every page, sorted by slug under a line naming the
-//! CLI's version; with one it writes that page's source to stdout byte for byte.
-//! A page is named by its path on the site, read as a link: from the first `?`
-//! or `#` dropped, the site's own URL dropped, written with its scheme or without,
-//! its slashes trimmed, the root `index`; the site's not-found page is none,
-//! nor is a file the site reads as no page. Before writing anything, the command
-//! reads the project as Cargo lays it out: the `nest-rs` requirement of the
-//! package `-p` (or the working directory) stands in, else of its workspace
-//! root, and the release line that workspace's `Cargo.lock` resolves it to —
-//! the release the requirement admits (the requirement itself before a first
-//! build, or once the lock no longer admits it), or, under a root naming no
-//! `nest-rs`, the one line its lock's releases are on: its lock alone, never
-//! its members' manifests. It prints only on the line this CLI was cut from,
-//! but for an upgrade guide on a line below it: another line, a requirement
-//! naming no one line that no lock resolves, or a root whose lock holds several
-//! lines is refused with an empty stdout. A tree on no release — no project, a
-//! `path` or `git` dependency, a lock holding no release of `nest-rs` — prints.
-//! A reader closing the pipe early is no failure. It opens no socket and writes
-//! no file.
+//! With no page it lists every page ([`pages`]) under a line naming the CLI's
+//! version; with one it writes that page's source to stdout byte for byte. A
+//! page is named as a link names it ([`slug_of`]), and a route the site moved
+//! names the page it leads to ([`page`]). Before writing anything, the command
+//! reads the project ([`nearest_framework_pin`]) and its release line
+//! ([`project_line`]), and prints only where [`gate`] lets it: a refusal leaves
+//! stdout empty. A reader closing the pipe early is no failure. It opens no
+//! socket and writes no file.
 
 use std::io::{ErrorKind, Write};
 use std::path::PathBuf;
@@ -75,8 +64,11 @@ fn asks_an_upgrade_guide(asked: Option<&(&str, Option<Page>)>) -> bool {
 }
 
 /// The project's release line and the file it was read from: the lock's where
-/// it resolves the pin, else the requirement's own. `None` under a root naming
-/// no `nest-rs` whose lock holds no release of it.
+/// it resolves the pin ([`framework_lock`]), else the requirement's own
+/// ([`FrameworkLine::of_pin`]); under a root naming no `nest-rs`, the one line
+/// its lock holds ([`framework_lock_releases`]). `None` where that lock holds no
+/// release of it. A requirement naming no one line that no lock resolves, and a
+/// lock holding several lines, are refused.
 fn project_line(
     pin: FrameworkPin,
     cli: FrameworkLine,

@@ -12,7 +12,7 @@ _default:
 fmt:
     cargo fmt --all
 
-# Formatting, the workflows' hardening, clippy (nest-rs-resilience's in release too, which compiles what its debug build leaves out), each capability alone, every crate's targets without its default features, the dependency policy, and the licence every published crate carries, and the docs pages the CLI's package holds
+# Formatting, the workflows' hardening, clippy (nest-rs-resilience's in release too, which compiles what its debug build leaves out), each capability alone, every crate's targets without its default features, the dependency policy, the licence every published crate carries, and the docs pages the CLI's package holds
 lint:
     cargo fmt --all --check
     cargo deny check bans licenses sources

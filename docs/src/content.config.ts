@@ -13,8 +13,11 @@ const PAGE = /^(?:[a-z0-9-]+\/)*[a-z0-9-]+\.mdx?$/;
 // across an await and only warns, so two files loaded together pass it.
 const served = new Map<string, string>();
 
-// astro.config.mjs holds each key to `/like/this/`.
-const redirected = new Set(Object.keys(REDIRECTS).map((from) => from.slice(1, -1) || 'index'));
+// The key redirecting each page id, as `nestrs docs` reads it: `/index/` names
+// the root page. astro.config.mjs holds each key to `/like/this/`.
+const redirected = new Map(
+  Object.keys(REDIRECTS).map((from): [string, string] => [from.slice(1, -1) || 'index', from]),
+);
 
 const route = (id: string) => (id === 'index' ? '/' : `/${id}/`);
 
@@ -43,9 +46,10 @@ function pageId({
     );
   }
   const id = entry.replace(/\.mdx?$/, '').replace(/\/index$/, '');
-  if (redirected.has(id)) {
+  const from = redirected.get(id);
+  if (from !== undefined) {
     throw new Error(
-      `docs page \`${entry}\` is served at \`${route(id)}\`, which \`src/redirects.json\` redirects: a route is a page or a redirect — remove the entry or move the page`,
+      `docs page \`${entry}\` is served at \`${route(id)}\`, and \`src/redirects.json\` redirects \`${from}\`, which \`nestrs docs\` reads as that page: a route is a page or a redirect — remove the entry or move the page`,
     );
   }
   const other = served.get(id);

@@ -54,8 +54,10 @@ impl From<ValidationErrors> for PipeError {
 /// the `message` present only where its rule declares one; a nested value's are
 /// that value's object; a list's are an object keyed by each failing item's
 /// decimal position, and a list validated as the value itself answers by
-/// position alone. A field may take any name, `params`, `message` and `code`
-/// included: what a key holds is read off its kind, never its name.
+/// position alone; a set's or a map's index is the order `validator` walks it
+/// in (`.claude/upstream/validator.md`). A field may take any name, `params`,
+/// `message` and `code` included: what a key holds is read off its kind, the
+/// one name read being `validator`'s own list key, alone over a list.
 ///
 /// A rule's parameters are never written: they echo submitted input
 /// (`params.value`, `params.other`, a bound reading another field). Any layer
@@ -88,8 +90,6 @@ pub fn validation_details(errors: &ValidationErrors) -> Value {
     object(errors)
 }
 
-/// What one validated value says: a list's failing items by position, any
-/// other value's failing fields by name.
 fn object(errors: &ValidationErrors) -> Value {
     Value::Object(match unnamed_list(errors) {
         Some(items) => positions(items),
@@ -114,16 +114,9 @@ fn unnamed_list(errors: &ValidationErrors) -> Option<&BTreeMap<usize, Box<Valida
     }
 }
 
-/// Each failing field under its name: its own failures as a list, a nested
-/// value's as that value's map, a list's as a map by each failing item's
-/// position.
-///
-/// What a key holds is read off its kind, never its name: an input may name a
-/// field `params`, `message` or `code`, the members `validator` gives a failure.
-///
-/// In the order of their names: `validator` holds them in a `HashMap`, whose
-/// order changes with every refusal, and a `Map` built with
-/// `serde_json/preserve_order` keeps the order it is given.
+/// Sorted by name: `validator` holds the fields in a `HashMap`, whose order
+/// changes with every refusal, and a `Map` built with `serde_json/preserve_order`
+/// keeps the order it is given.
 fn fields(errors: &ValidationErrors) -> Vec<(&str, Value)> {
     let mut fields: Vec<(&str, Value)> = errors
         .errors()
@@ -143,7 +136,6 @@ fn fields(errors: &ValidationErrors) -> Vec<(&str, Value)> {
     fields
 }
 
-/// Each failing item of a list under its decimal position.
 fn positions(items: &BTreeMap<usize, Box<ValidationErrors>>) -> Map<String, Value> {
     items
         .iter()
@@ -523,7 +515,8 @@ mod tests {
         );
     }
 
-    /// A `Map` under `serde_json/preserve_order` keeps the order it is given, so the order is pinned where it is given.
+    /// Read off `fields`, not the wire: without `serde_json/preserve_order`, which
+    /// no build here turns on, a `Map` sorts itself and would hide the order.
     #[test]
     fn fields_are_said_in_the_order_of_their_names() {
         const NAMES: [&str; 16] = [

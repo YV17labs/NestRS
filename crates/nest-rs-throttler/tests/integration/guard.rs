@@ -711,6 +711,44 @@ mod graphql {
     )]
     struct NestedGraphqlModule;
 
+    #[derive(nest_rs_graphql::async_graphql::SimpleObject)]
+    #[graphql(complex)]
+    struct Bell {
+        id: i32,
+    }
+
+    /// The budget sits on the resolver: a `#[field_resolver]` takes no `#[meta]` of its own.
+    #[resolver]
+    #[meta(Throttle::per_minute(1))]
+    struct BellResolver;
+
+    #[operations]
+    impl BellResolver {
+        #[query]
+        #[public]
+        async fn bell(&self) -> Bell {
+            Bell { id: 1 }
+        }
+
+        #[mutation]
+        #[public]
+        async fn ring_bell(&self) -> Bell {
+            Bell { id: 1 }
+        }
+
+        #[field_resolver]
+        #[use_guards(ThrottlerGuard)]
+        async fn chime(&self, parent: &Bell) -> String {
+            format!("chime-{}", parent.id)
+        }
+    }
+
+    #[module(
+        imports = [GraphqlModule, ThrottlerModule::for_root(generous())],
+        providers = [BellResolver],
+    )]
+    struct BellGraphqlModule;
+
     #[module(
         imports = [
             GraphqlModule,
@@ -844,6 +882,22 @@ mod graphql {
             root.contains("\"tick\":\"ok\""),
             "the root field spends no field resolver's budget: {root}",
         );
+    }
+
+    #[tokio::test]
+    async fn a_field_resolver_keeps_one_budget_under_every_operation_type() {
+        let app = TestApp::for_module::<BellGraphqlModule>()
+            .await
+            .expect("a field resolver binding ThrottlerGuard boots");
+
+        let query = document(&app, "{ bell { chime } }").await;
+        assert!(query.contains("\"chime\":\"chime-1\""), "{query}");
+        let mutation = document(&app, "mutation { ringBell { chime } }").await;
+        assert!(
+            mutation.contains("Too Many Requests"),
+            "the mutation resolves the field under the query's spent budget: {mutation}",
+        );
+        assert!(!mutation.contains("\"chime\":\"chime-1\""), "{mutation}");
     }
 
     /// A query's, which the HTTP edge would otherwise have answered with a `503`;

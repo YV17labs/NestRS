@@ -53,15 +53,14 @@ fn bucket_key(
 ) -> String {
     let declared = served.is_none().then(|| handler.address());
     let served = served.unwrap_or_default();
-    // Every coordinate `ServedAddress` holds: one it gains is added here, or two
-    // units it tells apart share a bucket.
+    // Each coordinate a site declares; one `ServedAddress` gains is added here, or two units
+    // share a bucket. Never `kind`: a field's operation type is the caller's document's.
     let unit = [
         Some(edge),
         Some(handler.host_name()),
         Some(handler.method()),
         served.verb,
         served.path,
-        served.kind,
         served.field,
         served.event,
         served.tool,
@@ -573,6 +572,17 @@ mod tests {
         meta: MetaLevels::default,
     });
 
+    /// A `#[mutation]` served as `tick` too, by another method of the root field's host.
+    static MUTATION: Handler = declare_handler(HandlerDeclaration {
+        unit: nest_rs_graphql::unit::FIELD,
+        host: std::any::TypeId::of::<Routes>(),
+        host_name: "Routes",
+        method: "tick_once",
+        address: "tick",
+        posture: nest_rs_core::Posture::Public,
+        meta: MetaLevels::default,
+    });
+
     /// A self-mount at `/files`, which dispatches to no Rust method.
     static MOUNT: Handler = declare_handler(HandlerDeclaration {
         unit: nest_rs_http::unit::REQUEST,
@@ -610,7 +620,7 @@ mod tests {
     }
 
     /// A key of `parts`, joined as the guard joins them.
-    fn key(parts: [&str; 14]) -> String {
+    fn key(parts: [&str; 13]) -> String {
         parts.join("\u{1f}")
     }
 
@@ -666,7 +676,6 @@ mod tests {
                     "tick",
                     "",
                     "",
-                    "query",
                     "tick",
                     "",
                     "",
@@ -684,7 +693,6 @@ mod tests {
                     "/mcp",
                     "",
                     "",
-                    "",
                     "tick",
                     "",
                     "",
@@ -693,14 +701,12 @@ mod tests {
                     ""
                 ]),
                 key([
-                    "graphql", "Routes", "tick", "", "", "query", "tick", "", "", "", "", "",
-                    "actor", "ada"
+                    "graphql", "Routes", "tick", "", "", "tick", "", "", "", "", "", "actor", "ada"
                 ]),
                 key([
                     "graphql",
                     "Routes",
                     "tick",
-                    "",
                     "",
                     "",
                     "",
@@ -720,7 +726,6 @@ mod tests {
             "tick",
             "",
             "/chat",
-            "",
             "",
             "tick",
             "",
@@ -779,7 +784,7 @@ mod tests {
         let pairs: [[Hit; 2]; 5] = [
             [
                 (&FIELD, field("query"), None),
-                (&FIELD, field("mutation"), None),
+                (&MUTATION, field("mutation"), None),
             ],
             [
                 (&TOOL, Some(ServedAddress::tool("tick").at("/mcp")), None),
@@ -818,6 +823,25 @@ mod tests {
             let keys = store.0.lock();
             assert_ne!(keys[0], keys[1], "pair {index}");
         }
+    }
+
+    #[tokio::test]
+    async fn a_field_is_one_bucket_whatever_operation_resolves_it() {
+        let (store, guard) = recorded();
+
+        for kind in ["query", "mutation", "subscription"] {
+            check_unit(
+                &guard,
+                &NESTED,
+                Some(ServedAddress::field(kind, "tick")),
+                None,
+            )
+            .await;
+        }
+
+        let keys = store.0.lock();
+        assert_eq!(keys[0], keys[1]);
+        assert_eq!(keys[0], keys[2]);
     }
 
     #[tokio::test]
@@ -870,14 +894,12 @@ mod tests {
             "",
             "",
             "",
-            "",
             "client",
             "203.0.113.7/32",
         ]);
         let mount = key([
             "http",
             "Routes",
-            "",
             "",
             "",
             "",

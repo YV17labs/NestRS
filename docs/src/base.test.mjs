@@ -308,6 +308,7 @@ test('a URL names the path a browser asks the build for', () => {
     ['/%6Dain/x/', 'x/'],
     ['/main/caf%C3%A9/', 'café/'],
     ['/main/a%252Fb', 'a%2Fb'],
+    ['/main/100%25.png', '100%.png'],
     ['/main/x/?next=%2Fy%5Cz#%2F', 'x/'],
     ['/main/x/?q=%zz', 'x/'],
     ['/main/x/#%zz', 'x/'],
@@ -396,6 +397,7 @@ test('a malformed escape is read in the path alone: one in the query or the frag
       [`href="${under}/%zz"`, `href="${under}/100%"`, `src="${under}/%FF"`],
       base,
     );
+    assert.deepEqual(straysOf(base, `<img src="${under}/100%.png"><img src="${under}/100%25.png">`, (path) => path === '100%.png'), [`src="${under}/100%.png"`], base);
   }
 });
 
@@ -563,13 +565,15 @@ test('a build stops on a stray link, naming its file', () => {
 test('a stopped build says how many URLs, under which base, and who puts one there', () => {
   const dir = mkdtempSync(join(tmpdir(), 'nestrs-base-'));
   try {
-    writeFileSync(join(dir, 'index.html'), '<video poster="/p.png"></video><img src="/main/main/t.svg"><a href="/main/x%2F">');
+    writeFileSync(join(dir, '100%.png'), '');
+    writeFileSync(join(dir, 'index.html'), '<video poster="/p.png"></video><img src="/main/main/t.svg"><a href="/main/x%2F"><img src="/main/100%.png"><img src="/main/100%25.png">');
     assert.throws(() => linksUnderBase('/main/').hooks['astro:build:done']({ dir: pathToFileURL(dir + '/') }), {
       message: [
-        '3 URL(s) name no file this build serves under `/main/`. One written under the base is dead, carries the base twice, or holds `%2F`, `%5C` or `%00`: an escaped `/`, `\\` or NUL names no file, so a `/` is written as itself. One written without it was left as written: `rehypeBase` (docs/src/base.mjs) puts under the base a Markdown link or image, a URL attribute of an element in an `.mdx` page, a hero action, `prev` and `next`, and its doc comment lists what it does not read. Write the URL as a Markdown link or image, or as HTML in an `.mdx` page. Whatever else writes one (a component or the config for a URL of its own, a JSX expression, another frontmatter field) passes it through `withBase` (same file), once: a URL attribute a component receives as a string is already under the base.',
+        '4 URL(s) name no file this build serves under `/main/`. One written under the base is dead, carries the base twice, or holds in its path an escape that names no file. An escaped `/`, `\\` or NUL (`%2F`, `%5C`, `%00`) names none, so a `/` is written as itself. A malformed escape names none either, a `%` that two hex digits do not follow or escapes whose bytes are not UTF-8, so a `%` meant literally is written `%25`. One written without it was left as written: `rehypeBase` (docs/src/base.mjs) puts under the base a Markdown link or image, a URL attribute of an element in an `.mdx` page, a hero action, `prev` and `next`, and its doc comment lists what it does not read. Write the URL as a Markdown link or image, or as HTML in an `.mdx` page. Whatever else writes one (a component or the config for a URL of its own, a JSX expression, another frontmatter field) passes it through `withBase` (same file), once: a URL attribute a component receives as a string is already under the base.',
         'index.html: poster="/p.png"',
         'index.html: src="/main/main/t.svg"',
         'index.html: href="/main/x%2F"',
+        'index.html: src="/main/100%.png"',
       ].join('\n'),
     });
   } finally {

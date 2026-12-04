@@ -181,12 +181,13 @@ export function pagesIn(root) {
 
 /**
  * The root-absolute URLs a built page holds that name no file the build serves under `base`, `written` saying which
- * paths it wrote: one outside the base reads another line, one inside it is dead, carries the base twice or escapes a
- * separator (`pathUnder`). The page is read as the HTML parser reads it (`elementsOf`), and a URL is the whole value
- * of a listed attribute (`URL_ATTRIBUTES`), the list `rehypeBase` rewrites: this check is what holds the HTML of a
- * `.md` page, a component's output and Starlight's own. A redirect page is held by the `<a href>` Astro writes its
- * destination in. The one opening is an element that says so, `rel="latest-version"` (RFC 5829), which the banner
- * writes (`lines.mjs`). Each is `name="url"`, the URL as the parser read it, escaped as JSON so a stray is one line.
+ * paths it wrote: one outside the base reads another line, one inside it is dead, carries the base twice or holds in
+ * its path an escape that names no file (`pathUnder`). The page is read as the HTML parser reads it (`elementsOf`),
+ * and a URL is the whole value of a listed attribute (`URL_ATTRIBUTES`), the list `rehypeBase` rewrites: this check is
+ * what holds the HTML of a `.md` page, a component's output and Starlight's own. A redirect page is held by the
+ * `<a href>` Astro writes its destination in. The one opening is an element that says so, `rel="latest-version"`
+ * (RFC 5829), which the banner writes (`lines.mjs`). Each is `name="url"`, the URL as the parser read it, escaped as
+ * JSON so a stray is one line.
  */
 export function straysOf(base, page, written) {
   const strays = [];
@@ -213,7 +214,7 @@ export function linksUnderBase(base) {
         const strays = pagesIn(root).flatMap(([file, html]) => straysOf(base, html, written).map((stray) => `${file}: ${stray}`));
         if (strays.length > 0) {
           throw new Error(
-            `${strays.length} URL(s) name no file this build serves under \`${base}\`. One written under the base is dead, carries the base twice, or holds \`%2F\`, \`%5C\` or \`%00\`: an escaped \`/\`, \`\\\` or NUL names no file, so a \`/\` is written as itself. One written without it was left as written: \`rehypeBase\` (docs/src/base.mjs) puts under the base a Markdown link or image, a URL attribute of an element in an \`.mdx\` page, a hero action, \`prev\` and \`next\`, and its doc comment lists what it does not read. Write the URL as a Markdown link or image, or as HTML in an \`.mdx\` page. Whatever else writes one (a component or the config for a URL of its own, a JSX expression, another frontmatter field) passes it through \`withBase\` (same file), once: a URL attribute a component receives as a string is already under the base.\n${strays.join('\n')}`,
+            `${strays.length} URL(s) name no file this build serves under \`${base}\`. One written under the base is dead, carries the base twice, or holds in its path an escape that names no file. An escaped \`/\`, \`\\\` or NUL (\`%2F\`, \`%5C\`, \`%00\`) names none, so a \`/\` is written as itself. A malformed escape names none either, a \`%\` that two hex digits do not follow or escapes whose bytes are not UTF-8, so a \`%\` meant literally is written \`%25\`. One written without it was left as written: \`rehypeBase\` (docs/src/base.mjs) puts under the base a Markdown link or image, a URL attribute of an element in an \`.mdx\` page, a hero action, \`prev\` and \`next\`, and its doc comment lists what it does not read. Write the URL as a Markdown link or image, or as HTML in an \`.mdx\` page. Whatever else writes one (a component or the config for a URL of its own, a JSX expression, another frontmatter field) passes it through \`withBase\` (same file), once: a URL attribute a component receives as a string is already under the base.\n${strays.join('\n')}`,
           );
         }
       },

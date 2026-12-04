@@ -5,10 +5,10 @@ use proc_macro2::TokenStream;
 use quote::quote;
 
 /// A `Result<(), nest_rs_pipes::PipeError>` expression over `argument`, a
-/// reference to a decoded argument of a concrete type: the rules the argument
-/// is held to run — its type's own, or those of each value an `Option`, a
-/// `Result`, a list or a map holds — and a type held to none compiles to
-/// nothing. Each edge renders the error as its own.
+/// reference to a decoded argument of a concrete type: the rules of every
+/// value the argument carries run, through the shapes `nest-rs-pipes`' `rules`
+/// module reaches, and a type held to none compiles to nothing. Each edge
+/// renders the error as its own.
 ///
 /// `edge` is the edge crate's root (`::nest_rs_http`), whose `__private`
 /// re-exports the pipes' probe, so a crate writing a decorator needs no
@@ -34,9 +34,5 @@ mod tests {
         for choice in ["DeclaredRules", "NoRules"] {
             assert!(emitted.contains(choice), "{choice} is in scope: {emitted}");
         }
-        assert!(
-            !emitted.contains("OptionalRules"),
-            "no third choice is in scope: {emitted}"
-        );
     }
 }

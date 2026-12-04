@@ -390,7 +390,7 @@ async fn a_body_of_pairs_is_refused_by_the_position_of_the_failing_element() {
     );
     assert!(
         !body.contains("draft"),
-        "the problem quotes the key: {body}"
+        "the problem quotes the pair's element 0: {body}"
     );
     assert_eq!(CHARGED.load(Ordering::SeqCst), before, "the handler ran");
     client

@@ -7,9 +7,9 @@
 //!   is no extractor, so a carrier `#[routes]` cannot read by its spelling (one
 //!   behind an alias) is a compile error rather than a route skipping its rules.
 //! - `Json<T>`, `Query<T>`, `Form<T>`, `Path<T>` and `Header<T>` implement
-//!   `validator::Validate` when `T` does, and answer for a value held to rules
-//!   through an `Option`, a `Result`, a list or a map, so `#[routes]` validates
-//!   the value they carry with no wrapper.
+//!   `validator::Validate` when `T` does, and answer for every value `T`
+//!   carries ([`nest_rs_pipes`] says how), so `#[routes]` validates the value
+//!   they carry with no wrapper.
 //!
 //! Both reject through [`pipe_error`]: an RFC-9457 `application/problem+json`
 //! `400` ([`ProblemDetails`]) carrying the [`PipeError`]'s message as `detail`

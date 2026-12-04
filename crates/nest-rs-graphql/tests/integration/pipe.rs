@@ -2,11 +2,12 @@
 //! the pipe's input on the wire, runs the pipe before the body, and surfaces a
 //! rejection as a GraphQL error. An argument whose type declares rules is
 //! validated there unasked, an optional one when it is given, and so is a
-//! `#[field_resolver]`'s.
+//! `#[field_resolver]`'s, and one async-graphql carries as a `MaybeUndefined`
+//! or a `Json` for the value it holds.
 
 use std::sync::atomic::{AtomicU32, Ordering};
 
-use async_graphql::{InputObject, SimpleObject};
+use async_graphql::{InputObject, MaybeUndefined, SimpleObject};
 use nest_rs_core::module;
 use nest_rs_graphql::{GraphqlModule, operations, resolver};
 use nest_rs_pipes::{ParseArray, Pipe, PipeError, Piped, Trim};
@@ -28,6 +29,15 @@ impl Pipe for Reject {
 struct NameInput {
     #[validate(length(min = 1))]
     name: String,
+}
+
+#[derive(
+    nest_rs_core::__private::serde::Deserialize, nest_rs_core::__private::serde::Serialize, Validate,
+)]
+#[serde(crate = "nest_rs_core::__private::serde")]
+struct Label {
+    #[validate(length(min = 1))]
+    text: String,
 }
 
 #[resolver]
@@ -76,6 +86,27 @@ impl PipeResolver {
     #[public]
     async fn maybe_named(&self, input: Option<NameInput>) -> async_graphql::Result<String> {
         Ok(input.map_or_else(|| "nobody".to_owned(), |input| input.name))
+    }
+
+    /// The same input, possibly undefined: validated when it holds a value.
+    #[query]
+    #[public]
+    async fn undefined_named(
+        &self,
+        input: MaybeUndefined<NameInput>,
+    ) -> async_graphql::Result<String> {
+        Ok(match input {
+            MaybeUndefined::Value(input) => input.name,
+            MaybeUndefined::Null => "null".to_owned(),
+            MaybeUndefined::Undefined => "nobody".to_owned(),
+        })
+    }
+
+    /// A value taken as JSON whose type declares rules.
+    #[query]
+    #[public]
+    async fn labelled(&self, label: async_graphql::Json<Label>) -> async_graphql::Result<String> {
+        Ok(label.0.text)
     }
 }
 
@@ -199,6 +230,62 @@ async fn an_optional_input_is_validated_when_it_is_given() {
         .get("maybeNamed")
         .string();
     assert_eq!(named, "nobody");
+}
+
+#[tokio::test]
+async fn an_input_under_maybe_undefined_is_validated_when_it_holds_a_value() {
+    assert_eq!(
+        first_error("{ undefinedNamed(input: { name: \"\" }) }").await,
+        "validation failed"
+    );
+
+    let app = boot().await;
+    for (query, answer) in [
+        ("{ undefinedNamed }", "nobody"),
+        ("{ undefinedNamed(input: null) }", "null"),
+        ("{ undefinedNamed(input: { name: \"ok\" }) }", "ok"),
+    ] {
+        let answered = crate::graphql_answer(&app, query).await;
+        assert_eq!(answered["data"]["undefinedNamed"], answer, "{answered}");
+    }
+}
+
+#[tokio::test]
+async fn a_json_argument_whose_type_declares_rules_is_refused_before_the_body() {
+    let app = boot().await;
+    let ask = |text: &'static str| {
+        let app = &app;
+        async move {
+            let resp = app
+                .http()
+                .post("/graphql")
+                .body_json(&serde_json::json!({
+                    "query": "query($label: JSON!) { labelled(label: $label) }",
+                    "variables": { "label": { "text": text } },
+                }))
+                .send()
+                .await;
+            resp.assert_status_is_ok();
+            resp.json().await.value().deserialize::<serde_json::Value>()
+        }
+    };
+
+    let refused = ask("").await;
+    let error = &refused["errors"][0];
+    assert_eq!(error["message"], "validation failed", "{refused}");
+    assert_eq!(
+        error["extensions"]["code"],
+        nest_rs_core::code::INVALID_ARGUMENT.as_str(),
+        "{refused}",
+    );
+    assert_eq!(
+        error["extensions"]["errors"],
+        serde_json::json!({ "text": [{ "code": "length" }] }),
+        "{refused}",
+    );
+
+    let kept = ask("ok").await;
+    assert_eq!(kept["data"]["labelled"], "ok", "{kept}");
 }
 
 #[tokio::test]

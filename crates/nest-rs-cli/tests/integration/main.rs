@@ -9,6 +9,7 @@
 )]
 
 mod cli;
+mod docs;
 mod doctor;
 mod generate;
 #[path = "../harness/generated.rs"]

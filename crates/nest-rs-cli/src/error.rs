@@ -57,6 +57,67 @@ pub enum CliError {
     #[error("feature `{name}` not found — create it first with `nestrs g feature {name}`")]
     FeatureNotFound { name: String },
 
+    /// `nestrs docs` in a project on a release line other than this CLI's; on a
+    /// line below this CLI's it names the upgrade guides that print all the same.
+    #[error(
+        "this CLI ships the docs of nest-rs {cli}, and the project is on nest-rs {project} (`{}`): install that line's CLI with `cargo install --locked {} --version '~{project}'`{}",
+        file.display(),
+        env!("CARGO_PKG_NAME"),
+        upgrade_guides_clause(guides)
+    )]
+    DocsOfAnotherLine {
+        cli: String,
+        project: String,
+        file: PathBuf,
+        guides: Vec<String>,
+    },
+
+    /// `nestrs docs` in a project on a line whose CLI was published without the
+    /// command; on a line below this CLI's it names the upgrade guides that
+    /// print all the same.
+    #[error(
+        "this CLI ships the docs of nest-rs {cli}, and the project is on nest-rs {project} (`{}`): no CLI ships that line's docs — `nestrs docs` joined the published CLI after nest-rs {}{}",
+        file.display(),
+        crate::version::FrameworkLine::LAST_WITHOUT_DOCS,
+        upgrade_guides_clause(guides)
+    )]
+    DocsOfALineShippingNone {
+        cli: String,
+        project: String,
+        file: PathBuf,
+        guides: Vec<String>,
+    },
+
+    /// `nestrs docs` in a project whose `nest-rs` requirement names no one line
+    /// and that no lock resolves.
+    #[error(
+        "`{}` pins nest-rs `{pin}`, which names no one release line, and no `Cargo.lock` resolves it to one, so no docs are known to be its own: pin `<major>.<minor>` — this CLI ships the docs of {cli}",
+        manifest.display()
+    )]
+    DocsPinUnreadable {
+        pin: String,
+        cli: String,
+        manifest: PathBuf,
+    },
+
+    /// `nestrs docs` under a workspace root naming no `nest-rs`, whose lockfile
+    /// holds releases of several lines.
+    #[error(
+        "`{}` resolves nest-rs to several release lines ({lines}) and `{}` pins none, so no docs are known to be the workspace's: run `nestrs docs` from a member that pins nest-rs, or name one with `-p` — this CLI ships the docs of {cli}",
+        lock.display(),
+        manifest.display()
+    )]
+    DocsOfSeveralLines {
+        lines: String,
+        cli: String,
+        lock: PathBuf,
+        manifest: PathBuf,
+    },
+
+    /// `nestrs docs <page>` naming a page this CLI's docs do not hold.
+    #[error("the docs of nest-rs {cli} hold no page `{page}` — `nestrs docs` lists them")]
+    DocsPageNotFound { page: String, cli: String },
+
     /// `g entity` adding a second entity to a feature whose lone `entity.rs`
     /// cannot move to `entities/` with certainty: a reference the move would
     /// break, by file and line.
@@ -244,6 +305,41 @@ pub(crate) fn read_if_exists(path: &Path) -> CliResult<Option<String>> {
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
         Err(e) => Err(CliError::file(FileAction::Read, path)(e)),
     }
+}
+
+/// How a refusal by the line goes on where upgrade guides print all the same:
+/// each guide as the command printing it. Empty for none.
+fn upgrade_guides_clause(guides: &[String]) -> String {
+    if guides.is_empty() {
+        return String::new();
+    }
+    let commands: Vec<String> = guides
+        .iter()
+        .map(|guide| format!("`nestrs docs {guide}`"))
+        .collect();
+    format!(
+        "; this CLI's upgrade guides print all the same: {}",
+        commands.join(", ")
+    )
+}
+
+/// Where `content` stopped parsing and why, by line and column as a compiler
+/// says it, without quoting the file.
+pub(crate) fn toml_refusal(content: &str, refused: &toml_edit::TomlError) -> String {
+    let Some(span) = refused.span() else {
+        return format!("it does not parse as TOML: {}", refused.message());
+    };
+    let before = content.get(..span.start).unwrap_or(content);
+    let line = before.matches('\n').count() + 1;
+    let column = before
+        .rsplit('\n')
+        .next()
+        .map_or(0, |last| last.chars().count())
+        + 1;
+    format!(
+        "line {line}, column {column}: it does not parse as TOML: {}",
+        refused.message()
+    )
 }
 
 #[cfg(test)]

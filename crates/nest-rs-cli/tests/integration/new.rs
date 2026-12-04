@@ -84,6 +84,36 @@ fn assert_agents_md_carries_the_conventions(root: &std::path::Path) {
         !claude.contains("## Reserved vocabulary"),
         "CLAUDE.md is the pointer — duplicating the conventions is what drifts:\n{claude}"
     );
+    // Right after the opening paragraph, and true whatever the pin moves to: no
+    // version and no URL path. That it names no page is asked of the resolver,
+    // in `templates::tests`.
+    let paragraphs: Vec<&str> = agents.split("\n\n").collect();
+    assert!(
+        paragraphs[1].starts_with("How this project is laid out"),
+        "{agents}"
+    );
+    let docs = paragraphs[2];
+    assert!(!docs.chars().any(|c| c.is_ascii_digit()), "{docs}");
+    assert!(
+        !docs.contains("nestrs.dev/") && !docs.contains("://"),
+        "{docs}"
+    );
+    assert!(!docs.contains("nestrs info"), "{docs}");
+    let said = docs.split_whitespace().collect::<Vec<_>>().join(" ");
+    assert!(
+        said.contains("a newer CLI still prints its upgrade guides, which the refusal names"),
+        "{docs}"
+    );
+    for command in ["`nestrs docs`", "`nestrs docs <page>`"] {
+        assert!(
+            docs.contains(command),
+            "AGENTS.md must send an agent to {command}, right after its opening paragraph:\n{agents}"
+        );
+        assert!(
+            !claude.contains(command),
+            "CLAUDE.md is the pointer, and imports AGENTS.md's {command}:\n{claude}"
+        );
+    }
     for rule in [
         "## Names — five levels",
         "## Modules — two files, two jobs",

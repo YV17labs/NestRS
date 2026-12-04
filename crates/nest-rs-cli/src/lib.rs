@@ -45,6 +45,7 @@ pub mod error;
 mod column;
 mod commands;
 mod context;
+mod docs;
 mod dotenv;
 mod naming;
 mod port;

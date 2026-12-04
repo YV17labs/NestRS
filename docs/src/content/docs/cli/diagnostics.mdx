@@ -1,13 +1,14 @@
 ---
-title: Doctor, lint and info
-description: "Check the machine with `nestrs doctor`, the code's names with `nestrs lint`, and the CLI itself with `version`, `about`, `info` and `update`."
+title: Doctor, lint, info and docs
+description: "Check the machine with `nestrs doctor` and the code's names with `nestrs lint`, read the docs offline with `nestrs docs`, and the CLI with `info` and `update`."
 sidebar:
   order: 3
 ---
 
-Three commands look rather than write: `nestrs doctor` checks the machine,
-`nestrs lint` checks the names in the code, and `version`, `about`, `info` and
-`update` report on the CLI and the project in front of you.
+These commands look rather than write: `nestrs doctor` checks the machine,
+`nestrs lint` checks the names in the code, `nestrs docs` prints the
+documentation of the release your project builds, and `version`, `about`, `info`
+and `update` report on the CLI and the project in front of you.
 
 ## Doctor
 
@@ -78,6 +79,73 @@ scaffolded `lint` recipe already runs it, and `nestrs run lint` is the front doo
 The demo holds itself to it through the same code: its `lint` recipe runs the tree's
 `nestrs lint` in CI.
 
+## Docs
+
+```bash
+nestrs docs                        # list every page
+nestrs docs fundamentals/modules   # print one
+```
+
+The documentation ships in the CLI: `nestrs docs` prints the pages of the
+release the CLI was cut from, offline, each as the site's MDX source. Read the
+framework there rather than on nestrs.dev, which serves one line per major, at
+its latest minor, where a project pins `<major>.<minor>`; the `AGENTS.md` a
+scaffold writes sends a coding agent to it.
+
+### Naming a page
+
+A page is named by its path on nestrs.dev: `fundamentals/modules` for
+`https://nestrs.dev/fundamentals/modules/`. A link copied from a page works as
+written, and so does the page's URL, with or without `https://`: the query and
+the fragment are dropped, and the bare site names the landing page, `index`.
+A URL under a line's name, `https://nestrs.dev/main/cli/` or
+`https://nestrs.dev/8.x/cli/`, names the same page as `https://nestrs.dev/cli/`,
+printed as the CLI's own release wrote it. A route nestrs.dev has moved prints the page it moved to, so an old link still
+reads. A URL on another host or scheme names no page, and a name no page holds
+is refused, pointing at the list.
+
+### Which release it prints
+
+Inside a project, the command prints only where the project builds the release
+line, `<major>.<minor>`, that the CLI was cut from. It reads `nest-rs` as Cargo
+does: the requirement in the package's `Cargo.toml` — the nearest at or
+above the directory, or the one `-p <path>` names — else in its workspace
+root's, then the release the workspace's `Cargo.lock` resolves it to. The lock
+decides, because a requirement such as `7.1` admits every later 7.x: after a
+`cargo update`, the CLI to use is the lock's line. Before a first build, or once
+the lock no longer admits the requirement, the requirement's own line decides.
+
+Under a workspace root that names no `nest-rs`, its members each pinning their
+own, the root's lock alone is read: one release line there prints, several are
+refused, and before a first build the CLI's own pages print. From a member, or
+with `nestrs docs -p <member>`, that member's requirement is read.
+
+On another line the command refuses with an empty stdout, its error naming the
+CLI to install:
+`cargo install --locked nest-rs-cli --version '~<major>.<minor>'`, then, on a
+line below the CLI's, the [upgrade guides](#upgrade-guides) that print. A project on
+7.0 or earlier is told that no CLI ships its line's docs, since the command
+joined the published CLI after 7.0; 7.x's pages are nestrs.dev's `7.x` line. A
+requirement naming no one line (`>=7.1, <9`) that no lock resolves is refused,
+asking for a `<major>.<minor>` pin. Outside a project, and in one naming `nest-rs` by `path` or `git`, no
+release is read, and the CLI's own pages print.
+
+### Upgrade guides
+
+An upgrade guide, `upgrading` or a page whose path starts `upgrading-`, also
+prints in a project on a line below the CLI's, the one it is written for: its
+first step installs the new CLI before the manifest moves.
+
+```bash
+nestrs docs upgrading   # in a project on the line before the CLI's
+```
+
+Every other page, and the list, are refused there, and the refusal names the
+guides that print. A guide at another path is refused there like any page, the
+queue's [`queue/upgrading`](/queue/upgrading/) among them, though `upgrading`
+links to it: it prints once the project builds the CLI's line. On a line above
+the CLI's, a guide is refused like any page.
+
 ## Version, about, info, and update
 
 ```bash
@@ -101,7 +169,9 @@ nestrs update --force
 front of you: which layout you are standing in, the apps and features it holds,
 the `nest-rs` version its manifests pin, and which app a generator would wire
 into. It reports the root relative to where you ran it, and outside a project it
-says so rather than failing.
+says so rather than failing. Its `Framework` row is the requirement the manifest
+pins, while `nestrs docs` reads the release the lock resolves it to
+([Which release it prints](#which-release-it-prints)).
 
 Contributors inside the monorepo clone install the tree's CLI directly:
 

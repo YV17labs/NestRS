@@ -290,4 +290,40 @@ mod tests {
             literal.join("\n"),
         );
     }
+
+    /// The words of `text` that `nestrs docs <word>` prints a page for: a page's
+    /// slug, or a route the site's redirects lead from.
+    fn pages_named(text: &str) -> Vec<&str> {
+        text.split(|c: char| !(c.is_ascii_alphanumeric() || c == '-' || c == '/'))
+            .map(|word| word.trim_matches('/'))
+            .filter(|word| !word.is_empty())
+            .filter(|word| {
+                crate::docs::page(crate::docs::slug_of(word))
+                    .expect("the redirect table this CLI was built with parses")
+                    .is_some()
+            })
+            .collect()
+    }
+
+    /// A release cut renames pages and the redirect table is edited after it, so
+    /// the paragraph sending an agent to `nestrs docs` names neither a page nor
+    /// a moved route.
+    #[test]
+    fn the_agents_intro_names_no_page_nestrs_docs_prints() {
+        // Finding nothing reads exactly like finding nothing wrong.
+        assert_eq!(
+            pages_named("`throttler`, /cli/, `upgrading`"),
+            ["throttler", "cli", "upgrading"]
+        );
+
+        let docs = super::shared::AGENTS_INTRO
+            .split("\n\n")
+            .find(|paragraph| paragraph.contains("`nestrs docs <page>`"))
+            .expect("the paragraph sending an agent to `nestrs docs`");
+        let named = pages_named(docs);
+        assert!(
+            named.is_empty(),
+            "names {named:?}, which `nestrs docs` prints:\n{docs}"
+        );
+    }
 }

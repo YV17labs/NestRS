@@ -21,7 +21,8 @@ only the traps a session hits before it thinks to look.
 
 No script checks a page against the code: the author does, before it ships,
 with `STYLE.md` § F as the list of what has shipped wrong. A few tests read a
-fact off a page — the Redis ACL lines, and the tutorial, whose every page
+fact off a page — the Redis ACL lines, the pages `nestrs docs`' tests print,
+and the tutorial, whose every page
 editing `blog` is replayed by `nest-rs-cli`'s e2e suite: each
 `nestrs new` or `nestrs g` line of a `bash` block runs, and each `rust` block
 titled with a bare path is the whole file — written when the block marks the
@@ -31,6 +32,17 @@ excerpt there takes a title with words in it.
 that starts reading a page adds it there.
 The code wins a disagreement, and the page is fixed in the same commit as the
 code it follows.
+
+Every file under `docs/src/content/docs` is compiled into the `nestrs` binary
+and packed in its crate, through the `crates/nest-rs-cli/docs` link, so an
+asset is kept outside that folder; a page of `nestrs docs` is an `.md` or
+`.mdx` file whose path is lowercase ASCII letters, digits and `-`, named by that
+path. A page whose slug is `upgrading` or starts `upgrading-` is an upgrade
+guide, which `nestrs docs` prints in a project on an earlier line: it says
+which line each thing it shows belongs to, before and after, no other page takes
+that prefix, and the page a cut renames for its number keeps it. A guide at
+another path (`queue/upgrading`) is refused there like any page, though
+`upgrading` links to it.
 
 - **A capability's `## Install` and its crate README spell
   `cargo add nest-rs --features <x>`**; every unit of work, span target and
@@ -50,7 +62,12 @@ A page documents the line of the branch it is committed on
 (`decisions/docs-line-per-branch.md`): unreleased work is written on `main` and
 reaches the bare URL when a release branch holds it, and a correction to a
 released page is made on its `release/<major>.x` and reaches `main` by
-`git cherry-pick -x` (`manifests-ci.md`, *Release*). A page writes a link
+`git cherry-pick -x` (`manifests-ci.md`, *Release*). That push reaches
+nestrs.dev at once, but where the line's `nest-rs-cli` ships `nestrs docs` it
+compiles the page in (`decisions/docs-ship-in-the-cli.md`) and prints the old
+text until a patch ships it: a page correction on such a `release/<major>.x`
+is a fix of that line like any other, and the report proposes the patch to the
+owner, who tags it. A page writes a link
 root-absolute with no line's name in it, and never links another line; the
 banner, the select and the canonical link are the site's (`docs/src/lines.mjs`),
 never a page's.
@@ -82,13 +99,12 @@ the same upgrade, and `npm ls parse5` shows the copies.
   config or a new frontmatter field passes a URL of its own through `withBase`,
   once, and a prop it receives through untouched. The build stops on a URL
   naming no file it serves, a URL being read as the path a browser asks for
-  (`pathUnder`); `rehypeBase`'s doc comment lists what is not read. A page
-  that moved is an entry of `docs/src/redirects.mjs`, never a refresh written
-  in a page.
+  (`pathUnder`); `rehypeBase`'s doc comment lists what is not read.
 - **`npm run build` is the docs' one check**, `Docs / build` on every change
   touching `docs/**`: it runs the site's unit tests first, which import parse5
   and Astro's Markdown processor and so run after `npm ci`, and
-  `starlight-links-validator` fails it on a dead internal link or anchor.
+  `starlight-links-validator` fails it on a dead internal link or anchor and
+  `docs/src/content.config.ts` on a page it would not serve at its file's path.
   `Docs / build` builds every documented line, builds the tree under test once
   more under its line's path while that line is served at `/`, and checks the
   joined site. `Docs / deploy` runs on a push to `main` or `release/<major>.x`,
@@ -101,3 +117,7 @@ the same upgrade, and `npm ls parse5` shows the copies.
 - **`docs/src/lines.mjs` imports Node alone**: the Docs job loads it before
   `npm ci`. A check reading a built page goes in a module importing
   `base.mjs`'s parser (`faults.mjs`, `brand.mjs`).
+- A route that moved gets an entry in `docs/src/redirects.json`, never a
+  refresh written in a page; `nest-rs-cli` compiles it in (`Framework` runs on
+  it): the build refuses two files at one route, a page at a redirected route,
+  and an entry that is not route to route (`decisions/docs-page-is-its-path.md`).

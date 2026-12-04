@@ -164,3 +164,29 @@ built from its own branch (`docs-line-per-branch.md`), so `docs.yml` deploys
 from each of those branches, no longer from `main` alone as the 2026-10-08
 entry recorded; its header says what starts a deploy. The refusal of two docs
 workflows holds: one workflow builds every line and deploys the joined site.
+
+## 2026-12-03 — the CLI compiles every page in, and Framework still runs on the pages a check names
+
+`nestrs docs` embeds `docs/src/content/docs` (`docs-ship-in-the-cli.md`). Its
+first build put the whole folder in `Framework`'s paths, which the 2026-10-08
+entry refused, and it was withdrawn: the pages the CLI's tests and `just lint`
+name joined the list, with `docs/src/redirects.json`, which the CLI compiles in
+too.
+
+**Refused:**
+
+- **The folder glob**: a whole `Framework` run — lint, clippy, every suite on
+  three services — per page edit, for two invariants.
+- **A `cargo test -p nest-rs-cli` step in `Docs`**: it compiles the CLI's
+  dev-dependencies, sea-orm among them, on a Node job.
+- **A test iterating the folder, kept without its paths**: its red would land on
+  the next unrelated change. A test needing a page absent asks at a name no page
+  can take, one holding `_` — but for
+  `the_agents_intro_names_no_page_nestrs_docs_prints`, which asks at every plain
+  word of the scaffold's `AGENTS.md` paragraph on `nestrs docs`, so a page added
+  at one of them turns the next unrelated change red.
+
+**No longer held by a Rust check at the page edit**: two files sharing one
+route, which the site's build alone refuses (`docs-page-is-its-path.md`), and a
+title the CLI's reader cannot follow, which `nestrs docs` lists by its slug
+alone. Holding either there takes the glob, the owner's to reverse.

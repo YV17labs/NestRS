@@ -1,0 +1,429 @@
+//! The documentation this CLI ships: the site's pages, as its release wrote them.
+
+use std::borrow::Cow;
+use std::collections::BTreeMap;
+
+use crate::error::{CliError, CliResult};
+
+/// The site's pages. `docs/` beside the manifest is a link to them in the
+/// repository, and the pages themselves in the published package. Every file of
+/// the folder is compiled in; [`slug`] says which are pages.
+#[derive(rust_embed::RustEmbed)]
+#[folder = "docs/"]
+struct Docs;
+
+/// Starlight's not-found page: a page of the site, not of the documentation.
+const NOT_FOUND: &str = "404";
+
+/// The slug every upgrade guide starts with: `upgrading` alone, or followed by
+/// `-` and a name (`upgrading-unreleased`).
+const UPGRADE_GUIDE_PREFIX: &str = "upgrading";
+
+/// The site's redirects, old route to live route: `docs-redirects.json` beside
+/// the manifest links `docs/src/redirects.json`, whose build holds each side to
+/// a route's shape, refuses a page at a redirected route and a redirect to a
+/// route nothing stands at. A chain that loops passes it, and names no page here.
+const REDIRECTS: &str = include_str!("../docs-redirects.json");
+
+/// One page: the slug it is named by, and its source as the site holds it.
+pub(crate) struct Page {
+    pub slug: String,
+    pub source: Cow<'static, [u8]>,
+}
+
+/// A page's slug: its file's path without its `.mdx` or `.md` extension, nor a
+/// trailing `/index`. `None` for a file that is no page: the site serves a page
+/// at its file's path because each segment of that path is lowercase ASCII
+/// letters, digits and `-`, so a file named otherwise is an asset, one the
+/// site's loader skips (a name led by `_` or `.`), or one whose build
+/// `docs/src/content.config.ts` refuses.
+fn slug(file: &str) -> Option<&str> {
+    let stem = file
+        .strip_suffix(".mdx")
+        .or_else(|| file.strip_suffix(".md"))?;
+    let named = |segment: &str| {
+        !segment.is_empty()
+            && segment
+                .bytes()
+                .all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit() || byte == b'-')
+    };
+    if !stem.split('/').all(named) {
+        return None;
+    }
+    Some(stem.strip_suffix("/index").unwrap_or(stem))
+}
+
+/// Every page, sorted by slug.
+pub(crate) fn pages() -> Vec<Page> {
+    let mut pages: Vec<Page> = Docs::iter()
+        .filter_map(|file| {
+            let slug = slug(&file).filter(|slug| *slug != NOT_FOUND)?;
+            Docs::get(&file).map(|embedded| Page {
+                slug: slug.to_owned(),
+                source: embedded.data,
+            })
+        })
+        .collect();
+    pages.sort_by(|a, b| a.slug.cmp(&b.slug));
+    pages
+}
+
+/// The page this CLI holds under `slug`.
+fn held(slug: &str) -> Option<Page> {
+    pages().into_iter().find(|page| page.slug == slug)
+}
+
+/// A redirect table as slugs, each side read as a link names it.
+fn redirects_of(table: &str) -> CliResult<BTreeMap<String, String>> {
+    let routes: BTreeMap<String, String> = serde_json::from_str(table).map_err(|error| {
+        CliError::Anyhow(anyhow::anyhow!(
+            "the redirect table this CLI was built with does not parse: line {}, column {}",
+            error.line(),
+            error.column()
+        ))
+    })?;
+    Ok(routes
+        .iter()
+        .map(|(from, to)| (slug_of(from).to_owned(), slug_of(to).to_owned()))
+        .collect())
+}
+
+/// Where the site sends `slug`: the end of its chain of redirects, followed as
+/// a browser follows it. None for a slug no redirect names, and for a chain
+/// that never ends.
+fn destination<'a>(redirects: &'a BTreeMap<String, String>, slug: &str) -> Option<&'a str> {
+    let mut at = redirects.get(slug)?;
+    for _ in 1..redirects.len() {
+        match redirects.get(at) {
+            Some(next) => at = next,
+            None => break,
+        }
+    }
+    (!redirects.contains_key(at)).then_some(at.as_str())
+}
+
+/// The page `slug` names: its own, else the one the site redirects that route
+/// to.
+pub(crate) fn page(slug: &str) -> CliResult<Option<Page>> {
+    page_by(REDIRECTS, slug)
+}
+
+/// The page `slug` names under the redirect table `table`, read only when
+/// `slug` names no page.
+pub(crate) fn page_by(table: &str, slug: &str) -> CliResult<Option<Page>> {
+    if let Some(page) = held(slug) {
+        return Ok(Some(page));
+    }
+    let redirects = redirects_of(table)?;
+    Ok(destination(&redirects, slug).and_then(held))
+}
+
+/// Whether `slug` names an upgrade guide, the one kind of page written for a
+/// project on an earlier line than its own: `upgrading`, or `upgrading-<name>`.
+pub(crate) fn is_upgrade_guide(slug: &str) -> bool {
+    slug.strip_prefix(UPGRADE_GUIDE_PREFIX)
+        .is_some_and(|rest| rest.is_empty() || rest.starts_with('-'))
+}
+
+/// The upgrade guides this CLI holds, by slug, sorted.
+pub(crate) fn upgrade_guides() -> Vec<String> {
+    pages()
+        .into_iter()
+        .map(|page| page.slug)
+        .filter(|slug| is_upgrade_guide(slug))
+        .collect()
+}
+
+/// What follows the site's own URL in a link written whole, with its scheme or
+/// without: its path, when a `/` or nothing follows the host.
+fn on_site(link: &str) -> Option<&str> {
+    let site = env!("CARGO_PKG_HOMEPAGE").trim_end_matches('/');
+    let host = site.split_once("://").map_or(site, |(_, host)| host);
+    let rest = link
+        .strip_prefix(site)
+        .or_else(|| link.strip_prefix(host))?;
+    (rest.is_empty() || rest.starts_with('/')).then_some(rest)
+}
+
+/// Whether `segment` names a line the site serves under its name, as
+/// `docs/src/lines.mjs` reads one: `main`, or `<major>.x`.
+fn is_line(segment: &str) -> bool {
+    segment == "main"
+        || segment.strip_suffix(".x").is_some_and(|major| {
+            !major.is_empty()
+                && major.bytes().all(|byte| byte.is_ascii_digit())
+                && (major == "0" || !major.starts_with('0'))
+        })
+}
+
+/// The slug a link names: its query and fragment dropped (RFC 3986 section 3,
+/// from the first `?` or `#`), the site's own URL, with its scheme or without,
+/// dropped, its slashes trimmed, a leading line's name dropped (the page is
+/// this CLI's line's), the root `index`.
+pub(crate) fn slug_of(link: &str) -> &str {
+    let path = link.split(['?', '#']).next().unwrap_or_default();
+    let path = on_site(path).unwrap_or(path).trim_matches('/');
+    let (first, rest) = path.split_once('/').unwrap_or((path, ""));
+    match if is_line(first) { rest } else { path } {
+        "" => "index",
+        slug => slug,
+    }
+}
+
+/// The `title:` of a page's frontmatter, one pair of surrounding quotes
+/// removed; none for a block scalar.
+pub(crate) fn title(source: &[u8]) -> Option<&str> {
+    let text = std::str::from_utf8(source).ok()?;
+    let mut lines = text.lines();
+    if lines.next()? != "---" {
+        return None;
+    }
+    let value = lines
+        .take_while(|line| *line != "---")
+        .find_map(|line| line.strip_prefix("title:"))?
+        .trim();
+    // A block scalar's text sits on the lines below its indicator, which this
+    // reader does not follow.
+    if value.starts_with(['|', '>']) {
+        return None;
+    }
+    let unquoted = ['"', '\'']
+        .into_iter()
+        .find_map(|quote| {
+            value
+                .strip_prefix(quote)
+                .and_then(|inner| inner.strip_suffix(quote))
+        })
+        .unwrap_or(value);
+    (!unquoted.is_empty()).then_some(unquoted)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_site_s_not_found_page_is_no_page() {
+        assert!(Docs::iter().any(|file| slug(&file) == Some(NOT_FOUND)));
+        assert!(held(NOT_FOUND).is_none());
+        assert!(pages().iter().all(|page| page.slug != NOT_FOUND));
+    }
+
+    fn table(entries: &[(&str, &str)]) -> BTreeMap<String, String> {
+        entries
+            .iter()
+            .map(|(from, to)| ((*from).to_owned(), (*to).to_owned()))
+            .collect()
+    }
+
+    #[test]
+    fn a_moved_route_leads_where_its_redirects_end() {
+        let redirects = table(&[
+            ("a", "b"),
+            ("b", "c"),
+            ("x", "y"),
+            ("loop", "back"),
+            ("back", "loop"),
+            ("self", "self"),
+        ]);
+
+        assert_eq!(destination(&redirects, "x"), Some("y"));
+        assert_eq!(destination(&redirects, "a"), Some("c"));
+        assert_eq!(destination(&redirects, "b"), Some("c"));
+        assert_eq!(destination(&redirects, "c"), None);
+        assert_eq!(destination(&redirects, "loop"), None);
+        assert_eq!(destination(&redirects, "self"), None);
+    }
+
+    #[test]
+    fn a_chain_as_long_as_the_table_is_followed_to_its_end() {
+        let redirects = table(&[("a", "b"), ("b", "c"), ("c", "d")]);
+
+        assert_eq!(destination(&redirects, "a"), Some("d"));
+    }
+
+    #[test]
+    fn a_redirect_table_reads_each_route_as_a_link_names_it() {
+        assert_eq!(
+            redirects_of(r#"{"/old/": "/new/", "/a/b/": "/c/d/", "/gone/": "/"}"#).unwrap(),
+            table(&[("old", "new"), ("a/b", "c/d"), ("gone", "index")])
+        );
+    }
+
+    #[test]
+    fn a_redirect_table_that_does_not_parse_is_refused_by_where_it_stops() {
+        let error = redirects_of("{\n  \"/old/\": [\"marked-value\"]\n}").unwrap_err();
+        let chain = crate::error::chain(&error);
+
+        assert!(
+            chain.starts_with(
+                "the redirect table this CLI was built with does not parse: line 2, column "
+            ),
+            "{chain}"
+        );
+        assert!(!chain.contains("marked-value"), "{chain}");
+        assert!(!chain.contains("/old/"), "{chain}");
+    }
+
+    #[test]
+    fn an_upgrade_guide_is_named_upgrading_or_upgrading_dash() {
+        for slug in ["upgrading", "upgrading-unreleased", "upgrading-8"] {
+            assert!(is_upgrade_guide(slug), "{slug}");
+        }
+        for slug in [
+            "upgradings",
+            "upgrading/7-1",
+            "cli/upgrading",
+            "upgrade",
+            "whats-new",
+            "semver",
+            "",
+        ] {
+            assert!(!is_upgrade_guide(slug), "{slug}");
+        }
+    }
+
+    #[test]
+    fn a_link_names_its_page() {
+        assert_eq!(slug_of("/fundamentals/modules/#x"), "fundamentals/modules");
+        assert_eq!(slug_of("fundamentals/modules/"), "fundamentals/modules");
+        assert_eq!(slug_of("fundamentals/modules"), "fundamentals/modules");
+        assert_eq!(slug_of("/"), "index");
+        assert_eq!(slug_of(""), "index");
+        assert_eq!(slug_of("#top"), "index");
+        assert_eq!(slug("cli/index.mdx"), Some("cli"));
+        assert_eq!(slug("index.mdx"), Some("index"));
+        assert_eq!(slug("404.md"), Some(NOT_FOUND));
+    }
+
+    #[test]
+    fn a_file_named_off_a_page_s_path_has_no_slug() {
+        assert_eq!(slug("fundamentals/lifecycle.png"), None);
+        assert_eq!(slug("fundamentals/_snippet.mdx"), None);
+        assert_eq!(slug("_draft.md"), None);
+        assert_eq!(slug("fundamentals/modules"), None);
+        assert_eq!(
+            slug("fundamentals/modules.mdx"),
+            Some("fundamentals/modules")
+        );
+        for file in [
+            ".hidden.mdx",
+            ".drafts/page.mdx",
+            "_partials/page.mdx",
+            "upgrading-no_page.mdx",
+            "no_page/index.mdx",
+            "upgrading/7.1.mdx",
+            "Guides/intro.mdx",
+            "guides/my page.mdx",
+            "guides/caching.markdown",
+            "guides//page.mdx",
+            ".md",
+        ] {
+            assert_eq!(slug(file), None, "{file}");
+        }
+        assert_eq!(slug("upgrading/7-1.mdx"), Some("upgrading/7-1"));
+        assert_eq!(slug("guides/index.md"), Some("guides"));
+    }
+
+    #[test]
+    fn a_link_written_as_the_site_s_url_names_its_page() {
+        let site = env!("CARGO_PKG_HOMEPAGE");
+        assert_eq!(
+            slug_of(&format!("{site}/configuration/env-cascade/")),
+            "configuration/env-cascade"
+        );
+        assert_eq!(slug_of(&format!("{site}/cli/#commands")), "cli");
+        assert_eq!(slug_of(site), "index");
+        assert_eq!(slug_of(&format!("{site}/")), "index");
+        assert_eq!(
+            slug_of(&format!("{site}.example/cli/")),
+            format!("{site}.example/cli")
+        );
+    }
+
+    #[test]
+    fn a_link_written_as_the_site_s_host_names_its_page() {
+        let site = env!("CARGO_PKG_HOMEPAGE");
+        let host = site.split_once("://").unwrap().1.trim_end_matches('/');
+        assert_eq!(
+            slug_of(&format!("{host}/fundamentals/modules/")),
+            "fundamentals/modules"
+        );
+        assert_eq!(slug_of(&format!("{host}/cli/#commands")), "cli");
+        assert_eq!(slug_of(host), "index");
+        assert_eq!(slug_of(&format!("{host}/")), "index");
+        assert_eq!(
+            slug_of(&format!("{host}.example/cli/")),
+            format!("{host}.example/cli")
+        );
+        assert_eq!(
+            slug_of(&format!("http://{host}/cli/")),
+            format!("http://{host}/cli")
+        );
+    }
+
+    #[test]
+    fn a_link_under_a_line_s_name_names_its_page() {
+        let site = env!("CARGO_PKG_HOMEPAGE");
+        assert_eq!(
+            slug_of(&format!("{site}/main/cli/diagnostics/#docs")),
+            "cli/diagnostics"
+        );
+        assert_eq!(
+            slug_of(&format!("{site}/8.x/fundamentals/modules/")),
+            "fundamentals/modules"
+        );
+        assert_eq!(slug_of("/0.x/cli/"), "cli");
+        assert_eq!(slug_of("/main/"), "index");
+        assert_eq!(slug_of(&format!("{site}/12.x")), "index");
+        for kept in [
+            "/08.x/cli/",
+            "/.x/cli/",
+            "/x8.x/cli/",
+            "/mains/cli/",
+            "/cli/main/",
+        ] {
+            assert_eq!(slug_of(kept), kept.trim_matches('/'), "{kept}");
+        }
+    }
+
+    #[test]
+    fn a_link_s_query_is_dropped_with_its_fragment() {
+        let site = env!("CARGO_PKG_HOMEPAGE");
+        let host = site.split_once("://").unwrap().1.trim_end_matches('/');
+        assert_eq!(slug_of("/cli/?x=1#commands"), "cli");
+        assert_eq!(slug_of("cli?x"), "cli");
+        assert_eq!(slug_of("/cli/#a?b"), "cli");
+        assert_eq!(slug_of("?x"), "index");
+        assert_eq!(
+            slug_of(&format!("{site}/cli/?utm_source=newsletter")),
+            "cli"
+        );
+        assert_eq!(slug_of(&format!("{site}?x=1")), "index");
+        assert_eq!(
+            slug_of(&format!("{host}/fundamentals/modules/?x=1#y")),
+            "fundamentals/modules"
+        );
+        assert_eq!(
+            slug_of(&format!("{site}.example/cli/?x")),
+            format!("{site}.example/cli")
+        );
+    }
+
+    #[test]
+    fn a_title_is_read_off_the_frontmatter() {
+        assert_eq!(title(b"---\ntitle: Plain\n---\n"), Some("Plain"));
+        assert_eq!(title(b"---\ntitle: \"Double\"\n---\n"), Some("Double"));
+        assert_eq!(title(b"---\ntitle: 'Single'\n---\n"), Some("Single"));
+        assert_eq!(
+            title(b"---\nhero:\n  title: Nested\ntitle: Top\n---\n"),
+            Some("Top")
+        );
+        assert_eq!(title(b"---\nhero:\n  title: Nested\n---\n"), None);
+        assert_eq!(title(b"---\ndescription: x\n---\ntitle: Body\n"), None);
+        assert_eq!(title(b"title: No frontmatter\n"), None);
+        assert_eq!(title(b"---\ntitle: \n---\n"), None);
+        assert_eq!(title(b"---\ntitle: >-\n  Folded\n---\n"), None);
+        assert_eq!(title(b"---\ntitle: |\n  Literal\n---\n"), None);
+    }
+}

@@ -1,0 +1,7 @@
+{
+  "/coming-from-nestjs/observe/": "/opentelemetry/",
+  "/fundamentals/extending/": "/extending/",
+  "/graphql/dataloader/": "/database/dataloaders/",
+  "/security/authorization/per-transport-bridges/": "/security/authorization/endpoint-guards/",
+  "/throttler/": "/rate-limiting/"
+}

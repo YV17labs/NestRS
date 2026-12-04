@@ -72,6 +72,7 @@ resolver — carries across intact.
 | `Test.createTestingModule(...)` | `TestApp` booting the real `ApiModule` |
 | `NestFactory.createApplicationContext(...)`, then `app.close()` | `App::builder()…build()`, `init()`, then `close()` ([running without serving](/fundamentals/app-state/#running-without-serving)) |
 | `nest g resource users` | `nestrs g resource users` |
+| `@nestjs/skills` | the `AGENTS.md` `nestrs new` writes, which sends a coding agent to [`nestrs docs`](/cli/diagnostics/#docs): the docs of the release the app builds, offline |
 | Runtime DI resolution | access graph checked at boot, with a named error |
 
 The rows are close, but four of them carry a design change worth reading in

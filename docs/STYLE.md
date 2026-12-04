@@ -229,7 +229,7 @@ wrong, each filed by a reader following a page verbatim — check them on sight:
   OpenTelemetry specification's `OTEL_*`, which belong to the ecosystem.
 
 Internal links and their anchors are the build's: `starlight-links-validator` fails it on one that
-does not resolve, and a route that moved gets a `src/redirects.mjs` entry. The Docs job fails when
+does not resolve, and a route that moved gets a `src/redirects.json` entry. The Docs job fails when
 a page a released line serves is neither served nor redirected by the next line.
 
 ## G. Section tiers — Basics above All options

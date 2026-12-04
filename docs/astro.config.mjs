@@ -5,9 +5,9 @@ import starlightLlmsTxt from 'starlight-llms-txt';
 import starlightLinksValidator from 'starlight-links-validator';
 import mermaid from 'astro-mermaid';
 import rehypeExternalLinks from 'rehype-external-links';
-import { REDIRECTS } from './src/redirects.mjs';
+import REDIRECTS from './src/redirects.json' with { type: 'json' };
 import { linksUnderBase, redirectsUnder, rehypeBase, withBase } from './src/base.mjs';
-import { LINES, branchOf } from './src/lines.mjs';
+import { LINES, branchOf, underLine } from './src/lines.mjs';
 import { lineOnEveryPage } from './src/faults.mjs';
 import { DEFAULT_DESCRIPTION, homeOfItsBuild, llmsDetails, socialImage } from './src/brand.mjs';
 
@@ -112,6 +112,23 @@ const codeThemes = [
     attribute: '#d64a34', // --nestrs-accent
   }),
 ];
+
+// `nestrs docs` compiles this table in and follows it as a browser does, so
+// each side is written as content.config.ts shapes a page's route; a
+// destination no file stands at stops the build in `linksUnderBase`.
+const ROUTE = /^\/(?:[a-z0-9-]+\/)*$/;
+for (const [from, to] of Object.entries(REDIRECTS)) {
+  if (!ROUTE.test(from) || typeof to !== 'string' || !ROUTE.test(to)) {
+    throw new Error(
+      `src/redirects.json: \`${from}\` to ${JSON.stringify(to)} is not a redirect between two routes of the site, each written \`/like/this/\` in lowercase ASCII letters, digits and \`-\` — \`nestrs docs\` follows this table offline`,
+    );
+  }
+  if (underLine(from) || underLine(to)) {
+    throw new Error(
+      `src/redirects.json: \`${from}\` to \`${to}\` names a route under a line's name, where the site serves that line and \`nestrs docs\` reads the line's own page — a redirect is written as its own line serves it, with no line's name`,
+    );
+  }
+}
 
 export default defineConfig({
   site,

@@ -91,7 +91,7 @@ const opens = (element) => wordsOf(attributeOf(element, 'rel')).some((word) => w
  *   (`style`, `<style>`, an SVG presentation attribute such as `fill="url(/p.svg#g)"`), a refresh pragma's `content`
  *   and a value a script reads (`value`, `data-*`, a `<script>`'s body): in an `.mdx` page, an expression calling
  *   `withBase(import.meta.env.BASE_URL, '/x.png')`, imported from this file. A page that moved is an entry of
- *   `redirects.mjs`, never a pragma;
+ *   `redirects.json`, never a pragma;
  * - a file that is not a page, a stylesheet under `_astro/` included (`pagesIn` reads pages alone): a stylesheet's
  *   `url()` is Vite's, which its *Public Base Path* says it puts under the base, and no build checks it.
  */

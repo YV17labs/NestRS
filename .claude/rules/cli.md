@@ -15,6 +15,21 @@ The command surface is in `nestrs --help`. Two boundaries are decisions:
   belongs to `about`, and the converse to `info` — which keeps the two from
   becoming one command with a flag.
 
+## `docs` — the pages of its own release
+
+`docs` prints the pages its release shipped, only where the project builds the
+CLI's `<major>.<minor>`: the line the workspace's `Cargo.lock` resolves
+the `nest-rs` requirement to when the requirement admits it, the requirement's
+own otherwise, an upgrade guide printing on a line below it too
+(`decisions/docs-ship-in-the-cli.md`). `crates/nest-rs-cli/docs` and
+`docs-redirects.json` are links into `docs/src/`, never copies, held by review:
+`just lint`'s package listing holds only that the pages ship in the package,
+and the integration suite reads a copy as it reads a link. The workspace root is found
+as Cargo finds it, mirrored by hand because the command opens no socket, and
+held against `cargo locate-project --workspace` by
+`the_lock_read_is_the_one_at_the_root_cargo_finds`. A test of the CLI names the
+pages it reads and never reads them all (`manifests-ci.md`, *CI*).
+
 ## One starter — locked, do not reopen
 
 **`nestrs new` has no template flag.** Every layout writes the same `hello`

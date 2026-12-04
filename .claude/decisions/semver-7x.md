@@ -216,3 +216,16 @@ after the current major ships, its end date written when it does.
 **Refused:** keeping the six months as a floor. A fix that needs a major — a
 public dependency's next major carrying a security fix, among them — would wait
 on a date rather than on its readiness.
+
+## 2026-12-04 — one line is supported, the current major's
+
+The owner's decision, while 7.0's first security patch is prepared: the latest
+minor of the current major is the one supported line, security fixes included,
+and 6.1 receives none from today, where the entry of 2026-11-18 gave the previous
+major three months of them. `SECURITY.md`'s table says it, and the changelog's
+`[Unreleased]` withdraws what the 7.0.0 notes promised.
+
+**Refused:** porting each security fix to 6.1 until 2027-02-18. 6.1's code differs
+from 7's where the fixes land, so each port is a second design, reviewed and
+released twice. When the next major ships, the table drops 7.x that day; keeping
+it longer is a decision taken then.

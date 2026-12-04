@@ -16,6 +16,9 @@ fn bucket(subject: &str) -> String {
     format!("nestrs:throttler:buckets:{subject}")
 }
 
+/// The key the suite's apps count under — a fixture, never a secret.
+const PSEUDONYM_KEY: &str = "nest-rs-redis e2e throttler pseudonym key";
+
 #[tokio::test]
 async fn a_hit_counts_in_the_bucket_named_for_its_subject() {
     let limit = Throttle::new(5, Duration::from_secs(30));
@@ -161,10 +164,8 @@ mod module {
         Throttle, ThrottlerConfig, ThrottlerGuard, ThrottlerModule, ThrottlerSetup, ThrottlerStore,
     };
 
+    use super::PSEUDONYM_KEY;
     use crate::{redis_config, unique_key};
-
-    /// The key the suite's apps count under — a fixture, never a secret.
-    const PSEUDONYM_KEY: &str = "nest-rs-redis e2e throttler pseudonym key";
 
     /// A limit no default could produce, so the assertion below can only pass by
     /// way of this call.
@@ -278,6 +279,126 @@ mod module {
                 nest_rs_throttler::HIT_TIMEOUT
             )
         );
+    }
+}
+
+/// Two instances of one app on the suite's Valkey, each serving the same throttled gateway:
+/// each numbers its connections from 0, one pseudonym key and one store count for both, so
+/// only the guard's boot id tells their connections apart.
+mod replicas {
+    use std::time::{Duration, Instant};
+
+    use nest_rs_core::module;
+    use nest_rs_redis::RedisThrottlerModule;
+    use nest_rs_testing::TestApp;
+    use nest_rs_testing::ws::WsApp;
+    use nest_rs_throttler::{
+        Throttle, ThrottlerConfig, ThrottlerGuard, ThrottlerModule, ThrottlerSetup,
+    };
+    use nest_rs_ws::{WsClient, WsModule, gateway, messages};
+    use serde_json::Value;
+
+    use super::PSEUDONYM_KEY;
+
+    const PATH: &str = "/ws/replicated";
+
+    /// One message per window on each connection: the window outlasts the test, and ends
+    /// each bucket it leaves in Valkey.
+    const ONE_PER_WINDOW: Throttle = Throttle::per_minute(1);
+
+    #[gateway(path = "/ws/replicated")]
+    struct ReplicatedGateway;
+
+    #[messages]
+    impl ReplicatedGateway {
+        /// Answers the number its instance gave the connection.
+        #[subscribe_message("tick")]
+        #[use_guards(ThrottlerGuard)]
+        #[public]
+        #[meta(ONE_PER_WINDOW)]
+        async fn tick(&self, client: &WsClient) -> String {
+            client.id().to_string()
+        }
+    }
+
+    /// A default no test reaches, under the key every instance shares.
+    fn policy() -> ThrottlerSetup {
+        ThrottlerModule::for_root(ThrottlerConfig {
+            limit: 1_000,
+            window: Duration::from_secs(60),
+            pseudonym_key: Some(PSEUDONYM_KEY.into()),
+        })
+    }
+
+    #[module(
+        imports = [RedisThrottlerModule, policy(), WsModule],
+        providers = [ReplicatedGateway],
+    )]
+    struct ReplicaModule;
+
+    /// One instance, on the framework's default budget: a hit a stalled runner cut would
+    /// be refused fail closed, which says nothing of whose bucket counted it.
+    async fn instance() -> WsApp {
+        TestApp::builder()
+            .provide(crate::at_default_budget(crate::redis_config()))
+            .module::<ReplicaModule>()
+            .build_ws()
+            .await
+            .expect("an instance boots on the suite's Valkey")
+    }
+
+    #[tokio::test]
+    async fn a_connection_s_bucket_is_its_own_on_each_instance_sharing_the_store_and_after_a_restart()
+     {
+        let (first, second) = (instance().await, instance().await);
+        let mut on_first = first.socket(PATH).connect().await;
+        let mut on_second = second.socket(PATH).connect().await;
+
+        on_first.send("tick", Value::Null).await;
+        let admitted = on_first.next_envelope().await;
+        let number = admitted["data"].clone();
+        assert!(
+            number.is_string(),
+            "the first message is admitted: {admitted}"
+        );
+
+        on_second.send("tick", Value::Null).await;
+        let beside = on_second.next_envelope().await;
+        assert_eq!(
+            beside["data"], number,
+            "the second instance numbered its first connection alike, and counts it in a \
+             bucket of its own: {beside}",
+        );
+
+        on_first.send("tick", Value::Null).await;
+        let refused = on_first.next_envelope().await;
+        assert_eq!(
+            refused["data"]["code"],
+            nest_rs_core::code::RATE_LIMITED.as_str(),
+            "the store counts: the first instance's connection is past its one message: {refused}",
+        );
+        let refused_at = Instant::now();
+
+        drop(on_first);
+        first.close().await;
+        let restarted = instance().await;
+        let mut on_restarted = restarted.socket(PATH).connect().await;
+        on_restarted.send("tick", Value::Null).await;
+        let after = on_restarted.next_envelope().await;
+        assert_eq!(
+            after["data"], number,
+            "the restarted instance numbers from the same start, and inherits no bucket: {after}",
+        );
+        // Past the window the stopped instance's bucket is gone, and the admission above
+        // would say nothing: the bound is that other outcome's own duration.
+        assert!(
+            refused_at.elapsed() < ONE_PER_WINDOW.window(),
+            "the stopped instance's bucket had run out before the restarted one counted",
+        );
+
+        drop((on_second, on_restarted));
+        second.close().await;
+        restarted.close().await;
     }
 }
 

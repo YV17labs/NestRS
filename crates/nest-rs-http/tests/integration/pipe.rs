@@ -3,7 +3,8 @@
 //! type declares rules is validated there, whatever extractor carries it, a
 //! pipe's source before the pipe runs, once the guards admitted the caller; a
 //! map body answers for each value it holds, an optional or a grouped one
-//! for what it holds, and a list body for each item, by its position.
+//! for what it holds, a list body for each item and a tuple for each element,
+//! by its position.
 
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicU32, Ordering};
@@ -83,6 +84,13 @@ impl PipeController {
     async fn charges_listed(&self, Json(charges): Json<Vec<Charge>>) -> String {
         CHARGED.fetch_add(1, Ordering::SeqCst);
         charges.len().to_string()
+    }
+
+    #[post("/charges/paired")]
+    #[public]
+    async fn charges_paired(&self, Json(pairs): Json<Vec<(String, Charge)>>) -> String {
+        CHARGED.fetch_add(1, Ordering::SeqCst);
+        pairs.len().to_string()
     }
 
     #[get("/charge")]
@@ -298,6 +306,39 @@ async fn a_list_body_is_refused_by_the_position_of_each_failing_item() {
         .post("/pipe/charges/listed")
         .content_type("application/json")
         .body(br#"[{"amount":5}]"#.to_vec())
+        .send()
+        .await
+        .assert_text("1")
+        .await;
+}
+
+#[tokio::test]
+async fn a_body_of_pairs_is_refused_by_the_position_of_the_failing_element() {
+    let client = crate::boot::<PipeModule>().await;
+    let before = CHARGED.load(Ordering::SeqCst);
+
+    let resp = client
+        .post("/pipe/charges/paired")
+        .content_type("application/json")
+        .body(br#"[["kept",{"amount":5}],["draft",{"amount":0}]]"#.to_vec())
+        .send()
+        .await;
+
+    let (problem, body) = problem_of(resp).await;
+    assert_eq!(problem["detail"], "validation failed", "{problem}");
+    assert_eq!(
+        problem["errors"],
+        serde_json::json!({ "1": { "1": { "amount": [{ "code": "range" }] } } }),
+    );
+    assert!(
+        !body.contains("draft"),
+        "the problem quotes the key: {body}"
+    );
+    assert_eq!(CHARGED.load(Ordering::SeqCst), before, "the handler ran");
+    client
+        .post("/pipe/charges/paired")
+        .content_type("application/json")
+        .body(br#"[["kept",{"amount":5}]]"#.to_vec())
         .send()
         .await
         .assert_text("1")

@@ -1,17 +1,17 @@
 //! Which values an edge holds to rules, and how it reaches them. A type
 //! implementing `validator::Validate` is validated by it ([`Declared`]); an
-//! `Option`, a `Result`, a list, a map and a pointer answer for the values
-//! they hold ([`Through`]), one inside another to any depth, since `validator`
-//! validates no `Option`, no `Result`, no owned map and no pointer and so
-//! reaches none of them inside a list (`.claude/upstream/validator.md`).
-//! `Reach` keeps the impls apart and a type has one reach or none: a shape its
-//! owner validates when its value is `Validate` (a list or a slice, by
-//! `validator`) answers here only over a value itself reached [`Through`] a
-//! shape; one nothing validates (an `Option`, a `Result`, a map, a pointer)
-//! answers over any. A second reach for one type is E0283 at every use, so a
-//! shape joins only where no developer's crate can implement `Validate` for
-//! it, which the orphan rule decides: a `Box` joins around a slice, never
-//! around one value.
+//! `Option`, a `Result`, a list, a map, a pointer and a tuple answer for the
+//! values they hold ([`Through`]), one inside another to any depth, since
+//! `validator` validates no `Option`, no `Result`, no owned map, no pointer and
+//! no tuple and so reaches none of them inside a list
+//! (`.claude/upstream/validator.md`). `Reach` keeps the impls apart and a type
+//! has one reach or none: a shape its owner validates when its value is
+//! `Validate` (a list or a slice, by `validator`) answers here only over a
+//! value itself reached [`Through`] a shape; one nothing validates (an
+//! `Option`, a `Result`, a map, a pointer, a tuple) answers over any. A second
+//! reach for one type is E0283 at every use, so a shape joins only where no
+//! developer's crate can implement `Validate` for it, which the orphan rule
+//! decides: a `Box` joins around a slice, never around one value.
 
 use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet, BinaryHeap, HashMap, HashSet, LinkedList, VecDeque};
@@ -19,6 +19,7 @@ use std::marker::PhantomData;
 use std::rc::Rc;
 use std::sync::Arc;
 
+use uuid::Uuid;
 use validator::{Validate, ValidationErrors, ValidationErrorsKind};
 
 use crate::validate::UNNAMED_LIST;
@@ -161,20 +162,123 @@ where
     }
 }
 
+/// A tuple's element: held to rules by `Reach` ([`Held`]), or a scalar, which
+/// holds no value that could declare any ([`Scalar`]).
+pub trait Element<Reach> {
+    /// File the element's failure, when it has one, under its position.
+    fn file(&self, position: usize, failing: &mut Failing);
+}
+
+/// The reach of a tuple's element held to rules by `Reach`.
+pub struct Held<Reach>(PhantomData<Reach>);
+
+/// The reach of a tuple's element that is a scalar.
+pub struct Scalar(());
+
+impl<T, Reach> Element<Held<Reach>> for T
+where
+    T: Rules<Reach>,
+{
+    fn file(&self, position: usize, failing: &mut Failing) {
+        if let Err(errors) = <T as Rules<Reach>>::check(self) {
+            failing.insert(position, Box::new(errors));
+        }
+    }
+}
+
+macro_rules! scalars {
+    ($($scalar:ty),* $(,)?) => {
+        $(
+            impl Element<Scalar> for $scalar {
+                fn file(&self, _: usize, _: &mut Failing) {}
+            }
+        )*
+    };
+}
+
+scalars!(
+    bool, char, i8, i16, i32, i64, i128, isize, u8, u16, u32, u64, u128, usize, f32, f64, String,
+    Uuid,
+);
+
+macro_rules! scalar {
+    ($element:ident) => {
+        Scalar
+    };
+}
+
+/// A tuple answers for its elements. No bound says "this type is held to no
+/// rule", so each element says which it is, held or a scalar, and there is one
+/// impl per position the first held element takes: a scalar before it, held or
+/// a scalar after it. A tuple with no held element has no reach.
+macro_rules! tuples {
+    (@from [$($before:ident)*]) => {};
+    (@from [$($before:ident)*] $first:ident $first_reach:ident $first_position:tt $($after:ident $after_reach:ident $after_position:tt)*) => {
+        impl<$($before,)* $first, $first_reach, $($after, $after_reach,)*>
+            Rules<Through<($(scalar!($before),)* Held<$first_reach>, $($after_reach,)*)>>
+            for ($($before,)* $first, $($after,)*)
+        where
+            $($before: Element<Scalar>,)*
+            $first: Rules<$first_reach>,
+            $($after: Element<$after_reach>,)*
+        {
+            fn check(&self) -> Result<(), ValidationErrors> {
+                let mut failing = Failing::new();
+                <$first as Element<Held<$first_reach>>>::file(&self.$first_position, $first_position, &mut failing);
+                $(<$after as Element<$after_reach>>::file(&self.$after_position, $after_position, &mut failing);)*
+                listed(failing)
+            }
+        }
+        tuples!(@from [$($before)* $first] $($after $after_reach $after_position)*);
+    };
+    ($([$($element:ident $reach:ident $position:tt)+])+) => {
+        $(tuples!(@from [] $($element $reach $position)+);)+
+    };
+}
+
+tuples! {
+    [A RA 0]
+    [A RA 0 B RB 1]
+    [A RA 0 B RB 1 C RC 2]
+    [A RA 0 B RB 1 C RC 2 D RD 3]
+    [A RA 0 B RB 1 C RC 2 D RD 3 E RE 4]
+    [A RA 0 B RB 1 C RC 2 D RD 3 E RE 4 F RF 5]
+    [A RA 0 B RB 1 C RC 2 D RD 3 E RE 4 F RF 5 G RG 6]
+    [A RA 0 B RB 1 C RC 2 D RD 3 E RE 4 F RF 5 G RG 6 H RH 7]
+    [A RA 0 B RB 1 C RC 2 D RD 3 E RE 4 F RF 5 G RG 6 H RH 7 I RI 8]
+    [A RA 0 B RB 1 C RC 2 D RD 3 E RE 4 F RF 5 G RG 6 H RH 7 I RI 8 J RJ 9]
+    [A RA 0 B RB 1 C RC 2 D RD 3 E RE 4 F RF 5 G RG 6 H RH 7 I RI 8 J RJ 9 K RK 10]
+    [A RA 0 B RB 1 C RC 2 D RD 3 E RE 4 F RF 5 G RG 6 H RH 7 I RI 8 J RJ 9 K RK 10 L RL 11]
+    [A RA 0 B RB 1 C RC 2 D RD 3 E RE 4 F RF 5 G RG 6 H RH 7 I RI 8 J RJ 9 K RK 10 L RL 11 M RM 12]
+    [A RA 0 B RB 1 C RC 2 D RD 3 E RE 4 F RF 5 G RG 6 H RH 7 I RI 8 J RJ 9 K RK 10 L RL 11 M RM 12 N RN 13]
+    [A RA 0 B RB 1 C RC 2 D RD 3 E RE 4 F RF 5 G RG 6 H RH 7 I RI 8 J RJ 9 K RK 10 L RL 11 M RM 12 N RN 13 O RO 14]
+    [A RA 0 B RB 1 C RC 2 D RD 3 E RE 4 F RF 5 G RG 6 H RH 7 I RI 8 J RJ 9 K RK 10 L RL 11 M RM 12 N RN 13 O RO 14 P RP 15]
+}
+
+/// A walk's failing items, each under its position.
+pub(crate) type Failing = BTreeMap<usize, Box<ValidationErrors>>;
+
 /// Each failing item under its position, counted as `validator` counts a
 /// list's and filed under the key it files one, so one reading serves both.
 fn each<'a, T, Reach>(items: impl Iterator<Item = &'a T>) -> Result<(), ValidationErrors>
 where
     T: Rules<Reach> + 'a,
 {
-    let failing: BTreeMap<usize, Box<ValidationErrors>> = items
-        .enumerate()
-        .filter_map(|(position, item)| {
-            <T as Rules<Reach>>::check(item)
-                .err()
-                .map(|errors| (position, Box::new(errors)))
-        })
-        .collect();
+    listed(
+        items
+            .enumerate()
+            .filter_map(|(position, item)| {
+                <T as Rules<Reach>>::check(item)
+                    .err()
+                    .map(|errors| (position, Box::new(errors)))
+            })
+            .collect(),
+    )
+}
+
+/// The failing items filed under the key `validator` files a list's, so one
+/// reading serves a list, a map and a tuple.
+fn listed(failing: Failing) -> Result<(), ValidationErrors> {
     if failing.is_empty() {
         return Ok(());
     }
@@ -200,6 +304,7 @@ mod tests {
     use std::sync::Arc;
 
     use serde_json::{Value, json};
+    use uuid::Uuid;
     use validator::Validate;
 
     use crate::validate::{DeclaredRules as _, NoRules as _, ValidateProbe};
@@ -479,6 +584,135 @@ mod tests {
             boxed.validate().is_err(),
             "the value breaks rules no edge ran"
         );
+    }
+
+    #[test]
+    fn a_tuple_is_held_to_the_rules_of_each_element_under_its_position() {
+        let both = (guarded(""), guarded(""));
+        let Err(err) = (&ValidateProbe(&both)).maybe_validate() else {
+            panic!("both elements must fail the length rule");
+        };
+        assert_eq!(
+            err.details(),
+            Some(&json!({ "0": length(), "1": length() }))
+        );
+
+        let second = (guarded("x"), guarded(""));
+        let Err(err) = (&ValidateProbe(&second)).maybe_validate() else {
+            panic!("the second element must fail the length rule");
+        };
+        assert_eq!(err.details(), Some(&json!({ "1": length() })));
+
+        let single = (guarded(""),);
+        let Err(err) = (&ValidateProbe(&single)).maybe_validate() else {
+            panic!("the element must fail the length rule");
+        };
+        assert_eq!(err.details(), Some(&json!({ "0": length() })));
+
+        let kept = (guarded("x"), guarded("x"));
+        assert!((&ValidateProbe(&kept)).maybe_validate().is_ok());
+    }
+
+    #[test]
+    fn a_tuple_holds_a_scalar_beside_a_held_element_and_never_says_it() {
+        let paired = ("draft".to_owned(), guarded(""));
+        let Err(err) = (&ValidateProbe(&paired)).maybe_validate() else {
+            panic!("the second element must fail the length rule");
+        };
+        let details = err.details().expect("the failing element's fields");
+        assert_eq!(details, &json!({ "1": length() }));
+        assert!(!details.to_string().contains("draft"), "{details}");
+
+        let scalars = (guarded(""), 7_u64, true, 'x', 1.5_f64, Uuid::nil());
+        let Err(err) = (&ValidateProbe(&scalars)).maybe_validate() else {
+            panic!("the first element must fail the length rule");
+        };
+        assert_eq!(err.details(), Some(&json!({ "0": length() })));
+
+        let between = (0_u8, guarded(""), String::new());
+        let Err(err) = (&ValidateProbe(&between)).maybe_validate() else {
+            panic!("the second element must fail the length rule");
+        };
+        assert_eq!(err.details(), Some(&json!({ "1": length() })));
+
+        let kept = ("draft".to_owned(), guarded("x"));
+        assert!((&ValidateProbe(&kept)).maybe_validate().is_ok());
+    }
+
+    #[test]
+    fn a_tuple_inside_a_shape_and_a_shape_inside_a_tuple_keep_each_position() {
+        let pairs = vec![
+            ("a".to_owned(), guarded("x")),
+            ("b".to_owned(), guarded("")),
+        ];
+        let Err(err) = (&ValidateProbe(&pairs)).maybe_validate() else {
+            panic!("the second pair's value must fail the length rule");
+        };
+        assert_eq!(err.details(), Some(&json!({ "1": { "1": length() } })));
+
+        let shapes = (vec![guarded("x"), guarded("")], Some(guarded("")));
+        let Err(err) = (&ValidateProbe(&shapes)).maybe_validate() else {
+            panic!("the list's second item and the option's value must fail");
+        };
+        assert_eq!(
+            err.details(),
+            Some(&json!({ "0": { "1": length() }, "1": length() }))
+        );
+
+        let nested = (("k".to_owned(), guarded("")), 0_u8);
+        let Err(err) = (&ValidateProbe(&nested)).maybe_validate() else {
+            panic!("the inner pair's value must fail the length rule");
+        };
+        assert_eq!(err.details(), Some(&json!({ "0": { "1": length() } })));
+
+        let optional = Some((0_u8, guarded("")));
+        let Err(err) = (&ValidateProbe(&optional)).maybe_validate() else {
+            panic!("the pair's value must fail the length rule");
+        };
+        assert_eq!(err.details(), Some(&json!({ "1": length() })));
+    }
+
+    #[test]
+    fn a_tuple_holding_no_rules_or_an_element_it_cannot_place_is_a_no_op() {
+        let scalars = ("draft".to_owned(), 7_u64);
+        assert!((&ValidateProbe(&scalars)).maybe_validate().is_ok());
+        let listed = vec![("a".to_owned(), 0_u8)];
+        assert!((&ValidateProbe(&listed)).maybe_validate().is_ok());
+        let unplaced = (None::<String>, guarded(""));
+        assert!((&ValidateProbe(&unplaced)).maybe_validate().is_ok());
+
+        let placed = (Unruled::One(guarded("x")), guarded(""));
+        assert!((&ValidateProbe(&placed)).maybe_validate().is_ok());
+        assert!(
+            placed.1.validate().is_err(),
+            "the element breaks rules no edge ran"
+        );
+    }
+
+    #[test]
+    fn a_sixteen_element_tuple_is_held_at_its_last_position() {
+        let widest = (
+            0_u8,
+            0_u8,
+            0_u8,
+            0_u8,
+            0_u8,
+            0_u8,
+            0_u8,
+            0_u8,
+            0_u8,
+            0_u8,
+            0_u8,
+            0_u8,
+            0_u8,
+            0_u8,
+            0_u8,
+            guarded(""),
+        );
+        let Err(err) = (&ValidateProbe(&widest)).maybe_validate() else {
+            panic!("the last element must fail the length rule");
+        };
+        assert_eq!(err.details(), Some(&json!({ "15": length() })));
     }
 
     #[test]

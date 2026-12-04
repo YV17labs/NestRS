@@ -1758,8 +1758,15 @@ mod self_mount {
 /// A controller's hand-registered entries, keyed as routes: one answering every method on its
 /// template alone, one per method on its verb too.
 mod hand_route {
+    use std::sync::Mutex;
+
+    use nest_rs_core::__private::{HandlerDeclaration, MetaLevels, declare_handler};
     use nest_rs_core::{ContainerBuilder, Discoverable, module};
+    use nest_rs_core::{Handler, Posture, ServedAddress};
+    use nest_rs_guards::Guard;
+    use nest_rs_http::__private::{ServedRoute, check_request};
     use nest_rs_http::StatusCode;
+    use nest_rs_http::{HttpRoutes, Request};
     use nest_rs_http::{Method, Response, endpoint_fn};
     use nest_rs_testing::TestApp;
     use nest_rs_throttler::{ThrottlerConfig, ThrottlerGuard, ThrottlerModule};
@@ -1854,5 +1861,113 @@ mod hand_route {
                 .await
                 .assert_status(status);
         }
+    }
+
+    /// Each request a route of `Calls` answered, as the router handed it over: only the router
+    /// states the template a request matched.
+    static ROUTED: Mutex<Vec<Request>> = Mutex::new(Vec::new());
+
+    /// A controller registering three routes by hand: two verbs of one template, and a second
+    /// template of one of them.
+    struct Calls;
+
+    impl Discoverable for Calls {
+        fn register(builder: ContainerBuilder) -> ContainerBuilder {
+            let meta = nest_rs_http::__private::http_controller_meta(
+                "Calls",
+                "calls",
+                "/calls",
+                &[],
+                Vec::new(),
+                |_, routes| {
+                    let call = || {
+                        endpoint_fn(|request| {
+                            ROUTED
+                                .lock()
+                                .expect("the kept requests' lock")
+                                .push(request);
+                            async { Ok(Response::builder().body("called")) }
+                        })
+                    };
+                    routes.route(Method::GET, "/calls/a", call());
+                    routes.route(Method::POST, "/calls/a", call());
+                    routes.route(Method::GET, "/calls/b", call());
+                },
+            );
+            builder
+                .provide(Calls)
+                .attach_meta::<Calls, nest_rs_http::HttpControllerMeta>(meta)
+        }
+    }
+
+    #[module(
+        imports = [
+            ThrottlerModule::for_root(ThrottlerConfig {
+                limit: 1,
+                window: std::time::Duration::from_secs(60),
+                pseudonym_key: None,
+            }),
+        ],
+        providers = [Calls],
+    )]
+    struct CallsModule;
+
+    #[module(
+        imports = [CallsModule],
+        providers = [nest_rs_guards::GlobalGuards<(ThrottlerGuard,)>],
+    )]
+    struct CallsApp;
+
+    /// A route registered on the table by hand, as the table declares the one site of them all.
+    static TABLE_ROUTE: Handler = declare_handler::<HttpRoutes>(HandlerDeclaration {
+        unit: nest_rs_http::unit::REQUEST,
+        host_name: "HttpRoutes",
+        method: "route",
+        address: "*",
+        posture: Posture::Gated,
+        meta: MetaLevels::default,
+    });
+
+    #[tokio::test]
+    async fn a_hand_registered_route_s_key_is_the_route_table_s_route_on_its_verb_and_template() {
+        let (app, keys) = super::recorded::<CallsApp>().await;
+
+        let mut seen = Vec::new();
+        for (method, path) in [
+            (Method::GET, "/calls/a"),
+            (Method::POST, "/calls/a"),
+            (Method::GET, "/calls/b"),
+        ] {
+            app.http()
+                .request(method, path)
+                .send()
+                .await
+                .assert_status(StatusCode::OK);
+            seen.push(keys.the_one());
+        }
+        assert_ne!(seen[0], seen[1], "two verbs of one template");
+        assert_ne!(seen[0], seen[2], "two templates of one verb");
+
+        let mut routed = ROUTED.lock().expect("the kept requests' lock").remove(0);
+        assert_eq!(
+            ServedRoute::of(&routed).address(),
+            ServedAddress::route("GET", Some("/calls/a")),
+        );
+        let guard = app
+            .container()
+            .get::<ThrottlerGuard>()
+            .expect("ThrottlerModule registers the guard");
+        check_request(
+            &TABLE_ROUTE,
+            [("ThrottlerGuard", &*guard as &dyn Guard)],
+            &mut routed,
+        )
+        .await
+        .unwrap_or_else(|denial| panic!("the recording store admits every hit: {denial:?}"));
+        assert_eq!(
+            keys.the_one(),
+            seen[0],
+            "the route table's `route`, at GET /calls/a"
+        );
     }
 }

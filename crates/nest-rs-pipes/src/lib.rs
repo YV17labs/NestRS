@@ -28,6 +28,7 @@ mod pipe;
 mod piped;
 mod pipes;
 mod registry;
+mod rules;
 mod validate;
 
 pub use error::PipeError;
@@ -74,5 +75,6 @@ pub mod __private {
     //! may change in any release.
 
     pub use crate::registry::{PipeSpec, pipe, resolve_global_pipes};
-    pub use crate::validate::{DeclaredRules, NoRules, OptionalRules, ValidateProbe};
+    pub use crate::rules::{Declared, Rules, Through};
+    pub use crate::validate::{DeclaredRules, NoRules, ValidateProbe};
 }

@@ -3,19 +3,18 @@
 //! before any pipe runs over it, and runs the rules the value's type declares.
 //!
 //! The probe is autoref specialization, resolved where the expansion names a
-//! concrete type: `(&&ValidateProbe(&arg)).maybe_validate()` runs
-//! `Validate::validate` when the type implements it, validates an `Option`'s
-//! value when it holds one, and is a compile-time no-op for any other type.
-//! The three traits must be in scope at the call site; the expansion imports
-//! them. An HTTP extractor and a list validate as their value does, so the one
-//! probe serves every edge.
+//! concrete type: `(&ValidateProbe(&arg)).maybe_validate()` runs the rules the
+//! argument is held to (`rules`), and is a compile-time no-op for a type held
+//! to none. The two traits must be in scope at the call site; the expansion
+//! imports them.
 
 use std::collections::BTreeMap;
 
 use serde_json::{Map, Value};
-use validator::{Validate, ValidationError, ValidationErrors, ValidationErrorsKind};
+use validator::{ValidationError, ValidationErrors, ValidationErrorsKind};
 
 use crate::PipeError;
+use crate::rules::Rules;
 
 /// A `validator` failure as the refusal every edge renders: `validation failed`,
 /// its fields under `details`, none of the submitted values
@@ -102,8 +101,9 @@ fn object(errors: &ValidationErrors) -> Value {
 
 /// The key `validator` files a list's failures under when the list is validated
 /// as a value, an argument or an item of another list, where no field names it
-/// (`.claude/upstream/validator.md`).
-const UNNAMED_LIST: &str = "_tmp_validator";
+/// (`.claude/upstream/validator.md`), and the key `rules` files its own walks
+/// under.
+pub(crate) const UNNAMED_LIST: &str = "_tmp_validator";
 
 /// The failing items of a list validated as a value. The key is read as a list
 /// only alone and over a list, so no failure beside it is dropped.
@@ -155,8 +155,8 @@ fn failure(error: &ValidationError) -> Value {
     Value::Object(said)
 }
 
-/// A borrowed decoded argument, wrapped so method resolution picks the most
-/// specific of [`DeclaredRules`], [`OptionalRules`] and [`NoRules`].
+/// A borrowed decoded argument, wrapped so method resolution picks
+/// [`DeclaredRules`] over [`NoRules`].
 pub struct ValidateProbe<'a, T>(pub &'a T);
 
 impl<T> Clone for ValidateProbe<'_, T> {
@@ -167,31 +167,18 @@ impl<T> Clone for ValidateProbe<'_, T> {
 
 impl<T> Copy for ValidateProbe<'_, T> {}
 
-/// First choice: the argument's type declares rules, which run.
-pub trait DeclaredRules {
-    /// Run the rules `T` declares.
+/// First choice: the argument is held to rules ([`Rules`]), which run.
+pub trait DeclaredRules<Reach> {
+    /// Run the rules the argument, or each value it holds, declares.
     fn maybe_validate(&self) -> Result<(), PipeError>;
 }
 
-impl<T: Validate> DeclaredRules for &ValidateProbe<'_, T> {
+impl<T, Reach> DeclaredRules<Reach> for ValidateProbe<'_, T>
+where
+    T: Rules<Reach>,
+{
     fn maybe_validate(&self) -> Result<(), PipeError> {
-        self.0.validate().map_err(PipeError::from)
-    }
-}
-
-/// Second choice: an optional argument whose value declares rules, which run
-/// when it holds one.
-pub trait OptionalRules {
-    /// Run the rules the value declares, if there is one.
-    fn maybe_validate(&self) -> Result<(), PipeError>;
-}
-
-impl<T: Validate> OptionalRules for ValidateProbe<'_, Option<T>> {
-    fn maybe_validate(&self) -> Result<(), PipeError> {
-        match self.0 {
-            Some(value) => value.validate().map_err(PipeError::from),
-            None => Ok(()),
-        }
+        <T as Rules<Reach>>::check(self.0).map_err(PipeError::from)
     }
 }
 
@@ -214,6 +201,8 @@ impl<T> NoRules for ValidateProbe<'_, T> {
 )]
 mod tests {
     use super::*;
+    use std::collections::HashMap;
+    use validator::Validate;
 
     #[derive(Validate)]
     struct Guarded {
@@ -234,13 +223,13 @@ mod tests {
     #[test]
     fn a_validate_type_that_passes_is_ok() {
         let ok = guarded("x");
-        assert!((&&ValidateProbe(&ok)).maybe_validate().is_ok());
+        assert!((&ValidateProbe(&ok)).maybe_validate().is_ok());
     }
 
     #[test]
     fn a_validate_type_that_fails_surfaces_the_error_with_details() {
         let bad = guarded("");
-        let Err(err) = (&&ValidateProbe(&bad)).maybe_validate() else {
+        let Err(err) = (&ValidateProbe(&bad)).maybe_validate() else {
             panic!("empty name must fail the length rule");
         };
         assert_eq!(err.message(), "validation failed");
@@ -250,23 +239,92 @@ mod tests {
     #[test]
     fn an_optional_value_is_validated_when_it_is_there() {
         let given = Some(guarded(""));
-        assert!((&&ValidateProbe(&given)).maybe_validate().is_err());
+        assert!((&ValidateProbe(&given)).maybe_validate().is_err());
         let absent: Option<Guarded> = None;
-        assert!((&&ValidateProbe(&absent)).maybe_validate().is_ok());
+        assert!((&ValidateProbe(&absent)).maybe_validate().is_ok());
         let plain = Some(3_u8);
-        assert!((&&ValidateProbe(&plain)).maybe_validate().is_ok());
+        assert!((&ValidateProbe(&plain)).maybe_validate().is_ok());
     }
 
     #[test]
     fn a_list_is_validated_item_by_item() {
         let listed = vec![guarded("x"), guarded("")];
-        let Err(err) = (&&ValidateProbe(&listed)).maybe_validate() else {
+        let Err(err) = (&ValidateProbe(&listed)).maybe_validate() else {
             panic!("the second item must fail the length rule");
         };
         assert_eq!(
             err.details(),
             Some(&serde_json::json!({ "1": { "name": [{ "code": "length" }] } }))
         );
+    }
+
+    #[test]
+    fn an_optional_list_reads_as_its_list_does() {
+        let listed = Some(vec![guarded("x"), guarded("")]);
+        let Err(err) = (&ValidateProbe(&listed)).maybe_validate() else {
+            panic!("the second item must fail the length rule");
+        };
+        assert_eq!(
+            err.details(),
+            Some(&serde_json::json!({ "1": { "name": [{ "code": "length" }] } }))
+        );
+    }
+
+    #[test]
+    fn a_map_is_validated_value_by_value_and_its_key_is_never_said() {
+        let keyed = BTreeMap::from([
+            ("draft".to_owned(), guarded("")),
+            ("final".to_owned(), guarded("x")),
+        ]);
+        let Err(err) = (&ValidateProbe(&keyed)).maybe_validate() else {
+            panic!("the value under `draft` must fail the length rule");
+        };
+        let details = err.details().expect("the failing value's fields");
+        assert_eq!(
+            details,
+            &serde_json::json!({ "0": { "name": [{ "code": "length" }] } })
+        );
+        assert!(!details.to_string().contains("draft"), "{details}");
+        let failing = HashMap::from([("draft".to_owned(), guarded(""))]);
+        assert!((&ValidateProbe(&failing)).maybe_validate().is_err());
+        let passing = HashMap::from([("final".to_owned(), guarded("x"))]);
+        assert!((&ValidateProbe(&passing)).maybe_validate().is_ok());
+        let plain = HashMap::from([("draft".to_owned(), String::new())]);
+        assert!((&ValidateProbe(&plain)).maybe_validate().is_ok());
+    }
+
+    #[test]
+    fn an_optional_map_is_validated_when_it_is_there() {
+        let given = Some(BTreeMap::from([("draft".to_owned(), guarded(""))]));
+        assert!((&ValidateProbe(&given)).maybe_validate().is_err());
+        let absent = None::<BTreeMap<String, Guarded>>;
+        assert!((&ValidateProbe(&absent)).maybe_validate().is_ok());
+    }
+
+    #[derive(Validate)]
+    struct Catalog {
+        #[validate(nested)]
+        items: BTreeMap<String, Guarded>,
+    }
+
+    /// `.claude/upstream/validator.md`: the day a key is named here, the reading is decided again.
+    #[test]
+    fn upstream_validator_still_counts_a_maps_values_and_names_no_key() {
+        let catalog = Catalog {
+            items: BTreeMap::from([
+                ("draft".to_owned(), guarded("x")),
+                ("final".to_owned(), guarded("")),
+            ]),
+        };
+        let Err(errors) = catalog.validate() else {
+            panic!("the value under `final` must fail the length rule");
+        };
+        let details = validation_details(&errors);
+        assert_eq!(
+            details,
+            serde_json::json!({ "items": { "1": { "name": [{ "code": "length" }] } } })
+        );
+        assert!(!details.to_string().contains("final"), "{details}");
     }
 
     #[derive(Validate)]
@@ -585,6 +643,6 @@ mod tests {
         let plain = Plain {
             _name: "anything".into(),
         };
-        assert!((&&ValidateProbe(&plain)).maybe_validate().is_ok());
+        assert!((&ValidateProbe(&plain)).maybe_validate().is_ok());
     }
 }

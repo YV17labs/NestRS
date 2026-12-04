@@ -124,7 +124,7 @@ pub mod __private {
     pub use inventory;
     // Every operation's tail validates its arguments, with no dependency of the
     // resolver's crate on nest-rs-pipes.
-    pub use nest_rs_pipes::__private::{DeclaredRules, NoRules, OptionalRules, ValidateProbe};
+    pub use nest_rs_pipes::__private::{DeclaredRules, NoRules, ValidateProbe};
 }
 
 pub use async_graphql;

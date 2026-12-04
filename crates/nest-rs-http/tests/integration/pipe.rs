@@ -2,8 +2,8 @@
 //! what the value had to be, never the value. Every extracted argument whose
 //! type declares rules is validated there, whatever extractor carries it, a
 //! pipe's source before the pipe runs, once the guards admitted the caller; a
-//! map body answers for each value it holds, and an optional or a grouped one
-//! for what it holds.
+//! map body answers for each value it holds, an optional or a grouped one
+//! for what it holds, and a list body for each item, by its position.
 
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicU32, Ordering};
@@ -76,6 +76,13 @@ impl PipeController {
     async fn charges_grouped(&self, Json(groups): Json<Vec<HashMap<String, Charge>>>) -> String {
         CHARGED.fetch_add(1, Ordering::SeqCst);
         groups.len().to_string()
+    }
+
+    #[post("/charges/listed")]
+    #[public]
+    async fn charges_listed(&self, Json(charges): Json<Vec<Charge>>) -> String {
+        CHARGED.fetch_add(1, Ordering::SeqCst);
+        charges.len().to_string()
     }
 
     #[get("/charge")]
@@ -259,6 +266,38 @@ async fn a_body_of_grouped_maps_is_refused_by_position_before_the_handler() {
         .post("/pipe/charges/grouped")
         .content_type("application/json")
         .body(br#"[{"draft":{"amount":5}}]"#.to_vec())
+        .send()
+        .await
+        .assert_text("1")
+        .await;
+}
+
+#[tokio::test]
+async fn a_list_body_is_refused_by_the_position_of_each_failing_item() {
+    let client = crate::boot::<PipeModule>().await;
+    let before = CHARGED.load(Ordering::SeqCst);
+
+    let resp = client
+        .post("/pipe/charges/listed")
+        .content_type("application/json")
+        .body(br#"[{"amount":5},{"amount":0},{"amount":0}]"#.to_vec())
+        .send()
+        .await;
+
+    let (problem, _) = problem_of(resp).await;
+    assert_eq!(problem["detail"], "validation failed", "{problem}");
+    assert_eq!(
+        problem["errors"],
+        serde_json::json!({
+            "1": { "amount": [{ "code": "range" }] },
+            "2": { "amount": [{ "code": "range" }] },
+        }),
+    );
+    assert_eq!(CHARGED.load(Ordering::SeqCst), before, "the handler ran");
+    client
+        .post("/pipe/charges/listed")
+        .content_type("application/json")
+        .body(br#"[{"amount":5}]"#.to_vec())
         .send()
         .await
         .assert_text("1")

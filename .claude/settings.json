@@ -55,6 +55,14 @@
             "Bash(gh pr diff *)",
             "Bash(gh pr comment *)",
             "Bash(gh pr edit *)",
+            "Bash(gh pr merge build/*)",
+            "Bash(gh pr merge chore/*)",
+            "Bash(gh pr merge docs/*)",
+            "Bash(gh pr merge feat/*)",
+            "Bash(gh pr merge fix/*)",
+            "Bash(gh pr merge perf/*)",
+            "Bash(gh pr merge refactor/*)",
+            "Bash(gh pr merge test/*)",
             "Bash(gh issue view *)",
             "Bash(gh issue list *)",
             "Bash(gh issue comment *)",
@@ -64,9 +72,6 @@
             "Bash(gh run watch *)",
             "Bash(gh repo view *)",
             "Workflow(feature)"
-        ],
-        "ask": [
-            "Bash(gh pr merge *)"
         ],
         "deny": [
             "Bash(git * push*)",
@@ -116,6 +121,12 @@
             "Bash(gh gpg-key *)",
             "Bash(gh issue delete *)",
             "Bash(gh pr merge *--admin*)",
+            "Bash(gh pr merge *--delete-branch*)",
+            "Bash(gh pr merge *--rebase*)",
+            "Bash(gh pr merge *--squash*)",
+            "Bash(gh pr merge * -d*)",
+            "Bash(gh pr merge * -r*)",
+            "Bash(gh pr merge * -s*)",
             "Bash(gh release *)",
             "Bash(gh repo archive *)",
             "Bash(gh repo delete *)",

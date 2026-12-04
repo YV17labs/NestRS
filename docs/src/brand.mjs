@@ -12,3 +12,6 @@ export const DEFAULT_DESCRIPTION =
 /** What `llms.txt` tells an agent before the documentation sets; the page it names is this build's own. */
 export const llmsDetails = (base) =>
   `NestRS sits on top of hyper/tokio. It is decorator-driven (procedural macros: #[module], #[controller], #[resolver], #[gateway], #[processor], #[scheduled], #[mcp]), with a flat type-id DI container verified at boot (the "access graph"), an ambient data context that installs a request-scoped executor and ability, row-level filtering and response masking via ability-based authorization, and per-binary subsets through module-gated discovery. NestRS is opinionated about layout and naming, and #[module] carries no "controllers" list, so a type's name is the only thing that says what it is for: read ${withBase(base, '/architecture/')} first and follow it when writing or reviewing NestRS code. A generated project commits the same rules as AGENTS.md at its root.`;
+
+/** The absolute URL of the social card `og:image` and `twitter:image` name: this build's own file. */
+export const socialImage = (base, site) => new URL(withBase(base, '/social-preview.png'), site).href;

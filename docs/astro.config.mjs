@@ -9,14 +9,14 @@ import { REDIRECTS } from './src/redirects.mjs';
 import { linksUnderBase, redirectsUnder, rehypeBase, withBase } from './src/base.mjs';
 import { LINES, branchOf } from './src/lines.mjs';
 import { lineOnEveryPage } from './src/faults.mjs';
-import { DEFAULT_DESCRIPTION, llmsDetails } from './src/brand.mjs';
+import { DEFAULT_DESCRIPTION, llmsDetails, socialImage } from './src/brand.mjs';
 
 // GitHub Pages: nestrs.dev (custom domain). One tree builds at ASTRO_BASE, default /; the Docs workflow builds each documented line under its own (src/lines.mjs).
 const base = process.env.ASTRO_BASE || '/';
 const site = process.env.ASTRO_SITE || 'https://nestrs.dev';
 
 const defaultDescription = DEFAULT_DESCRIPTION;
-const ogImage = new URL(withBase(base, '/social-preview.png'), site).href;
+const ogImage = socialImage(base, site);
 const ogImageAlt = 'NestRS — The Rust framework for modular, scalable backends';
 
 // The code palette, one rule in both themes: decorators carry the accent,

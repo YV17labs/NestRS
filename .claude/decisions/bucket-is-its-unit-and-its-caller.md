@@ -68,4 +68,63 @@ route's `GET` counts as that `GET`.
 - The boot id comes from the system's random source: a source giving no bytes
   fails the boot, naming `ThrottlerGuard`, rather than key connections without it.
 - Only the WebSocket edge sets `Peer::connection`; an edge that sets one later is
-  keyed the same way, under the boot id.
+  keyed the same way, under the boot id, and numbers its connections once per
+  registry, as `Peer::connection` says.
+
+## 2026-12-04 — a connection's number is given once, and its bucket is counted apart
+
+**A connection's part of the key rests on `ConnId` being handed out once by its
+registry**, closed or not, now pinned in nest-rs-ws's unit suite and at the store's
+seam in nest-rs-throttler's: a connection opened once another closed on one boot is
+numbered and counted apart, and inherits nothing.
+
+That makes a connection the one caller a client mints at will: each reconnect is a
+new key, the key space without bound this decision refused for a raw path. Under a
+`#[public]` message on a gateway whose upgrade runs no guard, about ten thousand
+connections refused inside one window filled `InMemoryThrottler`, which kept every
+refused bucket, and it then refused every new key on every edge.
+
+**Built**: `InMemoryThrottler` counts connections in a table of their own, as large
+as the other. Full, it drops its oldest bucket, refused or not, and refuses no key
+for want of room, since dropping a connection's refusal gives its caller only what a
+reconnect gives. The other table is unchanged. `ThrottlerGuard` hands a connection's
+hit to the store's tier-2 entry for connections, chosen by one exhaustive match on
+the caller, which every other store answers as `hit`.
+
+**Refused:**
+
+- **A per-connection budget carried across a reconnection.** A message has no
+  identity to carry it on, the peer that keyed the upgrade being gone, and a client
+  opening connections in parallel is not bounded by a per-connection budget either.
+- **Dropping any refused bucket when a shard is full.** It resets a denial for a
+  caller that cannot mint one: a client's network, an actor.
+- **Admitting a new key uncounted when full.** That fails open.
+- **One shared overflow bucket.** The flood spends it too.
+- **A larger cap.** It moves the number.
+- **Refusing the boot for a message-scope guard over an unmetered upgrade.** A break,
+  and metering the upgrade only divides the mint.
+- **Releasing a connection's buckets at its close.** A lifecycle seam across core, ws
+  and the throttler plus a tier-1 store method, and ten thousand sockets held open
+  still fill a table.
+- **A flag on `Throttle`, or the caller's kind read off the key.** A string state.
+- **A tier-1 `ThrottlerStore` method** on the patch line.
+
+**Residuals**, accepted:
+
+- A reconnecting client starts a fresh per-connection bucket; what meters it is the
+  upgrade's limit under the global binding, a line the developer writes.
+- Past about ten thousand live connection buckets, the oldest connections' counts
+  start afresh.
+- The other table still refuses a new key once a shard holds refusals alone, and may
+  drop a bucket that never refused: the first takes ten thousand, divided by the
+  app's throttled units, client networks or actors each refused inside one window,
+  the second as many unrefused; one IPv6 /48 holds 65,536 /64s. A denial is never reset by a caller's traffic; the bound on
+  addresses is the deployment's proxy.
+- Under `RedisThrottlerModule`, a connection's bucket is still a key in the server
+  and a round trip per message, though only its own process can read it. Counting
+  connections in process whatever store is bound changes what the store's seam is
+  handed, a change of its own on main.
+- A third-party store bounding its table cannot tell a connection's hit: the entry is
+  tier 2.
+- The flood is proved on units declared by hand, never on twenty thousand real
+  sockets; the suite proves a real socket's key is the hand-declared unit's.

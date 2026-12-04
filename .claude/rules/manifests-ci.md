@@ -258,9 +258,12 @@ list.
 ## Release
 
 A release ships when the owner tags it: no cadence holds it, and no dependency's
-release candidate (`decisions/public-dependencies.md`, 2026-11-18). It ships on
-fresh lockfiles: the root's and `demo/`'s take every package's latest compatible
-version (`cargo update`) in a commit of their own, `just ci` green on it. Every
+release candidate (`decisions/public-dependencies.md`, 2026-11-18). A release of
+`main` ships on fresh lockfiles: the root's and `demo/`'s take every package's
+latest compatible version (`cargo update`) in a commit of their own, `just ci`
+green on it. A patch of a published line takes only the bumps `just audit` asks
+for (`cargo update -p <crate>`), and `main`'s locks pass the same audit in the
+same round: the line is kept safe, never kept current. Every
 published crate carries `LICENSE`, a link to the root's that `cargo package`
 copies into its archive, held by `just lint`; `nest-rs-openapi`, which serves
 Swagger UI, also carries its Apache-2.0 `LICENSE`, `NOTICE` and each bundle's

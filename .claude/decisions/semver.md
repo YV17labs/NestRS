@@ -292,3 +292,9 @@ major three months of them. `SECURITY.md`'s table says it, and the changelog's
 from 7's where the fixes land, so each port is a second design, reviewed and
 released twice. A small team maintains one line: the day the next major ships,
 the line before it stops, and two lines are never maintained at once.
+
+The same day the owner dropped the advisories: a fixed vulnerability is stated in
+the changelog under `### Security`, crediting its reporter, and `SECURITY.md`
+promises no more. **Refused:** a GitHub Security Advisory with a CVE, cross-filed
+to RustSec, for each fix: time a small team spends on paperwork rather than on
+the fix.

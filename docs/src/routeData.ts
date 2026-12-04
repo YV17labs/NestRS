@@ -1,6 +1,6 @@
 import { defineRouteMiddleware } from '@astrojs/starlight/route-data';
 
-import { DEFAULT_DESCRIPTION as defaultDescription } from './brand.mjs';
+import { DEFAULT_DESCRIPTION as defaultDescription, structuredData } from './brand.mjs';
 import { paginationUnder } from './base.mjs';
 import { BUILT, LINES, bannerOf, canonicalOf, canonicalize, isSiteHome } from './lines.mjs';
 
@@ -24,37 +24,9 @@ export const onRequest = defineRouteMiddleware((context) => {
 
   if (!isSiteHome(LINES, id)) return;
 
-  // The origin is the build's, never a literal. `ASTRO_SITE` exists so a
-  // preview or a fork deploy serves a different one, and a JSON-LD `@id` is an
-  // identity key — a preview build claiming to *be* nestrs.dev publishes
-  // structured data about a site it is not. Astro normalises `site` with a
-  // trailing slash, which is the form both `url` fields want.
-  const origin = context.site?.href ?? '/';
-
   head.push({
     tag: 'script',
     attrs: { type: 'application/ld+json' },
-    content: JSON.stringify({
-      '@context': 'https://schema.org',
-      '@graph': [
-        {
-          '@type': 'WebSite',
-          '@id': `${origin}#website`,
-          url: origin,
-          name: 'NestRS',
-          description: defaultDescription,
-          inLanguage: 'en',
-        },
-        {
-          '@type': 'SoftwareApplication',
-          name: 'NestRS',
-          applicationCategory: 'DeveloperApplication',
-          operatingSystem: 'Cross-platform',
-          description: defaultDescription,
-          url: origin,
-          offers: { '@type': 'Offer', price: '0', priceCurrency: 'USD' },
-        },
-      ],
-    }),
+    content: JSON.stringify(structuredData(import.meta.env.BASE_URL, context.site)),
   });
 });

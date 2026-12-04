@@ -15,3 +15,36 @@ export const llmsDetails = (base) =>
 
 /** The absolute URL of the social card `og:image` and `twitter:image` name: this build's own file. */
 export const socialImage = (base, site) => new URL(withBase(base, '/social-preview.png'), site).href;
+
+/**
+ * The JSON-LD the site's one home ships, naming the home this build serves.
+ *
+ * The origin is the build's, never a literal: `ASTRO_SITE` exists so a preview
+ * or a fork deploy serves a different one, and a JSON-LD `@id` is an identity
+ * key, so a preview claiming to be nestrs.dev publishes data about a site it is not.
+ */
+export function structuredData(base, site) {
+  const home = new URL(withBase(base, '/'), site).href;
+  return {
+    '@context': 'https://schema.org',
+    '@graph': [
+      {
+        '@type': 'WebSite',
+        '@id': `${home}#website`,
+        url: home,
+        name: 'NestRS',
+        description: DEFAULT_DESCRIPTION,
+        inLanguage: 'en',
+      },
+      {
+        '@type': 'SoftwareApplication',
+        name: 'NestRS',
+        applicationCategory: 'DeveloperApplication',
+        operatingSystem: 'Cross-platform',
+        description: DEFAULT_DESCRIPTION,
+        url: home,
+        offers: { '@type': 'Offer', price: '0', priceCurrency: 'USD' },
+      },
+    ],
+  };
+}

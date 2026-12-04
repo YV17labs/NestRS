@@ -18,6 +18,11 @@ tree of that day every id was the one Astro's default gave.
 - **A route is a page or a redirect.** Astro sorts a static redirect before
   Starlight's rest route, so the site would serve the redirect where the CLI
   holds the page.
+- **No page and no redirect stands under a line's name.** The site serves a
+  line there (`/main/`), and `nestrs docs` drops a leading line's name from a
+  link, so `pageId` and the table's check refuse a first segment that is one
+  (`underLine`, `docs/src/lines.mjs`). The join refused it only once that tree
+  was the latest release, after its CLI could ship.
 - **The redirect table is `docs/src/redirects.json`**, read by the site and
   compiled into the CLI, which follows it as a browser does. `astro.config.mjs`
   holds each side to a route's shape at config load, since a throw at

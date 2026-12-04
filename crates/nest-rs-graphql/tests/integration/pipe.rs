@@ -110,6 +110,16 @@ impl PipeResolver {
         Ok(label.0.text)
     }
 
+    /// The same JSON value in a list: each item is held to its rules.
+    #[query]
+    #[public]
+    async fn labelled_each(
+        &self,
+        labels: Vec<async_graphql::Json<Label>>,
+    ) -> async_graphql::Result<String> {
+        Ok(labels.len().to_string())
+    }
+
     /// The same input in a boxed slice: each item is validated.
     #[query]
     #[public]
@@ -331,6 +341,44 @@ async fn a_json_argument_whose_type_declares_rules_is_refused_before_the_body() 
 
     let kept = ask("ok").await;
     assert_eq!(kept["data"]["labelled"], "ok", "{kept}");
+}
+
+#[tokio::test]
+async fn a_json_argument_inside_a_list_is_refused_by_its_position() {
+    let app = boot().await;
+    let ask = |labels: serde_json::Value| {
+        let app = &app;
+        async move {
+            let resp = app
+                .http()
+                .post("/graphql")
+                .body_json(&serde_json::json!({
+                    "query": "query($labels: [JSON!]!) { labelledEach(labels: $labels) }",
+                    "variables": { "labels": labels },
+                }))
+                .send()
+                .await;
+            resp.assert_status_is_ok();
+            resp.json().await.value().deserialize::<serde_json::Value>()
+        }
+    };
+
+    let refused = ask(serde_json::json!([{ "text": "ok" }, { "text": "" }])).await;
+    let error = &refused["errors"][0];
+    assert_eq!(error["message"], "validation failed", "{refused}");
+    assert_eq!(
+        error["extensions"]["code"],
+        nest_rs_core::code::INVALID_ARGUMENT.as_str(),
+        "{refused}",
+    );
+    assert_eq!(
+        error["extensions"]["errors"],
+        serde_json::json!({ "1": { "text": [{ "code": "length" }] } }),
+        "{refused}",
+    );
+
+    let kept = ask(serde_json::json!([{ "text": "ok" }])).await;
+    assert_eq!(kept["data"]["labelledEach"], "1", "{kept}");
 }
 
 #[tokio::test]

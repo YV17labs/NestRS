@@ -286,7 +286,7 @@ mod module {
 /// each numbers its connections from 0, one pseudonym key and one store count for both, so
 /// only the guard's boot id tells their connections apart.
 mod replicas {
-    use std::time::{Duration, Instant};
+    use std::time::Duration;
 
     use nest_rs_core::module;
     use nest_rs_redis::RedisThrottlerModule;
@@ -354,19 +354,21 @@ mod replicas {
         let mut on_first = first.socket(PATH).connect().await;
         let mut on_second = second.socket(PATH).connect().await;
 
-        on_first.send("tick", Value::Null).await;
-        let admitted = on_first.next_envelope().await;
-        let number = admitted["data"].clone();
+        // The store's window runs from a bucket's first hit and no refusal extends it, so
+        // this bucket, opened before any other, ends first: the test closes on it counting.
+        on_second.send("tick", Value::Null).await;
+        let opened = on_second.next_envelope().await;
+        let number = opened["data"].clone();
         assert!(
             number.is_string(),
-            "the first message is admitted: {admitted}"
+            "the first message is admitted: {opened}"
         );
 
-        on_second.send("tick", Value::Null).await;
-        let beside = on_second.next_envelope().await;
+        on_first.send("tick", Value::Null).await;
+        let beside = on_first.next_envelope().await;
         assert_eq!(
             beside["data"], number,
-            "the second instance numbered its first connection alike, and counts it in a \
+            "the first instance numbered its first connection alike, and counts it in a \
              bucket of its own: {beside}",
         );
 
@@ -377,7 +379,6 @@ mod replicas {
             nest_rs_core::code::RATE_LIMITED.as_str(),
             "the store counts: the first instance's connection is past its one message: {refused}",
         );
-        let refused_at = Instant::now();
 
         drop(on_first);
         first.close().await;
@@ -389,11 +390,15 @@ mod replicas {
             after["data"], number,
             "the restarted instance numbers from the same start, and inherits no bucket: {after}",
         );
-        // Past the window the stopped instance's bucket is gone, and the admission above
-        // would say nothing: the bound is that other outcome's own duration.
-        assert!(
-            refused_at.elapsed() < ONE_PER_WINDOW.window(),
-            "the stopped instance's bucket had run out before the restarted one counted",
+
+        on_second.send("tick", Value::Null).await;
+        let still_counting = on_second.next_envelope().await;
+        assert_eq!(
+            still_counting["data"]["code"],
+            nest_rs_core::code::RATE_LIMITED.as_str(),
+            "the oldest bucket still counts, so each admission above met the buckets opened \
+             after it; admitted, the run outlasted the window and proved nothing: \
+             {still_counting}",
         );
 
         drop((on_second, on_restarted));

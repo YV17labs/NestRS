@@ -1,8 +1,11 @@
 //! A `Piped<P, E>` refusal is the edge's `400` problem, and its `detail` says
 //! what the value had to be, never the value. Every extracted argument whose
 //! type declares rules is validated there, whatever extractor carries it, a
-//! pipe's source before the pipe runs, once the guards admitted the caller.
+//! pipe's source before the pipe runs, once the guards admitted the caller; a
+//! map body answers for each value it holds, and an optional or a grouped one
+//! for what it holds.
 
+use std::collections::HashMap;
 use std::sync::atomic::{AtomicU32, Ordering};
 
 use nest_rs_core::{input, module};
@@ -54,6 +57,27 @@ impl PipeController {
         charge.amount.to_string()
     }
 
+    #[post("/charges")]
+    #[public]
+    async fn charges(&self, Json(charges): Json<HashMap<String, Charge>>) -> String {
+        CHARGED.fetch_add(1, Ordering::SeqCst);
+        charges.len().to_string()
+    }
+
+    #[post("/charge/optional")]
+    #[public]
+    async fn charge_optional(&self, Json(charge): Json<Option<Charge>>) -> String {
+        CHARGED.fetch_add(1, Ordering::SeqCst);
+        charge.map_or(0, |charge| charge.amount).to_string()
+    }
+
+    #[post("/charges/grouped")]
+    #[public]
+    async fn charges_grouped(&self, Json(groups): Json<Vec<HashMap<String, Charge>>>) -> String {
+        CHARGED.fetch_add(1, Ordering::SeqCst);
+        groups.len().to_string()
+    }
+
     #[get("/charge")]
     #[public]
     async fn charge_by_query(&self, charge: Query<Charge>) -> String {
@@ -86,19 +110,11 @@ async fn a_refused_list_item_is_never_quoted_in_the_problem() {
         .send()
         .await;
 
-    resp.assert_status(StatusCode::BAD_REQUEST);
-    resp.assert_content_type("application/problem+json");
-    let body = resp
-        .0
-        .into_body()
-        .into_string()
-        .await
-        .expect("a readable body");
+    let (problem, body) = problem_of(resp).await;
     assert!(
         !body.contains("sk_live"),
         "the problem quotes the item: {body}"
     );
-    let problem: serde_json::Value = serde_json::from_str(&body).expect("a problem document");
     assert!(
         problem["detail"]
             .as_str()
@@ -107,9 +123,8 @@ async fn a_refused_list_item_is_never_quoted_in_the_problem() {
     );
 }
 
-/// The `400` an argument breaking its type's rules answers: the field named,
-/// the submitted value never.
-async fn refused_for_its_rules(resp: nest_rs_testing::TestResponse) {
+/// The `400` problem a refusal answers, parsed, beside the body it was read from.
+async fn problem_of(resp: nest_rs_testing::TestResponse) -> (serde_json::Value, String) {
     resp.assert_status(StatusCode::BAD_REQUEST);
     resp.assert_content_type("application/problem+json");
     let body = resp
@@ -118,7 +133,14 @@ async fn refused_for_its_rules(resp: nest_rs_testing::TestResponse) {
         .into_string()
         .await
         .expect("a readable body");
-    let problem: serde_json::Value = serde_json::from_str(&body).expect("a problem document");
+    let problem = serde_json::from_str(&body).expect("a problem document");
+    (problem, body)
+}
+
+/// The `400` an argument breaking its type's rules answers: the field named,
+/// the submitted value never.
+async fn refused_for_its_rules(resp: nest_rs_testing::TestResponse) {
+    let (problem, _) = problem_of(resp).await;
     assert_eq!(problem["detail"], "validation failed", "{problem}");
     assert_eq!(problem["errors"]["amount"][0]["code"], "range", "{problem}");
 }
@@ -146,6 +168,100 @@ async fn a_bare_body_whose_type_declares_rules_is_refused_before_the_handler() {
         .send()
         .await
         .assert_text("5")
+        .await;
+}
+
+#[tokio::test]
+async fn a_map_body_whose_values_declare_rules_is_refused_before_the_handler() {
+    let client = crate::boot::<PipeModule>().await;
+    let before = CHARGED.load(Ordering::SeqCst);
+
+    let resp = client
+        .post("/pipe/charges")
+        .content_type("application/json")
+        .body(br#"{"draft":{"amount":0}}"#.to_vec())
+        .send()
+        .await;
+
+    let (problem, body) = problem_of(resp).await;
+    assert_eq!(problem["detail"], "validation failed", "{problem}");
+    assert_eq!(
+        problem["errors"],
+        serde_json::json!({ "0": { "amount": [{ "code": "range" }] } }),
+    );
+    assert!(
+        !body.contains("draft"),
+        "the problem quotes the key: {body}"
+    );
+    assert_eq!(CHARGED.load(Ordering::SeqCst), before, "the handler ran");
+    client
+        .post("/pipe/charges")
+        .content_type("application/json")
+        .body(br#"{"draft":{"amount":5}}"#.to_vec())
+        .send()
+        .await
+        .assert_text("1")
+        .await;
+}
+
+#[tokio::test]
+async fn an_optional_body_whose_value_declares_rules_is_refused_before_the_handler() {
+    let client = crate::boot::<PipeModule>().await;
+    let before = CHARGED.load(Ordering::SeqCst);
+
+    refused_for_its_rules(
+        client
+            .post("/pipe/charge/optional")
+            .content_type("application/json")
+            .body(br#"{"amount":0}"#.to_vec())
+            .send()
+            .await,
+    )
+    .await;
+
+    assert_eq!(CHARGED.load(Ordering::SeqCst), before, "the handler ran");
+    for (body, answer) in [(&br#"null"#[..], "0"), (&br#"{"amount":5}"#[..], "5")] {
+        client
+            .post("/pipe/charge/optional")
+            .content_type("application/json")
+            .body(body.to_vec())
+            .send()
+            .await
+            .assert_text(answer)
+            .await;
+    }
+}
+
+#[tokio::test]
+async fn a_body_of_grouped_maps_is_refused_by_position_before_the_handler() {
+    let client = crate::boot::<PipeModule>().await;
+    let before = CHARGED.load(Ordering::SeqCst);
+
+    let resp = client
+        .post("/pipe/charges/grouped")
+        .content_type("application/json")
+        .body(br#"[{},{"draft":{"amount":0}}]"#.to_vec())
+        .send()
+        .await;
+
+    let (problem, body) = problem_of(resp).await;
+    assert_eq!(problem["detail"], "validation failed", "{problem}");
+    assert_eq!(
+        problem["errors"],
+        serde_json::json!({ "1": { "0": { "amount": [{ "code": "range" }] } } }),
+    );
+    assert!(
+        !body.contains("draft"),
+        "the problem quotes the key: {body}"
+    );
+    assert_eq!(CHARGED.load(Ordering::SeqCst), before, "the handler ran");
+    client
+        .post("/pipe/charges/grouped")
+        .content_type("application/json")
+        .body(br#"[{"draft":{"amount":5}}]"#.to_vec())
+        .send()
+        .await
+        .assert_text("1")
         .await;
 }
 

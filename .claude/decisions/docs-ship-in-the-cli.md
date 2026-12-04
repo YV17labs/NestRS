@@ -1,7 +1,9 @@
 # The docs ship in the CLI, at the release the project builds
 
-nestrs.dev documents the newest release, and an agent working in an app on an
-older one read it as its own. On 2026-12-03 `nestrs docs` was built: the site's
+nestrs.dev documented the newest release alone, and an agent working in an app
+on an older one read it as its own; it now serves one line per major, at its
+latest minor, where an app pins `<major>.<minor>`
+(`docs-line-per-branch.md`). On 2026-12-03 `nestrs docs` was built: the site's
 pages are compiled into the CLI, through the link `crates/nest-rs-cli/docs` to
 `docs/src/content/docs`, and printed only where the project builds the release
 line, `<major>.<minor>`, the CLI was cut from. The scaffold's `AGENTS.md` names

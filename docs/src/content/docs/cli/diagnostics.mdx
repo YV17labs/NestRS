@@ -88,8 +88,9 @@ nestrs docs fundamentals/modules   # print one
 
 The documentation ships in the CLI: `nestrs docs` prints the pages of the
 release the CLI was cut from, offline, each as the site's MDX source. Read the
-framework there rather than on nestrs.dev, which documents the newest release;
-the `AGENTS.md` a scaffold writes sends a coding agent to it.
+framework there rather than on nestrs.dev, which serves one line per major, at
+its latest minor, where a project pins `<major>.<minor>`; the `AGENTS.md` a
+scaffold writes sends a coding agent to it.
 
 ### Naming a page
 
@@ -124,9 +125,9 @@ CLI to install:
 `cargo install --locked nest-rs-cli --version '~<major>.<minor>'`, then, on a
 line below the CLI's, the [upgrade guides](#upgrade-guides) that print. A project on
 7.0 or earlier is told that no CLI ships its line's docs, since the command
-joined the published CLI after 7.0, and a requirement naming no one line
-(`>=7.1, <9`) that no lock resolves is refused, asking for a `<major>.<minor>`
-pin. Outside a project, and in one naming `nest-rs` by `path` or `git`, no
+joined the published CLI after 7.0; 7.x's pages are nestrs.dev's `7.x` line. A
+requirement naming no one line (`>=7.1, <9`) that no lock resolves is refused,
+asking for a `<major>.<minor>` pin. Outside a project, and in one naming `nest-rs` by `path` or `git`, no
 release is read, and the CLI's own pages print.
 
 ### Upgrade guides

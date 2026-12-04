@@ -147,6 +147,16 @@ jobs:
                 || fail "/$line/ does not name the latest release's home in its og:url"
             fi
             [ -d "$built/$line/pagefind" ] || fail "$line has no search index of its own"
+            own="$ASTRO_SITE/"
+            [ "$line" = "$LATEST" ] || own="$ASTRO_SITE/$line/"
+            image=$(grep -o 'property="og:image" content="[^"]*"' "$home" | sed 's/.*content="//; s/"$//') \
+              || fail "$line's home names no og:image"
+            case "$image" in
+              "$own"?*) ;;
+              *) fail "$line's og:image, $image, is not under $own, its own build's URL" ;;
+            esac
+            [ -f "$built/$line/${image#"$own"}" ] || fail "$line's og:image names ${image#"$own"}, a file its build did not write"
+            grep -qF "name=\"twitter:image\" content=\"$image\"" "$home" || fail "$line's twitter:image is not its og:image"
             branch=main
             [ "$line" = main ] || branch="release/$line"
             grep -q "/edit/$branch/docs/" "$home" || fail "$line's edit link does not name $branch, the branch its pages are built from"

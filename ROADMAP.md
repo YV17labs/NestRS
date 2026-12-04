@@ -36,7 +36,7 @@ New capabilities arrive as minors. [The semver policy](https://nestrs.dev/semver
 - a field of a `#[config]` struct, built over `..Default::default()`.
 
 **Every item in § 5 but item 11 is additive.** Each one is a new crate, or new features of an existing one, with new
-variables and new `nestrs_*` tables. None of them changes something 7.0 already exposes; items 13 to 15, the docs and
+variables and new `nestrs_*` tables. None of them changes something 7.0 already exposes; items 14 and 15, the docs and
 the benchmark, touch no API at all. Item 11 replaces `sea-orm`, a
 public dependency, so it lands in a major (§ 2). The others build on extension points 7.0 already has, checked in the
 code on 2026-11-17:
@@ -133,7 +133,7 @@ core from 12.0 to 12.6. These map to what NestRS already ships:
 | `@nestjs/resilience` | `nest-rs-resilience`, unreleased (`changelog/unreleased.md`): `#[resilient(field)]` on the method making the call, on a provider as on a handler of every edge but a WebSocket connection hook, a scheduled tick included, with nine keys checked by the compiler — `idempotent` where it may be sent again, `timeout` and `retries`, `retry_if`, `retry_ok_if` and `record_if` to classify an answer (left out, an `Err` is read by the class it carries), `fallback` and `fallback_if` for the method answering in its place, `cancel` for the attempt's token — each attempt of an idempotent or fallback method in a savepoint of the unit's transaction, under a named policy per dependency: a timeout per attempt within the unit's deadline, retries when the caller declares the call idempotent, a count-window circuit breaker with an age, a series of probes, a state read and a switch by hand, a bulkhead bounding its waiters, and an outbound token bucket — every refusal a `503` with the `Retry-After` it knows, events readable in code, reads and instruments on the meter, its state per process |
 | `@nestjs/platform-node` (core 12.3) | the HTTP server of NestRS's own, on hyper (`.claude/decisions/http-server.md`) |
 | `@nestjs/store-kit` | the framework's tables, named `nestrs_<pattern>`, with migrations the CLI registers by reserved name; item 11 gives every capability that keeps rows one store to write |
-| `@nestjs/skills` | `nestrs new` writes an `AGENTS.md` and the `CLAUDE.md` importing it; nestrs.dev publishes `llms.txt`; item 13 puts the docs of an app's own version in an agent's reach |
+| `@nestjs/skills` | `nestrs new` writes an `AGENTS.md` and the `CLAUDE.md` importing it; nestrs.dev publishes `llms.txt` for each documented line, under that line's path |
 | core 12.2 to 12.6, a bound on every buffer and every wait | every wait the framework owns is bounded (`.claude/rules/container.md`): a WebSocket message is 64 KiB by default against their 1 MiB |
 
 ### Laravel Rust 0.1
@@ -156,6 +156,7 @@ Its docs hold 67 pages in eleven categories. These map to what NestRS already sh
 | Authorization | `nest-rs-authz`: abilities, row-level filtering and per-field masking on every edge |
 | Logging, tracing | `tracing`, and OTLP for logs, traces and metrics |
 | Testing | `nest-rs-testing`: `TestApp` on the real module, against real services |
+| Docs per version, a version select | nestrs.dev: the latest release at the bare URL, `main` and every older major under their own path behind a banner, each built from its branch (`docs-line-per-branch.md`) |
 
 What it ships and NestRS does not is § 5's: mail (item 4), notifications (16), a cache (17), a front end's first hour
 (18), sessions, email verification and password reset (8), encryption (19), durable workflows (10), MySQL and MariaDB
@@ -215,24 +216,22 @@ Effort is in engineering hours, review and gates included. It is a guess calibra
 | 10 | Durable workflows | `nest-rs-workflows` | 100–180 h | item 2 helps | Proposed |
 | 11 | An ORM of our own | `nest-rs-orm`, `nest-rs-orm-macros`; `nest-rs-database` gains the connection and the engines | 250–400 h | — | Accepted |
 | 12 | A second engine: MySQL and MariaDB | `nest-rs-database` | 80–130 h | item 11 | Accepted |
-| 13 | Docs that say their version | `docs/`, `nest-rs-cli` | 15–25 h | — | In progress: `feat/docs-say-their-version`, `feat/agents-read-the-docs-of-their-version` |
-| 14 | Docs: one page per capability, an example per idea | `docs/` | 80–140 h | item 13 helps | Accepted |
+| 14 | Docs: one page per capability, an example per idea | `docs/` | 80–140 h | — | Accepted |
 | 15 | The benchmark races Laravel Rust | `bench/` | 15–25 h | — | Proposed |
 | 16 | Notifications | `nest-rs-notifications` | 40–70 h | item 4; item 11 for its in-app channel | Proposed |
 | 17 | Cache | `nest-rs-cache`, plus a Valkey binding | 30–50 h | — | Proposed |
 | 18 | Front ends in the workspace | `nest-rs-static-files`, `nest-rs-cli` | 30–50 h | — | Proposed |
 | 19 | A key ring and encrypted columns | `nest-rs-core`, `nest-rs-orm` | 25–40 h | item 11 | Proposed |
 
-Item 4's status moved on 2026-12-03, when the owner named mail first among what NestRS lacks, and items 13 and 14 were
-accepted the same day. The owner named notifications and front ends too: items 16 and 18 stay `Proposed` until the
+Item 4's status moved on 2026-12-03, when the owner named mail first among what NestRS lacks, and item 14 was accepted
+the same day. The owner named notifications and front ends too: items 16 and 18 stay `Proposed` until the
 questions their sections list are answered.
 
 ### The order
 
 The items are numbered as they were written down, and built in this order:
 
-1. **The docs first** (13, then 14): nestrs.dev documents `main` as if it were released, and every later item writes its
-   page into the shape item 14 fixes.
+1. **The docs first** (14): every later item writes its page into the shape item 14 fixes.
 2. **The benchmark** (15): no number exists against Laravel Rust, and none may be claimed before one is measured
    (`AGENTS.md`, *How we work*).
 3. **What keeps no row**: mail (4), notifications but for its in-app channel (16), cache (17), front ends (18). None
@@ -496,24 +495,6 @@ move. Ours is held to semver from its first release: each design is settled befo
   - DDL commits implicitly, so a migration that fails halfway stays half applied: the migration runner and the docs say
     so.
 - **History**: the owner said yes on 2026-12-02.
-
-### 13. Docs that say their version — `docs/`, `nest-rs-cli`
-
-- **Laravel Rust**: a version select; the bare URL is the current release and `Main` sits under its own path; the docs'
-  source is the framework's repository, a branch per version; each page is served as Markdown, and the crate bundles
-  the guides of its own version for a coding agent. Laravel's PHP docs add a banner on an old and on an upcoming version.
-- **NestJS**: each old major under `/v<n>`, and the site as Markdown behind `llms.txt`.
-- **Today**: nestrs.dev is built from `main` alone (`.github/workflows/docs.yml`), so it documents what no release
-  holds beside what 7.0 does, and nothing on a page tells them apart.
-- **What it serves**:
-  - a developer on a release reads that release's docs, at the bare URL;
-  - the unreleased line is readable under its own path, behind a banner, as an older major is;
-  - an agent reads the docs of the version its app depends on.
-- **Constraints**:
-  - a released line's docs are that line's branch, never a copy committed on `main`;
-  - Astro's base path carries a version; no override or workaround of Starlight (`docs-vendor-first.md`);
-  - the site's build stays the docs' one check.
-- **History**: the owner said yes on 2026-12-03.
 
 ### 14. Docs: one page per capability, an example per idea — `docs/`
 

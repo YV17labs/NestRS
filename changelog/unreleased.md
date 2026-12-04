@@ -7,7 +7,7 @@ Every line is indexed in [CHANGELOG.md](../CHANGELOG.md).
 What is below holds breaks: compatibility with a published release no longer
 holds a better design back, and the release holding a break is a major
 (`.claude/decisions/semver.md`, 2026-11-25). It is numbered when it is cut, and
-[Upgrading to the unreleased changes](https://nestrs.dev/upgrading-unreleased/)
+[Upgrading to the unreleased changes](https://nestrs.dev/main/upgrading-unreleased/)
 is the order to take its breaks in.
 
 ### Added
@@ -20,9 +20,9 @@ marker and built by `ResilienceModule<I>`, which the module whose provider
 injects it imports bare (`<PREFIX>_RESILIENCE__<INSTANCE>__*`, or
 `ResilienceModule::for_root((Marker, ResilienceConfig { .. }))` to pin a base).
 Every module importing one instance shares its one policy, so one breaker counts
-the failures of every caller. ([Resilience](https://nestrs.dev/fundamentals/resilience/),
-[Failures and fallbacks](https://nestrs.dev/fundamentals/failures-and-fallbacks/),
-[Resilience events and reads](https://nestrs.dev/fundamentals/resilience-events/))
+the failures of every caller. ([Resilience](https://nestrs.dev/main/fundamentals/resilience/),
+[Failures and fallbacks](https://nestrs.dev/main/fundamentals/failures-and-fallbacks/),
+[Resilience events and reads](https://nestrs.dev/main/fundamentals/resilience-events/))
 
 - **`#[resilient]` runs the method making the call under its policy**, with no
   closure to write: `#[resilient(carrier)]` sends the call once,
@@ -123,7 +123,7 @@ the failures of every caller. ([Resilience](https://nestrs.dev/fundamentals/resi
   refused sent the dependency nothing and count nowhere either, so a client's
   input reaching a header opens no breaker; an `Err` saying no class stays a
   failure, and nothing is read on a call that answers. The rule whole:
-  [what counts as a failure](https://nestrs.dev/fundamentals/failures-and-fallbacks/#what-counts-as-a-failure).
+  [what counts as a failure](https://nestrs.dev/main/fundamentals/failures-and-fallbacks/#what-counts-as-a-failure).
 - **Classifying an answer, key by key.** A key written decides its axis alone,
   whatever the class. `retry_if = F` (`Fn(&E) -> bool`) says which `Err` is sent again, an
   `Err` it refuses ending the run, and `retry_ok_if = F` (`Fn(&T) -> bool`)
@@ -138,7 +138,7 @@ the failures of every caller. ([Resilience](https://nestrs.dev/fundamentals/resi
   until an `Ok` or a counted `Err`. A timeout and a
   panic are failures no predicate reads, and a timeout is sent again by an
   `idempotent` method as its retries allow, but for [a call inside an attempt
-  of its own policy](https://nestrs.dev/fundamentals/failures-and-fallbacks/#a-call-inside-an-attempt-of-its-own-policy) that may still be sent again. A predicate is a function's path or a closure,
+  of its own policy](https://nestrs.dev/main/fundamentals/failures-and-fallbacks/#a-call-inside-an-attempt-of-its-own-policy) that may still be sent again. A predicate is a function's path or a closure,
   reading `self` and the arguments by reference. A `retry_if`, `retry_ok_if`
   or `record_if` that panics fails its attempt as a panic in the body does, and
   so does the error's own `ToProblem` read for a class or a wait; a
@@ -166,7 +166,7 @@ the failures of every caller. ([Resilience](https://nestrs.dev/fundamentals/resi
 - **An inner policy's refusal unsent is no failure of the policy around it.**
   One (`Open`, `Full`, `Limited`) of a run that sent its call nothing, carried
   by the `Err` of an enclosing decorated method, sent that method's dependency
-  nothing ([what counts as a failure](https://nestrs.dev/fundamentals/failures-and-fallbacks/#what-counts-as-a-failure)):
+  nothing ([what counts as a failure](https://nestrs.dev/main/fundamentals/failures-and-fallbacks/#what-counts-as-a-failure)):
   with its keys left out it is
   counted in neither direction and sent once, whatever `Retry-After` it holds,
   its fallback still answering and its client still answered its `503` and its
@@ -176,14 +176,14 @@ the failures of every caller. ([Resilience](https://nestrs.dev/fundamentals/resi
   nowhere too — a probe passing on the `Open` a call it made met beside it hands
   its turn on — but a nested call whose failure was sent again, then refused
   or answered by an `Err` that sent nothing, still fails its attempt
-  ([a call inside an attempt of its own policy](https://nestrs.dev/fundamentals/failures-and-fallbacks/#a-call-inside-an-attempt-of-its-own-policy)).
+  ([a call inside an attempt of its own policy](https://nestrs.dev/main/fundamentals/failures-and-fallbacks/#a-call-inside-an-attempt-of-its-own-policy)).
   An attempt the enclosing policy's timeout cuts counts
   as a timeout in its own breaker, which so times its dependency out at its tightest
   caller's bound. A call made inside an attempt of its own policy — a decorated
   method calling another of its policy, directly or through a call under another,
   or a request a client under that policy's `ResilienceMiddleware` sends there —
   is a call that attempt makes, sharing its slot, its turn of the breaker and its
-  token and counting in it as [its section](https://nestrs.dev/fundamentals/failures-and-fallbacks/#a-call-inside-an-attempt-of-its-own-policy) states, so
+  token and counting in it as [its section](https://nestrs.dev/main/fundamentals/failures-and-fallbacks/#a-call-inside-an-attempt-of-its-own-policy) states, so
   `CONCURRENCY` and `RATE_LIMIT` bound the calls an attempt fans out as they bound
   calls made alone and the attempt counts once. The method's error
   owns what it says (`'static`), one borrowing an argument being rustc's lifetime
@@ -194,7 +194,7 @@ the failures of every caller. ([Resilience](https://nestrs.dev/fundamentals/resi
   (`ResilienceError<E>`), and answering what the method answers. The policy's
   refusals — a timeout, an open breaker, a full bulkhead, a reached rate limit —
   and the call's own error from its last attempt reach it, the latter as its
-  [class says](https://nestrs.dev/fundamentals/failures-and-fallbacks/#what-counts-as-a-failure);
+  [class says](https://nestrs.dev/main/fundamentals/failures-and-fallbacks/#what-counts-as-a-failure);
   `fallback_if = F`
   (`Fn(&ResilienceError<E>) -> bool`) written decides
   which reach it alone. An error kept from it is the method's answer, as is an
@@ -409,7 +409,7 @@ the failures of every caller. ([Resilience](https://nestrs.dev/fundamentals/resi
   after it files and of the `warn` filed when it opens the
   breaker, every URL in it told by its scheme, host and numeric port and by no byte of a
   userinfo, a path, a query or a fragment
-  ([what a line tells of a URL](https://nestrs.dev/fundamentals/resilience-events/#what-a-line-tells-of-a-url)),
+  ([what a line tells of a URL](https://nestrs.dev/main/fundamentals/resilience-events/#what-a-line-tells-of-a-url)),
   and a status reqwest's own
   sentence says by its code, never the reason phrase after it; under
   `ResilienceMiddleware` a status is said by its code alone, never a header or a body.
@@ -504,7 +504,7 @@ every reader of its chain. It is `Clone`, for a `#[dataloader]`. An error of the
 app's own holds it as its `#[source]` (`#[from]`): behind
 `#[error(transparent)]` no policy reads its status. A method answers it as
 `Result<String, ResilienceError<ReqwestError>>`. ([Calling another
-service](https://nestrs.dev/fundamentals/calling-another-service/#the-error-of-a-call))
+service](https://nestrs.dev/main/fundamentals/calling-another-service/#the-error-of-a-call))
 
 #### A tick answers an error of its own
 
@@ -516,7 +516,7 @@ whatever its type is called; each is read by its type, so a tick can carry
 a box, `anyhow::Error::from_boxed` — and an error borrowing its host is refused
 in rustc's own words, `E0716` for an `async` tick and `E0515` for one that is
 not.
-([Schedule](https://nestrs.dev/schedule/))
+([Schedule](https://nestrs.dev/main/schedule/))
 
 #### A unit's deadline is ambient on every edge
 
@@ -596,7 +596,7 @@ is, `RedisModule<Cache>`, spelled as the field injecting what it opens spells
   `atomic`, `write_outbox`, `remove_outbox` and `remove_outbox_unique` are gone.
   An app changes nothing: `atomic`, `after_commit`, `Jobs::push` and `cancel`,
   `#[resilient]` and `Repo` keep their signatures.
-  ([Writing a database driver](https://nestrs.dev/database/writing-a-driver/))
+  ([Writing a database driver](https://nestrs.dev/main/database/writing-a-driver/))
 - **`Problem` is the one vocabulary an edge reads in a handler's error chain.**
   A resolver, gateway handler, tool or interceptor whose error chain holds a serde
   error answers `INTERNAL`, its chain filed at `error`, on every edge, where
@@ -644,7 +644,7 @@ is, `RedisModule<Cache>`, spelled as the field injecting what it opens spells
   `&dyn Error` does not compile (`E0277`).
   An app that submitted its own `SafeLink` over `reqwest::Error` drops it, or
   claims an error type of its own holding reqwest's as its `#[source]`.
-  ([Binding a database driver](https://nestrs.dev/database/binding-a-driver/))
+  ([Binding a database driver](https://nestrs.dev/main/database/binding-a-driver/))
 - **An attribute on a GraphQL operation applies to the method you wrote**, as on
   a route's handler, no longer to the field `#[operations]` generates. The macro
   takes off a method only what it consumes — its role, its posture, its layers,
@@ -665,7 +665,7 @@ is, `RedisModule<Cache>`, spelled as the field injecting what it opens spells
   operation is refused: write `#[graphql(deprecation = "…")]`, which the schema
   and its introspection show. A `#[graphql(…)]` inside a `#[cfg_attr]`, which no
   macro read, is refused: write it plain, and put the condition on the method as a
-  `#[cfg]`. ([Queries and mutations](https://nestrs.dev/graphql/queries-mutations/))
+  `#[cfg]`. ([Queries and mutations](https://nestrs.dev/main/graphql/queries-mutations/))
 - **A `nest_rs::database::atomic` block dropped before its `SAVEPOINT` was
   answered leaves its unit as it was.** Cancelled (a timeout, a `select!`)
   while its unit waited for a connection, for its `BEGIN` or for the block's
@@ -734,6 +734,10 @@ is, `RedisModule<Cache>`, spelled as the field injecting what it opens spells
   open. Each was `scheduled job failed` or `event listener failed — dispatch
   continues with the next listener` at `error`. **Breaking:** a filter or an
   alert on those lines' level or message reads the new pair.
+- **nestrs.dev serves the latest release at its bare URL**, and the unreleased
+  work under `/main/`, behind a banner saying so; a version select on every page
+  leads to the same page on another line, or to that line's home where it has
+  no such page. It touches no API.
 
 ### Security
 

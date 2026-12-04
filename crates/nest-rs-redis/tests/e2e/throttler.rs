@@ -295,7 +295,7 @@ mod replicas {
     use nest_rs_throttler::{
         Throttle, ThrottlerConfig, ThrottlerGuard, ThrottlerModule, ThrottlerSetup,
     };
-    use nest_rs_ws::{WsClient, WsModule, gateway, messages};
+    use nest_rs_ws::{WsClient, WsConfig, WsModule, WsSetup, gateway, messages};
     use serde_json::Value;
 
     use super::PSEUDONYM_KEY;
@@ -330,8 +330,17 @@ mod replicas {
         })
     }
 
+    /// No keep-alive Ping: a kit socket answers one only as it is read, and the second
+    /// instance's is left unread from the test's first message to its last.
+    fn unpinged_sockets() -> WsSetup {
+        WsModule::for_root(WsConfig {
+            ping_interval: None,
+            ..WsConfig::default()
+        })
+    }
+
     #[module(
-        imports = [RedisThrottlerModule, policy(), WsModule],
+        imports = [RedisThrottlerModule, policy(), unpinged_sockets()],
         providers = [ReplicatedGateway],
     )]
     struct ReplicaModule;
@@ -351,6 +360,17 @@ mod replicas {
     async fn a_connection_s_bucket_is_its_own_on_each_instance_sharing_the_store_and_after_a_restart()
      {
         let (first, second) = (instance().await, instance().await);
+        assert_eq!(
+            second
+                .container()
+                .get::<WsConfig>()
+                .expect("a gateway's app resolves its socket config")
+                .ping_interval,
+            None,
+            "the second instance pings a socket this test leaves unread to its last line, and \
+             would drop it before the window ends: unset {}, which outranks the module's pin",
+            nest_rs_config::var_name("ws", "PING_INTERVAL_SECS"),
+        );
         let mut on_first = first.socket(PATH).connect().await;
         let mut on_second = second.socket(PATH).connect().await;
 

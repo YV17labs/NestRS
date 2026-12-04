@@ -3213,7 +3213,6 @@ dependencies = [
  "nest-rs-schedule",
  "nest-rs-testing",
  "nest-rs-throttler",
- "nest-rs-ws",
  "redis",
  "rustls",
  "serde",

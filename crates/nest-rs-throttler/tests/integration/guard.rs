@@ -2221,7 +2221,7 @@ mod hand_route {
     use nest_rs_core::{ContainerBuilder, Discoverable, module};
     use nest_rs_core::{Handler, Posture, ServedAddress};
     use nest_rs_guards::Guard;
-    use nest_rs_http::__private::{ServedRoute, check_request};
+    use nest_rs_http::__private::check_request;
     use nest_rs_http::StatusCode;
     use nest_rs_http::{HttpRoutes, Request};
     use nest_rs_http::{Method, Response, endpoint_fn};
@@ -2407,7 +2407,7 @@ mod hand_route {
 
         let mut routed = ROUTED.lock().expect("the kept requests' lock").remove(0);
         assert_eq!(
-            ServedRoute::of(&routed).address(),
+            ServedAddress::route(routed.method().as_str(), routed.route()),
             ServedAddress::route("GET", Some("/calls/a")),
         );
         let guard = app

@@ -1,6 +1,7 @@
 //! Validation at the edge, with no wrapper: every edge's tail probes each
 //! value it decoded, once its guards and class gate admitted the caller and
-//! before any pipe runs over it, and runs the rules the value's type declares.
+//! before any pipe runs over it, and runs the rules of every value it carries,
+//! through the shapes [`rules`](crate::rules) reaches.
 //!
 //! The probe is autoref specialization, resolved where the expansion names a
 //! concrete type: `(&ValidateProbe(&arg)).maybe_validate()` runs the rules the
@@ -53,10 +54,10 @@ impl From<ValidationErrors> for PipeError {
 /// the `message` present only where its rule declares one; a nested value's are
 /// that value's object; a list's are an object keyed by each failing item's
 /// decimal position, and a list validated as the value itself answers by
-/// position alone; a set's or a map's index is the order `validator` walks it
-/// in (`.claude/upstream/validator.md`). A field may take any name, `params`,
-/// `message` and `code` included: what a key holds is read off its kind, the
-/// one name read being `validator`'s own list key, alone over a list.
+/// position alone; any other value a walk reaches answers by its position in
+/// that walk. A field may take any name, `params`, `message` and `code`
+/// included: what a key holds is read off its kind, the one name read being
+/// `validator`'s own list key, alone over a list.
 ///
 /// A rule's parameters are never written: they echo submitted input
 /// (`params.value`, `params.other`, a bound reading another field). Any layer

@@ -7,9 +7,10 @@
 //! - **[`GlobalPipe`]** — a provider registered once for the whole app, run
 //!   after Guards and before the handler — the
 //!   [`LayerKind::Pipe`](nest_rs_core::LayerKind) slot.
-//! - **Validation** needs neither: every edge validates each argument whose
-//!   type declares `validator` rules, once its guards admitted the caller, and
-//!   answers a refusal as the [`PipeError`] a pipe's would be.
+//! - **Validation** needs neither: every edge holds each argument to the rules
+//!   of every value it carries, through the shapes this crate's private `rules`
+//!   module reaches, once its guards admitted the caller, and answers a refusal
+//!   as the [`PipeError`] a pipe's would be.
 //!
 //! # Registering global pipes
 //!

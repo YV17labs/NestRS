@@ -1882,7 +1882,7 @@ mod ws {
         use nest_rs_ws::{WsClient, WsModule, gateway, messages};
         use serde_json::Value;
 
-        use crate::guard::{RecordedKeys, generous, stated_key_from};
+        use crate::guard::{RecordedKeys, stated_key_from};
 
         const PATH: &str = "/ws/replicated";
 
@@ -1900,10 +1900,7 @@ mod ws {
             }
         }
 
-        #[module(
-            imports = [WsModule, ThrottlerModule::for_root(generous())],
-            providers = [ReplicatedGateway],
-        )]
+        #[module(imports = [WsModule, ThrottlerModule], providers = [ReplicatedGateway])]
         struct ReplicaModule;
 
         /// `ReplicatedGateway::tick`, as a developer declares it.

@@ -1112,6 +1112,124 @@ mod graphql {
         );
         assert_the_store_was_waited_out(&logs, "graphql.field");
     }
+
+    /// The two federation root fields under the app's pool: a field no resolver declares is a
+    /// unit of its own, apart from the other, from a root field and from the request carrying it.
+    mod federation {
+        use nest_rs_core::module;
+        use nest_rs_graphql::{GraphqlConfig, GraphqlModule, operations, resolver};
+        use nest_rs_guards::GlobalGuards;
+        use nest_rs_testing::TestApp;
+        use nest_rs_throttler::{ThrottlerGuard, ThrottlerModule};
+        use serde_json::json;
+
+        use crate::guard::{RecordedKeys, generous, recorded};
+
+        #[derive(nest_rs_graphql::async_graphql::SimpleObject)]
+        struct Widget {
+            id: i32,
+        }
+
+        #[resolver]
+        struct WidgetsResolver;
+
+        #[operations]
+        impl WidgetsResolver {
+            #[query]
+            #[public]
+            async fn widget(&self, id: i32) -> Widget {
+                Widget { id }
+            }
+
+            #[entity]
+            #[public]
+            async fn find_widget_by_id(&self, id: i32) -> Widget {
+                Widget { id }
+            }
+        }
+
+        #[module(
+            imports = [
+                GraphqlModule::for_root(GraphqlConfig {
+                    federation: true,
+                    federation_sdl: nest_rs_config::Surface::Open,
+                    ..GraphqlConfig::default()
+                }),
+                ThrottlerModule::for_root(generous()),
+            ],
+            providers = [WidgetsResolver],
+        )]
+        struct SubgraphModule;
+
+        #[module(imports = [SubgraphModule], providers = [GlobalGuards<(ThrottlerGuard,)>])]
+        struct ThrottledSubgraphApp;
+
+        const REFERENCE: &str =
+            "query($reps: [_Any!]!) { _entities(representations: $reps) { ... on Widget { id } } }";
+
+        /// What one POST of `body` answers, and the keys its guards counted: the request's, then
+        /// its one field's.
+        async fn posted(
+            app: &TestApp,
+            keys: &RecordedKeys,
+            body: serde_json::Value,
+        ) -> (String, [String; 2]) {
+            let answer = app
+                .http()
+                .post("/graphql")
+                .body_json(&body)
+                .send()
+                .await
+                .0
+                .into_body()
+                .into_string()
+                .await
+                .expect("the endpoint answers with a body");
+            let counted = <[String; 2]>::try_from(keys.taken())
+                .unwrap_or_else(|keys| panic!("the request, then its one field: {keys:?}"));
+            (answer, counted)
+        }
+
+        /// One `_entities` call, for the widget `id`.
+        async fn referenced(app: &TestApp, keys: &RecordedKeys, id: i32) -> (String, [String; 2]) {
+            let reps = json!([{ "__typename": "Widget", "id": id }]);
+            posted(
+                app,
+                keys,
+                json!({ "query": REFERENCE, "variables": { "reps": reps } }),
+            )
+            .await
+        }
+
+        #[tokio::test]
+        async fn a_federation_field_is_a_bucket_of_its_own_whatever_references_it_is_asked() {
+            let (app, keys) = recorded::<ThrottledSubgraphApp>().await;
+
+            let (seven, [request, entities]) = referenced(&app, &keys, 7).await;
+            assert!(seven.contains("\"id\":7"), "{seven}");
+            let (eight, again) = referenced(&app, &keys, 8).await;
+            assert!(eight.contains("\"id\":8"), "{eight}");
+            assert_eq!(
+                again,
+                [request.clone(), entities.clone()],
+                "one caller, one request and one `_entities` bucket, whatever the references",
+            );
+
+            let (sdl, [_, service]) =
+                posted(&app, &keys, json!({ "query": "{ _service { sdl } }" })).await;
+            assert!(sdl.contains("\"sdl\""), "{sdl}");
+            let (widget, [_, root]) =
+                posted(&app, &keys, json!({ "query": "{ widget(id: 1) { id } }" })).await;
+            assert!(widget.contains("\"id\":1"), "{widget}");
+
+            let units = [&request, &entities, &service, &root];
+            for (index, unit) in units.iter().enumerate() {
+                for other in &units[index + 1..] {
+                    assert_ne!(unit, other, "{units:?}");
+                }
+            }
+        }
+    }
 }
 
 mod mcp {

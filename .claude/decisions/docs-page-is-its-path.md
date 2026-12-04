@@ -44,7 +44,9 @@ tree of that day every id was the one Astro's default gave.
 - **Parsing the old `redirects.mjs`, or Netlify's `_redirects` format**: JSON is
   the one format Node and Rust both read with their standard parser.
 
-**Not held**: a redirect whose destination is no page, or a chain that loops, is
-refused by neither the build nor the CLI, which answer it alike, the CLI with its
-page-not-found error. No automated test runs the site's refusals: their proof is
-`npm run build`.
+**Not held**: a redirect to another redirect, and a chain that loops, pass the
+build, which reads a redirect's page as a file it serves; the CLI follows a chain
+to its end and answers a loop with its page-not-found error. A redirect whose
+destination is no page stops the build (`straysOf`, `docs/src/base.mjs`, held by
+its test). No automated test runs the refusals in `content.config.ts` and
+`astro.config.mjs`: their proof is `npm run build`.

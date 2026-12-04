@@ -21,8 +21,8 @@ const UPGRADE_GUIDE_PREFIX: &str = "upgrading";
 
 /// The site's redirects, old route to live route: `docs-redirects.json` beside
 /// the manifest links `docs/src/redirects.json`, whose build holds each side to
-/// a route's shape and refuses a page at a redirected route. A redirect to a
-/// route no page stands at is not refused, and names no page here.
+/// a route's shape, refuses a page at a redirected route and a redirect to a
+/// route nothing stands at. A chain that loops passes it, and names no page here.
 const REDIRECTS: &str = include_str!("../docs-redirects.json");
 
 /// One page: the slug it is named by, and its source as the site holds it.

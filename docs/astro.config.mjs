@@ -114,8 +114,8 @@ const codeThemes = [
 ];
 
 // `nestrs docs` compiles this table in and follows it as a browser does, so
-// each side is written as content.config.ts shapes a page's route; that a
-// destination is a page is not checked here.
+// each side is written as content.config.ts shapes a page's route; a
+// destination no file stands at stops the build in `linksUnderBase`.
 const ROUTE = /^\/(?:[a-z0-9-]+\/)*$/;
 for (const [from, to] of Object.entries(REDIRECTS)) {
   if (!ROUTE.test(from) || typeof to !== 'string' || !ROUTE.test(to)) {

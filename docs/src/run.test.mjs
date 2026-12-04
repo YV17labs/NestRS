@@ -30,6 +30,20 @@ test("the checkout is its branch's line, or main", () => {
   }
 });
 
+test("the checkout's line is a line before the remote's branch holds the shell", () => {
+  for (const [remote, lines, latest] of [
+    ['', '7.x main', '7.x'],
+    ['b\trefs/heads/release/10.x\n', '7.x 10.x main', '10.x'],
+    ['a\trefs/heads/release/7.x\n', '7.x main', '7.x'],
+  ]) {
+    const run = runOf({ heads: remote, branch: 'release/7.x', group: 'docs-refs/pull/3/merge' });
+    assert.equal(run.lines, lines, remote);
+    assert.equal(run.latest, latest, remote);
+    assert.equal(run.own, '7.x', remote);
+  }
+  assert.equal(runOf({ heads: '', branch: 'release/7.x', group: 'docs-refs/pull/3/merge' }).rehearsal, '/7.x/');
+});
+
 test('a run deploys exactly when it is in the deploying group', () => {
   const cases = [
     ['main', 'docs-site', true, 'main'],

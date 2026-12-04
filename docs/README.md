@@ -101,7 +101,8 @@ that section already is. `tutorial/` is exempt at any size: its pages are steps
 
 GitHub Pages, from [`.github/workflows/docs.yml`](../.github/workflows/docs.yml),
 whose header says what starts a run and what deploys. Each documented line is
-built from its own branch, `main` and each `release/<major>.x`, and the builds
+built from its own branch, `main` and each `release/<major>.x` holding the
+site's shell (`docs/src/run.mjs`), and the builds
 are joined into one site: the latest release at `/`, every other line under its
 name (`/main/`, and `/7.x/` once 8.x is out). A pull request touching `docs/**`
 builds every line the same way and deploys nothing.

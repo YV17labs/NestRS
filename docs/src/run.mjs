@@ -1,5 +1,5 @@
 // What one run of the Docs workflow builds (.github/workflows/docs.yml), read
-// off the remote's release branches: every documented line, the latest release,
+// off the remote's release branches holding this file: every documented line, the latest release,
 // the line this checkout is built as, whether the run deploys, and the path
 // its own tree is rehearsed under.
 import { readFileSync } from 'node:fs';
@@ -10,9 +10,12 @@ import { lineOf } from './lines.mjs';
 const DEPLOYING = 'docs-site';
 
 /**
- * `heads` is the output of `git ls-remote --heads`, `branch` the run's branch (a
- * pull request's base). A branch that is no line's is skipped. `group` is the
- * run's concurrency group. `own` is the line the checkout is built as: its
+ * `heads` is the output of `git ls-remote --heads`, less each release branch
+ * whose head does not hold the site's shell (one cut from a release older than
+ * the shell is patched, never documented), `branch` the run's branch (a pull
+ * request's base). A branch that is no line's is skipped. The checkout's own
+ * line is a line whatever `heads` says: the run reading this file is the shell.
+ * `group` is the run's concurrency group. `own` is the line the checkout is built as: its
  * branch's, `main` for any other branch under test, and none for a deploying
  * run from a branch that is no line's, which builds every line from its
  * branch's head.
@@ -22,14 +25,13 @@ const DEPLOYING = 'docs-site';
  * Empty when the line already has its path, or the run has no tree of its own.
  */
 export function runOf({ heads, branch, group }) {
-  const released = heads
-    .split('\n')
-    .map((head) => lineOf(head.split('refs/heads/')[1] ?? ''))
+  const deploys = group === DEPLOYING;
+  const own = lineOf(branch) ?? (deploys ? '' : 'main');
+  const held = heads.split('\n').map((head) => lineOf(head.split('refs/heads/')[1] ?? ''));
+  const released = [...new Set([...held, own])]
     .filter((line) => line && line !== 'main')
     .sort((a, b) => parseInt(a, 10) - parseInt(b, 10));
-  const deploys = group === DEPLOYING;
   const latest = released.at(-1) ?? '';
-  const own = lineOf(branch) ?? (deploys ? '' : 'main');
   return {
     lines: [...released, 'main'].join(' '),
     latest,

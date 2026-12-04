@@ -1248,7 +1248,7 @@ mod mcp {
     use nest_rs_core::{Handler, Posture, ServedAddress};
     use nest_rs_mcp::{McpError, mcp, tools};
     use nest_rs_testing::TestApp;
-    use nest_rs_testing::mcp::{call_method, call_tool, open_session};
+    use nest_rs_testing::mcp::{call_method, call_tool, open_session, result};
     use nest_rs_throttler::{Throttle, ThrottlerGuard, ThrottlerModule};
 
     use super::{
@@ -1314,6 +1314,30 @@ mod mcp {
         }
     }
 
+    const TEMPLATE: &str = "memo://{id}";
+
+    #[mcp(path = "/mcp/rated")]
+    #[use_guards(ThrottlerGuard)]
+    #[derive(Clone, Default)]
+    struct RatedResource;
+
+    #[tools]
+    impl RatedResource {
+        /// One memo, by the id its URI carries.
+        #[resource(template = "memo://{id}")]
+        #[public]
+        async fn memo(&self, id: u32) -> Result<String, McpError> {
+            Ok(format!("memo {id}"))
+        }
+
+        /// Every memo a caller may read.
+        #[resources]
+        #[public]
+        async fn memos(&self) -> Result<Vec<nest_rs_mcp::model::Resource>, McpError> {
+            Ok(vec![nest_rs_mcp::model::Resource::new("memo://1", "first")])
+        }
+    }
+
     #[module(
         imports = [
             nest_rs_mcp::McpModule::for_root(nest_rs_mcp::McpAccess::Public),
@@ -1322,6 +1346,15 @@ mod mcp {
         providers = [RatedTool, RatedPrompt, OtherTool],
     )]
     struct KindsMcpModule;
+
+    #[module(
+        imports = [
+            nest_rs_mcp::McpModule::for_root(nest_rs_mcp::McpAccess::Public),
+            ThrottlerModule::for_root(generous()),
+        ],
+        providers = [RatedResource],
+    )]
+    struct ResourcesMcpModule;
 
     // With no guard at its request `/mcp` is deny-all, and a `401` would hide
     // whether the per-operation chain ran at all: the endpoint is opened.
@@ -1373,6 +1406,36 @@ mod mcp {
         meta: MetaLevels::default,
     });
 
+    /// `RatedResource::memo`, the read, addressed by its template.
+    static MEMO: Handler = declare_handler::<RatedResource>(HandlerDeclaration {
+        unit: nest_rs_mcp::unit::OPERATION,
+        host_name: "RatedResource",
+        method: "memo",
+        address: TEMPLATE,
+        posture: Posture::Public,
+        meta: MetaLevels::default,
+    });
+
+    /// `RatedResource::memos`, the listing, addressed by its method.
+    static MEMOS: Handler = declare_handler::<RatedResource>(HandlerDeclaration {
+        unit: nest_rs_mcp::unit::OPERATION,
+        host_name: "RatedResource",
+        method: "memos",
+        address: "memos",
+        posture: Posture::Public,
+        meta: MetaLevels::default,
+    });
+
+    /// What the endpoint answers `method` with `params`, on `session`.
+    async fn asked(
+        app: &TestApp,
+        session: &str,
+        method: &str,
+        params: serde_json::Value,
+    ) -> serde_json::Value {
+        result(&call_method(app.http(), PATH, session, None, method, params).await)
+    }
+
     #[tokio::test]
     async fn a_tool_s_and_a_prompt_s_keys_are_their_host_method_s_at_the_endpoint_s_path() {
         let (app, keys) = super::recorded::<KindsMcpModule>().await;
@@ -1400,6 +1463,62 @@ mod mcp {
         assert_eq!(
             fetched,
             super::stated_key(&app, &keys, &PROMPT, ServedAddress::prompt("tick").at(PATH)).await,
+        );
+    }
+
+    #[tokio::test]
+    async fn a_resource_s_key_is_its_template_s_whatever_uri_reads_it_and_a_listing_s_is_its_method_s()
+     {
+        let (app, keys) = super::recorded::<ResourcesMcpModule>().await;
+        let session = open_session(app.http(), PATH, None).await;
+        let read = |uri: &'static str| serde_json::json!({ "uri": uri });
+
+        let one = asked(&app, &session, "resources/read", read("memo://1")).await;
+        assert_eq!(one["result"]["contents"][0]["text"], "memo 1", "{one}");
+        let read_key = keys.the_one();
+        let two = asked(&app, &session, "resources/read", read("memo://2")).await;
+        assert_eq!(two["result"]["contents"][0]["text"], "memo 2", "{two}");
+        assert_eq!(
+            keys.the_one(),
+            read_key,
+            "one template, one bucket, whatever id its URI carries",
+        );
+
+        let unread = asked(&app, &session, "resources/read", read("other://1")).await;
+        assert!(unread["error"].is_object(), "{unread}");
+        assert_eq!(
+            keys.taken(),
+            Vec::<String>::new(),
+            "a URI no template reads is counted in no bucket",
+        );
+
+        let listing = asked(&app, &session, "resources/list", serde_json::json!({})).await;
+        assert_eq!(
+            listing["result"]["resources"][0]["uri"], "memo://1",
+            "{listing}"
+        );
+        let listed_key = keys.the_one();
+
+        assert_ne!(read_key, listed_key, "a read and the listing");
+        assert_eq!(
+            read_key,
+            super::stated_key(
+                &app,
+                &keys,
+                &MEMO,
+                ServedAddress::resource(TEMPLATE).at(PATH)
+            )
+            .await,
+        );
+        assert_eq!(
+            listed_key,
+            super::stated_key(
+                &app,
+                &keys,
+                &MEMOS,
+                ServedAddress::resource("memos").at(PATH)
+            )
+            .await,
         );
     }
 

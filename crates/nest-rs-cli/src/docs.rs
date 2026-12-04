@@ -145,13 +145,26 @@ fn on_site(link: &str) -> Option<&str> {
     (rest.is_empty() || rest.starts_with('/')).then_some(rest)
 }
 
+/// Whether `segment` names a line the site serves under its name, as
+/// `docs/src/lines.mjs` reads one: `main`, or `<major>.x`.
+fn is_line(segment: &str) -> bool {
+    segment == "main"
+        || segment.strip_suffix(".x").is_some_and(|major| {
+            !major.is_empty()
+                && major.bytes().all(|byte| byte.is_ascii_digit())
+                && (major == "0" || !major.starts_with('0'))
+        })
+}
+
 /// The slug a link names: its query and fragment dropped (RFC 3986 section 3,
 /// from the first `?` or `#`), the site's own URL, with its scheme or without,
-/// dropped, its slashes trimmed, the root `index`.
+/// dropped, its slashes trimmed, a leading line's name dropped (the page is
+/// this CLI's line's), the root `index`.
 pub(crate) fn slug_of(link: &str) -> &str {
     let path = link.split(['?', '#']).next().unwrap_or_default();
-    let path = on_site(path).unwrap_or(path);
-    match path.trim_matches('/') {
+    let path = on_site(path).unwrap_or(path).trim_matches('/');
+    let (first, rest) = path.split_once('/').unwrap_or((path, ""));
+    match if is_line(first) { rest } else { path } {
         "" => "index",
         slug => slug,
     }
@@ -347,6 +360,31 @@ mod tests {
             slug_of(&format!("http://{host}/cli/")),
             format!("http://{host}/cli")
         );
+    }
+
+    #[test]
+    fn a_link_under_a_line_s_name_names_its_page() {
+        let site = env!("CARGO_PKG_HOMEPAGE");
+        assert_eq!(
+            slug_of(&format!("{site}/main/cli/diagnostics/#docs")),
+            "cli/diagnostics"
+        );
+        assert_eq!(
+            slug_of(&format!("{site}/8.x/fundamentals/modules/")),
+            "fundamentals/modules"
+        );
+        assert_eq!(slug_of("/0.x/cli/"), "cli");
+        assert_eq!(slug_of("/main/"), "index");
+        assert_eq!(slug_of(&format!("{site}/12.x")), "index");
+        for kept in [
+            "/08.x/cli/",
+            "/.x/cli/",
+            "/x8.x/cli/",
+            "/mains/cli/",
+            "/cli/main/",
+        ] {
+            assert_eq!(slug_of(kept), kept.trim_matches('/'), "{kept}");
+        }
     }
 
     #[test]

@@ -134,6 +134,17 @@ fn a_page_is_named_as_a_link_names_it() {
         printed(dir.path(), &["docs", &url]),
         shipped("getting-started.mdx")
     );
+    for line in ["main", "8.x"] {
+        let url = format!(
+            "{}/{line}/cli/diagnostics/#docs",
+            env!("CARGO_PKG_HOMEPAGE")
+        );
+        assert_eq!(
+            printed(dir.path(), &["docs", &url]),
+            shipped("cli/diagnostics.mdx"),
+            "{url}"
+        );
+    }
 }
 
 #[test]

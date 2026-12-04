@@ -564,8 +564,9 @@ is, `RedisModule<Cache>`, spelled as the field injecting what it opens spells
 
 `nestrs docs` lists the pages the CLI ships and `nestrs docs <page>` prints one,
 offline, as the site's source wrote it. A page is named by its path on
-nestrs.dev, a link copied from a page or its nestrs.dev URL, and a link the site
-has since moved prints the page it leads to. In a project it prints only on the
+nestrs.dev, a link copied from a page or its nestrs.dev URL, a line's name in it
+(`/main/`, `/8.x/`) included, and a link the site has since moved prints the
+page it leads to. In a project it prints only on the
 release line the CLI was cut from, read off `Cargo.lock` (off the manifest
 before a first build), and refuses another naming the CLI to install; a project
 on 7.0 or earlier is told no CLI ships its line's docs, and an upgrade guide

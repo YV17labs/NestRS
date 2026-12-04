@@ -73,7 +73,7 @@ where
     V: Rules<Reach>,
 {
     fn check(&self) -> Result<(), ValidationErrors> {
-        each::<V, Reach>(self.values())
+        check_each::<V, Reach>(self.values())
     }
 }
 
@@ -82,7 +82,7 @@ where
     V: Rules<Reach>,
 {
     fn check(&self) -> Result<(), ValidationErrors> {
-        each::<V, Reach>(self.values())
+        check_each::<V, Reach>(self.values())
     }
 }
 
@@ -136,7 +136,7 @@ macro_rules! lists {
                 T: Rules<Through<Reach>>,
             {
                 fn check(&self) -> Result<(), ValidationErrors> {
-                    each::<T, Through<Reach>>(self.iter())
+                    check_each::<T, Through<Reach>>(self.iter())
                 }
             }
         )*
@@ -158,7 +158,7 @@ where
     T: Rules<Through<Reach>>,
 {
     fn check(&self) -> Result<(), ValidationErrors> {
-        each::<T, Through<Reach>>(self.iter())
+        check_each::<T, Through<Reach>>(self.iter())
     }
 }
 
@@ -260,7 +260,7 @@ pub(crate) type Failing = BTreeMap<usize, Box<ValidationErrors>>;
 
 /// Each failing item under its position, counted as `validator` counts a
 /// list's and filed under the key it files one, so one reading serves both.
-fn each<'a, T, Reach>(items: impl Iterator<Item = &'a T>) -> Result<(), ValidationErrors>
+pub fn check_each<'a, T, Reach>(items: impl Iterator<Item = &'a T>) -> Result<(), ValidationErrors>
 where
     T: Rules<Reach> + 'a,
 {

@@ -121,6 +121,9 @@ scratch goes to the container's `/tmp`, removed once read.
   taken, and the commit body says why it is that one. A report hands the owner
   no list to settle: what this file answers is decided and said with the value
   that decided it, and a security hole found anywhere is fixed, never asked.
+  What only the owner decides comes as a proposal — the option taken, the rule
+  or value choosing it, what the other would cost — and every gap a report
+  names carries one.
 - Work not yet released names no release number: the owner numbers a release
   when cutting it (`manifests-ci.md`, *Semver*).
 - A red check belongs to the change that turned it red: fixed at once or

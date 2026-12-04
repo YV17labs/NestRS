@@ -63,6 +63,16 @@ export function lineOf(branch) {
 }
 
 /**
+ * Whether a page id or a route stands under a line's name: the site serves
+ * that line there, and `main`'s `nestrs docs` reads a link under it as the
+ * line's page.
+ */
+export function underLine(path) {
+  const first = path.split('/').find(Boolean) ?? '';
+  return lineOf(first) !== undefined || lineOf(`release/${first}`) !== undefined;
+}
+
+/**
  * Whether a line serves a page, read from its build under `dir`. `undefined`
  * for a line not built yet: lines build oldest first, so it is a newer one,
  * and a newer line serves or redirects every path an older one served (held by

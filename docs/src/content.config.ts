@@ -2,6 +2,7 @@ import { existsSync } from 'node:fs';
 import { defineCollection } from 'astro:content';
 import { docsLoader } from '@astrojs/starlight/loaders';
 import { docsSchema } from '@astrojs/starlight/schema';
+import { underLine } from './lines.mjs';
 import REDIRECTS from './redirects.json';
 
 // One shell builds every line, and `main`'s `nestrs docs` ships every file of
@@ -48,6 +49,11 @@ function pageId({
     );
   }
   const id = entry.replace(/\.mdx?$/, '').replace(/\/index$/, '');
+  if (underLine(id)) {
+    throw new Error(
+      `docs page \`${entry}\` stands under a line's name: the site serves that line at \`${route(id)}\`, and \`main\`'s \`nestrs docs\` reads a link there as the line's own page — name its first folder or file otherwise`,
+    );
+  }
   const from = redirected.get(id);
   if (from !== undefined) {
     throw new Error(

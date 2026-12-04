@@ -31,7 +31,7 @@ in the repo — and the primitives every binary leans on:
   attaches context the handler reads back via `Ambient<T>`.
 - **Pipes** — convert input at the request boundary. Stateless transforms
   (`Parse<T>`, `ParseUuid`, `Trim`, …) bound on any edge through `Piped`;
-  an argument whose type declares rules is validated there with no pipe.
+  an argument is held there to the rules of every value it carries, with no pipe.
 - **Interceptors** — wrap handler execution, after the guards: time it,
   decorate the reply, or answer in its place.
 - **Error handling** — map errors to responses. `ToProblem` on the

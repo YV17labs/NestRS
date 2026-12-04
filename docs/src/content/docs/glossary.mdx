@@ -48,7 +48,7 @@ deep on each.
 - **[Pipe](/fundamentals/pipes/)** — a stateless edge transform that
   parses a single input, never a DI provider; bound to a handler argument
   through `Piped<P, E>` on HTTP and `Piped<P>` on every other edge. Validation
-  needs none: each edge holds what it decoded to its type's rules.
+  needs none: each edge validates what it decoded, down to every value inside it.
 - **[Interceptor](/fundamentals/interceptors/)** — wraps a unit from the
   outside, after its guards; one declared `#[interceptor(stage = unit)]` runs
   around them, the seam that appends a `Server-Timing` entry.

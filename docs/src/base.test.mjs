@@ -301,7 +301,7 @@ test('a URL names the path a browser asks the build for', () => {
   ]) {
     assert.equal(pathUnder('/main/', url), path, url);
   }
-  for (const url of ['/x/', '/main', '/mainly/', '/main/../x/', '/main/%zz']) {
+  for (const url of ['/x/', '/main', '/mainly/', '/main/../x/', '/main/%zz', '/main/%2e%2E/x/', '/main/..%2Fpackage.json', '/main/a%2Fb', '/main/a%00']) {
     assert.equal(pathUnder('/main/', url), undefined, url);
   }
   assert.equal(pathUnder('/', '/'), '');
@@ -372,6 +372,35 @@ test('a build wrote a file, or the index of a directory', () => {
     const written = writtenIn(dir);
     for (const path of ['', 'x/', 'x', 'x/index.html', 'topology.svg']) assert.equal(written(path), true, path);
     for (const path of ['gone/', 'gone.svg', 'empty/', 'empty', 'topology.svg/', 'main/topology.svg']) assert.equal(written(path), false, path);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('a build wrote nothing outside its root, and nothing a NUL names', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'nestrs-base-'));
+  try {
+    mkdirSync(join(dir, 'dist', 'x'), { recursive: true });
+    writeFileSync(join(dir, 'package.json'), '');
+    writeFileSync(join(dir, 'dist', 'x', 'index.html'), '');
+    const written = writtenIn(join(dir, 'dist'));
+    for (const path of ['../package.json', 'x/../../package.json', 'a\0', 'x/\0']) assert.equal(written(path), false, JSON.stringify(path));
+    assert.equal(written('x/'), true);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('a build stops on a URL whose escapes decode to a separator or a NUL, naming its file', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'nestrs-base-'));
+  try {
+    mkdirSync(join(dir, 'dist'));
+    writeFileSync(join(dir, 'package.json'), '');
+    writeFileSync(join(dir, 'dist', 'index.html'), '<a href="/main/..%2Fpackage.json"><a href="/main/a%00">');
+    assert.throws(() => linksUnderBase('/main/').hooks['astro:build:done']({ dir: pathToFileURL(join(dir, 'dist') + '/') }), (error) => {
+      assert.ok(error.message.endsWith('\nindex.html: href="/main/..%2Fpackage.json"\nindex.html: href="/main/a%00"'), error.message);
+      return true;
+    });
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }

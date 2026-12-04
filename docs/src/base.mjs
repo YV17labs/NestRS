@@ -136,22 +136,24 @@ const ORIGIN = 'https://nestrs.invalid';
  * The path below a build's root that `url` names on the page's own origin, as a browser resolves it (WHATWG URL: dot
  * segments resolved, query and fragment dropped, escapes decoded); `undefined` when it names another origin (a
  * root-absolute URL whose second character is a tab or a newline, which the URL parser skips: the next slash starts a
- * host), leaves `base`, does not parse or holds a malformed escape. `base` names a directory, its slash written or not.
+ * host), leaves `base`, does not parse, holds a malformed escape, or escapes a `/` or a NUL (`%2F`, `%00`), which no
+ * file's name holds. `base` names a directory, its slash written or not.
  */
 export function pathUnder(base, url) {
   const dir = base.replace(/\/?$/, '/');
   try {
     const { origin, pathname } = new URL(url, ORIGIN);
-    return origin === ORIGIN && pathname.startsWith(dir) ? decodeURIComponent(pathname.slice(dir.length)) : undefined;
+    const path = pathname.slice(dir.length);
+    return origin === ORIGIN && pathname.startsWith(dir) && !/%2f|%00/i.test(path) ? decodeURIComponent(path) : undefined;
   } catch {
     return undefined;
   }
 }
 
-/** Whether the build in `root` wrote what a path names: that file, or its directory's `index.html`. */
+/** Whether the build in `root` wrote what a path names: that file, or its directory's `index.html`. A path climbing out of `root` (`..`) or holding a NUL names nothing it wrote. */
 export function writtenIn(root) {
   const file = (path) => statSync(path, { throwIfNoEntry: false })?.isFile() === true;
-  return (path) => file(join(root, path)) || file(join(root, path, 'index.html'));
+  return (path) => !path.includes('\0') && !path.split('/').includes('..') && (file(join(root, path)) || file(join(root, path, 'index.html')));
 }
 
 /** Each page a build wrote under `root`, as `[file, html]`, in the order of their paths. `pagefind/` is the vendor's, not a page. */

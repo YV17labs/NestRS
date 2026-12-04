@@ -47,9 +47,10 @@ upgrading guide.
 | latest minor of the current major | every fix |
 | anything older, the previous major included | nothing: upgrade to the supported line |
 
-One line is supported at a time. [`CHANGELOG.md`](CHANGELOG.md)
-indexes one file per minor line under `changelog/`; the `[Unreleased]` heading of
-the newest is the work in progress.
+One line is supported at a time: the day a major ships, the line before it
+receives nothing more. [`CHANGELOG.md`](CHANGELOG.md) indexes one file per minor
+line under `changelog/`; the `[Unreleased]` heading of the newest is the work in
+progress.
 
 ## Advisories
 

@@ -584,6 +584,15 @@ mod tests {
             boxed.validate().is_err(),
             "the value breaks rules no edge ran"
         );
+
+        let array = Box::new([guarded(""), guarded("")]);
+        assert!((&ValidateProbe(&array)).maybe_validate().is_ok());
+        let tuple = Box::new((0_u8, guarded("")));
+        assert!((&ValidateProbe(&tuple)).maybe_validate().is_ok());
+        let optional = Box::new(Some(guarded("")));
+        assert!((&ValidateProbe(&optional)).maybe_validate().is_ok());
+        let listed = Box::new([Some(guarded("")), None]);
+        assert!((&ValidateProbe(&listed)).maybe_validate().is_ok());
     }
 
     #[test]

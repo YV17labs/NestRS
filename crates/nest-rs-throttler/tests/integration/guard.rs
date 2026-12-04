@@ -10,8 +10,8 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use nest_rs_core::{
-    Collecting, ContainerBuilder, Handler, Module, Registering, ServedAddress, UnitView,
-    async_trait, module,
+    Collecting, Container, ContainerBuilder, Handler, Module, Peer, Registering, ServedAddress,
+    UnitView, async_trait, module,
 };
 use nest_rs_guards::{GlobalGuards, Guard};
 use nest_rs_http::StatusCode;
@@ -444,12 +444,22 @@ async fn stated_key(
     site: &'static Handler,
     served: ServedAddress<'static>,
 ) -> String {
-    let guard = app
-        .container()
+    stated_key_from(app.container(), keys, site, served, None).await
+}
+
+/// The same, built by the guard `container` holds for the unit as `peer` sends it.
+async fn stated_key_from(
+    container: &Container,
+    keys: &RecordedKeys,
+    site: &'static Handler,
+    served: ServedAddress<'static>,
+    peer: Option<Peer>,
+) -> String {
+    let guard = container
         .get::<ThrottlerGuard>()
         .expect("ThrottlerModule registers the guard");
     let mut view = Served(served);
-    let mut cx = nest_rs_core::__private::new_unit_context(site, &mut view, None, None);
+    let mut cx = nest_rs_core::__private::new_unit_context(site, &mut view, peer, None);
     guard
         .check(&mut cx)
         .await
@@ -1733,6 +1743,133 @@ mod ws {
 
         assert_eq!(refused.http_status(), 429);
         assert_the_store_failure_was_said(&logs, "ws.message");
+    }
+
+    /// Three boots of one app counting in one store: each numbers its connections from 0, so only
+    /// the guard's boot id tells their first connections apart.
+    mod replicas {
+        use std::sync::Arc;
+
+        use nest_rs_core::__private::{HandlerDeclaration, MetaLevels, declare_handler};
+        use nest_rs_core::{Handler, Peer, Posture, ServedAddress, module};
+        use nest_rs_testing::TestApp;
+        use nest_rs_testing::ws::WsApp;
+        use nest_rs_throttler::{ThrottlerGuard, ThrottlerModule, ThrottlerStore};
+        use nest_rs_ws::{WsClient, WsModule, gateway, messages};
+        use serde_json::Value;
+
+        use crate::guard::{RecordedKeys, generous, stated_key_from};
+
+        const PATH: &str = "/ws/replicated";
+
+        #[gateway(path = "/ws/replicated")]
+        struct ReplicatedGateway;
+
+        #[messages]
+        impl ReplicatedGateway {
+            /// Answers the number its instance gave the connection.
+            #[subscribe_message("tick")]
+            #[use_guards(ThrottlerGuard)]
+            #[public]
+            async fn tick(&self, client: &WsClient) -> String {
+                client.id().to_string()
+            }
+        }
+
+        #[module(
+            imports = [WsModule, ThrottlerModule::for_root(generous())],
+            providers = [ReplicatedGateway],
+        )]
+        struct ReplicaModule;
+
+        /// `ReplicatedGateway::tick`, as a developer declares it.
+        static TICK: Handler = declare_handler::<ReplicatedGateway>(HandlerDeclaration {
+            unit: nest_rs_ws::unit::MESSAGE,
+            host_name: "ReplicatedGateway",
+            method: "tick",
+            address: "tick",
+            posture: Posture::Public,
+            meta: MetaLevels::default,
+        });
+
+        /// One instance, counting in the store every instance shares.
+        async fn instance(keys: &Arc<RecordedKeys>) -> WsApp {
+            TestApp::builder()
+                .module::<ReplicaModule>()
+                .override_dyn::<dyn ThrottlerStore>(keys.clone())
+                .build_ws()
+                .await
+                .expect("an instance boots over the store every instance shares")
+        }
+
+        /// What `instance` numbers its first connection, and the one key that connection's `tick`s
+        /// are counted under: the key its own guard builds for the message declared by hand.
+        async fn first_connection(instance: &WsApp, keys: &RecordedKeys) -> (u64, String) {
+            let mut socket = instance.socket(PATH).connect().await;
+            let mut counted = Vec::new();
+            for _ in 0..2 {
+                socket.send("tick", Value::Null).await;
+                let reply = socket.next_envelope().await;
+                let number: u64 = reply["data"]
+                    .as_str()
+                    .and_then(|number| number.parse().ok())
+                    .unwrap_or_else(|| panic!("the recording store admits every message: {reply}"));
+                counted.push((number, keys.the_one()));
+            }
+            let (number, key) = counted.remove(0);
+            assert_eq!(
+                counted,
+                [(number, key.clone())],
+                "one connection, one number and one bucket",
+            );
+            assert_eq!(
+                key,
+                stated_key_from(
+                    instance.container(),
+                    keys,
+                    &TICK,
+                    ServedAddress::event("tick").at(PATH),
+                    Some(Peer::new(None, Some(number))),
+                )
+                .await,
+                "`tick` at the gateway's path, on that connection of this boot",
+            );
+            (number, key)
+        }
+
+        #[tokio::test]
+        async fn a_connection_s_bucket_is_its_own_on_each_instance_sharing_the_store_and_after_a_restart()
+         {
+            let keys = Arc::new(RecordedKeys::default());
+            let (first, second) = (instance(&keys).await, instance(&keys).await);
+
+            let on_first = first_connection(&first, &keys).await;
+            let on_second = first_connection(&second, &keys).await;
+            first.close().await;
+            let restarted = instance(&keys).await;
+            let on_restarted = first_connection(&restarted, &keys).await;
+
+            assert_eq!(
+                [on_second.0, on_restarted.0],
+                [on_first.0; 2],
+                "each instance numbers its first connection alike",
+            );
+            assert_ne!(
+                on_first.1, on_second.1,
+                "two instances counting in one store"
+            );
+            assert_ne!(
+                on_first.1, on_restarted.1,
+                "a restarted instance inherits no bucket"
+            );
+            assert_ne!(
+                on_second.1, on_restarted.1,
+                "nor a bucket of the instance still up"
+            );
+
+            second.close().await;
+            restarted.close().await;
+        }
     }
 }
 

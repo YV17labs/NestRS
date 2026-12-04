@@ -85,9 +85,11 @@ connections refused inside one window filled `InMemoryThrottler`, which kept eve
 refused bucket, and it then refused every new key on every edge.
 
 **Built**: `InMemoryThrottler` counts connections in a table of their own, as large
-as the other. Full, it drops its oldest bucket, refused or not, and refuses no key
-for want of room, since dropping a connection's refusal gives its caller only what a
-reconnect gives. The other table is unchanged. `ThrottlerGuard` hands a connection's
+as the other. Full, it drops its oldest bucket that never refused, a refusal only
+when it holds nothing else, and so refuses no key for want of room: dropping a
+connection's refusal gives its caller only what a reconnect gives, and where the
+upgrade is metered a reconnect costs, so a refusal goes last. The other table is
+unchanged. `ThrottlerGuard` hands a connection's
 hit to the store's tier-2 entry for connections, chosen by one exhaustive match on
 the caller, which every other store answers as `hit`.
 
@@ -118,13 +120,14 @@ the caller, which every other store answers as `hit`.
 - The other table still refuses a new key once a shard holds refusals alone, and may
   drop a bucket that never refused: the first takes ten thousand, divided by the
   app's throttled units, client networks or actors each refused inside one window,
-  the second as many unrefused; one IPv6 /48 holds 65,536 /64s. A denial is never reset by a caller's traffic; the bound on
-  addresses is the deployment's proxy.
+  the second as many unrefused; one IPv6 /48 holds 65,536 /64s. A denial is never
+  reset by a caller's traffic; the bound on addresses is the deployment's proxy.
 - Under `RedisThrottlerModule`, a connection's bucket is still a key in the server
   and a round trip per message, though only its own process can read it. Counting
   connections in process whatever store is bound changes what the store's seam is
   handed, a change of its own on main.
-- A third-party store bounding its table cannot tell a connection's hit: the entry is
-  tier 2.
+- A third-party store cannot tell a connection's hit, the entry being tier 2: one
+  bounding its table and refusing a new key once full keeps 7.0.0's hole, which
+  *Writing a store* says. Closing it takes a tier-1 entry, a minor's.
 - The flood is proved on units declared by hand, never on twenty thousand real
   sockets; the suite proves a real socket's key is the hand-declared unit's.

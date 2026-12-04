@@ -1864,15 +1864,17 @@ mod ws {
         assert_the_store_failure_was_said(&logs, "ws.message");
     }
 
-    /// Three boots of one app counting in one store: each numbers its connections from 0, so only
-    /// the guard's boot id tells their first connections apart.
+    /// One gateway answering each connection its number, over the store every boot shares: the two
+    /// parts of a connection's bucket, read at the booted seam. Three boots each number their
+    /// connections from 0, so only the guard's boot id tells their first connections apart; within
+    /// one boot, only that number tells two open connections apart.
     mod replicas {
         use std::sync::Arc;
 
         use nest_rs_core::__private::{HandlerDeclaration, MetaLevels, declare_handler};
         use nest_rs_core::{Handler, Peer, Posture, ServedAddress, module};
         use nest_rs_testing::TestApp;
-        use nest_rs_testing::ws::WsApp;
+        use nest_rs_testing::ws::{WsApp, WsSocket};
         use nest_rs_throttler::{ThrottlerGuard, ThrottlerModule, ThrottlerStore};
         use nest_rs_ws::{WsClient, WsModule, gateway, messages};
         use serde_json::Value;
@@ -1921,36 +1923,43 @@ mod ws {
                 .expect("an instance boots over the store every instance shares")
         }
 
+        /// The number `socket`'s instance gave its connection, as its `tick` answers it, and the key
+        /// that message was counted under.
+        async fn ticked(socket: &mut WsSocket, keys: &RecordedKeys) -> (u64, String) {
+            socket.send("tick", Value::Null).await;
+            let reply = socket.next_envelope().await;
+            let number: u64 = reply["data"]
+                .as_str()
+                .and_then(|number| number.parse().ok())
+                .unwrap_or_else(|| panic!("the recording store admits every message: {reply}"));
+            (number, keys.the_one())
+        }
+
+        /// The key `instance`'s own guard builds for `tick` declared by hand, on its connection `number`.
+        async fn stated(instance: &WsApp, keys: &RecordedKeys, number: u64) -> String {
+            stated_key_from(
+                instance.container(),
+                keys,
+                &TICK,
+                ServedAddress::event("tick").at(PATH),
+                Some(Peer::new(None, Some(number))),
+            )
+            .await
+        }
+
         /// What `instance` numbers its first connection, and the one key that connection's `tick`s
         /// are counted under: the key its own guard builds for the message declared by hand.
         async fn first_connection(instance: &WsApp, keys: &RecordedKeys) -> (u64, String) {
             let mut socket = instance.socket(PATH).connect().await;
-            let mut counted = Vec::new();
-            for _ in 0..2 {
-                socket.send("tick", Value::Null).await;
-                let reply = socket.next_envelope().await;
-                let number: u64 = reply["data"]
-                    .as_str()
-                    .and_then(|number| number.parse().ok())
-                    .unwrap_or_else(|| panic!("the recording store admits every message: {reply}"));
-                counted.push((number, keys.the_one()));
-            }
-            let (number, key) = counted.remove(0);
+            let (number, key) = ticked(&mut socket, keys).await;
             assert_eq!(
-                counted,
-                [(number, key.clone())],
+                ticked(&mut socket, keys).await,
+                (number, key.clone()),
                 "one connection, one number and one bucket",
             );
             assert_eq!(
                 key,
-                stated_key_from(
-                    instance.container(),
-                    keys,
-                    &TICK,
-                    ServedAddress::event("tick").at(PATH),
-                    Some(Peer::new(None, Some(number))),
-                )
-                .await,
+                stated(instance, keys, number).await,
                 "`tick` at the gateway's path, on that connection of this boot",
             );
             (number, key)
@@ -1988,6 +1997,40 @@ mod ws {
 
             second.close().await;
             restarted.close().await;
+        }
+
+        #[tokio::test]
+        async fn two_connections_open_together_on_one_instance_each_count_under_their_own_number() {
+            let keys = Arc::new(RecordedKeys::default());
+            let app = instance(&keys).await;
+            let mut first = app.socket(PATH).connect().await;
+            let (first_number, first_key) = ticked(&mut first, &keys).await;
+            let mut second = app.socket(PATH).connect().await;
+            let (second_number, second_key) = ticked(&mut second, &keys).await;
+
+            assert_ne!(
+                first_number, second_number,
+                "two connections open together are numbered apart",
+            );
+            assert_ne!(first_key, second_key, "and counted apart");
+            assert_eq!(
+                first_key,
+                stated(&app, &keys, first_number).await,
+                "the first, under its own number",
+            );
+            assert_eq!(
+                second_key,
+                stated(&app, &keys, second_number).await,
+                "the second, under its own number",
+            );
+            assert_eq!(
+                ticked(&mut first, &keys).await,
+                (first_number, first_key),
+                "the first connection keeps its number and its bucket once a second is open",
+            );
+
+            drop((first, second));
+            app.close().await;
         }
     }
 }

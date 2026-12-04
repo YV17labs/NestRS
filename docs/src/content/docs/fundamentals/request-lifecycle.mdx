@@ -57,8 +57,8 @@ Every unit runs the same stages, outermost first:
 5. **Exception filters**: the method's, the host's, then the app's.
 6. **The handler stage**: the app's global list, ordered by `Layer::priority`,
    the order written breaking a tie, then the host's, then the method's.
-7. **The tail**: the global pipes over the input, the rules each decoded
-   argument's type declares, the per-argument pipes, the handler, the
+7. **The tail**: the global pipes over the input, the rules of every value
+   each decoded argument carries, the per-argument pipes, the handler, the
    reply — each wire row it carries judged where the handler built it.
 
 Each layer reads the unit through one [execution

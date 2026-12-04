@@ -279,3 +279,16 @@ major. Held by review.
 cut. A number written ahead is a promise the cut may not keep, and every page,
 decision and rustdoc naming it is one more edit when it moves, or one more
 sentence that lies.
+
+## 2026-12-04 — one line is supported, the current major's
+
+The owner's decision, while 7.0's first security patch is prepared: the latest
+minor of the current major is the one supported line, security fixes included,
+and 6.1 receives none from today, where the entry of 2026-11-18 gave the previous
+major three months of them. `SECURITY.md`'s table says it, and the changelog's
+`[Unreleased]` withdraws what the 7.0.0 notes promised.
+
+**Refused:** porting each security fix to 6.1 until 2027-02-18. 6.1's code differs
+from 7's where the fixes land, so each port is a second design, reviewed and
+released twice. A small team maintains one line: the day the next major ships,
+the line before it stops, and two lines are never maintained at once.

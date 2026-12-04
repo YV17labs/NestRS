@@ -30,7 +30,7 @@ If you can, include:
 | Triage, with a severity and a plan | 14 days |
 | Fix released and advisory published | 90 days of the report, 7 when the flaw is exploited |
 
-A fix ships as a patch on every supported line. Its advisory is a GitHub
+A fix ships as a patch on the supported line. Its advisory is a GitHub
 Security Advisory with a CVE, cross-filed to the [**RustSec advisory database**]
 the same day, and the CHANGELOG names both identifiers and credits you — unless
 you prefer to stay anonymous. A release is yanked only for a critical flaw, and
@@ -45,12 +45,12 @@ upgrading guide.
 | Line | Receives |
 | --- | --- |
 | latest minor of the current major | every fix |
-| previous major (6.1) | security fixes, for three months after the current major's release: until 2027-02-18 |
-| anything older | nothing: upgrade to a supported line |
+| anything older, the previous major included | nothing: upgrade to the supported line |
 
-Never more than two lines are supported at once. [`CHANGELOG.md`](CHANGELOG.md)
-indexes one file per minor line under `changelog/`; the `[Unreleased]` heading of
-the newest is the work in progress.
+One line is supported at a time: the day a major ships, the line before it
+receives nothing more. [`CHANGELOG.md`](CHANGELOG.md) indexes one file per minor
+line under `changelog/`; the `[Unreleased]` heading of the newest is the work in
+progress.
 
 ## Advisories
 

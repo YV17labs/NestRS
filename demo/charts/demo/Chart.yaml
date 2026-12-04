@@ -9,8 +9,8 @@ type: application
 
 # Chart version, bumped on chart changes. `appVersion` tracks the demo
 # workspace's own version (demo/Cargo.toml) and supplies the default image tag.
-version: 0.8.0
-appVersion: "7.0.0"
+version: 0.8.1
+appVersion: "7.0.1"
 
 # The honest floor, read off what this chart writes: the preStop `sleep` action
 # (1.30, on by default from its beta), autoscaling/v2 (1.23), policy/v1 (1.21),

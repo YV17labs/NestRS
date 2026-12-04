@@ -4,7 +4,8 @@
 //! Each bucket expires against **its own** window, never the current caller's,
 //! so a short-window route cannot purge a long-window route's counter; a
 //! refusal's wait is what is left of that window too, and a bucket that
-//! refused is never evicted, but a connection's ([`InMemoryThrottler`]).
+//! refused is never evicted, but a connection's in a shard holding refusals
+//! alone ([`InMemoryThrottler`]).
 //!
 //! **Scope is per-process**: N replicas give a client up to N× the configured
 //! limit; a shared store the app binds counts across them.
@@ -92,10 +93,12 @@ pub const HIT_TIMEOUT: Duration = Duration::from_secs(18);
 /// naming the store and never the key. A store returns its error and logs
 /// nothing of its own, so the event is said once.
 ///
-/// **A connection's bucket comes under a key each reconnect mints anew**: a
-/// store holds every live bucket to its window's end, as `RedisThrottler` does,
-/// or, bounding its table, says what a full one does, as [`InMemoryThrottler`]
-/// does.
+/// **A connection's bucket comes under a key each reconnect mints anew**, and
+/// its hits reach a store through [`hit`](Self::hit) like any other caller's. A
+/// store holds every live bucket to its window's end, as `RedisThrottler` does:
+/// a bounded table refusing a new key once full lets one client refuse every
+/// other caller by reconnecting. [`InMemoryThrottler`] counts connections in a
+/// table of their own.
 #[async_trait]
 pub trait ThrottlerStore: Send + Sync + 'static {
     /// Count one hit for `key` under `limit`. Answers whether the request is
@@ -119,9 +122,8 @@ pub trait ThrottlerStore: Send + Sync + 'static {
     }
 
     /// Count one hit of a caller that is a connection, as [`hit`](Self::hit)
-    /// does unless the store says otherwise. A reconnect opens a new bucket, so
-    /// a store bounding its table keeps a connection's apart: full, it refuses
-    /// no other caller and holds no refusal back.
+    /// does unless the store says otherwise, as [`InMemoryThrottler`] does by
+    /// counting connections in a table of their own.
     #[doc(hidden)]
     async fn __hit_for_connection(
         &self,
@@ -139,7 +141,7 @@ struct Window {
     /// wait a refusal tells read it, never the current caller's.
     window: Duration,
     /// Whether a hit of this window was refused: its caller was told to wait the
-    /// window out, so a full shard keeps the bucket, a connection's aside ([`Victim`]).
+    /// window out, so a full shard drops the bucket last, if ever ([`Victim`]).
     refused: bool,
 }
 
@@ -174,15 +176,17 @@ impl Window {
     }
 }
 
-/// Which bucket a full shard drops for a key it does not hold.
+/// Which bucket a full shard drops for a key it does not hold: the oldest
+/// among those it may drop.
 #[derive(Clone, Copy)]
 enum Victim {
-    /// The oldest that never refused: dropping a refusal would reset it for a
-    /// caller minting fresh keys. A shard holding refusals alone refuses the key.
-    OldestUnrefused,
-    /// The oldest, refused or not: a connection's caller reopens one by
-    /// reconnecting, so dropping it resets nothing a reconnect does not.
-    Oldest,
+    /// One that never refused: dropping a refusal would reset it for a caller
+    /// minting fresh keys. A shard holding refusals alone refuses the key.
+    UnrefusedOnly,
+    /// One that never refused, else a refusal: a connection's caller reopens a
+    /// bucket by reconnecting, so no key is refused for want of room, and a
+    /// refusal goes only when nothing else can.
+    RefusedLast,
 }
 
 /// The in-process default [`ThrottlerStore`] — fixed-window counters in a
@@ -198,11 +202,11 @@ enum Victim {
 ///   bucket that never refused, and a shard holding refusals alone refuses the
 ///   new key for the handed limit's window, so no caller minting fresh keys
 ///   resets a denial.
-/// - **A connection**: the full shard drops its oldest bucket, refused or not,
-///   and refuses no key for want of room. A reconnect opens a new bucket, so a
-///   dropped refusal gives its caller nothing a reconnect does not; past about
-///   ten thousand live connection buckets, the oldest connections' counts start
-///   afresh.
+/// - **A connection**: the full shard drops its oldest bucket that never
+///   refused, or, holding refusals alone, its oldest refusal, and so refuses no
+///   key for want of room. A reconnect opens a new bucket, so a dropped refusal
+///   gives its caller nothing a reconnect does not; past about ten thousand live
+///   connection buckets, the oldest connections' counts start afresh.
 pub struct InMemoryThrottler {
     /// Every bucket but a connection's.
     shards: Box<[Shard]>,
@@ -270,7 +274,7 @@ impl InMemoryThrottler {
     /// **Saturation is denial**: once the counter reaches `u32::MAX` the decision
     /// is `denied` until the window elapses, even under a `u32::MAX` limit.
     pub fn hit(&self, key: &str, limit: Throttle) -> Decision {
-        Self::count(self.shard(key), key, limit, Victim::OldestUnrefused)
+        Self::count(self.shard(key), key, limit, Victim::UnrefusedOnly)
     }
 
     /// Count one hit of a connection, as [`hit`](Self::hit) counts, in the
@@ -280,7 +284,7 @@ impl InMemoryThrottler {
             Self::shard_in(&self.connections, key),
             key,
             limit,
-            Victim::Oldest,
+            Victim::RefusedLast,
         )
     }
 
@@ -302,14 +306,16 @@ impl InMemoryThrottler {
             windows.retain(|_, window| window.is_live(now));
         }
         if windows.len() >= MAX_KEYS_PER_SHARD {
-            let victim = windows
-                .iter()
-                .filter(|(_, window)| match victim {
-                    Victim::OldestUnrefused => !window.refused,
-                    Victim::Oldest => true,
-                })
-                .min_by_key(|(_, window)| window.start)
-                .map(|(key, _)| key.clone());
+            let victim = match victim {
+                Victim::UnrefusedOnly => windows
+                    .iter()
+                    .filter(|(_, window)| !window.refused)
+                    .min_by_key(|(_, window)| window.start),
+                Victim::RefusedLast => windows
+                    .iter()
+                    .min_by_key(|(_, window)| (window.refused, window.start)),
+            }
+            .map(|(key, _)| key.clone());
             match victim {
                 Some(oldest) => {
                     windows.remove(&oldest);
@@ -521,7 +527,65 @@ mod tests {
     }
 
     #[test]
-    fn a_full_shard_of_connections_drops_its_oldest_bucket_though_it_refused() {
+    fn a_full_shard_of_connections_keeps_a_refusal_while_a_bucket_that_never_refused_can_go() {
+        let throttler = InMemoryThrottler::new();
+        let now = Instant::now();
+        let shard = InMemoryThrottler::shard_in(&throttler.connections, "newcomer");
+        {
+            let mut windows = shard.windows.lock();
+            windows.insert(
+                "refused".to_owned(),
+                Window {
+                    start: now - Duration::from_secs(5),
+                    count: 9,
+                    window: Duration::from_secs(60),
+                    refused: true,
+                },
+            );
+            windows.insert(
+                "oldest counting".to_owned(),
+                Window {
+                    start: now - Duration::from_secs(3),
+                    count: 1,
+                    window: Duration::from_secs(60),
+                    refused: false,
+                },
+            );
+            for i in 0..(MAX_KEYS_PER_SHARD - 2) {
+                windows.insert(
+                    format!("counting{i}"),
+                    Window {
+                        start: now - Duration::from_secs(1),
+                        count: 1,
+                        window: Duration::from_secs(60),
+                        refused: false,
+                    },
+                );
+            }
+        }
+
+        assert!(
+            throttler
+                .hit_for_connection("newcomer", Throttle::new(5, Duration::from_secs(30)))
+                .allowed,
+            "a connection is never refused for want of room"
+        );
+
+        let windows = shard.windows.lock();
+        assert_eq!(windows.len(), MAX_KEYS_PER_SHARD);
+        assert!(windows.contains_key("newcomer"));
+        assert!(
+            windows.contains_key("refused"),
+            "a refusal outlives every bucket that never refused, however old"
+        );
+        assert!(
+            !windows.contains_key("oldest counting"),
+            "the oldest bucket that never refused made room"
+        );
+    }
+
+    #[test]
+    fn a_full_shard_of_connection_refusals_drops_its_oldest_and_refuses_no_connection() {
         let throttler = InMemoryThrottler::new();
         let now = Instant::now();
         let shard = InMemoryThrottler::shard_in(&throttler.connections, "newcomer");

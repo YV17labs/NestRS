@@ -31,6 +31,8 @@ test('a root-absolute href goes under the base', () => {
   assert.equal(withBase('/main/', '/'), '/main/');
   assert.equal(withBase('/main/', '/x/#h'), '/main/x/#h');
   assert.equal(withBase('/main/', '/my page/?a=1&b=2#h '), '/main/my page/?a=1&b=2#h ');
+  assert.equal(withBase('/main/', '/\t/a.b/'), '/main/\t/a.b/');
+  assert.equal(withBase('/main/', '/\n/a.b/'), '/main/\n/a.b/');
 });
 
 test('any other href is left as written, and no other spelling of a root-absolute one is read', () => {
@@ -140,6 +142,7 @@ test('what the list does not name is read by neither the rewrite nor the check',
         properties: {
           srcSet: '/a.png 1x, /b.png 2x', imageSrcSet: '/a.png 1x', ping: ['/p', '/q'], style: 'background:url(/t.svg)',
           content: '0;url=/x/', httpEquiv: ['refresh'], value: '/7.x/a/', title: '/t', dataHref: '/x/', className: ['/c'], alt: '/t',
+          srcDoc: '/x/', background: '/b.png', longDesc: '/d.html', fill: '/p.svg#g',
         },
         children: [],
       },
@@ -148,7 +151,7 @@ test('what the list does not name is read by neither the rewrite nor the check',
         type: 'mdxJsxFlowElement',
         name: 'X',
         attributes: [
-          ...[['srcset', '/a.png 1x'], ['imagesrcset', '/a.png 1x'], ['ping', '/p'], ['style', 'background:url(/t.svg)'], ['content', '0;url=/x/'], ['link', '/x/'], ['title', '/t'], ['href', expression], ['src', null]].map(
+          ...[['srcset', '/a.png 1x'], ['imagesrcset', '/a.png 1x'], ['ping', '/p'], ['style', 'background:url(/t.svg)'], ['content', '0;url=/x/'], ['link', '/x/'], ['title', '/t'], ['href', expression], ['src', null], ['srcdoc', '/x/'], ['background', '/b.png'], ['longdesc', '/d.html'], ['fill', '/p.svg#g']].map(
             ([name, value]) => ({ type: 'mdxJsxAttribute', name, value }),
           ),
           { type: 'mdxJsxExpressionAttribute', value: '...props' },

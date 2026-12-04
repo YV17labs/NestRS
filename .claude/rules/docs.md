@@ -62,7 +62,12 @@ A page documents the line of the branch it is committed on
 (`decisions/docs-line-per-branch.md`): unreleased work is written on `main` and
 reaches the bare URL when a release branch holds it, and a correction to a
 released page is made on its `release/<major>.x` and reaches `main` by
-`git cherry-pick -x` (`manifests-ci.md`, *Release*). A page writes a link
+`git cherry-pick -x` (`manifests-ci.md`, *Release*). That push reaches
+nestrs.dev at once, but the line's `nest-rs-cli` compiles the page in
+(`decisions/docs-ship-in-the-cli.md`) and `nestrs docs` prints the old text
+until a patch ships it: a page correction on `release/<major>.x` is a fix of
+that line like any other, and the report proposes the patch to the owner, who
+tags it. A page writes a link
 root-absolute with no line's name in it, and never links another line; the
 banner, the select and the canonical link are the site's (`docs/src/lines.mjs`),
 never a page's.

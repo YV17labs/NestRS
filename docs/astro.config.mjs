@@ -113,14 +113,15 @@ const codeThemes = [
   }),
 ];
 
-// `nestrs docs` compiles this table in and follows it as a browser does, so
-// each side is written as content.config.ts shapes a page's route; a
+// One shell builds every line, and `main`'s `nestrs docs` compiles this table
+// in and follows it as a browser does, so each side is written as
+// content.config.ts shapes a page's route; a
 // destination no file stands at stops the build in `linksUnderBase`.
 const ROUTE = /^\/(?:[a-z0-9-]+\/)*$/;
 for (const [from, to] of Object.entries(REDIRECTS)) {
   if (!ROUTE.test(from) || typeof to !== 'string' || !ROUTE.test(to)) {
     throw new Error(
-      `src/redirects.json: \`${from}\` to ${JSON.stringify(to)} is not a redirect between two routes of the site, each written \`/like/this/\` in lowercase ASCII letters, digits and \`-\` — \`nestrs docs\` follows this table offline`,
+      `src/redirects.json: \`${from}\` to ${JSON.stringify(to)} is not a redirect between two routes of the site, each written \`/like/this/\` in lowercase ASCII letters, digits and \`-\` — \`main\`'s \`nestrs docs\` follows this table offline`,
     );
   }
 }

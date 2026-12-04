@@ -3,7 +3,8 @@
 //! rejection as a GraphQL error. An argument whose type declares rules is
 //! validated there unasked, an optional one when it is given, and so is a
 //! `#[field_resolver]`'s, and one async-graphql carries as a `MaybeUndefined`
-//! or a `Json` for the value it holds.
+//! or a `Json` for the value it holds, and one behind a pointer async-graphql
+//! decodes.
 
 use std::sync::atomic::{AtomicU32, Ordering};
 
@@ -107,6 +108,23 @@ impl PipeResolver {
     #[public]
     async fn labelled(&self, label: async_graphql::Json<Label>) -> async_graphql::Result<String> {
         Ok(label.0.text)
+    }
+
+    /// The same input in a boxed slice: each item is validated.
+    #[query]
+    #[public]
+    async fn named_each(&self, inputs: Box<[NameInput]>) -> async_graphql::Result<String> {
+        Ok(inputs.len().to_string())
+    }
+
+    /// The same input, shared.
+    #[query]
+    #[public]
+    async fn named_shared(
+        &self,
+        input: std::sync::Arc<NameInput>,
+    ) -> async_graphql::Result<String> {
+        Ok(input.name.clone())
     }
 }
 
@@ -248,6 +266,33 @@ async fn an_input_under_maybe_undefined_is_validated_when_it_holds_a_value() {
         let answered = crate::graphql_answer(&app, query).await;
         assert_eq!(answered["data"]["undefinedNamed"], answer, "{answered}");
     }
+}
+
+#[tokio::test]
+async fn an_input_behind_a_pointer_is_validated() {
+    let app = boot().await;
+    let refused = crate::graphql_answer(
+        &app,
+        "{ namedEach(inputs: [{ name: \"ok\" }, { name: \"\" }]) }",
+    )
+    .await;
+    let error = &refused["errors"][0];
+    assert_eq!(error["message"], "validation failed", "{refused}");
+    assert_eq!(
+        error["extensions"]["errors"],
+        serde_json::json!({ "1": { "name": [{ "code": "length" }] } }),
+        "{refused}",
+    );
+    let refused = crate::graphql_answer(&app, "{ namedShared(input: { name: \"\" }) }").await;
+    assert_eq!(
+        refused["errors"][0]["message"], "validation failed",
+        "{refused}"
+    );
+
+    let kept = crate::graphql_answer(&app, "{ namedEach(inputs: [{ name: \"ok\" }]) }").await;
+    assert_eq!(kept["data"]["namedEach"], "1", "{kept}");
+    let kept = crate::graphql_answer(&app, "{ namedShared(input: { name: \"ok\" }) }").await;
+    assert_eq!(kept["data"]["namedShared"], "ok", "{kept}");
 }
 
 #[tokio::test]

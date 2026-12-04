@@ -1,19 +1,23 @@
 //! Which values an edge holds to rules, and how it reaches them. A type
 //! implementing `validator::Validate` is validated by it ([`Declared`]); an
-//! `Option`, a `Result`, a list and a map answer for the values they hold
-//! ([`Through`]), one inside another to any depth, since `validator` validates
-//! no `Option`, no `Result` and no owned map and so reaches none of them inside
-//! a list (`.claude/upstream/validator.md`). `Reach` keeps the impls apart and a
-//! type has one reach or none: a shape its owner validates when its value is
-//! `Validate` (a list, by `validator`) answers here only over a value itself
-//! reached [`Through`] a shape; one nothing validates (an `Option`, a `Result`,
-//! a map) answers over any. A second reach for one type is E0283 at every use,
-//! so a shape joins only where no developer's crate can implement `Validate`
-//! for it, which the orphan rule decides: never `Box`.
+//! `Option`, a `Result`, a list, a map and a pointer answer for the values
+//! they hold ([`Through`]), one inside another to any depth, since `validator`
+//! validates no `Option`, no `Result`, no owned map and no pointer and so
+//! reaches none of them inside a list (`.claude/upstream/validator.md`).
+//! `Reach` keeps the impls apart and a type has one reach or none: a shape its
+//! owner validates when its value is `Validate` (a list or a slice, by
+//! `validator`) answers here only over a value itself reached [`Through`] a
+//! shape; one nothing validates (an `Option`, a `Result`, a map, a pointer)
+//! answers over any. A second reach for one type is E0283 at every use, so a
+//! shape joins only where no developer's crate can implement `Validate` for
+//! it, which the orphan rule decides: a `Box` joins around a slice, never
+//! around one value.
 
 use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet, BinaryHeap, HashMap, HashSet, LinkedList, VecDeque};
 use std::marker::PhantomData;
+use std::rc::Rc;
+use std::sync::Arc;
 
 use validator::{Validate, ValidationErrors, ValidationErrorsKind};
 
@@ -31,7 +35,7 @@ pub struct Declared(());
 /// The reach of a shape answering for the value it holds, itself reached by `Reach`.
 pub struct Through<Reach>(PhantomData<Reach>);
 
-impl<T: Validate> Rules<Declared> for T {
+impl<T: Validate + ?Sized> Rules<Declared> for T {
     fn check(&self) -> Result<(), ValidationErrors> {
         T::validate(self)
     }
@@ -81,8 +85,48 @@ where
     }
 }
 
-/// The lists `validator` validates when their item is `Validate`: each answers
-/// here over an item reached through a shape, which `validator` does not validate.
+/// A pointer answers for the value it points to, a slice among them, and adds
+/// no level to what a refusal says.
+macro_rules! pointers {
+    ($($pointer:ident),* $(,)?) => {
+        $(
+            impl<T: ?Sized, Reach> Rules<Through<Reach>> for $pointer<T>
+            where
+                T: Rules<Reach>,
+            {
+                fn check(&self) -> Result<(), ValidationErrors> {
+                    <T as Rules<Reach>>::check(self)
+                }
+            }
+        )*
+    };
+}
+
+pointers!(Arc, Rc);
+
+impl<T: ?Sized + ToOwned, Reach> Rules<Through<Reach>> for Cow<'_, T>
+where
+    T: Rules<Reach>,
+{
+    fn check(&self) -> Result<(), ValidationErrors> {
+        <T as Rules<Reach>>::check(self)
+    }
+}
+
+// Around a slice alone: `Box` is fundamental, so a developer's crate may implement
+// `Validate` for a `Box` of its own type, and a reach here would give that type two.
+impl<T, Reach> Rules<Through<Reach>> for Box<[T]>
+where
+    [T]: Rules<Reach>,
+{
+    fn check(&self) -> Result<(), ValidationErrors> {
+        <[T] as Rules<Reach>>::check(self)
+    }
+}
+
+/// The lists `validator` validates when their item is `Validate`, a slice among
+/// them: each answers here over an item reached through a shape, which
+/// `validator` does not validate.
 macro_rules! lists {
     ($($list:ty),* $(,)?) => {
         $(
@@ -104,7 +148,8 @@ lists!(
     LinkedList<T>,
     HashSet<T>,
     BTreeSet<T>,
-    BinaryHeap<T>
+    BinaryHeap<T>,
+    [T]
 );
 
 impl<T, Reach, const N: usize> Rules<Through<Through<Reach>>> for [T; N]
@@ -147,16 +192,19 @@ where
     reason = "each probe is called as an expansion calls it, whichever choice resolves"
 )]
 mod tests {
+    use std::borrow::Cow;
     use std::collections::{
         BTreeMap, BTreeSet, BinaryHeap, HashMap, HashSet, LinkedList, VecDeque,
     };
+    use std::rc::Rc;
+    use std::sync::Arc;
 
     use serde_json::{Value, json};
     use validator::Validate;
 
     use crate::validate::{DeclaredRules as _, NoRules as _, ValidateProbe};
 
-    #[derive(Validate, PartialEq, Eq, Hash, PartialOrd, Ord)]
+    #[derive(Validate, Clone, PartialEq, Eq, Hash, PartialOrd, Ord)]
     struct Guarded {
         #[validate(length(min = 1))]
         name: String,
@@ -359,6 +407,77 @@ mod tests {
         assert!(
             payload.validate().is_err(),
             "the payload breaks rules no edge ran"
+        );
+    }
+
+    #[test]
+    fn a_pointer_is_held_to_the_rules_of_the_value_it_points_to() {
+        let shared = Arc::new(guarded(""));
+        let Err(err) = (&ValidateProbe(&shared)).maybe_validate() else {
+            panic!("the value the `Arc` points to must fail the length rule");
+        };
+        assert_eq!(err.details(), Some(&length()));
+
+        let counted = Rc::new(guarded(""));
+        assert!((&ValidateProbe(&counted)).maybe_validate().is_err(), "Rc");
+        let owned = Cow::<Guarded>::Owned(guarded(""));
+        assert!((&ValidateProbe(&owned)).maybe_validate().is_err(), "Cow");
+
+        let kept = Arc::new(guarded("x"));
+        assert!((&ValidateProbe(&kept)).maybe_validate().is_ok());
+        let unruled = Arc::new(String::new());
+        assert!((&ValidateProbe(&unruled)).maybe_validate().is_ok());
+
+        let optional = Arc::new(Some(guarded("")));
+        let Err(err) = (&ValidateProbe(&optional)).maybe_validate() else {
+            panic!("the value the `Option` holds must fail the length rule");
+        };
+        assert_eq!(err.details(), Some(&length()));
+
+        let listed = vec![Arc::new(guarded("x")), Arc::new(guarded(""))];
+        let Err(err) = (&ValidateProbe(&listed)).maybe_validate() else {
+            panic!("the second item must fail the length rule");
+        };
+        assert_eq!(err.details(), Some(&json!({ "1": length() })));
+    }
+
+    #[test]
+    fn a_slice_behind_a_pointer_is_held_item_by_item() {
+        let items = || vec![guarded("x"), guarded("")];
+        let expected = json!({ "1": length() });
+        let boxed: Box<[Guarded]> = items().into_boxed_slice();
+        let shared: Arc<[Guarded]> = Arc::from(items());
+        let counted: Rc<[Guarded]> = Rc::from(items());
+        let owned: Cow<'_, [Guarded]> = Cow::Owned(items());
+        for (pointer, refused) in [
+            ("Box", (&ValidateProbe(&boxed)).maybe_validate()),
+            ("Arc", (&ValidateProbe(&shared)).maybe_validate()),
+            ("Rc", (&ValidateProbe(&counted)).maybe_validate()),
+            ("Cow", (&ValidateProbe(&owned)).maybe_validate()),
+        ] {
+            let Err(err) = refused else {
+                panic!("the {pointer}'s second item must fail the length rule");
+            };
+            assert_eq!(err.details(), Some(&expected), "{pointer}");
+        }
+
+        let optional: Box<[Option<Guarded>]> = vec![None, Some(guarded(""))].into_boxed_slice();
+        let Err(err) = (&ValidateProbe(&optional)).maybe_validate() else {
+            panic!("the second item must fail the length rule");
+        };
+        assert_eq!(err.details(), Some(&expected));
+
+        let unruled: Box<[String]> = vec![String::new()].into_boxed_slice();
+        assert!((&ValidateProbe(&unruled)).maybe_validate().is_ok());
+    }
+
+    #[test]
+    fn a_box_around_one_value_is_held_to_no_rule() {
+        let boxed = Box::new(guarded(""));
+        assert!((&ValidateProbe(&boxed)).maybe_validate().is_ok());
+        assert!(
+            boxed.validate().is_err(),
+            "the value breaks rules no edge ran"
         );
     }
 

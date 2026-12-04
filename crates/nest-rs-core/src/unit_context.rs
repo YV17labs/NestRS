@@ -187,9 +187,9 @@ pub struct Peer {
     /// proxies; personal data, so no line or span carries it.
     pub address: Option<IpAddr>,
     /// The connection the unit arrived on, on an edge that holds one (a
-    /// socket's id): a number unique among its registry's live connections in
-    /// this process, so a key that leaves the process or spans registries joins
-    /// it with both.
+    /// socket's id): the number its registry gives this connection and no other,
+    /// never handed out again once the connection closed, so a key that leaves
+    /// the process or spans registries joins it with both.
     pub connection: Option<u64>,
 }
 

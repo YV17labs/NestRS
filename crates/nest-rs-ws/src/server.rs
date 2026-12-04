@@ -440,7 +440,7 @@ mod tests {
         assert_eq!(
             distinct.len(),
             handed.len(),
-            "a number is handed out once in a process run: {handed:?}",
+            "a registry hands a number out once: {handed:?}",
         );
     }
 

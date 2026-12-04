@@ -19,9 +19,9 @@ use parking_lot::Mutex;
 use crate::error::ThrottlerStoreError;
 use crate::throttle::Throttle;
 
-/// Cap on distinct throttle keys across the store; each of the [`SHARDS`]
-/// shards carries `MAX_KEYS / SHARDS`.
-const MAX_KEYS: usize = 10_000;
+/// Cap on distinct throttle keys in each of the store's two tables; each of a
+/// table's [`SHARDS`] shards carries `MAX_KEYS / SHARDS`.
+pub(crate) const MAX_KEYS: usize = 10_000;
 
 /// Number of independently locked shards: a hit contends only with hits on its
 /// shard. Power of two, so the index is a mask.
@@ -112,6 +112,19 @@ pub trait ThrottlerStore: Send + Sync + 'static {
     fn in_process(&self) -> bool {
         false
     }
+
+    /// Count one hit of a caller that is a connection, as [`hit`](Self::hit)
+    /// does unless the store says otherwise. A reconnect opens a new bucket, so
+    /// a store bounding its table keeps a connection's apart: full, it refuses
+    /// no other caller and holds no refusal back.
+    #[doc(hidden)]
+    async fn __hit_for_connection(
+        &self,
+        key: &str,
+        limit: Throttle,
+    ) -> Result<Decision, ThrottlerStoreError> {
+        self.hit(key, limit).await
+    }
 }
 
 struct Window {
@@ -121,7 +134,7 @@ struct Window {
     /// wait a refusal tells read it, never the current caller's.
     window: Duration,
     /// Whether a hit of this window was refused: its caller was told to wait the
-    /// window out, so eviction never drops the bucket.
+    /// window out, so a full shard keeps the bucket, a connection's aside ([`Victim`]).
     refused: bool,
 }
 
@@ -156,11 +169,25 @@ impl Window {
     }
 }
 
+/// Which bucket a full shard drops for a key it does not hold.
+#[derive(Clone, Copy)]
+enum Victim {
+    /// The oldest that never refused: dropping a refusal would reset it for a
+    /// caller minting fresh keys. A shard holding refusals alone refuses the key.
+    OldestUnrefused,
+    /// The oldest, refused or not: a connection's caller reopens one by
+    /// reconnecting, so dropping it resets nothing a reconnect does not.
+    Oldest,
+}
+
 /// The in-process default [`ThrottlerStore`] — fixed-window counters in a
 /// bounded map. Which limit applies and **who** a hit belongs to are the port's
 /// answers, never a store's.
 pub struct InMemoryThrottler {
+    /// Every bucket but a connection's.
     shards: Box<[Shard]>,
+    /// The connections' buckets, apart, so they fill no shard another caller needs.
+    connections: Box<[Shard]>,
 }
 
 /// One independently locked slice of the key space.
@@ -189,14 +216,16 @@ impl Default for InMemoryThrottler {
 impl InMemoryThrottler {
     /// An empty store.
     pub fn new() -> Self {
+        let table = || (0..SHARDS).map(|_| Shard::default()).collect();
         Self {
-            shards: (0..SHARDS).map(|_| Shard::default()).collect(),
+            shards: table(),
+            connections: table(),
         }
     }
 
-    /// The shard owning `key`, hashed independently of `HashMap`'s own seed so a
-    /// key stays in one shard.
-    fn shard(&self, key: &str) -> &Shard {
+    /// The shard of `shards` owning `key`, hashed independently of `HashMap`'s own
+    /// seed so a key stays in one shard.
+    fn shard_in<'s>(shards: &'s [Shard], key: &str) -> &'s Shard {
         use std::hash::{BuildHasher, RandomState};
         use std::sync::LazyLock;
 
@@ -204,7 +233,13 @@ impl InMemoryThrottler {
         // still unpredictable to a caller trying to pile keys onto one shard.
         static SEED: LazyLock<RandomState> = LazyLock::new(RandomState::new);
         let index = SEED.hash_one(key) as usize % SHARDS;
-        &self.shards[index]
+        &shards[index]
+    }
+
+    /// The shard owning `key`, hashed independently of `HashMap`'s own seed so a
+    /// key stays in one shard.
+    fn shard(&self, key: &str) -> &Shard {
+        Self::shard_in(&self.shards, key)
     }
 
     /// Count one hit for `key` under `limit`. Fixed window: the first hit opens
@@ -215,8 +250,23 @@ impl InMemoryThrottler {
     /// **Saturation is denial**: once the counter reaches `u32::MAX` the decision
     /// is `denied` until the window elapses, even under a `u32::MAX` limit.
     pub fn hit(&self, key: &str, limit: Throttle) -> Decision {
+        Self::count(self.shard(key), key, limit, Victim::OldestUnrefused)
+    }
+
+    /// Count one hit of a connection, as [`hit`](Self::hit) counts, in the
+    /// connections' table: no key is refused for want of room.
+    fn hit_for_connection(&self, key: &str, limit: Throttle) -> Decision {
+        Self::count(
+            Self::shard_in(&self.connections, key),
+            key,
+            limit,
+            Victim::Oldest,
+        )
+    }
+
+    /// Count one hit for `key` in `shard`, which, full, makes room by `victim`.
+    fn count(shard: &Shard, key: &str, limit: Throttle, victim: Victim) -> Decision {
         let now = Instant::now();
-        let shard = self.shard(key);
         let mut windows = shard.windows.lock();
         let due = shard
             .hits
@@ -231,12 +281,13 @@ impl InMemoryThrottler {
         if windows.len() >= MAX_KEYS_PER_SHARD {
             windows.retain(|_, window| window.is_live(now));
         }
-        // A refused bucket is never the victim: dropping it would reset a denial
-        // for a caller minting fresh keys.
         if windows.len() >= MAX_KEYS_PER_SHARD {
             let victim = windows
                 .iter()
-                .filter(|(_, window)| !window.refused)
+                .filter(|(_, window)| match victim {
+                    Victim::OldestUnrefused => !window.refused,
+                    Victim::Oldest => true,
+                })
                 .min_by_key(|(_, window)| window.start)
                 .map(|(key, _)| key.clone());
             match victim {
@@ -257,6 +308,14 @@ impl InMemoryThrottler {
 impl ThrottlerStore for InMemoryThrottler {
     async fn hit(&self, key: &str, limit: Throttle) -> Result<Decision, ThrottlerStoreError> {
         Ok(Self::hit(self, key, limit))
+    }
+
+    async fn __hit_for_connection(
+        &self,
+        key: &str,
+        limit: Throttle,
+    ) -> Result<Decision, ThrottlerStoreError> {
+        Ok(self.hit_for_connection(key, limit))
     }
 
     fn in_process(&self) -> bool {
@@ -439,6 +498,74 @@ mod tests {
             !windows.contains_key("newcomer"),
             "the refused key must not be inserted",
         );
+    }
+
+    #[test]
+    fn a_full_shard_of_connections_drops_its_oldest_bucket_though_it_refused() {
+        let throttler = InMemoryThrottler::new();
+        let now = Instant::now();
+        let shard = InMemoryThrottler::shard_in(&throttler.connections, "newcomer");
+        {
+            let mut windows = shard.windows.lock();
+            windows.insert(
+                "oldest".to_owned(),
+                Window {
+                    start: now - Duration::from_secs(5),
+                    count: 9,
+                    window: Duration::from_secs(60),
+                    refused: true,
+                },
+            );
+            for i in 0..(MAX_KEYS_PER_SHARD - 1) {
+                windows.insert(
+                    format!("deny{i}"),
+                    Window {
+                        start: now - Duration::from_secs(1),
+                        count: 9,
+                        window: Duration::from_secs(60),
+                        refused: true,
+                    },
+                );
+            }
+        }
+
+        assert!(
+            throttler
+                .hit_for_connection("newcomer", Throttle::new(5, Duration::from_secs(30)))
+                .allowed,
+            "a connection is never refused for want of room"
+        );
+
+        let windows = shard.windows.lock();
+        assert_eq!(windows.len(), MAX_KEYS_PER_SHARD);
+        assert!(windows.contains_key("newcomer"));
+        assert!(
+            !windows.contains_key("oldest"),
+            "the oldest bucket made room, though it refused"
+        );
+    }
+
+    #[test]
+    fn a_connection_s_bucket_and_another_caller_s_under_one_key_are_two() {
+        let throttler = InMemoryThrottler::new();
+        let once = Throttle::new(1, Duration::from_secs(60));
+
+        assert!(throttler.hit("k", once).allowed);
+        assert!(
+            throttler.hit_for_connection("k", once).allowed,
+            "counted in a table of its own"
+        );
+        assert!(!throttler.hit("k", once).allowed);
+        assert!(!throttler.hit_for_connection("k", once).allowed);
+
+        for shard in [
+            throttler.shard("k"),
+            InMemoryThrottler::shard_in(&throttler.connections, "k"),
+        ] {
+            let windows = shard.windows.lock();
+            assert_eq!(windows.len(), 1);
+            assert!(windows.contains_key("k"));
+        }
     }
 
     #[test]

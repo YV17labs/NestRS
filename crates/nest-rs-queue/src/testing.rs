@@ -1,7 +1,5 @@
 //! The test doubles this crate's unit tests share.
 
-use std::any::TypeId;
-
 use nest_rs_core::__private::{
     GlobalLayers, HandlerDeclaration, MetaLevels, Site, SiteDeclaration, SiteLayers,
     declare_handler, declare_site,
@@ -11,9 +9,8 @@ use nest_rs_core::{Handler, Posture};
 /// The host a hand-built entry names.
 pub(crate) struct AudioProcessor;
 
-static HANDLER: Handler = declare_handler(HandlerDeclaration {
+static HANDLER: Handler = declare_handler::<AudioProcessor>(HandlerDeclaration {
     unit: crate::unit::JOB,
-    host: TypeId::of::<AudioProcessor>(),
     host_name: "AudioProcessor",
     method: "run",
     address: "audio",

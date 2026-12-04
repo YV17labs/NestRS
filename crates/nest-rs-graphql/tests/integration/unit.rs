@@ -47,6 +47,11 @@ fn a_root_field_declares_its_unit_address_and_posture() {
     let handler = PricedResolver::__NESTRS_HANDLER_QUOTE_PRICE;
     assert_eq!(handler.unit(), nest_rs_graphql::unit::FIELD);
     assert_eq!(handler.host_name(), "PricedResolver");
+    assert_eq!(
+        nest_rs_core::__private::host_type_name(handler),
+        std::any::type_name::<PricedResolver>(),
+        "the resolver's type, which its ident alone does not tell"
+    );
     assert_eq!(handler.method(), "quote_price");
     assert_eq!(
         handler.address(),

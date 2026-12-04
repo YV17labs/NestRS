@@ -105,9 +105,8 @@ pub const OPERATION_LAYERS: GlobalLayers = GlobalLayers {
 
 /// The declaration of every request's own site, behind the guards at the
 /// endpoint's request.
-static REQUEST_HANDLER: Handler = declare_handler(HandlerDeclaration {
+static REQUEST_HANDLER: Handler = declare_handler::<McpModule>(HandlerDeclaration {
     unit: crate::unit::OPERATION,
-    host: TypeId::of::<McpModule>(),
     host_name: "McpModule",
     method: "",
     address: "*",
@@ -474,9 +473,8 @@ mod tests {
 
     struct Tools;
 
-    static PING: Handler = declare_handler(HandlerDeclaration {
+    static PING: Handler = declare_handler::<Tools>(HandlerDeclaration {
         unit: crate::unit::OPERATION,
-        host: TypeId::of::<Tools>(),
         host_name: "Tools",
         method: "ping",
         address: "ping",
@@ -535,5 +533,13 @@ mod tests {
         assert_eq!(McpOperationKind::Prompt.method(), "prompts/get");
         assert_eq!(McpOperationKind::Resource.method(), "resources/read");
         assert_eq!(McpOperationKind::Resources.method(), "resources/list");
+    }
+
+    #[test]
+    fn a_request_s_host_is_the_mcp_module() {
+        assert_eq!(
+            nest_rs_core::__private::host_type_name(&REQUEST_HANDLER),
+            std::any::type_name::<McpModule>()
+        );
     }
 }

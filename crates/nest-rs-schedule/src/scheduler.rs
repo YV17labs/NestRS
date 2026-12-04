@@ -1,4 +1,4 @@
-use std::any::{Any, TypeId};
+use std::any::Any;
 use std::collections::HashMap;
 use std::str::FromStr;
 use std::sync::Arc;
@@ -86,9 +86,8 @@ struct Task {
 /// The handler a job attached by hand as a [`CronJobMeta`] runs under: no
 /// decorator declared its site, so it binds no layer of its own and declares
 /// nothing, and the app's layers run around it.
-static ATTACHED: Handler = declare_handler(HandlerDeclaration {
+static ATTACHED: Handler = declare_handler::<CronJobMeta>(HandlerDeclaration {
     unit: crate::unit::TICK,
-    host: TypeId::of::<CronJobMeta>(),
     host_name: "CronJobMeta",
     method: "",
     address: "",
@@ -2811,5 +2810,13 @@ mod tests {
                 "{gap:?}"
             );
         }
+    }
+
+    #[test]
+    fn an_attached_job_s_host_is_its_cron_job_meta() {
+        assert_eq!(
+            nest_rs_core::__private::host_type_name(&ATTACHED),
+            std::any::type_name::<CronJobMeta>()
+        );
     }
 }

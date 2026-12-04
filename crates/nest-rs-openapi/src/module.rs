@@ -298,4 +298,12 @@ mod tests {
         assert_eq!(versioned_documents(&container), ["1", "2"]);
         assert_eq!(document_path("2"), "/api-json/v2");
     }
+
+    #[test]
+    fn the_document_s_host_is_the_openapi_module() {
+        assert_eq!(
+            nest_rs_core::__private::host_type_name(&DOCUMENT),
+            std::any::type_name::<OpenApiModule>()
+        );
+    }
 }

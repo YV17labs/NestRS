@@ -60,9 +60,8 @@ use nest_rs_testing::TestClient;
 struct Mounts;
 
 /// A self-mount the transport gates at its edge, as a gateway's upgrade is.
-pub(crate) static GATED_MOUNT: Handler = declare_handler(HandlerDeclaration {
+pub(crate) static GATED_MOUNT: Handler = declare_handler::<Mounts>(HandlerDeclaration {
     unit: nest_rs_http::unit::REQUEST,
-    host: std::any::TypeId::of::<Mounts>(),
     host_name: "Mounts",
     method: "",
     address: "/",
@@ -71,9 +70,8 @@ pub(crate) static GATED_MOUNT: Handler = declare_handler(HandlerDeclaration {
 });
 
 /// A self-mount no guard gates, as the OpenAPI document is.
-pub(crate) static PUBLIC_MOUNT: Handler = declare_handler(HandlerDeclaration {
+pub(crate) static PUBLIC_MOUNT: Handler = declare_handler::<Mounts>(HandlerDeclaration {
     unit: nest_rs_http::unit::REQUEST,
-    host: std::any::TypeId::of::<Mounts>(),
     host_name: "Mounts",
     method: "",
     address: "/",

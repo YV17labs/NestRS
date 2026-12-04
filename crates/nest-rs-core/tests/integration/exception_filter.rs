@@ -2,7 +2,6 @@
 //! root declares is the container's own provider and answers a failed unit at
 //! any site.
 
-use std::any::TypeId;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use nest_rs_core::__private::{
@@ -39,14 +38,13 @@ struct Jobs;
 struct JobView;
 impl UnitView for JobView {}
 
-static RUN: Handler = declare_handler(HandlerDeclaration {
+static RUN: Handler = declare_handler::<Jobs>(HandlerDeclaration {
     unit: declare_unit(
         "nest-rs-queue",
         "nest_rs::queue",
         Kind::Consumer,
         "queue.job",
     ),
-    host: TypeId::of::<Jobs>(),
     host_name: "Jobs",
     method: "run",
     address: "jobs",

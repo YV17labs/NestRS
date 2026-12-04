@@ -345,9 +345,9 @@ impl HttpEndpointMeta {
 }
 
 /// The [`Handler`] a self-mount's requests run as, for the `static` its
-/// [`HttpEndpointMeta`] names: `M`, the type that mounts it, written out as
-/// `name` (`type_name` is not `const`), at `address`, its mount path, under
-/// `posture`. Its unit is [`REQUEST`](crate::unit::REQUEST); it names no
+/// [`HttpEndpointMeta`] names: declared for `M`, the type that mounts it, with
+/// `name` its ident, what a line says as `host`, at `address`, its mount path,
+/// under `posture`. Its unit is [`REQUEST`](crate::unit::REQUEST); it names no
 /// method and declares no metadata.
 ///
 /// ```
@@ -385,9 +385,8 @@ pub const fn declare_endpoint<M: 'static>(
     address: &'static str,
     posture: Posture,
 ) -> Handler {
-    declare_handler(HandlerDeclaration {
+    declare_handler::<M>(HandlerDeclaration {
         unit: crate::unit::REQUEST,
-        host: TypeId::of::<M>(),
         host_name: name,
         method: "",
         address,
@@ -463,6 +462,10 @@ mod tests {
         assert_eq!(DOCUMENT.unit(), crate::unit::REQUEST);
         assert_eq!(DOCUMENT.host(), TypeId::of::<Mounts>());
         assert_eq!(DOCUMENT.host_name(), "Mounts");
+        assert_eq!(
+            nest_rs_core::__private::host_type_name(&DOCUMENT),
+            std::any::type_name::<Mounts>()
+        );
         assert_eq!(DOCUMENT.method(), "");
         assert_eq!(DOCUMENT.address(), "/api");
         assert_eq!(DOCUMENT.posture(), Posture::Public);

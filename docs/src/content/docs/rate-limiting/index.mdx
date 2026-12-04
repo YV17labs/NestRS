@@ -179,6 +179,19 @@ replica. Across replicas each process would keep its own counter, so an app on
 four pods lets four times the configured rate through — which is why the
 cross-process store ships too.
 
+`InMemoryThrottler` holds two tables of ten thousand buckets: one for WebSocket
+connections, one for every other caller. A client mints a connection each time
+it reconnects, so connections are counted apart and take no room another caller
+needs. Each table is cut into sixteen shards by a key's hash, and a full shard
+first drops the buckets whose window has ended. Then the connections' table drops
+its oldest bucket that never refused, and a refusal only when it holds nothing
+else, since a reconnect would open a fresh bucket anyway: past about ten thousand
+live connection buckets, the oldest that never refused start their count afresh.
+The other table drops its oldest bucket that never refused, and a shard holding
+refusals alone refuses a new caller for its unit's window, so no flood of fresh
+addresses resets a denial
+([`InMemoryThrottler`](https://docs.rs/nest-rs-throttler/latest/nest_rs_throttler/struct.InMemoryThrottler.html)).
+
 ### Redis, shipped
 
 Enable it at the top of this page, then:

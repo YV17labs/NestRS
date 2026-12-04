@@ -64,9 +64,8 @@ impl<W: RouteWrapper> SiteTail for RouteTail<W> {
 /// What a controller registers on the table by hand, outside `#[routes]`: a
 /// route all the same, run as one — the app's guard pool, its exception
 /// filters and its interceptors around the endpoint, inside a unit of work.
-pub(crate) static HAND_ROUTE: Handler = declare_handler(HandlerDeclaration {
+pub(crate) static HAND_ROUTE: Handler = declare_handler::<HttpRoutes>(HandlerDeclaration {
     unit: crate::unit::REQUEST,
-    host: TypeId::of::<HttpRoutes>(),
     host_name: "HttpRoutes",
     method: "route",
     address: "*",
@@ -278,9 +277,8 @@ mod tests {
 
     struct Routes;
 
-    static ROUTE: Handler = declare_handler(HandlerDeclaration {
+    static ROUTE: Handler = declare_handler::<Routes>(HandlerDeclaration {
         unit: crate::unit::REQUEST,
-        host: TypeId::of::<Routes>(),
         host_name: "Routes",
         method: "route",
         address: "/x",
@@ -325,6 +323,14 @@ mod tests {
             light, heavy,
             "a route's site copies its handler's future: it adds {light} bytes to a 1 KiB one, \
              {heavy} to a 16 KiB one",
+        );
+    }
+
+    #[test]
+    fn a_hand_registered_route_s_host_is_the_route_table() {
+        assert_eq!(
+            nest_rs_core::__private::host_type_name(&HAND_ROUTE),
+            std::any::type_name::<HttpRoutes>()
         );
     }
 }

@@ -1,7 +1,5 @@
 //! The test doubles this crate's unit tests share.
 
-use std::any::TypeId;
-
 use nest_rs_core::__private::{
     GlobalLayers, HandlerDeclaration, MetaLevels, Site, SiteDeclaration, SiteLayers,
     declare_handler, declare_site,
@@ -11,9 +9,8 @@ use nest_rs_core::{Handler, Posture};
 /// The host a hand-subscribed listener names.
 struct Notifier;
 
-static HANDLER: Handler = declare_handler(HandlerDeclaration {
+static HANDLER: Handler = declare_handler::<Notifier>(HandlerDeclaration {
     unit: crate::unit::DISPATCH,
-    host: TypeId::of::<Notifier>(),
     host_name: "Notifier",
     method: "on_event",
     address: "Event",

@@ -24,7 +24,7 @@ test('a page carries its line: the select once, ahead of the group a phone hides
   ]);
   assert.deepEqual(faultsOf(MAIN, page({ banner, title: '' })), ['the version select renders 0 times, not once']);
   assert.deepEqual(faultsOf(MAIN, page({ banner, title: '', group: SELECT })), [
-    'the version select renders in `right-group`, the header group Starlight hides below 50rem',
+    'the version select renders after the start of `right-group`, the header group Starlight hides below 50rem',
   ]);
   assert.deepEqual(faultsOf(MAIN, page({ banner }).replace('right-group', 'end-group')), [
     'no `right-group`, the header group Starlight hides below 50rem: the select is placed against it',

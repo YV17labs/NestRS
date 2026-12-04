@@ -1,6 +1,7 @@
 # Builds nestrs.dev on every change to it, and deploys it on a push to a
 # documented branch (`main`, the unreleased line, and each `release/<major>.x`),
-# on a release branch created or deleted, and on a manual run from one.
+# on a release branch created or deleted, and on a manual run from `main` or any
+# `release/*.x` branch, one that is no line's building every line from its head.
 # Every line is built from its own branch under its own path, and the lines are
 # joined into the one artifact GitHub Pages takes
 # (.claude/decisions/docs-line-per-branch.md).

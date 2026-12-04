@@ -126,8 +126,8 @@ export default defineConfig({
     processor: unified({
       gfm: true,
       // External links open in a new tab (with rel="noopener noreferrer") so a
-      // reader following e.g. the SeaORM link keeps the docs open. Internal links
-      // are left untouched.
+      // reader following e.g. the SeaORM link keeps the docs open. An internal
+      // link goes under the base (`rehypeBase`, src/base.mjs).
       rehypePlugins: [
         [rehypeExternalLinks, { target: '_blank', rel: ['noopener', 'noreferrer'] }],
         [rehypeBase, base],

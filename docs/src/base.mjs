@@ -87,10 +87,13 @@ const opens = (element) => wordsOf(attributeOf(element, 'rel')).some((word) => w
  *   or in the component reading the prop;
  * - a spelling `rooted` does not read (a leading space or control character, a leading `\`, `https:/x/`): the URL
  *   from its first `/`;
- * - `srcset` and `imagesrcset` candidates, `ping`, CSS (`style`, `<style>`), a refresh pragma's `content` and a
- *   value a script reads (`value`, `data-*`, a `<script>`'s body): in an `.mdx` page, an expression calling
+ * - `srcset` and `imagesrcset` candidates, `ping`, `srcdoc`, an obsolete attribute (`background`, `longdesc`), CSS
+ *   (`style`, `<style>`, an SVG presentation attribute such as `fill="url(/p.svg#g)"`), a refresh pragma's `content`
+ *   and a value a script reads (`value`, `data-*`, a `<script>`'s body): in an `.mdx` page, an expression calling
  *   `withBase(import.meta.env.BASE_URL, '/x.png')`, imported from this file. A page that moved is an entry of
- *   `redirects.mjs`, never a pragma.
+ *   `redirects.mjs`, never a pragma;
+ * - a file that is not a page, a stylesheet under `_astro/` included (`pagesIn` reads pages alone): a stylesheet's
+ *   `url()` is Vite's, which its *Public Base Path* says it puts under the base, and no build checks it.
  */
 export function rehypeBase(base) {
   const under = (url) => withBase(base, url);
@@ -135,13 +138,15 @@ const ORIGIN = 'https://nestrs.invalid';
 /**
  * The path below a build's root that `url` names on the page's own origin, as a browser resolves it (WHATWG URL: dot
  * segments resolved, `%2e` read as a dot, query and fragment dropped), then every escape of the path decoded once, the
- * base's own included, an escaped name character being that character (RFC 3986 §2.3); `undefined` when it names
- * another origin (a root-absolute URL whose second character is a tab or a newline, which the URL parser skips: the
- * next slash starts a host), leaves `base`, does not parse, or when that path holds a malformed escape (a `%` two hex
- * digits do not follow, or escapes whose bytes are not UTF-8, which no name the build wrote holds) or escapes a `/`, a
- * `\` or a NUL (`%2F`, `%5C`, `%00`): an escape separates nothing (§2.2), so it would name a file whose name holds one,
- * as `RequestPath` (crates/nest-rs-static-files) refuses an encoded separator. An escape of the query or the fragment,
- * malformed or not, is not read: a browser asks for the path alone. `base` names a directory, its slash written or not.
+ * base's own included, as a static server reads a request's path (`RequestPath`, crates/nest-rs-static-files);
+ * `undefined` when it names another origin (a root-absolute URL whose second character is a tab or a newline, which
+ * the URL parser skips: the next slash starts a host), leaves `base`, does not parse, or when that path holds a
+ * malformed escape (a `%` two hex digits do not follow, or escapes whose bytes are not UTF-8: `RequestPath` refuses
+ * either, so a file whose name holds a `%`, which a build may write, is linked with `%25`) or escapes a `/`, a `\` or
+ * a NUL (`%2F`, `%5C`, `%00`): an escape separates nothing (RFC 3986 §2.2), so it would name a file whose name holds
+ * one, which `RequestPath` refuses as an encoded separator or a control character. An escape of the query or the
+ * fragment, malformed or not, is not read: a browser asks for the path alone. `base` names a directory, its slash
+ * written or not.
  */
 export function pathUnder(base, url) {
   const dir = base.replace(/\/?$/, '/');

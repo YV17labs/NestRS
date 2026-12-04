@@ -21,7 +21,7 @@ export function faultsOf(lines, html) {
   const group = elements.findIndex((element) => wordsOf(attributeOf(element, 'class')).includes(HIDDEN_GROUP));
   if (selects.length !== 1) faults.push(`the version select renders ${selects.length} times, not once`);
   if (group === -1) faults.push('no `right-group`, the header group Starlight hides below 50rem: the select is placed against it');
-  else if (selects[0] > group) faults.push('the version select renders in `right-group`, the header group Starlight hides below 50rem');
+  else if (selects[0] > group) faults.push('the version select renders after the start of `right-group`, the header group Starlight hides below 50rem');
   const banners = elements.flatMap((element) => attributeOf(element, BANNER) ?? []);
   const expected = lines.line === lines.latest ? [] : [lines.line];
   if (banners.join() !== expected.join()) {

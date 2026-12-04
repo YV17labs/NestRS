@@ -46,10 +46,11 @@ async fn rename(&self, id: Path<Uuid>, Json(body): Json<RenamePost>) -> Result<J
 
 ## Validation — the rules a type declares
 
-Every extractor's value is held to the [validator](https://docs.rs/validator)
-rules its type declares, after the guards and before the handler, with nothing
-to wrap. `Json<T>` is the usual carrier, and `Query<T>`, `Form<T>`, `Path<T>`
-and `Header<T>` answer the same way:
+Every extractor is held to the [validator](https://docs.rs/validator) rules
+of every value it carries, after the guards and before the handler, with
+nothing to wrap ([validation](/fundamentals/pipes/#validation-at-the-edge)).
+`Json<T>` is the usual carrier, and `Query<T>`, `Form<T>`, `Path<T>` and
+`Header<T>` answer the same way:
 
 ```rust title="crates/features/src/users/http/controller.rs"
 use nest_rs::http::{Created, Json, Result};

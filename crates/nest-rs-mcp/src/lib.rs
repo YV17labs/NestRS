@@ -17,7 +17,8 @@
 //! (`#[authorize(Action, Entity)]` or `#[public]`, optional where the endpoint's
 //! guards cover the operation and mandatory on an endpoint the app opened),
 //! `#[use_exception_filters(...)]` and `#[use_interceptors(...)]`. Its tail then
-//! holds each argument it decoded to the rules its type declares, runs a pipe
+//! holds each argument it decoded to the rules of every value it carries
+//! ([`nest_rs_pipes`] says how), runs a pipe
 //! on its arguments (`Parameters<Piped<P>>`), and reads its `Scoped<T>` and
 //! `Ambient<T>` parameters, in that order. The host's layers and the
 //! app-wide ones join each family once per site, deduplicated by `TypeId`; the
@@ -143,7 +144,7 @@ pub mod __private {
     pub use crate::scope::scoped_parameter;
     pub use crate::uri_template::{TemplateMatch, TemplatePart, UriTemplate};
     pub use crate::view::served_operation;
-    pub use nest_rs_pipes::__private::{DeclaredRules, NoRules, OptionalRules, ValidateProbe};
+    pub use nest_rs_pipes::__private::{DeclaredRules, NoRules, ValidateProbe};
     pub use rmcp::handler::server::prompt::IntoGetPromptResult;
     pub use rmcp::handler::server::tool::IntoCallToolResult;
     pub use rmcp::model::CallToolResponse;

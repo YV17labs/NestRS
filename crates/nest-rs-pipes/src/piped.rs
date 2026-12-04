@@ -55,9 +55,9 @@ impl<P: Pipe, S: Source<Value = P::In>> PipeOver<S> for P {
 /// pipe's output: `Piped(id): Piped<ParseUuid, Path<String>>` on HTTP,
 /// `Piped(name): Piped<Trim>` where the edge decodes the argument itself.
 ///
-/// The value the source hands over is held to the rules its type declares
-/// before the pipe runs, as every decoded argument is; the output is the
-/// pipe's own.
+/// The value the source hands over is held to the rules of every value it
+/// carries before the pipe runs, as every decoded argument is ([the crate's
+/// root](crate) says how); the output is the pipe's own.
 ///
 /// ```
 /// use nest_rs_pipes::{Piped, Trim};

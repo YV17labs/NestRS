@@ -38,6 +38,12 @@ struct BadgeFilter {
     name_prefix: String,
 }
 
+#[derive(InputObject)]
+struct BadgeSlots {
+    #[graphql(name = "_1")]
+    second: Option<String>,
+}
+
 #[derive(SimpleObject)]
 #[graphql(complex)]
 struct Badge {
@@ -60,6 +66,12 @@ impl BadgesResolver {
     async fn create_badge(&self, input: CreateBadge) -> bool {
         let CreateBadge { .. } = input;
         true
+    }
+
+    #[mutation]
+    #[public]
+    async fn create_badges(&self, inputs: Vec<BadgeFilter>, slots: Option<BadgeSlots>) -> bool {
+        inputs.len() == 2 && slots.is_none()
     }
 
     #[mutation]
@@ -201,4 +213,18 @@ async fn an_entitys_field_map_names_the_field_as_the_schema_spells_it() {
 
     assert_eq!(errors["displayName"][0]["code"], "unique", "{errors}");
     assert!(errors.get("display_name").is_none(), "{errors}");
+}
+
+#[tokio::test]
+async fn a_list_argument_names_each_failing_item_by_its_position() {
+    let errors = field_errors(
+        r#"mutation { createBadges(inputs: [{ namePrefix: "x" }, { namePrefix: "" }]) }"#,
+    )
+    .await;
+
+    assert_eq!(
+        errors,
+        json!({ "1": { "namePrefix": [{ "code": "length" }] } }),
+        "{errors}"
+    );
 }

@@ -120,12 +120,20 @@ fn respelled(fields: &Value, index: &Index) -> Value {
 
 /// `key` as the schema spells it, or as it was said when no input spells it.
 /// GraphQL reserves `__`, so `__all__`, validator's key for a rule over a whole
-/// struct, is no field whatever its word.
+/// struct, is no field whatever its word; nor is a list's position, whatever
+/// field a schema spells `_0`.
 fn spelled(key: &Name, index: &Index) -> Name {
-    if key.starts_with("__") {
+    if key.starts_with("__") || is_position(key) {
         return key.clone();
     }
     spelling(key, index).map_or_else(|| key.clone(), Name::new)
+}
+
+/// A list's failing item is keyed by its decimal position
+/// (`nest_rs_pipes::validation_details`), which no GraphQL name is: a name
+/// starts with a letter or `_`.
+fn is_position(key: &str) -> bool {
+    !key.is_empty() && key.bytes().all(|byte| byte.is_ascii_digit())
 }
 
 /// How the schema spells `key`, when it serves its word under another spelling. A key
@@ -156,6 +164,14 @@ mod tests {
     struct SnakeInput {
         org_id: String,
         tax_code: String,
+    }
+
+    #[derive(InputObject)]
+    struct PositionalInput {
+        #[graphql(name = "_0")]
+        first: String,
+        #[graphql(name = "_1")]
+        second: String,
     }
 
     /// What a schema declaring `inputs` serves.
@@ -214,6 +230,28 @@ mod tests {
         assert_eq!(spelling("volume_id", &outputs), Some("volumeId"));
         assert_eq!(spelling("tax_code", &outputs), None, "its own spelling");
         assert_eq!(spelling("org_id", &outputs), None, "an input's alone");
+    }
+
+    #[test]
+    fn a_list_position_is_no_field_whatever_a_schema_spells() {
+        let answered = respelled(
+            &field_map(serde_json::json!({
+                "0": { "org_id": [{ "code": "length" }] },
+                "items": { "1": { "org_id": [{ "code": "length" }] } },
+            })),
+            &index(&[
+                CamelInput::create_type_info,
+                PositionalInput::create_type_info,
+            ]),
+        );
+
+        assert_eq!(
+            answered.into_json().expect("converts back"),
+            serde_json::json!({
+                "0": { "orgId": [{ "code": "length" }] },
+                "items": { "1": { "orgId": [{ "code": "length" }] } },
+            }),
+        );
     }
 
     #[test]

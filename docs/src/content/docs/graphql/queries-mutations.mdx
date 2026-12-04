@@ -98,9 +98,10 @@ Validation happens at deserialization: a missing required arg returns
 a parse error, a wrong scalar returns a coercion error. Both come back
 with no resolver call.
 
-Beyond shape checks, an argument whose type declares `validator` rules is
-held to them, and a custom transform binds a [pipe](/fundamentals/pipes/)
-per parameter, `Piped<P>`, whose input the SDL shows. A rejection surfaces
+Beyond shape checks, an argument is held to the `validator` rules of every
+value it carries ([validation](/fundamentals/pipes/#validation-at-the-edge)),
+and a custom transform binds a [pipe](/fundamentals/pipes/) per parameter,
+`Piped<P>`, whose input the SDL shows. A rejection surfaces
 in the response's `errors`, under `extensions.code: "INVALID_ARGUMENT"` —
 the resolver body never runs.
 

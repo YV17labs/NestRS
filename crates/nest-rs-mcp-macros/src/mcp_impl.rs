@@ -923,7 +923,7 @@ fn pipe_statement(arg: &PipedArg) -> TokenStream2 {
 }
 
 /// Step 3, first — hold a decoded argument, `argument` borrowing it, to the
-/// rules its type declares, before a pipe runs over it.
+/// rules of every value it carries, before a pipe runs over it.
 fn validate_statement(argument: &TokenStream2) -> TokenStream2 {
     let check = validate_argument(&quote!(::nest_rs_mcp), argument);
     quote! {

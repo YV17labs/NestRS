@@ -49,6 +49,7 @@
 pub const TARGET: &str = "nest_rs::graphql";
 
 mod ambient;
+mod carried;
 mod config;
 mod context;
 mod document_cost;
@@ -94,6 +95,7 @@ pub mod __private {
     //! may change in any release.
 
     pub use crate::ambient::ambient_parameter;
+    pub use crate::carried::Carried;
     pub use crate::context::{ENDPOINT, connection_data};
     pub use crate::error::{ErrorReport, ErrorReportChain, ErrorReportDeliberate, FieldFailure};
     pub use crate::field_answer::{
@@ -124,7 +126,7 @@ pub mod __private {
     pub use inventory;
     // Every operation's tail validates its arguments, with no dependency of the
     // resolver's crate on nest-rs-pipes.
-    pub use nest_rs_pipes::__private::{DeclaredRules, NoRules, OptionalRules, ValidateProbe};
+    pub use nest_rs_pipes::__private::{DeclaredRules, NoRules, ValidateProbe};
 }
 
 pub use async_graphql;

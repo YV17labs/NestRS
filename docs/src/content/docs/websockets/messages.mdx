@@ -114,7 +114,7 @@ answers — [Message posture](/websockets/posture/).
 ## The payload
 
 Whatever you put in `data` arrives in your handler typed, and held to the
-rules its type declares. The macro decodes it through the edge's own reader under the
+rules of every value it carries ([validation](/fundamentals/pipes/#validation-at-the-edge)). The macro decodes it through the edge's own reader under the
 hood:
 
 ```rust title="crates/features/src/chat/ws/gateway.rs"
@@ -138,7 +138,8 @@ dispatch error: the connection stays open, the client receives an error
 frame on the same event name ([error frames](/websockets/replies/)), naming where
 the payload failed and never its value —
 ``invalid payload for `message` at `text`: missing``. A
-payload type declaring `validator` rules is held to them as it decodes, and a
+payload is held to the `validator` rules of every value it carries as it
+decodes, and a
 custom transform binds a [pipe](/fundamentals/pipes/) on the payload argument,
 `Piped<P>` — either rejection is an error frame, and the handler body never
 runs.

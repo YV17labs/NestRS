@@ -93,7 +93,7 @@ pub fn mcp(args: TokenStream, input: TokenStream) -> TokenStream {
 ///   argument of the protocol — piped when it is `Parameters<Piped<P>>`, and on
 ///   a `#[resource]` the template variable its name spells, or under `bind` the
 ///   subject when its type's last segment is `Authorized`, which names the
-///   entity — each argument held to the rules its type declares;
+///   entity — each argument held to the rules of every value it carries;
 /// - rmcp derives a tool's output schema from a return spelled
 ///   `Result<Json<T>, …>`, and from none behind an alias.
 ///

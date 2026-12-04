@@ -10,8 +10,8 @@ import { Aside } from '@astrojs/starlight/components';
 The rules are already on the entity, where `nestrs g resource` wrote them on
 [Declare the entity](/tutorial/entity/). The `#[crud]` macro's generated
 `POST /posts` handler takes `Json<CreatePost>`, and the edge holds every
-argument it decodes to the rules its type declares, so every request body is
-checked before `PostsService::create` runs.
+argument it decodes to the rules of every value it carries, so every request
+body is checked before `PostsService::create` runs.
 By the end of this page, `curl` returns a structured `400` for an empty
 title, and a well-formed body persists a post through the database you
 wired on the previous page.

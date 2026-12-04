@@ -209,9 +209,7 @@ pub mod __private {
     pub use crate::module::RUNTIME;
     pub use crate::namespace::WsNamespaceEntry;
     pub use crate::scope::scoped_parameter;
-    pub use nest_rs_pipes::__private::{
-        DeclaredRules, NoRules, OptionalRules, PipeSpec, ValidateProbe,
-    };
+    pub use nest_rs_pipes::__private::{DeclaredRules, NoRules, PipeSpec, ValidateProbe};
     pub use nest_rs_pipes::GlobalPipe;
 
     // So a crate on this one alone reaches the HTTP edge the upgrade rides.

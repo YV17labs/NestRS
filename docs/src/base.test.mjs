@@ -216,6 +216,10 @@ test("a page is read as the HTML Standard's parser reads it: what it holds as te
     '<noframes><a href="/d/"></noframes>',
     '<plaintext><a href="/d/">',
     '<svg><![CDATA[<a href="/d/">]]></svg>',
+    '<math><![CDATA[<a href="/d/">]]></math>',
+    '<textarea><a href="/d/"></textarea>',
+    '<title><a href="/d/"></title>',
+    '<body><title><a href="/d/"></title>',
   ]) {
     assert.deepEqual(straysOf('/main/', html, ALL), [], html);
   }

@@ -290,5 +290,5 @@ major three months of them. `SECURITY.md`'s table says it, and the changelog's
 
 **Refused:** porting each security fix to 6.1 until 2027-02-18. 6.1's code differs
 from 7's where the fixes land, so each port is a second design, reviewed and
-released twice. When the next major ships, the table drops 7.x that day; keeping
-it longer is a decision taken then.
+released twice. A small team maintains one line: the day the next major ships,
+the line before it stops, and two lines are never maintained at once.

@@ -312,6 +312,16 @@ mod tests {
         assert_ne!(host_type_name(&FEATURE), host_type_name(&CREATE));
     }
 
+    /// Canary of `.claude/upstream/rustc.md`: `type_name`'s spelling is unspecified, and a
+    /// rate-limit bucket's key holds it.
+    #[test]
+    fn upstream_type_name_still_spells_a_host_by_its_module_path() {
+        assert_eq!(
+            host_type_name(&CREATE),
+            "nest_rs_core::handler::tests::PostsController"
+        );
+    }
+
     #[test]
     fn the_reflector_reads_the_methods_value_over_the_hosts() {
         let reflector = CREATE.reflector();

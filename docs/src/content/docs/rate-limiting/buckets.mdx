@@ -38,8 +38,9 @@ proxy's limit does.
 A connection's bucket carries an id each boot draws from the system's random
 source, so connection N of two replicas, or of a process before its restart,
 never shares one; a machine whose random source gives no bytes fails the boot,
-naming `ThrottlerGuard`. A boot hands each number out once, so a connection
-opened after another closed starts a bucket of its own and inherits nothing.
+naming `ThrottlerGuard`. A connection's registry hands its number out once, so
+a connection opened after another closed starts a bucket of its own and inherits
+nothing.
 
 A client that reconnects starts afresh as well: the limit bounds one socket.
 What meters its reconnections is the upgrade, under the global binding above.

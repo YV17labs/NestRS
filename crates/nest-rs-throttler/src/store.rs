@@ -3,9 +3,8 @@
 //!
 //! Each bucket expires against **its own** window, never the current caller's,
 //! so a short-window route cannot purge a long-window route's counter; a
-//! refusal's wait is what is left of that window too, and a bucket that
-//! refused is never evicted, but a connection's in a shard holding refusals
-//! alone ([`InMemoryThrottler`]).
+//! refusal's wait is what is left of that window too. Which bucket a full
+//! table drops is [`InMemoryThrottler`]'s to say.
 //!
 //! **Scope is per-process**: N replicas give a client up to N× the configured
 //! limit; a shared store the app binds counts across them.
@@ -95,10 +94,10 @@ pub const HIT_TIMEOUT: Duration = Duration::from_secs(18);
 ///
 /// **A connection's bucket comes under a key each reconnect mints anew**, and
 /// its hits reach a store through [`hit`](Self::hit) like any other caller's. A
-/// store holds every live bucket to its window's end, as `RedisThrottler` does:
-/// a bounded table refusing a new key once full lets one client refuse every
-/// other caller by reconnecting. [`InMemoryThrottler`] counts connections in a
-/// table of their own.
+/// store that cannot tell them apart holds every live bucket to its window's
+/// end, as `RedisThrottler` does: a bounded table refusing a new key once full
+/// lets one client refuse every other caller by reconnecting.
+/// [`InMemoryThrottler`] counts connections in a table of their own.
 #[async_trait]
 pub trait ThrottlerStore: Send + Sync + 'static {
     /// Count one hit for `key` under `limit`. Answers whether the request is
@@ -206,7 +205,7 @@ enum Victim {
 ///   refused, or, holding refusals alone, its oldest refusal, and so refuses no
 ///   key for want of room. A reconnect opens a new bucket, so a dropped refusal
 ///   gives its caller nothing a reconnect does not; past about ten thousand live
-///   connection buckets, the oldest connections' counts start afresh.
+///   connection buckets, the oldest that never refused start their count afresh.
 pub struct InMemoryThrottler {
     /// Every bucket but a connection's.
     shards: Box<[Shard]>,

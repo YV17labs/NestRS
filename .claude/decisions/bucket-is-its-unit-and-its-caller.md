@@ -115,8 +115,8 @@ the caller, which every other store answers as `hit`.
 
 - A reconnecting client starts a fresh per-connection bucket; what meters it is the
   upgrade's limit under the global binding, a line the developer writes.
-- Past about ten thousand live connection buckets, the oldest connections' counts
-  start afresh.
+- Past about ten thousand live connection buckets, the oldest that never refused
+  start their count afresh.
 - The other table still refuses a new key once a shard holds refusals alone, and may
   drop a bucket that never refused: the first takes ten thousand, divided by the
   app's throttled units, client networks or actors each refused inside one window,

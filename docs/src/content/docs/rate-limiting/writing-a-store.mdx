@@ -84,10 +84,10 @@ not carry; implement them in a crate of your own, with their own store type.
 
 A WebSocket connection's bucket comes under a key each reconnect mints anew, so
 a client opens as many buckets as it reconnects, and your store is handed their
-hits through `hit`, like any other caller's. Hold every live bucket to its
-window's end, as `RedisThrottler` does: a table that refuses a new key once full
-lets one client refuse every other caller by reconnecting. The in-memory store
-counts connections in a table of their own
+hits through `hit`, like any other caller's, with nothing to tell them apart.
+Hold every live bucket to its window's end, as `RedisThrottler` does: a table
+that refuses a new key once full lets one client refuse every other caller by
+reconnecting. The in-memory store counts connections in a table of their own
 ([Rate limiting](/rate-limiting/#alternative-stores--redis-and-anywhere-else)).
 
 ## The binding

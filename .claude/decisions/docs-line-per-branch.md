@@ -150,8 +150,10 @@ Each with what closes it.
   The one `.md` page, `404.md`, has no body.
 - **The header was not looked at in a browser** at 320px and 390px.
 - **Nothing local runs GitHub's concurrency or its `create` and `delete`
-  events.** The first proof is the first `release/<major>.x` pushed, once the
-  `github-pages` environment allows `release/*.x`.
+  events.** The group's first proof is the first deploy from a release branch,
+  once the `github-pages` environment allows `release/*.x`; `create`'s is the
+  next release branch created, `release/7.x` having reached the remote under
+  the workflow before this one.
 - **Until a `release/<major>.x` holding the shell is on the remote, `main` is
   served alone at `/`**, and every `/main/` URL answers 404, each link
   `changelog/unreleased.md` writes among them. A release branch that takes the
@@ -166,8 +168,8 @@ Each with what closes it.
 - **A correction made to a released page on `main` before its line's branch
   existed is not on that branch.** Closing, for 7.0:
   `git diff v7.0.0..main -- docs/src/content/docs`, hunk by hunk.
-- **The tree under test is built twice** until a release branch is on the
-  remote, then only on runs from the latest release's branch.
+- **The tree under test is built twice** until a release branch is a
+  documented line, then only on runs from the latest release's branch.
 - **`/7.x/<page>` does not exist while 7.x is the latest.** Closing: redirect
   entries generated for the latest line.
 - **A crate's README and rustdoc link nestrs.dev's bare URL**: until their

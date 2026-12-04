@@ -273,8 +273,8 @@ carry: cutting the release numbers it and renames the file; a breaking change
 carries its upgrading entry. A released entry is the record of what shipped
 and is never rewritten to a later rule; `[Unreleased]` is prose like any other,
 `<PREFIX>_` included. `changelog/unreleased.md` links nestrs.dev under `/main/`,
-where the unreleased line's docs are served once a `release/<major>.x` is on
-the remote, and cutting the release drops that segment as it renames the file.
+where the unreleased line's docs are served once a `release/<major>.x` is a
+documented line, and cutting the release drops that segment as it renames the file.
 
 A released major lives on `release/<major>.x`, created at its first tag and
 pushed by the owner; `Docs` is run by hand after that push if the push did not

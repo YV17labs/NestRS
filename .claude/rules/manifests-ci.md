@@ -278,9 +278,9 @@ the remote, and cutting the release drops that segment as it renames the file.
 
 A released major lives on `release/<major>.x`, created at its first tag and
 pushed by the owner; `Docs` is run by hand after that push if the push did not
-start it, since the branch changes which lines nestrs.dev serves. The first one
-is pushed right after the `main` that reads the lines, never before it
-(`decisions/docs-line-per-branch.md`, *Limits*).
+start it, since the branch changes which lines nestrs.dev serves. It is a
+documented line once its head holds the site's shell
+(`decisions/docs-line-per-branch.md`).
 
 **A published line is patched on its own branch**, `release/<major>.x`, while
 `main` carries the next release. A fix for a defect a published release holds

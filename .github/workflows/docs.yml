@@ -75,9 +75,17 @@ jobs:
           REF: ${{ github.ref }}
           BASE_REF: ${{ github.base_ref }}
         run: |
-          set -o pipefail
-          git ls-remote --heads origin 'refs/heads/release/*' \
-            | BRANCH="${BASE_REF:-${REF#refs/heads/}}" node docs/src/run.mjs >> "$GITHUB_OUTPUT"
+          set -eo pipefail
+          # A release branch is a documented line once its head holds the site's shell,
+          # the file this step runs: one cut from an older release is patched, never built.
+          git ls-remote --heads origin 'refs/heads/release/*' | while read -r head ref; do
+            git fetch --quiet --no-tags --depth=1 origin "$ref"
+            if [ -n "$(git ls-tree --name-only FETCH_HEAD docs/src/run.mjs)" ]; then
+              printf '%s\t%s\n' "$head" "$ref"
+            else
+              echo "$ref holds no docs shell: it is no documented line" >&2
+            fi
+          done | BRANCH="${BASE_REF:-${REF#refs/heads/}}" node docs/src/run.mjs >> "$GITHUB_OUTPUT"
       # Oldest major first, `main` last: a line reads which pages the older ones
       # serve from their builds (docs/src/lines.mjs).
       - name: Build each line under its own path

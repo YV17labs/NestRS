@@ -11,7 +11,13 @@ the highest major, served at the bare URL; every other line is served under its
 name, read off the branch (`/main/`, `/7.x/` once `release/8.x` exists). Each
 line is built from its own tree with its own lockfile, and the builds are joined
 into the one artifact GitHub Pages takes. The lines are read off the remote's
-branches when a run starts (`docs/src/run.mjs`), never committed. Toward an
+branches when a run starts (`docs/src/run.mjs`), never committed: `main`, and
+each `release/<major>.x` whose head holds the site's shell. A release branch
+cut from a release older than the shell is patched and never built, until the
+shell reaches it; the branch a run is for is a line whatever the remote holds,
+the run itself being the shell. So `release/7.x`, on the remote at `v7.0.0`
+since 2026-12-04, became a line by a pull request like any change, and a branch
+for a major the site never documented stops no deploy. Toward an
 older line, whether a page exists is read from that line's build; toward a newer
 one it is taken as served, and the Docs job holds it: it fails when a page a
 line serves is neither served nor redirected by the next. The banner is
@@ -146,12 +152,15 @@ Each with what closes it.
 - **Nothing local runs GitHub's concurrency or its `create` and `delete`
   events.** The first proof is the first `release/<major>.x` pushed, once the
   `github-pages` environment allows `release/*.x`.
-- **Until a `release/<major>.x` is on the remote, `main` is served alone at
-  `/`**, and every `/main/` URL answers 404, each link `changelog/unreleased.md`
-  writes among them. Pushed before the `main` holding this model, `release/7.x`'s
-  run builds `main`'s older head, which names no latest release canonical: the
-  join fails and nothing deploys until `main`'s own push. Closing: `main` pushed
-  first, then `release/7.x` at once (`manifests-ci.md`, *Release*).
+- **Until a `release/<major>.x` holding the shell is on the remote, `main` is
+  served alone at `/`**, and every `/main/` URL answers 404, each link
+  `changelog/unreleased.md` writes among them. A release branch that takes the
+  shell before `main` holds this model is built with `main`'s older head, which
+  names no latest release canonical: the join fails and nothing deploys until
+  `main`'s own push. Closing: `main` first, then the shell onto `release/7.x`
+  at once.
+- **Whether a release branch holds the shell is read by the workflow's step,
+  which no test runs**; `runOf`'s part, the run's own line, is tested.
 - **A line's sitemap lists that line's URLs**, which name the latest release
   canonical. Closing: no sitemap on any line but the latest.
 - **A correction made to a released page on `main` before its line's branch

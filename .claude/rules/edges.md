@@ -75,10 +75,10 @@ guard, filter or interceptor loop of its own.
    nothing provides fails it, and are held by their container, never a
    `static`; a unit nested in another folds only the app-wide buckets its
    parent did not run (`GlobalLayers`) and says where the others ran.
-4. **Its tail and rendering arm.** The tail holds every argument it decoded
-   to the rules its type declares — with no wrapper, through
-   `nest_rs_codegen`'s one `validate_argument`, an extractor, an `Option`
-   and a list answering for the value they hold, a pipe's input checked
+4. **Its tail and rendering arm.** The tail holds each argument it decoded
+   to the rules of every value it carries — with no wrapper, through
+   `nest_rs_codegen`'s one `validate_argument`, over the shapes
+   `nest-rs-pipes`' `rules` module reaches, a pipe's input checked
    before the pipe runs — then runs the per-argument pipes, all after the
    gate: a refused caller never pays for validation, and a validation
    message is never an existence oracle; a rejection is the edge's native
@@ -336,7 +336,7 @@ demo needs.
 
 **Controllers are thin.** A handler wires layers, each with one home: a guard
 gates access and attaches context, a pipe converts at the edge, which holds
-every argument to the rules its type declares,
+every argument to the rules of every value it carries,
 `#[authorize(A, bind = S)]` loads and authorizes an entity, the service holds business logic and is
 the sole database gateway, an interceptor carries cross-cutting work such as a
 transaction. Inline conversion, permission checks or transaction management in a

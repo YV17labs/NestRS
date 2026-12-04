@@ -49,6 +49,7 @@
 pub const TARGET: &str = "nest_rs::graphql";
 
 mod ambient;
+mod carried;
 mod config;
 mod context;
 mod document_cost;
@@ -94,6 +95,7 @@ pub mod __private {
     //! may change in any release.
 
     pub use crate::ambient::ambient_parameter;
+    pub use crate::carried::Carried;
     pub use crate::context::{ENDPOINT, connection_data};
     pub use crate::error::{ErrorReport, ErrorReportChain, ErrorReportDeliberate, FieldFailure};
     pub use crate::field_answer::{FieldAnswer, FieldAnswers};

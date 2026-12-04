@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
@@ -405,17 +405,37 @@ test('a build wrote a file, or the index of a directory', () => {
   }
 });
 
-test('a build wrote nothing outside its root, and nothing a NUL names', () => {
+test('a build wrote nothing outside its root, nothing a NUL or a name too long names, and another filesystem error is raised', () => {
   const dir = mkdtempSync(join(tmpdir(), 'nestrs-base-'));
   try {
     mkdirSync(join(dir, 'dist', 'x'), { recursive: true });
     writeFileSync(join(dir, 'package.json'), '');
     writeFileSync(join(dir, 'dist', 'x', 'index.html'), '');
     const written = writtenIn(join(dir, 'dist'));
-    for (const path of ['../package.json', 'x/../../package.json', 'a\0', 'x/\0']) assert.equal(written(path), false, JSON.stringify(path));
+    for (const path of ['../package.json', 'x/../../package.json', 'a\0', 'x/\0', `${'a'.repeat(256)}/`]) assert.equal(written(path), false, JSON.stringify(path));
     assert.equal(written('x/'), true);
+    symlinkSync('loop', join(dir, 'dist', 'loop'));
+    assert.throws(() => written('loop'), { code: 'ELOOP' });
   } finally {
     rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('a build stops on a URL naming a file too long for the filesystem as on any other stray, naming its file', () => {
+  const long = 'a'.repeat(256);
+  for (const base of ['/main/', '/']) {
+    const dir = mkdtempSync(join(tmpdir(), 'nestrs-base-'));
+    try {
+      const under = base.slice(0, -1);
+      writeFileSync(join(dir, 'index.html'), `<a href="${under}/${long}/">`);
+      assert.throws(() => linksUnderBase(base).hooks['astro:build:done']({ dir: pathToFileURL(dir + '/') }), (error) => {
+        assert.ok(error.message.startsWith(`1 URL(s) name no file this build serves under \`${base}\`.`), error.message);
+        assert.ok(error.message.endsWith(`\nindex.html: href="${under}/${long}/"`), error.message);
+        return true;
+      });
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
   }
 });
 

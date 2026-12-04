@@ -154,9 +154,19 @@ export function pathUnder(base, url) {
   }
 }
 
-/** Whether the build in `root` wrote what a path names: that file, or its directory's `index.html`. A path climbing out of `root` (`..`) or holding a NUL names nothing it wrote. */
+/**
+ * Whether the build in `root` wrote what a path names: that file, or its directory's `index.html`. A path climbing out
+ * of `root` (`..`), holding a NUL or too long for the filesystem to name (`ENAMETOOLONG`) names nothing it wrote.
+ */
 export function writtenIn(root) {
-  const file = (path) => statSync(path, { throwIfNoEntry: false })?.isFile() === true;
+  const file = (path) => {
+    try {
+      return statSync(path, { throwIfNoEntry: false })?.isFile() === true;
+    } catch (error) {
+      if (error.code === 'ENAMETOOLONG') return false;
+      throw error;
+    }
+  };
   return (path) => !path.includes('\0') && !path.split('/').includes('..') && (file(join(root, path)) || file(join(root, path, 'index.html')));
 }
 

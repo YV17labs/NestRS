@@ -309,12 +309,19 @@ test('a URL names the path a browser asks the build for', () => {
     ['/main/caf%C3%A9/', 'café/'],
     ['/main/a%252Fb', 'a%2Fb'],
     ['/main/x/?next=%2Fy%5Cz#%2F', 'x/'],
+    ['/main/x/?q=%zz', 'x/'],
+    ['/main/x/#%zz', 'x/'],
+    ['/main/x/?q=100%#50%', 'x/'],
+    ['/main/x/?q=%FF#%C3', 'x/'],
+    ['/main/%zz/../x/', 'x/'],
+    ['/main/a%2Fb/../x/', 'x/'],
   ]) {
     assert.equal(pathUnder('/main/', url), path, url);
   }
   for (const url of [
     '/x/', '/main', '/mainly/', '/main/../x/', '/main/%zz', '/main/%2e%2E/x/', '/main/..%2Fpackage.json', '/main/a%2Fb', '/main/a%00',
     '/main/x%2F', '/main/x%2f', '/main/a%5Cb', '/main/a%5cb', '/main/..%5Cpackage.json', '/main%2Fx/',
+    '/main/100%', '/main/%FF', '/main/%C3', '/main/%zz?q=1', '/main/%zz#h', '/main/x/%zz',
   ]) {
     assert.equal(pathUnder('/main/', url), undefined, url);
   }
@@ -322,6 +329,8 @@ test('a URL names the path a browser asks the build for', () => {
   assert.equal(pathUnder('/', '/x/'), 'x/');
   assert.equal(pathUnder('/', '/x%2F'), undefined);
   assert.equal(pathUnder('/', '/a%5Cb'), undefined);
+  assert.equal(pathUnder('/', '/x/?q=%zz'), 'x/');
+  assert.equal(pathUnder('/', '/%zz'), undefined);
 });
 
 test('a base names a directory, written with its slash or without', () => {
@@ -367,6 +376,22 @@ test('a URL escaping a /, a \\ or a NUL is a stray whatever the build wrote, and
     );
   }
   assert.deepEqual(straysOf('/main/', '<a href="/%6Dain/x/"><a href="/main/x%2F">', (path) => path === 'x/'), ['href="/main/x%2F"']);
+});
+
+test('a malformed escape is read in the path alone: one in the query or the fragment is no stray, one in the path is a stray whatever the build wrote', () => {
+  for (const base of ['/main/', '/']) {
+    const under = base.slice(0, -1);
+    assert.deepEqual(
+      straysOf(base, `<a href="${under}/x/?q=%zz"><a href="${under}/x/#%zz"><a href="${under}/x/?q=100%#%FF">`, (path) => path === 'x/'),
+      [],
+      base,
+    );
+    assert.deepEqual(
+      straysOf(base, `<a href="${under}/%zz"><a href="${under}/100%"><img src="${under}/%FF"><a href="${under}/x/?q=%zz">`, ALL),
+      [`href="${under}/%zz"`, `href="${under}/100%"`, `src="${under}/%FF"`],
+      base,
+    );
+  }
 });
 
 test('the check reads a root-absolute URL as the rewrite does: no other spelling is checked, and one that resolves off the site is a stray', () => {

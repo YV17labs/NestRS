@@ -137,10 +137,11 @@ const ORIGIN = 'https://nestrs.invalid';
  * segments resolved, `%2e` read as a dot, query and fragment dropped), then every escape of the path decoded once, the
  * base's own included, an escaped name character being that character (RFC 3986 §2.3); `undefined` when it names
  * another origin (a root-absolute URL whose second character is a tab or a newline, which the URL parser skips: the
- * next slash starts a host), leaves `base`, does not parse, holds a malformed escape, or escapes a `/`, a `\` or a NUL
- * (`%2F`, `%5C`, `%00`): an escape separates nothing (§2.2), so it would name a file whose name holds one, as
- * `RequestPath` (crates/nest-rs-static-files) refuses an encoded separator. `base` names a directory, its slash written
- * or not.
+ * next slash starts a host), leaves `base`, does not parse, or when that path holds a malformed escape (a `%` two hex
+ * digits do not follow, or escapes whose bytes are not UTF-8, which no name the build wrote holds) or escapes a `/`, a
+ * `\` or a NUL (`%2F`, `%5C`, `%00`): an escape separates nothing (§2.2), so it would name a file whose name holds one,
+ * as `RequestPath` (crates/nest-rs-static-files) refuses an encoded separator. An escape of the query or the fragment,
+ * malformed or not, is not read: a browser asks for the path alone. `base` names a directory, its slash written or not.
  */
 export function pathUnder(base, url) {
   const dir = base.replace(/\/?$/, '/');

@@ -305,14 +305,23 @@ test('a URL names the path a browser asks the build for', () => {
     ['/main/a%20b.png', 'a b.png'],
     ['/main/a/../b/', 'b/'],
     ['/main/main/t.svg', 'main/t.svg'],
+    ['/%6Dain/x/', 'x/'],
+    ['/main/caf%C3%A9/', 'café/'],
+    ['/main/a%252Fb', 'a%2Fb'],
+    ['/main/x/?next=%2Fy%5Cz#%2F', 'x/'],
   ]) {
     assert.equal(pathUnder('/main/', url), path, url);
   }
-  for (const url of ['/x/', '/main', '/mainly/', '/main/../x/', '/main/%zz', '/main/%2e%2E/x/', '/main/..%2Fpackage.json', '/main/a%2Fb', '/main/a%00']) {
+  for (const url of [
+    '/x/', '/main', '/mainly/', '/main/../x/', '/main/%zz', '/main/%2e%2E/x/', '/main/..%2Fpackage.json', '/main/a%2Fb', '/main/a%00',
+    '/main/x%2F', '/main/x%2f', '/main/a%5Cb', '/main/a%5cb', '/main/..%5Cpackage.json', '/main%2Fx/',
+  ]) {
     assert.equal(pathUnder('/main/', url), undefined, url);
   }
   assert.equal(pathUnder('/', '/'), '');
   assert.equal(pathUnder('/', '/x/'), 'x/');
+  assert.equal(pathUnder('/', '/x%2F'), undefined);
+  assert.equal(pathUnder('/', '/a%5Cb'), undefined);
 });
 
 test('a base names a directory, written with its slash or without', () => {
@@ -346,6 +355,18 @@ test('a URL under the base that names no file of the build is a stray', () => {
   );
   assert.deepEqual(straysOf('/', '<a href="/x/"><a href="/gone/"><a href="https://a.b/gone/">', written), ['href="/gone/"']);
   assert.deepEqual(straysOf('/main/', '<a rel="latest-version" href="/gone/">', written), []);
+});
+
+test('a URL escaping a /, a \\ or a NUL is a stray whatever the build wrote, and an escape of the query is not read', () => {
+  for (const base of ['/main/', '/']) {
+    const under = base.slice(0, -1);
+    assert.deepEqual(
+      straysOf(base, `<a href="${under}/x%2F"><a href="${under}/a%5Cb"><img src="${under}/a%00"><a href="${under}/x/?next=%2Fy"><a href="${under}/a%252Fb">`, ALL),
+      [`href="${under}/x%2F"`, `href="${under}/a%5Cb"`, `src="${under}/a%00"`],
+      base,
+    );
+  }
+  assert.deepEqual(straysOf('/main/', '<a href="/%6Dain/x/"><a href="/main/x%2F">', (path) => path === 'x/'), ['href="/main/x%2F"']);
 });
 
 test('the check reads a root-absolute URL as the rewrite does: no other spelling is checked, and one that resolves off the site is a stray', () => {
@@ -398,14 +419,15 @@ test('a build wrote nothing outside its root, and nothing a NUL names', () => {
   }
 });
 
-test('a build stops on a URL whose escapes decode to a separator or a NUL, naming its file', () => {
+test('a build stops on a URL escaping a separator or a NUL, naming its file, though the build wrote the decoded path', () => {
   const dir = mkdtempSync(join(tmpdir(), 'nestrs-base-'));
   try {
-    mkdirSync(join(dir, 'dist'));
+    mkdirSync(join(dir, 'dist', 'x'), { recursive: true });
     writeFileSync(join(dir, 'package.json'), '');
-    writeFileSync(join(dir, 'dist', 'index.html'), '<a href="/main/..%2Fpackage.json"><a href="/main/a%00">');
+    writeFileSync(join(dir, 'dist', 'x', 'index.html'), '');
+    writeFileSync(join(dir, 'dist', 'index.html'), '<a href="/main/..%2Fpackage.json"><a href="/main/a%00"><a href="/main/x%2F"><a href="/main/x/">');
     assert.throws(() => linksUnderBase('/main/').hooks['astro:build:done']({ dir: pathToFileURL(join(dir, 'dist') + '/') }), (error) => {
-      assert.ok(error.message.endsWith('\nindex.html: href="/main/..%2Fpackage.json"\nindex.html: href="/main/a%00"'), error.message);
+      assert.ok(error.message.endsWith('\nindex.html: href="/main/..%2Fpackage.json"\nindex.html: href="/main/a%00"\nindex.html: href="/main/x%2F"'), error.message);
       return true;
     });
   } finally {

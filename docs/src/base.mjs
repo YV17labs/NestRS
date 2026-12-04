@@ -134,17 +134,21 @@ const ORIGIN = 'https://nestrs.invalid';
 
 /**
  * The path below a build's root that `url` names on the page's own origin, as a browser resolves it (WHATWG URL: dot
- * segments resolved, query and fragment dropped, escapes decoded); `undefined` when it names another origin (a
- * root-absolute URL whose second character is a tab or a newline, which the URL parser skips: the next slash starts a
- * host), leaves `base`, does not parse, holds a malformed escape, or escapes a `/` or a NUL (`%2F`, `%00`), which no
- * file's name holds. `base` names a directory, its slash written or not.
+ * segments resolved, `%2e` read as a dot, query and fragment dropped), then every escape of the path decoded once, the
+ * base's own included, an escaped name character being that character (RFC 3986 §2.3); `undefined` when it names
+ * another origin (a root-absolute URL whose second character is a tab or a newline, which the URL parser skips: the
+ * next slash starts a host), leaves `base`, does not parse, holds a malformed escape, or escapes a `/`, a `\` or a NUL
+ * (`%2F`, `%5C`, `%00`): an escape separates nothing (§2.2), so it would name a file whose name holds one, as
+ * `RequestPath` (crates/nest-rs-static-files) refuses an encoded separator. `base` names a directory, its slash written
+ * or not.
  */
 export function pathUnder(base, url) {
   const dir = base.replace(/\/?$/, '/');
   try {
     const { origin, pathname } = new URL(url, ORIGIN);
-    const path = pathname.slice(dir.length);
-    return origin === ORIGIN && pathname.startsWith(dir) && !/%2f|%00/i.test(path) ? decodeURIComponent(path) : undefined;
+    if (origin !== ORIGIN || /%(?:2f|5c|00)/i.test(pathname)) return undefined;
+    const path = decodeURIComponent(pathname);
+    return path.startsWith(dir) ? path.slice(dir.length) : undefined;
   } catch {
     return undefined;
   }
@@ -166,12 +170,12 @@ export function pagesIn(root) {
 
 /**
  * The root-absolute URLs a built page holds that name no file the build serves under `base`, `written` saying which
- * paths it wrote: one outside the base reads another line, one inside it is dead or carries the base twice. The page
- * is read as the HTML parser reads it (`elementsOf`), and a URL is the whole value of a listed attribute
- * (`URL_ATTRIBUTES`), the list `rehypeBase` rewrites: this check is what holds the HTML of a `.md` page, a
- * component's output and Starlight's own. A redirect page is held by the `<a href>` Astro writes its destination in.
- * The one opening is an element that says so, `rel="latest-version"` (RFC 5829), which the banner writes
- * (`lines.mjs`). Each is `name="url"`, the URL as the parser read it, escaped as JSON so a stray is one line.
+ * paths it wrote: one outside the base reads another line, one inside it is dead, carries the base twice or escapes a
+ * separator (`pathUnder`). The page is read as the HTML parser reads it (`elementsOf`), and a URL is the whole value
+ * of a listed attribute (`URL_ATTRIBUTES`), the list `rehypeBase` rewrites: this check is what holds the HTML of a
+ * `.md` page, a component's output and Starlight's own. A redirect page is held by the `<a href>` Astro writes its
+ * destination in. The one opening is an element that says so, `rel="latest-version"` (RFC 5829), which the banner
+ * writes (`lines.mjs`). Each is `name="url"`, the URL as the parser read it, escaped as JSON so a stray is one line.
  */
 export function straysOf(base, page, written) {
   const strays = [];

@@ -111,10 +111,14 @@ scratch goes to the container's `/tmp`, removed once read.
   break is never asked and always told: the commit, the changelog's upgrading
   entry, the report (`decisions/semver.md`, 2026-11-25).
 - Branch `<type>/<slug>`, Conventional Commit subjects stating what is now
-  true. `just ci` green before a branch reaches the owner's. Push, tag,
-  publish and anything posted outside are the owner's.
+  true. Once `just ci` is green an agent pushes its own branch, opens its pull
+  request and writes on it and on the issue it answers, closing that issue once
+  merged; a merge is a merge commit, CI green and the review clean, at the
+  owner's yes. A tag (its push publishes), a release, a push onto `main` or
+  `release/*`, a force push and a deletion are the owner's, held by
+  `.claude/settings.json`, which only the owner edits.
 - **Ask the owner only for** a hard "no", a decision recorded here, a migration
-  dropping or rewriting data, or anything leaving the machine. Decide other
+  dropping or rewriting data, or anything else leaving the machine. Decide other
   trade-offs on performance, security and the standards, with the evidence. **A
   dependency is decided, never asked**: the market's standard for the job in its
   year — stable, maintained, within the freshness bar (`manifests-ci.md`) — is

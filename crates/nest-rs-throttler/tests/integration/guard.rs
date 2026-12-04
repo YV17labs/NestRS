@@ -9,8 +9,11 @@
 use std::sync::Arc;
 use std::time::Duration;
 
-use nest_rs_core::{Collecting, ContainerBuilder, Module, Registering, async_trait, module};
-use nest_rs_guards::GlobalGuards;
+use nest_rs_core::{
+    Collecting, ContainerBuilder, Handler, Module, Registering, ServedAddress, UnitView,
+    async_trait, module,
+};
+use nest_rs_guards::{GlobalGuards, Guard};
 use nest_rs_http::StatusCode;
 use nest_rs_http::{HttpConfig, HttpModule, controller, routes};
 use nest_rs_testing::{CapturedEvent, LogCapture, TestApp};
@@ -381,6 +384,79 @@ type SlowStoreModule = StoreModule<SlowStore>;
 type FailingStoreModule = StoreModule<FailingStore>;
 type PanickingStoreModule = StoreModule<PanickingStore>;
 
+/// A store keeping its counters in this process, so the guard hands it each key as built,
+/// which it records.
+#[derive(Default)]
+struct RecordedKeys(parking_lot::Mutex<Vec<String>>);
+
+#[async_trait]
+impl ThrottlerStore for RecordedKeys {
+    async fn hit(&self, key: &str, _limit: Throttle) -> Result<Decision, ThrottlerStoreError> {
+        self.0.lock().push(key.to_owned());
+        Ok(Decision::allowed())
+    }
+
+    fn in_process(&self) -> bool {
+        true
+    }
+}
+
+impl RecordedKeys {
+    /// Every key handed over since the last read, in order.
+    fn taken(&self) -> Vec<String> {
+        std::mem::take(&mut *self.0.lock())
+    }
+
+    /// The key of the one hit made since the last read.
+    fn the_one(&self) -> String {
+        let mut keys = self.taken();
+        assert_eq!(keys.len(), 1, "one unit, one hit: {keys:?}");
+        keys.remove(0)
+    }
+}
+
+/// `M` booted over a store recording each key its guard hands over.
+async fn recorded<M: Module + 'static>() -> (TestApp, Arc<RecordedKeys>) {
+    let keys = Arc::new(RecordedKeys::default());
+    let app = TestApp::builder()
+        .module::<M>()
+        .override_dyn::<dyn ThrottlerStore>(keys.clone())
+        .build()
+        .await
+        .expect("the app boots over a recording store");
+    (app, keys)
+}
+
+/// A view stating where a unit declared by hand is served.
+struct Served(ServedAddress<'static>);
+
+impl UnitView for Served {
+    fn served_address(&self) -> Option<ServedAddress<'_>> {
+        Some(self.0)
+    }
+}
+
+/// The key `app`'s guard builds for the unit `site` declares, served at `served`, on no
+/// connection: the guard's own entry, so a test states a unit and never a key's format.
+async fn stated_key(
+    app: &TestApp,
+    keys: &RecordedKeys,
+    site: &'static Handler,
+    served: ServedAddress<'static>,
+) -> String {
+    let guard = app
+        .container()
+        .get::<ThrottlerGuard>()
+        .expect("ThrottlerModule registers the guard");
+    let mut view = Served(served);
+    let mut cx = nest_rs_core::__private::new_unit_context(site, &mut view, None, None);
+    guard
+        .check(&mut cx)
+        .await
+        .unwrap_or_else(|denial| panic!("the recording store admits every hit: {denial:?}"));
+    keys.the_one()
+}
+
 /// The line says what the refusal cannot: that the store never answered, and
 /// which store it was.
 fn assert_the_store_was_waited_out(logs: &LogCapture, unit: &str) {
@@ -642,7 +718,9 @@ fn generous() -> ThrottlerConfig {
 }
 
 mod graphql {
+    use nest_rs_core::__private::{HandlerDeclaration, MetaLevels, declare_handler};
     use nest_rs_core::module;
+    use nest_rs_core::{Handler, Posture, ServedAddress};
     use nest_rs_graphql::async_graphql::Result as GraphqlResult;
     use nest_rs_graphql::{GraphqlModule, operations, resolver};
     use nest_rs_testing::TestApp;
@@ -840,6 +918,54 @@ mod graphql {
             .expect("the endpoint answers with a body")
     }
 
+    /// `RatedResolver::tick`, the query, as a developer declares it.
+    static TICK: Handler = declare_handler::<RatedResolver>(HandlerDeclaration {
+        unit: nest_rs_graphql::unit::FIELD,
+        host_name: "RatedResolver",
+        method: "tick",
+        address: "tick",
+        posture: Posture::Public,
+        meta: MetaLevels::default,
+    });
+
+    /// `RatedResolver::tick_once`, the mutation served as `tick` too.
+    static TICK_ONCE: Handler = declare_handler::<RatedResolver>(HandlerDeclaration {
+        unit: nest_rs_graphql::unit::FIELD,
+        host_name: "RatedResolver",
+        method: "tick_once",
+        address: "tick",
+        posture: Posture::Public,
+        meta: MetaLevels::default,
+    });
+
+    #[tokio::test]
+    async fn a_root_field_s_key_is_its_resolver_method_s_served_as_that_field() {
+        let (app, keys) = super::recorded::<RatedGraphqlModule>().await;
+
+        let query = document(&app, "{ tick }").await;
+        assert!(query.contains("\"tick\":\"ok\""), "{query}");
+        let queried = keys.the_one();
+        let mutation = document(&app, "mutation { tick }").await;
+        assert!(mutation.contains("\"tick\":\"ok\""), "{mutation}");
+        let mutated = keys.the_one();
+
+        assert_ne!(queried, mutated, "two methods serving one field name");
+        assert_eq!(
+            queried,
+            super::stated_key(&app, &keys, &TICK, ServedAddress::field("query", "tick")).await,
+        );
+        assert_eq!(
+            mutated,
+            super::stated_key(
+                &app,
+                &keys,
+                &TICK_ONCE,
+                ServedAddress::field("mutation", "tick")
+            )
+            .await,
+        );
+    }
+
     #[tokio::test]
     async fn a_second_operation_inside_the_field_s_window_is_refused() {
         let logs = nest_rs_testing::LogCapture::install();
@@ -989,7 +1115,9 @@ mod graphql {
 }
 
 mod mcp {
+    use nest_rs_core::__private::{HandlerDeclaration, MetaLevels, declare_handler};
     use nest_rs_core::module;
+    use nest_rs_core::{Handler, Posture, ServedAddress};
     use nest_rs_mcp::{McpError, mcp, tools};
     use nest_rs_testing::TestApp;
     use nest_rs_testing::mcp::{call_method, call_tool, open_session};
@@ -1096,6 +1224,56 @@ mod mcp {
         providers = [RatedTool],
     )]
     struct StalledMcpModule;
+
+    /// `RatedTool::tick`, as a developer declares it.
+    static TOOL: Handler = declare_handler::<RatedTool>(HandlerDeclaration {
+        unit: nest_rs_mcp::unit::OPERATION,
+        host_name: "RatedTool",
+        method: "tick",
+        address: "tick",
+        posture: Posture::Public,
+        meta: MetaLevels::default,
+    });
+
+    /// `RatedPrompt::tick`, the prompt named as the tool.
+    static PROMPT: Handler = declare_handler::<RatedPrompt>(HandlerDeclaration {
+        unit: nest_rs_mcp::unit::OPERATION,
+        host_name: "RatedPrompt",
+        method: "tick",
+        address: "tick",
+        posture: Posture::Public,
+        meta: MetaLevels::default,
+    });
+
+    #[tokio::test]
+    async fn a_tool_s_and_a_prompt_s_keys_are_their_host_method_s_at_the_endpoint_s_path() {
+        let (app, keys) = super::recorded::<KindsMcpModule>().await;
+
+        let tool = call_tool(app.http(), PATH, "tick", None).await;
+        assert!(tool.contains("ok"), "{tool}");
+        let called = keys.the_one();
+        let session = open_session(app.http(), PATH, None).await;
+        call_method(
+            app.http(),
+            PATH,
+            &session,
+            None,
+            "prompts/get",
+            serde_json::json!({ "name": "tick", "arguments": {} }),
+        )
+        .await;
+        let fetched = keys.the_one();
+
+        assert_ne!(called, fetched, "a tool and a prompt of one name");
+        assert_eq!(
+            called,
+            super::stated_key(&app, &keys, &TOOL, ServedAddress::tool("tick").at(PATH)).await,
+        );
+        assert_eq!(
+            fetched,
+            super::stated_key(&app, &keys, &PROMPT, ServedAddress::prompt("tick").at(PATH)).await,
+        );
+    }
 
     #[tokio::test]
     async fn a_second_tool_call_inside_the_tool_s_window_is_refused() {

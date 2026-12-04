@@ -424,6 +424,27 @@ mod tests {
     }
 
     #[test]
+    fn a_number_is_handed_out_once_whether_its_connection_closed_or_not() {
+        let server = WsServer::<Global>::default();
+        let open = || server.connect(unbounded_channel().0);
+
+        let first = open();
+        server.disconnect(first);
+        let second = open();
+        let third = open();
+        server.disconnect(second);
+        let fourth = open();
+
+        let handed = [first, second, third, fourth];
+        let distinct: HashSet<ConnId> = handed.into_iter().collect();
+        assert_eq!(
+            distinct.len(),
+            handed.len(),
+            "a registry hands a number out once: {handed:?}",
+        );
+    }
+
+    #[test]
     fn ws_client_join_leave_routes_through_the_registry() {
         let server = Arc::new(WsServer::<Global>::default());
         let (tx_a, mut rx_a) = unbounded_channel();

@@ -3,7 +3,6 @@
 //! once at mount, with its data pipes and its handler as the tail, its answer
 //! rendered as a frame once it is final.
 
-use std::any::TypeId;
 use std::collections::HashMap;
 use std::future::Future;
 use std::sync::Arc;
@@ -59,9 +58,8 @@ impl MessagePipes {
 
 /// What the edge answers itself, a frame no handler reads — an event none
 /// serves, a frame no envelope holds — one site, at no event of its own.
-static UNSERVED: Handler = declare_handler(HandlerDeclaration {
+static UNSERVED: Handler = declare_handler::<crate::WsModule>(HandlerDeclaration {
     unit: crate::unit::MESSAGE,
-    host: TypeId::of::<crate::WsModule>(),
     host_name: "WsModule",
     method: "",
     address: operation_log::OTHER,
@@ -456,5 +454,13 @@ mod tests {
         for (coordinate, value) in [("path", "/chat"), ("event", "send")] {
             assert_eq!(line.field(coordinate).as_deref(), Some(value), "{line:#?}");
         }
+    }
+
+    #[test]
+    fn an_unserved_frame_s_host_is_the_ws_module() {
+        assert_eq!(
+            nest_rs_core::__private::host_type_name(&UNSERVED),
+            std::any::type_name::<crate::WsModule>()
+        );
     }
 }

@@ -80,6 +80,16 @@ Sliding-window and token-bucket algorithms need per-key state the trait does
 not carry; implement them in a crate of your own, with their own store type.
 </Aside>
 
+## A table you bound
+
+A WebSocket connection's bucket comes under a key each reconnect mints anew, so
+a client opens as many buckets as it reconnects, and your store is handed their
+hits through `hit`, like any other caller's, with nothing to tell them apart.
+Hold every live bucket to its window's end, as `RedisThrottler` does: a table
+that refuses a new key once full lets one client refuse every other caller by
+reconnecting. The in-memory store counts connections in a table of their own
+([Rate limiting](/rate-limiting/#alternative-stores--redis-and-anywhere-else)).
+
 ## The binding
 
 Your binding is a bare module that **declares** your store as the
@@ -208,6 +218,9 @@ these cases are yours to write.
   its pseudonym — into your logs; the guard's line already names the store.
 - **A count and its expiry set in two steps** let a window lose its expiry
   between them, and that bucket then never resets.
+- **A wait computed from the limit handed** instead of the bucket's own window
+  tells a caller to come back before that window ends — as soon as
+  `Retry-After: 1`, the guard's floor for a wait of zero — and refuses it again.
 - **A second store binding** fails the boot, its message ending in
   `BACKEND_REMEDY`.
 

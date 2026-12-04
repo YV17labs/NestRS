@@ -1,5 +1,6 @@
-//! Covers `src/unit.rs` from the site's side: the declaration each message
-//! emits, naming its unit and carrying the gateway's and its own `#[meta]`.
+//! Covers `src/unit.rs` from the site's side: the declaration each message,
+//! and the gateway's upgrade, emits, naming its unit and carrying the
+//! gateway's and its own `#[meta]`.
 
 use nest_rs_core::Posture;
 use nest_rs_ws::{gateway, messages};
@@ -43,4 +44,15 @@ fn a_message_declares_its_unit_address_and_metadata() {
     let reflector = handler.reflector();
     assert_eq!(reflector.get::<Cost>(), Some(&Cost(5)));
     assert_eq!(reflector.get::<Audit>(), Some(&Audit("gateway")));
+}
+
+#[test]
+fn a_gateway_s_upgrade_is_declared_for_the_gateway_s_type() {
+    let upgrade = MeteredGateway::__NESTRS_UPGRADE;
+    assert_eq!(upgrade.host_name(), "MeteredGateway");
+    assert_eq!(
+        nest_rs_core::__private::host_type_name(upgrade),
+        std::any::type_name::<MeteredGateway>()
+    );
+    assert_eq!(upgrade.method(), "");
 }

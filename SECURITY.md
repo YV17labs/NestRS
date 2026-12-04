@@ -28,13 +28,11 @@ If you can, include:
 | --- | --- |
 | Acknowledgement | 3 working days |
 | Triage, with a severity and a plan | 14 days |
-| Fix released and advisory published | 90 days of the report, 7 when the flaw is exploited |
+| Fix released | 90 days of the report, 7 when the flaw is exploited |
 
-A fix ships as a patch on the supported line. Its advisory is a GitHub
-Security Advisory with a CVE, cross-filed to the [**RustSec advisory database**]
-the same day, and the CHANGELOG names both identifiers and credits you — unless
-you prefer to stay anonymous. A release is yanked only for a critical flaw, and
-only once its fix is published.
+A fix ships as a patch on the supported line, and the changelog states it under
+`### Security` and credits you — unless you prefer to stay anonymous. A release
+is yanked only for a critical flaw, and only once its fix is published.
 
 ## Supported versions
 
@@ -51,11 +49,3 @@ One line is supported at a time: the day a major ships, the line before it
 receives nothing more. [`CHANGELOG.md`](CHANGELOG.md) indexes one file per minor
 line under `changelog/`; the `[Unreleased]` heading of the newest is the work in
 progress.
-
-## Advisories
-
-Fixed vulnerabilities are published as **GitHub Security Advisories (GHSA)** on
-this repository and cross-filed to the [**RustSec advisory database**], so
-`cargo audit` / `cargo deny` surface them for every downstream automatically.
-
-[**RustSec advisory database**]: https://rustsec.org/

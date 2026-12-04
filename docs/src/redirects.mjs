@@ -1,4 +1,4 @@
-// Routes that used to exist, and where they went.
+// Routes a released line served, and where they went.
 //
 // `astro.config.mjs` serves them.
 //

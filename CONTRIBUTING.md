@@ -85,8 +85,8 @@ playground), and note it in the PR.
 
 ## Pull requests
 
-1. **Fork and branch.** Branch off the integration branch — `main`, or the
-   `release/<x.y>` a major is prepared on — and name it for the change
+1. **Fork and branch.** Branch off the integration branch — `main`, or
+   `release/<major>.x` for a fix to a released major — and name it for the change
    (`feat/query-param-schemas`, `fix/access-graph-diamond`).
 2. **Keep it focused.** One logical change per PR. Unrelated cleanups belong in
    their own PR.

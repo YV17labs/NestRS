@@ -138,8 +138,10 @@ each on one server, the dev container's: a backend's other shapes run by hand
 `demo.yml` runs the demo's own recipes — `just lint` with the tree's `nestrs
 lint`, and every suite — on a change to
 what its build or its services read: its tree, the framework it builds on by path,
-the dev container files the services start from. `docs.yml` builds the site on a
-change to `docs/` and deploys it from `main` alone. **A check earns a runner only
+the dev container files the services start from. `docs.yml` builds every
+documented line on a change to `docs/`, and deploys on a push to a documented
+branch, on a release branch created or deleted, and on a manual run from `main`
+or a `release/*.x` branch (`decisions/docs-line-per-branch.md`). **A check earns a runner only
 by keeping the product from regressing, and a new check is a step of an existing
 job before it is a job**: the benchmarks, an image, the demo's Helm chart and a
 platform the product does not claim are a developer's, on their host — no
@@ -270,7 +272,15 @@ first. What is not yet released lives in `changelog/unreleased.md`, its index ro
 carry: cutting the release numbers it and renames the file; a breaking change
 carries its upgrading entry. A released entry is the record of what shipped
 and is never rewritten to a later rule; `[Unreleased]` is prose like any other,
-`<PREFIX>_` included.
+`<PREFIX>_` included. `changelog/unreleased.md` links nestrs.dev under `/main/`,
+where the unreleased line's docs are served once a `release/<major>.x` is a
+documented line, and cutting the release drops that segment as it renames the file.
+
+A released major lives on `release/<major>.x`, created at its first tag and
+pushed by the owner; `Docs` is run by hand after that push if the push did not
+start it, since the branch changes which lines nestrs.dev serves. It is a
+documented line once its head holds the site's shell
+(`decisions/docs-line-per-branch.md`).
 
 **A published line is patched on its own branch**, `release/<major>.x`, while
 `main` carries the next release. A fix for a defect a published release holds

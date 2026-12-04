@@ -3,6 +3,9 @@
 // the site-wide credit row: who built it on the left, the four places a reader
 // goes next on the right.
 import Default from '@astrojs/starlight/components/Footer.astro';
+import { withBase } from '../base.mjs';
+
+const base = import.meta.env.BASE_URL;
 ---
 
 <Default {...Astro.props} />
@@ -12,7 +15,7 @@ import Default from '@astrojs/starlight/components/Footer.astro';
   <nav aria-label="Elsewhere">
     <a href="https://crates.io/search?q=nest-rs" target="_blank" rel="noopener">crates.io</a>
     <a href="https://github.com/YV17labs/NestRS" target="_blank" rel="noopener">GitHub</a>
-    <a href="/benchmarks/">Benchmarks</a>
-    <a href="/getting-started/">Docs</a>
+    <a href={withBase(base, '/benchmarks/')}>Benchmarks</a>
+    <a href={withBase(base, '/getting-started/')}>Docs</a>
   </nav>
 </div>

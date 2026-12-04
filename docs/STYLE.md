@@ -229,7 +229,8 @@ wrong, each filed by a reader following a page verbatim — check them on sight:
   OpenTelemetry specification's `OTEL_*`, which belong to the ecosystem.
 
 Internal links and their anchors are the build's: `starlight-links-validator` fails it on one that
-does not resolve, and a route that moved gets a `src/redirects.mjs` entry.
+does not resolve, and a route that moved gets a `src/redirects.mjs` entry. The Docs job fails when
+a page a released line serves is neither served nor redirected by the next line.
 
 ## G. Section tiers — Basics above All options
 
@@ -284,3 +285,18 @@ show.
 
 The group labels live in `astro.config.mjs` and the item labels in frontmatter; review checks
 them by reading the built menu and the built breadcrumbs — `dist/**` carries both.
+
+## I. Versions — a page documents its branch
+
+**A page documents the line of the branch it is committed on.** The latest release is served at
+the bare URL (`/getting-started/`), an older major under its name (`/7.x/getting-started/` once
+8.x is out), and `main`, the unreleased line, under `/main/`.
+
+- A page states no version of its own, but in its title where the page is about a release
+  (`whats-new`, `upgrading`).
+- No "since" or "new in" note in prose: the line a reader picked already says it.
+- A link is root-absolute and names no line (`/http/controllers/`, never
+  `/main/http/controllers/`), and no page links another line: the banner, the select and the
+  canonical link are the site's.
+
+The mechanics are in `.claude/rules/docs.md`, *A page's version is its branch*.

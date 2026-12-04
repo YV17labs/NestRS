@@ -4,6 +4,7 @@ paths:
   - "docs/templates/**"
   - "docs/*.md"
   - "docs/package.json"
+  - "docs/package-lock.json"
   - "docs/astro.config.mjs"
   - "crates/*/README.md"
 ---
@@ -43,13 +44,26 @@ code it follows.
 - **A capability is a feature a developer can type after `--features`**, not a
   crate.
 
+## A page's version is its branch
+
+A page documents the line of the branch it is committed on
+(`decisions/docs-line-per-branch.md`): unreleased work is written on `main` and
+reaches the bare URL when a release branch holds it, and a correction to a
+released page is made on its `release/<major>.x` and reaches `main` by
+`git cherry-pick -x` (`manifests-ci.md`, *Release*). A page writes a link
+root-absolute with no line's name in it, and never links another line; the
+banner, the select and the canonical link are the site's (`docs/src/lines.mjs`),
+never a page's.
+
 ## The stack follows its vendor
 
 Astro, Starlight and their plugins are upgraded through the vendor's tool
 (`npx @astrojs/upgrade`), what their release notes or deprecations ask is
 changed in that upgrade, a release they say to hold is held, and nothing they
 did not ask for is done — no `overrides`, forced fix, downgrade or workaround
-(`decisions/docs-vendor-first.md`).
+(`decisions/docs-vendor-first.md`). `docs/package.json` names `parse5` because
+`docs/src/base.mjs` reads a built page with it: its range moves with Astro's in
+the same upgrade, and `npm ls parse5` shows the copies.
 
 ## Gotchas no page shows
 
@@ -62,7 +76,28 @@ did not ask for is done — no `overrides`, forced fix, downgrade or workaround
   the real repo path (`demo/crates/features/…`).
 - **A snippet with no counterpart in `demo/` or the owning crate's suite is
   undocumented** (`manifests-ci.md`, *Shipping a capability*).
+- **A page writes a root-absolute URL as if the site were served at `/`**, as
+  a Markdown link or image or as HTML in an `.mdx` page, and
+  `docs/src/base.mjs` puts it under the line's base. A `.astro` component, the
+  config or a new frontmatter field passes a URL of its own through `withBase`,
+  once, and a prop it receives through untouched. The build stops on a URL
+  naming no file it serves, a URL being read as the path a browser asks for
+  (`pathUnder`); `rehypeBase`'s doc comment lists what is not read. A page
+  that moved is an entry of `docs/src/redirects.mjs`, never a refresh written
+  in a page.
 - **`npm run build` is the docs' one check**, `Docs / build` on every change
-  touching `docs/**`; `starlight-links-validator` fails it on a dead internal
-  link or anchor. `Docs / deploy` runs from `main` alone: a branch's docs are
-  unfinished and never reach nestrs.dev.
+  touching `docs/**`: it runs the site's unit tests first, which import parse5
+  and Astro's Markdown processor and so run after `npm ci`, and
+  `starlight-links-validator` fails it on a dead internal link or anchor.
+  `Docs / build` builds every documented line, builds the tree under test once
+  more under its line's path while that line is served at `/`, and checks the
+  joined site. `Docs / deploy` runs on a push to `main` or `release/<major>.x`,
+  on a release branch created or deleted, and on a manual run from `main` or a
+  `release/*.x` branch: a feature branch's docs never reach nestrs.dev.
+- **`docs/package.json` and `docs/package-lock.json` move in one commit**, the
+  lockfile's root entry listing exactly the dependencies the manifest declares,
+  as `npm install` writes it. `npm ci` refuses a version the two disagree on,
+  not a root line the manifest dropped: that line is held by review.
+- **`docs/src/lines.mjs` imports Node alone**: the Docs job loads it before
+  `npm ci`. A check reading a built page goes in a module importing
+  `base.mjs`'s parser (`faults.mjs`, `brand.mjs`).

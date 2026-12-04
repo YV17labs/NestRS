@@ -146,6 +146,12 @@ Each with what closes it.
 - **Nothing local runs GitHub's concurrency or its `create` and `delete`
   events.** The first proof is the first `release/<major>.x` pushed, once the
   `github-pages` environment allows `release/*.x`.
+- **Until a `release/<major>.x` is on the remote, `main` is served alone at
+  `/`**, and every `/main/` URL answers 404, each link `changelog/unreleased.md`
+  writes among them. Pushed before the `main` holding this model, `release/7.x`'s
+  run builds `main`'s older head, which names no latest release canonical: the
+  join fails and nothing deploys until `main`'s own push. Closing: `main` pushed
+  first, then `release/7.x` at once (`manifests-ci.md`, *Release*).
 - **A line's sitemap lists that line's URLs**, which name the latest release
   canonical. Closing: no sitemap on any line but the latest.
 - **A correction made to a released page on `main` before its line's branch

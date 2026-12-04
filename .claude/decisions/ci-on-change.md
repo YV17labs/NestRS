@@ -156,3 +156,11 @@ minutes on a runner.
   example, which the check alone compiles.
 - **`--no-verify` dropped from the publish**: every crate would build again, from
   the sources the step built.
+
+## 2026-12-03 — the docs deploy from every documented line
+
+nestrs.dev serves each documented line, `main` and every `release/<major>.x`,
+built from its own branch (`docs-line-per-branch.md`), so `docs.yml` deploys
+from each of those branches, no longer from `main` alone as the 2026-10-08
+entry recorded; its header says what starts a deploy. The refusal of two docs
+workflows holds: one workflow builds every line and deploys the joined site.

@@ -513,12 +513,13 @@ test('a build stops on a stray link, naming its file', () => {
 test('a stopped build says how many URLs, under which base, and who puts one there', () => {
   const dir = mkdtempSync(join(tmpdir(), 'nestrs-base-'));
   try {
-    writeFileSync(join(dir, 'index.html'), '<video poster="/p.png"></video><img src="/main/main/t.svg">');
+    writeFileSync(join(dir, 'index.html'), '<video poster="/p.png"></video><img src="/main/main/t.svg"><a href="/main/x%2F">');
     assert.throws(() => linksUnderBase('/main/').hooks['astro:build:done']({ dir: pathToFileURL(dir + '/') }), {
       message: [
-        '2 URL(s) name no file this build serves under `/main/`. One written under the base is dead, or carries the base twice. One written without it was left as written: `rehypeBase` (docs/src/base.mjs) puts under the base a Markdown link or image, a URL attribute of an element in an `.mdx` page, a hero action, `prev` and `next`, and its doc comment lists what it does not read. Write the URL as a Markdown link or image, or as HTML in an `.mdx` page. Whatever else writes one (a component or the config for a URL of its own, a JSX expression, another frontmatter field) passes it through `withBase` (same file), once: a URL attribute a component receives as a string is already under the base.',
+        '3 URL(s) name no file this build serves under `/main/`. One written under the base is dead, carries the base twice, or holds `%2F`, `%5C` or `%00`: an escaped `/`, `\\` or NUL names no file, so a `/` is written as itself. One written without it was left as written: `rehypeBase` (docs/src/base.mjs) puts under the base a Markdown link or image, a URL attribute of an element in an `.mdx` page, a hero action, `prev` and `next`, and its doc comment lists what it does not read. Write the URL as a Markdown link or image, or as HTML in an `.mdx` page. Whatever else writes one (a component or the config for a URL of its own, a JSX expression, another frontmatter field) passes it through `withBase` (same file), once: a URL attribute a component receives as a string is already under the base.',
         'index.html: poster="/p.png"',
         'index.html: src="/main/main/t.svg"',
+        'index.html: href="/main/x%2F"',
       ].join('\n'),
     });
   } finally {

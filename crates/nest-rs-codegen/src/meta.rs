@@ -252,9 +252,10 @@ pub fn handler_const(site: &HandlerSite<'_>) -> TokenStream {
 pub struct HandlerDeclaration<'a> {
     /// The path of the unit the site runs as.
     pub unit: TokenStream,
-    /// The type whose `TypeId` names the host.
+    /// The type the handler is declared for: its `TypeId` and the type name a
+    /// throttler bucket is keyed on are both read off it.
     pub host: TokenStream,
-    /// The host's name, as written.
+    /// The host's ident, as written: what a line says as `host`.
     pub host_name: &'a str,
     /// The dispatched method's name; empty for a site no method serves.
     pub method: &'a str,
@@ -285,10 +286,9 @@ pub fn declared_handler(declaration: &HandlerDeclaration<'_>) -> TokenStream {
     };
     quote! {{
         static __NESTRS_HANDLER: ::nest_rs_core::Handler =
-            ::nest_rs_core::__private::declare_handler(
+            ::nest_rs_core::__private::declare_handler::<#host>(
                 ::nest_rs_core::__private::HandlerDeclaration {
                     unit: #unit,
-                    host: ::core::any::TypeId::of::<#host>(),
                     host_name: #host_name,
                     method: #method,
                     address: #address,

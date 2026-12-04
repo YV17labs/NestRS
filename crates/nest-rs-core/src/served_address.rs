@@ -2,7 +2,9 @@
 
 /// Where a unit is served, in the fields its edge's `mounted` line names it by:
 /// what joins a line about one unit, a guard's denial, to the line that mounted
-/// it. It holds the server's values only, never what a client addressed.
+/// it. Each value is in the server's words, but two are the request's rather
+/// than the site's: [`verb`](Self::verb), the method the client sent, and
+/// [`kind`](Self::kind), the operation's.
 ///
 /// An edge's [`UnitView`](crate::UnitView) states it; on a guard's denial, a view
 /// stating none has its [`Handler::address`](crate::Handler::address) said
@@ -19,14 +21,19 @@
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct ServedAddress<'a> {
-    /// The HTTP method of a request, as the conventions or a route spell it.
+    /// The HTTP method a request carries, as the conventions or a route spell
+    /// it, `_OTHER` for any other token. It is the client's, never one its
+    /// route declares: a `HEAD` the router hands a `GET` route says `HEAD`, and
+    /// a route answering every method says the one sent.
     pub verb: Option<&'a str>,
     /// The route template a request matched, under the app's prefix, as its
     /// `mounted` or `mounted endpoint` line says it; for a WebSocket message or
     /// an MCP operation, the path its gateway or its endpoint is mounted at.
     pub path: Option<&'a str>,
     /// The kind of operation a GraphQL field runs under: `query`, `mutation`
-    /// or `subscription`.
+    /// or `subscription`. It is the operation's, read off the caller's
+    /// document — a `#[field_resolver]` runs under whichever reaches it — so
+    /// it tells no site from another.
     pub kind: Option<&'a str>,
     /// A GraphQL field, as its site declares it.
     pub field: Option<&'a str>,

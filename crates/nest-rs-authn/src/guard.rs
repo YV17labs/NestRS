@@ -389,14 +389,13 @@ mod tests {
 
     /// A unit of `posture`, as an in-band edge's site declares it.
     const fn unit(posture: Posture) -> Handler {
-        declare_handler(HandlerDeclaration {
+        declare_handler::<Field>(HandlerDeclaration {
             unit: declare_unit(
                 "nest-rs-graphql",
                 "nest_rs::graphql",
                 Kind::Server,
                 "graphql.field",
             ),
-            host: TypeId::of::<Field>(),
             host_name: "Field",
             method: "me",
             address: "me",

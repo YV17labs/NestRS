@@ -272,9 +272,8 @@ mod tests {
 
     struct Routes;
 
-    static PUBLIC_ROUTE: Handler = declare_handler(HandlerDeclaration {
+    static PUBLIC_ROUTE: Handler = declare_handler::<Routes>(HandlerDeclaration {
         unit: nest_rs_http::unit::REQUEST,
-        host: TypeId::of::<Routes>(),
         host_name: "Routes",
         method: "list",
         address: "/posts",
@@ -282,9 +281,8 @@ mod tests {
         meta: MetaLevels::default,
     });
 
-    static GATED_ROUTE: Handler = declare_handler(HandlerDeclaration {
+    static GATED_ROUTE: Handler = declare_handler::<Routes>(HandlerDeclaration {
         unit: nest_rs_http::unit::REQUEST,
-        host: TypeId::of::<Routes>(),
         host_name: "Routes",
         method: "create",
         address: "/posts",
@@ -452,9 +450,8 @@ mod tests {
 
     struct Gateway;
 
-    static PING: Handler = declare_handler(HandlerDeclaration {
+    static PING: Handler = declare_handler::<Gateway>(HandlerDeclaration {
         unit: declare_unit("nest-rs-ws", "nest_rs::ws", Kind::Server, "ws.message"),
-        host: TypeId::of::<Gateway>(),
         host_name: "Gateway",
         method: "ping",
         address: "ping",
@@ -466,9 +463,8 @@ mod tests {
 
     impl UnitView for Message {}
 
-    static PUBLIC_MESSAGE: Handler = declare_handler(HandlerDeclaration {
+    static PUBLIC_MESSAGE: Handler = declare_handler::<Gateway>(HandlerDeclaration {
         unit: declare_unit("nest-rs-ws", "nest_rs::ws", Kind::Server, "ws.message"),
-        host: TypeId::of::<Gateway>(),
         host_name: "Gateway",
         method: "open",
         address: "open",

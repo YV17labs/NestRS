@@ -69,7 +69,6 @@ use crate::unit_context::{UnitContext, take_pending};
 ///         Caught::Declined
 ///     }
 /// }
-/// # use std::any::TypeId;
 /// # use nest_rs_core::__private::{
 /// #     GlobalLayers, HandlerDeclaration, MetaLevels, Site, SiteDeclaration, SiteLayers, Tail,
 /// #     declare_handler, declare_site, declare_unit, dispatch, exception_filter, interceptor,
@@ -85,9 +84,8 @@ use crate::unit_context::{UnitContext, take_pending};
 /// #         Err(std::io::Error::other("the store is down").into())
 /// #     }
 /// # }
-/// # static SEND: Handler = declare_handler(HandlerDeclaration {
+/// # static SEND: Handler = declare_handler::<Chat>(HandlerDeclaration {
 /// #     unit: declare_unit("nest-rs-ws", "nest_rs::ws", Kind::Server, "ws.message"),
-/// #     host: TypeId::of::<Chat>(),
 /// #     host_name: "Chat",
 /// #     method: "send",
 /// #     address: "send",

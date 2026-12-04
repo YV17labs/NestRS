@@ -89,13 +89,11 @@ impl<'a> UnitContext<'a> {
     /// fn event(cx: &UnitContext<'_>) -> Option<&'static str> {
     ///     cx.switch_to::<SocketView>().map(|view| view.event)
     /// }
-    /// # use std::any::TypeId;
     /// # use nest_rs_core::__private::{HandlerDeclaration, MetaLevels, declare_handler, declare_unit, new_unit_context};
     /// # use nest_rs_core::{Handler, Posture, operation_log::Kind};
     /// # struct ChatGateway;
-    /// # static SEND: Handler = declare_handler(HandlerDeclaration {
+    /// # static SEND: Handler = declare_handler::<ChatGateway>(HandlerDeclaration {
     /// #     unit: declare_unit("nest-rs-ws", "nest_rs::ws", Kind::Server, "ws.message"),
-    /// #     host: TypeId::of::<ChatGateway>(),
     /// #     host_name: "ChatGateway",
     /// #     method: "send",
     /// #     address: "send",
@@ -189,7 +187,9 @@ pub struct Peer {
     /// proxies; personal data, so no line or span carries it.
     pub address: Option<IpAddr>,
     /// The connection the unit arrived on, on an edge that holds one (a
-    /// socket's id).
+    /// socket's id): the number its registry gives this connection and no other,
+    /// never handed out again once the connection closed, so a key that leaves
+    /// the process or spans registries joins it with both.
     pub connection: Option<u64>,
 }
 
@@ -250,7 +250,6 @@ pub fn withhold_from_reads(cx: &mut UnitContext<'_>) {
 
 #[cfg(test)]
 mod tests {
-    use std::any::TypeId;
     use std::net::{IpAddr, Ipv4Addr};
 
     use super::*;
@@ -267,9 +266,8 @@ mod tests {
 
     struct ChatGateway;
 
-    static SEND: Handler = declare_handler(HandlerDeclaration {
+    static SEND: Handler = declare_handler::<ChatGateway>(HandlerDeclaration {
         unit: MESSAGE,
-        host: TypeId::of::<ChatGateway>(),
         host_name: "ChatGateway",
         method: "send",
         address: "send",

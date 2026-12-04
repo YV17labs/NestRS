@@ -84,7 +84,11 @@ impl Endpoint for Router {
                 }
             },
         };
-        req.set_route(Arc::clone(&entry.template), params);
+        req.set_route(
+            Arc::clone(&entry.template),
+            params,
+            matches!(entry.answers, Answers::Any(_)),
+        );
         let resp = leaf.call(req).await?;
         Ok(if head { head_of(resp) } else { resp })
     }

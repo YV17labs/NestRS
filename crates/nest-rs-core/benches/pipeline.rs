@@ -35,14 +35,13 @@ use nest_rs_core::{
 struct Bench;
 
 /// The one handler every site here dispatches to.
-static HANDLER: Handler = declare_handler(HandlerDeclaration {
+static HANDLER: Handler = declare_handler::<Bench>(HandlerDeclaration {
     unit: declare_unit(
         "nest-rs-http",
         "nest_rs::http",
         Kind::Server,
         "http.request",
     ),
-    host: TypeId::of::<Bench>(),
     host_name: "Bench",
     method: "answer",
     address: "/bench",

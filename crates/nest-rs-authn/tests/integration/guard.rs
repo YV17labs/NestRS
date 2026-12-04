@@ -46,9 +46,8 @@ struct Routes;
 
 /// Declare a route of `posture`, as `#[routes]` declares each handler.
 const fn route(method: &'static str, posture: Posture) -> Handler {
-    declare_handler(HandlerDeclaration {
+    declare_handler::<Routes>(HandlerDeclaration {
         unit: nest_rs_http::unit::REQUEST,
-        host: TypeId::of::<Routes>(),
         host_name: "Routes",
         method,
         address: "/",

@@ -18,9 +18,8 @@ use nest_rs_testing::LogCapture;
 
 struct Mount;
 
-static UPGRADE: Handler = declare_handler(HandlerDeclaration {
+static UPGRADE: Handler = declare_handler::<Mount>(HandlerDeclaration {
     unit: nest_rs_http::unit::REQUEST,
-    host: TypeId::of::<Mount>(),
     host_name: "Mount",
     method: "",
     address: "/ws",

@@ -198,6 +198,9 @@ impl ThrottlerGuard {
     /// waiting on the store no longer than [`HIT_TIMEOUT`]: the store's
     /// decision, or the refusal of a hit it could not count.
     ///
+    /// A connection's hit goes to the store's entry for connections, every other
+    /// caller's to `hit`.
+    ///
     /// The one place a store's failure is decided, fail closed: an `Err`, a
     /// store silent past the bound and one that panics are each refused for
     /// the whole window, the store named in the denial's cause — never the
@@ -209,37 +212,46 @@ impl ThrottlerGuard {
         transport: &'static str,
         key: &str,
         limit: Throttle,
+        caller: &Caller<'_>,
     ) -> Result<Decision, Denial> {
         let store = &*self.throttler.store;
         let name = ThrottlerStore::name(store);
-        let (reason, uncounted) =
-            match within(HIT_TIMEOUT, async { store.hit(key, limit).await }).await {
-                Ok(Ok(decision)) => return Ok(decision),
-                Ok(Err(error)) => (
-                    reason::STORE_FAILED,
-                    UncountedError::Failed { store: name, error },
-                ),
-                Err(Unanswered::Panicked(payload)) => {
-                    nest_rs_core::contained_panic!(
-                        target: crate::TARGET,
-                        payload.as_ref(),
-                        "throttler store panicked; denying (fail-closed)",
-                        transport,
-                        store = shorten(name),
-                    );
-                    (
-                        reason::STORE_PANICKED,
-                        UncountedError::Panicked { store: name },
-                    )
-                }
-                Err(_) => (
-                    reason::STORE_TIMEOUT,
-                    UncountedError::Silent {
-                        store: name,
-                        waited_ms: u64::try_from(HIT_TIMEOUT.as_millis()).unwrap_or(u64::MAX),
-                    },
-                ),
-            };
+        let apart = caller.is_connection();
+        let (reason, uncounted) = match within(HIT_TIMEOUT, async {
+            if apart {
+                store.__hit_for_connection(key, limit).await
+            } else {
+                store.hit(key, limit).await
+            }
+        })
+        .await
+        {
+            Ok(Ok(decision)) => return Ok(decision),
+            Ok(Err(error)) => (
+                reason::STORE_FAILED,
+                UncountedError::Failed { store: name, error },
+            ),
+            Err(Unanswered::Panicked(payload)) => {
+                nest_rs_core::contained_panic!(
+                    target: crate::TARGET,
+                    payload.as_ref(),
+                    "throttler store panicked; denying (fail-closed)",
+                    transport,
+                    store = shorten(name),
+                );
+                (
+                    reason::STORE_PANICKED,
+                    UncountedError::Panicked { store: name },
+                )
+            }
+            Err(_) => (
+                reason::STORE_TIMEOUT,
+                UncountedError::Silent {
+                    store: name,
+                    waited_ms: u64::try_from(HIT_TIMEOUT.as_millis()).unwrap_or(u64::MAX),
+                },
+            ),
+        };
         Err(rate_limited(limit.window(), reason).with_source(uncounted))
     }
 }
@@ -263,7 +275,7 @@ impl Guard for ThrottlerGuard {
             &caller,
         );
 
-        let decision = self.count(transport::HTTP, &key, limit).await?;
+        let decision = self.count(transport::HTTP, &key, limit, &caller).await?;
         if decision.allowed {
             return Ok(());
         }
@@ -296,7 +308,7 @@ impl Guard for ThrottlerGuard {
         };
         let key = bucket_key(edge, handler, cx.served_address(), &caller);
 
-        let decision = self.count(edge, &key, limit).await?;
+        let decision = self.count(edge, &key, limit, &caller).await?;
         if decision.allowed {
             return Ok(());
         }
@@ -364,6 +376,15 @@ impl Caller<'_> {
             Self::Connection { .. } => "connection",
             Self::Actor(_) => "actor",
             Self::Anonymous => "anonymous",
+        }
+    }
+
+    /// Whether the caller is a connection, which a client makes more of at will by
+    /// reconnecting: a store bounding its table counts it apart.
+    fn is_connection(&self) -> bool {
+        match self {
+            Self::Connection { .. } => true,
+            Self::Client(_) | Self::Actor(_) | Self::Anonymous => false,
         }
     }
 }
@@ -648,6 +669,18 @@ mod tests {
         }
     }
 
+    /// `guard`'s decision on the unit `site` declares, served at `served`, from `peer`.
+    async fn unit_checked(
+        guard: &ThrottlerGuard,
+        site: &'static Handler,
+        served: Option<ServedAddress<'static>>,
+        peer: Option<Peer>,
+    ) -> Result<(), Denial> {
+        let mut view = At(served);
+        let mut cx = nest_rs_core::__private::new_unit_context(site, &mut view, peer, None);
+        guard.check(&mut cx).await
+    }
+
     /// `guard`'s entry on the unit `site` declares, served at `served`, from
     /// `peer`.
     async fn check_unit(
@@ -656,12 +689,20 @@ mod tests {
         served: Option<ServedAddress<'static>>,
         peer: Option<Peer>,
     ) {
-        let mut view = At(served);
-        let mut cx = nest_rs_core::__private::new_unit_context(site, &mut view, peer, None);
-        guard
-            .check(&mut cx)
+        unit_checked(guard, site, served, peer)
             .await
             .unwrap_or_else(|denial| panic!("a hit under the limit is allowed: {denial:?}"));
+    }
+
+    /// `guard`'s decision on a request to `LOGIN` from `peer`.
+    async fn login_from(guard: &ThrottlerGuard, peer: &str) -> Result<(), Denial> {
+        let mut request = from_peer(peer);
+        check_request(
+            &LOGIN,
+            [("ThrottlerGuard", guard as &dyn Guard)],
+            &mut request,
+        )
+        .await
     }
 
     /// `Routes` as a key names it.
@@ -847,6 +888,132 @@ mod tests {
             "an authenticated socket's unit counts in its connection's bucket"
         );
         assert!(keys[1].contains("\u{1f}connection\u{1f}"), "{:?}", keys[1]);
+    }
+
+    /// One client reconnecting leaves a refused bucket per connection: twice what a table
+    /// holds puts every shard, which a key falls in by its hash, past its share.
+    #[tokio::test]
+    async fn connections_refused_past_the_store_s_capacity_cost_no_other_caller_its_bucket() {
+        let once_an_hour = Throttle::new(1, Duration::from_secs(60 * 60));
+        let guard = ThrottlerGuard::new(
+            Arc::new(crate::InMemoryThrottler::new()),
+            once_an_hour,
+            None,
+        )
+        .expect("an in-process store needs no pseudonym key");
+        let message = Some(ServedAddress::event("tick").at("/chat"));
+
+        assert!(login_from(&guard, "203.0.113.9").await.is_ok());
+        assert!(
+            login_from(&guard, "203.0.113.9").await.is_err(),
+            "past its one request an hour"
+        );
+        let mut first_refused = 0;
+        for number in 0..2 * crate::store::MAX_KEYS as u64 {
+            let peer = Some(Peer::new(None, Some(number)));
+            if unit_checked(&guard, &MESSAGE, message, peer).await.is_err() {
+                first_refused += 1;
+            }
+            assert!(
+                unit_checked(&guard, &MESSAGE, message, peer).await.is_err(),
+                "connection {number} is past its one message an hour"
+            );
+        }
+        assert!(
+            login_from(&guard, "203.0.113.7").await.is_ok(),
+            "a client's first request finds room, whatever connections were refused"
+        );
+        assert!(
+            unit_checked(
+                &guard,
+                &FIELD,
+                Some(ServedAddress::field("query", "tick")),
+                None
+            )
+            .await
+            .is_ok(),
+            "so does the anonymous bucket of a field"
+        );
+        assert_eq!(
+            first_refused, 0,
+            "no connection's first message is refused for want of room"
+        );
+        assert!(
+            login_from(&guard, "203.0.113.9").await.is_err(),
+            "and the client refused before them is refused still"
+        );
+    }
+
+    /// A store saying which of its two entries each hit came through.
+    #[derive(Default)]
+    struct ByEntry(parking_lot::Mutex<Vec<&'static str>>);
+
+    #[async_trait]
+    impl ThrottlerStore for ByEntry {
+        async fn hit(
+            &self,
+            _key: &str,
+            _limit: Throttle,
+        ) -> Result<Decision, crate::ThrottlerStoreError> {
+            self.0.lock().push("caller");
+            Ok(Decision::allowed())
+        }
+
+        async fn __hit_for_connection(
+            &self,
+            _key: &str,
+            _limit: Throttle,
+        ) -> Result<Decision, crate::ThrottlerStoreError> {
+            self.0.lock().push("connection");
+            Ok(Decision::allowed())
+        }
+
+        fn in_process(&self) -> bool {
+            true
+        }
+    }
+
+    #[tokio::test]
+    async fn a_connection_s_hit_is_handed_to_the_store_apart_and_no_other_caller_s_is() {
+        let store = Arc::new(ByEntry::default());
+        let guard = ThrottlerGuard::new(store.clone(), DEFAULT_THROTTLE, None)
+            .expect("an in-process store needs no pseudonym key");
+        let message = Some(ServedAddress::event("tick").at("/chat"));
+        let seven = Some(Peer::new(None, Some(7)));
+        let field = Some(ServedAddress::field("query", "tick"));
+
+        check_unit(&guard, &MESSAGE, message, seven).await;
+        as_actor("ada", check_unit(&guard, &MESSAGE, message, seven)).await;
+        check_unit(&guard, &FIELD, field, None).await;
+        as_actor("ada", check_unit(&guard, &FIELD, field, None)).await;
+        assert!(login_from(&guard, "203.0.113.7").await.is_ok());
+
+        assert_eq!(
+            *store.0.lock(),
+            ["connection", "connection", "caller", "caller", "caller"],
+            "a connection, an authenticated one, the anonymous bucket, an actor, a client"
+        );
+    }
+
+    #[tokio::test]
+    async fn a_connection_s_hit_reaches_a_store_outside_the_process_under_its_pseudonym() {
+        let store = Arc::new(Recording::default());
+        let guard = ThrottlerGuard::new(store.clone(), DEFAULT_THROTTLE, Some(KEY))
+            .expect("a store outside the process boots with a key");
+        let message = Some(ServedAddress::event("tick").at("/chat"));
+        let seven = Some(Peer::new(None, Some(7)));
+
+        check_unit(&guard, &MESSAGE, message, seven).await;
+
+        let keys = store.0.lock();
+        assert_eq!(keys.len(), 1, "{keys:?}");
+        assert_eq!(keys[0].len(), 32, "{keys:?}");
+        assert!(
+            keys[0]
+                .bytes()
+                .all(|digit| digit.is_ascii_digit() || (b'a'..=b'f').contains(&digit)),
+            "lowercase hex: {keys:?}",
+        );
     }
 
     /// One unit's site, where its view says it is served, and its peer.

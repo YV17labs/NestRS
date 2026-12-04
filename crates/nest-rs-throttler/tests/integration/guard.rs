@@ -1870,7 +1870,8 @@ mod ws {
     /// One gateway answering each connection its number, over the store every boot shares: the two
     /// parts of a connection's bucket, read at the booted seam. Three boots each number their
     /// connections from 0, so only the guard's boot id tells their first connections apart; within
-    /// one boot, only that number tells two open connections apart.
+    /// one boot, only that number tells two connections apart, open together or one after the
+    /// other's close.
     mod replicas {
         use std::sync::Arc;
 
@@ -1879,7 +1880,7 @@ mod ws {
         use nest_rs_testing::TestApp;
         use nest_rs_testing::ws::{WsApp, WsSocket};
         use nest_rs_throttler::{ThrottlerGuard, ThrottlerModule, ThrottlerStore};
-        use nest_rs_ws::{WsClient, WsModule, gateway, messages};
+        use nest_rs_ws::{CloseCode, WsClient, WsModule, WsServer, gateway, messages};
         use serde_json::Value;
 
         use crate::guard::{RecordedKeys, stated_key_from};
@@ -2030,6 +2031,43 @@ mod ws {
             );
 
             drop((first, second));
+            app.close().await;
+        }
+
+        #[tokio::test]
+        async fn a_connection_opened_after_another_closed_on_one_instance_is_numbered_and_counted_apart()
+         {
+            let keys = Arc::new(RecordedKeys::default());
+            let app = instance(&keys).await;
+            let mut closed = app.socket(PATH).connect().await;
+            let (closed_number, closed_key) = ticked(&mut closed, &keys).await;
+            closed
+                .close(CloseCode::Normal, "done")
+                .await
+                .expect("RFC 6455 §5.5.1: a received Close is answered with one");
+            // `RegistryGuard`'s `Drop` runs before the echo reaches the wire.
+            assert_eq!(
+                app.container()
+                    .get::<WsServer>()
+                    .expect("WsModule provides the registry")
+                    .connection_count(),
+                0,
+                "the instance let the closed connection go before the next one opens",
+            );
+
+            let mut newcomer = app.socket(PATH).connect().await;
+            let (newcomer_number, newcomer_key) = ticked(&mut newcomer, &keys).await;
+
+            assert_ne!(
+                closed_number, newcomer_number,
+                "a closed connection's number is not handed out again",
+            );
+            assert_ne!(
+                closed_key, newcomer_key,
+                "so the newcomer inherits no bucket"
+            );
+
+            drop((closed, newcomer));
             app.close().await;
         }
     }

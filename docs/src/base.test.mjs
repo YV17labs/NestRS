@@ -315,6 +315,9 @@ test('a URL names the path a browser asks the build for', () => {
     ['/main/x/?q=%FF#%C3', 'x/'],
     ['/main/%zz/../x/', 'x/'],
     ['/main/a%2Fb/../x/', 'x/'],
+    ['/main/a/%2E%2e/b/', 'b/'],
+    ['/main/a/%2e/b/', 'a/b/'],
+    ['/main/a%2Epng', 'a.png'],
   ]) {
     assert.equal(pathUnder('/main/', url), path, url);
   }
@@ -331,6 +334,7 @@ test('a URL names the path a browser asks the build for', () => {
   assert.equal(pathUnder('/', '/a%5Cb'), undefined);
   assert.equal(pathUnder('/', '/x/?q=%zz'), 'x/');
   assert.equal(pathUnder('/', '/%zz'), undefined);
+  assert.equal(pathUnder('/', '/a/%2e%2E/b/'), 'b/');
 });
 
 test('a base names a directory, written with its slash or without', () => {
@@ -364,6 +368,7 @@ test('a URL under the base that names no file of the build is a stray', () => {
   );
   assert.deepEqual(straysOf('/', '<a href="/x/"><a href="/gone/"><a href="https://a.b/gone/">', written), ['href="/gone/"']);
   assert.deepEqual(straysOf('/main/', '<a rel="latest-version" href="/gone/">', written), []);
+  assert.deepEqual(straysOf('/main/', '<a href="/main/guide/%2E%2e/x/"><img src="/main/topology%2Esvg">', written), []);
 });
 
 test('a URL escaping a /, a \\ or a NUL is a stray whatever the build wrote, and an escape of the query is not read', () => {

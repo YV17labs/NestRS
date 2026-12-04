@@ -4,7 +4,7 @@
 //! Each bucket expires against **its own** window, never the current caller's,
 //! so a short-window route cannot purge a long-window route's counter; a
 //! refusal's wait is what is left of that window too, and a bucket that
-//! refused is never evicted.
+//! refused is never evicted, but a connection's ([`InMemoryThrottler`]).
 //!
 //! **Scope is per-process**: N replicas give a client up to N× the configured
 //! limit; a shared store the app binds counts across them.
@@ -91,6 +91,11 @@ pub const HIT_TIMEOUT: Duration = Duration::from_secs(18);
 /// for the whole window, the first two said at `warn`, the panic at `error`,
 /// naming the store and never the key. A store returns its error and logs
 /// nothing of its own, so the event is said once.
+///
+/// **A connection's bucket comes under a key each reconnect mints anew**: a
+/// store holds every live bucket to its window's end, as `RedisThrottler` does,
+/// or, bounding its table, says what a full one does, as [`InMemoryThrottler`]
+/// does.
 #[async_trait]
 pub trait ThrottlerStore: Send + Sync + 'static {
     /// Count one hit for `key` under `limit`. Answers whether the request is
@@ -183,6 +188,21 @@ enum Victim {
 /// The in-process default [`ThrottlerStore`] — fixed-window counters in a
 /// bounded map. Which limit applies and **who** a hit belongs to are the port's
 /// answers, never a store's.
+///
+/// **Two tables, each of ten thousand keys over sixteen shards**: one for
+/// connections' buckets, one for every other caller's. A key falls in a shard by
+/// its hash, and a shard full when a new key arrives first drops its elapsed
+/// buckets.
+///
+/// - **Every caller but a connection**: the full shard then drops its oldest
+///   bucket that never refused, and a shard holding refusals alone refuses the
+///   new key for the handed limit's window, so no caller minting fresh keys
+///   resets a denial.
+/// - **A connection**: the full shard drops its oldest bucket, refused or not,
+///   and refuses no key for want of room. A reconnect opens a new bucket, so a
+///   dropped refusal gives its caller nothing a reconnect does not; past about
+///   ten thousand live connection buckets, the oldest connections' counts start
+///   afresh.
 pub struct InMemoryThrottler {
     /// Every bucket but a connection's.
     shards: Box<[Shard]>,

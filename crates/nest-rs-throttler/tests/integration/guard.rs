@@ -714,9 +714,10 @@ fn the_bound_answers_before_the_http_edge_times_a_request_out() {
 
 // Each module below binds the guard where a developer would — the only witness
 // of its `GuardFor` declaration, since `#[operations]`, `#[tools]` and
-// `#[messages]` bind every guard they name on their edge's view — and pins the
-// site's budget with `#[meta(Throttle::per_minute(1))]` under a module default
-// no test reaches: a second call refused is the site's metadata honoured.
+// `#[messages]` bind every guard they name on their edge's view. A site pinning
+// `#[meta(Throttle::per_minute(1))]` under a module default no test reaches has
+// its metadata honoured when a second call is refused; one pinning none is read
+// for the keys its store is handed.
 
 /// A default no test reaches, so a refusal is the site's own budget.
 fn generous() -> ThrottlerConfig {
@@ -1924,8 +1925,8 @@ mod ws {
                 .expect("an instance boots over the store every instance shares")
         }
 
-        /// The number `socket`'s instance gave its connection, as its `tick` answers it, and the key
-        /// that message was counted under.
+        /// The number `socket`'s instance gave its connection, as its `tick` answers it, and
+        /// the key that message was counted under.
         async fn ticked(socket: &mut WsSocket, keys: &RecordedKeys) -> (u64, String) {
             socket.send("tick", Value::Null).await;
             let reply = socket.next_envelope().await;
@@ -1936,7 +1937,8 @@ mod ws {
             (number, keys.the_one())
         }
 
-        /// The key `instance`'s own guard builds for `tick` declared by hand, on its connection `number`.
+        /// The key `instance`'s own guard builds for `tick` declared by hand, on its
+        /// connection `number`.
         async fn stated(instance: &WsApp, keys: &RecordedKeys, number: u64) -> String {
             stated_key_from(
                 instance.container(),

@@ -119,9 +119,13 @@ mod reason {
 /// - **MCP**: the endpoint's path, then the tool, the prompt or the resource by
 ///   its template. The caller is the actor.
 /// - **WS**: the gateway's path and the event. The caller is the connection,
-///   under this boot's id, so no replica and no restart shares its bucket. The
-///   guard draws that id from the system's random source, and a source giving
-///   no bytes fails the boot.
+///   under this boot's id, so no replica and no restart shares its bucket, nor
+///   does a connection opened once another closed, its registry handing a number
+///   out once. A reconnect is a new connection and a new bucket, so the limit
+///   bounds one socket: what meters the upgrade is on
+///   [Rate-limit buckets](https://nestrs.dev/rate-limiting/buckets/). The guard
+///   draws that id from the system's random source, and a source giving no
+///   bytes fails the boot.
 ///
 /// An in-band unit with no connection and no actor counts in its unit's one
 /// anonymous bucket, which no actor shares:
@@ -154,8 +158,8 @@ pub(crate) struct CountingStore {
     /// The bound store itself when its counters stay in this process, behind its
     /// pseudonyms otherwise ([`PseudonymStore::wrap`]).
     store: Arc<dyn ThrottlerStore>,
-    /// 128 random bits minted with the guard, in hex. A connection's number is
-    /// unique among its registry's live connections in this process alone, so a
+    /// 128 random bits minted with the guard, in hex. A connection's number is its
+    /// registry's, given once, and means nothing outside this process, so a
     /// connection's bucket carries both.
     boot: String,
 }

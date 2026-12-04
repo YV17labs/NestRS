@@ -1484,13 +1484,16 @@ mod mcp {
             "one template, one bucket, whatever id its URI carries",
         );
 
-        let unread = asked(&app, &session, "resources/read", read("other://1")).await;
-        assert!(unread["error"].is_object(), "{unread}");
-        assert_eq!(
-            keys.taken(),
-            Vec::<String>::new(),
-            "a URI no template reads is counted in no bucket",
-        );
+        for uri in ["other://1", "memo://x"] {
+            let unread = asked(&app, &session, "resources/read", read(uri)).await;
+            assert_eq!(
+                keys.taken(),
+                Vec::<String>::new(),
+                "{uri}: a URI no template reads, of another scheme or in the template's own shape \
+                 with an id that is no `u32`, is counted in no bucket",
+            );
+            assert!(unread["error"].is_object(), "{uri}: {unread}");
+        }
 
         let listing = asked(&app, &session, "resources/list", serde_json::json!({})).await;
         assert_eq!(

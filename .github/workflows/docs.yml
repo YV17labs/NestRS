@@ -101,9 +101,10 @@ jobs:
             (cd "$tree/docs" && npm ci)
             # The tree under test is served at `/` for now, and under its line's path once
             # a newer major is the latest (docs/src/run.mjs): it is built there once and
-            # discarded, so a URL that does not follow the base stops this run.
+            # discarded, so a URL that does not follow the base stops this run. Its site is
+            # one no page names (RFC 6761), so one that does not follow the site stops it too.
             if [ "$line" = "$OWN" ] && [ -n "$REHEARSAL" ]; then
-              (cd "$tree/docs" && ASTRO_BASE="$REHEARSAL" npm run build)
+              (cd "$tree/docs" && ASTRO_SITE=https://rehearsal.invalid ASTRO_BASE="$REHEARSAL" npm run build)
             fi
             if [ -z "$LATEST" ]; then
               # No released line yet: `main` alone, at the bare URL.
@@ -129,9 +130,10 @@ jobs:
           built="$RUNNER_TEMP/built"
           site="$RUNNER_TEMP/site"
           cp -a "$built/$LATEST" "$site"
-          # The select, the banner and the home's social image are each build's own: it
-          # stops on a page without them (docs/src/faults.mjs, `faultsOf`; docs/src/brand.mjs,
-          # `homeFaultsOf`). This step checks what only the joined lines show.
+          # The select, the banner, and the URLs of the home's social image and JSON-LD
+          # are each build's own: it stops on a page without them (docs/src/faults.mjs,
+          # `faultsOf`; docs/src/brand.mjs, `homeFaultsOf`). This step checks what only the
+          # joined lines show.
           previous=
           for line in $LINES; do
             home="$built/$line/index.html"

@@ -63,8 +63,9 @@ function metaOf(elements, key, name) {
 
 /**
  * What the home a build wrote gets wrong in naming that build, `home` its URL: `og:image` names a file the build
- * wrote under `home` (`written`, `writtenIn`), and `twitter:image` the same URL. A `<meta>`'s `content` is no URL
- * attribute `straysOf` reads, so this is what holds the social image on a built page.
+ * wrote under `home` (`written`, `writtenIn`), `twitter:image` the same URL, and the JSON-LD, where the home ships it,
+ * names `home` in each `url` and under it in each `@id`. Neither a `<meta>`'s `content` nor a script's body is read by
+ * `straysOf`, so this is what holds the social image and the JSON-LD on a built page.
  */
 export function homeFaultsOf(home, page, written) {
   const elements = elementsOf(page);
@@ -76,6 +77,25 @@ export function homeFaultsOf(home, page, written) {
   else if (!written(path)) faults.push(`og:image names ${path}, a file this build did not write`);
   const twitter = metaOf(elements, 'name', 'twitter:image');
   if (twitter !== image) faults.push(`twitter:image, ${twitter}, is not its og:image`);
+  return [...faults, ...elements.filter(isJsonLd).flatMap((script) => dataFaultsOf(home, script))];
+}
+
+const isJsonLd = (element) => element.tagName === 'script' && attributeOf(element, 'type') === 'application/ld+json';
+
+/** What a JSON-LD script gets wrong in naming `home`: each node's `url` is `home`, its `@id` a fragment of it. */
+function dataFaultsOf(home, script) {
+  let data;
+  try {
+    data = JSON.parse(script.childNodes.map((node) => node.value).join(''));
+  } catch {
+    return ['the JSON-LD does not parse'];
+  }
+  const faults = [];
+  for (const node of data['@graph'] ?? [data]) {
+    const id = node['@id'];
+    if (id !== undefined && !id.startsWith(`${home}#`)) faults.push(`the JSON-LD's ${node['@type']} @id, ${id}, is not under ${home}, this build's home`);
+    if (node.url !== undefined && node.url !== home) faults.push(`the JSON-LD's ${node['@type']} url, ${node.url}, is not ${home}, this build's home`);
+  }
   return faults;
 }
 

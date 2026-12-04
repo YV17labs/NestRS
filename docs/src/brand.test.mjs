@@ -30,8 +30,10 @@ test("the home's structured data names the home its own build serves", () => {
 });
 
 const HOME = 'https://nestrs.dev/main/';
-const home = ({ image = `${HOME}social-preview.png`, twitter = image }) =>
-  `<html><head>${image === null ? '' : `<meta property="og:image" content="${image}">`}<meta name="twitter:image" content="${twitter}"></head><body></body></html>`;
+const home = ({ image = `${HOME}social-preview.png`, twitter = image, data = '' }) =>
+  `<html><head>${image === null ? '' : `<meta property="og:image" content="${image}">`}<meta name="twitter:image" content="${twitter}">${
+    data && `<script type="application/ld+json">${data}</script>`
+  }</head><body></body></html>`;
 
 test("the home names its own build's social image, a file that build wrote", () => {
   const written = (path) => path === 'social-preview.png';
@@ -63,4 +65,19 @@ test('a build stops on a home that does not name its own build, a build of one t
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
+});
+
+test("the home's JSON-LD names the home its build serves, on a built page", () => {
+  const written = () => true;
+  const data = (base, site) => JSON.stringify(structuredData(base, site));
+  assert.deepEqual(homeFaultsOf(HOME, home({ data: data('/main/', 'https://nestrs.dev') }), written), []);
+  assert.deepEqual(homeFaultsOf(HOME, home({ data: data('/', 'https://nestrs.dev') }), written), [
+    "the JSON-LD's WebSite @id, https://nestrs.dev/#website, is not under https://nestrs.dev/main/, this build's home",
+    "the JSON-LD's WebSite url, https://nestrs.dev/, is not https://nestrs.dev/main/, this build's home",
+    "the JSON-LD's SoftwareApplication url, https://nestrs.dev/, is not https://nestrs.dev/main/, this build's home",
+  ]);
+  const preview = 'https://preview.example/main/';
+  const image = `${preview}social-preview.png`;
+  assert.equal(homeFaultsOf(preview, home({ image, data: data('/main/', 'https://nestrs.dev') }), written).length, 3);
+  assert.deepEqual(homeFaultsOf(HOME, home({ data: '{"@graph":' }), written), ['the JSON-LD does not parse']);
 });

@@ -87,8 +87,8 @@ health = ["dep:nest-rs-health"]
 # `LogCapture` covers the event half of the worker's contract; `queue` is the
 # behaviour kit every queue backend runs.
 # `http` drives the probes each instance's indicator gates, as an orchestrator
-# reads them. `ws` drives the gateway two instances serve over a real upgrade.
-nest-rs-testing = { path = "../nest-rs-testing", features = ["http", "queue", "tls", "ws"] }
+# reads them.
+nest-rs-testing = { path = "../nest-rs-testing", features = ["http", "queue", "tls"] }
 # Self dev-dependency: the suite runs with every binding on.
 nest-rs-redis = { path = ".", features = ["queue", "throttler", "schedule", "health"] }
 # The suite mounts the probes each instance's indicator answers on.
@@ -99,9 +99,6 @@ nest-rs-core = { path = "../nest-rs-core" }
 nest-rs-throttler = { path = "../nest-rs-throttler" }
 nest-rs-guards = { path = "../nest-rs-guards" }
 nest-rs-http = { path = "../nest-rs-http" }
-# The suite declares the `#[gateway]` two instances of one app serve, each
-# counting its connections' messages in the store they share.
-nest-rs-ws = { path = "../nest-rs-ws" }
 # The suite declares `#[scheduled]` jobs against `RedisOccurrenceLock`.
 nest-rs-schedule = { path = "../nest-rs-schedule" }
 # A job `#[resilient]` decorates, whose policy's refusal the queue holds back

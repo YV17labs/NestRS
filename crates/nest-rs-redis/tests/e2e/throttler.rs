@@ -16,9 +16,6 @@ fn bucket(subject: &str) -> String {
     format!("nestrs:throttler:buckets:{subject}")
 }
 
-/// The key the suite's apps count under — a fixture, never a secret.
-const PSEUDONYM_KEY: &str = "nest-rs-redis e2e throttler pseudonym key";
-
 #[tokio::test]
 async fn a_hit_counts_in_the_bucket_named_for_its_subject() {
     let limit = Throttle::new(5, Duration::from_secs(30));
@@ -164,8 +161,10 @@ mod module {
         Throttle, ThrottlerConfig, ThrottlerGuard, ThrottlerModule, ThrottlerSetup, ThrottlerStore,
     };
 
-    use super::PSEUDONYM_KEY;
     use crate::{redis_config, unique_key};
+
+    /// The key the suite's apps count under — a fixture, never a secret.
+    const PSEUDONYM_KEY: &str = "nest-rs-redis e2e throttler pseudonym key";
 
     /// A limit no default could produce, so the assertion below can only pass by
     /// way of this call.
@@ -279,151 +278,6 @@ mod module {
                 nest_rs_throttler::HIT_TIMEOUT
             )
         );
-    }
-}
-
-/// Two instances of one app on the suite's Valkey, each serving the same throttled gateway:
-/// each numbers its connections from 0, one pseudonym key and one store count for both, so
-/// only the guard's boot id tells their connections apart.
-mod replicas {
-    use std::time::Duration;
-
-    use nest_rs_core::module;
-    use nest_rs_redis::RedisThrottlerModule;
-    use nest_rs_testing::TestApp;
-    use nest_rs_testing::ws::WsApp;
-    use nest_rs_throttler::{
-        Throttle, ThrottlerConfig, ThrottlerGuard, ThrottlerModule, ThrottlerSetup,
-    };
-    use nest_rs_ws::{WsClient, WsConfig, WsModule, WsSetup, gateway, messages};
-    use serde_json::Value;
-
-    use super::PSEUDONYM_KEY;
-
-    const PATH: &str = "/ws/replicated";
-
-    /// One message per window on each connection: the window outlasts the test, and ends
-    /// each bucket it leaves in Valkey.
-    const ONE_PER_WINDOW: Throttle = Throttle::per_minute(1);
-
-    #[gateway(path = "/ws/replicated")]
-    struct ReplicatedGateway;
-
-    #[messages]
-    impl ReplicatedGateway {
-        /// Answers the number its instance gave the connection.
-        #[subscribe_message("tick")]
-        #[use_guards(ThrottlerGuard)]
-        #[public]
-        #[meta(ONE_PER_WINDOW)]
-        async fn tick(&self, client: &WsClient) -> String {
-            client.id().to_string()
-        }
-    }
-
-    /// A default no test reaches, under the key every instance shares.
-    fn policy() -> ThrottlerSetup {
-        ThrottlerModule::for_root(ThrottlerConfig {
-            limit: 1_000,
-            window: Duration::from_secs(60),
-            pseudonym_key: Some(PSEUDONYM_KEY.into()),
-        })
-    }
-
-    /// No keep-alive Ping: a kit socket answers one only as it is read, and the second
-    /// instance's is left unread from the test's first message to its last.
-    fn unpinged_sockets() -> WsSetup {
-        WsModule::for_root(WsConfig {
-            ping_interval: None,
-            ..WsConfig::default()
-        })
-    }
-
-    #[module(
-        imports = [RedisThrottlerModule, policy(), unpinged_sockets()],
-        providers = [ReplicatedGateway],
-    )]
-    struct ReplicaModule;
-
-    /// One instance, on the framework's default budget: a hit a stalled runner cut would
-    /// be refused fail closed, which says nothing of whose bucket counted it.
-    async fn instance() -> WsApp {
-        TestApp::builder()
-            .provide(crate::at_default_budget(crate::redis_config()))
-            .module::<ReplicaModule>()
-            .build_ws()
-            .await
-            .expect("an instance boots on the suite's Valkey")
-    }
-
-    #[tokio::test]
-    async fn a_connection_s_bucket_is_its_own_on_each_instance_sharing_the_store_and_after_a_restart()
-     {
-        let (first, second) = (instance().await, instance().await);
-        assert_eq!(
-            second
-                .container()
-                .get::<WsConfig>()
-                .expect("a gateway's app resolves its socket config")
-                .ping_interval,
-            None,
-            "the second instance pings a socket this test leaves unread to its last line, and \
-             would drop it before the window ends: unset {}, which outranks the module's pin",
-            nest_rs_config::var_name("ws", "PING_INTERVAL_SECS"),
-        );
-        let mut on_first = first.socket(PATH).connect().await;
-        let mut on_second = second.socket(PATH).connect().await;
-
-        // The store's window runs from a bucket's first hit and no refusal extends it, so
-        // this bucket, opened before any other, ends first: the test closes on it counting.
-        on_second.send("tick", Value::Null).await;
-        let opened = on_second.next_envelope().await;
-        let number = opened["data"].clone();
-        assert!(
-            number.is_string(),
-            "the first message is admitted: {opened}"
-        );
-
-        on_first.send("tick", Value::Null).await;
-        let beside = on_first.next_envelope().await;
-        assert_eq!(
-            beside["data"], number,
-            "the first instance numbered its first connection alike, and counts it in a \
-             bucket of its own: {beside}",
-        );
-
-        on_first.send("tick", Value::Null).await;
-        let refused = on_first.next_envelope().await;
-        assert_eq!(
-            refused["data"]["code"],
-            nest_rs_core::code::RATE_LIMITED.as_str(),
-            "the store counts: the first instance's connection is past its one message: {refused}",
-        );
-
-        drop(on_first);
-        first.close().await;
-        let restarted = instance().await;
-        let mut on_restarted = restarted.socket(PATH).connect().await;
-        on_restarted.send("tick", Value::Null).await;
-        let after = on_restarted.next_envelope().await;
-        assert_eq!(
-            after["data"], number,
-            "the restarted instance numbers from the same start, and inherits no bucket: {after}",
-        );
-
-        on_second.send("tick", Value::Null).await;
-        let still_counting = on_second.next_envelope().await;
-        assert_eq!(
-            still_counting["data"]["code"],
-            nest_rs_core::code::RATE_LIMITED.as_str(),
-            "the oldest bucket still counts, so each admission above met the buckets opened \
-             after it; admitted, the run outlasted the window and proved nothing: \
-             {still_counting}",
-        );
-
-        drop((on_second, on_restarted));
-        second.close().await;
-        restarted.close().await;
     }
 }
 

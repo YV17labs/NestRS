@@ -40,6 +40,30 @@ impl Pipe for Doubled {
     }
 }
 
+/// A pipe over a pair whose second element declares rules.
+struct PairDoubled;
+
+impl Pipe for PairDoubled {
+    type In = (String, Charge);
+    type Out = u64;
+    fn transform((_, charge): (String, Charge)) -> Result<u64, PipeError> {
+        DOUBLED.fetch_add(1, Ordering::SeqCst);
+        Ok(charge.amount * 2)
+    }
+}
+
+/// A pipe over a boxed list whose items declare rules.
+struct Summed;
+
+impl Pipe for Summed {
+    type In = Box<[Charge]>;
+    type Out = u64;
+    fn transform(charges: Box<[Charge]>) -> Result<u64, PipeError> {
+        DOUBLED.fetch_add(1, Ordering::SeqCst);
+        Ok(charges.iter().map(|charge| charge.amount).sum())
+    }
+}
+
 #[controller(path = "/pipe")]
 struct PipeController;
 
@@ -91,6 +115,40 @@ impl PipeController {
     async fn charges_paired(&self, Json(pairs): Json<Vec<(String, Charge)>>) -> String {
         CHARGED.fetch_add(1, Ordering::SeqCst);
         pairs.len().to_string()
+    }
+
+    #[post("/charges/boxed")]
+    #[public]
+    async fn charges_boxed(&self, Json(charges): Json<Box<[Charge]>>) -> String {
+        CHARGED.fetch_add(1, Ordering::SeqCst);
+        charges.len().to_string()
+    }
+
+    #[post("/charge/paired")]
+    #[public]
+    async fn charge_paired(&self, Json((_, charge)): Json<(String, Charge)>) -> String {
+        CHARGED.fetch_add(1, Ordering::SeqCst);
+        charge.amount.to_string()
+    }
+
+    #[post("/charge/paired/doubled")]
+    #[public]
+    async fn charge_paired_doubled(
+        &self,
+        Piped(doubled): Piped<PairDoubled, Json<(String, Charge)>>,
+    ) -> String {
+        CHARGED.fetch_add(1, Ordering::SeqCst);
+        doubled.to_string()
+    }
+
+    #[post("/charges/boxed/summed")]
+    #[public]
+    async fn charges_boxed_summed(
+        &self,
+        Piped(summed): Piped<Summed, Json<Box<[Charge]>>>,
+    ) -> String {
+        CHARGED.fetch_add(1, Ordering::SeqCst);
+        summed.to_string()
     }
 
     #[get("/charge")]
@@ -343,6 +401,66 @@ async fn a_body_of_pairs_is_refused_by_the_position_of_the_failing_element() {
         .await
         .assert_text("1")
         .await;
+}
+
+/// Posts `body` to `path`, as JSON.
+async fn posted(client: &crate::Client, path: &str, body: &[u8]) -> nest_rs_testing::TestResponse {
+    client
+        .post(path)
+        .content_type("application/json")
+        .body(body.to_vec())
+        .send()
+        .await
+}
+
+#[tokio::test]
+async fn a_boxed_list_or_a_pair_bare_or_piped_is_refused_by_position_before_the_pipe_and_the_handler()
+ {
+    let client = crate::boot::<PipeModule>().await;
+    let second_out_of_range = serde_json::json!({ "1": { "amount": [{ "code": "range" }] } });
+
+    for (path, refused, kept, answer) in [
+        (
+            "/pipe/charges/boxed",
+            &br#"[{"amount":5},{"amount":0}]"#[..],
+            &br#"[{"amount":5}]"#[..],
+            "1",
+        ),
+        (
+            "/pipe/charge/paired",
+            &br#"["draft",{"amount":0}]"#[..],
+            &br#"["draft",{"amount":5}]"#[..],
+            "5",
+        ),
+        (
+            "/pipe/charges/boxed/summed",
+            &br#"[{"amount":5},{"amount":0}]"#[..],
+            &br#"[{"amount":5},{"amount":2}]"#[..],
+            "7",
+        ),
+        (
+            "/pipe/charge/paired/doubled",
+            &br#"["draft",{"amount":0}]"#[..],
+            &br#"["draft",{"amount":4}]"#[..],
+            "8",
+        ),
+    ] {
+        let (piped, charged) = (
+            DOUBLED.load(Ordering::SeqCst),
+            CHARGED.load(Ordering::SeqCst),
+        );
+        let (problem, body) = problem_of(posted(&client, path, refused).await).await;
+        assert_eq!(problem["detail"], "validation failed", "{path}: {problem}");
+        assert_eq!(problem["errors"], second_out_of_range, "{path}");
+        assert!(!body.contains("draft"), "{path} quotes the scalar: {body}");
+        assert_eq!(DOUBLED.load(Ordering::SeqCst), piped, "{path}'s pipe ran");
+        assert_eq!(
+            CHARGED.load(Ordering::SeqCst),
+            charged,
+            "{path}'s handler ran"
+        );
+        posted(&client, path, kept).await.assert_text(answer).await;
+    }
 }
 
 #[tokio::test]

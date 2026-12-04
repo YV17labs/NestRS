@@ -245,6 +245,71 @@ mod tests {
     }
 
     #[test]
+    #[expect(
+        clippy::needless_borrow,
+        reason = "each probe is called as an expansion calls it, whichever choice resolves"
+    )]
+    fn each_single_value_extractor_answers_for_a_pointer_or_a_tuple_it_carries() {
+        use std::sync::Arc;
+
+        use nest_rs_pipes::__private::{DeclaredRules as _, NoRules as _, ValidateProbe};
+
+        let blank = || Greeting { msg: String::new() };
+        let kept = || Greeting { msg: "hi".into() };
+        let boxed = || vec![kept(), blank()].into_boxed_slice();
+        let paired = || ("draft".to_owned(), blank());
+        let shared = || Arc::new(blank());
+        let second = serde_json::json!({ "1": { "msg": [{ "code": "length" }] } });
+        for (extractor, refused) in [
+            ("Json", (&ValidateProbe(&Json(boxed()))).maybe_validate()),
+            ("Path", (&ValidateProbe(&Path(boxed()))).maybe_validate()),
+            ("Query", (&ValidateProbe(&Query(boxed()))).maybe_validate()),
+            ("Form", (&ValidateProbe(&Form(boxed()))).maybe_validate()),
+            (
+                "Header",
+                (&ValidateProbe(&Header(boxed()))).maybe_validate(),
+            ),
+            ("Json", (&ValidateProbe(&Json(paired()))).maybe_validate()),
+            ("Path", (&ValidateProbe(&Path(paired()))).maybe_validate()),
+            ("Query", (&ValidateProbe(&Query(paired()))).maybe_validate()),
+            ("Form", (&ValidateProbe(&Form(paired()))).maybe_validate()),
+            (
+                "Header",
+                (&ValidateProbe(&Header(paired()))).maybe_validate(),
+            ),
+        ] {
+            let Err(err) = refused else {
+                panic!("{extractor}'s second value must fail the length rule");
+            };
+            assert_eq!(err.details(), Some(&second), "{extractor}");
+        }
+        for (extractor, refused) in [
+            ("Json", (&ValidateProbe(&Json(shared()))).maybe_validate()),
+            ("Path", (&ValidateProbe(&Path(shared()))).maybe_validate()),
+            ("Query", (&ValidateProbe(&Query(shared()))).maybe_validate()),
+            ("Form", (&ValidateProbe(&Form(shared()))).maybe_validate()),
+            (
+                "Header",
+                (&ValidateProbe(&Header(shared()))).maybe_validate(),
+            ),
+        ] {
+            assert!(refused.is_err(), "{extractor}'s shared value must fail");
+        }
+        assert!(
+            (&ValidateProbe(&Json(("draft".to_owned(), kept()))))
+                .maybe_validate()
+                .is_ok(),
+            "a value keeping its rules passes"
+        );
+        assert!(
+            (&ValidateProbe(&Json(Box::new(blank()))))
+                .maybe_validate()
+                .is_ok(),
+            "a box around one value is held to no rule"
+        );
+    }
+
+    #[test]
     fn piped_pipes_the_extracted_value_and_binds_the_output() {
         let Piped(shouted) = piped::<ToUpper, _>(Json("hello".to_owned())).expect("happy path");
         assert_eq!(shouted, "HELLO");

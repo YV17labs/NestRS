@@ -128,8 +128,8 @@ Adapters carry transport mechanics; the service carries intent.
   error naming both types. A queue is drained by one method: a second
   `#[process]` on the same queue fails the boot naming both.
 
-A job whose type declares `validator` rules is held to them once it decodes,
-and the job argument may bind a [pipe](/fundamentals/pipes/): `Piped<P>`
+A job is held to the `validator` rules of every value it carries once it
+decodes ([validation](/fundamentals/pipes/#validation-at-the-edge)), and the job argument may bind a [pipe](/fundamentals/pipes/): `Piped<P>`
 exposes the pipe's input as the wire payload, runs the pipe after
 deserialization, and hands the handler the transformed value. Either
 rejection is a job error that dead-letters at once — the same payload would

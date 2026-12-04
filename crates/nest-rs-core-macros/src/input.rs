@@ -22,8 +22,11 @@ fn refuse_shape(item: &impl quote::ToTokens, shape: &str) -> syn::Error {
              `#[input]` bundles `validator::Validate`, whose derive supports only \
              that shape (`Serialize`, `Deserialize` and `JsonSchema` do not mind). \
              An enum of unit variants takes `#[wire_enum]`; for a tagged union, put \
-             `#[input]` on each variant's payload struct and derive the wire traits \
-             on the enum itself; for a newtype, give the field a name.",
+             `#[input]` on each variant's payload struct, derive the wire traits on \
+             the enum itself and implement `nest_rs::pipes::validator::Validate` on \
+             it, each variant answering its payload's `validate()`, since an edge \
+             runs only the rules an argument's type declares; for a newtype, give \
+             the field a name.",
         ),
     )
 }
@@ -102,5 +105,22 @@ mod tests {
 
         let with_args = expand(quote! { extra }, quote! { struct S {} }).to_string();
         assert!(with_args.contains("takes no arguments"), "{with_args}");
+    }
+
+    #[test]
+    fn the_refusal_tells_a_tagged_union_to_declare_its_own_rules() {
+        let refused = expand(
+            TokenStream2::new(),
+            quote! { enum Command { Create(CreatePost) } },
+        )
+        .to_string();
+        assert!(
+            refused.contains("implement `nest_rs::pipes::validator::Validate` on it"),
+            "the sentence says who validates a tagged union: {refused}"
+        );
+        assert!(
+            refused.contains("an edge runs only the rules an argument's type declares"),
+            "the sentence says why: {refused}"
+        );
     }
 }

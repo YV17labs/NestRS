@@ -8,6 +8,7 @@
 )]
 
 mod ambient;
+mod carried;
 mod context;
 mod document_cost;
 mod duplicate_operation;

@@ -7,9 +7,10 @@
 //! - **[`GlobalPipe`]** — a provider registered once for the whole app, run
 //!   after Guards and before the handler — the
 //!   [`LayerKind::Pipe`](nest_rs_core::LayerKind) slot.
-//! - **Validation** needs neither: every edge validates each argument whose
-//!   type declares `validator` rules, once its guards admitted the caller, and
-//!   answers a refusal as the [`PipeError`] a pipe's would be.
+//! - **Validation** needs neither: every edge holds each argument to the rules
+//!   of every value it carries, through the shapes this crate's private `rules`
+//!   module reaches, once its guards admitted the caller, and answers a refusal
+//!   as the [`PipeError`] a pipe's would be.
 //!
 //! # Registering global pipes
 //!
@@ -28,6 +29,7 @@ mod pipe;
 mod piped;
 mod pipes;
 mod registry;
+mod rules;
 mod validate;
 
 pub use error::PipeError;
@@ -74,5 +76,6 @@ pub mod __private {
     //! may change in any release.
 
     pub use crate::registry::{PipeSpec, pipe, resolve_global_pipes};
-    pub use crate::validate::{DeclaredRules, NoRules, OptionalRules, ValidateProbe};
+    pub use crate::rules::{Declared, Rules, Through, check_each};
+    pub use crate::validate::{DeclaredRules, NoRules, ValidateProbe};
 }

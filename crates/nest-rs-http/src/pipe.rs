@@ -7,20 +7,22 @@
 //!   is no extractor, so a carrier `#[routes]` cannot read by its spelling (one
 //!   behind an alias) is a compile error rather than a route skipping its rules.
 //! - `Json<T>`, `Query<T>`, `Form<T>`, `Path<T>` and `Header<T>` implement
-//!   `validator::Validate` when `T` does, so `#[routes]` validates the value
-//!   they carry with no wrapper.
+//!   `validator::Validate` when `T` does, and answer for a value held to rules
+//!   through an `Option`, a `Result`, a list or a map, so `#[routes]` validates
+//!   the value they carry with no wrapper.
 //!
 //! Both reject through [`pipe_error`]: an RFC-9457 `application/problem+json`
 //! `400` ([`ProblemDetails`]) carrying the [`PipeError`]'s message as `detail`
 //! and any field-level errors as an `errors` extension member.
 
+use nest_rs_pipes::__private::{Rules, Through};
 use nest_rs_pipes::{Pipe, PipeError, Piped, Source};
 use validator::{Validate, ValidationErrors};
 
 use crate::{Form, Header, HttpError, Json, Path, ProblemDetails, Query};
 
-/// Each single-value extractor is a source a pipe reads, and validates as the
-/// value it carries does.
+/// Each single-value extractor is a source a pipe reads, and is held to the
+/// rules of the value it carries.
 macro_rules! carries_one_value {
     ($($extractor:ident),* $(,)?) => {
         $(
@@ -34,6 +36,18 @@ macro_rules! carries_one_value {
             impl<T: Validate> Validate for $extractor<T> {
                 fn validate(&self) -> Result<(), ValidationErrors> {
                     self.0.validate()
+                }
+            }
+
+            // One reach per type (`nest_rs_pipes`' `rules`): over a value that is
+            // `Validate` the impl above answers, this one only over a value reached
+            // through a shape. Widening either bound gives a type two, E0283.
+            impl<T, Reach> Rules<Through<Through<Reach>>> for $extractor<T>
+            where
+                T: Rules<Through<Reach>>,
+            {
+                fn check(&self) -> Result<(), ValidationErrors> {
+                    <T as Rules<Through<Reach>>>::check(&self.0)
                 }
             }
         )*
@@ -71,6 +85,8 @@ where
 
 #[cfg(test)]
 mod tests {
+    use std::collections::BTreeMap;
+
     use http::{StatusCode, header};
     use serde::{Deserialize, Serialize};
 
@@ -160,6 +176,71 @@ mod tests {
         assert!(
             Json(Greeting { msg: "hi".into() }).validate().is_ok(),
             "a value keeping its rules passes"
+        );
+    }
+
+    #[test]
+    #[expect(
+        clippy::needless_borrow,
+        reason = "each probe is called as an expansion calls it, whichever choice resolves"
+    )]
+    fn each_single_value_extractor_answers_for_a_map_an_option_or_a_list_it_carries() {
+        use nest_rs_pipes::__private::{DeclaredRules as _, NoRules as _, ValidateProbe};
+
+        let blank = || Greeting { msg: String::new() };
+        let keyed = || BTreeMap::from([("draft".to_owned(), blank())]);
+        assert!((&ValidateProbe(&Json(keyed()))).maybe_validate().is_err());
+        assert!((&ValidateProbe(&Path(keyed()))).maybe_validate().is_err());
+        assert!((&ValidateProbe(&Query(keyed()))).maybe_validate().is_err());
+        assert!((&ValidateProbe(&Form(keyed()))).maybe_validate().is_err());
+        assert!((&ValidateProbe(&Header(keyed()))).maybe_validate().is_err());
+        assert!(
+            (&ValidateProbe(&Json(Some(blank()))))
+                .maybe_validate()
+                .is_err()
+        );
+        assert!(
+            (&ValidateProbe(&Path(Some(blank()))))
+                .maybe_validate()
+                .is_err()
+        );
+        assert!(
+            (&ValidateProbe(&Query(Some(blank()))))
+                .maybe_validate()
+                .is_err()
+        );
+        assert!(
+            (&ValidateProbe(&Form(Some(blank()))))
+                .maybe_validate()
+                .is_err()
+        );
+        assert!(
+            (&ValidateProbe(&Header(Some(blank()))))
+                .maybe_validate()
+                .is_err()
+        );
+        assert!(
+            (&ValidateProbe(&Json(vec![Some(blank())])))
+                .maybe_validate()
+                .is_err()
+        );
+        assert!(
+            (&ValidateProbe(&Json(None::<Greeting>)))
+                .maybe_validate()
+                .is_ok(),
+            "an absent value holds no rules"
+        );
+        assert!(
+            (&ValidateProbe(&Json(Some(Greeting { msg: "hi".into() }))))
+                .maybe_validate()
+                .is_ok(),
+            "a value keeping its rules passes"
+        );
+        assert!(
+            (&ValidateProbe(&Json(String::new())))
+                .maybe_validate()
+                .is_ok(),
+            "a value declaring no rules is a no-op"
         );
     }
 

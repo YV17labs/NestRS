@@ -36,21 +36,22 @@ runs:
       shell: bash
       env:
         TREE: ${{ inputs.tree }}
-        LINE: ${{ inputs.branch }}
+        BRANCH: ${{ inputs.branch }}
       run: |
         set -euo pipefail
         cd "$TREE"
         tools=
         for tool in just cargo-deny; do
-          # Commas doubled, so `grep -o` sees each token's own: one line may hold two.
+          # Each comma doubled: `grep -o` consumes the comma a token ends on,
+          # which the next token on the line starts on.
           pin=$(sed -nE 's/,/,,/g; /^[[:space:]]*tool:/p' .github/workflows/publish.yml \
             | { grep -oE "[ ,]$tool@[0-9]+(\.[0-9]+){0,2}(,|\$)" || :; } | sed -E 's/.*@//; s/,$//' | sort -u)
-          [[ "$pin" =~ ^[0-9]+(\.[0-9]+){0,2}$ ]] || { echo "::error::publish.yml at the head of $LINE pins no single $tool version: $LINE was not audited"; exit 1; }
+          [[ "$pin" =~ ^[0-9]+(\.[0-9]+){0,2}$ ]] || { echo "::error::publish.yml at the head of $BRANCH pins no single $tool version: $BRANCH was not audited"; exit 1; }
           tools="${tools:+$tools,}$tool@$pin"
         done
         # Every reference is read whole, so a tag beside the commit refuses the line.
         commit=$(sed -nE 's#^[[:space:]]*(-[[:space:]]+)?uses:[[:space:]]+taiki-e/install-action@([^[:space:]]+).*$#\2#p' .github/workflows/publish.yml | sort -u)
-        [[ "$commit" =~ ^[0-9a-f]{40}$ ]] || { echo "::error::publish.yml at the head of $LINE pins no single install-action commit: $LINE was not audited"; exit 1; }
+        [[ "$commit" =~ ^[0-9a-f]{40}$ ]] || { echo "::error::publish.yml at the head of $BRANCH pins no single install-action commit: $BRANCH was not audited"; exit 1; }
         { echo "tools=$tools"; echo "install-action=$commit"; } >> "$GITHUB_OUTPUT"
     # Two commits of install-action need not install into one directory: a tool
     # an earlier call left first on the PATH would judge this line.
@@ -64,8 +65,6 @@ runs:
         for pin in "${pins[@]}"; do
           while bin=$(type -P "${pin%@*}"); do rm -- "$bin"; done
         done
-    # `uses:` takes no expression, so the commit the line pins is checked out and
-    # run from the workspace: the one `./` (.claude/decisions/self-repository-actions.md).
     - name: Check out the line's install-action
       uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       with:
@@ -73,7 +72,10 @@ runs:
         ref: ${{ steps.pins.outputs.install-action }}
         path: .audit-line/install-action
         persist-credentials: false
-    # install-action passes on an empty `tool`: the pin read writes both pins, or fails.
+    # `uses:` takes no expression, so the commit the line pins is checked out
+    # above and run from the workspace: the one `./`
+    # (.claude/decisions/self-repository-actions.md). install-action passes on
+    # an empty `tool`: the pin read writes both pins, or fails.
     - name: Install the line's tools
       uses: ./.audit-line/install-action # zizmor: ignore[self-repository]
       with:
@@ -82,7 +84,7 @@ runs:
       shell: bash
       env:
         TREE: ${{ inputs.tree }}
-        LINE: ${{ inputs.branch }}
+        BRANCH: ${{ inputs.branch }}
       run: |
         cd "$TREE"
-        just audit || { echo "::error::just audit is red at the head of $LINE"; exit 1; }
+        just audit || { echo "::error::just audit is red at the head of $BRANCH"; exit 1; }

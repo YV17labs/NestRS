@@ -2,9 +2,9 @@
 # cargo-deny, on a pull request touching one: refused only for an advisory it
 # brings, and warned of one its base holds. A pull request is this file's one
 # trigger, never a schedule beside it (`audit-lines.yml`, at its `schedule:`):
-# that workflow checks each line whole every week, and `publish.yml` runs the
-# whole check before a release. Not audited: the benchmarks' trees
-# (.claude/decisions/ci-on-change.md) and the npm trees
+# that workflow checks the default branch and the published line whole every
+# week, and `publish.yml` runs the whole check before a release. Not audited:
+# the benchmarks' trees (.claude/decisions/ci-on-change.md) and the npm trees
 # (.claude/decisions/npm-lockfile-advisories.md).
 
 name: Audit

@@ -60,16 +60,16 @@ jobs:
             | sed -nE 's#^[0-9a-f]+[[:space:]]+refs/heads/release/(0|[1-9][0-9]*)\.x$#\1#p' \
             | sort -n | tail -n 1)
           [ -n "$major" ] || { echo "::error::origin holds no release/<major>.x branch: no published line was audited"; exit 1; }
-          line="release/$major.x"
-          git fetch --no-tags --depth=1 origin "refs/heads/$line"
+          branch="release/$major.x"
+          git fetch --no-tags --depth=1 origin "refs/heads/$branch"
           git worktree add --detach "$RUNNER_TEMP/line" FETCH_HEAD
-          { echo "ref=$line"; echo "tree=$RUNNER_TEMP/line"; } >> "$GITHUB_OUTPUT"
+          { echo "branch=$branch"; echo "tree=$RUNNER_TEMP/line"; } >> "$GITHUB_OUTPUT"
       - name: Audit the published line
         if: ${{ !cancelled() && steps.line.outcome == 'success' }}
         uses: $/.github/actions/audit-line
         with:
           tree: ${{ steps.line.outputs.tree }}
-          branch: ${{ steps.line.outputs.ref }}
+          branch: ${{ steps.line.outputs.branch }}
 
   # A job of its own: the one write permission sits where no action and no
   # tree's recipe runs, and it outlives a job that timed out.

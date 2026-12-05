@@ -12,11 +12,13 @@ _default:
 fmt:
     cargo fmt --all
 
-# Formatting, the workflows' hardening, clippy, each capability alone, the dependency policy, and the licence every published crate carries
+# Formatting, the workflows' hardening, clippy, each capability alone, the dependency policy, the licence every published crate carries, and the line every crate README links nestrs.dev under
 lint:
     cargo fmt --all --check
     cargo deny check bans licenses sources
     cargo metadata --no-deps --format-version 1 | jq -r '.packages[] | select(.publish != []) | .manifest_path' | while read -r manifest; do test -f "${manifest%/Cargo.toml}/LICENSE" || { echo "${manifest%/Cargo.toml} carries no LICENSE"; exit 1; }; done
+    major=$(cargo metadata --no-deps --format-version 1 | jq -r '.packages[] | select(.name == "nest-rs") | .version | split(".")[0]'); stray=$(grep -noE 'nestrs\.dev/[^) ]+' crates/*/README.md | grep -vE ":nestrs\.dev/${major}\.x/" || true); test -z "$stray" || { echo "$stray"; echo "a crate's README links nestrs.dev outside /${major}.x/, the line Cargo.toml's version belongs to: crates.io shows the file as written"; exit 1; }
+    grep -qE 'nestrs\.dev/[0-9]+\.x/' crates/nest-rs/README.md || { echo "crates/nest-rs/README.md links no page of nestrs.dev under a line's name: the scan stopped matching"; exit 1; }
     actionlint
     zizmor --offline --quiet .github
     cargo clippy --workspace --all-targets --all-features --keep-going -- -D warnings

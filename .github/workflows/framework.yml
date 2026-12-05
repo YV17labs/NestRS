@@ -10,10 +10,12 @@ on:
       - '!bench/**'
       - '!**.md'
       # Read by a build or a test all the same: a file under a crate's `src/`
-      # (the CLI compiles its rules template in), the pages whose ACL rules
+      # (the CLI compiles its rules template in), a crate's README, whose
+      # links `just lint` reads, the pages whose ACL rules
       # nest-rs-redis's e2e runs as printed, and the tutorial pages
       # nest-rs-cli's e2e replays.
       - 'crates/**/src/**'
+      - 'crates/*/README.md'
       - 'docs/src/content/docs/queue/delivery.mdx'
       - 'docs/src/content/docs/rate-limiting/index.mdx'
       - 'docs/src/content/docs/schedule/once.mdx'

@@ -67,7 +67,9 @@ jobs:
           rustup toolchain install --profile minimal
           tools=
           for tool in just cargo-deny; do
-            pin=$(sed -nE "s/^[[:space:]]*tool:.*[ ,]$tool@([0-9]+(\.[0-9]+){0,2})(,.*)?\$/\1/p" .github/workflows/publish.yml | sort -u)
+            # Commas doubled, so `grep -o` sees each token's own: one line may hold two.
+            pin=$(sed -nE 's/,/,,/g; /^[[:space:]]*tool:/p' .github/workflows/publish.yml \
+              | { grep -oE "[ ,]$tool@[0-9]+(\.[0-9]+){0,2}(,|\$)" || :; } | sed -E 's/.*@//; s/,$//' | sort -u)
             [[ "$pin" =~ ^[0-9]+(\.[0-9]+){0,2}$ ]] || { echo "::error::publish.yml at the head of $line pins no single $tool version: no published line was audited"; exit 1; }
             tools="${tools:+$tools,}$tool@$pin"
           done

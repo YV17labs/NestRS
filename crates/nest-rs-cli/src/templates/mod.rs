@@ -43,8 +43,9 @@ pub(crate) fn sources() -> Vec<(String, String)> {
 /// editor's swap file, a merge's backup), and `architecture.md` reaches every
 /// scaffold's `AGENTS.md`. What it would not read is refused: a `path`
 /// attribute, or a module declared anywhere but the index's top level, names a
-/// file the build reads; any other item of the index outside `#[cfg(test)]` is
-/// text the build holds, where a template is a module's.
+/// file the build reads; any other item of the index but a `fn` or an inline
+/// `mod` under `#[cfg(test)]` is text the build holds, where a template is a
+/// module's.
 #[cfg(test)]
 fn sources_in(dir: &std::path::Path) -> Vec<(String, String)> {
     let read = |name: &str| {

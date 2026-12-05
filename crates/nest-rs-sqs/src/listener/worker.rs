@@ -143,6 +143,8 @@ impl<L: SqsListener, I: Instance> Transport for SqsListenerWorker<L, I> {
         Ok(())
     }
 
+    /// The drain window lets messages in hand finish; the settle is for the
+    /// client letting go of what it opened.
     fn stop_bound(&self) -> Duration {
         self.shutdown_timeout + SHUTDOWN_SETTLE_TIMEOUT
     }

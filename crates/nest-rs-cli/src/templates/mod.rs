@@ -326,4 +326,67 @@ mod tests {
             "names {named:?}, which `nestrs docs` prints:\n{docs}"
         );
     }
+
+    /// The words `text` hands to `` `nestrs docs <word>` ``, the placeholder
+    /// `<page>` aside.
+    fn pages_sent_to(text: &str) -> Vec<&str> {
+        text.split("`nestrs docs ")
+            .skip(1)
+            .filter_map(|rest| rest.split_once('`').map(|(word, _)| word))
+            .filter(|word| *word != "<page>")
+            .collect()
+    }
+
+    /// A scaffolded file is read at the release the project builds, at its
+    /// minor; the site serves one line per major at its latest minor, so a
+    /// template names a page by the command, and by a slug it prints directly.
+    #[test]
+    fn a_template_names_a_page_by_nestrs_docs_never_by_a_url_of_the_site() {
+        let site = env!("CARGO_PKG_HOMEPAGE").trim_end_matches('/');
+        let host = site.split_once("://").map_or(site, |(_, host)| host);
+        // Finding nothing reads exactly like finding nothing wrong.
+        assert_eq!(
+            pages_sent_to("`nestrs docs`, `nestrs docs <page>`, `nestrs docs cli`"),
+            ["cli"]
+        );
+
+        let link = format!("{host}/");
+        let scanned = sources();
+        let linked: Vec<String> = scanned
+            .iter()
+            .flat_map(|(file, src)| {
+                src.lines()
+                    .enumerate()
+                    .filter(|(_, line)| line.contains(&link))
+                    .map(move |(at, _)| format!("{file}: {}", at + 1))
+            })
+            .collect();
+        assert!(
+            linked.is_empty(),
+            "these template lines link the site rather than name `nestrs docs`:\n{}",
+            linked.join("\n"),
+        );
+
+        let slugs: Vec<String> = crate::docs::pages()
+            .into_iter()
+            .map(|page| page.slug)
+            .collect();
+        let sent: Vec<&str> = scanned
+            .iter()
+            .flat_map(|(_, src)| pages_sent_to(src))
+            .collect();
+        assert!(
+            sent.len() >= 2,
+            "the templates send {sent:?} to `nestrs docs`: the scan stopped matching",
+        );
+        let unheld: Vec<&str> = sent
+            .iter()
+            .copied()
+            .filter(|word| !slugs.iter().any(|slug| slug == word))
+            .collect();
+        assert!(
+            unheld.is_empty(),
+            "the templates send {unheld:?} to `nestrs docs`, a slug no page holds",
+        );
+    }
 }

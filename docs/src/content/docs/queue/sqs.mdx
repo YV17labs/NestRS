@@ -76,7 +76,7 @@ Two deployments sharing an AWS account and region — a staging and a
 production stage — would share `audio` too. `<PREFIX>_SQS__QUEUE_PREFIX=staging-`
 makes the client ask SQS for `staging-audio` and `staging-audio-dlq`: every
 queue it reaches — a push's, a worker's and its dead-letter queue, one it
-creates, the health probe's, an [SQS listener's](/queue/sqs-listener/) — while
+creates, the health probe's, an SQS listener's — while
 the code keeps `#[queue(name = "audio")]`. The logs keep the name the code
 says: a `queue` field, a job's span and the health indicator carry `audio`,
 the same in every stage, and only what asks an operator to act on SQS names

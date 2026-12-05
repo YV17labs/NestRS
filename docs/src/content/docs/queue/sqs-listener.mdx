@@ -67,7 +67,10 @@ attaches one transport per listener.
   the message on the queue.
 - **One line.** Each message files a `queue.message` operation line (`queue`,
   `host`, `message_id`, `receive_count`) in a trace of its own; a failure is
-  said once at `error` with its whole chain. No line quotes the body.
+  said once at `error` with its whole chain. No line quotes the body. Its
+  duration is recorded in `messaging.process.duration`, the histogram a queue
+  job's is, keyed by `messaging.system` (`sqs`) and the queue
+  ([Metrics](/opentelemetry/metrics/)).
 - **`ForeignMessage`**: `body()`, `json::<T>()` — a failure names the type and
   where, never the value — `message_id()`, `receive_count()` (SQS's
   `ApproximateReceiveCount`), `attribute(name)` and `attributes()`.

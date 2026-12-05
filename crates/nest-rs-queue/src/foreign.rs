@@ -240,6 +240,36 @@ mod tests {
         assert_eq!(line.field("outcome").as_deref(), Some(operation_log::ERROR));
     }
 
+    /// Every field the process duration is keyed by is one a message's span
+    /// fills, failed or not: one it never filled would key every duration
+    /// without it.
+    #[tokio::test]
+    async fn every_field_a_messages_duration_is_keyed_by_is_one_its_span_fills() {
+        let logs = LogCapture::install();
+        handle(delivery(), scope(), None, Duration::from_secs(5), async {
+            Ok(())
+        })
+        .await;
+        handle(delivery(), scope(), None, Duration::from_secs(5), async {
+            Err(anyhow::anyhow!("refused"))
+        })
+        .await;
+        let spans: Vec<_> = logs
+            .spans()
+            .into_iter()
+            .filter(|span| span.target == TARGET && span.name == unit::MESSAGE.name())
+            .collect();
+        assert_eq!(spans.len(), 2);
+        for span in spans {
+            assert_eq!(
+                span.duration_keys_left_empty(&unit::MESSAGE),
+                Some(vec![]),
+                "{:?}",
+                span.fields,
+            );
+        }
+    }
+
     #[tokio::test]
     async fn a_panic_and_a_timeout_fail_the_message() {
         let _logs = LogCapture::install();

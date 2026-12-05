@@ -39,6 +39,7 @@ retry and a dead letter are each more than one call.
 QUEUE`, `async fn handle(&self, ForeignMessage) -> anyhow::Result<()>`) reads
 one SQS queue another system writes to — S3's event notifications, a
 partner's commands. Each message runs as one `queue.message` unit of work,
+its duration in the `messaging.process.duration` a job's is,
 committed and the message deleted on `Ok`, rolled back and left to SQS's
 redelivery on `Err`, a panic or the timeout: the queue's own redrive policy
 bounds the retries. Its lease is renewed while it runs, each listener handles

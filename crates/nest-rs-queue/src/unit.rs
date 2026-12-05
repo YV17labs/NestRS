@@ -10,7 +10,7 @@ pub const JOB: Unit = nest_rs_core::unit!(
     "queue.job",
     target: crate::TARGET,
     kind: Consumer,
-    duration: JOB_DURATION,
+    duration: PROCESS_DURATION,
 );
 
 /// One foreign message — one no push sealed — handled by a backend's
@@ -19,11 +19,14 @@ pub const MESSAGE: Unit = nest_rs_core::unit!(
     "queue.message",
     target: crate::TARGET,
     kind: Consumer,
+    duration: PROCESS_DURATION,
 );
 
 /// The messaging conventions' processing duration, keyed by the backend and
-/// the queue a processor declares.
-const JOB_DURATION: DurationHistogram = DurationHistogram::new(
+/// the queue a processor declares or a listener reads: a job's and a foreign
+/// message's units share the one instrument, as the conventions name one
+/// `process` histogram whatever the message.
+const PROCESS_DURATION: DurationHistogram = DurationHistogram::new(
     "messaging.process.duration",
     "Duration of processing operation.",
     REQUEST_BOUNDARIES,
@@ -44,5 +47,11 @@ mod tests {
     fn the_unit_names_its_edge() {
         assert_eq!(JOB.edge(), Some(Edge::Queue));
         assert_eq!(MESSAGE.edge(), Some(Edge::Queue));
+    }
+
+    #[test]
+    fn a_foreign_message_records_the_process_duration_a_job_does() {
+        assert_eq!(MESSAGE.duration(), Some(&PROCESS_DURATION));
+        assert_eq!(MESSAGE.duration(), JOB.duration());
     }
 }

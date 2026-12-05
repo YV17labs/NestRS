@@ -438,6 +438,76 @@ impl<E: EntityTrait> Repo<E> {
         ))
     }
 
+    /// [`insert_unscoped`](Self::insert_unscoped), or — when a live row already
+    /// holds the row's values of the unique `key` — that row overwritten with
+    /// every column `active` sets but `key` and the primary key, in one
+    /// statement: `INSERT … ON CONFLICT (key) DO UPDATE SET … RETURNING`. The
+    /// row as it stands after the statement is returned, inserted or updated.
+    ///
+    /// Bar: [`insert_unscoped`](Self::insert_unscoped)'s — principal-less system
+    /// work — where the row is a projection keyed by a natural key that a
+    /// redelivered message or a re-imported file writes again (an event
+    /// normalized twice, a ledger line imported twice), so the second write
+    /// must land on the first row instead of failing or duplicating it.
+    ///
+    /// The key needs a unique index over exactly its columns (on an entity
+    /// declared `soft_delete`, one over its live rows is inferred too); a key
+    /// column the row leaves unset is refused before anything is sent. Column
+    /// defaults fill only the insert: a conflicting row keeps its primary key.
+    pub async fn upsert_unscoped<const N: usize>(
+        mut active: E::ActiveModel,
+        key: [E::Column; N],
+    ) -> Result<E::Model, RepoError>
+    where
+        E::ActiveModel: ActiveModelBehavior + Send,
+        E::Model: IntoActiveModel<E::ActiveModel>,
+    {
+        const { assert!(N > 0, "an upsert names the unique key it may meet") };
+        let conn = Self::conn()?;
+        fill_column_defaults::<E>(&mut active);
+        holding_key_of::<E>(&active, key)?;
+        let active = E::ActiveModel::before_save(active, &conn, true).await?;
+        contained_values(&active)?;
+        holding_key_of::<E>(&active, key)?;
+        let model = overwriting_conflicts_on::<E>(active, key)
+            .exec_with_returning(&conn)
+            .await?;
+        tracing::trace!(target: crate::target::ORM, entity = E::default().table_name(), "upsert unscoped");
+        Ok(E::ActiveModel::after_save(model, &conn, true).await?)
+    }
+
+    /// Set `patch`'s columns on every row matching `condition` that the caller
+    /// may [`Update`](Action::Update), in one `UPDATE`; answers how many rows
+    /// it touched. The scope is ANDed exactly as [`update`](Self::update) ANDs
+    /// it, and `condition` is held to [`RepoSelect::filter`]'s containment.
+    ///
+    /// No row is loaded, so no [`ActiveModelBehavior`] hook runs: a column a
+    /// hook would stamp (`updated_at`) is set in `patch` or by the database.
+    /// A caller no row could pass for touches nothing and answers `0`.
+    pub async fn update_many(
+        patch: E::ActiveModel,
+        condition: impl sea_orm::sea_query::IntoCondition,
+    ) -> Result<u64, RepoError>
+    where
+        E::ActiveModel: ActiveModelTrait<Entity = E> + Send,
+    {
+        let conn = Self::conn()?;
+        if barred_from_class::<E>(Action::Update) {
+            return Ok(0);
+        }
+        let scope = write_scope(Action::Update, &patch)?;
+        contained_values(&patch)?;
+        let operand = crate::contained::contained(condition.into_condition())
+            .map_err(crate::contained::refused::<E>)?;
+        let mut update = E::update_many().set(patch).filter(scope);
+        if let Some(operand) = operand {
+            update = update.filter(operand);
+        }
+        let touched = update.exec(&conn).await?.rows_affected;
+        tracing::trace!(target: crate::target::ORM, entity = E::default().table_name(), touched, "update many");
+        Ok(touched)
+    }
+
     /// Update a row, gated by `condition_for(Update)` ANDed with the primary
     /// key: a row outside the caller's scope, or soft-deleted, is never touched
     /// and surfaces as [`RepoError::NotFound`], so a caller cannot mutate by
@@ -560,6 +630,32 @@ fn absorbing_conflicts_on<E: EntityTrait>(
 ) -> Insert<E::ActiveModel> {
     let mut on_conflict = OnConflict::columns(key);
     on_conflict.do_nothing();
+    if let Some(tombstone) = tombstone_column::<E>() {
+        on_conflict.target_and_where(Expr::col(tombstone).is_null());
+    }
+    E::insert(active).on_conflict(on_conflict)
+}
+
+/// `active`'s insert, overwriting on a conflict over `key` every column it sets
+/// but `key` and the primary key — `key` itself when it sets nothing else, so
+/// `RETURNING` still answers the row.
+fn overwriting_conflicts_on<E: EntityTrait>(
+    active: E::ActiveModel,
+    key: impl IntoIterator<Item = E::Column> + Clone,
+) -> Insert<E::ActiveModel> {
+    let held: Vec<E::Column> = key.clone().into_iter().collect();
+    let primary: Vec<E::Column> = E::PrimaryKey::iter().map(PrimaryKeyToColumn::into_column).collect();
+    let is = |a: &E::Column, b: &E::Column| a.as_str() == b.as_str();
+    let mut overwritten: Vec<E::Column> = E::Column::iter()
+        .filter(|column| active.get(*column).is_set())
+        .filter(|column| !held.iter().any(|k| is(k, column)))
+        .filter(|column| !primary.iter().any(|p| is(p, column)))
+        .collect();
+    if overwritten.is_empty() {
+        overwritten.clone_from(&held);
+    }
+    let mut on_conflict = OnConflict::columns(key);
+    on_conflict.update_columns(overwritten);
     if let Some(tombstone) = tombstone_column::<E>() {
         on_conflict.target_and_where(Expr::col(tombstone).is_null());
     }

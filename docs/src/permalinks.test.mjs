@@ -10,11 +10,11 @@ const LATEST = { line: '7.x', latest: '7.x', names: ['7.x', 'main'] };
 const MAIN = { line: 'main', latest: '7.x', names: ['7.x', 'main'] };
 const OLDER = { line: '7.x', latest: '8.x', names: ['7.x', '8.x', 'main'] };
 
-test("a page's route is its file's path, an index its folder's, and the error page has none", () => {
+test("a page's route is its file's path, an index its folder's, and a partial and the error page have none", () => {
   const dir = mkdtempSync(join(tmpdir(), 'nestrs-permalinks-'));
   try {
     mkdirSync(join(dir, 'b'));
-    for (const file of ['index.mdx', 'a.mdx', '404.md', 'b/index.mdx', 'b/c.md', 'b/reindex.mdx', 'b/note.txt']) {
+    for (const file of ['index.mdx', 'a.mdx', '404.md', '_note.md', 'b/index.mdx', 'b/c.md', 'b/reindex.mdx', 'b/_shared.mdx', 'b/note.txt']) {
       writeFileSync(join(dir, file), '');
     }
     assert.deepEqual(routesIn(dir), ['/', '/a/', '/b/', '/b/c/', '/b/reindex/']);

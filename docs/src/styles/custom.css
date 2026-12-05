@@ -36,6 +36,10 @@
   --sl-nav-height: 3.8125rem; /* 61px — the design's sticky bar */
   --sl-sidebar-width: 16.5rem; /* 264px */
   --sl-content-width: 47rem;
+
+  /* `currentColor` is read where a chip uses the token, so its fill is a wash
+     of its own ink on any ground: a fixed tone hides it under inverted ink. */
+  --sl-color-bg-inline-code: color-mix(in srgb, currentColor 7%, transparent);
 }
 
 /* Dark — the design's own palette, verbatim. */
@@ -65,7 +69,6 @@
   --sl-color-bg: var(--rs-bg);
   --sl-color-bg-nav: color-mix(in srgb, var(--rs-bg) 85%, transparent);
   --sl-color-bg-sidebar: var(--rs-bg);
-  --sl-color-bg-inline-code: var(--rs-inline);
 
   --sl-color-hairline: var(--rs-hairline);
   --sl-color-hairline-light: var(--rs-hairline-strong);
@@ -122,7 +125,6 @@
   --sl-color-bg: var(--rs-bg);
   --sl-color-bg-nav: color-mix(in srgb, var(--rs-bg) 85%, transparent);
   --sl-color-bg-sidebar: var(--rs-bg);
-  --sl-color-bg-inline-code: var(--rs-inline);
 
   --nestrs-card-bg: var(--rs-card);
   --nestrs-card-border: var(--rs-hairline);
@@ -784,7 +786,7 @@ pre {
   font-size: 0.875em;
   padding: 0.15em 0.4em;
   border-radius: 5px;
-  background: var(--rs-inline);
+  background: var(--sl-color-bg-inline-code);
 }
 
 /* A prose link is the text's ink, underlined in it, and the accent under the

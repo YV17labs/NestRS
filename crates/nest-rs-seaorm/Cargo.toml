@@ -168,6 +168,11 @@ nest-rs-mcp = { path = "../nest-rs-mcp" }
 # The `worker` e2e runs a `#[processor]` attempt over the binding, where the
 # job's timeout meets its commit.
 nest-rs-queue = { path = "../nest-rs-queue" }
+# The `sqs` e2e runs an SQS listener over the binding, each message's unit of
+# work committed or rolled back with its handler's answer; the SDK's client
+# sends and reads the suite's queue.
+nest-rs-sqs = { path = "../nest-rs-sqs", features = ["listener"] }
+aws-sdk-sqs.workspace = true
 # The `resilience` e2e runs a policy's attempts over the binding, each in a
 # savepoint of its unit's transaction.
 nest-rs-resilience = { path = "../nest-rs-resilience" }

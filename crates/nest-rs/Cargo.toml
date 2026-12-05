@@ -52,7 +52,8 @@ default = ["http", "config"]
 # under `full` and does not find it is meeting a decision, not a hole.
 full = [
     "http", "config", "database", "seaorm", "graphql", "ws", "mcp", "queue",
-    "redis", "redis-queue", "redis-throttler", "redis-schedule",
+    "redis", "redis-queue", "redis-throttler", "redis-schedule", "sqs", "sqs-queue",
+    "sqs-listener",
     "schedule", "events", "authn", "authz",
     "oauth-client", "oauth-server", "oauth-resource", "social", "opentelemetry",
     "openapi", "health", "throttler", "server-timing", "guards", "pipes",
@@ -169,6 +170,13 @@ redis-throttler = ["redis", "throttler", "nest-rs-redis/throttler"]
 # The occurrence lock a `replicas = "one"` job claims through
 # (`RedisScheduleModule`).
 redis-schedule = ["redis", "schedule", "nest-rs-redis/schedule"]
+# The one SQS client (`SqsModule`, `SqsClient`) and nothing else.
+sqs = ["dep:nest-rs-sqs"]
+# `sqs-<port>`, as `redis-<port>`: the job queue on SQS (`SqsQueueModule`).
+sqs-queue = ["sqs", "queue", "nest-rs-sqs/queue"]
+# A listener for foreign messages on an SQS queue — an S3 event notification,
+# another system's command (`SqsListenerModule`).
+sqs-listener = ["sqs", "nest-rs-sqs/listener"]
 # A scheduled method's `TransactionPolicy` is the database port's, a crate
 # `nest-rs-schedule` links already.
 schedule = ["dep:nest-rs-schedule", "database"]
@@ -221,7 +229,7 @@ reqwest = [
 resilience = ["dep:nest-rs-resilience"]
 openapi = ["dep:nest-rs-openapi", "http"]
 # A resource the framework opens ships its indicator in its own crate, behind
-# a `health` feature forwarded weakly here: beside `seaorm`, `redis` or
+# a `health` feature forwarded weakly here: beside `seaorm`, `redis`, `sqs` or
 # `storage`, the module opening the resource attaches it, so `HealthModule`
 # checks every resource the app opened; without `health`, none compiles.
 health = [
@@ -230,6 +238,7 @@ health = [
     "nest-rs-seaorm?/health",
     "nest-rs-redis?/health",
     "nest-rs-storage?/health",
+    "nest-rs-sqs?/health",
 ]
 # HTTP only: `ThrottlerGuard` checks every edge through one `check`, and
 # declares it once for every view, so no edge's feature reaches it.
@@ -262,6 +271,7 @@ nest-rs-ws = { workspace = true, optional = true }
 nest-rs-mcp = { workspace = true, optional = true }
 nest-rs-queue = { workspace = true, optional = true }
 nest-rs-redis = { workspace = true, optional = true }
+nest-rs-sqs = { workspace = true, optional = true }
 nest-rs-schedule = { workspace = true, optional = true }
 nest-rs-events = { workspace = true, optional = true }
 nest-rs-authn = { workspace = true, optional = true }

@@ -1,0 +1,152 @@
+---
+title: SQS listeners
+description: "Consume messages no queue port sealed — Amazon S3 event notifications, another system's commands — from an SQS queue, each in a unit of work of its own, deleted once handled."
+sidebar:
+  order: 4.2
+---
+
+The [queue port](/queue/sqs/) reads only what its own `Jobs` pushed: a sealed
+envelope. A queue another system writes to — S3 notifying a bucket's uploads,
+a partner posting commands — carries the sender's own text. An
+`SqsListener` reads such a queue: one provider per queue, its body handed over
+as written.
+
+```toml title="Cargo.toml"
+nest-rs = { version = "…", features = ["sqs-listener", "seaorm"] }
+```
+
+```rust title="crates/features/src/ledger/sqs/listener.rs"
+use std::sync::Arc;
+
+use nest_rs::core::injectable;
+use nest_rs::sqs::{ForeignMessage, S3EventNotification, SqsListener};
+
+use crate::ledger::LedgerService;
+
+#[injectable]
+pub struct LedgerUploadsListener {
+    #[inject]
+    ledger: Arc<LedgerService>,
+}
+
+impl SqsListener for LedgerUploadsListener {
+    const QUEUE: &'static str = "ledger-uploads";
+
+    async fn handle(&self, message: ForeignMessage) -> anyhow::Result<()> {
+        let S3EventNotification::Records(records) = S3EventNotification::parse(&message)? else {
+            return Ok(()); // S3's `s3:TestEvent`: answered, so deleted
+        };
+        for record in records {
+            self.ledger.import(&record.bucket, &record.key).await?;
+        }
+        Ok(())
+    }
+}
+```
+
+```rust title="crates/features/src/ledger/sqs/module.rs"
+use nest_rs::core::module;
+use nest_rs::sqs::SqsListenerModule;
+
+#[module(
+    providers = [LedgerUploadsListener],
+    imports = [LedgerModule, SqsListenerModule<LedgerUploadsListener>],
+)]
+pub struct LedgerSqsModule;
+```
+
+The worker app imports `LedgerSqsModule` beside its data driver
+(`SeaOrmDatabaseModule`); `SqsListenerModule<L>` brings the SQS client and
+attaches one transport per listener.
+
+## What a message gets
+
+- **One unit of work.** The handler runs in a transaction of its own, opened
+  on its first `Repo` call and committed when it answers `Ok`; then the
+  message is deleted. `Err`, a panic or the timeout rolls it back and leaves
+  the message on the queue.
+- **One line.** Each message files a `queue.message` operation line (`queue`,
+  `host`, `message_id`, `receive_count`) in a trace of its own; a failure is
+  said once at `error` with its whole chain. No line quotes the body, and
+  the AWS SDK's own events, which quote every body at `trace`, are
+  [clamped](/queue/sqs/#configuration) until a directive names them. Its
+  duration is recorded in `messaging.process.duration`, the histogram a queue
+  job's is, keyed by `messaging.system` (`sqs`) and the queue
+  ([Metrics](/opentelemetry/metrics/)).
+- **`ForeignMessage`**: `body()`, `json::<T>()` — a failure names the type and
+  where, never the value — `message_id()`, `receive_count()` (SQS's
+  `ApproximateReceiveCount`), `attribute(name)` and `attributes()`.
+- **`S3EventNotification::parse`** reads S3's notification, sent straight to
+  the queue or fanned out by SNS — whose subscription, without raw message
+  delivery, wraps it in an envelope (`"Type": "Notification"`, the
+  notification in `Message`) that `parse` opens: each record's `event_name`, `bucket`, `key` (URL-decoded: `+` is
+  a space, `%XX` its byte), `size`, `e_tag`, `version_id` and `sequencer`, or
+  `Test` for the `s3:TestEvent` S3 sends when the notification is set up. A
+  body holding neither, or an SNS message other than a notification (a
+  subscription's confirmation), is refused, so the handler's `?` leaves it to
+  the redrive policy rather than deleting it unread. The envelope's signature
+  is not checked: the queue's access policy, which let SNS write, decides who
+  sends, as for every message on the queue.
+
+## Retries are the queue's redrive policy
+
+Unlike the queue port, which counts a job's attempts and dead-letters it with
+its reason, **a listener counts nothing**: a failed message becomes visible
+again once its lease lapses and is delivered again, until SQS moves it to the
+dead-letter queue the queue's **redrive policy** names past its
+`maxReceiveCount`. Give every listened queue one; without it a failing message
+is retried until its retention period ends. Delivery is at least once, so a
+handler is idempotent — S3's `sequencer` orders events on one key.
+
+## Leases, concurrency and shutdown
+
+A message is received under a visibility timeout, the lease, renewed every
+third of it while its handler runs; a renewal SQS refuses — the message was
+received again — cuts the handler and rolls it back. Each listener handles up
+to `CONCURRENCY` messages at once per replica, long-polling for as many as it
+has room for. On shutdown it stops receiving, lets running handlers finish
+within the window, then cuts the rest and makes their messages visible again
+at once.
+
+| Variable | Default | |
+|---|---|---|
+| `<PREFIX>_SQS__LISTENER__LEASE_SECS` | `30` | The visibility timeout a message is received under and renewed to, 1 s to 12 h. |
+| `<PREFIX>_SQS__LISTENER__CONCURRENCY` | `10` | Messages each listener handles at once on one replica, 1 to 1024. |
+| `<PREFIX>_SQS__LISTENER__TIMEOUT_SECS` | `600` | How long a handler runs before it is cut and rolled back. |
+| `<PREFIX>_SQS__LISTENER__SHUTDOWN_TIMEOUT_SECS` | `20` | How long a stopping listener lets running handlers finish. |
+
+The settings are every listener's on one client; `SqsListenersModule::for_root`
+pins them in code. A listener that needs its own concurrency, lease or
+timeout declares it, and keeps the instance's for what it leaves out:
+
+```rust title="crates/features/src/ledger/sqs/listener.rs (abridged)"
+impl SqsListener for LedgerUploadsListener {
+    const QUEUE: &'static str = "ledger-uploads";
+    const CONCURRENCY: Option<usize> = Some(2);
+    const LEASE: Option<Duration> = Some(Duration::from_secs(120));
+    const TIMEOUT: Option<Duration> = Some(Duration::from_secs(30 * 60));
+    // …
+}
+```
+
+Each is held to the range of its variable — a lease in whole seconds — and a
+value outside it fails the boot naming the constant (`LedgerUploadsListener::LEASE`).
+The shutdown window stays the instance's: the replica drains every listener
+within one. The client is the [SQS client](/queue/sqs/#configuration),
+`<PREFIX>_SQS__*`. A lease too short for its renewal to land within the call
+budget fails the boot naming both variables.
+
+## The queue is the deployment's
+
+The listener creates no queue: a boot reaching a listener whose queue does
+not exist fails naming the queue and the listener. Under
+[`<PREFIX>_SQS__QUEUE_PREFIX`](/queue/sqs/#queues-are-the-deployments), the
+queue SQS is asked for is the prefixed name (`staging-ledger-uploads`), which
+that error names, while `QUEUE` and the listener's lines keep the bare one. The queue's redrive policy,
+its access policy (S3 must be allowed to `sqs:SendMessage`) and its
+encryption are the deployment's.
+
+## What it does not do
+
+- **No interceptors or exception filters** run around a handler, and no actor
+  or tenant crosses with the message: its unit is system work.

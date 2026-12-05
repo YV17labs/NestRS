@@ -11,7 +11,8 @@ use crate::{Capabilities, QueueError, QueueName, TARGET};
 /// The remedy the boot names when two queue backends bind the queue port, or
 /// none binds the [`Jobs`](crate::Jobs) a provider injects.
 pub const BACKEND_REMEDY: &str = "Import exactly one queue backend's binding — \
-     `nest_rs::redis::RedisQueueModule` binds the queue port over Redis.";
+     `nest_rs::redis::RedisQueueModule` binds the queue port over Redis, \
+     `nest_rs::sqs::SqsQueueModule` over Amazon SQS.";
 
 nest_rs_core::inventory::submit! {
     nest_rs_core::DependencyRemedy::new(

@@ -1,10 +1,10 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { permalinkOnEveryRoute, permalinksOf, routesIn, unlinkedOf } from './permalinks.mjs';
+import { llmsFilesOf, permalinkOnEveryLlmsFile, permalinkOnEveryRoute, permalinksOf, routesIn, unlinkedOf } from './permalinks.mjs';
 
 const LATEST = { line: '7.x', latest: '7.x', names: ['7.x', 'main'] };
 const MAIN = { line: 'main', latest: '7.x', names: ['7.x', 'main'] };
@@ -62,6 +62,36 @@ test("the latest release's build stops on a route with no permalink, naming the 
     assert.doesNotThrow(done(null));
     writeFileSync(join(dir, '7.x', 'a', 'index.html'), '');
     assert.doesNotThrow(done(LATEST));
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("the latest release's llms.txt family is what its build wrote for an agent, and no other build has one", () => {
+  const files = ['index.html', 'llms.txt', 'llms-full.txt', 'llms-small.txt', '_llms-txt/guides.txt', 'robots.txt', 'a/llms.txt', '7.x/llms.txt', '7.x/index.html'];
+  assert.deepEqual(llmsFilesOf(LATEST, files), ['_llms-txt/guides.txt', 'llms-full.txt', 'llms-small.txt', 'llms.txt']);
+  for (const lines of [MAIN, OLDER, null]) {
+    assert.deepEqual(llmsFilesOf(lines, files), []);
+  }
+});
+
+test("the latest release's build writes its llms.txt family under its line's name, the same bytes, and no other build writes any", () => {
+  const dir = mkdtempSync(join(tmpdir(), 'nestrs-permalinks-'));
+  try {
+    mkdirSync(join(dir, '_llms-txt'));
+    for (const [file, text] of [['llms.txt', 'index'], ['llms-full.txt', 'full'], ['_llms-txt/guides.txt', 'guides'], ['robots.txt', 'robots']]) {
+      writeFileSync(join(dir, file), text);
+    }
+    const done = (lines) => permalinkOnEveryLlmsFile(lines).hooks['astro:build:done']({ dir: pathToFileURL(dir + '/') });
+    for (const lines of [MAIN, null]) {
+      done(lines);
+      assert.equal(existsSync(join(dir, '7.x')), false);
+    }
+    done(LATEST);
+    assert.equal(readFileSync(join(dir, '7.x', 'llms.txt'), 'utf8'), 'index');
+    assert.equal(readFileSync(join(dir, '7.x', 'llms-full.txt'), 'utf8'), 'full');
+    assert.equal(readFileSync(join(dir, '7.x', '_llms-txt', 'guides.txt'), 'utf8'), 'guides');
+    assert.equal(existsSync(join(dir, '7.x', 'robots.txt')), false);
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }

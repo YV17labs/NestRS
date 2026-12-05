@@ -144,6 +144,7 @@ pinned through `SqsQueueModule::for_root`.
 | Key | Meaning |
 |---|---|
 | `LEASE_SECS` | the visibility timeout a delivery is received under and renewed to every third of it; once it lapses, SQS delivers the message again. Defaults to `30`; below `1` or above `43200` (SQS's twelve hours) is rejected, and so is a lease no renewal fits within `<PREFIX>_SQS__OPERATION_TIMEOUT_SECS` |
+| `CREATE_QUEUES` | whether a worker's boot creates each queue it consumes, and its `<queue>-dlq` (kept fourteen days), when SQS holds none of that name. Defaults to `false`: the boot then fails naming the queue missing. Needs `sqs:CreateQueue` |
 
 ## `queue` — `<PREFIX>_QUEUE__*`
 

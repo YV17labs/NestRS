@@ -14,7 +14,16 @@
 //!   in an app reaching one, whose host brings `QueueModule`. A job is one
 //!   message on the standard queue named as the port's queue, leased by its
 //!   visibility timeout, and dead-lettered to `<queue>-dlq`. Both queues are
-//!   the deployment's to create: the binding creates none.
+//!   the deployment's to create, unless `SqsQueueConfig::create_queues` lets a
+//!   worker's boot create those it consumes.
+//! - **health** — `SqsModule` attaches each instance's indicator, which an app
+//!   importing `HealthModule` runs on the readiness and startup probes, under
+//!   `sqs` (`sqs:billing` for a named instance): `GetQueueUrl` again for every
+//!   queue the client reached — a worker's queues and their dead-letter queues
+//!   from its boot, a producer's from its first push — each within the call
+//!   budget, the whole within the indicator's timeout. An instance that reached
+//!   no queue yet reads up without a call: the one call naming no queue,
+//!   `ListQueues`, needs a permission the binding has no other use for.
 //! - **listener** — `SqsListenerModule<L>` attaches a listener for foreign
 //!   messages, ones no queue port sealed — an S3 event notification, another
 //!   system's command: an `SqsListener` provider handles each in a unit of
@@ -33,6 +42,8 @@ pub const TARGET: &str = "nest_rs::sqs";
 mod client;
 mod config;
 mod error;
+#[cfg(feature = "health")]
+mod health;
 #[cfg(feature = "listener")]
 mod listener;
 mod module;

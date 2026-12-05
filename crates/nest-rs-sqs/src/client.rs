@@ -160,8 +160,11 @@ impl<I: Instance> SqsClient<I> {
     /// The client [`SqsModule`](crate::SqsModule) opened for the instance
     /// `I`, for `binding`, which runs after it.
     #[cfg_attr(
-        not(any(feature = "queue", feature = "listener")),
-        expect(dead_code, reason = "a binding reads the client its module opened")
+        not(any(feature = "queue", feature = "listener", feature = "health")),
+        expect(
+            dead_code,
+            reason = "a binding and the indicator read the client its module opened"
+        )
     )]
     pub(crate) fn of(container: &nest_rs_core::Container, binding: &str) -> anyhow::Result<Self> {
         container
@@ -173,6 +176,48 @@ impl<I: Instance> SqsClient<I> {
                     nest_rs_core::__private::short_type_name::<Self>()
                 )
             })
+    }
+
+    /// Create the queue named `queue` — with `attributes`, SQS's own names —
+    /// and keep its URL. SQS answers the existing queue's URL when one of that
+    /// name holds the same attributes, so two replicas creating it race
+    /// harmlessly.
+    #[cfg_attr(
+        not(feature = "queue"),
+        expect(dead_code, reason = "the queue binding creates what it consumes")
+    )]
+    pub(crate) async fn create_queue(
+        &self,
+        queue: &str,
+        attributes: &[(aws_sdk_sqs::types::QueueAttributeName, &str)],
+    ) -> Result<String, SqsError> {
+        let mut create = self.sdk.create_queue().queue_name(queue);
+        for (name, value) in attributes {
+            create = create.attributes(name.clone(), *value);
+        }
+        let created = create
+            .send()
+            .await
+            .map_err(|error| SqsError::call("CreateQueue", &error))?;
+        let url = created.queue_url.ok_or_else(|| SqsError::Call {
+            call: "CreateQueue",
+            reason: "the answer carries no queue URL".to_owned(),
+            code: None,
+        })?;
+        tracing::info!(target: crate::TARGET, queue, "created the SQS queue");
+        self.keep(queue, &url);
+        Ok(url)
+    }
+
+    #[cfg_attr(
+        not(any(feature = "queue", feature = "listener")),
+        expect(dead_code, reason = "a binding keeps what it resolved")
+    )]
+    fn keep(&self, queue: &str, url: &str) {
+        let mut urls = self.urls.write().unwrap_or_else(PoisonError::into_inner);
+        if urls.len() < URLS_KEPT {
+            urls.insert(queue.to_owned(), url.to_owned());
+        }
     }
 
     /// The URL of the queue named `queue`, resolved once and kept.
@@ -189,6 +234,17 @@ impl<I: Instance> SqsClient<I> {
         {
             return Ok(url.clone());
         }
+        let url = self.resolve(queue).await?;
+        self.keep(queue, &url);
+        Ok(url)
+    }
+
+    /// The URL SQS answers for the queue named `queue` now, kept or not.
+    #[cfg_attr(
+        not(any(feature = "queue", feature = "listener", feature = "health")),
+        expect(dead_code, reason = "a binding and the indicator resolve queues")
+    )]
+    pub(crate) async fn resolve(&self, queue: &str) -> Result<String, SqsError> {
         let resolved = self
             .sdk
             .get_queue_url()
@@ -216,10 +272,20 @@ impl<I: Instance> SqsClient<I> {
             reason: "the answer carries no queue URL".to_owned(),
             code: None,
         })?;
-        let mut urls = self.urls.write().unwrap_or_else(PoisonError::into_inner);
-        if urls.len() < URLS_KEPT {
-            urls.insert(queue.to_owned(), url.clone());
-        }
         Ok(url)
+    }
+
+    /// The name of every queue this client resolved and kept.
+    #[cfg_attr(
+        not(feature = "health"),
+        expect(dead_code, reason = "the indicator asks for each queue again")
+    )]
+    pub(crate) fn reached(&self) -> Vec<String> {
+        self.urls
+            .read()
+            .unwrap_or_else(PoisonError::into_inner)
+            .keys()
+            .cloned()
+            .collect()
     }
 }

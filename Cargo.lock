@@ -3863,6 +3863,7 @@ dependencies = [
  "nest-rs-config",
  "nest-rs-core",
  "nest-rs-database",
+ "nest-rs-health",
  "nest-rs-queue",
  "nest-rs-sqs",
  "nest-rs-testing",

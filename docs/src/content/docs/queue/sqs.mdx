@@ -46,6 +46,7 @@ identity, the ECS or EC2 role.
 | `<PREFIX>_SQS__CONNECT_TIMEOUT_SECS` | `5` | The longest a connection takes to open. |
 | `<PREFIX>_SQS__TLS_CA_CERT` | the system's | What the endpoint's certificate must chain to. |
 | `<PREFIX>_SQS__QUEUE__LEASE_SECS` | `30` | The visibility timeout a delivery is received under and renewed to, 1 s to 12 h. |
+| `<PREFIX>_SQS__QUEUE__CREATE_QUEUES` | `false` | Whether a worker's boot creates the queues it consumes when SQS holds none of that name. |
 
 Every credential is a `Secret` and every one may be given as a `_FILE`. The
 client presents no certificate, so `TLS_CERT` and `TLS_KEY` are refused. Every
@@ -57,11 +58,20 @@ call budget fails the boot naming both variables.
 ## Queues are the deployment's
 
 Each `#[queue(name = "audio")]` is the standard SQS queue **`audio`**, and its
-dead letters go to **`audio-dlq`**. The binding creates neither: a queue's
-retention, its encryption, its access policy and its alarms are the
+dead letters go to **`audio-dlq`**. By default the binding creates neither: a
+queue's retention, its encryption, its access policy and its alarms are the
 deployment's, written where the rest of its infrastructure is. A worker's boot
 resolves both queues of every method it runs and fails naming the one missing;
 a push to a queue that does not exist fails the same way.
+
+`<PREFIX>_SQS__QUEUE__CREATE_QUEUES=true` lets a worker's boot create each
+queue it consumes, and its `-dlq`, when SQS holds none of that name — for a
+development stack or a deployment that keeps no queue in its infrastructure
+code. A queue is created with SQS's defaults, a dead-letter queue keeping a
+message the fourteen days SQS allows rather than its four-day default; one that
+exists is used as it is, whatever its attributes. The worker then needs
+`sqs:CreateQueue` beside its other permissions. A push never creates a queue: a
+producer-only app still fails naming a queue no worker or deployment created.
 
 Leave the queue's own redrive policy off, or set its `maxReceiveCount` above
 the port's stall limit: the port dead-letters a job itself, with its reason,
@@ -69,6 +79,24 @@ and a redrive SQS applies first moves the job without one.
 
 A FIFO queue (`.fifo`) is refused: it takes no per-message delay, which every
 retry is.
+
+## Readiness
+
+Under `health` (`cargo add nest-rs --features sqs-queue,health`), `SqsModule`
+attaches an indicator named `sqs` — `sqs:billing` for `SqsModule<Billing>` —
+which an app importing `HealthModule` runs on `/health/ready` and
+`/health/startup`, never on `/health/live`. It asks SQS again, side by side,
+for every queue its client reached: a worker's queues and their dead-letter
+queues from its boot, a producer's from its first push. A queue deleted, a
+credential revoked or SQS unreachable reads `down`; each call holds the
+client's budget, and the whole the indicator's timeout
+([Health](/health/#configuration)). The call is `GetQueueUrl`, which the
+binding already needs, so the probe asks for no permission of its own.
+
+An instance that has reached no queue yet — a producer that has not pushed —
+reads `up` without a call: the one call naming no queue, `ListQueues`, needs a
+permission the binding has no other use for, and a deployment granting none
+would read down for the wrong reason.
 
 ## How a job is kept
 
@@ -97,14 +125,43 @@ refuses the others at boot, or at the push, naming them.
   holds no index a key or a job id could be looked up by, and no store a
   checkpoint could be saved to. A method declaring `throttle` or taking a
   `Checkpoint`, and a push with a unique key, are refused.
-- **An envelope sent again is filed again.** Redis skips an envelope whose job
-  it still holds; SQS cannot, so a push retried after an answer that never came
-  may run its job twice. Delivery was never promised stronger than at least
-  once, and a job is written to run twice.
-- **A push is not atomic.** A batch of ten is one call; a push of more is
-  several, and a failure leaves the batches before it sent.
-- **A retry and a dead letter are two calls**: the send, then the delete. A
-  worker dying between them leaves the message to be delivered again once its
-  lease lapses — the job runs again, as at-least-once allows.
+- **An envelope sent again is filed again.** The port names each job
+  (`JobId`) and asks a backend to file an envelope whose job it still holds no
+  second time, so a call sent again after a lost answer is harmless. Redis
+  keeps that in the script that files the job, which reads the job's own
+  records first. A standard queue holds no index an id could be looked up by:
+  when the SDK retries a `SendMessageBatch` whose answer was lost, or the
+  [outbox relay](/queue/outbox/#filed-after-the-commit) sends a record again
+  after dying between its send and its delete, the job is filed twice and may
+  run twice. Delivery was never promised stronger than at least once: key a
+  handler's idempotency on `Attempt::job_id`.
+- **A FIFO queue would not close that gap**, so the binding does not offer one.
+  A `MessageDeduplicationId` set to the job id drops a duplicate sent within
+  **five minutes of the first send** — the SDK's own retries, a relay restarting
+  at once — and nothing else: a job delayed, waiting or retrying past those five
+  minutes is filed again when its envelope is sent again; and a duplicate sent
+  inside the window is dropped **even after the job ended**, since SQS keeps a
+  deduplication id past the message's deletion. The window is counted from a
+  send, never from the job's life, which is what the contract is about. A FIFO
+  queue also takes no per-message delay, which every retry and delayed push is.
+  A record of held jobs kept beside SQS would need a second store, and its
+  claim and the send are two writes: a producer dying between them loses the
+  job, unless the claim expires — and past its expiry a duplicate is filed
+  again.
+- **A push of more than ten jobs is not atomic.** A batch of ten (and at most
+  256 KiB of bodies) is one call, and SQS may still refuse some of its entries;
+  a push of more is several calls. A failure answers the push with an error,
+  leaving the batches before it sent: their jobs run, and a caller pushing
+  again files them a second time. A push made **inside a database
+  transaction** goes through the [outbox](/queue/outbox/) instead: it is
+  written into that transaction — `push_many` as one write — committed or
+  rolled back with the request's own writes, and the relay sends it after the
+  commit, at least once.
+- **A retry, a deferral, a requeue and a dead letter are two calls**: the send
+  of the record the port hands back, then the delete of the message. SQS has
+  no call doing both. A worker dying between them leaves the message to be
+  delivered again once its lease lapses, beside the record it already sent:
+  the job runs again, as at-least-once allows, and a dead letter may also be
+  filed twice.
 - **A delay past fifteen minutes is timed by the host's clock**, which decides
   when the job is due each time SQS hands it back early.

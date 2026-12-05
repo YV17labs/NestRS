@@ -21,9 +21,16 @@ over an HTTPS client on aws-lc-rs, and `SqsQueueModule<I>` binds the queue port
 over it (`<PREFIX>_SQS__QUEUE__LEASE_SECS`). A job is one message on the
 standard queue named as its `#[queue]`, leased by its visibility timeout, fenced
 on its receipt handle at every end, and dead-lettered to `<queue>-dlq` with its
-reason; both queues are the deployment's to create. It declares `DelayedPush`
+reason; both queues are the deployment's to create, unless
+`<PREFIX>_SQS__QUEUE__CREATE_QUEUES` lets a worker's boot create those it
+consumes (off by default). Under `health`, `SqsModule<I>` attaches the
+instance's readiness and startup indicator, `sqs` (`sqs:<instance>`): every
+queue its client reached, asked for again. It declares `DelayedPush`
 alone — no unique key, cancel, throttle or checkpoint — and files an envelope
-sent again a second time. ([Amazon SQS](https://nestrs.dev/main/queue/sqs/))
+sent again a second time; the page states why a FIFO queue's five-minute
+deduplication would not close that, and that a push of more than ten jobs, a
+retry and a dead letter are each more than one call.
+([Amazon SQS](https://nestrs.dev/main/queue/sqs/))
 
 #### Amazon SQS — a listener for messages no queue port sealed
 

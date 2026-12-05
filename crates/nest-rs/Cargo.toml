@@ -229,7 +229,7 @@ reqwest = [
 resilience = ["dep:nest-rs-resilience"]
 openapi = ["dep:nest-rs-openapi", "http"]
 # A resource the framework opens ships its indicator in its own crate, behind
-# a `health` feature forwarded weakly here: beside `seaorm`, `redis` or
+# a `health` feature forwarded weakly here: beside `seaorm`, `redis`, `sqs` or
 # `storage`, the module opening the resource attaches it, so `HealthModule`
 # checks every resource the app opened; without `health`, none compiles.
 health = [
@@ -238,6 +238,7 @@ health = [
     "nest-rs-seaorm?/health",
     "nest-rs-redis?/health",
     "nest-rs-storage?/health",
+    "nest-rs-sqs?/health",
 ]
 # HTTP only: `ThrottlerGuard` checks every edge through one `check`, and
 # declares it once for every view, so no edge's feature reaches it.

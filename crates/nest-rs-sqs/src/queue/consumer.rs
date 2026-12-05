@@ -16,6 +16,7 @@ use std::time::{Duration, SystemTime};
 
 use aws_sdk_sqs::types::{
     ChangeMessageVisibilityBatchRequestEntry, Message, MessageSystemAttributeName,
+    QueueAttributeName,
 };
 use nest_rs_core::Instance;
 use nest_rs_queue::{
@@ -35,6 +36,11 @@ const LONGEST_POLL: Duration = Duration::from_secs(20);
 
 /// The most entries one `ChangeMessageVisibilityBatch` takes.
 const RENEW_MOST: usize = 10;
+
+/// How long a dead-letter queue the binding creates keeps a message, in
+/// seconds: the fourteen days SQS allows at most, since a dead letter waits
+/// for a person, where SQS's four-day default would drop it unread.
+const DEAD_LETTER_RETENTION_SECS: &str = "1209600";
 
 /// The lease of one delivery: the receipt handle it was received under.
 pub(crate) struct Lease {
@@ -56,6 +62,8 @@ struct Urls {
 pub(crate) struct SqsQueueConsumer<I> {
     client: SqsClient<I>,
     lease: Duration,
+    /// Whether `prepare` creates a queue SQS holds none of.
+    create_queues: bool,
     urls: OnceLock<HashMap<&'static str, Urls>>,
 }
 
@@ -84,11 +92,29 @@ struct UnknownDisposition;
 struct Fifo(&'static str);
 
 impl<I: Instance> SqsQueueConsumer<I> {
-    pub(crate) fn new(client: SqsClient<I>, lease: Duration) -> Self {
+    pub(crate) fn new(client: SqsClient<I>, lease: Duration, create_queues: bool) -> Self {
         Self {
             client,
             lease,
+            create_queues,
             urls: OnceLock::new(),
+        }
+    }
+
+    /// The URL of the queue named `name`, created with `attributes` when SQS
+    /// holds none and the config opens creating it.
+    async fn resolve(
+        &self,
+        name: &str,
+        attributes: &[(QueueAttributeName, &str)],
+    ) -> Result<String, QueueError> {
+        match self.client.queue_url(name).await {
+            Err(SqsError::NoQueue { .. }) if self.create_queues => self
+                .client
+                .create_queue(name, attributes)
+                .await
+                .map_err(QueueError::backend),
+            resolved => resolved.map_err(QueueError::backend),
         }
     }
 
@@ -249,16 +275,16 @@ impl<I: Instance> JobConsumer for SqsQueueConsumer<I> {
             if name.ends_with(".fifo") {
                 return Err(QueueError::backend(Fifo(name)));
             }
-            let queue = self
-                .client
-                .queue_url(name)
-                .await
-                .map_err(QueueError::backend)?;
+            let queue = self.resolve(name, &[]).await?;
             let dead = self
-                .client
-                .queue_url(&format!("{name}-dlq"))
-                .await
-                .map_err(QueueError::backend)?;
+                .resolve(
+                    &format!("{name}-dlq"),
+                    &[(
+                        QueueAttributeName::MessageRetentionPeriod,
+                        DEAD_LETTER_RETENTION_SECS,
+                    )],
+                )
+                .await?;
             urls.insert(method.name(), Urls { name, queue, dead });
         }
         if self.urls.set(urls).is_err() {

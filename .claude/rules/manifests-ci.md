@@ -306,5 +306,10 @@ runs that step itself; `just ci` is green on `main` too, so the record names
 where each came from and `main` never loses a fix it still needs. A security or
 data-integrity fix made from `main` for a defect the line holds reaches the line
 the same way; any other defect found from `main` is fixed there and named to the
-owner, the line being patched for an issue only. A line takes no feature.
+owner, the line being patched for an issue only. A line takes no feature,
+but for the docs site's shell — what builds, joins and links the lines
+(`docs.yml`, `docs/src/run.mjs`, `lines.mjs` and what they read): the branch a
+deploy runs from joins every line, so a shell change merged on `main` reaches
+every documented line by `git cherry-pick -x` in the same round
+(`decisions/docs-line-per-branch.md`, 2026-12-05).
 Merging the line into `main` is refused: it carries the line's own commits.

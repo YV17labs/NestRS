@@ -83,6 +83,17 @@ width and on every page.
 no mobile menu; a second copy in the footer; a `Header` override; a client-side
 probe of which lines serve a page.
 
+## 2026-12-05 — the shell reaches every line
+
+The owner accepted that a change to the site's shell, made on `main`, reaches
+each `release/<major>.x` holding a shell, by `git cherry-pick -x` in the same
+round, though a line takes no feature. A deploy is joined by the shell of the
+branch it runs from: a shell one line lacks undoes, at that line's next push,
+what another deployed — `/7.x/<page>` would appear and vanish by turns.
+
+**Refused:** the shell kept on `main` alone, which leaves the join to whichever
+branch pushed last.
+
 ## Every page
 
 What a component renders is read on every page by the line's own build

@@ -53,6 +53,13 @@ call goes through an HTTPS client on aws-lc-rs.
 A lease too short for its renewal — sent a third into it — to land within the
 call budget fails the boot naming both variables.
 
+The AWS SDK's own events quote every request and response at `trace` — a
+job's payload with them — so the framework [clamps](/opentelemetry/logs/#the-libraries-the-framework-wires)
+`aws_smithy_runtime`, `aws_sigv4`, `aws_runtime` and `aws_config`: under
+`RUST_LOG=trace` they write nothing that quotes a body. A directive naming one
+(`RUST_LOG=info,aws_smithy_runtime=trace`) opens it, payloads included; keep
+that to a development run.
+
 ## Queues are the deployment's
 
 Each `#[queue(name = "audio")]` is the standard SQS queue **`audio`**, and its

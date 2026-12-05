@@ -16,6 +16,37 @@ use nest_rs_core::{Instance, Unnamed};
 use crate::config::{PLAINTEXT, StaticCredentials};
 use crate::{SqsConfig, SqsError};
 
+// The AWS SDK quotes what crosses the wire: aws-smithy-runtime 1.16 every
+// request and response, bodies included, and each operation's output at
+// `trace`, and an orchestrator error at `debug`; aws-sigv4 1.6 the request it
+// signs, aws-runtime 1.10 a profile's values and aws-config 1.13 a credential
+// process's command at `trace`. A job's payload or a listened message is such
+// a body, so each library writes below its clamp only under a filter naming it.
+nest_rs_core::inventory::submit! {
+    nest_rs_core::__private::LibraryClamp::new(
+        "aws_smithy_runtime",
+        tracing::level_filters::LevelFilter::INFO,
+    )
+}
+nest_rs_core::inventory::submit! {
+    nest_rs_core::__private::LibraryClamp::new(
+        "aws_sigv4",
+        tracing::level_filters::LevelFilter::DEBUG,
+    )
+}
+nest_rs_core::inventory::submit! {
+    nest_rs_core::__private::LibraryClamp::new(
+        "aws_runtime",
+        tracing::level_filters::LevelFilter::DEBUG,
+    )
+}
+nest_rs_core::inventory::submit! {
+    nest_rs_core::__private::LibraryClamp::new(
+        "aws_config",
+        tracing::level_filters::LevelFilter::DEBUG,
+    )
+}
+
 /// The most queue URLs a client keeps resolved: a queue past them — a name
 /// read from input — is resolved at each call instead, so names cannot grow
 /// the client without bound.
@@ -287,5 +318,49 @@ impl<I: Instance> SqsClient<I> {
             .keys()
             .cloned()
             .collect()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use nest_rs_core::__written_under as written;
+
+    /// The SDK's events quoting a body stay closed under every bare level, and
+    /// open only under a filter naming their library.
+    #[test]
+    fn the_sdk_s_quoting_events_open_only_under_a_filter_naming_their_library() {
+        for directive in ["info", "debug", "trace"] {
+            assert!(
+                !written!(directive, "aws_smithy_runtime::client::orchestrator", TRACE),
+                "{directive}"
+            );
+            assert!(
+                !written!(directive, "aws_smithy_runtime::client::orchestrator", DEBUG),
+                "{directive}"
+            );
+            assert!(
+                !written!(directive, "aws_sigv4::http_request::sign", TRACE),
+                "{directive}"
+            );
+            assert!(
+                !written!(directive, "aws_runtime::env_config::property", TRACE),
+                "{directive}"
+            );
+            assert!(
+                !written!(directive, "aws_config::credential_process", TRACE),
+                "{directive}"
+            );
+        }
+        assert!(written!(
+            "trace",
+            "aws_smithy_runtime::client::orchestrator",
+            INFO
+        ));
+        assert!(written!("debug", "aws_sigv4::http_request::sign", DEBUG));
+        assert!(written!(
+            "info,aws_smithy_runtime=trace",
+            "aws_smithy_runtime::client::orchestrator",
+            TRACE
+        ));
     }
 }

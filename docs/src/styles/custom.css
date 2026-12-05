@@ -121,6 +121,9 @@
   --sl-color-accent: #d64a34;
   --sl-color-accent-high: #a82d1a;
   --sl-color-text-accent: #d64a34;
+  /* Starlight inks this ground in white, which reads 4.3:1 on the accent
+     itself: WCAG 2 AA (SC 1.4.3) asks 4.5:1. */
+  --sl-color-bg-accent: var(--sl-color-accent-high);
 
   --sl-color-bg: var(--rs-bg);
   --sl-color-bg-nav: color-mix(in srgb, var(--rs-bg) 85%, transparent);

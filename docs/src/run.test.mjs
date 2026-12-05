@@ -59,15 +59,16 @@ test('a run deploys exactly when it is in the deploying group', () => {
   assert.equal(runOf({ heads, branch: 'release/07.x', group: 'docs-refs/pull/4/merge' }).own, 'main');
 });
 
-test("the tree under test is rehearsed under its line's path while it is served at the root", () => {
+test("the tree under test is rehearsed at the path it is not served at yet", () => {
   const one = 'a\trefs/heads/release/7.x\n';
   for (const [remote, branch, group, rehearsal] of [
     ['', 'main', 'docs-refs/pull/3/merge', '/main/'],
     ['', 'feat/x', 'docs-refs/heads/feat/x', '/main/'],
     [one, 'release/7.x', 'docs-refs/pull/3/merge', '/7.x/'],
     [one, 'release/7.x', 'docs-site', '/7.x/'],
-    [one, 'main', 'docs-site', ''],
-    [one, 'feat/x', 'docs-refs/heads/feat/x', ''],
+    [one, 'main', 'docs-site', '/'],
+    [one, 'feat/x', 'docs-refs/heads/feat/x', '/'],
+    [heads, 'main', 'docs-refs/pull/3/merge', '/'],
     [heads, 'release/7.x', 'docs-site', ''],
     [one, 'release/next.x', 'docs-site', ''],
   ]) {
@@ -81,5 +82,5 @@ test('the workflow reads one key=value per output', () => {
     env: { ...process.env, BRANCH: 'main', GROUP: 'docs-site' },
     encoding: 'utf8',
   });
-  assert.equal(stdout, 'lines=7.x main\nlatest=7.x\nown=main\ndeploys=true\nrehearsal=\n');
+  assert.equal(stdout, 'lines=7.x main\nlatest=7.x\nown=main\ndeploys=true\nrehearsal=/\n');
 });

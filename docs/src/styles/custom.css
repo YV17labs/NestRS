@@ -384,6 +384,8 @@ site-search kbd {
     border-inline-start: none;
   }
 
+  /* Its top padding is the first `.content-panel`'s, so the two columns start
+     level. The rail is fixed under the nav: a banner lowers the column alone. */
   :root[data-has-sidebar] .right-sidebar-panel {
     padding: 2.75rem 1.5rem 3.75rem 0.5rem;
   }
@@ -436,12 +438,11 @@ site-search kbd {
 /* One flow, not two panels: the rule Starlight draws between the title block
    and the body is a seam the design does not have. */
 :root[data-has-sidebar] .content-panel {
-  padding: 0 3.5rem;
+  /* Starlight's banner is a `div` ahead of the first panel, which
+     `:first-of-type` misses. The rail's top padding (`.right-sidebar-panel`)
+     matches this one. */
+  padding: 2.75rem 3.5rem 0;
   border-top: none;
-}
-
-:root[data-has-sidebar] .content-panel:first-of-type {
-  padding-top: 2.75rem;
 }
 
 :root[data-has-sidebar] .content-panel + .content-panel {

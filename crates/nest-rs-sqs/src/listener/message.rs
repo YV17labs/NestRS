@@ -32,6 +32,25 @@ pub enum ForeignMessageError {
     /// An S3 event record names an object key that is not URL-encoded UTF-8.
     #[error("an S3 event record's object key is not URL-encoded UTF-8")]
     S3Key,
+    /// The body holds neither S3's records nor its test event.
+    #[error(
+        "the SQS message's body is no S3 event notification: it holds neither `Records` nor \
+         S3's test event"
+    )]
+    NotS3Notification,
+    /// The body is an SNS message other than a notification — a subscription's
+    /// confirmation, for one — so it wraps no S3 event.
+    #[error("the SQS message's body is an SNS message other than a `Notification`")]
+    NotSnsNotification,
+}
+
+/// `text` read as the JSON `T`, a failure naming the type and where, never the
+/// value.
+pub(crate) fn decode<T: DeserializeOwned>(text: &str) -> Result<T, ForeignMessageError> {
+    serde_json::from_str(text).map_err(|error| ForeignMessageError::Json {
+        expected: nest_rs_core::__private::short_type_name::<T>(),
+        decode: DecodeError::new(&error),
+    })
 }
 
 impl ForeignMessage {
@@ -69,10 +88,7 @@ impl ForeignMessage {
 
     /// The body read as the JSON `T`.
     pub fn json<T: DeserializeOwned>(&self) -> Result<T, ForeignMessageError> {
-        serde_json::from_str(&self.body).map_err(|error| ForeignMessageError::Json {
-            expected: nest_rs_core::__private::short_type_name::<T>(),
-            decode: DecodeError::new(&error),
-        })
+        decode(&self.body)
     }
 
     /// SQS's id of the message, the same on every delivery of it.

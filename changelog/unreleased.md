@@ -48,7 +48,8 @@ it (`<PREFIX>_SQS__LISTENER__*`, each listener overriding the concurrency, the
 lease or the timeout with `const CONCURRENCY`, `LEASE` or `TIMEOUT`). `ForeignMessage` gives the body, `json::<T>()`,
 the message id, the receive count and the attributes;
 `S3EventNotification::parse` reads S3's records, each key URL-decoded, and
-its `s3:TestEvent`. A listener whose queue is missing fails the boot naming
+its `s3:TestEvent`, sent straight to the queue or wrapped in SNS's envelope,
+and refuses a body holding neither. A listener whose queue is missing fails the boot naming
 it. ([SQS listeners](https://nestrs.dev/main/queue/sqs-listener/))
 
 #### Resilience — a named policy around every call to a dependency

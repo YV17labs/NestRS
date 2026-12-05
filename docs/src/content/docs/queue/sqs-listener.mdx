@@ -74,10 +74,17 @@ attaches one transport per listener.
 - **`ForeignMessage`**: `body()`, `json::<T>()` — a failure names the type and
   where, never the value — `message_id()`, `receive_count()` (SQS's
   `ApproximateReceiveCount`), `attribute(name)` and `attributes()`.
-- **`S3EventNotification::parse`** reads S3's notification sent straight to
-  the queue: each record's `event_name`, `bucket`, `key` (URL-decoded: `+` is
+- **`S3EventNotification::parse`** reads S3's notification, sent straight to
+  the queue or fanned out by SNS — whose subscription, without raw message
+  delivery, wraps it in an envelope (`"Type": "Notification"`, the
+  notification in `Message`) that `parse` opens: each record's `event_name`, `bucket`, `key` (URL-decoded: `+` is
   a space, `%XX` its byte), `size`, `e_tag`, `version_id` and `sequencer`, or
-  `Test` for the `s3:TestEvent` S3 sends when the notification is set up.
+  `Test` for the `s3:TestEvent` S3 sends when the notification is set up. A
+  body holding neither, or an SNS message other than a notification (a
+  subscription's confirmation), is refused, so the handler's `?` leaves it to
+  the redrive policy rather than deleting it unread. The envelope's signature
+  is not checked: the queue's access policy, which let SNS write, decides who
+  sends, as for every message on the queue.
 
 ## Retries are the queue's redrive policy
 
@@ -136,8 +143,5 @@ encryption are the deployment's.
 
 ## What it does not do
 
-- **No SNS envelope.** A notification fanned out through SNS arrives wrapped
-  unless the subscription enables raw message delivery; enable it, or read
-  the envelope with `json::<T>()`.
 - **No interceptors or exception filters** run around a handler, and no actor
   or tenant crosses with the message: its unit is system work.

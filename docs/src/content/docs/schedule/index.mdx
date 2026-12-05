@@ -205,7 +205,9 @@ attaches once however many hosts bring it.
 
 The app imports the adapter and, since the seed fires once across replicas,
 the occurrence lock it claims through: `RedisScheduleModule`, which imports
-the `RedisModule` opening its connection. The lock is a backend the app chooses, so it
+the `RedisModule` opening its connection — or, in an app with no Redis,
+`SeaOrmScheduleModule`, claiming in its Postgres
+([Postgres](/schedule/once/#postgres)). The lock is a backend the app chooses, so it
 stays at the root; leave it out and the boot fails, naming
 `AudioTasks::enqueue_transcode` and the binding to import.
 
@@ -293,6 +295,8 @@ transaction, its trace and its turn at shutdown — is [Running a tick](/schedul
   `OccurrenceLock` port a job firing once claims through.
 - `crates/nest-rs-redis/src/schedule/` — `RedisScheduleModule` and
   `RedisOccurrenceLock`, the Redis binding of that port.
+- `crates/nest-rs-seaorm/src/schedule/` — `SeaOrmScheduleModule`,
+  `SeaOrmOccurrenceLock` and `ScheduleClaimsMigration`, the Postgres binding.
 
 ## Going further
 

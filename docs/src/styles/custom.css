@@ -37,9 +37,9 @@
   --sl-sidebar-width: 16.5rem; /* 264px */
   --sl-content-width: 47rem;
 
-  /* `currentColor` is read where a chip uses the token, so its fill is a wash
-     of its own ink on any ground: a fixed tone hides it under inverted ink. */
-  --sl-color-bg-inline-code: color-mix(in srgb, currentColor 7%, transparent);
+  /* Translucent, so the chip tints the ground it sits on: an opaque tone is a
+     box of the page's colour, which hides inverted ink on an accent ground. */
+  --sl-color-bg-inline-code: color-mix(in srgb, var(--rs-text) 6%, transparent);
 }
 
 /* Dark — the design's own palette, verbatim. */

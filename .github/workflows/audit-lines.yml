@@ -1,8 +1,9 @@
 # The default branch and the published line, the highest `release/<major>.x`,
 # against RustSec through cargo-deny, every week, each whole and at its own
-# head: a red run blocks no change and names the branch to settle, by a bump or
-# by an ignore in its `deny.toml` with its reason. A pull request answers for
-# what it brings in `audit.yml`, a release for its whole tree in `publish.yml`.
+# head, through the one action (`.github/actions/audit-line`): a red run blocks
+# no change and names the branch to settle, by a bump or by an ignore in its
+# `deny.toml` with its reason. A pull request answers for what it brings in
+# `audit.yml`, a release for its whole tree in `publish.yml`.
 # Not audited: the benchmarks' trees (.claude/decisions/ci-on-change.md) and
 # the npm trees (.claude/decisions/npm-lockfile-advisories.md).
 
@@ -36,21 +37,14 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      # cargo-deny reads the tree through `cargo metadata`, so the pinned
-      # toolchain is all it needs: nothing is compiled.
-      - name: Install the pinned toolchain
-        run: rustup toolchain install --profile minimal
-      - uses: taiki-e/install-action@cfdb7ed4ccc7c7dce37759eae89dc5674b469b39 # v2.90.3
-        with:
-          tool: just@1,cargo-deny@0.20
       - name: Audit the default branch
-        run: |
-          just audit || { echo "::error::just audit is red at the head of $GITHUB_REF_NAME"; exit 1; }
+        uses: $/.github/actions/audit-line
+        with:
+          tree: ${{ github.workspace }}
+          branch: ${{ github.ref_name }}
       # The published line is read off the remote at each run, in the grammar of
-      # docs/src/lines.mjs, and judged as a tag cut there would be: by its own
-      # recipe, `deny.toml` and toolchain, under the `just` and cargo-deny its
-      # `publish.yml` pins. It needs the clone alone, so it runs whatever the
-      # default branch's setup or audit said.
+      # docs/src/lines.mjs. It needs the clone alone, so it runs whatever the
+      # default branch's audit said.
       - name: Check out the published line
         id: line
         if: ${{ !cancelled() && steps.checkout.outcome == 'success' }}
@@ -63,30 +57,10 @@ jobs:
           line="release/$major.x"
           git fetch --no-tags --depth=1 origin "refs/heads/$line"
           git worktree add --detach "$RUNNER_TEMP/line" FETCH_HEAD
-          cd "$RUNNER_TEMP/line"
-          rustup toolchain install --profile minimal
-          tools=
-          for tool in just cargo-deny; do
-            # Commas doubled, so `grep -o` sees each token's own: one line may hold two.
-            pin=$(sed -nE 's/,/,,/g; /^[[:space:]]*tool:/p' .github/workflows/publish.yml \
-              | { grep -oE "[ ,]$tool@[0-9]+(\.[0-9]+){0,2}(,|\$)" || :; } | sed -E 's/.*@//; s/,$//' | sort -u)
-            [[ "$pin" =~ ^[0-9]+(\.[0-9]+){0,2}$ ]] || { echo "::error::publish.yml at the head of $line pins no single $tool version: no published line was audited"; exit 1; }
-            tools="${tools:+$tools,}$tool@$pin"
-          done
-          { echo "ref=$line"; echo "tools=$tools"; } >> "$GITHUB_OUTPUT"
-      # install-action passes on an empty `tool`: it runs on pins read, never else.
-      - name: Install the published line's tools
-        id: line-tools
-        if: ${{ !cancelled() && steps.line.outcome == 'success' }}
-        uses: taiki-e/install-action@cfdb7ed4ccc7c7dce37759eae89dc5674b469b39 # v2.90.3
-        with:
-          tool: ${{ steps.line.outputs.tools }}
-      # After a failed install the default branch's tools are still on the PATH:
-      # the line is judged under its own, or not at all.
+          { echo "ref=$line"; echo "tree=$RUNNER_TEMP/line"; } >> "$GITHUB_OUTPUT"
       - name: Audit the published line
-        if: ${{ !cancelled() && steps.line-tools.outcome == 'success' }}
-        env:
-          LINE: ${{ steps.line.outputs.ref }}
-        run: |
-          cd "$RUNNER_TEMP/line"
-          just audit || { echo "::error::just audit is red at the head of $LINE"; exit 1; }
+        if: ${{ !cancelled() && steps.line.outcome == 'success' }}
+        uses: $/.github/actions/audit-line
+        with:
+          tree: ${{ steps.line.outputs.tree }}
+          branch: ${{ steps.line.outputs.ref }}

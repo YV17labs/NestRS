@@ -1,0 +1,62 @@
+# One line's tree judged whole, as a tag cut there would judge it: by its own
+# recipe, `deny.toml`, lockfiles and toolchain, under the `just` and cargo-deny
+# its own `publish.yml` pins. Neither version is written here.
+
+name: Audit a line
+description: >-
+  Runs `just audit`, whole, in one checked-out tree, under the toolchain that
+  tree pins and the just and cargo-deny its publish.yml pins.
+
+inputs:
+  tree:
+    description: The checked-out tree to audit, as an absolute path.
+    required: true
+  branch:
+    description: The branch that tree is the head of, named in each error.
+    required: true
+
+runs:
+  using: composite
+  # No `if:` below: inside an action `success()` reads the action's own steps,
+  # so a line is audited under the tools this call read and installed, or not at all.
+  steps:
+    # cargo-deny reads the tree through `cargo metadata`, so the pinned
+    # toolchain is all it needs: nothing is compiled.
+    - name: Install the line's toolchain
+      shell: bash
+      env:
+        TREE: ${{ inputs.tree }}
+      run: |
+        cd "$TREE"
+        rustup toolchain install --profile minimal
+    - name: Read the tools the line's publish.yml pins
+      id: pins
+      shell: bash
+      env:
+        TREE: ${{ inputs.tree }}
+        LINE: ${{ inputs.branch }}
+      run: |
+        set -euo pipefail
+        cd "$TREE"
+        tools=
+        for tool in just cargo-deny; do
+          # Commas doubled, so `grep -o` sees each token's own: one line may hold two.
+          pin=$(sed -nE 's/,/,,/g; /^[[:space:]]*tool:/p' .github/workflows/publish.yml \
+            | { grep -oE "[ ,]$tool@[0-9]+(\.[0-9]+){0,2}(,|\$)" || :; } | sed -E 's/.*@//; s/,$//' | sort -u)
+          [[ "$pin" =~ ^[0-9]+(\.[0-9]+){0,2}$ ]] || { echo "::error::publish.yml at the head of $LINE pins no single $tool version: $LINE was not audited"; exit 1; }
+          tools="${tools:+$tools,}$tool@$pin"
+        done
+        echo "tools=$tools" >> "$GITHUB_OUTPUT"
+    # install-action passes on an empty `tool`: the step above writes both pins, or fails.
+    - name: Install the line's tools
+      uses: taiki-e/install-action@cfdb7ed4ccc7c7dce37759eae89dc5674b469b39 # v2.90.3
+      with:
+        tool: ${{ steps.pins.outputs.tools }}
+    - name: Audit the line
+      shell: bash
+      env:
+        TREE: ${{ inputs.tree }}
+        LINE: ${{ inputs.branch }}
+      run: |
+        cd "$TREE"
+        just audit || { echo "::error::just audit is red at the head of $LINE"; exit 1; }

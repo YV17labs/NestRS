@@ -1,10 +1,12 @@
-//! What the binding promises beside the kit.
+//! What the binding promises beside the kit: a missing queue named, and
+//! created at a worker's boot only when its config says so.
 
 use std::time::Duration;
 
-use nest_rs_core::module;
-use nest_rs_queue::{Destination, Jobs, QueueError, QueueName};
-use nest_rs_sqs::{SqsModule, SqsQueueModule};
+use aws_sdk_sqs::types::QueueAttributeName;
+use nest_rs_core::{Transport, module};
+use nest_rs_queue::{Destination, Jobs, Queue, QueueError, QueueName, QueueWorker};
+use nest_rs_sqs::{SqsModule, SqsQueueConfig, SqsQueueModule};
 use nest_rs_testing::HeadlessApp;
 
 #[module(imports = [SqsModule::for_root(crate::sqs_config(Duration::from_secs(5))), SqsQueueModule])]
@@ -45,4 +47,126 @@ async fn a_push_to_a_missing_queue_names_the_queue_to_create() {
         rendered.contains("nestrs-e2e-never-created") && rendered.contains("-dlq"),
         "{rendered}"
     );
+}
+
+/// The queue a worker drains in the creation case, named for it alone.
+#[nest_rs_queue::queue(name = "nestrs-e2e-created", job = ())]
+struct CreatedQueue;
+
+#[nest_rs_core::injectable]
+#[derive(Default)]
+struct CreatedProcessor;
+
+#[nest_rs_queue::processor]
+impl CreatedProcessor {
+    #[process(queue = CreatedQueue)]
+    async fn created(&self, _job: ()) -> anyhow::Result<()> {
+        Ok(())
+    }
+}
+
+#[module(
+    imports = [SqsModule::for_root(crate::sqs_config(Duration::from_secs(5))), SqsQueueModule],
+    providers = [CreatedProcessor],
+)]
+struct CreatingModule;
+
+/// Delete `queue` when SQS holds it.
+async fn deleted(queue: &str) {
+    if let Ok(found) = crate::sdk().get_queue_url().queue_name(queue).send().await
+        && let Some(url) = found.queue_url
+    {
+        crate::sdk()
+            .delete_queue()
+            .queue_url(url)
+            .send()
+            .await
+            .expect("the suite deletes the queue it named");
+    }
+}
+
+/// The boot of a worker draining `CreatedQueue` under `config`.
+async fn worker_boot(config: SqsQueueConfig) -> anyhow::Result<()> {
+    let app = HeadlessApp::builder()
+        .provide(config)
+        .module::<CreatingModule>()
+        .build_headless()
+        .await?;
+    app.init().await?;
+    QueueWorker::new().configure(app.container()).await
+}
+
+/// A worker's boot fails naming a queue SQS does not hold, unless its config
+/// opens creating it: then it creates the queue and its dead-letter queue,
+/// which keeps a dead letter the fourteen days SQS allows.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_worker_creates_the_queues_it_consumes_only_when_its_config_says_so() {
+    let _logs = nest_rs_testing::LogCapture::install_global();
+    let names = [CreatedQueue::NAME, "nestrs-e2e-created-dlq"];
+    for name in names {
+        deleted(name).await;
+    }
+    let refused = worker_boot(SqsQueueConfig::default())
+        .await
+        .expect_err("the queue does not exist and creating it is off");
+    let rendered = format!("{refused:#}");
+    assert!(
+        rendered.contains(CreatedQueue::NAME) && rendered.contains("CREATE_QUEUES"),
+        "{rendered}"
+    );
+    for name in names {
+        assert!(
+            crate::sdk()
+                .get_queue_url()
+                .queue_name(name)
+                .send()
+                .await
+                .is_err(),
+            "{name} was created though creating is off"
+        );
+    }
+
+    let created = worker_boot(SqsQueueConfig {
+        create_queues: true,
+        ..SqsQueueConfig::default()
+    })
+    .await;
+    let mut urls = Vec::new();
+    for name in names {
+        urls.push(
+            crate::sdk()
+                .get_queue_url()
+                .queue_name(name)
+                .send()
+                .await
+                .ok()
+                .and_then(|found| found.queue_url),
+        );
+    }
+    let retention = match &urls[1] {
+        Some(url) => crate::sdk()
+            .get_queue_attributes()
+            .queue_url(url)
+            .attribute_names(QueueAttributeName::MessageRetentionPeriod)
+            .send()
+            .await
+            .ok()
+            .and_then(|read| {
+                read.attributes()
+                    .and_then(|attributes| {
+                        attributes.get(&QueueAttributeName::MessageRetentionPeriod)
+                    })
+                    .cloned()
+            }),
+        None => None,
+    };
+    for name in names {
+        deleted(name).await;
+    }
+    created.expect("the worker boots, creating its queues");
+    assert!(
+        urls.iter().all(Option::is_some),
+        "both queues exist: {urls:?}"
+    );
+    assert_eq!(retention.as_deref(), Some("1209600"));
 }

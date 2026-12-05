@@ -18,7 +18,8 @@ use crate::{SqsClient, SqsConfig, SqsError, SqsModule};
 /// every `#[process]` method through. It imports [`SqsModule`] for its
 /// instance, so the composition root names it alone.
 ///
-/// The bare import reads `<PREFIX>_SQS__QUEUE__*` (the lease);
+/// The bare import reads `<PREFIX>_SQS__QUEUE__*` (the lease, and whether a
+/// worker creates the queues it consumes);
 /// [`SqsQueueModule::for_root`] pins it in code.
 ///
 /// ```no_run
@@ -74,7 +75,11 @@ impl<I: Instance> SqsQueueModule<I> {
                 let held = ConfigModule::resolved_for::<I, SqsQueueConfig>(&container)?;
                 let config: &SqsQueueConfig = (*held).borrow();
                 renewable::<I>(config.lease, client.budget())?;
-                Ok(BoundConsumer::new(SqsQueueConsumer::new(client, config.lease)))
+                Ok(BoundConsumer::new(SqsQueueConsumer::new(
+                    client,
+                    config.lease,
+                    config.create_queues,
+                )))
             })
     }
 }

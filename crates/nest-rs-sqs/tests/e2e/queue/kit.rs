@@ -48,9 +48,7 @@ impl SqsKit {
 
 impl KitBackend for SqsKit {
     fn app(&self, lease: KitLease) -> nest_rs_testing::TestAppBuilder {
-        let builder = HeadlessApp::builder().provide(SqsQueueConfig {
-            lease: self.lease(lease),
-        });
+        let builder = HeadlessApp::builder().provide(SqsQueueConfig::with_lease(self.lease(lease)));
         match lease {
             KitLease::Brief => builder.provide(crate::sqs_config(BRIEF_BUDGET)),
             KitLease::Lasting => builder,

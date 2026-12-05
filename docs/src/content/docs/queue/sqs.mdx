@@ -44,6 +44,7 @@ identity, the ECS or EC2 role.
 | `<PREFIX>_SQS__CONNECT_TIMEOUT_SECS` | `5` | The longest a connection takes to open. |
 | `<PREFIX>_SQS__TLS_CA_CERT` | the system's | What the endpoint's certificate must chain to. |
 | `<PREFIX>_SQS__QUEUE__LEASE_SECS` | `30` | The visibility timeout a delivery is received under and renewed to, 1 s to 12 h. |
+| `<PREFIX>_SQS__QUEUE__CREATE_QUEUES` | `false` | Whether a worker's boot creates the queues it consumes when SQS holds none of that name. |
 
 Every credential is a `Secret` and every one may be given as a `_FILE`. The
 client presents no certificate, so `TLS_CERT` and `TLS_KEY` are refused. Every
@@ -55,11 +56,20 @@ call budget fails the boot naming both variables.
 ## Queues are the deployment's
 
 Each `#[queue(name = "audio")]` is the standard SQS queue **`audio`**, and its
-dead letters go to **`audio-dlq`**. The binding creates neither: a queue's
-retention, its encryption, its access policy and its alarms are the
+dead letters go to **`audio-dlq`**. By default the binding creates neither: a
+queue's retention, its encryption, its access policy and its alarms are the
 deployment's, written where the rest of its infrastructure is. A worker's boot
 resolves both queues of every method it runs and fails naming the one missing;
 a push to a queue that does not exist fails the same way.
+
+`<PREFIX>_SQS__QUEUE__CREATE_QUEUES=true` lets a worker's boot create each
+queue it consumes, and its `-dlq`, when SQS holds none of that name — for a
+development stack or a deployment that keeps no queue in its infrastructure
+code. A queue is created with SQS's defaults, a dead-letter queue keeping a
+message the fourteen days SQS allows rather than its four-day default; one that
+exists is used as it is, whatever its attributes. The worker then needs
+`sqs:CreateQueue` beside its other permissions. A push never creates a queue: a
+producer-only app still fails naming a queue no worker or deployment created.
 
 Leave the queue's own redrive policy off, or set its `maxReceiveCount` above
 the port's stall limit: the port dead-letters a job itself, with its reason,

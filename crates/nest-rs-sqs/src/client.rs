@@ -175,6 +175,44 @@ impl<I: Instance> SqsClient<I> {
             })
     }
 
+    /// Create the queue named `queue` — with `attributes`, SQS's own names —
+    /// and keep its URL. SQS answers the existing queue's URL when one of that
+    /// name holds the same attributes, so two replicas creating it race
+    /// harmlessly.
+    #[cfg_attr(
+        not(feature = "queue"),
+        expect(dead_code, reason = "the queue binding creates what it consumes")
+    )]
+    pub(crate) async fn create_queue(
+        &self,
+        queue: &str,
+        attributes: &[(aws_sdk_sqs::types::QueueAttributeName, &str)],
+    ) -> Result<String, SqsError> {
+        let mut create = self.sdk.create_queue().queue_name(queue);
+        for (name, value) in attributes {
+            create = create.attributes(name.clone(), *value);
+        }
+        let created = create
+            .send()
+            .await
+            .map_err(|error| SqsError::call("CreateQueue", &error))?;
+        let url = created.queue_url.ok_or_else(|| SqsError::Call {
+            call: "CreateQueue",
+            reason: "the answer carries no queue URL".to_owned(),
+            code: None,
+        })?;
+        tracing::info!(target: crate::TARGET, queue, "created the SQS queue");
+        self.keep(queue, &url);
+        Ok(url)
+    }
+
+    fn keep(&self, queue: &str, url: &str) {
+        let mut urls = self.urls.write().unwrap_or_else(PoisonError::into_inner);
+        if urls.len() < URLS_KEPT {
+            urls.insert(queue.to_owned(), url.to_owned());
+        }
+    }
+
     /// The URL of the queue named `queue`, resolved once and kept.
     #[cfg_attr(
         not(feature = "queue"),
@@ -216,10 +254,7 @@ impl<I: Instance> SqsClient<I> {
             reason: "the answer carries no queue URL".to_owned(),
             code: None,
         })?;
-        let mut urls = self.urls.write().unwrap_or_else(PoisonError::into_inner);
-        if urls.len() < URLS_KEPT {
-            urls.insert(queue.to_owned(), url.clone());
-        }
+        self.keep(queue, &url);
         Ok(url)
     }
 }

@@ -21,7 +21,9 @@ over an HTTPS client on aws-lc-rs, and `SqsQueueModule<I>` binds the queue port
 over it (`<PREFIX>_SQS__QUEUE__LEASE_SECS`). A job is one message on the
 standard queue named as its `#[queue]`, leased by its visibility timeout, fenced
 on its receipt handle at every end, and dead-lettered to `<queue>-dlq` with its
-reason; both queues are the deployment's to create. It declares `DelayedPush`
+reason; both queues are the deployment's to create, unless
+`<PREFIX>_SQS__QUEUE__CREATE_QUEUES` lets a worker's boot create those it
+consumes (off by default). It declares `DelayedPush`
 alone — no unique key, cancel, throttle or checkpoint — and files an envelope
 sent again a second time. ([Amazon SQS](https://nestrs.dev/main/queue/sqs/))
 

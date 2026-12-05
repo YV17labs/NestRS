@@ -14,7 +14,8 @@
 //!   in an app reaching one, whose host brings `QueueModule`. A job is one
 //!   message on the standard queue named as the port's queue, leased by its
 //!   visibility timeout, and dead-lettered to `<queue>-dlq`. Both queues are
-//!   the deployment's to create: the binding creates none.
+//!   the deployment's to create, unless `SqsQueueConfig::create_queues` lets a
+//!   worker's boot create those it consumes.
 //!
 //! An app opening a second SQS client names it with an instance marker:
 //! `SqsModule<Billing>` reads `<PREFIX>_SQS__BILLING__*`.

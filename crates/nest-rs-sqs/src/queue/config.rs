@@ -1,4 +1,5 @@
-//! [`SqsQueueConfig`] — the queue binding's lease: `<PREFIX>_SQS__QUEUE__*`.
+//! [`SqsQueueConfig`] — the queue binding's lease, and whether a worker
+//! creates the queues it consumes: `<PREFIX>_SQS__QUEUE__*`.
 
 use std::time::Duration;
 
@@ -18,7 +19,8 @@ const LEASE: DurationBounds = DurationBounds::secs(
     ),
 );
 
-/// The queue binding's config: how long a delivery is leased.
+/// The queue binding's config: how long a delivery is leased, and whether a
+/// worker creates the queues it consumes.
 #[config(namespace = "sqs__queue")]
 #[derive(Clone, Debug)]
 pub struct SqsQueueConfig {
@@ -27,12 +29,18 @@ pub struct SqsQueueConfig {
     /// passes, and the worker renews it every third of it.
     #[config(bounds = LEASE)]
     pub lease: Duration,
+    /// Whether a worker's boot creates each queue it consumes, and its
+    /// `<queue>-dlq`, when SQS holds none of that name (`CREATE_QUEUES`). Off,
+    /// the boot fails naming the queue missing: a queue's attributes are the
+    /// deployment's.
+    pub create_queues: bool,
 }
 
 impl Default for SqsQueueConfig {
     fn default() -> Self {
         Self {
             lease: Duration::from_secs(DEFAULT_LEASE_SECS),
+            create_queues: false,
         }
     }
 }
@@ -40,7 +48,10 @@ impl Default for SqsQueueConfig {
 impl SqsQueueConfig {
     /// A config leasing each delivery for `lease`.
     pub fn with_lease(lease: Duration) -> Self {
-        Self { lease }
+        Self {
+            lease,
+            ..Self::default()
+        }
     }
 }
 
@@ -66,6 +77,13 @@ mod tests {
         assert_eq!(SqsQueueConfig::default().lease, Duration::from_secs(30));
         let cfg = read(&[("LEASE_SECS", "45")], SqsQueueConfig::default()).expect("ok");
         assert_eq!(cfg.lease, Duration::from_secs(45));
+    }
+
+    #[test]
+    fn creating_queues_is_off_unless_its_variable_opens_it() {
+        assert!(!SqsQueueConfig::default().create_queues);
+        let cfg = read(&[("CREATE_QUEUES", "true")], SqsQueueConfig::default()).expect("ok");
+        assert!(cfg.create_queues);
     }
 
     #[test]

@@ -34,8 +34,9 @@ pub enum SqsError {
     /// A queue the app reads or writes does not exist.
     #[error(
         "the SQS queue `{queue}` does not exist: create it — and its dead-letter queue \
-         `{queue}-dlq` — before the app starts; NestRS creates no queue, whose attributes \
-         belong to the deployment"
+         `{queue}-dlq` — before the app starts, since a queue's attributes belong to the \
+         deployment; a worker creates the queues it consumes only when the queue binding's \
+         `CREATE_QUEUES` is set"
     )]
     NoQueue {
         /// The queue's name.

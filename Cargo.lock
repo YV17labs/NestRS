@@ -3424,6 +3424,7 @@ dependencies = [
  "nest-rs-pipes",
  "nest-rs-queue",
  "nest-rs-resilience",
+ "nest-rs-schedule",
  "nest-rs-seaorm",
  "nest-rs-seaorm-macros",
  "nest-rs-testing",

@@ -34,6 +34,7 @@ mod queue;
 mod relational_authz;
 mod repo;
 mod resilience;
+mod schedule;
 mod scope;
 mod select;
 mod service;

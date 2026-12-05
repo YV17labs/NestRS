@@ -1,6 +1,6 @@
 ---
 title: Firing once across replicas
-description: "A job declaring `replicas = \"one\"` fires each occurrence on one replica — how it is claimed, the job's identity, why it fails closed, and its keys."
+description: "A job declaring `replicas = \"one\"` fires each occurrence on one replica — how it is claimed in Redis or Postgres, the job's identity, why it fails closed, and where its claims live."
 ---
 
 A scheduled method fires on **every** replica by default — `replicas = "each"`,
@@ -37,7 +37,8 @@ must not overlap keeps its work shorter than its period, or guards it where the
 work is, with a lock its service takes on the rows it changes: nothing a
 scheduler holds can outlive a replica that stalls mid-run.
 
-The replicas agree through Redis. Enable `redis-schedule` (see
+The replicas agree through a store they share: Redis, or the app's own
+Postgres ([below](#postgres)). For Redis, enable `redis-schedule` (see
 [Install](/schedule/#install)), then import the binding at the root of every app that
 runs such a job:
 
@@ -68,6 +69,9 @@ share that one `RedisConnection`. The boot holds you to it both ways: a
 reachable job declaring `replicas = "one"` with no lock bound fails the boot
 naming the job, and a second lock binding beside this one fails it too, naming
 the contested lock and the same remedy.
+An app already on Postgres and running no Redis imports
+`nest_rs::seaorm::SeaOrmScheduleModule` instead, under `seaorm-schedule` — see
+[Postgres](#postgres); the rest of this page holds for both.
 `#[after]` refuses the key — a one-shot fires on the replica that booted, and
 there is no shared occurrence to claim. Another store claims through the same
 port, `OccurrenceLock`, bound the same way — see
@@ -78,13 +82,14 @@ port, `OccurrenceLock`, bound the same way — see
 Every replica reaches **the same instants**: an `#[every]` declared so ticks on
 multiples of its period counted from the Unix epoch rather than from its own
 boot, and a `#[cron]` on the instants its expression names. At each one, every
-replica sends Redis one `SET … NX` on the occurrence's key: the replica whose
-command creates the key has claimed it and fires the method; the others log
-`occurrence claimed by another replica` at `debug` and wait for the next one.
+replica sends its store one atomic claim on the occurrence — in Redis a
+`SET … NX` on its key, in Postgres an `INSERT … ON CONFLICT` on its row: the
+replica whose claim creates it has claimed it and fires the method; the others
+log `occurrence claimed by another replica` at `debug` and wait for the next one.
 
 The claim is held for twice the job's period — for a cron job, twice the gap to
-its next occurrence — and never less than a minute, then Redis forgets it, so
-claims never accumulate.
+its next occurrence — and never less than a minute, then the store forgets it,
+so claims never accumulate.
 
 ## A job is its crate, its type and its method
 
@@ -99,7 +104,7 @@ firing once names it:
 So a job declared in a crate every app links — `features`, in the demo — is one
 job wherever it runs, while an API and a worker that each declare their own
 `MaintenanceTasks::sweep` in their own crates have two, and never claim each
-other's occurrences through the Redis they share. Moving the job's module inside
+other's occurrences through the store they share. Moving the job's module inside
 its crate keeps it, so a refactor ships without a second job. Two jobs under one
 `Host::method` in one app fail its boot, naming where each was declared,
 because the lines a job files carry its host and method and could not tell the
@@ -165,12 +170,23 @@ replica — the thing the declaration exists to prevent. So:
 - **A replica that stops after claiming loses that occurrence**, and only that
   one: nobody else will fire it, and the next occurrence is claimed as usual.
 
+The Postgres lock fails the same way: a claim Postgres refuses, or one the pool
+cannot run within its budgets — `<PREFIX>_SEAORM__CONNECT_TIMEOUT_SECS` to
+acquire a connection, `<PREFIX>_SEAORM__STATEMENT_TIMEOUT_SECS` to run the
+statement — is skipped with the same `warn`, its `error` naming the SQLSTATE or
+the budget, and the boot refuses either budget at fifty seconds or more. The
+lock gives up an answer past the two budgets together, not only when Postgres
+cancels the statement: a claim Postgres ran whose answer was lost on the way
+back costs that occurrence, which nobody fires, and nothing more. Every
+occurrence of an outage is said, and once Postgres answers again the next one
+is claimed and fired, with no restart.
+
 Work that must not be lost belongs in a [queue](/queue/) job the tick pushes —
 a queue delivers at least once, with retries — and the tick itself stays the
 thin *when* of the first section.
 
 When a claim or a long run holds a replica past later occurrences, the replica
-asks Redis which of them a peer claimed: those are fine and say so at `debug`,
+asks its store which of them a peer claimed: those are fine and say so at `debug`,
 and the rest are reported skipped at `warn`, counted. A claim outlives the
 occurrence after it, so an overrun of one occurrence is always answered; a
 longer one reports its earliest occurrences unclaimed, since their claims have
@@ -216,6 +232,70 @@ server reaches its `maxmemory`, and a replica reaching that occurrence later
 claims it again and fires it a second time. The boot cannot read the policy, so
 it is the deployment's to set, for every binding the server holds — see
 [Eviction](/queue/topologies/#eviction).
+
+## Postgres
+
+An app whose replicas share a Postgres and no Redis claims there. Enable
+`seaorm-schedule` and import the binding where you would import Redis's:
+
+```rust title="apps/worker/src/module.rs"
+use nest_rs::core::module;
+use nest_rs::seaorm::{SeaOrmDatabaseModule, SeaOrmScheduleModule};
+// …
+
+#[module(
+    imports = [
+        SeaOrmDatabaseModule,
+        SeaOrmScheduleModule,
+        // …
+        NotificationsScheduleModule,
+    ],
+)]
+pub struct WorkerModule;
+```
+
+`SeaOrmScheduleModule` is a bare import too: it owns no configuration and
+claims on the pool `SeaOrmModule` opens, the one `SeaOrmDatabaseModule` runs
+on. Its claims live in a table of the framework's, created by a migration that
+ships with it — registered once, as
+[the outbox's](/database/migrations/#the-frameworks-own) is:
+
+```bash
+nestrs g migration nestrs_schedule_claims
+nestrs run db up
+```
+
+A boot that finds no table refuses before the scheduler starts, saying those
+two commands. The table, as `nest_rs::seaorm::ScheduleClaimsMigration` creates
+it:
+
+```sql
+CREATE TABLE nestrs_schedule_claims (
+    token text PRIMARY KEY,
+    claimed_by text NOT NULL,
+    run text NOT NULL,
+    claimed_at timestamptz NOT NULL DEFAULT now(),
+    expires_at timestamptz NOT NULL
+);
+CREATE INDEX nestrs_schedule_claims_expiry ON nestrs_schedule_claims (expires_at);
+```
+
+A **claim** is one row per occurrence, keyed by the token a Redis key carries
+after its prefix — `features:NotificationsTasks:purge_expired:1789002000000` —
+recording the replica that wrote it (`HOSTNAME` and process id) and the
+`trace_id` of the run it fired, its hold ending at `expires_at` on the
+database's clock. `WHERE starts_with(token, 'features:')` lists one crate's
+claims. A claim is one statement, an `INSERT … ON CONFLICT (token) DO UPDATE …
+WHERE` the held row's hold ended, which returns a row to the one replica that
+wrote it; the same statement deletes up to a hundred claims whose hold ended,
+skipping any another replica is deleting, so the table never fills. An overrun
+question is one `SELECT EXISTS`.
+
+Both run **on the pool, never in a unit's transaction**: a claim commits at
+once, whatever the tick or the unit around it does next. The role the app
+connects as needs `SELECT`, `INSERT`, `UPDATE` and `DELETE` on
+`nestrs_schedule_claims`, and nothing more for the lock. Two deployments sharing
+a server are separated by their database, as their other tables are.
 
 ## Going further
 

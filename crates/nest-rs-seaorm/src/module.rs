@@ -159,7 +159,7 @@ fn statement_timeout_in(options: &str) -> Option<Duration> {
 
 /// How long a query waits for a connection from `db`'s pool; `None` for a
 /// connection holding no pool.
-fn acquire_budget(db: &DatabaseConnection) -> Option<Duration> {
+pub(crate) fn acquire_budget(db: &DatabaseConnection) -> Option<Duration> {
     match db.inner {
         DatabaseConnectionType::SqlxPostgresPoolConnection(_) => Some(
             db.get_postgres_connection_pool()

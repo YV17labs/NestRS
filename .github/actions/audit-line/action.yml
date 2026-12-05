@@ -1,11 +1,13 @@
 # One line's tree judged whole, as a tag cut there would judge it: by its own
 # recipe, `deny.toml`, lockfiles and toolchain, under the `just` and cargo-deny
-# its own `publish.yml` pins. Neither version is written here.
+# its own `publish.yml` pins, installed by the install-action commit that file
+# pins. Neither tool's version nor that commit is written here.
 
 name: Audit a line
 description: >-
   Runs `just audit`, whole, in one checked-out tree, under the toolchain that
-  tree pins and the just and cargo-deny its publish.yml pins.
+  tree pins and the just and cargo-deny its publish.yml pins, installed by the
+  install-action commit its publish.yml pins.
 
 inputs:
   tree:
@@ -29,7 +31,7 @@ runs:
       run: |
         cd "$TREE"
         rustup toolchain install --profile minimal
-    - name: Read the tools the line's publish.yml pins
+    - name: Read the pins of the line's publish.yml
       id: pins
       shell: bash
       env:
@@ -46,10 +48,34 @@ runs:
           [[ "$pin" =~ ^[0-9]+(\.[0-9]+){0,2}$ ]] || { echo "::error::publish.yml at the head of $LINE pins no single $tool version: $LINE was not audited"; exit 1; }
           tools="${tools:+$tools,}$tool@$pin"
         done
-        echo "tools=$tools" >> "$GITHUB_OUTPUT"
-    # install-action passes on an empty `tool`: the step above writes both pins, or fails.
+        # Every reference is read whole, so a tag beside the commit refuses the line.
+        commit=$(sed -nE 's#^[[:space:]]*(-[[:space:]]+)?uses:[[:space:]]+taiki-e/install-action@([^[:space:]]+).*$#\2#p' .github/workflows/publish.yml | sort -u)
+        [[ "$commit" =~ ^[0-9a-f]{40}$ ]] || { echo "::error::publish.yml at the head of $LINE pins no single install-action commit: $LINE was not audited"; exit 1; }
+        { echo "tools=$tools"; echo "install-action=$commit"; } >> "$GITHUB_OUTPUT"
+    # Two commits of install-action need not install into one directory: a tool
+    # an earlier call left first on the PATH would judge this line.
+    - name: Remove the tools an earlier call installed
+      shell: bash
+      env:
+        TOOLS: ${{ steps.pins.outputs.tools }}
+      run: |
+        set -euo pipefail
+        IFS=, read -ra pins <<< "$TOOLS"
+        for pin in "${pins[@]}"; do
+          while bin=$(type -P "${pin%@*}"); do rm -- "$bin"; done
+        done
+    # `uses:` takes no expression, so the commit the line pins is checked out and
+    # run from the workspace: the one `./` (.claude/decisions/self-repository-actions.md).
+    - name: Check out the line's install-action
+      uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      with:
+        repository: taiki-e/install-action
+        ref: ${{ steps.pins.outputs.install-action }}
+        path: .audit-line/install-action
+        persist-credentials: false
+    # install-action passes on an empty `tool`: the pin read writes both pins, or fails.
     - name: Install the line's tools
-      uses: taiki-e/install-action@cfdb7ed4ccc7c7dce37759eae89dc5674b469b39 # v2.90.3
+      uses: ./.audit-line/install-action # zizmor: ignore[self-repository]
       with:
         tool: ${{ steps.pins.outputs.tools }}
     - name: Audit the line

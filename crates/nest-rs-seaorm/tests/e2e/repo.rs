@@ -639,3 +639,142 @@ async fn an_instance_check_on_manage_answers_per_row_in_sql() {
     assert!(on_mine.expect("the check runs"));
     assert!(!on_theirs.expect("the check runs"));
 }
+
+mod balance {
+    use sea_orm::entity::prelude::*;
+
+    #[derive(Clone, Debug, PartialEq, DeriveEntityModel)]
+    #[sea_orm(table_name = "repo_probe_balances")]
+    pub(super) struct Model {
+        #[sea_orm(primary_key, auto_increment = false)]
+        pub id: Uuid,
+        pub account: String,
+        pub amount: i64,
+        pub note: Option<String>,
+    }
+
+    #[derive(Copy, Clone, Debug, EnumIter, DeriveRelation)]
+    pub(super) enum Relation {}
+
+    impl ActiveModelBehavior for ActiveModel {}
+}
+
+/// A projection keyed by a natural key, its amount refused below zero.
+async fn balances() -> DatabaseConnection {
+    let conn = crate::harness::connect().await;
+    crate::harness::setup_shared_table(
+        &conn,
+        "repo_probe_balances",
+        "CREATE TABLE IF NOT EXISTS repo_probe_balances (
+            id UUID PRIMARY KEY,
+            account TEXT NOT NULL CONSTRAINT repo_probe_balances_account_key UNIQUE,
+            amount BIGINT NOT NULL CHECK (amount >= 0),
+            note TEXT
+        );",
+    )
+    .await;
+    conn
+}
+
+fn balance(account: &str, amount: i64) -> balance::ActiveModel {
+    balance::ActiveModel {
+        id: Set(Uuid::now_v7()),
+        account: Set(account.to_owned()),
+        amount: Set(amount),
+        note: Set(None),
+    }
+}
+
+async fn balance_of(conn: &DatabaseConnection, account: &str) -> Vec<balance::Model> {
+    balance::Entity::find()
+        .filter(balance::Column::Account.eq(account))
+        .all(conn)
+        .await
+        .expect("the probe rows are read")
+}
+
+/// A key no row holds inserts; the same key written again overwrites the row it
+/// met, keeping its primary key, and the writes beside it commit with the unit.
+#[tokio::test]
+async fn an_upsert_inserts_then_overwrites_the_row_holding_its_key() {
+    let conn = balances().await;
+    let account = address("upsert");
+
+    let (first, second) = in_a_unit(&conn, async {
+        let first = Repo::<balance::Entity>::upsert_unscoped(
+            balance(&account, 100),
+            [balance::Column::Account],
+        )
+        .await?;
+        let second = Repo::<balance::Entity>::upsert_unscoped(
+            balance(&account, 250),
+            [balance::Column::Account],
+        )
+        .await?;
+        Ok((first, second))
+    })
+    .await
+    .expect("the unit commits: no statement in it failed");
+
+    assert_eq!(first.amount, 100);
+    assert_eq!(
+        second.id, first.id,
+        "a conflicting row keeps its primary key"
+    );
+    assert_eq!(second.amount, 250);
+    assert_eq!(balance_of(&conn, &account).await, vec![second]);
+}
+
+/// A value the table refuses is classified as such, never as a failure that
+/// may clear.
+#[tokio::test]
+async fn an_upsert_the_table_refuses_is_rejected() {
+    let conn = balances().await;
+    let account = address("refused");
+
+    let refused = in_a_unit(&conn, async {
+        Repo::<balance::Entity>::upsert_unscoped(balance(&account, -1), [balance::Column::Account])
+            .await
+    })
+    .await
+    .expect_err("a negative amount breaks the CHECK");
+
+    assert!(
+        matches!(&refused, RepoError::Rejected(d) if d.sqlstate() == "23514"),
+        "{refused:?}"
+    );
+    assert!(balance_of(&conn, &account).await.is_empty());
+}
+
+/// One statement patches every matching row, and only those.
+#[tokio::test]
+async fn update_many_patches_the_rows_its_condition_matches() {
+    let conn = balances().await;
+    let (a, b, other) = (address("many-a"), address("many-b"), address("many-other"));
+    for account in [&a, &b, &other] {
+        balance(account, 5)
+            .insert(&conn)
+            .await
+            .expect("a probe row");
+    }
+
+    let touched = in_a_unit(&conn, async {
+        let patch = balance::ActiveModel {
+            note: Set(Some("audited".to_owned())),
+            ..Default::default()
+        };
+        Repo::<balance::Entity>::update_many(
+            patch,
+            balance::Column::Account.is_in([a.clone(), b.clone()]),
+        )
+        .await
+    })
+    .await
+    .expect("the unit commits");
+
+    assert_eq!(touched, 2);
+    for (account, note) in [(&a, Some("audited")), (&b, Some("audited")), (&other, None)] {
+        let rows = balance_of(&conn, account).await;
+        assert_eq!(rows[0].note.as_deref(), note, "{account}");
+    }
+}

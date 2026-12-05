@@ -792,10 +792,11 @@ pre {
   background: var(--sl-color-bg-inline-code);
 }
 
-/* A heading's lines are tighter than a chip's box, so chips on wrapped lines
-   overlap, and a translucent fill would wash that strip twice. */
+/* A heading's lines are tighter than a chip's box, which would paint over the
+   line above it: code there is marked by its face alone. */
 :is(h1, h2, h3, h4, h5, h6) code {
-  background: var(--rs-inline);
+  background: none;
+  padding: 0;
 }
 
 /* A prose link is the text's ink, underlined in it, and the accent under the

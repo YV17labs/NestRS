@@ -25,7 +25,9 @@ reason; both queues are the deployment's to create, unless
 `<PREFIX>_SQS__QUEUE__CREATE_QUEUES` lets a worker's boot create those it
 consumes (off by default). Under `health`, `SqsModule<I>` attaches the
 instance's readiness and startup indicator, `sqs` (`sqs:<instance>`): every
-queue its client reached, asked for again. It declares `DelayedPush`
+queue its client reached, asked for again. The AWS SDK's libraries, whose
+`trace` events quote every request and response body, are clamped until a
+directive names them. It declares `DelayedPush`
 alone — no unique key, cancel, throttle or checkpoint — and files an envelope
 sent again a second time; the page states why a FIFO queue's five-minute
 deduplication would not close that, and that a push of more than ten jobs, a

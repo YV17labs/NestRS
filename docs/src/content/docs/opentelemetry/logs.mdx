@@ -61,6 +61,10 @@ writes at all.
 | `sea_orm` | `debug` | its `connect` span's whole connection options, the URL's password included (`trace`): a span's fields reach your exporter whatever the console prints |
 | `tungstenite` | `info` | a close frame's reason (`debug`); every message (`trace`) |
 | `opentelemetry-otlp` | `info` | the export URL, whose userinfo or query may carry a collector's credential, and the collector's error body (`debug`) |
+| `aws_smithy_runtime` | `info` | every SQS request and response, bodies included — a job's payload, a listened message — and each call's output (`trace`); an orchestrator error (`debug`) |
+| `aws_sigv4` | `debug` | the request it signs, body included (`trace`) |
+| `aws_runtime` | `debug` | a shared AWS profile's values (`trace`) |
+| `aws_config` | `debug` | a credential process's command, unredacted (`trace`) |
 
 A directive naming the library — or one of its modules — replaces its clamp,
 because `EnvFilter` keeps the later of two directives for one target and yours

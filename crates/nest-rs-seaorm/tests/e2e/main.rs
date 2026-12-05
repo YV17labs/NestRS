@@ -38,6 +38,7 @@ mod scope;
 mod select;
 mod service;
 mod soft_delete;
+mod sqs;
 mod statements;
 #[path = "../harness/system_store.rs"]
 mod system_store;

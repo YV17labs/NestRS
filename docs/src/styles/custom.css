@@ -436,12 +436,10 @@ site-search kbd {
 /* One flow, not two panels: the rule Starlight draws between the title block
    and the body is a seam the design does not have. */
 :root[data-has-sidebar] .content-panel {
-  padding: 0 3.5rem;
+  /* Top space by default, overridden for a following panel: Starlight's banner
+     is a `div` ahead of the first panel, which `:first-of-type` then misses. */
+  padding: 2.75rem 3.5rem 0;
   border-top: none;
-}
-
-:root[data-has-sidebar] .content-panel:first-of-type {
-  padding-top: 2.75rem;
 }
 
 :root[data-has-sidebar] .content-panel + .content-panel {

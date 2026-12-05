@@ -18,6 +18,13 @@ pub(crate) mod workspace;
 /// below judges a scaffold's sources through it.
 #[cfg(test)]
 pub(crate) fn sources() -> Vec<(String, String)> {
+    // `file!()` is the index the build compiled: a folder moved, or a `#[path]`
+    // on `mod templates`, would leave the one read below judged in its place.
+    assert!(
+        std::path::Path::new(file!()).ends_with("src/templates/mod.rs"),
+        "the template guards read src/templates, and their index is compiled from {}",
+        file!(),
+    );
     let found = sources_in(&std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src/templates"));
     // Finding nothing reads exactly like finding nothing wrong.
     assert!(
@@ -34,7 +41,9 @@ pub(crate) fn sources() -> Vec<(String, String)> {
 /// in an `include_str!`. Read off the declarations, never the directory: a
 /// file no `mod` declares and nothing embeds is no part of the crate (an
 /// editor's swap file, a merge's backup), and `architecture.md` reaches every
-/// scaffold's `AGENTS.md`.
+/// scaffold's `AGENTS.md`. A declaration it would misread is refused: a `path`
+/// attribute, or a module declared anywhere but the index's top level, names a
+/// file the build reads and this would not.
 #[cfg(test)]
 fn sources_in(dir: &std::path::Path) -> Vec<(String, String)> {
     let read = |name: &str| {
@@ -42,12 +51,26 @@ fn sources_in(dir: &std::path::Path) -> Vec<(String, String)> {
         std::fs::read_to_string(&path)
             .unwrap_or_else(|error| panic!("a template source, {}: {error}", path.display()))
     };
-    let index = syn::parse_file(&read("mod.rs")).expect("the templates index parses");
+    let index_text = read("mod.rs");
+    let index = syn::parse_file(&index_text).expect("the templates index parses");
+    let index_tokens: proc_macro2::TokenStream =
+        index_text.parse().expect("the templates index lexes");
+    for tree in index_tokens {
+        if let proc_macro2::TokenTree::Group(group) = tree {
+            refuse_modules_in("mod.rs", group.stream());
+        }
+    }
     let mut found = std::collections::BTreeMap::new();
     for item in index.items {
         let syn::Item::Mod(module) = item else {
             continue;
         };
+        assert!(
+            !names_a_path(&module.attrs),
+            "a template source, mod.rs, declares `mod {name}` under a `path` attribute: \
+             this scan reads `{name}.rs`, the build the file the attribute names",
+            name = module.ident,
+        );
         if module.content.is_some() {
             continue;
         }
@@ -56,6 +79,7 @@ fn sources_in(dir: &std::path::Path) -> Vec<(String, String)> {
         let tokens: proc_macro2::TokenStream = text
             .parse()
             .unwrap_or_else(|error| panic!("a template source, {name}, does not lex: {error}"));
+        refuse_modules_in(&name, tokens.clone());
         let mut embedded = Vec::new();
         embedded_in(&name, tokens, &mut embedded);
         for file in embedded {
@@ -95,6 +119,66 @@ fn embedded_in(module: &str, tokens: proc_macro2::TokenStream, found: &mut Vec<S
             embedded_in(module, group.stream(), found);
         }
     }
+}
+
+/// Refuses a `mod <name>;` anywhere in `tokens`, of the file `file`: its file is
+/// one the build reads and this scan would not.
+#[cfg(test)]
+fn refuse_modules_in(file: &str, tokens: proc_macro2::TokenStream) {
+    use proc_macro2::TokenTree;
+
+    let trees: Vec<TokenTree> = tokens.into_iter().collect();
+    for window in trees.windows(3) {
+        if let [
+            TokenTree::Ident(keyword),
+            TokenTree::Ident(name),
+            TokenTree::Punct(end),
+        ] = window
+            && keyword == "mod"
+            && end.as_char() == ';'
+        {
+            panic!(
+                "a template source, {file}, declares `mod {name};` where this scan follows \
+                 none: a template module is one file, declared at the top of mod.rs"
+            );
+        }
+    }
+    for tree in trees {
+        if let TokenTree::Group(group) = tree {
+            refuse_modules_in(file, group.stream());
+        }
+    }
+}
+
+/// Whether `attributes` name a module's file: a `path`, outright or behind a
+/// `cfg_attr`.
+#[cfg(test)]
+fn names_a_path(attributes: &[syn::Attribute]) -> bool {
+    attributes.iter().any(|attribute| {
+        attribute.path().is_ident("path")
+            || matches!(
+                &attribute.meta,
+                syn::Meta::List(list)
+                    if list.path.is_ident("cfg_attr") && sets_a_path(list.tokens.clone())
+            )
+    })
+}
+
+/// Whether `tokens` hold `path =`, at any depth: a `cfg_attr` nests.
+#[cfg(test)]
+fn sets_a_path(tokens: proc_macro2::TokenStream) -> bool {
+    use proc_macro2::TokenTree;
+
+    let trees: Vec<TokenTree> = tokens.into_iter().collect();
+    trees.windows(2).any(|window| {
+        matches!(
+            window,
+            [TokenTree::Ident(key), TokenTree::Punct(equals)]
+                if key == "path" && equals.as_char() == '='
+        )
+    }) || trees
+        .into_iter()
+        .any(|tree| matches!(tree, TokenTree::Group(group) if sets_a_path(group.stream())))
 }
 
 #[cfg(test)]
@@ -152,6 +236,122 @@ mod tests {
             found.first().map(|(_, text)| text.as_str()),
             Some("# Rules\n")
         );
+    }
+
+    /// A scratch templates folder holding `files`, each `(path below it, text)`.
+    fn scratch(files: &[(&str, &str)]) -> tempfile::TempDir {
+        let dir = tempfile::tempdir().unwrap();
+        for (name, text) in files {
+            let path = dir.path().join(name);
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(path, text).unwrap();
+        }
+        dir
+    }
+
+    /// rustc compiles the file a `#[path]` names and leaves `<name>.rs` unread,
+    /// so the scan would judge the stale one.
+    #[test]
+    #[should_panic(
+        expected = "a template source, mod.rs, declares `mod workspace` under a `path` attribute"
+    )]
+    fn the_templates_scan_refuses_a_module_declared_at_another_path() {
+        let dir = scratch(&[
+            (
+                "mod.rs",
+                "#[path = \"workspace_v2.rs\"]\npub(crate) mod workspace;\n",
+            ),
+            (
+                "workspace.rs",
+                "pub(crate) const STALE: &str = \"stale\";\n",
+            ),
+            (
+                "workspace_v2.rs",
+                "pub(crate) const README: &str = \"read\";\n",
+            ),
+        ]);
+        super::sources_in(dir.path());
+    }
+
+    /// A `cfg_attr` sets the same `path`, at any depth.
+    #[test]
+    #[should_panic(
+        expected = "a template source, mod.rs, declares `mod workspace` under a `path` attribute"
+    )]
+    fn the_templates_scan_refuses_a_path_behind_a_cfg_attr() {
+        let dir = scratch(&[
+            (
+                "mod.rs",
+                "#[cfg_attr(not(test), cfg_attr(unix, path = \"workspace_v2.rs\"))]\npub(crate) \
+                 mod workspace;\n",
+            ),
+            (
+                "workspace.rs",
+                "pub(crate) const STALE: &str = \"stale\";\n",
+            ),
+            (
+                "workspace_v2.rs",
+                "pub(crate) const README: &str = \"read\";\n",
+            ),
+        ]);
+        super::sources_in(dir.path());
+    }
+
+    /// A module declared inside an inline one lives in a folder the scan never
+    /// opens.
+    #[test]
+    #[should_panic(expected = "a template source, mod.rs, declares `mod extra;`")]
+    fn the_templates_scan_refuses_a_module_declared_below_the_index_s_top_level() {
+        let dir = scratch(&[
+            (
+                "mod.rs",
+                "pub(crate) mod shared;\nmod more {\n    mod deeper {\n        pub(crate) mod \
+                 extra;\n    }\n}\n",
+            ),
+            ("shared.rs", "pub(crate) const BODY: &str = \"body\";\n"),
+            (
+                "more/deeper/extra.rs",
+                "pub(crate) const UNREAD: &str = \"unread\";\n",
+            ),
+        ]);
+        super::sources_in(dir.path());
+    }
+
+    /// A template module's own submodule is a file the scan never opens.
+    #[test]
+    #[should_panic(expected = "a template source, shared.rs, declares `mod extra;`")]
+    fn the_templates_scan_refuses_a_module_a_template_module_declares() {
+        let dir = scratch(&[
+            ("mod.rs", "pub(crate) mod shared;\n"),
+            ("shared.rs", "pub(crate) mod extra;\n"),
+            (
+                "shared/extra.rs",
+                "pub(crate) const UNREAD: &str = \"unread\";\n",
+            ),
+        ]);
+        super::sources_in(dir.path());
+    }
+
+    /// Text is no declaration: refusing everything reads like refusing rightly.
+    #[test]
+    fn the_templates_scan_reads_a_module_whose_text_alone_names_a_path_or_a_module() {
+        let dir = scratch(&[
+            (
+                "mod.rs",
+                "#[cfg_attr(test, allow(dead_code))]\n/// Declared at the path = \
+                 \"shared.rs\".\npub(crate) mod shared;\n",
+            ),
+            (
+                "shared.rs",
+                concat!(
+                    r#"pub(crate) const MOD: &str = "mod module;\nmod more { mod extra; }\n";"#,
+                    "\n"
+                ),
+            ),
+        ]);
+        let found = super::sources_in(dir.path());
+        let files: Vec<&str> = found.iter().map(|(file, _)| file.as_str()).collect();
+        assert_eq!(files, ["shared.rs"]);
     }
 
     /// A template that spells `NESTRS_` writes a variable an `--env-prefix`

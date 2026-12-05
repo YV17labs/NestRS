@@ -1,0 +1,300 @@
+//! `SeaOrmOccurrenceLock` against Postgres, each test on a database of its own
+//! holding the lock's table: what the port's contract asks of a lock, proved
+//! where only Postgres can — one claim wins among many, a claim lapses with its
+//! hold, a lapsed claim is pruned, and a claim commits on the pool whatever the
+//! unit around its caller does.
+
+use std::sync::Arc;
+use std::time::Duration;
+
+use nest_rs_database::{ExecutorScope, TransactionPolicy, UnitOfWork, UnitSpec, run_unit};
+use nest_rs_schedule::{Occurrence, OccurrenceClaim, OccurrenceLock};
+use nest_rs_seaorm::{SeaOrmDatabaseModule, SeaOrmOccurrenceLock};
+use nest_rs_testing::{EphemeralDatabase, TestApp};
+use sea_orm::{ConnectionTrait, DatabaseConnection, DbBackend, Statement};
+
+use super::ClaimsMigrator;
+
+async fn claims_database() -> EphemeralDatabase {
+    EphemeralDatabase::create::<ClaimsMigrator>()
+        .await
+        .expect("a database of the test's own, holding the claims table")
+}
+
+fn lock_on(db: &EphemeralDatabase) -> SeaOrmOccurrenceLock {
+    SeaOrmOccurrenceLock::new((*db.connection()).clone())
+}
+
+fn occurrence(token: &str, hold: Duration, run: &str) -> Occurrence {
+    Occurrence::new(token, hold, run)
+}
+
+/// The row a claim on `token` wrote: who claimed it, the run, and the
+/// milliseconds left of its hold on the database's clock.
+async fn row(db: &DatabaseConnection, token: &str) -> Option<(String, String, i64)> {
+    db.query_one_raw(Statement::from_sql_and_values(
+        DbBackend::Postgres,
+        "SELECT claimed_by, run, \
+         (EXTRACT(EPOCH FROM expires_at - now()) * 1000)::bigint AS left_ms \
+         FROM nestrs_schedule_claims WHERE token = $1",
+        [token.to_owned().into()],
+    ))
+    .await
+    .expect("read the claim")
+    .map(|row| {
+        (
+            row.try_get::<String>("", "claimed_by").expect("claimed_by"),
+            row.try_get::<String>("", "run").expect("run"),
+            row.try_get::<i64>("", "left_ms").expect("left_ms"),
+        )
+    })
+}
+
+async fn tokens(db: &DatabaseConnection) -> Vec<String> {
+    db.query_all_raw(Statement::from_string(
+        DbBackend::Postgres,
+        "SELECT token FROM nestrs_schedule_claims ORDER BY token",
+    ))
+    .await
+    .expect("read the claims")
+    .iter()
+    .map(|row| row.try_get::<String>("", "token").expect("a token"))
+    .collect()
+}
+
+/// The first claim on an occurrence wins and every later one loses while it is
+/// held; the row is keyed by the port's token verbatim, records the holder and
+/// the run, and ends with its hold; another occurrence is a row of its own.
+#[tokio::test]
+async fn the_first_claim_wins_and_the_row_is_the_whole_claim() {
+    let database = claims_database().await;
+    let db = database.connection();
+    let lock = lock_on(&database);
+    let token = "probe:ClaimProbe:hold:1000";
+    let first = occurrence(token, Duration::from_secs(30), "run-a");
+
+    assert!(
+        !lock.claimed(token).await.expect("Postgres answers"),
+        "nobody holds an occurrence before its first claim"
+    );
+    assert_eq!(
+        lock.claim(&first).await.expect("Postgres answers"),
+        OccurrenceClaim::Claimed
+    );
+    assert!(lock.claimed(token).await.expect("Postgres answers"));
+    assert_eq!(
+        lock.claim(&occurrence(token, Duration::from_secs(30), "run-b"))
+            .await
+            .expect("Postgres answers"),
+        OccurrenceClaim::ClaimedElsewhere,
+        "a claim on an occurrence already claimed loses"
+    );
+    let (holder, run, left) = row(&db, token).await.expect("the claim is a row");
+    assert!(!holder.is_empty(), "the claim records its process");
+    assert_eq!(
+        run, "run-a",
+        "the claim records its winner's run, never a later claimer's"
+    );
+    assert!(
+        (1..=30_000).contains(&left),
+        "the claim ends with its hold: {left} ms left"
+    );
+    assert_eq!(
+        lock.claim(&occurrence(
+            "probe:ClaimProbe:hold:2000",
+            Duration::from_secs(30),
+            "run-b"
+        ))
+        .await
+        .expect("Postgres answers"),
+        OccurrenceClaim::Claimed,
+        "the next occurrence is a row of its own"
+    );
+    assert_eq!(
+        tokens(&db).await,
+        ["probe:ClaimProbe:hold:1000", "probe:ClaimProbe:hold:2000"]
+    );
+}
+
+/// Many replicas claiming one occurrence at once: exactly one wins.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn of_many_replicas_claiming_one_occurrence_at_once_exactly_one_wins() {
+    let database = claims_database().await;
+    let mut claims = tokio::task::JoinSet::new();
+    for replica in 0..16 {
+        let lock = lock_on(&database);
+        claims.spawn(async move {
+            lock.claim(&occurrence(
+                "probe:RaceProbe:sweep:1000",
+                Duration::from_secs(30),
+                &format!("run-{replica}"),
+            ))
+            .await
+            .expect("Postgres answers every claimer")
+        });
+    }
+    let answers = claims.join_all().await;
+    assert_eq!(
+        answers
+            .iter()
+            .filter(|answer| **answer == OccurrenceClaim::Claimed)
+            .count(),
+        1,
+        "{answers:?}"
+    );
+}
+
+/// A claim lasts its hold and no longer: once it ends, `claimed` answers
+/// `false` and the occurrence can be claimed again, as a Redis key expiring.
+#[tokio::test]
+async fn a_claim_lapses_with_its_hold() {
+    let database = claims_database().await;
+    let db = database.connection();
+    let lock = lock_on(&database);
+    let token = "probe:LapseProbe:sweep:1000";
+    assert_eq!(
+        lock.claim(&occurrence(token, Duration::from_millis(300), "run-a"))
+            .await
+            .expect("Postgres answers"),
+        OccurrenceClaim::Claimed
+    );
+    tokio::time::sleep(Duration::from_millis(600)).await;
+
+    assert!(
+        !lock.claimed(token).await.expect("Postgres answers"),
+        "a claim whose hold ended is held by nobody"
+    );
+    assert_eq!(
+        lock.claim(&occurrence(token, Duration::from_secs(30), "run-b"))
+            .await
+            .expect("Postgres answers"),
+        OccurrenceClaim::Claimed,
+        "a lapsed claim is no claim"
+    );
+    let (_, run, _) = row(&db, token).await.expect("the new claim is a row");
+    assert_eq!(run, "run-b");
+}
+
+/// Claims whose hold ended are pruned by the claims that follow, so the table
+/// never fills; one still held is kept.
+#[tokio::test]
+async fn a_claim_prunes_the_claims_whose_hold_ended() {
+    let database = claims_database().await;
+    let db = database.connection();
+    let lock = lock_on(&database);
+    for instant in [1000, 2000] {
+        lock.claim(&occurrence(
+            &format!("probe:PruneProbe:sweep:{instant}"),
+            Duration::from_millis(200),
+            "run",
+        ))
+        .await
+        .expect("Postgres answers");
+    }
+    lock.claim(&occurrence(
+        "probe:PruneProbe:held:1000",
+        Duration::from_secs(30),
+        "run",
+    ))
+    .await
+    .expect("Postgres answers");
+    tokio::time::sleep(Duration::from_millis(500)).await;
+
+    lock.claim(&occurrence(
+        "probe:PruneProbe:sweep:3000",
+        Duration::from_secs(30),
+        "run",
+    ))
+    .await
+    .expect("Postgres answers");
+    assert_eq!(
+        tokens(&db).await,
+        ["probe:PruneProbe:held:1000", "probe:PruneProbe:sweep:3000"]
+    );
+}
+
+/// A store that cannot answer fails the claim — the scheduler then skips the
+/// occurrence — and its error says the SQLSTATE, never the token it carried.
+#[tokio::test]
+async fn a_claim_postgres_refuses_is_an_error_naming_no_value() {
+    let database = claims_database().await;
+    let db = database.connection();
+    db.execute_unprepared("DROP TABLE nestrs_schedule_claims")
+        .await
+        .expect("drop the claims table");
+    let token = "probe:SecretTasks:sweep:1000";
+    let refused = lock_on(&database)
+        .claim(&occurrence(token, Duration::from_secs(30), "run"))
+        .await
+        .expect_err("a claim Postgres refused is no claim");
+    let printed = nest_rs_testing::printed(&refused);
+    assert!(printed.contains("42P01"), "{printed}");
+    assert!(!printed.contains("SecretTasks"), "{printed}");
+}
+
+/// A claim made from inside a unit whose transaction rolls back commits on the
+/// pool all the same, and is seen outside the unit before it ends: the lock
+/// never joins a caller's transaction.
+#[tokio::test]
+async fn a_claim_commits_on_the_pool_whatever_the_unit_around_it_does() {
+    let app = TestApp::builder()
+        .module::<SeaOrmDatabaseModule>()
+        .ephemeral_database::<ClaimsMigrator>()
+        .build()
+        .await
+        .expect("the binding boots over its own database");
+    let db = app
+        .container()
+        .get::<DatabaseConnection>()
+        .expect("the app's pool");
+    let lock = SeaOrmOccurrenceLock::new((*db).clone());
+    let binding = app
+        .container()
+        .get_dyn::<dyn UnitOfWork>()
+        .expect("the binding");
+    let unit = nest_rs_core::__private::declare_unit(
+        "nest-rs-schedule",
+        "nest_rs::schedule",
+        nest_rs_core::operation_log::Kind::Internal,
+        "schedule.tick",
+    );
+    let observer = Arc::clone(&db);
+    let outcome = run_unit(
+        Some(&binding),
+        UnitSpec::new(unit, ExecutorScope::Job, TransactionPolicy::PerUnit),
+        async {
+            nest_rs_seaorm::__private::current_executor()
+                .expect("the unit's executor")
+                .execute_unprepared(
+                    "INSERT INTO nestrs_schedule_claims (token, claimed_by, run, expires_at) \
+                     VALUES ('probe:UnitProbe:written:1', 'unit', 'unit', now())",
+                )
+                .await
+                .expect("the unit's transaction writes");
+            let claimed = lock
+                .claim(&occurrence(
+                    "probe:UnitProbe:sweep:1",
+                    Duration::from_secs(30),
+                    "run",
+                ))
+                .await
+                .expect("Postgres answers");
+            assert_eq!(claimed, OccurrenceClaim::Claimed);
+            assert!(
+                row(&observer, "probe:UnitProbe:sweep:1").await.is_some(),
+                "the claim is committed before the unit ends"
+            );
+            Err::<(), ()>(())
+        },
+        Result::is_ok,
+        |_| Err(()),
+    )
+    .await;
+    assert!(outcome.is_err(), "the unit rolled back");
+    assert_eq!(
+        tokens(&db).await,
+        ["probe:UnitProbe:sweep:1"],
+        "the unit's own write rolled back, the claim stayed"
+    );
+    app.close().await;
+}

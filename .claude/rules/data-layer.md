@@ -66,6 +66,10 @@ callers must clear; the method's doc is the authority, not this list.
   on its own table, `nestrs_outbox`: a push's record and a cancel's removal
   join the transaction the caller's unit already holds, and the relay claims
   on a transaction of its own. No developer row is read or written.
+- **The schedule's occurrence lock** (`SeaOrmOccurrenceLock`) — the
+  framework's statements on its own table, `nestrs_schedule_claims`, on the
+  pool and never in a caller's transaction, so a claim commits whatever the
+  unit around it does. No developer row is read or written.
 - **A job unit opened outside every unit** — `nest_rs::database::run_unit` is
   the edge port, so a unit opened on a task of its own takes the scope its
   spec declares: a job unit is an edge's (a queue attempt, a tick, a

@@ -17,6 +17,11 @@
 //!   port's outbox, `queue::SeaOrmOutbox`: a job pushed inside a unit's
 //!   transaction is written there and filed after its commit;
 //!   `queue::OutboxMigration` creates its table.
+//! - Under the `schedule` feature, `SeaOrmScheduleModule` (bare) binds the
+//!   schedule port's occurrence lock, `SeaOrmOccurrenceLock`, over the same
+//!   pool: a job declared `replicas = "one"` fires each occurrence on the one
+//!   replica whose claim on it a row records; `ScheduleClaimsMigration` creates
+//!   its table.
 //!
 //! Services query through [`Repo`]: every call runs on the ambient executor,
 //! every read is filtered by the caller's [`Ability`](nest_rs_authz::Ability),
@@ -95,6 +100,8 @@ mod health;
 mod http;
 #[cfg(feature = "queue")]
 pub mod queue;
+#[cfg(feature = "schedule")]
+mod schedule;
 
 pub use config::SeaOrmConfig;
 pub use database::SeaOrmDatabaseModule;
@@ -104,6 +111,8 @@ pub use insertion::Insertion;
 pub use module::{SeaOrmModule, SeaOrmSetup, connect_from_env};
 pub use page::{DEFAULT_PAGE_SIZE, LIST_CAP, Page, PageCursor, PageParams, clamp_page_size};
 pub use repo::{Repo, scope_for};
+#[cfg(feature = "schedule")]
+pub use schedule::{ScheduleClaimsMigration, SeaOrmOccurrenceLock, SeaOrmScheduleModule};
 pub use select::RepoSelect;
 pub use service::{
     Access, Authorized, Creatable, CreateModel, CrudService, Deletable, Updatable, UpdateModel,

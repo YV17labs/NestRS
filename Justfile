@@ -116,6 +116,8 @@ mod test
 # (tracing's `Span`, itertools', tokio's `io`), which is not ours to write. A page
 # prints a seam in a signature with no link, so what `#[expose]` emits on a row is
 # held by its bound's name (`src`, the pages of rustdoc's source view, is excluded).
+# A page of nestrs.dev a doc comment links is under the line the manifest's
+# version belongs to, read off what the public pass rendered, as docs.rs shows it.
 doc:
     RUSTDOCFLAGS='-D warnings' cargo doc --workspace --all-features --no-deps --keep-going --document-private-items
     rm -rf "${CARGO_TARGET_DIR:-target}/doc"
@@ -123,6 +125,8 @@ doc:
     test -f "${CARGO_TARGET_DIR:-target}/doc/nest_rs/index.html"
     ! grep -rhoE 'href="([^"]*__private[^"]*|crate::[^"]*)"' "${CARGO_TARGET_DIR:-target}/doc" --include='*.html' | grep -vE '"crate::(Span|Itertools::[a-z_]+|io::[A-Za-z]+)"'
     ! grep -rl 'AModelCrossesNoWire' "${CARGO_TARGET_DIR:-target}/doc" --include='*.html' --exclude-dir=src
+    major=$(cargo metadata --no-deps --format-version 1 | jq -r '.packages[] | select(.name == "nest-rs") | .version | split(".")[0]'); grep -rqE "href=\"https://nestrs\.dev/${major}\.x/" "${CARGO_TARGET_DIR:-target}/doc" --include='*.html' --exclude-dir=src || { echo "no rustdoc link names nestrs.dev/${major}.x/: the scan stopped matching"; exit 1; }
+    major=$(cargo metadata --no-deps --format-version 1 | jq -r '.packages[] | select(.name == "nest-rs") | .version | split(".")[0]'); stray=$(grep -rhoE 'href="https://nestrs\.dev/[^"]+"' "${CARGO_TARGET_DIR:-target}/doc" --include='*.html' --exclude-dir=src | sort -u | grep -vE "^href=\"https://nestrs\.dev/${major}\.x/" || true); test -z "$stray" || { echo "$stray"; echo "rustdoc links nestrs.dev outside /${major}.x/, the line Cargo.toml's version belongs to: a doc comment links a page through CARGO_PKG_VERSION_MAJOR"; exit 1; }
 
 # Every check CI runs: lint, docs and tests
 ci: lint doc test::all

@@ -1,6 +1,6 @@
 //! The occurrence lock `SeaOrmScheduleModule` binds, against Postgres: [`lock`]
-//! for its claims, [`module`] for the scheduler running over it and what the
-//! binding refuses at boot.
+//! for its claims, [`module`] for the scheduler running over it — through an
+//! outage and a lost answer — and what the binding refuses at boot.
 
 mod lock;
 mod module;

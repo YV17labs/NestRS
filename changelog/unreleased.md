@@ -571,7 +571,11 @@ table `nestrs_schedule_claims`, on the pool and never in a unit's transaction,
 pruning the claims whose hold ended as it goes; `SeaOrmOccurrenceLock` is the
 lock it binds. `nest_rs::seaorm::ScheduleClaimsMigration` creates the table,
 registered by `nestrs g migration nestrs_schedule_claims`, and the boot refuses
-without it, naming those commands. It contests `RedisScheduleModule` as one
+without it, naming those commands. Like Redis's, it fails closed: an outage
+skips each occurrence aloud and the schedule resumes once Postgres answers, and
+an answer lost on the way back is given up past the pool's connection and
+statement budgets together, costing that occurrence alone rather than the
+scheduler's fifty-second net. It contests `RedisScheduleModule` as one
 lock binding, the port's remedy naming both, and the umbrella's `full` takes
 the feature. ([Firing once across replicas](https://nestrs.dev/main/schedule/once/#postgres))
 

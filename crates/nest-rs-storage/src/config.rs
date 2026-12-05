@@ -31,12 +31,21 @@ pub(crate) const PLAINTEXT_OPEN: &str = "the object store is reached over plain 
 /// `<PREFIX>_STORAGE__*` keys: [`url`](Self::url) names the store, and its
 /// scheme picks the backend — `s3` or `memory`.
 ///
-/// `Default` is the production-safe value: no store named, no credential, AWS's
-/// own endpoint, and plain HTTP left to the profile, allowed under a declared
-/// development or test profile alone. The store, its endpoint and its pair are
-/// the deployment's, or the profile's `.env` file's, in every profile. The S3
-/// settings are read for an `s3://` store alone: set beside `memory:///`, the
-/// boot refuses them.
+/// `Default` is the production-safe value: no store named, no static
+/// credential, AWS's own endpoint, and plain HTTP left to the profile, allowed
+/// under a declared development or test profile alone. The store, its endpoint
+/// and its pair are the deployment's, or the profile's `.env` file's, in every
+/// profile. The S3 settings are read for an `s3://` store alone: set beside
+/// `memory:///`, the boot refuses them.
+///
+/// An `s3://` store signs with [`access_key`](Self::access_key) and
+/// [`secret_key`](Self::secret_key) set together, with
+/// [`session_token`](Self::session_token) beside them for temporary ones; with
+/// neither set, with what the AWS default chain resolves from the process: the
+/// `AWS_ACCESS_KEY_ID` pair, a web identity (`AWS_WEB_IDENTITY_TOKEN_FILE` with
+/// `AWS_ROLE_ARN`, EKS's IRSA), the ECS task role
+/// (`AWS_CONTAINER_CREDENTIALS_RELATIVE_URI`), EKS Pod Identity, then the EC2
+/// instance role. Half a pair, or a session token alone, is refused.
 #[config(namespace = "storage", from_env = "manual")]
 #[derive(Clone)]
 pub struct StorageConfig {
@@ -55,10 +64,16 @@ pub struct StorageConfig {
     /// most S3-compatible servers require; `false` ⇒ virtual-hosted-style
     /// (`bucket.endpoint/key`), AWS's.
     pub force_path_style: bool,
-    /// S3 only: the access key id requests are signed with.
+    /// S3 only: the access key id requests are signed with, set with
+    /// [`secret_key`](Self::secret_key) or not at all — blank, the AWS default
+    /// chain signs.
     pub access_key: Secret<String>,
     /// S3 only: the secret access key requests are signed with.
     pub secret_key: Secret<String>,
+    /// S3 only: the session token of temporary static credentials, set beside
+    /// [`access_key`](Self::access_key) and [`secret_key`](Self::secret_key)
+    /// alone.
+    pub session_token: Option<Secret<String>>,
     /// S3 only: allow reaching the endpoint over plain `http://`
     /// (`<PREFIX>_STORAGE__ALLOW_HTTP`). `Default` leaves it to the profile:
     /// allowed under a declared development or test profile alone. Opening it
@@ -96,6 +111,7 @@ impl std::fmt::Debug for StorageConfig {
             .field("force_path_style", &self.force_path_style)
             .field("access_key", &self.access_key)
             .field("secret_key", &self.secret_key)
+            .field("session_token", &self.session_token)
             .field("allow_http", &self.allow_http)
             .field("operation_timeout", &self.operation_timeout)
             .field("read_timeout", &self.read_timeout)
@@ -113,6 +129,7 @@ impl Default for StorageConfig {
             force_path_style: true,
             access_key: Secret::default(),
             secret_key: Secret::default(),
+            session_token: None,
             allow_http: Surface::ByProfile,
             operation_timeout: Duration::from_secs(DEFAULT_OPERATION_TIMEOUT_SECS),
             read_timeout: Duration::from_secs(DEFAULT_READ_TIMEOUT_SECS),
@@ -154,18 +171,25 @@ impl Config for StorageConfig {
         )?;
         let tls = ClientTls::overlay(env, Self::TLS.key(), d.tls)?;
         refuse_tls(env, endpoint.as_deref(), &tls)?;
-        Ok(Self {
+        let session_token = match env.setting(Self::SESSION_TOKEN.key())? {
+            Some(token) => Some(resolve_credential(Some(token), Secret::default())?),
+            None => d.session_token,
+        };
+        let resolved = Self {
             url,
             tls,
             endpoint,
             region: env.get(Self::REGION.key())?.unwrap_or(d.region),
-            access_key: resolve_credential(Self::ACCESS_KEY.key(), access_key, d.access_key)?,
-            secret_key: resolve_credential(Self::SECRET_KEY.key(), secret_key, d.secret_key)?,
+            access_key: resolve_credential(access_key, d.access_key)?,
+            secret_key: resolve_credential(secret_key, d.secret_key)?,
+            session_token,
             force_path_style: env.flag(Self::FORCE_PATH_STYLE.key(), d.force_path_style)?,
             allow_http,
             operation_timeout,
             read_timeout,
-        })
+        };
+        resolved.credentials()?;
+        Ok(resolved)
     }
 }
 
@@ -186,6 +210,8 @@ impl StorageConfig {
     pub const ACCESS_KEY: Field = Field::new("ACCESS_KEY", "StorageConfig::access_key");
     /// [`secret_key`](Self::secret_key)'s key and path.
     pub const SECRET_KEY: Field = Field::new("SECRET_KEY", "StorageConfig::secret_key");
+    /// [`session_token`](Self::session_token)'s key and path.
+    pub const SESSION_TOKEN: Field = Field::new("SESSION_TOKEN", "StorageConfig::session_token");
     /// [`allow_http`](Self::allow_http)'s key and path.
     pub const ALLOW_HTTP: Field = Field::new("ALLOW_HTTP", "StorageConfig::allow_http");
     /// [`tls`](Self::tls)'s key and path.
@@ -254,16 +280,65 @@ impl StorageConfig {
             return Ok(backend);
         }
         refuse_tls(&env, self.endpoint.as_deref(), &self.tls)?;
-        for (key, value) in [
-            (Self::ACCESS_KEY.key(), &self.access_key),
-            (Self::SECRET_KEY.key(), &self.secret_key),
-        ] {
-            if value.expose_secret().trim().is_empty() {
-                return Err(ConfigError::unset(Self::NAMESPACE, key, PAIR_WHY));
-            }
-        }
+        self.credentials()?;
         Ok(backend)
     }
+
+    /// What an `s3://` store signs with: the static pair and its session
+    /// token when set, the AWS default chain when none is; half a pair, or a
+    /// token beside none, refused naming the half that is missing.
+    pub(crate) fn credentials(&self) -> nest_rs_config::Result<Credentials<'_>> {
+        let key = self.access_key.expose_secret().trim();
+        let secret = self.secret_key.expose_secret().trim();
+        let token = self
+            .session_token
+            .as_ref()
+            .map(|token| token.expose_secret().trim())
+            .filter(|token| !token.is_empty());
+        match (key.is_empty(), secret.is_empty()) {
+            (true, true) if token.is_none() => Ok(Credentials::Chain),
+            (false, false) => Ok(Credentials::Static { key, secret, token }),
+            _ => Err(ConfigError::unset(
+                Self::NAMESPACE,
+                if key.is_empty() {
+                    Self::ACCESS_KEY.key()
+                } else {
+                    Self::SECRET_KEY.key()
+                },
+                PAIR_WHY,
+            )),
+        }
+    }
+
+    /// The credentials a sentence names when the store rejects or refuses
+    /// what signed: the pair's variables, or the chain standing in for them.
+    pub(crate) fn credentials_shown(&self) -> String {
+        let env = ConfigService::for_namespace(Self::NAMESPACE);
+        let pair = format!(
+            "{} and {}",
+            env.var_name(Self::ACCESS_KEY.key()),
+            env.var_name(Self::SECRET_KEY.key())
+        );
+        match self.credentials() {
+            Ok(Credentials::Chain) => {
+                format!("what the AWS default chain resolved, {pair} being unset")
+            }
+            _ => pair,
+        }
+    }
+}
+
+/// What an `s3://` store's requests are signed with.
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) enum Credentials<'a> {
+    /// None set: the AWS default chain resolves them from the process.
+    Chain,
+    /// The static pair, and its session token if any.
+    Static {
+        key: &'a str,
+        secret: &'a str,
+        token: Option<&'a str>,
+    },
 }
 
 /// A URL that names no store, refused naming the variable, never quoting it.
@@ -290,12 +365,13 @@ fn refuse_memory_deployed(env: &ConfigService) -> nest_rs_config::Result<()> {
 }
 
 /// The settings an `s3://` store reads and the in-process one does not.
-const S3_ONLY: [&str; 9] = [
+const S3_ONLY: [&str; 10] = [
     StorageConfig::ENDPOINT.key(),
     StorageConfig::REGION.key(),
     StorageConfig::FORCE_PATH_STYLE.key(),
     StorageConfig::ACCESS_KEY.key(),
     StorageConfig::SECRET_KEY.key(),
+    StorageConfig::SESSION_TOKEN.key(),
     StorageConfig::ALLOW_HTTP.key(),
     "TLS_CA_CERT",
     "TLS_CERT",
@@ -407,25 +483,22 @@ pub(crate) fn is_plaintext(endpoint: &str) -> bool {
         .is_some_and(|scheme| scheme.eq_ignore_ascii_case("http://"))
 }
 
-/// Why an unset credential is refused rather than defaulted.
-const PAIR_WHY: &str = "the pair is deployment data, which no default holds in any profile, and a \
-                        config pinned in code reads it from the deployment, not `.env`";
+/// Why half a static credential is refused rather than completed.
+const PAIR_WHY: &str = "static credentials are a pair, set together, with a session token only \
+                        beside them — or none of them, to sign with what the AWS default chain \
+                        resolves (a web identity, the ECS task's or the EC2 instance's role)";
 
-/// The resolved credential, refusing a blank one under the spelling that set
-/// it, or its variable when unset.
+/// The resolved credential: the setting's, refusing a blank one under the
+/// spelling that set it, or `base` when unset — blank there, the chain signs.
 fn resolve_credential(
-    key: &str,
     setting: Option<Setting>,
     base: Secret<String>,
 ) -> nest_rs_config::Result<Secret<String>> {
     match setting {
         Some(setting) if setting.value.trim().is_empty() => {
-            Err(setting.refuse("is blank — it must hold the credential"))
+            Err(setting.refuse("is blank — it must hold the credential, or be unset"))
         }
         Some(setting) => Ok(Secret::new(setting.value)),
-        None if base.expose_secret().trim().is_empty() => {
-            Err(ConfigError::unset(StorageConfig::NAMESPACE, key, PAIR_WHY))
-        }
         None => Ok(base),
     }
 }
@@ -478,23 +551,132 @@ mod tests {
         clippy::result_large_err,
         reason = "figment::Jail fixes the closure's error type"
     )]
-    fn a_pin_over_the_struct_default_takes_its_pair_from_the_deployment_in_every_profile() {
+    fn a_store_given_no_pair_signs_with_the_aws_default_chain_in_every_profile() {
         figment::Jail::expect_with(|jail| {
             for profile in ["development", "test", "production"] {
                 jail.set_env(Environment::var_name(), profile);
-                let refused = StorageConfig::from_env(&unset(), s3())
-                    .expect_err("no profile has a pair to give")
-                    .to_string();
-                assert!(
-                    refused.starts_with(&format!(
-                        "invalid value for {}",
-                        nest_rs_config::var_name("storage", "ACCESS_KEY")
-                    )) && refused.contains("no default holds in any profile"),
-                    "{profile}: {refused}"
+                let resolved = StorageConfig::from_env(&unset(), s3())
+                    .expect("no pair is the workload's role, not a refusal");
+                assert_eq!(
+                    resolved.credentials().expect("nothing set"),
+                    Credentials::Chain,
+                    "{profile}"
+                );
+                assert_eq!(
+                    s3().backend().expect("a config built in code alike"),
+                    Backend::S3 {
+                        bucket: "media".into(),
+                        prefix: object_store::path::Path::default(),
+                    }
                 );
             }
             Ok(())
         });
+    }
+
+    #[test]
+    fn a_whole_pair_signs_as_set_with_its_session_token_if_any() {
+        let read = StorageConfig::from_env(
+            &ConfigService::with_vars(
+                "storage",
+                [("ACCESS_KEY", "AKIAREAL"), ("SECRET_KEY", "real-secret")],
+            ),
+            s3(),
+        )
+        .expect("a whole pair");
+        assert_eq!(
+            read.credentials().expect("a whole pair"),
+            Credentials::Static {
+                key: "AKIAREAL",
+                secret: "real-secret",
+                token: None
+            }
+        );
+        let temporary = StorageConfig::from_env(
+            &ConfigService::with_vars("storage", [("SESSION_TOKEN", "session")]),
+            paired(),
+        )
+        .expect("a token beside a whole pair");
+        assert_eq!(
+            temporary.credentials().expect("a whole pair"),
+            Credentials::Static {
+                key: "AKIAPINNED",
+                secret: "pinned-secret",
+                token: Some("session")
+            }
+        );
+    }
+
+    #[test]
+    fn a_session_token_beside_no_pair_is_refused_naming_the_pair() {
+        let read = StorageConfig::from_env(
+            &ConfigService::with_vars("storage", [("SESSION_TOKEN", "s3cr3t-token")]),
+            s3(),
+        )
+        .expect_err("a token signs nothing alone")
+        .to_string();
+        let built = StorageConfig {
+            session_token: Some("s3cr3t-token".into()),
+            ..s3()
+        }
+        .backend()
+        .expect_err("and so in code")
+        .to_string();
+        for refused in [read, built] {
+            assert!(
+                refused.starts_with(&format!(
+                    "invalid value for {}",
+                    nest_rs_config::var_name("storage", "ACCESS_KEY")
+                )) && refused.contains("AWS default chain"),
+                "{refused}"
+            );
+            assert!(!refused.contains("s3cr3t-token"), "{refused}");
+        }
+        let blank = StorageConfig::from_env(
+            &ConfigService::with_vars("storage", [("SESSION_TOKEN", " ")]),
+            paired(),
+        )
+        .expect_err("a blank token is no token")
+        .to_string();
+        assert!(
+            blank.contains(&nest_rs_config::var_name("storage", "SESSION_TOKEN")),
+            "{blank}"
+        );
+    }
+
+    #[test]
+    fn half_a_pair_pinned_in_code_is_refused_naming_the_missing_half() {
+        for (pinned, missing) in [
+            (
+                StorageConfig {
+                    access_key: "AKIAPINNED".into(),
+                    ..s3()
+                },
+                "SECRET_KEY",
+            ),
+            (
+                StorageConfig {
+                    secret_key: "pinned-s3cr3t".into(),
+                    ..s3()
+                },
+                "ACCESS_KEY",
+            ),
+        ] {
+            let read = StorageConfig::from_env(&unset(), pinned.clone())
+                .expect_err("half a pair is not the chain")
+                .to_string();
+            let built = pinned.backend().expect_err("in code alike").to_string();
+            for refused in [read, built] {
+                assert!(
+                    refused.starts_with(&format!(
+                        "invalid value for {}",
+                        nest_rs_config::var_name("storage", missing)
+                    )) && refused.contains("set together"),
+                    "{refused}"
+                );
+                assert!(!refused.contains("s3cr3t"), "{refused}");
+            }
+        }
     }
 
     #[test]
@@ -665,23 +847,21 @@ mod tests {
     }
 
     #[test]
-    fn credential_blank_aborts_naming_both_its_spellings() {
-        // The struct default holds no pair, so an unset variable over it
-        // arrives here blank.
-        let err = resolve_credential("SECRET_KEY", None, Secret::default())
-            .expect_err("must abort")
+    fn a_credential_set_blank_is_refused_naming_its_variable() {
+        let env = ConfigService::with_vars("storage", [("SECRET_KEY", "   ")]);
+        let err = resolve_credential(env.setting("SECRET_KEY").expect("reads"), "pinned".into())
+            .expect_err("whitespace-only is blank, never the chain")
             .to_string();
         assert!(
             err.contains(&nest_rs_config::var_name("storage", "SECRET_KEY")),
             "the error names the variable: {err}",
         );
         assert!(
-            err.contains(&nest_rs_config::var_name("storage", "SECRET_KEY_FILE")),
-            "and its file spelling: {err}",
-        );
-        assert!(
-            resolve_credential("SECRET_KEY", None, "   ".into()).is_err(),
-            "whitespace-only is blank too",
+            resolve_credential(None, Secret::default())
+                .expect("unset over no pin")
+                .expose_secret()
+                .is_empty(),
+            "unset over no pin leaves the half blank, for the pair's check to read",
         );
     }
 
@@ -690,7 +870,7 @@ mod tests {
         let env = ConfigService::with_vars("storage", [("ACCESS_KEY", "AKIAREAL")]);
         let setting = env.setting("ACCESS_KEY").expect("reads");
         assert_eq!(
-            resolve_credential("ACCESS_KEY", setting, Secret::default())
+            resolve_credential(setting, Secret::default())
                 .expect("set ⇒ ok")
                 .expose_secret(),
             "AKIAREAL",
@@ -1176,6 +1356,7 @@ mod tests {
                 ("FORCE_PATH_STYLE", "false"),
                 ("ACCESS_KEY", "AKIA"),
                 ("SECRET_KEY", "s3cr3t"),
+                ("SESSION_TOKEN", "s3cr3t"),
                 ("ALLOW_HTTP", "true"),
                 ("TLS_CA_CERT", authority.pem()),
             ] {

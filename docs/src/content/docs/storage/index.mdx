@@ -108,7 +108,8 @@ page of its listing under the URL's prefix, within `OPERATION_TIMEOUT_SECS`:
   the request: `REGION`, `ENDPOINT`, `FORCE_PATH_STYLE`;
 - a store that rejects the key — a `401`, or S3's `InvalidAccessKeyId`,
   `SignatureDoesNotMatch` or `InvalidSecurity` — fails it at once, naming
-  `ACCESS_KEY` and `SECRET_KEY`, since every call would fail the same way;
+  `ACCESS_KEY` and `SECRET_KEY`, and the AWS default chain when it signed, since
+  every call would fail the same way;
 - any other `403` boots on with one `warn` on `nest_rs::storage` naming the
   credential variables. It is most often a policy without `s3:ListBucket` on the
   prefix: a least-privilege policy is no reason to stop an app, and granting it
@@ -195,12 +196,12 @@ StorageModule::for_root(StorageConfig {
 }),
 ```
 
-`Default` is the one base, the bare import's and a pin's — no store, no
+`Default` is the one base, the bare import's and a pin's — no store, no static
 credential, and plain HTTP a
 [`Surface`](/configuration/surfaces/) left to the profile.
 A declared development or test profile allows plain HTTP and names nothing more:
 the store, its endpoint and its pair are the deployment's, or the profile's
-`.env` file's, in every profile, so an unset one fails the boot by name instead
+`.env` file's, in every profile, so an unset store fails the boot by name instead
 of reaching a default.
 
 | Key | Default | Meaning |
@@ -210,14 +211,41 @@ of reaching a default.
 | `TLS_CA_CERT` | unset | S3 only: the authorities the endpoint's certificate must chain to, replacing the system's (`TLS_CA_CERT_FILE` for a path), read at the start: a renewed file takes effect at the next one |
 | `TLS_CERT` / `TLS_KEY` | unset | refused: `object_store` presents no client certificate, so setting one fails the boot |
 | `REGION` | `us-east-1` | S3 only: the region requests are signed for |
-| `ACCESS_KEY` / `SECRET_KEY` | **none** | S3 only: static credentials |
+| `ACCESS_KEY` / `SECRET_KEY` | unset ⇒ the AWS default chain | S3 only: static credentials, set together or not at all — see [Credentials](#credentials) |
+| `SESSION_TOKEN` | unset | S3 only: the session token of temporary static credentials, beside `ACCESS_KEY` and `SECRET_KEY` alone |
 | `FORCE_PATH_STYLE` | `true` | S3 only: `true` ⇒ `endpoint/bucket/key`; `false` ⇒ virtual-hosted |
 | `ALLOW_HTTP` | `Surface::ByProfile`: open in dev/test, **closed otherwise** | S3 only: reach the endpoint over plain `http://` — see the caution below |
 | `OPERATION_TIMEOUT_SECS` | `15` | the most a call, and the boot's proof, wait for the store, retries included |
 | `READ_TIMEOUT_SECS` | `30` | the most a download waits for its next bytes while it is read |
 
-So an `s3://` store sets three keys at minimum — `URL`, `ACCESS_KEY` and
-`SECRET_KEY` — and `ENDPOINT` unless it is AWS; `memory:///` sets `URL` alone.
+So an `s3://` store on AWS sets `URL` alone when its workload has a role, and
+`ACCESS_KEY` and `SECRET_KEY` beside it otherwise; a server speaking S3's API
+sets `ENDPOINT` and its pair too; `memory:///` sets `URL` alone.
+
+### Credentials
+
+An `s3://` store signs with `ACCESS_KEY` and `SECRET_KEY` when they are set,
+with `SESSION_TOKEN` beside them for temporary credentials. With neither set it
+signs with what the AWS default chain resolves from the process, in this order:
+
+1. `AWS_ACCESS_KEY_ID` and `AWS_SECRET_ACCESS_KEY`, with `AWS_SESSION_TOKEN`;
+2. a web identity — `AWS_WEB_IDENTITY_TOKEN_FILE` with `AWS_ROLE_ARN`, which
+   EKS sets for a service account's role (IRSA);
+3. the ECS task's role — `AWS_CONTAINER_CREDENTIALS_RELATIVE_URI`;
+4. EKS Pod Identity — `AWS_CONTAINER_CREDENTIALS_FULL_URI` with
+   `AWS_CONTAINER_AUTHORIZATION_TOKEN_FILE`;
+5. the EC2 instance's role, through its metadata service.
+
+So an app on ECS, EKS or EC2 sets no key and signs as its role, the boot's
+proof of the bucket included. Of the `AWS_*` variables, the chain reads only
+those naming credentials — never `AWS_ENDPOINT`, `AWS_REGION` or
+`AWS_ALLOW_INVALID_CERTIFICATES`, which `<PREFIX>_STORAGE__*` decides — and
+reads them from the process, as AWS's tools do, never from `.env`. Credentials
+it fetches are renewed before they expire.
+
+Half a pair, or `SESSION_TOKEN` beside none, fails the boot naming the half
+that is missing, rather than signing with the chain: one key set means the
+deployment meant static credentials.
 
 <Aside type="caution">
 `ALLOW_HTTP` closed — `false`, or unset outside a declared development or test
@@ -233,9 +261,11 @@ boot says at `warn` once it opens the store, naming the endpoint.
 
 - **Two backends.** `s3` and `memory` open in this release; `file`, `gs` and
   `az` are refused until someone needs them.
-- **Static keys only.** Ambient AWS credentials — an instance profile, IRSA,
-  EKS Pod Identity — are not read: object_store reads them only from `AWS_*`
-  variables, which would bypass the `<PREFIX>_STORAGE__*` namespace.
+- **The default chain is object_store's.** It reads no shared profile
+  (`~/.aws/credentials`, `AWS_PROFILE`) and no SSO session, which the AWS SDK's
+  chain does: a laptop signing as a profile sets `ACCESS_KEY` and
+  `SECRET_KEY`, or exports `AWS_*` from it. A URL presigned with a role's
+  credentials stops working once they expire, whatever its own expiry.
 - **One store per app.** Named stores, `Storage<I>` beside the default, wait
   for a seam that keeps a generic module's providers in the access graph
   ([instances](/fundamentals/instances/)); the default store's spelling

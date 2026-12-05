@@ -574,6 +574,21 @@ prints in a project on an earlier line, the one it is written for. A new
 project's `AGENTS.md` sends a coding agent there.
 ([Docs](https://nestrs.dev/main/cli/diagnostics/#docs))
 
+#### Storage signs as the workload's AWS role when no key is set
+
+An `s3://` store whose `<PREFIX>_STORAGE__ACCESS_KEY` and `SECRET_KEY` are both
+unset signs with what the AWS default chain resolves from the process — the
+`AWS_ACCESS_KEY_ID` pair, a web identity (EKS's IRSA), the ECS task's role, EKS
+Pod Identity, then the EC2 instance's role — the boot's proof of the bucket
+included, so an app on ECS, EKS or EC2 needs no static key. Of the `AWS_*`
+variables it reads only those naming credentials. `SESSION_TOKEN`
+(`StorageConfig::session_token`) carries the token of temporary static
+credentials beside the pair. Half a pair, or a token beside none, still fails
+the boot, naming the missing half; a store rejecting what the chain resolved
+fails it naming the chain. **Breaking:** an unset pair no longer fails the boot,
+and a `StorageConfig` written without `..Default::default()` names
+`session_token`. ([Credentials](https://nestrs.dev/main/storage/#credentials))
+
 ### Changed
 
 - **`nest-rs-mcp` requires rmcp 3.12**, a minor of a public dependency. 3.12

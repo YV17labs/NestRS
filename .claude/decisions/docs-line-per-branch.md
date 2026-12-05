@@ -179,6 +179,13 @@ Each with what closes it.
 - **A correction made to a released page on `main` before its line's branch
   existed is not on that branch.** Closing, for 7.0:
   `git diff v7.0.0..main -- docs/src/content/docs`, hunk by hunk.
+- **A fix to the stylesheet made on `main` is not on a released line**: each
+  line paints with its own branch's `custom.css`, no part of the shell that
+  reaches every line (`manifests-ci.md`, *Release*). `release/7.x` keeps the
+  title against an older major's banner, shown from the day `release/8.x`
+  exists. Closing, before that branch is cut: an issue on the line, then
+  `git diff origin/release/7.x origin/main -- docs/src/styles`, each fix
+  carried by `git cherry-pick -x` on a branch off `origin/release/7.x`.
 - **The tree under test is built twice** until a release branch is a
   documented line, then only on runs from the latest release's branch.
 - **`/7.x/<page>` does not exist while 7.x is the latest.** Closing: redirect

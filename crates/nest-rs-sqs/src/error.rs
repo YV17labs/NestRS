@@ -39,8 +39,16 @@ pub enum SqsError {
          `CREATE_QUEUES` is set"
     )]
     NoQueue {
-        /// The queue's name.
+        /// The queue's name as SQS knows it, the client's prefix prepended.
         queue: String,
+    },
+    /// A queue's name, its prefix prepended, is one SQS refuses.
+    #[error("the SQS queue name `{queue}` is refused: {why}")]
+    QueueName {
+        /// The name SQS would be asked for, its prefix prepended.
+        queue: String,
+        /// Why SQS refuses it.
+        why: &'static str,
     },
     /// The lease is too short for its renewal to land before it lapses.
     #[error(

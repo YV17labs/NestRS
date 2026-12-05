@@ -14,32 +14,11 @@ pub(crate) mod resource;
 pub(crate) mod shared;
 pub(crate) mod workspace;
 
-/// Every file of this folder but this one, as `(file name, text)` — **read
-/// from the directory**, never listed nor picked by its extension, so nothing
-/// a scaffold embeds escapes the guards below: `architecture.md` reaches every
-/// scaffold's `AGENTS.md`. `include_str!` cannot glob, so the scan is a
-/// test-only `read_dir`.
+/// What the build reads from this folder, as `(file name, text)`: every guard
+/// below judges a scaffold's sources through it.
 #[cfg(test)]
 pub(crate) fn sources() -> Vec<(String, String)> {
-    let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src/templates");
-    let mut files: Vec<std::path::PathBuf> = std::fs::read_dir(&dir)
-        .expect("the templates directory")
-        .filter_map(|entry| entry.ok().map(|e| e.path()))
-        .filter(|path| path.file_name().and_then(|n| n.to_str()) != Some("mod.rs"))
-        .collect();
-    files.sort();
-    let found: Vec<(String, String)> = files
-        .iter()
-        .map(|path| {
-            (
-                path.file_name()
-                    .and_then(|n| n.to_str())
-                    .unwrap_or_default()
-                    .to_owned(),
-                std::fs::read_to_string(path).expect("a template source"),
-            )
-        })
-        .collect();
+    let found = sources_in(&std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src/templates"));
     // Finding nothing reads exactly like finding nothing wrong.
     assert!(
         found.len() >= 11,
@@ -50,13 +29,81 @@ pub(crate) fn sources() -> Vec<(String, String)> {
     found
 }
 
+/// The files the build reads from `dir`, sorted by name: the module each
+/// out-of-line `mod` of its `mod.rs` declares, and each file one of them names
+/// in an `include_str!`. Read off the declarations, never the directory: a
+/// file no `mod` declares and nothing embeds is no part of the crate (an
+/// editor's swap file, a merge's backup), and `architecture.md` reaches every
+/// scaffold's `AGENTS.md`.
+#[cfg(test)]
+fn sources_in(dir: &std::path::Path) -> Vec<(String, String)> {
+    let read = |name: &str| {
+        let path = dir.join(name);
+        std::fs::read_to_string(&path)
+            .unwrap_or_else(|error| panic!("a template source, {}: {error}", path.display()))
+    };
+    let index = syn::parse_file(&read("mod.rs")).expect("the templates index parses");
+    let mut found = std::collections::BTreeMap::new();
+    for item in index.items {
+        let syn::Item::Mod(module) = item else {
+            continue;
+        };
+        if module.content.is_some() {
+            continue;
+        }
+        let name = format!("{}.rs", module.ident);
+        let text = read(&name);
+        let tokens: proc_macro2::TokenStream = text
+            .parse()
+            .unwrap_or_else(|error| panic!("a template source, {name}, does not lex: {error}"));
+        let mut embedded = Vec::new();
+        embedded_in(&name, tokens, &mut embedded);
+        for file in embedded {
+            let text = read(&file);
+            found.insert(file, text);
+        }
+        found.insert(name, text);
+    }
+    found.into_iter().collect()
+}
+
+/// The files `tokens`, of the module `module`, names in an `include_str!`, at
+/// any depth: `AGENTS_BODY` embeds its file inside a `concat!`, whose arguments
+/// syn leaves unparsed.
+#[cfg(test)]
+fn embedded_in(module: &str, tokens: proc_macro2::TokenStream, found: &mut Vec<String>) {
+    use proc_macro2::TokenTree;
+
+    let trees: Vec<TokenTree> = tokens.into_iter().collect();
+    for window in trees.windows(3) {
+        if let [
+            TokenTree::Ident(name),
+            TokenTree::Punct(bang),
+            TokenTree::Group(arguments),
+        ] = window
+            && name == "include_str"
+            && bang.as_char() == '!'
+        {
+            let file: syn::LitStr = syn::parse2(arguments.stream()).unwrap_or_else(|error| {
+                panic!("a template source, {module}, names an `include_str!` file in no string literal: {error}")
+            });
+            found.push(file.value());
+        }
+    }
+    for tree in trees {
+        if let TokenTree::Group(group) = tree {
+            embedded_in(module, group.stream(), found);
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::sources;
 
-    /// A file the scaffold embeds is a template whatever its extension.
+    /// A file a module embeds is a template whatever its extension.
     #[test]
-    fn the_templates_scan_reads_every_file_of_the_folder_but_this_one() {
+    fn the_templates_scan_reads_each_module_and_each_file_one_embeds() {
         let files: Vec<String> = sources().into_iter().map(|(file, _)| file).collect();
         assert!(
             files.iter().any(|file| file == "architecture.md"),
@@ -64,6 +111,47 @@ mod tests {
         );
         assert!(files.iter().any(|file| file == "shared.rs"), "{files:?}");
         assert!(files.iter().all(|file| file != "mod.rs"), "{files:?}");
+    }
+
+    /// What the build does not read is no template: an editor's swap file,
+    /// Finder's index, a merge's backup, a module no `mod` declares, a file
+    /// nothing embeds.
+    #[test]
+    fn the_templates_scan_opens_only_what_the_build_reads() {
+        let dir = tempfile::tempdir().unwrap();
+        let write =
+            |name: &str, bytes: &[u8]| std::fs::write(dir.path().join(name), bytes).unwrap();
+        write(
+            "mod.rs",
+            b"pub(crate) mod shared;\n\n#[cfg(test)]\nmod tests {}\n",
+        );
+        write(
+            "shared.rs",
+            b"pub(crate) static BODY: &str = concat!(\"\\n\", include_str!(\"rules.md\"));\n",
+        );
+        write("rules.md", b"# Rules\n");
+        write(
+            ".shared.rs.swp",
+            &[0x62, 0x30, 0x56, 0x49, 0x4d, 0x00, 0xff, 0xfe],
+        );
+        write(
+            ".DS_Store",
+            &[0x00, 0x00, 0x00, 0x01, 0x42, 0x75, 0x64, 0x31, 0xff],
+        );
+        write(
+            "shared.rs.orig",
+            b"pub(crate) const STALE: &str = \"stale\";\n",
+        );
+        write("stale.rs", b"pub(crate) const STALE: &str = \"stale\";\n");
+        write("notes.md", b"stale\n");
+
+        let found = super::sources_in(dir.path());
+        let files: Vec<&str> = found.iter().map(|(file, _)| file.as_str()).collect();
+        assert_eq!(files, ["rules.md", "shared.rs"]);
+        assert_eq!(
+            found.first().map(|(_, text)| text.as_str()),
+            Some("# Rules\n")
+        );
     }
 
     /// A template that spells `NESTRS_` writes a variable an `--env-prefix`

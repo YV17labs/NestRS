@@ -41,9 +41,10 @@ pub(crate) fn sources() -> Vec<(String, String)> {
 /// in an `include_str!`. Read off the declarations, never the directory: a
 /// file no `mod` declares and nothing embeds is no part of the crate (an
 /// editor's swap file, a merge's backup), and `architecture.md` reaches every
-/// scaffold's `AGENTS.md`. A declaration it would misread is refused: a `path`
+/// scaffold's `AGENTS.md`. What it would not read is refused: a `path`
 /// attribute, or a module declared anywhere but the index's top level, names a
-/// file the build reads and this would not.
+/// file the build reads; any other item of the index outside `#[cfg(test)]` is
+/// text the build holds, where a template is a module's.
 #[cfg(test)]
 fn sources_in(dir: &std::path::Path) -> Vec<(String, String)> {
     let read = |name: &str| {
@@ -62,8 +63,11 @@ fn sources_in(dir: &std::path::Path) -> Vec<(String, String)> {
     }
     let mut found = std::collections::BTreeMap::new();
     for item in index.items {
-        let syn::Item::Mod(module) = item else {
-            continue;
+        let line = syn::spanned::Spanned::span(&item).start().line;
+        let module = match item {
+            syn::Item::Mod(module) => module,
+            syn::Item::Fn(function) if gates_on_test_alone(&function.attrs) => continue,
+            _ => refuse_item_at(line),
         };
         assert!(
             !names_a_path(&module.attrs),
@@ -72,7 +76,10 @@ fn sources_in(dir: &std::path::Path) -> Vec<(String, String)> {
             name = module.ident,
         );
         if module.content.is_some() {
-            continue;
+            if gates_on_test_alone(&module.attrs) {
+                continue;
+            }
+            refuse_item_at(line);
         }
         let name = format!("{}.rs", module.ident);
         let text = read(&name);
@@ -179,6 +186,29 @@ fn sets_a_path(tokens: proc_macro2::TokenStream) -> bool {
     }) || trees
         .into_iter()
         .any(|tree| matches!(tree, TokenTree::Group(group) if sets_a_path(group.stream())))
+}
+
+/// Whether `attributes` hold `#[cfg(test)]`, written so: under any other
+/// predicate the item may build into the binary.
+#[cfg(test)]
+fn gates_on_test_alone(attributes: &[syn::Attribute]) -> bool {
+    attributes.iter().any(|attribute| {
+        attribute.path().is_ident("cfg")
+            && attribute
+                .parse_args::<syn::Ident>()
+                .is_ok_and(|predicate| predicate == "test")
+    })
+}
+
+/// Refuses the item at `line` of the index: text it held would be a template
+/// `sources_in` returns to no guard.
+#[cfg(test)]
+fn refuse_item_at(line: usize) -> ! {
+    panic!(
+        "a template source, mod.rs, holds at line {line} an item no guard reads: the index \
+         declares `mod <name>;` and keeps `#[cfg(test)]` functions and modules, and a template \
+         is a module's"
+    );
 }
 
 #[cfg(test)]
@@ -330,6 +360,71 @@ mod tests {
             ),
         ]);
         super::sources_in(dir.path());
+    }
+
+    /// A `const` of the index is written by a scaffold and held by no module.
+    #[test]
+    #[should_panic(expected = "a template source, mod.rs, holds at line 2 an item no guard reads")]
+    fn the_templates_scan_refuses_a_const_the_index_holds() {
+        let dir = scratch(&[
+            (
+                "mod.rs",
+                "pub(crate) mod shared;\npub(crate) const WORKFLOW: &str = \"uses: \
+                 Acme/Widgets/.github/actions/setup@main\";\n",
+            ),
+            ("shared.rs", "pub(crate) const BODY: &str = \"body\";\n"),
+        ]);
+        super::sources_in(dir.path());
+    }
+
+    /// An inline module's text, and the file it embeds, are in the build and in
+    /// no file the scan returns.
+    #[test]
+    #[should_panic(expected = "a template source, mod.rs, holds at line 3 an item no guard reads")]
+    fn the_templates_scan_refuses_an_inline_module_of_the_index() {
+        let dir = scratch(&[
+            (
+                "mod.rs",
+                "pub(crate) mod shared;\n\npub(crate) mod ci {\n    pub(crate) const WORKFLOW: \
+                 &str = include_str!(\"ci.yml\");\n}\n",
+            ),
+            ("shared.rs", "pub(crate) const BODY: &str = \"body\";\n"),
+            ("ci.yml", "uses: Acme/Widgets/.github/actions/setup@main\n"),
+        ]);
+        super::sources_in(dir.path());
+    }
+
+    /// An item under any predicate but `test` alone may ship.
+    #[test]
+    #[should_panic(expected = "a template source, mod.rs, holds at line 2 an item no guard reads")]
+    fn the_templates_scan_refuses_an_item_gated_on_more_than_test() {
+        let dir = scratch(&[
+            (
+                "mod.rs",
+                "pub(crate) mod shared;\n#[cfg(any(test, feature = \"ci\"))]\npub(crate) fn \
+                 workflow() -> &'static str {\n    \"uses: \
+                 Acme/Widgets/.github/actions/setup@main\"\n}\n",
+            ),
+            ("shared.rs", "pub(crate) const BODY: &str = \"body\";\n"),
+        ]);
+        super::sources_in(dir.path());
+    }
+
+    /// Refusing everything reads like refusing rightly: the guards live in the index.
+    #[test]
+    fn the_templates_scan_passes_the_index_s_own_test_items() {
+        let dir = scratch(&[
+            (
+                "mod.rs",
+                "pub(crate) mod shared;\n\n/// What the build reads.\n#[cfg(test)]\npub(crate) fn \
+                 sources() {}\n\n#[cfg(test)]\nmod tests {\n    const CONTROL: &str = \"uses: \
+                 Acme/Widgets/.github/actions/setup@main\";\n}\n",
+            ),
+            ("shared.rs", "pub(crate) const BODY: &str = \"body\";\n"),
+        ]);
+        let found = super::sources_in(dir.path());
+        let files: Vec<&str> = found.iter().map(|(file, _)| file.as_str()).collect();
+        assert_eq!(files, ["shared.rs"]);
     }
 
     /// A declared module the scan cannot read fails the guard rather than

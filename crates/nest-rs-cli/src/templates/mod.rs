@@ -279,6 +279,53 @@ mod tests {
         dir
     }
 
+    /// The message `sources_in` refuses `index` with, the index of a folder
+    /// whose one module, `shared.rs`, it reads.
+    fn refusal_of(index: &str) -> String {
+        let dir = scratch(&[
+            ("mod.rs", index),
+            ("shared.rs", "pub(crate) const BODY: &str = \"body\";\n"),
+        ]);
+        let payload = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            super::sources_in(dir.path())
+        }))
+        .expect_err(index);
+        *payload
+            .downcast::<String>()
+            .expect("every refusal of the scan is a formatted message")
+    }
+
+    /// `cfg(not(test))` builds into every release and `cfg(any(test, ..))` under
+    /// its other arm; `cfg(all(test))` and `cfg_attr(test, ..)` read close enough
+    /// to `cfg(test)` to be taken for it.
+    #[test]
+    fn the_templates_scan_exempts_an_item_under_cfg_test_written_so_alone() {
+        const ITEMS: [&str; 2] = [
+            "pub(crate) fn workflow() -> &'static str {\n    \"uses: \
+             Acme/Widgets/.github/actions/setup@main\"\n}\n",
+            "pub(crate) mod ci {\n    pub(crate) const WORKFLOW: &str = \"uses: \
+             Acme/Widgets/.github/actions/setup@main\";\n}\n",
+        ];
+        const PREDICATES: [&str; 4] = [
+            "#[cfg(not(test))]",
+            "#[cfg(all(test))]",
+            "#[cfg_attr(test, allow(dead_code))]",
+            "#[cfg(any(test, feature = \"ci\"))]",
+        ];
+        for item in ITEMS {
+            for predicate in PREDICATES {
+                let index = format!("pub(crate) mod shared;\n{predicate}\n{item}");
+                let refusal = refusal_of(&index);
+                assert!(
+                    refusal.contains(
+                        "a template source, mod.rs, holds at line 2 an item no guard reads"
+                    ),
+                    "{index}\n{refusal}"
+                );
+            }
+        }
+    }
+
     /// rustc compiles the file a `#[path]` names and leaves `<name>.rs` unread,
     /// so the scan would judge the stale one.
     #[test]
@@ -424,22 +471,6 @@ mod tests {
             ),
             ("shared.rs", "pub(crate) const BODY: &str = \"body\";\n"),
             ("ci.yml", "uses: Acme/Widgets/.github/actions/setup@main\n"),
-        ]);
-        super::sources_in(dir.path());
-    }
-
-    /// An item under any predicate but `test` alone may ship.
-    #[test]
-    #[should_panic(expected = "a template source, mod.rs, holds at line 2 an item no guard reads")]
-    fn the_templates_scan_refuses_an_item_gated_on_more_than_test() {
-        let dir = scratch(&[
-            (
-                "mod.rs",
-                "pub(crate) mod shared;\n#[cfg(any(test, feature = \"ci\"))]\npub(crate) fn \
-                 workflow() -> &'static str {\n    \"uses: \
-                 Acme/Widgets/.github/actions/setup@main\"\n}\n",
-            ),
-            ("shared.rs", "pub(crate) const BODY: &str = \"body\";\n"),
         ]);
         super::sources_in(dir.path());
     }

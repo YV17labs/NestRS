@@ -327,6 +327,40 @@ mod tests {
         super::sources_in(dir.path());
     }
 
+    /// An inline module under a `path` still names the folder its own modules
+    /// are read from.
+    #[test]
+    #[should_panic(
+        expected = "a template source, mod.rs, declares `mod inline` under a `path` attribute"
+    )]
+    fn the_templates_scan_refuses_a_path_on_an_inline_module() {
+        let dir = scratch(&[(
+            "mod.rs",
+            "#[path = \"v2\"]\npub(crate) mod inline {\n    pub(crate) const A: &str = \"a\";\n}\n",
+        )]);
+        super::sources_in(dir.path());
+    }
+
+    /// The `path` is refused before any file is opened: a missing `<name>.rs`
+    /// would otherwise hide which file the build reads.
+    #[test]
+    #[should_panic(
+        expected = "a template source, mod.rs, declares `mod workspace` under a `path` attribute"
+    )]
+    fn the_templates_scan_refuses_a_path_before_opening_the_module() {
+        let dir = scratch(&[
+            (
+                "mod.rs",
+                "#[path = \"workspace_v2.rs\"]\npub(crate) mod workspace;\n",
+            ),
+            (
+                "workspace_v2.rs",
+                "pub(crate) const README: &str = \"read\";\n",
+            ),
+        ]);
+        super::sources_in(dir.path());
+    }
+
     /// A module declared inside an inline one lives in a folder the scan never
     /// opens.
     #[test]

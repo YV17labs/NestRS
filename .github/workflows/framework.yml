@@ -32,6 +32,8 @@ on:
       - 'docs/src/content/docs/tutorial/graphql.mdx'
       - 'docs/src/content/docs/404.md'
       - 'docs/src/content/docs/cli/index.mdx'
+      - 'docs/src/content/docs/configuration/index.mdx'
+      - 'docs/src/content/docs/configuration/env-cascade.mdx'
       - 'docs/src/content/docs/fundamentals/modules.mdx'
       - 'docs/src/content/docs/getting-started.mdx'
       - 'docs/src/content/docs/upgrading.mdx'

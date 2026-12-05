@@ -14,17 +14,17 @@ pub(crate) mod resource;
 pub(crate) mod shared;
 pub(crate) mod workspace;
 
-/// Every template module, as `(file name, source)` — **read from the
-/// directory**, never listed, so no template escapes the guards below.
-/// `include_str!` cannot glob, so the scan is a test-only `read_dir`; the
-/// `generate::cargo` sweep reads the same corpus.
+/// Every file of this folder but this one, as `(file name, text)` — **read
+/// from the directory**, never listed nor picked by its extension, so nothing
+/// a scaffold embeds escapes the guards below: `architecture.md` reaches every
+/// scaffold's `AGENTS.md`. `include_str!` cannot glob, so the scan is a
+/// test-only `read_dir`.
 #[cfg(test)]
 pub(crate) fn sources() -> Vec<(String, String)> {
     let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src/templates");
     let mut files: Vec<std::path::PathBuf> = std::fs::read_dir(&dir)
         .expect("the templates directory")
         .filter_map(|entry| entry.ok().map(|e| e.path()))
-        .filter(|path| path.extension().and_then(|e| e.to_str()) == Some("rs"))
         .filter(|path| path.file_name().and_then(|n| n.to_str()) != Some("mod.rs"))
         .collect();
     files.sort();
@@ -42,8 +42,8 @@ pub(crate) fn sources() -> Vec<(String, String)> {
         .collect();
     // Finding nothing reads exactly like finding nothing wrong.
     assert!(
-        found.len() >= 10,
-        "the templates scan found {} modules — it stopped matching, and a \
+        found.len() >= 11,
+        "the templates scan found {} files — it stopped matching, and a \
          template added since would now pass every guard unread",
         found.len(),
     );
@@ -53,6 +53,18 @@ pub(crate) fn sources() -> Vec<(String, String)> {
 #[cfg(test)]
 mod tests {
     use super::sources;
+
+    /// A file the scaffold embeds is a template whatever its extension.
+    #[test]
+    fn the_templates_scan_reads_every_file_of_the_folder_but_this_one() {
+        let files: Vec<String> = sources().into_iter().map(|(file, _)| file).collect();
+        assert!(
+            files.iter().any(|file| file == "architecture.md"),
+            "{files:?}"
+        );
+        assert!(files.iter().any(|file| file == "shared.rs"), "{files:?}");
+        assert!(files.iter().all(|file| file != "mod.rs"), "{files:?}");
+    }
 
     /// A template that spells `NESTRS_` writes a variable an `--env-prefix`
     /// project never reads; the placeholder is the only legal form.

@@ -45,6 +45,7 @@ identity, the ECS or EC2 role.
 | `<PREFIX>_SQS__OPERATION_TIMEOUT_SECS` | `10` | The longest one call waits, retries included. |
 | `<PREFIX>_SQS__CONNECT_TIMEOUT_SECS` | `5` | The longest a connection takes to open. |
 | `<PREFIX>_SQS__TLS_CA_CERT` | the system's | What the endpoint's certificate must chain to. |
+| `<PREFIX>_SQS__QUEUE_PREFIX` | empty | Prepended to every queue name the client asks SQS for ([below](#queues-are-the-deployments)). |
 | `<PREFIX>_SQS__QUEUE__LEASE_SECS` | `30` | The visibility timeout a delivery is received under and renewed to, 1 s to 12 h. |
 | `<PREFIX>_SQS__QUEUE__CREATE_QUEUES` | `false` | Whether a worker's boot creates the queues it consumes when SQS holds none of that name. |
 
@@ -70,6 +71,20 @@ queue's retention, its encryption, its access policy and its alarms are the
 deployment's, written where the rest of its infrastructure is. A worker's boot
 resolves both queues of every method it runs and fails naming the one missing;
 a push to a queue that does not exist fails the same way.
+
+Two deployments sharing an AWS account and region — a staging and a
+production stage — would share `audio` too. `<PREFIX>_SQS__QUEUE_PREFIX=staging-`
+makes the client ask SQS for `staging-audio` and `staging-audio-dlq`: every
+queue it reaches — a push's, a worker's and its dead-letter queue, one it
+creates, the health probe's, an [SQS listener's](/queue/sqs-listener/) — while
+the code keeps `#[queue(name = "audio")]`. The logs keep the name the code
+says: a `queue` field, a job's span and the health indicator carry `audio`,
+the same in every stage, and only what asks an operator to act on SQS names
+the prefixed queue — a missing queue's boot error, and the `sqs_queue` field
+of the line saying a worker created one. The prefix is ASCII letters, digits,
+`-` and `_`, at most 75 characters, so a one-letter queue's `-dlq` still fits
+SQS's 80; a queue whose prefixed name passes 80 is refused when it is first
+reached, naming it.
 
 `<PREFIX>_SQS__QUEUE__CREATE_QUEUES=true` lets a worker's boot create each
 queue it consumes, and its `-dlq`, when SQS holds none of that name — for a

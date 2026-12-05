@@ -23,7 +23,9 @@ standard queue named as its `#[queue]`, leased by its visibility timeout, fenced
 on its receipt handle at every end, and dead-lettered to `<queue>-dlq` with its
 reason; both queues are the deployment's to create, unless
 `<PREFIX>_SQS__QUEUE__CREATE_QUEUES` lets a worker's boot create those it
-consumes (off by default). Under `health`, `SqsModule<I>` attaches the
+consumes (off by default). `<PREFIX>_SQS__QUEUE_PREFIX` is prepended to
+every queue name the client asks SQS for, so stages sharing an account keep
+their queues apart while code and logs keep the bare name. Under `health`, `SqsModule<I>` attaches the
 instance's readiness and startup indicator, `sqs` (`sqs:<instance>`): every
 queue its client reached, asked for again. The AWS SDK's libraries, whose
 `trace` events quote every request and response body, are clamped until a

@@ -139,7 +139,10 @@ budget fails the boot naming both variables.
 ## The queue is the deployment's
 
 The listener creates no queue: a boot reaching a listener whose queue does
-not exist fails naming the queue and the listener. The queue's redrive policy,
+not exist fails naming the queue and the listener. Under
+[`<PREFIX>_SQS__QUEUE_PREFIX`](/queue/sqs/#queues-are-the-deployments), the
+queue SQS is asked for is the prefixed name (`staging-ledger-uploads`), which
+that error names, while `QUEUE` and the listener's lines keep the bare one. The queue's redrive policy,
 its access policy (S3 must be allowed to `sqs:SendMessage`) and its
 encryption are the deployment's.
 

@@ -135,6 +135,7 @@ them under its name: `<PREFIX>_SQS__BILLING__*`.
 | `OPERATION_TIMEOUT_SECS` | the most one call waits, retries included; defaults to `10`, whole seconds from `1` to `3600`. The queue binding keeps it under the port's net, 18 seconds |
 | `CONNECT_TIMEOUT_SECS` | the most a connection takes to open; defaults to `5` |
 | `TLS_CA_CERT` | PEM authorities the endpoint's certificate must chain to, replacing the system's. Beside an `http://` endpoint, fails the boot; `TLS_CERT` / `TLS_KEY` are refused, since the client presents no certificate |
+| `QUEUE_PREFIX` | prepended to every queue name the client asks SQS for — a job queue, its `-dlq`, one a worker creates, the health probe's, a listener's — so deployments sharing an account and region keep their queues apart; `#[queue(name)]` and the logs keep the bare name. Defaults to empty; ASCII letters, digits, `-` and `_`, at most 75 characters, and a prefixed name past SQS's 80 is refused when it is first reached |
 
 ## `sqs__queue` — `<PREFIX>_SQS__QUEUE__*`
 

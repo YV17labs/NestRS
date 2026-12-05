@@ -13,7 +13,7 @@ use aws_smithy_http_client::tls::{self, TlsContext, TrustStore};
 use nest_rs_config::{Namespaced, endpoint_shown, instance_namespace};
 use nest_rs_core::{Instance, Unnamed};
 
-use crate::config::{PLAINTEXT, StaticCredentials};
+use crate::config::{PLAINTEXT, QUEUE_NAME_MOST, StaticCredentials, queue_name_chars};
 use crate::{SqsConfig, SqsError};
 
 // The AWS SDK quotes what crosses the wire: aws-smithy-runtime 1.16 every
@@ -62,6 +62,8 @@ const URLS_KEPT: usize = 1024;
 pub struct SqsClient<I = Unnamed> {
     sdk: aws_sdk_sqs::Client,
     budget: Duration,
+    /// Prepended to every queue name this client asks SQS for.
+    prefix: Arc<str>,
     urls: Arc<RwLock<HashMap<String, String>>>,
     instance: PhantomData<fn() -> I>,
 }
@@ -71,6 +73,7 @@ impl<I> Clone for SqsClient<I> {
         Self {
             sdk: self.sdk.clone(),
             budget: self.budget,
+            prefix: Arc::clone(&self.prefix),
             urls: Arc::clone(&self.urls),
             instance: PhantomData,
         }
@@ -147,6 +150,7 @@ impl<I: Instance> SqsClient<I> {
         Ok(Self {
             sdk: aws_sdk_sqs::Client::from_conf(sqs.build()),
             budget: config.operation_timeout,
+            prefix: Arc::from(config.queue_prefix.as_str()),
             urls: Arc::default(),
             instance: PhantomData,
         })
@@ -222,7 +226,8 @@ impl<I: Instance> SqsClient<I> {
         queue: &str,
         attributes: &[(aws_sdk_sqs::types::QueueAttributeName, &str)],
     ) -> Result<String, SqsError> {
-        let mut create = self.sdk.create_queue().queue_name(queue);
+        let physical = self.physical(queue)?;
+        let mut create = self.sdk.create_queue().queue_name(&physical);
         for (name, value) in attributes {
             create = create.attributes(name.clone(), *value);
         }
@@ -235,7 +240,12 @@ impl<I: Instance> SqsClient<I> {
             reason: "the answer carries no queue URL".to_owned(),
             code: None,
         })?;
-        tracing::info!(target: crate::TARGET, queue, "created the SQS queue");
+        tracing::info!(
+            target: crate::TARGET,
+            queue,
+            sqs_queue = %physical,
+            "created the SQS queue",
+        );
         self.keep(queue, &url);
         Ok(url)
     }
@@ -276,10 +286,11 @@ impl<I: Instance> SqsClient<I> {
         expect(dead_code, reason = "a binding and the indicator resolve queues")
     )]
     pub(crate) async fn resolve(&self, queue: &str) -> Result<String, SqsError> {
+        let physical = self.physical(queue)?;
         let resolved = self
             .sdk
             .get_queue_url()
-            .queue_name(queue)
+            .queue_name(&physical)
             .send()
             .await
             .map_err(|error| {
@@ -292,7 +303,7 @@ impl<I: Instance> SqsClient<I> {
                     )
                 {
                     SqsError::NoQueue {
-                        queue: queue.to_owned(),
+                        queue: physical.clone(),
                     }
                 } else {
                     SqsError::call("GetQueueUrl", &error)
@@ -304,6 +315,31 @@ impl<I: Instance> SqsClient<I> {
             code: None,
         })?;
         Ok(url)
+    }
+
+    /// The name SQS knows the queue `queue` by: the client's prefix, then
+    /// `queue`, refused when SQS would refuse it.
+    #[cfg_attr(
+        not(any(feature = "queue", feature = "listener", feature = "health")),
+        expect(dead_code, reason = "a binding and the indicator resolve queues")
+    )]
+    pub(crate) fn physical(&self, queue: &str) -> Result<String, SqsError> {
+        let physical = format!("{}{queue}", self.prefix);
+        let stem = physical.strip_suffix(".fifo").unwrap_or(&physical);
+        if stem.is_empty() || !queue_name_chars(stem) {
+            return Err(SqsError::QueueName {
+                queue: physical,
+                why: "SQS takes ASCII letters, digits, `-` and `_`, and `.fifo` at the end of \
+                      a FIFO queue's",
+            });
+        }
+        if physical.len() > QUEUE_NAME_MOST {
+            return Err(SqsError::QueueName {
+                queue: physical,
+                why: "SQS names a queue in eighty characters at most",
+            });
+        }
+        Ok(physical)
     }
 
     /// The name of every queue this client resolved and kept.
@@ -324,6 +360,47 @@ impl<I: Instance> SqsClient<I> {
 #[cfg(test)]
 mod tests {
     use nest_rs_core::__written_under as written;
+
+    use super::*;
+
+    async fn prefixed(prefix: &str) -> SqsClient {
+        SqsClient::open(&SqsConfig {
+            region: Some("us-east-1".into()),
+            queue_prefix: prefix.to_owned(),
+            access_key_id: "test".to_owned().into(),
+            secret_access_key: "test".to_owned().into(),
+            ..SqsConfig::default()
+        })
+        .await
+        .expect("the client opens without calling SQS")
+    }
+
+    #[tokio::test]
+    async fn a_queue_is_asked_for_by_its_prefixed_name_held_to_sqs_s_names() {
+        let bare = prefixed("").await;
+        assert_eq!(bare.physical("audio").expect("named"), "audio");
+        let staging = prefixed("staging-").await;
+        assert_eq!(staging.physical("audio").expect("named"), "staging-audio");
+        assert_eq!(
+            staging.physical("audio-dlq").expect("named"),
+            "staging-audio-dlq"
+        );
+        assert_eq!(
+            staging.physical("audio.fifo").expect("named"),
+            "staging-audio.fifo"
+        );
+        let at_most = "a".repeat(80 - "staging-".len());
+        assert!(staging.physical(&at_most).is_ok());
+        let past = format!("{at_most}a");
+        let refused = staging.physical(&past).expect_err("81 characters");
+        assert!(refused.to_string().contains("eighty"), "{refused}");
+        for name in ["has space", "dotted.name", ""] {
+            assert!(
+                matches!(bare.physical(name), Err(SqsError::QueueName { .. })),
+                "{name:?}"
+            );
+        }
+    }
 
     /// The SDK's events quoting a body stay closed under every bare level, and
     /// open only under a filter naming their library.

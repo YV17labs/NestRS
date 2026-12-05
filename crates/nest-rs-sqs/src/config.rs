@@ -34,6 +34,23 @@ const CONNECT_TIMEOUT: DurationBounds = DurationBounds::secs(
     ),
 );
 
+/// The longest name SQS gives a queue, a FIFO queue's `.fifo` included.
+pub(crate) const QUEUE_NAME_MOST: usize = 80;
+
+/// What a queue's dead-letter queue appends to its name.
+pub(crate) const DEAD_LETTER_SUFFIX: &str = "-dlq";
+
+/// The longest prefix that still leaves a one-character queue its
+/// dead-letter queue within SQS's eighty characters.
+const QUEUE_PREFIX_MOST: usize = QUEUE_NAME_MOST - DEAD_LETTER_SUFFIX.len() - 1;
+
+/// Whether `name` holds only what SQS takes in a queue's name: ASCII letters,
+/// digits, `-` and `_`.
+pub(crate) fn queue_name_chars(name: &str) -> bool {
+    name.bytes()
+        .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_'))
+}
+
 /// What the plaintext endpoint risks, as the refusal and the warning say it.
 pub(crate) const PLAINTEXT: &str = "the endpoint is reached over plain HTTP: the request \
      signatures and every job's payload travel unencrypted";
@@ -84,6 +101,10 @@ pub struct SqsConfig {
     pub connect_timeout: Duration,
     /// What the endpoint's certificate must chain to (`TLS_CA_CERT`).
     pub tls: ClientTls,
+    /// Prepended to every queue name this client reaches (`QUEUE_PREFIX`), so
+    /// two deployments sharing an account and region — `staging-`, `prod-` —
+    /// keep apart queues their code names alike. Empty by default.
+    pub queue_prefix: String,
 }
 
 impl Default for SqsConfig {
@@ -98,6 +119,7 @@ impl Default for SqsConfig {
             operation_timeout: Duration::from_secs(DEFAULT_OPERATION_TIMEOUT_SECS),
             connect_timeout: Duration::from_secs(DEFAULT_CONNECT_TIMEOUT_SECS),
             tls: ClientTls::default(),
+            queue_prefix: String::new(),
         }
     }
 }
@@ -125,6 +147,23 @@ impl SqsConfig {
         Self::CONNECT_TIMEOUT.check(namespace, self.connect_timeout)?;
         self.tls.check(&env)?;
         self.tls.refuse_identity(&env, "the SQS client")?;
+        if !queue_name_chars(&self.queue_prefix) {
+            return Err(ConfigError::parse(
+                env.var_name(Self::QUEUE_PREFIX.key()),
+                "holds a character SQS refuses in a queue's name: use ASCII letters, digits, \
+                 `-` and `_`",
+            ));
+        }
+        if self.queue_prefix.len() > QUEUE_PREFIX_MOST {
+            return Err(ConfigError::parse(
+                env.var_name(Self::QUEUE_PREFIX.key()),
+                format!(
+                    "is longer than {QUEUE_PREFIX_MOST} characters: SQS names a queue in \
+                     {QUEUE_NAME_MOST} at most, its dead-letter queue's `{DEAD_LETTER_SUFFIX}` \
+                     included"
+                ),
+            ));
+        }
         if let Some(region) = &self.region
             && region.trim().is_empty()
         {
@@ -295,6 +334,28 @@ mod tests {
         };
         assert!(open.check("sqs").is_ok());
         assert!(open.plaintext());
+    }
+
+    #[test]
+    fn a_queue_prefix_reads_its_variable_and_is_held_to_sqs_s_names() {
+        let config = read(&[("QUEUE_PREFIX", "staging-")]).expect("read");
+        assert_eq!(config.queue_prefix, "staging-");
+        assert!(config.check("sqs").is_ok());
+        assert!(SqsConfig::default().queue_prefix.is_empty());
+        let var = nest_rs_config::var_name("sqs", "QUEUE_PREFIX");
+        for refused in ["stag ing", "prod.", "prod/", &"p".repeat(76)] {
+            let config = SqsConfig {
+                queue_prefix: refused.to_owned(),
+                ..SqsConfig::default()
+            };
+            let rendered = config.check("sqs").err().expect(refused).to_string();
+            assert!(rendered.contains(&var), "{rendered}");
+        }
+        let longest = SqsConfig {
+            queue_prefix: "p".repeat(75),
+            ..SqsConfig::default()
+        };
+        assert!(longest.check("sqs").is_ok());
     }
 
     #[test]

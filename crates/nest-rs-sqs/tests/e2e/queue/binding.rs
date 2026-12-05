@@ -170,3 +170,79 @@ async fn a_worker_creates_the_queues_it_consumes_only_when_its_config_says_so() 
     );
     assert_eq!(retention.as_deref(), Some("1209600"));
 }
+
+/// The prefix the prefixed case's deployment names its queues with.
+const STAGE: &str = "nestrs-e2e-stage-";
+
+/// With `QUEUE_PREFIX` set, a worker creates its queue and dead-letter queue
+/// under the prefixed names, and a push lands on the prefixed queue: the
+/// names the code declares stay bare.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_queue_prefix_names_every_queue_the_binding_reaches() {
+    let _logs = nest_rs_testing::LogCapture::install_global();
+    let physical = [
+        format!("{STAGE}{}", CreatedQueue::NAME),
+        format!("{STAGE}{}-dlq", CreatedQueue::NAME),
+    ];
+    for name in &physical {
+        deleted(name).await;
+    }
+    let app = HeadlessApp::builder()
+        .provide(nest_rs_sqs::SqsConfig {
+            queue_prefix: STAGE.to_owned(),
+            ..crate::sqs_config(Duration::from_secs(5))
+        })
+        .provide(SqsQueueConfig {
+            create_queues: true,
+            ..SqsQueueConfig::default()
+        })
+        .module::<CreatingModule>()
+        .build_headless()
+        .await
+        .expect("the app boots");
+    app.init().await.expect("init");
+    let booted = QueueWorker::new().configure(app.container()).await;
+    let pushed = match &booted {
+        Ok(()) => app
+            .container()
+            .get::<Jobs>()
+            .expect("the binding's Jobs")
+            .push(CreatedQueue, ())
+            .await
+            .map(drop),
+        Err(_) => Ok(()),
+    };
+    let mut urls = Vec::new();
+    for name in &physical {
+        urls.push(
+            crate::sdk()
+                .get_queue_url()
+                .queue_name(name)
+                .send()
+                .await
+                .ok()
+                .and_then(|found| found.queue_url),
+        );
+    }
+    let received = match &urls[0] {
+        Some(url) => crate::sdk()
+            .receive_message()
+            .queue_url(url)
+            .wait_time_seconds(1)
+            .send()
+            .await
+            .ok()
+            .map_or(0, |answer| answer.messages().len()),
+        None => 0,
+    };
+    for name in &physical {
+        deleted(name).await;
+    }
+    booted.expect("the worker boots, creating its prefixed queues");
+    pushed.expect("the push reaches the prefixed queue");
+    assert!(
+        urls.iter().all(Option::is_some),
+        "both prefixed queues exist: {urls:?}"
+    );
+    assert_eq!(received, 1, "the job waits on the prefixed queue");
+}

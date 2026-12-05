@@ -100,8 +100,9 @@ import nothing beside it:
 | A Redis instance | `RedisModule` | `redis` | `PING` on the instance's connection |
 | A named Redis instance | `RedisModule<Cache>` | `redis:cache` | the same, on that instance |
 | The object store | `StorageModule` | `storage` | one page of the bucket's listing |
+| An SQS client | `SqsModule` | `sqs` (`sqs:billing` for `SqsModule<Billing>`) | `GetQueueUrl` for every queue the client reached; none reached, up without a call |
 
-The queue and the outbox are read through the Valkey and the pool they run on; the
+The queue and the outbox are read through the Valkey, the SQS client and the pool they run on; the
 OTLP collector, an authorization server and a social provider have no check,
 because their outage must not take every replica out of rotation.
 

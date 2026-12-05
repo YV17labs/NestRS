@@ -1,6 +1,6 @@
 name: Start the development services
 description: >-
-  Postgres, Valkey and RustFS as the dev container runs them — its own
+  Postgres, Valkey, RustFS and an SQS emulator (moto, plain HTTP) as the dev container runs them — its own
   docker-compose.yml, every service on TLS alone — presenting the certificate
   .devcontainer/scripts/issue-certificates.sh issues into the CERTS directory the job names,
   whose authority joins the runner's trust store as the dev container's does — with
@@ -18,7 +18,7 @@ runs:
         sudo update-ca-certificates
     - name: Start the services
       shell: bash
-      run: docker compose -f .devcontainer/compose/base.yml up --detach --wait --no-deps postgres valkey-standalone rustfs
+      run: docker compose -f .devcontainer/compose/base.yml up --detach --wait --no-deps postgres valkey-standalone rustfs sqs
     # The names a committed `.env` reaches Valkey and RustFS by: a URL no job
     # variable overrides keeps its host — a named Redis instance's, and the
     # storage URL and endpoint, since a variable set beside the in-process

@@ -28,6 +28,7 @@
     not(feature = "redis-queue"),
     not(feature = "redis-schedule"),
     not(feature = "redis-throttler"),
+    not(feature = "seaorm-schedule"),
     not(feature = "testing"),
 ))]
 #[test]
@@ -101,6 +102,7 @@ fn an_exposed_entity_names_the_feature_its_graphql_key_needs() {
     feature = "resilience",
     feature = "schedule",
     feature = "seaorm",
+    feature = "seaorm-schedule",
     feature = "static-files",
     feature = "testing",
     feature = "ws",

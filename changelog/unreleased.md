@@ -560,6 +560,21 @@ back, pacing or severing what it relays writes only that.
 is, `RedisModule<Cache>`, spelled as the field injecting what it opens spells
 `RedisConnection<Cache>`.
 
+#### A job fires once across replicas through Postgres
+
+`cargo add nest-rs --features seaorm-schedule` brings
+`nest_rs::seaorm::SeaOrmScheduleModule`, the schedule port's occurrence lock in
+the app's Postgres: a bare import, owning no configuration, claiming over the
+pool `SeaOrmModule` opens, so an app with no Redis fires a `replicas = "one"`
+job once per occurrence. Each claim is one atomic statement on the framework's
+table `nestrs_schedule_claims`, on the pool and never in a unit's transaction,
+pruning the claims whose hold ended as it goes; `SeaOrmOccurrenceLock` is the
+lock it binds. `nest_rs::seaorm::ScheduleClaimsMigration` creates the table,
+registered by `nestrs g migration nestrs_schedule_claims`, and the boot refuses
+without it, naming those commands. It contests `RedisScheduleModule` as one
+lock binding, the port's remedy naming both, and the umbrella's `full` takes
+the feature. ([Firing once across replicas](https://nestrs.dev/main/schedule/once/#postgres))
+
 #### `nestrs docs` prints the documentation of the release a project builds
 
 `nestrs docs` lists the pages the CLI ships and `nestrs docs <page>` prints one,

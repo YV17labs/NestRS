@@ -55,6 +55,8 @@ pub(super) const EVENTS: Dep = nest_rs(&["events"]);
 pub(super) const REDIS_QUEUE: Dep = nest_rs(&["redis-queue"]);
 // `nest_rs::seaorm::queue` holds the outbox's migration: `seaorm` beside `queue`.
 pub(super) const OUTBOX: Dep = nest_rs(&["seaorm", "queue"]);
+// `nest_rs::seaorm` holds the occurrence lock's migration under `seaorm-schedule`.
+pub(super) const SCHEDULE_CLAIMS: Dep = nest_rs(&["seaorm-schedule"]);
 pub(super) const MCP: Dep = nest_rs(&["mcp"]);
 pub(super) const AUTHN: Dep = nest_rs(&["authn"]);
 // The development token route answers `nest_rs::oauth::server`'s RFC 6749

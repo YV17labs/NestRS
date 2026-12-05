@@ -332,6 +332,81 @@ mod tests {
         super::sources_in(dir.path());
     }
 
+    /// A declared module the scan cannot read fails the guard rather than
+    /// leaving it to judge less.
+    #[test]
+    #[should_panic(expected = "shared.rs: No such file or directory")]
+    fn the_templates_scan_refuses_a_declared_module_that_is_missing() {
+        let dir = scratch(&[("mod.rs", "pub(crate) mod shared;\n")]);
+        super::sources_in(dir.path());
+    }
+
+    #[test]
+    #[should_panic(expected = "shared.rs: stream did not contain valid UTF-8")]
+    fn the_templates_scan_refuses_a_declared_module_that_is_not_utf_8() {
+        let dir = scratch(&[("mod.rs", "pub(crate) mod shared;\n")]);
+        std::fs::write(dir.path().join("shared.rs"), [0x2f, 0x2f, 0xff, 0xfe]).unwrap();
+        super::sources_in(dir.path());
+    }
+
+    #[test]
+    #[should_panic(expected = "rules.md: No such file or directory")]
+    fn the_templates_scan_refuses_an_embedded_file_that_is_missing() {
+        let dir = scratch(&[
+            ("mod.rs", "pub(crate) mod shared;\n"),
+            (
+                "shared.rs",
+                "pub(crate) static BODY: &str = include_str!(\"rules.md\");\n",
+            ),
+        ]);
+        super::sources_in(dir.path());
+    }
+
+    #[test]
+    #[should_panic(expected = "rules.md: stream did not contain valid UTF-8")]
+    fn the_templates_scan_refuses_an_embedded_file_that_is_not_utf_8() {
+        let dir = scratch(&[
+            ("mod.rs", "pub(crate) mod shared;\n"),
+            (
+                "shared.rs",
+                "pub(crate) static BODY: &str = include_str!(\"rules.md\");\n",
+            ),
+        ]);
+        std::fs::write(dir.path().join("rules.md"), [0x23, 0x20, 0xff, 0xfe]).unwrap();
+        super::sources_in(dir.path());
+    }
+
+    #[test]
+    #[should_panic(expected = "a template source, shared.rs, does not lex")]
+    fn the_templates_scan_refuses_a_module_that_does_not_lex() {
+        let dir = scratch(&[
+            ("mod.rs", "pub(crate) mod shared;\n"),
+            (
+                "shared.rs",
+                "pub(crate) const BODY: &str = \"unterminated;\n",
+            ),
+        ]);
+        super::sources_in(dir.path());
+    }
+
+    /// A computed `include_str!` argument still embeds its file, which the scan
+    /// would otherwise drop from every guard.
+    #[test]
+    #[should_panic(
+        expected = "a template source, shared.rs, names an `include_str!` file in no string literal"
+    )]
+    fn the_templates_scan_refuses_an_embedded_file_named_by_no_string_literal() {
+        let dir = scratch(&[
+            ("mod.rs", "pub(crate) mod shared;\n"),
+            (
+                "shared.rs",
+                "pub(crate) static BODY: &str = include_str!(concat!(\"rules\", \".md\"));\n",
+            ),
+            ("rules.md", "# Rules\n"),
+        ]);
+        super::sources_in(dir.path());
+    }
+
     /// Text is no declaration: refusing everything reads like refusing rightly.
     #[test]
     fn the_templates_scan_reads_a_module_whose_text_alone_names_a_path_or_a_module() {

@@ -237,8 +237,9 @@ async fn a_failed_message_is_delivered_again() {
             .is_some_and(|error| error.contains("the ledger refused the upload")),
         "{failures:?}"
     );
-    // The AWS SDK's own `trace` events quote what SQS answered: the
-    // framework's lines are what is held here.
+    // The AWS SDK's own `trace` events quote what SQS answered, and a
+    // capture applies none of the framework's library clamps, which
+    // `client.rs` holds: the framework's lines are what is held here.
     let quoting: Vec<_> = logs
         .events()
         .into_iter()

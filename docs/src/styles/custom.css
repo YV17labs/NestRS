@@ -36,6 +36,10 @@
   --sl-nav-height: 3.8125rem; /* 61px — the design's sticky bar */
   --sl-sidebar-width: 16.5rem; /* 264px */
   --sl-content-width: 47rem;
+
+  /* Translucent, so the chip tints the ground it sits on: an opaque tone is a
+     box of the page's colour, which hides inverted ink on an accent ground. */
+  --sl-color-bg-inline-code: color-mix(in srgb, var(--rs-text) 6%, transparent);
 }
 
 /* Dark — the design's own palette, verbatim. */
@@ -65,7 +69,6 @@
   --sl-color-bg: var(--rs-bg);
   --sl-color-bg-nav: color-mix(in srgb, var(--rs-bg) 85%, transparent);
   --sl-color-bg-sidebar: var(--rs-bg);
-  --sl-color-bg-inline-code: var(--rs-inline);
 
   --sl-color-hairline: var(--rs-hairline);
   --sl-color-hairline-light: var(--rs-hairline-strong);
@@ -118,11 +121,13 @@
   --sl-color-accent: #d64a34;
   --sl-color-accent-high: #a82d1a;
   --sl-color-text-accent: #d64a34;
+  /* Starlight inks this ground in white, which reads 4.3:1 on the accent
+     itself: WCAG 2 AA (SC 1.4.3) asks 4.5:1. */
+  --sl-color-bg-accent: var(--sl-color-accent-high);
 
   --sl-color-bg: var(--rs-bg);
   --sl-color-bg-nav: color-mix(in srgb, var(--rs-bg) 85%, transparent);
   --sl-color-bg-sidebar: var(--rs-bg);
-  --sl-color-bg-inline-code: var(--rs-inline);
 
   --nestrs-card-bg: var(--rs-card);
   --nestrs-card-border: var(--rs-hairline);
@@ -784,7 +789,14 @@ pre {
   font-size: 0.875em;
   padding: 0.15em 0.4em;
   border-radius: 5px;
-  background: var(--rs-inline);
+  background: var(--sl-color-bg-inline-code);
+}
+
+/* A heading's lines are tighter than a chip's box, which would paint over the
+   line above it: code there is marked by its face alone. */
+:is(h1, h2, h3, h4, h5, h6) code {
+  background: none;
+  padding: 0;
 }
 
 /* A prose link is the text's ink, underlined in it, and the accent under the

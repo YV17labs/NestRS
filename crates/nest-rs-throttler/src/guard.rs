@@ -123,13 +123,13 @@ mod reason {
 ///   does a connection opened once another closed, its registry handing a number
 ///   out once. A reconnect is a new connection and a new bucket, so the limit
 ///   bounds one socket: what meters the upgrade is on
-///   [Rate-limit buckets](https://nestrs.dev/rate-limiting/buckets/). The guard
+///   [Rate-limit buckets][rate-limiting/buckets]. The guard
 ///   draws that id from the system's random source, and a source giving no
 ///   bytes fails the boot.
 ///
 /// An in-band unit with no connection and no actor counts in its unit's one
 /// anonymous bucket, which no actor shares:
-/// [Rate-limit buckets](https://nestrs.dev/rate-limiting/buckets/).
+/// [Rate-limit buckets][rate-limiting/buckets].
 ///
 /// A site's `#[meta(Throttle::...)]` overrides the module default on every
 /// edge; a site that pins none counts against
@@ -138,6 +138,8 @@ mod reason {
 /// The store is the bound `Arc<dyn ThrottlerStore>`:
 /// [`InMemoryThrottler`](crate::InMemoryThrottler) by default, or a shared
 /// store when its module is imported instead.
+///
+#[doc = concat!("[rate-limiting/buckets]: https://nestrs.dev/", env!("CARGO_PKG_VERSION_MAJOR"), ".x/rate-limiting/buckets/")]
 #[injectable]
 #[derive(Layer)]
 pub struct ThrottlerGuard {

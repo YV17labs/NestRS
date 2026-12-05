@@ -11,7 +11,7 @@ import { linksUnderBase, redirectsUnder, rehypeBase, withBase } from './src/base
 import { LINES, branchOf } from './src/lines.mjs';
 import { lineOnEveryPage } from './src/faults.mjs';
 import { DEFAULT_DESCRIPTION, homeOfItsBuild, llmsDetails, socialImage } from './src/brand.mjs';
-import { permalinkOnEveryRoute, permalinksOf, routesIn } from './src/permalinks.mjs';
+import { permalinkOnEveryLlmsFile, permalinkOnEveryRoute, permalinksOf, routesIn } from './src/permalinks.mjs';
 import { fragmentOnEveryRedirect } from './src/fragments.mjs';
 
 // GitHub Pages: nestrs.dev (custom domain). One tree builds at ASTRO_BASE, default /; the Docs workflow builds each documented line under its own (src/lines.mjs).
@@ -416,6 +416,7 @@ export default defineConfig({
     }),
     // Writers ahead of the checks, which read the files as served.
     fragmentOnEveryRedirect(redirects),
+    permalinkOnEveryLlmsFile(LINES),
     // After Starlight, which writes the sitemap a page's `<link rel="sitemap">` names: the check reads the files written before it.
     linksUnderBase(base),
     lineOnEveryPage(LINES),

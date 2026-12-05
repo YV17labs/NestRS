@@ -1,7 +1,7 @@
 export const meta = {
   name: 'feature',
   description: 'Each change is planned by the architect, built in its own worktree, reviewed until clean, documented once, then gated by just ci',
-  whenToUse: 'One or several changes to build, run side by side. Args: the asks in plain words, or { features: [{ slug, type, ask }] }.',
+  whenToUse: "One or several changes to build, run side by side. Args: the asks in plain words, or { features: [{ slug, type, ask }], base }; base 'origin/release/<major>.x' patches a published line, and each change then reaches main as far as main still needs it.",
   phases: [
     { title: 'Intake', detail: 'the asks become one named change each' },
     { title: 'Plan', detail: 'the architect designs each change and edits nothing', model: 'fable' },
@@ -10,6 +10,7 @@ export const meta = {
     { title: 'Close', detail: 'the architect model reads the whole branch once the review is clean', model: 'fable' },
     { title: 'Document', detail: 'written once from the plan, read once for accuracy', model: 'opus' },
     { title: 'Gate', detail: 'just ci, one checkout at a time', model: 'opus' },
+    { title: 'Forward', detail: "a change to a release line: the architect judges each commit against main's code, and the same circuit builds what main still needs", model: 'fable' },
   ],
 }
 
@@ -37,8 +38,9 @@ const FEATURES = {
         required: ['slug', 'type', 'ask'],
       },
     },
+    base: { type: 'string', description: "the branch the owner names to start from, as origin/release/<major>.x for a published line; empty for main" },
   },
-  required: ['features'],
+  required: ['features', 'base'],
 }
 
 const LOTS = {
@@ -141,18 +143,20 @@ const stopped = stop => Boolean(stop && stop.trim()) && !/^\s*no stop\b/i.test(s
 
 phase('Intake')
 let features = args && args.features
+let named = args && args.base
 if (!features) {
   if (typeof args !== 'string' || !args.trim()) {
     throw new Error('feature takes the asks in plain words, or { features: [{ slug, type, ask }] }')
   }
-  const intake = await agent(`Split the owner's message into the changes it asks for, one entry each, without adding, merging or interpreting any: two asks that cannot ship apart are one change. Keep each ask whole, in the owner's words. Read nothing and edit nothing.
+  const intake = await agent(`Split the owner's message into the changes it asks for, one entry each, without adding, merging or interpreting any: two asks that cannot ship apart are one change. Keep each ask whole, in the owner's words. When the message names a published line to patch (7.x, release/7.x), base is origin/release/<major>.x; otherwise it is empty. Read nothing and edit nothing.
 
 The message:
 ${args}`, { label: 'intake', phase: 'Intake', schema: FEATURES, model: 'opus', effort: 'low' })
   if (!intake) throw new Error('the asks could not be read')
   features = intake.features
+  named = intake.base
 }
-const base = (args && args.base) || 'main'
+const base = (named && named.trim()) || 'main'
 log(`${features.length} change(s) from ${base}: ${features.map(f => f.slug).join(', ')}`)
 
 phase('Plan')
@@ -307,12 +311,62 @@ ${listed(untrue)}`)
 
   const gate = await build('gate', 'Gate', `Your branch is reviewed and documented. Run the gate: flock ${LIVE_LOCK} just ci${[...plan.files].some(f => source(f).startsWith('demo/')) ? `, then demo's own from ${MOUNT}/${tree}/demo: just lint, then flock ${LIVE_LOCK} just test` : ''}. A red check is this change's: fix its cause, commit, and run the gate again until it is green; report done only then, with each command's summary line. Once green, remove the worktree's target directories (rm -rf target demo/target, in the container), and leave the worktree and its branch.`)
   if (!gate || !gate.done) return { ...outcome, status: 'red' }
-  return { ...outcome, status: 'ready', head: gate.head, left_out: plan.left_out }
+  return { ...outcome, status: 'ready', head: gate.head, left_out: plan.left_out, behaviour }
+}
+
+// A change to a published line reaches main as far as main still holds what it
+// changes (manifests-ci.md, Release): judged commit by commit, never by default.
+const LINE = /^(origin\/)?release\/\d+\.x$/
+const FORWARD = {
+  type: 'object',
+  properties: {
+    ...PLAN.properties,
+    commits: {
+      type: 'array',
+      description: "every commit of the line's branch, oldest first",
+      items: {
+        type: 'object',
+        properties: {
+          sha: { type: 'string' },
+          subject: { type: 'string' },
+          take: { type: 'string', enum: ['carry', 'adapt', 'drop'] },
+          reason: { type: 'string', description: "what in the target's code decides it, file and line" },
+        },
+        required: ['sha', 'subject', 'take', 'reason'],
+      },
+    },
+  },
+  required: [...PLAN.required, 'commits'],
+}
+
+const forward = async (line, item, onto) => {
+  const slug = `${item.feature.slug}-on-main`
+  const plan = await agent(`The change ${line.branch} is built, reviewed and gated on the published line ${base}: its commits are git log --reverse ${line.base}..${line.head}. ${onto} carries the next release. Decide what of the change ${onto} still needs, and design that, on ${onto} as it stands.
+
+Judge each commit against ${onto}'s code, never the line's, and read that code before deciding:
+- carry: ${onto} holds what the commit changes as the line did, and it applies;
+- adapt: ${onto} holds the same defect or need in code that has moved since;
+- drop: ${onto} no longer holds what it changes (a backend, a library, an API or a code path removed since, a defect already fixed another way), or the commit is the line's own (its version, its lockfile, its release notes).
+Every take names what in ${onto}'s code decides it. A fix ${onto} still needs is never dropped for being hard to adapt.
+
+Lots: one per commit carried or adapted, in the line's order. A carried one is \`git cherry-pick -x <sha>\`; an adapted one is \`git cherry-pick -x <sha>\` resolved to ${onto}'s code, its body saying what differs from the line. Its tests are the commit's own, made to pass on ${onto}. The line's documentation commits are not lots: what ${onto}'s pages, rustdoc and changelog owe goes in docs. Nothing taken: lots stays empty, and the change ends there.
+
+The owner's ask on the line:
+${item.feature.ask}
+
+What the change does on the line:
+${line.behaviour}`, { label: `forward:${item.feature.slug}`, phase: 'Forward', schema: FORWARD, ...ARCHITECT })
+  if (!plan) return { slug, status: 'failed', notes: ['the architect returned no forward plan'] }
+  if (stopped(plan.stop)) return { slug, status: 'stopped', commits: plan.commits, decisions: plan.decisions, notes: [plan.stop] }
+  if (!plan.lots.length) return { slug, status: 'not needed', commits: plan.commits, decisions: plan.decisions }
+  const ported = await run({ feature: { ...item.feature, slug, ask: `Bring ${line.branch}, from the line ${base}, to ${onto}, as far as ${onto} still needs it.\n\n${item.feature.ask}` }, plan }, onto)
+  return { ...ported, commits: plan.commits }
 }
 
 const results = await parallel(chains.map(chain => async () => {
   const done = []
   let from = base
+  let onto = 'main'
   for (const item of chain.items) {
     const held = done.find(d => d.status !== 'ready')
     if (held) {
@@ -326,12 +380,20 @@ const results = await parallel(chains.map(chain => async () => {
       result = { slug: item.feature.slug, status: 'failed', notes: [String(error)], plan: item.plan }
     }
     done.push(result)
-    if (result.status === 'ready') from = result.branch
+    if (result.status !== 'ready') continue
+    from = result.branch
+    if (!LINE.test(base)) continue
+    try {
+      result.forward = await forward(result, item, onto)
+    } catch (error) {
+      result.forward = { slug: `${item.feature.slug}-on-main`, status: 'failed', notes: [String(error)] }
+    }
+    if (result.forward.status === 'ready') onto = result.forward.branch
   }
   return done
 }))
 
 return {
   changes: results.filter(Boolean).flat(),
-  lead: `Report to the owner in short, plain French: per change its status, its branch and the branch it starts from (a change stacked on another merges after it), the decisions taken with the value that decided each, every stop awaiting them, each gate's summary lines, and what is not done (left_out, notes, the docs site's build, which is theirs). Save each plan under the plans folder outside the repository. Remove the worktree of each 'ready' change (git worktree remove .claude/worktrees/<slug>); leave the others for inspection and name them.`,
+  lead: `Report to the owner in short, plain French: per change its status, its branch and the branch it starts from (a change stacked on another merges after it), the decisions taken with the value that decided each, every stop awaiting them, each gate's summary lines, and what is not done (left_out, notes, the docs site's build, which is theirs). A change on a release line carries a forward: its pull request targets main and merges after the line's, and the report gives each commit's take with its reason, every drop included. Save each plan under the plans folder outside the repository. Remove the worktree of each 'ready' change and forward (git worktree remove .claude/worktrees/<slug>); leave the others for inspection and name them.`,
 }

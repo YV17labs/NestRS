@@ -296,8 +296,12 @@ documented line once its head holds the site's shell
 **A published line is patched on its own branch**, `release/<major>.x`, while
 `main` carries the next release. A fix for a defect a published release holds
 starts there, through the same circuit as any change (`/feature`, from that
-branch), reaches it by a pull request and ships in its patch; the same
-commits then reach `main` by `git cherry-pick -x`, `just ci` green there, so
-the record names where each came from and `main` never loses a fix the line
-shipped. Merging the line into `main` is refused: it carries the line's own
-commits (its docs' version, its lockfile).
+branch), reaches it by a pull request and ships in its patch. Each commit then
+reaches `main` as far as `main` still holds what it changes, judged against
+`main`'s code: carried by `git cherry-pick -x`, adapted under the same `-x`
+where that code has moved, dropped where `main` no longer holds it (a backend
+or a library removed since) or where it is the line's own (its version, its
+lockfile), every drop saying what on `main` decides it. `/feature` from a line
+runs that step itself; `just ci` is green on `main` too, so the record names
+where each came from and `main` never loses a fix it still needs. Merging the
+line into `main` is refused: it carries the line's own commits.

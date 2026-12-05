@@ -33,13 +33,19 @@ lint:
 # a slash, then what a URL holds up to the last character no sentence ends on,
 # as GFM reads an autolink, so the home, with its slash or without, is no page.
 # `src`, rustdoc's source view, is a crate's source as written and is not read.
+# A rustdoc page is read as rendered: each entity once, as the character it is.
 # Fails on a link to nestrs.dev outside the line Cargo.toml's version belongs to, in the READMEs and rustdoc pages at the given paths
 _site-links +paths:
     #!/usr/bin/env bash
     set -euo pipefail
     link='nestrs\.dev/[A-Za-z0-9/._~%#?=&+@:;,-]*[A-Za-z0-9/_~%#=&+@-]'
     major=$(cargo metadata --no-deps --format-version 1 | jq -r '.packages[] | select(.name == "nest-rs") | .version | split(".")[0]')
-    links=$(grep -rHnoE --include='*.html' --include='*.md' --exclude-dir=src "$link" {{paths}} || true)
+    links=$({ grep -rHn --include='*.html' --include='*.md' --exclude-dir=src 'nestrs\.dev/' {{paths}} || true; } | link="$link" perl -ne '
+        my ($file, $at, $text) = /^(.*?):(\d+):(.*)$/ or next;
+        my %named = (lt => "<", gt => ">", quot => "\"", apos => "\x27", amp => "&", nbsp => " ");
+        $text =~ s/&(?:#(\d+)|#[xX]([0-9A-Fa-f]+)|(lt|gt|quot|apos|amp|nbsp));/defined $1 ? chr $1 : defined $2 ? chr hex $2 : $named{$3}/ge if $file =~ /\.html\z/;
+        print "$file:$at:$1\n" while $text =~ /($ENV{link})/g;
+    ')
     stray=$(grep -vE ":nestrs\.dev/${major}\.x/" <<< "$links" || true)
     if [ -n "$stray" ]; then
         echo "$stray"

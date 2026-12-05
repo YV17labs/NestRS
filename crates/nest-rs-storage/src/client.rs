@@ -1,4 +1,5 @@
 use std::any::TypeId;
+use std::collections::BTreeMap;
 use std::future::Future;
 use std::sync::Arc;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
@@ -210,6 +211,16 @@ impl Storage {
                     .map(|value| value.as_ref().to_owned()),
                 etag: found.meta.e_tag,
                 last_modified: found.meta.last_modified.into(),
+                user_metadata: found
+                    .attributes
+                    .iter()
+                    .filter_map(|(attribute, value)| match attribute {
+                        Attribute::Metadata(name) => {
+                            Some((name.to_ascii_lowercase(), value.as_ref().to_owned()))
+                        }
+                        _ => None,
+                    })
+                    .collect(),
             })),
             Err(object_store::Error::NotFound { .. }) => Ok(None),
             Err(e) => Err(StorageError::Head {
@@ -330,6 +341,39 @@ impl Storage {
     ) -> Result<()> {
         let mut attributes = Attributes::new();
         attributes.insert(Attribute::ContentType, content_type.to_string().into());
+        let opts = PutOptions {
+            attributes,
+            ..Default::default()
+        };
+        self.answered(
+            self.store
+                .objects
+                .put_opts(&Path::from(key), bytes.into().into(), opts),
+        )
+        .await
+        .map_err(|e| self.put_failed(e))?;
+        Ok(())
+    }
+
+    /// [`put_bytes`](Self::put_bytes), storing `metadata` beside the object
+    /// as its user metadata (S3's `x-amz-meta-<name>`), which
+    /// [`head`](Self::head) reads back in [`ObjectMetadata::user_metadata`].
+    /// A name is stored lowercased, as S3 returns it.
+    pub async fn put_bytes_with_metadata<'a>(
+        &self,
+        key: &str,
+        bytes: impl Into<Bytes> + Send,
+        content_type: &str,
+        metadata: impl IntoIterator<Item = (&'a str, &'a str)> + Send,
+    ) -> Result<()> {
+        let mut attributes = Attributes::new();
+        attributes.insert(Attribute::ContentType, content_type.to_string().into());
+        for (name, value) in metadata {
+            attributes.insert(
+                Attribute::Metadata(name.to_ascii_lowercase().into()),
+                value.to_owned().into(),
+            );
+        }
         let opts = PutOptions {
             attributes,
             ..Default::default()
@@ -667,6 +711,9 @@ pub struct ObjectMetadata {
     pub etag: Option<String>,
     /// When the object was last written.
     pub last_modified: SystemTime,
+    /// The user metadata the object was stored with — S3's `x-amz-meta-*`
+    /// headers — keyed by name without the prefix, lowercased as S3 returns it.
+    pub user_metadata: BTreeMap<String, String>,
 }
 
 /// One object yielded by [`Storage::list`].

@@ -30,6 +30,11 @@ fn a_product_reads_every_field_through_its_binding() {
             "StorageConfig::secret_key",
         ),
         (
+            StorageConfig::SESSION_TOKEN,
+            "SESSION_TOKEN",
+            "StorageConfig::session_token",
+        ),
+        (
             StorageConfig::ALLOW_HTTP,
             "ALLOW_HTTP",
             "StorageConfig::allow_http",

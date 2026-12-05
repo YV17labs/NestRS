@@ -73,6 +73,52 @@ async fn an_access_key_the_store_does_not_know_refuses_to_open_naming_the_creden
     );
 }
 
+/// With no pair set, the store signs with what the AWS default chain resolves
+/// from the process — here its `AWS_ACCESS_KEY_ID` pair, standing in for the
+/// role ECS, EKS or EC2 hands a workload — proves its bucket with it, and
+/// every call signs alike.
+#[test]
+#[expect(
+    clippy::result_large_err,
+    reason = "figment::Jail fixes the closure's error type"
+)]
+fn a_store_given_no_pair_opens_on_what_the_aws_default_chain_resolves() {
+    // Read before the jail moves the working directory the `.env` cascade
+    // is found from.
+    let suite = config();
+    figment::Jail::expect_with(|jail| {
+        jail.set_env("AWS_ACCESS_KEY_ID", suite.access_key.expose_secret());
+        jail.set_env("AWS_SECRET_ACCESS_KEY", suite.secret_key.expose_secret());
+        let chain = StorageConfig {
+            access_key: nest_rs_core::Secret::default(),
+            secret_key: nest_rs_core::Secret::default(),
+            session_token: None,
+            ..suite.clone()
+        };
+        tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .expect("a runtime")
+            .block_on(async {
+                let storage = Storage::connect(&chain)
+                    .await
+                    .expect("the chain's credentials prove the bucket");
+                let key = unique("chain");
+                storage
+                    .put_bytes(&key, "signed by the chain", "text/plain")
+                    .await
+                    .expect("an upload signed by the chain");
+                let read = storage.get_bytes(&key).await;
+                storage.delete(&key).await.expect("removed");
+                assert_eq!(
+                    read.expect("a download signed by the chain").as_ref(),
+                    b"signed by the chain"
+                );
+            });
+        Ok(())
+    });
+}
+
 #[tokio::test]
 async fn a_prefixed_url_confines_every_key_under_its_prefix() {
     let prefix = unique("confined");

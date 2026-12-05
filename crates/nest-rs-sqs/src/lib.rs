@@ -1,5 +1,5 @@
-//! Amazon SQS for nestrs — one client per instance, and the queue port's
-//! binding over it.
+//! Amazon SQS for nestrs — one client per instance, the queue port's binding
+//! over it, and a listener for messages no port sealed.
 //!
 //! [`SqsModule`] opens the default instance's [`SqsClient`]
 //! (`<PREFIX>_SQS__*`): the region, an endpoint in place of AWS's own (a
@@ -15,6 +15,11 @@
 //!   message on the standard queue named as the port's queue, leased by its
 //!   visibility timeout, and dead-lettered to `<queue>-dlq`. Both queues are
 //!   the deployment's to create: the binding creates none.
+//! - **listener** — `SqsListenerModule<L>` attaches a listener for foreign
+//!   messages, ones no queue port sealed — an S3 event notification, another
+//!   system's command: an `SqsListener` provider handles each in a unit of
+//!   work of its own, and a message handled is deleted while one that failed is
+//!   left to SQS's redelivery and its redrive policy.
 //!
 //! An app opening a second SQS client names it with an instance marker:
 //! `SqsModule<Billing>` reads `<PREFIX>_SQS__BILLING__*`.
@@ -28,13 +33,22 @@ pub const TARGET: &str = "nest_rs::sqs";
 mod client;
 mod config;
 mod error;
+#[cfg(feature = "listener")]
+mod listener;
 mod module;
 #[cfg(feature = "queue")]
 mod queue;
+#[cfg(any(feature = "queue", feature = "listener"))]
+mod receipt;
 
 pub use client::SqsClient;
 pub use config::SqsConfig;
 pub use error::SqsError;
+#[cfg(feature = "listener")]
+pub use listener::{
+    ForeignMessage, ForeignMessageError, S3EventNotification, S3EventRecord, SqsListener,
+    SqsListenerConfig, SqsListenerModule, SqsListenerWorker, SqsListenersModule, SqsListenersSetup,
+};
 pub use module::{SqsModule, SqsSetup};
 #[cfg(feature = "queue")]
 pub use queue::{SqsQueueConfig, SqsQueueModule, SqsQueueProducer, SqsQueueSetup};

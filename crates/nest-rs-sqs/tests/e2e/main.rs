@@ -1,7 +1,8 @@
 //! `nest-rs-sqs`'s suite against a server speaking SQS's API — moto's
 //! (`moto_server -p 9324`) or ElasticMQ — at `<PREFIX>_SQS__ENDPOINT`, or
 //! `http://127.0.0.1:9324`. Every queue it reads it creates, beside its
-//! dead-letter queue, and purges before each case.
+//! dead-letter queue, and purges before each case; a listener's case creates
+//! its queue afresh.
 #![allow(
     clippy::unwrap_used,
     clippy::expect_used,
@@ -10,6 +11,7 @@
     reason = "a suite fails by panicking and discards what it does not assert; clippy.toml's allow-*-in-tests reaches #[test] bodies, not their helpers"
 )]
 
+mod listener;
 mod queue;
 
 use std::time::Duration;

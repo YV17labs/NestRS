@@ -41,6 +41,18 @@ pub enum SqsError {
         /// The queue's name.
         queue: String,
     },
+    /// A queue a listener reads does not exist.
+    #[error(
+        "the SQS queue `{queue}` that `{listener}` listens on does not exist: create it — with \
+         the redrive policy bounding its redeliveries — before the app starts; NestRS creates no \
+         queue, whose attributes belong to the deployment"
+    )]
+    NoListenedQueue {
+        /// The queue's name.
+        queue: String,
+        /// The listener, as an app writes its type.
+        listener: String,
+    },
     /// The lease is too short for its renewal to land before it lapses.
     #[error(
         "the lease, {lease:?}, is too short to renew within the SQS call budget, {budget:?}: \
@@ -80,7 +92,7 @@ impl SqsError {
 
     /// SQS's error code, when the failure is a call SQS answered.
     #[cfg_attr(
-        not(feature = "queue"),
+        not(any(feature = "queue", feature = "listener")),
         expect(dead_code, reason = "the queue binding reads a refusal's code")
     )]
     pub(crate) fn code(&self) -> Option<&str> {

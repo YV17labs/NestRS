@@ -25,6 +25,23 @@ reason; both queues are the deployment's to create. It declares `DelayedPush`
 alone — no unique key, cancel, throttle or checkpoint — and files an envelope
 sent again a second time. ([Amazon SQS](https://nestrs.dev/main/queue/sqs/))
 
+#### Amazon SQS — a listener for messages no queue port sealed
+
+`cargo add nest-rs --features sqs-listener` brings `SqsListener` and
+`SqsListenerModule<L>`: an `#[injectable]` implementing `SqsListener` (`const
+QUEUE`, `async fn handle(&self, ForeignMessage) -> anyhow::Result<()>`) reads
+one SQS queue another system writes to — S3's event notifications, a
+partner's commands. Each message runs as one `queue.message` unit of work,
+committed and the message deleted on `Ok`, rolled back and left to SQS's
+redelivery on `Err`, a panic or the timeout: the queue's own redrive policy
+bounds the retries. Its lease is renewed while it runs, each listener handles
+`<PREFIX>_SQS__LISTENER__CONCURRENCY` messages at once, and a shutdown drains
+it (`<PREFIX>_SQS__LISTENER__*`). `ForeignMessage` gives the body, `json::<T>()`,
+the message id, the receive count and the attributes;
+`S3EventNotification::parse` reads S3's records, each key URL-decoded, and
+its `s3:TestEvent`. A listener whose queue is missing fails the boot naming
+it. ([SQS listeners](https://nestrs.dev/main/queue/sqs-listener/))
+
 #### Resilience — a named policy around every call to a dependency
 
 `cargo add nest-rs --features resilience` brings `nest_rs::resilience`: a

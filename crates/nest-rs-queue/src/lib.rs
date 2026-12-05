@@ -95,6 +95,7 @@ mod destination;
 mod disposition;
 mod envelope;
 mod error;
+mod foreign;
 mod inventory;
 mod job;
 mod job_id;
@@ -149,6 +150,11 @@ pub mod __private {
     /// reached here so this crate's suite drives an attempt without a worker.
     pub mod consume {
         pub use crate::consume::{AttemptOutcome, Delivery, attempt, discover, refuse};
+    }
+
+    /// One foreign message's handling, run by a backend's listener.
+    pub mod foreign {
+        pub use crate::foreign::{ForeignDelivery, Handled, handle};
     }
 
     pub use crate::answer::{ProcessAnswer, ProcessAnswerChain};

@@ -24,7 +24,9 @@ struct WorkerModule;
 
 `sqs-queue` brings `nest_rs::sqs` and `nest_rs::queue`; `sqs` alone brings the
 client (`SqsModule`, `SqsClient`, whose `sdk()` hands the AWS SDK's own client
-to a feature calling SQS directly).
+to a feature calling SQS directly). A queue another system writes to — S3's
+event notifications — is read by an [SQS listener](/queue/sqs-listener/)
+(`sqs-listener`).
 
 ## Configuration
 

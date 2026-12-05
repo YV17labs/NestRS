@@ -35,20 +35,7 @@ pub(crate) const DUE_SLACK: Duration = Duration::from_secs(1);
 /// SQS refuses an empty body.
 const NO_RECORD: &str = "null";
 
-/// Codes SQS answers a receipt handle no longer current with: the message was
-/// received again, deleted, or its visibility lapsed.
-const STALE: &[&str] = &[
-    "ReceiptHandleIsInvalid",
-    "InvalidReceiptHandle",
-    "MessageNotInflight",
-    "AWS.SimpleQueueService.MessageNotInflight",
-    "InvalidParameterValue",
-];
-
-/// Whether `code` says a receipt handle is no longer current.
-pub(crate) fn stale(code: Option<&str>) -> bool {
-    code.is_some_and(|code| STALE.contains(&code))
-}
+pub(crate) use crate::receipt::stale;
 
 /// Unix milliseconds of `at`.
 pub(crate) fn millis(at: SystemTime) -> u64 {
@@ -207,14 +194,6 @@ mod tests {
         assert_eq!(delay_secs(Some(1_001), 1_000), 1);
         assert_eq!(delay_secs(Some(3_000), 1_000), 2);
         assert_eq!(delay_secs(Some(1_000 + 3_600_000), 1_000), 900);
-    }
-
-    #[test]
-    fn only_a_handle_no_longer_current_is_stale() {
-        assert!(stale(Some("ReceiptHandleIsInvalid")));
-        assert!(stale(Some("AWS.SimpleQueueService.MessageNotInflight")));
-        assert!(!stale(Some("AccessDenied")));
-        assert!(!stale(None));
     }
 
     #[test]

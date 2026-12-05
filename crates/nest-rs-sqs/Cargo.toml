@@ -34,18 +34,37 @@ tracing.workspace = true
 nest-rs-queue = { workspace = true, optional = true }
 async-trait = { workspace = true, optional = true }
 serde_json = { workspace = true, optional = true }
+# The unit of work each listened message runs in, bound by the app's data
+# driver.
+nest-rs-database = { workspace = true, optional = true }
+# A listened message's body read as the JSON a handler names, and the S3
+# event notification's shape.
+serde = { workspace = true, optional = true }
+# The listener's shutdown token and the tracker its drain waits on.
+tokio-util = { workspace = true, optional = true }
 
 [features]
 # The queue port's binding (`SqsQueueModule`).
 queue = ["dep:nest-rs-queue", "dep:async-trait", "dep:serde_json"]
+# A listener for messages no queue port sealed — an S3 event notification,
+# another system's command (`SqsListenerModule`).
+listener = [
+    "dep:nest-rs-queue",
+    "dep:nest-rs-database",
+    "dep:async-trait",
+    "dep:serde",
+    "dep:serde_json",
+    "dep:tokio-util",
+]
 # Not API: keeps every receipt handle the consumer received, so the crate's
 # own suite can lapse a lease the way a dead worker's lapses.
 __kit = ["queue"]
 
 [dev-dependencies]
-nest-rs-sqs = { path = ".", features = ["queue", "__kit"] }
+nest-rs-sqs = { path = ".", features = ["queue", "listener", "__kit"] }
 nest-rs-testing = { path = "../nest-rs-testing", features = ["queue"] }
 nest-rs-core = { path = "../nest-rs-core" }
+nest-rs-queue = { path = "../nest-rs-queue" }
 tokio = { workspace = true, features = ["test-util"] }
 anyhow.workspace = true
 

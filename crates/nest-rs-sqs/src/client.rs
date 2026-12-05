@@ -160,7 +160,7 @@ impl<I: Instance> SqsClient<I> {
     /// The client [`SqsModule`](crate::SqsModule) opened for the instance
     /// `I`, for `binding`, which runs after it.
     #[cfg_attr(
-        not(feature = "queue"),
+        not(any(feature = "queue", feature = "listener")),
         expect(dead_code, reason = "a binding reads the client its module opened")
     )]
     pub(crate) fn of(container: &nest_rs_core::Container, binding: &str) -> anyhow::Result<Self> {
@@ -177,7 +177,7 @@ impl<I: Instance> SqsClient<I> {
 
     /// The URL of the queue named `queue`, resolved once and kept.
     #[cfg_attr(
-        not(feature = "queue"),
+        not(any(feature = "queue", feature = "listener")),
         expect(dead_code, reason = "a binding resolves the queues it reaches")
     )]
     pub(crate) async fn queue_url(&self, queue: &str) -> Result<String, SqsError> {

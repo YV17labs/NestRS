@@ -87,7 +87,8 @@ pub mod redis {
     pub use nest_rs_redis::*;
 }
 
-/// Amazon SQS: the client, and the queue binding over it.
+/// Amazon SQS: the client, the queue binding over it, and the listener for
+/// messages no queue port sealed.
 #[cfg(feature = "sqs")]
 pub mod sqs {
     #[doc(no_inline)]

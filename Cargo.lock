@@ -3862,12 +3862,15 @@ dependencies = [
  "aws-smithy-types",
  "nest-rs-config",
  "nest-rs-core",
+ "nest-rs-database",
  "nest-rs-queue",
  "nest-rs-sqs",
  "nest-rs-testing",
+ "serde",
  "serde_json",
  "thiserror 2.0.21",
  "tokio",
+ "tokio-util",
  "tracing",
 ]
 

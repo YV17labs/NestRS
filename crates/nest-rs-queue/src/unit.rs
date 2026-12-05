@@ -1,5 +1,6 @@
-//! The canonical name of the unit of work this edge opens — declared by the
-//! port, whose [`QueueWorker`](crate::QueueWorker) opens it on every backend.
+//! The canonical names of the units of work this edge opens — declared by the
+//! port, whose [`QueueWorker`](crate::QueueWorker) opens a job's on every
+//! backend, and whose foreign-message handling a backend's listener runs.
 
 use nest_rs_core::duration_histogram::{DurationHistogram, MetricAttribute, REQUEST_BOUNDARIES};
 use nest_rs_core::operation_log::Unit;
@@ -10,6 +11,14 @@ pub const JOB: Unit = nest_rs_core::unit!(
     target: crate::TARGET,
     kind: Consumer,
     duration: JOB_DURATION,
+);
+
+/// One foreign message — one no push sealed — handled by a backend's
+/// listener.
+pub const MESSAGE: Unit = nest_rs_core::unit!(
+    "queue.message",
+    target: crate::TARGET,
+    kind: Consumer,
 );
 
 /// The messaging conventions' processing duration, keyed by the backend and
@@ -34,5 +43,6 @@ mod tests {
     #[test]
     fn the_unit_names_its_edge() {
         assert_eq!(JOB.edge(), Some(Edge::Queue));
+        assert_eq!(MESSAGE.edge(), Some(Edge::Queue));
     }
 }

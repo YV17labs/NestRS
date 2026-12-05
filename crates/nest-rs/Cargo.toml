@@ -53,6 +53,7 @@ default = ["http", "config"]
 full = [
     "http", "config", "database", "seaorm", "graphql", "ws", "mcp", "queue",
     "redis", "redis-queue", "redis-throttler", "redis-schedule", "sqs", "sqs-queue",
+    "sqs-listener",
     "schedule", "events", "authn", "authz",
     "oauth-client", "oauth-server", "oauth-resource", "social", "opentelemetry",
     "openapi", "health", "throttler", "server-timing", "guards", "pipes",
@@ -173,6 +174,9 @@ redis-schedule = ["redis", "schedule", "nest-rs-redis/schedule"]
 sqs = ["dep:nest-rs-sqs"]
 # `sqs-<port>`, as `redis-<port>`: the job queue on SQS (`SqsQueueModule`).
 sqs-queue = ["sqs", "queue", "nest-rs-sqs/queue"]
+# A listener for foreign messages on an SQS queue — an S3 event notification,
+# another system's command (`SqsListenerModule`).
+sqs-listener = ["sqs", "nest-rs-sqs/listener"]
 # A scheduled method's `TransactionPolicy` is the database port's, a crate
 # `nest-rs-schedule` links already.
 schedule = ["dep:nest-rs-schedule", "database"]

@@ -384,6 +384,8 @@ site-search kbd {
     border-inline-start: none;
   }
 
+  /* Its top is the first `.content-panel`'s, so the two columns start level.
+     The rail is fixed under the nav: a banner lowers the column alone. */
   :root[data-has-sidebar] .right-sidebar-panel {
     padding: 2.75rem 1.5rem 3.75rem 0.5rem;
   }

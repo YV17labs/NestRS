@@ -36,18 +36,21 @@ jobs:
     permissions:
       contents: read
     steps:
+      # `ref` named, so each attempt fetches the branch's head as it then is:
+      # without it a re-run checks out the commit the run started on.
       - id: checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          ref: ${{ github.ref }}
           persist-credentials: false
       - name: Audit the default branch
         uses: $/.github/actions/audit-line
         with:
           tree: ${{ github.workspace }}
           branch: ${{ github.ref_name }}
-      # The published line is read off the remote at each run, in the grammar of
-      # docs/src/lines.mjs. It needs the clone alone, so it runs whatever the
-      # default branch's audit said.
+      # The published line is read off the remote at each attempt too, in the
+      # grammar of docs/src/lines.mjs. It needs the clone alone, so it runs
+      # whatever the default branch's audit said.
       - name: Check out the published line
         id: line
         if: ${{ !cancelled() && steps.checkout.outcome == 'success' }}

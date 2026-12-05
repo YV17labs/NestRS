@@ -107,7 +107,23 @@ at once.
 | `<PREFIX>_SQS__LISTENER__SHUTDOWN_TIMEOUT_SECS` | `20` | How long a stopping listener lets running handlers finish. |
 
 The settings are every listener's on one client; `SqsListenersModule::for_root`
-pins them in code. The client is the [SQS client](/queue/sqs/#configuration),
+pins them in code. A listener that needs its own concurrency, lease or
+timeout declares it, and keeps the instance's for what it leaves out:
+
+```rust title="crates/features/src/ledger/sqs/listener.rs (abridged)"
+impl SqsListener for LedgerUploadsListener {
+    const QUEUE: &'static str = "ledger-uploads";
+    const CONCURRENCY: Option<usize> = Some(2);
+    const LEASE: Option<Duration> = Some(Duration::from_secs(120));
+    const TIMEOUT: Option<Duration> = Some(Duration::from_secs(30 * 60));
+    // …
+}
+```
+
+Each is held to the range of its variable — a lease in whole seconds — and a
+value outside it fails the boot naming the constant (`LedgerUploadsListener::LEASE`).
+The shutdown window stays the instance's: the replica drains every listener
+within one. The client is the [SQS client](/queue/sqs/#configuration),
 `<PREFIX>_SQS__*`. A lease too short for its renewal to land within the call
 budget fails the boot naming both variables.
 

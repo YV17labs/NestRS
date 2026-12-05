@@ -95,7 +95,8 @@ impl<L: SqsListener, I: Instance> Transport for SqsListenerWorker<L, I> {
     async fn configure(&mut self, container: &Container) -> anyhow::Result<()> {
         let listener_name = nest_rs_core::__private::short_type_name::<L>();
         let held = ConfigModule::resolved_for::<I, SqsListenerConfig>(container)?;
-        let config: SqsListenerConfig = (*held).borrow().clone();
+        let instance: &SqsListenerConfig = (*held).borrow();
+        let config = instance.for_listener::<L>()?;
         let listener = container.get::<L>().ok_or_else(|| {
             anyhow::anyhow!(
                 "`SqsListenerModule<{listener_name}>` attaches a listener no module provides: \
@@ -103,7 +104,13 @@ impl<L: SqsListener, I: Instance> Transport for SqsListenerWorker<L, I> {
             )
         })?;
         let client = SqsClient::<I>::of(container, "SqsListenerModule")?;
-        renewable::<I>(config.lease, client.budget())?;
+        let lease_var = match L::LEASE {
+            Some(_) => format!("`{listener_name}::LEASE`"),
+            None => {
+                SqsListenerConfig::LEASE.var(&instance_namespace::<I>(SqsListenerConfig::NAMESPACE))
+            }
+        };
+        renewable::<I>(config.lease, client.budget(), lease_var)?;
         let url = match client.queue_url(L::QUEUE).await {
             Ok(url) => url,
             Err(SqsError::NoQueue { queue }) => {
@@ -143,15 +150,18 @@ impl<L: SqsListener, I: Instance> Transport for SqsListenerWorker<L, I> {
 
 /// Refuse a lease whose renewal, sent a third into it, could land after it
 /// lapsed though it waits out the whole call budget.
-fn renewable<I: Instance>(lease: Duration, budget: Duration) -> Result<(), SqsError> {
+fn renewable<I: Instance>(
+    lease: Duration,
+    budget: Duration,
+    lease_var: String,
+) -> Result<(), SqsError> {
     if nest_rs_queue::lease_fits_renewal(lease, budget) {
         return Ok(());
     }
     Err(SqsError::BudgetPastLease {
         budget,
         lease,
-        lease_var: SqsListenerConfig::LEASE
-            .var(&instance_namespace::<I>(SqsListenerConfig::NAMESPACE)),
+        lease_var,
         budget_var: SqsConfig::OPERATION_TIMEOUT
             .var(&instance_namespace::<I>(SqsConfig::NAMESPACE)),
     })
@@ -467,8 +477,9 @@ mod tests {
     #[test]
     fn the_defaults_fit_and_a_lease_no_renewal_fits_is_refused() {
         let budget = SqsConfig::default().operation_timeout;
-        assert!(renewable::<Unnamed>(SqsListenerConfig::default().lease, budget).is_ok());
-        let Err(refused) = renewable::<Unnamed>(Duration::from_secs(10), budget) else {
+        let var = || nest_rs_config::var_name("sqs__listener", "LEASE_SECS");
+        assert!(renewable::<Unnamed>(SqsListenerConfig::default().lease, budget, var()).is_ok());
+        let Err(refused) = renewable::<Unnamed>(Duration::from_secs(10), budget, var()) else {
             panic!("a lease no renewal fits must be refused");
         };
         let rendered = refused.to_string();

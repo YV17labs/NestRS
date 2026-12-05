@@ -20,6 +20,10 @@
 //! (`maxReceiveCount`). A queue without one redelivers a failing message until
 //! its retention period ends.
 //!
+//! **Every listener of an instance shares its [`SqsListenerConfig`]**, and a
+//! listener overrides its concurrency, lease or timeout with the matching
+//! constant of [`SqsListener`].
+//!
 //! **The lease is the visibility timeout** ([`SqsListenerConfig::lease`]),
 //! renewed every third of it while the handler runs; a renewal SQS refuses —
 //! the message was received again — cuts the handler, its writes rolled back.
@@ -34,6 +38,7 @@ mod s3;
 mod worker;
 
 use std::future::Future;
+use std::time::Duration;
 
 pub use config::SqsListenerConfig;
 pub use message::{ForeignMessage, ForeignMessageError};
@@ -68,6 +73,21 @@ pub use worker::SqsListenerWorker;
 pub trait SqsListener: Send + Sync + 'static {
     /// The name of the queue this listener reads, as SQS names it.
     const QUEUE: &'static str;
+
+    /// How many of this listener's messages one replica handles at once, in
+    /// place of the instance's [`SqsListenerConfig::concurrency`]; `None`
+    /// keeps it. Held to the same range, a refusal failing the boot.
+    const CONCURRENCY: Option<usize> = None;
+
+    /// The visibility timeout this listener's messages are received under and
+    /// renewed to, in place of the instance's [`SqsListenerConfig::lease`]; `None`
+    /// keeps it. Whole seconds, held to the same range.
+    const LEASE: Option<Duration> = None;
+
+    /// How long this listener's handler runs before it is cut, in place of the
+    /// instance's [`SqsListenerConfig::timeout`]; `None` keeps it. Held to the
+    /// same range.
+    const TIMEOUT: Option<Duration> = None;
 
     /// Handle one message, in a unit of work of its own: `Ok` commits it and
     /// deletes the message, `Err` rolls it back and leaves the message to be

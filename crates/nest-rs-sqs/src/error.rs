@@ -54,6 +54,16 @@ pub enum SqsError {
         /// The listener, as an app writes its type.
         listener: String,
     },
+    /// A listener's own setting is outside the range every listener takes.
+    #[error("`{listener}::{constant}` is outside the range an SQS listener takes: {why}")]
+    ListenerSetting {
+        /// The listener, as an app writes its type.
+        listener: String,
+        /// The constant it declares.
+        constant: &'static str,
+        /// Why a value past that end cannot work.
+        why: &'static str,
+    },
     /// The lease is too short for its renewal to land before it lapses.
     #[error(
         "the lease, {lease:?}, is too short to renew within the SQS call budget, {budget:?}: \

@@ -44,7 +44,8 @@ committed and the message deleted on `Ok`, rolled back and left to SQS's
 redelivery on `Err`, a panic or the timeout: the queue's own redrive policy
 bounds the retries. Its lease is renewed while it runs, each listener handles
 `<PREFIX>_SQS__LISTENER__CONCURRENCY` messages at once, and a shutdown drains
-it (`<PREFIX>_SQS__LISTENER__*`). `ForeignMessage` gives the body, `json::<T>()`,
+it (`<PREFIX>_SQS__LISTENER__*`, each listener overriding the concurrency, the
+lease or the timeout with `const CONCURRENCY`, `LEASE` or `TIMEOUT`). `ForeignMessage` gives the body, `json::<T>()`,
 the message id, the receive count and the attributes;
 `S3EventNotification::parse` reads S3's records, each key URL-decoded, and
 its `s3:TestEvent`. A listener whose queue is missing fails the boot naming

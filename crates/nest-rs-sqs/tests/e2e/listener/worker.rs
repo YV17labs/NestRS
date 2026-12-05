@@ -311,3 +311,65 @@ async fn the_module_attaches_the_listeners_transport() {
     );
     app.close().await;
 }
+
+static REDELIVERED: Mutex<Vec<u32>> = Mutex::new(Vec::new());
+
+/// Fails every message under a lease of its own, two seconds, where the
+/// instance keeps the thirty-second default.
+#[injectable]
+#[derive(Default)]
+struct BriefListener;
+
+impl SqsListener for BriefListener {
+    const QUEUE: &'static str = "nestrs-e2e-listener-brief";
+    const LEASE: Option<Duration> = Some(Duration::from_secs(2));
+
+    async fn handle(&self, message: ForeignMessage) -> anyhow::Result<()> {
+        REDELIVERED.lock().unwrap().push(message.receive_count());
+        anyhow::bail!("the ledger refused the upload")
+    }
+}
+
+#[module(
+    providers = [BriefListener],
+    imports = [
+        SqsModule::for_root(crate::sqs_config(Duration::from_secs(1))),
+        SqsListenerModule<BriefListener>,
+    ],
+)]
+struct BriefModule;
+
+/// A listener's own lease is the one its messages are received under: a
+/// failed message comes back within a few seconds, where the instance's
+/// thirty-second lease would hold it past the wait.
+#[tokio::test]
+async fn a_listener_s_own_lease_overrides_the_instance_s() {
+    let _logs = LogCapture::install();
+    let url = fresh_queue(BriefListener::QUEUE).await;
+    crate::sdk()
+        .send_message()
+        .queue_url(&url)
+        .message_body("{}")
+        .send()
+        .await
+        .expect("sent");
+    let app = HeadlessApp::builder()
+        .module::<BriefModule>()
+        .build_headless()
+        .await
+        .expect("the app boots");
+    app.init().await.expect("init");
+    let worker = app
+        .spawn_transport(SqsListenerWorker::<BriefListener>::new())
+        .await
+        .expect("the listener starts");
+    // The bound is the instance lease's own thirty seconds: delivered again
+    // before it, the listener's lease held.
+    let again = until(Duration::from_secs(20), || {
+        REDELIVERED.lock().unwrap().len() >= 2
+    })
+    .await;
+    worker.shutdown().await.expect("the listener stops");
+    app.close().await;
+    assert!(again, "delivered again: {:?}", REDELIVERED.lock().unwrap());
+}

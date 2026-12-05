@@ -12,6 +12,15 @@ is the order to take its breaks in.
 
 ### Added
 
+#### Storage — user metadata stored beside an object and read back
+
+- **`Storage::put_bytes_with_metadata`** stores name/value pairs beside an
+  object as its user metadata (S3's `x-amz-meta-<name>`), and
+  **`ObjectMetadata::user_metadata`**, which `Storage::head` fills, reads them
+  back, names lowercased as S3 returns them: an uploader tags a file (the
+  environment it belongs to, the tenant that sent it) without encoding it into
+  the key. ([Storage](https://nestrs.dev/main/storage/))
+
 #### Resilience — a named policy around every call to a dependency
 
 `cargo add nest-rs --features resilience` brings `nest_rs::resilience`: a

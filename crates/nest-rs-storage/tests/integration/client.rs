@@ -74,6 +74,39 @@ async fn head_reads_back_the_type_an_upload_stored() {
 }
 
 #[tokio::test]
+async fn head_reads_back_the_user_metadata_an_upload_stored() {
+    let (_app, storage) = booted().await;
+    storage
+        .put_bytes_with_metadata(
+            "ledgers/june.csv",
+            b"ref,amount".to_vec(),
+            "text/csv",
+            [("Environment", "staging"), ("workspace-id", "ws_1")],
+        )
+        .await
+        .expect("put");
+    let meta = storage
+        .head("ledgers/june.csv")
+        .await
+        .expect("head")
+        .expect("the object exists");
+    assert_eq!(
+        meta.user_metadata.into_iter().collect::<Vec<_>>(),
+        [
+            ("environment".to_owned(), "staging".to_owned()),
+            ("workspace-id".to_owned(), "ws_1".to_owned()),
+        ]
+    );
+
+    storage
+        .put_bytes("ledgers/plain.csv", b"ref".to_vec(), "text/csv")
+        .await
+        .expect("put");
+    let plain = storage.head("ledgers/plain.csv").await.expect("head");
+    assert!(plain.expect("the object exists").user_metadata.is_empty());
+}
+
+#[tokio::test]
 async fn a_streamed_upload_reads_back_as_a_stream() {
     let (_app, storage) = booted().await;
     let chunks: Vec<std::io::Result<Bytes>> = vec![

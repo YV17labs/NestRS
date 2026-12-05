@@ -3,6 +3,7 @@
 // written `/7.x/page/` reaches 7.x's page while 7.x is the latest and once a newer major is.
 import { readdirSync } from 'node:fs';
 import { sep } from 'node:path';
+import { fileURLToPath } from 'node:url';
 
 const PAGE = /\.mdx?$/;
 
@@ -34,4 +35,36 @@ export function permalinksOf(lines, routes, redirects) {
     ...routes.map((route) => [under(route), route]),
     ...Object.entries(redirects).map(([from, to]) => [under(from), to]),
   ]);
+}
+
+/**
+ * The permalinks a build did not write, `files` every file it wrote: an `index.html` outside the line's folder with
+ * none at the same path inside it, named by the missing file, sorted. None for any build but the latest release's.
+ */
+export function unlinkedOf(lines, files) {
+  if (!lines || lines.line !== lines.latest) return [];
+  const own = `${lines.line}/`;
+  const written = new Set(files);
+  return files
+    .filter((file) => /(^|\/)index\.html$/.test(file) && !file.startsWith(own))
+    .map((file) => own + file)
+    .filter((file) => !written.has(file))
+    .sort();
+}
+
+/** Astro integration: the latest release's build stops on a route it serves with no permalink (`unlinkedOf`). */
+export function permalinkOnEveryRoute(lines) {
+  return {
+    name: 'nestrs-permalink-on-every-route',
+    hooks: {
+      'astro:build:done': ({ dir }) => {
+        const unlinked = unlinkedOf(lines, filesIn(fileURLToPath(dir)));
+        if (unlinked.length > 0) {
+          throw new Error(
+            `${unlinked.length} route(s) of line \`${lines.line}\`, the latest release, have no permalink (docs/src/permalinks.mjs, \`unlinkedOf\`): the build wrote none of the files below. \`routesIn\` reads a page's route off its file under src/content/docs, and astro.config.mjs passes \`permalinksOf\` every route the site serves.\n${unlinked.join('\n')}`,
+          );
+        }
+      },
+    },
+  };
 }

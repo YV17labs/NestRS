@@ -9,6 +9,12 @@ import { lineOf } from './lines.mjs';
 /** The group docs.yml queues every deploying run in. */
 const DEPLOYING = 'docs-site';
 
+function rehearsalOf(own, latest) {
+  if (own === '') return '';
+  if (latest === '' || own === latest) return `/${own}/`;
+  return own === 'main' ? '/' : '';
+}
+
 /**
  * `heads` is the output of `git ls-remote --heads`, less each release branch
  * whose head does not hold the site's shell (one cut from a release older than
@@ -19,10 +25,12 @@ const DEPLOYING = 'docs-site';
  * branch's, `main` for any other branch under test, and none for a deploying
  * run from a branch that is no line's, which builds every line from its
  * branch's head.
- * `rehearsal` is the path the checkout is built under one more time, as a build
- * of one tree, while its line is served at `/`: the path it takes the day a newer
- * major is the latest, where a URL that does not follow the base first shows.
- * Empty when the line already has its path, or the run has no tree of its own.
+ * `rehearsal` is the path the checkout is built at one more time, the one it is
+ * not served at yet and takes later. `/<own>/` while its line is served at `/`,
+ * as a build of one tree: where a URL that does not follow the base first shows.
+ * `/` while it is `main`'s beside a latest release, as that release: the one
+ * build that writes permalinks (permalinks.mjs). Empty for an older line, which
+ * keeps its path, and for a run with no tree of its own.
  */
 export function runOf({ heads, branch, group }) {
   const deploys = group === DEPLOYING;
@@ -37,7 +45,7 @@ export function runOf({ heads, branch, group }) {
     latest,
     own,
     deploys,
-    rehearsal: own && (latest === '' || own === latest) ? `/${own}/` : '',
+    rehearsal: rehearsalOf(own, latest),
   };
 }
 

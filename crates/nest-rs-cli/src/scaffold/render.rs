@@ -47,6 +47,11 @@ impl Renderer {
         put("mcp_module", names.module_for(Transport::Mcp));
         // Derived from the CLI's own version (see `crate::version`).
         put("nestrs_version", crate::version::framework_req());
+        // The exemplar at the tag this CLI is published from (see `crate::repository`).
+        put(
+            "exemplar_url",
+            crate::repository::url_of(crate::repository::EXEMPLAR),
+        );
         // Every env-var name a template writes goes through these keys; a template
         // never spells `NESTRS_` itself.
         put("env_prefix", crate::context::DEFAULT_ENV_PREFIX.to_owned());
@@ -124,6 +129,21 @@ mod tests {
             !cargo.contains("nest-rs = { version = \"0."),
             "a hard-coded nest-rs version would rot on release"
         );
+    }
+
+    #[test]
+    fn renderer_fills_the_exemplar_link_at_this_release_s_tag() {
+        let rendered =
+            Renderer::new(&Names::parse("acme")).render(crate::templates::workspace::README);
+        assert!(
+            rendered.contains(&format!(
+                "[`users/`]({}/tree/v{}/demo/crates/features/src/users)",
+                env!("CARGO_PKG_REPOSITORY"),
+                env!("CARGO_PKG_VERSION")
+            )),
+            "{rendered}"
+        );
+        assert!(!rendered.contains("{{"), "{rendered}");
     }
 
     #[test]

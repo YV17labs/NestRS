@@ -170,6 +170,19 @@ pub(crate) fn slug_of(link: &str) -> &str {
     }
 }
 
+/// The URL of the page `slug` names, under the line this CLI is cut from
+/// (`<homepage>/<major>.x/<slug>/`, the line's home for `index`): the one
+/// address of it that still serves this release's line once a newer major is
+/// the site's latest, and the only place this crate builds a URL of the site.
+pub(crate) fn url_of(slug: &str) -> String {
+    let site = env!("CARGO_PKG_HOMEPAGE").trim_end_matches('/');
+    let line = concat!(env!("CARGO_PKG_VERSION_MAJOR"), ".x");
+    match slug {
+        "index" => format!("{site}/{line}/"),
+        slug => format!("{site}/{line}/{slug}/"),
+    }
+}
+
 /// The `title:` of a page's frontmatter, one pair of surrounding quotes
 /// removed; none for a block scalar.
 pub(crate) fn title(source: &[u8]) -> Option<&str> {
@@ -323,6 +336,22 @@ mod tests {
         }
         assert_eq!(slug("upgrading/7-1.mdx"), Some("upgrading/7-1"));
         assert_eq!(slug("guides/index.md"), Some("guides"));
+    }
+
+    #[test]
+    fn a_page_s_url_is_under_the_line_this_cli_is_cut_from() {
+        let site = env!("CARGO_PKG_HOMEPAGE");
+        let line = concat!(env!("CARGO_PKG_VERSION_MAJOR"), ".x");
+        assert!(is_line(line), "{line}");
+        assert_eq!(url_of("cli"), format!("{site}/{line}/cli/"));
+        assert_eq!(
+            url_of("cli/diagnostics"),
+            format!("{site}/{line}/cli/diagnostics/")
+        );
+        assert_eq!(url_of("index"), format!("{site}/{line}/"));
+        for slug in ["cli", "cli/diagnostics", "index"] {
+            assert_eq!(slug_of(&url_of(slug)), slug);
+        }
     }
 
     #[test]

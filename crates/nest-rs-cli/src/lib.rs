@@ -49,6 +49,7 @@ mod docs;
 mod dotenv;
 mod naming;
 mod port;
+mod repository;
 mod scaffold;
 mod templates;
 mod version;

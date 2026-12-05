@@ -17,7 +17,7 @@ mod testing;
 /// how an answer counts, which method answers in place of the error a run ends
 /// on, and under what name the body reads its attempt's token. Left out,
 /// `retry_if`, `record_if` and `fallback_if` read [the class an `Err`
-/// carries](https://nestrs.dev/fundamentals/failures-and-fallbacks/#what-counts-as-a-failure).
+/// carries][fundamentals/failures-and-fallbacks#what-counts-as-a-failure].
 ///
 /// The field holds an `Arc<ResiliencePolicy<I>>`, which a provider takes
 /// under `#[inject]`, so the boot refuses an app whose modules do not import
@@ -165,7 +165,7 @@ mod testing;
 /// `E`, so no predicate reads it: it is always a failure in the breaker, and
 /// sent again by an `idempotent` method as its retries allow, but for [a call
 /// inside an attempt of its own
-/// policy](https://nestrs.dev/fundamentals/failures-and-fallbacks/#a-call-inside-an-attempt-of-its-own-policy)
+/// policy][fundamentals/failures-and-fallbacks#a-call-inside-an-attempt-of-its-own-policy]
 /// that may still be sent again. `retry_if`, `retry_ok_if` and `record_if`
 /// judge an attempt's answer, and so does the error's own `ToProblem`, read for
 /// the class a key left out takes and for the wait a retry asks, so one that
@@ -264,6 +264,9 @@ mod testing;
 /// A run of a decorated method names it: the `debug` lines a retry made or
 /// given up, a savepoint left unsettled, a full bulkhead or a reached rate
 /// limit, and a fallback answering files carry its `host` and `method`.
+///
+#[doc = concat!("[fundamentals/failures-and-fallbacks#what-counts-as-a-failure]: https://nestrs.dev/", env!("CARGO_PKG_VERSION_MAJOR"), ".x/fundamentals/failures-and-fallbacks/#what-counts-as-a-failure")]
+#[doc = concat!("[fundamentals/failures-and-fallbacks#a-call-inside-an-attempt-of-its-own-policy]: https://nestrs.dev/", env!("CARGO_PKG_VERSION_MAJOR"), ".x/fundamentals/failures-and-fallbacks/#a-call-inside-an-attempt-of-its-own-policy")]
 #[proc_macro_attribute]
 pub fn resilient(args: TokenStream, item: TokenStream) -> TokenStream {
     ::nest_rs_codegen::reroot(resilient::resilient(args.into(), item.into())).into()

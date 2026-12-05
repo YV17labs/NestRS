@@ -29,6 +29,12 @@ fn about_prints_metadata_block() {
     assert!(stdout.contains("Version:"));
     assert!(stdout.contains("Tagline:"));
     assert!(stdout.contains("Yoann Vanitou"));
+    let documentation = format!(
+        "Documentation: {}/{}.x/cli/\n",
+        env!("CARGO_PKG_HOMEPAGE"),
+        env!("CARGO_PKG_VERSION_MAJOR")
+    );
+    assert!(stdout.contains(&documentation), "{stdout}");
 }
 
 #[test]

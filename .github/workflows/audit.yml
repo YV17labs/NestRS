@@ -1,10 +1,10 @@
 # The framework's and the demo's Cargo trees against RustSec through
-# cargo-deny, on a pull request touching one: refused only for an advisory it
-# brings, and warned of one its base holds. No job watches a branch between
-# changes: GitHub's Dependabot alerts on the default branch's lockfiles for the
-# vulnerabilities GitHub's advisory database holds, not for the unmaintained,
-# yanked or unsound crates `deny.toml` also refuses, and `publish.yml` runs the
-# whole check before a release. Not audited: the benchmarks' trees
+# cargo-deny. A pull request touching one is refused only for an advisory it
+# brings, and warned of one its base holds. Each week the default branch and
+# the published line, the highest `release/<major>.x`, are checked whole, each
+# at its own head: a red run blocks no change and names the branch to settle,
+# by a bump or by an ignore in its `deny.toml` with its reason. `publish.yml`
+# runs the whole check before a release. Not audited: the benchmarks' trees
 # (.claude/decisions/ci-on-change.md) and the npm trees
 # (.claude/decisions/npm-lockfile-advisories.md).
 
@@ -19,6 +19,10 @@ on:
       - 'deny.toml'
       - 'Justfile'
       - '.github/workflows/audit.yml'
+  # A schedule starts the default branch's copy of this file, at that branch's
+  # head: a release branch's copy never runs on a clock.
+  schedule:
+    - cron: '43 5 * * 1'
 
 permissions: {}
 
@@ -34,7 +38,8 @@ jobs:
     permissions:
       contents: read
     steps:
-      # The merge commit and its parents: its first is the base it was merged onto.
+      # A pull request's merge commit and its parents: its first is the base it
+      # was merged onto. On the schedule, the default branch's head.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 2
@@ -46,4 +51,27 @@ jobs:
       - uses: taiki-e/install-action@cfdb7ed4ccc7c7dce37759eae89dc5674b469b39 # v2.90.3
         with:
           tool: just@1,cargo-deny@0.20
-      - run: just audit HEAD^1
+      - if: github.event_name == 'pull_request'
+        run: just audit HEAD^1
+      - name: Audit the default branch
+        if: github.event_name == 'schedule'
+        run: |
+          just audit || { echo "::error::just audit is red at the head of $GITHUB_REF_NAME"; exit 1; }
+      # Read off the remote at each run, in the grammar of docs/src/lines.mjs,
+      # and audited by its own recipe, `deny.toml` and toolchain pin: what
+      # `publish.yml` would refuse at a tag cut there. It runs whatever the
+      # step above said, and a remote holding no such branch fails the run.
+      - name: Audit the published line
+        if: ${{ !cancelled() && github.event_name == 'schedule' }}
+        run: |
+          set -euo pipefail
+          major=$(git ls-remote --heads origin 'refs/heads/release/*' \
+            | sed -nE 's#^[0-9a-f]+[[:space:]]+refs/heads/release/(0|[1-9][0-9]*)\.x$#\1#p' \
+            | sort -n | tail -n 1)
+          [ -n "$major" ] || { echo "::error::origin holds no release/<major>.x branch: no published line was audited"; exit 1; }
+          line="release/$major.x"
+          git fetch --no-tags --depth=1 origin "refs/heads/$line"
+          git worktree add --detach "$RUNNER_TEMP/line" FETCH_HEAD
+          cd "$RUNNER_TEMP/line"
+          rustup toolchain install --profile minimal
+          just audit || { echo "::error::just audit is red at the head of $line"; exit 1; }

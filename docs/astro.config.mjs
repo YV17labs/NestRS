@@ -12,6 +12,7 @@ import { LINES, branchOf, underLine } from './src/lines.mjs';
 import { lineOnEveryPage } from './src/faults.mjs';
 import { DEFAULT_DESCRIPTION, homeOfItsBuild, llmsDetails, socialImage } from './src/brand.mjs';
 import { permalinkOnEveryRoute, permalinksOf, routesIn } from './src/permalinks.mjs';
+import { fragmentOnEveryRedirect } from './src/fragments.mjs';
 
 // GitHub Pages: nestrs.dev (custom domain). One tree builds at ASTRO_BASE, default /; the Docs workflow builds each documented line under its own (src/lines.mjs).
 const base = process.env.ASTRO_BASE || '/';
@@ -132,15 +133,17 @@ for (const [from, to] of Object.entries(REDIRECTS)) {
   }
 }
 
+// One entry per moved/deleted/renamed page (audit §2.8.B). No 404 for a URL
+// that ever shipped. The latest release adds its permalinks (src/permalinks.mjs).
+const redirects = redirectsUnder(base, {
+  ...REDIRECTS,
+  ...permalinksOf(LINES, routesIn(fileURLToPath(new URL('./src/content/docs', import.meta.url))), REDIRECTS),
+});
+
 export default defineConfig({
   site,
   base,
-  // One entry per moved/deleted/renamed page (audit §2.8.B). No 404 for a URL
-  // that ever shipped. The latest release adds its permalinks (src/permalinks.mjs).
-  redirects: redirectsUnder(base, {
-    ...REDIRECTS,
-    ...permalinksOf(LINES, routesIn(fileURLToPath(new URL('./src/content/docs', import.meta.url))), REDIRECTS),
-  }),
+  redirects,
   // GFM tables/strikethrough/task-lists must be enabled for .mdx. Since
   // @astrojs/mdx@7 the processor carries that — the top-level `markdown.gfm`
   // flag Astro 6 needed is deprecated and gone.
@@ -415,6 +418,8 @@ export default defineConfig({
         },
       ],
     }),
+    // Writers ahead of the checks, which read the files as served.
+    fragmentOnEveryRedirect(redirects),
     // After Starlight, which writes the sitemap a page's `<link rel="sitemap">` names: the check reads the files written before it.
     linksUnderBase(base),
     lineOnEveryPage(LINES),

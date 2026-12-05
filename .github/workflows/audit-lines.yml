@@ -1,11 +1,12 @@
 # The default branch and the published line, the highest `release/<major>.x`,
 # against RustSec through cargo-deny, every week, each whole and at its own
 # head, through the one action (`.github/actions/audit-line`): a red run blocks
-# no change and names the branch to settle, by a bump or by an ignore in its
-# `deny.toml` with its reason. A pull request answers for what it brings in
-# `audit.yml`, a release for its whole tree in `publish.yml`.
-# Not audited: the benchmarks' trees (.claude/decisions/ci-on-change.md) and
-# the npm trees (.claude/decisions/npm-lockfile-advisories.md).
+# no change, names the branch to settle, by a bump or by an ignore in its
+# `deny.toml` with its reason, and is told by an issue. A pull request answers
+# for what it brings in `audit.yml`, a release for its whole tree in
+# `publish.yml`. Not audited: the benchmarks' trees
+# (.claude/decisions/ci-on-change.md) and the npm trees
+# (.claude/decisions/npm-lockfile-advisories.md).
 
 name: Audit lines
 
@@ -15,7 +16,9 @@ on:
   # workflow holding a schedule after 60 days without repository activity, its
   # other triggers with it, until it is enabled again (`gh workflow enable
   # audit-lines.yml`): this file takes no other trigger, and a workflow gating
-  # a change takes no schedule.
+  # a change takes no schedule. GitHub mails a failed run to one account, the
+  # last to change the cron line or to enable the workflow: the `issue` job
+  # tells the repository instead.
   schedule:
     - cron: '43 5 * * 1'
 
@@ -64,3 +67,31 @@ jobs:
         with:
           tree: ${{ steps.line.outputs.tree }}
           branch: ${{ steps.line.outputs.ref }}
+
+  # A job of its own: the one write permission sits where no action and no
+  # tree's recipe runs, and it outlives a job that timed out.
+  issue:
+    name: issue
+    needs: advisories
+    if: ${{ always() && needs.advisories.result != 'success' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      issues: write
+    steps:
+      - name: Open the issue, or add this run to the open one
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TITLE: Audit lines did not pass
+        run: |
+          set -euo pipefail
+          url="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
+          open=$(gh api --paginate "repos/$GITHUB_REPOSITORY/issues?state=open&per_page=100" \
+            | jq -r '.[] | select(.pull_request == null and .title == env.TITLE and .user.login == "github-actions[bot]") | .number' \
+            | sort -n | sed -n 1p)
+          if [ -n "$open" ]; then
+            gh api --silent "repos/$GITHUB_REPOSITORY/issues/$open/comments" -f body="It did not pass again: $url"
+          else
+            gh api --silent "repos/$GITHUB_REPOSITORY/issues" -f title="$TITLE" \
+              -f body="The weekly audit of the default branch and the published line did not pass: $url. Its annotations name each branch to settle, by a bump or by an ignore in that branch's \`deny.toml\` with its reason, or the step that judged none."
+          fi

@@ -1,10 +1,9 @@
 # The framework's and the demo's Cargo trees against RustSec through
-# cargo-deny. A pull request touching one is refused only for an advisory it
-# brings, and warned of one its base holds. Each week the default branch and
-# the published line, the highest `release/<major>.x`, are checked whole, each
-# at its own head: a red run blocks no change and names the branch to settle,
-# by a bump or by an ignore in its `deny.toml` with its reason. `publish.yml`
-# runs the whole check before a release. Not audited: the benchmarks' trees
+# cargo-deny, on a pull request touching one: refused only for an advisory it
+# brings, and warned of one its base holds. A pull request is this file's one
+# trigger, never a schedule beside it (`audit-lines.yml`, at its `schedule:`):
+# that workflow checks each line whole every week, and `publish.yml` runs the
+# whole check before a release. Not audited: the benchmarks' trees
 # (.claude/decisions/ci-on-change.md) and the npm trees
 # (.claude/decisions/npm-lockfile-advisories.md).
 
@@ -19,12 +18,6 @@ on:
       - 'deny.toml'
       - 'Justfile'
       - '.github/workflows/audit.yml'
-  # A schedule starts the default branch's copy of this file, at that branch's
-  # head: a release branch's copy never runs on a clock. GitHub disables a
-  # scheduled workflow after 60 days without repository activity, until it is
-  # enabled again (`gh workflow enable audit.yml`).
-  schedule:
-    - cron: '43 5 * * 1'
 
 permissions: {}
 
@@ -40,10 +33,8 @@ jobs:
     permissions:
       contents: read
     steps:
-      # A pull request's merge commit and its parents: its first is the base it
-      # was merged onto. On the schedule, the default branch's head.
-      - id: checkout
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      # The merge commit and its parents: its first is the base it was merged onto.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 2
           persist-credentials: false
@@ -54,51 +45,4 @@ jobs:
       - uses: taiki-e/install-action@cfdb7ed4ccc7c7dce37759eae89dc5674b469b39 # v2.90.3
         with:
           tool: just@1,cargo-deny@0.20
-      - if: github.event_name == 'pull_request'
-        run: just audit HEAD^1
-      - name: Audit the default branch
-        if: github.event_name == 'schedule'
-        run: |
-          just audit || { echo "::error::just audit is red at the head of $GITHUB_REF_NAME"; exit 1; }
-      # The published line is read off the remote at each run, in the grammar of
-      # docs/src/lines.mjs, and judged as a tag cut there would be: by its own
-      # recipe, `deny.toml` and toolchain, under the `just` and cargo-deny its
-      # `publish.yml` pins. It needs the clone alone, so it runs whatever the
-      # default branch's setup or audit said.
-      - name: Check out the published line
-        id: line
-        if: ${{ !cancelled() && github.event_name == 'schedule' && steps.checkout.outcome == 'success' }}
-        run: |
-          set -euo pipefail
-          major=$(git ls-remote --heads origin 'refs/heads/release/*' \
-            | sed -nE 's#^[0-9a-f]+[[:space:]]+refs/heads/release/(0|[1-9][0-9]*)\.x$#\1#p' \
-            | sort -n | tail -n 1)
-          [ -n "$major" ] || { echo "::error::origin holds no release/<major>.x branch: no published line was audited"; exit 1; }
-          line="release/$major.x"
-          git fetch --no-tags --depth=1 origin "refs/heads/$line"
-          git worktree add --detach "$RUNNER_TEMP/line" FETCH_HEAD
-          cd "$RUNNER_TEMP/line"
-          rustup toolchain install --profile minimal
-          tools=
-          for tool in just cargo-deny; do
-            pin=$(sed -nE "s/^[[:space:]]*tool:.*[ ,]$tool@([0-9]+(\.[0-9]+){0,2})(,.*)?\$/\1/p" .github/workflows/publish.yml | sort -u)
-            [[ "$pin" =~ ^[0-9]+(\.[0-9]+){0,2}$ ]] || { echo "::error::publish.yml at the head of $line pins no single $tool version: no published line was audited"; exit 1; }
-            tools="${tools:+$tools,}$tool@$pin"
-          done
-          { echo "ref=$line"; echo "tools=$tools"; } >> "$GITHUB_OUTPUT"
-      # install-action passes on an empty `tool`: it runs on pins read, never else.
-      - name: Install the published line's tools
-        id: line-tools
-        if: ${{ !cancelled() && steps.line.outcome == 'success' }}
-        uses: taiki-e/install-action@cfdb7ed4ccc7c7dce37759eae89dc5674b469b39 # v2.90.3
-        with:
-          tool: ${{ steps.line.outputs.tools }}
-      # After a failed install the default branch's tools are still on the PATH:
-      # the line is judged under its own, or not at all.
-      - name: Audit the published line
-        if: ${{ !cancelled() && steps.line-tools.outcome == 'success' }}
-        env:
-          LINE: ${{ steps.line.outputs.ref }}
-        run: |
-          cd "$RUNNER_TEMP/line"
-          just audit || { echo "::error::just audit is red at the head of $LINE"; exit 1; }
+      - run: just audit HEAD^1

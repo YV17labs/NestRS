@@ -162,7 +162,8 @@ jobs:
             [ "$line" = main ] || branch="release/$line"
             grep -q "/edit/$branch/docs/" "$home" || fail "$line's edit link does not name $branch, the branch its pages are built from"
             if [ -n "$previous" ]; then
-              (cd "$built/$previous" && find . -name index.html) | while read -r page; do
+              # A line's permalinks stand under its own name (docs/src/permalinks.mjs): the next line owes its own.
+              (cd "$built/$previous" && find . -name index.html -not -path "./$previous/*") | while read -r page; do
                 page="${page#./}"
                 [ -f "$built/$line/$page" ] \
                   || fail "/${page%index.html} is served by $previous, and $line neither serves nor redirects it (docs/src/redirects.json)"

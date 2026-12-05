@@ -1,3 +1,4 @@
+import { fileURLToPath } from 'node:url';
 import { defineConfig } from 'astro/config';
 import { unified } from '@astrojs/markdown-remark';
 import starlight from '@astrojs/starlight';
@@ -10,6 +11,7 @@ import { linksUnderBase, redirectsUnder, rehypeBase, withBase } from './src/base
 import { LINES, branchOf } from './src/lines.mjs';
 import { lineOnEveryPage } from './src/faults.mjs';
 import { DEFAULT_DESCRIPTION, homeOfItsBuild, llmsDetails, socialImage } from './src/brand.mjs';
+import { permalinksOf, routesIn } from './src/permalinks.mjs';
 
 // GitHub Pages: nestrs.dev (custom domain). One tree builds at ASTRO_BASE, default /; the Docs workflow builds each documented line under its own (src/lines.mjs).
 const base = process.env.ASTRO_BASE || '/';
@@ -130,8 +132,11 @@ export default defineConfig({
   site,
   base,
   // One entry per moved/deleted/renamed page (audit §2.8.B). No 404 for a URL
-  // that ever shipped.
-  redirects: redirectsUnder(base, REDIRECTS),
+  // that ever shipped. The latest release adds its permalinks (src/permalinks.mjs).
+  redirects: redirectsUnder(base, {
+    ...REDIRECTS,
+    ...permalinksOf(LINES, routesIn(fileURLToPath(new URL('./src/content/docs', import.meta.url))), REDIRECTS),
+  }),
   // GFM tables/strikethrough/task-lists must be enabled for .mdx. Since
   // @astrojs/mdx@7 the processor carries that — the top-level `markdown.gfm`
   // flag Astro 6 needed is deprecated and gone.

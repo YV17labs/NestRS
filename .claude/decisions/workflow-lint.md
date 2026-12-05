@@ -28,3 +28,8 @@ check refusing anything but a channel's or a version's characters, and a
 On 2026-10-08 `beta.yml` left CI (`ci-on-change.md`), and with it
 `setup-rust`'s `toolchain` input, its `GITHUB_ENV` write and the ignore beside
 it.
+
+On 2026-12-05 the weekly audit put its scripts in a composite action,
+`.github/actions/audit-line`: actionlint reads workflows alone, so those `run:`
+scripts are shellchecked by hand when they move; zizmor reads them
+(`ci-on-change.md`, 2026-12-05).

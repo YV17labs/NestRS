@@ -129,8 +129,9 @@ owning crate's suite is undocumented.
 
 ## CI
 
-**CI runs on a change, never on a clock, and only what keeps the product from
-regressing** (`decisions/ci-on-change.md`). `framework.yml` runs `just ci`,
+**CI runs on a change, and only what keeps the product from regressing**; one
+check also runs on a clock, the advisories', the one red no change brings
+(`decisions/ci-on-change.md`). `framework.yml` runs `just ci`,
 recipe for recipe: fmt, clippy, each capability alone, the dependency policy,
 rustdoc, then every test against real Postgres, Valkey and S3 — never a mock —
 each on one server, the dev container's: a backend's other shapes run by hand
@@ -145,9 +146,13 @@ or a `release/*.x` branch (`decisions/docs-line-per-branch.md`). **A check earns
 by keeping the product from regressing, and a new check is a step of an existing
 job before it is a job**: the benchmarks, an image, the demo's Helm chart and a
 platform the product does not claim are a developer's, on their host — no
-workflow builds, renders, lints, audits or runs them. **A workflow skips only what no build
-or test reads**: a file under a crate's `src/` is compiled whatever its
-extension, and a docs page a test reads is listed in `framework.yml`'s paths.
+workflow builds, renders, lints, audits or runs them. **A check only a clock can
+turn red is a workflow of its own, alone on its `schedule`, and a workflow
+gating a change takes no schedule**: GitHub disables a workflow holding a
+schedule whole, its other triggers with it (`decisions/ci-on-change.md`,
+2026-12-05). **A workflow skips only what no build or test reads**: a file
+under a crate's `src/` is compiled whatever its extension, and a docs page a
+test reads is listed in `framework.yml`'s paths.
 The CLI compiles every page in, yet no check but those a suite names reads one,
 and no test iterates the docs folder to judge a page
 (`decisions/ci-on-change.md`, 2026-12-03); a test needing a page absent asks at
@@ -159,10 +164,10 @@ at one (`offline`, `project`) turns the next run red, whatever it changes.
 The cargo cache is saved by `main` and `release/**` alone.
 
 **A workflow is named for the tree a change to it triggers** (`Framework`,
-`Demo`, `Docs`), **otherwise for what it does** (`Audit`, `Publish`); a job for
-what it runs, with parentheses only for a closed set (`test (unit,
-integration, doctests, e2e)`) — never a tool or a service, which grow. Held by
-review.
+`Demo`, `Docs`), **otherwise for what it does** (`Audit`, `Audit lines`,
+`Publish`); a job for what it runs, with parentheses only for a closed set
+(`test (unit, integration, doctests, e2e)`) — never a tool or a service, which
+grow. Held by review.
 
 `deny.toml` is the dependency policy: no known vulnerable, unsound or
 unmaintained crate, no licence outside its list, nothing outside crates.io, no
@@ -170,25 +175,39 @@ crate it bans; an exception names its advisory or crate and its reason. **A
 check belongs where only a change can turn it red**: the bans, licences and
 sources are `just lint`'s, while the advisories, which the database moves
 overnight, are `just audit`'s, over the framework's and the demo's lockfiles,
-with two reaches. A change blocks only on what it introduces: a pull request
-runs `just audit <base>`, refused for an advisory absent at its base and warned
-of one already there. A release ships nothing undecided: `publish.yml` runs the
-whole check. Between the two no workflow runs: GitHub's Dependabot — its alerts
-and security updates, a repository setting — watches the default branch for the
-vulnerabilities GitHub's advisory database holds, and the rest `deny.toml`
-refuses (an unmaintained crate, a yanked version, an unsound one GitHub has not
-imported), like any advisory on a release branch, surfaces at the next pull
-request touching a Cargo tree or at the publish. Every advisory's exit is the
-project's — the bump, or an `ignore` in `deny.toml` with its reason when no fix
-exists or the code cannot reach it — never a wait on a third party. The npm
-trees are third-party tooling taking their vendor's fixes as they ship: `docs/`
-kept to what it uses, a bench SUT whole as its framework's CLI scaffolds it
-(`decisions/npm-lockfile-advisories.md`). The workflows stay hardened — actions
-pinned by SHA, a local action referenced `$/`
-(`decisions/self-repository-actions.md`), `persist-credentials: false`, least
-permissions — held by zizmor's offline audits and actionlint in `just lint`
-(`decisions/workflow-lint.md`); an exception is a `# zizmor: ignore[…]` beside
-its reason.
+with three reaches. A change blocks only on what it introduces: a pull request
+runs `just audit <base>` (`audit.yml`), refused for an advisory absent at its
+base and warned of one already there. A release ships nothing undecided:
+`publish.yml` runs the whole check. Between the two a clock reads them: each
+week `audit-lines.yml`, started from the default branch because a schedule runs
+that branch's workflows alone, judges the default branch and the published
+line, the highest `release/<major>.x` the remote holds, each whole at its own
+head through `.github/actions/audit-line`: by its own recipe, `deny.toml`,
+lockfiles and toolchain pin, under the pins of its own `publish.yml`, as the
+action's header says. Each attempt reads both heads off the remote, so a re-run
+confirms a settled red. A tree's `publish.yml` is the one home of the `just` and
+cargo-deny versions of a whole check: the weekly run reads them there for each
+line and writes none of its own, so a bump that leaves `publish.yml` behind is
+judged at the next weekly run as a tag cut would judge it. A weekly red blocks
+no change and names the branch to settle; a run that did not pass opens the
+issue `Audit lines did not pass`, or adds its attempt to the open one, work on a
+published line for it answers that issue, and whoever settles it closes it.
+GitHub stops the schedule after 60 days without repository activity
+(`decisions/ci-on-change.md`, 2026-12-05). Dependabot — its alerts and security
+updates, a repository setting — still watches the default branch for the
+vulnerabilities GitHub's advisory database holds and opens their bump. Every
+advisory's exit is the project's — the bump, or an `ignore` in `deny.toml` with
+its reason when no fix exists or the code cannot reach it — never a wait on a
+third party. The npm trees are third-party tooling taking their vendor's fixes
+as they ship: `docs/` kept to what it uses, a bench SUT whole as its
+framework's CLI scaffolds it (`decisions/npm-lockfile-advisories.md`). The
+workflows stay hardened — actions pinned by SHA, a local action referenced `$/`
+but an action of another repository, at a commit read from a tree, checked out
+and run by its workspace path, `./` (`decisions/self-repository-actions.md`),
+`persist-credentials: false`, least permissions, a write permission in a job
+that runs no action and no tree's code — held by zizmor's offline audits and
+actionlint in `just lint` (`decisions/workflow-lint.md`); an exception is a
+`# zizmor: ignore[…]` beside its reason.
 
 ## Semver
 
@@ -306,10 +325,10 @@ runs that step itself; `just ci` is green on `main` too, so the record names
 where each came from and `main` never loses a fix it still needs. A security or
 data-integrity fix made from `main` for a defect the line holds reaches the line
 the same way; any other defect found from `main` is fixed there and named to the
-owner, the line being patched for an issue only. A line takes no feature,
-but for the docs site's shell — what builds, joins and links the lines
-(`docs.yml`, `docs/src/run.mjs`, `lines.mjs` and what they read): the branch a
-deploy runs from joins every line, so a shell change merged on `main` reaches
-every documented line by `git cherry-pick -x` in the same round
-(`decisions/docs-line-per-branch.md`, 2026-12-05).
+owner, the line being patched for an issue only (a weekly audit's red opens
+one, *CI*). A line takes no feature, but for the docs site's shell — what
+builds, joins and links the lines (`docs.yml`, `docs/src/run.mjs`, `lines.mjs`
+and what they read): the branch a deploy runs from joins every line, so a shell
+change merged on `main` reaches every documented line by `git cherry-pick -x`
+in the same round (`decisions/docs-line-per-branch.md`, 2026-12-05).
 Merging the line into `main` is refused: it carries the line's own commits.

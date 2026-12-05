@@ -74,6 +74,28 @@ writes both from one URL. The JSON-LD ships on the site's one home alone, and
 each build's home names its own social image and its own URL in its JSON-LD
 (`homeFaultsOf`, `docs/src/brand.mjs`).
 
+## Permalinks
+
+A line keeps one URL for its whole life: `/<major>.x/<page>` answers while the
+major is the latest and once a newer one is. The latest release's build writes
+a redirect from each route it serves under its line's name to the bare route
+(`permalinksOf`, `docs/src/permalinks.mjs`), one hop for a moved route
+(`redirects.json`), and copies its `llms.txt` family there, files an agent
+reads whole. A static redirect is HTML's refresh, which drops the request's
+fragment: every redirect page carries a script sending a request with one to
+the destination with it (`docs/src/fragments.mjs`, RFC 9110 §10.2.2), and a
+reader running no script lands at the top. The latest's build stops on a route
+with no permalink, and the joined site on a latest line serving no
+`/<line>/`, which is what a line whose branch lacks this shell builds. A crate
+links the site under the line it ships in, read off its version, and the CLI's
+`--help` and `about` name its reference there; a scaffold names a page by
+`nestrs docs`, its project's own release.
+
+**Refused:** a served copy of each page under the line's name (two URLs for one
+page); one dynamic redirect (Astro writes its destination without the trailing
+slash, one more hop on GitHub Pages); an alias segment (`latest`), refused
+above.
+
 ## The select
 
 Starlight's `Select`, beside the wordmark: the slot Starlight shows at every
@@ -125,6 +147,9 @@ The tree under test is built once more under the path its line takes once a
 newer major is the latest (`runOf`), on a site no page names, while that line is
 served at `/`: a URL that does not follow the base, or the site, shows there
 first.
+
+A run whose own line is `main` builds `main`'s tree once more as the latest
+release, at `/`, since that build alone writes and checks the permalinks.
 
 **Refused:** every line built twice; an invented newer major.
 
@@ -179,14 +204,18 @@ Each with what closes it.
 - **A correction made to a released page on `main` before its line's branch
   existed is not on that branch.** Closing, for 7.0:
   `git diff v7.0.0..main -- docs/src/content/docs`, hunk by hunk.
-- **The tree under test is built twice** until a release branch is a
-  documented line, then only on runs from the latest release's branch.
-- **`/7.x/<page>` does not exist while 7.x is the latest.** Closing: redirect
-  entries generated for the latest line.
-- **A crate's README and rustdoc link nestrs.dev's bare URL**: until their
-  release they name pages only `/main/` serves (the resilience pages, on the
-  day this was written), and once a newer major is the latest, that major's
-  page. Closing: a link per crate version, written when the crate is published.
+- **The tree under test is built twice** on every run: under its line's
+  path, and once more as the latest release (`main`) or under its future path
+  (the latest's branch).
+- **A permalink answers only once the latest line's branch holds this shell**:
+  until then the join stops and nothing deploys. Closing: the shell carried to
+  `release/7.x` in the same round as `main`.
+- **7.0.0, already published, links the bare URL** in its READMEs, rustdoc and
+  `--help`: once 8.x is the latest, they name 8.x's pages. Closing: a 7.0.x
+  patch from `release/7.x` carrying the line-named links, before 8.0 is cut.
+- **A link under `/main/` while main is unreleased, and a crate's links under
+  `/<major>.x/` before its release**, name pages the latest line may not serve
+  yet: a crate on `main` links `/7.x/` pages that only 7.x's next minor ships.
 - **"Last updated" shows the head commit's date on every page**, on every line:
   the job clones at depth 1. Closing: full-depth fetches.
 - **A page's own `banner` frontmatter is replaced** on a line that is not the

@@ -16,7 +16,7 @@ Requires **Node.js 22.12 or newer** — Astro 7's own floor, and what
 cd docs
 npm install
 npm run dev        # → http://localhost:4321
-npm run build      # static site under docs/dist/, internal links checked — CI runs it on every pull request
+npm run build      # the site's unit tests, then the static site under docs/dist/, its links checked
 ```
 
 `npm run build` produces a fully static tree (HTML, CSS, minimal JS, a static
@@ -29,8 +29,12 @@ search index, and the `llms.txt` family). `npm run preview` serves it.
 | `src/content/docs/` | every page — one directory per section |
 | `STYLE.md` | **the law** for docs prose and structure; read it before editing a page |
 | `templates/` | the five skeletons `STYLE.md` §B names — T-CONCEPT, T-INDEX, T-TUTORIAL, T-RECIPE, T-SINGLE |
-| `src/components/Sidebar.astro` | the menu: two levels, every section listing its pages, nothing to unfold |
-| `src/redirects.mjs` | one entry per route that ever shipped and moved |
+| `src/components/Sidebar.astro` | the menu: two levels, one row per section, the reader's own section open |
+| `src/redirects.json` | one entry per route a release served and that moved, old route to live route, each written `/like/this/`, and no page stands at a redirected route |
+| `src/base.mjs` | a page's URLs under the build's base, and the build's check on them |
+| `src/lines.mjs` | the documented lines one build sees |
+| `src/faults.mjs` | the check that every page of a versioned build carries its line |
+| `src/run.mjs` | what one Docs run builds |
 
 ## Editorial rules
 
@@ -95,11 +99,34 @@ that section already is. `tutorial/` is exempt at any size: its pages are steps
 
 ## Deploying
 
-GitHub Pages, from `.github/workflows/docs.yml`: every push or pull request
-touching `docs/**` runs `npm ci` → `npm run build` with
-`ASTRO_SITE=https://nestrs.dev` and `ASTRO_BASE=/`, so a page that breaks it is
-stopped before `main`; on `main` alone the `deploy` job hands the build to
-`deploy-pages`.
+GitHub Pages, from [`.github/workflows/docs.yml`](../.github/workflows/docs.yml),
+whose header says what starts a run and what deploys. Each documented line is
+built from its own branch, `main` and each `release/<major>.x` holding the
+site's shell (`docs/src/run.mjs`), and the builds
+are joined into one site: the latest release at `/`, every other line under its
+name (`/main/`, and `/7.x/` once 8.x is out). A pull request touching `docs/**`
+builds every line the same way and deploys nothing.
+
+| Variable | What it sets |
+|---|---|
+| `ASTRO_SITE` | the origin absolute URLs and the sitemap name; `https://nestrs.dev` by default |
+| `ASTRO_BASE` | the path the build is served under; `/` by default |
+| `DOCS_LINE` | the line this tree is built as (`main`, `7.x`); unset, the build is one tree's, with no select and no banner |
+| `DOCS_LINES` | every documented line, space-separated: it names `DOCS_LINE` and a released line, and `ASTRO_BASE` is `DOCS_LINE`'s path |
+| `DOCS_BUILT` | the folder holding the lines built so far, one folder each, off which the select, the banner and the canonical link read whether a line serves a page; unset, every line is taken to serve it |
+
+To check a versioned build locally, from `docs/`:
+
+```bash
+npm run build                                      # one tree, at /
+ASTRO_BASE=/7.x/ npm run build                     # the rehearsal: this tree under the path 7.x takes once 8.x is out
+DOCS_LINE=7.x DOCS_LINES='7.x main' npm run build  # 7.x as the latest line, its select included
+```
+
+A build stops on a URL that names no file it serves ([`src/base.mjs`](src/base.mjs)),
+on a home whose social image or JSON-LD names another build
+([`src/brand.mjs`](src/brand.mjs)) and, as a line, on a page without its select
+or banner ([`src/faults.mjs`](src/faults.mjs)).
 
 The output is a plain static tree, so publishing it anywhere else is
 `npm ci && npm run build` from `docs/` and serving `docs/dist/` — set

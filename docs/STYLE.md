@@ -5,7 +5,7 @@ corpus was authored across many LLM/human sessions and drifted into dialects. Re
 of it — the author, developer or agent, applies these rules; no script does. When in doubt on any
 page, apply them.
 
-On conflict about docs prose, this file wins; on conflict about code or naming, `CLAUDE.md` wins.
+On conflict about docs prose, this file wins; on conflict about code or naming, `AGENTS.md` wins.
 Where a page and the code disagree, the code wins (§F).
 
 ## The goal
@@ -85,8 +85,10 @@ Skeletons live in `docs/templates/`.
 - `<Tabs syncKey=…>` only for genuine alternatives (workspace/standalone).
 - **Every fence of file content carries a `title=`** — `rust`, `toml`, `sql`, `graphql`, `ts`,
   `yaml`. Code with no file name is code the reader cannot place. A `bash`
-  block is a command, a `json`/`http`/`text` block is a payload or an output, `mermaid` is a
-  picture: none is a file, so none takes one.
+  block is a command, written bare so its copy runs; a `console` block is a session — `$ `
+  before each command, `> ` before each line continuing one, then what it printed. A
+  `json`/`http`/`text` block is a payload or an output, `mermaid` is a picture: none is a file,
+  so none takes one.
 
   The title is **one of three shapes, and there is no fourth**:
 
@@ -152,7 +154,10 @@ Skeletons live in `docs/templates/`.
    evidence artifact appears once site-wide** — every other page links to it.
 3. **Competitor mentions.** Named competitors (NestJS, BullMQ, Socket.IO, Sidekiq, Hasura…) appear
    **only** on the landing, `why.mdx`, `whats-new.mdx`, and the comparison pages under
-   `coming-from-nestjs/`. Reference pages sell by demonstration.
+   `coming-from-nestjs/`. Reference pages sell by demonstration. Where one is named, nestrs is
+   described on its own terms: no page is set against a competitor or one of its products, and
+   `coming-from-nestjs/` maps vocabulary and reflexes with no dig at NestJS, whose community is
+   the audience we court.
 4. **Prose style charter.** Second person, present tense, active voice. Average sentence ≤ ~22
    words. **Banned words**: *blazing(ly), powerful, seamless(ly), simply, effortless(ly), easy,
    magic(al)*. **No exclamation marks in prose.** The voice is a calm senior engineer showing you
@@ -224,7 +229,8 @@ wrong, each filed by a reader following a page verbatim — check them on sight:
   OpenTelemetry specification's `OTEL_*`, which belong to the ecosystem.
 
 Internal links and their anchors are the build's: `starlight-links-validator` fails it on one that
-does not resolve, and a route that moved gets a `src/redirects.mjs` entry.
+does not resolve, and a route that moved gets a `src/redirects.json` entry. The Docs job fails when
+a page a released line serves is neither served nor redirected by the next line.
 
 ## G. Section tiers — Basics above All options
 
@@ -251,14 +257,12 @@ sits in — the index is where that reader already is. Order stays in each page'
 reader more than they save. One section is exempt at any size — `tutorial/` is an ordered path,
 where a tier boundary mid-sequence would claim something false.
 
-## H. The menu — two levels, everything shown, no name said twice
+## H. The menu — two levels, the reader's section open, no name said twice
 
-**The sidebar lists every section and every page in it, always.** Nothing unfolds: a group is a
-section, its items are that section's pages, and the reader sees the whole map rather than the
-branch they happen to be standing on.
+**The sidebar is one row per section, with the reader's own open** (`src/components/Sidebar.astro`).
 
-That has one consequence and it is the whole of this section: **a label is read against the
-entire column, not against its own header.** Two rules follow, and both are absolute.
+**A label is read away from its header** — alone in the pagination under every page, at the end
+of the breadcrumb, in a search result. Two rules follow, and both are absolute.
 
 - **No item repeats its group's label.** A section's index would otherwise say the section's
   name directly under the section's name — `HTTP › HTTP`, nine times over. When the group is
@@ -266,10 +270,10 @@ entire column, not against its own header.** Two rules follow, and both are abso
   and what the reader is actually being offered. Where the group is *broader* than its index the
   index keeps its own name, because there it carries information the header does not:
   `Data › Database`, `Background work › Queue`, `Operations › OpenTelemetry`.
-- **No two items share a label.** A short label was only ever legible because the rest of the
-  menu was hidden. `Configuration` under HTTP, GraphQL and MCP — with a top-level
-  `Configuration` group in the same column — is three pages and a section wearing one word. The
-  page's own qualified `title` is the fix: `HTTP configuration`, `GraphQL errors`,
+- **No two items share a label.** A short label is legible only under its header, and the
+  pagination prints it without one. `Configuration` under HTTP, GraphQL and MCP — with a
+  top-level `Configuration` group in the same menu — is three pages and a section wearing one
+  word. The page's own qualified `title` is the fix: `HTTP configuration`, `GraphQL errors`,
   `WebSocket guards`. A short `sidebar.label` is for a name nothing else in the menu claims.
 
 **A page has one navigation name, and the breadcrumb uses it too.** The trail is read out of the
@@ -281,3 +285,18 @@ show.
 
 The group labels live in `astro.config.mjs` and the item labels in frontmatter; review checks
 them by reading the built menu and the built breadcrumbs — `dist/**` carries both.
+
+## I. Versions — a page documents its branch
+
+**A page documents the line of the branch it is committed on.** The latest release is served at
+the bare URL (`/getting-started/`), an older major under its name (`/7.x/getting-started/` once
+8.x is out), and `main`, the unreleased line, under `/main/`.
+
+- A page states no version of its own, but in its title where the page is about a release
+  (`whats-new`, `upgrading`).
+- No "since" or "new in" note in prose: the line a reader picked already says it.
+- A link is root-absolute and names no line (`/http/controllers/`, never
+  `/main/http/controllers/`), and no page links another line: the banner, the select and the
+  canonical link are the site's.
+
+The mechanics are in `main`'s `.claude/rules/docs.md`, *A page's version is its branch*.

@@ -1,32 +1,65 @@
-# Builds the site on every change to it, and deploys it to nestrs.dev from
-# `main` alone. Repo settings: Pages → Build and deployment → Source: GitHub
-# Actions.
+# Builds nestrs.dev on every change to it, and deploys it on a push to a
+# documented branch (`main`, the unreleased line, and each `release/<major>.x`),
+# on a release branch created or deleted, and on a manual run from `main` or any
+# `release/*.x` branch, one that is no line's building every line from its head.
+# Every line is built from its own branch under its own path, and the lines are
+# joined into the one artifact GitHub Pages takes
+# (.claude/decisions/docs-line-per-branch.md).
+# Repo settings: Pages → Build and deployment → Source: GitHub Actions;
+# Environments → github-pages → Deployment branches: `main` and `release/*.x`.
 
 name: Docs
 
 on:
   push:
-    branches: [main, 'release/**']
+    # `release/<major>.x`, the grammar of docs/src/lines.mjs: one digit, or several with no leading zero.
+    branches: [main, 'release/[0-9].x', 'release/[1-9][0-9]+.x']
     paths: &docs
       - 'docs/**'
       - '.github/workflows/docs.yml'
   pull_request:
     paths: *docs
+  # A release branch created or deleted changes which lines the site holds,
+  # whatever its commit touched. Neither event takes a filter: the job's `if`
+  # skips every other branch and every tag.
+  create:
+  delete:
   workflow_dispatch:
 
 permissions: {}
 
+# A deploying run reads every line's head when it starts, so those runs queue in
+# `docs-site`: the last to start has read them all. GitHub keeps one waiting run
+# per group and cancels the one it replaces, so a run enters that group only
+# when it deploys: docs/src/run.mjs reads `deploys` off this very group. A
+# deletion runs on `main`, so the group reads the deleted branch off the event
+# (the job's `if` is the same clause).
 concurrency:
-  group: docs-${{ github.ref }}
-  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+  group: &group >-
+    ${{
+      github.event_name != 'pull_request'
+      && (github.ref == 'refs/heads/main' || (startsWith(github.ref, 'refs/heads/release/') && endsWith(github.ref, '.x')))
+      && ((github.event_name != 'create' && github.event_name != 'delete')
+        || (github.event.ref_type == 'branch' && startsWith(github.event.ref, 'release/') && endsWith(github.event.ref, '.x')))
+      && 'docs-site' || format('docs-{0}', github.ref)
+    }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   build:
     name: build
     runs-on: ubuntu-24.04
-    timeout-minutes: 20
+    timeout-minutes: 30
+    # The clause the concurrency group holds: a skipped run never enters `docs-site`.
+    if: >-
+      ${{
+        (github.event_name != 'create' && github.event_name != 'delete')
+        || (github.event.ref_type == 'branch' && startsWith(github.event.ref, 'release/') && endsWith(github.event.ref, '.x'))
+      }}
     permissions:
       contents: read
+    outputs:
+      deploys: ${{ steps.lines.outputs.deploys }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -35,30 +68,122 @@ jobs:
         with:
           node-version: 24
           package-manager-cache: false
-      - run: npm ci
-        working-directory: docs
-      - run: npm run build
-        working-directory: docs
+      - name: Read the documented lines off the branches
+        id: lines
+        env:
+          GROUP: *group
+          REF: ${{ github.ref }}
+          BASE_REF: ${{ github.base_ref }}
+        run: |
+          set -eo pipefail
+          # A release branch is a documented line once its head holds the site's shell,
+          # the file this step runs: one cut from an older release is patched, never built.
+          git ls-remote --heads origin 'refs/heads/release/*' | while read -r head ref; do
+            git fetch --quiet --no-tags --depth=1 origin "$ref"
+            if [ -n "$(git ls-tree --name-only FETCH_HEAD docs/src/run.mjs)" ]; then
+              printf '%s\t%s\n' "$head" "$ref"
+            else
+              echo "$ref holds no docs shell: it is no documented line" >&2
+            fi
+          done | BRANCH="${BASE_REF:-${REF#refs/heads/}}" node docs/src/run.mjs >> "$GITHUB_OUTPUT"
+      # Oldest major first, `main` last: a line reads which pages the older ones
+      # serve from their builds (docs/src/lines.mjs).
+      - name: Build each line under its own path
         env:
           ASTRO_SITE: https://nestrs.dev
-          ASTRO_BASE: /
-      - if: github.ref == 'refs/heads/main'
+          LINES: ${{ steps.lines.outputs.lines }}
+          LATEST: ${{ steps.lines.outputs.latest }}
+          OWN: ${{ steps.lines.outputs.own }}
+          REHEARSAL: ${{ steps.lines.outputs.rehearsal }}
+        run: |
+          built="$RUNNER_TEMP/built"
+          mkdir -p "$built" "$RUNNER_TEMP/trees"
+          for line in $LINES; do
+            tree="$GITHUB_WORKSPACE"
+            if [ "$line" != "$OWN" ]; then
+              branch=main
+              [ "$line" = main ] || branch="release/$line"
+              git fetch --no-tags --depth=1 origin "refs/heads/$branch"
+              tree="$RUNNER_TEMP/trees/$line"
+              git worktree add --detach "$tree" FETCH_HEAD
+            fi
+            (cd "$tree/docs" && npm ci)
+            # The tree under test is served at `/` for now, and under its line's path once
+            # a newer major is the latest (docs/src/run.mjs): it is built there once and
+            # discarded, so a URL that does not follow the base stops this run. Its site is
+            # one no page names (RFC 6761), so one that does not follow the site stops it too.
+            if [ "$line" = "$OWN" ] && [ -n "$REHEARSAL" ]; then
+              (cd "$tree/docs" && ASTRO_SITE=https://rehearsal.invalid ASTRO_BASE="$REHEARSAL" npm run build)
+            fi
+            if [ -z "$LATEST" ]; then
+              # No released line yet: `main` alone, at the bare URL.
+              (cd "$tree/docs" && ASTRO_BASE=/ npm run build)
+              cp -a "$tree/docs/dist" "$RUNNER_TEMP/site"
+              continue
+            fi
+            base="/$line/"
+            [ "$line" != "$LATEST" ] || base=/
+            (cd "$tree/docs" \
+              && ASTRO_BASE="$base" DOCS_LINE="$line" DOCS_LINES="$LINES" DOCS_BUILT="$built" npm run build)
+            cp -a "$tree/docs/dist" "$built/$line"
+          done
+      - name: Join the lines and check what the site serves
+        env:
+          ASTRO_SITE: https://nestrs.dev
+          LINES: ${{ steps.lines.outputs.lines }}
+          LATEST: ${{ steps.lines.outputs.latest }}
+        run: |
+          set -o pipefail
+          [ -n "$LATEST" ] || exit 0
+          fail() { echo "::error::$1"; exit 1; }
+          built="$RUNNER_TEMP/built"
+          site="$RUNNER_TEMP/site"
+          cp -a "$built/$LATEST" "$site"
+          # The select, the banner, and the URLs of the home's social image and JSON-LD
+          # are each build's own: it stops on a page without them (docs/src/faults.mjs,
+          # `faultsOf`; docs/src/brand.mjs, `homeFaultsOf`). This step checks what only the
+          # joined lines show.
+          previous=
+          for line in $LINES; do
+            home="$built/$line/index.html"
+            if [ "$line" = "$LATEST" ]; then
+              grep -q 'application/ld+json' "$home" || fail "the latest release's home ships no JSON-LD"
+            else
+              [ ! -e "$site/$line" ] || fail "the latest release has a page at /$line/, a line's path"
+              cp -a "$built/$line" "$site/$line"
+              ! grep -q 'application/ld+json' "$home" || fail "/$line/ ships the JSON-LD the latest release's home alone carries"
+              grep -q "rel=\"canonical\" href=\"$ASTRO_SITE/\"" "$home" \
+                || fail "/$line/ does not name the latest release's home canonical"
+              grep -q "property=\"og:url\" content=\"$ASTRO_SITE/\"" "$home" \
+                || fail "/$line/ does not name the latest release's home in its og:url"
+            fi
+            [ -d "$built/$line/pagefind" ] || fail "$line has no search index of its own"
+            branch=main
+            [ "$line" = main ] || branch="release/$line"
+            grep -q "/edit/$branch/docs/" "$home" || fail "$line's edit link does not name $branch, the branch its pages are built from"
+            if [ -n "$previous" ]; then
+              (cd "$built/$previous" && find . -name index.html) | while read -r page; do
+                page="${page#./}"
+                [ -f "$built/$line/$page" ] \
+                  || fail "/${page%index.html} is served by $previous, and $line neither serves nor redirects it (docs/src/redirects.json)"
+              done
+            fi
+            previous="$line"
+          done
+      - if: steps.lines.outputs.deploys == 'true'
         uses: actions/upload-pages-artifact@fc324d3547104276b827a68afc52ff2a11cc49c9 # v5.0.0
         with:
-          path: docs/dist
+          path: ${{ runner.temp }}/site
 
   deploy:
     name: deploy
     needs: build
-    if: github.ref == 'refs/heads/main'
+    if: needs.build.outputs.deploys == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions:
       pages: write
       id-token: write
-    concurrency:
-      group: pages
-      cancel-in-progress: false
     environment:
       name: github-pages
       url: ${{ steps.deployment.outputs.page_url }}

@@ -5,82 +5,133 @@ import starlightLlmsTxt from 'starlight-llms-txt';
 import starlightLinksValidator from 'starlight-links-validator';
 import mermaid from 'astro-mermaid';
 import rehypeExternalLinks from 'rehype-external-links';
-import { REDIRECTS } from './src/redirects.mjs';
-import { DEFAULT_DESCRIPTION } from './src/brand.mjs';
+import REDIRECTS from './src/redirects.json' with { type: 'json' };
+import { linksUnderBase, redirectsUnder, rehypeBase, withBase } from './src/base.mjs';
+import { LINES, branchOf } from './src/lines.mjs';
+import { lineOnEveryPage } from './src/faults.mjs';
+import { DEFAULT_DESCRIPTION, homeOfItsBuild, llmsDetails, socialImage } from './src/brand.mjs';
 
-// GitHub Pages: nestrs.dev (custom domain, base /). Local dev defaults match.
-// CI sets ASTRO_SITE + ASTRO_BASE — see .github/workflows/docs.yml.
+// GitHub Pages: nestrs.dev (custom domain). One tree builds at ASTRO_BASE, default /; the Docs workflow builds each documented line under its own (src/lines.mjs).
 const base = process.env.ASTRO_BASE || '/';
 const site = process.env.ASTRO_SITE || 'https://nestrs.dev';
-const asset = (path) => `${base}${path.replace(/^\//, '')}`;
 
 const defaultDescription = DEFAULT_DESCRIPTION;
-const ogImage = new URL(asset('social-preview.png'), site).href;
+const ogImage = socialImage(base, site);
 const ogImageAlt = 'NestRS — The Rust framework for modular, scalable backends';
 
-// The code palette the redesign specifies: decorators carry the accent,
-// keywords are cool, strings green, comments the faintest text. Written as a
-// TextMate theme so one declaration serves every fence Expressive Code renders
-// — a per-page override would be the same decision spelled twice.
-const nestrsCodeTheme = {
-  name: 'nestrs-dark',
-  type: 'dark',
-  colors: {
-    'editor.background': '#1a191d',
-    'editor.foreground': '#c9c4bb',
-  },
-  // Four colours, and everything else is prose.
-  //
-  // The design's code cards ink exactly four things — an attribute, a keyword,
-  // a string, a comment — and leave types, function names, variables, numbers
-  // and punctuation at the body colour. A highlighter's instinct is to paint
-  // all of those too, which is what made these cards look busy beside the
-  // mockup. The scopes below were read off Shiki's own Rust grammar rather than
-  // guessed, which is why they are narrow: `keyword.operator` covers `=`, `::`,
-  // `.` and `->`, so the keyword rule names its branches instead of the root.
-  tokenColors: [
-    {
-      scope: ['comment', 'punctuation.definition.comment'],
-      settings: { foreground: '#5f5b54', fontStyle: 'italic' },
+// The code palette, one rule in both themes: decorators carry the accent,
+// keywords are cool, strings green, comments the quietest text. Written as
+// TextMate themes so one declaration serves every fence Expressive Code renders
+// — a per-page override would be the same decision spelled twice. Expressive
+// Code adjusts each colour for contrast, so a theme takes literals, not CSS
+// variables: each value is the custom.css token named beside it.
+function codeTheme({ type, background, foreground, comment, string, keyword, attribute }) {
+  return {
+    name: `nestrs-${type}`,
+    type,
+    colors: {
+      'editor.background': background,
+      'editor.foreground': foreground,
     },
-    {
-      scope: ['string', 'string.quoted', 'constant.character', 'punctuation.definition.string'],
-      settings: { foreground: '#9fc490' },
-    },
-    {
-      scope: [
-        'keyword.other',
-        'keyword.control',
-        'keyword.declaration',
-        'storage.type',
-        'storage.modifier',
-      ],
-      settings: { foreground: '#8ab4d8' },
-    },
-    {
-      // The attribute, brackets and name together. The grammar gives the name
-      // itself no scope of its own — it is only `meta.attribute` — so reaching
-      // it means taking the wrapper, which also inks an attribute's arguments.
-      // That is the closer of the two misses: a decorator whose name reads grey
-      // is the thing the eye notices on these pages.
-      scope: [
-        'meta.attribute',
-        'punctuation.definition.attribute',
-        'punctuation.brackets.attribute',
-        'entity.name.function.macro',
-        'support.function.macro',
-      ],
-      settings: { foreground: '#ff6e5a' },
-    },
-  ],
-};
+    // Four colours, and everything else is prose.
+    //
+    // The design's code cards ink exactly four things — an attribute, a keyword,
+    // a string, a comment — and leave types, function names, variables, numbers
+    // and punctuation at the body colour. A highlighter's instinct is to paint
+    // all of those too, which is what made these cards look busy beside the
+    // mockup. The scopes below were read off Shiki's own Rust grammar rather than
+    // guessed, which is why they are narrow: `keyword.operator` covers `=`, `::`,
+    // `.` and `->`, so the keyword rule names its branches instead of the root.
+    tokenColors: [
+      {
+        scope: ['comment', 'punctuation.definition.comment'],
+        settings: { foreground: comment, fontStyle: 'italic' },
+      },
+      {
+        scope: ['string', 'string.quoted', 'constant.character', 'punctuation.definition.string'],
+        settings: { foreground: string },
+      },
+      {
+        // Grammars scope a bare word a string too — a shell argument, a YAML
+        // value, a GraphQL enum — which inked whole command lines green. Only a
+        // quoted literal is a string to the reader.
+        scope: ['string.unquoted'],
+        settings: { foreground },
+      },
+      {
+        // A `console` session's prompts and output recede behind the command.
+        scope: ['meta.output.shell-session', 'punctuation.separator.prompt.shell-session'],
+        settings: { foreground: comment },
+      },
+      {
+        scope: [
+          'keyword.other',
+          'keyword.control',
+          'keyword.declaration',
+          'storage.type',
+          'storage.modifier',
+        ],
+        settings: { foreground: keyword },
+      },
+      {
+        // The attribute, brackets and name together. The grammar gives the name
+        // itself no scope of its own — it is only `meta.attribute` — so reaching
+        // it means taking the wrapper, which also inks an attribute's arguments.
+        // That is the closer of the two misses: a decorator whose name reads grey
+        // is the thing the eye notices on these pages.
+        scope: [
+          'meta.attribute',
+          'punctuation.definition.attribute',
+          'punctuation.brackets.attribute',
+          'entity.name.function.macro',
+          'support.function.macro',
+        ],
+        settings: { foreground: attribute },
+      },
+    ],
+  };
+}
+
+const codeThemes = [
+  codeTheme({
+    type: 'dark',
+    background: '#1a191d', // --rs-card
+    foreground: '#c9c4bb', // --rs-prose
+    comment: '#7d786f', // --rs-text-3
+    string: '#9fc490', // --rs-syn-str
+    keyword: '#8ab4d8', // --rs-syn-kw
+    attribute: '#ff6e5a', // --nestrs-accent
+  }),
+  codeTheme({
+    type: 'light',
+    background: '#ffffff', // --rs-card
+    foreground: '#3c3a3f', // --rs-prose
+    comment: '#7d786f', // --rs-text-3
+    string: '#4a7c40', // --rs-syn-str
+    keyword: '#2f6f9f', // --rs-syn-kw
+    attribute: '#d64a34', // --nestrs-accent
+  }),
+];
+
+// One shell builds every line, and `main`'s `nestrs docs` compiles this table
+// in and follows it as a browser does, so each side is written as
+// content.config.ts shapes a page's route; a
+// destination no file stands at stops the build in `linksUnderBase`.
+const ROUTE = /^\/(?:[a-z0-9-]+\/)*$/;
+for (const [from, to] of Object.entries(REDIRECTS)) {
+  if (!ROUTE.test(from) || typeof to !== 'string' || !ROUTE.test(to)) {
+    throw new Error(
+      `src/redirects.json: \`${from}\` to ${JSON.stringify(to)} is not a redirect between two routes of the site, each written \`/like/this/\` in lowercase ASCII letters, digits and \`-\` — \`main\`'s \`nestrs docs\` follows this table offline`,
+    );
+  }
+}
 
 export default defineConfig({
   site,
   base,
   // One entry per moved/deleted/renamed page (audit §2.8.B). No 404 for a URL
   // that ever shipped.
-  redirects: REDIRECTS,
+  redirects: redirectsUnder(base, REDIRECTS),
   // GFM tables/strikethrough/task-lists must be enabled for .mdx. Since
   // @astrojs/mdx@7 the processor carries that — the top-level `markdown.gfm`
   // flag Astro 6 needed is deprecated and gone.
@@ -88,10 +139,11 @@ export default defineConfig({
     processor: unified({
       gfm: true,
       // External links open in a new tab (with rel="noopener noreferrer") so a
-      // reader following e.g. the SeaORM link keeps the docs open. Internal links
-      // are left untouched.
+      // reader following e.g. the SeaORM link keeps the docs open. An internal
+      // link goes under the base (`rehypeBase`, src/base.mjs).
       rehypePlugins: [
         [rehypeExternalLinks, { target: '_blank', rel: ['noopener', 'noreferrer'] }],
+        [rehypeBase, base],
       ],
     }),
   },
@@ -103,9 +155,7 @@ export default defineConfig({
       routeMiddleware: './src/routeData.ts',
       head: [
         { tag: 'meta', attrs: { name: 'theme-color', content: '#121114' } },
-        // Schibsted Grotesk (UI/prose) and Martian Mono (code, labels, figures)
-        // are the redesign's two faces. Google Fonts serves both; the preconnects
-        // buy the handshake back on the first paint.
+        // The preconnects buy the font handshake back on the first paint.
         { tag: 'link', attrs: { rel: 'preconnect', href: 'https://fonts.googleapis.com' } },
         {
           tag: 'link',
@@ -117,14 +167,14 @@ export default defineConfig({
             rel: 'stylesheet',
             href:
               'https://fonts.googleapis.com/css2?family=Schibsted+Grotesk:wght@400;500;600;700;800' +
-              '&family=Martian+Mono:wght@300;400;500;700&display=swap',
+              '&family=JetBrains+Mono:wght@400;500;600;700&display=swap',
           },
         },
         {
           tag: 'link',
           attrs: {
             rel: 'apple-touch-icon',
-            href: asset('apple-touch-icon.png'),
+            href: withBase(base, '/apple-touch-icon.png'),
             sizes: '180x180',
           },
         },
@@ -133,7 +183,7 @@ export default defineConfig({
           attrs: {
             rel: 'icon',
             type: 'image/png',
-            href: asset('apple-touch-icon.png'),
+            href: withBase(base, '/apple-touch-icon.png'),
           },
         },
         { tag: 'meta', attrs: { property: 'og:image', content: ogImage } },
@@ -149,8 +199,7 @@ export default defineConfig({
           projectName: 'NestRS',
           description:
             'The Rust framework for modular, scalable backends: declarative, multi-transport, boot-time wiring checks, scoped data access by composition.',
-          details:
-            'NestRS sits on top of hyper/tokio. It is decorator-driven (procedural macros: #[module], #[controller], #[resolver], #[gateway], #[processor], #[scheduled], #[mcp]), with a flat type-id DI container verified at boot (the "access graph"), an ambient data context that installs a request-scoped executor and ability, row-level filtering and response masking via ability-based authorization, and per-binary subsets through module-gated discovery. NestRS is opinionated about layout and naming, and #[module] carries no "controllers" list, so a type\'s name is the only thing that says what it is for: read /architecture/ first and follow it when writing or reviewing NestRS code. A generated project commits the same rules as AGENTS.md at its root.',
+          details: llmsDetails(base),
           // The plugin's own default is `['index*']`; naming any value replaces
           // it, so the index has to be restated or it loses its lead position.
           promote: ['index*', 'architecture'],
@@ -161,7 +210,7 @@ export default defineConfig({
         { icon: 'github', label: 'GitHub', href: 'https://github.com/YV17labs/NestRS' },
       ],
       expressiveCode: {
-        themes: [nestrsCodeTheme, 'github-light'],
+        themes: codeThemes,
         styleOverrides: {
           borderRadius: '12px',
           codePaddingBlock: '1.125rem',
@@ -170,14 +219,13 @@ export default defineConfig({
           codeBackground: 'var(--nestrs-code-bg)',
           codeFontFamily: 'var(--sl-font-mono)',
           uiFontFamily: 'var(--sl-font)',
-          // The design sets code at 12.5px on a 1.8 measure, and that has to be
-          // said here rather than in `custom.css`: Expressive Code puts the
-          // text in a `pre > code` it resets with `all: unset` and then sizes
-          // from `--ec-codeFontSize`, so a rule on the `<pre>` never reaches the
+          // Code is set at 13px on a 1.8 measure, and that has to be said here
+          // rather than in `custom.css`: Expressive Code puts the text in a
+          // `pre > code` it resets with `all: unset` and then sizes from
+          // `--ec-codeFontSize`, so a rule on the `<pre>` never reaches the
           // lines. Left unsaid, the block inherited Starlight's 14px/1.75 —
-          // a face and a half larger than the landing's own cards, and wide
-          // enough to put a horizontal scrollbar under snippets the design fits.
-          codeFontSize: '0.78125rem',
+          // wide enough to put a horizontal scrollbar under snippets that fit.
+          codeFontSize: '0.8125rem',
           codeLineHeight: '1.8',
           // A code card is one surface with a header rule across it, not an
           // editor with a tab: the filename says which file, and a tab shape
@@ -229,7 +277,7 @@ export default defineConfig({
         Sidebar: './src/components/Sidebar.astro',
       },
       editLink: {
-        baseUrl: 'https://github.com/YV17labs/NestRS/edit/main/docs/',
+        baseUrl: `https://github.com/YV17labs/NestRS/edit/${LINES ? branchOf(LINES.line) : 'main'}/docs/`,
       },
       lastUpdated: true,
       // Two levels, and never a third: a group names a section, its items are
@@ -261,9 +309,9 @@ export default defineConfig({
             { label: 'Getting started', slug: 'getting-started' },
             { label: 'The demo apps (Publish)', slug: 'publish' },
             { label: 'Semver policy', slug: 'semver' },
-            // Last in the group a returning reader opens first: the one page a
-            // 6.x project follows to 7.0, beside the orientation it no longer
-            // needs, rather than under Reference, three screens down.
+            // Last in the group a returning reader opens first: the page a
+            // project follows to the next major, beside the orientation it no
+            // longer needs, rather than under Reference, three screens down.
             { label: 'Upgrading from 6.x', slug: 'upgrading' },
           ],
         },
@@ -358,5 +406,9 @@ export default defineConfig({
         },
       ],
     }),
+    // After Starlight, which writes the sitemap a page's `<link rel="sitemap">` names: the check reads the files written before it.
+    linksUnderBase(base),
+    lineOnEveryPage(LINES),
+    homeOfItsBuild(base, site),
   ],
 });

@@ -27,7 +27,10 @@ consumes (off by default). Under `health`, `SqsModule<I>` attaches the
 instance's readiness and startup indicator, `sqs` (`sqs:<instance>`): every
 queue its client reached, asked for again. It declares `DelayedPush`
 alone — no unique key, cancel, throttle or checkpoint — and files an envelope
-sent again a second time. ([Amazon SQS](https://nestrs.dev/main/queue/sqs/))
+sent again a second time; the page states why a FIFO queue's five-minute
+deduplication would not close that, and that a push of more than ten jobs, a
+retry and a dead letter are each more than one call.
+([Amazon SQS](https://nestrs.dev/main/queue/sqs/))
 
 #### Resilience — a named policy around every call to a dependency
 

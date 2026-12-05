@@ -123,14 +123,43 @@ refuses the others at boot, or at the push, naming them.
   holds no index a key or a job id could be looked up by, and no store a
   checkpoint could be saved to. A method declaring `throttle` or taking a
   `Checkpoint`, and a push with a unique key, are refused.
-- **An envelope sent again is filed again.** Redis skips an envelope whose job
-  it still holds; SQS cannot, so a push retried after an answer that never came
-  may run its job twice. Delivery was never promised stronger than at least
-  once, and a job is written to run twice.
-- **A push is not atomic.** A batch of ten is one call; a push of more is
-  several, and a failure leaves the batches before it sent.
-- **A retry and a dead letter are two calls**: the send, then the delete. A
-  worker dying between them leaves the message to be delivered again once its
-  lease lapses — the job runs again, as at-least-once allows.
+- **An envelope sent again is filed again.** The port names each job
+  (`JobId`) and asks a backend to file an envelope whose job it still holds no
+  second time, so a call sent again after a lost answer is harmless. Redis
+  keeps that in the script that files the job, which reads the job's own
+  records first. A standard queue holds no index an id could be looked up by:
+  when the SDK retries a `SendMessageBatch` whose answer was lost, or the
+  [outbox relay](/queue/outbox/#filed-after-the-commit) sends a record again
+  after dying between its send and its delete, the job is filed twice and may
+  run twice. Delivery was never promised stronger than at least once: key a
+  handler's idempotency on `Attempt::job_id`.
+- **A FIFO queue would not close that gap**, so the binding does not offer one.
+  A `MessageDeduplicationId` set to the job id drops a duplicate sent within
+  **five minutes of the first send** — the SDK's own retries, a relay restarting
+  at once — and nothing else: a job delayed, waiting or retrying past those five
+  minutes is filed again when its envelope is sent again; and a duplicate sent
+  inside the window is dropped **even after the job ended**, since SQS keeps a
+  deduplication id past the message's deletion. The window is counted from a
+  send, never from the job's life, which is what the contract is about. A FIFO
+  queue also takes no per-message delay, which every retry and delayed push is.
+  A record of held jobs kept beside SQS would need a second store, and its
+  claim and the send are two writes: a producer dying between them loses the
+  job, unless the claim expires — and past its expiry a duplicate is filed
+  again.
+- **A push of more than ten jobs is not atomic.** A batch of ten (and at most
+  256 KiB of bodies) is one call, and SQS may still refuse some of its entries;
+  a push of more is several calls. A failure answers the push with an error,
+  leaving the batches before it sent: their jobs run, and a caller pushing
+  again files them a second time. A push made **inside a database
+  transaction** goes through the [outbox](/queue/outbox/) instead: it is
+  written into that transaction — `push_many` as one write — committed or
+  rolled back with the request's own writes, and the relay sends it after the
+  commit, at least once.
+- **A retry, a deferral, a requeue and a dead letter are two calls**: the send
+  of the record the port hands back, then the delete of the message. SQS has
+  no call doing both. A worker dying between them leaves the message to be
+  delivered again once its lease lapses, beside the record it already sent:
+  the job runs again, as at-least-once allows, and a dead letter may also be
+  filed twice.
 - **A delay past fifteen minutes is timed by the host's clock**, which decides
   when the job is due each time SQS hands it back early.

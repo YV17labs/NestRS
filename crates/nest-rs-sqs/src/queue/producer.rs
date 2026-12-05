@@ -2,10 +2,12 @@
 //! [`SqsClient`]: the [`JobProducer`] the port's `Jobs` hands each push to.
 //!
 //! A push sends each sealed envelope as one message, in batches of ten: a
-//! push is not atomic across batches, and an envelope sent again is filed
-//! again — a standard queue keeps no id to skip it by, so a push retried after
-//! an answer that never came may run its job twice, which at-least-once
-//! allows.
+//! push is not atomic across batches, and an envelope sent again — a
+//! `SendMessageBatch` the SDK retried, a record the outbox relay sent twice —
+//! is filed again, since a standard queue keeps no id to skip it by. Why a
+//! FIFO queue's deduplication would not close that, and what a push inside a
+//! transaction gets instead, is the SQS page's *What a standard queue cannot
+//! keep* (nestrs.dev/queue/sqs).
 
 use std::borrow::Cow;
 use std::time::SystemTime;

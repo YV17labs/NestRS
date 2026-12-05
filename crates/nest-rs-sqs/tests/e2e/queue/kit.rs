@@ -97,8 +97,10 @@ impl KitBackend for SqsKit {
 /// The kit, against SQS — every case but one the binding cannot keep:
 /// `an_envelope_enqueued_again_while_its_job_is_held_is_filed_once`. A
 /// standard queue keeps no id an envelope sent again could be skipped by, so
-/// a push retried after a lost answer files the job again, which at-least-once
-/// delivery allows and the queue docs say.
+/// it is filed again, which at-least-once delivery allows. A FIFO queue's
+/// deduplication would not pass it either: it drops a duplicate for five
+/// minutes from the first send, the case's resend after the job ended
+/// included, and holds nothing past them. The SQS page says both.
 mod cases {
     use super::SqsKit;
 

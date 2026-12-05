@@ -48,7 +48,7 @@ callers must clear; the method's doc is the authority, not this list.
   uniqueness probes such as `resolve_unique_slug`.
 - **`Repo::insert_unscoped`** — the write pendant: pre-principal provisioning
   (a social-login user) and principal-less system work. An authorized create
-  stays on `Creatable`. Its on-conflict form, `insert_unscoped_or_existing`,
+  stays on `Creatable`. Its on-conflict forms, `insert_unscoped_or_existing` and `upsert_unscoped` (which overwrites the row holding the key instead of returning it),
   under the same bar, returns the live row already holding a unique key
   (`INSERT … ON CONFLICT (key) DO NOTHING RETURNING`, then a read), so a
   collision a concurrent caller may cause never aborts the unit and needs no

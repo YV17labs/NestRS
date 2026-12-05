@@ -77,7 +77,10 @@ async fn an_input_the_server_refused_is_said_by_its_sqlstate_and_never_quoted() 
     assert!(!reason.contains("secret-123"), "{reason}");
 
     let repo = RepoError::from(refused.clone());
-    assert!(matches!(repo, RepoError::Other { .. }), "{repo:?}");
+    assert!(
+        matches!(&repo, RepoError::Rejected(d) if d.sqlstate() == "22P02"),
+        "a value the server refused, never one that may clear: {repo:?}"
+    );
     let service = ServiceError::from(refused);
     assert!(matches!(service, ServiceError::Db(_)), "{service:?}");
     assert!(!error_message(&service).contains("secret-123"));
@@ -133,9 +136,10 @@ async fn a_not_null_violation_names_its_column() {
     let conn = db().await;
     let missing = insert(&conn, None).await.expect_err("an email is required");
 
+    let repo = RepoError::from(missing.clone());
     assert!(
-        matches!(RepoError::from(missing.clone()), RepoError::Other { .. }),
-        "no variant names a not-null violation"
+        matches!(&repo, RepoError::Rejected(d) if d.sqlstate() == "23502" && d.column() == Some("email")),
+        "a not-null violation is a refused value naming its column: {repo:?}"
     );
     let said = error_message(&missing);
     assert!(

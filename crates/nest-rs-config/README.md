@@ -2,7 +2,7 @@
 
 Configuration loading for NestRS apps — namespaced env mapping bound to typed pinned configs.
 
-Part of [NestRS](https://nestrs.dev) — every framework crate ships at the same version in lockstep, under one [semver policy](https://nestrs.dev/semver/).
+Part of [NestRS](https://nestrs.dev) — every framework crate ships at the same version in lockstep, under one [semver policy](https://nestrs.dev/7.x/semver/).
 
 ```sh
 cargo add nest-rs --features config
@@ -10,4 +10,4 @@ cargo add nest-rs --features config
 
 Reached through the [`nest-rs`](https://crates.io/crates/nest-rs) umbrella: one dependency, one feature per capability. Adding this crate directly is supported but not the documented path — a decorator's expansion roots itself at `nest_rs::…`.
 
-[Documentation](https://nestrs.dev/configuration/) · [GitHub](https://github.com/YV17labs/NestRS)
+[Documentation](https://nestrs.dev/7.x/configuration/) · [GitHub](https://github.com/YV17labs/NestRS)

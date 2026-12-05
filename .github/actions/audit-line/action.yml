@@ -1,0 +1,90 @@
+# One line's tree judged whole, as a tag cut there would judge it: by its own
+# recipe, `deny.toml`, lockfiles and toolchain, under the `just` and cargo-deny
+# its own `publish.yml` pins, installed by the install-action commit that file
+# pins. Neither tool's version nor that commit is written here.
+
+name: Audit a line
+description: >-
+  Runs `just audit`, whole, in one checked-out tree, under the toolchain that
+  tree pins and the just and cargo-deny its publish.yml pins, installed by the
+  install-action commit its publish.yml pins.
+
+inputs:
+  tree:
+    description: The checked-out tree to audit, as an absolute path.
+    required: true
+  branch:
+    description: The branch that tree is the head of, named in each error.
+    required: true
+
+runs:
+  using: composite
+  # No `if:` below: inside an action `success()` reads the action's own steps,
+  # so a line is audited under the tools this call read and installed, or not at all.
+  steps:
+    # cargo-deny reads the tree through `cargo metadata`, so the pinned
+    # toolchain is all it needs: nothing is compiled.
+    - name: Install the line's toolchain
+      shell: bash
+      env:
+        TREE: ${{ inputs.tree }}
+      run: |
+        cd "$TREE"
+        rustup toolchain install --profile minimal
+    - name: Read the pins of the line's publish.yml
+      id: pins
+      shell: bash
+      env:
+        TREE: ${{ inputs.tree }}
+        BRANCH: ${{ inputs.branch }}
+      run: |
+        set -euo pipefail
+        cd "$TREE"
+        tools=
+        for tool in just cargo-deny; do
+          # Each comma doubled: `grep -o` consumes the comma a token ends on,
+          # which the next token on the line starts on.
+          pin=$(sed -nE 's/,/,,/g; /^[[:space:]]*tool:/p' .github/workflows/publish.yml \
+            | { grep -oE "[ ,]$tool@[0-9]+(\.[0-9]+){0,2}(,|\$)" || :; } | sed -E 's/.*@//; s/,$//' | sort -u)
+          [[ "$pin" =~ ^[0-9]+(\.[0-9]+){0,2}$ ]] || { echo "::error::publish.yml at the head of $BRANCH pins no single $tool version: $BRANCH was not audited"; exit 1; }
+          tools="${tools:+$tools,}$tool@$pin"
+        done
+        # Every reference is read whole, so a tag beside the commit refuses the line.
+        commit=$(sed -nE 's#^[[:space:]]*(-[[:space:]]+)?uses:[[:space:]]+taiki-e/install-action@([^[:space:]]+).*$#\2#p' .github/workflows/publish.yml | sort -u)
+        [[ "$commit" =~ ^[0-9a-f]{40}$ ]] || { echo "::error::publish.yml at the head of $BRANCH pins no single install-action commit: $BRANCH was not audited"; exit 1; }
+        { echo "tools=$tools"; echo "install-action=$commit"; } >> "$GITHUB_OUTPUT"
+    # Two commits of install-action need not install into one directory: a tool
+    # an earlier call left first on the PATH would judge this line.
+    - name: Remove the tools an earlier call installed
+      shell: bash
+      env:
+        TOOLS: ${{ steps.pins.outputs.tools }}
+      run: |
+        set -euo pipefail
+        IFS=, read -ra pins <<< "$TOOLS"
+        for pin in "${pins[@]}"; do
+          while bin=$(type -P "${pin%@*}"); do rm -- "$bin"; done
+        done
+    - name: Check out the line's install-action
+      uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      with:
+        repository: taiki-e/install-action
+        ref: ${{ steps.pins.outputs.install-action }}
+        path: .audit-line/install-action
+        persist-credentials: false
+    # `uses:` takes no expression, so the commit the line pins is checked out
+    # above and run from the workspace: the one `./`
+    # (.claude/decisions/self-repository-actions.md). install-action passes on
+    # an empty `tool`: the pin read writes both pins, or fails.
+    - name: Install the line's tools
+      uses: ./.audit-line/install-action # zizmor: ignore[self-repository]
+      with:
+        tool: ${{ steps.pins.outputs.tools }}
+    - name: Audit the line
+      shell: bash
+      env:
+        TREE: ${{ inputs.tree }}
+        BRANCH: ${{ inputs.branch }}
+      run: |
+        cd "$TREE"
+        just audit || { echo "::error::just audit is red at the head of $BRANCH"; exit 1; }

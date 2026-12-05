@@ -1,4 +1,4 @@
-# CI runs on a change, never on a clock
+# CI runs on a change, and one check on a clock: the advisories
 
 On 2026-10-08 the owner audited what CI ran on `release/7.0` and kept only what
 keeps the product from regressing, run when a change can turn it red:

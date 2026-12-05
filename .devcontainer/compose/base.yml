@@ -18,12 +18,15 @@ services:
     # own database (`demo/.env.test`).
     environment:
       NESTRS_SEAORM__URL: postgres://nestrs:nestrs@postgres:5432/nestrs
+      NESTRS_SQS__ENDPOINT: http://sqs:9324
     depends_on:
       postgres:
         condition: service_healthy
       valkey-standalone:
         condition: service_healthy
       rustfs:
+        condition: service_healthy
+      sqs:
         condition: service_healthy
 
   # Issues, before any service starts, the one certificate they all present,
@@ -134,6 +137,22 @@ services:
       timeout: 5s
       retries: 30
       start_period: 40s
+
+  # An SQS emulator for nest-rs-sqs's e2e suite: moto, the server the suite is
+  # written against. Plain HTTP, which the suite opens explicitly
+  # (`allow_http`); it holds no data worth a volume — every case creates and
+  # purges the queues it reads.
+  sqs:
+    image: motoserver/moto:5.2.6
+    restart: unless-stopped
+    command: ["-p", "9324"]
+    ports:
+      - "9324:9324"
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:9324/moto-api/')"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
 
 volumes:
   certs:

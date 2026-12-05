@@ -1,7 +1,7 @@
 export const meta = {
   name: 'feature',
   description: 'Each change is planned by the architect, built in its own worktree, reviewed until clean, documented once, then gated by just ci',
-  whenToUse: "One or several changes to build, run side by side. Args: the asks in plain words, or { features: [{ slug, type, ask }], base }; base 'origin/release/<major>.x' patches a published line, and each change then reaches main as far as main still needs it.",
+  whenToUse: "One or several changes to build, run side by side. Args: the asks in plain words, or { features: [{ slug, type, ask }], base }; base 'origin/release/<major>.x' patches a published line, and each change then reaches main as far as main still needs it; a fix on main for a security or data defect the published line holds reaches that line the same way. A feat never starts on a line.",
   phases: [
     { title: 'Intake', detail: 'the asks become one named change each' },
     { title: 'Plan', detail: 'the architect designs each change and edits nothing', model: 'fable' },
@@ -10,7 +10,7 @@ export const meta = {
     { title: 'Close', detail: 'the architect model reads the whole branch once the review is clean', model: 'fable' },
     { title: 'Document', detail: 'written once from the plan, read once for accuracy', model: 'opus' },
     { title: 'Gate', detail: 'just ci, one checkout at a time', model: 'opus' },
-    { title: 'Forward', detail: "a change to a release line: the architect judges each commit against main's code, and the same circuit builds what main still needs", model: 'fable' },
+    { title: 'Port', detail: "a change to a release line reaches main, a security fix on main reaches the line: the architect judges each commit against the target's code, and the same circuit builds what it still needs", model: 'fable' },
   ],
 }
 
@@ -79,8 +79,18 @@ const PLAN = {
     docs: { type: 'string', description: 'each page, rustdoc item, changelog entry, rule or decision owed, and what it must say' },
     decisions: DECISIONS,
     left_out: { type: 'string', description: 'what the plan does not cover, and what closing it takes' },
+    published: {
+      type: 'object',
+      description: 'for a defect fixed from main: whether the published line, the highest origin/release/<major>.x, holds it too',
+      properties: {
+        line: { type: 'string', description: 'origin/release/<major>.x, or empty when none exists' },
+        holds: { type: 'string', enum: ['no', 'security', 'defect'], description: 'security covers a data-integrity defect too; no for a change that fixes nothing' },
+        reason: { type: 'string', description: "what in the line's code says so, file and line" },
+      },
+      required: ['line', 'holds', 'reason'],
+    },
   },
-  required: ['stop', 'behaviour', 'files', 'lots', 'family', 'docs', 'decisions', 'left_out'],
+  required: ['stop', 'behaviour', 'files', 'lots', 'family', 'docs', 'decisions', 'left_out', 'published'],
 }
 
 const ADDENDUM = {
@@ -140,6 +150,8 @@ const actionable = findings => findings.filter(f => f.class !== 'prose')
 const listed = findings => JSON.stringify(findings, null, 2)
 // An architect writing "No stop" in the field has raised none: only a stop with something to decide halts a change.
 const stopped = stop => Boolean(stop && stop.trim()) && !/^\s*no stop\b/i.test(stop)
+const LINE = /^(origin\/)?release\/\d+\.x$/
+const short = branch => branch.replace(/^origin\/(release\/)?/, '').replace(/^release\//, '')
 
 phase('Intake')
 let features = args && args.features
@@ -159,13 +171,16 @@ ${args}`, { label: 'intake', phase: 'Intake', schema: FEATURES, model: 'opus', e
 const base = (named && named.trim()) || 'main'
 log(`${features.length} change(s) from ${base}: ${features.map(f => f.slug).join(', ')}`)
 
+// A published line takes fixes only (manifests-ci.md, Semver): a feature waits for main.
+const refused = f => LINE.test(base) && f.type === 'feat'
+
 phase('Plan')
-const plans = await parallel(features.map(f => () =>
+const plans = await parallel(features.map(f => () => refused(f) ? Promise.resolve(null) :
   agent(`Design this change to nestrs, on ${base} as it stands. The owner's ask:
 
 ${f.ask}
 
-Read ROADMAP.md before designing a capability, and the entry of .claude/decisions/ a rule cites before proposing what it may have refused.`,
+Read ROADMAP.md before designing a capability, and the entry of .claude/decisions/ a rule cites before proposing what it may have refused.${LINE.test(base) ? '' : ' For a defect, read the published line (the highest origin/release/<major>.x) and say in published whether it holds the defect too.'}`,
     { label: `plan:${f.slug}`, phase: 'Plan', schema: PLAN, ...ARCHITECT })))
 
 // Changes editing one source file run one after the other, the later on the
@@ -192,6 +207,7 @@ const run = async ({ feature, plan }, from) => {
   const slug = feature.slug
   const branch = `${feature.type}/${slug}`
   const outcome = { slug, branch, base: from, status: 'failed', plan, decisions: [], rounds: 0, checks: [], notes: [], prose: [] }
+  if (refused(feature)) return { ...outcome, status: 'stopped', notes: [`a feat never starts on the published line ${base}, which takes fixes only: run it from main`] }
   if (!plan) return { ...outcome, notes: ['the architect returned no plan'] }
   outcome.decisions.push(...plan.decisions)
   if (stopped(plan.stop)) return { ...outcome, status: 'stopped', notes: [plan.stop] }
@@ -314,10 +330,10 @@ ${listed(untrue)}`)
   return { ...outcome, status: 'ready', head: gate.head, left_out: plan.left_out, behaviour }
 }
 
-// A change to a published line reaches main as far as main still holds what it
-// changes (manifests-ci.md, Release): judged commit by commit, never by default.
-const LINE = /^(origin\/)?release\/\d+\.x$/
-const FORWARD = {
+// A change to a published line reaches main, and a security fix on main the line,
+// as far as the target still holds what it changes (manifests-ci.md, Release):
+// judged commit by commit, never by default.
+const PORT = {
   type: 'object',
   properties: {
     ...PLAN.properties,
@@ -339,34 +355,36 @@ const FORWARD = {
   required: [...PLAN.required, 'commits'],
 }
 
-const forward = async (line, item, onto) => {
-  const slug = `${item.feature.slug}-on-main`
-  const plan = await agent(`The change ${line.branch} is built, reviewed and gated on the published line ${base}: its commits are git log --reverse ${line.base}..${line.head}. ${onto} carries the next release. Decide what of the change ${onto} still needs, and design that, on ${onto} as it stands.
+// source: a 'ready' outcome; target: where its commits go, main or a published
+// line, or a port earlier in the chain stacked on it; named: the target's line.
+const port = async (source, item, target, named) => {
+  const slug = `${item.feature.slug}-on-${short(named)}`
+  const plan = await agent(`The change ${source.branch} is built, reviewed and gated on ${base}: its commits are git log --reverse ${source.base}..${source.head}. Decide what of the change ${named} still needs, and design that, on ${target} as it stands.
 
-Judge each commit against ${onto}'s code, never the line's, and read that code before deciding:
-- carry: ${onto} holds what the commit changes as the line did, and it applies;
-- adapt: ${onto} holds the same defect or need in code that has moved since;
-- drop: ${onto} no longer holds what it changes (a backend, a library, an API or a code path removed since, a defect already fixed another way), or the commit is the line's own (its version, its lockfile, its release notes).
-Every take names what in ${onto}'s code decides it. A fix ${onto} still needs is never dropped for being hard to adapt.
+Judge each commit against ${named}'s code, never ${short(base)}'s, and read that code before deciding:
+- carry: ${named} holds what the commit changes as ${short(base)} did, and it applies;
+- adapt: ${named} holds the same defect or need in code that has moved;
+- drop: ${named} does not hold what it changes (a backend, a library, an API or a code path absent there, a defect already fixed another way), or the commit belongs to ${short(base)} alone (its version, its lockfile, its release notes, work ${named} does not ship).
+Every take names what in ${named}'s code decides it. A fix ${named} still needs is never dropped for being hard to adapt.
 
-Lots: one per commit carried or adapted, in the line's order. A carried one is \`git cherry-pick -x <sha>\`; an adapted one is \`git cherry-pick -x <sha>\` resolved to ${onto}'s code, its body saying what differs from the line. Its tests are the commit's own, made to pass on ${onto}. The line's documentation commits are not lots: what ${onto}'s pages, rustdoc and changelog owe goes in docs. Nothing taken: lots stays empty, and the change ends there.
+Lots: one per commit carried or adapted, in ${short(base)}'s order. A carried one is \`git cherry-pick -x <sha>\`; an adapted one is \`git cherry-pick -x <sha>\` resolved to ${named}'s code, its body saying what differs. Its tests are the commit's own, made to pass on ${named}. Documentation commits are not lots: what ${named}'s pages, rustdoc and changelog owe goes in docs. Nothing taken: lots stays empty, and the change ends there. Leave published as no.
 
-The owner's ask on the line:
+The owner's ask on ${short(base)}:
 ${item.feature.ask}
 
-What the change does on the line:
-${line.behaviour}`, { label: `forward:${item.feature.slug}`, phase: 'Forward', schema: FORWARD, ...ARCHITECT })
-  if (!plan) return { slug, status: 'failed', notes: ['the architect returned no forward plan'] }
+What the change does there:
+${source.behaviour}`, { label: `port:${item.feature.slug}:${short(named)}`, phase: 'Port', schema: PORT, ...ARCHITECT })
+  if (!plan) return { slug, status: 'failed', notes: ['the architect returned no port plan'] }
   if (stopped(plan.stop)) return { slug, status: 'stopped', commits: plan.commits, decisions: plan.decisions, notes: [plan.stop] }
   if (!plan.lots.length) return { slug, status: 'not needed', commits: plan.commits, decisions: plan.decisions }
-  const ported = await run({ feature: { ...item.feature, slug, ask: `Bring ${line.branch}, from the line ${base}, to ${onto}, as far as ${onto} still needs it.\n\n${item.feature.ask}` }, plan }, onto)
+  const ported = await run({ feature: { ...item.feature, slug, ask: `Bring ${source.branch}, from ${short(base)}, to ${named}, as far as ${named} still needs it.\n\n${item.feature.ask}` }, plan }, target)
   return { ...ported, commits: plan.commits }
 }
 
 const results = await parallel(chains.map(chain => async () => {
   const done = []
   let from = base
-  let onto = 'main'
+  const onto = {}
   for (const item of chain.items) {
     const held = done.find(d => d.status !== 'ready')
     if (held) {
@@ -382,18 +400,20 @@ const results = await parallel(chains.map(chain => async () => {
     done.push(result)
     if (result.status !== 'ready') continue
     from = result.branch
-    if (!LINE.test(base)) continue
+    const published = item.plan && item.plan.published
+    const named = LINE.test(base) ? 'main' : published && published.holds === 'security' && LINE.test(published.line) ? published.line : null
+    if (!named) continue
     try {
-      result.forward = await forward(result, item, onto)
+      result.port = await port(result, item, onto[named] || named, named)
     } catch (error) {
-      result.forward = { slug: `${item.feature.slug}-on-main`, status: 'failed', notes: [String(error)] }
+      result.port = { slug: `${item.feature.slug}-on-${short(named)}`, status: 'failed', notes: [String(error)] }
     }
-    if (result.forward.status === 'ready') onto = result.forward.branch
+    if (result.port.status === 'ready') onto[named] = result.port.branch
   }
   return done
 }))
 
 return {
   changes: results.filter(Boolean).flat(),
-  lead: `Report to the owner in short, plain French: per change its status, its branch and the branch it starts from (a change stacked on another merges after it), the decisions taken with the value that decided each, every stop awaiting them, each gate's summary lines, and what is not done (left_out, notes, the docs site's build, which is theirs). A change on a release line carries a forward: its pull request targets main and merges after the line's, and the report gives each commit's take with its reason, every drop included. Save each plan under the plans folder outside the repository. Remove the worktree of each 'ready' change and forward (git worktree remove .claude/worktrees/<slug>); leave the others for inspection and name them.`,
+  lead: `Report to the owner in short, plain French: per change its status, its branch and the branch it starts from (a change stacked on another merges after it), the decisions taken with the value that decided each, every stop awaiting them, each gate's summary lines, and what is not done (left_out, notes, the docs site's build, which is theirs). A change carrying a port (a change on a release line ported to main, a security fix on main ported to the published line) gives each commit's take with its reason, every drop included; the line's pull request merges first. A fix on main whose plan says the published line holds a defect that is not security (published.holds 'defect') is named in one line with that line, for the owner to open an issue or not. Save each plan under the plans folder outside the repository. Remove the worktree of each 'ready' change and port (git worktree remove .claude/worktrees/<slug>); leave the others for inspection and name them.`,
 }

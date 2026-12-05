@@ -303,5 +303,8 @@ where that code has moved, dropped where `main` no longer holds it (a backend
 or a library removed since) or where it is the line's own (its version, its
 lockfile), every drop saying what on `main` decides it. `/feature` from a line
 runs that step itself; `just ci` is green on `main` too, so the record names
-where each came from and `main` never loses a fix it still needs. Merging the
-line into `main` is refused: it carries the line's own commits.
+where each came from and `main` never loses a fix it still needs. A security or
+data-integrity fix made from `main` for a defect the line holds reaches the line
+the same way; any other defect found from `main` is fixed there and named to the
+owner, the line being patched for an issue only. A line takes no feature.
+Merging the line into `main` is refused: it carries the line's own commits.

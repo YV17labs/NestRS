@@ -285,7 +285,10 @@ async fn a_read_the_server_refuses_is_handed_out_naming_no_value_it_quoted() {
         .await
         .expect_err("the double refuses every statement");
 
-    assert!(matches!(refused, RepoError::Other { .. }), "{refused:?}");
+    assert!(
+        matches!(&refused, RepoError::Rejected(d) if d.sqlstate() == "22P02"),
+        "{refused:?}"
+    );
     let printed = nest_rs_testing::printed(&refused);
     assert!(printed.contains("22P02"), "said by its SQLSTATE: {printed}");
     assert!(!printed.contains(MARKED), "{printed}");

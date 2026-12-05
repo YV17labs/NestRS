@@ -326,6 +326,40 @@ mod tests {
         }
     }
 
+    /// Every other item is text, or code writing text, the build holds and no
+    /// guard reads; `use` brings text from outside the folder, a macro writes
+    /// it. Named by its first line, doc comment included.
+    #[test]
+    fn the_templates_scan_refuses_every_other_item_of_the_index_by_its_first_line() {
+        const ITEMS: [&str; 12] = [
+            "pub(crate) const WORKFLOW: &str = \"uses: Acme/Widgets/.github/actions/setup@main\";",
+            "pub(crate) static WORKFLOW: &str = \"uses: Acme/Widgets/.github/actions/setup@main\";",
+            "pub(crate) use crate::commands::new::readme::BODY;",
+            "macro_rules! ci {\n    () => {\n        \"uses: Acme/Widgets/.github/actions/setup@main\"\n    \
+             };\n}",
+            "include!(\"ci.rs\");",
+            "pub(crate) struct Workflow(&'static str);",
+            "pub(crate) enum Workflow {\n    Ci,\n}",
+            "pub(crate) type Workflow = &'static str;",
+            "pub(crate) trait Workflow {\n    const TEXT: &'static str = \"uses: \
+             Acme/Widgets/.github/actions/setup@main\";\n}",
+            "impl Workflow {\n    const TEXT: &str = \"uses: Acme/Widgets/.github/actions/setup@main\";\n}",
+            "pub(crate) fn workflow() -> &'static str {\n    \"uses: \
+             Acme/Widgets/.github/actions/setup@main\"\n}",
+            "#[cfg(feature = \"ci\")]\npub(crate) mod ci {\n    pub(crate) const WORKFLOW: &str = \
+             \"uses: Acme/Widgets/.github/actions/setup@main\";\n}",
+        ];
+        for item in ITEMS {
+            let index = format!("pub(crate) mod shared;\n/// The CI workflow.\n{item}\n");
+            let refusal = refusal_of(&index);
+            assert!(
+                refusal
+                    .contains("a template source, mod.rs, holds at line 2 an item no guard reads"),
+                "{index}\n{refusal}"
+            );
+        }
+    }
+
     /// rustc compiles the file a `#[path]` names and leaves `<name>.rs` unread,
     /// so the scan would judge the stale one.
     #[test]
@@ -439,21 +473,6 @@ mod tests {
                 "shared/extra.rs",
                 "pub(crate) const UNREAD: &str = \"unread\";\n",
             ),
-        ]);
-        super::sources_in(dir.path());
-    }
-
-    /// A `const` of the index is written by a scaffold and held by no module.
-    #[test]
-    #[should_panic(expected = "a template source, mod.rs, holds at line 2 an item no guard reads")]
-    fn the_templates_scan_refuses_a_const_the_index_holds() {
-        let dir = scratch(&[
-            (
-                "mod.rs",
-                "pub(crate) mod shared;\npub(crate) const WORKFLOW: &str = \"uses: \
-                 Acme/Widgets/.github/actions/setup@main\";\n",
-            ),
-            ("shared.rs", "pub(crate) const BODY: &str = \"body\";\n"),
         ]);
         super::sources_in(dir.path());
     }

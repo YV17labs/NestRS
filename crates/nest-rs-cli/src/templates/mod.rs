@@ -401,4 +401,51 @@ mod tests {
             "the templates send {unheld:?} to `nestrs docs`, a slug no page holds",
         );
     }
+
+    /// The 1-based lines of `text` holding `repository`, whatever its case: a
+    /// host, and GitHub's owner and repository, match without it.
+    fn lines_naming(text: &str, repository: &str) -> Vec<usize> {
+        let repository = repository.to_ascii_lowercase();
+        text.lines()
+            .enumerate()
+            .filter(|(_, line)| line.to_ascii_lowercase().contains(&repository))
+            .map(|(at, _)| at + 1)
+            .collect()
+    }
+
+    /// `main` carries the next major: a template names a file of the framework's
+    /// repository by `{{exemplar_url}}`, filled at the tag this release is
+    /// published from.
+    #[test]
+    fn a_template_names_the_repository_by_the_renderer_never_by_its_url() {
+        let home = crate::repository::HOME.trim_end_matches('/');
+        let repository = home.split_once("://").map_or(home, |(_, rest)| rest);
+        // Finding nothing reads exactly like finding nothing wrong.
+        let control = format!(
+            "see {{{{exemplar_url}}}}\n[x](https://{}/tree/main/demo)\n",
+            repository.to_ascii_uppercase()
+        );
+        assert_eq!(lines_naming(&control, repository), [2]);
+
+        let scanned = sources();
+        let linked: Vec<String> = scanned
+            .iter()
+            .flat_map(|(file, src)| {
+                lines_naming(src, repository)
+                    .into_iter()
+                    .map(move |at| format!("{file}: {at}"))
+            })
+            .collect();
+        assert!(
+            linked.is_empty(),
+            "these template lines write the repository's URL rather than `{{{{exemplar_url}}}}`:\n{}",
+            linked.join("\n"),
+        );
+        assert!(
+            scanned
+                .iter()
+                .any(|(_, src)| src.contains("{{exemplar_url}}")),
+            "no template holds `{{{{exemplar_url}}}}`: the scan stopped matching",
+        );
+    }
 }

@@ -12,7 +12,7 @@ fn after_help() -> String {
     format!(
         "Documentation: {}\nRepository:    {}",
         crate::docs::url_of("cli"),
-        env!("CARGO_PKG_REPOSITORY")
+        crate::repository::HOME
     )
 }
 
@@ -25,7 +25,7 @@ pub fn print_about() {
     println!("Version:       {}", env!("CARGO_PKG_VERSION"));
     println!("Tagline:       {PROJECT_TAGLINE}");
     println!("Documentation: {}", crate::docs::url_of("cli"));
-    println!("Repository:    {}", env!("CARGO_PKG_REPOSITORY"));
+    println!("Repository:    {}", crate::repository::HOME);
     println!("License:       {}", env!("CARGO_PKG_LICENSE"));
     println!("Authors:       Yoann Vanitou");
 }

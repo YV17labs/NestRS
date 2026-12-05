@@ -21,7 +21,10 @@ is the order to take its breaks in.
   ([Repo and executor](https://nestrs.dev/main/database/repo-and-executor/))
 - **`Repo::update_many(patch, condition)`** sets a patch on every row a
   condition matches under the `Update` scope, in one `UPDATE`, and answers how
-  many rows it touched.
+  many rows it touched. `Repo::update_many_unscoped` is its system-write
+  pendant, under `insert_unscoped`'s bar: no ability filter, tombstones left
+  alone (a key's `last_used_at` stamped on a route the key itself
+  authenticates).
 - **`RepoError::Rejected`** names a value the server refused — SQLSTATE class
   `22` or `23` beside the unique and foreign keys: a `CHECK`, a `NOT NULL`, an
   enum label it does not know — which `RepoError::Other` used to carry

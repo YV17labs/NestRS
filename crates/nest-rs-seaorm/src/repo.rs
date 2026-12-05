@@ -508,6 +508,39 @@ impl<E: EntityTrait> Repo<E> {
         Ok(touched)
     }
 
+    /// System **write** — the bulk-patch pendant of
+    /// [`unscoped`](Self::unscoped): [`update_many`](Self::update_many) with no
+    /// ability filter, on the ambient executor. Soft-deleted rows stay
+    /// untouched, as they stay unread.
+    ///
+    /// Bar: principal-less system work that has to stamp rows it does not own
+    /// in the caller's sense — an API key's `last_used_at` on a route a key
+    /// authenticates itself, where the request holds no ability, so
+    /// [`update_many`](Self::update_many) would touch nothing. `condition` is
+    /// held to [`RepoSelect::filter`]'s containment; no hook runs.
+    pub async fn update_many_unscoped(
+        patch: E::ActiveModel,
+        condition: impl sea_orm::sea_query::IntoCondition,
+    ) -> Result<u64, RepoError>
+    where
+        E::ActiveModel: ActiveModelTrait<Entity = E> + Send,
+    {
+        let conn = Self::conn()?;
+        contained_values(&patch)?;
+        let operand = crate::contained::contained(condition.into_condition())
+            .map_err(crate::contained::refused::<E>)?;
+        let mut update = E::update_many().set(patch);
+        if let Some(live) = live_condition_of::<E>() {
+            update = update.filter(live);
+        }
+        if let Some(operand) = operand {
+            update = update.filter(operand);
+        }
+        let touched = update.exec(&conn).await?.rows_affected;
+        tracing::trace!(target: crate::target::ORM, entity = E::default().table_name(), touched, "update many unscoped");
+        Ok(touched)
+    }
+
     /// Update a row, gated by `condition_for(Update)` ANDed with the primary
     /// key: a row outside the caller's scope, or soft-deleted, is never touched
     /// and surfaces as [`RepoError::NotFound`], so a caller cannot mutate by

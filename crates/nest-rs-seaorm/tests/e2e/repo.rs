@@ -778,3 +778,33 @@ async fn update_many_patches_the_rows_its_condition_matches() {
         assert_eq!(rows[0].note.as_deref(), note, "{account}");
     }
 }
+
+/// The unscoped bulk patch touches what its condition matches, and only that.
+#[tokio::test]
+async fn update_many_unscoped_patches_the_rows_its_condition_matches() {
+    let conn = balances().await;
+    let (a, other) = (address("unscoped-a"), address("unscoped-other"));
+    for account in [&a, &other] {
+        balance(account, 5)
+            .insert(&conn)
+            .await
+            .expect("a probe row");
+    }
+
+    let touched = in_a_unit(&conn, async {
+        let patch = balance::ActiveModel {
+            note: Set(Some("stamped".to_owned())),
+            ..Default::default()
+        };
+        Repo::<balance::Entity>::update_many_unscoped(patch, balance::Column::Account.eq(a.clone()))
+            .await
+    })
+    .await
+    .expect("the unit commits");
+
+    assert_eq!(touched, 1);
+    for (account, note) in [(&a, Some("stamped")), (&other, None)] {
+        let rows = balance_of(&conn, account).await;
+        assert_eq!(rows[0].note.as_deref(), note, "{account}");
+    }
+}

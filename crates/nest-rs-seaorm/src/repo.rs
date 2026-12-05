@@ -644,7 +644,9 @@ fn overwriting_conflicts_on<E: EntityTrait>(
     key: impl IntoIterator<Item = E::Column> + Clone,
 ) -> Insert<E::ActiveModel> {
     let held: Vec<E::Column> = key.clone().into_iter().collect();
-    let primary: Vec<E::Column> = E::PrimaryKey::iter().map(PrimaryKeyToColumn::into_column).collect();
+    let primary: Vec<E::Column> = E::PrimaryKey::iter()
+        .map(PrimaryKeyToColumn::into_column)
+        .collect();
     let is = |a: &E::Column, b: &E::Column| a.as_str() == b.as_str();
     let mut overwritten: Vec<E::Column> = E::Column::iter()
         .filter(|column| active.get(*column).is_set())

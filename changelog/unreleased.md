@@ -12,6 +12,22 @@ is the order to take its breaks in.
 
 ### Added
 
+#### Data — a keyed upsert, a scoped bulk patch, and a refused value told apart
+
+- **`Repo::upsert_unscoped(active, key)`** writes a projection keyed by a
+  natural key in one statement, `INSERT … ON CONFLICT (key) DO UPDATE …
+  RETURNING`: a redelivered job or a re-imported file lands on the row it
+  wrote the first time, its primary key kept. Same bar as `insert_unscoped`.
+  ([Repo and executor](https://nestrs.dev/main/database/repo-and-executor/))
+- **`Repo::update_many(patch, condition)`** sets a patch on every row a
+  condition matches under the `Update` scope, in one `UPDATE`, and answers how
+  many rows it touched.
+- **`RepoError::Rejected`** names a value the server refused — SQLSTATE class
+  `22` or `23` beside the unique and foreign keys: a `CHECK`, a `NOT NULL`, an
+  enum label it does not know — which `RepoError::Other` used to carry
+  unnamed, so a caller tells a write that fails however often it is sent from
+  one that may clear.
+
 #### Resilience — a named policy around every call to a dependency
 
 `cargo add nest-rs --features resilience` brings `nest_rs::resilience`: a

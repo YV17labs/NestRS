@@ -160,8 +160,11 @@ impl<I: Instance> SqsClient<I> {
     /// The client [`SqsModule`](crate::SqsModule) opened for the instance
     /// `I`, for `binding`, which runs after it.
     #[cfg_attr(
-        not(feature = "queue"),
-        expect(dead_code, reason = "a binding reads the client its module opened")
+        not(any(feature = "queue", feature = "health")),
+        expect(
+            dead_code,
+            reason = "a binding and the indicator read the client its module opened"
+        )
     )]
     pub(crate) fn of(container: &nest_rs_core::Container, binding: &str) -> anyhow::Result<Self> {
         container
@@ -206,6 +209,10 @@ impl<I: Instance> SqsClient<I> {
         Ok(url)
     }
 
+    #[cfg_attr(
+        not(feature = "queue"),
+        expect(dead_code, reason = "the queue binding keeps what it resolved")
+    )]
     fn keep(&self, queue: &str, url: &str) {
         let mut urls = self.urls.write().unwrap_or_else(PoisonError::into_inner);
         if urls.len() < URLS_KEPT {
@@ -227,6 +234,17 @@ impl<I: Instance> SqsClient<I> {
         {
             return Ok(url.clone());
         }
+        let url = self.resolve(queue).await?;
+        self.keep(queue, &url);
+        Ok(url)
+    }
+
+    /// The URL SQS answers for the queue named `queue` now, kept or not.
+    #[cfg_attr(
+        not(any(feature = "queue", feature = "health")),
+        expect(dead_code, reason = "a binding and the indicator resolve queues")
+    )]
+    pub(crate) async fn resolve(&self, queue: &str) -> Result<String, SqsError> {
         let resolved = self
             .sdk
             .get_queue_url()
@@ -254,7 +272,20 @@ impl<I: Instance> SqsClient<I> {
             reason: "the answer carries no queue URL".to_owned(),
             code: None,
         })?;
-        self.keep(queue, &url);
         Ok(url)
+    }
+
+    /// The name of every queue this client resolved and kept.
+    #[cfg_attr(
+        not(feature = "health"),
+        expect(dead_code, reason = "the indicator asks for each queue again")
+    )]
+    pub(crate) fn reached(&self) -> Vec<String> {
+        self.urls
+            .read()
+            .unwrap_or_else(PoisonError::into_inner)
+            .keys()
+            .cloned()
+            .collect()
     }
 }

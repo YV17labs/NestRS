@@ -78,6 +78,24 @@ and a redrive SQS applies first moves the job without one.
 A FIFO queue (`.fifo`) is refused: it takes no per-message delay, which every
 retry is.
 
+## Readiness
+
+Under `health` (`cargo add nest-rs --features sqs-queue,health`), `SqsModule`
+attaches an indicator named `sqs` — `sqs:billing` for `SqsModule<Billing>` —
+which an app importing `HealthModule` runs on `/health/ready` and
+`/health/startup`, never on `/health/live`. It asks SQS again, side by side,
+for every queue its client reached: a worker's queues and their dead-letter
+queues from its boot, a producer's from its first push. A queue deleted, a
+credential revoked or SQS unreachable reads `down`; each call holds the
+client's budget, and the whole the indicator's timeout
+([Health](/health/#configuration)). The call is `GetQueueUrl`, which the
+binding already needs, so the probe asks for no permission of its own.
+
+An instance that has reached no queue yet — a producer that has not pushed —
+reads `up` without a call: the one call naming no queue, `ListQueues`, needs a
+permission the binding has no other use for, and a deployment granting none
+would read down for the wrong reason.
+
 ## How a job is kept
 
 | The port | On SQS |

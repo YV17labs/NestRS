@@ -1,5 +1,6 @@
 //! [`SqsModule`] — the client seam. It opens the [`SqsClient`] this crate's
-//! binding shares; the binding imports it, by the instance it runs on.
+//! binding shares, and under the `health` feature attaches its indicator; the
+//! binding imports it, by the instance it runs on.
 
 use std::borrow::Borrow;
 use std::marker::PhantomData;
@@ -55,6 +56,8 @@ impl<I: Instance> Module for SqsModule<I> {
     }
 
     fn register(builder: ContainerBuilder, _: Registering<Self>) -> ContainerBuilder {
+        #[cfg(feature = "health")]
+        let builder = crate::health::register::<I, Self>(builder);
         builder
     }
 }

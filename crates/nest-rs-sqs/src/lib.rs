@@ -17,6 +17,15 @@
 //!   the deployment's to create, unless `SqsQueueConfig::create_queues` lets a
 //!   worker's boot create those it consumes.
 //!
+//! - **health** — `SqsModule` attaches each instance's indicator, which an app
+//!   importing `HealthModule` runs on the readiness and startup probes, under
+//!   `sqs` (`sqs:billing` for a named instance): `GetQueueUrl` again for every
+//!   queue the client reached — a worker's queues and their dead-letter queues
+//!   from its boot, a producer's from its first push — each within the call
+//!   budget, the whole within the indicator's timeout. An instance that reached
+//!   no queue yet reads up without a call: the one call naming no queue,
+//!   `ListQueues`, needs a permission the binding has no other use for.
+//!
 //! An app opening a second SQS client names it with an instance marker:
 //! `SqsModule<Billing>` reads `<PREFIX>_SQS__BILLING__*`.
 
@@ -29,6 +38,8 @@ pub const TARGET: &str = "nest_rs::sqs";
 mod client;
 mod config;
 mod error;
+#[cfg(feature = "health")]
+mod health;
 mod module;
 #[cfg(feature = "queue")]
 mod queue;

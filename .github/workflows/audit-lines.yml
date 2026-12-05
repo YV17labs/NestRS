@@ -82,13 +82,15 @@ jobs:
     permissions:
       issues: write
     steps:
+      # The attempt's URL: the run's shows its last attempt, green once a
+      # re-run passes, and this attempt's annotations name the branch.
       - name: Open the issue, or add this run to the open one
         env:
           GH_TOKEN: ${{ github.token }}
           TITLE: Audit lines did not pass
         run: |
           set -euo pipefail
-          url="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
+          url="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/attempts/$GITHUB_RUN_ATTEMPT"
           open=$(gh api --paginate "repos/$GITHUB_REPOSITORY/issues?state=open&per_page=100" \
             | jq -r '.[] | select(.pull_request == null and .title == env.TITLE and .user.login == "github-actions[bot]") | .number' \
             | sort -n | sed -n 1p)

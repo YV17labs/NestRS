@@ -1,0 +1,108 @@
+---
+title: Amazon SQS
+description: "The queue port on Amazon SQS — one message per job, its lease the visibility timeout, its dead letters on `<queue>-dlq` — and what a standard queue cannot keep."
+sidebar:
+  order: 4.1
+---
+
+`SqsQueueModule` binds the queue port to Amazon SQS, or to a server speaking
+its API (ElasticMQ, LocalStack, moto). A feature pushes through the port's
+`Jobs` and a worker drains through `#[processor]` exactly as on Redis: the
+binding is the one line that changes.
+
+```toml title="Cargo.toml"
+nest-rs = { version = "…", features = ["sqs-queue"] }
+```
+
+```rust title="crates/worker/src/main.rs"
+use nest_rs::queue::QueueModule;
+use nest_rs::sqs::SqsQueueModule;
+
+#[module(imports = [SqsQueueModule, QueueModule, AudioModule])]
+struct WorkerModule;
+```
+
+`sqs-queue` brings `nest_rs::sqs` and `nest_rs::queue`; `sqs` alone brings the
+client (`SqsModule`, `SqsClient`, whose `sdk()` hands the AWS SDK's own client
+to a feature calling SQS directly).
+
+## Configuration
+
+The client reads `<PREFIX>_SQS__*`, the queue binding `<PREFIX>_SQS__QUEUE__*`.
+On AWS every variable is optional: the region and the credentials then come
+from the SDK's default chain — `AWS_REGION`, the shared profile, a web
+identity, the ECS or EC2 role.
+
+| Variable | Default | |
+|---|---|---|
+| `<PREFIX>_SQS__REGION` | the AWS chain | The region; the boot fails when neither it nor the chain names one. |
+| `<PREFIX>_SQS__ENDPOINT` | AWS's | A server speaking SQS's API in place of AWS's regional endpoint. |
+| `<PREFIX>_SQS__ALLOW_HTTP` | by profile | Whether an `http://` endpoint is accepted: in a development or test profile alone, unless set. |
+| `<PREFIX>_SQS__ACCESS_KEY_ID`, `<PREFIX>_SQS__SECRET_ACCESS_KEY` | unset | A static pair, set together or not at all; unset, the AWS chain. |
+| `<PREFIX>_SQS__SESSION_TOKEN` | unset | The token of temporary static credentials. |
+| `<PREFIX>_SQS__OPERATION_TIMEOUT_SECS` | `10` | The longest one call waits, retries included. |
+| `<PREFIX>_SQS__CONNECT_TIMEOUT_SECS` | `5` | The longest a connection takes to open. |
+| `<PREFIX>_SQS__TLS_CA_CERT` | the system's | What the endpoint's certificate must chain to. |
+| `<PREFIX>_SQS__QUEUE__LEASE_SECS` | `30` | The visibility timeout a delivery is received under and renewed to, 1 s to 12 h. |
+
+Every credential is a `Secret` and every one may be given as a `_FILE`. The
+client presents no certificate, so `TLS_CERT` and `TLS_KEY` are refused. Every
+call goes through an HTTPS client on aws-lc-rs.
+
+A lease too short for its renewal — sent a third into it — to land within the
+call budget fails the boot naming both variables.
+
+## Queues are the deployment's
+
+Each `#[queue(name = "audio")]` is the standard SQS queue **`audio`**, and its
+dead letters go to **`audio-dlq`**. The binding creates neither: a queue's
+retention, its encryption, its access policy and its alarms are the
+deployment's, written where the rest of its infrastructure is. A worker's boot
+resolves both queues of every method it runs and fails naming the one missing;
+a push to a queue that does not exist fails the same way.
+
+Leave the queue's own redrive policy off, or set its `maxReceiveCount` above
+the port's stall limit: the port dead-letters a job itself, with its reason,
+and a redrive SQS applies first moves the job without one.
+
+A FIFO queue (`.fifo`) is refused: it takes no per-message delay, which every
+retry is.
+
+## How a job is kept
+
+| The port | On SQS |
+|---|---|
+| A push | One message per job, its body the sealed envelope, sent in batches of ten. |
+| A delay | `DelaySeconds`; a job due past SQS's fifteen minutes carries its instant and is filed again until it is due. |
+| The lease | The message's visibility timeout; a renewal is `ChangeMessageVisibilityBatch`. |
+| The delivery count | `ApproximateReceiveCount`. |
+| Complete | `DeleteMessage`. |
+| Retry, defer, requeue | The record the port hands back, sent (with its delay), then the message deleted. |
+| Dead letter | The record sent to `<queue>-dlq` with the `nestrs-reason` attribute, then the message deleted. |
+
+Every end is **fenced on the lease** first: a `ChangeMessageVisibility` through
+the delivery's receipt handle, which SQS refuses for a handle no longer current
+— the message was received again once its lease lapsed — and the end answers
+the lease lost, writing nothing. Past the fence the message is held a whole
+lease, so the write lands before any other worker can receive it.
+
+## What a standard queue cannot keep
+
+The binding declares the one capability it honours, `DelayedPush`; the port
+refuses the others at boot, or at the push, naming them.
+
+- **No unique key, no cancel, no throttle, no checkpoint.** A standard queue
+  holds no index a key or a job id could be looked up by, and no store a
+  checkpoint could be saved to. A method declaring `throttle` or taking a
+  `Checkpoint`, and a push with a unique key, are refused.
+- **An envelope sent again is filed again.** Redis skips an envelope whose job
+  it still holds; SQS cannot, so a push retried after an answer that never came
+  may run its job twice. Delivery was never promised stronger than at least
+  once, and a job is written to run twice.
+- **A push is not atomic.** A batch of ten is one call; a push of more is
+  several, and a failure leaves the batches before it sent.
+- **A retry and a dead letter are two calls**: the send, then the delete. A
+  worker dying between them leaves the message to be delivered again once its
+  lease lapses — the job runs again, as at-least-once allows.
+- **A delay past fifteen minutes is timed by the host's clock**, which decides
+  when the job is due each time SQS hands it back early.

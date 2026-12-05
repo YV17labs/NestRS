@@ -87,6 +87,13 @@ pub mod redis {
     pub use nest_rs_redis::*;
 }
 
+/// Amazon SQS: the client, and the queue binding over it.
+#[cfg(feature = "sqs")]
+pub mod sqs {
+    #[doc(no_inline)]
+    pub use nest_rs_sqs::*;
+}
+
 /// Scheduled jobs: `#[scheduled]` with `#[every]`, `#[cron]` and `#[after]`.
 #[cfg(feature = "schedule")]
 pub mod schedule {

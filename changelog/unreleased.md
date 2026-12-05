@@ -12,6 +12,19 @@ is the order to take its breaks in.
 
 ### Added
 
+#### Amazon SQS — the queue port on a standard queue
+
+`cargo add nest-rs --features sqs-queue` brings `nest_rs::sqs`:
+`SqsModule<I>` opens an `SqsClient<I>` (`<PREFIX>_SQS__*` — region, endpoint,
+static credentials or the AWS default chain, the call budgets, `TLS_CA_CERT`)
+over an HTTPS client on aws-lc-rs, and `SqsQueueModule<I>` binds the queue port
+over it (`<PREFIX>_SQS__QUEUE__LEASE_SECS`). A job is one message on the
+standard queue named as its `#[queue]`, leased by its visibility timeout, fenced
+on its receipt handle at every end, and dead-lettered to `<queue>-dlq` with its
+reason; both queues are the deployment's to create. It declares `DelayedPush`
+alone — no unique key, cancel, throttle or checkpoint — and files an envelope
+sent again a second time. ([Amazon SQS](https://nestrs.dev/main/queue/sqs/))
+
 #### Resilience — a named policy around every call to a dependency
 
 `cargo add nest-rs --features resilience` brings `nest_rs::resilience`: a

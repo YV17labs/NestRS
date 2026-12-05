@@ -118,6 +118,33 @@ reads them with the instance between the two: `<PREFIX>_REDIS__CACHE__QUEUE__*`.
 |---|---|
 | `LEASE_SECS` | how long a delivery holds its job without a renewal. The worker renews it every third of this while the attempt runs; once it lapses, the next worker that asks takes the job, so it is also how long a crashed replica's job waits before another runs it. Defaults to `30`; below `1` or above `3600` is rejected, and so is a lease of no more than one and a half times `<PREFIX>_REDIS__CONNECT_TIMEOUT_SECS`: a renewal sent a third into the lease may wait out the whole budget, and would land after the lease lapsed |
 
+## `sqs` — `<PREFIX>_SQS__*`
+
+The Amazon SQS client every SQS binding shares, opened by `SqsModule`
+([Amazon SQS](/queue/sqs/)). On AWS each key is optional: the region and the
+credentials then come from the AWS SDK's default chain. A named instance reads
+them under its name: `<PREFIX>_SQS__BILLING__*`.
+
+| Key | Meaning |
+|---|---|
+| `REGION` | the AWS region; unset, the default chain's. Neither set fails the boot naming it |
+| `ENDPOINT` | an `http://` or `https://` URL of a server speaking SQS's API (ElasticMQ, LocalStack) in place of AWS's regional endpoint |
+| `ALLOW_HTTP` | whether an `http://` endpoint is accepted; by default in a development or test profile alone |
+| `ACCESS_KEY_ID` / `SECRET_ACCESS_KEY` | a static key pair, both or neither; neither uses the default chain. Each may be a `_FILE` |
+| `SESSION_TOKEN` | the session token of temporary static credentials, beside the pair alone |
+| `OPERATION_TIMEOUT_SECS` | the most one call waits, retries included; defaults to `10`, whole seconds from `1` to `3600`. The queue binding keeps it under the port's net, 18 seconds |
+| `CONNECT_TIMEOUT_SECS` | the most a connection takes to open; defaults to `5` |
+| `TLS_CA_CERT` | PEM authorities the endpoint's certificate must chain to, replacing the system's. Beside an `http://` endpoint, fails the boot; `TLS_CERT` / `TLS_KEY` are refused, since the client presents no certificate |
+
+## `sqs__queue` — `<PREFIX>_SQS__QUEUE__*`
+
+The SQS queue binding's own settings, read by a bare `SqsQueueModule` import or
+pinned through `SqsQueueModule::for_root`.
+
+| Key | Meaning |
+|---|---|
+| `LEASE_SECS` | the visibility timeout a delivery is received under and renewed to every third of it; once it lapses, SQS delivers the message again. Defaults to `30`; below `1` or above `43200` (SQS's twelve hours) is rejected, and so is a lease no renewal fits within `<PREFIX>_SQS__OPERATION_TIMEOUT_SECS` |
+
 ## `queue` — `<PREFIX>_QUEUE__*`
 
 The queue port's worker settings, read once a `#[processor]` host brings

@@ -108,11 +108,17 @@ jobs:
               git worktree add --detach "$tree" FETCH_HEAD
             fi
             (cd "$tree/docs" && npm ci)
-            # The tree under test is served at `/` for now, and under its line's path once
-            # a newer major is the latest (docs/src/run.mjs): it is built there once and
-            # discarded, so a URL that does not follow the base stops this run. Its site is
-            # one no page names (RFC 6761), so one that does not follow the site stops it too.
-            if [ "$line" = "$OWN" ] && [ -n "$REHEARSAL" ]; then
+            # The tree under test is built once more at the path it is not served at yet
+            # (docs/src/run.mjs), and discarded. Served at `/`, it is built under its line's
+            # path as one tree: a URL that does not follow the base stops this run. `main`'s,
+            # served under `/main/`, is built at `/` as the latest release, the one build that
+            # writes permalinks (docs/src/permalinks.mjs). Either site is one no page names
+            # (RFC 6761), so a URL that does not follow the site stops the run too.
+            if [ "$line" = "$OWN" ] && [ "$REHEARSAL" = / ]; then
+              # No DOCS_BUILT: the latest release's build reads no build of itself.
+              (cd "$tree/docs" \
+                && ASTRO_SITE=https://rehearsal.invalid ASTRO_BASE=/ DOCS_LINE="$LATEST" DOCS_LINES="$LINES" npm run build)
+            elif [ "$line" = "$OWN" ] && [ -n "$REHEARSAL" ]; then
               (cd "$tree/docs" && ASTRO_SITE=https://rehearsal.invalid ASTRO_BASE="$REHEARSAL" npm run build)
             fi
             if [ -z "$LATEST" ]; then

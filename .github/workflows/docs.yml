@@ -145,6 +145,9 @@ jobs:
           built="$RUNNER_TEMP/built"
           site="$RUNNER_TEMP/site"
           cp -a "$built/$LATEST" "$site"
+          # The latest release answers under its own name too (docs/src/permalinks.mjs): a line
+          # whose branch lacks the shell builds without its permalinks, and every link to them dies.
+          [ -f "$site/$LATEST/index.html" ] || fail "the latest release serves no /$LATEST/, its permalinks"
           # The select, the banner, and the URLs of the home's social image and JSON-LD
           # are each build's own: it stops on a page without them (docs/src/faults.mjs,
           # `faultsOf`; docs/src/brand.mjs, `homeFaultsOf`). This step checks what only the

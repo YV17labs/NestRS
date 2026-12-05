@@ -1,6 +1,7 @@
 //! A scheduled job declared `replicas = "one"` fires once per occurrence across
 //! the replicas of an app, against Postgres — through the occurrence lock
-//! `SeaOrmScheduleModule` binds — and what the binding refuses at boot.
+//! `SeaOrmScheduleModule` binds — what an outage or a lost answer costs it,
+//! and what the binding refuses at boot.
 //!
 //! Every app here is the documented wiring — `ScheduleModule`,
 //! `SeaOrmScheduleModule` and a `#[scheduled]` host — booted headless, with
@@ -11,15 +12,20 @@
 //! that occurrence, as the port documents.
 
 use std::collections::BTreeSet;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use nest_rs_core::{App, BudgetPastNetError, injectable, module};
 use nest_rs_schedule::{ScheduleModule, Scheduler, scheduled};
-use nest_rs_seaorm::SeaOrmScheduleModule;
+use nest_rs_seaorm::{SeaOrmConfig, SeaOrmScheduleModule};
 use nest_rs_testing::{
     CapturedEvent, EphemeralDatabase, HeadlessApp, LogCapture, TestAppBuilder, TransportHandle,
 };
+use sea_orm::sqlx::postgres::PgConnectOptions;
 use sea_orm::{ConnectionTrait, DatabaseConnection, DbBackend, Statement};
+use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
+use tokio::net::{TcpListener, TcpStream};
+use tokio::sync::watch;
 
 use super::ClaimsMigrator;
 use crate::harness::NoMigrations;
@@ -361,5 +367,326 @@ async fn a_pool_budget_at_the_schedulers_net_fails_the_boot() {
             "the scheduler",
             nest_rs_schedule::LOCK_TIMEOUT
         )
+    );
+}
+
+// --- an outage and a lost answer ------------------------------------------------
+
+/// What a double in front of Postgres does with what it relays.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Relay {
+    /// Every byte, both ways, as it comes.
+    Through,
+    /// Nothing: every connection is cut and every new one refused — Postgres gone.
+    Severed,
+    /// What the pool sends reaches Postgres, which runs it; what Postgres
+    /// answers is held until the relay goes through again, in order — a
+    /// statement that ran while its answer was lost to its caller.
+    Holding,
+}
+
+/// A TCP double between a replica's pool and the suite's Postgres, on a name
+/// the server's certificate carries, relaying what [`Relay`] says. It reads
+/// no protocol and ends no TLS: what it cuts or holds back is whatever bytes
+/// came, so the suite's Postgres runs it over TLS in CI and in plaintext on a
+/// workstation alike.
+struct PostgresDouble {
+    port: u16,
+    relay: watch::Sender<Relay>,
+}
+
+impl PostgresDouble {
+    async fn start(database: &EphemeralDatabase) -> Self {
+        let server: PgConnectOptions = database.url().parse().expect("the suite's Postgres URL");
+        let server = format!("{}:{}", server.get_host(), server.get_port());
+        // Where `localhost` resolves first, which a client dials first: one
+        // refused there waits out the OS's retries before trying the next.
+        let first = tokio::net::lookup_host("localhost:0")
+            .await
+            .expect("`localhost` resolves")
+            .next()
+            .expect("to an address");
+        let listener = TcpListener::bind(first).await.expect("a free port");
+        let port = listener.local_addr().expect("its port").port();
+        let relay = watch::channel(Relay::Through).0;
+        let watching = relay.subscribe();
+        tokio::spawn(async move {
+            while let Ok((client, _)) = listener.accept().await {
+                if *watching.borrow() == Relay::Severed {
+                    drop(client);
+                    continue;
+                }
+                let Ok(server) = TcpStream::connect(&server).await else {
+                    continue;
+                };
+                tokio::spawn(relaying(client, server, watching.clone()));
+            }
+        });
+        Self { port, relay }
+    }
+
+    /// `database`'s URL, at the double's port.
+    fn url(&self, database: &EphemeralDatabase) -> String {
+        nest_rs_testing::url_at(database.url(), format!("localhost:{}", self.port))
+    }
+
+    fn set(&self, relay: Relay) {
+        self.relay.send_replace(relay);
+    }
+}
+
+async fn relaying(client: TcpStream, server: TcpStream, relay: watch::Receiver<Relay>) {
+    let (mut asked, mut answering) = client.into_split();
+    let (mut answered, mut asking) = server.into_split();
+    let asks = async {
+        let mut bytes = [0_u8; 8192];
+        while let Ok(read @ 1..) = asked.read(&mut bytes).await {
+            if asking.write_all(&bytes[..read]).await.is_err() {
+                return;
+            }
+        }
+    };
+    let mut released = relay.clone();
+    let answers = async {
+        let mut bytes = [0_u8; 8192];
+        while let Ok(read @ 1..) = answered.read(&mut bytes).await {
+            if released
+                .wait_for(|relay| *relay == Relay::Through)
+                .await
+                .is_err()
+                || answering.write_all(&bytes[..read]).await.is_err()
+            {
+                return;
+            }
+        }
+    };
+    let mut cut = relay;
+    tokio::select! {
+        () = asks => {}
+        () = answers => {}
+        _ = cut.wait_for(|relay| *relay == Relay::Severed) => {}
+    }
+}
+
+/// A replica of `M` whose pool reaches `database` through `double`, waiting a
+/// second at most for a connection and Postgres a second for a statement — so a
+/// claim Postgres cannot answer is skipped within two.
+async fn replica_through<M: nest_rs_core::Module + 'static>(
+    double: &PostgresDouble,
+    database: &EphemeralDatabase,
+) -> TransportHandle {
+    replica(
+        HeadlessApp::builder()
+            .provide(SeaOrmConfig {
+                url: double.url(database).into(),
+                connect_timeout: Duration::from_secs(1),
+                statement_timeout: Duration::from_secs(1),
+                ..SeaOrmConfig::default()
+            })
+            .module::<M>(),
+    )
+    .await
+}
+
+/// A replica of `M` on a pool of one connection reaching `database` through
+/// `double`, lent without a ping first — so the statement it sends next is the
+/// lock's own, and an answer held is a claim's — waiting a second at most for
+/// the connection and Postgres a second for a statement.
+async fn replica_pinged_never<M: nest_rs_core::Module + 'static>(
+    double: &PostgresDouble,
+    database: &EphemeralDatabase,
+) -> TransportHandle {
+    let mut options = crate::harness::options(double.url(database));
+    options
+        .max_connections(1)
+        .test_before_acquire(false)
+        .connect_timeout(Duration::from_secs(1))
+        .statement_timeout(Duration::from_secs(1));
+    let pool = sea_orm::Database::connect(options)
+        .await
+        .expect("the pool opens through the double");
+    replica(HeadlessApp::builder().provide(pool).module::<M>()).await
+}
+
+/// The skips `host` filed for a claim its lock could not answer.
+fn unanswered(logs: &LogCapture, host: &str) -> Vec<CapturedEvent> {
+    logs.find(
+        nest_rs_schedule::TARGET,
+        "occurrence skipped: its lock could not be claimed",
+    )
+    .into_iter()
+    .filter(|event| filed_by(event, &[host]))
+    .collect()
+}
+
+/// The occurrences `host`'s job fired, read off its tick lines.
+fn fired(logs: &LogCapture, host: &str) -> BTreeSet<u64> {
+    logs.find(
+        nest_rs_core::operation_log::TARGET,
+        nest_rs_schedule::unit::TICK.name(),
+    )
+    .iter()
+    .filter(|line| filed_by(line, &[host]))
+    .filter_map(occurrence_of)
+    .collect()
+}
+
+static OUTAGE_RUNS: AtomicUsize = AtomicUsize::new(0);
+
+#[injectable]
+#[derive(Default)]
+struct OutageTasks;
+
+#[scheduled]
+impl OutageTasks {
+    #[every("250ms", replicas = "one")]
+    async fn sweep(&self) -> anyhow::Result<()> {
+        OUTAGE_RUNS.fetch_add(1, Ordering::SeqCst);
+        Ok(())
+    }
+}
+
+#[module(
+    imports = [ScheduleModule, SeaOrmScheduleModule],
+    providers = [OutageTasks],
+)]
+struct OutageModule;
+
+/// Postgres going away while the schedule runs: no occurrence fires while its
+/// claim cannot be made — firing unclaimed would fire it on every replica —
+/// each one skipped is said at `warn` with the job, the occurrence and why,
+/// and once Postgres answers again the schedule claims and fires without a
+/// restart.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_postgres_outage_skips_occurrences_aloud_and_the_schedule_recovers() {
+    let logs = LogCapture::install_global();
+    let database = EphemeralDatabase::create::<ClaimsMigrator>()
+        .await
+        .expect("a database holding the claims table");
+    let double = PostgresDouble::start(&database).await;
+    let scheduler = replica_through::<OutageModule>(&double, &database).await;
+    nest_rs_testing::wait_until(WITHIN, || OUTAGE_RUNS.load(Ordering::SeqCst) >= 1).await;
+    assert!(
+        OUTAGE_RUNS.load(Ordering::SeqCst) >= 1,
+        "the job fires through the double before the outage"
+    );
+
+    double.set(Relay::Severed);
+    nest_rs_testing::wait_until(WITHIN, || !unanswered(&logs, "OutageTasks").is_empty()).await;
+    let first_skips = unanswered(&logs, "OutageTasks").len();
+    assert!(first_skips >= 1, "an occurrence lost to the outage is said");
+    let runs_in_outage = OUTAGE_RUNS.load(Ordering::SeqCst);
+    nest_rs_testing::wait_until(WITHIN, || {
+        unanswered(&logs, "OutageTasks").len() >= first_skips + 2
+    })
+    .await;
+    assert!(
+        unanswered(&logs, "OutageTasks").len() >= first_skips + 2,
+        "every occurrence of the outage is skipped aloud, not only the first"
+    );
+    assert_eq!(
+        OUTAGE_RUNS.load(Ordering::SeqCst),
+        runs_in_outage,
+        "no occurrence fires while its claim cannot be made"
+    );
+
+    double.set(Relay::Through);
+    nest_rs_testing::wait_until(WITHIN, || {
+        OUTAGE_RUNS.load(Ordering::SeqCst) > runs_in_outage
+    })
+    .await;
+    assert!(
+        OUTAGE_RUNS.load(Ordering::SeqCst) > runs_in_outage,
+        "the schedule fires again once Postgres answers, within {WITHIN:?}"
+    );
+    scheduler.shutdown().await.expect("clean shutdown");
+
+    let skip = unanswered(&logs, "OutageTasks").remove(0);
+    assert_eq!(skip.level, "warn");
+    assert_eq!(skip.field("method").as_deref(), Some("sweep"));
+    assert!(
+        occurrence_of(&skip).is_some_and(|ms| ms % 250 == 0),
+        "names the occurrence it skipped: {skip:?}"
+    );
+    assert!(
+        skip.field("error").is_some_and(|error| !error.is_empty()),
+        "names why Postgres could not answer: {skip:?}"
+    );
+}
+
+static STALLED_RUNS: AtomicUsize = AtomicUsize::new(0);
+
+#[injectable]
+#[derive(Default)]
+struct StalledTasks;
+
+#[scheduled]
+impl StalledTasks {
+    #[every("250ms", replicas = "one")]
+    async fn sweep(&self) -> anyhow::Result<()> {
+        STALLED_RUNS.fetch_add(1, Ordering::SeqCst);
+        Ok(())
+    }
+}
+
+#[module(
+    imports = [ScheduleModule, SeaOrmScheduleModule],
+    providers = [StalledTasks],
+)]
+struct StalledModule;
+
+/// A claim Postgres ran but whose answer never reached the scheduler — held
+/// past the pool's budgets — skips its occurrence, which nobody fires, and
+/// costs nothing more: the lock gives the answer up within those budgets, not
+/// the scheduler's fifty-second net, so once Postgres answers again the next
+/// occurrence is claimed and fired on time.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_claim_whose_answer_is_lost_costs_that_occurrence_alone() {
+    let logs = LogCapture::install_global();
+    let database = EphemeralDatabase::create::<ClaimsMigrator>()
+        .await
+        .expect("a database holding the claims table");
+    let db = database.connection();
+    let double = PostgresDouble::start(&database).await;
+    let scheduler = replica_pinged_never::<StalledModule>(&double, &database).await;
+    nest_rs_testing::wait_until(WITHIN, || STALLED_RUNS.load(Ordering::SeqCst) >= 2).await;
+    assert!(
+        STALLED_RUNS.load(Ordering::SeqCst) >= 2,
+        "the job fires through the double"
+    );
+
+    double.set(Relay::Holding);
+    nest_rs_testing::wait_until(WITHIN, || !unanswered(&logs, "StalledTasks").is_empty()).await;
+    double.set(Relay::Through);
+    let runs_at_resume = STALLED_RUNS.load(Ordering::SeqCst);
+    nest_rs_testing::wait_until(WITHIN, || {
+        STALLED_RUNS.load(Ordering::SeqCst) > runs_at_resume
+    })
+    .await;
+    assert!(
+        STALLED_RUNS.load(Ordering::SeqCst) > runs_at_resume,
+        "the schedule fires again once Postgres answers, within {WITHIN:?}"
+    );
+    scheduler.shutdown().await.expect("clean shutdown");
+
+    let lost = unanswered(&logs, "StalledTasks")
+        .first()
+        .and_then(occurrence_of)
+        .expect("a claim whose answer was held past the budgets is skipped aloud");
+    let ran: bool = db
+        .query_one_raw(Statement::from_sql_and_values(
+            DbBackend::Postgres,
+            "SELECT EXISTS (SELECT 1 FROM nestrs_schedule_claims WHERE token = $1) AS ran",
+            [format!("{}:{lost}", job("StalledTasks:sweep")).into()],
+        ))
+        .await
+        .expect("read the claim")
+        .expect("one row")
+        .try_get("", "ran")
+        .expect("a boolean");
+    assert!(ran, "Postgres ran the claim whose answer was lost");
+    assert!(
+        !fired(&logs, "StalledTasks").contains(&lost),
+        "and nobody fired that occurrence — at most once"
     );
 }

@@ -173,8 +173,13 @@ replica — the thing the declaration exists to prevent. So:
 The Postgres lock fails the same way: a claim Postgres refuses, or one the pool
 cannot run within its budgets — `<PREFIX>_SEAORM__CONNECT_TIMEOUT_SECS` to
 acquire a connection, `<PREFIX>_SEAORM__STATEMENT_TIMEOUT_SECS` to run the
-statement — is skipped with the same `warn`, its `error` naming the SQLSTATE,
-and the boot refuses either budget at fifty seconds or more.
+statement — is skipped with the same `warn`, its `error` naming the SQLSTATE or
+the budget, and the boot refuses either budget at fifty seconds or more. The
+lock gives up an answer past the two budgets together, not only when Postgres
+cancels the statement: a claim Postgres ran whose answer was lost on the way
+back costs that occurrence, which nobody fires, and nothing more. Every
+occurrence of an outage is said, and once Postgres answers again the next one
+is claimed and fired, with no restart.
 
 Work that must not be lost belongs in a [queue](/queue/) job the tick pushes —
 a queue delivers at least once, with retries — and the tick itself stays the

@@ -1630,16 +1630,16 @@ fn never_runs(_payload: &serde_json::Value, _context: HandlerContext) -> Handled
     Box::pin(async { Ok(()) })
 }
 
-static NEVER_RUNS: nest_rs_core::Handler =
-    nest_rs_core::__private::declare_handler(nest_rs_core::__private::HandlerDeclaration {
+static NEVER_RUNS: nest_rs_core::Handler = nest_rs_core::__private::declare_handler::<ThrottledHost>(
+    nest_rs_core::__private::HandlerDeclaration {
         unit: nest_rs_queue::unit::JOB,
-        host: TypeId::of::<ThrottledHost>(),
         host_name: "ThrottledHost",
         method: "run",
         address: "throttled",
         posture: nest_rs_core::Posture::System,
         meta: nest_rs_core::__private::MetaLevels::default,
-    });
+    },
+);
 
 /// The site every hand-built entry below declares: discovery reads none of it.
 static HAND_BUILT: nest_rs_core::__private::Site = nest_rs_core::__private::declare_site(

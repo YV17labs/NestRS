@@ -430,7 +430,7 @@ fn piped_args(sig: &Signature) -> Vec<PipedArg> {
         .collect()
 }
 
-/// Each decoded argument `args` binds, held to the rules its type declares
+/// Each decoded argument `args` binds, held to the rules of every value it carries
 /// and refused as a field error: every typed argument but a borrow (the
 /// `Context`, a provider) and the names `skip`. On the wrapper's signature a
 /// pipe's argument is still its wire value.

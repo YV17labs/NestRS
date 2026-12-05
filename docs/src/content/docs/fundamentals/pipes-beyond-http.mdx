@@ -14,8 +14,9 @@ does the stripping and the call; on MCP the carrier goes **inside**
 `Parameters<…>`, since that is what the protocol deserializes an operation's
 arguments into.
 
-An argument whose type declares rules needs no carrier: the edge holds what it
-decoded to them, a pipe's input included, before the pipe runs. Both run in
+Validation needs no carrier: the edge validates what it decoded, down to every
+value inside it, a pipe's input included, before the pipe runs
+([validation](/fundamentals/pipes/#validation-at-the-edge)). Both run in
 the unit's tail, after its guards and its class gate, so a caller the site
 refuses never pays for validation and never learns what a valid input looks
 like.

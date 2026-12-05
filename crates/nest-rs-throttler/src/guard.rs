@@ -1,18 +1,20 @@
 //! [`ThrottlerGuard`] — rate-limiting guard.
 
-use std::borrow::Cow;
 use std::fmt::{self, Write as _};
 use std::net::{IpAddr, Ipv6Addr};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
-use nest_rs_core::__private::{retry_after_secs, shorten};
+use anyhow::Context as _;
+use nest_rs_core::__private::{host_type_name, retry_after_secs, shorten};
 use nest_rs_core::{
-    Edge, Layer, Unanswered, UnitContext, UnitView, async_trait, injectable, within,
+    Edge, Handler, Layer, ServedAddress, Unanswered, UnitContext, UnitView, async_trait,
+    injectable, within,
 };
 use nest_rs_guards::{Denial, Guard, GuardFor};
-use nest_rs_http::{ClientOrigin, HttpView};
+use nest_rs_http::__private::answers_every_method;
+use nest_rs_http::{ClientOrigin, HttpView, Method};
 
 use crate::error::UncountedError;
 use crate::pseudonym::PseudonymStore;
@@ -29,26 +31,57 @@ mod transport {
     pub(super) const UNIT: &str = "unit";
 }
 
-/// U+001F (unit separator) joins the parts of a bucket key: it appears in none
-/// of them, so a composite key never collides across the join.
+/// U+001F (unit separator) joins the parts of a bucket key. No part a
+/// declaration writes holds it, and the caller, the one part a client names,
+/// comes last: no caller reads as another unit's.
 const KEY_SEPARATOR: char = '\u{1f}';
+
+/// Room for a unit's key without growing: its host is a type's path.
+const KEY_CAPACITY: usize = 192;
 
 /// The sentence a throttled caller reads, whichever edge refused it.
 const RATE_LIMITED_MESSAGE: &str = "Too Many Requests";
 
-/// The key `parts` address, joined by [`KEY_SEPARATOR`].
-fn bucket_key(parts: &[&dyn fmt::Display]) -> String {
-    let mut key = String::new();
-    for (index, part) in parts.iter().enumerate() {
-        if index > 0 {
-            key.push(KEY_SEPARATOR);
-        }
-        #[expect(
-            clippy::let_underscore_must_use,
-            reason = "fmt::Write for String never fails"
-        )]
-        let _ = write!(key, "{part}");
+/// The key of the bucket counting `caller` at the unit `handler` declares on
+/// `edge`: the unit as its `mounted` line names it, its host by its type —
+/// `host`, `method`, then the coordinates `served` states but `kind`, or the
+/// address the site declares where its view states none — then the caller.
+fn bucket_key(
+    edge: &str,
+    handler: &Handler,
+    served: Option<ServedAddress<'_>>,
+    caller: &Caller<'_>,
+) -> String {
+    let declared = served.is_none().then(|| handler.address());
+    let served = served.unwrap_or_default();
+    // Each coordinate a site declares; one `ServedAddress` gains is added here, or two units
+    // share a bucket. The host is its type, never the ident a line says: a feature's host and
+    // an app's share one. Never `kind`: a field's operation type is the caller's document's.
+    let unit = [
+        Some(edge),
+        Some(host_type_name(handler)),
+        Some(handler.method()),
+        served.verb,
+        served.path,
+        served.field,
+        served.event,
+        served.tool,
+        served.prompt,
+        served.resource,
+        declared,
+    ];
+    let mut key = String::with_capacity(KEY_CAPACITY);
+    for part in unit {
+        key.push_str(part.unwrap_or_default());
+        key.push(KEY_SEPARATOR);
     }
+    key.push_str(caller.kind());
+    key.push(KEY_SEPARATOR);
+    #[expect(
+        clippy::let_underscore_must_use,
+        reason = "fmt::Write for String never fails"
+    )]
+    let _ = write!(key, "{caller}");
     key
 }
 
@@ -70,11 +103,33 @@ mod reason {
 /// `429` + `Retry-After` on HTTP, the edge's own error frame elsewhere.
 ///
 /// **All four request-carrying edges**, through one guard contract and no
-/// edge feature. The bucket is the unit the edge *addresses*, joined with the
-/// caller that edge can see: the matched route pattern and the client's network
-/// on HTTP — its address in IPv4, its `/64` in IPv6 — the field name on
-/// GraphQL, the operation on MCP (a resource by its template), the event and
-/// the connection on WS.
+/// edge feature. The bucket is the unit the edge *addresses*, as its `mounted`
+/// line names it — its host and method, then the edge's coordinates — but the
+/// operation type, which the line says and the key leaves out; joined with the
+/// caller that edge can see. The unit
+/// is a site, its host counted by its Rust type and its method, so two hosts
+/// sharing a name in two modules keep their own budgets on every edge.
+///
+/// - **HTTP**: a route by its verb and its template, a `HEAD` its `GET` serves
+///   counted as that `GET`; an entry answering every method is one bucket
+///   whatever the method, as a self-mount is. The caller is the client's
+///   network: its address in IPv4, its `/64` in IPv6.
+/// - **GraphQL**: the field, by the resolver method serving it: one bucket for
+///   one caller whatever operation type resolves it. The caller is the actor.
+/// - **MCP**: the endpoint's path, then the tool, the prompt or the resource by
+///   its template. The caller is the actor.
+/// - **WS**: the gateway's path and the event. The caller is the connection,
+///   under this boot's id, so no replica and no restart shares its bucket, nor
+///   does a connection opened once another closed, its registry handing a number
+///   out once. A reconnect is a new connection and a new bucket, so the limit
+///   bounds one socket: what meters the upgrade is on
+///   [Rate-limit buckets](https://nestrs.dev/rate-limiting/buckets/). The guard
+///   draws that id from the system's random source, and a source giving no
+///   bytes fails the boot.
+///
+/// An in-band unit with no connection and no actor counts in its unit's one
+/// anonymous bucket, which no actor shares:
+/// [Rate-limit buckets](https://nestrs.dev/rate-limiting/buckets/).
 ///
 /// A site's `#[meta(Throttle::...)]` overrides the module default on every
 /// edge; a site that pins none counts against
@@ -98,9 +153,32 @@ pub struct ThrottlerGuard {
     throttler: Arc<CountingStore>,
 }
 
-/// The store a guard counts in: the bound store itself when its counters stay
-/// in this process, behind its pseudonyms otherwise ([`PseudonymStore::wrap`]).
-pub(crate) struct CountingStore(Arc<dyn ThrottlerStore>);
+/// What a guard counts with, built by [`ThrottlerGuard::new`] alone.
+pub(crate) struct CountingStore {
+    /// The bound store itself when its counters stay in this process, behind its
+    /// pseudonyms otherwise ([`PseudonymStore::wrap`]).
+    store: Arc<dyn ThrottlerStore>,
+    /// 128 random bits minted with the guard, in hex. A connection's number is its
+    /// registry's, given once, and means nothing outside this process, so a
+    /// connection's bucket carries both.
+    boot: String,
+}
+
+/// How many random bytes tell one boot from another.
+const BOOT_ID_BYTES: usize = 16;
+
+/// A boot's id: [`BOOT_ID_BYTES`] from `fill`, the system's random source, in lowercase hex.
+fn boot_id(
+    fill: impl FnOnce(&mut [u8]) -> Result<(), aws_lc_rs::error::Unspecified>,
+) -> anyhow::Result<String> {
+    let mut bytes = [0; BOOT_ID_BYTES];
+    fill(&mut bytes).context(
+        "the system's random source gave no bytes, so `ThrottlerGuard` cannot tell this boot's \
+         connections from another's: a connection's number is unique in its process alone",
+    )?;
+    let mut out = [0; BOOT_ID_BYTES * 2];
+    Ok(nest_rs_core::__private::hex(&bytes, &mut out).to_owned())
+}
 
 impl ThrottlerGuard {
     /// Build the guard over a store, with the default limit for routes that pin
@@ -113,16 +191,19 @@ impl ThrottlerGuard {
     ) -> anyhow::Result<Self> {
         Ok(Self {
             default: Arc::new(default),
-            throttler: Arc::new(CountingStore(PseudonymStore::wrap(
-                throttler,
-                pseudonym_key,
-            )?)),
+            throttler: Arc::new(CountingStore {
+                store: PseudonymStore::wrap(throttler, pseudonym_key)?,
+                boot: boot_id(aws_lc_rs::rand::fill)?,
+            }),
         })
     }
 
     /// Count one hit for `key` under `limit` on the edge `transport` names,
     /// waiting on the store no longer than [`HIT_TIMEOUT`]: the store's
     /// decision, or the refusal of a hit it could not count.
+    ///
+    /// A connection's hit goes to the store's entry for connections, every other
+    /// caller's to `hit`.
     ///
     /// The one place a store's failure is decided, fail closed: an `Err`, a
     /// store silent past the bound and one that panics are each refused for
@@ -135,37 +216,46 @@ impl ThrottlerGuard {
         transport: &'static str,
         key: &str,
         limit: Throttle,
+        caller: &Caller<'_>,
     ) -> Result<Decision, Denial> {
-        let store = &*self.throttler.0;
+        let store = &*self.throttler.store;
         let name = ThrottlerStore::name(store);
-        let (reason, uncounted) =
-            match within(HIT_TIMEOUT, async { store.hit(key, limit).await }).await {
-                Ok(Ok(decision)) => return Ok(decision),
-                Ok(Err(error)) => (
-                    reason::STORE_FAILED,
-                    UncountedError::Failed { store: name, error },
-                ),
-                Err(Unanswered::Panicked(payload)) => {
-                    nest_rs_core::contained_panic!(
-                        target: crate::TARGET,
-                        payload.as_ref(),
-                        "throttler store panicked; denying (fail-closed)",
-                        transport,
-                        store = shorten(name),
-                    );
-                    (
-                        reason::STORE_PANICKED,
-                        UncountedError::Panicked { store: name },
-                    )
-                }
-                Err(_) => (
-                    reason::STORE_TIMEOUT,
-                    UncountedError::Silent {
-                        store: name,
-                        waited_ms: u64::try_from(HIT_TIMEOUT.as_millis()).unwrap_or(u64::MAX),
-                    },
-                ),
-            };
+        let apart = caller.is_connection();
+        let (reason, uncounted) = match within(HIT_TIMEOUT, async {
+            if apart {
+                store.__hit_for_connection(key, limit).await
+            } else {
+                store.hit(key, limit).await
+            }
+        })
+        .await
+        {
+            Ok(Ok(decision)) => return Ok(decision),
+            Ok(Err(error)) => (
+                reason::STORE_FAILED,
+                UncountedError::Failed { store: name, error },
+            ),
+            Err(Unanswered::Panicked(payload)) => {
+                nest_rs_core::contained_panic!(
+                    target: crate::TARGET,
+                    payload.as_ref(),
+                    "throttler store panicked; denying (fail-closed)",
+                    transport,
+                    store = shorten(name),
+                );
+                (
+                    reason::STORE_PANICKED,
+                    UncountedError::Panicked { store: name },
+                )
+            }
+            Err(_) => (
+                reason::STORE_TIMEOUT,
+                UncountedError::Silent {
+                    store: name,
+                    waited_ms: u64::try_from(HIT_TIMEOUT.as_millis()).unwrap_or(u64::MAX),
+                },
+            ),
+        };
         Err(rate_limited(limit.window(), reason).with_source(uncounted))
     }
 }
@@ -179,16 +269,17 @@ impl Guard for ThrottlerGuard {
             .copied()
             .unwrap_or(*self.default);
 
+        let handler = cx.handler();
         let view = HttpView::of(cx)?;
-        // Per route: keyed on the IP alone, a lenient route would drain a strict
-        // route's budget.
-        let ip = ClientId::from(ClientOrigin::of(view.request()));
-        // The declared template, so dynamic segments don't fragment the bucket;
-        // a request the router matched nothing for falls back to its raw path.
-        let route = view.route().unwrap_or_else(|| view.request().uri().path());
-        let key = bucket_key(&[&transport::HTTP, &route, &ip]);
+        let caller = Caller::Client(ClientId::from(ClientOrigin::of(view.request())));
+        let key = bucket_key(
+            transport::HTTP,
+            handler,
+            Some(served_site(handler, view)),
+            &caller,
+        );
 
-        let decision = self.count(transport::HTTP, &key, limit).await?;
+        let decision = self.count(transport::HTTP, &key, limit, &caller).await?;
         if decision.allowed {
             return Ok(());
         }
@@ -196,9 +287,10 @@ impl Guard for ThrottlerGuard {
     }
 
     /// An in-band edge's unit — a GraphQL field, a WS message, an MCP operation —
-    /// counted once per unit, keyed on the address its site declares (the
-    /// field, the event, the MCP operation) and the caller: the connection on
-    /// an edge that holds one (WS), else the actor
+    /// counted once per unit, keyed on the unit's host, method and served
+    /// coordinates but the operation type, or its declared address where its
+    /// view states none, and on the caller: the connection under this boot's id
+    /// on an edge that holds one (WS), else the actor
     /// ([`current_actor_id`](nest_rs_core::current_actor_id)), else one shared
     /// anonymous bucket, reported once per process. The same guard in the
     /// app's `GlobalGuards` meters the request that carried the unit per client
@@ -210,14 +302,17 @@ impl Guard for ThrottlerGuard {
             .copied()
             .unwrap_or(*self.default);
         let edge = cx.edge().map_or(transport::UNIT, Edge::as_str);
-        let address = cx.handler().address();
-        let connection = cx.peer().and_then(|peer| peer.connection);
-        let key = match connection {
-            Some(connection) => bucket_key(&[&edge, &address, &connection]),
-            None => bucket_key(&[&edge, &address, &caller_bucket(cx.edge())]),
+        let handler = cx.handler();
+        let caller = match cx.peer().and_then(|peer| peer.connection) {
+            Some(number) => Caller::Connection {
+                boot: &self.throttler.boot,
+                number,
+            },
+            None => unconnected_caller(cx.edge()),
         };
+        let key = bucket_key(edge, handler, cx.served_address(), &caller);
 
-        let decision = self.count(edge, &key, limit).await?;
+        let decision = self.count(edge, &key, limit, &caller).await?;
         if decision.allowed {
             return Ok(());
         }
@@ -237,12 +332,77 @@ impl Guard for ThrottlerGuard {
     }
 }
 
+/// Where the request `view` holds is served: a route by its verb and the template it matched; an endpoint, and an entry answering every method
+/// (`route_any`), by the template alone, being one site whatever the method. A `HEAD` the router
+/// handed a route's `GET` (RFC 9110 §9.3.2) is that `GET`'s; a request no route matched states no
+/// path, so what a client wrote keys nothing.
+fn served_site<'v>(handler: &Handler, view: &'v HttpView) -> ServedAddress<'v> {
+    let mut site = view.served_address().unwrap_or_default();
+    site.verb = if handler.method().is_empty() || answers_every_method(view.request()) {
+        None
+    } else if site.verb == Some("HEAD") && *view.request().method() == Method::GET {
+        Some("GET")
+    } else {
+        site.verb
+    };
+    site
+}
+
 /// `ThrottlerGuard` checks every unit: an HTTP request through
-/// [`check_http`](Guard::check_http), keyed on its route, and a unit of any
-/// other edge through [`check`](Guard::check), keyed on its address — so a
+/// [`check_http`](Guard::check_http) and a unit of any other edge through
+/// [`check`](Guard::check), both keying the unit alike — so a
 /// `#[controller]`, a `#[gateway]`, a `#[resolver]`, an `#[mcp]` host or any
 /// of their operations may bind it.
 impl<V: UnitView> GuardFor<V> for ThrottlerGuard {}
+
+/// Who a bucket counts, the two trailing parts of its key: the kind, then the
+/// identity, so an identity of one kind never reads as another's.
+enum Caller<'a> {
+    /// An HTTP request's client, by its network.
+    Client(ClientId),
+    /// The connection the unit arrived on, under the boot that numbered it: the
+    /// unit's own coordinates tell its registry.
+    Connection {
+        /// The boot that numbered it.
+        boot: &'a str,
+        number: u64,
+    },
+    /// The authenticated principal.
+    Actor(String),
+    /// Neither: every such caller shares the unit's bucket.
+    Anonymous,
+}
+
+impl Caller<'_> {
+    fn kind(&self) -> &'static str {
+        match self {
+            Self::Client(_) => "client",
+            Self::Connection { .. } => "connection",
+            Self::Actor(_) => "actor",
+            Self::Anonymous => "anonymous",
+        }
+    }
+
+    /// Whether the caller is a connection, which a client makes more of at will by
+    /// reconnecting: a store bounding its table counts it apart.
+    fn is_connection(&self) -> bool {
+        match self {
+            Self::Connection { .. } => true,
+            Self::Client(_) | Self::Actor(_) | Self::Anonymous => false,
+        }
+    }
+}
+
+impl fmt::Display for Caller<'_> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Client(client) => client.fmt(f),
+            Self::Connection { boot, number } => write!(f, "{boot}-{number}"),
+            Self::Actor(actor) => f.write_str(actor),
+            Self::Anonymous => Ok(()),
+        }
+    }
+}
 
 /// The identity a rate-limit bucket is keyed on.
 enum ClientId {
@@ -310,11 +470,11 @@ impl From<ClientOrigin> for ClientId {
     }
 }
 
-/// The caller half of an in-band bucket key with no connection to key on: the
+/// The caller of an in-band unit with no connection to key on: the
 /// authenticated principal, or a reported shared bucket when there is none.
-fn caller_bucket(edge: Option<Edge>) -> Cow<'static, str> {
+fn unconnected_caller(edge: Option<Edge>) -> Caller<'static> {
     if let Some(actor) = nest_rs_core::current_actor_id() {
-        return Cow::Owned(actor);
+        return Caller::Actor(actor);
     }
     static GRAPHQL: AtomicBool = AtomicBool::new(false);
     static MCP: AtomicBool = AtomicBool::new(false);
@@ -341,12 +501,8 @@ fn caller_bucket(edge: Option<Edge>) -> Cow<'static, str> {
              shares one bucket per address",
         ),
     }
-    Cow::Borrowed(ANONYMOUS_CALLER)
+    Caller::Anonymous
 }
-
-/// What an unauthenticated caller is keyed as; never `""`, which an actor could
-/// be named.
-const ANONYMOUS_CALLER: &str = "<anonymous>";
 
 /// Report a keying degradation **once per process**, at `warn`.
 ///
@@ -368,7 +524,7 @@ mod tests {
     use std::net::{IpAddr, SocketAddr};
 
     use nest_rs_core::__private::{HandlerDeclaration, MetaLevels, declare_handler};
-    use nest_rs_core::{Handler, Peer};
+    use nest_rs_core::Peer;
     use nest_rs_http::__private::check_request;
     use nest_rs_http::Request;
 
@@ -394,9 +550,8 @@ mod tests {
 
     struct Routes;
 
-    static LOGIN: Handler = declare_handler(HandlerDeclaration {
+    static LOGIN: Handler = declare_handler::<Routes>(HandlerDeclaration {
         unit: nest_rs_http::unit::REQUEST,
-        host: std::any::TypeId::of::<Routes>(),
         host_name: "Routes",
         method: "login",
         address: "/login",
@@ -434,9 +589,8 @@ mod tests {
 
     /// A unit named `tick` on the edge `unit` belongs to.
     const fn tick(unit: nest_rs_core::operation_log::Unit) -> Handler {
-        declare_handler(HandlerDeclaration {
+        declare_handler::<Routes>(HandlerDeclaration {
             unit,
-            host: std::any::TypeId::of::<Routes>(),
             host_name: "Routes",
             method: "tick",
             address: "tick",
@@ -449,47 +603,589 @@ mod tests {
     static TOOL: Handler = tick(nest_rs_mcp::unit::OPERATION);
     static MESSAGE: Handler = tick(nest_rs_ws::unit::MESSAGE);
 
-    struct Unit;
+    struct Fields;
 
-    impl nest_rs_core::UnitView for Unit {}
+    /// A `#[field_resolver]` named `tick`, on another host than the root field.
+    static NESTED: Handler = declare_handler::<Fields>(HandlerDeclaration {
+        unit: nest_rs_graphql::unit::FIELD,
+        host_name: "Fields",
+        method: "tick",
+        address: "tick",
+        posture: nest_rs_core::Posture::Public,
+        meta: MetaLevels::default,
+    });
 
-    /// `guard`'s entry on the unit `site` declares, from `peer`.
-    async fn check_unit(guard: &ThrottlerGuard, site: &'static Handler, peer: Option<Peer>) {
-        let mut view = Unit;
+    /// A `#[mutation]` served as `tick` too, by another method of the root field's host.
+    static MUTATION: Handler = declare_handler::<Routes>(HandlerDeclaration {
+        unit: nest_rs_graphql::unit::FIELD,
+        host_name: "Routes",
+        method: "tick_once",
+        address: "tick",
+        posture: nest_rs_core::Posture::Public,
+        meta: MetaLevels::default,
+    });
+
+    /// A feature's host and an app's, which the naming law gives one ident.
+    mod feature {
+        pub(super) struct Posts;
+    }
+
+    mod app {
+        pub(super) struct Posts;
+    }
+
+    /// The root field `post`, from the method `post` of the feature's `Posts`.
+    static FEATURE_POST: Handler = declare_handler::<feature::Posts>(HandlerDeclaration {
+        unit: nest_rs_graphql::unit::FIELD,
+        host_name: "Posts",
+        method: "post",
+        address: "post",
+        posture: nest_rs_core::Posture::Public,
+        meta: MetaLevels::default,
+    });
+
+    /// The root field `post` of another root, from the method `post` of the app's `Posts`.
+    static APP_POST: Handler = declare_handler::<app::Posts>(HandlerDeclaration {
+        unit: nest_rs_graphql::unit::FIELD,
+        host_name: "Posts",
+        method: "post",
+        address: "post",
+        posture: nest_rs_core::Posture::Public,
+        meta: MetaLevels::default,
+    });
+
+    /// A self-mount at `/files`, which dispatches to no Rust method.
+    static MOUNT: Handler = declare_handler::<Routes>(HandlerDeclaration {
+        unit: nest_rs_http::unit::REQUEST,
+        host_name: "Routes",
+        method: "",
+        address: "/files",
+        posture: nest_rs_core::Posture::Public,
+        meta: MetaLevels::default,
+    });
+
+    /// A view stating the served address it holds, or none.
+    struct At(Option<ServedAddress<'static>>);
+
+    impl nest_rs_core::UnitView for At {
+        fn served_address(&self) -> Option<ServedAddress<'_>> {
+            self.0
+        }
+    }
+
+    /// `guard`'s decision on the unit `site` declares, served at `served`, from `peer`.
+    async fn unit_checked(
+        guard: &ThrottlerGuard,
+        site: &'static Handler,
+        served: Option<ServedAddress<'static>>,
+        peer: Option<Peer>,
+    ) -> Result<(), Denial> {
+        let mut view = At(served);
         let mut cx = nest_rs_core::__private::new_unit_context(site, &mut view, peer, None);
-        guard
-            .check(&mut cx)
+        guard.check(&mut cx).await
+    }
+
+    /// `guard`'s entry on the unit `site` declares, served at `served`, from
+    /// `peer`.
+    async fn check_unit(
+        guard: &ThrottlerGuard,
+        site: &'static Handler,
+        served: Option<ServedAddress<'static>>,
+        peer: Option<Peer>,
+    ) {
+        unit_checked(guard, site, served, peer)
             .await
             .unwrap_or_else(|denial| panic!("a hit under the limit is allowed: {denial:?}"));
     }
 
-    /// The keys a store already holds counters under: the edge, the unit's
-    /// address, then the connection, the actor or the anonymous bucket.
-    #[tokio::test]
-    async fn an_in_band_unit_is_keyed_on_its_edge_its_address_and_its_caller() {
+    /// `guard`'s decision on a request to `LOGIN` from `peer`.
+    async fn login_from(guard: &ThrottlerGuard, peer: &str) -> Result<(), Denial> {
+        let mut request = from_peer(peer);
+        check_request(
+            &LOGIN,
+            [("ThrottlerGuard", guard as &dyn Guard)],
+            &mut request,
+        )
+        .await
+    }
+
+    /// `Routes` as a key names it.
+    fn routes() -> &'static str {
+        std::any::type_name::<Routes>()
+    }
+
+    /// A key of `parts`, joined as the guard joins them.
+    fn key(parts: [&str; 13]) -> String {
+        parts.join("\u{1f}")
+    }
+
+    /// A guard over an in-process store recording every key it is handed.
+    fn recorded() -> (Arc<InProcess>, ThrottlerGuard) {
         let store = Arc::new(InProcess::default());
         let guard = ThrottlerGuard::new(store.clone(), DEFAULT_THROTTLE, None)
             .expect("an in-process store needs no pseudonym key");
+        (store, guard)
+    }
 
-        check_unit(&guard, &FIELD, None).await;
-        check_unit(&guard, &TOOL, None).await;
-        check_unit(&guard, &MESSAGE, Some(Peer::new(None, Some(7)))).await;
+    /// Run `unit` as the actor `actor`.
+    async fn as_actor(actor: &str, unit: impl std::future::Future<Output = ()>) {
         let correlation = nest_rs_core::Correlation::minted(None);
         nest_rs_core::with_request_scope(None, correlation, async {
-            nest_rs_core::__private::set_actor_id("ada");
-            check_unit(&guard, &FIELD, None).await;
+            nest_rs_core::__private::set_actor_id(actor);
+            unit.await;
         })
         .await;
+    }
+
+    #[tokio::test]
+    async fn a_unit_is_keyed_as_its_mounted_line_names_it_then_on_its_caller() {
+        let (store, guard) = recorded();
+        let field = Some(ServedAddress::field("query", "tick"));
+
+        check_unit(&guard, &FIELD, field, None).await;
+        check_unit(
+            &guard,
+            &TOOL,
+            Some(ServedAddress::tool("tick").at("/mcp")),
+            None,
+        )
+        .await;
+        check_unit(
+            &guard,
+            &MESSAGE,
+            Some(ServedAddress::event("tick").at("/chat")),
+            Some(Peer::new(None, Some(7))),
+        )
+        .await;
+        as_actor("ada", check_unit(&guard, &FIELD, field, None)).await;
+        check_unit(&guard, &FIELD, None, None).await;
+
+        let mut keys = store.0.lock().clone();
+        let connection = keys.remove(2);
+        assert_eq!(
+            keys,
+            [
+                key([
+                    "graphql",
+                    routes(),
+                    "tick",
+                    "",
+                    "",
+                    "tick",
+                    "",
+                    "",
+                    "",
+                    "",
+                    "",
+                    "anonymous",
+                    ""
+                ]),
+                key([
+                    "mcp",
+                    routes(),
+                    "tick",
+                    "",
+                    "/mcp",
+                    "",
+                    "",
+                    "tick",
+                    "",
+                    "",
+                    "",
+                    "anonymous",
+                    ""
+                ]),
+                key([
+                    "graphql",
+                    routes(),
+                    "tick",
+                    "",
+                    "",
+                    "tick",
+                    "",
+                    "",
+                    "",
+                    "",
+                    "",
+                    "actor",
+                    "ada"
+                ]),
+                key([
+                    "graphql",
+                    routes(),
+                    "tick",
+                    "",
+                    "",
+                    "",
+                    "",
+                    "",
+                    "",
+                    "",
+                    "tick",
+                    "anonymous",
+                    ""
+                ]),
+            ],
+        );
+        let prefix = key([
+            "ws",
+            routes(),
+            "tick",
+            "",
+            "/chat",
+            "",
+            "tick",
+            "",
+            "",
+            "",
+            "",
+            "connection",
+            "",
+        ]);
+        let boot = connection
+            .strip_prefix(&prefix)
+            .and_then(|rest| rest.strip_suffix("-7"))
+            .unwrap_or_else(|| panic!("connection 7 under the guard's boot: {connection:?}"));
+        assert_eq!(boot.len(), 32, "{boot}");
+        assert!(
+            boot.bytes()
+                .all(|digit| digit.is_ascii_digit() || (b'a'..=b'f').contains(&digit)),
+            "lowercase hex: {boot}",
+        );
+    }
+
+    #[tokio::test]
+    async fn a_connection_of_another_boot_is_another_bucket() {
+        let store = Arc::new(InProcess::default());
+        let boot = || {
+            ThrottlerGuard::new(store.clone(), DEFAULT_THROTTLE, None)
+                .expect("an in-process store needs no pseudonym key")
+        };
+        let (one, other) = (boot(), boot());
+        let message = Some(ServedAddress::event("tick").at("/chat"));
+        let seven = Some(Peer::new(None, Some(7)));
+
+        check_unit(&one, &MESSAGE, message, seven).await;
+        check_unit(&one, &MESSAGE, message, seven).await;
+        check_unit(&other, &MESSAGE, message, seven).await;
+
+        let keys = store.0.lock();
+        assert_eq!(keys[0], keys[1], "one connection, one bucket");
+        assert_ne!(
+            keys[0], keys[2],
+            "connection 7 of another boot is another connection"
+        );
+    }
+
+    #[tokio::test]
+    async fn a_connection_keys_its_units_before_the_actor_it_carries() {
+        let (store, guard) = recorded();
+        let message = Some(ServedAddress::event("tick").at("/chat"));
+        let seven = Some(Peer::new(None, Some(7)));
+
+        check_unit(&guard, &MESSAGE, message, seven).await;
+        as_actor("ada", check_unit(&guard, &MESSAGE, message, seven)).await;
+
+        let keys = store.0.lock();
+        assert_eq!(
+            keys[1], keys[0],
+            "an authenticated socket's unit counts in its connection's bucket"
+        );
+        assert!(keys[1].contains("\u{1f}connection\u{1f}"), "{:?}", keys[1]);
+    }
+
+    /// One client reconnecting leaves a refused bucket per connection: twice what a table
+    /// holds puts every shard, which a key falls in by its hash, past its share.
+    #[tokio::test]
+    async fn connections_refused_past_the_store_s_capacity_cost_no_other_caller_its_bucket() {
+        let once_an_hour = Throttle::new(1, Duration::from_secs(60 * 60));
+        let guard = ThrottlerGuard::new(
+            Arc::new(crate::InMemoryThrottler::new()),
+            once_an_hour,
+            None,
+        )
+        .expect("an in-process store needs no pseudonym key");
+        let message = Some(ServedAddress::event("tick").at("/chat"));
+
+        assert!(login_from(&guard, "203.0.113.9").await.is_ok());
+        assert!(
+            login_from(&guard, "203.0.113.9").await.is_err(),
+            "past its one request an hour"
+        );
+        let mut first_refused = 0;
+        for number in 0..2 * crate::store::MAX_KEYS as u64 {
+            let peer = Some(Peer::new(None, Some(number)));
+            if unit_checked(&guard, &MESSAGE, message, peer).await.is_err() {
+                first_refused += 1;
+            }
+            assert!(
+                unit_checked(&guard, &MESSAGE, message, peer).await.is_err(),
+                "connection {number} is past its one message an hour"
+            );
+        }
+        assert!(
+            login_from(&guard, "203.0.113.7").await.is_ok(),
+            "a client's first request finds room, whatever connections were refused"
+        );
+        assert!(
+            unit_checked(
+                &guard,
+                &FIELD,
+                Some(ServedAddress::field("query", "tick")),
+                None
+            )
+            .await
+            .is_ok(),
+            "so does the anonymous bucket of a field"
+        );
+        assert_eq!(
+            first_refused, 0,
+            "no connection's first message is refused for want of room"
+        );
+        assert!(
+            login_from(&guard, "203.0.113.9").await.is_err(),
+            "and the client refused before them is refused still"
+        );
+    }
+
+    /// A store saying which of its two entries each hit came through.
+    #[derive(Default)]
+    struct ByEntry(parking_lot::Mutex<Vec<&'static str>>);
+
+    #[async_trait]
+    impl ThrottlerStore for ByEntry {
+        async fn hit(
+            &self,
+            _key: &str,
+            _limit: Throttle,
+        ) -> Result<Decision, crate::ThrottlerStoreError> {
+            self.0.lock().push("caller");
+            Ok(Decision::allowed())
+        }
+
+        async fn __hit_for_connection(
+            &self,
+            _key: &str,
+            _limit: Throttle,
+        ) -> Result<Decision, crate::ThrottlerStoreError> {
+            self.0.lock().push("connection");
+            Ok(Decision::allowed())
+        }
+
+        fn in_process(&self) -> bool {
+            true
+        }
+    }
+
+    #[tokio::test]
+    async fn a_connection_s_hit_is_handed_to_the_store_apart_and_no_other_caller_s_is() {
+        let store = Arc::new(ByEntry::default());
+        let guard = ThrottlerGuard::new(store.clone(), DEFAULT_THROTTLE, None)
+            .expect("an in-process store needs no pseudonym key");
+        let message = Some(ServedAddress::event("tick").at("/chat"));
+        let seven = Some(Peer::new(None, Some(7)));
+        let field = Some(ServedAddress::field("query", "tick"));
+
+        check_unit(&guard, &MESSAGE, message, seven).await;
+        as_actor("ada", check_unit(&guard, &MESSAGE, message, seven)).await;
+        check_unit(&guard, &FIELD, field, None).await;
+        as_actor("ada", check_unit(&guard, &FIELD, field, None)).await;
+        assert!(login_from(&guard, "203.0.113.7").await.is_ok());
 
         assert_eq!(
             *store.0.lock(),
-            [
-                "graphql\u{1f}tick\u{1f}<anonymous>",
-                "mcp\u{1f}tick\u{1f}<anonymous>",
-                "ws\u{1f}tick\u{1f}7",
-                "graphql\u{1f}tick\u{1f}ada",
-            ],
+            ["connection", "connection", "caller", "caller", "caller"],
+            "a connection, an authenticated one, the anonymous bucket, an actor, a client"
         );
+    }
+
+    #[tokio::test]
+    async fn a_connection_s_hit_reaches_a_store_outside_the_process_under_its_pseudonym() {
+        let store = Arc::new(Recording::default());
+        let guard = ThrottlerGuard::new(store.clone(), DEFAULT_THROTTLE, Some(KEY))
+            .expect("a store outside the process boots with a key");
+        let message = Some(ServedAddress::event("tick").at("/chat"));
+        let seven = Some(Peer::new(None, Some(7)));
+
+        check_unit(&guard, &MESSAGE, message, seven).await;
+
+        let keys = store.0.lock();
+        assert_eq!(keys.len(), 1, "{keys:?}");
+        assert_eq!(keys[0].len(), 32, "{keys:?}");
+        assert!(
+            keys[0]
+                .bytes()
+                .all(|digit| digit.is_ascii_digit() || (b'a'..=b'f').contains(&digit)),
+            "lowercase hex: {keys:?}",
+        );
+    }
+
+    /// One unit's site, where its view says it is served, and its peer.
+    type Hit = (
+        &'static Handler,
+        Option<ServedAddress<'static>>,
+        Option<Peer>,
+    );
+
+    #[tokio::test]
+    async fn units_a_view_tells_apart_never_share_a_bucket() {
+        let field = |kind| Some(ServedAddress::field(kind, "tick"));
+        let chat = Some(Peer::new(None, Some(7)));
+        let pairs: [[Hit; 2]; 5] = [
+            [
+                (&FIELD, field("query"), None),
+                (&MUTATION, field("mutation"), None),
+            ],
+            [
+                (&TOOL, Some(ServedAddress::tool("tick").at("/mcp")), None),
+                (&TOOL, Some(ServedAddress::prompt("tick").at("/mcp")), None),
+            ],
+            [
+                (&TOOL, Some(ServedAddress::tool("tick").at("/mcp")), None),
+                (
+                    &TOOL,
+                    Some(ServedAddress::tool("tick").at("/mcp/other")),
+                    None,
+                ),
+            ],
+            [
+                (
+                    &MESSAGE,
+                    Some(ServedAddress::event("tick").at("/chat")),
+                    chat,
+                ),
+                (
+                    &MESSAGE,
+                    Some(ServedAddress::event("tick").at("/admin")),
+                    chat,
+                ),
+            ],
+            [
+                (&FIELD, field("query"), None),
+                (&NESTED, field("query"), None),
+            ],
+        ];
+        for (index, pair) in pairs.into_iter().enumerate() {
+            let (store, guard) = recorded();
+            for (site, served, peer) in pair {
+                check_unit(&guard, site, served, peer).await;
+            }
+            let keys = store.0.lock();
+            assert_ne!(keys[0], keys[1], "pair {index}");
+        }
+    }
+
+    #[tokio::test]
+    async fn two_hosts_of_one_ident_never_share_a_bucket() {
+        let (store, guard) = recorded();
+
+        check_unit(
+            &guard,
+            &FEATURE_POST,
+            Some(ServedAddress::field("query", "post")),
+            None,
+        )
+        .await;
+        check_unit(
+            &guard,
+            &APP_POST,
+            Some(ServedAddress::field("subscription", "post")),
+            None,
+        )
+        .await;
+
+        let keys = store.0.lock();
+        assert_ne!(keys[0], keys[1], "{keys:?}");
+    }
+
+    #[tokio::test]
+    async fn a_field_is_one_bucket_whatever_operation_resolves_it() {
+        let (store, guard) = recorded();
+
+        for kind in ["query", "mutation", "subscription"] {
+            check_unit(
+                &guard,
+                &NESTED,
+                Some(ServedAddress::field(kind, "tick")),
+                None,
+            )
+            .await;
+        }
+
+        let keys = store.0.lock();
+        assert_eq!(keys[0], keys[1]);
+        assert_eq!(keys[0], keys[2]);
+    }
+
+    #[tokio::test]
+    async fn an_actor_never_shares_the_anonymous_bucket_whatever_its_id() {
+        let (store, guard) = recorded();
+        let field = Some(ServedAddress::field("query", "tick"));
+
+        check_unit(&guard, &FIELD, field, None).await;
+        // No actor is named `""`: the actor slot refuses an empty id.
+        for actor in ["<anonymous>", "anonymous"] {
+            as_actor(actor, check_unit(&guard, &FIELD, field, None)).await;
+        }
+
+        let keys = store.0.lock();
+        let (anonymous, actors) = keys.split_first().expect("three hits");
+        for actor in actors {
+            assert_ne!(actor, anonymous, "{keys:?}");
+        }
+    }
+
+    #[tokio::test]
+    async fn a_request_no_route_matched_is_keyed_on_no_path() {
+        let (store, guard) = recorded();
+        let from = |path: &'static str| {
+            Request::builder()
+                .uri(nest_rs_http::Uri::from_static(path))
+                .peer_addr("203.0.113.7:54321".parse().expect("test literal"))
+                .finish()
+        };
+
+        for (site, path) in [(&LOGIN, "/a"), (&LOGIN, "/b"), (&MOUNT, "/c")] {
+            check_request(
+                site,
+                [("ThrottlerGuard", &guard as &dyn Guard)],
+                &mut from(path),
+            )
+            .await
+            .unwrap_or_else(|denial| panic!("a hit under the limit is allowed: {denial:?}"));
+        }
+
+        let login = key([
+            "http",
+            routes(),
+            "login",
+            "GET",
+            "",
+            "",
+            "",
+            "",
+            "",
+            "",
+            "",
+            "client",
+            "203.0.113.7/32",
+        ]);
+        let mount = key([
+            "http",
+            routes(),
+            "",
+            "",
+            "",
+            "",
+            "",
+            "",
+            "",
+            "",
+            "",
+            "client",
+            "203.0.113.7/32",
+        ]);
+        assert_eq!(*store.0.lock(), [login.clone(), login, mount]);
     }
 
     #[tokio::test]
@@ -584,6 +1280,17 @@ mod tests {
         );
         assert_eq!(line.field("method").as_deref(), Some(LOGIN.method()));
         assert_eq!(line.field("verb").as_deref(), Some("GET"));
+    }
+
+    #[test]
+    fn a_random_source_giving_no_bytes_fails_the_boot() {
+        let Err(refused) = boot_id(|_| Err(aws_lc_rs::error::Unspecified)) else {
+            panic!("a boot with no random bytes must not mint a constant id");
+        };
+        assert!(
+            refused.to_string().contains("random source gave no bytes"),
+            "{refused:#}"
+        );
     }
 
     #[test]

@@ -216,3 +216,22 @@ after the current major ships, its end date written when it does.
 **Refused:** keeping the six months as a floor. A fix that needs a major — a
 public dependency's next major carrying a security fix, among them — would wait
 on a date rather than on its readiness.
+
+## 2026-12-04 — one line is supported, the current major's
+
+The owner's decision, while 7.0's first security patch is prepared: the latest
+minor of the current major is the one supported line, security fixes included,
+and 6.1 receives none from today, where the entry of 2026-11-18 gave the previous
+major three months of them. `SECURITY.md`'s table says it, and the changelog's
+`[Unreleased]` withdraws what the 7.0.0 notes promised.
+
+**Refused:** porting each security fix to 6.1 until 2027-02-18. 6.1's code differs
+from 7's where the fixes land, so each port is a second design, reviewed and
+released twice. A small team maintains one line: the day the next major ships,
+the line before it stops, and two lines are never maintained at once.
+
+The same day the owner dropped the advisories: a fixed vulnerability is stated in
+the changelog under `### Security`, crediting its reporter, and `SECURITY.md`
+promises no more. **Refused:** a GitHub Security Advisory with a CVE, cross-filed
+to RustSec, for each fix: time a small team spends on paperwork rather than on
+the fix.

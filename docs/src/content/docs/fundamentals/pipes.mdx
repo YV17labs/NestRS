@@ -13,8 +13,8 @@ GraphQL argument, a WS payload, an MCP tool's arguments, a queued job — and
 hands it to the pipe. The pipe either returns the transformed value, or
 rejects with a `PipeError` the transport renders as its native error.
 
-Validation needs no pipe at all: every edge holds each argument it decoded to
-the rules its type declares, before any pipe runs, with nothing to wrap.
+Validation needs no pipe at all: every edge validates each argument it decoded,
+down to every value inside it, before any pipe runs, with nothing to wrap.
 
 The trait lives in `nest-rs-pipes`, transport-agnostic, and binds **per
 argument on every transport** through one carrier, `nest_rs::pipes::Piped`:
@@ -120,11 +120,16 @@ A rule of your own is a function `custom(function = "…")` names, returning
 framework derives with.
 
 The handler sees a validated `CreateUser`, and answers `201` with the new
-user's `Location`, as [responses](/http/responses/) teaches. `Json`, `Query`,
-`Form`, `Path` and `Header` answer for the value they carry, a list for each
-item and an `Option` for the value it holds. A malformed JSON body is `400`
-before the rules run. A well-formed body that breaks them is an RFC 9457
-`problem+json` `400` with:
+user's `Location`, as [responses](/http/responses/) teaches.
+
+An argument is validated down to every value inside it: a
+`Json<HashMap<String, CreateUser>>` body holds each user to `CreateUser`'s rules
+([`nest_rs_pipes`](https://docs.rs/nest-rs-pipes/latest/nest_rs_pipes/)).
+Inside a struct, `validator` decides: a field reaches the rules of its own type
+only through `#[validate(nested)]`.
+
+A malformed JSON body is `400` before the rules run. A well-formed body that
+breaks them is an RFC 9457 `problem+json` `400` with:
 
 ```json
 {
@@ -139,6 +144,14 @@ before the rules run. A well-formed body that breaks them is an RFC 9457
   }
 }
 ```
+
+A nested input's failures sit under its field, by name; a list's under its
+field, each failing item under its position
+(`"tags": { "2": { "name": [{ "code": "length" }] } }`), and a list sent as the
+body itself answers by position alone. Any other value is numbered in the
+order it is walked, which for a set or a map is not the order the client sent.
+A field may take any name, `params`, `message` and `code` included
+([`validation_details`](https://docs.rs/nest-rs-pipes/latest/nest_rs_pipes/fn.validation_details.html)).
 
 A failure names its field and its rule, never the rule's parameters: they hold
 what was sent (`value`, and `must_match`'s other field), and a bound such as

@@ -286,7 +286,7 @@ pub mod __private {
     pub use crate::pipe::piped;
     pub use crate::probe::ProbeHost;
     pub use crate::problem::{framework_sentence, method_not_allowed};
-    pub use crate::request::ServedRoute;
+    pub use crate::request::{ServedRoute, answers_every_method};
     pub use crate::response::{IntoResult, RouteReturn, RouteReturnFallback};
     pub use crate::route_site::{
         RouteGuards, RoutePipes, RouteWrapper, mount_controller, mount_route, route_guard_stage,
@@ -298,9 +298,7 @@ pub mod __private {
     pub use crate::trusted_proxy::literal as trusted_proxy_literal;
     pub use crate::versioning::{VersionLocation, declared_versions, version_location};
     pub use crate::view::with_view;
-    pub use nest_rs_pipes::__private::{
-        DeclaredRules, NoRules, OptionalRules, PipeSpec, ValidateProbe,
-    };
+    pub use nest_rs_pipes::__private::{DeclaredRules, NoRules, PipeSpec, ValidateProbe};
 
     pub use tracing;
 

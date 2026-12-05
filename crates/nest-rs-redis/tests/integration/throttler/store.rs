@@ -92,9 +92,8 @@ struct RedisThrottlerHost;
 struct Routes;
 
 /// The route the request below reaches.
-static RATED: Handler = declare_handler(HandlerDeclaration {
+static RATED: Handler = declare_handler::<Routes>(HandlerDeclaration {
     unit: nest_rs_http::unit::REQUEST,
-    host: std::any::TypeId::of::<Routes>(),
     host_name: "Routes",
     method: "rated",
     address: "/rated",

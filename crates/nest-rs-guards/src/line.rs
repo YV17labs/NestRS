@@ -210,7 +210,6 @@ pub(crate) fn file_denial(
 
 #[cfg(test)]
 mod tests {
-    use std::any::TypeId;
     use std::sync::{Arc, Mutex};
 
     use nest_rs_core::__private::{
@@ -229,9 +228,8 @@ mod tests {
 
     struct Host;
 
-    static MESSAGE: Handler = declare_handler(HandlerDeclaration {
+    static MESSAGE: Handler = declare_handler::<Host>(HandlerDeclaration {
         unit: declare_unit("nest-rs-ws", "nest_rs::ws", Kind::Server, "ws.message"),
-        host: TypeId::of::<Host>(),
         host_name: "Host",
         method: "send",
         address: "send",
@@ -331,9 +329,8 @@ mod tests {
         }
     }
 
-    static MOUNT: Handler = declare_handler(HandlerDeclaration {
+    static MOUNT: Handler = declare_handler::<Host>(HandlerDeclaration {
         unit: declare_unit("nest-rs-ws", "nest_rs::ws", Kind::Server, "ws.message"),
-        host: TypeId::of::<Host>(),
         host_name: "Host",
         method: "",
         address: "/mount",

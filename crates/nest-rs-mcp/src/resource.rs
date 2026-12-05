@@ -185,7 +185,6 @@ impl ResourceListing for Vec<Resource> {
 
 #[cfg(test)]
 mod tests {
-    use std::any::TypeId;
 
     use nest_rs_core::__private::{HandlerDeclaration, MetaLevels, declare_handler};
     use nest_rs_core::Posture;
@@ -194,9 +193,8 @@ mod tests {
 
     struct NotesTool;
 
-    static NOTE: Handler = declare_handler(HandlerDeclaration {
+    static NOTE: Handler = declare_handler::<NotesTool>(HandlerDeclaration {
         unit: crate::unit::OPERATION,
-        host: TypeId::of::<NotesTool>(),
         host_name: "NotesTool",
         method: "note",
         address: "note://{id}",

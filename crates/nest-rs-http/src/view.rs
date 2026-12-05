@@ -178,7 +178,6 @@ const VIEWLESS_HINT: &str = "decide the request in `check_http`, and admit in `c
 
 #[cfg(test)]
 mod tests {
-    use std::any::TypeId;
 
     use nest_rs_core::__private::{
         HandlerDeclaration, MetaLevels, declare_handler, new_unit_context,
@@ -189,9 +188,8 @@ mod tests {
 
     struct Routes;
 
-    static ROUTE: Handler = declare_handler(HandlerDeclaration {
+    static ROUTE: Handler = declare_handler::<Routes>(HandlerDeclaration {
         unit: crate::unit::REQUEST,
-        host: TypeId::of::<Routes>(),
         host_name: "Routes",
         method: "route",
         address: "/x",

@@ -410,15 +410,15 @@ const results = await parallel(chains.map(chain => async () => {
     from = result.branch
     const published = item.plan && item.plan.published
     const own = LINE.test(base) ? lineRef(base) : null
-    const listed = ((item.plan && item.plan.site) || []).filter(line => LINE.test(line)).map(lineRef)
-    const site = listed.filter(line => line !== own)
+    const siteLines = ((item.plan && item.plan.site) || []).filter(line => LINE.test(line)).map(lineRef)
+    const site = siteLines.filter(line => line !== own)
     const security = !own && published && published.holds === 'security' && LINE.test(published.line) ? [lineRef(published.line)] : []
     const targets = [...new Set([...(own ? ['main'] : []), ...security, ...site])]
     result.ports = []
     for (const named of targets) {
       let ported
       try {
-        ported = await port(result, item, onto[named] || named, named, listed.length > 0)
+        ported = await port(result, item, onto[named] || named, named, siteLines.length > 0)
       } catch (error) {
         ported = { slug: `${item.feature.slug}-on-${short(named)}`, status: 'failed', notes: [String(error)] }
       }

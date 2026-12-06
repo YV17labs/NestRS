@@ -108,11 +108,17 @@ jobs:
               git worktree add --detach "$tree" FETCH_HEAD
             fi
             (cd "$tree/docs" && npm ci)
-            # The tree under test is served at `/` for now, and under its line's path once
-            # a newer major is the latest (docs/src/run.mjs): it is built there once and
-            # discarded, so a URL that does not follow the base stops this run. Its site is
-            # one no page names (RFC 6761), so one that does not follow the site stops it too.
-            if [ "$line" = "$OWN" ] && [ -n "$REHEARSAL" ]; then
+            # The tree under test is built once more at the path it is not served at yet
+            # (docs/src/run.mjs), and discarded. Served at `/`, it is built under its line's
+            # path as one tree: a URL that does not follow the base stops this run. `main`'s,
+            # served under `/main/`, is built at `/` as the latest release, the one build that
+            # writes permalinks (docs/src/permalinks.mjs). Either site is one no page names
+            # (RFC 6761), so a URL that does not follow the site stops the run too.
+            if [ "$line" = "$OWN" ] && [ "$REHEARSAL" = / ]; then
+              # No DOCS_BUILT: the latest release's build reads no build of itself.
+              (cd "$tree/docs" \
+                && ASTRO_SITE=https://rehearsal.invalid ASTRO_BASE=/ DOCS_LINE="$LATEST" DOCS_LINES="$LINES" npm run build)
+            elif [ "$line" = "$OWN" ] && [ -n "$REHEARSAL" ]; then
               (cd "$tree/docs" && ASTRO_SITE=https://rehearsal.invalid ASTRO_BASE="$REHEARSAL" npm run build)
             fi
             if [ -z "$LATEST" ]; then
@@ -139,6 +145,9 @@ jobs:
           built="$RUNNER_TEMP/built"
           site="$RUNNER_TEMP/site"
           cp -a "$built/$LATEST" "$site"
+          # The latest release answers under its own name too (docs/src/permalinks.mjs): a line
+          # whose branch lacks the shell builds without its permalinks, and every link to them dies.
+          [ -f "$site/$LATEST/index.html" ] || fail "the latest release serves no /$LATEST/, its permalinks"
           # The select, the banner, and the URLs of the home's social image and JSON-LD
           # are each build's own: it stops on a page without them (docs/src/faults.mjs,
           # `faultsOf`; docs/src/brand.mjs, `homeFaultsOf`). This step checks what only the
@@ -162,7 +171,8 @@ jobs:
             [ "$line" = main ] || branch="release/$line"
             grep -q "/edit/$branch/docs/" "$home" || fail "$line's edit link does not name $branch, the branch its pages are built from"
             if [ -n "$previous" ]; then
-              (cd "$built/$previous" && find . -name index.html) | while read -r page; do
+              # A line's permalinks stand under its own name (docs/src/permalinks.mjs): the next line owes its own.
+              (cd "$built/$previous" && find . -name index.html -not -path "./$previous/*") | while read -r page; do
                 page="${page#./}"
                 [ -f "$built/$line/$page" ] \
                   || fail "/${page%index.html} is served by $previous, and $line neither serves nor redirects it (docs/src/redirects.json)"

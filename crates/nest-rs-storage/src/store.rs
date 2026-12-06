@@ -11,7 +11,9 @@ use std::time::Duration;
 
 use futures_util::StreamExt;
 use http::StatusCode;
-use nest_rs_config::{ClientTls, ConfigService, Namespaced, endpoint_shown};
+use nest_rs_config::{
+    ClientTls, ConfigService, ConfigSource, EnvSource, Namespaced, endpoint_shown,
+};
 use nest_rs_core::client_operation::{self, HttpClientRequest};
 use nest_rs_core::{Attempt, Backoff, Proving, Unproved, process_seed, prove};
 use object_store::aws::{
@@ -294,33 +296,31 @@ fn signing(
     Ok(Arc::clone(chain.credentials()))
 }
 
-/// The process's `AWS_*` variables the default chain resolves credentials
-/// from, as object_store names them — those alone: `from_env` would take
-/// every `AWS_*` one, `AWS_ALLOW_INVALID_CERTIFICATES` among them.
+/// The deployment's `AWS_*` variables the default chain resolves credentials
+/// from — those alone: `from_env` would take every `AWS_*` one,
+/// `AWS_ALLOW_INVALID_CERTIFICATES` among them. Read through
+/// [`EnvSource::get_from_deployment`], so a committed `.env`'s pair, which
+/// `#[nest_rs::main]` publishes into the process, never outranks the
+/// workload's role.
 fn chain_settings() -> impl Iterator<Item = (AmazonS3ConfigKey, String)> {
-    std::env::vars_os().filter_map(|(key, value)| {
-        let key = key.to_str()?.to_ascii_lowercase();
-        if !key.starts_with("aws_") {
-            return None;
-        }
-        let key = key.parse::<AmazonS3ConfigKey>().ok()?;
-        matches!(
-            key,
-            AmazonS3ConfigKey::AccessKeyId
-                | AmazonS3ConfigKey::SecretAccessKey
-                | AmazonS3ConfigKey::Token
-                | AmazonS3ConfigKey::WebIdentityTokenFile
-                | AmazonS3ConfigKey::RoleArn
-                | AmazonS3ConfigKey::RoleSessionName
-                | AmazonS3ConfigKey::StsEndpoint
-                | AmazonS3ConfigKey::ContainerCredentialsRelativeUri
-                | AmazonS3ConfigKey::ContainerCredentialsFullUri
-                | AmazonS3ConfigKey::ContainerAuthorizationTokenFile
-                | AmazonS3ConfigKey::MetadataEndpoint
-                | AmazonS3ConfigKey::ImdsV1Fallback
-        )
-        .then(|| Some((key, value.into_string().ok()?)))
-        .flatten()
+    [
+        AmazonS3ConfigKey::AccessKeyId,
+        AmazonS3ConfigKey::SecretAccessKey,
+        AmazonS3ConfigKey::Token,
+        AmazonS3ConfigKey::WebIdentityTokenFile,
+        AmazonS3ConfigKey::RoleArn,
+        AmazonS3ConfigKey::RoleSessionName,
+        AmazonS3ConfigKey::StsEndpoint,
+        AmazonS3ConfigKey::ContainerCredentialsRelativeUri,
+        AmazonS3ConfigKey::ContainerCredentialsFullUri,
+        AmazonS3ConfigKey::ContainerAuthorizationTokenFile,
+        AmazonS3ConfigKey::MetadataEndpoint,
+        AmazonS3ConfigKey::ImdsV1Fallback,
+    ]
+    .into_iter()
+    .filter_map(|key| {
+        let value = EnvSource.get_from_deployment(&key.as_ref().to_ascii_uppercase())?;
+        Some((key, value))
     })
 }
 
@@ -477,7 +477,8 @@ fn classify(
 ) -> std::result::Result<Listed, Attempt<object_store::Error, StorageError>> {
     let reason = match last {
         Some(rejected @ Exchange::KeyRejected { .. }) => format!(
-            "{rejected}, as it would on every call — signed with {credentials}: set {} and {} to              a pair it knows, or, with both unset, grant the role the AWS default chain resolves",
+            "{rejected}, as it would on every call — signed with {credentials}: set {} and {} to \
+             a pair it knows, or, with both unset, grant the role the AWS default chain resolves",
             env.var_name(StorageConfig::ACCESS_KEY.key()),
             env.var_name(StorageConfig::SECRET_KEY.key()),
         ),
@@ -1024,6 +1025,32 @@ mod tests {
         assert_eq!(heard.lines().len(), 1, "never retried");
     }
 
+    /// A committed `.env` holding an AWS pair, as one for a local MinIO does,
+    /// never reaches the chain: the deployment's own variables alone do, so the
+    /// workload's role is never outranked by a file in the image.
+    #[test]
+    #[expect(
+        clippy::result_large_err,
+        reason = "figment::Jail fixes the closure's error type"
+    )]
+    fn the_chain_reads_the_deployments_aws_variables_never_a_committed_env_files() {
+        figment::Jail::expect_with(|jail| {
+            jail.clear_env();
+            jail.create_file(
+                ".env",
+                "AWS_ACCESS_KEY_ID=committed\nAWS_SECRET_ACCESS_KEY=committed\n",
+            )?;
+            jail.set_env("AWS_ROLE_ARN", "arn:aws:iam::1:role/workload");
+            nest_rs_config::load_cascade(
+                jail.directory(),
+                nest_rs_config::Environment::Development,
+            );
+            let read: Vec<_> = chain_settings().map(|(key, _)| key).collect();
+            assert_eq!(read, [AmazonS3ConfigKey::RoleArn], "{read:?}");
+            Ok(())
+        });
+    }
+
     /// Opening the store is where a deployment's plain HTTP takes effect, so the
     /// line is filed there, whether or not the store then answers.
     #[test]
@@ -1070,12 +1097,14 @@ mod tests {
                 "{status}: {refused:?}"
             );
             let chain = nest_rs_core::error_message(&refused);
-            for credential in ["ACCESS_KEY", "SECRET_KEY"] {
-                assert!(
-                    chain.contains(&nest_rs_config::var_name("storage", credential)),
-                    "{chain}"
-                );
-            }
+            assert!(
+                chain.contains(&format!(
+                    "set {} and {} to a pair it knows, or, with both unset, grant the role",
+                    nest_rs_config::var_name("storage", "ACCESS_KEY"),
+                    nest_rs_config::var_name("storage", "SECRET_KEY"),
+                )),
+                "{chain}"
+            );
             assert!(!chain.contains(ECHOED_KEY), "{chain}");
             assert_eq!(heard.lines().len(), 1, "never retried: {:?}", heard.lines());
         }

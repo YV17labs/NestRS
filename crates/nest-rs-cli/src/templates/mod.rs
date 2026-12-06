@@ -74,6 +74,39 @@ mod tests {
         );
     }
 
+    /// A scaffolded file outlives its line's turn at the site's bare routes,
+    /// which serve whichever major is the latest.
+    #[test]
+    fn a_template_links_the_site_under_the_line_this_cli_is_cut_from() {
+        let site = env!("CARGO_PKG_HOMEPAGE").trim_end_matches('/');
+        let host = site.split_once("://").map_or(site, |(_, host)| host);
+        let named = format!("{host}/");
+        let line = concat!(env!("CARGO_PKG_VERSION_MAJOR"), ".x/");
+
+        let scanned = sources();
+        let mut links = 0;
+        let mut stray = Vec::new();
+        for (file, src) in &scanned {
+            for (at, text) in src.lines().enumerate() {
+                for rest in text.split(&named).skip(1) {
+                    links += 1;
+                    if !rest.starts_with(line) {
+                        stray.push(format!("{file}:{}: {named}{rest}", at + 1));
+                    }
+                }
+            }
+        }
+        assert!(
+            links >= 2,
+            "the scan found {links} links to {named}: it stopped matching",
+        );
+        assert!(
+            stray.is_empty(),
+            "a template links the site outside {named}{line}:\n{}",
+            stray.join("\n"),
+        );
+    }
+
     /// The declared profile picks the console's format: a development file
     /// restating `text` would read as the reason the console writes it.
     #[test]

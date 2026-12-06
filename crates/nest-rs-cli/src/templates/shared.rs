@@ -310,10 +310,10 @@ pub(crate) const ENV_EXAMPLE: &str = r#"# Copy to `.env.local` for machine-speci
 #
 # Tests are hermetic: under {{env_prefix}}_ENV=test the cascade skips `.env.local`, so a
 # machine-specific test override (a different Postgres port, say) goes in
-# `.env.test.local` — also git-ignored. See https://nestrs.dev/configuration/env-cascade/
+# `.env.test.local` — also git-ignored. See https://nestrs.dev/7.x/configuration/env-cascade/
 #
 # `.env.development` already points at `compose.yml`'s services; uncomment to
-# reach yours elsewhere (https://nestrs.dev/configuration/).
+# reach yours elsewhere (https://nestrs.dev/7.x/configuration/).
 
 # {{env_prefix}}_SEAORM__URL=postgres://user:pass@localhost:5432/{{kebab}}?sslmode=disable
 # {{env_prefix}}_REDIS__URL=redis://localhost:6379

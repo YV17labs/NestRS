@@ -1,7 +1,7 @@
 export const meta = {
   name: 'feature',
   description: 'Each change is planned by the architect, built in its own worktree, reviewed until clean, documented once, then gated by just ci',
-  whenToUse: "One or several changes to build, run side by side. Args: the asks in plain words, or { features: [{ slug, type, ask }], base }; base 'origin/release/<major>.x' patches a published line, and each change then reaches main as far as main still needs it; a fix on main for a security or data defect the published line holds reaches that line the same way. A feat never starts on a line.",
+  whenToUse: "One or several changes to build, run side by side. Args: the asks in plain words, or { features: [{ slug, type, ask }], base }; base 'origin/release/<major>.x' patches a published line, and each change then reaches main as far as main still needs it; a fix on main for a security or data defect the published line holds reaches that line the same way, and a change to the docs site every documented line. A feat never starts on a line.",
   phases: [
     { title: 'Intake', detail: 'the asks become one named change each' },
     { title: 'Plan', detail: 'the architect designs each change and edits nothing', model: 'fable' },
@@ -10,7 +10,7 @@ export const meta = {
     { title: 'Close', detail: 'the architect model reads the whole branch once the review is clean', model: 'fable' },
     { title: 'Document', detail: 'written once from the plan, read once for accuracy', model: 'opus' },
     { title: 'Gate', detail: 'just ci, one checkout at a time', model: 'opus' },
-    { title: 'Port', detail: "a change to a release line reaches main, a security fix on main reaches the line: the architect judges each commit against the target's code, and the same circuit builds what it still needs", model: 'fable' },
+    { title: 'Port', detail: "a change to a release line reaches main, a security fix on main reaches the line, a change to the docs site every documented line: the architect judges each commit against the target's code, and the same circuit builds what it still needs", model: 'fable' },
   ],
 }
 
@@ -89,8 +89,13 @@ const PLAN = {
       },
       required: ['line', 'holds', 'reason'],
     },
+    site: {
+      type: 'array',
+      items: { type: 'string' },
+      description: "for a change to what builds, joins, links or paints the docs site's lines (manifests-ci.md, Release): every documented line, each origin/release/<major>.x whose head holds docs/src/run.mjs; empty otherwise",
+    },
   },
-  required: ['stop', 'behaviour', 'files', 'lots', 'family', 'docs', 'decisions', 'left_out', 'published'],
+  required: ['stop', 'behaviour', 'files', 'lots', 'family', 'docs', 'decisions', 'left_out', 'published', 'site'],
 }
 
 const ADDENDUM = {
@@ -151,6 +156,8 @@ const listed = findings => JSON.stringify(findings, null, 2)
 // An architect writing "No stop" in the field has raised none: only a stop with something to decide halts a change.
 const stopped = stop => Boolean(stop && stop.trim()) && !/^\s*no stop\b/i.test(stop)
 const LINE = /^(origin\/)?release\/\d+\.x$/
+// One spelling per line, so a line named twice is ported to once and stacks on itself.
+const lineRef = line => `origin/${line.replace(/^origin\//, '')}`
 const short = branch => branch.replace(/^origin\/(release\/)?/, '').replace(/^release\//, '')
 
 phase('Intake')
@@ -180,7 +187,7 @@ const plans = await parallel(features.map(f => () => refused(f) ? Promise.resolv
 
 ${f.ask}
 
-Read ROADMAP.md before designing a capability, and the entry of .claude/decisions/ a rule cites before proposing what it may have refused.${LINE.test(base) ? '' : ' For a defect, read the published line (the highest origin/release/<major>.x) and say in published whether it holds the defect too.'}`,
+Read ROADMAP.md before designing a capability, and the entry of .claude/decisions/ a rule cites before proposing what it may have refused.${LINE.test(base) ? '' : ' For a defect, read the published line (the highest origin/release/<major>.x) and say in published whether it holds the defect too.'} For a change to the docs site itself, list in site every documented line.`,
     { label: `plan:${f.slug}`, phase: 'Plan', schema: PLAN, ...ARCHITECT })))
 
 // Changes editing one source file run one after the other, the later on the
@@ -312,7 +319,7 @@ Write no page under docs/, no changelog entry, no rule and no decision.`)
 
 ${docs}
 
-${outcome.prose.length ? `Then fix this prose the reviews set aside, in one sweep:\n${listed(outcome.prose)}\n\n` : ''}Commit the documentation apart from the code. The site's build is the owner's: run no npm.`)
+${outcome.prose.length ? `Then fix this prose the reviews set aside, in one sweep:\n${listed(outcome.prose)}\n\n` : ''}Commit the documentation apart from the code. Run no npm: the site's build is Docs / build's, on the pull request.`)
   if (!code || !code.done) return { ...outcome, status: 'undocumented' }
   const reading = await agent(`Read the documentation the last commit(s) of the branch ${branch} added, in the worktree ${tree}: git diff ${since}..HEAD, the *.md, *.mdx and rustdoc alone. One question: does each statement say what the code does? Report only a statement the code contradicts, a snippet that would not compile, or a behaviour of the change no page states — each as a 'defect'. Style, wording and length are not findings.
 
@@ -357,7 +364,7 @@ const PORT = {
 
 // source: a 'ready' outcome; target: where its commits go, main or a published
 // line, or a port earlier in the chain stacked on it; named: the target's line.
-const port = async (source, item, target, named) => {
+const port = async (source, item, target, named, site) => {
   const slug = `${item.feature.slug}-on-${short(named)}`
   const plan = await agent(`The change ${source.branch} is built, reviewed and gated on ${base}: its commits are git log --reverse ${source.base}..${source.head}. Decide what of the change ${named} still needs, and design that, on ${target} as it stands.
 
@@ -365,7 +372,8 @@ Judge each commit against ${named}'s code, never ${short(base)}'s, and read that
 - carry: ${named} holds what the commit changes as ${short(base)} did, and it applies;
 - adapt: ${named} holds the same defect or need in code that has moved;
 - drop: ${named} does not hold what it changes (a backend, a library, an API or a code path absent there, a defect already fixed another way), or the commit belongs to ${short(base)} alone (its version, its lockfile, its release notes, work ${named} does not ship).
-Every take names what in ${named}'s code decides it. A fix ${named} still needs is never dropped for being hard to adapt.
+Every take names what in ${named}'s code decides it. A fix ${named} still needs is never dropped for being hard to adapt.${site ? `
+The change touches the docs site, which reaches every documented line (manifests-ci.md, Release; decisions/docs-line-per-branch.md, 2026-12-06). For its site part alone: what builds, joins, links or paints the lines, the site's npm manifests and lockfile included, is code and a lot, never a documentation commit; what of it tells ${short(base)}'s own release, as that entry draws it, is dropped. Every other commit is judged by the takes above.` : ''}
 
 Lots: one per commit carried or adapted, in ${short(base)}'s order. A carried one is \`git cherry-pick -x <sha>\`; an adapted one is \`git cherry-pick -x <sha>\` resolved to ${named}'s code, its body saying what differs. Its tests are the commit's own, made to pass on ${named}. Documentation commits are not lots: what ${named}'s pages, rustdoc and changelog owe goes in docs. Nothing taken: lots stays empty, and the change ends there. Leave published as no.
 
@@ -401,19 +409,27 @@ const results = await parallel(chains.map(chain => async () => {
     if (result.status !== 'ready') continue
     from = result.branch
     const published = item.plan && item.plan.published
-    const named = LINE.test(base) ? 'main' : published && published.holds === 'security' && LINE.test(published.line) ? published.line : null
-    if (!named) continue
-    try {
-      result.port = await port(result, item, onto[named] || named, named)
-    } catch (error) {
-      result.port = { slug: `${item.feature.slug}-on-${short(named)}`, status: 'failed', notes: [String(error)] }
+    const own = LINE.test(base) ? lineRef(base) : null
+    const siteLines = ((item.plan && item.plan.site) || []).filter(line => LINE.test(line)).map(lineRef)
+    const site = siteLines.filter(line => line !== own)
+    const security = !own && published && published.holds === 'security' && LINE.test(published.line) ? [lineRef(published.line)] : []
+    const targets = [...new Set([...(own ? ['main'] : []), ...security, ...site])]
+    result.ports = []
+    for (const named of targets) {
+      let ported
+      try {
+        ported = await port(result, item, onto[named] || named, named, siteLines.length > 0)
+      } catch (error) {
+        ported = { slug: `${item.feature.slug}-on-${short(named)}`, status: 'failed', notes: [String(error)] }
+      }
+      result.ports.push({ line: named, ...ported })
+      if (ported.status === 'ready') onto[named] = ported.branch
     }
-    if (result.port.status === 'ready') onto[named] = result.port.branch
   }
   return done
 }))
 
 return {
   changes: results.filter(Boolean).flat(),
-  lead: `Report to the owner in short, plain French: per change its status, its branch and the branch it starts from (a change stacked on another merges after it), the decisions taken with the value that decided each, every stop awaiting them, each gate's summary lines, and what is not done (left_out, notes, the docs site's build, which is theirs). A change carrying a port (a change on a release line ported to main, a security fix on main ported to the published line) gives each commit's take with its reason, every drop included; the line's pull request merges first. A fix on main whose plan says the published line holds a defect that is not security (published.holds 'defect') is named in one line with that line, for the owner to open an issue or not. Save each plan under the plans folder outside the repository. Remove the worktree of each 'ready' change and port (git worktree remove .claude/worktrees/<slug>); leave the others for inspection and name them.`,
+  lead: `Report to the owner in short, plain French: per change its status, its branch and the branch it starts from (a change stacked on another merges after it), the decisions taken with the value that decided each, every stop awaiting them, each gate's summary lines, and what is not done (left_out, notes, the docs site's build, which Docs / build runs on the pull request). A change carrying ports (a change on a release line ported to main, a security fix on main ported to the published line, a change to the docs site ported to every documented line) gives, per port, each commit's take with its reason, every drop included; a line's pull request merges first. A fix on main whose plan says the published line holds a defect that is not security (published.holds 'defect') is named in one line with that line, for the owner to open an issue or not. Save each plan under the plans folder outside the repository. Remove the worktree of each 'ready' change and port (git worktree remove .claude/worktrees/<slug>); leave the others for inspection and name them.`,
 }

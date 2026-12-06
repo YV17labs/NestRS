@@ -127,11 +127,12 @@ Carried as it is merged, the site never drifts, and a major's branch, cut from
 `main`, needs nothing at its cut. `/feature` holds it: its architect lists the
 documented lines in `site`, and its Port step carries the change to each.
 
-The site's own: `docs/src/` but its pages, `docs/public/`, `docs/astro.config.mjs`
-but its menu's entries, the site's npm manifests and lockfile (its code imports
-what they declare), `.github/workflows/docs.yml`. A line's own: its pages, its
-menu's entries, its redirects, its figures (a count of decorators), its crates
-and what its CLI ships. A commit mixing both is adapted, the line's part
+A line's own is what tells its release: its pages, its menu's entries
+(`docs/astro.config.mjs`), its redirect table (`docs/src/redirects.json`), the
+figures its components state (a count of decorators), its crates and what its
+CLI ships. Everything else under `docs/` but the pages is the site's —
+`docs/src/`, `docs/public/`, the config, the npm manifests and lockfile its code
+imports through — with `.github/workflows/docs.yml`. A commit mixing both is adapted, the line's part
 dropped.
 
 **Refused:** a checklist run when a major is cut, which a session that does not

@@ -373,7 +373,7 @@ Judge each commit against ${named}'s code, never ${short(base)}'s, and read that
 - adapt: ${named} holds the same defect or need in code that has moved;
 - drop: ${named} does not hold what it changes (a backend, a library, an API or a code path absent there, a defect already fixed another way), or the commit belongs to ${short(base)} alone (its version, its lockfile, its release notes, work ${named} does not ship).
 Every take names what in ${named}'s code decides it. A fix ${named} still needs is never dropped for being hard to adapt.${site ? `
-This port carries the docs site (manifests-ci.md, Release; decisions/docs-line-per-branch.md, 2026-12-06): what builds, joins, links or paints the lines, the site's npm dependencies included, is code and a lot, never a documentation commit; drop only what tells ${short(base)}'s own release, as that entry lists.` : ''}
+The change touches the docs site, which reaches every documented line (manifests-ci.md, Release; decisions/docs-line-per-branch.md, 2026-12-06). For its site part alone: what builds, joins, links or paints the lines, the site's npm manifests and lockfile included, is code and a lot, never a documentation commit; what of it tells ${short(base)}'s own release, as that entry draws it, is dropped. Every other commit is judged by the takes above.` : ''}
 
 Lots: one per commit carried or adapted, in ${short(base)}'s order. A carried one is \`git cherry-pick -x <sha>\`; an adapted one is \`git cherry-pick -x <sha>\` resolved to ${named}'s code, its body saying what differs. Its tests are the commit's own, made to pass on ${named}. Documentation commits are not lots: what ${named}'s pages, rustdoc and changelog owe goes in docs. Nothing taken: lots stays empty, and the change ends there. Leave published as no.
 
@@ -410,14 +410,15 @@ const results = await parallel(chains.map(chain => async () => {
     from = result.branch
     const published = item.plan && item.plan.published
     const own = LINE.test(base) ? lineRef(base) : null
-    const site = ((item.plan && item.plan.site) || []).filter(line => LINE.test(line)).map(lineRef).filter(line => line !== own)
+    const listed = ((item.plan && item.plan.site) || []).filter(line => LINE.test(line)).map(lineRef)
+    const site = listed.filter(line => line !== own)
     const security = !own && published && published.holds === 'security' && LINE.test(published.line) ? [lineRef(published.line)] : []
     const targets = [...new Set([...(own ? ['main'] : []), ...security, ...site])]
     result.ports = []
     for (const named of targets) {
       let ported
       try {
-        ported = await port(result, item, onto[named] || named, named, site.includes(named))
+        ported = await port(result, item, onto[named] || named, named, listed.length > 0)
       } catch (error) {
         ported = { slug: `${item.feature.slug}-on-${short(named)}`, status: 'failed', notes: [String(error)] }
       }

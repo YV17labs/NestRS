@@ -8,13 +8,13 @@ use crate::naming::{Names, Transport};
 
 const PROJECT_TAGLINE: &str = "The Rust framework for modular, scalable backends.";
 
-const AFTER_HELP: &str = concat!(
-    "Documentation: ",
-    env!("CARGO_PKG_HOMEPAGE"),
-    "/cli/\n",
-    "Repository:    ",
-    env!("CARGO_PKG_REPOSITORY"),
-);
+fn after_help() -> String {
+    format!(
+        "Documentation: {}\nRepository:    {}",
+        crate::docs::url_of("cli"),
+        crate::repository::HOME
+    )
+}
 
 pub fn print_version() {
     println!("NestRS {}", env!("CARGO_PKG_VERSION"));
@@ -24,8 +24,8 @@ pub fn print_about() {
     println!("NestRS");
     println!("Version:       {}", env!("CARGO_PKG_VERSION"));
     println!("Tagline:       {PROJECT_TAGLINE}");
-    println!("Documentation: {}/cli/", env!("CARGO_PKG_HOMEPAGE"));
-    println!("Repository:    {}", env!("CARGO_PKG_REPOSITORY"));
+    println!("Documentation: {}", crate::docs::url_of("cli"));
+    println!("Repository:    {}", crate::repository::HOME);
     println!("License:       {}", env!("CARGO_PKG_LICENSE"));
     println!("Authors:       Yoann Vanitou");
 }
@@ -40,7 +40,7 @@ pub fn print_about() {
     // `--version` / `-V` are intercepted in `main` so they print exactly what
     // `nestrs version` prints, rather than clap's `<bin> <ver>` rendering.
     disable_version_flag = true,
-    after_help = AFTER_HELP,
+    after_help = after_help(),
 )]
 pub struct Cli {
     #[command(subcommand)]
@@ -463,9 +463,71 @@ mod tests {
         assert!(help.contains(":nullable"), "{help}");
     }
 
+    /// A binary outlives its line's turn at the site's bare routes, so the footer
+    /// names the reference under the line it was cut from.
     #[test]
-    fn after_help_includes_docs_and_repo() {
-        assert!(AFTER_HELP.contains("/cli/"));
-        assert!(AFTER_HELP.contains("github.com"));
+    fn the_help_footer_names_the_cli_reference_on_this_binary_s_line() {
+        use clap::CommandFactory;
+
+        let link = crate::docs::url_of("cli");
+        assert!(
+            link.ends_with(concat!("/", env!("CARGO_PKG_VERSION_MAJOR"), ".x/cli/")),
+            "{link}"
+        );
+        assert!(
+            crate::docs::pages().iter().any(|page| page.slug == "cli"),
+            "no page is held under `cli`, the slug the footer links"
+        );
+        let footer = after_help();
+        assert!(
+            footer.contains(&format!("Documentation: {link}\n")),
+            "{footer}"
+        );
+        assert!(footer.contains(env!("CARGO_PKG_REPOSITORY")), "{footer}");
+        let help = Cli::command().render_long_help().to_string();
+        assert!(help.contains(&link), "{help}");
+    }
+
+    /// The site's bare routes serve whichever major is the latest: no command's
+    /// help sends a reader there.
+    #[test]
+    fn no_help_names_the_site_outside_this_binary_s_line() {
+        use clap::CommandFactory;
+
+        fn walk(command: &mut clap::Command, helps: &mut Vec<String>) {
+            helps.push(command.render_long_help().to_string());
+            for sub in command.get_subcommands_mut() {
+                walk(sub, helps);
+            }
+        }
+
+        let site = env!("CARGO_PKG_HOMEPAGE").trim_end_matches('/');
+        let host = site.split_once("://").map_or(site, |(_, host)| host);
+        let named = format!("{host}/");
+        let line = concat!(env!("CARGO_PKG_VERSION_MAJOR"), ".x/");
+
+        let mut helps = Vec::new();
+        walk(&mut Cli::command(), &mut helps);
+        // Finding nothing reads exactly like finding nothing wrong.
+        assert!(
+            helps.len() >= 20,
+            "the walk rendered {} helps: it stopped descending",
+            helps.len()
+        );
+        assert!(
+            helps
+                .iter()
+                .any(|help| help.contains(&format!("{named}{line}"))),
+            "no help names {named}{line}"
+        );
+        for help in &helps {
+            for rest in help.split(&named).skip(1) {
+                assert!(
+                    rest.starts_with(line),
+                    "{named}{}",
+                    rest.lines().next().unwrap_or_default()
+                );
+            }
+        }
     }
 }

@@ -12,11 +12,12 @@ _default:
 fmt:
     cargo fmt --all
 
-# Formatting, the workflows' hardening, clippy (nest-rs-resilience's in release too, which compiles what its debug build leaves out), each capability alone, every crate's targets without its default features, the dependency policy, the licence every published crate carries, and the docs pages the CLI's package holds
+# Formatting, the workflows' hardening, clippy (nest-rs-resilience's in release too, which compiles what its debug build leaves out), each capability alone, every crate's targets without its default features, the dependency policy, the licence every published crate carries, the line every crate README links nestrs.dev under, and the docs pages the CLI's package holds
 lint:
     cargo fmt --all --check
     cargo deny check bans licenses sources
     cargo metadata --no-deps --format-version 1 | jq -r '.packages[] | select(.publish != []) | .manifest_path' | while read -r manifest; do test -f "${manifest%/Cargo.toml}/LICENSE" || { echo "${manifest%/Cargo.toml} carries no LICENSE"; exit 1; }; done
+    just _site-links crates/*/README.md
     cargo package -p nest-rs-cli --list --allow-dirty | grep -cx 'docs/getting-started.mdx' > /dev/null || { echo "nest-rs-cli's package holds no docs page: crates/nest-rs-cli/docs links docs/src/content/docs"; exit 1; }
     actionlint
     zizmor --offline --quiet .github
@@ -26,6 +27,32 @@ lint:
     cargo hack check --workspace --no-default-features --all-targets --keep-going "{{deny_warnings}}"
     cargo check -p nest-rs-macro-hygiene --no-default-features --features queue,testing "{{deny_warnings}}"
     cargo check -p nest-rs-macro-hygiene --no-default-features --features authn,testing "{{deny_warnings}}"
+
+# A link to a page of nestrs.dev is read one way wherever a release ships one
+# as text, a crate's README (crates.io) and a rustdoc page (docs.rs): the host,
+# a slash, then what a URL holds up to the last character no sentence ends on,
+# as GFM reads an autolink, so the home, with its slash or without, is no page.
+# `src`, rustdoc's source view, is a crate's source as written and is not read.
+# A rustdoc page is read as rendered: each entity once, as the character it is.
+# Fails on a link to nestrs.dev outside the line Cargo.toml's version belongs to, in the READMEs and rustdoc pages at the given paths
+_site-links +paths:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    link='nestrs\.dev/[A-Za-z0-9/._~%#?=&+@:;,-]*[A-Za-z0-9/_~%#=&+@-]'
+    major=$(cargo metadata --no-deps --format-version 1 | jq -r '.packages[] | select(.name == "nest-rs") | .version | split(".")[0]')
+    links=$({ grep -rHn --include='*.html' --include='*.md' --exclude-dir=src 'nestrs\.dev/' {{paths}} || true; } | link="$link" perl -ne '
+        my ($file, $at, $text) = /^(.*?):(\d+):(.*)$/ or next;
+        my %named = (lt => "<", gt => ">", quot => "\"", apos => "\x27", amp => "&", nbsp => " ");
+        $text =~ s/&(?:#(\d+)|#[xX]([0-9A-Fa-f]+)|(lt|gt|quot|apos|amp|nbsp));/defined $1 ? chr $1 : defined $2 ? chr hex $2 : $named{$3}/ge if $file =~ /\.html\z/;
+        print "$file:$at:$1\n" while $text =~ /($ENV{link})/g;
+    ')
+    stray=$(grep -vE ":nestrs\.dev/${major}\.x/" <<< "$links" || true)
+    if [ -n "$stray" ]; then
+        echo "$stray"
+        echo "a link to nestrs.dev outside /${major}.x/, the line Cargo.toml's version belongs to: crates.io and docs.rs keep what a release ships (a README writes the segment, a doc comment reads CARGO_PKG_VERSION_MAJOR)"
+        exit 1
+    fi
+    grep -qE ":nestrs\.dev/${major}\.x/" <<< "$links" || { echo "no link to nestrs.dev/${major}.x/ in what was read: the scan stopped matching"; exit 1; }
 
 # Each lockfile is read as committed: one its manifests outgrew fails rather than
 # being resolved again. An ignore is judged in the framework's tree, where it is
@@ -116,13 +143,19 @@ mod test
 # (tracing's `Span`, itertools', tokio's `io`), which is not ours to write. A page
 # prints a seam in a signature with no link, so what `#[expose]` emits on a row is
 # held by its bound's name (`src`, the pages of rustdoc's source view, is excluded).
+# A page of nestrs.dev a doc comment names, as a link or in its text, is under
+# the line the manifest's version belongs to, read off what each pass rendered
+# (`_site-links`); the first pass starts from no page, an earlier run's included.
 doc:
+    rm -rf "${CARGO_TARGET_DIR:-target}/doc"
     RUSTDOCFLAGS='-D warnings' cargo doc --workspace --all-features --no-deps --keep-going --document-private-items
+    just _site-links "${CARGO_TARGET_DIR:-target}/doc"
     rm -rf "${CARGO_TARGET_DIR:-target}/doc"
     RUSTDOCFLAGS='-D warnings' cargo doc --workspace --all-features --no-deps --keep-going
     test -f "${CARGO_TARGET_DIR:-target}/doc/nest_rs/index.html"
     ! grep -rhoE 'href="([^"]*__private[^"]*|crate::[^"]*)"' "${CARGO_TARGET_DIR:-target}/doc" --include='*.html' | grep -vE '"crate::(Span|Itertools::[a-z_]+|io::[A-Za-z]+)"'
     ! grep -rl 'AModelCrossesNoWire' "${CARGO_TARGET_DIR:-target}/doc" --include='*.html' --exclude-dir=src
+    just _site-links "${CARGO_TARGET_DIR:-target}/doc"
 
 # Every check CI runs: lint, docs and tests
 ci: lint doc test::all

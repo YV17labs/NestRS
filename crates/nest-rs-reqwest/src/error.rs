@@ -351,10 +351,12 @@ impl ReqwestError {
     /// client's input makes — or, built from reqwest-middleware's error, a
     /// middleware of the client refused one, of the client's request or of one
     /// it made of its own. A resilience policy reads it [as the call's own to
-    /// mend](https://nestrs.dev/fundamentals/failures-and-fallbacks/#what-counts-as-a-failure).
+    /// mend][fundamentals/failures-and-fallbacks#what-counts-as-a-failure].
     /// A URL reqwest refuses, and a body it cannot serialize, say `false`:
     /// reqwest raises each as it raises a redirect it will not follow, once the
     /// request was sent.
+    ///
+    #[doc = concat!("[fundamentals/failures-and-fallbacks#what-counts-as-a-failure]: https://nestrs.dev/", env!("CARGO_PKG_VERSION_MAJOR"), ".x/fundamentals/failures-and-fallbacks/#what-counts-as-a-failure")]
     #[must_use]
     pub const fn is_unbuilt(&self) -> bool {
         self.unbuilt

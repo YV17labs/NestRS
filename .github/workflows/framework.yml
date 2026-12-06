@@ -10,13 +10,15 @@ on:
       - '!bench/**'
       - '!**.md'
       # Read by a build or a test all the same: a file under a crate's `src/`
-      # (the CLI compiles its rules template in), the pages whose ACL rules
+      # (the CLI compiles its rules template in), a crate's README, whose
+      # links `just lint` reads, the pages whose ACL rules
       # nest-rs-redis's e2e runs as printed, the tutorial pages nest-rs-cli's
       # e2e replays, and the pages its `nestrs docs` tests and `just lint`
       # name. The CLI compiles every page in, and no check this workflow runs
       # reads another; it compiles the site's redirect table in too, which a
       # `nestrs docs` test follows.
       - 'crates/**/src/**'
+      - 'crates/*/README.md'
       - 'docs/src/content/docs/queue/delivery.mdx'
       - 'docs/src/content/docs/rate-limiting/index.mdx'
       - 'docs/src/content/docs/schedule/once.mdx'
@@ -30,6 +32,8 @@ on:
       - 'docs/src/content/docs/tutorial/graphql.mdx'
       - 'docs/src/content/docs/404.md'
       - 'docs/src/content/docs/cli/index.mdx'
+      - 'docs/src/content/docs/configuration/index.mdx'
+      - 'docs/src/content/docs/configuration/env-cascade.mdx'
       - 'docs/src/content/docs/fundamentals/modules.mdx'
       - 'docs/src/content/docs/getting-started.mdx'
       - 'docs/src/content/docs/upgrading.mdx'

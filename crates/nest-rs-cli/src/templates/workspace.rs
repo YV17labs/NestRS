@@ -184,7 +184,7 @@ something real. `crates/migrations/` and `crates/seed/` back the
 `nestrs run db …` verbs.
 
 Import edge modules in each app's root `module.rs` — see
-[`users/`](https://github.com/YV17labs/NestRS/tree/main/demo/crates/features/src/users)
+[`users/`]({{exemplar_url}})
 in the framework repo.
 "#;
 

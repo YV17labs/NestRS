@@ -752,6 +752,12 @@ project's `AGENTS.md` sends a coding agent there.
   work under `/main/`, behind a banner saying so; a version select on every page
   leads to the same page on another line, or to that line's home where it has
   no such page. It touches no API.
+- **A page of the latest release answers under its line's name too**:
+  `https://nestrs.dev/7.x/<page>` leads to the same page while 7.x is the
+  latest and stays that line's page once a newer major is, a `#fragment`
+  included. Each crate's README and rustdoc link the site under the line the
+  crate ships in, `nestrs --help` and `nestrs about` name the CLI reference
+  there, and a scaffold's `.env.example` names its pages by `nestrs docs`.
 
 ### Security
 

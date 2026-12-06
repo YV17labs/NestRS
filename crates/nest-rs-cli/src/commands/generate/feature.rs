@@ -64,6 +64,7 @@ fn print_next_steps(names: &Names) {
     // The exemplar lives in the framework repo, not in the workspace this just
     // wrote.
     println!(
-        "  Reference:        https://github.com/YV17labs/NestRS/tree/main/demo/crates/features/src/users"
+        "  Reference:        {}",
+        crate::repository::url_of(crate::repository::EXEMPLAR)
     );
 }

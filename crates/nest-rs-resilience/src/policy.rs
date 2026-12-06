@@ -91,13 +91,13 @@ use crate::run::{Run, Running};
 /// told the breaker is open. The chain says no byte of the userinfo, the path,
 /// the query or the fragment of a URL it quotes, nor the phrase reqwest writes
 /// after a status's code, which are the dependency's: what it says of each is
-/// [what a line tells of a URL](https://nestrs.dev/fundamentals/resilience-events/#what-a-line-tells-of-a-url).
+/// [what a line tells of a URL][fundamentals/resilience-events#what-a-line-tells-of-a-url].
 /// A value an error quotes otherwise is the error's to keep out.
 ///
 /// A call made inside an attempt of its own policy is a call that attempt
 /// makes, sharing what the attempt holds and counting in it as [a call inside
 /// an attempt of its own
-/// policy](https://nestrs.dev/fundamentals/failures-and-fallbacks/#a-call-inside-an-attempt-of-its-own-policy)
+/// policy][fundamentals/failures-and-fallbacks#a-call-inside-an-attempt-of-its-own-policy]
 /// does.
 ///
 /// The breaker's state is read through [`breaker_state`](Self::breaker_state),
@@ -144,6 +144,9 @@ use crate::run::{Run, Running};
 /// # Ok(())
 /// # }
 /// ```
+///
+#[doc = concat!("[fundamentals/resilience-events#what-a-line-tells-of-a-url]: https://nestrs.dev/", env!("CARGO_PKG_VERSION_MAJOR"), ".x/fundamentals/resilience-events/#what-a-line-tells-of-a-url")]
+#[doc = concat!("[fundamentals/failures-and-fallbacks#a-call-inside-an-attempt-of-its-own-policy]: https://nestrs.dev/", env!("CARGO_PKG_VERSION_MAJOR"), ".x/fundamentals/failures-and-fallbacks/#a-call-inside-an-attempt-of-its-own-policy")]
 pub struct ResiliencePolicy<I = Unnamed> {
     pub(crate) mechanisms: Arc<Mechanisms>,
     _instance: PhantomData<fn() -> I>,

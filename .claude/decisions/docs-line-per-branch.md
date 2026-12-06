@@ -105,27 +105,38 @@ width and on every page.
 no mobile menu; a second copy in the footer; a `Header` override; a client-side
 probe of which lines serve a page.
 
-## 2026-12-05 — the site reaches every line
+## 2026-12-05 — the shell reaches every line
 
-The owner accepted that a change to the site — what builds, joins, links and
-paints the lines — made on `main` reaches each documented line in the same
-round, though a line takes no feature, and asked that no major need a step of
-its own. A deploy is joined by the shell of the branch it runs from: a shell one
-line lacks undoes, at that line's next push, what another deployed (`/7.x/`
-would appear and vanish by turns), and a line keeping an older stylesheet shows
-the site's fixes on one line and not the next. Carried as it is merged, the
-site never drifts, and a major's branch, cut from `main`, needs nothing at its
-cut. `/feature` holds it: its architect lists the documented lines a site change
-reaches, and its Port step carries it to each.
+The owner accepted that a change to the site's shell, made on `main`, reaches
+each `release/<major>.x` holding a shell, by `git cherry-pick -x` in the same
+round, though a line takes no feature. A deploy is joined by the shell of the
+branch it runs from: a shell one line lacks undoes, at that line's next push,
+what another deployed — `/7.x/<page>` would appear and vanish by turns.
 
-What a line tells of its own release stays the line's: its pages, its menu's
-entries, its redirects, its figures (a count of decorators), what its CLI ships,
-its npm manifests. A commit mixing both is adapted, its line's part dropped.
+**Refused:** the shell kept on `main` alone, which leaves the join to whichever
+branch pushed last.
 
-**Refused:** the site kept on `main` alone, which leaves the join to whichever
-branch pushed last; a checklist run when a major is cut, which a session that
-does not open it skips; a list of the site's files, which the next file
-outgrows.
+## 2026-12-06 — the whole site reaches every line, at every major
+
+The owner asked that no major need a step of its own. The 2026-12-05 entry
+carried the shell alone, so the stylesheet drifted: a line kept an older look,
+recorded as a limit to close before each major's cut. Now everything that
+builds, joins, links or paints the lines is the site's, and a change to it,
+from `main` or from a line, reaches every documented line in the same round.
+Carried as it is merged, the site never drifts, and a major's branch, cut from
+`main`, needs nothing at its cut. `/feature` holds it: its architect lists the
+documented lines in `site`, and its Port step carries the change to each.
+
+The site's own: `docs/src/` but its pages, `docs/public/`, `docs/astro.config.mjs`
+but its menu's entries, the site's npm manifests and lockfile (its code imports
+what they declare), `.github/workflows/docs.yml`. A line's own: its pages, its
+menu's entries, its redirects, its figures (a count of decorators), its crates
+and what its CLI ships. A commit mixing both is adapted, the line's part
+dropped.
+
+**Refused:** a checklist run when a major is cut, which a session that does not
+open it skips; the stylesheet left to each line, which shows the site's fixes on
+one line and not the next.
 
 ## Every page
 

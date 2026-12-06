@@ -63,8 +63,7 @@ A page documents the line of the branch it is committed on
 reaches the bare URL when a release branch holds it, and a correction to a
 released page is made on its `release/<major>.x` and reaches `main` by
 `git cherry-pick -x` (`manifests-ci.md`, *Release*); a change to the site
-itself goes the other way, from `main` to every documented line (same
-section). That push reaches
+itself, wherever it is made, reaches every documented line (same section). That push reaches
 nestrs.dev at once, but where the line's `nest-rs-cli` ships `nestrs docs` it
 compiles the page in (`decisions/docs-ship-in-the-cli.md`) and prints the old
 text until a patch ships it: a page correction on such a `release/<major>.x`

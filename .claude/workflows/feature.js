@@ -92,7 +92,7 @@ const PLAN = {
     site: {
       type: 'array',
       items: { type: 'string' },
-      description: "for a change from main to what builds, joins, links or paints the docs site's lines (manifests-ci.md, Release): every documented line, each origin/release/<major>.x whose head holds docs/src/run.mjs; empty otherwise",
+      description: "for a change to what builds, joins, links or paints the docs site's lines (manifests-ci.md, Release): every documented line, each origin/release/<major>.x whose head holds docs/src/run.mjs; empty otherwise",
     },
   },
   required: ['stop', 'behaviour', 'files', 'lots', 'family', 'docs', 'decisions', 'left_out', 'published', 'site'],
@@ -156,6 +156,8 @@ const listed = findings => JSON.stringify(findings, null, 2)
 // An architect writing "No stop" in the field has raised none: only a stop with something to decide halts a change.
 const stopped = stop => Boolean(stop && stop.trim()) && !/^\s*no stop\b/i.test(stop)
 const LINE = /^(origin\/)?release\/\d+\.x$/
+// One spelling per line, so a line named twice is ported to once and stacks on itself.
+const lineRef = line => `origin/${line.replace(/^origin\//, '')}`
 const short = branch => branch.replace(/^origin\/(release\/)?/, '').replace(/^release\//, '')
 
 phase('Intake')
@@ -185,7 +187,7 @@ const plans = await parallel(features.map(f => () => refused(f) ? Promise.resolv
 
 ${f.ask}
 
-Read ROADMAP.md before designing a capability, and the entry of .claude/decisions/ a rule cites before proposing what it may have refused.${LINE.test(base) ? '' : ' For a defect, read the published line (the highest origin/release/<major>.x) and say in published whether it holds the defect too. For a change to the docs site itself, list in site every documented line it reaches.'}`,
+Read ROADMAP.md before designing a capability, and the entry of .claude/decisions/ a rule cites before proposing what it may have refused.${LINE.test(base) ? '' : ' For a defect, read the published line (the highest origin/release/<major>.x) and say in published whether it holds the defect too.'} For a change to the docs site itself, list in site every documented line.`,
     { label: `plan:${f.slug}`, phase: 'Plan', schema: PLAN, ...ARCHITECT })))
 
 // Changes editing one source file run one after the other, the later on the
@@ -371,7 +373,7 @@ Judge each commit against ${named}'s code, never ${short(base)}'s, and read that
 - adapt: ${named} holds the same defect or need in code that has moved;
 - drop: ${named} does not hold what it changes (a backend, a library, an API or a code path absent there, a defect already fixed another way), or the commit belongs to ${short(base)} alone (its version, its lockfile, its release notes, work ${named} does not ship).
 Every take names what in ${named}'s code decides it. A fix ${named} still needs is never dropped for being hard to adapt.${site ? `
-This port carries the docs site (manifests-ci.md, Release): take what builds, joins, links or paints the lines; drop what tells ${short(base)}'s own release (its pages, menu entries, redirects, figures, npm manifests, its crates and CLI), which ${named} does not ship.` : ''}
+This port carries the docs site (manifests-ci.md, Release; decisions/docs-line-per-branch.md, 2026-12-06): what builds, joins, links or paints the lines, the site's npm dependencies included, is code and a lot, never a documentation commit; drop only what tells ${short(base)}'s own release, as that entry lists.` : ''}
 
 Lots: one per commit carried or adapted, in ${short(base)}'s order. A carried one is \`git cherry-pick -x <sha>\`; an adapted one is \`git cherry-pick -x <sha>\` resolved to ${named}'s code, its body saying what differs. Its tests are the commit's own, made to pass on ${named}. Documentation commits are not lots: what ${named}'s pages, rustdoc and changelog owe goes in docs. Nothing taken: lots stays empty, and the change ends there. Leave published as no.
 
@@ -407,14 +409,15 @@ const results = await parallel(chains.map(chain => async () => {
     if (result.status !== 'ready') continue
     from = result.branch
     const published = item.plan && item.plan.published
-    const site = LINE.test(base) ? [] : ((item.plan && item.plan.site) || []).filter(line => LINE.test(line))
-    const security = !LINE.test(base) && published && published.holds === 'security' && LINE.test(published.line) ? [published.line] : []
-    const targets = LINE.test(base) ? ['main'] : [...new Set([...security, ...site])]
+    const own = LINE.test(base) ? lineRef(base) : null
+    const site = ((item.plan && item.plan.site) || []).filter(line => LINE.test(line)).map(lineRef).filter(line => line !== own)
+    const security = !own && published && published.holds === 'security' && LINE.test(published.line) ? [lineRef(published.line)] : []
+    const targets = [...new Set([...(own ? ['main'] : []), ...security, ...site])]
     result.ports = []
     for (const named of targets) {
       let ported
       try {
-        ported = await port(result, item, onto[named] || named, named, site.includes(named) && !security.includes(named))
+        ported = await port(result, item, onto[named] || named, named, site.includes(named))
       } catch (error) {
         ported = { slug: `${item.feature.slug}-on-${short(named)}`, status: 'failed', notes: [String(error)] }
       }

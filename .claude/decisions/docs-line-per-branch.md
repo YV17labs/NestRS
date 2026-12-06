@@ -105,16 +105,27 @@ width and on every page.
 no mobile menu; a second copy in the footer; a `Header` override; a client-side
 probe of which lines serve a page.
 
-## 2026-12-05 — the shell reaches every line
+## 2026-12-05 — the site reaches every line
 
-The owner accepted that a change to the site's shell, made on `main`, reaches
-each `release/<major>.x` holding a shell, by `git cherry-pick -x` in the same
-round, though a line takes no feature. A deploy is joined by the shell of the
-branch it runs from: a shell one line lacks undoes, at that line's next push,
-what another deployed — `/7.x/<page>` would appear and vanish by turns.
+The owner accepted that a change to the site — what builds, joins, links and
+paints the lines — made on `main` reaches each documented line in the same
+round, though a line takes no feature, and asked that no major need a step of
+its own. A deploy is joined by the shell of the branch it runs from: a shell one
+line lacks undoes, at that line's next push, what another deployed (`/7.x/`
+would appear and vanish by turns), and a line keeping an older stylesheet shows
+the site's fixes on one line and not the next. Carried as it is merged, the
+site never drifts, and a major's branch, cut from `main`, needs nothing at its
+cut. `/feature` holds it: its architect lists the documented lines a site change
+reaches, and its Port step carries it to each.
 
-**Refused:** the shell kept on `main` alone, which leaves the join to whichever
-branch pushed last.
+What a line tells of its own release stays the line's: its pages, its menu's
+entries, its redirects, its figures (a count of decorators), what its CLI ships,
+its npm manifests. A commit mixing both is adapted, its line's part dropped.
+
+**Refused:** the site kept on `main` alone, which leaves the join to whichever
+branch pushed last; a checklist run when a major is cut, which a session that
+does not open it skips; a list of the site's files, which the next file
+outgrows.
 
 ## Every page
 
@@ -204,13 +215,10 @@ Each with what closes it.
 - **A correction made to a released page on `main` before its line's branch
   existed is not on that branch.** Closing, for 7.0:
   `git diff v7.0.0..main -- docs/src/content/docs`, hunk by hunk.
-- **A fix to the stylesheet made on `main` is not on a released line**: each
-  line paints with its own branch's `custom.css`, no part of the shell that
-  reaches every line (`manifests-ci.md`, *Release*). `release/7.x` keeps the
-  title against an older major's banner, shown from the day `release/8.x`
-  exists. Closing, before that branch is cut: an issue on the line, then
-  `git diff origin/release/7.x origin/main -- docs/src/styles`, each fix
-  carried by `git cherry-pick -x` on a branch off `origin/release/7.x`.
+- **A change to the site made on `main` without `/feature`** reaches no line
+  until someone carries it: the rule binds it, no check does. Closing: a job
+  comparing each line's site with `main`'s, which a line's own files make
+  noisy.
 - **The tree under test is built twice** on every run: under its line's
   path, and once more as the latest release (`main`) or under its future path
   (the latest's branch).

@@ -451,7 +451,11 @@ pub(crate) fn open<C: HttpConnector>(
         .map_err(init)?;
     Ok((
         signing,
-        Chain::over(signing, Arc::clone(built.credentials())),
+        Chain::over(
+            signing,
+            Arc::clone(built.credentials()),
+            crate::store::fetch_within(config.operation_timeout),
+        ),
     ))
 }
 
@@ -469,6 +473,28 @@ tokio::task_local! {
     /// The expiry of the credentials [`Chain`] handed the unit [`lapsing`]
     /// runs, when their source named one.
     static HANDED: Cell<Option<SystemTime>>;
+    /// Whether [`Chain`] handed its credentials to the last attempt begun of
+    /// the proof [`attempts`] runs.
+    static ATTEMPT_SIGNED: Cell<bool>;
+}
+
+/// `proof`'s output, and whether the last attempt it began was handed its
+/// credentials: what tells a budget spent waiting for the store from one spent
+/// fetching. A fixed pair is handed by no [`Chain`], and fails on no fetch
+/// either.
+pub(crate) async fn attempts<F: Future>(proof: F) -> (F::Output, bool) {
+    ATTEMPT_SIGNED
+        .scope(Cell::new(false), async {
+            let output = proof.await;
+            (output, ATTEMPT_SIGNED.with(Cell::get))
+        })
+        .await
+}
+
+/// Begin an attempt of the proof [`attempts`] runs: none of its credentials
+/// handed yet.
+pub(crate) fn attempt_begins() {
+    ATTEMPT_SIGNED.try_with(|signed| signed.set(false)).ok();
 }
 
 /// Keep what the credential endpoint did, for the fetch [`Chain`] runs.
@@ -578,16 +604,24 @@ impl HttpService for Fetch {
 struct Chain {
     signing: Signing,
     inner: AwsCredentialProvider,
+    /// How long a whole fetch runs before it is cut.
+    within: Duration,
     /// The credentials last fetched, and the expiry their fetch named.
     kept: tokio::sync::Mutex<Option<(Arc<AwsCredential>, Option<SystemTime>)>>,
 }
 
 impl Chain {
-    /// `inner`, its failures said as `signing`'s.
-    fn over(signing: Signing, inner: AwsCredentialProvider) -> AwsCredentialProvider {
+    /// `inner`, its failures said as `signing`'s and each fetch cut at
+    /// `within`.
+    fn over(
+        signing: Signing,
+        inner: AwsCredentialProvider,
+        within: Duration,
+    ) -> AwsCredentialProvider {
         Arc::new(Self {
             signing,
             inner,
+            within,
             kept: tokio::sync::Mutex::new(None),
         })
     }
@@ -611,20 +645,26 @@ impl CredentialProvider for Chain {
         let mut kept = self.kept.lock().await;
         let (got, noted) = FETCH
             .scope(Cell::new(Noted::default()), async {
-                (self.inner.get_credential().await, FETCH.with(Cell::take))
+                (
+                    tokio::time::timeout(self.within, self.inner.get_credential()).await,
+                    FETCH.with(Cell::take),
+                )
             })
             .await;
-        #[expect(
-            clippy::map_err_ignore,
-            reason = "object_store's fetch error quotes the endpoint's URL and its document"
-        )]
-        let credential = got.map_err(|_| object_store::Error::Generic {
+        let failed = |cut| object_store::Error::Generic {
             store: "s3",
             source: Box::new(FetchFailed {
                 signing: self.signing,
                 met: noted.met,
+                cut,
             }),
-        })?;
+        };
+        let credential = match got {
+            Ok(Ok(credential)) => credential,
+            // object_store's fetch error quotes the endpoint's URL and its document.
+            Ok(Err(_)) => return Err(failed(None)),
+            Err(_elapsed) => return Err(failed(Some(self.within))),
+        };
         let lapses = if noted.met.is_some() {
             if noted.lapses.is_none() {
                 tracing::warn!(
@@ -642,6 +682,7 @@ impl CredentialProvider for Chain {
                 .and_then(|(_, lapses)| *lapses)
         };
         HANDED.try_with(|handed| handed.set(lapses)).ok();
+        ATTEMPT_SIGNED.try_with(|signed| signed.set(true)).ok();
         Ok(credential)
     }
 }
@@ -680,6 +721,8 @@ mod tests {
     struct Endpoint {
         status: http::StatusCode,
         heard: Arc<Mutex<Vec<(http::Method, http::Uri)>>>,
+        /// How long each answer takes once its request is heard.
+        after: Duration,
     }
 
     impl Endpoint {
@@ -687,7 +730,13 @@ mod tests {
             Self {
                 status: http::StatusCode::from_u16(status).expect("a status"),
                 heard: Arc::default(),
+                after: Duration::ZERO,
             }
+        }
+
+        fn after(mut self, after: Duration) -> Self {
+            self.after = after;
+            self
         }
 
         fn heard(&self) -> Vec<(http::Method, http::Uri)> {
@@ -708,6 +757,7 @@ mod tests {
                 .lock()
                 .expect("heard")
                 .push((request.method().clone(), request.uri().clone()));
+            tokio::time::sleep(self.after).await;
             let mut answer = HttpResponse::new(String::new().into());
             *answer.status_mut() = self.status;
             Ok(answer)
@@ -1187,6 +1237,7 @@ mod tests {
                     credential: Arc::clone(&credential),
                     noting,
                 }),
+                Duration::from_secs(1),
             );
             let (handed, lapses) = lapsing(chain.get_credential()).await;
             assert!(Arc::ptr_eq(&handed.expect("handed"), &credential));
@@ -1198,5 +1249,67 @@ mod tests {
                 assert_eq!(line.field("signing").as_deref(), Some("ecs_task"));
             }
         }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_fetch_of_several_requests_is_cut_at_its_bound_and_may_clear() {
+        let within = crate::store::fetch_within(chain().operation_timeout);
+        let endpoint = Endpoint::answering(200).after(within * 2 / 5);
+        let (signing, provider) =
+            opened(&vars(&[]), endpoint.clone()).expect("the instance's role");
+        assert_eq!(signing, Signing::InstanceMetadata);
+        let began = tokio::time::Instant::now();
+        let failed = provider
+            .get_credential()
+            .await
+            .expect_err("the fetch is cut");
+        assert_eq!(began.elapsed(), within);
+        let fetch = nest_rs_core::__private::find_in_chain::<FetchFailed>(&failed)
+            .expect("said as a failed fetch");
+        assert_eq!(fetch.cut, Some(within));
+        assert_eq!(fetch.met, Some(Fetched::Answered(http::StatusCode::OK)));
+        assert!(!fetch.permanent());
+        let heard = endpoint.heard();
+        assert_eq!(heard.len(), 3, "{heard:?}");
+        let said = fetch.to_string();
+        assert!(said.contains("did not end within"), "{said}");
+        assert!(!said.contains("did not read as credentials"), "{said}");
+    }
+
+    #[tokio::test]
+    async fn an_attempt_is_signed_once_its_credentials_are_handed() {
+        let chain = Chain::over(
+            Signing::EcsTask,
+            Arc::new(Handing {
+                credential: Arc::new(AwsCredential {
+                    key_id: "ASIA".into(),
+                    secret_key: "secret".into(),
+                    token: None,
+                }),
+                noting: true,
+            }),
+            Duration::from_secs(1),
+        );
+        let (handed, signed) = attempts(async {
+            attempt_begins();
+            chain.get_credential().await
+        })
+        .await;
+        assert!(handed.is_ok() && signed);
+        let ((), signed) = attempts(async {
+            attempt_begins();
+            chain.get_credential().await.ok();
+            attempt_begins();
+        })
+        .await;
+        assert!(!signed, "a later attempt holds none yet");
+        let (_, provider) =
+            opened(&vars(&[]), Endpoint::answering(403)).expect("the instance's role");
+        let (failed, signed) = attempts(async {
+            attempt_begins();
+            provider.get_credential().await
+        })
+        .await;
+        assert!(failed.is_err() && !signed);
     }
 }

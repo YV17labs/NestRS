@@ -82,6 +82,14 @@ pub(crate) fn fetch_timeout(budget: Duration) -> Duration {
     budget / 4
 }
 
+/// How long a whole credential fetch runs, every request and every retry of
+/// it: half of `budget`, so a fetch of several requests, each retried within
+/// [`retries_within`]'s bounds, still ends on a failure of its own inside the
+/// budget.
+pub(crate) fn fetch_within(budget: Duration) -> Duration {
+    budget / 2
+}
+
 /// The opened store: what every call goes through, what signs, and how a
 /// sentence names it.
 #[derive(Debug)]
@@ -433,28 +441,47 @@ impl Probe {
 /// `budget`, through `probe`.
 async fn proved(probe: &Probe, budget: Duration, shown: &str) -> Result<()> {
     let env = ConfigService::for_namespace(StorageConfig::NAMESPACE);
-    let listed = prove(
+    let (listed, signed) = signing::attempts(prove(
         budget,
         Backoff::RECONNECT,
         process_seed(),
         said(shown, budget),
-        |_left| probe.listed(&env, shown),
-    )
+        |_left| {
+            signing::attempt_begins();
+            probe.listed(&env, shown)
+        },
+    ))
     .await;
     match listed {
         Ok(()) => Ok(()),
         Err(Unproved::Refused(refused)) => Err(refused),
-        Err(Unproved::Spent {
-            last: Some(error), ..
-        }) if find_in_chain::<FetchFailed>(&error).is_some() => Err(StorageError::Credentials {
+        Err(Unproved::Spent { last, .. }) => Err(spent(last, signed, shown, budget)),
+    }
+}
+
+/// What a proof whose budget is spent says: the credentials were not obtained
+/// when its last failure is a fetch's and the last attempt begun was handed
+/// none; the store was not reached otherwise, and without that fetch's failure
+/// when a later attempt held its credentials.
+fn spent(
+    last: Option<object_store::Error>,
+    signed: bool,
+    shown: &str,
+    budget: Duration,
+) -> StorageError {
+    let fetch = last
+        .as_ref()
+        .is_some_and(|error| find_in_chain::<FetchFailed>(error).is_some());
+    match last {
+        Some(error) if fetch && !signed => StorageError::Credentials {
             store: shown.to_owned(),
             source: SaidFailure::of(&error),
-        }),
-        Err(Unproved::Spent { last, .. }) => Err(StorageError::Unreachable {
+        },
+        last => StorageError::Unreachable {
             store: shown.to_owned(),
             budget,
-            source: last.map(|error| SaidFailure::of(&error)),
-        }),
+            source: last.filter(|_| !fetch).map(|error| SaidFailure::of(&error)),
+        },
     }
 }
 
@@ -1921,7 +1948,57 @@ mod tests {
                     < budget,
                 "{budget:?}"
             );
+            assert!(fetch_timeout(budget) < fetch_within(budget), "{budget:?}");
+            assert!(fetch_within(budget) < budget, "{budget:?}");
         }
+    }
+
+    #[test]
+    fn a_spent_proof_says_credentials_only_when_its_last_attempt_held_none() {
+        let budget = Duration::from_secs(2);
+        let fetch = || object_store::Error::Generic {
+            store: "s3",
+            source: Box::new(FetchFailed {
+                signing: Signing::InstanceMetadata,
+                met: Some(crate::error::Fetched::Answered(
+                    StatusCode::SERVICE_UNAVAILABLE,
+                )),
+                cut: None,
+            }),
+        };
+        let connect = || object_store::Error::Generic {
+            store: "s3",
+            source: Box::new(std::io::Error::from(std::io::ErrorKind::ConnectionRefused)),
+        };
+        let said = spent(Some(fetch()), false, "s3://bucket", budget);
+        assert!(
+            matches!(said, StorageError::Credentials { .. })
+                && nest_rs_core::error_message(&said).contains("signing as"),
+            "{said:?}"
+        );
+        let said = spent(Some(fetch()), true, "s3://bucket", budget);
+        assert!(
+            matches!(said, StorageError::Unreachable { source: None, .. }),
+            "{said:?}"
+        );
+        for signed in [false, true] {
+            let said = spent(Some(connect()), signed, "s3://bucket", budget);
+            assert!(
+                matches!(
+                    said,
+                    StorageError::Unreachable {
+                        source: Some(_),
+                        ..
+                    }
+                ),
+                "{signed}: {said:?}"
+            );
+        }
+        let said = spent(None, false, "s3://bucket", budget);
+        assert!(
+            matches!(said, StorageError::Unreachable { source: None, .. }),
+            "{said:?}"
+        );
     }
 
     #[test]
@@ -1934,6 +2011,7 @@ mod tests {
                 met: Some(crate::error::Fetched::Answered(
                     StatusCode::SERVICE_UNAVAILABLE,
                 )),
+                cut: None,
             }),
         };
         let connect = object_store::Error::Generic {

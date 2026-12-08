@@ -366,12 +366,17 @@ pub(crate) struct FetchFailed {
     pub(crate) signing: Signing,
     /// What its endpoint did with the fetch's last request, if one was sent.
     pub(crate) met: Option<Fetched>,
+    /// The bound the whole fetch was cut at, when it was.
+    pub(crate) cut: Option<Duration>,
 }
 
 impl FetchFailed {
     /// Whether every attempt would meet it: an answer that is no failure
     /// clearing, or nothing asked.
     pub(crate) fn permanent(&self) -> bool {
+        if self.cut.is_some() {
+            return false;
+        }
         match self.met {
             Some(Fetched::Unanswered(_)) => false,
             Some(Fetched::Answered(status)) => !crate::store::may_clear(status),
@@ -389,6 +394,23 @@ impl std::fmt::Display for FetchFailed {
             self.signing.as_str(),
             self.signing.shown(&env)
         )?;
+        if let Some(bound) = self.cut {
+            write!(
+                f,
+                "the fetch did not end within {bound:?}, every request and retry included"
+            )?;
+            return match self.met {
+                Some(Fetched::Answered(status)) if !status.is_success() => {
+                    write!(f, " — the credential endpoint last answered {status}")
+                }
+                Some(Fetched::Unanswered(kind)) => write!(
+                    f,
+                    " — the credential endpoint last did not answer: {}",
+                    http_kind(kind)
+                ),
+                Some(Fetched::Answered(_)) | None => Ok(()),
+            };
+        }
         match self.met {
             Some(Fetched::Answered(status)) if status.is_success() => write!(
                 f,
@@ -591,28 +613,35 @@ mod tests {
                 StatusCode::from_u16(status).expect("a status"),
             ))
         };
-        for (signing, met, said, permanent) in [
+        let cut = Some(Duration::from_millis(7500));
+        let instance = "signing as instance_metadata (the EC2 instance's role): ";
+        let cut_said = "the fetch did not end within 7.5s, every request and retry included";
+        for (signing, met, cut, said, permanent) in [
             (
                 Signing::EksPodIdentity,
                 answered(403),
+                None,
                 format!("{eks}the credential endpoint answered 403 Forbidden"),
                 true,
             ),
             (
                 Signing::EksPodIdentity,
                 answered(404),
+                None,
                 format!("{eks}the credential endpoint answered 404 Not Found"),
                 true,
             ),
             (
                 Signing::EksPodIdentity,
                 answered(400),
+                None,
                 format!("{eks}the credential endpoint answered 400 Bad Request"),
                 true,
             ),
             (
                 Signing::EksPodIdentity,
                 answered(200),
+                None,
                 format!(
                     "{eks}the credential endpoint's answer (200 OK) did not read as credentials"
                 ),
@@ -620,6 +649,7 @@ mod tests {
             ),
             (
                 Signing::EksPodIdentity,
+                None,
                 None,
                 format!(
                     "{eks}nothing was asked of the credential endpoint — the token file could not \
@@ -630,6 +660,7 @@ mod tests {
             (
                 Signing::InstanceMetadata,
                 None,
+                None,
                 "signing as instance_metadata (the EC2 instance's role): nothing was asked of the \
                  credential endpoint"
                     .to_owned(),
@@ -638,6 +669,7 @@ mod tests {
             (
                 Signing::EcsTask,
                 answered(500),
+                None,
                 "signing as ecs_task (AWS_CONTAINER_CREDENTIALS_RELATIVE_URI): the credential \
                  endpoint answered 500 Internal Server Error"
                     .to_owned(),
@@ -646,24 +678,28 @@ mod tests {
             (
                 Signing::EksPodIdentity,
                 answered(503),
+                None,
                 format!("{eks}the credential endpoint answered 503 Service Unavailable"),
                 false,
             ),
             (
                 Signing::EksPodIdentity,
                 answered(429),
+                None,
                 format!("{eks}the credential endpoint answered 429 Too Many Requests"),
                 false,
             ),
             (
                 Signing::EksPodIdentity,
                 answered(408),
+                None,
                 format!("{eks}the credential endpoint answered 408 Request Timeout"),
                 false,
             ),
             (
                 Signing::WebIdentity,
                 Some(Fetched::Unanswered(HttpErrorKind::Timeout)),
+                None,
                 "signing as web_identity (AWS_WEB_IDENTITY_TOKEN_FILE and AWS_ROLE_ARN): the \
                  credential endpoint did not answer: the request timed out"
                     .to_owned(),
@@ -672,11 +708,36 @@ mod tests {
             (
                 Signing::EksPodIdentity,
                 Some(Fetched::Unanswered(HttpErrorKind::Connect)),
+                None,
                 format!("{eks}the credential endpoint did not answer: could not connect"),
                 false,
             ),
+            (
+                Signing::InstanceMetadata,
+                answered(429),
+                cut,
+                format!(
+                    "{instance}{cut_said} — the credential endpoint last answered 429 Too Many \
+                     Requests"
+                ),
+                false,
+            ),
+            (
+                Signing::InstanceMetadata,
+                answered(200),
+                cut,
+                format!("{instance}{cut_said}"),
+                false,
+            ),
+            (
+                Signing::InstanceMetadata,
+                None,
+                cut,
+                format!("{instance}{cut_said}"),
+                false,
+            ),
         ] {
-            let failed = FetchFailed { signing, met };
+            let failed = FetchFailed { signing, met, cut };
             assert_eq!(failed.to_string(), said);
             assert_eq!(failed.permanent(), permanent, "{said}");
             let wrapped = object_store::Error::Generic {

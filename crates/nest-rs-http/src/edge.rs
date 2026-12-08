@@ -835,7 +835,7 @@ mod tests {
             unit_answering(None),
             Some(Duration::from_secs(5)),
             None,
-            Vec::new(),
+            nosniff(),
         );
         let resp = ep.call(arrived()).await.expect("the edge answers");
         assert_eq!(resp.status(), StatusCode::INTERNAL_SERVER_ERROR);
@@ -843,6 +843,7 @@ mod tests {
             resp.headers().get(header::RETRY_AFTER).is_none(),
             "what may have landed is never invited again"
         );
+        assert_eq!(resp.headers()["x-content-type-options"], "nosniff");
         assert_eq!(started.elapsed(), Duration::from_secs(7));
         assert_eq!(opaque_document(&text(resp).await), internal_document());
         let line = logs.expect_one(

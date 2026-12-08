@@ -455,7 +455,7 @@ impl<E: EntityTrait> Repo<E> {
     /// column the row leaves unset is refused before anything is sent. Column
     /// defaults fill only the insert: a conflicting row keeps its primary key.
     pub async fn upsert_unscoped<const N: usize>(
-        mut active: E::ActiveModel,
+        active: E::ActiveModel,
         key: [E::Column; N],
     ) -> Result<E::Model, RepoError>
     where
@@ -464,14 +464,8 @@ impl<E: EntityTrait> Repo<E> {
     {
         const { assert!(N > 0, "an upsert names the unique key it may meet") };
         let conn = Self::conn()?;
-        fill_column_defaults::<E>(&mut active);
-        holding_key_of::<E>(&active, key)?;
-        let active = E::ActiveModel::before_save(active, &conn, true).await?;
-        contained_values(&active)?;
-        holding_key_of::<E>(&active, key)?;
-        let model = overwriting_conflicts_on::<E>(active, key)
-            .exec_with_returning(&conn)
-            .await?;
+        let (_, insert) = upsert_of::<E, N>(active, key, &conn).await?;
+        let model = insert.exec_with_returning(&conn).await?;
         tracing::trace!(target: crate::target::ORM, entity = E::default().table_name(), "upsert unscoped");
         Ok(E::ActiveModel::after_save(model, &conn, true).await?)
     }
@@ -636,25 +630,66 @@ fn absorbing_conflicts_on<E: EntityTrait>(
     E::insert(active).on_conflict(on_conflict)
 }
 
-/// `active`'s insert, overwriting on a conflict over `key` every column it sets
-/// but `key` and the primary key — `key` itself when it sets nothing else, so
-/// `RETURNING` still answers the row.
+/// The columns an upsert overwrites on a met key: those its caller set, read before
+/// a default or a hook fills the row, but the key, the primary key, the soft-delete
+/// stamp and a `timestamps` entity's `created_at`, which only an insert writes.
+fn overwritten_by<E: EntityTrait>(active: &E::ActiveModel, key: &[E::Column]) -> Vec<E::Column> {
+    let kept: Vec<E::Column> = key
+        .iter()
+        .copied()
+        .chain(E::PrimaryKey::iter().map(PrimaryKeyToColumn::into_column))
+        .chain(tombstone_column::<E>())
+        .chain(crate::timestamps::created_at_column::<E>())
+        .collect();
+    E::Column::iter()
+        .filter(|column| matches!(active.get(*column), ActiveValue::Set(_)))
+        .filter(|column| !kept.iter().any(|k| k.as_str() == column.as_str()))
+        .collect()
+}
+
+/// `active` made ready as an insert, and the upsert sending it: the overwritten
+/// columns read off what the caller set, then the defaults and `before_save`
+/// filling the insert, each key column refused unset before and after the hook.
+async fn upsert_of<E, const N: usize>(
+    mut active: E::ActiveModel,
+    key: [E::Column; N],
+    conn: &SeaOrmExecutor,
+) -> Result<(E::ActiveModel, Insert<E::ActiveModel>), DbErr>
+where
+    E: EntityTrait,
+    E::ActiveModel: ActiveModelBehavior + Send,
+    E::Model: IntoActiveModel<E::ActiveModel>,
+{
+    let chosen = overwritten_by::<E>(&active, &key);
+    fill_column_defaults::<E>(&mut active);
+    holding_key_of::<E>(&active, key)?;
+    let active = E::ActiveModel::before_save(active, conn, true).await?;
+    contained_values(&active)?;
+    holding_key_of::<E>(&active, key)?;
+    let insert = overwriting_conflicts_on::<E>(active.clone(), key, chosen);
+    Ok((active, insert))
+}
+
+/// `active`'s insert, overwriting on a conflict over `key` each `chosen` column, and
+/// a `timestamps` entity's `updated_at`, that it sends — `key` itself when that
+/// leaves none, so `RETURNING` still answers the row.
 fn overwriting_conflicts_on<E: EntityTrait>(
     active: E::ActiveModel,
     key: impl IntoIterator<Item = E::Column> + Clone,
+    chosen: Vec<E::Column>,
 ) -> Insert<E::ActiveModel> {
-    let held: Vec<E::Column> = key.clone().into_iter().collect();
-    let primary: Vec<E::Column> = E::PrimaryKey::iter()
-        .map(PrimaryKeyToColumn::into_column)
-        .collect();
-    let is = |a: &E::Column, b: &E::Column| a.as_str() == b.as_str();
+    let stamped = crate::timestamps::updated_at_column::<E>();
     let mut overwritten: Vec<E::Column> = E::Column::iter()
-        .filter(|column| active.get(*column).is_set())
-        .filter(|column| !held.iter().any(|k| is(k, column)))
-        .filter(|column| !primary.iter().any(|p| is(p, column)))
+        .filter(|column| {
+            chosen
+                .iter()
+                .chain(stamped.as_ref())
+                .any(|c| c.as_str() == column.as_str())
+        })
+        .filter(|column| active.get(*column).into_value().is_some())
         .collect();
     if overwritten.is_empty() {
-        overwritten.clone_from(&held);
+        overwritten = key.clone().into_iter().collect();
     }
     let mut on_conflict = OnConflict::columns(key);
     on_conflict.update_columns(overwritten);
@@ -1330,6 +1365,158 @@ mod tests {
                 Ok(self)
             }
         }
+    }
+
+    mod clocked {
+        use sea_orm::entity::prelude::*;
+
+        #[derive(Clone, Debug, PartialEq, DeriveEntityModel)]
+        #[sea_orm(table_name = "clocked")]
+        pub(super) struct Model {
+            #[sea_orm(primary_key)]
+            pub id: i32,
+            pub code: String,
+            pub label: String,
+            pub status: String,
+            pub created_at: DateTimeWithTimeZone,
+            pub updated_at: DateTimeWithTimeZone,
+        }
+
+        #[derive(Copy, Clone, Debug, EnumIter, DeriveRelation)]
+        pub(super) enum Relation {}
+
+        // The behaviour `#[expose(timestamps)]` writes.
+        #[async_trait::async_trait]
+        impl ActiveModelBehavior for ActiveModel {
+            async fn before_save<C: ConnectionTrait>(
+                mut self,
+                _: &C,
+                insert: bool,
+            ) -> Result<Self, DbErr> {
+                let now = crate::now();
+                if insert {
+                    self.created_at = sea_orm::Set(now);
+                }
+                self.updated_at = sea_orm::Set(now);
+                Ok(self)
+            }
+        }
+    }
+
+    // The registrations `#[expose(timestamps, default = ..)]` submits for it.
+    inventory::submit! {
+        crate::timestamps::TimestampsRegistration {
+            entity: || std::any::TypeId::of::<clocked::Entity>(),
+            created_at: || sea_orm::IdenStatic::as_str(&clocked::Column::CreatedAt),
+            updated_at: || Some(sea_orm::IdenStatic::as_str(&clocked::Column::UpdatedAt)),
+        }
+    }
+
+    inventory::submit! {
+        crate::column_default::ColumnDefaultRegistration {
+            active_model: || std::any::TypeId::of::<clocked::ActiveModel>(),
+            fill: |active| {
+                if let Some(active) = active.downcast_mut::<clocked::ActiveModel>()
+                    && active.status.is_not_set()
+                {
+                    active.status = Set("draft".to_owned());
+                }
+            },
+        }
+    }
+
+    /// What follows ` ON CONFLICT ` in `sql`.
+    fn conflict_clause(sql: &str) -> &str {
+        sql.split_once(" ON CONFLICT ")
+            .map_or_else(|| panic!("no conflict clause: {sql}"), |(_, clause)| clause)
+    }
+
+    /// `upsert_of`'s statement for `active` over `key`, in a job on a pool that
+    /// dials nothing.
+    async fn upsert_sql<E, const N: usize>(active: E::ActiveModel, key: [E::Column; N]) -> String
+    where
+        E: EntityTrait,
+        E::ActiveModel: ActiveModelBehavior + Send,
+        E::Model: IntoActiveModel<E::ActiveModel>,
+    {
+        with_job_executor(pool(), async {
+            let conn = Repo::<E>::conn().expect("the job installs a pool");
+            let (_, insert) = upsert_of::<E, N>(active, key, &conn)
+                .await
+                .expect("the upsert is built");
+            insert.build(DatabaseBackend::Postgres).to_string()
+        })
+        .await
+    }
+
+    fn clocked_row() -> clocked::ActiveModel {
+        clocked::ActiveModel {
+            code: Set("INV-1".to_owned()),
+            label: Set("first".to_owned()),
+            ..Default::default()
+        }
+    }
+
+    /// A re-import overwrites what it carries, and never a column a default or the
+    /// hook's insert stamp filled: the stored `status` and `created_at` stand.
+    #[tokio::test]
+    async fn an_upsert_overwrites_what_its_caller_set_and_nothing_a_default_or_a_hook_filled() {
+        const LABEL_AND_STAMP: &str = r#"("code") DO UPDATE SET "label" = "excluded"."label", "updated_at" = "excluded"."updated_at""#;
+
+        let sql = upsert_sql::<clocked::Entity, 1>(clocked_row(), [clocked::Column::Code]).await;
+        assert!(
+            sql.contains(r#""status""#)
+                && sql.contains("'draft'")
+                && sql.contains(r#""created_at""#),
+            "the insert carries the default and the stamp: {sql}"
+        );
+        assert_eq!(conflict_clause(&sql), LABEL_AND_STAMP);
+
+        let carried = clocked::ActiveModel {
+            created_at: Set(crate::now() - chrono::TimeDelta::days(30)),
+            ..clocked_row()
+        };
+        let sql = upsert_sql::<clocked::Entity, 1>(carried, [clocked::Column::Code]).await;
+        assert_eq!(
+            conflict_clause(&sql),
+            LABEL_AND_STAMP,
+            "created_at is insert-only"
+        );
+
+        let sent = clocked::ActiveModel {
+            status: Set("sent".to_owned()),
+            ..clocked_row()
+        };
+        let sql = upsert_sql::<clocked::Entity, 1>(sent, [clocked::Column::Code]).await;
+        assert_eq!(
+            conflict_clause(&sql),
+            r#"("code") DO UPDATE SET "label" = "excluded"."label", "status" = "excluded"."status", "updated_at" = "excluded"."updated_at""#
+        );
+
+        let renamed = stamped::ActiveModel {
+            id: Set(1),
+            name: Set("ada".to_owned()),
+            ..Default::default()
+        };
+        let sql = upsert_sql::<stamped::Entity, 1>(renamed, [stamped::Column::Name]).await;
+        assert_eq!(
+            conflict_clause(&sql),
+            r#"("name") DO UPDATE SET "name" = "excluded"."name""#,
+            "a hand-written hook's stamp is no column the caller set"
+        );
+
+        let keyed = widget::ActiveModel {
+            id: Set(7),
+            org_id: Set(1),
+            name: Set("ada".to_owned()),
+        };
+        let sql =
+            upsert_sql::<widget::Entity, 2>(keyed, [widget::Column::OrgId, widget::Column::Name])
+                .await;
+        assert_eq!(
+            conflict_clause(&sql),
+            r#"("org_id", "name") DO UPDATE SET "org_id" = "excluded"."org_id", "name" = "excluded"."name""#
+        );
     }
 
     /// A save the ability bars on the whole class — a handler gated on

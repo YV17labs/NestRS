@@ -81,13 +81,6 @@ mod soft_delete;
 mod statements;
 pub mod target;
 mod time;
-#[cfg_attr(
-    not(test),
-    expect(
-        dead_code,
-        reason = "read by the upsert and the bulk patch, the commits after this one"
-    )
-)]
 mod timestamps;
 mod turn;
 mod unique_key;

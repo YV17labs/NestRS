@@ -23,7 +23,7 @@ use std::task::Poll;
 use std::time::Duration;
 
 use http::uri::{PathAndQuery, Uri};
-use http::{HeaderName, HeaderValue, Version, header};
+use http::{HeaderValue, Version, header};
 use http_body_util::combinators::BoxBody;
 use nest_rs_core::__private::RequestScopes;
 use nest_rs_core::{Container, RequestContinuation};
@@ -36,6 +36,7 @@ use crate::body::Body;
 use crate::capped::{Capped, Overrun, Verdict};
 use crate::client_ip::ClientOrigin;
 use crate::deadline::RequestDeadline;
+use crate::default_headers::DefaultHeaders;
 use crate::drain::Drain;
 use crate::endpoint::Endpoint;
 use crate::error::{ResponseError, Result};
@@ -125,7 +126,7 @@ pub(crate) struct EdgeEndpoint<E> {
     body_read_timeout: Duration,
     /// Each fills only what the response left unset: a value a handler, a
     /// decorator or a surface set is its own.
-    headers: Vec<(HeaderName, HeaderValue)>,
+    headers: DefaultHeaders,
     /// The edge is outermost (no CORS or compression) and runs the problem
     /// normalizer itself.
     normalize: bool,
@@ -156,7 +157,7 @@ impl<E> EdgeEndpoint<E> {
         timeout: Option<Duration>,
         body_limit: usize,
         body_read_timeout: Duration,
-        headers: Vec<(HeaderName, HeaderValue)>,
+        headers: DefaultHeaders,
         normalize: bool,
         counts_body: bool,
         known_methods: KnownMethods,
@@ -189,10 +190,7 @@ impl<E> EdgeEndpoint<E> {
     }
 
     fn finish(&self, mut resp: Response) -> Response {
-        let headers = resp.headers_mut();
-        for (name, value) in &self.headers {
-            headers.entry(name).or_insert_with(|| value.clone());
-        }
+        self.headers.fill(resp.headers_mut());
         resp
     }
 
@@ -426,7 +424,7 @@ mod tests {
     use futures_util::StreamExt;
     use nest_rs_core::current_request_scope;
 
-    use http::StatusCode;
+    use http::{HeaderName, StatusCode};
 
     use super::*;
     use crate::endpoint::{BoxEndpoint, endpoint_fn};
@@ -448,7 +446,7 @@ mod tests {
             timeout,
             body_limit.unwrap_or(crate::RawBody::DEFAULT_LIMIT),
             GAP,
-            headers,
+            DefaultHeaders::new(headers),
             false,
             false,
             KnownMethods::default(),
@@ -469,7 +467,7 @@ mod tests {
             None,
             body_limit.unwrap_or(crate::RawBody::DEFAULT_LIMIT),
             GAP,
-            headers,
+            DefaultHeaders::new(headers),
             true,
             false,
             KnownMethods::default(),
@@ -589,7 +587,7 @@ mod tests {
             None,
             crate::RawBody::DEFAULT_LIMIT,
             GAP,
-            Vec::new(),
+            DefaultHeaders::default(),
             false,
             false,
             KnownMethods::default(),

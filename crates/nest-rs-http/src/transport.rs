@@ -22,6 +22,7 @@ use crate::client_ip::trusted_proxies;
 use crate::compression::Compression;
 use crate::controller::{HttpControllerMeta, HttpRouteMeta, access_is_implicit};
 use crate::cors::{CorsPolicy, HttpCors};
+use crate::default_headers::DefaultHeaders;
 use crate::detached::DetachedWork;
 use crate::drain::Drain;
 use crate::edge::EdgeEndpoint;
@@ -427,7 +428,7 @@ impl HttpTransport {
         inner: impl Endpoint,
         container: &Container,
         timeout: Option<Duration>,
-        headers: Vec<(HeaderName, HeaderValue)>,
+        headers: DefaultHeaders,
         normalize: bool,
         known_methods: KnownMethods,
         probes: Probes,
@@ -841,6 +842,7 @@ impl Transport for HttpTransport {
         if self.server_header {
             edge_headers.push((SERVER, HeaderValue::from_static(SERVER_VALUE)));
         }
+        let defaults = DefaultHeaders::new(edge_headers);
         // The problem normalizer must be outermost: without CORS or compression
         // that is the edge itself, otherwise a wrap outside both.
         let fuse_normalize = !self.compression && cors.is_none();
@@ -850,7 +852,7 @@ impl Transport for HttpTransport {
             router,
             container,
             timeout,
-            edge_headers,
+            defaults.clone(),
             fuse_normalize,
             known_methods,
             Probes::new(probes),
@@ -860,8 +862,10 @@ impl Transport for HttpTransport {
         let endpoint = match (cors, self.compression) {
             (None, false) => endpoint,
             (None, true) => BoxEndpoint::new(Normalized(Compression(endpoint))),
-            (Some(cors), false) => BoxEndpoint::new(Normalized(cors.around(endpoint))),
-            (Some(cors), true) => BoxEndpoint::new(Normalized(cors.around(Compression(endpoint)))),
+            (Some(cors), false) => BoxEndpoint::new(Normalized(cors.around(endpoint, defaults))),
+            (Some(cors), true) => {
+                BoxEndpoint::new(Normalized(cors.around(Compression(endpoint), defaults)))
+            }
         };
 
         self.endpoint = Some(endpoint);

@@ -223,6 +223,30 @@ async fn a_refused_preflight_varies_on_the_origin() {
 }
 
 #[tokio::test]
+async fn the_layers_own_answers_carry_the_transports_default_headers() {
+    let client = crate::boot_on::<CorsModule>(policy(listed())).await;
+
+    let refused = client
+        .get("/cors")
+        .header(header::ORIGIN, "https://evil.example")
+        .send()
+        .await;
+    refused.assert_status(StatusCode::FORBIDDEN);
+    refused.assert_header(header::X_CONTENT_TYPE_OPTIONS, "nosniff");
+    refused.assert_header(header::X_FRAME_OPTIONS, "DENY");
+
+    let refused = preflight(&client, "/cors", "DELETE").await;
+    refused.assert_status(StatusCode::FORBIDDEN);
+    refused.assert_header(header::X_CONTENT_TYPE_OPTIONS, "nosniff");
+
+    let admitted = preflight(&client, "/cors", "PUT").await;
+    assert!(admitted.0.status().is_success(), "{}", admitted.0.status());
+    admitted.assert_header(header::X_CONTENT_TYPE_OPTIONS, "nosniff");
+    admitted.assert_header(header::ACCESS_CONTROL_ALLOW_ORIGIN, LISTED);
+    admitted.assert_header(header::ACCESS_CONTROL_MAX_AGE, "600");
+}
+
+#[tokio::test]
 async fn a_request_without_an_origin_is_no_cors_request_and_is_answered() {
     let client = crate::boot_on::<CorsModule>(policy(listed())).await;
 

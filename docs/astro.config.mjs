@@ -6,13 +6,14 @@ import starlightLlmsTxt from 'starlight-llms-txt';
 import starlightLinksValidator from 'starlight-links-validator';
 import mermaid from 'astro-mermaid';
 import rehypeExternalLinks from 'rehype-external-links';
-import REDIRECTS from './src/redirects.json' with { type: 'json' };
+import TABLE from './src/redirects.json' with { type: 'json' };
 import { linksUnderBase, redirectsUnder, rehypeBase, withBase } from './src/base.mjs';
-import { LINES, branchOf, underLine } from './src/lines.mjs';
+import { LINES, branchOf } from './src/lines.mjs';
 import { lineOnEveryPage } from './src/faults.mjs';
 import { DEFAULT_DESCRIPTION, homeOfItsBuild, llmsDetails, socialImage } from './src/brand.mjs';
 import { permalinkOnEveryLlmsFile, permalinkOnEveryRoute, permalinksOf, routesIn } from './src/permalinks.mjs';
 import { fragmentOnEveryRedirect } from './src/fragments.mjs';
+import { redirectsIn } from './src/redirects.mjs';
 
 // GitHub Pages: nestrs.dev (custom domain). One tree builds at ASTRO_BASE, default /; the Docs workflow builds each documented line under its own (src/lines.mjs).
 const base = process.env.ASTRO_BASE || '/';
@@ -116,23 +117,9 @@ const codeThemes = [
   }),
 ];
 
-// One shell builds every line, and `main`'s `nestrs docs` compiles this table
-// in and follows it as a browser does, so each side is written as
-// content.config.ts shapes a page's route; a
-// destination no file stands at stops the build in `linksUnderBase`.
-const ROUTE = /^\/(?:[a-z0-9-]+\/)*$/;
-for (const [from, to] of Object.entries(REDIRECTS)) {
-  if (!ROUTE.test(from) || typeof to !== 'string' || !ROUTE.test(to)) {
-    throw new Error(
-      `src/redirects.json: \`${from}\` to ${JSON.stringify(to)} is not a redirect between two routes of the site, each written \`/like/this/\` in lowercase ASCII letters, digits and \`-\` — \`main\`'s \`nestrs docs\` follows this table offline`,
-    );
-  }
-  if (underLine(from) || underLine(to)) {
-    throw new Error(
-      `src/redirects.json: \`${from}\` to \`${to}\` names a route under a line's name, where the site serves that line and \`main\`'s \`nestrs docs\` reads the line's own page — a redirect is written as its own line serves it, with no line's name`,
-    );
-  }
-}
+// Read at config load, where a throw stops the build: one at content.config.ts's module load is logged and skipped.
+// No check is written here, where no test could import it: a refusal of the table is `redirectsIn`'s.
+const REDIRECTS = redirectsIn(TABLE);
 
 // One entry per moved/deleted/renamed page (audit §2.8.B). No 404 for a URL
 // that ever shipped. The latest release adds its permalinks (src/permalinks.mjs).

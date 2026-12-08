@@ -15,6 +15,7 @@ use sea_orm::{
 };
 
 use crate::RepoError;
+use crate::config::{DEFAULT_CONNECT_TIMEOUT, DEFAULT_STATEMENT_TIMEOUT};
 
 /// The table every claim is a row of, keyed by the port's token verbatim.
 pub(crate) const TABLE: &str = "nestrs_schedule_claims";
@@ -70,13 +71,13 @@ const _: () = assert!(
 /// connection, then its `statement_timeout` — and no longer: Postgres cancels a
 /// statement past its bound, but an answer it sent that never arrives is the
 /// client's to give up, so a lost one costs its occurrence alone rather than
-/// the scheduler's net. A pool opened without a statement bound is waited on
-/// to that net.
+/// the scheduler's net. A pool opened without a statement bound it can read is
+/// waited on as one holding the default.
 #[derive(Clone)]
 pub struct SeaOrmOccurrenceLock {
     db: DatabaseConnection,
     holder: String,
-    answer_within: Option<Duration>,
+    answer_within: Duration,
 }
 
 impl SeaOrmOccurrenceLock {
@@ -92,13 +93,9 @@ impl SeaOrmOccurrenceLock {
 
     /// `statement`'s answer, given up past the pool's budgets.
     async fn ask(&self, statement: Statement) -> Result<Option<QueryResult>, OccurrenceLockError> {
-        let asked = self.db.query_one_raw(statement);
-        let Some(within) = self.answer_within else {
-            return asked.await.map_err(failed);
-        };
-        match tokio::time::timeout(within, asked).await {
+        match tokio::time::timeout(self.answer_within, self.db.query_one_raw(statement)).await {
             Ok(answered) => answered.map_err(failed),
-            Err(_elapsed) => Err(unanswered(within)),
+            Err(_elapsed) => Err(unanswered(self.answer_within)),
         }
     }
 
@@ -165,9 +162,14 @@ impl OccurrenceLock for SeaOrmOccurrenceLock {
 }
 
 /// How long the lock awaits an answer on `db`: the pool's wait for a
-/// connection and its statement bound together; `None` without either.
-fn answer_within(db: &DatabaseConnection) -> Option<Duration> {
-    Some(crate::module::acquire_budget(db)?.saturating_add(crate::module::statement_bound(db)?))
+/// connection and its statement bound together, each the pool module's default
+/// where the pool holds none to read — a connection holding no pool, or a pool
+/// opened without the bound, whose statements a role's setting may bound all
+/// the same.
+fn answer_within(db: &DatabaseConnection) -> Duration {
+    crate::module::acquire_budget(db)
+        .unwrap_or(DEFAULT_CONNECT_TIMEOUT)
+        .saturating_add(crate::module::statement_bound(db).unwrap_or(DEFAULT_STATEMENT_TIMEOUT))
 }
 
 /// A driver's error as the lock's: the framework's, said by its SQLSTATE and
@@ -245,11 +247,49 @@ mod tests {
         );
     }
 
-    /// A connection holding no pool has no budgets to read, so its answers
-    /// are waited on to the scheduler's net.
+    /// A lazy pool on nothing that listens, waiting `acquire` for a connection
+    /// and bounding its statements to `statement` when given.
+    async fn pool(acquire: Duration, statement: Option<Duration>) -> DatabaseConnection {
+        let mut options = sea_orm::ConnectOptions::new("postgres://nestrs@127.0.0.1:1/nowhere");
+        options.connect_lazy(true).acquire_timeout(acquire);
+        if let Some(statement) = statement {
+            options.statement_timeout(statement);
+        }
+        sea_orm::Database::connect(options)
+            .await
+            .expect("a lazy pool dials nothing")
+    }
+
+    /// An answer is awaited for the pool's wait for a connection and its
+    /// statement bound together.
+    #[tokio::test]
+    async fn an_answer_is_awaited_for_the_pools_two_budgets_together() {
+        let db = pool(Duration::from_secs(2), Some(Duration::from_secs(3))).await;
+        assert_eq!(
+            SeaOrmOccurrenceLock::new(db).answer_within,
+            Duration::from_secs(5)
+        );
+    }
+
+    /// A pool opened without a statement bound — whose statements a role's
+    /// setting may bound all the same — is awaited as one holding the default.
+    #[tokio::test]
+    async fn a_pool_with_no_statement_bound_is_awaited_as_one_holding_the_default() {
+        let db = pool(Duration::from_secs(2), None).await;
+        assert_eq!(
+            SeaOrmOccurrenceLock::new(db).answer_within,
+            Duration::from_secs(2) + DEFAULT_STATEMENT_TIMEOUT
+        );
+    }
+
+    /// A connection holding no pool has no budgets to read, so its answers are
+    /// awaited for the pool module's defaults.
     #[test]
-    fn a_connection_holding_no_pool_is_waited_on_to_the_schedulers_net() {
-        assert_eq!(lock().answer_within, None);
+    fn a_connection_holding_no_pool_is_awaited_for_the_pools_defaults() {
+        assert_eq!(
+            lock().answer_within,
+            DEFAULT_CONNECT_TIMEOUT + DEFAULT_STATEMENT_TIMEOUT
+        );
     }
 
     /// A claim given up says so in one sentence, naming the wait it gave up

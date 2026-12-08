@@ -81,6 +81,14 @@ mod soft_delete;
 mod statements;
 pub mod target;
 mod time;
+#[cfg_attr(
+    not(test),
+    expect(
+        dead_code,
+        reason = "read by the upsert and the bulk patch, the commits after this one"
+    )
+)]
+mod timestamps;
 mod turn;
 mod unique_key;
 mod unit;
@@ -142,6 +150,7 @@ pub mod __private {
     pub use crate::exposed::{ExposeDeclared, nullable_schema};
     pub use crate::hidden_columns::{AModelCrossesNoWire, HiddenColumns};
     pub use crate::soft_delete::{SoftDeleteDeclared, SoftDeleteRegistration};
+    pub use crate::timestamps::TimestampsRegistration;
     pub use crate::unique_key::UniqueKeyRegistration;
     pub use crate::wire_date_time::WireDateTime;
     pub use crate::wire_id::WireId;

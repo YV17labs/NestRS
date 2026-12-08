@@ -4,14 +4,16 @@
 //! exposed entity registers its column defaults — the v7 key, a column's
 //! `default` — for `Repo`'s inserts to fill where a row left them unset; and
 //! `timestamps` writes the entity's `before_save`, which an entity without it
-//! writes itself. Postgres proves the rows in the e2e suite; this proves the
+//! writes itself, and registers the columns it stamps. Postgres proves the rows in the e2e suite; this proves the
 //! declaration.
 
 use std::any::TypeId;
 
 use nest_rs_authz::Action;
 use nest_rs_database::__private::with_job_executor;
-use nest_rs_seaorm::__private::{ColumnDefaultRegistration, SeaOrmExecutor, inventory};
+use nest_rs_seaorm::__private::{
+    ColumnDefaultRegistration, SeaOrmExecutor, TimestampsRegistration, inventory,
+};
 use nest_rs_seaorm::sea_orm::{DatabaseBackend, QueryTrait};
 use nest_rs_seaorm::{Repo, RepoSelect, SoftDeletable, live_condition};
 use sea_orm::entity::prelude::*;
@@ -87,6 +89,8 @@ mod hooked {
         pub name: String,
         #[expose(default = String::from("draft"))]
         pub stage: String,
+        #[expose]
+        pub created_at: DateTimeWithTimeZone,
     }
 
     #[async_trait::async_trait]
@@ -252,4 +256,31 @@ async fn updated_at_moves_on_every_save_and_created_at_only_on_insert() {
         panic!("an update stamps updated_at: {updated:?}");
     };
     assert!(moved > then);
+}
+
+/// The columns an entity's `timestamps` declares, as `Repo` reads them where no
+/// hook runs on a row.
+fn stamped_columns<E: 'static>() -> Option<(&'static str, Option<&'static str>)> {
+    inventory::iter::<TimestampsRegistration>
+        .into_iter()
+        .find(|entry| (entry.entity)() == TypeId::of::<E>())
+        .map(|entry| ((entry.created_at)(), (entry.updated_at)()))
+}
+
+#[test]
+fn timestamps_registers_the_columns_it_stamps() {
+    assert_eq!(
+        stamped_columns::<ledger::Entity>(),
+        Some(("created_at", Some("updated_at")))
+    );
+    assert_eq!(
+        stamped_columns::<memo::Entity>(),
+        Some(("created_at", None)),
+        "an append-only entity has no updated_at"
+    );
+    assert_eq!(
+        stamped_columns::<hooked::Entity>(),
+        None,
+        "an entity without timestamps registers none, whatever its columns"
+    );
 }

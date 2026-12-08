@@ -3,8 +3,9 @@
 //! insert to fill what a row left unset; `soft_delete`'s registration; and
 //! under `timestamps` the entity's `ActiveModelBehavior`, which stamps
 //! `created_at` on insert and, when the entity has one, `updated_at` on every
-//! save. Without `timestamps` the entity's behaviour, and every hook in it, is
-//! its own.
+//! save, beside a registration naming both for the writes no hook runs on.
+//! Without `timestamps` the entity's behaviour, and every hook in it, is its
+//! own.
 
 use proc_macro2::TokenStream as TokenStream2;
 use quote::{ToTokens, quote};
@@ -82,12 +83,13 @@ fn emit_soft_deletable(column: &Ident) -> TokenStream2 {
 }
 
 /// `timestamps`' `ActiveModelBehavior`, so a hand-written one beside it is a
-/// conflicting impl. One instant per save: a fresh row's `created_at` equals
-/// its `updated_at`.
+/// conflicting impl, and its registration. One instant per save: a fresh row's
+/// `created_at` equals its `updated_at`.
 fn emit_timestamps(model: &ResourceModel) -> TokenStream2 {
     let updated_at = model
         .updated_at
         .then(|| quote! { self.updated_at = ::nest_rs_seaorm::sea_orm::ActiveValue::Set(__now); });
+    let registration = emit_timestamps_registration(model);
     quote! {
         #[::nest_rs_seaorm::__private::async_trait]
         impl ::nest_rs_seaorm::sea_orm::ActiveModelBehavior for ActiveModel {
@@ -107,7 +109,44 @@ fn emit_timestamps(model: &ResourceModel) -> TokenStream2 {
                 ::core::result::Result::Ok(self)
             }
         }
+
+        #registration
     }
+}
+
+/// The registration a `Repo` write running no hook on a row reads to stamp
+/// what `before_save` would. None where a stamped field is no column: the
+/// hook's `self.<field>` already fails to compile there.
+fn emit_timestamps_registration(model: &ResourceModel) -> Option<TokenStream2> {
+    let column_of = |name: &str| {
+        model
+            .fields
+            .iter()
+            .find(|f| f.ident == name)
+            .and_then(|f| f.column.as_ref())
+    };
+    let created = column_of("created_at")?;
+    let updated = if model.updated_at {
+        let variant = column_of("updated_at")?;
+        quote! {
+            ::core::option::Option::Some(
+                <Column as ::nest_rs_seaorm::sea_orm::IdenStatic>::as_str(&Column::#variant),
+            )
+        }
+    } else {
+        quote!(::core::option::Option::None)
+    };
+    Some(quote! {
+        ::nest_rs_seaorm::__private::inventory::submit! {
+            ::nest_rs_seaorm::__private::TimestampsRegistration {
+                entity: || ::core::any::TypeId::of::<Entity>(),
+                created_at: || <Column as ::nest_rs_seaorm::sea_orm::IdenStatic>::as_str(
+                    &Column::#created,
+                ),
+                updated_at: || #updated,
+            }
+        }
+    })
 }
 
 /// `column = value` on the registration's `ActiveModel` when it leaves

@@ -10,7 +10,8 @@ use crate::error::{Result, StorageError};
 const USER_METADATA_PREFIX: &str = "x-amz-meta-";
 
 /// Why a content type no header carries is refused.
-const NOT_A_HEADER_VALUE: &str = "is not a header value: printable ASCII, neither blank nor padded";
+const NOT_A_HEADER_VALUE: &str =
+    "is not a header value: printable ASCII, neither blank nor padded, no two spaces in a row";
 
 /// Why a user metadata name no header carries is refused.
 const NOT_A_HEADER_NAME: &str = "holds a name that is not an HTTP token: ASCII letters, digits and \
@@ -27,8 +28,8 @@ const DUPLICATE_NAME: &str = "names one entry twice, letter case aside";
 const PAST_LIMIT: &str = "is past S3's 2 KB of user metadata, each header's name and value counted";
 
 /// Why a user metadata value no header carries is refused.
-const NOT_A_METADATA_VALUE: &str =
-    "holds a value that is not a header value: printable ASCII, neither blank nor padded";
+const NOT_A_METADATA_VALUE: &str = "holds a value that is not a header value: printable ASCII, \
+                                    neither blank nor padded, no two spaces in a row";
 
 /// What an upload stores beside its bytes, the one value
 /// [`put_bytes`](crate::Storage::put_bytes),
@@ -120,11 +121,14 @@ fn refused(argument: &'static str, reason: &'static str) -> StorageError {
 }
 
 /// `value` as a header carries it, or `None` for what a signature cannot
-/// bind as the uploader sends it: anything but printable ASCII, a blank
-/// value, or one padded with spaces the signature would trim.
+/// bind as the uploader sends it: anything but printable ASCII, or a space
+/// SigV4 leaves out of what it signs — a blank value, padding, a second
+/// space in a row.
 fn header_value(value: &str) -> Option<HeaderValue> {
     let printable = value.bytes().all(|byte| matches!(byte, b' '..=b'~'));
-    if !printable || value.is_empty() || value.trim() != value {
+    // SigV4 signs a value trimmed and each run of spaces as one: an empty
+    // word is a space the signature would not hold the uploader to.
+    if !printable || value.split(' ').any(str::is_empty) {
         return None;
     }
     HeaderValue::from_str(value).ok()
@@ -176,6 +180,7 @@ mod tests {
             "audio/mpeg\t",
             "audio/mpég",
             "audio/\u{7f}mpeg",
+            "audio/mpeg;  codecs=mp3",
         ]
         .into_iter()
         .map(|content_type| {
@@ -193,7 +198,16 @@ mod tests {
                 NOT_A_HEADER_NAME,
             ));
         }
-        for value in ["", " ", " zzqx", "zzqx ", "zzqx\t", "zzqxé", "zzqx\r\nx: y"] {
+        for value in [
+            "",
+            " ",
+            " zzqx",
+            "zzqx ",
+            "zzqx\t",
+            "zzqxé",
+            "zzqx\r\nx: y",
+            "zzqx  b",
+        ] {
             cases.push((
                 Put::new("text/csv").with_user_metadata([("k", value)]),
                 "Put::user_metadata",

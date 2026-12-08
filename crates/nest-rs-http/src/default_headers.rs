@@ -120,6 +120,31 @@ mod tests {
     }
 
     #[test]
+    fn every_status_but_304_takes_every_default() {
+        let defaults = every_default();
+        for status in [
+            StatusCode::OK,
+            StatusCode::NO_CONTENT,
+            StatusCode::PARTIAL_CONTENT,
+            StatusCode::MOVED_PERMANENTLY,
+            StatusCode::FOUND,
+            StatusCode::SEE_OTHER,
+            StatusCode::TEMPORARY_REDIRECT,
+            StatusCode::PERMANENT_REDIRECT,
+            StatusCode::BAD_REQUEST,
+            StatusCode::NOT_FOUND,
+            StatusCode::INTERNAL_SERVER_ERROR,
+            StatusCode::SERVICE_UNAVAILABLE,
+        ] {
+            let resp = filled(Response::builder().status(status).finish());
+            for (name, value) in &defaults {
+                let sent: Vec<_> = resp.headers().get_all(name).iter().collect();
+                assert_eq!(sent, [value], "a {status} carries `{name}` once");
+            }
+        }
+    }
+
+    #[test]
     fn a_304_keeps_each_value_it_states() {
         let corp = HeaderName::from_static("cross-origin-resource-policy");
         let resp = filled(

@@ -127,7 +127,10 @@ mod error;
 #[cfg(feature = "health")]
 mod health;
 mod module;
+mod signing;
 mod store;
+#[cfg(test)]
+mod testing;
 mod transfer;
 
 pub use client::{ObjectEntry, ObjectMetadata, PresignedRequest, SignedPut, Storage};

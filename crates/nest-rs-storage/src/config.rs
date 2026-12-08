@@ -353,21 +353,6 @@ impl StorageConfig {
             }
         }
     }
-
-    /// The credentials a sentence names when the store rejects or refuses
-    /// what signed: the pair's variables, or the chain standing in for them.
-    pub(crate) fn credentials_shown(&self) -> String {
-        let env = ConfigService::for_namespace(Self::NAMESPACE);
-        let pair = format!(
-            "{} and {}",
-            env.var_name(Self::ACCESS_KEY.key()),
-            env.var_name(Self::SECRET_KEY.key())
-        );
-        match self.credentials() {
-            Ok(Credentials::Chain) => "what the AWS default chain resolved".to_owned(),
-            _ => pair,
-        }
-    }
 }
 
 /// What an `s3://` store's requests are signed with.

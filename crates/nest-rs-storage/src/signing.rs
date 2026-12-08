@@ -1,0 +1,651 @@
+//! What signs an `s3://` store's requests: its static pair, or the one source
+//! of the AWS default chain the deployment names, resolved here so object_store
+//! is handed that source's settings and no other.
+
+use std::sync::Arc;
+
+use nest_rs_config::{ConfigError, ConfigService, ConfigSource, EnvSource, Namespaced};
+use nest_rs_core::Secret;
+use object_store::aws::{AmazonS3Builder, AmazonS3ConfigKey, AwsCredential, AwsCredentialProvider};
+use object_store::client::HttpConnector;
+use object_store::{ClientOptions, RetryConfig, StaticCredentialProvider};
+
+use crate::StorageCredentials;
+use crate::config::{Credentials, StorageConfig};
+use crate::error::{Result, StorageError};
+
+/// Where the credentials an `s3://` store signs with come from.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Signing {
+    /// The pair the namespace holds.
+    Static,
+    /// The `AWS_ACCESS_KEY_ID` pair.
+    Env,
+    /// A web identity token exchanged with STS for the role it names.
+    WebIdentity,
+    /// The ECS task's role.
+    EcsTask,
+    /// EKS Pod Identity.
+    EksPodIdentity,
+    /// The EC2 instance's role, over IMDSv2.
+    InstanceMetadata,
+}
+
+impl Signing {
+    /// The word a line says it in.
+    pub(crate) const fn as_str(self) -> &'static str {
+        match self {
+            Self::Static => "static",
+            Self::Env => "env",
+            Self::WebIdentity => "web_identity",
+            Self::EcsTask => "ecs_task",
+            Self::EksPodIdentity => "eks_pod_identity",
+            Self::InstanceMetadata => "instance_metadata",
+        }
+    }
+
+    /// What a sentence names as the credentials: the variables naming the
+    /// source, or the instance's role.
+    pub(crate) fn shown(self, env: &ConfigService) -> String {
+        match self {
+            Self::Static => format!(
+                "{} and {}",
+                env.var_name(StorageConfig::ACCESS_KEY.key()),
+                env.var_name(StorageConfig::SECRET_KEY.key())
+            ),
+            Self::Env => format!("{ACCESS_KEY_ID} and {SECRET_ACCESS_KEY}"),
+            Self::WebIdentity => format!("{WEB_IDENTITY_TOKEN_FILE} and {ROLE_ARN}"),
+            Self::EcsTask => CONTAINER_CREDENTIALS_RELATIVE_URI.to_owned(),
+            Self::EksPodIdentity => {
+                format!("{CONTAINER_CREDENTIALS_FULL_URI} and {CONTAINER_AUTHORIZATION_TOKEN_FILE}")
+            }
+            Self::InstanceMetadata => "the EC2 instance's role".to_owned(),
+        }
+    }
+
+    /// What a deployment whose credentials the store rejects changes: the pair
+    /// it set, or the grant of what the source resolved.
+    pub(crate) fn remedy(self, env: &ConfigService) -> String {
+        match self {
+            Self::Static => format!(
+                "set {} and {} to a pair it knows, with {} beside them when the pair is temporary",
+                env.var_name(StorageConfig::ACCESS_KEY.key()),
+                env.var_name(StorageConfig::SECRET_KEY.key()),
+                env.var_name(StorageConfig::SESSION_TOKEN.key()),
+            ),
+            Self::Env => format!(
+                "set {ACCESS_KEY_ID} and {SECRET_ACCESS_KEY} to a pair it knows, with \
+                 {SESSION_TOKEN} beside them when the pair is temporary"
+            ),
+            fetched => format!(
+                "the store does not accept what {} resolved",
+                fetched.shown(env)
+            ),
+        }
+    }
+}
+
+// AWS's names for the chain's variables, which no `<PREFIX>_` renames.
+const ACCESS_KEY_ID: &str = "AWS_ACCESS_KEY_ID";
+const SECRET_ACCESS_KEY: &str = "AWS_SECRET_ACCESS_KEY";
+const SESSION_TOKEN: &str = "AWS_SESSION_TOKEN";
+const WEB_IDENTITY_TOKEN_FILE: &str = "AWS_WEB_IDENTITY_TOKEN_FILE";
+const ROLE_ARN: &str = "AWS_ROLE_ARN";
+const ROLE_SESSION_NAME: &str = "AWS_ROLE_SESSION_NAME";
+const ENDPOINT_URL_STS: &str = "AWS_ENDPOINT_URL_STS";
+const CONTAINER_CREDENTIALS_RELATIVE_URI: &str = "AWS_CONTAINER_CREDENTIALS_RELATIVE_URI";
+const CONTAINER_CREDENTIALS_FULL_URI: &str = "AWS_CONTAINER_CREDENTIALS_FULL_URI";
+const CONTAINER_AUTHORIZATION_TOKEN_FILE: &str = "AWS_CONTAINER_AUTHORIZATION_TOKEN_FILE";
+const EC2_METADATA_DISABLED: &str = "AWS_EC2_METADATA_DISABLED";
+
+/// Every variable the chain reads, and none other.
+pub(crate) const READ: [&str; 11] = [
+    ACCESS_KEY_ID,
+    SECRET_ACCESS_KEY,
+    SESSION_TOKEN,
+    WEB_IDENTITY_TOKEN_FILE,
+    ROLE_ARN,
+    ROLE_SESSION_NAME,
+    ENDPOINT_URL_STS,
+    CONTAINER_CREDENTIALS_RELATIVE_URI,
+    CONTAINER_CREDENTIALS_FULL_URI,
+    CONTAINER_AUTHORIZATION_TOKEN_FILE,
+    EC2_METADATA_DISABLED,
+];
+
+/// `name` as the deployment sets it: never a `.env`'s, which
+/// `#[nest_rs::main]` publishes into the process, so a committed pair never
+/// outranks the workload's role.
+pub(crate) fn deployment(name: &str) -> Option<String> {
+    EnvSource.get_from_deployment(name)
+}
+
+/// The one source of the chain the deployment names.
+enum Chained {
+    Env {
+        key_id: Secret<String>,
+        secret_key: Secret<String>,
+        token: Option<Secret<String>>,
+    },
+    WebIdentity {
+        token_file: String,
+        role_arn: String,
+        session_name: Option<String>,
+        sts_endpoint: Option<String>,
+    },
+    EcsTask {
+        relative_uri: String,
+    },
+    EksPodIdentity {
+        full_uri: String,
+        token_file: String,
+    },
+    InstanceMetadata,
+}
+
+/// The first source `read` names, in the AWS SDKs' order; half a source is
+/// refused naming the variable that is missing, never completed by another.
+fn resolve(read: &dyn Fn(&str) -> Option<String>) -> nest_rs_config::Result<Chained> {
+    let set = |name: &str| {
+        debug_assert!(
+            READ.contains(&name),
+            "{name} is not among the chain's variables"
+        );
+        read(name).filter(|value| !value.trim().is_empty())
+    };
+    let half = |missing: &str, why: String| Err(ConfigError::parse(missing, why));
+
+    match (set(ACCESS_KEY_ID), set(SECRET_ACCESS_KEY)) {
+        (Some(key_id), Some(secret_key)) => {
+            return Ok(Chained::Env {
+                key_id: key_id.into(),
+                secret_key: secret_key.into(),
+                token: set(SESSION_TOKEN).map(Secret::new),
+            });
+        }
+        (Some(_), None) => return half(SECRET_ACCESS_KEY, both_or_neither(ACCESS_KEY_ID)),
+        (None, Some(_)) => return half(ACCESS_KEY_ID, both_or_neither(SECRET_ACCESS_KEY)),
+        (None, None) if set(SESSION_TOKEN).is_some() => {
+            return half(
+                ACCESS_KEY_ID,
+                format!("is unset beside {SESSION_TOKEN}: a session token signs beside its pair"),
+            );
+        }
+        (None, None) => {}
+    }
+
+    let web_identity = |other: &str| {
+        format!(
+            "is unset beside {other}: a web identity names its token file and the role it assumes"
+        )
+    };
+    match (set(WEB_IDENTITY_TOKEN_FILE), set(ROLE_ARN)) {
+        (Some(token_file), Some(role_arn)) => {
+            let sts_endpoint = set(ENDPOINT_URL_STS);
+            if sts_endpoint
+                .as_deref()
+                .is_some_and(|endpoint| !endpoint.trim_start().starts_with("https://"))
+            {
+                return half(
+                    ENDPOINT_URL_STS,
+                    "is not an https:// URL: the web identity token is sent to it".to_owned(),
+                );
+            }
+            return Ok(Chained::WebIdentity {
+                token_file,
+                role_arn,
+                session_name: set(ROLE_SESSION_NAME),
+                sts_endpoint,
+            });
+        }
+        (Some(_), None) => return half(ROLE_ARN, web_identity(WEB_IDENTITY_TOKEN_FILE)),
+        (None, Some(_)) => return half(WEB_IDENTITY_TOKEN_FILE, web_identity(ROLE_ARN)),
+        (None, None) => {}
+    }
+
+    if let Some(relative_uri) = set(CONTAINER_CREDENTIALS_RELATIVE_URI) {
+        return Ok(Chained::EcsTask { relative_uri });
+    }
+
+    match (
+        set(CONTAINER_CREDENTIALS_FULL_URI),
+        set(CONTAINER_AUTHORIZATION_TOKEN_FILE),
+    ) {
+        (Some(full_uri), Some(token_file)) => {
+            if !reaches_a_credential_address(&full_uri) {
+                return half(
+                    CONTAINER_CREDENTIALS_FULL_URI,
+                    "is neither an https:// URL nor an http:// one to loopback or to the ECS and \
+                     EKS credential addresses"
+                        .to_owned(),
+                );
+            }
+            return Ok(Chained::EksPodIdentity {
+                full_uri,
+                token_file,
+            });
+        }
+        (Some(_), None) => {
+            return half(
+                CONTAINER_AUTHORIZATION_TOKEN_FILE,
+                format!(
+                    "is unset beside {CONTAINER_CREDENTIALS_FULL_URI}: object_store, the library \
+                     storage reaches S3 through, reads the endpoint's token from a file alone"
+                ),
+            );
+        }
+        (None, Some(_)) => {
+            return half(
+                CONTAINER_CREDENTIALS_FULL_URI,
+                format!("is unset beside {CONTAINER_AUTHORIZATION_TOKEN_FILE}"),
+            );
+        }
+        (None, None) => {}
+    }
+
+    if set(EC2_METADATA_DISABLED)
+        .is_some_and(|disabled| disabled.trim().eq_ignore_ascii_case("true"))
+    {
+        return half(
+            EC2_METADATA_DISABLED,
+            format!(
+                "is true and no other source of the AWS default chain is named: set one, or {}={} \
+                 with its pair",
+                StorageConfig::CREDENTIALS.var(StorageConfig::NAMESPACE),
+                StorageCredentials::Static.as_str(),
+            ),
+        );
+    }
+    Ok(Chained::InstanceMetadata)
+}
+
+/// Why half the `AWS_ACCESS_KEY_ID` pair is refused, `other` being set.
+fn both_or_neither(other: &str) -> String {
+    format!("is unset beside {other}: the AWS default chain signs with both or with neither")
+}
+
+/// Whether `uri` is `https://`, or `http://` to loopback or to the addresses
+/// ECS and EKS serve credentials on: what AWS's SDKs accept for a full URI.
+fn reaches_a_credential_address(uri: &str) -> bool {
+    let Ok(uri) = uri.trim().parse::<http::Uri>() else {
+        return false;
+    };
+    match (uri.scheme_str(), uri.host()) {
+        (Some("https"), Some(_)) => true,
+        (Some("http"), Some(host)) => {
+            let host = host.strip_circumfix('[', ']').unwrap_or(host);
+            nest_rs_config::__private::is_loopback(host)
+                || ["169.254.170.2", "169.254.170.23", "fd00:ec2::23"].contains(&host)
+        }
+        _ => false,
+    }
+}
+
+/// What signs `config`'s requests to `bucket`, and its provider: the static
+/// pair, or the source of the chain `read` names, fetching through
+/// `connector` with `options` and `retries`.
+pub(crate) fn open<C: HttpConnector>(
+    config: &StorageConfig,
+    bucket: &str,
+    retries: RetryConfig,
+    options: ClientOptions,
+    connector: C,
+    read: &dyn Fn(&str) -> Option<String>,
+) -> Result<(Signing, AwsCredentialProvider)> {
+    let chained = match config.credentials().map_err(init)? {
+        Credentials::Static { key, secret, token } => {
+            return Ok((Signing::Static, fixed(key, secret, token)));
+        }
+        Credentials::Chain => resolve(read).map_err(init)?,
+    };
+    let (signing, settings) = match chained {
+        Chained::Env {
+            key_id,
+            secret_key,
+            token,
+        } => return Ok((Signing::Env, fixed(&key_id, &secret_key, token.as_ref()))),
+        Chained::WebIdentity {
+            token_file,
+            role_arn,
+            session_name,
+            sts_endpoint,
+        } => (
+            Signing::WebIdentity,
+            [
+                Some((AmazonS3ConfigKey::WebIdentityTokenFile, token_file)),
+                Some((AmazonS3ConfigKey::RoleArn, role_arn)),
+                session_name.map(|name| (AmazonS3ConfigKey::RoleSessionName, name)),
+                sts_endpoint.map(|endpoint| (AmazonS3ConfigKey::StsEndpoint, endpoint)),
+            ]
+            .into_iter()
+            .flatten()
+            .collect(),
+        ),
+        Chained::EcsTask { relative_uri } => (
+            Signing::EcsTask,
+            vec![(
+                AmazonS3ConfigKey::ContainerCredentialsRelativeUri,
+                relative_uri,
+            )],
+        ),
+        Chained::EksPodIdentity {
+            full_uri,
+            token_file,
+        } => (
+            Signing::EksPodIdentity,
+            vec![
+                (AmazonS3ConfigKey::ContainerCredentialsFullUri, full_uri),
+                (
+                    AmazonS3ConfigKey::ContainerAuthorizationTokenFile,
+                    token_file,
+                ),
+            ],
+        ),
+        Chained::InstanceMetadata => (Signing::InstanceMetadata, Vec::new()),
+    };
+    let built = settings
+        .into_iter()
+        .fold(AmazonS3Builder::new(), |builder, (key, value)| {
+            builder.with_config(key, value)
+        })
+        .with_http_connector(connector)
+        .with_client_options(options)
+        .with_retry(retries)
+        .with_region(&config.region)
+        .with_bucket_name(bucket)
+        .build()
+        .map_err(init)?;
+    Ok((signing, Arc::clone(built.credentials())))
+}
+
+/// A provider handing the same credentials every time.
+fn fixed(
+    key: &Secret<String>,
+    secret: &Secret<String>,
+    token: Option<&Secret<String>>,
+) -> AwsCredentialProvider {
+    Arc::new(StaticCredentialProvider::new(AwsCredential {
+        key_id: key.expose_secret().clone(),
+        secret_key: secret.expose_secret().clone(),
+        token: token.map(|token| token.expose_secret().clone()),
+    }))
+}
+
+/// A refusal to open the store as configured.
+fn init(refused: impl std::error::Error + Send + Sync + 'static) -> StorageError {
+    StorageError::Init(Box::new(refused))
+}
+
+#[cfg(test)]
+mod tests {
+    use std::cell::RefCell;
+    use std::sync::Mutex;
+    use std::time::Duration;
+
+    use object_store::client::{HttpClient, HttpError, HttpRequest, HttpResponse, HttpService};
+
+    use super::*;
+    use crate::store::retries_within;
+    use crate::testing::vars;
+
+    /// A credential endpoint answering every request `status`, and keeping
+    /// each request's method and URI.
+    #[derive(Debug, Clone)]
+    struct Endpoint {
+        status: http::StatusCode,
+        heard: Arc<Mutex<Vec<(http::Method, http::Uri)>>>,
+    }
+
+    impl Endpoint {
+        fn answering(status: u16) -> Self {
+            Self {
+                status: http::StatusCode::from_u16(status).expect("a status"),
+                heard: Arc::default(),
+            }
+        }
+
+        fn heard(&self) -> Vec<(http::Method, http::Uri)> {
+            self.heard.lock().expect("heard").clone()
+        }
+    }
+
+    impl HttpConnector for Endpoint {
+        fn connect(&self, _options: &ClientOptions) -> object_store::Result<HttpClient> {
+            Ok(HttpClient::new(self.clone()))
+        }
+    }
+
+    #[async_trait::async_trait]
+    impl HttpService for Endpoint {
+        async fn call(&self, request: HttpRequest) -> std::result::Result<HttpResponse, HttpError> {
+            self.heard
+                .lock()
+                .expect("heard")
+                .push((request.method().clone(), request.uri().clone()));
+            let mut answer = HttpResponse::new(String::new().into());
+            *answer.status_mut() = self.status;
+            Ok(answer)
+        }
+    }
+
+    fn chain() -> StorageConfig {
+        StorageConfig {
+            url: "s3://bucket".into(),
+            credentials: StorageCredentials::Chain,
+            ..StorageConfig::default()
+        }
+    }
+
+    fn opened(
+        read: &dyn Fn(&str) -> Option<String>,
+        endpoint: Endpoint,
+    ) -> Result<(Signing, AwsCredentialProvider)> {
+        open(
+            &chain(),
+            "bucket",
+            retries_within(Duration::from_secs(2)),
+            ClientOptions::new(),
+            endpoint,
+            read,
+        )
+    }
+
+    const FULL: &str = "http://127.0.0.1:1/credentials";
+
+    #[test]
+    fn the_chain_takes_the_first_source_named_in_the_sdks_order() {
+        let env = [(ACCESS_KEY_ID, "AKIA"), (SECRET_ACCESS_KEY, "secret")];
+        let web = [(WEB_IDENTITY_TOKEN_FILE, "/token"), (ROLE_ARN, "arn:role")];
+        let ecs = [(CONTAINER_CREDENTIALS_RELATIVE_URI, "/v2/credentials")];
+        let eks = [
+            (CONTAINER_CREDENTIALS_FULL_URI, FULL),
+            (CONTAINER_AUTHORIZATION_TOKEN_FILE, "/token"),
+        ];
+        let disabled = [(EC2_METADATA_DISABLED, "true")];
+        for (named, signing) in [
+            ([&env[..], &web, &ecs, &eks].concat(), Signing::Env),
+            ([&web[..], &ecs, &eks].concat(), Signing::WebIdentity),
+            ([&ecs[..], &eks, &disabled].concat(), Signing::EcsTask),
+            (eks.to_vec(), Signing::EksPodIdentity),
+            (Vec::new(), Signing::InstanceMetadata),
+        ] {
+            let (opened, _) = opened(&vars(&named), Endpoint::answering(200))
+                .unwrap_or_else(|refused| panic!("{named:?}: {refused:?}"));
+            assert_eq!(opened, signing, "{named:?}");
+        }
+    }
+
+    #[test]
+    fn half_a_source_is_refused_naming_the_variable_that_is_missing() {
+        let ecs = (CONTAINER_CREDENTIALS_RELATIVE_URI, "/v2/s3cr3t");
+        for (named, missing) in [
+            (vec![(ACCESS_KEY_ID, "s3cr3t")], SECRET_ACCESS_KEY),
+            (vec![(SECRET_ACCESS_KEY, "s3cr3t"), ecs], ACCESS_KEY_ID),
+            (vec![(SESSION_TOKEN, "s3cr3t"), ecs], ACCESS_KEY_ID),
+            (vec![(WEB_IDENTITY_TOKEN_FILE, "/s3cr3t"), ecs], ROLE_ARN),
+            (vec![(ROLE_ARN, "arn:s3cr3t")], WEB_IDENTITY_TOKEN_FILE),
+            (
+                vec![(CONTAINER_CREDENTIALS_FULL_URI, "http://127.0.0.1/s3cr3t")],
+                CONTAINER_AUTHORIZATION_TOKEN_FILE,
+            ),
+            (
+                vec![(CONTAINER_AUTHORIZATION_TOKEN_FILE, "/s3cr3t")],
+                CONTAINER_CREDENTIALS_FULL_URI,
+            ),
+        ] {
+            let endpoint = Endpoint::answering(200);
+            let refused = opened(&vars(&named), endpoint.clone())
+                .map(|(signing, _)| signing)
+                .expect_err("half a source signs nothing");
+            assert!(matches!(refused, StorageError::Init(_)), "{refused:?}");
+            let said = nest_rs_core::error_message(&refused);
+            assert!(
+                said.contains(&format!("invalid value for {missing}:")),
+                "{named:?}: {said}"
+            );
+            assert!(!said.contains("s3cr3t"), "{said}");
+            assert!(endpoint.heard().is_empty());
+        }
+    }
+
+    #[test]
+    fn the_chain_reads_the_listed_variables_alone() {
+        for named in [
+            vec![(ACCESS_KEY_ID, "AKIA"), (SECRET_ACCESS_KEY, "secret")],
+            vec![(WEB_IDENTITY_TOKEN_FILE, "/token"), (ROLE_ARN, "arn:role")],
+            vec![(CONTAINER_CREDENTIALS_RELATIVE_URI, "/v2/credentials")],
+            vec![
+                (CONTAINER_CREDENTIALS_FULL_URI, FULL),
+                (CONTAINER_AUTHORIZATION_TOKEN_FILE, "/token"),
+            ],
+            vec![],
+        ] {
+            let answer = vars(&named);
+            let asked = RefCell::new(Vec::new());
+            let read = |name: &str| {
+                asked.borrow_mut().push(name.to_owned());
+                answer(name)
+            };
+            opened(&read, Endpoint::answering(200)).expect("a whole source");
+            for name in asked.borrow().iter() {
+                assert!(READ.contains(&name.as_str()), "{name}");
+            }
+        }
+        for never in ["AWS_IMDSV1_FALLBACK", "AWS_METADATA_ENDPOINT"] {
+            assert!(!READ.contains(&never), "{never}");
+        }
+    }
+
+    #[tokio::test]
+    async fn an_instances_role_is_asked_over_imdsv2_at_the_link_local_address_alone() {
+        let endpoint = Endpoint::answering(403);
+        let (signing, provider) = opened(
+            &vars(&[
+                ("AWS_IMDSV1_FALLBACK", "true"),
+                ("AWS_METADATA_ENDPOINT", "http://metadata.invalid"),
+            ]),
+            endpoint.clone(),
+        )
+        .expect("nothing named is the instance's role");
+        assert_eq!(signing, Signing::InstanceMetadata);
+        provider
+            .get_credential()
+            .await
+            .expect_err("a refused token ends the fetch");
+        let heard = endpoint.heard();
+        assert_eq!(heard.len(), 1, "{heard:?}");
+        assert_eq!(heard[0].0, http::Method::PUT, "{heard:?}");
+        assert_eq!(heard[0].1.host(), Some("169.254.169.254"), "{heard:?}");
+    }
+
+    #[test]
+    fn metadata_disabled_refuses_instead_of_asking() {
+        let endpoint = Endpoint::answering(200);
+        let refused = opened(&vars(&[(EC2_METADATA_DISABLED, "TRUE")]), endpoint.clone())
+            .map(|(signing, _)| signing)
+            .expect_err("no source to ask");
+        let said = nest_rs_core::error_message(&refused);
+        assert!(
+            said.contains(&format!("invalid value for {EC2_METADATA_DISABLED}:"))
+                && said.contains(&StorageConfig::CREDENTIALS.var(StorageConfig::NAMESPACE)),
+            "{said}"
+        );
+        assert!(endpoint.heard().is_empty());
+        let (signing, _) = opened(
+            &vars(&[
+                (EC2_METADATA_DISABLED, "true"),
+                (ACCESS_KEY_ID, "AKIA"),
+                (SECRET_ACCESS_KEY, "secret"),
+            ]),
+            endpoint,
+        )
+        .expect("another source named");
+        assert_eq!(signing, Signing::Env);
+    }
+
+    #[test]
+    fn a_full_uri_is_https_or_plaintext_to_loopback_and_the_credential_addresses() {
+        for (uri, accepted) in [
+            ("https://credentials.example/s3cr3t", true),
+            ("http://127.0.0.1:8080/s3cr3t", true),
+            ("http://localhost/s3cr3t", true),
+            ("http://[::1]/s3cr3t", true),
+            ("http://169.254.170.2/s3cr3t", true),
+            ("http://169.254.170.23/s3cr3t", true),
+            ("http://[fd00:ec2::23]/s3cr3t", true),
+            ("http://credentials.example/s3cr3t", false),
+            ("http://169.254.169.254/s3cr3t", false),
+            ("ftp://127.0.0.1/s3cr3t", false),
+            ("not a uri s3cr3t", false),
+        ] {
+            let opened = opened(
+                &vars(&[
+                    (CONTAINER_CREDENTIALS_FULL_URI, uri),
+                    (CONTAINER_AUTHORIZATION_TOKEN_FILE, "/token"),
+                ]),
+                Endpoint::answering(200),
+            )
+            .map(|(signing, _)| signing);
+            match opened {
+                Ok(signing) => {
+                    assert!(accepted, "{uri}");
+                    assert_eq!(signing, Signing::EksPodIdentity);
+                }
+                Err(refused) => {
+                    assert!(!accepted, "{uri}: {refused:?}");
+                    let said = nest_rs_core::error_message(&refused);
+                    assert!(
+                        said.contains(&format!(
+                            "invalid value for {CONTAINER_CREDENTIALS_FULL_URI}:"
+                        )),
+                        "{said}"
+                    );
+                    assert!(!said.contains("s3cr3t"), "{said}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn an_sts_endpoint_in_plaintext_is_refused() {
+        let web = |sts: &'static str| {
+            vars(&[
+                (WEB_IDENTITY_TOKEN_FILE, "/token"),
+                (ROLE_ARN, "arn:role"),
+                (ENDPOINT_URL_STS, sts),
+            ])
+        };
+        let refused = opened(&web("http://sts.example/s3cr3t"), Endpoint::answering(200))
+            .map(|(signing, _)| signing)
+            .expect_err("the token would travel in clear");
+        let said = nest_rs_core::error_message(&refused);
+        assert!(
+            said.contains(&format!("invalid value for {ENDPOINT_URL_STS}:")),
+            "{said}"
+        );
+        assert!(!said.contains("s3cr3t"), "{said}");
+        let (signing, _) =
+            opened(&web("https://sts.example"), Endpoint::answering(200)).expect("https");
+        assert_eq!(signing, Signing::WebIdentity);
+    }
+}

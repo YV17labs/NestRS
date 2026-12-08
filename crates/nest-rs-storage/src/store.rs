@@ -11,14 +11,10 @@ use std::time::Duration;
 
 use futures_util::StreamExt;
 use http::StatusCode;
-use nest_rs_config::{
-    ClientTls, ConfigService, ConfigSource, EnvSource, Namespaced, endpoint_shown,
-};
+use nest_rs_config::{ClientTls, ConfigService, Namespaced, endpoint_shown};
 use nest_rs_core::client_operation::{self, HttpClientRequest};
 use nest_rs_core::{Attempt, Backoff, Proving, Unproved, process_seed, prove};
-use object_store::aws::{
-    AmazonS3, AmazonS3Builder, AmazonS3ConfigKey, AwsCredential, AwsCredentialProvider,
-};
+use object_store::aws::{AmazonS3, AmazonS3Builder, AwsCredentialProvider};
 use object_store::client::{
     HttpClient, HttpConnector, HttpError, HttpErrorKind, HttpRequest, HttpResponse,
     HttpResponseBody, HttpService, ReqwestConnector,
@@ -26,13 +22,12 @@ use object_store::client::{
 use object_store::memory::InMemory;
 use object_store::path::Path;
 use object_store::prefix::PrefixStore;
-use object_store::{
-    BackoffConfig, ClientOptions, ObjectStore, RetryConfig, StaticCredentialProvider,
-};
+use object_store::{BackoffConfig, ClientOptions, ObjectStore, RetryConfig};
 
 use crate::backend::Backend;
-use crate::config::{Credentials, StorageConfig, is_plaintext};
+use crate::config::{StorageConfig, is_plaintext};
 use crate::error::{Exchange, Result, SaidFailure, StorageError};
+use crate::signing::{self, Signing};
 
 /// The longest a dial to S3 waits — DNS, TCP and the TLS handshake; never
 /// scaled down with the budget, since a dial cut shorter never connects.
@@ -124,6 +119,16 @@ impl Store {
     /// The store `config` names, built and not yet proved, its calls to an
     /// `s3://` store dialing through `connector`.
     pub(crate) fn dialing<C: HttpConnector>(config: &StorageConfig, connector: C) -> Result<Self> {
+        Self::reading(config, connector, &signing::deployment)
+    }
+
+    /// [`dialing`](Self::dialing), the AWS default chain resolving its source
+    /// from what `read` answers for the deployment's variables.
+    pub(crate) fn reading<C: HttpConnector>(
+        config: &StorageConfig,
+        connector: C,
+        read: &dyn Fn(&str) -> Option<String>,
+    ) -> Result<Self> {
         let backend = config
             .backend()
             .map_err(|refused| StorageError::Init(Box::new(refused)))?;
@@ -138,9 +143,16 @@ impl Store {
             ),
             Backend::S3 { bucket, prefix } => {
                 let retries = retries_within(config.operation_timeout);
-                let signing = signing(config, bucket, retries.clone())?;
-                let s3 = s3(config, bucket, connector, retries, Arc::clone(&signing))?;
-                let probe = Probe::new(config, bucket, prefix, signing)?;
+                let (signing, provider) = signing::open(
+                    config,
+                    bucket,
+                    retries.clone(),
+                    client_options(config)?.with_timeout(config.operation_timeout),
+                    ReqwestConnector::default(),
+                    read,
+                )?;
+                let s3 = s3(config, bucket, connector, retries, Arc::clone(&provider))?;
+                let probe = Probe::new(config, bucket, prefix, provider, signing)?;
                 let shown = match &config.endpoint {
                     Some(endpoint) => format!("{url} at {}", endpoint_shown(endpoint)),
                     None => url.clone(),
@@ -258,72 +270,6 @@ fn s3<C: HttpConnector>(
         .map_err(|refused| StorageError::Init(Box::new(refused)))
 }
 
-/// What signs every request to `config`'s store: its static pair, or the AWS
-/// default chain, fetching through a client of its own. Not [`Witnessed`]:
-/// the listing's last exchange would then be the chain's, and a `403` or a
-/// `404` from STS or a metadata endpoint read as the bucket's answer.
-fn signing(
-    config: &StorageConfig,
-    bucket: &str,
-    retries: RetryConfig,
-) -> Result<AwsCredentialProvider> {
-    let refused = |refused: object_store::Error| StorageError::Init(Box::new(refused));
-    let chain = match config
-        .credentials()
-        .map_err(|refused| StorageError::Init(Box::new(refused)))?
-    {
-        Credentials::Static { key, secret, token } => {
-            return Ok(Arc::new(StaticCredentialProvider::new(AwsCredential {
-                key_id: key.expose_secret().clone(),
-                secret_key: secret.expose_secret().clone(),
-                token: token.map(|token| token.expose_secret().clone()),
-            })));
-        }
-        Credentials::Chain => AmazonS3Builder::new(),
-    };
-    // A fetch is bounded by the budget, which the default chain's
-    // providers do not bound on their own.
-    let options = client_options(config)?.with_timeout(config.operation_timeout);
-    let chain = chain_settings()
-        .fold(chain, |chain, (key, value)| chain.with_config(key, value))
-        .with_http_connector(ReqwestConnector::default())
-        .with_client_options(options)
-        .with_retry(retries)
-        .with_region(&config.region)
-        .with_bucket_name(bucket)
-        .build()
-        .map_err(refused)?;
-    Ok(Arc::clone(chain.credentials()))
-}
-
-/// The deployment's `AWS_*` variables the default chain resolves credentials
-/// from — those alone: `from_env` would take every `AWS_*` one,
-/// `AWS_ALLOW_INVALID_CERTIFICATES` among them. Read through
-/// [`EnvSource::get_from_deployment`], so a committed `.env`'s pair, which
-/// `#[nest_rs::main]` publishes into the process, never outranks the
-/// workload's role.
-fn chain_settings() -> impl Iterator<Item = (AmazonS3ConfigKey, String)> {
-    [
-        AmazonS3ConfigKey::AccessKeyId,
-        AmazonS3ConfigKey::SecretAccessKey,
-        AmazonS3ConfigKey::Token,
-        AmazonS3ConfigKey::WebIdentityTokenFile,
-        AmazonS3ConfigKey::RoleArn,
-        AmazonS3ConfigKey::RoleSessionName,
-        AmazonS3ConfigKey::StsEndpoint,
-        AmazonS3ConfigKey::ContainerCredentialsRelativeUri,
-        AmazonS3ConfigKey::ContainerCredentialsFullUri,
-        AmazonS3ConfigKey::ContainerAuthorizationTokenFile,
-        AmazonS3ConfigKey::MetadataEndpoint,
-        AmazonS3ConfigKey::ImdsV1Fallback,
-    ]
-    .into_iter()
-    .filter_map(|key| {
-        let value = EnvSource.get_from_deployment(&key.as_ref().to_ascii_uppercase())?;
-        Some((key, value))
-    })
-}
-
 /// The options every client of `config`'s store dials with.
 fn client_options(config: &StorageConfig) -> Result<ClientOptions> {
     // One `ClientOptions` value: `with_client_options` replaces the whole set,
@@ -373,18 +319,19 @@ struct Probe {
     refusing: tokio::sync::Mutex<bool>,
     /// The prefix the store's keys live under, listed alone.
     prefix: Path,
-    /// The credentials a refusal names: the pair's variables, or the chain.
-    credentials: String,
+    /// What signs its requests, as a refusal names it.
+    signing: Signing,
 }
 
 impl Probe {
     /// The probe of `bucket` under `prefix`, dialing as `config` says and
-    /// signing with `signing`.
+    /// signing with `provider`, which `signing` names.
     fn new(
         config: &StorageConfig,
         bucket: &str,
         prefix: &Path,
-        signing: AwsCredentialProvider,
+        provider: AwsCredentialProvider,
+        signing: Signing,
     ) -> Result<Self> {
         let client = s3(
             config,
@@ -394,13 +341,13 @@ impl Probe {
                 max_retries: 0,
                 ..RetryConfig::default()
             },
-            signing,
+            provider,
         )?;
         Ok(Self {
             client,
             refusing: tokio::sync::Mutex::new(false),
             prefix: prefix.clone(),
-            credentials: config.credentials_shown(),
+            signing,
         })
     }
 
@@ -416,9 +363,7 @@ impl Probe {
         let mut refusing = self.refusing.lock().await;
         let prefix = (!self.prefix.as_ref().is_empty()).then_some(&self.prefix);
         let listed = match witnessed(self.client.list(prefix).next()).await {
-            (Some(Err(error)), last) => {
-                classify(error, last.as_ref(), env, shown, &self.credentials)
-            }
+            (Some(Err(error)), last) => classify(error, last.as_ref(), env, shown, self.signing),
             _ => Ok(Listed::Answered),
         };
         let was_refusing = std::mem::replace(
@@ -429,7 +374,8 @@ impl Probe {
             Listed::Forbidden { error, code } if !was_refusing => tracing::warn!(
                 target: crate::TARGET,
                 store = %shown,
-                credentials = %self.credentials,
+                credentials = %self.signing.shown(env),
+                signing = self.signing.as_str(),
                 code,
                 error = %nest_rs_core::error_message(&error),
                 "the object store refused to list its bucket — a 403 naming no rejected key, most \
@@ -473,14 +419,13 @@ fn classify(
     last: Option<&Exchange>,
     env: &ConfigService,
     shown: &str,
-    credentials: &str,
+    signing: Signing,
 ) -> std::result::Result<Listed, Attempt<object_store::Error, StorageError>> {
     let reason = match last {
         Some(rejected @ Exchange::KeyRejected { .. }) => format!(
-            "{rejected}, as it would on every call — signed with {credentials}: set {} and {} to \
-             a pair it knows, or, with both unset, grant the role the AWS default chain resolves",
-            env.var_name(StorageConfig::ACCESS_KEY.key()),
-            env.var_name(StorageConfig::SECRET_KEY.key()),
+            "{rejected}, as it would on every call — signed as {}: {}",
+            signing.as_str(),
+            signing.remedy(env),
         ),
         Some(Exchange::Answered(StatusCode::NOT_FOUND)) => format!(
             "the bucket {} names does not exist — create it, or name one that does",
@@ -1040,13 +985,21 @@ mod tests {
                 ".env",
                 "AWS_ACCESS_KEY_ID=committed\nAWS_SECRET_ACCESS_KEY=committed\n",
             )?;
-            jail.set_env("AWS_ROLE_ARN", "arn:aws:iam::1:role/workload");
+            jail.set_env("AWS_CONTAINER_CREDENTIALS_RELATIVE_URI", "/v2/credentials");
             nest_rs_config::load_cascade(
                 jail.directory(),
                 nest_rs_config::Environment::Development,
             );
-            let read: Vec<_> = chain_settings().map(|(key, _)| key).collect();
-            assert_eq!(read, [AmazonS3ConfigKey::RoleArn], "{read:?}");
+            let store = Store::built(&StorageConfig {
+                url: "s3://bucket".into(),
+                credentials: crate::StorageCredentials::Chain,
+                ..StorageConfig::default()
+            })
+            .expect("the task's role signs");
+            assert_eq!(
+                store.probe.as_ref().map(|probe| probe.signing),
+                Some(Signing::EcsTask)
+            );
             Ok(())
         });
     }
@@ -1099,9 +1052,10 @@ mod tests {
             let chain = nest_rs_core::error_message(&refused);
             assert!(
                 chain.contains(&format!(
-                    "set {} and {} to a pair it knows, or, with both unset, grant the role",
+                    "signed as static: set {} and {} to a pair it knows, with {} beside them",
                     nest_rs_config::var_name("storage", "ACCESS_KEY"),
                     nest_rs_config::var_name("storage", "SECRET_KEY"),
+                    nest_rs_config::var_name("storage", "SESSION_TOKEN"),
                 )),
                 "{chain}"
             );
@@ -1115,87 +1069,43 @@ mod tests {
         );
     }
 
-    /// With no pair set, what the chain resolves signs, and a store rejecting
-    /// it is refused naming the chain beside the pair that would replace it.
-    #[test]
-    #[expect(
-        clippy::result_large_err,
-        reason = "figment::Jail fixes the closure's error type"
-    )]
-    fn a_store_rejecting_what_the_default_chain_resolved_refuses_naming_the_chain() {
-        figment::Jail::expect_with(|jail| {
-            jail.set_env("AWS_ACCESS_KEY_ID", "AKIACHAIN");
-            jail.set_env("AWS_SECRET_ACCESS_KEY", "chain-s3cr3t");
-            let authority = nest_rs_testing::TestAuthority::new();
-            let runtime = tokio::runtime::Builder::new_current_thread()
-                .enable_all()
-                .build()
-                .expect("a runtime");
-            let (refused, heard) = runtime.block_on(async {
-                let (endpoint, heard) =
-                    store_refusing(&authority, 403, error_document("InvalidAccessKeyId")).await;
-                let chain = StorageConfig {
-                    credentials: crate::StorageCredentials::Chain,
-                    access_key: nest_rs_core::Secret::default(),
-                    secret_key: nest_rs_core::Secret::default(),
-                    ..reaching(&endpoint, "s3://bucket", authority.client_tls())
-                };
-                (Store::open(&chain).await, heard)
-            });
-            let refused = refused.expect_err("every real call would fail as this listing did");
-            let chain = nest_rs_core::error_message(&refused);
-            assert!(
-                matches!(refused, StorageError::Refused { .. })
-                    && chain.contains("signed with what the AWS default chain resolved")
-                    && chain.contains(&nest_rs_config::var_name("storage", "ACCESS_KEY")),
-                "{chain}"
-            );
-            assert!(!chain.contains("chain-s3cr3t"), "{chain}");
-            assert_eq!(heard.lines().len(), 1, "never retried: {:?}", heard.lines());
-            Ok(())
-        });
-    }
-
-    /// The chain reads the process's credential variables alone: never one
-    /// opening what `StorageConfig` decides, such as certificate checks.
-    #[test]
-    #[expect(
-        clippy::result_large_err,
-        reason = "figment::Jail fixes the closure's error type"
-    )]
-    fn the_default_chain_reads_the_credential_variables_alone() {
-        figment::Jail::expect_with(|jail| {
-            for (key, value) in [
+    /// What the chain resolved signs, and a store rejecting it is refused
+    /// naming the source that resolved it.
+    #[tokio::test]
+    async fn a_store_rejecting_what_the_default_chain_resolved_refuses_naming_the_chain() {
+        let authority = nest_rs_testing::TestAuthority::new();
+        let (endpoint, heard) =
+            store_refusing(&authority, 403, error_document("InvalidAccessKeyId")).await;
+        let config = StorageConfig {
+            credentials: crate::StorageCredentials::Chain,
+            access_key: nest_rs_core::Secret::default(),
+            secret_key: nest_rs_core::Secret::default(),
+            ..reaching(&endpoint, "s3://bucket", authority.client_tls())
+        };
+        let store = Store::reading(
+            &config,
+            ReqwestConnector::default(),
+            &crate::testing::vars(&[
                 ("AWS_ACCESS_KEY_ID", "AKIACHAIN"),
-                ("AWS_WEB_IDENTITY_TOKEN_FILE", "/var/run/token"),
-                ("AWS_CONTAINER_CREDENTIALS_RELATIVE_URI", "/v2/credentials"),
-                ("AWS_ALLOW_INVALID_CERTIFICATES", "true"),
-                ("AWS_ALLOW_HTTP", "true"),
-                ("AWS_ENDPOINT", "http://elsewhere"),
-                ("AWS_REGION", "eu-west-3"),
-            ] {
-                jail.set_env(key, value);
-            }
-            let read: Vec<String> = chain_settings()
-                .map(|(key, _)| key.as_ref().to_owned())
-                .collect();
-            for credential in [
-                "aws_access_key_id",
-                "aws_container_credentials_relative_uri",
-                "aws_web_identity_token_file",
-            ] {
-                assert!(read.iter().any(|key| key == credential), "{read:?}");
-            }
-            for opening in [
-                "aws_allow_invalid_certificates",
-                "aws_allow_http",
-                "aws_endpoint",
-                "aws_region",
-            ] {
-                assert!(!read.iter().any(|key| key == opening), "{read:?}");
-            }
-            Ok(())
-        });
+                ("AWS_SECRET_ACCESS_KEY", "chain-s3cr3t"),
+            ]),
+        )
+        .expect("the env pair signs");
+        let refused = proved(
+            store.probe.as_ref().expect("an s3 store"),
+            config.operation_timeout,
+            &store.shown,
+        )
+        .await
+        .expect_err("every real call would fail as this listing did");
+        let chain = nest_rs_core::error_message(&refused);
+        assert!(
+            matches!(refused, StorageError::Refused { .. })
+                && chain.contains("signed as env: set AWS_ACCESS_KEY_ID and"),
+            "{chain}"
+        );
+        assert!(!chain.contains("chain-s3cr3t"), "{chain}");
+        assert_eq!(heard.lines().len(), 1, "never retried: {:?}", heard.lines());
     }
 
     #[tokio::test]

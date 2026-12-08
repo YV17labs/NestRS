@@ -739,6 +739,7 @@ async fn balance_of(conn: &DatabaseConnection, account: &str) -> Vec<balance::Mo
 async fn an_upsert_inserts_then_overwrites_the_row_holding_its_key() {
     let conn = balances().await;
     let account = address("upsert");
+    let logs = nest_rs_testing::LogCapture::install();
 
     let (first, second) = in_a_unit(&conn, async {
         let noted = balance::ActiveModel {
@@ -782,6 +783,22 @@ async fn an_upsert_inserts_then_overwrites_the_row_holding_its_key() {
         balance::SAVES.load(std::sync::atomic::Ordering::SeqCst),
         2,
         "before_save runs once per upsert, on an insert and on an update"
+    );
+    let said = logs.find(nest_rs_seaorm::target::ORM, "upsert unscoped");
+    assert_eq!(
+        said.iter()
+            .map(|event| (
+                event.level.as_str(),
+                event.field("entity"),
+                event.field("inserted")
+            ))
+            .collect::<Vec<_>>(),
+        [true, false].map(|inserted| (
+            "trace",
+            Some("repo_probe_balances".to_owned()),
+            Some(inserted.to_string())
+        )),
+        "{said:#?}"
     );
 }
 

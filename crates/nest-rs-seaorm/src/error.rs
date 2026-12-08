@@ -345,11 +345,8 @@ pub enum RepoError {
     /// Inside a transaction nothing it wrote stands, so another attempt may
     /// succeed.
     QueryCanceled(Diagnostics),
-    /// The server refused a value the row carried: a data exception (SQLSTATE
-    /// class `22` — an enum label it does not know, a number out of range) or
-    /// an integrity rule other than a unique or foreign key (class `23` — a
-    /// `NOT NULL`, a `CHECK`). The same write fails the same way however often
-    /// it is sent: a `500` on a `#[crud]` edge, which validates its input first.
+    /// The server refused a value the row alone decides: a data exception
+    /// (SQLSTATE class `22`), a `NOT NULL` (`23502`) or a `CHECK` (`23514`).
     Rejected(Diagnostics),
     /// Any other failure — a refusal no variant names, a connection lost, a
     /// value that would not bind — said by its kind: a `500`.
@@ -452,9 +449,8 @@ impl From<DbErr> for RepoError {
                     Self::SerializationFailure(diagnostics)
                 }
                 CANCELLED => Self::QueryCanceled(diagnostics),
-                state if state.starts_with("22") || state.starts_with("23") => {
-                    Self::Rejected(diagnostics)
-                }
+                NOT_NULL_VIOLATION | CHECK_VIOLATION => Self::Rejected(diagnostics),
+                state if state.starts_with(DATA_EXCEPTION) => Self::Rejected(diagnostics),
                 _ => Self::other(said_db(&err)),
             },
         }
@@ -581,6 +577,15 @@ fn refused_columns(err: &DbErr) -> Option<&str> {
 /// SQLSTATE `query_canceled`: a statement Postgres cancelled, at its
 /// `statement_timeout` or by an operator.
 pub(crate) const CANCELLED: &str = "57014";
+
+/// SQLSTATE `not_null_violation`.
+pub(crate) const NOT_NULL_VIOLATION: &str = "23502";
+
+/// SQLSTATE `check_violation`.
+pub(crate) const CHECK_VIOLATION: &str = "23514";
+
+/// SQLSTATE class `22`, `data_exception`.
+const DATA_EXCEPTION: &str = "22";
 
 /// SQLSTATE `serialization_failure`.
 pub(crate) const SERIALIZATION_FAILURE: &str = "40001";
@@ -1862,6 +1867,9 @@ pub(crate) mod tests {
             ("23502", "Rejected"),
             ("23514", "Rejected"),
             ("22003", "Rejected"),
+            ("23P01", "Other"),
+            ("23001", "Other"),
+            ("23000", "Other"),
             ("40001", "SerializationFailure"),
             ("40P01", "SerializationFailure"),
             ("57014", "QueryCanceled"),

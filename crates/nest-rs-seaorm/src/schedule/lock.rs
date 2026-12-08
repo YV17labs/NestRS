@@ -45,6 +45,16 @@ const CLAIM: &str = "WITH pruned AS ( \
 const CLAIMED: &str = "SELECT EXISTS ( \
      SELECT 1 FROM nestrs_schedule_claims WHERE token = $1 AND expires_at > now()) AS held";
 
+/// The longest hold sent to Postgres: enough to reach the last instant RFC 3339
+/// writes from the Unix epoch, and short enough that `now()` plus it is a
+/// `timestamptz` and the interval it becomes fits Postgres's microseconds.
+const LONGEST_HOLD: Duration = Duration::from_millis(253_402_300_799_999);
+
+const _: () = assert!(
+    LONGEST_HOLD.as_micros() < 1 << 63,
+    "the longest hold is an interval Postgres holds"
+);
+
 /// Claims each occurrence of a job declared `replicas = "one"` in the app's
 /// Postgres, so one replica of the deployment fires it.
 ///
@@ -126,7 +136,7 @@ impl SeaOrmOccurrenceLock {
                 Value::from(occurrence.token.clone()),
                 Value::from(self.holder.clone()),
                 Value::from(occurrence.run.clone()),
-                Value::from(i64::try_from(occurrence.hold.as_millis()).unwrap_or(i64::MAX)),
+                Value::from(hold_millis(occurrence.hold)),
             ],
         )
     }
@@ -135,12 +145,6 @@ impl SeaOrmOccurrenceLock {
 #[async_trait]
 impl OccurrenceLock for SeaOrmOccurrenceLock {
     async fn claim(&self, occurrence: &Occurrence) -> Result<OccurrenceClaim, OccurrenceLockError> {
-        // A hold of none ends as it starts: every replica would win the token.
-        if occurrence.hold.is_zero() {
-            return Err(OccurrenceLockError::new(
-                "a claim's hold is never none, and one held for none fires nothing",
-            ));
-        }
         match self.ask(self.claim_of(occurrence)).await? {
             Some(_) => Ok(OccurrenceClaim::Claimed),
             None => Ok(OccurrenceClaim::ClaimedElsewhere),
@@ -170,6 +174,14 @@ fn answer_within(db: &DatabaseConnection) -> Option<Duration> {
 /// never by a value the statement carried.
 fn failed(err: DbErr) -> OccurrenceLockError {
     OccurrenceLockError::new(RepoError::from(err))
+}
+
+/// `hold` in whole milliseconds, at least one — a claim held for none lapses as
+/// it is written, and every replica would win it — and at most [`LONGEST_HOLD`].
+fn hold_millis(hold: Duration) -> i64 {
+    i64::try_from(hold.min(LONGEST_HOLD).as_millis())
+        .unwrap_or(i64::MAX)
+        .max(1)
 }
 
 /// An answer given up: the statement may have run.
@@ -219,19 +231,18 @@ mod tests {
         assert_eq!(values[3], Value::from(90_000_i64));
     }
 
-    /// A hold of none is refused before anything is sent, as Redis refuses
-    /// `PX 0`: a claim lapsing as it is written would be won by every replica.
-    #[tokio::test]
-    async fn a_claim_held_for_none_is_refused_before_it_is_sent() {
-        let refused = lock()
-            .claim(&Occurrence::new(
-                "probe:Tasks:sweep:1",
-                Duration::ZERO,
-                "run",
-            ))
-            .await
-            .expect_err("a hold of none fires nothing");
-        assert!(refused.to_string().contains("never none"), "{refused}");
+    /// A hold is sent as whole milliseconds, never none and never past what
+    /// Postgres's clock holds.
+    #[test]
+    fn a_hold_is_sent_between_a_millisecond_and_the_longest_postgres_holds() {
+        assert_eq!(hold_millis(Duration::from_micros(500)), 1);
+        assert_eq!(hold_millis(Duration::ZERO), 1);
+        assert_eq!(hold_millis(Duration::from_secs(90)), 90_000);
+        assert_eq!(hold_millis(Duration::MAX), 253_402_300_799_999);
+        assert_eq!(
+            hold_millis(Duration::from_millis(u64::MAX)),
+            253_402_300_799_999
+        );
     }
 
     /// A connection holding no pool has no budgets to read, so its answers

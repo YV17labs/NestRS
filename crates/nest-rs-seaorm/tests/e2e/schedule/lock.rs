@@ -175,6 +175,65 @@ async fn a_claim_lapses_with_its_hold() {
     assert_eq!(run, "run-b");
 }
 
+/// A hold under a millisecond is held one: a claim sent as none would lapse
+/// as it is written, and every replica would win it.
+#[tokio::test]
+async fn a_claim_held_under_a_millisecond_is_held_one() {
+    let database = claims_database().await;
+    let db = database.connection();
+    let token = "probe:HoldProbe:brief:1000";
+    assert_eq!(
+        lock_on(&database)
+            .claim(&occurrence(token, Duration::from_micros(500), "run"))
+            .await
+            .expect("Postgres answers"),
+        OccurrenceClaim::Claimed
+    );
+    let held: i64 = db
+        .query_one_raw(Statement::from_sql_and_values(
+            DbBackend::Postgres,
+            "SELECT (EXTRACT(EPOCH FROM expires_at - claimed_at) * 1000)::bigint AS held_ms \
+             FROM nestrs_schedule_claims WHERE token = $1",
+            [token.to_owned().into()],
+        ))
+        .await
+        .expect("read the claim")
+        .expect("the claim is a row")
+        .try_get("", "held_ms")
+        .expect("its hold");
+    assert_eq!(held, 1, "a sub-millisecond hold is held a millisecond");
+}
+
+/// A hold past what Postgres's clock holds is held the longest it does,
+/// rather than refused as an interval out of range.
+#[tokio::test]
+async fn a_claim_held_past_postgres_range_is_held_the_longest_it_holds() {
+    let database = claims_database().await;
+    let db = database.connection();
+    let lock = lock_on(&database);
+    let token = "probe:HoldProbe:endless:1000";
+    assert_eq!(
+        lock.claim(&occurrence(token, Duration::MAX, "run"))
+            .await
+            .expect("Postgres answers a hold past its range"),
+        OccurrenceClaim::Claimed
+    );
+    assert!(lock.claimed(token).await.expect("Postgres answers"));
+    let far: bool = db
+        .query_one_raw(Statement::from_sql_and_values(
+            DbBackend::Postgres,
+            "SELECT expires_at > now() + interval '8000 years' AS far \
+             FROM nestrs_schedule_claims WHERE token = $1",
+            [token.to_owned().into()],
+        ))
+        .await
+        .expect("read the claim")
+        .expect("the claim is a row")
+        .try_get("", "far")
+        .expect("a boolean");
+    assert!(far, "the claim is held to the end of Postgres's calendar");
+}
+
 /// Claims whose hold ended are pruned by the claims that follow, so the table
 /// never fills; one still held is kept.
 #[tokio::test]

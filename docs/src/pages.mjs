@@ -22,7 +22,7 @@ export function pageIds(redirects) {
   // across an await and only warns, so two files loaded together pass it.
   const served = new Map();
   // The key redirecting each page id, as `nestrs docs` reads it: `/index/` names
-  // the root page. astro.config.mjs holds each key to `/like/this/`.
+  // the root page. `redirectsIn` (redirects.mjs) holds each key to `/like/this/`, at config load.
   const redirected = new Map(Object.keys(redirects).map((from) => [from.slice(1, -1) || 'index', from]));
   return ({ entry, base, data }) => {
     if (!PAGE.test(entry)) {

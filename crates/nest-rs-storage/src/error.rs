@@ -398,13 +398,13 @@ impl Fetched {
 /// A credential fetch that failed: the source asked and what its endpoint did,
 /// in place of the library's error, which quotes the endpoint's URL and its
 /// document.
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub(crate) struct FetchFailed {
     /// The source of the chain that was asked.
     pub(crate) signing: Signing,
     /// What its endpoint did with the fetch's last request, if one was sent.
     pub(crate) met: Option<Fetched>,
-    /// The bound the whole fetch was cut at, when it was.
+    /// The bound the call's wait for its credentials was cut at, when it was.
     pub(crate) cut: Option<Duration>,
 }
 

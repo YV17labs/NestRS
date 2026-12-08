@@ -82,10 +82,9 @@ pub(crate) fn fetch_timeout(budget: Duration) -> Duration {
     budget / 4
 }
 
-/// How long a whole credential fetch runs, every request and every retry of
-/// it: half of `budget`, so a fetch of several requests, each retried within
-/// [`retries_within`]'s bounds, still ends on a failure of its own inside the
-/// budget.
+/// How long a call waits for its credentials — a fetch under way, then its
+/// own, every request and retry of it: half of `budget`, so the wait ends on a
+/// failure of its own inside the budget.
 pub(crate) fn fetch_within(budget: Duration) -> Duration {
     budget / 2
 }

@@ -5,6 +5,7 @@
 use std::cell::Cell;
 use std::future::Future;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, SystemTime};
 
 use nest_rs_config::{ConfigError, ConfigService, ConfigSource, EnvSource, Namespaced};
@@ -658,15 +659,28 @@ impl HttpService for Fetch {
 struct Chain {
     signing: Signing,
     inner: AwsCredentialProvider,
-    /// How long a whole fetch runs before it is cut.
+    /// How long a call waits for its credentials — for a fetch under way, then
+    /// for its own — before it is cut.
     within: Duration,
+    /// What its fetches left, behind the lock one fetch runs under.
+    kept: tokio::sync::Mutex<Kept>,
+    /// How many fetches have failed: a call that sees it move while it waits
+    /// for `kept` was waiting on one of them.
+    failures: AtomicU64,
+}
+
+/// What [`Chain`] keeps of its fetches.
+#[derive(Default)]
+struct Kept {
     /// The credentials last fetched, and the expiry their fetch named.
-    kept: tokio::sync::Mutex<Option<(Arc<AwsCredential>, Option<SystemTime>)>>,
+    held: Option<(Arc<AwsCredential>, Option<SystemTime>)>,
+    /// How the last fetch that failed did, for the calls that waited on it.
+    failed: Option<FetchFailed>,
 }
 
 impl Chain {
-    /// `inner`, its failures said as `signing`'s and each fetch cut at
-    /// `within`.
+    /// `inner`, its failures said as `signing`'s and each call's wait for its
+    /// credentials cut at `within`.
     fn over(
         signing: Signing,
         inner: AwsCredentialProvider,
@@ -676,20 +690,26 @@ impl Chain {
             signing,
             inner,
             within,
-            kept: tokio::sync::Mutex::new(None),
+            kept: tokio::sync::Mutex::default(),
+            failures: AtomicU64::new(0),
         })
     }
 
-    /// A fetch that met `met`, cut at `cut` when it was, said as a [`FetchFailed`].
-    fn failed(&self, met: Option<Fetched>, cut: Option<Duration>) -> object_store::Error {
-        object_store::Error::Generic {
-            store: "s3",
-            source: Box::new(FetchFailed {
-                signing: self.signing,
-                met,
-                cut,
-            }),
+    /// A fetch that met `met`, cut at `cut` when it was.
+    fn failure(&self, met: Option<Fetched>, cut: Option<Duration>) -> FetchFailed {
+        FetchFailed {
+            signing: self.signing,
+            met,
+            cut,
         }
+    }
+}
+
+/// `failure` as the error a provider returns.
+fn as_error(failure: FetchFailed) -> object_store::Error {
+    object_store::Error::Generic {
+        store: "s3",
+        source: Box::new(failure),
     }
 }
 
@@ -706,13 +726,25 @@ impl CredentialProvider for Chain {
     type Credential = AwsCredential;
 
     async fn get_credential(&self) -> object_store::Result<Arc<AwsCredential>> {
+        let cut = tokio::time::Instant::now() + self.within;
+        let failures = self.failures.load(Ordering::SeqCst);
         // Held across the fetch: it pairs a credential with the expiry of the
-        // fetch that produced it.
-        let mut kept = self.kept.lock().await;
+        // fetch that produced it. Waited for inside the call's own bound: the
+        // future holding it may never be polled again.
+        let Ok(mut kept) = tokio::time::timeout_at(cut, self.kept.lock()).await else {
+            return Err(as_error(self.failure(None, Some(self.within))));
+        };
+        // The fetch this call waited on failed: its failure is this call's, and
+        // the endpoint is not asked again for it.
+        if self.failures.load(Ordering::SeqCst) != failures
+            && let Some(failed) = kept.failed.clone()
+        {
+            return Err(as_error(failed));
+        }
         let (got, noted) = FETCH
             .scope(Cell::new(Noted::default()), async {
                 (
-                    tokio::time::timeout(self.within, self.inner.get_credential()).await,
+                    tokio::time::timeout_at(cut, self.inner.get_credential()).await,
                     FETCH.with(Cell::take),
                 )
             })
@@ -720,8 +752,13 @@ impl CredentialProvider for Chain {
         let credential = match got {
             Ok(Ok(credential)) => credential,
             // object_store's fetch error quotes the endpoint's URL and its document.
-            Ok(Err(_)) => return Err(self.failed(noted.met, None)),
-            Err(_elapsed) => return Err(self.failed(noted.met, Some(self.within))),
+            failed => {
+                let cut = failed.is_err().then_some(self.within);
+                let failed = self.failure(noted.met, cut);
+                kept.failed = Some(failed.clone());
+                self.failures.fetch_add(1, Ordering::SeqCst);
+                return Err(as_error(failed));
+            }
         };
         let lapses = if noted.met.is_some() {
             if noted.lapses.is_none() {
@@ -732,10 +769,11 @@ impl CredentialProvider for Chain {
                      its own",
                 );
             }
-            *kept = Some((Arc::clone(&credential), noted.lapses));
+            kept.held = Some((Arc::clone(&credential), noted.lapses));
             noted.lapses
         } else {
-            kept.as_ref()
+            kept.held
+                .as_ref()
                 .filter(|(held, _)| Arc::ptr_eq(held, &credential))
                 .and_then(|(_, lapses)| *lapses)
         };
@@ -1341,6 +1379,108 @@ mod tests {
                 note(Fetched::Answered(http::StatusCode::OK));
             }
             Ok(Arc::clone(&self.credential))
+        }
+    }
+
+    /// An inner provider counting the fetches it is asked, each failing `after`
+    /// it began as its endpoint answering 503 would — or never ending.
+    #[derive(Debug)]
+    struct Failing {
+        asked: Arc<AtomicUsize>,
+        after: Option<Duration>,
+    }
+
+    #[async_trait::async_trait]
+    impl CredentialProvider for Failing {
+        type Credential = AwsCredential;
+
+        async fn get_credential(&self) -> object_store::Result<Arc<AwsCredential>> {
+            self.asked.fetch_add(1, Ordering::SeqCst);
+            let Some(after) = self.after else {
+                return std::future::pending().await;
+            };
+            tokio::time::sleep(after).await;
+            note(Fetched::Answered(http::StatusCode::SERVICE_UNAVAILABLE));
+            Err(object_store::Error::Generic {
+                store: "s3",
+                source: "failed".into(),
+            })
+        }
+    }
+
+    /// The [`FetchFailed`] a call's failure says.
+    fn fetch_of(failed: &object_store::Error) -> &FetchFailed {
+        nest_rs_core::__private::find_in_chain::<FetchFailed>(failed)
+            .expect("said as a failed fetch")
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_call_queued_behind_a_fetch_never_polled_again_is_cut_at_its_own_bound() {
+        let within = Duration::from_secs(1);
+        let asked = Arc::new(AtomicUsize::new(0));
+        let chain = Chain::over(
+            Signing::EcsTask,
+            Arc::new(Failing {
+                asked: Arc::clone(&asked),
+                after: None,
+            }),
+            within,
+        );
+        let mut holding = std::pin::pin!(chain.get_credential());
+        assert!(
+            futures_util::FutureExt::now_or_never(&mut holding).is_none(),
+            "the first fetch is under way"
+        );
+        let began = tokio::time::Instant::now();
+        let failed = tokio::time::timeout(within * 4, chain.get_credential())
+            .await
+            .expect("cut at its own bound")
+            .expect_err("no credentials");
+        let fetch = fetch_of(&failed);
+        assert_eq!(fetch.cut, Some(within));
+        assert_eq!(fetch.met, None);
+        assert!(!fetch.permanent());
+        assert_eq!(began.elapsed(), within);
+        assert_eq!(asked.load(Ordering::SeqCst), 1);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_failed_fetch_is_the_failure_of_each_call_waiting_on_it_and_of_none_after() {
+        let within = Duration::from_secs(1);
+        for (after, met, cut, ended) in [
+            (None, None, Some(within), within),
+            (
+                Some(within / 4),
+                Some(Fetched::Answered(http::StatusCode::SERVICE_UNAVAILABLE)),
+                None,
+                within / 4,
+            ),
+        ] {
+            let asked = Arc::new(AtomicUsize::new(0));
+            let chain = Chain::over(
+                Signing::EcsTask,
+                Arc::new(Failing {
+                    asked: Arc::clone(&asked),
+                    after,
+                }),
+                within,
+            );
+            let began = tokio::time::Instant::now();
+            let (first, second) =
+                futures_util::future::join(chain.get_credential(), chain.get_credential()).await;
+            assert_eq!(began.elapsed(), ended, "{after:?}");
+            assert_eq!(asked.load(Ordering::SeqCst), 1, "{after:?}");
+            for failed in [first, second] {
+                let failed = failed.expect_err("the fetch failed");
+                let fetch = fetch_of(&failed);
+                assert_eq!(fetch.met, met, "{after:?}");
+                assert_eq!(fetch.cut, cut, "{after:?}");
+            }
+            chain
+                .get_credential()
+                .await
+                .expect_err("the endpoint fails again");
+            assert_eq!(asked.load(Ordering::SeqCst), 2, "a later call fetches anew");
         }
     }
 

@@ -641,6 +641,9 @@ mod tests {
             ("no-cache", JWKS_REFRESH_FLOOR),
             ("no-store", JWKS_REFRESH_FLOOR),
             ("max-age=600, no-store", JWKS_REFRESH_FLOOR),
+            ("no-store, max-age=600", JWKS_REFRESH_FLOOR),
+            ("max-age=600, no-cache", JWKS_REFRESH_FLOOR),
+            ("no-cache, max-age=600", JWKS_REFRESH_FLOOR),
             ("max-age=-1", JWKS_DEFAULT_MAX_AGE),
             ("private", JWKS_DEFAULT_MAX_AGE),
         ] {

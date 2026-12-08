@@ -77,6 +77,15 @@ pub enum StorageError {
         /// The backend that cannot (`"memory"`).
         backend: &'static str,
     },
+    /// A call's argument holds what the store would not hold as written:
+    /// refused before anything is sent, naming the argument and never its value.
+    #[error("refusing the call: `{argument}` {reason}")]
+    InvalidArgument {
+        /// The argument refused (`"content_type"`).
+        argument: &'static str,
+        /// What the store takes in its place.
+        reason: &'static str,
+    },
     /// A presign's argument holds what no signature binds: refused before
     /// anything is signed, naming the argument and never its value.
     #[error("refusing to presign a URL: `{argument}` {reason}")]

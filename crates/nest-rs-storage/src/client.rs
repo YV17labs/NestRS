@@ -29,6 +29,9 @@ pub const MULTIPART_PART_SIZE: usize = 5 * 1024 * 1024;
 /// (`X-Amz-Expires`): S3 refuses a URL past seven days when it is used.
 const PRESIGN_LIFETIME: std::ops::RangeInclusive<u64> = 1..=7 * 24 * 60 * 60;
 
+/// Why a value no header carries is refused.
+const NOT_A_HEADER_VALUE: &str = "is not a header value: printable ASCII, neither blank nor padded";
+
 /// The injectable object-store client: the store [`StorageConfig::url`] names,
 /// opened over the [`object_store`] backend its scheme picks and proved when
 /// it opens.
@@ -134,7 +137,7 @@ impl Storage {
         for &(ref name, argument, value) in headers {
             let value = header_value(value).ok_or(StorageError::Unsignable {
                 argument,
-                reason: "is not a header value: printable ASCII, neither blank nor padded",
+                reason: NOT_A_HEADER_VALUE,
             })?;
             options = options.with_signed_header(name.clone(), value);
         }
@@ -339,6 +342,7 @@ impl Storage {
         bytes: impl Into<Bytes> + Send,
         content_type: &str,
     ) -> Result<()> {
+        content_type_carried(content_type)?;
         let mut attributes = Attributes::new();
         attributes.insert(Attribute::ContentType, content_type.to_string().into());
         let opts = PutOptions {
@@ -366,6 +370,7 @@ impl Storage {
         content_type: &str,
         metadata: impl IntoIterator<Item = (&'a str, &'a str)> + Send,
     ) -> Result<()> {
+        content_type_carried(content_type)?;
         let mut attributes = Attributes::new();
         attributes.insert(Attribute::ContentType, content_type.to_string().into());
         for (name, value) in metadata {
@@ -402,6 +407,7 @@ impl Storage {
     {
         use futures_util::StreamExt;
 
+        content_type_carried(content_type)?;
         let mut attributes = Attributes::new();
         attributes.insert(Attribute::ContentType, content_type.to_string().into());
         let opts = PutMultipartOptions {
@@ -638,6 +644,17 @@ fn header_value(value: &str) -> Option<HeaderValue> {
         return None;
     }
     HeaderValue::from_str(value).ok()
+}
+
+/// Refuses, before any backend, a type object_store panics on when it signs
+/// the request (`.claude/upstream/object_store.md`).
+fn content_type_carried(content_type: &str) -> Result<()> {
+    header_value(content_type)
+        .map(drop)
+        .ok_or(StorageError::InvalidArgument {
+            argument: "content_type",
+            reason: NOT_A_HEADER_VALUE,
+        })
 }
 
 /// `at`, down to the start of its second.
@@ -1725,6 +1742,64 @@ mod tests {
         let inside = nest_rs_core::TraceParent::parse(inside).expect("a traceparent");
         assert_eq!(inside.trace_id, unit.trace_id(), "the unit's trace");
         assert_ne!(inside.parent_id, unit.span_id(), "a span of its own");
+    }
+
+    #[tokio::test]
+    async fn an_upload_whose_type_no_header_carries_is_refused_before_either_store() {
+        let heard = Heard::default();
+        let s3 = Storage::dialing(s3_at("https://s3.test", Surface::Closed), heard.clone());
+        nest_rs_testing::load_project_env();
+        let memory = Storage::connect(&StorageConfig {
+            url: "memory:///".into(),
+            ..StorageConfig::default()
+        })
+        .await
+        .expect("memory opens in a test profile");
+
+        for content_type in [
+            "text/html\r\nx-injected: yes",
+            "",
+            " audio/mpeg",
+            "audio/mpég",
+            "audio/\u{7f}mpeg",
+        ] {
+            for storage in [&s3, &memory] {
+                let no_metadata: [(&str, &str); 0] = [];
+                for refused in [
+                    storage.put_bytes("k", "body", content_type).await,
+                    storage
+                        .put_stream("k", content_type, futures_util::stream::empty())
+                        .await,
+                    storage
+                        .put_bytes_with_metadata("k", "body", content_type, no_metadata)
+                        .await,
+                ] {
+                    let refused = refused.expect_err("no header carries the type");
+                    assert!(
+                        matches!(
+                            refused,
+                            StorageError::InvalidArgument {
+                                argument: "content_type",
+                                ..
+                            }
+                        ),
+                        "{content_type:?}: {refused:?}"
+                    );
+                    let printed = nest_rs_testing::printed(&refused);
+                    for part in ["x-injected", "mpeg"] {
+                        assert!(
+                            !content_type.contains(part) || !printed.contains(part),
+                            "{content_type:?}: the value is described, never quoted: {printed}"
+                        );
+                    }
+                }
+            }
+        }
+        assert!(
+            heard.0.lock().expect("the heard").is_empty(),
+            "nothing reached S3"
+        );
+        assert_eq!(memory.head("k").await.expect("memory answers"), None);
     }
 
     /// An S3 double refusing every connection once it has held its thread for

@@ -62,7 +62,9 @@ did not ask for is done — no `overrides`, forced fix, downgrade or workaround
   the real repo path (`demo/crates/features/…`).
 - **A snippet with no counterpart in `demo/` or the owning crate's suite is
   undocumented** (`manifests-ci.md`, *Shipping a capability*).
-- **`npm run build` is the docs' one check**, `Docs / build` on every change
-  touching `docs/**`; `starlight-links-validator` fails it on a dead internal
-  link or anchor. `Docs / deploy` runs from `main` alone: a branch's docs are
+- **`npm test` and `npm run build` are the docs' checks**, `Docs / build` on
+  every change touching `docs/**`: `npm test` runs the site's unit tests, and
+  `npm run build` fails on a dead internal link or anchor
+  (`starlight-links-validator`) and on a page it would not serve at its file's
+  path (`pageIds`, `docs/src/pages.mjs`). `Docs / deploy` runs from `main` alone: a branch's docs are
   unfinished and never reach nestrs.dev.

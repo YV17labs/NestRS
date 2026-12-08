@@ -117,7 +117,6 @@ const codeThemes = [
   }),
 ];
 
-// Read at config load, where a throw stops the build: one at content.config.ts's module load is logged and skipped.
 // No check is written here, where no test could import it: a refusal of the table is `redirectsIn`'s.
 const REDIRECTS = redirectsIn(TABLE);
 

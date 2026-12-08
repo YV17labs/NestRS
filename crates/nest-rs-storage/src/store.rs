@@ -1888,6 +1888,66 @@ mod tests {
         }
     }
 
+    /// A probe reads a failed fetch before any exchange with the store, as the
+    /// boot does: at once when every attempt would meet it, as one failed
+    /// listing otherwise.
+    #[tokio::test]
+    async fn a_probe_reads_a_failed_fetch_as_the_boot_does_the_store_never_asked() {
+        let authority = nest_rs_testing::TestAuthority::new();
+        let certificate = authority.server(&["127.0.0.1"]);
+        for (status, permanent) in [(403, true), (503, false)] {
+            let s3 = nest_rs_testing::HttpsPeer::answering(
+                &certificate,
+                [nest_rs_testing::PeerAnswer::body(200, EMPTY_PAGE)],
+            )
+            .await;
+            let endpoint = nest_rs_testing::HttpsPeer::answering(
+                &certificate,
+                [nest_rs_testing::PeerAnswer::status(status)],
+            )
+            .await;
+            let token = crate::testing::SecretFile::new("probe-eks-token", "pod-token");
+            let store = Store::reading(
+                &chained_at(&s3, &authority),
+                ReqwestConnector::default(),
+                &crate::testing::vars(&[
+                    (
+                        "AWS_CONTAINER_CREDENTIALS_FULL_URI",
+                        &endpoint.url("/credentials"),
+                    ),
+                    ("AWS_CONTAINER_AUTHORIZATION_TOKEN_FILE", token.path()),
+                ]),
+            )
+            .expect("the store builds");
+            let failed = store
+                .answers()
+                .await
+                .expect_err("no credentials, no listing");
+            if permanent {
+                assert!(
+                    matches!(failed, StorageError::Credentials { .. }),
+                    "{status}: {failed:?}"
+                );
+                assert_eq!(endpoint.requests().len(), 1, "{:?}", endpoint.requests());
+            } else {
+                assert!(
+                    matches!(failed, StorageError::List { .. }),
+                    "{status}: {failed:?}"
+                );
+            }
+            assert!(s3.requests().is_empty(), "{status}: {:?}", s3.requests());
+            let said = nest_rs_core::error_message(&failed);
+            assert!(
+                said.contains("signing as eks_pod_identity")
+                    && said.contains(&format!(
+                        "answered {}",
+                        StatusCode::from_u16(status).expect("a status")
+                    )),
+                "{said}"
+            );
+        }
+    }
+
     #[tokio::test]
     async fn a_fetched_credential_signs_and_is_fetched_once() {
         let authority = nest_rs_testing::TestAuthority::new();

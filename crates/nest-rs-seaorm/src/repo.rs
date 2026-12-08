@@ -1562,6 +1562,107 @@ mod tests {
         );
     }
 
+    /// A row leaving its key unset and carrying the stamp is refused for its key,
+    /// before the hook and after it, by both on-conflict forms: the key check comes
+    /// first, as their one preparation orders it.
+    #[tokio::test]
+    async fn an_on_conflict_row_leaving_its_key_and_carrying_the_stamp_is_refused_for_its_key() {
+        let answers = with_job_executor(pool(), async {
+            let stamped = || tombstone::ActiveModel {
+                deleted_at: Set(Some(crate::now())),
+                ..Default::default()
+            };
+            let unset_by_its_hook = || vanishing::ActiveModel {
+                id: Set(1),
+                name: Set("ada".to_owned()),
+                deleted_at: Set(None),
+            };
+            [
+                (
+                    "note",
+                    Repo::<tombstone::Entity>::upsert_unscoped(
+                        stamped(),
+                        [tombstone::Column::Note],
+                    )
+                    .await
+                    .map(drop),
+                ),
+                (
+                    "note",
+                    Repo::<tombstone::Entity>::insert_unscoped_or_existing(
+                        stamped(),
+                        [tombstone::Column::Note],
+                    )
+                    .await
+                    .map(drop),
+                ),
+                (
+                    "name",
+                    Repo::<vanishing::Entity>::upsert_unscoped(
+                        unset_by_its_hook(),
+                        [vanishing::Column::Name],
+                    )
+                    .await
+                    .map(drop),
+                ),
+                (
+                    "name",
+                    Repo::<vanishing::Entity>::insert_unscoped_or_existing(
+                        unset_by_its_hook(),
+                        [vanishing::Column::Name],
+                    )
+                    .await
+                    .map(drop),
+                ),
+            ]
+        })
+        .await;
+
+        for (key, refused) in answers {
+            let unset = DbErr::AttrNotSet(key.to_owned()).to_string();
+            assert!(
+                matches!(&refused, Err(err @ RepoError::Other { .. }) if err.to_string() == unset),
+                "{key}: {refused:?}"
+            );
+        }
+    }
+
+    mod vanishing {
+        use sea_orm::entity::prelude::*;
+
+        #[derive(Clone, Debug, PartialEq, DeriveEntityModel)]
+        #[sea_orm(table_name = "vanishing")]
+        pub(super) struct Model {
+            #[sea_orm(primary_key)]
+            pub id: i32,
+            pub name: String,
+            pub deleted_at: Option<DateTimeWithTimeZone>,
+        }
+
+        #[derive(Copy, Clone, Debug, EnumIter, DeriveRelation)]
+        pub(super) enum Relation {}
+
+        #[async_trait::async_trait]
+        impl ActiveModelBehavior for ActiveModel {
+            async fn before_save<C: ConnectionTrait>(
+                mut self,
+                _: &C,
+                _: bool,
+            ) -> Result<Self, DbErr> {
+                self.name = sea_orm::ActiveValue::NotSet;
+                self.deleted_at = sea_orm::Set(Some(crate::now()));
+                Ok(self)
+            }
+        }
+    }
+
+    inventory::submit! {
+        crate::soft_delete::SoftDeleteRegistration {
+            entity: || std::any::TypeId::of::<vanishing::Entity>(),
+            column: || sea_orm::IdenStatic::as_str(&vanishing::Column::DeletedAt),
+        }
+    }
+
     mod unsetting {
         use sea_orm::entity::prelude::*;
 

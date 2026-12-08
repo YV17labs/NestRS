@@ -1756,9 +1756,12 @@ mod tests {
     }
 
     /// An S3 double answering every request as an object of no bytes whose
-    /// header of this name holds `café`, its UTF-8 bytes sent raw.
+    /// header of this name holds these bytes, sent raw.
     #[derive(Debug, Clone)]
-    struct AnsweringRaw(&'static str);
+    struct AnsweringRaw(&'static str, &'static [u8]);
+
+    /// `café`, its UTF-8 bytes.
+    const CAFE: &[u8] = "caf\u{e9}".as_bytes();
 
     impl HttpConnector for AnsweringRaw {
         fn connect(&self, _options: &ClientOptions) -> object_store::Result<HttpClient> {
@@ -1772,7 +1775,7 @@ mod tests {
             let mut answer = empty_object();
             answer.headers_mut().insert(
                 self.0,
-                http::HeaderValue::from_bytes("caf\u{e9}".as_bytes()).expect("a field value"),
+                http::HeaderValue::from_bytes(self.1).expect("a field value"),
             );
             Ok(answer)
         }
@@ -1789,7 +1792,7 @@ mod tests {
         ] {
             let storage = Storage::dialing(
                 s3_at("https://s3.test", Surface::Closed),
-                AnsweringRaw(name),
+                AnsweringRaw(name, CAFE),
             );
             let head = storage.head("k").await;
             let Err(head @ StorageError::Head { .. }) = head else {
@@ -1814,6 +1817,34 @@ mod tests {
         }
     }
 
+    /// A tab is visible ASCII to object_store: a value holding one reads as
+    /// the store sent it.
+    #[tokio::test]
+    async fn an_object_answered_with_a_tab_in_a_header_it_reads_returns_it_as_sent() {
+        type Read = fn(&ObjectMetadata) -> Option<&str>;
+        let cases: [(&str, &[u8], Read); 2] = [
+            ("x-amz-meta-k", b"a\tb", |meta| {
+                meta.user_metadata.get("k").map(String::as_str)
+            }),
+            ("content-type", b"text/csv;\tq=1", |meta| {
+                meta.content_type.as_deref()
+            }),
+        ];
+        for (name, sent, read) in cases {
+            let storage = Storage::dialing(
+                s3_at("https://s3.test", Surface::Closed),
+                AnsweringRaw(name, sent),
+            );
+            let meta = storage
+                .head("k")
+                .await
+                .expect("a tab reads")
+                .expect("the object is answered");
+            assert_eq!(read(&meta).map(str::as_bytes), Some(sent), "{name}");
+            storage.get_bytes("k").await.expect("a tab reads");
+        }
+    }
+
     #[tokio::test]
     async fn an_object_answered_with_a_header_this_client_returns_none_of_is_read_whatever_it_holds()
      {
@@ -1825,7 +1856,7 @@ mod tests {
         ] {
             let storage = Storage::dialing(
                 s3_at("https://s3.test", Surface::Closed),
-                AnsweringRaw(name),
+                AnsweringRaw(name, CAFE),
             );
             let head = storage.head("k").await;
             let Ok(Some(meta)) = head else {

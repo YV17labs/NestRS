@@ -38,13 +38,16 @@ const CONNECT_TIMEOUT: Duration = Duration::from_secs(5);
 /// than any such document holds, and a store sending more says nothing by it.
 const REFUSAL_DOCUMENT_BOUND: usize = 64 * 1024;
 
-/// The codes S3 answers for a key it rejects before it reads any policy: one it
-/// does not know, a signature its secret does not make, a security token it does
-/// not accept. Every call would fail alike, so no policy explains them away.
-const KEY_REJECTED_CODES: [&str; 3] = [
+/// The codes S3 answers for credentials it rejects before it reads any policy: a
+/// key it does not know, a signature its secret does not make, a security token
+/// it does not accept, a session token that lapsed or that it does not know.
+/// Every call would fail alike, so no policy explains them away.
+const KEY_REJECTED_CODES: [&str; 5] = [
     "InvalidAccessKeyId",
     "SignatureDoesNotMatch",
     "InvalidSecurity",
+    "ExpiredToken",
+    "InvalidToken",
 ];
 
 /// S3's other codes for a `403`, none naming a rejected key: all a line ever says
@@ -647,7 +650,10 @@ impl HttpService for Witness {
         // Before the document is read: a budget cutting a read that stalls names
         // what was answered.
         keep(Exchange::Answered(status));
-        if matches!(status, StatusCode::UNAUTHORIZED | StatusCode::FORBIDDEN) {
+        if matches!(
+            status,
+            StatusCode::BAD_REQUEST | StatusCode::UNAUTHORIZED | StatusCode::FORBIDDEN
+        ) {
             let refusal = read_refusal(&mut answered)
                 .await
                 .inspect_err(|failed| keep(Exchange::unanswered(failed)))?;
@@ -711,10 +717,12 @@ async fn read_refusal(answered: &mut HttpResponse) -> std::result::Result<Exchan
     let code = code_among(&KEY_REJECTED_CODES, &document);
     Ok(if code.is_some() || status == StatusCode::UNAUTHORIZED {
         Exchange::KeyRejected { status, code }
-    } else {
+    } else if status == StatusCode::FORBIDDEN {
         Exchange::Forbidden {
             code: code_among(&FORBIDDEN_CODES, &document),
         }
+    } else {
+        Exchange::Answered(status)
     })
 }
 
@@ -773,11 +781,13 @@ mod tests {
     const ECHOED_KEY: &str = "AKIAECHOED";
 
     /// Every answer that says the store rejects the key itself.
-    fn rejected_keys() -> [(u16, String); 4] {
+    fn rejected_keys() -> [(u16, String); 6] {
         [
             (403, error_document("InvalidAccessKeyId")),
             (403, error_document("SignatureDoesNotMatch")),
             (403, error_document("InvalidSecurity")),
+            (400, error_document("ExpiredToken")),
+            (400, error_document("InvalidToken")),
             (401, String::new()),
         ]
     }
@@ -815,6 +825,8 @@ mod tests {
                 Some("SignatureDoesNotMatch"),
             ),
             (error_document("InvalidSecurity"), Some("InvalidSecurity")),
+            (error_document("ExpiredToken"), Some("ExpiredToken")),
+            (error_document("InvalidToken"), Some("InvalidToken")),
             (error_document("AccessDenied"), None),
             (error_document("SomeVendorsOwnCode"), None),
             (error_document("signaturedoesnotmatch"), None),
@@ -1159,7 +1171,7 @@ mod tests {
         let authority = nest_rs_testing::TestAuthority::new();
         let logs = nest_rs_testing::LogCapture::install();
         for (status, document) in rejected_keys() {
-            let (endpoint, heard) = store_refusing(&authority, status, document).await;
+            let (endpoint, heard) = store_refusing(&authority, status, document.clone()).await;
             let refused = Store::open(&reaching(&endpoint, "s3://bucket", authority.client_tls()))
                 .await
                 .expect_err("every real call would fail as this listing did");
@@ -1168,6 +1180,21 @@ mod tests {
                 "{status}: {refused:?}"
             );
             let chain = nest_rs_core::error_message(&refused);
+            let status = StatusCode::from_u16(status).expect("a status");
+            let code = code_among(&KEY_REJECTED_CODES, document.as_bytes())
+                .map_or_else(String::new, |code| format!(", {code}"));
+            assert!(
+                chain.contains(&format!(
+                    "the store rejected the credentials: {status}{code}, as it would on every call"
+                )),
+                "{chain}"
+            );
+            for advice in ["REGION", "ENDPOINT", "FORCE_PATH_STYLE"] {
+                assert!(
+                    !chain.contains(&nest_rs_config::var_name("storage", advice)),
+                    "{chain}"
+                );
+            }
             assert!(
                 chain.contains(&format!(
                     "signed as static: set {} and {} to a pair it knows, with {} beside them",
@@ -1185,6 +1212,29 @@ mod tests {
             "a refusal is no warn and boot on: {:#?}",
             logs.events()
         );
+    }
+
+    #[tokio::test]
+    async fn a_400_naming_no_rejected_credential_keeps_the_region_advice() {
+        let authority = nest_rs_testing::TestAuthority::new();
+        let (endpoint, heard) = store_refusing(
+            &authority,
+            400,
+            error_document("AuthorizationHeaderMalformed"),
+        )
+        .await;
+        let refused = Store::open(&reaching(&endpoint, "s3://bucket", authority.client_tls()))
+            .await
+            .expect_err("a request the store does not read");
+        let chain = nest_rs_core::error_message(&refused);
+        assert!(
+            matches!(refused, StorageError::Refused { .. })
+                && chain.contains("the store answered 400 Bad Request")
+                && chain.contains(&nest_rs_config::var_name("storage", "REGION")),
+            "{chain}"
+        );
+        assert!(!chain.contains("rejected"), "{chain}");
+        assert_eq!(heard.lines().len(), 1, "never retried");
     }
 
     /// What the chain resolved signs, and a store rejecting it is refused
@@ -1415,7 +1465,7 @@ mod tests {
         assert_eq!(answered.into_body().bytes().await.expect("its body"), "");
         assert_eq!(
             exchange.to_string(),
-            "the store rejected the key: 403 Forbidden, SignatureDoesNotMatch",
+            "the store rejected the credentials: 403 Forbidden, SignatureDoesNotMatch",
         );
     }
 

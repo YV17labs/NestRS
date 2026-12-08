@@ -240,10 +240,12 @@ pub(crate) enum Exchange {
         /// S3's code for the refusal, when its document names a known one.
         code: Option<&'static str>,
     },
-    /// The store answered that it rejects the key the request was signed with:
-    /// a `401`, or S3's own code for it. Its document is never quoted past that
-    /// code, for it echoes the key and the request signed.
-    #[error("the store rejected the key: {status}{}", said_code(*.code))]
+    /// The store answered that it rejects the credentials the request was signed
+    /// with: a `401`, or S3's own code for it — a key it does not know, a
+    /// signature, or a session token that lapsed (`ExpiredToken`) or that it does
+    /// not know (`InvalidToken`). Its document is never quoted past that code, for
+    /// it echoes the key and the request signed.
+    #[error("the store rejected the credentials: {status}{}", said_code(*.code))]
     KeyRejected {
         /// The status it answered.
         status: StatusCode,

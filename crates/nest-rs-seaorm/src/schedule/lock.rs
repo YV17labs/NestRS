@@ -23,6 +23,67 @@ pub(crate) const TABLE: &str = "nestrs_schedule_claims";
 /// What creates the table, as the boot refusing without it says.
 const REMEDY: &str = "run `nestrs g migration nestrs_schedule_claims`, then `nestrs run db up`";
 
+/// Each privilege a claim takes on the table, and the column the proof answers
+/// it in.
+const PRIVILEGES: [(&str, &str); 4] = [
+    ("SELECT", "may_select"),
+    ("INSERT", "may_insert"),
+    ("UPDATE", "may_update"),
+    ("DELETE", "may_delete"),
+];
+
+/// What grants a role every privilege a claim takes, as the boot refusing a
+/// role short of one says.
+const GRANT: &str = "GRANT SELECT, INSERT, UPDATE, DELETE ON nestrs_schedule_claims TO <role>";
+
+/// The boot's proof, in one statement: whether the table exists, and each of
+/// [`PRIVILEGES`] the connected role holds on it — `false` where it does not.
+const PROOF: &str = "SELECT claims IS NOT NULL AS present, \
+     COALESCE(has_table_privilege(claims, 'SELECT'), false) AS may_select, \
+     COALESCE(has_table_privilege(claims, 'INSERT'), false) AS may_insert, \
+     COALESCE(has_table_privilege(claims, 'UPDATE'), false) AS may_update, \
+     COALESCE(has_table_privilege(claims, 'DELETE'), false) AS may_delete \
+     FROM (SELECT to_regclass('nestrs_schedule_claims')::oid AS claims) AS located";
+
+/// Why the boot refuses the lock's table.
+#[derive(Debug, thiserror::Error)]
+pub(crate) enum ClaimsTableError {
+    /// No migration created it.
+    #[error("the schedule's claims table `{}` is missing: {}", TABLE, REMEDY)]
+    Missing,
+    /// The connected role lacks a privilege a claim takes.
+    #[error(
+        "the schedule's claims table `{}` withholds {} from the role {} names: run `{}`",
+        TABLE,
+        .withheld,
+        .url,
+        GRANT
+    )]
+    Withheld {
+        /// The privileges lacked, each in backticks.
+        withheld: String,
+        /// The variable naming the URL the pool connected with.
+        url: String,
+    },
+    /// Postgres did not answer the proof within the lock's wait.
+    #[error(
+        "Postgres did not answer within {}ms, the pool's connection and statement budgets, \
+         when asked for the schedule's claims table `{}`",
+        .within.as_millis(),
+        TABLE
+    )]
+    Unanswered {
+        /// The wait given up after.
+        within: Duration,
+    },
+    /// Postgres answered with an error, or a row the proof cannot read.
+    #[error(
+        "could not read the schedule's claims table `{}` and its role's privileges",
+        TABLE
+    )]
+    Unread(#[source] RepoError),
+}
+
 /// The claim, in one statement: a row for the token, inserted, or taking over
 /// a row whose hold ended — so of every replica claiming one token while it is
 /// held, exactly one gets a row back. Beside it, up to a hundred claims whose
@@ -111,37 +172,50 @@ impl SeaOrmOccurrenceLock {
         )
     }
 
-    /// `statement`'s answer, given up past the pool's budgets.
-    async fn ask(&self, statement: Statement) -> Result<Option<QueryResult>, OccurrenceLockError> {
-        match tokio::time::timeout(self.answer_within, self.db.query_one_raw(statement)).await {
-            Ok(answered) => answered.map_err(failed),
-            Err(_elapsed) => Err(unanswered(self.answer_within)),
-        }
+    /// `statement`'s answer, or `None` once the lock's wait is past.
+    async fn answered(&self, statement: Statement) -> Option<Result<Option<QueryResult>, DbErr>> {
+        tokio::time::timeout(self.answer_within, self.db.query_one_raw(statement))
+            .await
+            .ok()
     }
 
-    /// Refuse a database without the lock's table, naming the migration
-    /// creating it — what the binding runs at boot.
-    pub(crate) async fn prove(&self) -> anyhow::Result<()> {
-        let present = self
-            .db
-            .query_one_raw(Statement::from_string(
-                DbBackend::Postgres,
-                format!("SELECT to_regclass('{TABLE}') IS NOT NULL AS present"),
-            ))
+    /// `statement`'s answer, given up past the pool's budgets.
+    async fn ask(&self, statement: Statement) -> Result<Option<QueryResult>, OccurrenceLockError> {
+        self.answered(statement)
             .await
-            .and_then(|row| match row {
-                Some(row) => row.try_get::<bool>("", "present"),
-                None => Ok(false),
-            })
-            .map_err(RepoError::from)
-            .map_err(|err| {
-                anyhow::Error::new(err)
-                    .context("SeaOrmScheduleModule: could not read whether the claims table exists")
-            })?;
-        if !present {
-            anyhow::bail!("the schedule's claims table `{TABLE}` is missing: {REMEDY}");
+            .ok_or_else(|| unanswered(self.answer_within))?
+            .map_err(failed)
+    }
+
+    /// Refuse a database without the lock's table, or whose role may not claim
+    /// in it, naming the migration or the grant — what the binding runs at
+    /// boot, awaited as a claim is.
+    pub(crate) async fn prove(&self) -> Result<(), ClaimsTableError> {
+        let unread = |err: DbErr| ClaimsTableError::Unread(RepoError::from(err));
+        let row = self
+            .answered(Statement::from_string(DbBackend::Postgres, PROOF))
+            .await
+            .ok_or(ClaimsTableError::Unanswered {
+                within: self.answer_within,
+            })?
+            .map_err(unread)?
+            .ok_or(ClaimsTableError::Missing)?;
+        if !row.try_get::<bool>("", "present").map_err(unread)? {
+            return Err(ClaimsTableError::Missing);
         }
-        Ok(())
+        let mut withheld = Vec::new();
+        for (privilege, column) in PRIVILEGES {
+            if !row.try_get::<bool>("", column).map_err(unread)? {
+                withheld.push(format!("`{privilege}`"));
+            }
+        }
+        if withheld.is_empty() {
+            return Ok(());
+        }
+        Err(ClaimsTableError::Withheld {
+            withheld: withheld.join(", "),
+            url: SeaOrmConfig::URL.var(crate::module::NAMESPACE),
+        })
     }
 
     /// The claim on `occurrence`, its values on parameters of their own.
@@ -320,6 +394,64 @@ mod tests {
             unanswered(Duration::from_millis(2_000)).to_string(),
             "Postgres did not answer within 2000ms, the pool's connection and statement \
              budgets: the statement may have run, so the occurrence is skipped"
+        );
+    }
+
+    /// The proof asks Postgres for each privilege the page's grant names, and
+    /// the grant the refusal prints names each the proof asks for.
+    #[test]
+    fn the_proof_asks_every_privilege_the_grant_names() {
+        for (privilege, column) in PRIVILEGES {
+            assert!(
+                PROOF.contains(&format!("has_table_privilege(claims, '{privilege}')")),
+                "{PROOF}"
+            );
+            assert!(PROOF.contains(&format!("AS {column}")), "{PROOF}");
+        }
+        let names: Vec<&str> = PRIVILEGES.iter().map(|(name, _)| *name).collect();
+        assert_eq!(
+            GRANT,
+            format!("GRANT {} ON {TABLE} TO <role>", names.join(", "))
+        );
+    }
+
+    /// A role short of a claim is told what it lacks, the variable naming the
+    /// URL it connected with, and the grant to run.
+    #[test]
+    fn a_table_withholding_privileges_names_them_and_the_grant() {
+        let withheld = ClaimsTableError::Withheld {
+            withheld: "`UPDATE`, `DELETE`".into(),
+            url: "X".into(),
+        };
+        assert_eq!(
+            withheld.to_string(),
+            "the schedule's claims table `nestrs_schedule_claims` withholds `UPDATE`, `DELETE` \
+             from the role X names: run `GRANT SELECT, INSERT, UPDATE, DELETE ON \
+             nestrs_schedule_claims TO <role>`"
+        );
+    }
+
+    /// A proof given up names the wait it gave up after and the table it asked
+    /// for.
+    #[test]
+    fn a_proof_given_up_names_the_wait_and_the_table() {
+        let unanswered = ClaimsTableError::Unanswered {
+            within: Duration::from_secs(2),
+        };
+        assert_eq!(
+            unanswered.to_string(),
+            "Postgres did not answer within 2000ms, the pool's connection and statement \
+             budgets, when asked for the schedule's claims table `nestrs_schedule_claims`"
+        );
+    }
+
+    /// A missing table names the migration creating it.
+    #[test]
+    fn a_missing_table_names_the_migration() {
+        assert_eq!(
+            ClaimsTableError::Missing.to_string(),
+            "the schedule's claims table `nestrs_schedule_claims` is missing: run `nestrs g \
+             migration nestrs_schedule_claims`, then `nestrs run db up`"
         );
     }
 

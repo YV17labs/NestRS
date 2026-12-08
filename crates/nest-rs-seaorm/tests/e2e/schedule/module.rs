@@ -1,7 +1,7 @@
 //! A scheduled job declared `replicas = "one"` fires once per occurrence across
 //! the replicas of an app, against Postgres — through the occurrence lock
 //! `SeaOrmScheduleModule` binds — what an outage or a lost answer costs it,
-//! and what the binding refuses at boot.
+//! the grants its page prescribes, and what the binding refuses at boot.
 //!
 //! Every app here is the documented wiring — `ScheduleModule`,
 //! `SeaOrmScheduleModule` and a `#[scheduled]` host — booted headless, with
@@ -511,16 +511,26 @@ async fn replica_pinged_never<M: nest_rs_core::Module + 'static>(
     double: &PostgresDouble,
     database: &EphemeralDatabase,
 ) -> TransportHandle {
+    let pool = pool_pinged_never(double, database).await;
+    replica(HeadlessApp::builder().provide(pool).module::<M>()).await
+}
+
+/// A pool of one connection reaching `database` through `double`, lent without
+/// a ping first, waiting a second at most for the connection and Postgres a
+/// second for a statement.
+async fn pool_pinged_never(
+    double: &PostgresDouble,
+    database: &EphemeralDatabase,
+) -> DatabaseConnection {
     let mut options = crate::harness::options(double.url(database));
     options
         .max_connections(1)
         .test_before_acquire(false)
         .connect_timeout(Duration::from_secs(1))
         .statement_timeout(Duration::from_secs(1));
-    let pool = sea_orm::Database::connect(options)
+    sea_orm::Database::connect(options)
         .await
-        .expect("the pool opens through the double");
-    replica(HeadlessApp::builder().provide(pool).module::<M>()).await
+        .expect("the pool opens through the double")
 }
 
 /// The skips `host` filed for a claim its lock could not answer.
@@ -709,5 +719,238 @@ async fn a_claim_whose_answer_is_lost_costs_that_occurrence_alone() {
     assert!(
         !fired(&logs, "StalledTasks").contains(&lost),
         "and nobody fired that occurrence — at most once"
+    );
+}
+
+// --- the grants its page prescribes ---------------------------------------------
+
+/// The grant `schedule/once.mdx` prescribes, read from the line of its one
+/// `` ```sql title="Postgres grants — schedule" `` block.
+fn documented_grants() -> String {
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../docs/src/content/docs/schedule/once.mdx");
+    let text = std::fs::read_to_string(&path)
+        .unwrap_or_else(|error| panic!("the page {} reads: {error}", path.display()));
+    let mut blocks = text
+        .lines()
+        .zip(text.lines().skip(1))
+        .filter(|(line, _)| line.trim() == "```sql title=\"Postgres grants — schedule\"")
+        .map(|(_, grant)| grant.trim().to_owned());
+    let grant = blocks
+        .next()
+        .expect("schedule/once.mdx prescribes the lock's grants in a block titled `Postgres grants — schedule`");
+    assert!(
+        blocks.next().is_none(),
+        "schedule/once.mdx prescribes the lock's grants once"
+    );
+    grant
+}
+
+/// The password every role a test creates is given — a fixture, never a
+/// secret.
+const ROLE_PASSWORD: &str = "nestrs-e2e-role";
+
+/// A login role of the test's own on its database, holding only what a test
+/// grants it; dropped with what it was granted when the test ends.
+struct ConfinedRole {
+    name: String,
+    database_url: String,
+}
+
+impl ConfinedRole {
+    async fn create(database: &EphemeralDatabase) -> Self {
+        let nanos = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map_or(0, |since| since.subsec_nanos());
+        let name = format!("nestrs_e2e_schedule_{}_{nanos}", std::process::id());
+        database
+            .connection()
+            .execute_unprepared(&format!(
+                "CREATE ROLE \"{name}\" LOGIN PASSWORD '{ROLE_PASSWORD}'"
+            ))
+            .await
+            .expect("create the role");
+        Self {
+            name,
+            database_url: database.url().to_owned(),
+        }
+    }
+
+    /// Run `statement` on `db`, its `<role>` naming this role.
+    async fn granted(&self, db: &DatabaseConnection, statement: &str) {
+        db.execute_unprepared(&statement.replace("<role>", &format!("\"{}\"", self.name)))
+            .await
+            .expect("grant the role");
+    }
+
+    /// The test's database, as this role.
+    fn url(&self) -> String {
+        nest_rs_testing::url_as(&self.database_url, &self.name, ROLE_PASSWORD)
+    }
+}
+
+impl Drop for ConfinedRole {
+    fn drop(&mut self) {
+        // A runtime on its own thread, as `EphemeralDatabase`'s drop, so
+        // teardown works whatever the test runtime's flavour.
+        let (name, url) = (
+            std::mem::take(&mut self.name),
+            std::mem::take(&mut self.database_url),
+        );
+        #[expect(
+            clippy::let_underscore_must_use,
+            reason = "teardown is best-effort: a role left behind holds nothing once its database is dropped"
+        )]
+        let _ = std::thread::spawn(move || {
+            let Ok(runtime) = tokio::runtime::Builder::new_current_thread()
+                .enable_all()
+                .build()
+            else {
+                return;
+            };
+            runtime.block_on(async move {
+                if let Ok(admin) = sea_orm::Database::connect(crate::harness::options(url)).await {
+                    let _ = admin
+                        .execute_unprepared(&format!("DROP OWNED BY \"{name}\""))
+                        .await;
+                    let _ = admin
+                        .execute_unprepared(&format!("DROP ROLE IF EXISTS \"{name}\""))
+                        .await;
+                }
+            });
+        })
+        .join();
+    }
+}
+
+#[injectable]
+#[derive(Default)]
+struct ConfinedTasks;
+
+#[scheduled]
+impl ConfinedTasks {
+    #[every("250ms", replicas = "one")]
+    async fn sweep(&self) -> anyhow::Result<()> {
+        Ok(())
+    }
+}
+
+#[module(
+    imports = [ScheduleModule, SeaOrmScheduleModule],
+    providers = [ConfinedTasks],
+)]
+struct ConfinedModule;
+
+/// A role holding exactly the grants the page prescribes boots a scheduler
+/// that claims each occurrence it fires.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_scheduler_claims_through_exactly_the_grants_its_page_prescribes() {
+    let logs = LogCapture::install_global();
+    let database = EphemeralDatabase::create::<ClaimsMigrator>()
+        .await
+        .expect("a database holding the claims table");
+    let role = ConfinedRole::create(&database).await;
+    let db = database.connection();
+    role.granted(&db, &documented_grants()).await;
+    let started_ms = now_ms();
+    let scheduler = replica(
+        HeadlessApp::builder()
+            .provide(SeaOrmConfig {
+                url: role.url().into(),
+                ..SeaOrmConfig::default()
+            })
+            .module::<ConfinedModule>(),
+    )
+    .await;
+    await_claims(&db, &job("ConfinedTasks:sweep"), started_ms, 3).await;
+    scheduler.shutdown().await.expect("clean shutdown");
+
+    let claims = claims_since(&db, &job("ConfinedTasks:sweep"), started_ms).await;
+    assert!(
+        claims.len() >= 3,
+        "a scheduler on the page's grants claimed its occurrences within {WITHIN:?}: {claims:?}"
+    );
+    assert_each_claim_fired_once(&claims, &logs, &["ConfinedTasks"]);
+}
+
+/// A role its grants leave short of a claim refuses the boot, naming what is
+/// withheld and the page's grant — never the role or its password.
+#[tokio::test]
+async fn the_boot_refuses_a_role_its_grants_do_not_cover_naming_what_is_withheld() {
+    let database = EphemeralDatabase::create::<ClaimsMigrator>()
+        .await
+        .expect("a database holding the claims table");
+    let role = ConfinedRole::create(&database).await;
+    role.granted(
+        &database.connection(),
+        "GRANT SELECT, INSERT ON nestrs_schedule_claims TO <role>",
+    )
+    .await;
+    let refused = HeadlessApp::builder()
+        .provide(SeaOrmConfig {
+            url: role.url().into(),
+            ..SeaOrmConfig::default()
+        })
+        .module::<BareLockModule>()
+        .build_headless()
+        .await
+        .err()
+        .expect("a role that may not claim refuses the boot");
+    let refused = format!("{refused:#}");
+    assert!(
+        refused.contains("withholds `UPDATE`, `DELETE`"),
+        "{refused}"
+    );
+    assert!(
+        refused.contains(documented_grants().trim_end_matches(';')),
+        "{refused}"
+    );
+    assert!(
+        refused.contains(&nest_rs_config::var_name("seaorm", "URL")),
+        "{refused}"
+    );
+    assert!(!refused.contains(&role.name), "{refused}");
+    assert!(!refused.contains(ROLE_PASSWORD), "{refused}");
+}
+
+/// The proof is awaited as a claim is: a Postgres that never answers it fails
+/// the boot within the pool's two budgets, naming the table it asked for.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_boot_gives_up_a_proof_postgres_never_answers() {
+    let database = EphemeralDatabase::create::<ClaimsMigrator>()
+        .await
+        .expect("a database holding the claims table");
+    let double = PostgresDouble::start(&database).await;
+    let pool = pool_pinged_never(&double, &database).await;
+    pool.execute_unprepared("SELECT 1")
+        .await
+        .expect("Postgres answers through the double");
+    // A connection handed back is asked whether it answers before it is idle.
+    nest_rs_testing::wait_until(WITHIN, || {
+        pool.get_postgres_connection_pool().num_idle() == 1
+    })
+    .await;
+    double.set(Relay::Holding);
+    let booted = tokio::time::timeout(
+        WITHIN,
+        HeadlessApp::builder()
+            .provide(pool)
+            .module::<BareLockModule>()
+            .build_headless(),
+    )
+    .await;
+    double.set(Relay::Through);
+    let refused = booted
+        .expect("the boot gives up the proof within the pool's budgets")
+        .err()
+        .expect("a proof never answered refuses the boot");
+    let refused = format!("{refused:#}");
+    assert!(
+        refused.contains("Postgres did not answer within 2000ms"),
+        "{refused}"
+    );
+    assert!(
+        refused.contains("when asked for the schedule's claims table `nestrs_schedule_claims`"),
+        "{refused}"
     );
 }

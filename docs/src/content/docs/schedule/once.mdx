@@ -294,8 +294,14 @@ question is one `SELECT EXISTS`.
 Both run **on the pool, never in a unit's transaction**: a claim commits at
 once, whatever the tick or the unit around it does next. The role the app
 connects as needs `SELECT`, `INSERT`, `UPDATE` and `DELETE` on
-`nestrs_schedule_claims`, and nothing more for the lock. Two deployments sharing
-a server are separated by their database, as their other tables are.
+`nestrs_schedule_claims`, and nothing more for the lock:
+
+```sql title="Postgres grants — schedule"
+GRANT SELECT, INSERT, UPDATE, DELETE ON nestrs_schedule_claims TO <role>;
+```
+
+Two deployments sharing a server are separated by their database, as their
+other tables are.
 
 ## Going further
 

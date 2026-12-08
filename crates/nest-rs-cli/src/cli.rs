@@ -499,18 +499,15 @@ mod tests {
     fn no_help_nor_about_names_the_site_outside_this_binary_s_line() {
         use clap::CommandFactory;
 
-        fn walk(command: &mut clap::Command, helps: &mut Vec<String>) {
-            helps.push(command.render_long_help().to_string());
+        fn walk(command: &mut clap::Command, helps: &mut Vec<(String, String)>) {
+            let help = command.render_long_help().to_string();
+            helps.push((format!("{} --help", command.get_name()), help));
             for sub in command.get_subcommands_mut() {
                 walk(sub, helps);
             }
         }
 
-        let site = env!("CARGO_PKG_HOMEPAGE").trim_end_matches('/');
-        let host = site.split_once("://").map_or(site, |(_, host)| host);
-        let line = concat!("/", env!("CARGO_PKG_VERSION_MAJOR"), ".x/");
-
-        let mut helps = vec![super::about()];
+        let mut helps = vec![("about".to_owned(), super::about())];
         walk(&mut Cli::command(), &mut helps);
         // Finding nothing reads exactly like finding nothing wrong.
         assert!(
@@ -518,20 +515,11 @@ mod tests {
             "the walk rendered {} helps: it stopped descending",
             helps.len()
         );
+        let (links, stray) = crate::templates::site_links(&helps);
         assert!(
-            helps
-                .iter()
-                .any(|help| help.contains(&format!("{host}{line}"))),
-            "no help names {host}{line}"
+            links >= 1,
+            "no help names the site: the scan stopped matching"
         );
-        for help in &helps {
-            for rest in help.split(host).skip(1) {
-                assert!(
-                    rest.starts_with(line),
-                    "{host}{}",
-                    rest.lines().next().unwrap_or_default()
-                );
-            }
-        }
+        assert!(stray.is_empty(), "{}", stray.join("\n"));
     }
 }

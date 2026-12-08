@@ -27,7 +27,8 @@ lint:
 
 # A link to nestrs.dev is read one way wherever a release ships one as text, a
 # crate's README (crates.io) and a rustdoc page (docs.rs), and as the CLI's
-# template guard reads one: every mention of the host is followed by the line.
+# template guard reads one: every mention of the host, in any case, as a
+# browser resolves it, is followed by the line.
 # GFM autolinks `https://nestrs.dev` as it is written, and the home, with its
 # slash or without, serves whichever major is the latest.
 # `src`, rustdoc's source view, is a crate's source as written and is not read.
@@ -39,14 +40,14 @@ lint:
 _site-links +paths:
     #!/usr/bin/env bash
     set -euo pipefail
-    link='nestrs\.dev[A-Za-z0-9/._~%#?=&+@:;,-]*'
+    link='(nestrs\.dev)([A-Za-z0-9/._~%#?=&+@:;,-]*)'
     major=$(cargo metadata --no-deps --format-version 1 | jq -r '.packages[] | select(.name == "nest-rs") | .version | split(".")[0]')
     links=$(find {{paths}} -type d -name src -prune -o -type f \( -name '*.html' -o -name '*.md' \) -print0 | link="$link" xargs -0 -r perl -ne '
         BEGIN { %named = (lt => "<", gt => ">", quot => "\"", apos => "\x27", amp => "&", nbsp => " ", period => ".", sol => "/") }
         s/\\([[:punct:]])/$1/g if $ARGV =~ /\.md\z/;
         s{&(?:#(\d+)|#[xX]([0-9A-Fa-f]+)|(\w+));}{defined $1 ? chr $1 : defined $2 ? chr hex $2 : $named{$3} // $&}ge;
         s/%([0-9A-Fa-f]{2})/chr hex $1/ge;
-        print "$ARGV:$.:$1\n" while /($ENV{link})/g;
+        print "$ARGV:$.:\L$1\E$2\n" while /$ENV{link}/gi;
         close ARGV if eof;
     ')
     stray=$(grep -vE ":nestrs\.dev/${major}\.x/" <<< "$links" || true)

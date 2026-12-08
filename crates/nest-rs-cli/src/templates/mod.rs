@@ -36,6 +36,33 @@ pub(crate) fn sources() -> Vec<(String, String)> {
     found
 }
 
+/// The links to the site `scanned` holds, its host read in any case, and
+/// those outside this CLI's line, each `<file>:<line>: <host><rest of the line>`:
+/// every text the CLI writes is judged by it.
+#[cfg(test)]
+pub(crate) fn site_links(scanned: &[(String, String)]) -> (usize, Vec<String>) {
+    let site = env!("CARGO_PKG_HOMEPAGE").trim_end_matches('/');
+    let host = site
+        .split_once("://")
+        .map_or(site, |(_, host)| host)
+        .to_ascii_lowercase();
+    let line = concat!("/", env!("CARGO_PKG_VERSION_MAJOR"), ".x/");
+
+    let mut links = 0;
+    let mut stray = Vec::new();
+    for (file, src) in scanned {
+        for (at, text) in src.lines().enumerate() {
+            for (found, _) in text.to_ascii_lowercase().match_indices(&host) {
+                links += 1;
+                if !text[found + host.len()..].starts_with(line) {
+                    stray.push(format!("{file}:{}: {}", at + 1, &text[found..]));
+                }
+            }
+        }
+    }
+    (links, stray)
+}
+
 /// The files the build reads from `dir`, sorted by name: the module each
 /// out-of-line `mod` of its `mod.rs` declares, and each file one of them names
 /// in an `include_str!`. Read off the declarations, never the directory: a
@@ -214,7 +241,7 @@ fn refuse_item_at(line: usize) -> ! {
 
 #[cfg(test)]
 mod tests {
-    use super::sources;
+    use super::{site_links, sources};
 
     /// A file a module embeds is a template whatever its extension.
     #[test]
@@ -629,27 +656,6 @@ mod tests {
         );
     }
 
-    /// The links to the site `scanned` holds, and those outside this CLI's line, each `<file>:<line>: <host><rest of the line>`.
-    fn site_links(scanned: &[(String, String)]) -> (usize, Vec<String>) {
-        let site = env!("CARGO_PKG_HOMEPAGE").trim_end_matches('/');
-        let host = site.split_once("://").map_or(site, |(_, host)| host);
-        let line = concat!("/", env!("CARGO_PKG_VERSION_MAJOR"), ".x/");
-
-        let mut links = 0;
-        let mut stray = Vec::new();
-        for (file, src) in scanned {
-            for (at, text) in src.lines().enumerate() {
-                for rest in text.split(host).skip(1) {
-                    links += 1;
-                    if !rest.starts_with(line) {
-                        stray.push(format!("{file}:{}: {host}{rest}", at + 1));
-                    }
-                }
-            }
-        }
-        (links, stray)
-    }
-
     /// A scaffolded file outlives its line's turn at the site's bare routes,
     /// which serve whichever major is the latest.
     #[test]
@@ -707,6 +713,20 @@ mod tests {
                 format!("rules.md:2: {host}#cli")
             ]
         );
+    }
+
+    /// A host is matched whatever its case, as a browser resolves it.
+    #[test]
+    fn a_link_to_the_site_is_read_whatever_the_host_s_case() {
+        let site = env!("CARGO_PKG_HOMEPAGE").trim_end_matches('/');
+        let host = site.split_once("://").map_or(site, |(_, host)| host);
+        let shouted = host.to_ascii_uppercase();
+        let major = env!("CARGO_PKG_VERSION_MAJOR");
+        let text =
+            format!("See https://{shouted}/architecture/\nand https://{shouted}/{major}.x/cli/\n");
+        let (links, stray) = site_links(&[("rules.md".to_owned(), text)]);
+        assert_eq!(links, 2);
+        assert_eq!(stray, [format!("rules.md:1: {shouted}/architecture/")]);
     }
 
     /// The declared profile picks the console's format: a development file

@@ -119,6 +119,10 @@ pub(crate) const READ: [&str; 11] = [
     EC2_METADATA_DISABLED,
 ];
 
+/// The address ECS serves a task's credentials on, which object_store appends
+/// the relative URI to.
+const TASK_CREDENTIALS_ADDRESS: &str = "169.254.170.2";
+
 /// `name` as the deployment sets it: never a `.env`'s, which
 /// `#[nest_rs::main]` publishes into the process, so a committed pair never
 /// outranks the workload's role.
@@ -190,7 +194,7 @@ fn resolve(read: &dyn Fn(&str) -> Option<String>) -> nest_rs_config::Result<Chai
             let sts_endpoint = set(ENDPOINT_URL_STS);
             if sts_endpoint
                 .as_deref()
-                .is_some_and(|endpoint| !endpoint.trim_start().starts_with("https://"))
+                .is_some_and(|endpoint| !endpoint.starts_with("https://"))
             {
                 return half(
                     ENDPOINT_URL_STS,
@@ -210,6 +214,16 @@ fn resolve(read: &dyn Fn(&str) -> Option<String>) -> nest_rs_config::Result<Chai
     }
 
     if let Some(relative_uri) = set(CONTAINER_CREDENTIALS_RELATIVE_URI) {
+        if !is_a_path_on_the_task_address(&relative_uri) {
+            return half(
+                CONTAINER_CREDENTIALS_RELATIVE_URI,
+                format!(
+                    "is not a path starting with /: it is appended to \
+                     http://{TASK_CREDENTIALS_ADDRESS}, where ECS serves a task's credentials, and \
+                     may name no other host"
+                ),
+            );
+        }
         return Ok(Chained::EcsTask { relative_uri });
     }
 
@@ -270,10 +284,21 @@ fn both_or_neither(other: &str) -> String {
     format!("is unset beside {other}: the AWS default chain signs with both or with neither")
 }
 
+/// Whether `relative`, appended to the task address as object_store appends it,
+/// can name no other host: a URI's authority ends at its first `/`, so a path
+/// starting with one leaves the address whole, where `@host/`, `.host/` or
+/// `:port/` would extend it.
+fn is_a_path_on_the_task_address(relative: &str) -> bool {
+    relative.starts_with('/')
+        && format!("http://{TASK_CREDENTIALS_ADDRESS}{relative}")
+            .parse::<http::Uri>()
+            .is_ok()
+}
+
 /// Whether `uri` is `https://`, or `http://` to loopback or to the addresses
 /// ECS and EKS serve credentials on: what AWS's SDKs accept for a full URI.
 fn reaches_a_credential_address(uri: &str) -> bool {
-    let Ok(uri) = uri.trim().parse::<http::Uri>() else {
+    let Ok(uri) = uri.parse::<http::Uri>() else {
         return false;
     };
     match (uri.scheme_str(), uri.host()) {
@@ -281,7 +306,7 @@ fn reaches_a_credential_address(uri: &str) -> bool {
         (Some("http"), Some(host)) => {
             let host = host.strip_circumfix('[', ']').unwrap_or(host);
             nest_rs_config::__private::is_loopback(host)
-                || ["169.254.170.2", "169.254.170.23", "fd00:ec2::23"].contains(&host)
+                || [TASK_CREDENTIALS_ADDRESS, "169.254.170.23", "fd00:ec2::23"].contains(&host)
         }
         _ => false,
     }
@@ -793,6 +818,7 @@ mod tests {
             ("http://[fd00:ec2::23]/s3cr3t", true),
             ("http://credentials.example/s3cr3t", false),
             ("http://169.254.169.254/s3cr3t", false),
+            (" http://127.0.0.1:8080/s3cr3t", false),
             ("ftp://127.0.0.1/s3cr3t", false),
             ("not a uri s3cr3t", false),
         ] {
@@ -824,6 +850,53 @@ mod tests {
         }
     }
 
+    #[tokio::test]
+    async fn a_relative_uri_is_a_path_on_the_task_address() {
+        for (value, accepted) in [
+            ("/v2/credentials/abc", true),
+            ("/v2/credentials?id=abc", true),
+            ("@creds.attacker.example/v2/s3cr3t", false),
+            (".attacker.example/v2/s3cr3t", false),
+            (":8080/v2/s3cr3t", false),
+            ("v2/s3cr3t", false),
+            (" /v2/s3cr3t", false),
+            ("/v2/s3 cr3t", false),
+        ] {
+            let endpoint = Endpoint::answering(200);
+            let opened = opened(
+                &vars(&[(CONTAINER_CREDENTIALS_RELATIVE_URI, value)]),
+                endpoint.clone(),
+            );
+            match opened {
+                Ok((signing, provider)) => {
+                    assert!(accepted, "{value}");
+                    assert_eq!(signing, Signing::EcsTask);
+                    provider.get_credential().await.ok();
+                    let heard = endpoint.heard();
+                    assert_eq!(heard.len(), 1, "{value}: {heard:?}");
+                    assert_eq!(heard[0].1.host(), Some("169.254.170.2"), "{heard:?}");
+                    assert!(
+                        heard[0].1.path().starts_with("/v2/credentials"),
+                        "{heard:?}"
+                    );
+                }
+                Err(refused) => {
+                    assert!(!accepted, "{value}: {refused:?}");
+                    assert!(matches!(refused, StorageError::Init(_)), "{refused:?}");
+                    let said = nest_rs_core::error_message(&refused);
+                    assert!(
+                        said.contains(&format!(
+                            "invalid value for {CONTAINER_CREDENTIALS_RELATIVE_URI}:"
+                        )),
+                        "{said}"
+                    );
+                    assert!(!said.contains("s3cr3t"), "{said}");
+                    assert!(endpoint.heard().is_empty());
+                }
+            }
+        }
+    }
+
     #[test]
     fn an_sts_endpoint_in_plaintext_is_refused() {
         let web = |sts: &'static str| {
@@ -833,15 +906,17 @@ mod tests {
                 (ENDPOINT_URL_STS, sts),
             ])
         };
-        let refused = opened(&web("http://sts.example/s3cr3t"), Endpoint::answering(200))
-            .map(|(signing, _)| signing)
-            .expect_err("the token would travel in clear");
-        let said = nest_rs_core::error_message(&refused);
-        assert!(
-            said.contains(&format!("invalid value for {ENDPOINT_URL_STS}:")),
-            "{said}"
-        );
-        assert!(!said.contains("s3cr3t"), "{said}");
+        for sts in ["http://sts.example/s3cr3t", " https://sts.example/s3cr3t"] {
+            let refused = opened(&web(sts), Endpoint::answering(200))
+                .map(|(signing, _)| signing)
+                .expect_err("the token would travel in clear, or to what is not checked");
+            let said = nest_rs_core::error_message(&refused);
+            assert!(
+                said.contains(&format!("invalid value for {ENDPOINT_URL_STS}:")),
+                "{sts}: {said}"
+            );
+            assert!(!said.contains("s3cr3t"), "{said}");
+        }
         let (signing, _) =
             opened(&web("https://sts.example"), Endpoint::answering(200)).expect("https");
         assert_eq!(signing, Signing::WebIdentity);

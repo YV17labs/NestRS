@@ -35,7 +35,10 @@ lint:
 # anywhere else. The home, with its slash or without, serves whichever major is
 # the latest.
 # `src`, rustdoc's source view, is a crate's source as written and is not read.
-# A rustdoc page is read as rendered: each entity once, as the character it is.
+# A file is read as rendered: each character reference once, as the character
+# it is (every numeric one, and each named one the HTML standard gives ASCII
+# alone, all a link to the site is written in), and in a README a backslash
+# escape as the character it escapes (CommonMark, Backslash escapes).
 # Fails on a link to nestrs.dev outside the line Cargo.toml's version belongs to, in the READMEs and rustdoc pages at the given paths
 _site-links +paths:
     #!/usr/bin/env bash
@@ -46,8 +49,13 @@ _site-links +paths:
     # Under -L a link still typed `l` leads nowhere: it is listed, and perl's `inplace` warning, which a file it cannot open raises, fails the read.
     read_links() {
         find -L "$@" -type d -name src -prune -o \( -type f -o -type l \) \( -name '*.html' -o -name '*.md' \) -print0 | link="$link" xargs -0 -r perl -Mwarnings=FATAL,inplace -ne '
-            BEGIN { %named = (lt => "<", gt => ">", quot => "\"", apos => "\x27", amp => "&", nbsp => " ") }
-            s/&(?:#(\d+)|#[xX]([0-9A-Fa-f]+)|(lt|gt|quot|apos|amp|nbsp));/defined $1 ? chr $1 : defined $2 ? chr hex $2 : $named{$3}/ge if $ARGV =~ /\.html\z/;
+            BEGIN {
+                %named = (Tab => "\x09", NewLine => "\x0a", excl => "!", quot => "\x22", QUOT => "\x22", num => "#", dollar => "\x24", percnt => "%", amp => "&", AMP => "&", apos => "\x27", lpar => "(", rpar => ")", ast => "*", midast => "*", plus => "+", comma => ",", period => ".", sol => "/", colon => ":", semi => ";", lt => "<", LT => "<", equals => "=", gt => ">", GT => ">", quest => "?", commat => "\x40", lsqb => "[", lbrack => "[", bsol => "\x5c", rsqb => "]", rbrack => "]", Hat => "^", lowbar => "_", UnderBar => "_", grave => "\x60", DiacriticalGrave => "\x60", lcub => "\x7b", lbrace => "\x7b", verbar => "|", vert => "|", VerticalLine => "|", rcub => "\x7d", rbrace => "\x7d", fjlig => "fj", nbsp => " ");
+                $reference = qr/&(?:#(?<decimal>\d+);?|#[xX](?<hex>[0-9A-Fa-f]+);?|(?<name>[A-Za-z][A-Za-z0-9]*);)/;
+                $markdown = qr/\\(?<escaped>[!-\/:-@\[-\x60\x7b-~])|$reference/;
+            }
+            $read = $ARGV =~ /\.md\z/ ? $markdown : $reference;
+            s{$read}{ defined $+{escaped} ? $+{escaped} : defined $+{decimal} ? chr $+{decimal} : defined $+{hex} ? chr hex $+{hex} : $named{ $+{name} } // $& }ge;
             print "$ARGV:$.\t\L$1\E$2\n" while /$ENV{link}/g;
             close ARGV if eof;
         '
@@ -59,15 +67,15 @@ _site-links +paths:
     control=$(mktemp -d)
     trap 'rm -rf "$control"' EXIT
     mkdir -p "$control/doc/src"
-    printf '%s\n' '<a href="https://nestrs&#46;dev/a/">a</a>' 'nestrs.dev&#x2F;b/' 'nestrs.dev/&lt;major&gt;' 'nestrs.dev/x?a=1&amp;amp;b' '<a href="//nestrs.dev">site</a>' > "$control/doc/page.html"
+    printf '%s\n' '<a href="https://nestrs&#46;dev/a/">a</a>' 'nestrs.dev&#x2F;b/' 'nestrs.dev/&lt;major&gt;' 'nestrs.dev/x?a=1&amp;amp;b' '<a href="//nestrs.dev">site</a>' '<a href="https://nestrs&period;dev&sol;">site</a>' 'nestrs&#46dev&#x2F;j/ nestrs.dev&num;k nestrs.dev&quest;q' 'nestrs\.dev/l/ nestrs.dev/m/&hellip;' > "$control/doc/page.html"
     printf '%s\n' 'nestrs.dev/c/' > "$control/doc/src/page.html"
     printf '%s\n' 'nestrs.dev/d/' > "$control/doc/page.js"
     printf '%s\n' 'nestrs.dev/g/' > "$control/doc/shared.txt"
     ln -s shared.txt "$control/doc/linked.md"
-    printf '%s\n' 'https://nestrs.dev/e/.' '[home](https://nestrs.dev) [slash](https://nestrs.dev/)' 'its path on nestrs.dev, not on nestrs.dev. Is it nestrs.dev? No.' 'nestrs.dev#x and nestrs.dev?y' '[NestRS](https://NestRS.dev) and NESTRS.DEV/F/, not on NestRS.dev.' '[x](https://nestrs.dev/a/?to=https://nestrs.dev/b/)' '[NestRS](//nestrs.dev) and //NestRS.dev/n/, the folder sites/nestrs.dev.' > "$control/README.md"
+    printf '%s\n' 'https://nestrs.dev/e/.' '[home](https://nestrs.dev) [slash](https://nestrs.dev/)' 'its path on nestrs.dev, not on nestrs.dev. Is it nestrs.dev? No.' 'nestrs.dev#x and nestrs.dev?y' '[NestRS](https://NestRS.dev) and NESTRS.DEV/F/, not on NestRS.dev.' '[x](https://nestrs.dev/a/?to=https://nestrs.dev/b/)' '[NestRS](//nestrs.dev) and //NestRS.dev/n/, the folder sites/nestrs.dev.' '[docs](https://nestrs&#46;dev) and nestrs&period;dev&sol;h&sol;' '[e](https:\/\/nestrs\.dev) and nestrs\&period;dev/i/' > "$control/README.md"
     seen=$(cd "$control" && read_links . | LC_ALL=C sort)
-    expected=$'./README.md:1\tnestrs.dev/e/\n./README.md:2\tnestrs.dev\n./README.md:2\tnestrs.dev/\n./README.md:4\tnestrs.dev#x\n./README.md:4\tnestrs.dev?y\n./README.md:5\tnestrs.dev\n./README.md:5\tnestrs.dev/F/\n./README.md:6\tnestrs.dev/a/?to=https://nestrs.dev/b/\n./README.md:6\tnestrs.dev/b/\n./README.md:7\tnestrs.dev\n./README.md:7\tnestrs.dev/n/\n./doc/linked.md:1\tnestrs.dev/g/\n./doc/page.html:1\tnestrs.dev/a/\n./doc/page.html:2\tnestrs.dev/b/\n./doc/page.html:3\tnestrs.dev/\n./doc/page.html:4\tnestrs.dev/x?a=1&amp;b\n./doc/page.html:5\tnestrs.dev'
-    [ "$seen" = "$expected" ] || { echo "$seen"; echo "the scan no longer reads its control: every line of an *.md or *.html file outside src, a symbolic link followed, a page's entities decoded once and before the match, a link read as the host after // or before a URL's next part, at each host a link holds, its host in any case and printed in lowercase"; exit 1; }
+    expected=$'./README.md:1\tnestrs.dev/e/\n./README.md:2\tnestrs.dev\n./README.md:2\tnestrs.dev/\n./README.md:4\tnestrs.dev#x\n./README.md:4\tnestrs.dev?y\n./README.md:5\tnestrs.dev\n./README.md:5\tnestrs.dev/F/\n./README.md:6\tnestrs.dev/a/?to=https://nestrs.dev/b/\n./README.md:6\tnestrs.dev/b/\n./README.md:7\tnestrs.dev\n./README.md:7\tnestrs.dev/n/\n./README.md:8\tnestrs.dev\n./README.md:8\tnestrs.dev/h/\n./README.md:9\tnestrs.dev\n./doc/linked.md:1\tnestrs.dev/g/\n./doc/page.html:1\tnestrs.dev/a/\n./doc/page.html:2\tnestrs.dev/b/\n./doc/page.html:3\tnestrs.dev/\n./doc/page.html:4\tnestrs.dev/x?a=1&amp;b\n./doc/page.html:5\tnestrs.dev\n./doc/page.html:6\tnestrs.dev/\n./doc/page.html:7\tnestrs.dev#k\n./doc/page.html:7\tnestrs.dev/j/\n./doc/page.html:7\tnestrs.dev?q\n./doc/page.html:8\tnestrs.dev/m/&hellip'
+    [ "$seen" = "$expected" ] || { echo "$seen"; echo "the scan no longer reads its control: every line of an *.md or *.html file outside src, a symbolic link followed, a file's character references and a README's backslash escapes decoded once and before the match, a link read as the host after // or before a URL's next part, at each host a link holds, its host in any case and printed in lowercase"; exit 1; }
     judged=$(off_line <<< $'x:1\tnestrs.dev/'"$major"$'.x/a/\nx:2\tnestrs.dev/?to=:nestrs.dev/'"$major"'.x/')
     [ "$judged" = $'x:2\tnestrs.dev/?to=:nestrs.dev/'"$major"'.x/' ] || { echo "$judged"; echo "the scan no longer judges a link by its own start"; exit 1; }
     if read_links "$control/absent" > /dev/null 2>&1; then echo "the scan read a path that does not exist as one holding no link"; exit 1; fi

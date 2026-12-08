@@ -1,0 +1,5 @@
+error: #[expose] `input`: `soft_delete` stamps this column on a delete, which alone writes it — drop `update`, or drop `soft_delete`
+  --> tests/integration/diagnostics/seaorm/update_input_on_a_soft_delete_stamp.rs:14:28
+   |
+14 |     #[expose(input(create, update))]
+   |                            ^^^^^^

@@ -282,7 +282,20 @@ pub(crate) fn parse(args: TokenStream2, item: &mut ItemStruct) -> syn::Result<Re
                     )? {
                         match ungrouped_expr(&kind) {
                             Expr::Path(p) if p.path.is_ident("create") => in_create = true,
-                            Expr::Path(p) if p.path.is_ident("update") => in_update = true,
+                            Expr::Path(p) if p.path.is_ident("update") => {
+                                if soft_delete && ident == "deleted_at" {
+                                    return Err(syn::Error::new_spanned(
+                                        p,
+                                        format!(
+                                            "{}: `soft_delete` stamps this column on a delete, \
+                                             which alone writes it — drop `update`, or drop \
+                                             `soft_delete`",
+                                            site("expose", Some("input")),
+                                        ),
+                                    ));
+                                }
+                                in_update = true;
+                            }
                             other => {
                                 return Err(syn::Error::new_spanned(
                                     other,
@@ -758,5 +771,43 @@ mod tests {
         for ty in &others {
             assert!(!is_instant(ty), "{}", ty.to_token_stream());
         }
+    }
+
+    #[test]
+    fn an_update_input_on_the_soft_delete_stamp_is_refused_and_every_other_input_is_built() {
+        let expose = |header: TokenStream2, input: TokenStream2| {
+            let mut model: ItemStruct = parse_quote! {
+                pub struct Model {
+                    pub id: i32,
+                    #[expose(input(update))]
+                    pub name: String,
+                    #[expose(input(#input))]
+                    pub deleted_at: Option<DateTimeWithTimeZone>,
+                }
+            };
+            parse(header, &mut model)
+        };
+        let field = |model: &ResourceModel, name: &str| {
+            let found = model.fields.iter().find(|f| f.ident == name);
+            found.map(|f| (f.in_create, f.in_update))
+        };
+
+        let refused = expose(quote!(name = "Thing", soft_delete), quote!(update))
+            .err()
+            .expect("an update input on the stamp is refused");
+        assert_eq!(
+            refused.to_string(),
+            "#[expose] `input`: `soft_delete` stamps this column on a delete, which alone \
+             writes it — drop `update`, or drop `soft_delete`",
+        );
+
+        let created = expose(quote!(name = "Thing", soft_delete), quote!(create))
+            .expect("a create input on the stamp is built");
+        assert_eq!(field(&created, "deleted_at"), Some((true, false)));
+        assert_eq!(field(&created, "name"), Some((false, true)));
+
+        let unstamped = expose(quote!(name = "Thing"), quote!(update))
+            .expect("an update input on a deleted_at no soft delete stamps is built");
+        assert_eq!(field(&unstamped, "deleted_at"), Some((false, true)));
     }
 }

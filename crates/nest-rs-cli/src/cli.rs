@@ -32,13 +32,23 @@ pub fn print_version() {
 }
 
 pub fn print_about() {
-    println!("NestRS");
-    println!("Version:       {}", env!("CARGO_PKG_VERSION"));
-    println!("Tagline:       {PROJECT_TAGLINE}");
-    println!("Documentation: {}", reference_url());
-    println!("Repository:    {}", crate::repository::HOME);
-    println!("License:       {}", env!("CARGO_PKG_LICENSE"));
-    println!("Authors:       Yoann Vanitou");
+    print!("{}", about());
+}
+
+fn about() -> String {
+    format!(
+        "NestRS\n\
+         Version:       {}\n\
+         Tagline:       {PROJECT_TAGLINE}\n\
+         Documentation: {}\n\
+         Repository:    {}\n\
+         License:       {}\n\
+         Authors:       Yoann Vanitou\n",
+        env!("CARGO_PKG_VERSION"),
+        reference_url(),
+        crate::repository::HOME,
+        env!("CARGO_PKG_LICENSE"),
+    )
 }
 
 #[derive(Parser, Debug)]
@@ -484,9 +494,9 @@ mod tests {
     }
 
     /// The site's bare routes serve whichever major is the latest: no command's
-    /// help sends a reader there.
+    /// help, nor `about`, sends a reader there.
     #[test]
-    fn no_help_names_the_site_outside_this_binary_s_line() {
+    fn no_help_nor_about_names_the_site_outside_this_binary_s_line() {
         use clap::CommandFactory;
 
         fn walk(command: &mut clap::Command, helps: &mut Vec<String>) {
@@ -500,7 +510,7 @@ mod tests {
         let host = site.split_once("://").map_or(site, |(_, host)| host);
         let line = concat!("/", env!("CARGO_PKG_VERSION_MAJOR"), ".x/");
 
-        let mut helps = Vec::new();
+        let mut helps = vec![super::about()];
         walk(&mut Cli::command(), &mut helps);
         // Finding nothing reads exactly like finding nothing wrong.
         assert!(

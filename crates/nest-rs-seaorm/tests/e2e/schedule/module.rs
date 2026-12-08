@@ -23,8 +23,8 @@ use nest_rs_testing::{
 };
 use sea_orm::sqlx::postgres::PgConnectOptions;
 use sea_orm::{ConnectionTrait, DatabaseConnection, DbBackend, Statement};
-use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
-use tokio::net::{TcpListener, TcpStream};
+use tokio::io::{AsyncRead, AsyncReadExt as _, AsyncWrite, AsyncWriteExt as _};
+use tokio::net::TcpListener;
 use tokio::sync::watch;
 
 use super::ClaimsMigrator;
@@ -385,29 +385,26 @@ enum Relay {
     Holding,
 }
 
-/// A TCP double between a replica's pool and the suite's Postgres, on a name
-/// the server's certificate carries, relaying what [`Relay`] says. It reads
-/// no protocol and ends no TLS: what it cuts or holds back is whatever bytes
-/// came, so the suite's Postgres runs it over TLS in CI and in plaintext on a
-/// workstation alike.
+/// A double between a replica's pool and the suite's Postgres, relaying what
+/// [`Relay`] says. It ends TLS on both sides — the test authority's
+/// certificate to the pool, the system's trust to Postgres — so what it cuts or
+/// holds back is the protocol's bytes.
 struct PostgresDouble {
-    port: u16,
+    address: std::net::SocketAddr,
+    authority: tempfile::NamedTempFile,
     relay: watch::Sender<Relay>,
 }
 
 impl PostgresDouble {
     async fn start(database: &EphemeralDatabase) -> Self {
+        let authority = nest_rs_testing::TestAuthority::new();
+        let root = tempfile::NamedTempFile::new().expect("a file for the authority");
+        std::fs::write(root.path(), authority.pem()).expect("the authority's certificate");
+        let acceptor = authority.server(&["127.0.0.1", "localhost"]).acceptor(None);
+        let listener = TcpListener::bind("127.0.0.1:0").await.expect("a free port");
+        let address = listener.local_addr().expect("its address");
         let server: PgConnectOptions = database.url().parse().expect("the suite's Postgres URL");
-        let server = format!("{}:{}", server.get_host(), server.get_port());
-        // Where `localhost` resolves first, which a client dials first: one
-        // refused there waits out the OS's retries before trying the next.
-        let first = tokio::net::lookup_host("localhost:0")
-            .await
-            .expect("`localhost` resolves")
-            .next()
-            .expect("to an address");
-        let listener = TcpListener::bind(first).await.expect("a free port");
-        let port = listener.local_addr().expect("its port").port();
+        let postgres = nest_rs_testing::Upstream::postgres(server.get_host(), server.get_port());
         let relay = watch::channel(Relay::Through).0;
         let watching = relay.subscribe();
         tokio::spawn(async move {
@@ -416,18 +413,31 @@ impl PostgresDouble {
                     drop(client);
                     continue;
                 }
-                let Ok(server) = TcpStream::connect(&server).await else {
-                    continue;
-                };
-                tokio::spawn(relaying(client, server, watching.clone()));
+                let (acceptor, postgres, watching) =
+                    (acceptor.clone(), postgres.clone(), watching.clone());
+                tokio::spawn(async move {
+                    let Some((client, server)) = postgres.bridge(client, &acceptor).await else {
+                        return;
+                    };
+                    relaying(client, server, watching).await;
+                });
             }
         });
-        Self { port, relay }
+        Self {
+            address,
+            authority: root,
+            relay,
+        }
     }
 
-    /// `database`'s URL, at the double's port.
+    /// `database`'s URL, at the double's address, verifying its certificate.
     fn url(&self, database: &EphemeralDatabase) -> String {
-        nest_rs_testing::url_at(database.url(), format!("localhost:{}", self.port))
+        let base = nest_rs_testing::url_at(database.url(), self.address);
+        let separator = if base.contains('?') { '&' } else { '?' };
+        format!(
+            "{base}{separator}sslmode=verify-full&sslrootcert={}",
+            self.authority.path().display()
+        )
     }
 
     fn set(&self, relay: Relay) {
@@ -435,13 +445,17 @@ impl PostgresDouble {
     }
 }
 
-async fn relaying(client: TcpStream, server: TcpStream, relay: watch::Receiver<Relay>) {
-    let (mut asked, mut answering) = client.into_split();
-    let (mut answered, mut asking) = server.into_split();
+async fn relaying<C, S>(client: C, server: S, relay: watch::Receiver<Relay>)
+where
+    C: AsyncRead + AsyncWrite + Unpin,
+    S: AsyncRead + AsyncWrite + Unpin,
+{
+    let (mut asked, mut answering) = tokio::io::split(client);
+    let (mut answered, mut asking) = tokio::io::split(server);
     let asks = async {
         let mut bytes = [0_u8; 8192];
         while let Ok(read @ 1..) = asked.read(&mut bytes).await {
-            if asking.write_all(&bytes[..read]).await.is_err() {
+            if asking.write_all(&bytes[..read]).await.is_err() || asking.flush().await.is_err() {
                 return;
             }
         }
@@ -455,6 +469,7 @@ async fn relaying(client: TcpStream, server: TcpStream, relay: watch::Receiver<R
                 .await
                 .is_err()
                 || answering.write_all(&bytes[..read]).await.is_err()
+                || answering.flush().await.is_err()
             {
                 return;
             }

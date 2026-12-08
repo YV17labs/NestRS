@@ -9,7 +9,7 @@ use nest_rs_authz::__private::install_ability;
 use nest_rs_authz::{Ability, AbilityBuilder, Action};
 use nest_rs_database::__private::with_request_executor;
 use nest_rs_seaorm::__private::SeaOrmExecutor;
-use nest_rs_seaorm::{Access, Creatable, CrudService, Deletable, Repo, RepoError, SoftDeletable};
+use nest_rs_seaorm::{Access, Creatable, CrudService, Deletable, Repo, RepoError};
 use sea_orm::prelude::Uuid;
 use sea_orm::sea_query::Condition;
 use sea_orm::{ActiveModelTrait, ColumnTrait, DatabaseConnection, IntoActiveModel, Set};
@@ -165,12 +165,9 @@ async fn a_soft_deleted_row_is_hidden_from_every_read_and_update_but_with_tombst
                 "the hard purge reaches a tombstone",
             );
 
-            Repo::<gravestone::Entity>::soft_delete(
-                tombstone.clone(),
-                gravestone::Entity::deleted_at_column(),
-            )
-            .await
-            .expect("a second soft delete is idempotent");
+            Repo::<gravestone::Entity>::soft_delete(tombstone.clone())
+                .await
+                .expect("a second soft delete is idempotent");
 
             let purged = Repo::<gravestone::Entity>::delete(tombstone).await.unwrap();
             assert_eq!(purged.rows_affected, 1, "the hard purge erases it");

@@ -20,7 +20,7 @@ use crate::error::{RepoError, write_refused};
 use crate::executor::{SeaOrmExecutor, current_executor};
 use crate::insertion::Insertion;
 use crate::select::RepoSelect;
-use crate::soft_delete::{live_condition_of, tombstone_column};
+use crate::soft_delete::{SoftDeletable, live_condition_of, tombstone_column};
 use crate::upsertion::Upsertion;
 
 /// Row-level filter for `action` on `E`: the ambient ability's condition, and,
@@ -650,24 +650,87 @@ impl<E: EntityTrait> Repo<E> {
             .await?)
     }
 
-    /// Soft-delete a loaded row: stamp `col = now()` in the request transaction,
-    /// gated by `condition_for(Delete)` ANDed with the primary key. Idempotent
-    /// when the row is already tombstoned. Hard purge stays on [`Self::delete`].
-    /// A caller no row could pass for gets [`RepoError::NotFound`] before any
-    /// hook runs, as [`update`](Self::update).
+    /// Soft-delete a loaded row: stamp its `deleted_at` with `now()` in the request
+    /// transaction, gated by `condition_for(Delete)` ANDed with the primary key.
+    /// Idempotent when the row is already tombstoned. Hard purge stays on
+    /// [`Self::delete`]. A caller no row could pass for gets [`RepoError::NotFound`]
+    /// before any hook runs, as [`update`](Self::update).
     ///
-    /// The row is then hidden from every read but
-    /// [`with_tombstones`](Self::with_tombstones) when `E` is declared
-    /// `#[expose(..., soft_delete)]` and `col` is its `deleted_at`.
-    pub async fn soft_delete<A, M>(model: M, col: E::Column) -> Result<(), RepoError>
+    /// `E` is declared `#[expose(..., soft_delete)]`, whose `deleted_at` is the
+    /// column stamped; the statement sets that stamp and what the entity's
+    /// `before_save` sets, nothing of the row as loaded, so no column is written
+    /// under the `Delete` scope that an update would hold to `Update`'s. The row is
+    /// then hidden from every read but [`with_tombstones`](Self::with_tombstones).
+    ///
+    /// ```
+    /// # use nest_rs_seaorm::{Repo, RepoError};
+    /// # mod post {
+    /// #     use nest_rs_seaorm::expose;
+    /// #     use sea_orm::entity::prelude::*;
+    /// #     #[expose(name = "Post", soft_delete)]
+    /// #     #[derive(Clone, Debug, PartialEq, DeriveEntityModel)]
+    /// #     #[sea_orm(table_name = "posts")]
+    /// #     pub struct Model {
+    /// #         #[sea_orm(primary_key)]
+    /// #         #[expose]
+    /// #         pub id: i32,
+    /// #         pub title: String,
+    /// #         pub deleted_at: Option<DateTimeWithTimeZone>,
+    /// #     }
+    /// #     #[derive(Copy, Clone, Debug, EnumIter, DeriveRelation)]
+    /// #     pub enum Relation {}
+    /// #     impl ActiveModelBehavior for ActiveModel {}
+    /// # }
+    /// async fn retire(post: post::Model) -> Result<(), RepoError> {
+    ///     Repo::<post::Entity>::soft_delete(post).await
+    /// }
+    /// ```
+    ///
+    /// A row rewritten before its delete does not compile:
+    ///
+    /// ```compile_fail,E0308
+    /// # use nest_rs_seaorm::{Repo, RepoError};
+    /// # mod post {
+    /// #     use nest_rs_seaorm::expose;
+    /// #     use sea_orm::entity::prelude::*;
+    /// #     #[expose(name = "Post", soft_delete)]
+    /// #     #[derive(Clone, Debug, PartialEq, DeriveEntityModel)]
+    /// #     #[sea_orm(table_name = "posts")]
+    /// #     pub struct Model {
+    /// #         #[sea_orm(primary_key)]
+    /// #         #[expose]
+    /// #         pub id: i32,
+    /// #         pub title: String,
+    /// #         pub deleted_at: Option<DateTimeWithTimeZone>,
+    /// #     }
+    /// #     #[derive(Copy, Clone, Debug, EnumIter, DeriveRelation)]
+    /// #     pub enum Relation {}
+    /// #     impl ActiveModelBehavior for ActiveModel {}
+    /// # }
+    /// # use sea_orm::Set;
+    /// async fn retire(post: post::Model) -> Result<(), RepoError> {
+    ///     let mut rewritten: post::ActiveModel = post.into();
+    ///     rewritten.title = Set("rewritten".to_owned());
+    ///     Repo::<post::Entity>::soft_delete(rewritten).await
+    /// }
+    /// ```
+    pub async fn soft_delete(model: E::Model) -> Result<(), RepoError>
     where
-        A: ActiveModelTrait<Entity = E> + ActiveModelBehavior + Send,
-        M: IntoActiveModel<A> + Send,
-        E::Model: IntoActiveModel<A>,
+        E: SoftDeletable,
+        E::ActiveModel: ActiveModelBehavior + Send,
+        E::Model: IntoActiveModel<E::ActiveModel>,
     {
-        let mut active = model.into_active_model();
-        active.set(col, Value::from(crate::now()));
-        Self::scoped_save(active, Action::Delete).await?;
+        Self::stamp_tombstone(model, E::deleted_at_column()).await
+    }
+
+    /// [`soft_delete`](Self::soft_delete) on the column `Deletable::delete` reads off
+    /// the registry, where no bound names the entity's declaration.
+    pub(crate) async fn stamp_tombstone(model: E::Model, stamp: E::Column) -> Result<(), RepoError>
+    where
+        E::ActiveModel: ActiveModelBehavior + Send,
+        E::Model: IntoActiveModel<E::ActiveModel>,
+    {
+        Self::scoped_save(tombstoned::<E>(model, stamp), Action::Delete).await?;
         Ok(())
     }
 }
@@ -777,6 +840,17 @@ fn live_row_of<E: EntityTrait>(active: &E::ActiveModel) -> Result<(), DbErr> {
         )));
     }
     Ok(())
+}
+
+/// The row as loaded, no column set but `stamp`.
+fn tombstoned<E>(model: E::Model, stamp: E::Column) -> E::ActiveModel
+where
+    E: EntityTrait,
+    E::Model: IntoActiveModel<E::ActiveModel>,
+{
+    let mut active = model.into_active_model();
+    active.set(stamp, Value::from(crate::now()));
+    active
 }
 
 /// Refused when `active` sets a non-null soft-delete stamp: an update is held to the
@@ -2002,7 +2076,7 @@ mod tests {
                 renamed.name = Set("grace".to_owned());
                 (
                     Repo::<hooked::Entity>::update(renamed).await,
-                    Repo::<hooked::Entity>::soft_delete(row.clone(), hooked::Column::DeletedAt)
+                    Repo::<hooked::Entity>::stamp_tombstone(row.clone(), hooked::Column::DeletedAt)
                         .await,
                 )
             }),
@@ -2038,7 +2112,8 @@ mod tests {
             renamed.name = Set("grace".to_owned());
             (
                 Repo::<hooked::Entity>::update(renamed).await,
-                Repo::<hooked::Entity>::soft_delete(row.clone(), hooked::Column::DeletedAt).await,
+                Repo::<hooked::Entity>::stamp_tombstone(row.clone(), hooked::Column::DeletedAt)
+                    .await,
             )
         })
         .await;
@@ -2267,7 +2342,7 @@ mod tests {
             a_pool_refusing_every_statement().await,
             install_ability(
                 ability,
-                Repo::<hooked::Entity>::soft_delete(row, hooked::Column::DeletedAt),
+                Repo::<hooked::Entity>::stamp_tombstone(row, hooked::Column::DeletedAt),
             ),
         )
         .await;
@@ -2526,14 +2601,11 @@ mod tests {
                 .await
                 .map(drop),
                 Repo::<tombstone::Entity>::update(unchanged).await.map(drop),
-                Repo::<tombstone::Entity>::soft_delete(
-                    tombstone::Model {
-                        id: 7,
-                        deleted_at: None,
-                        note: None,
-                    },
-                    tombstone::Column::DeletedAt,
-                )
+                Repo::<tombstone::Entity>::soft_delete(tombstone::Model {
+                    id: 7,
+                    deleted_at: None,
+                    note: None,
+                })
                 .await,
                 Repo::<entombing::Entity>::update(entombing::ActiveModel {
                     id: Set(7),
@@ -2892,6 +2964,20 @@ mod tests {
 
     fn names<C: IdenStatic>(columns: Vec<C>) -> Vec<&'static str> {
         columns.iter().map(IdenStatic::as_str).collect()
+    }
+
+    #[test]
+    fn a_soft_delete_sets_the_stamp_alone() {
+        let row = tombstone::Model {
+            id: 7,
+            deleted_at: None,
+            note: Some("kept".to_owned()),
+        };
+        let active = tombstoned::<tombstone::Entity>(row, tombstone::Column::DeletedAt);
+        let set: Vec<tombstone::Column> = tombstone::Column::iter()
+            .filter(|column| matches!(active.get(*column), ActiveValue::Set(_)))
+            .collect();
+        assert_eq!(names(set), ["deleted_at"]);
     }
 
     #[tokio::test]

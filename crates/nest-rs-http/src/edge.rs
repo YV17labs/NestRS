@@ -190,7 +190,7 @@ impl<E> EdgeEndpoint<E> {
     }
 
     fn finish(&self, mut resp: Response) -> Response {
-        self.headers.fill(resp.headers_mut());
+        self.headers.fill(&mut resp);
         resp
     }
 

@@ -1,7 +1,8 @@
 // What `astro build` does with a tree it must refuse. pages.test.mjs and redirects.test.mjs pin each refusal's
 // sentence by calling the function; a call dropped from content.config.ts or astro.config.mjs leaves them green,
-// so each test here builds a copy of this tree's shell (the config and src/, less its pages) holding pages and a
-// redirect table of its own, and reads the sentence off the build.
+// so the tests here build a copy of this tree's shell (the config, public/ and src/, each page a stub) holding a
+// redirect table of their own: a copy at no fault builds, and one at fault is refused in the function's sentence
+// before it writes a site. The first test holds the copy itself, and starts no Astro.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
@@ -9,17 +10,22 @@ import { cpSync, existsSync, mkdirSync, readdirSync, rmSync, writeFileSync } fro
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { pageIds } from './pages.mjs';
+import { pagesIn } from './permalinks.mjs';
 import { redirectsIn } from './redirects.mjs';
 
 const DOCS = fileURLToPath(new URL('..', import.meta.url));
 const PAGES = join(DOCS, 'src', 'content', 'docs');
-const PAGE = '---\ntitle: A page\n---\n\nA page.\n';
+const STUB = '---\ntitle: A page\n---\n\nA page.\n';
 
 // Under docs/, never the system's temporary folder: the copy finds `astro` in this tree's node_modules as the
 // tree does, and keeps a cache of its own, where a linked node_modules would hand it the tree's (`.astro`).
 // One folder, as dist/ is: a run killed before its `finally` leaves this one, and the next run replaces it.
 const COPY = join(DOCS, '.build-test');
 const COPY_PAGES = join(COPY, 'src', 'content', 'docs');
+// The tree's config names pages of its own (the menu's slugs, the links its components write) and its checks read
+// files of public/: a copy builds only with a page at each path this tree holds one, so each is a stub there.
+// Beside them, one a redirect can name.
+const HELD = [...pagesIn(PAGES), 'old.mdx'];
 
 /**
  * `use()` over a copy of this tree's shell at `COPY`, holding `pages`, each a path below the pages' folder, and
@@ -30,6 +36,7 @@ function overCopy(pages, redirects, use) {
   try {
     mkdirSync(COPY);
     for (const file of ['astro.config.mjs', 'tsconfig.json']) cpSync(join(DOCS, file), join(COPY, file));
+    cpSync(join(DOCS, 'public'), join(COPY, 'public'), { recursive: true });
     cpSync(join(DOCS, 'src'), join(COPY, 'src'), {
       recursive: true,
       filter: (from) => from !== PAGES && !from.endsWith('.test.mjs'),
@@ -37,7 +44,7 @@ function overCopy(pages, redirects, use) {
     for (const page of pages) {
       const file = join(COPY_PAGES, page);
       mkdirSync(dirname(file), { recursive: true });
-      writeFileSync(file, PAGE);
+      writeFileSync(file, STUB);
     }
     writeFileSync(join(COPY, 'src', 'redirects.json'), JSON.stringify(redirects));
     return use();
@@ -46,18 +53,20 @@ function overCopy(pages, redirects, use) {
   }
 }
 
-/** `astro build` over that copy. */
-function build(pages, redirects) {
-  return overCopy(pages, redirects, () => {
+/** `astro build` over a copy holding `HELD`. */
+function build(redirects) {
+  return overCopy(HELD, redirects, () => {
     // One tree alone at `/`, whatever line the caller builds; and a build failed on purpose sends Astro's telemetry nothing.
     const env = { ...process.env, ASTRO_TELEMETRY_DISABLED: '1' };
     for (const name of ['DOCS_LINE', 'DOCS_LINES', 'DOCS_BUILT', 'ASTRO_BASE', 'ASTRO_SITE']) delete env[name];
-    return spawnSync(process.execPath, [join(DOCS, 'node_modules', 'astro', 'bin', 'astro.mjs'), 'build'], {
+    const run = spawnSync(process.execPath, [join(DOCS, 'node_modules', 'astro', 'bin', 'astro.mjs'), 'build'], {
       cwd: COPY,
       env,
       encoding: 'utf8',
       timeout: 120_000,
     });
+    // Read before the copy is removed: whether the build went as far as writing a site.
+    return { ...run, site: existsSync(join(COPY, 'dist')) };
   });
 }
 
@@ -71,15 +80,16 @@ function sentenceOf(refusal) {
   return sentence;
 }
 
-function refuses({ status, stderr }, sentence) {
+function refuses({ status, stderr, site }, sentence) {
   assert.equal(status, 1, stderr);
   assert.ok(stderr.includes(sentence), stderr);
+  assert.equal(site, false, `the build wrote a site: the refusal did not end it\n${stderr}`);
 }
 
 test('the copy replaces the one a killed run left, and is gone once used', () => {
   try {
     mkdirSync(COPY_PAGES, { recursive: true });
-    writeFileSync(join(COPY_PAGES, 'left.mdx'), PAGE);
+    writeFileSync(join(COPY_PAGES, 'left.mdx'), STUB);
     overCopy(['index.mdx'], {}, () => assert.deepEqual(readdirSync(COPY_PAGES), ['index.mdx']));
     assert.equal(existsSync(COPY), false);
     assert.throws(() => overCopy([], {}, () => { throw new Error('use'); }), /^Error: use$/);
@@ -89,13 +99,19 @@ test('the copy replaces the one a killed run left, and is gone once used', () =>
   }
 });
 
+test('a copy holding a page and a redirect to it builds', () => {
+  const { status, stderr, site } = build({ '/moved/': '/old/' });
+  assert.equal(status, 0, stderr);
+  assert.equal(site, true);
+});
+
 test("a build holding a page at a redirected route is refused, in pageIds' sentence", () => {
   const redirects = { '/old/': '/' };
   const read = { entry: 'old.mdx', base: new URL('file:///nestrs-build/'), data: {} };
-  refuses(build(['index.mdx', 'old.mdx'], redirects), sentenceOf(() => pageIds(redirects)(read)));
+  refuses(build(redirects), sentenceOf(() => pageIds(redirects)(read)));
 });
 
 test("a build holding a redirect under a line's name is refused, in redirectsIn's sentence", () => {
   const redirects = { '/main/old/': '/' };
-  refuses(build(['index.mdx'], redirects), sentenceOf(() => redirectsIn(redirects)));
+  refuses(build(redirects), sentenceOf(() => redirectsIn(redirects)));
 });

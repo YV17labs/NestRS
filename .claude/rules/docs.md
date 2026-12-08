@@ -66,5 +66,6 @@ did not ask for is done — no `overrides`, forced fix, downgrade or workaround
   every change touching `docs/**`: `npm test` runs the site's unit tests, and
   `npm run build` fails on a dead internal link or anchor
   (`starlight-links-validator`) and on a page it would not serve at its file's
-  path (`pageIds`, `docs/src/pages.mjs`). `Docs / deploy` runs from `main` alone: a branch's docs are
-  unfinished and never reach nestrs.dev.
+  path (`pageIds`, `docs/src/pages.mjs`). `Docs / deploy` runs on a push to `main` or `release/<major>.x`,
+  on a release branch created or deleted, and on a manual run from `main` or a
+  `release/*.x` branch: a feature branch's docs never reach nestrs.dev.

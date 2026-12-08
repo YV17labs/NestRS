@@ -26,18 +26,21 @@ fn generate_feature_creates_port_and_wires_lib() {
 }
 
 /// The printed next steps name the `users/` exemplar by the URL the scaffolded
-/// README cites, not a path missing from the reader's workspace.
+/// README cites, at the tag the binary is cut from, not a path missing from the
+/// reader's workspace.
 fn assert_reference_resolves_where_the_reader_is(stdout: &str) {
     let line = stdout
         .lines()
         .find(|l| l.trim_start().starts_with("Reference:"))
         .unwrap_or_else(|| panic!("`g feature` prints a Reference line: {stdout}"));
-    assert!(
-        line.contains("https://"),
-        "the exemplar lives in the framework repo, so the reference is a URL: {line}"
+    let url = format!(
+        "{}/tree/v{}/demo/crates/features/src/users",
+        env!("CARGO_PKG_REPOSITORY"),
+        env!("CARGO_PKG_VERSION")
     );
-    assert!(
-        line.contains("demo/crates/features/src/users"),
-        "…and it points at the `users/` exemplar: {line}"
+    assert_eq!(
+        line.trim_start().strip_prefix("Reference:").map(str::trim),
+        Some(url.as_str()),
+        "{line}"
     );
 }

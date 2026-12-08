@@ -909,4 +909,71 @@ mod tests {
             literal.join("\n"),
         );
     }
+
+    /// The 1-based lines of `text` holding `repository`, whatever its case: GitHub
+    /// matches an owner and a repository's name without it.
+    fn lines_naming(text: &str, repository: &str) -> Vec<usize> {
+        let repository = repository.to_ascii_lowercase();
+        text.lines()
+            .enumerate()
+            .filter(|(_, line)| line.to_ascii_lowercase().contains(&repository))
+            .map(|(at, _)| at + 1)
+            .collect()
+    }
+
+    /// GitHub's `<owner>/<name>` of the repository whose home is `home`: every
+    /// host serving its files, and every command cloning it, spells that much.
+    fn owner_and_name(home: &str) -> String {
+        let mut segments = home.trim_end_matches('/').rsplit('/');
+        match (segments.next(), segments.next()) {
+            (Some(name), Some(owner)) if !name.is_empty() && !owner.is_empty() => {
+                format!("{owner}/{name}")
+            }
+            _ => panic!("the manifest's repository, {home}, names no `<owner>/<name>`"),
+        }
+    }
+
+    /// `main` carries the next major: a template names a file of the framework's
+    /// repository by `{{exemplar_url}}`, filled at the tag this release is
+    /// published from.
+    #[test]
+    fn a_template_names_the_repository_by_the_renderer_never_by_its_owner_and_name() {
+        assert_eq!(
+            owner_and_name("https://example.org/Acme/Widgets/"),
+            "Acme/Widgets"
+        );
+        let repository = owner_and_name(crate::repository::HOME);
+        // Finding nothing reads exactly like finding nothing wrong.
+        let shouted = owner_and_name(crate::repository::HOME).to_ascii_uppercase();
+        let control = format!(
+            "see {{{{exemplar_url}}}}\n\
+             [x](https://github.com/{shouted}/tree/main/demo)\n\
+             curl https://raw.githubusercontent.com/{shouted}/main/demo/compose/base.yml\n\
+             curl https://api.github.com/repos/{shouted}/contents/demo\n\
+             git clone git@github.com:{shouted}.git\n\
+             uses: {shouted}/.github/actions/setup@main\n"
+        );
+        assert_eq!(lines_naming(&control, &repository), [2, 3, 4, 5, 6]);
+
+        let scanned = sources();
+        let linked: Vec<String> = scanned
+            .iter()
+            .flat_map(|(file, src)| {
+                lines_naming(src, &repository)
+                    .into_iter()
+                    .map(move |at| format!("{file}: {at}"))
+            })
+            .collect();
+        assert!(
+            linked.is_empty(),
+            "these template lines name the repository rather than fill `{{{{exemplar_url}}}}`:\n{}",
+            linked.join("\n"),
+        );
+        assert!(
+            scanned
+                .iter()
+                .any(|(_, src)| src.contains("{{exemplar_url}}")),
+            "no template holds `{{{{exemplar_url}}}}`: the scan stopped matching",
+        );
+    }
 }

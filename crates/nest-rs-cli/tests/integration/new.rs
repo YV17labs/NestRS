@@ -194,6 +194,16 @@ fn new_workspace_greenfield() {
 
     let cargo = fs::read_to_string(root.join("Cargo.toml")).unwrap();
     assert!(cargo.contains("members = [\"crates/*\", \"apps/*\"]"));
+    let readme = fs::read_to_string(root.join("README.md")).unwrap();
+    assert!(
+        readme.contains(&format!(
+            "[`users/`]({}/tree/v{}/demo/crates/features/src/users)",
+            env!("CARGO_PKG_REPOSITORY"),
+            env!("CARGO_PKG_VERSION")
+        )),
+        "{readme}"
+    );
+    assert!(!readme.contains("{{"), "{readme}");
     assert_feature_code_can_log_and_fail(&cargo, &root);
 }
 

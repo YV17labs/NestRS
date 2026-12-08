@@ -139,6 +139,7 @@ async fn a_current_copy_is_answered_not_modified() {
     let first = app.http().get("/assets/app.js").send().await;
     let etag = header(&first, "etag").unwrap();
     let last_modified = header(&first, "last-modified").unwrap();
+    first.assert_header("x-frame-options", "DENY");
 
     let by_tag = app
         .http()
@@ -149,6 +150,8 @@ async fn a_current_copy_is_answered_not_modified() {
     by_tag.assert_status(StatusCode::NOT_MODIFIED);
     by_tag.assert_header("etag", &etag);
     by_tag.assert_header("cache-control", "no-cache");
+    by_tag.assert_header_is_not_exist("x-frame-options");
+    by_tag.assert_header_is_not_exist("cross-origin-resource-policy");
     assert!(text(by_tag).await.is_empty());
 
     app.http()

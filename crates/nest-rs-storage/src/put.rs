@@ -34,12 +34,14 @@ const NOT_A_METADATA_VALUE: &str = "holds a value that is not a header value: pr
                                     neither blank nor padded, no two spaces in a row";
 
 /// Why a content type a presigned `PUT` cannot bind is refused.
-const SPACE_IN_SIGNED_TYPE: &str =
-    "holds a space, which a presigned `PUT` cannot bind: SigV4 signs any run of spaces as one";
+const NOT_A_SIGNED_TYPE: &str = "holds a space or a comma, which a presigned `PUT` cannot bind: \
+                                 SigV4 signs a run of spaces as one, and a header's lines as one \
+                                 value joined by commas";
 
 /// Why a user metadata value a presigned `PUT` cannot bind is refused.
-const SPACE_IN_SIGNED_VALUE: &str = "holds a value with a space, which a presigned `PUT` cannot \
-                                     bind: SigV4 signs any run of spaces as one";
+const NOT_A_SIGNED_VALUE: &str = "holds a value with a space or a comma, which a presigned `PUT` \
+                                  cannot bind: SigV4 signs a run of spaces as one, and a \
+                                  header's lines as one value joined by commas";
 
 /// What an upload stores beside its bytes, the one value
 /// [`put_bytes`](crate::Storage::put_bytes),
@@ -131,15 +133,15 @@ impl Put {
     }
 
     /// [`headers`](Self::headers) as a presigned `PUT` signs them: refused,
-    /// the content type first, when a value holds a space — SigV4 signs a run
-    /// of spaces as one, so a store would take any run from the uploader.
+    /// the content type first, when a value holds a space or a comma, which
+    /// SigV4 signs as other sendings too.
     pub(crate) fn signed_headers(&self) -> Result<Vec<(HeaderName, HeaderValue, &str)>> {
         let headers = self.headers()?;
-        if let Some((name, _, _)) = headers.iter().find(|(_, _, said)| said.contains(' ')) {
+        if let Some((name, _, _)) = headers.iter().find(|(_, _, said)| !signed_as_itself(said)) {
             return Err(if *name == CONTENT_TYPE {
-                refused("Put::content_type", SPACE_IN_SIGNED_TYPE)
+                refused("Put::content_type", NOT_A_SIGNED_TYPE)
             } else {
-                refused("Put::user_metadata", SPACE_IN_SIGNED_VALUE)
+                refused("Put::user_metadata", NOT_A_SIGNED_VALUE)
             });
         }
         Ok(headers)
@@ -180,8 +182,17 @@ fn header_value(value: &str) -> Option<HeaderValue> {
     HeaderValue::from_str(value).ok()
 }
 
+/// Whether SigV4 signs `value` as it signs no other sending. Its canonical
+/// form trims a value, makes each run of spaces one and joins the lines a
+/// header is sent in with commas: a value holding neither a space nor a
+/// comma is the only one signed as it is.
+fn signed_as_itself(value: &str) -> bool {
+    !value.contains([' ', ','])
+}
+
 #[cfg(test)]
 mod tests {
+    use std::collections::HashMap;
     use std::time::Duration;
 
     use super::*;
@@ -386,22 +397,22 @@ mod tests {
     }
 
     #[test]
-    fn a_presigned_put_signs_no_value_holding_a_space_and_an_upload_still_carries_it() {
+    fn a_presigned_put_signs_no_value_holding_a_space_or_a_comma_and_an_upload_still_carries_it() {
         let cases = [
             (
                 Put::new("text/plain; charset=utf-8"),
                 "Put::content_type",
-                SPACE_IN_SIGNED_TYPE,
+                NOT_A_SIGNED_TYPE,
             ),
             (
                 Put::new("text/csv").with_user_metadata([("k", "zzqx 1")]),
                 "Put::user_metadata",
-                SPACE_IN_SIGNED_VALUE,
+                NOT_A_SIGNED_VALUE,
             ),
             (
                 Put::new("text/plain; charset=utf-8").with_user_metadata([("k", "zzqx 1")]),
                 "Put::content_type",
-                SPACE_IN_SIGNED_TYPE,
+                NOT_A_SIGNED_TYPE,
             ),
             (
                 Put::new("text/plain; charset=utf-8").with_user_metadata([("a b", "v")]),
@@ -410,6 +421,26 @@ mod tests {
             ),
             (
                 Put::new("text/csv").with_user_metadata([("a", "zzqx 1"), ("A", "v")]),
+                "Put::user_metadata",
+                DUPLICATE_NAME,
+            ),
+            (
+                Put::new("multipart/mixed;boundary=zzqx,1"),
+                "Put::content_type",
+                NOT_A_SIGNED_TYPE,
+            ),
+            (
+                Put::new("text/csv").with_user_metadata([("k", "zzqx,1")]),
+                "Put::user_metadata",
+                NOT_A_SIGNED_VALUE,
+            ),
+            (
+                Put::new("text/plain; charset=utf-8").with_user_metadata([("k", "zzqx,1")]),
+                "Put::content_type",
+                NOT_A_SIGNED_TYPE,
+            ),
+            (
+                Put::new("text/csv").with_user_metadata([("a", "zzqx,1"), ("A", "v")]),
                 "Put::user_metadata",
                 DUPLICATE_NAME,
             ),
@@ -427,10 +458,10 @@ mod tests {
                 "{put:?}: {refused:?}"
             );
             let printed = nest_rs_testing::printed(&refused);
-            for part in ["zzqx", "charset"] {
+            for part in ["zzqx", "charset", "boundary"] {
                 assert!(!printed.contains(part), "{put:?}: {printed}");
             }
-            if [SPACE_IN_SIGNED_TYPE, SPACE_IN_SIGNED_VALUE].contains(&reason) {
+            if [NOT_A_SIGNED_TYPE, NOT_A_SIGNED_VALUE].contains(&reason) {
                 put.headers().expect("an upload carries it");
             }
         }
@@ -450,6 +481,80 @@ mod tests {
             ),
             said(spaceless.headers().expect("an upload carries it"))
         );
+    }
+
+    /// What SigV4 signs for the lines one header is sent in, at the widest a
+    /// verifier reads it (AWS, *Create a canonical request*; object_store's
+    /// `canonicalize_headers`): each line trimmed, each run of whitespace one
+    /// space, the lines joined by commas.
+    fn signed_for(lines: &[&str]) -> String {
+        lines
+            .iter()
+            .map(|line| line.split_whitespace().collect::<Vec<_>>().join(" "))
+            .collect::<Vec<_>>()
+            .join(",")
+    }
+
+    /// Every string of `length` characters among `alphabet`.
+    fn spelled(alphabet: &[char], length: usize) -> Vec<String> {
+        (0..length).fold(vec![String::new()], |spelled, _| {
+            spelled
+                .iter()
+                .flat_map(|prefix| {
+                    alphabet.iter().map(move |letter| {
+                        let mut longer = prefix.clone();
+                        longer.push(*letter);
+                        longer
+                    })
+                })
+                .collect()
+        })
+    }
+
+    #[test]
+    fn a_presigned_put_signs_a_value_exactly_when_no_other_sending_is_signed_as_it() {
+        let alphabet = ['a', ' ', '\t', '\u{a0}', ','];
+        let lines: Vec<String> = (0..=3)
+            .flat_map(|length| spelled(&alphabet, length))
+            .collect();
+        let mut sendings: HashMap<String, Vec<Vec<&str>>> = HashMap::new();
+        for first in &lines {
+            sendings
+                .entry(signed_for(&[first]))
+                .or_default()
+                .push(vec![first]);
+            for second in &lines {
+                sendings
+                    .entry(signed_for(&[first, second]))
+                    .or_default()
+                    .push(vec![first, second]);
+            }
+        }
+        for value in lines.iter().filter(|value| header_value(value).is_some()) {
+            let alike = &sendings[&signed_for(&[value])];
+            let bound = alike
+                .iter()
+                .all(|sending| matches!(sending[..], [line] if line.trim() == value.as_str()));
+            for put in [
+                Put::new(value.as_str()),
+                Put::new("text/csv").with_user_metadata([("k", value.as_str())]),
+            ] {
+                assert_eq!(put.signed_headers().is_ok(), bound, "{value:?}");
+            }
+            if !bound {
+                continue;
+            }
+            for sending in alike {
+                // A field value leaves out the spaces and tabs around it (RFC 9110 §5.5).
+                let received = sending[0].trim_matches([' ', '\t']);
+                let unread = HeaderValue::from_bytes(received.as_bytes())
+                    .is_ok_and(|kept| kept.to_str().is_err());
+                assert!(
+                    received == value.as_str() || unread,
+                    "{value:?} sent as {sending:?}"
+                );
+            }
+        }
     }
 
     /// Comparing every pair of 100 000 names takes minutes; one pass, well under a second.

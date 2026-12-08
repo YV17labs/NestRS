@@ -1164,7 +1164,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn a_value_holding_a_space_is_refused_by_presign_put_on_either_backend_and_stored_by_an_upload()
+    async fn a_value_holding_a_space_or_a_comma_is_refused_by_presign_put_on_either_backend_and_stored_by_an_upload()
      {
         let s3 = Storage::unproved(s3_at("https://s3.example", Surface::Closed));
         let memory = memory().await;
@@ -1175,12 +1175,20 @@ mod tests {
                 Put::new("text/csv").with_user_metadata([("workspace-id", "zzqx 1")]),
                 "Put::user_metadata",
             ),
+            (
+                Put::new("multipart/mixed;boundary=zzqx,1"),
+                "Put::content_type",
+            ),
+            (
+                Put::new("text/csv").with_user_metadata([("tags", "zzqx,draft")]),
+                "Put::user_metadata",
+            ),
         ] {
             for storage in [&s3, &memory] {
                 let refused = storage
                     .presign_put("k", &put, Duration::from_secs(60))
                     .await
-                    .expect_err("a presigned `PUT` cannot bind a space");
+                    .expect_err("a presigned `PUT` cannot bind a space or a comma");
                 assert!(
                     matches!(
                         refused,
@@ -1189,14 +1197,14 @@ mod tests {
                     "{put:?}: {refused:?}"
                 );
                 let printed = nest_rs_testing::printed(&refused);
-                for part in ["zzqx", "charset"] {
+                for part in ["zzqx", "charset", "boundary", "draft"] {
                     assert!(!printed.contains(part), "{put:?}: {printed}");
                 }
             }
         }
 
-        let put =
-            Put::new("text/plain; charset=utf-8").with_user_metadata([("workspace-id", "zzqx 1")]);
+        let put = Put::new("text/plain; charset=utf-8")
+            .with_user_metadata([("workspace-id", "zzqx 1"), ("tags", "public,draft")]);
         memory
             .put_bytes("bytes", "body", &put)
             .await
@@ -1221,6 +1229,7 @@ mod tests {
                 "{key}"
             );
             assert_eq!(stored.user_metadata["workspace-id"], "zzqx 1", "{key}");
+            assert_eq!(stored.user_metadata["tags"], "public,draft", "{key}");
         }
 
         let signed = s3

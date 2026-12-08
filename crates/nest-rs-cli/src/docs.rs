@@ -35,8 +35,8 @@ pub(crate) struct Page {
 /// trailing `/index`. `None` for a file that is no page: the site serves a page
 /// at its file's path because each segment of that path is lowercase ASCII
 /// letters, digits and `-`, so a file named otherwise is an asset, one the
-/// site's loader skips (a name led by `_` or `.`), or one whose build
-/// `docs/src/content.config.ts` refuses.
+/// site's loader skips (a name led by `_` or `.`), or one on which `pageIds`
+/// (`docs/src/pages.mjs`) refuses the build.
 fn slug(file: &str) -> Option<&str> {
     let stem = file
         .strip_suffix(".mdx")

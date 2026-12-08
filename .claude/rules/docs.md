@@ -101,14 +101,15 @@ the same upgrade, and `npm ls parse5` shows the copies.
   once, and a prop it receives through untouched. The build stops on a URL
   naming no file it serves, a URL being read as the path a browser asks for
   (`pathUnder`); `rehypeBase`'s doc comment lists what is not read.
-- **`npm run build` is the docs' one check**, `Docs / build` on every change
-  touching `docs/**`: it runs the site's unit tests first, which import parse5
-  and Astro's Markdown processor and so run after `npm ci`, and
-  `starlight-links-validator` fails it on a dead internal link or anchor and
-  `docs/src/content.config.ts` on a page it would not serve at its file's path.
-  `Docs / build` builds every documented line, builds the tree under test once
-  more under its line's path while that line is served at `/`, and checks the
-  joined site. `Docs / deploy` runs on a push to `main` or `release/<major>.x`,
+- **`npm test` and `npm run build` are the docs' checks**, `Docs / build` on
+  every change touching `docs/**`: `npm test` runs the site's unit tests, which
+  import parse5 and Astro's Markdown processor and so run after `npm ci`, and
+  `npm run build` fails on a dead internal link or anchor
+  (`starlight-links-validator`) and on a page it would not serve at its file's
+  path (`pageIds`, `docs/src/pages.mjs`).
+  `Docs / build` runs the tree under test's tests once, builds every
+  documented line, builds the tree under test once more under its line's path
+  while that line is served at `/`, and checks the joined site. `Docs / deploy` runs on a push to `main` or `release/<major>.x`,
   on a release branch created or deleted, and on a manual run from `main` or a
   `release/*.x` branch: a feature branch's docs never reach nestrs.dev.
 - **`docs/package.json` and `docs/package-lock.json` move in one commit**, the

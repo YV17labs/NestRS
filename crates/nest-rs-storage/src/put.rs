@@ -71,30 +71,49 @@ impl Put {
 
     /// Each header the upload is sent with — its name, its value on the wire
     /// and the value as written — `Content-Type` first, then the user metadata
-    /// in order; refused, naming the field and never its value, where a header
-    /// cannot carry it as written, where two names differ by letter case alone,
-    /// or past [`USER_METADATA_LIMIT`].
+    /// in order; refused, naming the field and never its value, by the first
+    /// rule broken, each checked over every entry before the next: a header
+    /// carries the content type, every name, every value; no two names differ
+    /// by letter case alone; the whole stays within [`USER_METADATA_LIMIT`].
     pub(crate) fn headers(&self) -> Result<Vec<(HeaderName, HeaderValue, &str)>> {
         let content_type = header_value(&self.content_type)
             .ok_or(refused("Put::content_type", NOT_A_HEADER_VALUE))?;
-        let mut headers = vec![(CONTENT_TYPE, content_type, self.content_type.as_str())];
-        let mut user_metadata_bytes = 0;
-        for (name, value) in &self.user_metadata {
-            let header = HeaderName::from_bytes(format!("{USER_METADATA_PREFIX}{name}").as_bytes())
-                .ok()
-                .filter(|_| !name.is_empty())
-                .ok_or(refused("Put::user_metadata", NOT_A_HEADER_NAME))?;
-            let wire =
-                header_value(value).ok_or(refused("Put::user_metadata", NOT_A_METADATA_VALUE))?;
-            if headers.iter().any(|(seen, _, _)| *seen == header) {
-                return Err(refused("Put::user_metadata", DUPLICATE_NAME));
-            }
-            user_metadata_bytes += header.as_str().len() + value.len();
-            if user_metadata_bytes > USER_METADATA_LIMIT {
-                return Err(refused("Put::user_metadata", PAST_LIMIT));
-            }
-            headers.push((header, wire, value.as_str()));
+        let names = self
+            .user_metadata
+            .iter()
+            .map(|(name, _)| {
+                HeaderName::from_bytes(format!("{USER_METADATA_PREFIX}{name}").as_bytes())
+                    .ok()
+                    .filter(|_| !name.is_empty())
+                    .ok_or(refused("Put::user_metadata", NOT_A_HEADER_NAME))
+            })
+            .collect::<Result<Vec<_>>>()?;
+        let values = self
+            .user_metadata
+            .iter()
+            .map(|(_, value)| {
+                header_value(value).ok_or(refused("Put::user_metadata", NOT_A_METADATA_VALUE))
+            })
+            .collect::<Result<Vec<_>>>()?;
+        if (1..names.len()).any(|at| names[..at].contains(&names[at])) {
+            return Err(refused("Put::user_metadata", DUPLICATE_NAME));
         }
+        let user_metadata_bytes: usize = names
+            .iter()
+            .zip(&self.user_metadata)
+            .map(|(name, (_, value))| name.as_str().len() + value.len())
+            .sum();
+        if user_metadata_bytes > USER_METADATA_LIMIT {
+            return Err(refused("Put::user_metadata", PAST_LIMIT));
+        }
+        let mut headers = vec![(CONTENT_TYPE, content_type, self.content_type.as_str())];
+        headers.extend(
+            names
+                .into_iter()
+                .zip(values)
+                .zip(&self.user_metadata)
+                .map(|((name, wire), (_, said))| (name, wire, said.as_str())),
+        );
         Ok(headers)
     }
 
@@ -238,6 +257,75 @@ mod tests {
             panic!("{put:?}: refused");
         };
         refused
+    }
+
+    #[test]
+    fn of_two_rules_broken_the_first_in_order_is_refused_whichever_entry_breaks_it() {
+        let long = "v".repeat(USER_METADATA_LIMIT - 20);
+        let cases = [
+            (
+                Put::new("").with_user_metadata([("a b", "v")]),
+                "Put::content_type",
+                NOT_A_HEADER_VALUE,
+            ),
+            (
+                Put::new("text/csv").with_user_metadata([("a", " v"), ("b c", "v")]),
+                "Put::user_metadata",
+                NOT_A_HEADER_NAME,
+            ),
+            (
+                Put::new("text/csv").with_user_metadata([("a", "1"), ("A", "2"), ("b c", "3")]),
+                "Put::user_metadata",
+                NOT_A_HEADER_NAME,
+            ),
+            (
+                Put::new("text/csv").with_user_metadata([("a", "1"), ("A", "2"), ("b", " 3")]),
+                "Put::user_metadata",
+                NOT_A_METADATA_VALUE,
+            ),
+            (
+                Put::new("text/csv").with_user_metadata([
+                    ("a", long.as_str()),
+                    ("b", "v"),
+                    ("c d", "v"),
+                ]),
+                "Put::user_metadata",
+                NOT_A_HEADER_NAME,
+            ),
+            (
+                Put::new("text/csv").with_user_metadata([
+                    ("a", long.as_str()),
+                    ("b", "v"),
+                    ("c", " v"),
+                ]),
+                "Put::user_metadata",
+                NOT_A_METADATA_VALUE,
+            ),
+            (
+                Put::new("text/csv").with_user_metadata([
+                    ("a", long.as_str()),
+                    ("b", "v"),
+                    ("A", "v"),
+                ]),
+                "Put::user_metadata",
+                DUPLICATE_NAME,
+            ),
+        ];
+        for (put, argument, reason) in cases {
+            let refused = refusal(&put);
+            assert!(
+                matches!(
+                    refused,
+                    StorageError::InvalidArgument { argument: a, reason: r }
+                        if a == argument && r == reason
+                ),
+                "{:?}: {refused:?}",
+                put.user_metadata
+                    .iter()
+                    .map(|(name, _)| name)
+                    .collect::<Vec<_>>()
+            );
+        }
     }
 
     #[test]

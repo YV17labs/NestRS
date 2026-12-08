@@ -141,9 +141,10 @@ struct Answered {
 }
 
 /// A unit commits on a success: a handler error, a refusal or a `4xx`/`5xx`
-/// it answered — however a layer answered it — rolls it back.
+/// it answered — however a layer answered it — rolls it back, as does an
+/// interim status, which the edge answers `500` for.
 fn commits(answered: &Answered) -> bool {
-    answered.commits
+    answered.commits && !answered.response.as_ref().is_ok_and(is_interim)
 }
 
 /// What a unit whose binding could not honour it answers: the opaque `500`,
@@ -262,6 +263,13 @@ impl<T: SiteTail> SiteEndpoint<T> {
 pub(crate) fn is_error(response: &Response) -> bool {
     let status = response.status();
     status.is_client_error() || status.is_server_error()
+}
+
+/// Whether `response` carries an interim status (RFC 9110 §15.2) no final
+/// answer may: a `1xx` other than the `101` an upgrade answers, which hyper sends.
+pub(crate) fn is_interim(response: &Response) -> bool {
+    let status = response.status();
+    status.is_informational() && status != StatusCode::SWITCHING_PROTOCOLS
 }
 
 /// A site's tail as the pipeline runs it: the request the view holds handed
@@ -693,6 +701,27 @@ mod tests {
                 "{method}"
             );
             assert_eq!(unit.settled().last(), Some(&commits), "{method} {status}");
+        }
+    }
+
+    #[tokio::test]
+    async fn an_interim_status_rolls_its_unit_back_and_a_101_commits() {
+        let unit = Recording::new(Duration::ZERO, Settlement::Settled);
+        for (status, commits) in [
+            (StatusCode::CONTINUE, false),
+            (StatusCode::EARLY_HINTS, false),
+            (StatusCode::SWITCHING_PROTOCOLS, true),
+        ] {
+            let answered = site(
+                &unit,
+                UnitPolicy::ByMethod,
+                answering_after(Duration::ZERO, status),
+            )
+            .call(Request::builder().method(Method::POST).finish())
+            .await
+            .expect("answers");
+            assert_eq!(answered.status(), status);
+            assert_eq!(unit.settled().last(), Some(&commits), "{status}");
         }
     }
 

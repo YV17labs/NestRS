@@ -1737,6 +1737,16 @@ pub(crate) mod tests {
         })
     }
 
+    /// A `CHECK` refusing a row, as Postgres reports one: its message quoting the row.
+    fn broken_check() -> DbErr {
+        refused(ServerRefusal {
+            code: "23514",
+            constraint: Some("orders_amount_check"),
+            table: Some("orders"),
+            message: "new row for relation \"orders\" violates check constraint: (amount)=(secret-123)",
+        })
+    }
+
     /// Postgres cancelling a statement past its `statement_timeout`.
     pub(crate) fn cancelled_statement() -> DbErr {
         refused(ServerRefusal {
@@ -1952,6 +1962,36 @@ pub(crate) mod tests {
             ServiceError::from(bad_uuid()),
             ServiceError::Db(_)
         ));
+    }
+
+    /// A value the server refused blames no one by its type: opaque on every edge,
+    /// and retried by a queue, until its service names the constraint.
+    #[test]
+    fn a_value_the_server_refused_is_the_servers_until_its_service_names_the_constraint() {
+        use nest_rs_core::ToProblem;
+
+        for refusal in [broken_check(), bad_uuid()] {
+            let error = ServiceError::from(refusal);
+            assert!(
+                matches!(&error, ServiceError::Db(RepoError::Rejected(_))),
+                "{error:?}"
+            );
+            assert_eq!(
+                error.to_problem(),
+                None,
+                "opaque on every edge, and retried by a queue: {error:?}"
+            );
+        }
+        let named = match RepoError::from(broken_check()) {
+            RepoError::Rejected(refused) if refused.constraint() == Some("orders_amount_check") => {
+                ServiceError::invalid("an amount is never negative")
+            }
+            other => ServiceError::from(other),
+        };
+        assert_eq!(
+            named.to_problem().map(|problem| problem.status()),
+            Some(422)
+        );
     }
 
     #[test]

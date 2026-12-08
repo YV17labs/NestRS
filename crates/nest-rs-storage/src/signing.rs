@@ -11,7 +11,8 @@ use nest_rs_config::{ConfigError, ConfigService, ConfigSource, EnvSource, Namesp
 use nest_rs_core::Secret;
 use object_store::aws::{AmazonS3Builder, AmazonS3ConfigKey, AwsCredential, AwsCredentialProvider};
 use object_store::client::{
-    HttpClient, HttpConnector, HttpError, HttpRequest, HttpResponse, HttpService, ReqwestConnector,
+    HttpClient, HttpConnector, HttpError, HttpErrorKind, HttpRequest, HttpResponse, HttpService,
+    ReqwestConnector,
 };
 use object_store::{ClientOptions, CredentialProvider, RetryConfig, StaticCredentialProvider};
 
@@ -66,6 +67,16 @@ impl Signing {
                 format!("{CONTAINER_CREDENTIALS_FULL_URI} and {CONTAINER_AUTHORIZATION_TOKEN_FILE}")
             }
             Self::InstanceMetadata => "the EC2 instance's role".to_owned(),
+        }
+    }
+
+    /// The variable naming where the source's fetch dials over TLS, as a
+    /// handshake's remedy cites it; `None` for a source that never does.
+    pub(crate) const fn dialed_by(self) -> Option<&'static str> {
+        match self {
+            Self::WebIdentity => Some(ENDPOINT_URL_STS),
+            Self::EksPodIdentity => Some(CONTAINER_CREDENTIALS_FULL_URI),
+            Self::Static | Self::Env | Self::EcsTask | Self::InstanceMetadata => None,
         }
     }
 
@@ -442,7 +453,10 @@ pub(crate) fn open<C: HttpConnector>(
         .fold(AmazonS3Builder::new(), |builder, (key, value)| {
             builder.with_config(key, value)
         })
-        .with_http_connector(Fetching(connector(reach)))
+        .with_http_connector(Fetching {
+            connector: connector(reach),
+            signing,
+        })
         .with_client_options(options)
         .with_retry(retries)
         .with_region(&config.region)
@@ -461,7 +475,7 @@ pub(crate) fn open<C: HttpConnector>(
 
 /// What a fetch [`Chain`] runs met: what the credential endpoint did with its
 /// last request, and the expiry its documents named.
-#[derive(Clone, Copy, Default)]
+#[derive(Default)]
 struct Noted {
     met: Option<Fetched>,
     lapses: Option<SystemTime>,
@@ -501,10 +515,9 @@ pub(crate) fn attempt_begins() {
 pub(crate) fn note(met: Fetched) {
     FETCH
         .try_with(|noted| {
-            noted.set(Noted {
-                met: Some(met),
-                ..noted.get()
-            });
+            let mut kept = noted.take();
+            kept.met = Some(met);
+            noted.set(kept);
         })
         .ok();
 }
@@ -513,10 +526,9 @@ pub(crate) fn note(met: Fetched) {
 fn note_lapses(lapses: SystemTime) {
     FETCH
         .try_with(|noted| {
-            noted.set(Noted {
-                lapses: Some(lapses),
-                ..noted.get()
-            });
+            let mut kept = noted.take();
+            kept.lapses = Some(lapses);
+            noted.set(kept);
         })
         .ok();
 }
@@ -561,29 +573,50 @@ fn expiry_in(document: &[u8]) -> Option<SystemTime> {
 /// store's last exchange, so an STS or metadata refusal is never read as the
 /// bucket's.
 #[derive(Debug)]
-struct Fetching<C>(C);
+struct Fetching<C> {
+    connector: C,
+    signing: Signing,
+}
 
 impl<C: HttpConnector> HttpConnector for Fetching<C> {
     fn connect(&self, options: &ClientOptions) -> object_store::Result<HttpClient> {
-        Ok(HttpClient::new(Fetch(self.0.connect(options)?)))
+        Ok(HttpClient::new(Fetch {
+            client: self.connector.connect(options)?,
+            signing: self.signing,
+        }))
     }
 }
 
 /// One client of [`Fetching`]'s.
 #[derive(Debug)]
-struct Fetch(HttpClient);
+struct Fetch {
+    client: HttpClient,
+    signing: Signing,
+}
 
 #[async_trait::async_trait]
 impl HttpService for Fetch {
     async fn call(&self, request: HttpRequest) -> std::result::Result<HttpResponse, HttpError> {
-        let answered = sent(&self.0, request).await.inspect_err(|failed| {
-            note(Fetched::Unanswered(failed.kind()));
-        })?;
+        let answered = match sent(&self.client, request).await {
+            Ok(answered) => answered,
+            Err(failed) => {
+                let met = Fetched::unanswered(&failed, self.signing);
+                let refused = matches!(met, Fetched::HandshakeRefused { .. });
+                note(met);
+                // object_store retries a failed connection: a handshake every
+                // attempt would fail is handed back as a kind it does not.
+                return Err(if refused {
+                    HttpError::new(HttpErrorKind::Unknown, failed)
+                } else {
+                    failed
+                });
+            }
+        };
         let status = answered.status();
         note(Fetched::Answered(status));
         let (parts, body) = answered.into_parts();
         let document = document_within_bound(body).await.inspect_err(|failed| {
-            note(Fetched::Unanswered(failed.kind()));
+            note(Fetched::unanswered(failed, self.signing));
         })?;
         // object_store quotes a refusal's body in its error: it meets an empty one.
         let body = if status.is_success() {
@@ -625,6 +658,18 @@ impl Chain {
             kept: tokio::sync::Mutex::new(None),
         })
     }
+
+    /// A fetch that met `met`, cut at `cut` when it was, said as a [`FetchFailed`].
+    fn failed(&self, met: Option<Fetched>, cut: Option<Duration>) -> object_store::Error {
+        object_store::Error::Generic {
+            store: "s3",
+            source: Box::new(FetchFailed {
+                signing: self.signing,
+                met,
+                cut,
+            }),
+        }
+    }
 }
 
 impl std::fmt::Debug for Chain {
@@ -651,19 +696,11 @@ impl CredentialProvider for Chain {
                 )
             })
             .await;
-        let failed = |cut| object_store::Error::Generic {
-            store: "s3",
-            source: Box::new(FetchFailed {
-                signing: self.signing,
-                met: noted.met,
-                cut,
-            }),
-        };
         let credential = match got {
             Ok(Ok(credential)) => credential,
             // object_store's fetch error quotes the endpoint's URL and its document.
-            Ok(Err(_)) => return Err(failed(None)),
-            Err(_elapsed) => return Err(failed(Some(self.within))),
+            Ok(Err(_)) => return Err(self.failed(noted.met, None)),
+            Err(_elapsed) => return Err(self.failed(noted.met, Some(self.within))),
         };
         let lapses = if noted.met.is_some() {
             if noted.lapses.is_none() {
@@ -1248,6 +1285,23 @@ mod tests {
                 assert_eq!(line.level, "warn");
                 assert_eq!(line.field("signing").as_deref(), Some("ecs_task"));
             }
+        }
+    }
+
+    #[test]
+    fn a_source_dialing_over_tls_names_the_variable_its_remedy_cites() {
+        for (signing, dialed_by) in [
+            (Signing::Static, None),
+            (Signing::Env, None),
+            (Signing::WebIdentity, Some(ENDPOINT_URL_STS)),
+            (Signing::EcsTask, None),
+            (
+                Signing::EksPodIdentity,
+                Some(CONTAINER_CREDENTIALS_FULL_URI),
+            ),
+            (Signing::InstanceMetadata, None),
+        ] {
+            assert_eq!(signing.dialed_by(), dialed_by, "{signing:?}");
         }
     }
 

@@ -1842,6 +1842,53 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn a_credential_endpoint_presenting_an_untrusted_certificate_refuses_at_once_naming_the_remedy()
+     {
+        let trusted = nest_rs_testing::TestAuthority::new();
+        let other = nest_rs_testing::TestAuthority::new();
+        let s3 = nest_rs_testing::HttpsPeer::answering(
+            &trusted.server(&["127.0.0.1"]),
+            [nest_rs_testing::PeerAnswer::body(200, EMPTY_PAGE)],
+        )
+        .await;
+        let (sts, heard) = store_presenting(&other, 200).await;
+        let token = crate::testing::SecretFile::new("untrusted-sts-token", "web-token");
+        let refused = proven_reading(
+            &chained_at(&s3, &trusted),
+            &[
+                ("AWS_WEB_IDENTITY_TOKEN_FILE", token.path()),
+                ("AWS_ROLE_ARN", "arn:aws:iam::1:role/workload"),
+                ("AWS_ENDPOINT_URL_STS", &sts),
+            ],
+        )
+        .await
+        .expect_err("a credential endpoint no trusted authority signed is not talked to");
+        assert!(
+            matches!(refused, StorageError::Credentials { .. }),
+            "{refused:?}"
+        );
+        assert_eq!(heard.connections(), 1, "never retried");
+        assert!(heard.lines().is_empty(), "{:?}", heard.lines());
+        assert!(s3.requests().is_empty(), "{:?}", s3.requests());
+        let said = nest_rs_core::error_message(&refused);
+        for says in [
+            "signing as web_identity",
+            "as it would every attempt",
+            &nest_rs_config::var_name("storage", "TLS_CA_CERT"),
+            // Two test authorities share a subject: rustls reads the signature
+            // as bad, the arm an unknown issuer shares.
+            "invalid peer certificate: BadSignature",
+        ] {
+            assert!(said.contains(says), "says {says}: {said}");
+        }
+        // The store's own endpoint is shown; the credential endpoint's never is.
+        let sts_address = sts.trim_start_matches("https://");
+        for never in ["did not answer", sts_address] {
+            assert!(!said.contains(never), "and not {never}: {said}");
+        }
+    }
+
+    #[tokio::test]
     async fn a_fetched_credential_signs_and_is_fetched_once() {
         let authority = nest_rs_testing::TestAuthority::new();
         let certificate = authority.server(&["127.0.0.1"]);

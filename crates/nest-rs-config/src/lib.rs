@@ -153,7 +153,7 @@ pub mod __private {
     pub use crate::module::{ConfigFeatureSetup, check_feature, feature, queue_feature};
     pub use crate::namespace::ConfigNamespace;
     #[cfg(feature = "tls")]
-    pub use crate::tls::{PairRefusal, certified_key, crypto_provider};
+    pub use crate::tls::{PairRefusal, certified_key, crypto_provider, handshake_remedy};
     #[cfg(feature = "reqwest")]
     pub use crate::tls::{ReqwestTls, reqwest_tls};
     pub use crate::unclaimed::__private::{RetiredKey, RetiredKeys};

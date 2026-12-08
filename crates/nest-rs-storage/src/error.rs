@@ -6,7 +6,7 @@ use std::error::Error;
 use std::time::Duration;
 
 use http::{Method, StatusCode};
-use nest_rs_config::Namespaced as _;
+use nest_rs_config::{ClientTls, ConfigService, Namespaced as _};
 use object_store::client::{HttpError, HttpErrorKind};
 use thiserror::Error;
 
@@ -349,12 +349,50 @@ fn below(mut link: Option<&(dyn Error + 'static)>, said: String) -> String {
 }
 
 /// What a credential endpoint did with the last request of a fetch.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum Fetched {
     /// It answered this status.
     Answered(StatusCode),
-    /// It gave no whole answer.
-    Unanswered(HttpErrorKind),
+    /// It gave no whole answer: the HTTP client's kind of failure, and the I/O
+    /// error under it.
+    Unanswered {
+        kind: HttpErrorKind,
+        cause: Option<String>,
+    },
+    /// Its TLS handshake failed as every attempt would: what to change, and
+    /// rustls's reason.
+    HandshakeRefused {
+        remedy: String,
+        cause: Option<String>,
+    },
+}
+
+impl Fetched {
+    /// The request of `signing`'s fetch that `failed` with no whole answer: a
+    /// handshake every attempt would fail, where the source dials over TLS, or
+    /// the HTTP client's kind of failure.
+    pub(crate) fn unanswered(failed: &HttpError, signing: Signing) -> Self {
+        let cause = nest_rs_core::__private::find_in_chain::<std::io::Error>(failed)
+            .map(ToString::to_string);
+        match signing
+            .dialed_by()
+            .filter(|_| ClientTls::negotiation_failed(failed))
+        {
+            Some(dialed_by) => Self::HandshakeRefused {
+                remedy: nest_rs_config::__private::handshake_remedy(
+                    &ConfigService::for_namespace(StorageConfig::NAMESPACE),
+                    "the credential endpoint",
+                    dialed_by,
+                    failed,
+                ),
+                cause,
+            },
+            None => Self::Unanswered {
+                kind: failed.kind(),
+                cause,
+            },
+        }
+    }
 }
 
 /// A credential fetch that failed: the source asked and what its endpoint did,
@@ -377,17 +415,17 @@ impl FetchFailed {
         if self.cut.is_some() {
             return false;
         }
-        match self.met {
-            Some(Fetched::Unanswered(_)) => false,
-            Some(Fetched::Answered(status)) => !crate::store::may_clear(status),
-            None => true,
+        match &self.met {
+            Some(Fetched::Unanswered { .. }) => false,
+            Some(Fetched::HandshakeRefused { .. }) | None => true,
+            Some(Fetched::Answered(status)) => !crate::store::may_clear(*status),
         }
     }
 }
 
 impl std::fmt::Display for FetchFailed {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        let env = nest_rs_config::ConfigService::for_namespace(StorageConfig::NAMESPACE);
+        let env = ConfigService::for_namespace(StorageConfig::NAMESPACE);
         write!(
             f,
             "signing as {} ({}): ",
@@ -399,19 +437,19 @@ impl std::fmt::Display for FetchFailed {
                 f,
                 "the fetch did not end within {bound:?}, every request and retry included"
             )?;
-            return match self.met {
+            return match &self.met {
                 Some(Fetched::Answered(status)) if !status.is_success() => {
                     write!(f, " — the credential endpoint last answered {status}")
                 }
-                Some(Fetched::Unanswered(kind)) => write!(
+                Some(Fetched::Unanswered { kind, .. }) => write!(
                     f,
                     " — the credential endpoint last did not answer: {}",
-                    http_kind(kind)
+                    http_kind(*kind)
                 ),
-                Some(Fetched::Answered(_)) | None => Ok(()),
+                Some(Fetched::Answered(_) | Fetched::HandshakeRefused { .. }) | None => Ok(()),
             };
         }
-        match self.met {
+        match &self.met {
             Some(Fetched::Answered(status)) if status.is_success() => write!(
                 f,
                 "the credential endpoint's answer ({status}) did not read as credentials"
@@ -419,11 +457,24 @@ impl std::fmt::Display for FetchFailed {
             Some(Fetched::Answered(status)) => {
                 write!(f, "the credential endpoint answered {status}")
             }
-            Some(Fetched::Unanswered(kind)) => write!(
-                f,
-                "the credential endpoint did not answer: {}",
-                http_kind(kind)
-            ),
+            Some(Fetched::Unanswered { kind, cause }) => {
+                write!(
+                    f,
+                    "the credential endpoint did not answer: {}",
+                    http_kind(*kind)
+                )?;
+                caused(f, cause.as_deref())
+            }
+            Some(Fetched::HandshakeRefused { remedy, cause }) => {
+                write!(
+                    f,
+                    "the TLS handshake with the credential endpoint failed, as it would every \
+                     attempt: {remedy} — the credential endpoint is verified against the \
+                     authorities the store is, so a bundle {} names holds the authority of each",
+                    env.spellings("TLS_CA_CERT")
+                )?;
+                caused(f, cause.as_deref())
+            }
             None if matches!(self.signing, Signing::WebIdentity | Signing::EksPodIdentity) => f
                 .write_str(
                     "nothing was asked of the credential endpoint — the token file could not be \
@@ -435,6 +486,11 @@ impl std::fmt::Display for FetchFailed {
 }
 
 impl Error for FetchFailed {}
+
+/// `cause`, after the sentence it explains, when there is one.
+fn caused(f: &mut std::fmt::Formatter<'_>, cause: Option<&str>) -> std::fmt::Result {
+    cause.map_or(Ok(()), |cause| write!(f, ": {cause}"))
+}
 
 /// What an HTTP failure of `kind` was, as a link says it.
 fn http_kind(kind: HttpErrorKind) -> &'static str {
@@ -698,7 +754,10 @@ mod tests {
             ),
             (
                 Signing::WebIdentity,
-                Some(Fetched::Unanswered(HttpErrorKind::Timeout)),
+                Some(Fetched::Unanswered {
+                    kind: HttpErrorKind::Timeout,
+                    cause: None,
+                }),
                 None,
                 "signing as web_identity (AWS_WEB_IDENTITY_TOKEN_FILE and AWS_ROLE_ARN): the \
                  credential endpoint did not answer: the request timed out"
@@ -707,9 +766,42 @@ mod tests {
             ),
             (
                 Signing::EksPodIdentity,
-                Some(Fetched::Unanswered(HttpErrorKind::Connect)),
+                Some(Fetched::Unanswered {
+                    kind: HttpErrorKind::Connect,
+                    cause: None,
+                }),
                 None,
                 format!("{eks}the credential endpoint did not answer: could not connect"),
+                false,
+            ),
+            (
+                Signing::WebIdentity,
+                Some(Fetched::HandshakeRefused {
+                    remedy: "reissue it".into(),
+                    cause: Some("invalid peer certificate: UnknownIssuer".into()),
+                }),
+                None,
+                format!(
+                    "signing as web_identity (AWS_WEB_IDENTITY_TOKEN_FILE and AWS_ROLE_ARN): the TLS \
+                     handshake with the credential endpoint failed, as it would every attempt: \
+                     reissue it — the credential endpoint is verified against the authorities the \
+                     store is, so a bundle {} names holds the authority of each: invalid peer \
+                     certificate: UnknownIssuer",
+                    nest_rs_config::spellings("storage", "TLS_CA_CERT")
+                ),
+                true,
+            ),
+            (
+                Signing::EksPodIdentity,
+                Some(Fetched::Unanswered {
+                    kind: HttpErrorKind::Connect,
+                    cause: Some("connection refused".into()),
+                }),
+                None,
+                format!(
+                    "{eks}the credential endpoint did not answer: could not connect: connection \
+                     refused"
+                ),
                 false,
             ),
             (

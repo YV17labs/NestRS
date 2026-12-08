@@ -673,7 +673,8 @@ fn overwritten_by<E: EntityTrait>(active: &E::ActiveModel, key: &[E::Column]) ->
 
 /// `active` made ready as an insert, and the upsert sending it: the overwritten
 /// columns read off what the caller set, then the defaults and `before_save`
-/// filling the insert, each key column refused unset before and after the hook.
+/// filling the insert, an unset key column or a soft-delete stamp refused before
+/// and after the hook.
 async fn upsert_of<E, const N: usize>(
     mut active: E::ActiveModel,
     key: [E::Column; N],
@@ -687,11 +688,34 @@ where
     let chosen = overwritten_by::<E>(&active, &key);
     fill_column_defaults::<E>(&mut active);
     holding_key_of::<E>(&active, key)?;
+    live_row_of::<E>(&active)?;
     let active = E::ActiveModel::before_save(active, conn, true).await?;
     contained_values(&active)?;
     holding_key_of::<E>(&active, key)?;
+    live_row_of::<E>(&active)?;
     let insert = overwriting_conflicts_on::<E>(active.clone(), key, chosen);
     Ok((active, insert))
+}
+
+/// Refused when `active` carries a non-null soft-delete stamp: an upsert writes a
+/// live row, and a tombstone it inserted would not be met by the next one.
+fn live_row_of<E: EntityTrait>(active: &E::ActiveModel) -> Result<(), DbErr> {
+    let Some(column) = tombstone_column::<E>() else {
+        return Ok(());
+    };
+    if active
+        .get(column)
+        .into_value()
+        .is_some_and(|value| value != value.as_null())
+    {
+        return Err(DbErr::Custom(format!(
+            "an upsert carries {}.{}, the soft-delete stamp: an upsert writes a live row \
+             — refused before any statement",
+            E::default().table_name(),
+            column.as_str(),
+        )));
+    }
+    Ok(())
 }
 
 /// `active`'s insert, overwriting on a conflict over `key` each `chosen` column, and
@@ -719,6 +743,8 @@ fn overwriting_conflicts_on<E: EntityTrait>(
     on_conflict.update_columns(overwritten);
     if let Some(tombstone) = tombstone_column::<E>() {
         on_conflict.target_and_where(Expr::col(tombstone).is_null());
+        // Table-qualified: unqualified, the action's column is ambiguous with `excluded`.
+        on_conflict.action_and_where(tombstone.is_null());
     }
     E::insert(active).on_conflict(on_conflict)
 }
@@ -1585,6 +1611,83 @@ mod tests {
         );
     }
 
+    /// A met key is updated only where a live row holds it: the target infers a
+    /// partial index over live rows, and the action skips a tombstone a full one
+    /// counts, so no upsert lands on one or un-deletes it.
+    #[tokio::test]
+    async fn an_upsert_updates_a_live_row_alone() {
+        let live = tombstone::ActiveModel {
+            id: Set(7),
+            deleted_at: Set(None),
+        };
+        let sql = upsert_sql::<tombstone::Entity, 1>(live, [tombstone::Column::Id]).await;
+        assert_eq!(
+            conflict_clause(&sql),
+            r#"("id") WHERE "deleted_at" IS NULL DO UPDATE SET "id" = "excluded"."id" WHERE "tombstones"."deleted_at" IS NULL"#
+        );
+    }
+
+    /// A row carrying the soft-delete stamp is refused before any hook or statement;
+    /// one carrying a null stamp passes to its statement, which the pool refuses.
+    #[tokio::test]
+    async fn an_upsert_carrying_a_tombstone_sends_nothing() {
+        let upserted = |deleted_at| {
+            Repo::<tombstone::Entity>::upsert_unscoped(
+                tombstone::ActiveModel {
+                    id: Set(7),
+                    deleted_at: Set(deleted_at),
+                },
+                [tombstone::Column::Id],
+            )
+        };
+        let stamped = with_job_executor(pool(), upserted(Some(crate::now()))).await;
+        let live = with_job_executor(a_pool_refusing_every_statement().await, upserted(None)).await;
+
+        assert!(
+            matches!(&stamped, Err(err @ RepoError::Other { .. }) if err.to_string().contains("writes a live row")),
+            "{stamped:?}"
+        );
+        assert!(
+            live.as_ref()
+                .is_err_and(|err| !err.to_string().contains("writes a live row")),
+            "the pool dials nothing, so only the statement fails: {live:?}"
+        );
+    }
+
+    /// The sibling's refusals of a key left unset, before and after the hook.
+    #[tokio::test]
+    async fn an_upsert_whose_key_is_unset_sends_nothing() {
+        let (unset, unsetting) = with_job_executor(pool(), async {
+            (
+                Repo::<hooked::Entity>::upsert_unscoped(
+                    hooked::ActiveModel {
+                        id: Set(1),
+                        ..Default::default()
+                    },
+                    [hooked::Column::Id, hooked::Column::Name],
+                )
+                .await,
+                Repo::<unsetting::Entity>::upsert_unscoped(
+                    unsetting::ActiveModel {
+                        id: Set(1),
+                        name: Set("ada".to_owned()),
+                    },
+                    [unsetting::Column::Name],
+                )
+                .await,
+            )
+        })
+        .await;
+
+        for refused in [unset.map(drop), unsetting.map(drop)] {
+            assert!(
+                matches!(&refused, Err(err @ RepoError::Other { .. }) if err.to_string().contains("name")),
+                "{refused:?}"
+            );
+        }
+        assert_eq!(hooked::SAVES.load(std::sync::atomic::Ordering::SeqCst), 0);
+    }
+
     /// A save the ability bars on the whole class — a handler gated on
     /// another subject, so no class gate saw it — answers what a row outside
     /// the scope answers, before any hook runs or any statement is sent: the
@@ -1975,7 +2078,7 @@ mod tests {
     }
 
     /// Each write sends nothing for such a value: an update or a soft delete, its hook
-    /// run first, and an insert. A key cannot hold one: sea-orm reads no key into it.
+    /// run first, an insert and an upsert. A key cannot hold one: sea-orm reads no key into it.
     #[tokio::test]
     async fn a_write_carrying_an_enum_type_name_leaving_its_quotes_sends_nothing() {
         let refused =
@@ -1987,6 +2090,9 @@ mod tests {
                 Labelled::update(carrying()).await.map(drop),
                 Labelled::insert_unscoped(carrying()).await.map(drop),
                 Labelled::insert_unscoped_or_existing(carrying(), [labelled::Column::Id])
+                    .await
+                    .map(drop),
+                Labelled::upsert_unscoped(carrying(), [labelled::Column::Id])
                     .await
                     .map(drop),
             ]

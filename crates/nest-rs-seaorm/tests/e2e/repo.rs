@@ -760,6 +760,101 @@ async fn an_upsert_inserts_then_overwrites_the_row_holding_its_key() {
     );
 }
 
+/// A partial index over live rows is inferred, so a tombstone holding the key is
+/// neither met nor written: the upsert inserts a live row, and the next one
+/// updates that row.
+#[tokio::test]
+async fn an_upsert_over_a_live_key_never_meets_a_tombstone() {
+    let conn = db().await;
+    let email = address("member-upsert");
+    let tombstone = member::ActiveModel {
+        id: Set(Uuid::now_v7()),
+        email: Set(email.clone()),
+        deleted_at: Set(Some(nest_rs_seaorm::now())),
+    }
+    .insert(&conn)
+    .await
+    .expect("a tombstone holds the address");
+    let fresh = || member::ActiveModel {
+        email: Set(email.clone()),
+        ..Default::default()
+    };
+
+    let (first, second) = in_a_unit(&conn, async {
+        let first =
+            Repo::<member::Entity>::upsert_unscoped(fresh(), [member::Column::Email]).await?;
+        let second =
+            Repo::<member::Entity>::upsert_unscoped(fresh(), [member::Column::Email]).await?;
+        Ok((first, second))
+    })
+    .await
+    .expect("the unit commits");
+
+    let Upsertion::New(live) = first else {
+        panic!("a tombstone holds no live key: {first:?}");
+    };
+    assert_eq!(live.deleted_at, None);
+    let Upsertion::Updated(updated) = second else {
+        panic!("the live row held the key: {second:?}");
+    };
+    assert_eq!(updated.id, live.id);
+    let stored = member::Entity::find_by_id(tombstone.id)
+        .one(&conn)
+        .await
+        .expect("the tombstone is read")
+        .expect("the tombstone stands");
+    assert_eq!(stored, tombstone, "the tombstone was not written");
+}
+
+/// A unique key counting tombstones meets one the update may not land on: the
+/// statement writes nothing, the insert is sent again inside a savepoint, and its
+/// violation answers while the unit's other writes still commit.
+#[tokio::test]
+async fn an_upsert_meeting_a_tombstone_its_index_counts_answers_the_violation_and_aborts_nothing() {
+    let conn = db().await;
+    let email = address("legacy-upsert");
+    let tombstone = legacy::ActiveModel {
+        id: Set(Uuid::now_v7()),
+        email: Set(email.clone()),
+        deleted_at: Set(Some(nest_rs_seaorm::now())),
+    }
+    .insert(&conn)
+    .await
+    .expect("a tombstone holds the address");
+    let after = address("after-upsert");
+
+    let met = in_a_unit(&conn, async {
+        let met = Repo::<legacy::Entity>::upsert_unscoped(
+            legacy::ActiveModel {
+                email: Set(email.clone()),
+                deleted_at: Set(None),
+                ..Default::default()
+            },
+            [legacy::Column::Email],
+        )
+        .await;
+        Repo::<account::Entity>::insert_unscoped(account(&after)).await?;
+        Ok(met)
+    })
+    .await
+    .expect("the unit commits: the violation stayed in its savepoint");
+
+    let Err(violation) = met else {
+        panic!("a tombstone is never updated: {met:?}");
+    };
+    assert!(
+        matches!(&violation, RepoError::UniqueViolation(key) if key.table() == Some("repo_probe_legacy")),
+        "{violation:?}"
+    );
+    let stored = legacy::Entity::find_by_id(tombstone.id)
+        .one(&conn)
+        .await
+        .expect("the tombstone is read")
+        .expect("the tombstone stands");
+    assert_eq!(stored, tombstone, "never un-deleted");
+    assert_eq!(accounts_with(&conn, &after).await, 1);
+}
+
 /// A value the table refuses is classified as such, never as a failure that
 /// may clear.
 #[tokio::test]

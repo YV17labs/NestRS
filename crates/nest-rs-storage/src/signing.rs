@@ -270,6 +270,9 @@ fn resolve(read: &dyn Fn(&str) -> Option<String>) -> nest_rs_config::Result<Chai
                     "is not an https:// URL: the web identity token is sent to it".to_owned(),
                 );
             }
+            if let Some(Err(why)) = sts_endpoint.as_deref().map(dialed) {
+                return half(ENDPOINT_URL_STS, why);
+            }
             return Ok(Chained::WebIdentity {
                 token_file,
                 role_arn,
@@ -301,7 +304,11 @@ fn resolve(read: &dyn Fn(&str) -> Option<String>) -> nest_rs_config::Result<Chai
         set(CONTAINER_AUTHORIZATION_TOKEN_FILE),
     ) {
         (Some(full_uri), Some(token_file)) => {
-            let Some(reach) = reach_of(&full_uri) else {
+            let dialed = match dialed(&full_uri) {
+                Ok(dialed) => dialed,
+                Err(why) => return half(CONTAINER_CREDENTIALS_FULL_URI, why),
+            };
+            let Some(reach) = reach_of(&dialed) else {
                 return half(
                     CONTAINER_CREDENTIALS_FULL_URI,
                     "is neither an https:// URL nor an http:// one to loopback or to the ECS and \
@@ -360,19 +367,33 @@ fn both_or_neither(other: &str) -> String {
 /// `:port/` would extend it.
 fn is_a_path_on_the_task_address(relative: &str) -> bool {
     relative.starts_with('/')
-        && format!("http://{TASK_CREDENTIALS_ADDRESS}{relative}")
-            .parse::<http::Uri>()
-            .is_ok()
+        && dialed(&format!("http://{TASK_CREDENTIALS_ADDRESS}{relative}"))
+            .is_ok_and(|dialed| dialed.host_str() == Some(TASK_CREDENTIALS_ADDRESS))
 }
 
-/// How a fetch reaches `uri`: verified for `https://`, direct for `http://` to
-/// loopback or to the addresses ECS and EKS serve credentials on — what AWS's
-/// SDKs accept for a full URI — and `None` for anything else.
-fn reach_of(uri: &str) -> Option<Reach> {
-    let uri = uri.parse::<http::Uri>().ok()?;
-    match (uri.scheme_str(), uri.host()) {
-        (Some("https"), Some(_)) => Some(Reach::Verified),
-        (Some("http"), Some(host)) => {
+/// `uri` as object_store's HTTP client dials it: the request URI it builds
+/// from the string, said back and parsed as its reqwest service parses it —
+/// which unwraps that second parse (object_store 0.14's
+/// `client/http/connection.rs`), so an address is refused here or panics its
+/// first fetch. The refusal is the parser's own kind, which quotes nothing of
+/// the value.
+fn dialed(uri: &str) -> std::result::Result<url::Url, String> {
+    let why = |kind: &dyn std::fmt::Display| format!("is not a URL the HTTP client dials: {kind}");
+    let uri = uri.parse::<http::Uri>().map_err(|refused| why(&refused))?;
+    uri.to_string()
+        .parse::<url::Url>()
+        .map_err(|refused| why(&refused))
+}
+
+/// How a fetch reaches the address it `dialed`, read off the address as the
+/// client dials it: verified for `https://`, direct for `http://` to loopback
+/// or to the addresses ECS and EKS serve credentials on — what AWS's SDKs
+/// accept for a full URI — and `None` for anything else.
+fn reach_of(dialed: &url::Url) -> Option<Reach> {
+    let host = dialed.host_str()?;
+    match dialed.scheme() {
+        "https" => Some(Reach::Verified),
+        "http" => {
             let host = host.strip_circumfix('[', ']').unwrap_or(host);
             (nest_rs_config::__private::is_loopback(host)
                 || [TASK_CREDENTIALS_ADDRESS, "169.254.170.23", "fd00:ec2::23"].contains(&host))
@@ -1092,6 +1113,7 @@ mod tests {
             ("http://169.254.170.2/s3cr3t", true),
             ("http://169.254.170.23/s3cr3t", true),
             ("http://[fd00:ec2::23]/s3cr3t", true),
+            ("http://[FD00:EC2::23]/s3cr3t", true),
             ("http://credentials.example/s3cr3t", false),
             ("http://169.254.169.254/s3cr3t", false),
             (" http://127.0.0.1:8080/s3cr3t", false),
@@ -1196,6 +1218,61 @@ mod tests {
         let (signing, _) =
             opened(&web("https://sts.example"), Endpoint::answering(200)).expect("https");
         assert_eq!(signing, Signing::WebIdentity);
+    }
+
+    #[test]
+    fn an_address_the_http_client_cannot_dial_is_refused_naming_its_variable() {
+        let full = |uri| {
+            vec![
+                (CONTAINER_CREDENTIALS_FULL_URI, uri),
+                (CONTAINER_AUTHORIZATION_TOKEN_FILE, "/token"),
+            ]
+        };
+        let sts = |endpoint| {
+            vec![
+                (WEB_IDENTITY_TOKEN_FILE, "/token"),
+                (ROLE_ARN, "arn:role"),
+                (ENDPOINT_URL_STS, endpoint),
+            ]
+        };
+        for (named, variable) in [
+            (
+                full("http://localhost:65536/s3cr3t"),
+                CONTAINER_CREDENTIALS_FULL_URI,
+            ),
+            (
+                full("https://127.0.0.1:x/s3cr3t"),
+                CONTAINER_CREDENTIALS_FULL_URI,
+            ),
+            (
+                full("https://credentials.example:99999/s3cr3t"),
+                CONTAINER_CREDENTIALS_FULL_URI,
+            ),
+            (
+                full("http://127.0.0.1/s3cr3t "),
+                CONTAINER_CREDENTIALS_FULL_URI,
+            ),
+            (sts("https://sts.example:99999/s3cr3t"), ENDPOINT_URL_STS),
+            (sts("https://sts.example:x/s3cr3t"), ENDPOINT_URL_STS),
+            (sts("https://sts.example/s3cr3t "), ENDPOINT_URL_STS),
+            (sts("https://sts.example/s3cr3t\n"), ENDPOINT_URL_STS),
+            (sts("https://sts.example\t/s3cr3t"), ENDPOINT_URL_STS),
+        ] {
+            let endpoint = Endpoint::answering(200);
+            let refused = opened(&vars(&named), endpoint.clone())
+                .map(|(signing, _)| signing)
+                .expect_err("an address the client cannot dial");
+            assert!(matches!(refused, StorageError::Init(_)), "{refused:?}");
+            let said = nest_rs_core::error_message(&refused);
+            assert!(
+                said.contains(&format!(
+                    "invalid value for {variable}: is not a URL the HTTP client dials"
+                )),
+                "{named:?}: {said}"
+            );
+            assert!(!said.contains("s3cr3t"), "{said}");
+            assert!(endpoint.heard().is_empty());
+        }
     }
 
     #[tokio::test]

@@ -301,6 +301,40 @@ async fn a_presigned_put_lands_only_with_the_user_metadata_it_signed() {
     s.delete(&key).await.expect("delete");
 }
 
+/// What the dev container's RustFS does with user metadata a presigned `PUT`
+/// did not sign (`.claude/decisions/storage-port-by-url.md`).
+#[tokio::test]
+async fn a_presigned_put_adding_user_metadata_it_did_not_sign_is_refused() {
+    let s = storage().await;
+    let http = reqwest::Client::new();
+
+    let key = unique("added.csv");
+    let put = s
+        .presign_put(
+            &key,
+            &Put::new("text/csv").with_user_metadata([("environment", "staging")]),
+            Duration::from_secs(300),
+        )
+        .await
+        .expect("presign_put");
+
+    let added = sent(&http, &put)
+        .header("x-amz-meta-workspace-id", "added")
+        .body(b"ref,amount".to_vec())
+        .send()
+        .await
+        .expect("PUT send");
+    let status = added.status();
+    let stored = s.head(&key).await.expect("head");
+    s.delete(&key).await.expect("delete");
+
+    assert!(
+        status.is_client_error(),
+        "a header the URL did not sign is refused: {status}"
+    );
+    assert!(stored.is_none(), "nothing landed under the key: {stored:?}");
+}
+
 #[tokio::test]
 async fn put_stream_uploads_in_parts_and_keeps_the_content_type() {
     let s = storage().await;

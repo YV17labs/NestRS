@@ -31,7 +31,10 @@ lint:
 # GFM autolinks `https://nestrs.dev` as it is written, and the home, with its
 # slash or without, serves whichever major is the latest.
 # `src`, rustdoc's source view, is a crate's source as written and is not read.
-# A rustdoc page is read as rendered: each entity once, as the character it is.
+# Each file is read as rendered, a README as CommonMark decodes a link: its
+# backslash escapes, then each entity once, as the character it is (`period`
+# and `sol` are the only named ones spelling a character of the host or a
+# slash), then each percent-encoded byte, which a URL's host is read through.
 # Fails on a link to nestrs.dev outside the line Cargo.toml's version belongs to, in the READMEs and rustdoc pages at the given paths
 _site-links +paths:
     #!/usr/bin/env bash
@@ -39,8 +42,10 @@ _site-links +paths:
     link='nestrs\.dev[A-Za-z0-9/._~%#?=&+@:;,-]*'
     major=$(cargo metadata --no-deps --format-version 1 | jq -r '.packages[] | select(.name == "nest-rs") | .version | split(".")[0]')
     links=$(find {{paths}} -type d -name src -prune -o -type f \( -name '*.html' -o -name '*.md' \) -print0 | link="$link" xargs -0 -r perl -ne '
-        BEGIN { %named = (lt => "<", gt => ">", quot => "\"", apos => "\x27", amp => "&", nbsp => " ") }
-        s/&(?:#(\d+)|#[xX]([0-9A-Fa-f]+)|(lt|gt|quot|apos|amp|nbsp));/defined $1 ? chr $1 : defined $2 ? chr hex $2 : $named{$3}/ge if $ARGV =~ /\.html\z/;
+        BEGIN { %named = (lt => "<", gt => ">", quot => "\"", apos => "\x27", amp => "&", nbsp => " ", period => ".", sol => "/") }
+        s/\\([[:punct:]])/$1/g if $ARGV =~ /\.md\z/;
+        s{&(?:#(\d+)|#[xX]([0-9A-Fa-f]+)|(\w+));}{defined $1 ? chr $1 : defined $2 ? chr hex $2 : $named{$3} // $&}ge;
+        s/%([0-9A-Fa-f]{2})/chr hex $1/ge;
         print "$ARGV:$.:$1\n" while /($ENV{link})/g;
         close ARGV if eof;
     ')

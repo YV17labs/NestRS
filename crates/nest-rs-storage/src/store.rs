@@ -87,6 +87,8 @@ pub(crate) struct Store {
     prefix: Path,
     /// The URL's scheme, naming the backend.
     pub(crate) backend: &'static str,
+    /// What signs its requests, on a backend that signs.
+    pub(crate) signing: Option<Signing>,
     /// The URL, as [`endpoint_shown`] shows it.
     pub(crate) url: String,
     /// The store as every sentence names it: the URL, and an S3 endpoint.
@@ -97,18 +99,41 @@ impl Store {
     /// Open the store `config` names, refusing what the boot refuses, and prove
     /// an `s3://` one answers within the operation budget.
     pub(crate) async fn open(config: &StorageConfig) -> Result<Self> {
-        let store = Self::built(config)?;
-        tracing::info!(
-            target: crate::TARGET,
-            store = %store.shown,
-            backend = store.backend,
-            "opening the object store",
-        );
-        if let Some(probe) = &store.probe {
+        Self::built(config)?.proven(config).await
+    }
+
+    /// This store, once its opening is said and an `s3://` one proved to
+    /// answer within `config`'s operation budget.
+    pub(crate) async fn proven(self, config: &StorageConfig) -> Result<Self> {
+        self.opening();
+        if let Some(probe) = &self.probe {
             config.warn_when_open();
-            proved(probe, config.operation_timeout, &store.shown).await?;
+            proved(probe, config.operation_timeout, &self.shown).await?;
         }
-        Ok(store)
+        Ok(self)
+    }
+
+    /// The line saying the store opens and what signs its requests: at `warn`
+    /// for an instance's role, which any process on the instance holds.
+    fn opening(&self) {
+        let signing = self.signing.map(Signing::as_str);
+        if self.signing == Some(Signing::InstanceMetadata) {
+            tracing::warn!(
+                target: crate::TARGET,
+                store = %self.shown,
+                backend = self.backend,
+                signing,
+                "opening the object store",
+            );
+        } else {
+            tracing::info!(
+                target: crate::TARGET,
+                store = %self.shown,
+                backend = self.backend,
+                signing,
+                "opening the object store",
+            );
+        }
     }
 
     /// The store `config` names, built and not yet proved.
@@ -133,13 +158,14 @@ impl Store {
             .backend()
             .map_err(|refused| StorageError::Init(Box::new(refused)))?;
         let url = endpoint_shown(&config.url);
-        let (objects, signer, probe, prefix, shown) = match &backend {
+        let (objects, signer, probe, prefix, shown, signing) = match &backend {
             Backend::Memory { prefix } => (
                 confined(InMemory::new(), prefix),
                 None,
                 None,
                 prefix,
                 url.clone(),
+                None,
             ),
             Backend::S3 { bucket, prefix } => {
                 let retries = retries_within(config.operation_timeout);
@@ -163,6 +189,7 @@ impl Store {
                     Some(probe),
                     prefix,
                     shown,
+                    Some(signing),
                 )
             }
         };
@@ -172,6 +199,7 @@ impl Store {
             probe,
             prefix: prefix.clone(),
             backend: backend.scheme(),
+            signing,
             url,
             shown,
         })
@@ -216,6 +244,7 @@ impl Store {
             probe: None,
             prefix: Path::default(),
             backend: "memory",
+            signing: None,
             url: "memory:///".to_owned(),
             shown: "memory:///".to_owned(),
         }
@@ -996,10 +1025,51 @@ mod tests {
                 ..StorageConfig::default()
             })
             .expect("the task's role signs");
-            assert_eq!(
-                store.probe.as_ref().map(|probe| probe.signing),
-                Some(Signing::EcsTask)
-            );
+            assert_eq!(store.signing, Some(Signing::EcsTask));
+            Ok(())
+        });
+    }
+
+    #[test]
+    #[expect(
+        clippy::result_large_err,
+        reason = "figment::Jail fixes the closure's error type"
+    )]
+    fn the_opening_line_names_what_signs() {
+        let chain = StorageConfig {
+            url: "s3://bucket".into(),
+            credentials: crate::StorageCredentials::Chain,
+            ..StorageConfig::default()
+        };
+        let memory = StorageConfig {
+            url: "memory:///".into(),
+            ..StorageConfig::default()
+        };
+        let env_pair = [
+            ("AWS_ACCESS_KEY_ID", "AKIACHAIN"),
+            ("AWS_SECRET_ACCESS_KEY", "chain-secret"),
+        ];
+        let stat = reaching("https://127.0.0.1:9", "s3://bucket", ClientTls::default());
+        figment::Jail::expect_with(|jail| {
+            jail.set_env(nest_rs_config::Environment::var_name(), "test");
+            for (config, named, level, signing) in [
+                (&stat, &[][..], "info", Some("static")),
+                (&memory, &[][..], "info", None),
+                (&chain, &env_pair[..], "info", Some("env")),
+                (&chain, &[][..], "warn", Some("instance_metadata")),
+            ] {
+                let logs = nest_rs_testing::LogCapture::install();
+                Store::reading(
+                    config,
+                    ReqwestConnector::default(),
+                    &crate::testing::vars(named),
+                )
+                .expect("the store builds")
+                .opening();
+                let line = logs.expect_one(crate::TARGET, "opening the object store");
+                assert_eq!(line.level, level, "{signing:?}");
+                assert_eq!(line.field("signing").as_deref(), signing);
+            }
             Ok(())
         });
     }
@@ -1128,6 +1198,7 @@ mod tests {
         );
         for (warn, (document, code)) in warned.iter().zip(forbidden_answers()) {
             assert_eq!(warn.level, "warn");
+            assert_eq!(warn.field("signing").as_deref(), Some("static"));
             let credentials = warn.field("credentials").unwrap_or_default();
             assert!(
                 credentials.contains(&nest_rs_config::var_name("storage", "ACCESS_KEY")),
@@ -1470,6 +1541,7 @@ mod tests {
         }
         for warn in logs.find(crate::TARGET, REFUSED_TO_LIST) {
             assert_eq!(warn.level, "warn");
+            assert_eq!(warn.field("signing").as_deref(), Some("static"));
             let credentials = warn.field("credentials").unwrap_or_default();
             assert!(
                 credentials.contains(&nest_rs_config::var_name("storage", "ACCESS_KEY"))

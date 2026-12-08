@@ -175,6 +175,30 @@ async fn a_pool_with_no_statement_bound_is_held_to_the_default_it_is_awaited_for
     );
 }
 
+/// A proof Postgres answers with an error refuses the boot as unread: never
+/// booting, and never told to run the migration.
+#[tokio::test]
+async fn a_proof_answered_with_an_error_refuses_the_boot_as_unread() {
+    let Err(refused) = App::builder()
+        .provide(DatabaseConnection::default())
+        .provide(SeaOrmConfig::default())
+        .module::<SeaOrmScheduleModule>()
+        .build()
+        .await
+    else {
+        panic!("a proof answered with an error must not boot");
+    };
+    let refused = format!("{refused:#}");
+    assert!(
+        refused.contains(
+            "could not read the schedule's claims table `nestrs_schedule_claims` and its role's \
+             privileges"
+        ),
+        "{refused}"
+    );
+    assert!(!refused.contains("is missing"), "{refused}");
+}
+
 /// A guard's strategy, reaching the pool by injection.
 #[injectable]
 struct PoolLookup {

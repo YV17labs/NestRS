@@ -549,6 +549,21 @@ mod tests {
         );
     }
 
+    /// A proof Postgres answered with an error, or a row it cannot read, names
+    /// the table it asked for and keeps the cause in its chain.
+    #[test]
+    fn a_proof_postgres_could_not_read_names_the_table() {
+        let unread = ClaimsTableError::Unread(RepoError::from(DbErr::Conn(RuntimeErr::Internal(
+            "Disconnected".to_owned(),
+        ))));
+        assert_eq!(
+            unread.to_string(),
+            "could not read the schedule's claims table `nestrs_schedule_claims` and its \
+             role's privileges"
+        );
+        assert!(std::error::Error::source(&unread).is_some());
+    }
+
     /// A missing table names the migration creating it.
     #[test]
     fn a_missing_table_names_the_migration() {

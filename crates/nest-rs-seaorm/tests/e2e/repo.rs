@@ -16,7 +16,7 @@ use nest_rs_authz::{Ability, AbilityBuilder, Action};
 use nest_rs_database::__private::with_request_executor;
 use nest_rs_database::{ExecutorScope, TransactionPolicy, UnitOfWork, UnitSpec, run_unit};
 use nest_rs_seaorm::__private::SeaOrmExecutor;
-use nest_rs_seaorm::{Insertion, Repo, RepoError, SeaOrmConfig, SeaOrmUnitOfWork};
+use nest_rs_seaorm::{Insertion, Repo, RepoError, SeaOrmConfig, SeaOrmUnitOfWork, Upsertion};
 use sea_orm::prelude::Uuid;
 use sea_orm::{
     ActiveModelTrait, ColumnTrait, DatabaseConnection, DbErr, EntityTrait, IntoActiveModel,
@@ -641,7 +641,12 @@ async fn an_instance_check_on_manage_answers_per_row_in_sql() {
 }
 
 mod balance {
+    use std::sync::Mutex;
+
     use sea_orm::entity::prelude::*;
+
+    /// The `insert` flag each `after_save` was handed, in order.
+    pub(super) static SAVED: Mutex<Vec<bool>> = Mutex::new(Vec::new());
 
     #[derive(Clone, Debug, PartialEq, DeriveEntityModel)]
     #[sea_orm(table_name = "repo_probe_balances")]
@@ -656,7 +661,20 @@ mod balance {
     #[derive(Copy, Clone, Debug, EnumIter, DeriveRelation)]
     pub(super) enum Relation {}
 
-    impl ActiveModelBehavior for ActiveModel {}
+    #[async_trait::async_trait]
+    impl ActiveModelBehavior for ActiveModel {
+        async fn after_save<C: ConnectionTrait>(
+            model: Model,
+            _: &C,
+            insert: bool,
+        ) -> Result<Model, DbErr> {
+            SAVED
+                .lock()
+                .expect("no test panicked holding it")
+                .push(insert);
+            Ok(model)
+        }
+    }
 }
 
 /// A projection keyed by a natural key, its amount refused below zero.
@@ -681,7 +699,7 @@ fn balance(account: &str, amount: i64) -> balance::ActiveModel {
         id: Set(Uuid::now_v7()),
         account: Set(account.to_owned()),
         amount: Set(amount),
-        note: Set(None),
+        ..Default::default()
     }
 }
 
@@ -693,19 +711,22 @@ async fn balance_of(conn: &DatabaseConnection, account: &str) -> Vec<balance::Mo
         .expect("the probe rows are read")
 }
 
-/// A key no row holds inserts; the same key written again overwrites the row it
-/// met, keeping its primary key, and the writes beside it commit with the unit.
+/// A key no row holds inserts; the same key written again updates the row it
+/// met, keeping its primary key and every column the second write left unset, and
+/// the writes beside it commit with the unit. Each answer says which it was, and so
+/// does the flag `after_save` is handed.
 #[tokio::test]
 async fn an_upsert_inserts_then_overwrites_the_row_holding_its_key() {
     let conn = balances().await;
     let account = address("upsert");
 
     let (first, second) = in_a_unit(&conn, async {
-        let first = Repo::<balance::Entity>::upsert_unscoped(
-            balance(&account, 100),
-            [balance::Column::Account],
-        )
-        .await?;
+        let noted = balance::ActiveModel {
+            note: Set(Some("kept".to_owned())),
+            ..balance(&account, 100)
+        };
+        let first =
+            Repo::<balance::Entity>::upsert_unscoped(noted, [balance::Column::Account]).await?;
         let second = Repo::<balance::Entity>::upsert_unscoped(
             balance(&account, 250),
             [balance::Column::Account],
@@ -716,13 +737,27 @@ async fn an_upsert_inserts_then_overwrites_the_row_holding_its_key() {
     .await
     .expect("the unit commits: no statement in it failed");
 
-    assert_eq!(first.amount, 100);
+    let Upsertion::New(first) = first else {
+        panic!("no row held the key: {first:?}");
+    };
+    let Upsertion::Updated(second) = second else {
+        panic!("the first row held the key: {second:?}");
+    };
     assert_eq!(
         second.id, first.id,
         "a conflicting row keeps its primary key"
     );
     assert_eq!(second.amount, 250);
+    assert_eq!(
+        second.note.as_deref(),
+        Some("kept"),
+        "a column the second write left unset stands"
+    );
     assert_eq!(balance_of(&conn, &account).await, vec![second]);
+    assert_eq!(
+        *balance::SAVED.lock().expect("no test panicked holding it"),
+        [true, false]
+    );
 }
 
 /// A value the table refuses is classified as such, never as a failure that

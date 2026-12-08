@@ -4,11 +4,14 @@ use std::marker::PhantomData;
 use nest_rs_authz::__private::visitors_read_unnamed;
 use nest_rs_authz::{Action, Predicate, current_ability};
 use nest_rs_database::{ExecutorScope, atomic, current_executor_scope};
-use sea_orm::sea_query::{Condition, Expr, ExprTrait, FromValueTuple, OnConflict};
+use sea_orm::sea_query::{
+    Alias, Condition, Expr, ExprTrait, FromValueTuple, InsertStatement, OnConflict, Query,
+};
 use sea_orm::{
-    ActiveModelBehavior, ActiveModelTrait, ActiveValue, ColumnTrait, DbErr, Delete, DeleteResult,
-    EntityName, EntityTrait, IdenStatic, Insert, IntoActiveModel, Iterable, ModelTrait,
-    PrimaryKeyToColumn, PrimaryKeyTrait, QueryFilter, QueryTrait, Select, Update, Value,
+    ActiveModelBehavior, ActiveModelTrait, ActiveValue, ColumnTrait, ConnectionTrait, DbBackend,
+    DbErr, Delete, DeleteResult, EntityName, EntityTrait, FromQueryResult, IdenStatic, Insert,
+    IntoActiveModel, Iterable, ModelTrait, PrimaryKeyToColumn, PrimaryKeyTrait, QueryFilter,
+    QueryTrait, Select, Update, Value,
 };
 
 use crate::column_default::fill_column_defaults;
@@ -18,6 +21,7 @@ use crate::executor::{SeaOrmExecutor, current_executor};
 use crate::insertion::Insertion;
 use crate::select::RepoSelect;
 use crate::soft_delete::{live_condition_of, tombstone_column};
+use crate::upsertion::Upsertion;
 
 /// Row-level filter for `action` on `E`: the ambient ability's condition, and,
 /// for every action but [`Create`](Action::Create) and
@@ -442,7 +446,8 @@ impl<E: EntityTrait> Repo<E> {
     /// holds the row's values of the unique `key` — that row overwritten with
     /// every column `active` sets but `key` and the primary key, in one
     /// statement: `INSERT … ON CONFLICT (key) DO UPDATE SET … RETURNING`. The
-    /// row as it stands after the statement is returned, inserted or updated.
+    /// row as it stands after the statement is returned, as an [`Upsertion`]
+    /// saying whether it was inserted or updated, which `after_save` is told too.
     ///
     /// Bar: [`insert_unscoped`](Self::insert_unscoped)'s — principal-less system
     /// work — where the row is a projection keyed by a natural key that a
@@ -457,17 +462,36 @@ impl<E: EntityTrait> Repo<E> {
     pub async fn upsert_unscoped<const N: usize>(
         active: E::ActiveModel,
         key: [E::Column; N],
-    ) -> Result<E::Model, RepoError>
+    ) -> Result<Upsertion<E::Model>, RepoError>
     where
         E::ActiveModel: ActiveModelBehavior + Send,
         E::Model: IntoActiveModel<E::ActiveModel>,
     {
         const { assert!(N > 0, "an upsert names the unique key it may meet") };
         let conn = Self::conn()?;
-        let (_, insert) = upsert_of::<E, N>(active, key, &conn).await?;
-        let model = insert.exec_with_returning(&conn).await?;
-        tracing::trace!(target: crate::target::ORM, entity = E::default().table_name(), "upsert unscoped");
-        Ok(E::ActiveModel::after_save(model, &conn, true).await?)
+        let (active, insert) = upsert_of::<E, N>(active, key, &conn).await?;
+        let statement = telling_new_from_updated::<E>(insert, conn.get_database_backend());
+        let (model, inserted) = match conn.query_one(&statement).await? {
+            Some(row) => (
+                E::Model::from_query_result(&row, "")?,
+                row.try_get_by_index::<bool>(E::Column::iter().count())?,
+            ),
+            None => {
+                let model = atomic(async move {
+                    let conn = Self::conn()?;
+                    Ok::<_, RepoError>(E::insert(active).exec_with_returning(&conn).await?)
+                })
+                .await?;
+                (model, true)
+            }
+        };
+        tracing::trace!(target: crate::target::ORM, entity = E::default().table_name(), inserted, "upsert unscoped");
+        let model = E::ActiveModel::after_save(model, &conn, inserted).await?;
+        Ok(if inserted {
+            Upsertion::New(model)
+        } else {
+            Upsertion::Updated(model)
+        })
     }
 
     /// Set `patch`'s columns on every row matching `condition` that the caller
@@ -697,6 +721,27 @@ fn overwriting_conflicts_on<E: EntityTrait>(
         on_conflict.target_and_where(Expr::col(tombstone).is_null());
     }
     E::insert(active).on_conflict(on_conflict)
+}
+
+/// `insert` returning every column of `E`, then whether it inserted.
+fn telling_new_from_updated<E: EntityTrait>(
+    insert: Insert<E::ActiveModel>,
+    backend: DbBackend,
+) -> InsertStatement {
+    // PostgreSQL 18's `RETURNING old` is null for an inserted row; sea-query's
+    // RETURNING takes no alias, so the flag is read by position, after the columns.
+    let inserted = E::PrimaryKey::iter().fold(Condition::all(), |all, pk| {
+        all.add(Expr::col((Alias::new("old"), pk.into_column())).is_null())
+    });
+    let mut statement = insert.into_query();
+    statement.returning(
+        Query::returning().exprs(
+            E::Column::iter()
+                .map(|c| c.select_as(c.into_returning_expr(backend)))
+                .chain(std::iter::once(Expr::from(inserted))),
+        ),
+    );
+    statement
 }
 
 /// `active`'s insert, its hooks run around it as sea-orm's `insert` runs them, refused
@@ -1264,6 +1309,27 @@ mod tests {
         assert!(
             plain.ends_with(r#"ON CONFLICT ("org_id", "name") DO NOTHING"#),
             "{plain}"
+        );
+    }
+
+    /// Every column comes back, then whether the statement inserted: no row stood
+    /// before it under the key it wrote.
+    #[test]
+    fn an_upsert_asks_its_statement_whether_it_inserted() {
+        let insert = overwriting_conflicts_on::<widget::Entity>(
+            widget::ActiveModel {
+                id: Set(7),
+                org_id: Set(1),
+                name: Set("ada".to_owned()),
+            },
+            [widget::Column::OrgId, widget::Column::Name],
+            Vec::new(),
+        );
+        let sql = telling_new_from_updated::<widget::Entity>(insert, DbBackend::Postgres)
+            .to_string(sea_orm::sea_query::PostgresQueryBuilder);
+        assert!(
+            sql.ends_with(r#"RETURNING "id", "org_id", "name", "old"."id" IS NULL"#),
+            "{sql}"
         );
     }
 

@@ -85,6 +85,7 @@ mod timestamps;
 mod turn;
 mod unique_key;
 mod unit;
+mod upsertion;
 mod wire_date_time;
 mod wire_id;
 
@@ -114,6 +115,7 @@ pub use slug::resolve_unique_slug;
 pub use soft_delete::{SoftDeletable, live_condition};
 pub use time::now;
 pub use unit::SeaOrmUnitOfWork;
+pub use upsertion::Upsertion;
 
 #[doc(hidden)]
 pub mod __private {

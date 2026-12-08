@@ -41,9 +41,9 @@ _site-links +paths:
     set -euo pipefail
     link='((?i:(?<=://)nestrs\.dev|nestrs\.dev(?=/|[?#][A-Za-z0-9])))((?:[A-Za-z0-9/._~%#?=&+@:;,-]*[A-Za-z0-9/_~%#=&+@-])?)'
     major=$(cargo metadata --no-deps --format-version 1 | jq -r '.packages[] | select(.name == "nest-rs") | .version | split(".")[0]')
-    # `file:line:link` per link: every line of every *.md and *.html at or under the paths, a `src` folder pruned.
+    # `file:line:link` per link: every line of every *.md and *.html at or under the paths, a symbolic link followed, a `src` folder pruned.
     read_links() {
-        find "$@" -type d -name src -prune -o -type f \( -name '*.html' -o -name '*.md' \) -print0 | link="$link" xargs -0 -r perl -ne '
+        find -L "$@" -type d -name src -prune -o -type f \( -name '*.html' -o -name '*.md' \) -print0 | link="$link" xargs -0 -r perl -ne '
             BEGIN { %named = (lt => "<", gt => ">", quot => "\"", apos => "\x27", amp => "&", nbsp => " ") }
             s/&(?:#(\d+)|#[xX]([0-9A-Fa-f]+)|(lt|gt|quot|apos|amp|nbsp));/defined $1 ? chr $1 : defined $2 ? chr hex $2 : $named{$3}/ge if $ARGV =~ /\.html\z/;
             print "$ARGV:$.:\L$1\E$2\n" while /$ENV{link}/g;
@@ -57,10 +57,12 @@ _site-links +paths:
     printf '%s\n' '<a href="https://nestrs&#46;dev/a/">a</a>' 'nestrs.dev&#x2F;b/' 'nestrs.dev/&lt;major&gt;' 'nestrs.dev/x?a=1&amp;amp;b' > "$control/doc/page.html"
     printf '%s\n' 'nestrs.dev/c/' > "$control/doc/src/page.html"
     printf '%s\n' 'nestrs.dev/d/' > "$control/doc/page.js"
+    printf '%s\n' 'nestrs.dev/g/' > "$control/doc/shared.txt"
+    ln -s shared.txt "$control/doc/linked.md"
     printf '%s\n' 'https://nestrs.dev/e/.' '[home](https://nestrs.dev) [slash](https://nestrs.dev/)' 'its path on nestrs.dev, not on nestrs.dev. Is it nestrs.dev? No.' 'nestrs.dev#x and nestrs.dev?y' '[NestRS](https://NestRS.dev) and NESTRS.DEV/F/, not on NestRS.dev.' > "$control/README.md"
     seen=$(cd "$control" && read_links . | LC_ALL=C sort)
-    expected=$'./README.md:1:nestrs.dev/e/\n./README.md:2:nestrs.dev\n./README.md:2:nestrs.dev/\n./README.md:4:nestrs.dev#x\n./README.md:4:nestrs.dev?y\n./README.md:5:nestrs.dev\n./README.md:5:nestrs.dev/F/\n./doc/page.html:1:nestrs.dev/a/\n./doc/page.html:2:nestrs.dev/b/\n./doc/page.html:3:nestrs.dev/\n./doc/page.html:4:nestrs.dev/x?a=1&amp;b'
-    [ "$seen" = "$expected" ] || { echo "$seen"; echo "the scan no longer reads its control: every line of an *.md or *.html file outside src, a page's entities decoded once and before the match, a link read as the host after :// or before a URL's next part, its host in any case and printed in lowercase"; exit 1; }
+    expected=$'./README.md:1:nestrs.dev/e/\n./README.md:2:nestrs.dev\n./README.md:2:nestrs.dev/\n./README.md:4:nestrs.dev#x\n./README.md:4:nestrs.dev?y\n./README.md:5:nestrs.dev\n./README.md:5:nestrs.dev/F/\n./doc/linked.md:1:nestrs.dev/g/\n./doc/page.html:1:nestrs.dev/a/\n./doc/page.html:2:nestrs.dev/b/\n./doc/page.html:3:nestrs.dev/\n./doc/page.html:4:nestrs.dev/x?a=1&amp;b'
+    [ "$seen" = "$expected" ] || { echo "$seen"; echo "the scan no longer reads its control: every line of an *.md or *.html file outside src, a symbolic link followed, a page's entities decoded once and before the match, a link read as the host after :// or before a URL's next part, its host in any case and printed in lowercase"; exit 1; }
     if read_links "$control/absent" > /dev/null 2>&1; then echo "the scan read a path that does not exist as one holding no link"; exit 1; fi
     links=$(read_links {{paths}}) || { echo "the scan could not read every path it was given: a link there was never judged"; exit 1; }
     stray=$(grep -vE ":nestrs\.dev/${major}\.x/" <<< "$links" || true)

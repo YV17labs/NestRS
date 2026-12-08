@@ -479,13 +479,20 @@ mod tests {
             "no page is held under `cli`, the slug the footer links"
         );
         let footer = after_help();
-        assert!(
-            footer.contains(&format!("Documentation: {link}\n")),
-            "{footer}"
+        assert_eq!(
+            footer,
+            format!(
+                "Documentation: {link}\nRepository:    {}",
+                env!("CARGO_PKG_REPOSITORY")
+            )
         );
-        assert!(footer.contains(env!("CARGO_PKG_REPOSITORY")), "{footer}");
-        let help = Cli::command().render_long_help().to_string();
-        assert!(help.contains(&link), "{help}");
+        let mut cli = Cli::command();
+        for help in [
+            cli.render_help().to_string(),
+            cli.render_long_help().to_string(),
+        ] {
+            assert!(help.trim_end().ends_with(&footer), "{help}");
+        }
     }
 
     /// The site's bare routes serve whichever major is the latest: no command's

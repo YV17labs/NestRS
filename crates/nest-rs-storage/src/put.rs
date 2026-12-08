@@ -190,6 +190,14 @@ mod tests {
     }
 
     #[test]
+    fn user_metadata_given_twice_keeps_the_second_alone() {
+        let put = Put::new("text/csv")
+            .with_user_metadata([("a", "1")])
+            .with_user_metadata([("b", "2")]);
+        assert_eq!(put.user_metadata, [("b".to_owned(), "2".to_owned())]);
+    }
+
+    #[test]
     fn what_no_header_carries_is_refused_naming_the_argument_never_the_value() {
         let mut cases: Vec<(Put, &str, &str)> = [
             "",

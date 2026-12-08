@@ -22,18 +22,10 @@ use nest_rs_seaorm::{SeaOrmConfig, SeaOrmScheduleModule};
 use nest_rs_testing::{
     CapturedEvent, EphemeralDatabase, HeadlessApp, LogCapture, TestAppBuilder, TransportHandle,
 };
-use sea_orm::sqlx::postgres::PgConnectOptions;
 use sea_orm::{ConnectionTrait, DatabaseConnection, DbBackend, Statement};
-use tokio::io::{AsyncRead, AsyncReadExt as _, AsyncWrite, AsyncWriteExt as _};
-use tokio::net::TcpListener;
-use tokio::sync::watch;
 
-use super::ClaimsMigrator;
+use super::{ClaimsMigrator, PostgresDouble, Relay, WITHIN, pool_pinged_never};
 use crate::harness::NoMigrations;
-
-/// How long a live scheduler is given to reach what a test waits for. Periods
-/// here are a quarter of a second, so this is a regression's bound, not a pace.
-const WITHIN: Duration = Duration::from_secs(20);
 
 /// The sentence a replica files for an occurrence whose claim shutdown cut.
 const SKIPPED_AT_SHUTDOWN: &str =
@@ -564,117 +556,6 @@ async fn a_pool_budget_at_the_schedulers_net_fails_the_boot() {
 
 // --- an outage and a lost answer ------------------------------------------------
 
-/// What a double in front of Postgres does with what it relays.
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum Relay {
-    /// Every byte, both ways, as it comes.
-    Through,
-    /// Nothing: every connection is cut and every new one refused — Postgres gone.
-    Severed,
-    /// What the pool sends reaches Postgres, which runs it; what Postgres
-    /// answers is held until the relay goes through again, in order — a
-    /// statement that ran while its answer was lost to its caller.
-    Holding,
-}
-
-/// A double between a replica's pool and the suite's Postgres, relaying what
-/// [`Relay`] says. It ends TLS on both sides — the test authority's
-/// certificate to the pool, the system's trust to Postgres — so what it cuts or
-/// holds back is the protocol's bytes.
-struct PostgresDouble {
-    address: std::net::SocketAddr,
-    authority: tempfile::NamedTempFile,
-    relay: watch::Sender<Relay>,
-}
-
-impl PostgresDouble {
-    async fn start(database: &EphemeralDatabase) -> Self {
-        let authority = nest_rs_testing::TestAuthority::new();
-        let root = tempfile::NamedTempFile::new().expect("a file for the authority");
-        std::fs::write(root.path(), authority.pem()).expect("the authority's certificate");
-        let acceptor = authority.server(&["127.0.0.1", "localhost"]).acceptor(None);
-        let listener = TcpListener::bind("127.0.0.1:0").await.expect("a free port");
-        let address = listener.local_addr().expect("its address");
-        let server: PgConnectOptions = database.url().parse().expect("the suite's Postgres URL");
-        let postgres = nest_rs_testing::Upstream::postgres(server.get_host(), server.get_port());
-        let relay = watch::channel(Relay::Through).0;
-        let watching = relay.subscribe();
-        tokio::spawn(async move {
-            while let Ok((client, _)) = listener.accept().await {
-                if *watching.borrow() == Relay::Severed {
-                    drop(client);
-                    continue;
-                }
-                let (acceptor, postgres, watching) =
-                    (acceptor.clone(), postgres.clone(), watching.clone());
-                tokio::spawn(async move {
-                    let Some((client, server)) = postgres.bridge(client, &acceptor).await else {
-                        return;
-                    };
-                    relaying(client, server, watching).await;
-                });
-            }
-        });
-        Self {
-            address,
-            authority: root,
-            relay,
-        }
-    }
-
-    /// `database`'s URL, at the double's address, verifying its certificate.
-    fn url(&self, database: &EphemeralDatabase) -> String {
-        let base = nest_rs_testing::url_at(database.url(), self.address);
-        let separator = if base.contains('?') { '&' } else { '?' };
-        format!(
-            "{base}{separator}sslmode=verify-full&sslrootcert={}",
-            self.authority.path().display()
-        )
-    }
-
-    fn set(&self, relay: Relay) {
-        self.relay.send_replace(relay);
-    }
-}
-
-async fn relaying<C, S>(client: C, server: S, relay: watch::Receiver<Relay>)
-where
-    C: AsyncRead + AsyncWrite + Unpin,
-    S: AsyncRead + AsyncWrite + Unpin,
-{
-    let (mut asked, mut answering) = tokio::io::split(client);
-    let (mut answered, mut asking) = tokio::io::split(server);
-    let asks = async {
-        let mut bytes = [0_u8; 8192];
-        while let Ok(read @ 1..) = asked.read(&mut bytes).await {
-            if asking.write_all(&bytes[..read]).await.is_err() || asking.flush().await.is_err() {
-                return;
-            }
-        }
-    };
-    let mut released = relay.clone();
-    let answers = async {
-        let mut bytes = [0_u8; 8192];
-        while let Ok(read @ 1..) = answered.read(&mut bytes).await {
-            if released
-                .wait_for(|relay| *relay == Relay::Through)
-                .await
-                .is_err()
-                || answering.write_all(&bytes[..read]).await.is_err()
-                || answering.flush().await.is_err()
-            {
-                return;
-            }
-        }
-    };
-    let mut cut = relay;
-    tokio::select! {
-        () = asks => {}
-        () = answers => {}
-        _ = cut.wait_for(|relay| *relay == Relay::Severed) => {}
-    }
-}
-
 /// A replica of `M` whose pool reaches `database` through `double`, waiting a
 /// second at most for a connection and Postgres a second for a statement — so a
 /// claim Postgres cannot answer is skipped within two.
@@ -705,24 +586,6 @@ async fn replica_pinged_never<M: nest_rs_core::Module + 'static>(
 ) -> TransportHandle {
     let pool = pool_pinged_never(double, database).await;
     replica(HeadlessApp::builder().provide(pool).module::<M>()).await
-}
-
-/// A pool of one connection reaching `database` through `double`, lent without
-/// a ping first, waiting a second at most for the connection and Postgres a
-/// second for a statement.
-async fn pool_pinged_never(
-    double: &PostgresDouble,
-    database: &EphemeralDatabase,
-) -> DatabaseConnection {
-    let mut options = crate::harness::options(double.url(database));
-    options
-        .max_connections(1)
-        .test_before_acquire(false)
-        .connect_timeout(Duration::from_secs(1))
-        .statement_timeout(Duration::from_secs(1));
-    sea_orm::Database::connect(options)
-        .await
-        .expect("the pool opens through the double")
 }
 
 /// The skips `host` filed for a claim its lock could not answer.

@@ -6,15 +6,20 @@
 //! framework table, on the pool and never in a caller's transaction, so a
 //! claim commits whatever the unit around the caller does.
 
+use std::sync::Arc;
 use std::time::Duration;
 
 use async_trait::async_trait;
 use nest_rs_schedule::{Occurrence, OccurrenceClaim, OccurrenceLock, OccurrenceLockError};
+use sea_orm::sqlx::postgres::PgArguments;
+use sea_orm::sqlx::query::Query;
+use sea_orm::sqlx::{self, Postgres};
 use sea_orm::{
-    ConnectionTrait, DatabaseConnection, DbBackend, DbErr, QueryResult, Statement, Value,
+    ConnAcquireErr, DatabaseConnection, DatabaseConnectionType, DbErr, QueryResult, RuntimeErr,
 };
 
 use crate::config::{DEFAULT_CONNECT_TIMEOUT, DEFAULT_STATEMENT_TIMEOUT};
+use crate::statements::Statements;
 use crate::{RepoError, SeaOrmConfig};
 
 /// The table every claim is a row of, keyed by the port's token verbatim.
@@ -107,6 +112,9 @@ const CLAIM: &str = "WITH pruned AS ( \
 const CLAIMED: &str = "SELECT EXISTS ( \
      SELECT 1 FROM nestrs_schedule_claims WHERE token = $1 AND expires_at > now()) AS held";
 
+/// A statement of the lock's: its text a constant, its values bound.
+type Asked = Query<'static, Postgres, PgArguments>;
+
 /// The longest hold sent to Postgres: enough to reach the last instant RFC 3339
 /// writes from the Unix epoch, and short enough that `now()` plus it is a
 /// `timestamptz` and the interval it becomes fits Postgres's microseconds.
@@ -172,16 +180,54 @@ impl SeaOrmOccurrenceLock {
         )
     }
 
-    /// `statement`'s answer, or `None` once the lock's wait is past.
-    async fn answered(&self, statement: Statement) -> Option<Result<Option<QueryResult>, DbErr>> {
-        tokio::time::timeout(self.answer_within, self.db.query_one_raw(statement))
+    /// `sql`'s answer, its values bound by `bound`, or `None` once the lock's
+    /// wait is past. The connection given up on is closed, never handed back:
+    /// sqlx asks one dropped mid-statement whether it still answers before
+    /// pooling it, with no bound (`.claude/upstream/sqlx.md`).
+    async fn answered(
+        &self,
+        sql: &'static str,
+        bound: impl FnOnce(Asked) -> Asked,
+    ) -> Option<Result<Option<QueryResult>, DbErr>> {
+        let DatabaseConnectionType::SqlxPostgresPoolConnection(_) = self.db.inner else {
+            return Some(Err(DbErr::Conn(RuntimeErr::Internal(
+                "Disconnected".to_owned(),
+            ))));
+        };
+        let given_up = tokio::time::Instant::now() + self.answer_within;
+        let asked = bound(sqlx::query(sql));
+        let pool = self.db.get_postgres_connection_pool();
+        let mut connection = match tokio::time::timeout_at(given_up, pool.acquire())
             .await
-            .ok()
+            .ok()?
+        {
+            Ok(connection) => connection,
+            Err(err) => return Some(Err(unacquired(err))),
+        };
+        let statements = Statements::of(&self.db);
+        let sent = statements.sent(sql, async {
+            asked
+                .fetch_optional(&mut *connection)
+                .await
+                .map_err(|err| DbErr::Query(RuntimeErr::SqlxError(Arc::new(err))))
+        });
+        match tokio::time::timeout_at(given_up, sent).await {
+            Ok(answer) => Some(answer.map(|row| row.map(QueryResult::from))),
+            Err(_) => {
+                connection.close_on_drop();
+                None
+            }
+        }
     }
 
-    /// `statement`'s answer, given up past the pool's budgets.
-    async fn ask(&self, statement: Statement) -> Result<Option<QueryResult>, OccurrenceLockError> {
-        self.answered(statement)
+    /// `sql`'s answer, its values bound by `bound`, given up past the pool's
+    /// budgets.
+    async fn ask(
+        &self,
+        sql: &'static str,
+        bound: impl FnOnce(Asked) -> Asked,
+    ) -> Result<Option<QueryResult>, OccurrenceLockError> {
+        self.answered(sql, bound)
             .await
             .ok_or_else(|| unanswered(self.answer_within))?
             .map_err(failed)
@@ -193,7 +239,7 @@ impl SeaOrmOccurrenceLock {
     pub(crate) async fn prove(&self) -> Result<(), ClaimsTableError> {
         let unread = |err: DbErr| ClaimsTableError::Unread(RepoError::from(err));
         let row = self
-            .answered(Statement::from_string(DbBackend::Postgres, PROOF))
+            .answered(PROOF, |proof| proof)
             .await
             .ok_or(ClaimsTableError::Unanswered {
                 within: self.answer_within,
@@ -217,41 +263,32 @@ impl SeaOrmOccurrenceLock {
             url: SeaOrmConfig::URL.var(crate::module::NAMESPACE),
         })
     }
-
-    /// The claim on `occurrence`, its values on parameters of their own.
-    fn claim_of(&self, occurrence: &Occurrence) -> Statement {
-        Statement::from_sql_and_values(
-            DbBackend::Postgres,
-            CLAIM,
-            [
-                Value::from(occurrence.token.clone()),
-                Value::from(self.holder.clone()),
-                Value::from(occurrence.run.clone()),
-                Value::from(hold_millis(occurrence.hold)),
-            ],
-        )
-    }
 }
 
 #[async_trait]
 impl OccurrenceLock for SeaOrmOccurrenceLock {
     async fn claim(&self, occurrence: &Occurrence) -> Result<OccurrenceClaim, OccurrenceLockError> {
-        match self.ask(self.claim_of(occurrence)).await? {
+        let claimed = self
+            .ask(CLAIM, |claim| {
+                claim
+                    .bind(occurrence.token.as_str())
+                    .bind(self.holder.as_str())
+                    .bind(occurrence.run.as_str())
+                    .bind(hold_millis(occurrence.hold))
+            })
+            .await?;
+        match claimed {
             Some(_) => Ok(OccurrenceClaim::Claimed),
             None => Ok(OccurrenceClaim::ClaimedElsewhere),
         }
     }
 
     async fn claimed(&self, token: &str) -> Result<bool, OccurrenceLockError> {
-        self.ask(Statement::from_sql_and_values(
-            DbBackend::Postgres,
-            CLAIMED,
-            [Value::from(token.to_owned())],
-        ))
-        .await?
-        .ok_or_else(|| OccurrenceLockError::new("the claim's `SELECT EXISTS` answered no row"))?
-        .try_get::<bool>("", "held")
-        .map_err(failed)
+        self.ask(CLAIMED, |held| held.bind(token))
+            .await?
+            .ok_or_else(|| OccurrenceLockError::new("the claim's `SELECT EXISTS` answered no row"))?
+            .try_get::<bool>("", "held")
+            .map_err(failed)
     }
 }
 
@@ -270,6 +307,16 @@ fn answer_within(db: &DatabaseConnection) -> Duration {
 /// never by a value the statement carried.
 fn failed(err: DbErr) -> OccurrenceLockError {
     OccurrenceLockError::new(RepoError::from(err))
+}
+
+/// Why the pool lent no connection, as sea-orm says it for a statement of its
+/// own.
+fn unacquired(err: sqlx::Error) -> DbErr {
+    match err {
+        sqlx::Error::PoolTimedOut => DbErr::ConnectionAcquire(ConnAcquireErr::Timeout),
+        sqlx::Error::PoolClosed => DbErr::ConnectionAcquire(ConnAcquireErr::ConnectionClosed),
+        other => DbErr::Conn(RuntimeErr::SqlxError(Arc::new(other))),
+    }
 }
 
 /// `hold` in whole milliseconds, at least one — a claim held for none lapses as
@@ -314,17 +361,18 @@ mod tests {
         SeaOrmOccurrenceLock::new(DatabaseConnection::default())
     }
 
-    /// The token, the holder, the run and the hold each ride a parameter:
-    /// nothing a job's identity holds is spliced into the statement.
-    #[test]
-    fn a_claim_carries_the_token_verbatim_on_a_parameter_of_its_own() {
-        let token = "features:AudioTasks:sweep:1789000000000";
-        let claim = lock().claim_of(&Occurrence::new(token, Duration::from_secs(90), "run-a"));
-        assert!(!claim.sql.contains(token), "{}", claim.sql);
-        let values = claim.values.expect("the claim is parameterised").0;
-        assert_eq!(values[0], Value::from(token.to_owned()));
-        assert_eq!(values[2], Value::from("run-a".to_owned()));
-        assert_eq!(values[3], Value::from(90_000_i64));
+    /// A connection holding no pool has none to claim on, so the claim fails
+    /// where sea-orm's accessor would panic.
+    #[tokio::test]
+    async fn a_connection_holding_no_pool_fails_the_claim() {
+        lock()
+            .claim(&Occurrence::new(
+                "probe:NoPool:sweep:1000",
+                Duration::from_secs(90),
+                "run-a",
+            ))
+            .await
+            .expect_err("a connection holding no pool claims nothing");
     }
 
     /// A hold is sent as whole milliseconds, never none and never past what

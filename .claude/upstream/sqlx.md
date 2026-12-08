@@ -30,3 +30,41 @@
   > `.create_time`, `.use_time`) and what an operator reads first when a pool
   > saturates. Would a `Pool::num_waiting()` and a hook (or a stats struct)
   > reporting acquire and connect durations be welcome?
+
+## A connection dropped mid-statement is pinged with no bound before it is pooled
+
+- **Seen** — 0.9.1: dropping a `PoolConnection` hands it to
+  `return_to_pool` (`sqlx-core/src/pool/connection.rs:195-211`), which pings it
+  (`:310-327`) before releasing it; Postgres's ping writes a `Sync` and reads
+  until every pending `ReadyForQuery` arrives (`sqlx-postgres/src/connection/mod.rs:94-108`,
+  `:205-213`), with no timeout. The pool's permit stays with the connection
+  meanwhile. Shown by `crates/nest-rs-seaorm/tests/e2e/schedule/lock.rs`,
+  `a_claim_whose_answer_never_comes_gives_its_connection_up_with_it`, with its
+  `close_on_drop` removed.
+- **Effect** — a statement given up at its deadline against a peer that fell
+  silent (a failover, a dropped NAT entry) keeps its permit for as long as the
+  socket stays open: on a pool of one, every later caller waits the acquire
+  timeout and fails.
+- **Our side** — `SeaOrmOccurrenceLock` acquires its own connection and marks
+  one it gave up on `close_on_drop()`, which closes it within sqlx's
+  `CLOSE_ON_DROP_TIMEOUT` and returns the permit
+  (`crates/nest-rs-seaorm/src/schedule/lock.rs`). A pool-wide `after_release`
+  hook cannot replace the ping: sqlx pings after it all the same. Every other
+  statement dropped in flight on the pool — a unit cut at its deadline, the
+  boot's catalog read (`unique_key.rs`), the health probe, the outbox relay — is
+  left to the ping.
+- **Canary** — none: the test passes with the fix upstream too.
+- **Upstream** — not filed.
+- **When fixed** — `answered` drops its connection like any other, and the
+  family above holds without change. An hour.
+- **Ticket** —
+
+  > **The release ping of a connection dropped mid-query has no timeout**
+  >
+  > When a `PoolConnection` is dropped while a query is in flight (its future
+  > cancelled by a timeout), `return_to_pool` pings it before releasing it.
+  > Against a peer that stopped answering without closing the socket, the
+  > Postgres ping waits for `ReadyForQuery` forever, and the pool's permit is
+  > held for as long: a pool of one connection lends nothing more. Could the
+  > release ping be bounded (by `acquire_timeout`, or an option of its own), or
+  > a connection dropped mid-query be closed rather than pinged?

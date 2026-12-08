@@ -1,8 +1,9 @@
 //! `SeaOrmOccurrenceLock` against Postgres, each test on a database of its own
 //! holding the lock's table: what the port's contract asks of a lock, proved
 //! where only Postgres can — one claim wins among many, a claim lapses with its
-//! hold, a lapsed claim is pruned, and a claim commits on the pool whatever the
-//! unit around its caller does.
+//! hold, a lapsed claim is pruned, a claim commits on the pool whatever the
+//! unit around its caller does, and an answer that never comes costs its claim
+//! its connection, never the pool's next claim.
 
 use std::sync::Arc;
 use std::time::Duration;
@@ -13,7 +14,7 @@ use nest_rs_seaorm::{SeaOrmDatabaseModule, SeaOrmOccurrenceLock};
 use nest_rs_testing::{EphemeralDatabase, TestApp};
 use sea_orm::{ConnectionTrait, DatabaseConnection, DbBackend, Statement};
 
-use super::ClaimsMigrator;
+use super::{ClaimsMigrator, PostgresDouble, Relay, WITHIN, pool_pinged_never};
 
 async fn claims_database() -> EphemeralDatabase {
     EphemeralDatabase::create::<ClaimsMigrator>()
@@ -356,4 +357,70 @@ async fn a_claim_commits_on_the_pool_whatever_the_unit_around_it_does() {
         "the unit's own write rolled back, the claim stayed"
     );
     app.close().await;
+}
+
+/// A claim whose answer never comes — Postgres ran it, the peer then fell
+/// silent for good — is given up within the pool's budgets, and its connection
+/// with it: the next claim gets a connection of its own rather than waiting on
+/// one the pool still asks whether it answers.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_claim_whose_answer_never_comes_gives_its_connection_up_with_it() {
+    let database = claims_database().await;
+    let double = PostgresDouble::start(&database).await;
+    let pool = pool_pinged_never(&double, &database).await;
+    let lock = SeaOrmOccurrenceLock::new(pool.clone());
+    let hold = Duration::from_secs(60);
+    assert_eq!(
+        lock.claim(&occurrence("probe:SilentProbe:sweep:1000", hold, "run"))
+            .await
+            .expect("Postgres answers through the double"),
+        OccurrenceClaim::Claimed
+    );
+    // A connection handed back is asked whether it answers before it is idle.
+    nest_rs_testing::wait_until(WITHIN, || {
+        pool.get_postgres_connection_pool().num_idle() == 1
+    })
+    .await;
+
+    double.set(Relay::Discarding);
+    let given_up = lock
+        .claim(&occurrence("probe:SilentProbe:sweep:2000", hold, "run"))
+        .await
+        .expect_err("a claim whose answer never comes is given up");
+    double.set(Relay::Through);
+    let printed = nest_rs_testing::printed(&given_up);
+    assert!(
+        printed.contains("Postgres did not answer within 2000ms"),
+        "{printed}"
+    );
+    assert_eq!(
+        lock.claim(&occurrence("probe:SilentProbe:sweep:3000", hold, "run"))
+            .await
+            .expect("the next claim gets a connection of its own"),
+        OccurrenceClaim::Claimed
+    );
+    assert!(
+        row(&database.connection(), "probe:SilentProbe:sweep:2000")
+            .await
+            .is_some(),
+        "Postgres ran the claim whose answer never came"
+    );
+}
+
+/// A claim is one statement on the wire, and recorded once as a client
+/// operation, as any statement the pool sends.
+#[tokio::test]
+async fn a_claim_is_recorded_once_as_a_client_operation() {
+    let database = claims_database().await;
+    let lock = lock_on(&database);
+    crate::statements::record_operations();
+    lock.claim(&occurrence(
+        "probe:RecordedProbe:sweep:1000",
+        Duration::from_secs(30),
+        "run",
+    ))
+    .await
+    .expect("Postgres answers");
+    let recorded = crate::statements::recorded();
+    assert_eq!(recorded.len(), 1, "{recorded:?}");
 }

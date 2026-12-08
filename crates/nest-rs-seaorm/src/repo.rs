@@ -801,7 +801,7 @@ fn no_tombstone_set_by<A: ActiveModelTrait>(active: &A) -> Result<(), DbErr> {
 
 /// `active`'s insert, overwriting on a conflict over `key` each `chosen` column, and
 /// a `timestamps` entity's `updated_at`, that it sends — `key` itself when that
-/// leaves none, so `RETURNING` still answers the row.
+/// leaves none, so `RETURNING` still answers the row — in the entity's column order.
 fn overwriting_conflicts_on<E: EntityTrait>(
     active: E::ActiveModel,
     key: impl IntoIterator<Item = E::Column> + Clone,
@@ -818,7 +818,10 @@ fn overwriting_conflicts_on<E: EntityTrait>(
         .filter(|column| active.get(*column).into_value().is_some())
         .collect();
     if overwritten.is_empty() {
-        overwritten = key.clone().into_iter().collect();
+        let key: Vec<E::Column> = key.clone().into_iter().collect();
+        overwritten = E::Column::iter()
+            .filter(|column| key.iter().any(|k| k.as_str() == column.as_str()))
+            .collect();
     }
     let mut on_conflict = OnConflict::columns(key);
     on_conflict.update_columns(overwritten);
@@ -1759,6 +1762,24 @@ mod tests {
         assert_eq!(
             conflict_clause(&sql),
             r#"("org_id", "name") DO UPDATE SET "org_id" = "excluded"."org_id", "name" = "excluded"."name""#
+        );
+    }
+
+    /// A key the row overwrites alone is set in the entity's column order, whatever
+    /// order its caller named it in; the conflict target keeps the caller's.
+    #[tokio::test]
+    async fn an_upsert_setting_its_key_alone_sets_it_in_the_entitys_column_order() {
+        let keyed = widget::ActiveModel {
+            id: Set(7),
+            org_id: Set(1),
+            name: Set("ada".to_owned()),
+        };
+        let sql =
+            upsert_sql::<widget::Entity, 2>(keyed, [widget::Column::Name, widget::Column::OrgId])
+                .await;
+        assert_eq!(
+            conflict_clause(&sql),
+            r#"("name", "org_id") DO UPDATE SET "org_id" = "excluded"."org_id", "name" = "excluded"."name""#
         );
     }
 

@@ -68,6 +68,9 @@ _site-links +paths:
             close ARGV if eof;
         '
     }
+    # What fails the scan, read off its entries: each `off` one without its verdict, and whether any is `on`.
+    off_links() { grep -P '^off\t' | cut -f2- || true; }
+    any_on() { grep -qP '^on\t'; }
     # Finding nothing reads exactly like finding nothing wrong.
     control=$(mktemp -d)
     trap 'rm -rf "$control"' EXIT
@@ -83,17 +86,21 @@ _site-links +paths:
     seen=$(cd "$control" && read_links . | LC_ALL=C sort)
     expected=$(printf '%s\n' $'off\t./README.md:1\tnestrs.dev/e/' $'off\t./README.md:2\tnestrs.dev' $'off\t./README.md:2\tnestrs.dev/' $'off\t./README.md:4\tnestrs.dev#x' $'off\t./README.md:4\tnestrs.dev?y' $'off\t./README.md:5\tnestrs.dev' $'off\t./README.md:5\tnestrs.dev/F/' $'off\t./README.md:6\tnestrs.dev/a/?to=https://nestrs.dev/b/' $'off\t./README.md:6\tnestrs.dev/b/' $'off\t./README.md:7\tnestrs.dev' $'off\t./README.md:7\tnestrs.dev/n/' $'off\t./README.md:8\tnestrs.dev' $'off\t./README.md:8\tnestrs.dev/h/' $'off\t./README.md:9\tnestrs.dev' $'off\t./doc/host.md:2\tnestrs.dev/q/' $'off\t./doc/host.md:2\tnestrs.dev:443/p/' $'off\t./doc/line.md:2\tnestrs.dev/'"${major}"$'.x/%2e%2e/cli/' $'off\t./doc/line.md:2\tnestrs.dev/'"${major}"$'.x/../cli/' $'off\t./doc/line.md:2\tnestrs.dev/'"${major}"$'.x/cli' $'off\t./doc/line.md:2\tnestrs.dev/'"${major}"$'.x/cli/' $'off\t./doc/line.md:2\tnestrs.dev/'"${major}"$'.x/cli/?q=1' $'off\t./doc/line.md:3\tnestrs.dev/'"${major}"$'.x/' $'off\t./doc/line.md:3\tnestrs.dev/'"${major}"$'.x/../cli/' $'off\t./doc/line.md:3\tnestrs.dev/'"${major}"$'.x/CLI/' $'off\t./doc/line.md:3\tnestrs.dev/?to=https://nestrs.dev/'"${major}"$'.x/' $'off\t./doc/linked.md:1\tnestrs.dev/g/' $'off\t./doc/page.html:1\tnestrs.dev/a/' $'off\t./doc/page.html:2\tnestrs.dev/b/' $'off\t./doc/page.html:3\tnestrs.dev/' $'off\t./doc/page.html:4\tnestrs.dev/x?a=1&amp;b' $'off\t./doc/page.html:5\tnestrs.dev' $'off\t./doc/page.html:6\tnestrs.dev/' $'off\t./doc/page.html:7\tnestrs.dev#k' $'off\t./doc/page.html:7\tnestrs.dev/j/' $'off\t./doc/page.html:7\tnestrs.dev?q' $'off\t./doc/page.html:8\tnestrs.dev/m/&hellip' $'on\t./doc/line.md:1\tnestrs.dev/'"${major}"$'.x/' $'on\t./doc/line.md:1\tnestrs.dev/'"${major}"$'.x/a-b/#c_d' $'on\t./doc/line.md:1\tnestrs.dev/'"${major}"$'.x/cli/' $'on\t./doc/line.md:1\tnestrs.dev/'"${major}"$'.x/cli/diagnostics/#docs' $'on\t./doc/line.md:3\tnestrs.dev/'"${major}"$'.x/')
     [ "$seen" = "$expected" ] || { echo "$seen"; echo "the scan no longer reads its control: every line of an *.md or *.html file outside src, a symbolic link followed, a file's character references and a README's backslash escapes decoded once and before the match, a link read as the host after // or before a URL's next part, the host read whole (a letter, a digit or - beside it, or a . and one, names another host), at each host a link holds, its host in any case and printed in lowercase, each link judged by its own start: on the line only as a page's route under /${major}.x/, its #fragment after it and nothing more up to the space, quote or angle bracket ending it"; exit 1; }
+    stray=$(off_links <<< "$seen")
+    [ "$stray" = "$(sed -n $'s/^off\t//p' <<< "$expected")" ] || { echo "$stray"; echo "the scan no longer reports its control's off entries, each without its verdict"; exit 1; }
+    any_on <<< "$seen" || { echo "the scan no longer finds its control's on entries"; exit 1; }
+    if any_on <<< "$(sed -n $'/^off\t/p' <<< "$expected")"; then echo "the scan read off entries alone as holding one on the line"; exit 1; fi
     if read_links "$control/absent" > /dev/null 2>&1; then echo "the scan read a path that does not exist as one holding no link"; exit 1; fi
     ln -s absent "$control/doc/unreadable.md"
     if read_links "$control" > /dev/null 2>&1; then echo "the scan read a file it cannot open as one holding no link"; exit 1; fi
     links=$(read_links {{paths}}) || { echo "the scan could not read every path it was given: a link there was never judged"; exit 1; }
-    stray=$(grep -P '^off\t' <<< "$links" | cut -f2- || true)
+    stray=$(off_links <<< "$links")
     if [ -n "$stray" ]; then
         echo "$stray"
         echo "a link to nestrs.dev outside /${major}.x/, the line Cargo.toml's version belongs to, or not written as a page's route under it (https://nestrs.dev/${major}.x/<page>/, then its #fragment and nothing more): crates.io and docs.rs keep what a release ships (a README writes the segment, a doc comment reads CARGO_PKG_VERSION_MAJOR)"
         exit 1
     fi
-    grep -qP '^on\t' <<< "$links" || { echo "no link to nestrs.dev/${major}.x/ in what was read: the scan stopped matching"; exit 1; }
+    any_on <<< "$links" || { echo "no link to nestrs.dev/${major}.x/ in what was read: the scan stopped matching"; exit 1; }
 
 # Each lockfile is read as committed: one its manifests outgrew fails rather than
 # being resolved again. An ignore is judged in the framework's tree, where it is

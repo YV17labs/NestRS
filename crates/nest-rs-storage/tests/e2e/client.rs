@@ -309,14 +309,57 @@ async fn a_presigned_put_lands_only_with_the_user_metadata_it_signed() {
     s.delete(&key).await.expect("delete");
 }
 
-/// What the dev container's RustFS does with user metadata a presigned `PUT`
-/// did not sign (`.claude/decisions/storage-port-by-url.md`).
+/// What the dev container's RustFS does with an `x-amz-*` header a presigned
+/// `PUT` did not sign (`.claude/decisions/storage-port-by-url.md`).
 #[tokio::test]
-async fn a_presigned_put_adding_user_metadata_it_did_not_sign_is_refused() {
+async fn a_presigned_put_adding_an_x_amz_header_it_did_not_sign_is_refused() {
     let s = storage().await;
     let http = reqwest::Client::new();
 
-    let key = unique("added.csv");
+    for (name, value) in [
+        ("x-amz-meta-workspace-id", "added"),
+        ("x-amz-acl", "public-read"),
+        ("x-amz-tagging", "added=1"),
+    ] {
+        let key = unique("added.csv");
+        let put = s
+            .presign_put(
+                &key,
+                &Put::new("text/csv").with_user_metadata([("environment", "staging")]),
+                Duration::from_secs(300),
+            )
+            .await
+            .expect("presign_put");
+
+        let added = sent(&http, &put)
+            .header(name, value)
+            .body(b"ref,amount".to_vec())
+            .send()
+            .await
+            .expect("PUT send");
+        let status = added.status();
+        let stored = s.head(&key).await.expect("head");
+        s.delete(&key).await.expect("delete");
+
+        assert!(
+            status.is_client_error(),
+            "{name}: a header the URL did not sign is refused: {status}"
+        );
+        assert!(
+            stored.is_none(),
+            "{name}: nothing landed under the key: {stored:?}"
+        );
+    }
+}
+
+/// What the dev container's RustFS does with a signed value its uploader pads
+/// (`.claude/decisions/storage-port-by-url.md`).
+#[tokio::test]
+async fn a_presigned_put_sent_with_a_signed_value_padded_stores_it_as_signed() {
+    let s = storage().await;
+    let http = reqwest::Client::new();
+
+    let key = unique("padded.csv");
     let put = s
         .presign_put(
             &key,
@@ -326,21 +369,69 @@ async fn a_presigned_put_adding_user_metadata_it_did_not_sign_is_refused() {
         .await
         .expect("presign_put");
 
+    let padded = http
+        .request(put.method.clone(), &put.url)
+        .header("content-type", "text/csv")
+        .header("x-amz-meta-environment", "  staging  ")
+        .body(b"ref,amount".to_vec())
+        .send()
+        .await
+        .expect("PUT send");
+    let status = padded.status();
+    let said = padded.text().await.unwrap_or_default();
+    let stored = s.head(&key).await.expect("head");
+    s.delete(&key).await.expect("delete");
+
+    assert!(status.is_success(), "{status}: {said}: {stored:?}");
+    assert_eq!(
+        stored.expect("object present").user_metadata,
+        metadata(&[("environment", "staging")])
+    );
+}
+
+/// What the dev container's RustFS does with an entity header a presigned
+/// `PUT` did not sign (`.claude/decisions/storage-port-by-url.md`).
+#[tokio::test]
+async fn the_dev_store_keeps_an_entity_header_a_presigned_put_did_not_sign() {
+    let s = storage().await;
+    let http = reqwest::Client::new();
+
+    let key = unique("disposed.csv");
+    let put = s
+        .presign_put(&key, &Put::new("text/csv"), Duration::from_secs(300))
+        .await
+        .expect("presign_put");
+
     let added = sent(&http, &put)
-        .header("x-amz-meta-workspace-id", "added")
+        .header("content-disposition", "attachment; filename=\"added.csv\"")
         .body(b"ref,amount".to_vec())
         .send()
         .await
         .expect("PUT send");
     let status = added.status();
+    let said = added.text().await.unwrap_or_default();
     let stored = s.head(&key).await.expect("head");
+    let get = s
+        .presign_get(&key, Duration::from_secs(300))
+        .await
+        .expect("presign_get");
+    let served = sent(&http, &get)
+        .send()
+        .await
+        .expect("GET send")
+        .headers()
+        .get("content-disposition")
+        .map(|value| value.as_bytes().to_vec());
     s.delete(&key).await.expect("delete");
 
-    assert!(
-        status.is_client_error(),
-        "a header the URL did not sign is refused: {status}"
+    assert!(status.is_success(), "{status}: {said}");
+    assert!(stored.is_some(), "the upload landed");
+    assert_eq!(
+        served.as_deref(),
+        Some(b"attachment; filename=\"added.csv\"".as_slice()),
+        "{:?}",
+        served.as_deref().map(String::from_utf8_lossy)
     );
-    assert!(stored.is_none(), "nothing landed under the key: {stored:?}");
 }
 
 #[tokio::test]

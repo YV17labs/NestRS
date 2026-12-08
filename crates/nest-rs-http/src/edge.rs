@@ -76,6 +76,21 @@ fn refused(overrun: Overrun, version: Version) -> Response {
     resp
 }
 
+/// `resp`, or the `500` answered in its place when its status is an interim
+/// one: hyper writes a bare `500` over such a head on HTTP/1 and sends it as
+/// written on HTTP/2, where no final response follows. Said once at `error`.
+fn final_answer(resp: Response) -> Response {
+    if !crate::site::is_interim(&resp) {
+        return resp;
+    }
+    tracing::error!(
+        target: crate::target::HTTP,
+        status = resp.status().as_u16(),
+        "a response carried an interim status; answered 500",
+    );
+    ProblemDetails::internal().into_response()
+}
+
 /// The path without its trailing slashes, or `None` when already canonical.
 /// An interior `//` stays: an empty segment mid-path is a different path.
 pub(crate) fn canonical_path(path: &str) -> Option<&str> {
@@ -321,7 +336,7 @@ impl<E: Endpoint> EdgeEndpoint<E> {
                 crate::problem::normalize_error_response(answered).await
             }
         };
-        self.finish(resp)
+        self.finish(final_answer(resp))
     }
 }
 
@@ -948,6 +963,95 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn a_response_carrying_an_interim_status_is_answered_500_and_said_once() {
+        let logs = nest_rs_testing::LogCapture::install();
+        let mut defaults = nosniff();
+        defaults.push((header::CACHE_CONTROL, HeaderValue::from_static("no-store")));
+        let ep = edge(
+            answering(StatusCode::EARLY_HINTS, Some("public, max-age=60")),
+            None,
+            None,
+            defaults,
+        );
+        let resp = answer(&ep, get()).await;
+        assert_eq!(resp.status(), StatusCode::INTERNAL_SERVER_ERROR);
+        assert_eq!(
+            resp.headers()[header::CONTENT_TYPE],
+            "application/problem+json"
+        );
+        assert_eq!(resp.headers()["x-content-type-options"], "nosniff");
+        assert_eq!(
+            resp.headers()
+                .get_all(header::CACHE_CONTROL)
+                .iter()
+                .cloned()
+                .collect::<Vec<_>>(),
+            ["no-store"],
+            "the refused answer's own header left with it",
+        );
+        let body = text(resp).await;
+        assert_eq!(opaque_document(&body), internal_document(), "{body}");
+
+        let refusal = logs.expect_one(
+            crate::target::HTTP,
+            "a response carried an interim status; answered 500",
+        );
+        assert_eq!(refusal.level, "error", "{refusal:#?}");
+        assert_eq!(
+            refusal.field("status").as_deref(),
+            Some("103"),
+            "{refusal:#?}"
+        );
+        let line = logs.expect_one(
+            nest_rs_core::operation_log::TARGET,
+            crate::unit::REQUEST.name(),
+        );
+        assert_eq!(line.field("status").as_deref(), Some("500"), "{line:#?}");
+    }
+
+    #[tokio::test]
+    async fn every_interim_status_is_refused_however_it_was_answered_and_a_101_passes() {
+        for ep in [
+            BoxEndpoint::new(edge(
+                answering(StatusCode::CONTINUE, None),
+                None,
+                None,
+                nosniff(),
+            )),
+            BoxEndpoint::new(edge(
+                answering(StatusCode::PROCESSING, None),
+                None,
+                None,
+                nosniff(),
+            )),
+            BoxEndpoint::new(edge(
+                rendering(StatusCode::EARLY_HINTS),
+                None,
+                None,
+                nosniff(),
+            )),
+            BoxEndpoint::new(fused_edge(
+                answering(StatusCode::EARLY_HINTS, None),
+                None,
+                nosniff(),
+            )),
+        ] {
+            let resp = answer(&ep, get()).await;
+            assert_eq!(resp.status(), StatusCode::INTERNAL_SERVER_ERROR);
+            assert_eq!(resp.headers()["x-content-type-options"], "nosniff");
+        }
+        let upgrade = edge(
+            answering(StatusCode::SWITCHING_PROTOCOLS, None),
+            None,
+            None,
+            nosniff(),
+        );
+        let resp = answer(&upgrade, get()).await;
+        assert_eq!(resp.status(), StatusCode::SWITCHING_PROTOCOLS);
+        assert_eq!(resp.headers()["x-content-type-options"], "nosniff");
+    }
+
+    #[tokio::test]
     async fn fused_normalize_lifts_a_413_onto_problem_json_with_headers() {
         let ep = fused_edge(echo_len(), Some(8), nosniff());
         let resp = answer(&ep, declaring_64_bytes()).await;
@@ -1035,6 +1139,10 @@ mod tests {
 
     fn failing() -> impl Endpoint {
         crate::endpoint_fn(|_| async { Err(HttpError::from_status(StatusCode::BAD_REQUEST)) })
+    }
+
+    fn rendering(status: StatusCode) -> impl Endpoint {
+        crate::endpoint_fn(move |_| async move { Err(HttpError::from_status(status)) })
     }
 
     #[tokio::test]

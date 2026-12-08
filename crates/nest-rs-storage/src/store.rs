@@ -1334,6 +1334,67 @@ mod tests {
         }
     }
 
+    /// What the chain resolved is what the warn names: the variables naming its
+    /// source, never the namespace's pair.
+    #[tokio::test]
+    async fn a_403_naming_no_rejected_key_names_the_chains_source_as_the_credentials() {
+        let authority = nest_rs_testing::TestAuthority::new();
+        let fetched = nest_rs_testing::HttpsPeer::answering(
+            &authority.server(&["127.0.0.1"]),
+            [nest_rs_testing::PeerAnswer::body(
+                200,
+                r#"{"AccessKeyId":"ASIAFETCHED","SecretAccessKey":"fetched-secret","Token":"fetched-token","Expiration":"2099-01-01T00:00:00Z"}"#,
+            )],
+        )
+        .await;
+        let token = crate::testing::SecretFile::new("warn-eks-token", "pod-token");
+        let full_uri = fetched.url("/credentials");
+        for (named, signing, credentials) in [
+            (
+                vec![
+                    ("AWS_ACCESS_KEY_ID", "AKIACHAIN"),
+                    ("AWS_SECRET_ACCESS_KEY", "chain-secret"),
+                ],
+                "env",
+                "AWS_ACCESS_KEY_ID and AWS_SECRET_ACCESS_KEY",
+            ),
+            (
+                vec![
+                    ("AWS_CONTAINER_CREDENTIALS_FULL_URI", full_uri.as_str()),
+                    ("AWS_CONTAINER_AUTHORIZATION_TOKEN_FILE", token.path()),
+                ],
+                "eks_pod_identity",
+                "AWS_CONTAINER_CREDENTIALS_FULL_URI and AWS_CONTAINER_AUTHORIZATION_TOKEN_FILE",
+            ),
+        ] {
+            let (endpoint, _) =
+                store_refusing(&authority, 403, error_document("AccessDenied")).await;
+            let config = StorageConfig {
+                credentials: crate::StorageCredentials::Chain,
+                access_key: nest_rs_core::Secret::default(),
+                secret_key: nest_rs_core::Secret::default(),
+                ..reaching(&endpoint, "s3://bucket", authority.client_tls())
+            };
+            let logs = nest_rs_testing::LogCapture::install();
+            Store::reading(
+                &config,
+                ReqwestConnector::default(),
+                &crate::testing::vars(&named),
+            )
+            .expect("the store builds")
+            .proven(&config)
+            .await
+            .expect("a least-privilege policy is no reason to refuse the boot");
+            let warn = logs.expect_one(crate::TARGET, REFUSED_TO_LIST);
+            assert_eq!(warn.field("signing").as_deref(), Some(signing));
+            assert_eq!(
+                warn.field("credentials").as_deref(),
+                Some(credentials),
+                "{signing}"
+            );
+        }
+    }
+
     #[tokio::test]
     async fn a_certificate_no_trusted_authority_signed_refuses_at_once_naming_the_remedy() {
         let authority = nest_rs_testing::TestAuthority::new();

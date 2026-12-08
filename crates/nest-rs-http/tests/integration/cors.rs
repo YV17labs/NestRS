@@ -240,6 +240,17 @@ async fn the_layers_own_answers_carry_the_transports_default_headers() {
     refused.assert_status(StatusCode::FORBIDDEN);
     refused.assert_header(header::X_CONTENT_TYPE_OPTIONS, "nosniff");
 
+    let refused = client
+        .request(Method::OPTIONS, "/cors")
+        .header(header::ORIGIN, LISTED)
+        .header(header::ACCESS_CONTROL_REQUEST_METHOD, "PUT")
+        .header(header::ACCESS_CONTROL_REQUEST_HEADERS, "x-other")
+        .send()
+        .await;
+    refused.assert_status(StatusCode::FORBIDDEN);
+    refused.assert_header(header::X_CONTENT_TYPE_OPTIONS, "nosniff");
+    refused.assert_header_all(header::CACHE_CONTROL, ["no-store"]);
+
     let admitted = preflight(&client, "/cors", "PUT").await;
     assert!(admitted.0.status().is_success(), "{}", admitted.0.status());
     admitted.assert_header(header::X_CONTENT_TYPE_OPTIONS, "nosniff");

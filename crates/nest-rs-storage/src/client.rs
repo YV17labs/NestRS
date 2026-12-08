@@ -26,9 +26,10 @@ use crate::transfer::download;
 /// but the last to be at least 5 MiB.
 pub const MULTIPART_PART_SIZE: usize = 5 * 1024 * 1024;
 
-/// The lifetimes a SigV4 presigned URL may carry, in whole seconds
+/// The lifetimes a SigV4 presigned URL may carry, signed in whole seconds
 /// (`X-Amz-Expires`): S3 refuses a URL past seven days when it is used.
-const PRESIGN_LIFETIME: std::ops::RangeInclusive<u64> = 1..=7 * 24 * 60 * 60;
+const PRESIGN_LIFETIME: std::ops::RangeInclusive<Duration> =
+    Duration::from_secs(1)..=Duration::from_secs(7 * 24 * 60 * 60);
 
 /// The injectable object-store client: the store [`StorageConfig::url`] names,
 /// opened over the [`object_store`] backend its scheme picks and proved when
@@ -123,8 +124,7 @@ impl Storage {
         headers: &[(HeaderName, HeaderValue, &str)],
         expires: Duration,
     ) -> Result<PresignedRequest> {
-        let lifetime = expires.as_secs();
-        if !PRESIGN_LIFETIME.contains(&lifetime) {
+        if !PRESIGN_LIFETIME.contains(&expires) {
             return Err(StorageError::InvalidArgument {
                 argument: "expires",
                 reason: "is outside what SigV4 signs, 1 second to 7 days",
@@ -135,7 +135,7 @@ impl Storage {
         for (name, value, _) in headers {
             options = options.with_signed_header(name.clone(), value.clone());
         }
-        let expires = Duration::from_secs(lifetime);
+        let expires = Duration::from_secs(expires.as_secs());
         // SigV4 dates a signature to its second (`X-Amz-Date`): the second read
         // before signing is at or before it, so the URL never lapses before this.
         let expires_at = whole_second(SystemTime::now()) + expires;
@@ -1040,6 +1040,7 @@ mod tests {
         for expires in [
             Duration::ZERO,
             Duration::from_millis(999),
+            week + Duration::from_millis(500),
             week + Duration::from_secs(1),
             Duration::MAX,
         ] {

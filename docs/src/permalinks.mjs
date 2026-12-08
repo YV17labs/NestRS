@@ -5,11 +5,8 @@
 import { copyFileSync, mkdirSync, readdirSync } from 'node:fs';
 import { dirname, join, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { PAGE } from './pages.mjs';
 
-// A page's file, as `pageId` holds it (content.config.ts): each folder and the name in lowercase ASCII letters, digits
-// and `-`. Starlight's loader reads no file named `_…`, a partial, and `pageId` stops the build on any other name: a
-// file outside this grammar is served nowhere.
-const PAGE = /^(?:[a-z0-9-]+\/)*[a-z0-9-]+\.mdx?$/;
 const EXTENSION = /\.mdx?$/;
 
 /** Every file under `dir`, each as its path below it, `/`-separated. */
@@ -21,8 +18,9 @@ const LLMS = /^(?:llms(?:-[^/]+)?\.txt|_llms-txt\/[^/]+\.txt)$/;
 
 /**
  * The route of each page under `content`, the folder a tree's pages are read from, sorted: a page is served at its
- * file's path, an `index` at its folder's (`pageId`, content.config.ts). A file that is no page (`PAGE`) has no route,
- * nor has the error page, `404`.
+ * file's path, an `index` at its folder's (`pageIds`, pages.mjs). A file that is no page (`PAGE`, pages.mjs) has no
+ * route: Starlight's loader reads no file named `_…`, a partial, and `pageIds` stops the build on any other name
+ * outside it. Nor has the error page, `404`.
  */
 export function routesIn(content) {
   return filesIn(content)

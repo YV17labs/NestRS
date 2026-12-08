@@ -12,11 +12,11 @@ const PROJECT_TAGLINE: &str = "The Rust framework for modular, scalable backends
 /// (`<homepage>/<major>.x/cli/`): the site's bare routes serve whichever major
 /// is the latest, and a binary outlives its line's turn there.
 fn reference_url() -> String {
-    format!(
-        "{}/{}.x/cli/",
-        env!("CARGO_PKG_HOMEPAGE").trim_end_matches('/'),
-        env!("CARGO_PKG_VERSION_MAJOR")
-    )
+    reference_url_on(env!("CARGO_PKG_HOMEPAGE"), env!("CARGO_PKG_VERSION_MAJOR"))
+}
+
+fn reference_url_on(homepage: &str, major: &str) -> String {
+    format!("{}/{major}.x/cli/", homepage.trim_end_matches('/'))
 }
 
 fn after_help() -> String {
@@ -462,13 +462,25 @@ mod tests {
             "{link}"
         );
         let footer = after_help();
-        assert!(
-            footer.contains(&format!("Documentation: {link}\n")),
-            "{footer}"
+        assert_eq!(
+            footer,
+            format!(
+                "Documentation: {link}\nRepository:    {}",
+                env!("CARGO_PKG_REPOSITORY")
+            )
         );
-        assert!(footer.contains(env!("CARGO_PKG_REPOSITORY")), "{footer}");
         let help = Cli::command().render_long_help().to_string();
-        assert!(help.contains(&link), "{help}");
+        assert!(help.trim_end().ends_with(&footer), "{help}");
+    }
+
+    #[test]
+    fn the_cli_reference_is_one_url_whatever_the_homepage_ends_with() {
+        for homepage in ["https://nestrs.dev/", "https://nestrs.dev"] {
+            assert_eq!(
+                reference_url_on(homepage, "7"),
+                "https://nestrs.dev/7.x/cli/"
+            );
+        }
     }
 
     /// The site's bare routes serve whichever major is the latest: no command's

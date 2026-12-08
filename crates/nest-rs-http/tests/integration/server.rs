@@ -234,6 +234,28 @@ async fn a_head_that_does_not_parse_answers_400_before_any_route() {
     cancel.cancel();
 }
 
+/// An HTTP/1 head of 100 fields is served; one more is refused `431` before
+/// any request exists, however small the head (hyper's `DEFAULT_MAX_HEADERS`).
+#[tokio::test]
+async fn an_http1_head_past_100_fields_answers_431_before_any_route() {
+    let (port, cancel) = serve(HttpConfig::default()).await;
+    for (fields, status) in [(100, "HTTP/1.1 200"), (101, "HTTP/1.1 431")] {
+        let others = "X-N: 1\r\n".repeat(fields - 1);
+        let mut stream = connect(port).await;
+        let _ = stream
+            .write_all(
+                format!("GET /server/ping HTTP/1.1\r\nHost: localhost\r\n{others}\r\n").as_bytes(),
+            )
+            .await;
+        let head = read_head(&mut stream).await;
+        assert!(head.starts_with(status), "{fields} fields: {head}");
+        if fields > 100 {
+            assert_no_route_answered(&head);
+        }
+    }
+    cancel.cancel();
+}
+
 /// An HTTP/2 header list past the 16 KiB the connection advertises is refused
 /// `431` on its stream alone, by the HTTP/2 layer before any route; one under
 /// it is served, and the connection serves on after the refusal.
@@ -330,6 +352,7 @@ fn assert_no_route_answered(head: &str) {
         "x-request-id",
         "traceparent",
         "x-content-type-options",
+        "cache-control",
     ] {
         assert!(!head.contains(stamp), "{stamp} in {head}");
     }

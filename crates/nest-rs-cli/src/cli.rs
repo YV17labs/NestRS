@@ -535,9 +535,12 @@ mod tests {
         let line = concat!("/", env!("CARGO_PKG_VERSION_MAJOR"), ".x/");
         // Finding nothing reads exactly like finding nothing wrong.
         let control = format!(
-            "Home: {site}\nSee {site}.\n{host}/cli/\nDocs: {site}{line}cli/\nits path on {host} (e.g. `x`)\nDocs: {shouted_site}{line}cli/\n{shouted}/api/\n"
+            "Home: {site}\nSee {site}.\n{host}/cli/\nDocs: {site}{line}cli/\nits path on {host} (e.g. `x`)\nDocs: {shouted_site}{line}cli/\n{shouted}/api/\n[x](//{host})\n//{host}{line}cli/\n"
         );
-        assert_eq!(links_off_the_line(&control), ["", ".", "/cli/", "/api/"]);
+        assert_eq!(
+            links_off_the_line(&control),
+            ["", ".", "/cli/", "/api/", ")"]
+        );
 
         let mut helps = Vec::new();
         walk(&mut Cli::command(), &mut helps);

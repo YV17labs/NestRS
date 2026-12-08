@@ -922,9 +922,10 @@ mod tests {
              {site}\n\
              See {shouted_site}/cli/ for the reference.\n\
              on {shouted}/cli/\n\
-             its path on {shouted}, not on {shouted}.\n"
+             its path on {shouted}, not on {shouted}.\n\
+             [the site](//{host}).\n"
         );
-        assert_eq!(lines_linking_the_site(&control), [2, 3, 4, 6, 7, 8]);
+        assert_eq!(lines_linking_the_site(&control), [2, 3, 4, 6, 7, 8, 10]);
 
         let scanned = sources();
         let linked: Vec<String> = scanned

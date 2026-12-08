@@ -165,9 +165,10 @@ fn on_site_of<'a>(homepage: &str, link: &'a str) -> Option<&'a str> {
 }
 
 /// What follows the site's host at each link to the site `text` writes, each
-/// to the end of `text`. The host is a link where a scheme's `://` leads it or
-/// a URL goes on after it (a `/`, or a `?` or `#` and what it introduces, RFC
-/// 3986 section 3), and the site's name anywhere else, as a sentence writes it
+/// to the end of `text`. The host is a link where `//` leads it, a scheme
+/// before it or none (RFC 3986 sections 3.2 and 4.2), or a URL goes on after
+/// it (a `/`, or a `?` or `#` and what it introduces, section 3), and the
+/// site's name anywhere else, as a sentence writes it
 /// (`.claude/decisions/docs-line-per-branch.md`, 2026-12-08).
 #[cfg(test)]
 pub(crate) fn site_links(text: &str) -> Vec<&str> {
@@ -183,7 +184,7 @@ pub(crate) fn site_links(text: &str) -> Vec<&str> {
                     .is_some_and(|next| next.is_ascii_alphanumeric()),
                 _ => false,
             };
-            (text[..at].ends_with("://") || goes_on).then_some(rest)
+            (text[..at].ends_with("//") || goes_on).then_some(rest)
         })
         .collect()
 }
@@ -483,6 +484,9 @@ mod tests {
             (format!("{host}/"), "/"),
             (format!("{host}?x=1"), "?x=1"),
             (format!("{host}#cli"), "#cli"),
+            (format!("[the site](//{host})."), ")."),
+            (format!("<a href=\"//{host}\">"), "\">"),
+            (format!("//{host}/cli/"), "/cli/"),
         ] {
             assert_eq!(site_links(&text), [rest], "{text}");
         }
@@ -490,6 +494,7 @@ mod tests {
             format!("its path on {host}, or a link to it"),
             format!("not on {host}."),
             format!("the page's {host} URL"),
+            format!("the folder sites/{host}, kept"),
             format!("is it on {host}? No"),
             format!("{host}#"),
             host.to_owned(),
@@ -510,6 +515,7 @@ mod tests {
                 "/cli/ for the reference.",
             ),
             (format!("Part of [NestRS]({site})"), ")"),
+            (format!("[x](//{host})"), ")"),
             (format!("on {host}/cli/"), "/cli/"),
             (format!("{host}#cli"), "#cli"),
             (

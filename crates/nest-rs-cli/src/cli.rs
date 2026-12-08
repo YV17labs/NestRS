@@ -21,13 +21,23 @@ pub fn print_version() {
 }
 
 pub fn print_about() {
-    println!("NestRS");
-    println!("Version:       {}", env!("CARGO_PKG_VERSION"));
-    println!("Tagline:       {PROJECT_TAGLINE}");
-    println!("Documentation: {}", crate::docs::url_of("cli"));
-    println!("Repository:    {}", crate::repository::HOME);
-    println!("License:       {}", env!("CARGO_PKG_LICENSE"));
-    println!("Authors:       Yoann Vanitou");
+    print!("{}", about());
+}
+
+fn about() -> String {
+    format!(
+        "NestRS\n\
+         Version:       {}\n\
+         Tagline:       {PROJECT_TAGLINE}\n\
+         Documentation: {}\n\
+         Repository:    {}\n\
+         License:       {}\n\
+         Authors:       Yoann Vanitou\n",
+        env!("CARGO_PKG_VERSION"),
+        crate::docs::url_of("cli"),
+        crate::repository::HOME,
+        env!("CARGO_PKG_LICENSE"),
+    )
 }
 
 #[derive(Parser, Debug)]
@@ -486,6 +496,7 @@ mod tests {
                 env!("CARGO_PKG_REPOSITORY")
             )
         );
+        assert!(about().contains(&format!("\n{footer}\n")), "{}", about());
         let mut cli = Cli::command();
         for help in [
             cli.render_help().to_string(),
@@ -495,10 +506,21 @@ mod tests {
         }
     }
 
+    /// What follows the host, to the end of its line, at each link to the site
+    /// `text` writes outside this binary's line.
+    fn links_off_the_line(text: &str) -> Vec<&str> {
+        let line = concat!("/", env!("CARGO_PKG_VERSION_MAJOR"), ".x/");
+        crate::docs::site_links(text)
+            .into_iter()
+            .filter(|rest| !rest.starts_with(line))
+            .map(|rest| rest.lines().next().unwrap_or_default())
+            .collect()
+    }
+
     /// The site's bare routes serve whichever major is the latest: no command's
-    /// help sends a reader there.
+    /// help, nor `about`, sends a reader there.
     #[test]
-    fn no_help_names_the_site_outside_this_binary_s_line() {
+    fn no_help_nor_about_names_the_site_outside_this_binary_s_line() {
         use clap::CommandFactory;
 
         fn walk(command: &mut clap::Command, helps: &mut Vec<String>) {
@@ -508,33 +530,35 @@ mod tests {
             }
         }
 
-        let site = env!("CARGO_PKG_HOMEPAGE").trim_end_matches('/');
-        let host = site.split_once("://").map_or(site, |(_, host)| host);
-        let named = format!("{host}/");
-        let line = concat!(env!("CARGO_PKG_VERSION_MAJOR"), ".x/");
+        let (site, host) = crate::docs::site_and_host(env!("CARGO_PKG_HOMEPAGE"));
+        let line = concat!("/", env!("CARGO_PKG_VERSION_MAJOR"), ".x/");
+        // Finding nothing reads exactly like finding nothing wrong.
+        let control = format!(
+            "Home: {site}\nSee {site}.\n{host}/cli/\nDocs: {site}{line}cli/\nits path on {host} (e.g. `x`)\n"
+        );
+        assert_eq!(links_off_the_line(&control), ["", ".", "/cli/"]);
 
         let mut helps = Vec::new();
         walk(&mut Cli::command(), &mut helps);
-        // Finding nothing reads exactly like finding nothing wrong.
         assert!(
             helps.len() >= 20,
             "the walk rendered {} helps: it stopped descending",
             helps.len()
         );
+        helps.push(about());
         assert!(
-            helps
+            helps.iter().any(|help| crate::docs::site_links(help)
                 .iter()
-                .any(|help| help.contains(&format!("{named}{line}"))),
-            "no help names {named}{line}"
+                .any(|rest| rest.starts_with(line))),
+            "no help links the site under {line}"
         );
-        for help in &helps {
-            for rest in help.split(&named).skip(1) {
-                assert!(
-                    rest.starts_with(line),
-                    "{named}{}",
-                    rest.lines().next().unwrap_or_default()
-                );
-            }
-        }
+        let stray: Vec<&str> = helps
+            .iter()
+            .flat_map(|help| links_off_the_line(help))
+            .collect();
+        assert!(
+            stray.is_empty(),
+            "these links to the site are outside {line}: {stray:?}"
+        );
     }
 }

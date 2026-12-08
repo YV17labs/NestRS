@@ -93,7 +93,6 @@ fn a_store_set_to_chain_opens_on_what_the_aws_default_chain_resolves() {
             credentials: StorageCredentials::Chain,
             access_key: nest_rs_core::Secret::default(),
             secret_key: nest_rs_core::Secret::default(),
-            session_token: None,
             ..suite.clone()
         };
         tokio::runtime::Builder::new_current_thread()

@@ -73,8 +73,8 @@ pub struct StorageConfig {
     pub secret_key: Secret<String>,
     /// S3 only: the session token of temporary static credentials, set beside
     /// [`access_key`](Self::access_key) and [`secret_key`](Self::secret_key)
-    /// alone.
-    pub session_token: Option<Secret<String>>,
+    /// alone; blank is unset.
+    pub session_token: Secret<String>,
     /// S3 only: allow reaching the endpoint over plain `http://`
     /// (`<PREFIX>_STORAGE__ALLOW_HTTP`). `Default` leaves it to the profile:
     /// allowed under a declared development or test profile alone. Opening it
@@ -132,7 +132,7 @@ impl Default for StorageConfig {
             credentials: StorageCredentials::Static,
             access_key: Secret::default(),
             secret_key: Secret::default(),
-            session_token: None,
+            session_token: Secret::default(),
             allow_http: Surface::ByProfile,
             operation_timeout: Duration::from_secs(DEFAULT_OPERATION_TIMEOUT_SECS),
             read_timeout: Duration::from_secs(DEFAULT_READ_TIMEOUT_SECS),
@@ -172,15 +172,25 @@ impl Config for StorageConfig {
             StorageCredentials::Static => {
                 let access_key = env.setting(Self::ACCESS_KEY.key())?;
                 let secret_key = env.setting(Self::SECRET_KEY.key())?;
-                refuse_half_a_credential(env, &d, access_key.as_ref(), secret_key.as_ref())?;
-                let session_token = match env.setting(Self::SESSION_TOKEN.key())? {
-                    Some(token) => Some(resolve_credential(Some(token), Secret::default())?),
-                    None => d.session_token,
+                let session_token = env.setting(Self::SESSION_TOKEN.key())?;
+                refuse_half_a_credential(
+                    env,
+                    &d,
+                    access_key.as_ref(),
+                    secret_key.as_ref(),
+                    session_token.as_ref(),
+                )?;
+                // A pair the environment set is replaced whole: a token pinned in
+                // code never signs beside it.
+                let token_base = if access_key.is_some() {
+                    Secret::default()
+                } else {
+                    d.session_token
                 };
                 (
                     resolve_credential(access_key, d.access_key)?,
                     resolve_credential(secret_key, d.secret_key)?,
-                    session_token,
+                    resolve_credential(session_token, token_base)?,
                 )
             }
         };
@@ -309,20 +319,15 @@ impl StorageConfig {
     /// half blank; or the AWS default chain, refused naming the first static
     /// credential set beside it.
     pub(crate) fn credentials(&self) -> nest_rs_config::Result<Credentials<'_>> {
-        let key = self.access_key.expose_secret().trim();
-        let secret = self.secret_key.expose_secret().trim();
-        let token = self
-            .session_token
-            .as_ref()
-            .map(|token| token.expose_secret().trim())
-            .filter(|token| !token.is_empty());
+        let (key, secret) = (&self.access_key, &self.secret_key);
+        let token = Some(&self.session_token).filter(|token| held(token));
         match self.credentials {
-            StorageCredentials::Static if !key.is_empty() && !secret.is_empty() => {
+            StorageCredentials::Static if held(key) && held(secret) => {
                 Ok(Credentials::Static { key, secret, token })
             }
             StorageCredentials::Static => Err(ConfigError::unset(
                 Self::NAMESPACE,
-                if key.is_empty() {
+                if !held(key) {
                     Self::ACCESS_KEY.key()
                 } else {
                     Self::SECRET_KEY.key()
@@ -330,7 +335,7 @@ impl StorageConfig {
                 pair_why(),
             )),
             StorageCredentials::Chain => {
-                let set = [!key.is_empty(), !secret.is_empty(), token.is_some()];
+                let set = [held(key), held(secret), token.is_some()];
                 match STATIC_CREDENTIALS
                     .into_iter()
                     .zip(set)
@@ -372,9 +377,9 @@ pub(crate) enum Credentials<'a> {
     Chain,
     /// The static pair, and its session token if any.
     Static {
-        key: &'a str,
-        secret: &'a str,
-        token: Option<&'a str>,
+        key: &'a Secret<String>,
+        secret: &'a Secret<String>,
+        token: Option<&'a Secret<String>>,
     },
 }
 
@@ -499,21 +504,23 @@ fn beside_chain(credentials_var: &str, unset: &str) -> String {
 }
 
 /// Refuse a credential pair the environment set only half of, whatever supplies
-/// the other half: the environment replaces the pair whole or not at all.
+/// the other half, and a session token it set without the pair: the
+/// environment replaces the credentials whole or not at all.
 fn refuse_half_a_credential(
     env: &ConfigService,
     base: &StorageConfig,
     access_key: Option<&Setting>,
     secret_key: Option<&Setting>,
+    session_token: Option<&Setting>,
 ) -> nest_rs_config::Result<()> {
     let (set, other, other_value) = match (access_key, secret_key) {
         (Some(set), None) => (set, StorageConfig::SECRET_KEY.key(), &base.secret_key),
         (None, Some(set)) => (set, StorageConfig::ACCESS_KEY.key(), &base.access_key),
-        _ => return Ok(()),
+        (None, None) => return refuse_a_lone_token(env, base, session_token),
+        (Some(_), Some(_)) => return Ok(()),
     };
     let (set_var, other_file_var) = (set.var(), env.var_name(&format!("{other}_FILE")));
-    let other_value = other_value.expose_secret();
-    let message = if other_value.trim().is_empty() {
+    let message = if !held(other_value) {
         format!("is not set, nor is {other_file_var}, beside {set_var} — set both")
     } else {
         format!(
@@ -524,6 +531,34 @@ fn refuse_half_a_credential(
         )
     };
     Err(ConfigError::parse(env.var_name(other), message))
+}
+
+/// Refuse a session token the environment set without the pair, naming the
+/// access key: it signs beside its pair, never beside one pinned in code.
+fn refuse_a_lone_token(
+    env: &ConfigService,
+    base: &StorageConfig,
+    session_token: Option<&Setting>,
+) -> nest_rs_config::Result<()> {
+    let Some(token) = session_token else {
+        return Ok(());
+    };
+    let token_var = token.var();
+    let why = if held(&base.access_key) && held(&base.secret_key) {
+        format!(
+            "{token_var} is set, so the token would sign beside the pair pinned in code — set {} \
+             and {} too, so the credentials are replaced whole rather than mixed",
+            env.spellings(StorageConfig::ACCESS_KEY.key()),
+            env.spellings(StorageConfig::SECRET_KEY.key()),
+        )
+    } else {
+        format!("{token_var} is set and a session token signs beside its pair: set all three")
+    };
+    Err(ConfigError::unset(
+        StorageConfig::NAMESPACE,
+        StorageConfig::ACCESS_KEY.key(),
+        why,
+    ))
 }
 
 /// The library the client reaches S3 through, as a refusal names it.
@@ -551,6 +586,11 @@ pub(crate) fn is_plaintext(endpoint: &str) -> bool {
         .trim_start()
         .get(..7)
         .is_some_and(|scheme| scheme.eq_ignore_ascii_case("http://"))
+}
+
+/// Whether `credential` holds one: blank is unset.
+fn held(credential: &Secret<String>) -> bool {
+    !credential.expose_secret().trim().is_empty()
 }
 
 /// Why a blank half of the static pair is refused rather than completed.
@@ -703,7 +743,7 @@ mod tests {
             match key {
                 "ACCESS_KEY" => pinned.access_key = "s3cr3t".into(),
                 "SECRET_KEY" => pinned.secret_key = "s3cr3t".into(),
-                _ => pinned.session_token = Some("s3cr3t".into()),
+                _ => pinned.session_token = "s3cr3t".into(),
             }
             let read = StorageConfig::from_env(&unset(), pinned.clone())
                 .expect_err("pinned beside the chain")
@@ -758,23 +798,89 @@ mod tests {
         assert_eq!(
             read.credentials().expect("a whole pair"),
             Credentials::Static {
-                key: "AKIAREAL",
-                secret: "real-secret",
+                key: &"AKIAREAL".into(),
+                secret: &"real-secret".into(),
                 token: None
             }
         );
         let temporary = StorageConfig::from_env(
-            &ConfigService::with_vars("storage", [("SESSION_TOKEN", "session")]),
+            &ConfigService::with_vars(
+                "storage",
+                [
+                    ("ACCESS_KEY", "ASIAREAL"),
+                    ("SECRET_KEY", "real-secret"),
+                    ("SESSION_TOKEN", "session"),
+                ],
+            ),
             paired(),
         )
         .expect("a token beside a whole pair");
         assert_eq!(
             temporary.credentials().expect("a whole pair"),
             Credentials::Static {
-                key: "AKIAPINNED",
-                secret: "pinned-secret",
-                token: Some("session")
+                key: &"ASIAREAL".into(),
+                secret: &"real-secret".into(),
+                token: Some(&"session".into())
             }
+        );
+    }
+
+    #[test]
+    fn a_pair_from_the_deployment_drops_a_token_pinned_in_code() {
+        let read = StorageConfig::from_env(
+            &ConfigService::with_vars(
+                "storage",
+                [("ACCESS_KEY", "AKIAREAL"), ("SECRET_KEY", "real-secret")],
+            ),
+            StorageConfig {
+                session_token: "pinned-token".into(),
+                ..paired()
+            },
+        )
+        .expect("a whole pair over a whole pin");
+        assert_eq!(
+            read.credentials().expect("a whole pair"),
+            Credentials::Static {
+                key: &"AKIAREAL".into(),
+                secret: &"real-secret".into(),
+                token: None
+            }
+        );
+    }
+
+    #[test]
+    fn a_blank_session_token_is_none_in_code_and_refused_from_the_deployment() {
+        let pinned = StorageConfig {
+            session_token: " ".into(),
+            ..paired()
+        };
+        assert_eq!(
+            pinned.credentials().expect("a blank token is unset"),
+            Credentials::Static {
+                key: &"AKIAPINNED".into(),
+                secret: &"pinned-secret".into(),
+                token: None
+            }
+        );
+        let blank = StorageConfig::from_env(
+            &ConfigService::with_vars(
+                "storage",
+                [
+                    ("ACCESS_KEY", "AKIAREAL"),
+                    ("SECRET_KEY", "real-secret"),
+                    ("SESSION_TOKEN", " "),
+                ],
+            ),
+            s3(),
+        )
+        .expect_err("a token set blank holds no credential")
+        .to_string();
+        assert!(
+            blank.starts_with(&format!(
+                "invalid value for {}: is blank",
+                nest_rs_config::var_name("storage", "SESSION_TOKEN")
+            )),
+            "{blank}"
         );
     }
 
@@ -787,7 +893,7 @@ mod tests {
         .expect_err("a token signs nothing alone")
         .to_string();
         let built = StorageConfig {
-            session_token: Some("s3cr3t-token".into()),
+            session_token: "s3cr3t-token".into(),
             ..s3()
         }
         .backend()
@@ -798,21 +904,51 @@ mod tests {
                 refused.starts_with(&format!(
                     "invalid value for {}",
                     nest_rs_config::var_name("storage", "ACCESS_KEY")
-                )) && refused.contains(&nest_rs_config::var_name("storage", "CREDENTIALS")),
+                )) && refused.contains("must be set"),
                 "{refused}"
             );
             assert!(!refused.contains("s3cr3t-token"), "{refused}");
         }
-        let blank = StorageConfig::from_env(
-            &ConfigService::with_vars("storage", [("SESSION_TOKEN", " ")]),
+    }
+
+    #[test]
+    fn a_session_token_from_the_deployment_over_a_pinned_pair_is_refused_naming_the_pair() {
+        let refused = StorageConfig::from_env(
+            &ConfigService::with_vars("storage", [("SESSION_TOKEN", "s3cr3t-token")]),
             paired(),
         )
-        .expect_err("a blank token is no token")
+        .expect_err("a deployment's token never signs beside a pair pinned in code")
         .to_string();
         assert!(
-            blank.contains(&nest_rs_config::var_name("storage", "SESSION_TOKEN")),
-            "{blank}"
+            refused.starts_with(&format!(
+                "invalid value for {}: must be set",
+                nest_rs_config::var_name("storage", "ACCESS_KEY")
+            )) && refused.contains("pinned in code"),
+            "{refused}"
         );
+        assert!(!refused.contains("s3cr3t-token"), "{refused}");
+    }
+
+    #[test]
+    fn no_credential_prints() {
+        let config = StorageConfig::from_env(
+            &ConfigService::with_vars(
+                "storage",
+                [
+                    ("ACCESS_KEY", "MARKED-KEY"),
+                    ("SECRET_KEY", "MARKED-SECRET"),
+                    ("SESSION_TOKEN", "MARKED-TOKEN"),
+                ],
+            ),
+            s3(),
+        )
+        .expect("three credentials");
+        for printed in [format!("{:?}", config.credentials()), format!("{config:?}")] {
+            for marked in ["MARKED-KEY", "MARKED-SECRET", "MARKED-TOKEN"] {
+                assert!(!printed.contains(marked), "{printed}");
+            }
+            assert!(printed.contains("<redacted>"), "{printed}");
+        }
     }
 
     #[test]

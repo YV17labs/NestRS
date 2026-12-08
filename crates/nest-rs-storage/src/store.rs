@@ -274,9 +274,9 @@ fn signing(
     {
         Credentials::Static { key, secret, token } => {
             return Ok(Arc::new(StaticCredentialProvider::new(AwsCredential {
-                key_id: key.to_owned(),
-                secret_key: secret.to_owned(),
-                token: token.map(str::to_owned),
+                key_id: key.expose_secret().clone(),
+                secret_key: secret.expose_secret().clone(),
+                token: token.map(|token| token.expose_secret().clone()),
             })));
         }
         Credentials::Chain => AmazonS3Builder::new(),

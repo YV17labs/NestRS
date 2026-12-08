@@ -88,8 +88,13 @@ mod member {
 }
 
 mod legacy {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
     use nest_rs_seaorm::expose;
     use sea_orm::entity::prelude::*;
+
+    /// How many saves reached the entity's `before_save`.
+    pub(super) static SAVES: AtomicUsize = AtomicUsize::new(0);
 
     #[expose(name = "Legacy", soft_delete)]
     #[derive(Clone, Debug, PartialEq, DeriveEntityModel)]
@@ -106,7 +111,13 @@ mod legacy {
     #[derive(Copy, Clone, Debug, EnumIter, DeriveRelation)]
     pub(super) enum Relation {}
 
-    impl ActiveModelBehavior for ActiveModel {}
+    #[async_trait::async_trait]
+    impl ActiveModelBehavior for ActiveModel {
+        async fn before_save<C: ConnectionTrait>(self, _: &C, _: bool) -> Result<Self, DbErr> {
+            SAVES.fetch_add(1, Ordering::SeqCst);
+            Ok(self)
+        }
+    }
 }
 
 mod article {
@@ -642,8 +653,12 @@ async fn an_instance_check_on_manage_answers_per_row_in_sql() {
 
 mod balance {
     use std::sync::Mutex;
+    use std::sync::atomic::{AtomicUsize, Ordering};
 
     use sea_orm::entity::prelude::*;
+
+    /// How many saves reached the entity's `before_save`.
+    pub(super) static SAVES: AtomicUsize = AtomicUsize::new(0);
 
     /// The `insert` flag each `after_save` was handed, in order.
     pub(super) static SAVED: Mutex<Vec<bool>> = Mutex::new(Vec::new());
@@ -663,6 +678,11 @@ mod balance {
 
     #[async_trait::async_trait]
     impl ActiveModelBehavior for ActiveModel {
+        async fn before_save<C: ConnectionTrait>(self, _: &C, _: bool) -> Result<Self, DbErr> {
+            SAVES.fetch_add(1, Ordering::SeqCst);
+            Ok(self)
+        }
+
         async fn after_save<C: ConnectionTrait>(
             model: Model,
             _: &C,
@@ -758,6 +778,11 @@ async fn an_upsert_inserts_then_overwrites_the_row_holding_its_key() {
         *balance::SAVED.lock().expect("no test panicked holding it"),
         [true, false]
     );
+    assert_eq!(
+        balance::SAVES.load(std::sync::atomic::Ordering::SeqCst),
+        2,
+        "before_save runs once per upsert, on an insert and on an update"
+    );
 }
 
 /// A partial index over live rows is inferred, so a tombstone holding the key is
@@ -822,6 +847,7 @@ async fn an_upsert_meeting_a_tombstone_its_index_counts_answers_the_violation_an
     .await
     .expect("a tombstone holds the address");
     let after = address("after-upsert");
+    let hooked = legacy::SAVES.load(std::sync::atomic::Ordering::SeqCst);
 
     let met = in_a_unit(&conn, async {
         let met = Repo::<legacy::Entity>::upsert_unscoped(
@@ -853,6 +879,11 @@ async fn an_upsert_meeting_a_tombstone_its_index_counts_answers_the_violation_an
         .expect("the tombstone stands");
     assert_eq!(stored, tombstone, "never un-deleted");
     assert_eq!(accounts_with(&conn, &after).await, 1);
+    assert_eq!(
+        legacy::SAVES.load(std::sync::atomic::Ordering::SeqCst) - hooked,
+        1,
+        "the insert sent again carries the row the hook made once"
+    );
 }
 
 /// A value the table refuses is classified as such, never as a failure that

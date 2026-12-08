@@ -134,11 +134,23 @@ pub(crate) fn upgrade_guides() -> Vec<String> {
         .collect()
 }
 
+/// The site's URL and its host, the two ways a link names the site, with its
+/// scheme and without: `homepage` less the slash it may end with, and what
+/// follows its `://`.
+fn site_and_host(homepage: &str) -> (&str, &str) {
+    let site = homepage.trim_end_matches('/');
+    (site, site.split_once("://").map_or(site, |(_, host)| host))
+}
+
 /// What follows the site's own URL in a link written whole, with its scheme or
 /// without: its path, when a `/` or nothing follows the host.
 fn on_site(link: &str) -> Option<&str> {
-    let site = env!("CARGO_PKG_HOMEPAGE").trim_end_matches('/');
-    let host = site.split_once("://").map_or(site, |(_, host)| host);
+    on_site_of(env!("CARGO_PKG_HOMEPAGE"), link)
+}
+
+/// [`on_site`], for the site a manifest names `homepage`.
+fn on_site_of<'a>(homepage: &str, link: &'a str) -> Option<&'a str> {
+    let (site, host) = site_and_host(homepage);
     let rest = link
         .strip_prefix(site)
         .or_else(|| link.strip_prefix(host))?;
@@ -175,11 +187,20 @@ pub(crate) fn slug_of(link: &str) -> &str {
 /// address of it that still serves this release's line once a newer major is
 /// the site's latest, and the only place this crate builds a URL of the site.
 pub(crate) fn url_of(slug: &str) -> String {
-    let site = env!("CARGO_PKG_HOMEPAGE").trim_end_matches('/');
-    let line = concat!(env!("CARGO_PKG_VERSION_MAJOR"), ".x");
+    url_of_on(
+        env!("CARGO_PKG_HOMEPAGE"),
+        env!("CARGO_PKG_VERSION_MAJOR"),
+        slug,
+    )
+}
+
+/// [`url_of`], for the major `major` of a release whose manifest names the
+/// site `homepage`.
+fn url_of_on(homepage: &str, major: &str, slug: &str) -> String {
+    let (site, _) = site_and_host(homepage);
     match slug {
-        "index" => format!("{site}/{line}/"),
-        slug => format!("{site}/{line}/{slug}/"),
+        "index" => format!("{site}/{major}.x/"),
+        slug => format!("{site}/{major}.x/{slug}/"),
     }
 }
 
@@ -340,7 +361,7 @@ mod tests {
 
     #[test]
     fn a_page_s_url_is_under_the_line_this_cli_is_cut_from() {
-        let site = env!("CARGO_PKG_HOMEPAGE");
+        let (site, _) = site_and_host(env!("CARGO_PKG_HOMEPAGE"));
         let line = concat!(env!("CARGO_PKG_VERSION_MAJOR"), ".x");
         assert!(is_line(line), "{line}");
         assert_eq!(url_of("cli"), format!("{site}/{line}/cli/"));
@@ -355,8 +376,49 @@ mod tests {
     }
 
     #[test]
+    fn the_site_is_one_url_whatever_the_homepage_ends_with() {
+        for homepage in ["https://nestrs.dev/", "https://nestrs.dev"] {
+            assert_eq!(
+                url_of_on(homepage, "7", "cli"),
+                "https://nestrs.dev/7.x/cli/",
+                "{homepage}"
+            );
+            assert_eq!(
+                url_of_on(homepage, "7", "cli/diagnostics"),
+                "https://nestrs.dev/7.x/cli/diagnostics/",
+                "{homepage}"
+            );
+            assert_eq!(
+                url_of_on(homepage, "7", "index"),
+                "https://nestrs.dev/7.x/",
+                "{homepage}"
+            );
+            assert_eq!(
+                on_site_of(homepage, "https://nestrs.dev/cli/"),
+                Some("/cli/"),
+                "{homepage}"
+            );
+            assert_eq!(
+                on_site_of(homepage, "nestrs.dev/cli/"),
+                Some("/cli/"),
+                "{homepage}"
+            );
+            assert_eq!(
+                on_site_of(homepage, "https://nestrs.dev"),
+                Some(""),
+                "{homepage}"
+            );
+            assert_eq!(
+                on_site_of(homepage, "nestrs.dev.example/cli/"),
+                None,
+                "{homepage}"
+            );
+        }
+    }
+
+    #[test]
     fn a_link_written_as_the_site_s_url_names_its_page() {
-        let site = env!("CARGO_PKG_HOMEPAGE");
+        let (site, _) = site_and_host(env!("CARGO_PKG_HOMEPAGE"));
         assert_eq!(
             slug_of(&format!("{site}/configuration/env-cascade/")),
             "configuration/env-cascade"
@@ -372,8 +434,7 @@ mod tests {
 
     #[test]
     fn a_link_written_as_the_site_s_host_names_its_page() {
-        let site = env!("CARGO_PKG_HOMEPAGE");
-        let host = site.split_once("://").unwrap().1.trim_end_matches('/');
+        let (_, host) = site_and_host(env!("CARGO_PKG_HOMEPAGE"));
         assert_eq!(
             slug_of(&format!("{host}/fundamentals/modules/")),
             "fundamentals/modules"
@@ -393,7 +454,7 @@ mod tests {
 
     #[test]
     fn a_link_under_a_line_s_name_names_its_page() {
-        let site = env!("CARGO_PKG_HOMEPAGE");
+        let (site, _) = site_and_host(env!("CARGO_PKG_HOMEPAGE"));
         assert_eq!(
             slug_of(&format!("{site}/main/cli/diagnostics/#docs")),
             "cli/diagnostics"
@@ -418,8 +479,7 @@ mod tests {
 
     #[test]
     fn a_link_s_query_is_dropped_with_its_fragment() {
-        let site = env!("CARGO_PKG_HOMEPAGE");
-        let host = site.split_once("://").unwrap().1.trim_end_matches('/');
+        let (site, host) = site_and_host(env!("CARGO_PKG_HOMEPAGE"));
         assert_eq!(slug_of("/cli/?x=1#commands"), "cli");
         assert_eq!(slug_of("cli?x"), "cli");
         assert_eq!(slug_of("/cli/#a?b"), "cli");

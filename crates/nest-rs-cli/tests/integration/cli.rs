@@ -31,7 +31,7 @@ fn about_prints_metadata_block() {
     assert!(stdout.contains("Yoann Vanitou"));
     let documentation = format!(
         "Documentation: {}/{}.x/cli/\n",
-        env!("CARGO_PKG_HOMEPAGE"),
+        env!("CARGO_PKG_HOMEPAGE").trim_end_matches('/'),
         env!("CARGO_PKG_VERSION_MAJOR")
     );
     assert!(stdout.contains(&documentation), "{stdout}");

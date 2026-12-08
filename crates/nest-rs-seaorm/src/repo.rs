@@ -499,8 +499,8 @@ impl<E: EntityTrait> Repo<E> {
     /// it touched. The scope is ANDed exactly as [`update`](Self::update) ANDs
     /// it, and `condition` is held to [`RepoSelect::filter`]'s containment.
     ///
-    /// No row is loaded, so no [`ActiveModelBehavior`] hook runs: a column a
-    /// hook would stamp (`updated_at`) is set in `patch` or by the database.
+    /// No row is loaded, so no [`ActiveModelBehavior`] hook runs, and a
+    /// `timestamps` entity's `updated_at` is stamped in the statement.
     /// A caller no row could pass for touches nothing and answers `0`. A patch
     /// setting a primary key, the soft-delete stamp or no column is refused
     /// before any statement.
@@ -521,10 +521,14 @@ impl<E: EntityTrait> Repo<E> {
     }
 
     /// `patch`'s statement over the rows `condition` matches within the caller's
-    /// scope, or `None` when no row can pass it. Refused before any statement: a
+    /// scope, `timestamps`' `updated_at` stamped past the grants, or `None` when no
+    /// row can pass it. Refused before any statement: a
     /// primary key, which addresses a row; the soft-delete stamp, since `Repo` has
     /// no scoped bulk delete and no write un-deletes a row; a patch setting nothing.
-    fn patching(patch: E::ActiveModel, condition: Condition) -> Result<Option<UpdateMany<E>>, DbErr>
+    fn patching(
+        mut patch: E::ActiveModel,
+        condition: Condition,
+    ) -> Result<Option<UpdateMany<E>>, DbErr>
     where
         E::ActiveModel: ActiveModelTrait<Entity = E>,
     {
@@ -556,6 +560,9 @@ impl<E: EntityTrait> Repo<E> {
             return Ok(None);
         }
         let scope = write_scope(Action::Update, &patch)?;
+        if let Some(column) = crate::timestamps::updated_at_column::<E>() {
+            patch.set(column, Value::from(crate::now()));
+        }
         contained_values(&patch)?;
         let operand =
             crate::contained::contained(condition).map_err(crate::contained::refused::<E>)?;
@@ -2343,6 +2350,61 @@ mod tests {
         .expect("a job admits rows");
         let live = patch_where(live);
         assert!(live.contains(LIVE), "{live}");
+    }
+
+    fn relabelled() -> clocked::ActiveModel {
+        clocked::ActiveModel {
+            label: Set("x".to_owned()),
+            ..Default::default()
+        }
+    }
+
+    /// No hook runs on a bulk patch's rows, so `timestamps`' `updated_at` is stamped
+    /// in the statement; `created_at` stays the insert's.
+    #[tokio::test]
+    async fn a_bulk_patch_stamps_updated_at_on_an_entity_declared_timestamps() {
+        let (clocked, plain) = with_job_executor(pool(), async {
+            (
+                Repo::<clocked::Entity>::patching(relabelled(), Condition::all()),
+                Repo::<widget::Entity>::patching(renamed_widget(), Condition::all()),
+            )
+        })
+        .await;
+        let clocked = clocked
+            .expect("the patch is built")
+            .expect("a job admits rows")
+            .build(DatabaseBackend::Postgres)
+            .to_string();
+        assert!(
+            clocked.contains(r#""label""#)
+                && clocked.contains(r#""updated_at""#)
+                && !clocked.contains(r#""created_at""#),
+            "{clocked}"
+        );
+        let plain = plain
+            .expect("the patch is built")
+            .expect("a job admits rows")
+            .build(DatabaseBackend::Postgres)
+            .to_string();
+        assert!(!plain.contains("updated_at"), "{plain}");
+    }
+
+    /// The stamp is the framework's: a grant's `.fields` never needs to name it.
+    #[tokio::test]
+    async fn a_bulk_patchs_stamp_needs_no_grant() {
+        let mut b = AbilityBuilder::new();
+        b.can(Action::Update, clocked::Entity)
+            .fields([clocked::Column::Label]);
+        let patched = in_a_request(b, async {
+            Repo::<clocked::Entity>::patching(relabelled(), Condition::all())
+        })
+        .await;
+
+        let Ok(Some(update)) = patched else {
+            panic!("the grant permits the label: {patched:?}");
+        };
+        let sql = update.build(DatabaseBackend::Postgres).to_string();
+        assert!(sql.contains(r#""updated_at""#), "{sql}");
     }
 
     /// The `WHERE` of `written`'s statement, as `Repo::update` sends it.

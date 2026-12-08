@@ -6,18 +6,19 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use bytes::Bytes;
 use http::Method;
-use http::header::{CONTENT_TYPE, HeaderName, HeaderValue};
+use http::header::{HeaderName, HeaderValue};
 use nest_rs_config::ConfigModule;
 use nest_rs_core::{Budget, ContainerBuilder, Discoverable, ProviderResidency, TaskContext};
 use object_store::path::Path;
 use object_store::signer::{SignedUrlOptions, Signer};
 use object_store::{
-    Attribute, Attributes, GetOptions, MultipartUpload, ObjectStoreExt, PutMultipartOptions,
-    PutOptions, PutPayload,
+    Attribute, GetOptions, MultipartUpload, ObjectStoreExt, PutMultipartOptions, PutOptions,
+    PutPayload,
 };
 
 use crate::config::StorageConfig;
 use crate::error::{CallTimedOut, Exchange, Result, SaidFailure, StorageError};
+use crate::put::Put;
 use crate::store::{Store, witnessed};
 use crate::transfer::download;
 
@@ -28,9 +29,6 @@ pub const MULTIPART_PART_SIZE: usize = 5 * 1024 * 1024;
 /// The lifetimes a SigV4 presigned URL may carry, in whole seconds
 /// (`X-Amz-Expires`): S3 refuses a URL past seven days when it is used.
 const PRESIGN_LIFETIME: std::ops::RangeInclusive<u64> = 1..=7 * 24 * 60 * 60;
-
-/// Why a value no header carries is refused.
-const NOT_A_HEADER_VALUE: &str = "is not a header value: printable ASCII, neither blank nor padded";
 
 /// The injectable object-store client: the store [`StorageConfig::url`] names,
 /// opened over the [`object_store`] backend its scheme picks and proved when
@@ -116,30 +114,26 @@ impl Storage {
     }
 
     /// Sign a short-lived request for `method` against `key`, binding each of
-    /// `headers` — its name, the argument that set it, and its value — to the
-    /// signature.
+    /// `headers` — its name, its value on the wire, and the value as written —
+    /// to the signature.
     async fn presigned(
         &self,
         method: Method,
         key: &str,
-        headers: &[(HeaderName, &'static str, &str)],
+        headers: &[(HeaderName, HeaderValue, &str)],
         expires: Duration,
     ) -> Result<PresignedRequest> {
         let signer = self.store.signer()?;
         let lifetime = expires.as_secs();
         if !PRESIGN_LIFETIME.contains(&lifetime) {
-            return Err(StorageError::Unsignable {
+            return Err(StorageError::InvalidArgument {
                 argument: "expires",
                 reason: "is outside what SigV4 signs, 1 second to 7 days",
             });
         }
         let mut options = SignedUrlOptions::new();
-        for &(ref name, argument, value) in headers {
-            let value = header_value(value).ok_or(StorageError::Unsignable {
-                argument,
-                reason: NOT_A_HEADER_VALUE,
-            })?;
-            options = options.with_signed_header(name.clone(), value);
+        for (name, value, _) in headers {
+            options = options.with_signed_header(name.clone(), value.clone());
         }
         let expires = Duration::from_secs(lifetime);
         // SigV4 dates a signature to its second (`X-Amz-Date`): the second read
@@ -163,7 +157,7 @@ impl Storage {
             method,
             headers: headers
                 .iter()
-                .map(|(name, _, value)| (name.as_str().to_owned(), (*value).to_owned()))
+                .map(|(name, _, said)| (name.as_str().to_owned(), (*said).to_owned()))
                 .collect(),
             expires_at,
         })
@@ -174,20 +168,15 @@ impl Storage {
     /// values for [`PresignedRequest::headers`].
     ///
     /// `expires` is SigV4's, 1 second to 7 days; a backend that cannot sign —
-    /// `memory` — answers [`StorageError::Unsupported`].
+    /// `memory` — answers [`StorageError::Unsupported`], once `put` is valid.
     pub async fn presign_put(
         &self,
         key: &str,
-        put: &SignedPut,
+        put: &Put,
         expires: Duration,
     ) -> Result<PresignedRequest> {
-        self.presigned(
-            Method::PUT,
-            key,
-            &[(CONTENT_TYPE, "SignedPut::content_type", &put.content_type)],
-            expires,
-        )
-        .await
+        let headers = put.headers()?;
+        self.presigned(Method::PUT, key, &headers, expires).await
     }
 
     /// A presigned `GET`, for serving a private object on demand.
@@ -335,18 +324,16 @@ impl Storage {
         })
     }
 
-    /// Upload bytes (e.g. a media worker writes a WebP variant).
+    /// Upload bytes (e.g. a media worker writes a WebP variant), stored with
+    /// what `put` names.
     pub async fn put_bytes(
         &self,
         key: &str,
         bytes: impl Into<Bytes> + Send,
-        content_type: &str,
+        put: &Put,
     ) -> Result<()> {
-        content_type_carried(content_type)?;
-        let mut attributes = Attributes::new();
-        attributes.insert(Attribute::ContentType, content_type.to_string().into());
         let opts = PutOptions {
-            attributes,
+            attributes: put.attributes()?,
             ..Default::default()
         };
         self.answered(
@@ -359,41 +346,8 @@ impl Storage {
         Ok(())
     }
 
-    /// [`put_bytes`](Self::put_bytes), storing `metadata` beside the object
-    /// as its user metadata (S3's `x-amz-meta-<name>`), which
-    /// [`head`](Self::head) reads back in [`ObjectMetadata::user_metadata`].
-    /// A name is stored lowercased, as S3 returns it.
-    pub async fn put_bytes_with_metadata<'a>(
-        &self,
-        key: &str,
-        bytes: impl Into<Bytes> + Send,
-        content_type: &str,
-        metadata: impl IntoIterator<Item = (&'a str, &'a str)> + Send,
-    ) -> Result<()> {
-        content_type_carried(content_type)?;
-        let mut attributes = Attributes::new();
-        attributes.insert(Attribute::ContentType, content_type.to_string().into());
-        for (name, value) in metadata {
-            attributes.insert(
-                Attribute::Metadata(name.to_ascii_lowercase().into()),
-                value.to_owned().into(),
-            );
-        }
-        let opts = PutOptions {
-            attributes,
-            ..Default::default()
-        };
-        self.answered(
-            self.store
-                .objects
-                .put_opts(&Path::from(key), bytes.into().into(), opts),
-        )
-        .await
-        .map_err(|e| self.put_failed(e))?;
-        Ok(())
-    }
-
-    /// Upload an object from a byte stream, without ever holding it whole.
+    /// Upload an object from a byte stream, stored with what `put` names,
+    /// without ever holding it whole.
     ///
     /// Bytes are buffered into 5 MiB multipart parts, so peak memory is one
     /// part, and the object becomes visible only once every part landed. A
@@ -401,17 +355,14 @@ impl Storage {
     /// storage can be written straight back into it.
     ///
     /// Any failure, or dropping this future mid-upload, aborts the upload.
-    pub async fn put_stream<S>(&self, key: &str, content_type: &str, stream: S) -> Result<()>
+    pub async fn put_stream<S>(&self, key: &str, put: &Put, stream: S) -> Result<()>
     where
         S: futures_util::Stream<Item = std::io::Result<Bytes>> + Send,
     {
         use futures_util::StreamExt;
 
-        content_type_carried(content_type)?;
-        let mut attributes = Attributes::new();
-        attributes.insert(Attribute::ContentType, content_type.to_string().into());
         let opts = PutMultipartOptions {
-            attributes,
+            attributes: put.attributes()?,
             ..Default::default()
         };
         let mut upload = UploadGuard::new(
@@ -635,28 +586,6 @@ async fn abort_upload(upload: &mut Box<dyn MultipartUpload>, store: &Store, budg
     }
 }
 
-/// `value` as a header carries it, or `None` for what a signature cannot
-/// bind as the uploader sends it: anything but printable ASCII, a blank
-/// value, or one padded with spaces the signature would trim.
-fn header_value(value: &str) -> Option<HeaderValue> {
-    let printable = value.bytes().all(|byte| matches!(byte, b' '..=b'~'));
-    if !printable || value.is_empty() || value.trim() != value {
-        return None;
-    }
-    HeaderValue::from_str(value).ok()
-}
-
-/// Refuses, before any backend, a type object_store panics on when it signs
-/// the request (`.claude/upstream/object_store.md`).
-fn content_type_carried(content_type: &str) -> Result<()> {
-    header_value(content_type)
-        .map(drop)
-        .ok_or(StorageError::InvalidArgument {
-            argument: "content_type",
-            reason: NOT_A_HEADER_VALUE,
-        })
-}
-
 /// `at`, down to the start of its second.
 fn whole_second(at: SystemTime) -> SystemTime {
     match at.duration_since(UNIX_EPOCH) {
@@ -665,25 +594,6 @@ fn whole_second(at: SystemTime) -> SystemTime {
             0 => at,
             short => at - (Duration::from_secs(1) - Duration::from_nanos(short.into())),
         },
-    }
-}
-
-/// What a presigned `PUT` binds: the uploader sends exactly these headers,
-/// with these values, or the store refuses the upload.
-#[derive(Debug, Clone, PartialEq, Eq)]
-#[non_exhaustive]
-pub struct SignedPut {
-    /// The `Content-Type` the object is stored with, and the only one the URL
-    /// accepts — `application/octet-stream` for any.
-    pub content_type: String,
-}
-
-impl SignedPut {
-    /// A `PUT` storing its object as `content_type`.
-    pub fn new(content_type: impl Into<String>) -> Self {
-        Self {
-            content_type: content_type.into(),
-        }
     }
 }
 
@@ -944,7 +854,7 @@ mod tests {
         let signed = storage
             .presign_put(
                 "covers/a.png",
-                &SignedPut::new("image/png"),
+                &Put::new("image/png"),
                 Duration::from_secs(900),
             )
             .await
@@ -1007,7 +917,7 @@ mod tests {
         let storage = Storage::unproved(s3_at("https://s3.example", Surface::Closed));
         let expires = Duration::from_secs(900);
         let put = storage
-            .presign_put("k", &SignedPut::new("image/png"), expires)
+            .presign_put("k", &Put::new("image/png"), expires)
             .await
             .expect("signing is local");
         let get = storage
@@ -1034,7 +944,7 @@ mod tests {
         let put = storage
             .presign_put(
                 "covers/a.png",
-                &SignedPut::new("image/png"),
+                &Put::new("image/png"),
                 Duration::from_secs(900),
             )
             .await
@@ -1055,6 +965,36 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn a_presigned_put_binds_its_user_metadata_for_the_uploader_to_send() {
+        let storage = Storage::unproved(s3_at("https://s3.example", Surface::Closed));
+        let put = storage
+            .presign_put(
+                "covers/a.png",
+                &Put::new("image/png").with_user_metadata([("Environment", "staging")]),
+                Duration::from_secs(900),
+            )
+            .await
+            .expect("signing is local");
+
+        assert_eq!(
+            put.headers,
+            [
+                ("content-type".to_owned(), "image/png".to_owned()),
+                ("x-amz-meta-environment".to_owned(), "staging".to_owned()),
+            ],
+            "the uploader sends each signed header verbatim"
+        );
+        assert!(
+            signed_query(&put.url).contains(&(
+                "X-Amz-SignedHeaders".into(),
+                "content-type;host;x-amz-meta-environment".into()
+            )),
+            "the metadata is folded into the signature: {:?}",
+            signed_query(&put.url)
+        );
+    }
+
+    #[tokio::test]
     async fn a_content_type_no_header_carries_is_refused_naming_the_field_never_the_value() {
         let storage = Storage::unproved(s3_at("https://s3.example", Surface::Closed));
         for content_type in [
@@ -1067,21 +1007,21 @@ mod tests {
             "audio/\u{7f}mpeg",
         ] {
             let refused = storage
-                .presign_put("k", &SignedPut::new(content_type), Duration::from_secs(60))
+                .presign_put("k", &Put::new(content_type), Duration::from_secs(60))
                 .await
                 .expect_err("no header can carry it");
             assert!(
                 matches!(
                     refused,
-                    StorageError::Unsignable {
-                        argument: "SignedPut::content_type",
+                    StorageError::InvalidArgument {
+                        argument: "Put::content_type",
                         ..
                     }
                 ),
                 "{content_type:?}: {refused:?}"
             );
             let said = nest_rs_core::error_message(&refused);
-            assert!(said.contains("SignedPut::content_type"), "{said}");
+            assert!(said.contains("Put::content_type"), "{said}");
             for part in ["x-injected", "mpeg", "mpég"] {
                 assert!(
                     !content_type.contains(part) || !said.contains(part),
@@ -1102,7 +1042,7 @@ mod tests {
             Duration::MAX,
         ] {
             let put = storage
-                .presign_put("k", &SignedPut::new("image/png"), expires)
+                .presign_put("k", &Put::new("image/png"), expires)
                 .await
                 .expect_err("SigV4 signs 1 second to 7 days");
             let get = storage
@@ -1113,7 +1053,7 @@ mod tests {
                 assert!(
                     matches!(
                         refused,
-                        StorageError::Unsignable {
+                        StorageError::InvalidArgument {
                             argument: "expires",
                             ..
                         }
@@ -1216,7 +1156,7 @@ mod tests {
         .await
         .expect("memory opens in a test profile");
         let refused = storage
-            .presign_put("k", &SignedPut::new("image/png"), Duration::from_secs(60))
+            .presign_put("k", &Put::new("image/png"), Duration::from_secs(60))
             .await
             .expect_err("no signer");
         assert!(
@@ -1399,11 +1339,11 @@ mod tests {
             storage.head(MARKED_KEY).await.expect_err("head"),
             storage.get_bytes(MARKED_KEY).await.expect_err("get_bytes"),
             storage
-                .put_bytes(MARKED_KEY, "body", "text/plain")
+                .put_bytes(MARKED_KEY, "body", &Put::new("text/plain"))
                 .await
                 .expect_err("put_bytes"),
             storage
-                .put_stream(MARKED_KEY, "text/plain", source)
+                .put_stream(MARKED_KEY, &Put::new("text/plain"), source)
                 .await
                 .expect_err("put_stream"),
             storage.delete(MARKED_KEY).await.expect_err("delete"),
@@ -1745,7 +1685,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn an_upload_whose_type_no_header_carries_is_refused_before_either_store() {
+    async fn an_upload_no_header_carries_reaches_no_store() {
         let heard = Heard::default();
         let s3 = Storage::dialing(s3_at("https://s3.test", Surface::Closed), heard.clone());
         nest_rs_testing::load_project_env();
@@ -1756,42 +1696,39 @@ mod tests {
         .await
         .expect("memory opens in a test profile");
 
-        for content_type in [
-            "text/html\r\nx-injected: yes",
-            "",
-            " audio/mpeg",
-            "audio/mpég",
-            "audio/\u{7f}mpeg",
+        for (put, argument) in [
+            (
+                Put::new("text/html\r\nx-injected: yes"),
+                "Put::content_type",
+            ),
+            (
+                Put::new("text/csv").with_user_metadata([("work space", "v")]),
+                "Put::user_metadata",
+            ),
+            (
+                Put::new("text/csv").with_user_metadata([("k", "a\r\nb")]),
+                "Put::user_metadata",
+            ),
         ] {
             for storage in [&s3, &memory] {
-                let no_metadata: [(&str, &str); 0] = [];
                 for refused in [
-                    storage.put_bytes("k", "body", content_type).await,
+                    storage.put_bytes("k", "body", &put).await,
                     storage
-                        .put_stream("k", content_type, futures_util::stream::empty())
+                        .put_stream("k", &put, futures_util::stream::empty())
                         .await,
                     storage
-                        .put_bytes_with_metadata("k", "body", content_type, no_metadata)
-                        .await,
+                        .presign_put("k", &put, Duration::from_secs(60))
+                        .await
+                        .map(drop),
                 ] {
-                    let refused = refused.expect_err("no header carries the type");
+                    let refused = refused.expect_err("no header carries it");
                     assert!(
                         matches!(
                             refused,
-                            StorageError::InvalidArgument {
-                                argument: "content_type",
-                                ..
-                            }
+                            StorageError::InvalidArgument { argument: a, .. } if a == argument
                         ),
-                        "{content_type:?}: {refused:?}"
+                        "{put:?}: {refused:?}"
                     );
-                    let printed = nest_rs_testing::printed(&refused);
-                    for part in ["x-injected", "mpeg"] {
-                        assert!(
-                            !content_type.contains(part) || !printed.contains(part),
-                            "{content_type:?}: the value is described, never quoted: {printed}"
-                        );
-                    }
                 }
             }
         }
@@ -1872,11 +1809,14 @@ mod tests {
             })
         }),
         ("put_bytes", |s| {
-            Box::pin(async move { s.put_bytes("k", Bytes::new(), "text/plain").await })
+            Box::pin(async move {
+                s.put_bytes("k", Bytes::new(), &Put::new("text/plain"))
+                    .await
+            })
         }),
         ("put_stream", |s| {
             Box::pin(async move {
-                s.put_stream("k", "text/plain", futures_util::stream::empty())
+                s.put_stream("k", &Put::new("text/plain"), futures_util::stream::empty())
                     .await
             })
         }),

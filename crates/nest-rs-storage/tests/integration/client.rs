@@ -5,7 +5,7 @@ use std::time::{Duration, SystemTime};
 
 use bytes::Bytes;
 use futures_util::{StreamExt, TryStreamExt};
-use nest_rs_storage::{SignedPut, StorageError};
+use nest_rs_storage::{Put, StorageError};
 
 use crate::booted;
 
@@ -13,7 +13,7 @@ use crate::booted;
 async fn bytes_round_trip_and_an_absent_key_reads_as_none() {
     let (_app, storage) = booted().await;
     storage
-        .put_bytes("covers/a.png", vec![1_u8, 2, 3], "image/png")
+        .put_bytes("covers/a.png", vec![1_u8, 2, 3], &Put::new("image/png"))
         .await
         .expect("put");
     assert_eq!(
@@ -40,13 +40,13 @@ async fn head_reads_back_the_type_an_upload_stored() {
     let (_app, storage) = booted().await;
     let before = SystemTime::now();
     storage
-        .put_bytes("covers/a.png", vec![1_u8, 2, 3], "image/png")
+        .put_bytes("covers/a.png", vec![1_u8, 2, 3], &Put::new("image/png"))
         .await
         .expect("put");
     storage
         .put_stream(
             "audio/a.mp3",
-            "audio/mpeg",
+            &Put::new("audio/mpeg"),
             futures_util::stream::iter([Ok(Bytes::from_static(b"mp3"))]),
         )
         .await
@@ -76,30 +76,38 @@ async fn head_reads_back_the_type_an_upload_stored() {
 #[tokio::test]
 async fn head_reads_back_the_user_metadata_an_upload_stored() {
     let (_app, storage) = booted().await;
+    let put = Put::new("text/csv")
+        .with_user_metadata([("Environment", "staging"), ("workspace-id", "ws_1")]);
     storage
-        .put_bytes_with_metadata(
-            "ledgers/june.csv",
-            b"ref,amount".to_vec(),
-            "text/csv",
-            [("Environment", "staging"), ("workspace-id", "ws_1")],
+        .put_bytes("ledgers/june.csv", b"ref,amount".to_vec(), &put)
+        .await
+        .expect("put_bytes");
+    storage
+        .put_stream(
+            "ledgers/july.csv",
+            &put,
+            futures_util::stream::iter([Ok(Bytes::from_static(b"ref,amount"))]),
         )
         .await
-        .expect("put");
-    let meta = storage
-        .head("ledgers/june.csv")
-        .await
-        .expect("head")
-        .expect("the object exists");
-    assert_eq!(
-        meta.user_metadata.into_iter().collect::<Vec<_>>(),
-        [
-            ("environment".to_owned(), "staging".to_owned()),
-            ("workspace-id".to_owned(), "ws_1".to_owned()),
-        ]
-    );
+        .expect("put_stream");
+    for key in ["ledgers/june.csv", "ledgers/july.csv"] {
+        let meta = storage
+            .head(key)
+            .await
+            .expect("head")
+            .expect("the object exists");
+        assert_eq!(
+            meta.user_metadata.into_iter().collect::<Vec<_>>(),
+            [
+                ("environment".to_owned(), "staging".to_owned()),
+                ("workspace-id".to_owned(), "ws_1".to_owned()),
+            ],
+            "{key}"
+        );
+    }
 
     storage
-        .put_bytes("ledgers/plain.csv", b"ref".to_vec(), "text/csv")
+        .put_bytes("ledgers/plain.csv", b"ref".to_vec(), &Put::new("text/csv"))
         .await
         .expect("put");
     let plain = storage.head("ledgers/plain.csv").await.expect("head");
@@ -116,7 +124,7 @@ async fn a_streamed_upload_reads_back_as_a_stream() {
     storage
         .put_stream(
             "audio/a.mp3",
-            "audio/mpeg",
+            &Put::new("audio/mpeg"),
             futures_util::stream::iter(chunks),
         )
         .await
@@ -140,7 +148,10 @@ async fn list_matches_path_segments_and_delete_is_idempotent() {
         "posts/cover/nested/b.png",
         "posts/cover-2.png",
     ] {
-        storage.put_bytes(key, "x", "image/png").await.expect("put");
+        storage
+            .put_bytes(key, "x", &Put::new("image/png"))
+            .await
+            .expect("put");
     }
     let mut keys: Vec<String> = storage
         .list("posts/cover")
@@ -165,11 +176,7 @@ async fn presigning_answers_unsupported_naming_the_backend() {
     let (_app, storage) = booted().await;
     for signed in [
         storage
-            .presign_put(
-                "a.png",
-                &SignedPut::new("image/png"),
-                Duration::from_secs(60),
-            )
+            .presign_put("a.png", &Put::new("image/png"), Duration::from_secs(60))
             .await,
         storage.presign_get("a.png", Duration::from_secs(60)).await,
     ] {

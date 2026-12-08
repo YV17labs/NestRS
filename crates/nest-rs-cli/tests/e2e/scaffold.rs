@@ -239,7 +239,7 @@ async fn the_tutorial_s_curls_answer_as_its_pages_print() {
 /// what the generators wired, where the scaffold suite only compiles it.
 const EDGES_TEST: &str = r#"use nest_rs::core::module;
 use nest_rs::http::StatusCode;
-use nest_rs::storage::{Storage, StorageModule};
+use nest_rs::storage::{Put, Storage, StorageModule};
 use nest_rs::testing::TestApp;
 use nest_rs::testing::mcp::call_tool;
 use serde_json::{Value, json};
@@ -308,7 +308,7 @@ async fn the_store_the_environment_names_opens_and_holds_a_key() {
     let key = format!("scaffold/{}", Uuid::now_v7());
 
     storage
-        .put_bytes(&key, "held", "text/plain")
+        .put_bytes(&key, "held", &Put::new("text/plain"))
         .await
         .expect("the store takes the key");
     let read = storage.get_bytes(&key).await;

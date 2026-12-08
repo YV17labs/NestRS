@@ -2,7 +2,7 @@
 //! confined under the prefix of the store's URL.
 
 use futures_util::TryStreamExt;
-use nest_rs_storage::{Storage, StorageConfig, StorageError};
+use nest_rs_storage::{Put, Storage, StorageConfig, StorageError};
 
 use crate::{config, storage, unique};
 
@@ -85,7 +85,7 @@ async fn a_prefixed_url_confines_every_key_under_its_prefix() {
     .expect("the prefix opens");
 
     confined
-        .put_bytes("a.txt", "inside", "text/plain")
+        .put_bytes("a.txt", "inside", &Put::new("text/plain"))
         .await
         .expect("put under the prefix");
     let stored = whole

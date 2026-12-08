@@ -7,7 +7,7 @@ use std::sync::atomic::Ordering;
 use std::time::{Duration, Instant};
 
 use futures_util::StreamExt;
-use nest_rs_storage::{Storage, StorageConfig};
+use nest_rs_storage::{Put, Storage, StorageConfig};
 
 use crate::{Carry, Then, Until, config, proxied, proxy, storage, unique};
 
@@ -18,7 +18,7 @@ async fn stored(label: &str) -> (Storage, String, Vec<u8>) {
     let key = unique(label);
     let body = Vec::from_fn(1024 * 1024, |i| (i % 251) as u8);
     direct
-        .put_bytes(&key, body.clone(), "application/octet-stream")
+        .put_bytes(&key, body.clone(), &Put::new("application/octet-stream"))
         .await
         .expect("put_bytes");
     (direct, key, body)
@@ -122,7 +122,7 @@ async fn an_empty_object_reads_as_no_bytes() {
     let direct = storage().await;
     let key = unique("empty.bin");
     direct
-        .put_bytes(&key, Vec::new(), "application/octet-stream")
+        .put_bytes(&key, Vec::new(), &Put::new("application/octet-stream"))
         .await
         .expect("put_bytes");
 

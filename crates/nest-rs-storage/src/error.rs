@@ -81,18 +81,10 @@ pub enum StorageError {
     /// refused before anything is sent, naming the argument and never its value.
     #[error("refusing the call: `{argument}` {reason}")]
     InvalidArgument {
-        /// The argument refused (`"content_type"`).
+        /// The argument refused (`"Put::content_type"`, `"Put::user_metadata"`,
+        /// `"expires"`).
         argument: &'static str,
         /// What the store takes in its place.
-        reason: &'static str,
-    },
-    /// A presign's argument holds what no signature binds: refused before
-    /// anything is signed, naming the argument and never its value.
-    #[error("refusing to presign a URL: `{argument}` {reason}")]
-    Unsignable {
-        /// The argument refused (`"SignedPut::content_type"`, `"expires"`).
-        argument: &'static str,
-        /// What a signature takes in its place.
         reason: &'static str,
     },
     /// Signing a presigned URL failed.

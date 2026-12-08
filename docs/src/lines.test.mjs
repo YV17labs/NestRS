@@ -14,6 +14,7 @@ import {
   isSiteHome,
   kindOf,
   lineOf,
+  underLine,
   optionsOf,
   readLines,
 } from './lines.mjs';
@@ -58,6 +59,15 @@ test('each line has a kind, a path and a branch', () => {
   );
   assert.equal(branchOf('main'), 'main');
   assert.equal(branchOf('7.x'), 'release/7.x');
+});
+
+test("a page or a route under a line's name is told from every other", () => {
+  for (const path of ['main', 'main/x', '/main/', '/main/old/', '7.x/cli', '/10.x/']) {
+    assert.equal(underLine(path), true, path);
+  }
+  for (const path of ['index', 'mains', 'cli/main', '/cli/main/', '/', '', '07.x/cli', 'release/7.x']) {
+    assert.equal(underLine(path), false, path);
+  }
 });
 
 test('a branch names its line, and no other branch does', () => {

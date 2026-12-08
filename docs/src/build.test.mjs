@@ -9,6 +9,7 @@ import { cpSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { pageIds } from './pages.mjs';
+import { redirectsIn } from './redirects.mjs';
 
 const DOCS = fileURLToPath(new URL('..', import.meta.url));
 const PAGES = join(DOCS, 'src', 'content', 'docs');
@@ -64,4 +65,9 @@ test("a build holding a page at a redirected route is refused, in pageIds' sente
   const redirects = { '/old/': '/' };
   const read = { entry: 'old.mdx', base: new URL('file:///nestrs-build/'), data: {} };
   refuses(build(['index.mdx', 'old.mdx'], redirects), sentenceOf(() => pageIds(redirects)(read)));
+});
+
+test("a build holding a redirect under a line's name is refused, in redirectsIn's sentence", () => {
+  const redirects = { '/main/old/': '/' };
+  refuses(build(['index.mdx'], redirects), sentenceOf(() => redirectsIn(redirects)));
 });

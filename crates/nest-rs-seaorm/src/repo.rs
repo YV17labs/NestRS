@@ -2553,14 +2553,22 @@ mod tests {
         }
     }
 
-    /// A delete is `Delete`'s: an update setting the stamp is refused before its
-    /// hook or a statement, under a grant denying `Delete` and in a job alike.
+    /// A delete is `Delete`'s: an update setting the stamp is refused by its column
+    /// before its hook or a statement, and before its caller is barred or its grant's
+    /// `.fields` narrow it — under no ability, a grant leaving the stamp out, one
+    /// denying `Delete`, and in a job alike.
     #[tokio::test]
     async fn an_update_setting_the_soft_delete_stamp_runs_no_hook_and_sends_nothing() {
         let stamping = || entombing::ActiveModel {
             id: Set(7),
             deleted_at: Set(Some(crate::now())),
         };
+        let barred =
+            with_request_executor(pool(), Repo::<entombing::Entity>::update(stamping())).await;
+        let mut b = AbilityBuilder::new();
+        b.can(Action::Update, entombing::Entity)
+            .fields([entombing::Column::Id]);
+        let narrowed = in_a_request(b, Repo::<entombing::Entity>::update(stamping())).await;
         let mut b = AbilityBuilder::new();
         b.can(Action::Manage, entombing::Entity);
         b.cannot(Action::Delete, entombing::Entity);
@@ -2568,9 +2576,12 @@ mod tests {
         let in_a_job =
             with_job_executor(pool(), Repo::<entombing::Entity>::update(stamping())).await;
 
-        for refused in [granted, in_a_job] {
+        for refused in [barred, narrowed, granted, in_a_job] {
             assert!(
-                matches!(&refused, Err(err @ RepoError::Other { .. }) if err.to_string().contains("soft-delete stamp")),
+                matches!(&refused, Err(err @ RepoError::Other { .. }) if err.to_string().ends_with(
+                    "an update sets entombing.deleted_at, the soft-delete stamp: a delete is \
+                     Repo::soft_delete's, held to the Delete scope — refused before any statement"
+                )),
                 "{refused:?}"
             );
         }

@@ -3,6 +3,9 @@ node_modules/
 dist/
 .astro/
 
+# Sites docs/src/build.test.mjs builds to be refused, each removed as its test ends
+.build-test-*/
+
 # Build output
 .output/
 

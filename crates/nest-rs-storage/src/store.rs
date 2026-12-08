@@ -2037,6 +2037,47 @@ mod tests {
         never_told_to_present(&said);
     }
 
+    #[tokio::test]
+    async fn a_credential_endpoints_handshake_failing_in_a_way_that_may_clear_is_retried() {
+        let authority = nest_rs_testing::TestAuthority::new();
+        let s3 = nest_rs_testing::HttpsPeer::answering(
+            &authority.server(&["127.0.0.1"]),
+            [nest_rs_testing::PeerAnswer::body(200, EMPTY_PAGE)],
+        )
+        .await;
+        // An internal-error alert (80): the peer's own fault, which may clear.
+        let (sts, accepted) = refusing_every_hello(80).await;
+        let token = crate::testing::SecretFile::new("failing-sts-token", "web-token");
+        let config = StorageConfig {
+            operation_timeout: Duration::from_millis(400),
+            ..chained_at(&s3, &authority)
+        };
+        // Guards a hang alone: object_store's retry reads the real clock.
+        let refused = tokio::time::timeout(
+            Duration::from_secs(30),
+            proven_reading(
+                &config,
+                &[
+                    ("AWS_WEB_IDENTITY_TOKEN_FILE", token.path()),
+                    ("AWS_ROLE_ARN", "arn:aws:iam::1:role/workload"),
+                    ("AWS_ENDPOINT_URL_STS", &sts),
+                ],
+            ),
+        )
+        .await
+        .expect("the budget ends the proof")
+        .expect_err("no credentials within the budget");
+        assert!(
+            matches!(refused, StorageError::Credentials { .. }),
+            "{refused:?}"
+        );
+        assert!(accepted.load(Ordering::SeqCst) > 1, "retried");
+        assert!(s3.requests().is_empty(), "{:?}", s3.requests());
+        let said = nest_rs_core::error_message(&refused);
+        assert!(said.contains("signing as web_identity"), "{said}");
+        assert!(!said.contains("as it would every attempt"), "{said}");
+    }
+
     /// A probe reads a failed fetch before any exchange with the store, as the
     /// boot does: at once when every attempt would meet it, as one failed
     /// listing otherwise.

@@ -39,7 +39,7 @@ pub(crate) const PLAINTEXT_OPEN: &str = "the object store is reached over plain 
 /// profile. The S3 settings are read for an `s3://` store alone: set beside
 /// `memory:///`, the boot refuses them.
 ///
-/// An `s3://` store signs as [`credentials`](Self::credentials) says: by
+/// An `s3://` store signs as [`credentials`](field@Self::credentials) says: by
 /// default with [`access_key`](Self::access_key) and
 /// [`secret_key`](Self::secret_key), both required, with
 /// [`session_token`](Self::session_token) beside them for temporary ones; under
@@ -234,7 +234,7 @@ impl StorageConfig {
     /// [`force_path_style`](Self::force_path_style)'s key and path.
     pub const FORCE_PATH_STYLE: Field =
         Field::new("FORCE_PATH_STYLE", "StorageConfig::force_path_style");
-    /// [`credentials`](Self::credentials)'s key and path.
+    /// [`credentials`](field@Self::credentials)'s key and path.
     pub const CREDENTIALS: Field = Field::new("CREDENTIALS", "StorageConfig::credentials");
     /// [`access_key`](Self::access_key)'s key and path.
     pub const ACCESS_KEY: Field = Field::new("ACCESS_KEY", "StorageConfig::access_key");
@@ -314,7 +314,7 @@ impl StorageConfig {
         Ok(backend)
     }
 
-    /// What an `s3://` store signs with, as [`credentials`](Self::credentials)
+    /// What an `s3://` store signs with, as [`credentials`](field@Self::credentials)
     /// says: the static pair and its session token, refused naming the first
     /// half blank; or the AWS default chain, refused naming the first static
     /// credential set beside it.

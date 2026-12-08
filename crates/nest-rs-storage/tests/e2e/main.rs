@@ -90,6 +90,36 @@ fn unique(label: &str) -> String {
     format!("e2e-{}-{}-{}", std::process::id(), nanos, label)
 }
 
+/// What [`deleting`] answers.
+#[must_use = "the object is deleted when this drops"]
+struct Deleting(String);
+
+/// Delete the object at `key` when the answer drops, however the test ends: a
+/// key named for its run is one no later run reaches.
+fn deleting(key: &str) -> Deleting {
+    Deleting(key.to_owned())
+}
+
+impl Drop for Deleting {
+    fn drop(&mut self) {
+        let key = std::mem::take(&mut self.0);
+        // On a thread of its own: a panic unwinds through the test's runtime,
+        // which cannot be blocked on.
+        let deleted = std::thread::spawn(move || {
+            tokio::runtime::Builder::new_current_thread()
+                .enable_all()
+                .build()
+                .expect("a runtime of its own")
+                .block_on(async { storage().await.delete(&key).await.expect("delete") });
+        })
+        .join();
+        assert!(
+            deleted.is_ok() || std::thread::panicking(),
+            "the test's object is deleted"
+        );
+    }
+}
+
 /// What a [`proxy`] does with one connection's bytes: everything, at once,
 /// unless a field says otherwise.
 #[derive(Clone, Copy, Default)]

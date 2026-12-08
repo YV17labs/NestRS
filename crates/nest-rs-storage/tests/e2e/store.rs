@@ -4,7 +4,7 @@
 use futures_util::TryStreamExt;
 use nest_rs_storage::{Put, Storage, StorageConfig, StorageError};
 
-use crate::{config, storage, unique};
+use crate::{config, deleting, storage, unique};
 
 #[tokio::test]
 async fn a_bucket_that_does_not_exist_refuses_to_open_naming_the_url_variable() {
@@ -76,6 +76,7 @@ async fn an_access_key_the_store_does_not_know_refuses_to_open_naming_the_creden
 #[tokio::test]
 async fn a_prefixed_url_confines_every_key_under_its_prefix() {
     let prefix = unique("confined");
+    let _deleting = deleting(&format!("{prefix}/a.txt"));
     let whole = storage().await;
     let confined = Storage::connect(&StorageConfig {
         url: format!("{}/{prefix}", config().url),

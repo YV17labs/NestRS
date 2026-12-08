@@ -923,7 +923,8 @@ mod tests {
              See {shouted_site}/cli/ for the reference.\n\
              on {shouted}/cli/\n\
              its path on {shouted}, not on {shouted}.\n\
-             [the site](//{host}).\n"
+             [the site](//{host}).\n\
+             [hackathon]({site}post.example/), //{host}.example/cli/ and docs.{host}/cli/\n"
         );
         assert_eq!(lines_linking_the_site(&control), [2, 3, 4, 6, 7, 8, 10]);
 

@@ -535,7 +535,7 @@ mod tests {
         let line = concat!("/", env!("CARGO_PKG_VERSION_MAJOR"), ".x/");
         // Finding nothing reads exactly like finding nothing wrong.
         let control = format!(
-            "Home: {site}\nSee {site}.\n{host}/cli/\nDocs: {site}{line}cli/\nits path on {host} (e.g. `x`)\nDocs: {shouted_site}{line}cli/\n{shouted}/api/\n[x](//{host})\n//{host}{line}cli/\n"
+            "Home: {site}\nSee {site}.\n{host}/cli/\nDocs: {site}{line}cli/\nits path on {host} (e.g. `x`)\nDocs: {shouted_site}{line}cli/\n{shouted}/api/\n[x](//{host})\n//{host}{line}cli/\nhttps://docs.{host}/cli/\n{site}post.example/\n"
         );
         assert_eq!(
             links_off_the_line(&control),

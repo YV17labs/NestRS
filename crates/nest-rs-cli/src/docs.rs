@@ -164,18 +164,36 @@ fn on_site_of<'a>(homepage: &str, link: &'a str) -> Option<&'a str> {
     (rest.is_empty() || rest.starts_with('/')).then_some(rest)
 }
 
+/// Whether the characters `nearest` yields, read away from a host, make it
+/// part of a longer host's name: a letter, a digit or `-` touching it, or a
+/// `.` with one of those beyond it (RFC 1123 section 2.1).
+#[cfg(test)]
+fn extends_a_host(mut nearest: impl Iterator<Item = char>) -> bool {
+    let names = |c: char| c.is_ascii_alphanumeric() || c == '-';
+    match nearest.next() {
+        Some('.') => nearest.next().is_some_and(names),
+        Some(c) => names(c),
+        None => false,
+    }
+}
+
 /// What follows the site's host at each link to the site `text` writes, each
-/// to the end of `text`. The host is a link where `//` leads it, a scheme
-/// before it or none (RFC 3986 sections 3.2 and 4.2), or a URL goes on after
-/// it (a `/`, or a `?` or `#` and what it introduces, section 3), and the
-/// site's name anywhere else, as a sentence writes it
-/// (`.claude/decisions/docs-line-per-branch.md`, 2026-12-08).
+/// to the end of `text`. The host is read only where it stands whole, never
+/// inside a longer host's name ([`extends_a_host`], RFC 3986 section 3.2.2).
+/// It is a link where `//` leads it, a scheme before it or none (RFC 3986
+/// sections 3.2 and 4.2), or a URL goes on after it (a `/`, or a `?` or `#`
+/// and what it introduces, section 3), and the site's name anywhere else, as a
+/// sentence writes it (`.claude/decisions/docs-line-per-branch.md`,
+/// 2026-12-08).
 #[cfg(test)]
 pub(crate) fn site_links(text: &str) -> Vec<&str> {
     let (_, host) = site_and_host(env!("CARGO_PKG_HOMEPAGE"));
     text.char_indices()
         .filter_map(|(at, _)| {
             let rest = strip_prefix_ignore_ascii_case(&text[at..], host)?;
+            if extends_a_host(text[..at].chars().rev()) || extends_a_host(rest.chars()) {
+                return None;
+            }
             let mut after = rest.chars();
             let goes_on = match after.next() {
                 Some('/') => true,
@@ -534,6 +552,34 @@ mod tests {
             host.clone(),
         ] {
             assert!(site_links(&text).is_empty(), "{text}");
+        }
+    }
+
+    #[test]
+    fn a_longer_host_s_name_is_no_link_to_the_site() {
+        let (site, host) = site_and_host(env!("CARGO_PKG_HOMEPAGE"));
+        for text in [
+            format!("[hackathon]({site}post.example/)"),
+            format!("//{host}.example/cli/"),
+            format!("{site}-x.example/cli/"),
+            format!("https://docs.{host}/cli/"),
+            format!("https://not{host}/cli/"),
+            format!("my-{host}/cli/"),
+            format!("{}POST.example/cli/", site.to_ascii_uppercase()),
+        ] {
+            assert!(site_links(&text).is_empty(), "{text}");
+        }
+        for (text, rest) in [
+            (format!("{site}:443/cli/"), ":443/cli/"),
+            (format!("{site}./cli/"), "./cli/"),
+            (format!("//user@{host}/cli/"), "/cli/"),
+            (format!("{site}\u{201d}"), "\u{201d}"),
+            (format!("\u{2014}{host}/cli/"), "/cli/"),
+            (format!("sites/.{host}/cli/"), "/cli/"),
+            (format!("https://x.example/?to=//{host}/cli/"), "/cli/"),
+            (format!("{site}_x/"), "_x/"),
+        ] {
+            assert_eq!(site_links(&text), [rest], "{text}");
         }
     }
 

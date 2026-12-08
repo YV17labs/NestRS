@@ -466,6 +466,9 @@ mod tests {
                 ("HTTP://NestRS.dev/cli/", None),
                 ("nestrs.de\u{e9}", None),
                 ("https://nestrs.de\u{e9}/cli/", None),
+                ("//nestrs.dev/cli/", None),
+                ("//NestRS.dev/cli/", None),
+                ("//nestrs.dev", None),
             ] {
                 assert_eq!(on_site_of(homepage, link), rest, "{homepage} {link}");
             }
@@ -567,6 +570,12 @@ mod tests {
         assert_eq!(
             slug_of(&format!("http://{host}/cli/")),
             format!("http://{host}/cli")
+        );
+        assert_eq!(slug_of(&format!("//{host}/cli/")), format!("{host}/cli"));
+        let shouted = host.to_ascii_uppercase();
+        assert_eq!(
+            slug_of(&format!("//{shouted}/cli/")),
+            format!("{shouted}/cli")
         );
     }
 

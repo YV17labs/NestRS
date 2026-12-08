@@ -6,7 +6,7 @@ uses its root items — `Grammar` and `Arg` to read a decorator's keys,
 takers and `reroot` — which semver covers; the rest is the framework's own and
 no API.
 
-Part of [NestRS](https://nestrs.dev) — every framework crate ships at the same version in lockstep, under one [semver policy](https://nestrs.dev/7.x/semver/).
+Part of [NestRS](https://nestrs.dev/7.x/) — every framework crate ships at the same version in lockstep, under one [semver policy](https://nestrs.dev/7.x/semver/).
 
 ```sh
 cargo add nest-rs-codegen

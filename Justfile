@@ -25,17 +25,18 @@ lint:
     cargo check -p nest-rs-macro-hygiene --no-default-features --features queue,testing "{{deny_warnings}}"
     cargo check -p nest-rs-macro-hygiene --no-default-features --features authn,testing "{{deny_warnings}}"
 
-# A link to a page of nestrs.dev is read one way wherever a release ships one
-# as text, a crate's README (crates.io) and a rustdoc page (docs.rs): the host,
-# a slash, then what a URL holds up to the last character no sentence ends on,
-# as GFM reads an autolink, so the home, with its slash or without, is no page.
+# A link to nestrs.dev is read one way wherever a release ships one as text, a
+# crate's README (crates.io) and a rustdoc page (docs.rs), and as the CLI's
+# template guard reads one: every mention of the host is followed by the line.
+# GFM autolinks `https://nestrs.dev` as it is written, and the home, with its
+# slash or without, serves whichever major is the latest.
 # `src`, rustdoc's source view, is a crate's source as written and is not read.
 # A rustdoc page is read as rendered: each entity once, as the character it is.
 # Fails on a link to nestrs.dev outside the line Cargo.toml's version belongs to, in the READMEs and rustdoc pages at the given paths
 _site-links +paths:
     #!/usr/bin/env bash
     set -euo pipefail
-    link='nestrs\.dev/[A-Za-z0-9/._~%#?=&+@:;,-]*[A-Za-z0-9/_~%#=&+@-]'
+    link='nestrs\.dev[A-Za-z0-9/._~%#?=&+@:;,-]*'
     major=$(cargo metadata --no-deps --format-version 1 | jq -r '.packages[] | select(.name == "nest-rs") | .version | split(".")[0]')
     links=$(find {{paths}} -type d -name src -prune -o -type f \( -name '*.html' -o -name '*.md' \) -print0 | link="$link" xargs -0 -r perl -ne '
         BEGIN { %named = (lt => "<", gt => ">", quot => "\"", apos => "\x27", amp => "&", nbsp => " ") }

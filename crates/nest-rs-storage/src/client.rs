@@ -743,12 +743,19 @@ mod tests {
         document: String,
         token: &crate::testing::SecretFile,
     ) -> (Storage, nest_rs_testing::HttpsPeer) {
+        signing_through(nest_rs_testing::PeerAnswer::body(200, document), token).await
+    }
+
+    /// A client signing through an EKS Pod Identity endpoint giving `answer`
+    /// every time, and that endpoint.
+    async fn signing_through(
+        answer: nest_rs_testing::PeerAnswer,
+        token: &crate::testing::SecretFile,
+    ) -> (Storage, nest_rs_testing::HttpsPeer) {
         let authority = nest_rs_testing::TestAuthority::new();
-        let endpoint = nest_rs_testing::HttpsPeer::answering(
-            &authority.server(&["127.0.0.1"]),
-            [nest_rs_testing::PeerAnswer::body(200, document)],
-        )
-        .await;
+        let endpoint =
+            nest_rs_testing::HttpsPeer::answering(&authority.server(&["127.0.0.1"]), [answer])
+                .await;
         let storage = Storage::reading(
             StorageConfig {
                 url: "s3://bucket".into(),
@@ -821,6 +828,65 @@ mod tests {
             "{:?}",
             signed.expires_at
         );
+    }
+
+    #[tokio::test]
+    async fn a_call_whose_fetch_failed_is_its_own_operations_failure_naming_the_fetch() {
+        use futures_util::StreamExt as _;
+
+        let token = crate::testing::SecretFile::new("eks-token", "pod-token");
+        let (storage, endpoint) =
+            signing_through(nest_rs_testing::PeerAnswer::status(403), &token).await;
+        let hour = Duration::from_secs(60 * 60);
+        let failed = [
+            ("get", storage.get_bytes("a.png").await.expect_err("get")),
+            (
+                "put",
+                storage
+                    .put_bytes("a.png", "body", "text/plain")
+                    .await
+                    .expect_err("put"),
+            ),
+            (
+                "list",
+                std::pin::pin!(storage.list(""))
+                    .next()
+                    .await
+                    .expect("an answer")
+                    .expect_err("list"),
+            ),
+            ("head", storage.head("a.png").await.expect_err("head")),
+            ("delete", storage.delete("a.png").await.expect_err("delete")),
+            (
+                "presign",
+                storage
+                    .presign_get("a.png", hour)
+                    .await
+                    .expect_err("presign"),
+            ),
+        ];
+        for (operation, error) in &failed {
+            let own = match error {
+                StorageError::Get { .. } => "get",
+                StorageError::Put { .. } => "put",
+                StorageError::List { .. } => "list",
+                StorageError::Head { .. } => "head",
+                StorageError::Delete { .. } => "delete",
+                StorageError::Presign { .. } => "presign",
+                _ => "another",
+            };
+            assert_eq!(own, *operation, "{error:?}");
+            let said = nest_rs_core::error_message(error);
+            assert!(
+                said.contains(
+                    "signing as eks_pod_identity (AWS_CONTAINER_CREDENTIALS_FULL_URI and \
+                     AWS_CONTAINER_AUTHORIZATION_TOKEN_FILE): the credential endpoint answered \
+                     403 Forbidden"
+                ),
+                "{operation}: {said}"
+            );
+        }
+        assert_eq!(endpoint.requests().len(), failed.len(), "one fetch a call");
     }
 
     /// An `s3://` config reaching `endpoint` with a pair of its own.

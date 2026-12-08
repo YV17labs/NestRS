@@ -1755,13 +1755,28 @@ mod tests {
         }
     }
 
-    /// An S3 double answering every request as an object of no bytes whose
-    /// header of this name holds these bytes, sent raw.
+    /// An S3 double answering a listing with [`ONE_OBJECT_PAGE`], a deletion
+    /// with [`DELETED_K`], and every other request as an object of no bytes
+    /// whose header of this name holds these bytes, sent raw.
     #[derive(Debug, Clone)]
     struct AnsweringRaw(&'static str, &'static [u8]);
 
     /// `café`, its UTF-8 bytes.
     const CAFE: &[u8] = "caf\u{e9}".as_bytes();
+
+    /// A bucket's listing holding `k` alone, as S3 answers it.
+    const ONE_OBJECT_PAGE: &str = "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\
+        <ListBucketResult xmlns=\"http://s3.amazonaws.com/doc/2006-03-01/\">\
+        <Name>bucket</Name><Prefix></Prefix><KeyCount>1</KeyCount><MaxKeys>1000</MaxKeys>\
+        <IsTruncated>false</IsTruncated><Contents><Key>k</Key>\
+        <LastModified>2015-10-21T07:28:00.000Z</LastModified><ETag>\"etag\"</ETag>\
+        <Size>0</Size></Contents></ListBucketResult>";
+
+    /// S3's answer to a `POST ?delete` of `k`, the request object_store
+    /// deletes with.
+    const DELETED_K: &str = "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\
+        <DeleteResult xmlns=\"http://s3.amazonaws.com/doc/2006-03-01/\">\
+        <Deleted><Key>k</Key></Deleted></DeleteResult>";
 
     impl HttpConnector for AnsweringRaw {
         fn connect(&self, _options: &ClientOptions) -> object_store::Result<HttpClient> {
@@ -1771,7 +1786,14 @@ mod tests {
 
     #[async_trait::async_trait]
     impl HttpService for AnsweringRaw {
-        async fn call(&self, _request: HttpRequest) -> Exchanged {
+        async fn call(&self, request: HttpRequest) -> Exchanged {
+            match request.uri().query() {
+                Some("delete") => return Ok(HttpResponse::new(DELETED_K.to_owned().into())),
+                Some(query) if query.contains("list-type=2") => {
+                    return Ok(HttpResponse::new(ONE_OBJECT_PAGE.to_owned().into()));
+                }
+                _ => {}
+            }
             let mut answer = empty_object();
             answer.headers_mut().insert(
                 self.0,
@@ -1814,6 +1836,31 @@ mod tests {
                 assert!(!printed.contains(MARK), "{name}: {printed}");
                 assert!(!printed.contains("caf"), "{name}: {printed}");
             }
+        }
+    }
+
+    /// `list` reads a listing and `delete` no object: neither meets the header
+    /// `head` cannot read.
+    #[tokio::test]
+    async fn an_object_whose_headers_are_not_read_is_still_listed_and_deleted() {
+        use futures_util::TryStreamExt;
+        for name in ["x-amz-meta-zzqx", "content-type"] {
+            let storage = Storage::dialing(
+                s3_at("https://s3.test", Surface::Closed),
+                AnsweringRaw(name, CAFE),
+            );
+            storage.head("k").await.expect_err("its header is not read");
+            let listed: Vec<String> = storage
+                .list("")
+                .map_ok(|entry| entry.key)
+                .try_collect()
+                .await
+                .unwrap_or_else(|e| panic!("{name}: list: {e:?}"));
+            assert_eq!(listed, ["k"], "{name}");
+            storage
+                .delete("k")
+                .await
+                .unwrap_or_else(|e| panic!("{name}: delete: {e:?}"));
         }
     }
 

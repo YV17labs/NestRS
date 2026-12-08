@@ -535,10 +535,11 @@ fn classify(
             )
         }
         Some(Exchange::Unanswered { .. }) | None if ClientTls::negotiation_failed(&error) => {
-            ClientTls::remedy(
+            nest_rs_config::__private::handshake_remedy(
                 env,
                 "the object store",
-                StorageConfig::ENDPOINT.key(),
+                &env.var_name(StorageConfig::ENDPOINT.key()),
+                crate::config::OBJECT_STORE,
                 &error,
             )
         }
@@ -781,7 +782,7 @@ fn code_among(codes: &[&'static str], document: &[u8]) -> Option<&'static str> {
 #[cfg(test)]
 mod tests {
     use std::sync::Mutex;
-    use std::sync::atomic::{AtomicU16, Ordering};
+    use std::sync::atomic::{AtomicU16, AtomicUsize, Ordering};
 
     use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
 
@@ -1394,6 +1395,56 @@ mod tests {
         }
     }
 
+    /// A loopback peer counting its connections, answering each hello with one
+    /// fatal TLS alert of `code`.
+    async fn refusing_every_hello(code: u8) -> (String, Arc<AtomicUsize>) {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+            .await
+            .expect("a port");
+        let addr = listener.local_addr().expect("its address");
+        let accepted = Arc::new(AtomicUsize::new(0));
+        let counted = Arc::clone(&accepted);
+        tokio::spawn(async move {
+            while let Ok((mut socket, _)) = listener.accept().await {
+                counted.fetch_add(1, Ordering::SeqCst);
+                let mut hello = [0; 4096];
+                if socket.read(&mut hello).await.is_ok_and(|read| read > 0) {
+                    // One TLS record: an alert (21), TLS 1.2 (3, 3), two bytes —
+                    // fatal (2), then the alert's code.
+                    socket.write_all(&[21, 3, 3, 0, 2, 2, code]).await.ok();
+                    while socket.read(&mut hello).await.is_ok_and(|read| read > 0) {}
+                }
+            }
+        });
+        (format!("https://{addr}"), accepted)
+    }
+
+    /// What a refused handshake's remedy never says to a client that presents
+    /// no certificate.
+    fn never_told_to_present(said: &str) {
+        for says in ["cannot present", "accept a client without one"] {
+            assert!(said.contains(says), "says {says}: {said}");
+        }
+        for never in ["TLS_CERT", "TLS_KEY"] {
+            let never = nest_rs_config::var_name("storage", never);
+            assert!(!said.contains(&never), "and not {never}: {said}");
+        }
+    }
+
+    #[tokio::test]
+    async fn a_store_refusing_the_handshake_is_never_told_to_set_a_client_certificate() {
+        let (endpoint, accepted) = refusing_every_hello(40).await;
+        let refused = Store::open(&reaching(&endpoint, "s3://bucket", ClientTls::default()))
+            .await
+            .expect_err("a refused handshake opens nothing");
+        assert!(
+            matches!(refused, StorageError::Refused { .. }),
+            "{refused:?}"
+        );
+        assert_eq!(accepted.load(Ordering::SeqCst), 1, "never retried");
+        never_told_to_present(&nest_rs_core::error_message(&refused));
+    }
+
     #[tokio::test]
     async fn a_certificate_no_trusted_authority_signed_refuses_at_once_naming_the_remedy() {
         let authority = nest_rs_testing::TestAuthority::new();
@@ -1946,6 +1997,44 @@ mod tests {
         for never in ["did not answer", sts_address] {
             assert!(!said.contains(never), "and not {never}: {said}");
         }
+    }
+
+    #[tokio::test]
+    async fn a_credential_endpoint_refusing_the_handshake_is_never_told_to_set_a_client_certificate()
+     {
+        let authority = nest_rs_testing::TestAuthority::new();
+        let s3 = nest_rs_testing::HttpsPeer::answering(
+            &authority.server(&["127.0.0.1"]),
+            [nest_rs_testing::PeerAnswer::body(200, EMPTY_PAGE)],
+        )
+        .await;
+        let (sts, accepted) = refusing_every_hello(40).await;
+        let token = crate::testing::SecretFile::new("refusing-sts-token", "web-token");
+        let refused = proven_reading(
+            &chained_at(&s3, &authority),
+            &[
+                ("AWS_WEB_IDENTITY_TOKEN_FILE", token.path()),
+                ("AWS_ROLE_ARN", "arn:aws:iam::1:role/workload"),
+                ("AWS_ENDPOINT_URL_STS", &sts),
+            ],
+        )
+        .await
+        .expect_err("a credential endpoint refusing the handshake signs nothing");
+        assert!(
+            matches!(refused, StorageError::Credentials { .. }),
+            "{refused:?}"
+        );
+        assert_eq!(accepted.load(Ordering::SeqCst), 1, "never retried");
+        assert!(s3.requests().is_empty(), "{:?}", s3.requests());
+        let said = nest_rs_core::error_message(&refused);
+        for says in [
+            "signing as web_identity",
+            "as it would every attempt",
+            "HandshakeFailure",
+        ] {
+            assert!(said.contains(says), "says {says}: {said}");
+        }
+        never_told_to_present(&said);
     }
 
     /// A probe reads a failed fetch before any exchange with the store, as the

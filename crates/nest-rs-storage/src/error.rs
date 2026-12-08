@@ -383,6 +383,7 @@ impl Fetched {
                     &ConfigService::for_namespace(StorageConfig::NAMESPACE),
                     "the credential endpoint",
                     dialed_by,
+                    crate::config::OBJECT_STORE,
                     failed,
                 ),
                 cause,

@@ -208,6 +208,7 @@ impl ClientTls {
             peer,
             &env.var_name(address),
             &env.spellings(address),
+            None,
             error,
         )
     }
@@ -562,12 +563,14 @@ fn held<'a>(error: &'a (dyn Error + 'static)) -> Option<&'a (dyn Error + 'static
 
 /// [`ClientTls::remedy`]'s sentence, the variable naming where the client dials
 /// written as `dialed_by`, and as `either_spelling` where both its spellings
-/// are.
+/// are; `cannot_present` names a client that cannot present a certificate, as
+/// [`ClientTls::refuse_identity`] does.
 fn remedy_naming(
     env: &ConfigService,
     peer: &str,
     dialed_by: &str,
     either_spelling: &str,
+    cannot_present: Option<&str>,
     error: &(dyn Error + 'static),
 ) -> String {
     use rustls::{AlertDescription as Alert, CertificateError as Certificate, Error as Tls};
@@ -615,20 +618,35 @@ fn remedy_naming(
              1.3 with rustls's default cipher suites — check the protocol versions and the \
              cipher suites {peer} allows"
         ),
-        Tls::AlertReceived(Alert::HandshakeFailure) => format!(
-            "{peer} refused the handshake — it requires a client certificate, set through {} \
-             and {}, or shares no cipher suite, key-exchange group or certificate key type \
-             with this client (the cipher suites it allows for TLS 1.2 and for TLS 1.3, and \
-             the key its certificate holds)",
-            env.spellings("TLS_CERT"),
-            env.spellings("TLS_KEY")
-        ),
-        Tls::AlertReceived(_) => format!(
-            "{peer} refused the handshake — if it requires a client certificate, set {} and \
-             {} to one it accepts",
-            env.spellings("TLS_CERT"),
-            env.spellings("TLS_KEY")
-        ),
+        Tls::AlertReceived(Alert::HandshakeFailure) => match cannot_present {
+            None => format!(
+                "{peer} refused the handshake — it requires a client certificate, set through {} \
+                 and {}, or shares no cipher suite, key-exchange group or certificate key type \
+                 with this client (the cipher suites it allows for TLS 1.2 and for TLS 1.3, and \
+                 the key its certificate holds)",
+                env.spellings("TLS_CERT"),
+                env.spellings("TLS_KEY")
+            ),
+            Some(client) => format!(
+                "{peer} refused the handshake — it shares no cipher suite, key-exchange group or \
+                 certificate key type with this client (the cipher suites it allows for TLS 1.2 \
+                 and for TLS 1.3, and the key its certificate holds), or it requires a client \
+                 certificate, which {client} cannot present: have {peer} accept a client without \
+                 one"
+            ),
+        },
+        Tls::AlertReceived(_) => match cannot_present {
+            None => format!(
+                "{peer} refused the handshake — if it requires a client certificate, set {} and \
+                 {} to one it accepts",
+                env.spellings("TLS_CERT"),
+                env.spellings("TLS_KEY")
+            ),
+            Some(client) => format!(
+                "{peer} refused the handshake — if it requires a client certificate, {client} \
+                 cannot present one: have {peer} accept a client without one"
+            ),
+        },
         _ => format!(
             "the peer did not complete a TLS handshake — check that the port {} dials serves \
              TLS",
@@ -637,17 +655,19 @@ fn remedy_naming(
     }
 }
 
-/// [`ClientTls::remedy`] for a peer whose address a variable outside `env`'s
-/// namespace names, one a specification fixes and no prefix renames
-/// (`AWS_ENDPOINT_URL_STS`): `dialed_by` is that variable as a deployment sets
-/// it, and the TLS material is still `env`'s.
+/// [`ClientTls::remedy`] for a client that cannot present a certificate —
+/// `client`, as [`ClientTls::refuse_identity`] names it — `dialed_by` being the
+/// variable naming where it dials, written as a deployment sets it: `env`'s
+/// own, or one a specification fixes and no prefix renames
+/// (`AWS_ENDPOINT_URL_STS`). The TLS material is `env`'s.
 pub fn handshake_remedy(
     env: &ConfigService,
     peer: &str,
     dialed_by: &str,
+    client: &str,
     error: &(dyn Error + 'static),
 ) -> String {
-    remedy_naming(env, peer, dialed_by, dialed_by, error)
+    remedy_naming(env, peer, dialed_by, dialed_by, Some(client), error)
 }
 
 #[cfg(test)]
@@ -1248,6 +1268,7 @@ mod tests {
             &redis(),
             "the credential endpoint",
             "AWS_ENDPOINT_URL_STS",
+            "the library",
             &negotiation(Error::InvalidCertificate(CertificateError::NotValidForName)),
         );
         assert!(
@@ -1263,12 +1284,47 @@ mod tests {
             &redis(),
             "the credential endpoint",
             "AWS_ENDPOINT_URL_STS",
+            "the library",
             &negotiation(Error::InvalidCertificate(CertificateError::UnknownIssuer)),
         );
         assert!(
             untrusted.contains(&crate::spellings("redis", "TLS_CA_CERT")),
             "the material is still the namespace's: {untrusted}"
         );
+    }
+
+    #[test]
+    fn a_client_that_presents_no_certificate_is_never_told_to_set_one() {
+        use rustls::{AlertDescription, Error};
+
+        for alert in [
+            AlertDescription::HandshakeFailure,
+            AlertDescription::CertificateRequired,
+            AlertDescription::BadCertificate,
+        ] {
+            let said = handshake_remedy(
+                &redis(),
+                "the credential endpoint",
+                "AWS_ENDPOINT_URL_STS",
+                "the library",
+                &negotiation(Error::AlertReceived(alert)),
+            );
+            for says in [
+                "the library cannot present",
+                "have the credential endpoint accept a client without one",
+            ] {
+                assert!(said.contains(says), "{alert:?} says {says}: {said}");
+            }
+            for never in [var("TLS_CERT"), var("TLS_KEY")] {
+                assert!(!said.contains(&never), "{alert:?} and not {never}: {said}");
+            }
+            if alert == AlertDescription::HandshakeFailure {
+                assert!(
+                    said.contains("cipher suites it allows for TLS 1.2"),
+                    "{said}"
+                );
+            }
+        }
     }
 
     #[test]

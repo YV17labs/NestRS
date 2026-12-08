@@ -547,7 +547,7 @@ fn refuse_a_lone_token(
 }
 
 /// The library the client reaches S3 through, as a refusal names it.
-const OBJECT_STORE: &str = "object_store, the library storage reaches S3 through,";
+pub(crate) const OBJECT_STORE: &str = "object_store, the library storage reaches S3 through,";
 
 /// Refuse TLS material the client cannot use: any beside a plain-http
 /// endpoint, a client certificate object_store cannot present, and material no

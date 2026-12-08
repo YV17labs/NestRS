@@ -188,12 +188,14 @@ fn metadata(pairs: &[(&str, &str)]) -> BTreeMap<String, String> {
 }
 
 #[tokio::test]
-async fn user_metadata_is_stored_lowercased_and_read_back_whichever_call_uploads() {
+async fn what_a_put_names_is_stored_names_lowercased_and_read_back_as_written_whichever_call_uploads()
+ {
     let s = storage().await;
     // An RFC 2047 encoded-word, `café`, is a value like any other: nothing decodes it.
-    let put = Put::new("text/csv").with_user_metadata([
+    let put = Put::new("text/plain; charset=utf-8").with_user_metadata([
         ("Environment", "staging"),
         ("workspace-id", "ws 1"),
+        ("tags", "public,draft"),
         ("note", "=?UTF-8?B?Y2Fmw6k=?="),
     ]);
     let (bytes_key, stream_key, plain_key) = (
@@ -222,12 +224,17 @@ async fn user_metadata_is_stored_lowercased_and_read_back_whichever_call_uploads
 
     for key in [&bytes_key, &stream_key] {
         let stored = s.head(key).await.expect("head").expect("object present");
-        assert_eq!(stored.content_type.as_deref(), Some("text/csv"), "{key}");
+        assert_eq!(
+            stored.content_type.as_deref(),
+            Some("text/plain; charset=utf-8"),
+            "{key}"
+        );
         assert_eq!(
             stored.user_metadata,
             metadata(&[
                 ("environment", "staging"),
                 ("note", "=?UTF-8?B?Y2Fmw6k=?="),
+                ("tags", "public,draft"),
                 ("workspace-id", "ws 1"),
             ]),
             "{key}"

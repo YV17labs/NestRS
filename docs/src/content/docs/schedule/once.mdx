@@ -300,6 +300,14 @@ connects as needs `SELECT`, `INSERT`, `UPDATE` and `DELETE` on
 GRANT SELECT, INSERT, UPDATE, DELETE ON nestrs_schedule_claims TO <role>;
 ```
 
+Where the table's schema is closed to that role — a `public` revoked from
+`PUBLIC`, a schema of the app's own — the role needs `USAGE` on it as well, and
+a boot short of it says so, naming the schema:
+
+```sql title="Postgres schema grant — schedule"
+GRANT USAGE ON SCHEMA <schema> TO <role>;
+```
+
 Two deployments sharing a server are separated by their database, as their
 other tables are.
 

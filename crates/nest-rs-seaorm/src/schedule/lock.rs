@@ -41,21 +41,55 @@ const PRIVILEGES: [(&str, &str); 4] = [
 /// role short of one says.
 const GRANT: &str = "GRANT SELECT, INSERT, UPDATE, DELETE ON nestrs_schedule_claims TO <role>";
 
-/// The boot's proof, in one statement: whether the table exists, and each of
-/// [`PRIVILEGES`] the connected role holds on it — `false` where it does not.
-const PROOF: &str = "SELECT claims IS NOT NULL AS present, \
-     COALESCE(has_table_privilege(claims, 'SELECT'), false) AS may_select, \
-     COALESCE(has_table_privilege(claims, 'INSERT'), false) AS may_insert, \
-     COALESCE(has_table_privilege(claims, 'UPDATE'), false) AS may_update, \
-     COALESCE(has_table_privilege(claims, 'DELETE'), false) AS may_delete \
-     FROM (SELECT to_regclass('nestrs_schedule_claims')::oid AS claims) AS located";
+/// The boot's proof, in one statement: whether the table exists, each of
+/// [`PRIVILEGES`] the connected role holds on it — `false` where it does not —
+/// and, where the table is not visible, the schema on the role's search path
+/// that holds it and withholds `USAGE`.
+const PROOF: &str = r#"SELECT claims IS NOT NULL AS present,
+    COALESCE(has_table_privilege(claims, 'SELECT'), false) AS may_select,
+    COALESCE(has_table_privilege(claims, 'INSERT'), false) AS may_insert,
+    COALESCE(has_table_privilege(claims, 'UPDATE'), false) AS may_update,
+    COALESCE(has_table_privilege(claims, 'DELETE'), false) AS may_delete,
+    (SELECT quote_ident(closed.nspname)
+       FROM pg_catalog.pg_namespace AS closed
+       JOIN pg_catalog.pg_class AS hidden ON hidden.relnamespace = closed.oid
+      WHERE hidden.relname = 'nestrs_schedule_claims'
+        AND hidden.relkind IN ('r', 'p')
+        AND NOT has_schema_privilege(closed.oid, 'USAGE')
+        AND closed.nspname::text IN (
+            SELECT CASE
+                WHEN btrim(entry) IN ('$user', '"$user"') THEN current_user::text
+                WHEN btrim(entry) LIKE '"%"'
+                    THEN replace(substr(btrim(entry), 2, length(btrim(entry)) - 2), '""', '"')
+                ELSE lower(btrim(entry))
+            END
+            FROM unnest(string_to_array(current_setting('search_path'), ',')) AS path(entry))
+      ORDER BY closed.nspname
+      LIMIT 1) AS closed_schema
+    FROM (SELECT to_regclass('nestrs_schedule_claims')::oid AS claims) AS located"#;
 
 /// Why the boot refuses the lock's table.
 #[derive(Debug, thiserror::Error)]
 pub(crate) enum ClaimsTableError {
-    /// No migration created it.
+    /// No migration created it where the role's search path reaches.
     #[error("the schedule's claims table `{}` is missing: {}", TABLE, REMEDY)]
     Missing,
+    /// A schema on the role's search path holds it and withholds `USAGE` from
+    /// the role.
+    #[error(
+        "the schedule's claims table `{}` is in the schema `{}`, which withholds `USAGE` \
+         from the role {} names: run `GRANT USAGE ON SCHEMA {} TO <role>`",
+        TABLE,
+        .schema,
+        .url,
+        .schema
+    )]
+    Hidden {
+        /// The schema, as SQL writes it.
+        schema: String,
+        /// The variable naming the URL the pool connected with.
+        url: String,
+    },
     /// The connected role lacks a privilege a claim takes.
     #[error(
         "the schedule's claims table `{}` withholds {} from the role {} names: run `{}`",
@@ -233,9 +267,9 @@ impl SeaOrmOccurrenceLock {
             .map_err(failed)
     }
 
-    /// Refuse a database without the lock's table, or whose role may not claim
-    /// in it, naming the migration or the grant — what the binding runs at
-    /// boot, awaited as a claim is.
+    /// Refuse a database without the lock's table, or whose schema is closed
+    /// to the role, or whose role may not claim in it, naming the migration or
+    /// the grant — what the binding runs at boot, awaited as a claim is.
     pub(crate) async fn prove(&self) -> Result<(), ClaimsTableError> {
         let unread = |err: DbErr| ClaimsTableError::Unread(RepoError::from(err));
         let row = self
@@ -247,7 +281,14 @@ impl SeaOrmOccurrenceLock {
             .map_err(unread)?
             .ok_or(ClaimsTableError::Missing)?;
         if !row.try_get::<bool>("", "present").map_err(unread)? {
-            return Err(ClaimsTableError::Missing);
+            let closed = row.try_get::<Option<String>>("", "closed_schema");
+            return Err(match closed.map_err(unread)? {
+                Some(schema) => ClaimsTableError::Hidden {
+                    schema,
+                    url: SeaOrmConfig::URL.var(crate::module::NAMESPACE),
+                },
+                None => ClaimsTableError::Missing,
+            });
         }
         let mut withheld = Vec::new();
         for (privilege, column) in PRIVILEGES {
@@ -490,6 +531,21 @@ mod tests {
             unanswered.to_string(),
             "Postgres did not answer within 2000ms, the pool's connection and statement \
              budgets, when asked for the schedule's claims table `nestrs_schedule_claims`"
+        );
+    }
+
+    /// A table in a schema closed to the role names that schema and the grant
+    /// opening it, never the migration.
+    #[test]
+    fn a_table_in_a_schema_closed_to_the_role_names_the_schema_and_its_grant() {
+        let hidden = ClaimsTableError::Hidden {
+            schema: "app".into(),
+            url: "X".into(),
+        };
+        assert_eq!(
+            hidden.to_string(),
+            "the schedule's claims table `nestrs_schedule_claims` is in the schema `app`, which \
+             withholds `USAGE` from the role X names: run `GRANT USAGE ON SCHEMA app TO <role>`"
         );
     }
 

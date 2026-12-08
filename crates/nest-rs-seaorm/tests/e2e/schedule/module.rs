@@ -2,7 +2,7 @@
 //! the replicas of an app, against Postgres — through the occurrence lock
 //! `SeaOrmScheduleModule` binds — a run outlasting its period, a renamed job
 //! pinning its `key`, what an outage or a lost answer costs it, the grants its
-//! page prescribes, and what the binding refuses at boot.
+//! page prescribes and its schema's, and what the binding refuses at boot.
 //!
 //! Every app here is the documented wiring — `ScheduleModule`,
 //! `SeaOrmScheduleModule` and a `#[scheduled]` host — booted headless, with
@@ -779,26 +779,36 @@ async fn a_claim_whose_answer_is_lost_costs_that_occurrence_alone() {
 
 // --- the grants its page prescribes ---------------------------------------------
 
-/// The grant `schedule/once.mdx` prescribes, read from the line of its one
-/// `` ```sql title="Postgres grants — schedule" `` block.
-fn documented_grants() -> String {
+/// The line of `schedule/once.mdx`'s one `` ```sql title="{title}" `` block.
+fn documented_block(title: &str) -> String {
     let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("../../docs/src/content/docs/schedule/once.mdx");
     let text = std::fs::read_to_string(&path)
         .unwrap_or_else(|error| panic!("the page {} reads: {error}", path.display()));
+    let fence = format!("```sql title=\"{title}\"");
     let mut blocks = text
         .lines()
         .zip(text.lines().skip(1))
-        .filter(|(line, _)| line.trim() == "```sql title=\"Postgres grants — schedule\"")
+        .filter(|(line, _)| line.trim() == fence)
         .map(|(_, grant)| grant.trim().to_owned());
     let grant = blocks
         .next()
-        .expect("schedule/once.mdx prescribes the lock's grants in a block titled `Postgres grants — schedule`");
+        .unwrap_or_else(|| panic!("schedule/once.mdx holds a block titled `{title}`"));
     assert!(
         blocks.next().is_none(),
-        "schedule/once.mdx prescribes the lock's grants once"
+        "schedule/once.mdx holds one block titled `{title}`"
     );
     grant
+}
+
+/// The grant `schedule/once.mdx` prescribes on the lock's table.
+fn documented_grants() -> String {
+    documented_block("Postgres grants — schedule")
+}
+
+/// The grant `schedule/once.mdx` prescribes on a schema closed to the role.
+fn documented_schema_grant() -> String {
+    documented_block("Postgres schema grant — schedule")
 }
 
 /// The password every role a test creates is given — a fixture, never a
@@ -841,6 +851,14 @@ impl ConfinedRole {
     /// The test's database, as this role.
     fn url(&self) -> String {
         nest_rs_testing::url_as(&self.database_url, &self.name, ROLE_PASSWORD)
+    }
+
+    /// The pool's configuration, connecting as this role.
+    fn config(&self) -> SeaOrmConfig {
+        SeaOrmConfig {
+            url: self.url().into(),
+            ..SeaOrmConfig::default()
+        }
     }
 }
 
@@ -910,10 +928,7 @@ async fn a_scheduler_claims_through_exactly_the_grants_its_page_prescribes() {
     let started_ms = now_ms();
     let scheduler = replica(
         HeadlessApp::builder()
-            .provide(SeaOrmConfig {
-                url: role.url().into(),
-                ..SeaOrmConfig::default()
-            })
+            .provide(role.config())
             .module::<ConfinedModule>(),
     )
     .await;
@@ -942,10 +957,7 @@ async fn the_boot_refuses_a_role_its_grants_do_not_cover_naming_what_is_withheld
     )
     .await;
     let refused = HeadlessApp::builder()
-        .provide(SeaOrmConfig {
-            url: role.url().into(),
-            ..SeaOrmConfig::default()
-        })
+        .provide(role.config())
         .module::<BareLockModule>()
         .build_headless()
         .await
@@ -1008,4 +1020,111 @@ async fn the_boot_gives_up_a_proof_postgres_never_answers() {
         refused.contains("when asked for the schedule's claims table `nestrs_schedule_claims`"),
         "{refused}"
     );
+}
+
+/// The boot of a bare lock as `role`, refused: its error, every cause printed.
+async fn refused_as(role: &ConfinedRole) -> String {
+    let refused = HeadlessApp::builder()
+        .provide(role.config())
+        .module::<BareLockModule>()
+        .build_headless()
+        .await
+        .err()
+        .expect("a role the claims table's schema is closed to refuses the boot");
+    format!("{refused:#}")
+}
+
+/// `role`'s boot is refused naming `schema`, as SQL writes it, and the page's
+/// schema grant — never the migration, the role or its password — and once
+/// that grant is run, a scheduler boots as `role`.
+async fn assert_closed_then_granted(
+    database: &EphemeralDatabase,
+    role: &ConfinedRole,
+    schema: &str,
+) {
+    let refused = refused_as(role).await;
+    let url = nest_rs_config::var_name("seaorm", "URL");
+    assert!(
+        refused.contains(&format!(
+            "is in the schema `{schema}`, which withholds `USAGE` from the role {url} names"
+        )),
+        "{refused}"
+    );
+    let grant = documented_schema_grant().replace("<schema>", schema);
+    assert!(refused.contains(grant.trim_end_matches(';')), "{refused}");
+    assert!(!refused.contains("is missing"), "{refused}");
+    assert!(!refused.contains(&role.name), "{refused}");
+    assert!(!refused.contains(ROLE_PASSWORD), "{refused}");
+
+    role.granted(&database.connection(), &grant).await;
+    replica(
+        HeadlessApp::builder()
+            .provide(role.config())
+            .module::<ConfinedModule>(),
+    )
+    .await
+    .shutdown()
+    .await
+    .expect("clean shutdown");
+}
+
+/// A role granted the table in a `public` schema revoked from `PUBLIC` is told
+/// the schema withholds `USAGE` and the grant opening it, not that the table
+/// is missing.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_boot_tells_a_public_schema_closed_to_the_role_from_a_missing_table() {
+    let database = EphemeralDatabase::create::<ClaimsMigrator>()
+        .await
+        .expect("a database holding the claims table");
+    let role = ConfinedRole::create(&database).await;
+    let db = database.connection();
+    role.granted(&db, &documented_grants()).await;
+    db.execute_unprepared("REVOKE ALL ON SCHEMA public FROM PUBLIC")
+        .await
+        .expect("close the public schema");
+    assert_closed_then_granted(&database, &role, "public").await;
+}
+
+/// A role whose search path names a schema of the app's own, closed to it, is
+/// told that schema as SQL writes it, quotes included.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_boot_tells_a_schema_of_the_apps_own_closed_to_the_role_from_a_missing_table() {
+    let database = EphemeralDatabase::create::<ClaimsMigrator>()
+        .await
+        .expect("a database holding the claims table");
+    let role = ConfinedRole::create(&database).await;
+    let db = database.connection();
+    role.granted(&db, &documented_grants()).await;
+    db.execute_unprepared("CREATE SCHEMA \"Claims Kept\"")
+        .await
+        .expect("create the schema");
+    db.execute_unprepared("ALTER TABLE nestrs_schedule_claims SET SCHEMA \"Claims Kept\"")
+        .await
+        .expect("move the claims table");
+    role.granted(&db, "ALTER ROLE <role> SET search_path = \"Claims Kept\"")
+        .await;
+    assert_closed_then_granted(&database, &role, "\"Claims Kept\"").await;
+}
+
+/// A table of the lock's name in a schema off the role's search path is no
+/// schema to grant: the boot names the migration, never that schema.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_table_of_that_name_off_the_search_path_is_no_schema_to_grant() {
+    let database = EphemeralDatabase::create::<NoMigrations>()
+        .await
+        .expect("a database of the test's own");
+    let db = database.connection();
+    db.execute_unprepared("CREATE SCHEMA elsewhere")
+        .await
+        .expect("create the schema");
+    db.execute_unprepared("CREATE TABLE elsewhere.nestrs_schedule_claims (token text PRIMARY KEY)")
+        .await
+        .expect("create the table off the search path");
+    let role = ConfinedRole::create(&database).await;
+    let refused = refused_as(&role).await;
+    assert!(
+        refused.contains("is missing: run `nestrs g migration nestrs_schedule_claims`"),
+        "{refused}"
+    );
+    assert!(!refused.contains("elsewhere"), "{refused}");
 }

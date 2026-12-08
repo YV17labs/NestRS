@@ -6,7 +6,8 @@
 //! HTTP edge's deadline, a page cursor refused at every edge reading one, and
 //! what a `#[resource]`'s binding answers over a service standing in for the row.
 //! A server's refusal reaches `Repo` from a Postgres double, so what it hands
-//! out is held to what it prints with no server running.
+//! out is held to what it prints with no server running; and the occurrence
+//! lock's binding refused before Postgres is reached, in `schedule/`.
 #![allow(
     clippy::unwrap_used,
     clippy::expect_used,
@@ -28,6 +29,7 @@ mod module;
 mod page;
 mod repo;
 mod savepoint;
+mod schedule;
 mod service;
 #[path = "../harness/system_store.rs"]
 mod system_store;

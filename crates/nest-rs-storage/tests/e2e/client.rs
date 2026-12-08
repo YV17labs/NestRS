@@ -5,7 +5,7 @@ use std::collections::BTreeMap;
 use std::time::{Duration, UNIX_EPOCH};
 
 use futures_util::StreamExt;
-use nest_rs_storage::__private::MULTIPART_PART_SIZE;
+use nest_rs_storage::__private::{MULTIPART_PART_SIZE, USER_METADATA_LIMIT};
 use nest_rs_storage::{PresignedRequest, Put, StorageConfig, StorageError, TARGET};
 
 use crate::{Carry, config, proxied, proxy, storage, unique};
@@ -211,6 +211,27 @@ async fn user_metadata_is_stored_lowercased_and_read_back_whichever_call_uploads
     for key in [&bytes_key, &stream_key, &plain_key] {
         s.delete(key).await.expect("delete");
     }
+}
+
+#[tokio::test]
+async fn user_metadata_at_the_limit_the_call_accepts_is_stored() {
+    let s = storage().await;
+    let key = unique("at-limit.csv");
+    let value = "v".repeat(USER_METADATA_LIMIT - "x-amz-meta-a".len());
+    s.put_bytes(
+        &key,
+        b"ref".to_vec(),
+        &Put::new("text/csv").with_user_metadata([("a", value.as_str())]),
+    )
+    .await
+    .expect("the store holds what the call accepts");
+
+    let stored = s.head(&key).await.expect("head").expect("object present");
+    let read = stored.user_metadata.get("a").expect("the entry is stored");
+    assert_eq!(read.len(), value.len());
+    assert_eq!(*read, value);
+
+    s.delete(&key).await.expect("delete");
 }
 
 #[tokio::test]

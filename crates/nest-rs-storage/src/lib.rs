@@ -143,4 +143,5 @@ pub mod __private {
 
     // An integration suite is a crate of its own: it cannot see `pub(crate)`.
     pub use crate::client::MULTIPART_PART_SIZE;
+    pub use crate::put::USER_METADATA_LIMIT;
 }

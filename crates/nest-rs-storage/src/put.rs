@@ -16,6 +16,16 @@ const NOT_A_HEADER_VALUE: &str = "is not a header value: printable ASCII, neithe
 const NOT_A_HEADER_NAME: &str = "holds a name that is not an HTTP token: ASCII letters, digits and \
                                  punctuation, neither empty nor spaced";
 
+/// The most user metadata S3 holds for one object, in bytes: each header's
+/// name, `x-amz-meta-` included, and its value.
+pub const USER_METADATA_LIMIT: usize = 2 * 1024;
+
+/// Why user metadata naming one entry twice is refused.
+const DUPLICATE_NAME: &str = "names one entry twice, letter case aside";
+
+/// Why user metadata past S3's limit is refused.
+const PAST_LIMIT: &str = "is past S3's 2 KB of user metadata, each header's name and value counted";
+
 /// Why a user metadata value no header carries is refused.
 const NOT_A_METADATA_VALUE: &str =
     "holds a value that is not a header value: printable ASCII, neither blank nor padded";
@@ -61,11 +71,13 @@ impl Put {
     /// Each header the upload is sent with — its name, its value on the wire
     /// and the value as written — `Content-Type` first, then the user metadata
     /// in order; refused, naming the field and never its value, where a header
-    /// cannot carry it as written.
+    /// cannot carry it as written, where two names differ by letter case alone,
+    /// or past [`USER_METADATA_LIMIT`].
     pub(crate) fn headers(&self) -> Result<Vec<(HeaderName, HeaderValue, &str)>> {
         let content_type = header_value(&self.content_type)
             .ok_or(refused("Put::content_type", NOT_A_HEADER_VALUE))?;
         let mut headers = vec![(CONTENT_TYPE, content_type, self.content_type.as_str())];
+        let mut user_metadata_bytes = 0;
         for (name, value) in &self.user_metadata {
             let header = HeaderName::from_bytes(format!("{USER_METADATA_PREFIX}{name}").as_bytes())
                 .ok()
@@ -73,6 +85,13 @@ impl Put {
                 .ok_or(refused("Put::user_metadata", NOT_A_HEADER_NAME))?;
             let wire =
                 header_value(value).ok_or(refused("Put::user_metadata", NOT_A_METADATA_VALUE))?;
+            if headers.iter().any(|(seen, _, _)| *seen == header) {
+                return Err(refused("Put::user_metadata", DUPLICATE_NAME));
+            }
+            user_metadata_bytes += header.as_str().len() + value.len();
+            if user_metadata_bytes > USER_METADATA_LIMIT {
+                return Err(refused("Put::user_metadata", PAST_LIMIT));
+            }
             headers.push((header, wire, value.as_str()));
         }
         Ok(headers)
@@ -183,9 +202,7 @@ mod tests {
         }
 
         for (put, argument, reason) in cases {
-            let Err(refused) = put.headers() else {
-                panic!("{put:?}: no header carries it");
-            };
+            let refused = refusal(&put);
             assert!(
                 matches!(
                     refused,
@@ -198,6 +215,64 @@ mod tests {
             for part in ["zzqx", "x-injected", "mpeg", "work space"] {
                 assert!(!printed.contains(part), "{put:?}: {printed}");
             }
+        }
+    }
+
+    /// The refusal `put`'s headers answer.
+    fn refusal(put: &Put) -> StorageError {
+        let Err(refused) = put.headers() else {
+            panic!("{put:?}: refused");
+        };
+        refused
+    }
+
+    #[test]
+    fn a_name_written_twice_is_refused_letter_case_aside() {
+        for pairs in [
+            [("Environment", "a"), ("environment", "b")],
+            [("a", "1"), ("a", "2")],
+        ] {
+            let refused = refusal(&Put::new("text/csv").with_user_metadata(pairs));
+            assert!(
+                matches!(
+                    refused,
+                    StorageError::InvalidArgument {
+                        argument: "Put::user_metadata",
+                        reason: DUPLICATE_NAME,
+                    }
+                ),
+                "{pairs:?}: {refused:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn user_metadata_is_held_at_s3s_limit_and_refused_one_byte_past_it() {
+        let room = USER_METADATA_LIMIT - (USER_METADATA_PREFIX.len() + 1);
+        let at_limit = Put::new("text/csv").with_user_metadata([("a", "v".repeat(room))]);
+        at_limit.headers().expect("S3 holds its limit");
+
+        let past = [
+            Put::new("text/csv").with_user_metadata([("a", "v".repeat(room + 1))]),
+            Put::new("text/csv").with_user_metadata([
+                ("a", "v".repeat(room - USER_METADATA_PREFIX.len() - 1)),
+                ("b", "v".to_owned()),
+            ]),
+        ];
+        for put in past {
+            let refused = refusal(&put);
+            assert!(
+                matches!(
+                    refused,
+                    StorageError::InvalidArgument {
+                        argument: "Put::user_metadata",
+                        reason: PAST_LIMIT,
+                    }
+                ),
+                "{refused:?}"
+            );
+            let printed = nest_rs_testing::printed(&refused);
+            assert!(!printed.contains("vvvv"), "{printed}");
         }
     }
 }

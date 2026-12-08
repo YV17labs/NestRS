@@ -108,13 +108,9 @@ jobs:
               git worktree add --detach "$tree" FETCH_HEAD
             fi
             (cd "$tree/docs" && npm ci)
-            # `npm run build` runs the tree's tests, then `astro build`. The tests read nothing a
-            # build is given, and two of them build a site each (docs/src/build.test.mjs): the job
-            # runs them once, on the tree under test, with its line's build. Its rehearsal, and
-            # another line's tree, whose tests are its own branch's to turn red, take `astro build`
-            # alone, the manifest's `astro` script.
-            build=(npm run astro -- build)
-            [ "$line" != "$OWN" ] || build=(npm run build)
+            # A tree is called by its manifest's `test` and `build` alone, never by what they run: a line is deployed
+            # by its own `build` whichever branch pushed. `test` starts Astro itself (build.test.mjs): once, here.
+            [ "$line" != "$OWN" ] || (cd "$tree/docs" && npm test)
             # The tree under test is built once more at the path it is not served at yet
             # (docs/src/run.mjs), and discarded. Served at `/`, it is built under its line's
             # path as one tree: a URL that does not follow the base stops this run. `main`'s,
@@ -124,20 +120,20 @@ jobs:
             if [ "$line" = "$OWN" ] && [ "$REHEARSAL" = / ]; then
               # No DOCS_BUILT: the latest release's build reads no build of itself.
               (cd "$tree/docs" \
-                && ASTRO_SITE=https://rehearsal.invalid ASTRO_BASE=/ DOCS_LINE="$LATEST" DOCS_LINES="$LINES" npm run astro -- build)
+                && ASTRO_SITE=https://rehearsal.invalid ASTRO_BASE=/ DOCS_LINE="$LATEST" DOCS_LINES="$LINES" npm run build)
             elif [ "$line" = "$OWN" ] && [ -n "$REHEARSAL" ]; then
-              (cd "$tree/docs" && ASTRO_SITE=https://rehearsal.invalid ASTRO_BASE="$REHEARSAL" npm run astro -- build)
+              (cd "$tree/docs" && ASTRO_SITE=https://rehearsal.invalid ASTRO_BASE="$REHEARSAL" npm run build)
             fi
             if [ -z "$LATEST" ]; then
               # No released line yet: `main` alone, at the bare URL.
-              (cd "$tree/docs" && ASTRO_BASE=/ "${build[@]}")
+              (cd "$tree/docs" && ASTRO_BASE=/ npm run build)
               cp -a "$tree/docs/dist" "$RUNNER_TEMP/site"
               continue
             fi
             base="/$line/"
             [ "$line" != "$LATEST" ] || base=/
             (cd "$tree/docs" \
-              && ASTRO_BASE="$base" DOCS_LINE="$line" DOCS_LINES="$LINES" DOCS_BUILT="$built" "${build[@]}")
+              && ASTRO_BASE="$base" DOCS_LINE="$line" DOCS_LINES="$LINES" DOCS_BUILT="$built" npm run build)
             cp -a "$tree/docs/dist" "$built/$line"
           done
       - name: Join the lines and check what the site serves

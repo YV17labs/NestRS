@@ -1,6 +1,8 @@
 //! [`Put`], what an upload stores beside its bytes, and the headers S3 carries
 //! it in: `Content-Type`, and one `x-amz-meta-<name>` per user metadata entry.
 
+use std::collections::HashSet;
+
 use http::header::{CONTENT_TYPE, HeaderName, HeaderValue};
 use object_store::{Attribute, Attributes};
 
@@ -95,7 +97,10 @@ impl Put {
                 header_value(value).ok_or(refused("Put::user_metadata", NOT_A_METADATA_VALUE))
             })
             .collect::<Result<Vec<_>>>()?;
-        if (1..names.len()).any(|at| names[..at].contains(&names[at])) {
+        // std's `HashSet` is keyed per process: names a client chose cannot
+        // be made to collide.
+        let mut seen = HashSet::with_capacity(names.len());
+        if !names.iter().all(|name| seen.insert(name.as_str())) {
             return Err(refused("Put::user_metadata", DUPLICATE_NAME));
         }
         let user_metadata_bytes: usize = names
@@ -155,6 +160,8 @@ fn header_value(value: &str) -> Option<HeaderValue> {
 
 #[cfg(test)]
 mod tests {
+    use std::time::Duration;
+
     use super::*;
 
     #[test]
@@ -352,6 +359,37 @@ mod tests {
                     }
                 ),
                 "{pairs:?}: {refused:?}"
+            );
+        }
+    }
+
+    /// Comparing every pair of 100 000 names takes minutes; one pass, well under a second.
+    #[test]
+    fn a_hundred_thousand_entries_are_refused_in_one_pass_over_their_names() {
+        let entries = || (0..100_000).map(|at| (format!("a{at}"), "v"));
+        let cases = [
+            (
+                Put::new("text/csv").with_user_metadata(entries()),
+                PAST_LIMIT,
+            ),
+            (
+                Put::new("text/csv").with_user_metadata(entries().chain([("A0".to_owned(), "v")])),
+                DUPLICATE_NAME,
+            ),
+        ];
+        for (put, reason) in cases {
+            let (send, receive) = std::sync::mpsc::channel();
+            std::thread::spawn(move || send.send(refusal(&put)));
+            let refused = receive
+                .recv_timeout(Duration::from_secs(10))
+                .expect("refused within ten seconds");
+            assert!(
+                matches!(
+                    refused,
+                    StorageError::InvalidArgument { argument: "Put::user_metadata", reason: r }
+                        if r == reason
+                ),
+                "{refused:?}"
             );
         }
     }

@@ -123,7 +123,6 @@ impl Storage {
         headers: &[(HeaderName, HeaderValue, &str)],
         expires: Duration,
     ) -> Result<PresignedRequest> {
-        let signer = self.store.signer()?;
         let lifetime = expires.as_secs();
         if !PRESIGN_LIFETIME.contains(&lifetime) {
             return Err(StorageError::InvalidArgument {
@@ -131,6 +130,7 @@ impl Storage {
                 reason: "is outside what SigV4 signs, 1 second to 7 days",
             });
         }
+        let signer = self.store.signer()?;
         let mut options = SignedUrlOptions::new();
         for (name, value, _) in headers {
             options = options.with_signed_header(name.clone(), value.clone());
@@ -168,7 +168,8 @@ impl Storage {
     /// values for [`PresignedRequest::headers`].
     ///
     /// `expires` is SigV4's, 1 second to 7 days; a backend that cannot sign —
-    /// `memory` — answers [`StorageError::Unsupported`], once `put` is valid.
+    /// `memory` — answers [`StorageError::Unsupported`], once `put` and
+    /// `expires` are valid.
     pub async fn presign_put(
         &self,
         key: &str,
@@ -182,7 +183,7 @@ impl Storage {
     /// A presigned `GET`, for serving a private object on demand.
     ///
     /// `expires` is SigV4's, 1 second to 7 days; a backend that cannot sign —
-    /// `memory` — answers [`StorageError::Unsupported`].
+    /// `memory` — answers [`StorageError::Unsupported`], once `expires` is valid.
     pub async fn presign_get(&self, key: &str, expires: Duration) -> Result<PresignedRequest> {
         self.presigned(Method::GET, key, &[], expires).await
     }
@@ -1032,8 +1033,9 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn an_expiry_sigv4_cannot_sign_is_refused_for_either_method() {
+    async fn an_expiry_sigv4_cannot_sign_is_refused_for_either_method_on_either_backend() {
         let storage = Storage::unproved(s3_at("https://s3.example", Surface::Closed));
+        let memory = memory().await;
         let week = Duration::from_secs(7 * 24 * 60 * 60);
         for expires in [
             Duration::ZERO,
@@ -1041,25 +1043,28 @@ mod tests {
             week + Duration::from_secs(1),
             Duration::MAX,
         ] {
-            let put = storage
-                .presign_put("k", &Put::new("image/png"), expires)
-                .await
-                .expect_err("SigV4 signs 1 second to 7 days");
-            let get = storage
-                .presign_get("k", expires)
-                .await
-                .expect_err("SigV4 signs 1 second to 7 days");
-            for refused in [put, get] {
-                assert!(
-                    matches!(
-                        refused,
-                        StorageError::InvalidArgument {
-                            argument: "expires",
-                            ..
-                        }
-                    ),
-                    "{expires:?}: {refused:?}"
-                );
+            for signing in [&storage, &memory] {
+                let put = signing
+                    .presign_put("k", &Put::new("image/png"), expires)
+                    .await
+                    .expect_err("SigV4 signs 1 second to 7 days");
+                let get = signing
+                    .presign_get("k", expires)
+                    .await
+                    .expect_err("SigV4 signs 1 second to 7 days");
+                for refused in [put, get] {
+                    assert!(
+                        matches!(
+                            refused,
+                            StorageError::InvalidArgument {
+                                argument: "expires",
+                                ..
+                            }
+                        ),
+                        "{} {expires:?}: {refused:?}",
+                        signing.url()
+                    );
+                }
             }
         }
         for expires in [Duration::from_secs(1), week] {
@@ -1146,15 +1151,20 @@ mod tests {
         }
     }
 
-    #[tokio::test]
-    async fn memory_signs_nothing_and_says_which_backend_cannot() {
+    /// A client of the in-process store, as a test profile opens it.
+    async fn memory() -> Storage {
         nest_rs_testing::load_project_env();
-        let storage = Storage::connect(&StorageConfig {
+        Storage::connect(&StorageConfig {
             url: "memory:///".into(),
             ..StorageConfig::default()
         })
         .await
-        .expect("memory opens in a test profile");
+        .expect("memory opens in a test profile")
+    }
+
+    #[tokio::test]
+    async fn memory_signs_nothing_and_says_which_backend_cannot() {
+        let storage = memory().await;
         let refused = storage
             .presign_put("k", &Put::new("image/png"), Duration::from_secs(60))
             .await
@@ -1487,13 +1497,7 @@ mod tests {
     /// without the path object_store's sentence quotes, whichever backend answers.
     #[tokio::test]
     async fn a_download_of_no_object_prints_nothing_of_its_key() {
-        nest_rs_testing::load_project_env();
-        let memory = Storage::connect(&StorageConfig {
-            url: "memory:///".into(),
-            ..StorageConfig::default()
-        })
-        .await
-        .expect("memory opens");
+        let memory = memory().await;
         let s3 = Storage::unproved(s3_at(
             &store_answering_with_the_key("404 Not Found").await,
             Surface::Open,
@@ -1752,13 +1756,7 @@ mod tests {
     async fn an_upload_no_header_carries_reaches_no_store() {
         let heard = Heard::default();
         let s3 = Storage::dialing(s3_at("https://s3.test", Surface::Closed), heard.clone());
-        nest_rs_testing::load_project_env();
-        let memory = Storage::connect(&StorageConfig {
-            url: "memory:///".into(),
-            ..StorageConfig::default()
-        })
-        .await
-        .expect("memory opens in a test profile");
+        let memory = memory().await;
 
         for (put, argument) in [
             (

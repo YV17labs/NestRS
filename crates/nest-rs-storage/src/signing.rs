@@ -1010,6 +1010,173 @@ mod tests {
         });
     }
 
+    /// A loopback HTTP endpoint counting its connections, answering each
+    /// request with `answer` — or never, holding the connection open.
+    async fn answering_raw(answer: Option<String>) -> (std::net::SocketAddr, Arc<AtomicUsize>) {
+        use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
+
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+            .await
+            .expect("a port");
+        let addr = listener.local_addr().expect("its address");
+        let accepted = Arc::new(AtomicUsize::new(0));
+        let counted = Arc::clone(&accepted);
+        tokio::spawn(async move {
+            while let Ok((mut socket, _)) = listener.accept().await {
+                counted.fetch_add(1, Ordering::SeqCst);
+                let answer = answer.clone();
+                tokio::spawn(async move {
+                    let mut head = Vec::new();
+                    let mut buf = [0_u8; 4096];
+                    while !head.windows(4).any(|window| window == b"\r\n\r\n") {
+                        match socket.read(&mut buf).await {
+                            Ok(0) | Err(_) => return,
+                            Ok(read) => head.extend_from_slice(&buf[..read]),
+                        }
+                    }
+                    match answer {
+                        Some(answer) => socket.write_all(answer.as_bytes()).await.ok(),
+                        None => std::future::pending().await,
+                    };
+                });
+            }
+        });
+        (addr, accepted)
+    }
+
+    /// A loopback address whose accept queue is full, so a dial to it is never
+    /// answered: Linux drops the SYN of a listener with no room left. What it
+    /// returns beside the address holds the queue full while it lives.
+    async fn never_accepting() -> (
+        std::net::SocketAddr,
+        (tokio::net::TcpListener, Vec<tokio::net::TcpStream>),
+    ) {
+        let socket = tokio::net::TcpSocket::new_v4().expect("a socket");
+        socket
+            .bind("127.0.0.1:0".parse().expect("an address"))
+            .expect("a port");
+        let addr = socket.local_addr().expect("its address");
+        let listener = socket.listen(0).expect("listening");
+        let mut filling = Vec::new();
+        while let Ok(Ok(stream)) = tokio::time::timeout(
+            Duration::from_millis(200),
+            tokio::net::TcpStream::connect(addr),
+        )
+        .await
+        {
+            filling.push(stream);
+            assert!(filling.len() < 16, "the accept queue never fills");
+        }
+        (addr, (listener, filling))
+    }
+
+    /// The fetch of an EKS source whose full URI is `http://{addr}/credentials`,
+    /// dialed directly with each request waiting `timeout`, sent once.
+    async fn fetched_directly(
+        addr: std::net::SocketAddr,
+        timeout: Duration,
+    ) -> object_store::Result<Arc<AwsCredential>> {
+        let token = crate::testing::SecretFile::new("direct-dial-token", "pod-token");
+        let full_uri = format!("http://{addr}/credentials");
+        let (_, provider) = open(
+            &chain(),
+            "bucket",
+            RetryConfig {
+                max_retries: 0,
+                ..RetryConfig::default()
+            },
+            ClientOptions::new(),
+            |reach| Dialed::reaching(reach, timeout),
+            &vars(&[
+                (CONTAINER_CREDENTIALS_FULL_URI, &full_uri),
+                (CONTAINER_AUTHORIZATION_TOKEN_FILE, token.path()),
+            ]),
+        )
+        .expect("a full URI to loopback");
+        provider.get_credential().await
+    }
+
+    #[tokio::test]
+    async fn a_plaintext_fetch_follows_no_redirect_and_refuses_it_at_once() {
+        let (elsewhere, followed) = counting().await;
+        let (addr, accepted) = answering_raw(Some(format!(
+            "HTTP/1.1 302 Found\r\nlocation: http://{elsewhere}/credentials\r\ncontent-length: \
+             0\r\nconnection: close\r\n\r\n"
+        )))
+        .await;
+        let failed = fetched_directly(addr, Duration::from_secs(1))
+            .await
+            .expect_err("a redirect is no credentials");
+        let fetch = nest_rs_core::__private::find_in_chain::<FetchFailed>(&failed)
+            .expect("said as a failed fetch");
+        assert_eq!(fetch.met, Some(Fetched::Answered(http::StatusCode::FOUND)));
+        assert!(fetch.permanent());
+        assert_eq!(accepted.load(Ordering::SeqCst), 1);
+        assert_eq!(
+            followed.load(Ordering::SeqCst),
+            0,
+            "the location is never dialed"
+        );
+    }
+
+    #[tokio::test]
+    async fn a_plaintext_dial_never_answered_ends_within_a_second() {
+        let (addr, _held) = never_accepting().await;
+        let began = std::time::Instant::now();
+        let failed = tokio::time::timeout(
+            Duration::from_secs(5),
+            fetched_directly(addr, Duration::from_secs(30)),
+        )
+        .await
+        .expect("the dial is bounded")
+        .expect_err("nothing accepts the dial");
+        let elapsed = began.elapsed();
+        assert!(
+            (DIRECT_CONNECT_TIMEOUT..DIRECT_CONNECT_TIMEOUT * 2).contains(&elapsed),
+            "{elapsed:?}"
+        );
+        let fetch = nest_rs_core::__private::find_in_chain::<FetchFailed>(&failed)
+            .expect("said as a failed fetch");
+        assert!(
+            matches!(
+                fetch.met,
+                Some(Fetched::Unanswered {
+                    kind: HttpErrorKind::Connect | HttpErrorKind::Timeout,
+                    ..
+                })
+            ),
+            "{:?}",
+            fetch.met
+        );
+    }
+
+    #[tokio::test]
+    async fn a_plaintext_request_never_answered_ends_at_its_own_timeout() {
+        let timeout = Duration::from_millis(300);
+        let (addr, accepted) = answering_raw(None).await;
+        let began = std::time::Instant::now();
+        let failed = tokio::time::timeout(Duration::from_secs(5), fetched_directly(addr, timeout))
+            .await
+            .expect("the request is bounded")
+            .expect_err("nothing answers the request");
+        let elapsed = began.elapsed();
+        assert!((timeout..timeout * 3).contains(&elapsed), "{elapsed:?}");
+        let fetch = nest_rs_core::__private::find_in_chain::<FetchFailed>(&failed)
+            .expect("said as a failed fetch");
+        assert!(
+            matches!(
+                fetch.met,
+                Some(Fetched::Unanswered {
+                    kind: HttpErrorKind::Timeout,
+                    ..
+                })
+            ),
+            "{:?}",
+            fetch.met
+        );
+        assert_eq!(accepted.load(Ordering::SeqCst), 1);
+    }
+
     #[test]
     fn the_chain_takes_the_first_source_named_in_the_sdks_order() {
         let env = [(ACCESS_KEY_ID, "AKIA"), (SECRET_ACCESS_KEY, "secret")];

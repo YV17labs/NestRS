@@ -629,21 +629,20 @@ mod tests {
         );
     }
 
-    /// The links to the site `scanned` holds, and those outside this CLI's line, each `<file>:<line>: <host>/<rest of the line>`.
+    /// The links to the site `scanned` holds, and those outside this CLI's line, each `<file>:<line>: <host><rest of the line>`.
     fn site_links(scanned: &[(String, String)]) -> (usize, Vec<String>) {
         let site = env!("CARGO_PKG_HOMEPAGE").trim_end_matches('/');
         let host = site.split_once("://").map_or(site, |(_, host)| host);
-        let named = format!("{host}/");
-        let line = concat!(env!("CARGO_PKG_VERSION_MAJOR"), ".x/");
+        let line = concat!("/", env!("CARGO_PKG_VERSION_MAJOR"), ".x/");
 
         let mut links = 0;
         let mut stray = Vec::new();
         for (file, src) in scanned {
             for (at, text) in src.lines().enumerate() {
-                for rest in text.split(&named).skip(1) {
+                for rest in text.split(host).skip(1) {
                     links += 1;
                     if !rest.starts_with(line) {
-                        stray.push(format!("{file}:{}: {named}{rest}", at + 1));
+                        stray.push(format!("{file}:{}: {host}{rest}", at + 1));
                     }
                 }
             }
@@ -658,15 +657,14 @@ mod tests {
         let (links, stray) = site_links(&sources());
         let site = env!("CARGO_PKG_HOMEPAGE").trim_end_matches('/');
         let host = site.split_once("://").map_or(site, |(_, host)| host);
-        let named = format!("{host}/");
-        let line = concat!(env!("CARGO_PKG_VERSION_MAJOR"), ".x/");
+        let line = concat!("/", env!("CARGO_PKG_VERSION_MAJOR"), ".x/");
         assert!(
             links >= 2,
-            "the scan found {links} links to {named}: it stopped matching",
+            "the scan found {links} links to {host}: it stopped matching",
         );
         assert!(
             stray.is_empty(),
-            "a template links the site outside {named}{line}:\n{}",
+            "a template links the site outside {host}{line}:\n{}",
             stray.join("\n"),
         );
     }
@@ -691,6 +689,24 @@ mod tests {
         let (links, stray) = site_links(&super::sources_in(dir.path()));
         assert_eq!(links, 2);
         assert_eq!(stray, [format!("rules.md:1: {host}/architecture/")]);
+    }
+
+    /// The site's home serves whichever major is the latest, with its slash or without.
+    #[test]
+    fn a_link_to_the_site_s_home_is_refused_however_it_ends() {
+        let site = env!("CARGO_PKG_HOMEPAGE").trim_end_matches('/');
+        let host = site.split_once("://").map_or(site, |(_, host)| host);
+        let major = env!("CARGO_PKG_VERSION_MAJOR");
+        let text = format!("See {site}.\nor {site}#cli\nand {site}/{major}.x/cli/\n");
+        let (links, stray) = site_links(&[("rules.md".to_owned(), text)]);
+        assert_eq!(links, 3);
+        assert_eq!(
+            stray,
+            [
+                format!("rules.md:1: {host}."),
+                format!("rules.md:2: {host}#cli")
+            ]
+        );
     }
 
     /// The declared profile picks the console's format: a development file

@@ -498,8 +498,7 @@ mod tests {
 
         let site = env!("CARGO_PKG_HOMEPAGE").trim_end_matches('/');
         let host = site.split_once("://").map_or(site, |(_, host)| host);
-        let named = format!("{host}/");
-        let line = concat!(env!("CARGO_PKG_VERSION_MAJOR"), ".x/");
+        let line = concat!("/", env!("CARGO_PKG_VERSION_MAJOR"), ".x/");
 
         let mut helps = Vec::new();
         walk(&mut Cli::command(), &mut helps);
@@ -512,14 +511,14 @@ mod tests {
         assert!(
             helps
                 .iter()
-                .any(|help| help.contains(&format!("{named}{line}"))),
-            "no help names {named}{line}"
+                .any(|help| help.contains(&format!("{host}{line}"))),
+            "no help names {host}{line}"
         );
         for help in &helps {
-            for rest in help.split(&named).skip(1) {
+            for rest in help.split(host).skip(1) {
                 assert!(
                     rest.starts_with(line),
-                    "{named}{}",
+                    "{host}{}",
                     rest.lines().next().unwrap_or_default()
                 );
             }

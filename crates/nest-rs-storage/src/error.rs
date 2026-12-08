@@ -442,11 +442,14 @@ impl std::fmt::Display for FetchFailed {
                 Some(Fetched::Answered(status)) if !status.is_success() => {
                     write!(f, " — the credential endpoint last answered {status}")
                 }
-                Some(Fetched::Unanswered { kind, .. }) => write!(
-                    f,
-                    " — the credential endpoint last did not answer: {}",
-                    http_kind(*kind)
-                ),
+                Some(Fetched::Unanswered { kind, cause }) => {
+                    write!(
+                        f,
+                        " — the credential endpoint last did not answer: {}",
+                        http_kind(*kind)
+                    )?;
+                    caused(f, cause.as_deref())
+                }
                 Some(Fetched::Answered(_) | Fetched::HandshakeRefused { .. }) | None => Ok(()),
             };
         }
@@ -820,6 +823,32 @@ mod tests {
                 answered(200),
                 cut,
                 format!("{instance}{cut_said}"),
+                false,
+            ),
+            (
+                Signing::EksPodIdentity,
+                Some(Fetched::Unanswered {
+                    kind: HttpErrorKind::Connect,
+                    cause: Some("Connection refused (os error 111)".into()),
+                }),
+                cut,
+                format!(
+                    "{eks}{cut_said} — the credential endpoint last did not answer: could not \
+                     connect: Connection refused (os error 111)"
+                ),
+                false,
+            ),
+            (
+                Signing::EksPodIdentity,
+                Some(Fetched::Unanswered {
+                    kind: HttpErrorKind::Timeout,
+                    cause: None,
+                }),
+                cut,
+                format!(
+                    "{eks}{cut_said} — the credential endpoint last did not answer: the request \
+                     timed out"
+                ),
                 false,
             ),
             (

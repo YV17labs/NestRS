@@ -354,18 +354,12 @@ pub(crate) const UNREAD: &str =
     "holds a value outside visible ASCII, which this client cannot read";
 
 /// The start of object_store's sentence for each header of an object's it
-/// reads as visible ASCII or fails the call on (`client::get::GetResultError`,
-/// not reachable; `.claude/upstream/object_store.md`), and what that header
-/// holds. The first quotes the entry's name: only its start is read.
-const UNREAD_HEADERS: [(&str, &str); 6] = [
+/// still meets and reads as visible ASCII or fails the call on
+/// (`client::get::GetResultError`, not reachable;
+/// `.claude/upstream/object_store.md`), and what that header holds. The first
+/// quotes the entry's name: only its start is read.
+const UNREAD_HEADERS: [(&str, &str); 2] = [
     ("Metadata value for ", "user metadata"),
-    ("Cache-Control header contained ", "Cache-Control"),
-    (
-        "Content-Disposition header contained ",
-        "Content-Disposition",
-    ),
-    ("Content-Encoding header contained ", "Content-Encoding"),
-    ("Content-Language header contained ", "Content-Language"),
     ("Content-Type header contained ", "Content-Type"),
 ];
 
@@ -534,25 +528,18 @@ mod tests {
 
     #[test]
     fn a_header_object_store_could_not_read_is_said_by_what_it_holds_never_its_name() {
-        let mut sentences = vec![(
-            "Metadata value for \"\\\"x-amz-meta-zzqx\\\"\" contained non UTF-8 characters"
-                .to_owned(),
-            "user metadata",
-        )];
-        for header in [
-            "Cache-Control",
-            "Content-Disposition",
-            "Content-Encoding",
-            "Content-Language",
-            "Content-Type",
-        ] {
-            sentences.push((
-                format!("{header} header contained non UTF-8 characters"),
-                header,
-            ));
-        }
+        let sentences = [
+            (
+                "Metadata value for \"\\\"x-amz-meta-zzqx\\\"\" contained non UTF-8 characters",
+                "user metadata",
+            ),
+            (
+                "Content-Type header contained non UTF-8 characters",
+                "Content-Type",
+            ),
+        ];
         for (sentence, what) in sentences {
-            let said = answered(&sentence);
+            let said = answered(sentence);
             assert_eq!(
                 said,
                 Some(format!("the object's {what} {UNREAD}")),

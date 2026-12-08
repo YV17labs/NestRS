@@ -1785,7 +1785,7 @@ mod tests {
      {
         for (name, what) in [
             ("x-amz-meta-zzqx", "user metadata"),
-            ("content-disposition", "Content-Disposition"),
+            ("content-type", "Content-Type"),
         ] {
             let storage = Storage::dialing(
                 s3_at("https://s3.test", Surface::Closed),
@@ -1811,6 +1811,34 @@ mod tests {
                 assert!(!printed.contains(MARK), "{name}: {printed}");
                 assert!(!printed.contains("caf"), "{name}: {printed}");
             }
+        }
+    }
+
+    #[tokio::test]
+    async fn an_object_answered_with_a_header_this_client_returns_none_of_is_read_whatever_it_holds()
+     {
+        for name in [
+            "cache-control",
+            "content-disposition",
+            "content-encoding",
+            "content-language",
+        ] {
+            let storage = Storage::dialing(
+                s3_at("https://s3.test", Surface::Closed),
+                AnsweringRaw(name),
+            );
+            let head = storage.head("k").await;
+            let Ok(Some(meta)) = head else {
+                panic!("{name}: head is not read: {head:?}");
+            };
+            assert_eq!(meta.byte_size, 0, "{name}");
+            assert!(meta.user_metadata.is_empty(), "{name}");
+            let bytes = storage.get_bytes("k").await;
+            assert!(
+                bytes.as_ref().is_ok_and(Bytes::is_empty),
+                "{name}: {bytes:?}"
+            );
+            assert!(storage.get_stream("k").await.is_ok(), "{name}");
         }
     }
 

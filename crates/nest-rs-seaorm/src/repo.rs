@@ -1617,6 +1617,35 @@ mod tests {
         }
     }
 
+    mod forgetting {
+        use sea_orm::entity::prelude::*;
+
+        #[derive(Clone, Debug, PartialEq, DeriveEntityModel)]
+        #[sea_orm(table_name = "forgetting")]
+        pub(super) struct Model {
+            #[sea_orm(primary_key)]
+            pub id: i32,
+            pub code: String,
+            pub label: String,
+            pub note: Option<String>,
+        }
+
+        #[derive(Copy, Clone, Debug, EnumIter, DeriveRelation)]
+        pub(super) enum Relation {}
+
+        #[async_trait::async_trait]
+        impl ActiveModelBehavior for ActiveModel {
+            async fn before_save<C: ConnectionTrait>(
+                mut self,
+                _: &C,
+                _: bool,
+            ) -> Result<Self, DbErr> {
+                self.note = sea_orm::ActiveValue::NotSet;
+                Ok(self)
+            }
+        }
+    }
+
     // The registrations `#[expose(timestamps, default = ..)]` submits for it.
     inventory::submit! {
         crate::timestamps::TimestampsRegistration {
@@ -1730,6 +1759,23 @@ mod tests {
         assert_eq!(
             conflict_clause(&sql),
             r#"("org_id", "name") DO UPDATE SET "org_id" = "excluded"."org_id", "name" = "excluded"."name""#
+        );
+    }
+
+    /// A column its caller set and the hook unset leaves the overwrite, which would
+    /// write the column's default over the stored value.
+    #[tokio::test]
+    async fn an_upsert_overwrites_no_column_its_hook_unset() {
+        let noted = forgetting::ActiveModel {
+            code: Set("INV-1".to_owned()),
+            label: Set("first".to_owned()),
+            note: Set(Some("kept".to_owned())),
+            ..Default::default()
+        };
+        let sql = upsert_sql::<forgetting::Entity, 1>(noted, [forgetting::Column::Code]).await;
+        assert_eq!(
+            conflict_clause(&sql),
+            r#"("code") DO UPDATE SET "label" = "excluded"."label""#
         );
     }
 

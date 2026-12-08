@@ -684,9 +684,15 @@ async fn a_claim_whose_answer_is_lost_costs_that_occurrence_alone() {
     );
     scheduler.shutdown().await.expect("clean shutdown");
 
-    let lost = unanswered(&logs, "StalledTasks")
-        .first()
-        .and_then(occurrence_of)
+    let skip = unanswered(&logs, "StalledTasks").remove(0);
+    assert!(
+        skip.field("error").is_some_and(|error| error.contains(
+            "Postgres did not answer within 2000ms, the pool's connection and statement \
+             budgets: the statement may have run"
+        )),
+        "the skip says the answer was given up after the pool's two budgets: {skip:?}"
+    );
+    let lost = occurrence_of(&skip)
         .expect("a claim whose answer was held past the budgets is skipped aloud");
     let ran: bool = db
         .query_one_raw(Statement::from_sql_and_values(

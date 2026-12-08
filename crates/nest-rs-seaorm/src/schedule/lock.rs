@@ -88,10 +88,7 @@ impl SeaOrmOccurrenceLock {
         };
         match tokio::time::timeout(within, asked).await {
             Ok(answered) => answered.map_err(failed),
-            Err(_elapsed) => Err(OccurrenceLockError::new(format!(
-                "Postgres did not answer within {}ms, the pool's connection and statement                  budgets: the statement may have run, so the occurrence is skipped",
-                within.as_millis()
-            ))),
+            Err(_elapsed) => Err(unanswered(within)),
         }
     }
 
@@ -175,6 +172,15 @@ fn failed(err: DbErr) -> OccurrenceLockError {
     OccurrenceLockError::new(RepoError::from(err))
 }
 
+/// An answer given up: the statement may have run.
+fn unanswered(within: Duration) -> OccurrenceLockError {
+    OccurrenceLockError::new(format!(
+        "Postgres did not answer within {}ms, the pool's connection and statement \
+         budgets: the statement may have run, so the occurrence is skipped",
+        within.as_millis()
+    ))
+}
+
 /// What a claim records about the process that wrote it — for an operator
 /// reading the row during an incident, never for the claim, which decides on
 /// the row alone. `HOSTNAME` is the platform's (a container's, a pod's), not a
@@ -233,6 +239,17 @@ mod tests {
     #[test]
     fn a_connection_holding_no_pool_is_waited_on_to_the_schedulers_net() {
         assert_eq!(lock().answer_within, None);
+    }
+
+    /// A claim given up says so in one sentence, naming the wait it gave up
+    /// after.
+    #[test]
+    fn an_answer_given_up_is_said_in_one_sentence() {
+        assert_eq!(
+            unanswered(Duration::from_millis(2_000)).to_string(),
+            "Postgres did not answer within 2000ms, the pool's connection and statement \
+             budgets: the statement may have run, so the occurrence is skipped"
+        );
     }
 
     /// A refused claim reaches the scheduler as the framework's database

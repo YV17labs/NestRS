@@ -1,7 +1,8 @@
 //! A scheduled job declared `replicas = "one"` fires once per occurrence across
 //! the replicas of an app, against Postgres — through the occurrence lock
-//! `SeaOrmScheduleModule` binds — what an outage or a lost answer costs it,
-//! the grants its page prescribes, and what the binding refuses at boot.
+//! `SeaOrmScheduleModule` binds — a run outlasting its period, a renamed job
+//! pinning its `key`, what an outage or a lost answer costs it, the grants its
+//! page prescribes, and what the binding refuses at boot.
 //!
 //! Every app here is the documented wiring — `ScheduleModule`,
 //! `SeaOrmScheduleModule` and a `#[scheduled]` host — booted headless, with
@@ -115,6 +116,20 @@ async fn await_claims(db: &DatabaseConnection, job: &str, since_ms: u64, count: 
         }
         tokio::time::sleep(Duration::from_millis(50)).await;
     }
+}
+
+/// The tokens of claims that are not `job`'s.
+async fn foreign_tokens(db: &DatabaseConnection, job: &str) -> Vec<String> {
+    db.query_all_raw(Statement::from_sql_and_values(
+        DbBackend::Postgres,
+        "SELECT token FROM nestrs_schedule_claims WHERE NOT starts_with(token, $1)",
+        [format!("{job}:").into()],
+    ))
+    .await
+    .expect("read the claims")
+    .iter()
+    .map(|row| row.try_get::<String>("", "token").expect("a token"))
+    .collect()
 }
 
 fn filed_by(event: &CapturedEvent, hosts: &[&str]) -> bool {
@@ -236,18 +251,26 @@ async fn the_documented_wiring_claims_each_occurrence_it_fires_in_postgres() {
             0,
             "an instant on the epoch's period: {instant}"
         );
-        let run: String = db
+        let claim = db
             .query_one_raw(Statement::from_sql_and_values(
                 DbBackend::Postgres,
-                "SELECT run FROM nestrs_schedule_claims WHERE token = $1",
+                "SELECT run, claimed_by, \
+                 (EXTRACT(EPOCH FROM expires_at - now()) * 1000)::bigint AS left_ms \
+                 FROM nestrs_schedule_claims WHERE token = $1",
                 [format!("{}:{instant}", job("WiredTasks:sweep")).into()],
             ))
             .await
             .expect("read the claim")
-            .expect("the claim is a row")
-            .try_get("", "run")
-            .expect("its run");
+            .expect("the claim is a row");
+        let run: String = claim.try_get("", "run").expect("its run");
+        let holder: String = claim.try_get("", "claimed_by").expect("its holder");
+        let left: i64 = claim.try_get("", "left_ms").expect("its hold's remainder");
         assert_eq!(run.len(), 32, "the run's trace id: {run}");
+        assert!(!holder.is_empty(), "the claim records its process");
+        assert!(
+            (1..=60_000).contains(&left),
+            "the claim ends within the port's one-minute hold, it has {left} ms left"
+        );
         if let Some(tick) = ticks
             .iter()
             .find(|tick| occurrence_of(tick) == Some(*instant))
@@ -259,6 +282,12 @@ async fn the_documented_wiring_claims_each_occurrence_it_fires_in_postgres() {
             );
         }
     }
+    let booted = logs.expect_one(nest_rs_schedule::TARGET, "mounted");
+    assert_eq!(
+        booted.field("key"),
+        Some(job("WiredTasks:sweep").replace(':', "::")),
+        "the boot names the identity a key would pin"
+    );
 }
 
 // --- two replicas ---------------------------------------------------------------
@@ -317,6 +346,169 @@ async fn two_replicas_sharing_postgres_fire_each_occurrence_once() {
     assert!(
         lost >= 1,
         "the replica that lost a contested occurrence says so, and none did"
+    );
+}
+
+// --- a long run holds nothing ----------------------------------------------------
+
+static OVERLAP_IN_FLIGHT: AtomicUsize = AtomicUsize::new(0);
+static OVERLAP_MOST: AtomicUsize = AtomicUsize::new(0);
+
+#[injectable]
+#[derive(Default)]
+struct OverlapTasks;
+
+#[scheduled]
+impl OverlapTasks {
+    #[every("250ms", replicas = "one")]
+    async fn purge(&self) -> anyhow::Result<()> {
+        let in_flight = OVERLAP_IN_FLIGHT.fetch_add(1, Ordering::SeqCst) + 1;
+        OVERLAP_MOST.fetch_max(in_flight, Ordering::SeqCst);
+        tokio::time::sleep(Duration::from_millis(1_200)).await;
+        OVERLAP_IN_FLIGHT.fetch_sub(1, Ordering::SeqCst);
+        Ok(())
+    }
+}
+
+#[module(
+    imports = [ScheduleModule, SeaOrmScheduleModule],
+    providers = [OverlapTasks],
+)]
+struct OverlapModule;
+
+/// Three replicas of a job whose run lasts nearly five periods. Once per
+/// occurrence is all `replicas = "one"` holds to: a run holds nothing past its
+/// claim, so the idle replicas claim and fire the next occurrences while it
+/// goes on — each once — and the runs overlap across replicas.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_run_outlasting_its_period_leaves_the_next_occurrences_to_its_peers() {
+    let logs = LogCapture::install_global();
+    let database = EphemeralDatabase::create::<ClaimsMigrator>()
+        .await
+        .expect("a database holding the claims table");
+    let db = database.connection();
+    let started_ms = now_ms();
+    let replicas = [
+        replica_over::<OverlapModule>(&database).await,
+        replica_over::<OverlapModule>(&database).await,
+        replica_over::<OverlapModule>(&database).await,
+    ];
+    nest_rs_testing::wait_until(WITHIN, || OVERLAP_MOST.load(Ordering::SeqCst) >= 2).await;
+    for replica in replicas {
+        replica.shutdown().await.expect("clean shutdown");
+    }
+
+    assert!(
+        OVERLAP_MOST.load(Ordering::SeqCst) >= 2,
+        "a peer fired the next occurrence while a run went on"
+    );
+    let claims = claims_since(&db, &job("OverlapTasks:purge"), started_ms).await;
+    assert!(claims.len() >= 2, "{claims:?}");
+    assert_each_claim_fired_once(&claims, &logs, &["OverlapTasks"]);
+    let foreign = foreign_tokens(&db, &job("OverlapTasks:purge")).await;
+    assert!(
+        foreign.is_empty(),
+        "a run leaves no row behind: {foreign:?}"
+    );
+}
+
+// --- a rename pinned by `key` -----------------------------------------------------
+
+/// The job as the release before a rename declares it: `InvoiceTasks::close_day`,
+/// whose identity is derived — this crate, the type, the method.
+mod before {
+    use nest_rs_core::{injectable, module};
+    use nest_rs_schedule::{ScheduleModule, scheduled};
+    use nest_rs_seaorm::SeaOrmScheduleModule;
+
+    #[injectable]
+    #[derive(Default)]
+    pub(super) struct InvoiceTasks;
+
+    #[scheduled]
+    impl InvoiceTasks {
+        #[every("250ms", replicas = "one")]
+        async fn close_day(&self) -> anyhow::Result<()> {
+            Ok(())
+        }
+    }
+
+    #[module(
+        imports = [ScheduleModule, SeaOrmScheduleModule],
+        providers = [InvoiceTasks],
+    )]
+    pub(super) struct BeforeModule;
+}
+
+/// The same job after the rename — another type, another method, another
+/// module — pinning the identity it had.
+mod after {
+    use nest_rs_core::{injectable, module};
+    use nest_rs_schedule::{ScheduleModule, scheduled};
+    use nest_rs_seaorm::SeaOrmScheduleModule;
+
+    #[injectable]
+    #[derive(Default)]
+    pub(super) struct LedgerTasks;
+
+    #[scheduled]
+    impl LedgerTasks {
+        #[every("250ms", replicas = "one", key = "e2e::InvoiceTasks::close_day")]
+        async fn close(&self) -> anyhow::Result<()> {
+            Ok(())
+        }
+    }
+
+    #[module(
+        imports = [ScheduleModule, SeaOrmScheduleModule],
+        providers = [LedgerTasks],
+    )]
+    pub(super) struct AfterModule;
+}
+
+/// A rename starts a new job, and during the rolling deploy that ships it the
+/// old replicas and the new would each fire every occurrence. `key` pins the
+/// identity the job had, copied from the old build's boot line: a replica of
+/// each build claims the same rows, and the two fire each occurrence once
+/// between them.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_renamed_job_pinning_its_key_shares_its_occurrences_with_the_old_build() {
+    let logs = LogCapture::install_global();
+    let database = EphemeralDatabase::create::<ClaimsMigrator>()
+        .await
+        .expect("a database holding the claims table");
+    let db = database.connection();
+    let pinned = job("InvoiceTasks:close_day");
+    let started_ms = now_ms();
+    let old = replica_over::<before::BeforeModule>(&database).await;
+    let new = replica_over::<after::AfterModule>(&database).await;
+    let both_up_ms = now_ms();
+    let booted_key = |provider: &str| {
+        logs.find(nest_rs_schedule::TARGET, "mounted")
+            .into_iter()
+            .find(|line| line.field("host").as_deref() == Some(provider))
+            .and_then(|line| line.field("key"))
+    };
+    assert_eq!(
+        booted_key("LedgerTasks"),
+        booted_key("InvoiceTasks"),
+        "the renamed job pins the identity the old build's boot line names"
+    );
+    await_claims(&db, &pinned, both_up_ms, 6).await;
+    old.shutdown().await.expect("clean shutdown");
+    new.shutdown().await.expect("clean shutdown");
+
+    let claims = claims_since(&db, &pinned, started_ms).await;
+    assert!(
+        claims_since(&db, &pinned, both_up_ms).await.len() >= 6,
+        "both builds up, within {WITHIN:?}: {claims:?}"
+    );
+    assert_each_claim_fired_once(&claims, &logs, &["InvoiceTasks", "LedgerTasks"]);
+    assert!(
+        claims_since(&db, &job("LedgerTasks:close"), started_ms)
+            .await
+            .is_empty(),
+        "the renamed job claims under its key, never under its new name"
     );
 }
 

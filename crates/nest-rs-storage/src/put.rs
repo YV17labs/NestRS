@@ -33,6 +33,14 @@ const PAST_LIMIT: &str = "is past S3's 2 KB of user metadata, each header's name
 const NOT_A_METADATA_VALUE: &str = "holds a value that is not a header value: printable ASCII, \
                                     neither blank nor padded, no two spaces in a row";
 
+/// Why a content type a presigned `PUT` cannot bind is refused.
+const SPACE_IN_SIGNED_TYPE: &str =
+    "holds a space, which a presigned `PUT` cannot bind: SigV4 signs any run of spaces as one";
+
+/// Why a user metadata value a presigned `PUT` cannot bind is refused.
+const SPACE_IN_SIGNED_VALUE: &str = "holds a value with a space, which a presigned `PUT` cannot \
+                                     bind: SigV4 signs any run of spaces as one";
+
 /// What an upload stores beside its bytes, the one value
 /// [`put_bytes`](crate::Storage::put_bytes),
 /// [`put_stream`](crate::Storage::put_stream) and
@@ -122,6 +130,21 @@ impl Put {
         Ok(headers)
     }
 
+    /// [`headers`](Self::headers) as a presigned `PUT` signs them: refused,
+    /// the content type first, when a value holds a space — SigV4 signs a run
+    /// of spaces as one, so a store would take any run from the uploader.
+    pub(crate) fn signed_headers(&self) -> Result<Vec<(HeaderName, HeaderValue, &str)>> {
+        let headers = self.headers()?;
+        if let Some((name, _, _)) = headers.iter().find(|(_, _, said)| said.contains(' ')) {
+            return Err(if *name == CONTENT_TYPE {
+                refused("Put::content_type", SPACE_IN_SIGNED_TYPE)
+            } else {
+                refused("Put::user_metadata", SPACE_IN_SIGNED_VALUE)
+            });
+        }
+        Ok(headers)
+    }
+
     /// The attributes object_store stores the upload with, read off
     /// [`headers`](Self::headers).
     pub(crate) fn attributes(&self) -> Result<Attributes> {
@@ -144,14 +167,13 @@ fn refused(argument: &'static str, reason: &'static str) -> StorageError {
     StorageError::InvalidArgument { argument, reason }
 }
 
-/// `value` as a header carries it, or `None` for what a signature cannot
-/// bind as the uploader sends it: anything but printable ASCII, or a space
-/// SigV4 leaves out of what it signs — a blank value, padding, a second
-/// space in a row.
+/// `value` as a header carries it, or `None` for what the client would not
+/// sign as it sends: anything but printable ASCII, or a space SigV4 leaves
+/// out of what it signs — a blank value, padding, a second space in a row.
 fn header_value(value: &str) -> Option<HeaderValue> {
     let printable = value.bytes().all(|byte| matches!(byte, b' '..=b'~'));
-    // SigV4 signs a value trimmed and each run of spaces as one: an empty
-    // word is a space the signature would not hold the uploader to.
+    // object_store signs a value trimmed and each run of spaces as one, and
+    // sends it as written: an empty word is a space sent and never signed.
     if !printable || value.split(' ').any(str::is_empty) {
         return None;
     }
@@ -361,6 +383,73 @@ mod tests {
                 "{pairs:?}: {refused:?}"
             );
         }
+    }
+
+    #[test]
+    fn a_presigned_put_signs_no_value_holding_a_space_and_an_upload_still_carries_it() {
+        let cases = [
+            (
+                Put::new("text/plain; charset=utf-8"),
+                "Put::content_type",
+                SPACE_IN_SIGNED_TYPE,
+            ),
+            (
+                Put::new("text/csv").with_user_metadata([("k", "zzqx 1")]),
+                "Put::user_metadata",
+                SPACE_IN_SIGNED_VALUE,
+            ),
+            (
+                Put::new("text/plain; charset=utf-8").with_user_metadata([("k", "zzqx 1")]),
+                "Put::content_type",
+                SPACE_IN_SIGNED_TYPE,
+            ),
+            (
+                Put::new("text/plain; charset=utf-8").with_user_metadata([("a b", "v")]),
+                "Put::user_metadata",
+                NOT_A_HEADER_NAME,
+            ),
+            (
+                Put::new("text/csv").with_user_metadata([("a", "zzqx 1"), ("A", "v")]),
+                "Put::user_metadata",
+                DUPLICATE_NAME,
+            ),
+        ];
+        for (put, argument, reason) in cases {
+            let refused = put
+                .signed_headers()
+                .expect_err("a presigned `PUT` refuses it");
+            assert!(
+                matches!(
+                    refused,
+                    StorageError::InvalidArgument { argument: a, reason: r }
+                        if a == argument && r == reason
+                ),
+                "{put:?}: {refused:?}"
+            );
+            let printed = nest_rs_testing::printed(&refused);
+            for part in ["zzqx", "charset"] {
+                assert!(!printed.contains(part), "{put:?}: {printed}");
+            }
+            if [SPACE_IN_SIGNED_TYPE, SPACE_IN_SIGNED_VALUE].contains(&reason) {
+                put.headers().expect("an upload carries it");
+            }
+        }
+
+        let spaceless = Put::new("text/plain;charset=utf-8").with_user_metadata([("k", "ws1")]);
+        let said = |headers: Vec<(HeaderName, HeaderValue, &str)>| {
+            headers
+                .into_iter()
+                .map(|(name, _, said)| (name.as_str().to_owned(), said.to_owned()))
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(
+            said(
+                spaceless
+                    .signed_headers()
+                    .expect("a presigned `PUT` binds it")
+            ),
+            said(spaceless.headers().expect("an upload carries it"))
+        );
     }
 
     /// Comparing every pair of 100 000 names takes minutes; one pass, well under a second.

@@ -176,7 +176,7 @@ impl Storage {
         put: &Put,
         expires: Duration,
     ) -> Result<PresignedRequest> {
-        let headers = put.headers()?;
+        let headers = put.signed_headers()?;
         self.presigned(Method::PUT, key, &headers, expires).await
     }
 
@@ -1161,6 +1161,86 @@ mod tests {
         })
         .await
         .expect("memory opens in a test profile")
+    }
+
+    #[tokio::test]
+    async fn a_value_holding_a_space_is_refused_by_presign_put_on_either_backend_and_stored_by_an_upload()
+     {
+        let s3 = Storage::unproved(s3_at("https://s3.example", Surface::Closed));
+        let memory = memory().await;
+
+        for (put, argument) in [
+            (Put::new("text/plain; charset=utf-8"), "Put::content_type"),
+            (
+                Put::new("text/csv").with_user_metadata([("workspace-id", "zzqx 1")]),
+                "Put::user_metadata",
+            ),
+        ] {
+            for storage in [&s3, &memory] {
+                let refused = storage
+                    .presign_put("k", &put, Duration::from_secs(60))
+                    .await
+                    .expect_err("a presigned `PUT` cannot bind a space");
+                assert!(
+                    matches!(
+                        refused,
+                        StorageError::InvalidArgument { argument: a, .. } if a == argument
+                    ),
+                    "{put:?}: {refused:?}"
+                );
+                let printed = nest_rs_testing::printed(&refused);
+                for part in ["zzqx", "charset"] {
+                    assert!(!printed.contains(part), "{put:?}: {printed}");
+                }
+            }
+        }
+
+        let put =
+            Put::new("text/plain; charset=utf-8").with_user_metadata([("workspace-id", "zzqx 1")]);
+        memory
+            .put_bytes("bytes", "body", &put)
+            .await
+            .expect("an upload sends its own value");
+        memory
+            .put_stream(
+                "stream",
+                &put,
+                futures_util::stream::iter([Ok(Bytes::from_static(b"body"))]),
+            )
+            .await
+            .expect("an upload sends its own value");
+        for key in ["bytes", "stream"] {
+            let stored = memory
+                .head(key)
+                .await
+                .expect("memory answers")
+                .expect("the object is stored");
+            assert_eq!(
+                stored.content_type.as_deref(),
+                Some("text/plain; charset=utf-8"),
+                "{key}"
+            );
+            assert_eq!(stored.user_metadata["workspace-id"], "zzqx 1", "{key}");
+        }
+
+        let signed = s3
+            .presign_put(
+                "k",
+                &Put::new("text/plain;charset=utf-8").with_user_metadata([("workspace-id", "ws1")]),
+                Duration::from_secs(60),
+            )
+            .await
+            .expect("a spaceless `Put` is signed");
+        assert_eq!(
+            signed.headers,
+            [
+                (
+                    "content-type".to_owned(),
+                    "text/plain;charset=utf-8".to_owned()
+                ),
+                ("x-amz-meta-workspace-id".to_owned(), "ws1".to_owned()),
+            ]
+        );
     }
 
     #[tokio::test]

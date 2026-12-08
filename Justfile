@@ -39,18 +39,21 @@ lint:
 _site-links +paths:
     #!/usr/bin/env bash
     set -euo pipefail
-    link='((?i:(?<=://)nestrs\.dev|nestrs\.dev(?=/|[?#][A-Za-z0-9])))((?:[A-Za-z0-9/._~%#?=&+@:;,-]*[A-Za-z0-9/_~%#=&+@-])?)'
+    link='((?i:(?<=://)nestrs\.dev|nestrs\.dev(?=/|[?#][A-Za-z0-9])))(?=((?:[A-Za-z0-9/._~%#?=&+@:;,-]*[A-Za-z0-9/_~%#=&+@-])?))'
     major=$(cargo metadata --no-deps --format-version 1 | jq -r '.packages[] | select(.name == "nest-rs") | .version | split(".")[0]')
-    # `file:line:link` per link: every line of every *.md and *.html at or under the paths, a symbolic link followed, a `src` folder pruned.
+    # `file:line<tab>link` per link, at each host a line writes, a link inside another's included: every line of every *.md and *.html at or under the paths, a symbolic link followed, a `src` folder pruned.
     # Under -L a link still typed `l` leads nowhere: it is listed, and perl's `inplace` warning, which a file it cannot open raises, fails the read.
     read_links() {
         find -L "$@" -type d -name src -prune -o \( -type f -o -type l \) \( -name '*.html' -o -name '*.md' \) -print0 | link="$link" xargs -0 -r perl -Mwarnings=FATAL,inplace -ne '
             BEGIN { %named = (lt => "<", gt => ">", quot => "\"", apos => "\x27", amp => "&", nbsp => " ") }
             s/&(?:#(\d+)|#[xX]([0-9A-Fa-f]+)|(lt|gt|quot|apos|amp|nbsp));/defined $1 ? chr $1 : defined $2 ? chr hex $2 : $named{$3}/ge if $ARGV =~ /\.html\z/;
-            print "$ARGV:$.:\L$1\E$2\n" while /$ENV{link}/g;
+            print "$ARGV:$.\t\L$1\E$2\n" while /$ENV{link}/g;
             close ARGV if eof;
         '
     }
+    # A link holds no tab: the last one on an entry starts it.
+    on_line="\tnestrs\.dev/${major}\.x/[^\t]*\$"
+    off_line() { grep -vP "$on_line" || true; }
     # Finding nothing reads exactly like finding nothing wrong.
     control=$(mktemp -d)
     trap 'rm -rf "$control"' EXIT
@@ -60,21 +63,23 @@ _site-links +paths:
     printf '%s\n' 'nestrs.dev/d/' > "$control/doc/page.js"
     printf '%s\n' 'nestrs.dev/g/' > "$control/doc/shared.txt"
     ln -s shared.txt "$control/doc/linked.md"
-    printf '%s\n' 'https://nestrs.dev/e/.' '[home](https://nestrs.dev) [slash](https://nestrs.dev/)' 'its path on nestrs.dev, not on nestrs.dev. Is it nestrs.dev? No.' 'nestrs.dev#x and nestrs.dev?y' '[NestRS](https://NestRS.dev) and NESTRS.DEV/F/, not on NestRS.dev.' > "$control/README.md"
+    printf '%s\n' 'https://nestrs.dev/e/.' '[home](https://nestrs.dev) [slash](https://nestrs.dev/)' 'its path on nestrs.dev, not on nestrs.dev. Is it nestrs.dev? No.' 'nestrs.dev#x and nestrs.dev?y' '[NestRS](https://NestRS.dev) and NESTRS.DEV/F/, not on NestRS.dev.' '[x](https://nestrs.dev/a/?to=https://nestrs.dev/b/)' > "$control/README.md"
     seen=$(cd "$control" && read_links . | LC_ALL=C sort)
-    expected=$'./README.md:1:nestrs.dev/e/\n./README.md:2:nestrs.dev\n./README.md:2:nestrs.dev/\n./README.md:4:nestrs.dev#x\n./README.md:4:nestrs.dev?y\n./README.md:5:nestrs.dev\n./README.md:5:nestrs.dev/F/\n./doc/linked.md:1:nestrs.dev/g/\n./doc/page.html:1:nestrs.dev/a/\n./doc/page.html:2:nestrs.dev/b/\n./doc/page.html:3:nestrs.dev/\n./doc/page.html:4:nestrs.dev/x?a=1&amp;b'
-    [ "$seen" = "$expected" ] || { echo "$seen"; echo "the scan no longer reads its control: every line of an *.md or *.html file outside src, a symbolic link followed, a page's entities decoded once and before the match, a link read as the host after :// or before a URL's next part, its host in any case and printed in lowercase"; exit 1; }
+    expected=$'./README.md:1\tnestrs.dev/e/\n./README.md:2\tnestrs.dev\n./README.md:2\tnestrs.dev/\n./README.md:4\tnestrs.dev#x\n./README.md:4\tnestrs.dev?y\n./README.md:5\tnestrs.dev\n./README.md:5\tnestrs.dev/F/\n./README.md:6\tnestrs.dev/a/?to=https://nestrs.dev/b/\n./README.md:6\tnestrs.dev/b/\n./doc/linked.md:1\tnestrs.dev/g/\n./doc/page.html:1\tnestrs.dev/a/\n./doc/page.html:2\tnestrs.dev/b/\n./doc/page.html:3\tnestrs.dev/\n./doc/page.html:4\tnestrs.dev/x?a=1&amp;b'
+    [ "$seen" = "$expected" ] || { echo "$seen"; echo "the scan no longer reads its control: every line of an *.md or *.html file outside src, a symbolic link followed, a page's entities decoded once and before the match, a link read as the host after :// or before a URL's next part, at each host a link holds, its host in any case and printed in lowercase"; exit 1; }
+    judged=$(off_line <<< $'x:1\tnestrs.dev/'"$major"$'.x/a/\nx:2\tnestrs.dev/?to=:nestrs.dev/'"$major"'.x/')
+    [ "$judged" = $'x:2\tnestrs.dev/?to=:nestrs.dev/'"$major"'.x/' ] || { echo "$judged"; echo "the scan no longer judges a link by its own start"; exit 1; }
     if read_links "$control/absent" > /dev/null 2>&1; then echo "the scan read a path that does not exist as one holding no link"; exit 1; fi
     ln -s absent "$control/doc/unreadable.md"
     if read_links "$control" > /dev/null 2>&1; then echo "the scan read a file it cannot open as one holding no link"; exit 1; fi
     links=$(read_links {{paths}}) || { echo "the scan could not read every path it was given: a link there was never judged"; exit 1; }
-    stray=$(grep -vE ":nestrs\.dev/${major}\.x/" <<< "$links" || true)
+    stray=$(off_line <<< "$links")
     if [ -n "$stray" ]; then
         echo "$stray"
         echo "a link to nestrs.dev outside /${major}.x/, the line Cargo.toml's version belongs to: crates.io and docs.rs keep what a release ships (a README writes the segment, a doc comment reads CARGO_PKG_VERSION_MAJOR)"
         exit 1
     fi
-    grep -qE ":nestrs\.dev/${major}\.x/" <<< "$links" || { echo "no link to nestrs.dev/${major}.x/ in what was read: the scan stopped matching"; exit 1; }
+    grep -qP "$on_line" <<< "$links" || { echo "no link to nestrs.dev/${major}.x/ in what was read: the scan stopped matching"; exit 1; }
 
 # Each lockfile is read as committed: one its manifests outgrew fails rather than
 # being resolved again. An ignore is judged in the framework's tree, where it is

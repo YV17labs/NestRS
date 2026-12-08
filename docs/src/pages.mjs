@@ -43,7 +43,7 @@ export function pageIds(redirects) {
     const id = entry.replace(/\.mdx?$/, '').replace(/\/index$/, '');
     if (underLine(id)) {
       throw new Error(
-        `docs page \`${entry}\` stands under a line's name: the site serves that line at \`${route(id)}\`, and \`nestrs docs\` reads a link there as the line's own page — name its first folder or file otherwise`,
+        `docs page \`${entry}\` stands under a line's name: \`${route(id)}\` belongs to that line, which the site serves under its name, and \`nestrs docs\` reads a link there as the line's own page — name its first folder or file otherwise`,
       );
     }
     const from = redirected.get(id);

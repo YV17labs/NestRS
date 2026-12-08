@@ -13,7 +13,7 @@ const refuses = (ids, read, message) => assert.throws(() => ids(read), { name: '
 const outside = (entry) => `docs page \`${entry}\` is not served at its path: name each folder and the file in lowercase ASCII letters, digits and \`-\`, ending \`.md\` or \`.mdx\` — \`nestrs docs\` names a page by its file's path`;
 const slugged = (entry) => `docs page \`${entry}\` sets \`slug\`: a page is served at its file's path, which \`nestrs docs\` names it by — move the file instead`;
 const drafted = (entry) => `docs page \`${entry}\` sets \`draft: true\`: the nestrs CLI ships every page of this folder, so a page here is published — keep an unfinished page on its branch`;
-const underALine = (entry, route) => `docs page \`${entry}\` stands under a line's name: the site serves that line at \`${route}\`, and \`nestrs docs\` reads a link there as the line's own page — name its first folder or file otherwise`;
+const underALine = (entry, route) => `docs page \`${entry}\` stands under a line's name: \`${route}\` belongs to that line, which the site serves under its name, and \`nestrs docs\` reads a link there as the line's own page — name its first folder or file otherwise`;
 const redirectedAt = (entry, route, from) => `docs page \`${entry}\` is served at \`${route}\`, and \`src/redirects.json\` redirects \`${from}\`, which \`nestrs docs\` reads as that page: a route is a page or a redirect — remove the entry or move the page`;
 const both = (other, entry, route) => `docs pages \`${other}\` and \`${entry}\` are both served at \`${route}\`: keep one — \`nestrs docs\` names a page by its file's path, and one path names one page`;
 

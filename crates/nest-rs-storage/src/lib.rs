@@ -122,6 +122,7 @@ pub const TARGET: &str = "nest_rs::storage";
 mod backend;
 mod client;
 mod config;
+mod credentials;
 mod error;
 #[cfg(feature = "health")]
 mod health;
@@ -131,6 +132,7 @@ mod transfer;
 
 pub use client::{ObjectEntry, ObjectMetadata, PresignedRequest, SignedPut, Storage};
 pub use config::StorageConfig;
+pub use credentials::StorageCredentials;
 pub use error::{Result, StorageError};
 pub use module::{StorageModule, StorageSetup};
 

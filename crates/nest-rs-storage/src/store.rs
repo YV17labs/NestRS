@@ -1135,6 +1135,7 @@ mod tests {
                 let (endpoint, heard) =
                     store_refusing(&authority, 403, error_document("InvalidAccessKeyId")).await;
                 let chain = StorageConfig {
+                    credentials: crate::StorageCredentials::Chain,
                     access_key: nest_rs_core::Secret::default(),
                     secret_key: nest_rs_core::Secret::default(),
                     ..reaching(&endpoint, "s3://bucket", authority.client_tls())

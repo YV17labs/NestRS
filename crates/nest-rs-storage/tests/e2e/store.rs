@@ -2,7 +2,7 @@
 //! confined under the prefix of the store's URL.
 
 use futures_util::TryStreamExt;
-use nest_rs_storage::{Storage, StorageConfig, StorageError};
+use nest_rs_storage::{Storage, StorageConfig, StorageCredentials, StorageError};
 
 use crate::{config, storage, unique};
 
@@ -73,8 +73,8 @@ async fn an_access_key_the_store_does_not_know_refuses_to_open_naming_the_creden
     );
 }
 
-/// With no pair set, the store signs with what the AWS default chain resolves
-/// from the process — here its `AWS_ACCESS_KEY_ID` pair, standing in for the
+/// Set to `chain`, the store signs with what the AWS default chain resolves
+/// from the deployment — here its `AWS_ACCESS_KEY_ID` pair, standing in for the
 /// role ECS, EKS or EC2 hands a workload — proves its bucket with it, and
 /// every call signs alike.
 #[test]
@@ -82,7 +82,7 @@ async fn an_access_key_the_store_does_not_know_refuses_to_open_naming_the_creden
     clippy::result_large_err,
     reason = "figment::Jail fixes the closure's error type"
 )]
-fn a_store_given_no_pair_opens_on_what_the_aws_default_chain_resolves() {
+fn a_store_set_to_chain_opens_on_what_the_aws_default_chain_resolves() {
     // Read before the jail moves the working directory the `.env` cascade
     // is found from.
     let suite = config();
@@ -90,6 +90,7 @@ fn a_store_given_no_pair_opens_on_what_the_aws_default_chain_resolves() {
         jail.set_env("AWS_ACCESS_KEY_ID", suite.access_key.expose_secret());
         jail.set_env("AWS_SECRET_ACCESS_KEY", suite.secret_key.expose_secret());
         let chain = StorageConfig {
+            credentials: StorageCredentials::Chain,
             access_key: nest_rs_core::Secret::default(),
             secret_key: nest_rs_core::Secret::default(),
             session_token: None,

@@ -20,6 +20,11 @@ fn a_product_reads_every_field_through_its_binding() {
             "StorageConfig::force_path_style",
         ),
         (
+            StorageConfig::CREDENTIALS,
+            "CREDENTIALS",
+            "StorageConfig::credentials",
+        ),
+        (
             StorageConfig::ACCESS_KEY,
             "ACCESS_KEY",
             "StorageConfig::access_key",

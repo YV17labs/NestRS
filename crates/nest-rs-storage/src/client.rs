@@ -1537,6 +1537,19 @@ mod tests {
         }
     }
 
+    /// What S3 answers a `HEAD` or a `GET` of an object of no bytes.
+    fn empty_object() -> HttpResponse {
+        let mut answer = HttpResponse::new(String::new().into());
+        let headers = answer.headers_mut();
+        headers.insert("content-length", http::HeaderValue::from_static("0"));
+        headers.insert("etag", http::HeaderValue::from_static("\"etag\""));
+        headers.insert(
+            "last-modified",
+            http::HeaderValue::from_static("Wed, 21 Oct 2015 07:28:00 GMT"),
+        );
+        answer
+    }
+
     /// An S3 double answering `503` to its first request and `200` to every
     /// later one, so object_store's retry of the first lands.
     #[derive(Debug, Clone, Default)]
@@ -1553,20 +1566,12 @@ mod tests {
     #[async_trait::async_trait]
     impl HttpService for UnavailableOnce {
         async fn call(&self, _request: HttpRequest) -> Exchanged {
-            let mut answer = HttpResponse::new(String::new().into());
             if !self.met.swap(true, Ordering::SeqCst) {
+                let mut answer = HttpResponse::new(String::new().into());
                 *answer.status_mut() = StatusCode::SERVICE_UNAVAILABLE;
                 return Ok(answer);
             }
-            // What a `HEAD` S3 answers for an object of no bytes.
-            let headers = answer.headers_mut();
-            headers.insert("content-length", http::HeaderValue::from_static("0"));
-            headers.insert("etag", http::HeaderValue::from_static("\"etag\""));
-            headers.insert(
-                "last-modified",
-                http::HeaderValue::from_static("Wed, 21 Oct 2015 07:28:00 GMT"),
-            );
-            Ok(answer)
+            Ok(empty_object())
         }
     }
 
@@ -1662,6 +1667,65 @@ mod tests {
             let mut answer = HttpResponse::new(String::new().into());
             *answer.status_mut() = StatusCode::NOT_FOUND;
             Ok(answer)
+        }
+    }
+
+    /// An S3 double answering every request as an object of no bytes whose
+    /// header of this name holds `café`, its UTF-8 bytes sent raw.
+    #[derive(Debug, Clone)]
+    struct AnsweringRaw(&'static str);
+
+    impl HttpConnector for AnsweringRaw {
+        fn connect(&self, _options: &ClientOptions) -> object_store::Result<HttpClient> {
+            Ok(HttpClient::new(self.clone()))
+        }
+    }
+
+    #[async_trait::async_trait]
+    impl HttpService for AnsweringRaw {
+        async fn call(&self, _request: HttpRequest) -> Exchanged {
+            let mut answer = empty_object();
+            answer.headers_mut().insert(
+                self.0,
+                http::HeaderValue::from_bytes("caf\u{e9}".as_bytes()).expect("a field value"),
+            );
+            Ok(answer)
+        }
+    }
+
+    /// object_store reads each of these headers as visible ASCII or fails the
+    /// call: the canary of `.claude/upstream/object_store.md`.
+    #[tokio::test]
+    async fn an_object_answered_with_a_header_outside_visible_ascii_is_not_read_and_the_failure_says_what_it_holds()
+     {
+        for (name, what) in [
+            ("x-amz-meta-zzqx", "user metadata"),
+            ("content-disposition", "Content-Disposition"),
+        ] {
+            let storage = Storage::dialing(
+                s3_at("https://s3.test", Surface::Closed),
+                AnsweringRaw(name),
+            );
+            let head = storage.head("k").await;
+            let Err(head @ StorageError::Head { .. }) = head else {
+                panic!("{name}: head is not refused: {head:?}");
+            };
+            let Err(bytes @ StorageError::Get { .. }) = storage.get_bytes("k").await else {
+                panic!("{name}: get_bytes is not refused");
+            };
+            let Err(stream @ StorageError::Get { .. }) = storage.get_stream("k").await else {
+                panic!("{name}: get_stream is not refused");
+            };
+            for failed in [head, bytes, stream] {
+                let chain = nest_rs_core::error_message(&failed);
+                assert!(
+                    chain.ends_with(&format!("S3: the object's {what} {}", crate::error::UNREAD)),
+                    "{name}: {chain}"
+                );
+                let printed = nest_rs_testing::printed(&failed);
+                assert!(!printed.contains(MARK), "{name}: {printed}");
+                assert!(!printed.contains("caf"), "{name}: {printed}");
+            }
         }
     }
 

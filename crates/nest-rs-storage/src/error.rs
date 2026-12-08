@@ -11,6 +11,7 @@ use object_store::client::{HttpError, HttpErrorKind};
 use thiserror::Error;
 
 use crate::config::StorageConfig;
+use crate::signing::Signing;
 
 /// What lies beneath a failure, boxed so no library's release is this crate's
 /// API: what the store answered, as a [`SaidFailure`], or what refused the
@@ -68,6 +69,16 @@ pub enum StorageError {
         /// by its kind.
         #[source]
         source: Option<Source>,
+    },
+    /// The credentials the store's requests are signed with could not be
+    /// obtained from the source the AWS default chain resolved.
+    #[error("the credentials the object store {store} signs with were not obtained")]
+    Credentials {
+        /// The store, as its sentences show it.
+        store: String,
+        /// What the credential endpoint did, said with the source asked.
+        #[source]
+        source: Source,
     },
     /// The backend cannot do what was asked: presigning on `memory`.
     #[error("the object store's {backend} backend cannot {operation}")]
@@ -321,7 +332,7 @@ fn below(mut link: Option<&(dyn Error + 'static)>, said: String) -> String {
             None
         } else if let Some(http) = current.downcast_ref::<HttpError>() {
             Some(http_kind(http.kind()).to_owned())
-        } else if current.is::<Exchange>() {
+        } else if current.is::<Exchange>() || current.is::<FetchFailed>() {
             Some(current.to_string())
         } else {
             answered(&current.to_string())
@@ -334,6 +345,72 @@ fn below(mut link: Option<&(dyn Error + 'static)>, said: String) -> String {
     }
     sentence
 }
+
+/// What a credential endpoint did with the last request of a fetch.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Fetched {
+    /// It answered this status.
+    Answered(StatusCode),
+    /// It gave no whole answer.
+    Unanswered(HttpErrorKind),
+}
+
+/// A credential fetch that failed: the source asked and what its endpoint did,
+/// in place of the library's error, which quotes the endpoint's URL and its
+/// document.
+#[derive(Debug)]
+pub(crate) struct FetchFailed {
+    /// The source of the chain that was asked.
+    pub(crate) signing: Signing,
+    /// What its endpoint did with the fetch's last request, if one was sent.
+    pub(crate) met: Option<Fetched>,
+}
+
+impl FetchFailed {
+    /// Whether every attempt would meet it: an answer that is no failure
+    /// clearing, or nothing asked.
+    pub(crate) fn permanent(&self) -> bool {
+        match self.met {
+            Some(Fetched::Unanswered(_)) => false,
+            Some(Fetched::Answered(status)) => !crate::store::may_clear(status),
+            None => true,
+        }
+    }
+}
+
+impl std::fmt::Display for FetchFailed {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let env = nest_rs_config::ConfigService::for_namespace(StorageConfig::NAMESPACE);
+        write!(
+            f,
+            "signing as {} ({}): ",
+            self.signing.as_str(),
+            self.signing.shown(&env)
+        )?;
+        match self.met {
+            Some(Fetched::Answered(status)) if status.is_success() => write!(
+                f,
+                "the credential endpoint's answer ({status}) did not read as credentials"
+            ),
+            Some(Fetched::Answered(status)) => {
+                write!(f, "the credential endpoint answered {status}")
+            }
+            Some(Fetched::Unanswered(kind)) => write!(
+                f,
+                "the credential endpoint did not answer: {}",
+                http_kind(kind)
+            ),
+            None if matches!(self.signing, Signing::WebIdentity | Signing::EksPodIdentity) => f
+                .write_str(
+                    "nothing was asked of the credential endpoint — the token file could not be \
+                     read",
+                ),
+            None => f.write_str("nothing was asked of the credential endpoint"),
+        }
+    }
+}
+
+impl Error for FetchFailed {}
 
 /// What an HTTP failure of `kind` was, as a link says it.
 fn http_kind(kind: HttpErrorKind) -> &'static str {
@@ -501,5 +578,111 @@ mod tests {
         let said = answered("Server returned error response: <Key>ada</Key><Code>SlowDown</Code>")
             .expect("an error inside a successful answer is said");
         assert!(!said.contains("ada"), "{said}");
+    }
+
+    #[test]
+    fn a_failed_fetch_says_its_source_and_what_the_endpoint_did() {
+        let eks = "signing as eks_pod_identity (AWS_CONTAINER_CREDENTIALS_FULL_URI and \
+                   AWS_CONTAINER_AUTHORIZATION_TOKEN_FILE): ";
+        let answered = |status: u16| {
+            Some(Fetched::Answered(
+                StatusCode::from_u16(status).expect("a status"),
+            ))
+        };
+        for (signing, met, said, permanent) in [
+            (
+                Signing::EksPodIdentity,
+                answered(403),
+                format!("{eks}the credential endpoint answered 403 Forbidden"),
+                true,
+            ),
+            (
+                Signing::EksPodIdentity,
+                answered(404),
+                format!("{eks}the credential endpoint answered 404 Not Found"),
+                true,
+            ),
+            (
+                Signing::EksPodIdentity,
+                answered(400),
+                format!("{eks}the credential endpoint answered 400 Bad Request"),
+                true,
+            ),
+            (
+                Signing::EksPodIdentity,
+                answered(200),
+                format!(
+                    "{eks}the credential endpoint's answer (200 OK) did not read as credentials"
+                ),
+                true,
+            ),
+            (
+                Signing::EksPodIdentity,
+                None,
+                format!(
+                    "{eks}nothing was asked of the credential endpoint — the token file could not \
+                     be read"
+                ),
+                true,
+            ),
+            (
+                Signing::InstanceMetadata,
+                None,
+                "signing as instance_metadata (the EC2 instance's role): nothing was asked of the \
+                 credential endpoint"
+                    .to_owned(),
+                true,
+            ),
+            (
+                Signing::EcsTask,
+                answered(500),
+                "signing as ecs_task (AWS_CONTAINER_CREDENTIALS_RELATIVE_URI): the credential \
+                 endpoint answered 500 Internal Server Error"
+                    .to_owned(),
+                false,
+            ),
+            (
+                Signing::EksPodIdentity,
+                answered(503),
+                format!("{eks}the credential endpoint answered 503 Service Unavailable"),
+                false,
+            ),
+            (
+                Signing::EksPodIdentity,
+                answered(429),
+                format!("{eks}the credential endpoint answered 429 Too Many Requests"),
+                false,
+            ),
+            (
+                Signing::EksPodIdentity,
+                answered(408),
+                format!("{eks}the credential endpoint answered 408 Request Timeout"),
+                false,
+            ),
+            (
+                Signing::WebIdentity,
+                Some(Fetched::Unanswered(HttpErrorKind::Timeout)),
+                "signing as web_identity (AWS_WEB_IDENTITY_TOKEN_FILE and AWS_ROLE_ARN): the \
+                 credential endpoint did not answer: the request timed out"
+                    .to_owned(),
+                false,
+            ),
+            (
+                Signing::EksPodIdentity,
+                Some(Fetched::Unanswered(HttpErrorKind::Connect)),
+                format!("{eks}the credential endpoint did not answer: could not connect"),
+                false,
+            ),
+        ] {
+            let failed = FetchFailed { signing, met };
+            assert_eq!(failed.to_string(), said);
+            assert_eq!(failed.permanent(), permanent, "{said}");
+            let wrapped = object_store::Error::Generic {
+                store: "s3",
+                source: Box::new(failed),
+            };
+            let chain = nest_rs_core::error_message(&wrapped);
+            assert!(chain.contains(&said), "{chain}");
+        }
     }
 }

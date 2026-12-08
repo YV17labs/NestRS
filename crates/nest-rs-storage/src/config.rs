@@ -607,6 +607,7 @@ fn resolve_credential(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::testing::SecretFile;
 
     #[test]
     fn the_struct_default_names_nothing_and_leaves_plain_http_to_the_profile() {
@@ -1469,33 +1470,6 @@ mod tests {
                 .expect_err("a zero pin is refused")
                 .to_string();
             assert!(pinned.contains(field), "{pinned}");
-        }
-    }
-
-    /// A file holding `contents`, removed on drop — the value a `_FILE`
-    /// variable names.
-    struct SecretFile(std::path::PathBuf);
-
-    impl SecretFile {
-        fn new(name: &str, contents: &str) -> Self {
-            let path =
-                std::env::temp_dir().join(format!("nest-rs-storage-{name}-{}", std::process::id()));
-            std::fs::write(&path, contents).expect("write the fixture");
-            Self(path)
-        }
-
-        fn path(&self) -> &str {
-            self.0.to_str().expect("a UTF-8 path")
-        }
-    }
-
-    impl Drop for SecretFile {
-        #[expect(
-            clippy::let_underscore_must_use,
-            reason = "the test tears down its temp file best-effort"
-        )]
-        fn drop(&mut self) {
-            let _ = std::fs::remove_file(&self.0);
         }
     }
 

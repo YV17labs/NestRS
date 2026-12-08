@@ -12,6 +12,7 @@ use std::time::Duration;
 use futures_util::StreamExt;
 use http::StatusCode;
 use nest_rs_config::{ClientTls, ConfigService, Namespaced, endpoint_shown};
+use nest_rs_core::__private::find_in_chain;
 use nest_rs_core::client_operation::{self, HttpClientRequest};
 use nest_rs_core::{Attempt, Backoff, Proving, Unproved, process_seed, prove};
 use object_store::aws::{AmazonS3, AmazonS3Builder, AwsCredentialProvider};
@@ -26,7 +27,7 @@ use object_store::{BackoffConfig, ClientOptions, ObjectStore, RetryConfig};
 
 use crate::backend::Backend;
 use crate::config::{StorageConfig, is_plaintext};
-use crate::error::{Exchange, Result, SaidFailure, StorageError};
+use crate::error::{Exchange, FetchFailed, Result, SaidFailure, StorageError};
 use crate::signing::{self, Signing};
 
 /// The longest a dial to S3 waits — DNS, TCP and the TLS handshake; never
@@ -69,6 +70,13 @@ pub(crate) fn retries_within(budget: Duration) -> RetryConfig {
         retry_timeout: budget / 2,
         ..RetryConfig::default()
     }
+}
+
+/// How long one request of a credential fetch waits: a quarter of `budget`,
+/// so a fetch retried within [`retries_within`]'s bounds ends on its own
+/// failure inside the budget.
+pub(crate) fn fetch_timeout(budget: Duration) -> Duration {
+    budget / 4
 }
 
 /// The opened store: what every call goes through, what signs, and how a
@@ -173,7 +181,7 @@ impl Store {
                     config,
                     bucket,
                     retries.clone(),
-                    client_options(config)?.with_timeout(config.operation_timeout),
+                    client_options(config)?.with_timeout(fetch_timeout(config.operation_timeout)),
                     ReqwestConnector::default(),
                     read,
                 )?;
@@ -432,6 +440,12 @@ async fn proved(probe: &Probe, budget: Duration, shown: &str) -> Result<()> {
     match listed {
         Ok(()) => Ok(()),
         Err(Unproved::Refused(refused)) => Err(refused),
+        Err(Unproved::Spent {
+            last: Some(error), ..
+        }) if find_in_chain::<FetchFailed>(&error).is_some() => Err(StorageError::Credentials {
+            store: shown.to_owned(),
+            source: SaidFailure::of(&error),
+        }),
         Err(Unproved::Spent { last, .. }) => Err(StorageError::Unreachable {
             store: shown.to_owned(),
             budget,
@@ -450,6 +464,17 @@ fn classify(
     shown: &str,
     signing: Signing,
 ) -> std::result::Result<Listed, Attempt<object_store::Error, StorageError>> {
+    // A fetch never reaches the store, so `last` is not its answer.
+    if let Some(failed) = find_in_chain::<FetchFailed>(&error) {
+        return Err(if failed.permanent() {
+            Attempt::Refused(StorageError::Credentials {
+                store: shown.to_owned(),
+                source: SaidFailure::of(&error),
+            })
+        } else {
+            Attempt::Failed(error)
+        });
+    }
     let reason = match last {
         Some(rejected @ Exchange::KeyRejected { .. }) => format!(
             "{rejected}, as it would on every call — signed as {}: {}",
@@ -498,7 +523,7 @@ fn classify(
 
 /// Whether a store answering `status` may answer otherwise on a later attempt:
 /// it is failing, timed out or throttling.
-fn may_clear(status: StatusCode) -> bool {
+pub(crate) fn may_clear(status: StatusCode) -> bool {
     status.is_server_error()
         || matches!(
             status,
@@ -509,13 +534,23 @@ fn may_clear(status: StatusCode) -> bool {
 /// What the proof of `store` reports, said on this crate's target.
 fn said(store: &str, budget: Duration) -> impl FnMut(Proving<'_, object_store::Error>) + '_ {
     move |proving| match proving {
-        Proving::Retrying { attempt, error } => tracing::warn!(
+        Proving::Retrying { attempt, error } => match find_in_chain::<FetchFailed>(error) {
+            Some(failed) => tracing::warn!(
+                target: crate::TARGET,
+                store = %store,
+                attempt,
+                signing = failed.signing.as_str(),
+                error = %nest_rs_core::error_message(error),
+                "object store credentials not obtained — retrying within the operation budget",
+            ),
+            None => tracing::warn!(
             target: crate::TARGET,
             store = %store,
             attempt,
             error = %nest_rs_core::error_message(error),
-            "object store unreachable — retrying within the operation budget",
-        ),
+                "object store unreachable — retrying within the operation budget",
+            ),
+        },
         Proving::TimedOut { attempt } => tracing::warn!(
             target: crate::TARGET,
             store = %store,
@@ -604,35 +639,10 @@ struct Witness(HttpClient);
 
 #[async_trait::async_trait]
 impl HttpService for Witness {
-    async fn call(&self, mut request: HttpRequest) -> std::result::Result<HttpResponse, HttpError> {
-        let uri = request.uri();
-        // Told apart only where the request is recorded.
-        let identity =
-            client_operation::is_recorded_here().then(|| request_identity(request.method(), uri));
-        let resends = identity.map_or(0, resends_of);
-        let sent = HttpClientRequest::start(
-            request.method(),
-            uri.scheme_str().unwrap_or_default(),
-            uri.host(),
-            uri.port_u16(),
-        )
-        .resent(resends);
-        // After object_store signed it: SigV4 covers the headers it lists
-        // alone, so a trace header leaves the signature whole.
-        sent.announce(request.headers_mut());
-        let answered = self.0.execute(request).await;
-        if let Some(identity) = identity {
-            let failed = answered.as_ref().map_or(true, |answered| {
-                answered.status().is_client_error() || answered.status().is_server_error()
-            });
-            keep_sending(identity, resends, failed);
-        }
-        match &answered {
-            Ok(answered) => sent.answered(answered.status(), answered.version()),
-            Err(failed) if failed.kind() == HttpErrorKind::Timeout => sent.timed_out(),
-            Err(_) => sent.failed(),
-        }
-        let mut answered = answered.inspect_err(|failed| keep(Exchange::unanswered(failed)))?;
+    async fn call(&self, request: HttpRequest) -> std::result::Result<HttpResponse, HttpError> {
+        let mut answered = sent(&self.0, request)
+            .await
+            .inspect_err(|failed| keep(Exchange::unanswered(failed)))?;
         let status = answered.status();
         // Before the document is read: a budget cutting a read that stalls names
         // what was answered.
@@ -645,6 +655,42 @@ impl HttpService for Witness {
         }
         Ok(answered)
     }
+}
+
+/// `request`'s answer from `client`, the request carrying the unit's trace and
+/// recorded as the client operation the HTTP conventions name.
+pub(crate) async fn sent(
+    client: &HttpClient,
+    mut request: HttpRequest,
+) -> std::result::Result<HttpResponse, HttpError> {
+    let uri = request.uri();
+    // Told apart only where the request is recorded.
+    let identity =
+        client_operation::is_recorded_here().then(|| request_identity(request.method(), uri));
+    let resends = identity.map_or(0, resends_of);
+    let sent = HttpClientRequest::start(
+        request.method(),
+        uri.scheme_str().unwrap_or_default(),
+        uri.host(),
+        uri.port_u16(),
+    )
+    .resent(resends);
+    // After object_store signed it: SigV4 covers the headers it lists
+    // alone, so a trace header leaves the signature whole.
+    sent.announce(request.headers_mut());
+    let answered = client.execute(request).await;
+    if let Some(identity) = identity {
+        let failed = answered.as_ref().map_or(true, |answered| {
+            answered.status().is_client_error() || answered.status().is_server_error()
+        });
+        keep_sending(identity, resends, failed);
+    }
+    match &answered {
+        Ok(answered) => sent.answered(answered.status(), answered.version()),
+        Err(failed) if failed.kind() == HttpErrorKind::Timeout => sent.timed_out(),
+        Err(_) => sent.failed(),
+    }
+    answered
 }
 
 /// Keep how an exchange ended for the unit [`witnessed`] runs it in. An exchange
@@ -660,7 +706,7 @@ async fn read_refusal(answered: &mut HttpResponse) -> std::result::Result<Exchan
     // object_store quotes the body it meets in its error's sentence, and this
     // document echoes the key and the request signed: it meets an empty one.
     let body = std::mem::replace(answered.body_mut(), bytes::Bytes::new().into());
-    let document = refusal_document(body).await?;
+    let document = document_within_bound(body).await?;
     let status = answered.status();
     let code = code_among(&KEY_REJECTED_CODES, &document);
     Ok(if code.is_some() || status == StatusCode::UNAUTHORIZED {
@@ -672,10 +718,12 @@ async fn read_refusal(answered: &mut HttpResponse) -> std::result::Result<Exchan
     })
 }
 
-/// What a refusal's body holds, up to [`REFUSAL_DOCUMENT_BOUND`]: nothing when it
-/// holds more, and the read's failure when it stops short, since what was cut may
-/// have been the code.
-async fn refusal_document(body: HttpResponseBody) -> std::result::Result<Vec<u8>, HttpError> {
+/// What a body holds, up to [`REFUSAL_DOCUMENT_BOUND`]: nothing when it holds
+/// more, and the read's failure when it stops short, since what was cut may have
+/// been what it says.
+pub(crate) async fn document_within_bound(
+    body: HttpResponseBody,
+) -> std::result::Result<Vec<u8>, HttpError> {
     let mut document = Vec::new();
     let mut chunks = body.bytes_stream();
     while let Some(chunk) = chunks.next().await {
@@ -1601,5 +1649,267 @@ mod tests {
         .expect("memory opens in a test profile");
         assert_eq!(store.rooted("a.png"), Path::from("tenants/acme/a.png"));
         assert!(store.signer().is_err());
+    }
+
+    /// A chain config whose store is the S3 peer `s3`, trusted through
+    /// `authority` as the credential endpoint is.
+    fn chained_at(
+        s3: &nest_rs_testing::HttpsPeer,
+        authority: &nest_rs_testing::TestAuthority,
+    ) -> StorageConfig {
+        StorageConfig {
+            credentials: crate::StorageCredentials::Chain,
+            access_key: nest_rs_core::Secret::default(),
+            secret_key: nest_rs_core::Secret::default(),
+            ..reaching(&s3.url(""), "s3://bucket", authority.client_tls())
+        }
+    }
+
+    /// The store `config` names, the chain reading `named`, once proved.
+    async fn proven_reading(config: &StorageConfig, named: &[(&str, &str)]) -> Result<Store> {
+        Store::reading(
+            config,
+            ReqwestConnector::default(),
+            &crate::testing::vars(named),
+        )?
+        .proven(config)
+        .await
+    }
+
+    /// What the boot of a store whose credential endpoint refuses says, the S3
+    /// peer never asked.
+    fn refused_by_the_credential_endpoint(
+        refused: &StorageError,
+        signing: &str,
+        endpoint: &nest_rs_testing::HttpsPeer,
+        s3: &nest_rs_testing::HttpsPeer,
+    ) {
+        assert!(
+            matches!(refused, StorageError::Credentials { .. }),
+            "{refused:?}"
+        );
+        assert_eq!(endpoint.requests().len(), 1, "{:?}", endpoint.requests());
+        assert!(s3.requests().is_empty(), "{:?}", s3.requests());
+        let said = nest_rs_core::error_message(refused);
+        assert!(
+            said.contains(&format!("signing as {signing}"))
+                && said.contains("the credential endpoint answered 403 Forbidden"),
+            "{said}"
+        );
+        for never in [
+            nest_rs_config::var_name("storage", "REGION").as_str(),
+            "was not reached",
+            "rejected",
+        ] {
+            assert!(!said.contains(never), "{said}");
+        }
+    }
+
+    #[tokio::test]
+    async fn a_credential_endpoint_refusing_is_not_the_buckets_answer() {
+        let authority = nest_rs_testing::TestAuthority::new();
+        let certificate = authority.server(&["127.0.0.1"]);
+        let s3 = nest_rs_testing::HttpsPeer::answering(
+            &certificate,
+            [nest_rs_testing::PeerAnswer::body(200, EMPTY_PAGE)],
+        )
+        .await;
+        let endpoint = nest_rs_testing::HttpsPeer::answering(
+            &certificate,
+            [nest_rs_testing::PeerAnswer::status(403)],
+        )
+        .await;
+        let token = crate::testing::SecretFile::new("eks-token", "pod-token");
+        let refused = proven_reading(
+            &chained_at(&s3, &authority),
+            &[
+                (
+                    "AWS_CONTAINER_CREDENTIALS_FULL_URI",
+                    &endpoint.url("/credentials"),
+                ),
+                ("AWS_CONTAINER_AUTHORIZATION_TOKEN_FILE", token.path()),
+            ],
+        )
+        .await
+        .expect_err("no credentials, no store");
+        refused_by_the_credential_endpoint(&refused, "eks_pod_identity", &endpoint, &s3);
+    }
+
+    #[tokio::test]
+    async fn an_sts_refusal_is_not_the_buckets_answer() {
+        let authority = nest_rs_testing::TestAuthority::new();
+        let certificate = authority.server(&["127.0.0.1"]);
+        let s3 = nest_rs_testing::HttpsPeer::answering(
+            &certificate,
+            [nest_rs_testing::PeerAnswer::body(200, EMPTY_PAGE)],
+        )
+        .await;
+        let sts = nest_rs_testing::HttpsPeer::answering(
+            &certificate,
+            [nest_rs_testing::PeerAnswer::status(403)],
+        )
+        .await;
+        let token = crate::testing::SecretFile::new("web-identity-token", "web-token");
+        let refused = proven_reading(
+            &chained_at(&s3, &authority),
+            &[
+                ("AWS_WEB_IDENTITY_TOKEN_FILE", token.path()),
+                ("AWS_ROLE_ARN", "arn:aws:iam::1:role/workload"),
+                ("AWS_ENDPOINT_URL_STS", &sts.url("")),
+            ],
+        )
+        .await
+        .expect_err("no credentials, no store");
+        refused_by_the_credential_endpoint(&refused, "web_identity", &sts, &s3);
+    }
+
+    #[tokio::test]
+    async fn a_fetched_credential_signs_and_is_fetched_once() {
+        let authority = nest_rs_testing::TestAuthority::new();
+        let certificate = authority.server(&["127.0.0.1"]);
+        let s3 = nest_rs_testing::HttpsPeer::answering(
+            &certificate,
+            [nest_rs_testing::PeerAnswer::body(200, EMPTY_PAGE)],
+        )
+        .await;
+        let endpoint = nest_rs_testing::HttpsPeer::answering(
+            &certificate,
+            [nest_rs_testing::PeerAnswer::body(
+                200,
+                r#"{"AccessKeyId":"ASIAFETCHED","SecretAccessKey":"fetched-secret","Token":"fetched-token","Expiration":"2099-01-01T00:00:00Z"}"#,
+            )],
+        )
+        .await;
+        let token = crate::testing::SecretFile::new("eks-token", "pod-token");
+        let store = proven_reading(
+            &chained_at(&s3, &authority),
+            &[
+                (
+                    "AWS_CONTAINER_CREDENTIALS_FULL_URI",
+                    &endpoint.url("/credentials"),
+                ),
+                ("AWS_CONTAINER_AUTHORIZATION_TOKEN_FILE", token.path()),
+            ],
+        )
+        .await
+        .expect("the fetched credentials sign");
+        let fetched = endpoint.requests();
+        assert_eq!(fetched.len(), 1, "{fetched:?}");
+        assert_eq!(fetched[0].header("authorization"), Some("pod-token"));
+        let listed = s3.requests();
+        assert_eq!(listed.len(), 1, "{listed:?}");
+        assert!(
+            listed[0]
+                .header("authorization")
+                .is_some_and(|signed| signed.contains("Credential=ASIAFETCHED/")),
+            "{listed:?}"
+        );
+        assert_eq!(
+            listed[0].header("x-amz-security-token"),
+            Some("fetched-token")
+        );
+        store
+            .objects
+            .list(None)
+            .next()
+            .await
+            .transpose()
+            .expect("a second listing");
+        assert_eq!(s3.requests().len(), 2);
+        assert_eq!(endpoint.requests().len(), 1, "the credentials are kept");
+    }
+
+    #[tokio::test]
+    async fn a_silent_credential_endpoint_spends_the_budget_as_credentials() {
+        let authority = nest_rs_testing::TestAuthority::new();
+        let certificate = authority.server(&["127.0.0.1"]);
+        let s3 = nest_rs_testing::HttpsPeer::answering(
+            &certificate,
+            [nest_rs_testing::PeerAnswer::body(200, EMPTY_PAGE)],
+        )
+        .await;
+        let endpoint = nest_rs_testing::HttpsPeer::answering(
+            &certificate,
+            [nest_rs_testing::PeerAnswer::Silent],
+        )
+        .await;
+        let token = crate::testing::SecretFile::new("eks-token", "pod-token");
+        let config = StorageConfig {
+            operation_timeout: Duration::from_millis(400),
+            ..chained_at(&s3, &authority)
+        };
+        let full_uri = endpoint.url("/credentials");
+        let named = [
+            ("AWS_CONTAINER_CREDENTIALS_FULL_URI", full_uri.as_str()),
+            ("AWS_CONTAINER_AUTHORIZATION_TOKEN_FILE", token.path()),
+        ];
+        // Guards a hang alone: object_store's retry reads the real clock.
+        let refused =
+            tokio::time::timeout(Duration::from_secs(30), proven_reading(&config, &named))
+                .await
+                .expect("the budget ends the proof")
+                .expect_err("no credentials within the budget");
+        assert!(
+            matches!(refused, StorageError::Credentials { .. }),
+            "{refused:?}"
+        );
+        assert!(s3.requests().is_empty());
+    }
+
+    #[test]
+    fn a_fetch_ends_on_its_own_failure_inside_the_budget() {
+        for budget in [
+            Duration::from_millis(400),
+            Duration::from_secs(2),
+            Duration::from_secs(30),
+            Duration::from_secs(5 * 60),
+        ] {
+            let retries = retries_within(budget);
+            assert!(
+                retries.retry_timeout + retries.backoff.max_backoff + fetch_timeout(budget)
+                    < budget,
+                "{budget:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_retried_fetch_is_said_as_credentials() {
+        let logs = nest_rs_testing::LogCapture::install();
+        let fetch = object_store::Error::Generic {
+            store: "s3",
+            source: Box::new(FetchFailed {
+                signing: Signing::InstanceMetadata,
+                met: Some(crate::error::Fetched::Answered(
+                    StatusCode::SERVICE_UNAVAILABLE,
+                )),
+            }),
+        };
+        let connect = object_store::Error::Generic {
+            store: "s3",
+            source: Box::new(std::io::Error::from(std::io::ErrorKind::ConnectionRefused)),
+        };
+        let mut said = said("s3://bucket", Duration::from_secs(2));
+        said(Proving::Retrying {
+            attempt: 1,
+            error: &fetch,
+        });
+        said(Proving::Retrying {
+            attempt: 2,
+            error: &connect,
+        });
+        let line = logs.expect_one(
+            crate::TARGET,
+            "object store credentials not obtained — retrying within the operation budget",
+        );
+        assert_eq!(line.level, "warn");
+        assert_eq!(line.field("signing").as_deref(), Some("instance_metadata"));
+        assert_eq!(line.field("attempt").as_deref(), Some("1"));
+        let unreachable = logs.expect_one(
+            crate::TARGET,
+            "object store unreachable — retrying within the operation budget",
+        );
+        assert_eq!(unreachable.field("attempt").as_deref(), Some("2"));
+        assert_eq!(unreachable.field("signing"), None);
     }
 }

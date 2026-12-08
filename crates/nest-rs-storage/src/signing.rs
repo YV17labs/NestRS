@@ -2,17 +2,21 @@
 //! of the AWS default chain the deployment names, resolved here so object_store
 //! is handed that source's settings and no other.
 
+use std::cell::Cell;
 use std::sync::Arc;
 
 use nest_rs_config::{ConfigError, ConfigService, ConfigSource, EnvSource, Namespaced};
 use nest_rs_core::Secret;
 use object_store::aws::{AmazonS3Builder, AmazonS3ConfigKey, AwsCredential, AwsCredentialProvider};
-use object_store::client::HttpConnector;
-use object_store::{ClientOptions, RetryConfig, StaticCredentialProvider};
+use object_store::client::{
+    HttpClient, HttpConnector, HttpError, HttpRequest, HttpResponse, HttpService,
+};
+use object_store::{ClientOptions, CredentialProvider, RetryConfig, StaticCredentialProvider};
 
 use crate::StorageCredentials;
 use crate::config::{Credentials, StorageConfig};
-use crate::error::{Result, StorageError};
+use crate::error::{FetchFailed, Fetched, Result, StorageError};
+use crate::store::{document_within_bound, sent};
 
 /// Where the credentials an `s3://` store signs with come from.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -348,14 +352,113 @@ pub(crate) fn open<C: HttpConnector>(
         .fold(AmazonS3Builder::new(), |builder, (key, value)| {
             builder.with_config(key, value)
         })
-        .with_http_connector(connector)
+        .with_http_connector(Fetching(connector))
         .with_client_options(options)
         .with_retry(retries)
         .with_region(&config.region)
         .with_bucket_name(bucket)
         .build()
         .map_err(init)?;
-    Ok((signing, Arc::clone(built.credentials())))
+    Ok((
+        signing,
+        Chain::over(signing, Arc::clone(built.credentials())),
+    ))
+}
+
+tokio::task_local! {
+    /// What the credential endpoint did with the last request of the fetch
+    /// [`Chain`] runs.
+    static FETCH: Cell<Option<Fetched>>;
+}
+
+/// Keep what the credential endpoint did, for the fetch [`Chain`] runs.
+pub(crate) fn note(met: Fetched) {
+    FETCH.try_with(|last| last.set(Some(met))).ok();
+}
+
+/// The connector a fetch dials through: `C`'s, each request [`sent`] as every
+/// S3 request is, and what its endpoint did [`note`]d — never kept as the
+/// store's last exchange, so an STS or metadata refusal is never read as the
+/// bucket's.
+#[derive(Debug)]
+struct Fetching<C>(C);
+
+impl<C: HttpConnector> HttpConnector for Fetching<C> {
+    fn connect(&self, options: &ClientOptions) -> object_store::Result<HttpClient> {
+        Ok(HttpClient::new(Fetch(self.0.connect(options)?)))
+    }
+}
+
+/// One client of [`Fetching`]'s.
+#[derive(Debug)]
+struct Fetch(HttpClient);
+
+#[async_trait::async_trait]
+impl HttpService for Fetch {
+    async fn call(&self, request: HttpRequest) -> std::result::Result<HttpResponse, HttpError> {
+        let answered = sent(&self.0, request).await.inspect_err(|failed| {
+            note(Fetched::Unanswered(failed.kind()));
+        })?;
+        let status = answered.status();
+        note(Fetched::Answered(status));
+        let (parts, body) = answered.into_parts();
+        let document = document_within_bound(body).await.inspect_err(|failed| {
+            note(Fetched::Unanswered(failed.kind()));
+        })?;
+        // object_store quotes a refusal's body in its error: it meets an empty one.
+        let body = if status.is_success() {
+            bytes::Bytes::from(document)
+        } else {
+            bytes::Bytes::new()
+        };
+        Ok(HttpResponse::from_parts(parts, body.into()))
+    }
+}
+
+/// The provider a fetched source signs through: `inner`'s credentials, and a
+/// failed fetch said as a [`FetchFailed`] naming `signing`.
+struct Chain {
+    signing: Signing,
+    inner: AwsCredentialProvider,
+}
+
+impl Chain {
+    /// `inner`, its failures said as `signing`'s.
+    fn over(signing: Signing, inner: AwsCredentialProvider) -> AwsCredentialProvider {
+        Arc::new(Self { signing, inner })
+    }
+}
+
+impl std::fmt::Debug for Chain {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Chain")
+            .field("signing", &self.signing)
+            .finish_non_exhaustive()
+    }
+}
+
+#[async_trait::async_trait]
+impl CredentialProvider for Chain {
+    type Credential = AwsCredential;
+
+    async fn get_credential(&self) -> object_store::Result<Arc<AwsCredential>> {
+        let (got, met) = FETCH
+            .scope(Cell::new(None), async {
+                (self.inner.get_credential().await, FETCH.with(Cell::take))
+            })
+            .await;
+        #[expect(
+            clippy::map_err_ignore,
+            reason = "object_store's fetch error quotes the endpoint's URL and its document"
+        )]
+        got.map_err(|_| object_store::Error::Generic {
+            store: "s3",
+            source: Box::new(FetchFailed {
+                signing: self.signing,
+                met,
+            }),
+        })
+    }
 }
 
 /// A provider handing the same credentials every time.
@@ -381,8 +484,6 @@ mod tests {
     use std::cell::RefCell;
     use std::sync::Mutex;
     use std::time::Duration;
-
-    use object_store::client::{HttpClient, HttpError, HttpRequest, HttpResponse, HttpService};
 
     use super::*;
     use crate::store::retries_within;
@@ -647,5 +748,28 @@ mod tests {
         let (signing, _) =
             opened(&web("https://sts.example"), Endpoint::answering(200)).expect("https");
         assert_eq!(signing, Signing::WebIdentity);
+    }
+
+    #[tokio::test]
+    async fn an_instance_refusing_its_token_is_a_failed_fetch_every_attempt_would_meet() {
+        let (_, provider) =
+            opened(&vars(&[]), Endpoint::answering(403)).expect("the instance's role");
+        let failed = provider
+            .get_credential()
+            .await
+            .expect_err("the token is refused");
+        let fetch = nest_rs_core::__private::find_in_chain::<FetchFailed>(&failed)
+            .expect("said as a failed fetch");
+        assert_eq!(fetch.signing, Signing::InstanceMetadata);
+        assert_eq!(
+            fetch.met,
+            Some(Fetched::Answered(http::StatusCode::FORBIDDEN))
+        );
+        assert!(fetch.permanent());
+        let said = nest_rs_core::error_message(&failed);
+        assert!(
+            !said.contains("http") && !said.contains("169.254"),
+            "{said}"
+        );
     }
 }

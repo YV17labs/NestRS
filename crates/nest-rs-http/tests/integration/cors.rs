@@ -234,6 +234,7 @@ async fn the_layers_own_answers_carry_the_transports_default_headers() {
     refused.assert_status(StatusCode::FORBIDDEN);
     refused.assert_header(header::X_CONTENT_TYPE_OPTIONS, "nosniff");
     refused.assert_header(header::X_FRAME_OPTIONS, "DENY");
+    refused.assert_header_all(header::CACHE_CONTROL, ["no-store"]);
 
     let refused = preflight(&client, "/cors", "DELETE").await;
     refused.assert_status(StatusCode::FORBIDDEN);
@@ -244,6 +245,7 @@ async fn the_layers_own_answers_carry_the_transports_default_headers() {
     admitted.assert_header(header::X_CONTENT_TYPE_OPTIONS, "nosniff");
     admitted.assert_header(header::ACCESS_CONTROL_ALLOW_ORIGIN, LISTED);
     admitted.assert_header(header::ACCESS_CONTROL_MAX_AGE, "600");
+    admitted.assert_header_all(header::CACHE_CONTROL, ["no-store"]);
 }
 
 #[tokio::test]

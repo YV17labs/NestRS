@@ -1753,6 +1753,13 @@ mod tests {
         assert_ne!(inside.parent_id, unit.span_id(), "a span of its own");
     }
 
+    /// An upload's source that fails the test the moment it is polled.
+    fn unpolled() -> impl futures_util::Stream<Item = std::io::Result<Bytes>> + Send {
+        futures_util::stream::poll_fn(|_| -> std::task::Poll<Option<std::io::Result<Bytes>>> {
+            panic!("the source was polled before its `Put` was refused")
+        })
+    }
+
     #[tokio::test]
     async fn an_upload_no_header_carries_reaches_no_store() {
         let heard = Heard::default();
@@ -1776,9 +1783,7 @@ mod tests {
             for storage in [&s3, &memory] {
                 for refused in [
                     storage.put_bytes("k", "body", &put).await,
-                    storage
-                        .put_stream("k", &put, futures_util::stream::empty())
-                        .await,
+                    storage.put_stream("k", &put, unpolled()).await,
                     storage
                         .presign_put("k", &put, Duration::from_secs(60))
                         .await

@@ -42,8 +42,9 @@ _site-links +paths:
     link='((?i:(?<=://)nestrs\.dev|nestrs\.dev(?=/|[?#][A-Za-z0-9])))((?:[A-Za-z0-9/._~%#?=&+@:;,-]*[A-Za-z0-9/_~%#=&+@-])?)'
     major=$(cargo metadata --no-deps --format-version 1 | jq -r '.packages[] | select(.name == "nest-rs") | .version | split(".")[0]')
     # `file:line:link` per link: every line of every *.md and *.html at or under the paths, a symbolic link followed, a `src` folder pruned.
+    # Under -L a link still typed `l` leads nowhere: it is listed, and perl's `inplace` warning, which a file it cannot open raises, fails the read.
     read_links() {
-        find -L "$@" -type d -name src -prune -o -type f \( -name '*.html' -o -name '*.md' \) -print0 | link="$link" xargs -0 -r perl -ne '
+        find -L "$@" -type d -name src -prune -o \( -type f -o -type l \) \( -name '*.html' -o -name '*.md' \) -print0 | link="$link" xargs -0 -r perl -Mwarnings=FATAL,inplace -ne '
             BEGIN { %named = (lt => "<", gt => ">", quot => "\"", apos => "\x27", amp => "&", nbsp => " ") }
             s/&(?:#(\d+)|#[xX]([0-9A-Fa-f]+)|(lt|gt|quot|apos|amp|nbsp));/defined $1 ? chr $1 : defined $2 ? chr hex $2 : $named{$3}/ge if $ARGV =~ /\.html\z/;
             print "$ARGV:$.:\L$1\E$2\n" while /$ENV{link}/g;
@@ -64,6 +65,8 @@ _site-links +paths:
     expected=$'./README.md:1:nestrs.dev/e/\n./README.md:2:nestrs.dev\n./README.md:2:nestrs.dev/\n./README.md:4:nestrs.dev#x\n./README.md:4:nestrs.dev?y\n./README.md:5:nestrs.dev\n./README.md:5:nestrs.dev/F/\n./doc/linked.md:1:nestrs.dev/g/\n./doc/page.html:1:nestrs.dev/a/\n./doc/page.html:2:nestrs.dev/b/\n./doc/page.html:3:nestrs.dev/\n./doc/page.html:4:nestrs.dev/x?a=1&amp;b'
     [ "$seen" = "$expected" ] || { echo "$seen"; echo "the scan no longer reads its control: every line of an *.md or *.html file outside src, a symbolic link followed, a page's entities decoded once and before the match, a link read as the host after :// or before a URL's next part, its host in any case and printed in lowercase"; exit 1; }
     if read_links "$control/absent" > /dev/null 2>&1; then echo "the scan read a path that does not exist as one holding no link"; exit 1; fi
+    ln -s absent "$control/doc/unreadable.md"
+    if read_links "$control" > /dev/null 2>&1; then echo "the scan read a file it cannot open as one holding no link"; exit 1; fi
     links=$(read_links {{paths}}) || { echo "the scan could not read every path it was given: a link there was never judged"; exit 1; }
     stray=$(grep -vE ":nestrs\.dev/${major}\.x/" <<< "$links" || true)
     if [ -n "$stray" ]; then

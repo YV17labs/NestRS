@@ -190,7 +190,7 @@ impl<E> EdgeEndpoint<E> {
     }
 
     fn finish(&self, mut resp: Response) -> Response {
-        self.headers.fill(&mut resp);
+        self.headers.fill(resp.headers_mut());
         resp
     }
 
@@ -872,6 +872,79 @@ mod tests {
             "the handler's value is kept, never doubled",
         );
         assert_eq!(resp.headers()["x-frame-options"], "DENY");
+    }
+
+    /// Answers `status`, stating `cache_control` when one is given.
+    fn answering(status: StatusCode, cache_control: Option<&'static str>) -> impl Endpoint {
+        endpoint_fn(move |_| async move {
+            let mut resp = Response::builder().status(status);
+            if let Some(stated) = cache_control {
+                resp = resp.header(header::CACHE_CONTROL, HeaderValue::from_static(stated));
+            }
+            Ok(resp.finish())
+        })
+    }
+
+    /// A `304` least of all is an exception: its fields update the copy a cache
+    /// stored (RFC 9111 §3.2), which is how that copy meets a policy changed since.
+    #[tokio::test]
+    async fn every_status_takes_the_defaults_it_states_none_of() {
+        let mut defaults = nosniff();
+        defaults.push((header::CACHE_CONTROL, HeaderValue::from_static("no-store")));
+        let sent = |resp: &Response, name: &str| {
+            resp.headers()
+                .get_all(name)
+                .iter()
+                .cloned()
+                .collect::<Vec<_>>()
+        };
+        for status in [
+            StatusCode::OK,
+            StatusCode::NO_CONTENT,
+            StatusCode::PARTIAL_CONTENT,
+            StatusCode::MOVED_PERMANENTLY,
+            StatusCode::FOUND,
+            StatusCode::SEE_OTHER,
+            StatusCode::NOT_MODIFIED,
+            StatusCode::TEMPORARY_REDIRECT,
+            StatusCode::PERMANENT_REDIRECT,
+            StatusCode::BAD_REQUEST,
+            StatusCode::NOT_FOUND,
+            StatusCode::INTERNAL_SERVER_ERROR,
+            StatusCode::SERVICE_UNAVAILABLE,
+        ] {
+            let bare = edge(answering(status, None), None, None, defaults.clone());
+            let bare = answer(&bare, get()).await;
+            assert_eq!(bare.status(), status);
+            assert_eq!(
+                sent(&bare, "x-content-type-options"),
+                ["nosniff"],
+                "a {status}"
+            );
+            assert_eq!(
+                sent(&bare, "cache-control"),
+                ["no-store"],
+                "a {status} stating none"
+            );
+
+            let stating = edge(
+                answering(status, Some("no-cache")),
+                None,
+                None,
+                defaults.clone(),
+            );
+            let stating = answer(&stating, get()).await;
+            assert_eq!(
+                sent(&stating, "cache-control"),
+                ["no-cache"],
+                "a {status} stating its own"
+            );
+            assert_eq!(
+                sent(&stating, "x-content-type-options"),
+                ["nosniff"],
+                "a {status}"
+            );
+        }
     }
 
     #[tokio::test]

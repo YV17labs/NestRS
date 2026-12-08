@@ -412,7 +412,7 @@ pub(crate) struct Cors<E> {
 impl<E: Endpoint> Cors<E> {
     /// `resp`, an answer the layer writes itself, which the edge inside it never sees.
     fn own(&self, mut resp: Response) -> Response {
-        self.defaults.fill(&mut resp);
+        self.defaults.fill(resp.headers_mut());
         resp
     }
 

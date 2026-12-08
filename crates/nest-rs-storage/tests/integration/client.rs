@@ -76,8 +76,12 @@ async fn head_reads_back_the_type_an_upload_stored() {
 #[tokio::test]
 async fn head_reads_back_the_user_metadata_an_upload_stored() {
     let (_app, storage) = booted().await;
-    let put = Put::new("text/csv")
-        .with_user_metadata([("Environment", "staging"), ("workspace-id", "ws_1")]);
+    // An RFC 2047 encoded-word, `café`, is a value like any other: nothing decodes it.
+    let put = Put::new("text/csv").with_user_metadata([
+        ("Environment", "staging"),
+        ("workspace-id", "ws_1"),
+        ("note", "=?UTF-8?B?Y2Fmw6k=?="),
+    ]);
     storage
         .put_bytes("ledgers/june.csv", b"ref,amount".to_vec(), &put)
         .await
@@ -100,6 +104,7 @@ async fn head_reads_back_the_user_metadata_an_upload_stored() {
             meta.user_metadata.into_iter().collect::<Vec<_>>(),
             [
                 ("environment".to_owned(), "staging".to_owned()),
+                ("note".to_owned(), "=?UTF-8?B?Y2Fmw6k=?=".to_owned()),
                 ("workspace-id".to_owned(), "ws_1".to_owned()),
             ],
             "{key}"

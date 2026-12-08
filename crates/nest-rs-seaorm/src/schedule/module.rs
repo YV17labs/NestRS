@@ -38,8 +38,8 @@ impl Module for SeaOrmScheduleModule {
                 "the scheduler",
                 nest_rs_schedule::LOCK_TIMEOUT,
             ))
-            // Read off the lock, never the pool: a net around a guard's strategy
-            // reaches the pool's budgets, and this sum is the scheduler's alone.
+            // On the lock, not the pool, which a guard's net reaches too: its two
+            // defaults together pass that net (`.claude/decisions/deadline-order.md`).
             .provide_meta(SeaOrmOccurrenceLock::declared_budget())
             .provide_meta(Net::over::<SeaOrmOccurrenceLock>(
                 "the scheduler",

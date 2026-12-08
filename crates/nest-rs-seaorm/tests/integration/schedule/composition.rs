@@ -5,7 +5,8 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use nest_rs_core::{
-    App, BudgetPastNetError, Collecting, ContainerBuilder, LateFactoryError, Module, Registering,
+    App, BudgetPastNetError, Collecting, ContainerBuilder, LateFactoryError, Module, Net,
+    Registering, injectable, module,
 };
 use nest_rs_schedule::{
     LOCK_TIMEOUT, Occurrence, OccurrenceClaim, OccurrenceLock, OccurrenceLockError,
@@ -171,5 +172,48 @@ async fn a_pool_with_no_statement_bound_is_held_to_the_default_it_is_awaited_for
     assert_eq!(
         refused.budget,
         Duration::from_secs(40) + nest_rs_seaorm::__private::DEFAULT_STATEMENT_TIMEOUT
+    );
+}
+
+/// A guard's strategy, reaching the pool by injection.
+#[injectable]
+struct PoolLookup {
+    #[inject]
+    #[expect(
+        dead_code,
+        reason = "injected only so the strategy's code reaches the pool"
+    )]
+    db: Arc<DatabaseConnection>,
+}
+
+#[module(providers = [PoolLookup])]
+struct GuardedModule;
+
+/// The lock's budget, the pool's two together and 25 s at its defaults, is the
+/// scheduler's net's to hold and no other's: a guard's net around a strategy on
+/// the pool holds each pool budget alone, so the defaults boot past their
+/// budgets with both, and the boot goes on to the proof.
+#[tokio::test]
+async fn the_locks_budget_is_held_under_the_schedulers_net_and_under_no_guards() {
+    let Err(refused) = nest_rs_core::__private::provide_meta(
+        App::builder()
+            .provide(DatabaseConnection::default())
+            .provide(SeaOrmConfig::default()),
+        Net::around::<PoolLookup>("the test guard", nest_rs_authn::AUTHENTICATE_TIMEOUT),
+    )
+    .module::<GuardedModule>()
+    .module::<SeaOrmScheduleModule>()
+    .build()
+    .await
+    else {
+        panic!("a connection holding no pool proves no claims table");
+    };
+    assert!(
+        refused.downcast_ref::<BudgetPastNetError>().is_none(),
+        "{refused:#}"
+    );
+    assert!(
+        format!("{refused:#}").contains("could not read the schedule's claims table"),
+        "{refused:#}"
     );
 }

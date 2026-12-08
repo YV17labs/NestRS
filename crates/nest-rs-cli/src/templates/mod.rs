@@ -907,6 +907,7 @@ mod tests {
     #[test]
     fn a_template_names_a_page_by_nestrs_docs_never_by_a_url_of_the_site() {
         let (site, host) = crate::docs::site_and_host(env!("CARGO_PKG_HOMEPAGE"));
+        let (shouted_site, shouted) = (site.to_ascii_uppercase(), host.to_ascii_uppercase());
         // Finding nothing reads exactly like finding nothing wrong.
         assert_eq!(
             pages_sent_to("`nestrs docs`, `nestrs docs <page>`, `nestrs docs cli`"),
@@ -918,9 +919,12 @@ mod tests {
              or {host}#cli\n\
              [x]({site}/cli/)\n\
              the page's {host} URL\n\
-             {site}\n"
+             {site}\n\
+             See {shouted_site}/cli/ for the reference.\n\
+             on {shouted}/cli/\n\
+             its path on {shouted}, not on {shouted}.\n"
         );
-        assert_eq!(lines_linking_the_site(&control), [2, 3, 4, 6]);
+        assert_eq!(lines_linking_the_site(&control), [2, 3, 4, 6, 7, 8]);
 
         let scanned = sources();
         let linked: Vec<String> = scanned

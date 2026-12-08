@@ -5,7 +5,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { cpSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { cpSync, existsSync, mkdirSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { pageIds } from './pages.mjs';
@@ -15,35 +15,50 @@ const DOCS = fileURLToPath(new URL('..', import.meta.url));
 const PAGES = join(DOCS, 'src', 'content', 'docs');
 const PAGE = '---\ntitle: A page\n---\n\nA page.\n';
 
-/** `astro build` over a copy of this tree's shell holding `pages`, each a path below the pages' folder, and `redirects` as its redirects.json. */
-function build(pages, redirects) {
-  // Under docs/, never the system's temporary folder: the copy finds `astro` in this tree's node_modules as the
-  // tree does, and keeps a cache of its own, where a linked node_modules would hand it the tree's (`.astro`).
-  const root = mkdtempSync(join(DOCS, '.build-test-'));
+// Under docs/, never the system's temporary folder: the copy finds `astro` in this tree's node_modules as the
+// tree does, and keeps a cache of its own, where a linked node_modules would hand it the tree's (`.astro`).
+// One folder, as dist/ is: a run killed before its `finally` leaves this one, and the next run replaces it.
+const COPY = join(DOCS, '.build-test');
+const COPY_PAGES = join(COPY, 'src', 'content', 'docs');
+
+/**
+ * `use()` over a copy of this tree's shell at `COPY`, holding `pages`, each a path below the pages' folder, and
+ * `redirects` as its redirects.json. The copy replaces whatever stood at `COPY`, and is removed once `use` ends.
+ */
+function overCopy(pages, redirects, use) {
+  rmSync(COPY, { recursive: true, force: true });
   try {
-    for (const file of ['astro.config.mjs', 'tsconfig.json']) cpSync(join(DOCS, file), join(root, file));
-    cpSync(join(DOCS, 'src'), join(root, 'src'), {
+    mkdirSync(COPY);
+    for (const file of ['astro.config.mjs', 'tsconfig.json']) cpSync(join(DOCS, file), join(COPY, file));
+    cpSync(join(DOCS, 'src'), join(COPY, 'src'), {
       recursive: true,
       filter: (from) => from !== PAGES && !from.endsWith('.test.mjs'),
     });
     for (const page of pages) {
-      const file = join(root, 'src', 'content', 'docs', page);
+      const file = join(COPY_PAGES, page);
       mkdirSync(dirname(file), { recursive: true });
       writeFileSync(file, PAGE);
     }
-    writeFileSync(join(root, 'src', 'redirects.json'), JSON.stringify(redirects));
+    writeFileSync(join(COPY, 'src', 'redirects.json'), JSON.stringify(redirects));
+    return use();
+  } finally {
+    rmSync(COPY, { recursive: true, force: true });
+  }
+}
+
+/** `astro build` over that copy. */
+function build(pages, redirects) {
+  return overCopy(pages, redirects, () => {
     // One tree alone at `/`, whatever line the caller builds; and a build failed on purpose sends Astro's telemetry nothing.
     const env = { ...process.env, ASTRO_TELEMETRY_DISABLED: '1' };
     for (const name of ['DOCS_LINE', 'DOCS_LINES', 'DOCS_BUILT', 'ASTRO_BASE', 'ASTRO_SITE']) delete env[name];
     return spawnSync(process.execPath, [join(DOCS, 'node_modules', 'astro', 'bin', 'astro.mjs'), 'build'], {
-      cwd: root,
+      cwd: COPY,
       env,
       encoding: 'utf8',
       timeout: 120_000,
     });
-  } finally {
-    rmSync(root, { recursive: true, force: true });
-  }
+  });
 }
 
 /** The sentence `refusal` throws, which its own test pins: the build is held to the function's words. */
@@ -60,6 +75,19 @@ function refuses({ status, stderr }, sentence) {
   assert.equal(status, 1, stderr);
   assert.ok(stderr.includes(sentence), stderr);
 }
+
+test('the copy replaces the one a killed run left, and is gone once used', () => {
+  try {
+    mkdirSync(COPY_PAGES, { recursive: true });
+    writeFileSync(join(COPY_PAGES, 'left.mdx'), PAGE);
+    overCopy(['index.mdx'], {}, () => assert.deepEqual(readdirSync(COPY_PAGES), ['index.mdx']));
+    assert.equal(existsSync(COPY), false);
+    assert.throws(() => overCopy([], {}, () => { throw new Error('use'); }), /^Error: use$/);
+    assert.equal(existsSync(COPY), false);
+  } finally {
+    rmSync(COPY, { recursive: true, force: true });
+  }
+});
 
 test("a build holding a page at a redirected route is refused, in pageIds' sentence", () => {
   const redirects = { '/old/': '/' };

@@ -396,7 +396,7 @@ impl<E: EntityTrait> Repo<E> {
     /// }
     /// ```
     pub async fn insert_unscoped_or_existing<const N: usize>(
-        mut active: E::ActiveModel,
+        active: E::ActiveModel,
         key: [E::Column; N],
     ) -> Result<Insertion<E::Model>, RepoError>
     where
@@ -410,11 +410,7 @@ impl<E: EntityTrait> Repo<E> {
             )
         };
         let conn = Self::conn()?;
-        fill_column_defaults::<E>(&mut active);
-        holding_key_of::<E>(&active, key)?;
-        let active = E::ActiveModel::before_save(active, &conn, true).await?;
-        contained_values(&active)?;
-        let held = holding_key_of::<E>(&active, key)?;
+        let (active, held) = on_conflict_row_of::<E, N>(active, key, &conn).await?;
         let entity = E::default().table_name();
         // sea-orm 2.0's single-row `exec_with_returning`, `TryInsert`'s included,
         // answers `RecordNotFound` to an empty `RETURNING`: only the list form
@@ -721,12 +717,33 @@ fn overwritten_by<E: EntityTrait>(active: &E::ActiveModel, key: &[E::Column]) ->
         .collect()
 }
 
-/// `active` made ready as an insert, and the upsert sending it: the overwritten
-/// columns read off what the caller set, then the defaults and `before_save`
-/// filling the insert, an unset key column or a soft-delete stamp refused before
-/// and after the hook.
-async fn upsert_of<E, const N: usize>(
+/// `active` made ready as an on-conflict insert over `key`, and the rows holding its
+/// key: the column defaults, then `before_save`, an unset key column or a non-null
+/// soft-delete stamp refused before and after the hook, so nothing is sent.
+async fn on_conflict_row_of<E, const N: usize>(
     mut active: E::ActiveModel,
+    key: [E::Column; N],
+    conn: &SeaOrmExecutor,
+) -> Result<(E::ActiveModel, Condition), DbErr>
+where
+    E: EntityTrait,
+    E::ActiveModel: ActiveModelBehavior + Send,
+    E::Model: IntoActiveModel<E::ActiveModel>,
+{
+    fill_column_defaults::<E>(&mut active);
+    holding_key_of::<E>(&active, key)?;
+    live_row_of::<E>(&active)?;
+    let active = E::ActiveModel::before_save(active, conn, true).await?;
+    contained_values(&active)?;
+    let held = holding_key_of::<E>(&active, key)?;
+    live_row_of::<E>(&active)?;
+    Ok((active, held))
+}
+
+/// `active` made ready as an insert, and the upsert sending it: the overwritten
+/// columns read off what the caller set, before [`on_conflict_row_of`] fills the row.
+async fn upsert_of<E, const N: usize>(
+    active: E::ActiveModel,
     key: [E::Column; N],
     conn: &SeaOrmExecutor,
 ) -> Result<(E::ActiveModel, Insert<E::ActiveModel>), DbErr>
@@ -736,19 +753,13 @@ where
     E::Model: IntoActiveModel<E::ActiveModel>,
 {
     let chosen = overwritten_by::<E>(&active, &key);
-    fill_column_defaults::<E>(&mut active);
-    holding_key_of::<E>(&active, key)?;
-    live_row_of::<E>(&active)?;
-    let active = E::ActiveModel::before_save(active, conn, true).await?;
-    contained_values(&active)?;
-    holding_key_of::<E>(&active, key)?;
-    live_row_of::<E>(&active)?;
+    let (active, _) = on_conflict_row_of::<E, N>(active, key, conn).await?;
     let insert = overwriting_conflicts_on::<E>(active.clone(), key, chosen);
     Ok((active, insert))
 }
 
-/// Refused when `active` carries a non-null soft-delete stamp: an upsert writes a
-/// live row, and a tombstone it inserted would not be met by the next one.
+/// Refused when `active` carries a non-null soft-delete stamp: an on-conflict insert
+/// meets its key among live rows alone, so a tombstone it wrote would never be met.
 fn live_row_of<E: EntityTrait>(active: &E::ActiveModel) -> Result<(), DbErr> {
     let Some(column) = tombstone_column::<E>() else {
         return Ok(());
@@ -759,8 +770,8 @@ fn live_row_of<E: EntityTrait>(active: &E::ActiveModel) -> Result<(), DbErr> {
         .is_some_and(|value| value != value.as_null())
     {
         return Err(DbErr::Custom(format!(
-            "an upsert carries {}.{}, the soft-delete stamp: an upsert writes a live row \
-             — refused before any statement",
+            "an on-conflict insert carries {}.{}, the soft-delete stamp: it writes a live \
+             row, the only one its key meets — refused before any statement",
             E::default().table_name(),
             column.as_str(),
         )));
@@ -1765,6 +1776,79 @@ mod tests {
                 .is_err_and(|err| !err.to_string().contains("writes a live row")),
             "the pool dials nothing, so only the statement fails: {live:?}"
         );
+    }
+
+    /// The sibling's refusal of a stamped row, before any hook or statement; a null
+    /// stamp reaches its statement, which the pool refuses.
+    #[tokio::test]
+    async fn an_on_conflict_insert_carrying_a_tombstone_runs_no_hook_and_sends_nothing() {
+        let stamped = with_job_executor(
+            pool(),
+            Repo::<entombing::Entity>::insert_unscoped_or_existing(
+                entombing::ActiveModel {
+                    id: Set(7),
+                    deleted_at: Set(Some(crate::now())),
+                },
+                [entombing::Column::Id],
+            ),
+        )
+        .await;
+        let live = with_job_executor(
+            a_pool_refusing_every_statement().await,
+            Repo::<tombstone::Entity>::insert_unscoped_or_existing(
+                tombstone::ActiveModel {
+                    id: Set(7),
+                    deleted_at: Set(None),
+                    ..Default::default()
+                },
+                [tombstone::Column::Id],
+            ),
+        )
+        .await;
+
+        assert!(
+            matches!(&stamped, Err(err @ RepoError::Other { .. }) if err.to_string().contains("writes a live row")),
+            "{stamped:?}"
+        );
+        assert_eq!(
+            entombing::SAVES.load(std::sync::atomic::Ordering::SeqCst),
+            0
+        );
+        assert!(
+            live.as_ref()
+                .is_err_and(|err| !err.to_string().contains("writes a live row")),
+            "{live:?}"
+        );
+    }
+
+    /// A stamp the hook writes is refused after it, by both on-conflict forms.
+    #[tokio::test]
+    async fn an_on_conflict_insert_whose_hook_stamps_a_tombstone_sends_nothing() {
+        let row = || entombing::ActiveModel {
+            id: Set(7),
+            ..Default::default()
+        };
+        let answers = with_job_executor(pool(), async {
+            [
+                Repo::<entombing::Entity>::insert_unscoped_or_existing(
+                    row(),
+                    [entombing::Column::Id],
+                )
+                .await
+                .map(drop),
+                Repo::<entombing::Entity>::upsert_unscoped(row(), [entombing::Column::Id])
+                    .await
+                    .map(drop),
+            ]
+        })
+        .await;
+
+        for refused in answers {
+            assert!(
+                matches!(&refused, Err(err @ RepoError::Other { .. }) if err.to_string().contains("writes a live row")),
+                "{refused:?}"
+            );
+        }
     }
 
     /// The sibling's refusals of a key left unset, before and after the hook.

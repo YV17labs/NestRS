@@ -1077,6 +1077,45 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn a_put_presign_put_refuses_is_refused_before_an_expiry_sigv4_cannot_sign_on_either_backend()
+     {
+        let s3 = Storage::unproved(s3_at("https://s3.example", Surface::Closed));
+        let memory = memory().await;
+        for (put, argument) in [
+            (Put::new(""), "Put::content_type"),
+            (
+                Put::new("text/csv").with_user_metadata([("work space", "v")]),
+                "Put::user_metadata",
+            ),
+            (
+                Put::new("text/plain; charset=utf-8").with_user_metadata([("tags", "a,b")]),
+                "Put::content_type",
+            ),
+            (
+                Put::new("text/csv").with_user_metadata([("tags", "a,b")]),
+                "Put::user_metadata",
+            ),
+        ] {
+            for expires in [Duration::ZERO, Duration::MAX] {
+                for signing in [&s3, &memory] {
+                    let refused = signing
+                        .presign_put("k", &put, expires)
+                        .await
+                        .expect_err("the `Put` is refused");
+                    assert!(
+                        matches!(
+                            refused,
+                            StorageError::InvalidArgument { argument: a, .. } if a == argument
+                        ),
+                        "{} {expires:?}: {refused:?}",
+                        signing.url()
+                    );
+                }
+            }
+        }
+    }
+
+    #[tokio::test]
     async fn a_presigned_requests_debug_withholds_the_signed_url() {
         let storage = Storage::unproved(s3_at("https://s3.example", Surface::Closed));
         let get = storage

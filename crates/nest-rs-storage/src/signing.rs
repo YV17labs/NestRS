@@ -5,13 +5,13 @@
 use std::cell::Cell;
 use std::future::Future;
 use std::sync::Arc;
-use std::time::SystemTime;
+use std::time::{Duration, SystemTime};
 
 use nest_rs_config::{ConfigError, ConfigService, ConfigSource, EnvSource, Namespaced};
 use nest_rs_core::Secret;
 use object_store::aws::{AmazonS3Builder, AmazonS3ConfigKey, AwsCredential, AwsCredentialProvider};
 use object_store::client::{
-    HttpClient, HttpConnector, HttpError, HttpRequest, HttpResponse, HttpService,
+    HttpClient, HttpConnector, HttpError, HttpRequest, HttpResponse, HttpService, ReqwestConnector,
 };
 use object_store::{ClientOptions, CredentialProvider, RetryConfig, StaticCredentialProvider};
 
@@ -149,8 +149,66 @@ enum Chained {
     EksPodIdentity {
         full_uri: String,
         token_file: String,
+        reach: Reach,
     },
     InstanceMetadata,
+}
+
+/// How a source's fetch reaches its endpoint.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Reach {
+    /// Over TLS, verified and dialed as the store's own requests are.
+    Verified,
+    /// In plaintext, to the link-local or loopback address its source fixes.
+    Direct,
+}
+
+// A link-local or loopback address answers a dial at once or never:
+// object_store's own bound for a metadata endpoint.
+const DIRECT_CONNECT_TIMEOUT: Duration = Duration::from_secs(1);
+
+/// What a fetch dials through, by its [`Reach`].
+#[derive(Debug)]
+pub(crate) enum Dialed {
+    /// object_store's client, as the store's own requests dial.
+    Verified(ReqwestConnector),
+    /// Straight to the address: through no proxy the process's variables name,
+    /// following no redirect, trusting no authority since it never speaks TLS,
+    /// each request waiting `timeout`.
+    Direct { timeout: Duration },
+}
+
+impl Dialed {
+    /// What a fetch reaching its endpoint as `reach` dials through, a direct
+    /// request waiting `timeout`.
+    pub(crate) fn reaching(reach: Reach, timeout: Duration) -> Self {
+        match reach {
+            Reach::Verified => Self::Verified(ReqwestConnector::default()),
+            Reach::Direct => Self::Direct { timeout },
+        }
+    }
+}
+
+impl HttpConnector for Dialed {
+    fn connect(&self, options: &ClientOptions) -> object_store::Result<HttpClient> {
+        match self {
+            Self::Verified(connector) => connector.connect(options),
+            Self::Direct { timeout } => {
+                let client = reqwest::Client::builder()
+                    .no_proxy()
+                    .redirect(reqwest::redirect::Policy::none())
+                    .tls_certs_only(std::iter::empty::<reqwest::Certificate>())
+                    .connect_timeout(DIRECT_CONNECT_TIMEOUT)
+                    .timeout(*timeout)
+                    .build()
+                    .map_err(|refused| object_store::Error::Generic {
+                        store: "s3",
+                        source: Box::new(refused),
+                    })?;
+                Ok(HttpClient::new(client))
+            }
+        }
+    }
 }
 
 /// The first source `read` names, in the AWS SDKs' order; half a source is
@@ -232,17 +290,18 @@ fn resolve(read: &dyn Fn(&str) -> Option<String>) -> nest_rs_config::Result<Chai
         set(CONTAINER_AUTHORIZATION_TOKEN_FILE),
     ) {
         (Some(full_uri), Some(token_file)) => {
-            if !reaches_a_credential_address(&full_uri) {
+            let Some(reach) = reach_of(&full_uri) else {
                 return half(
                     CONTAINER_CREDENTIALS_FULL_URI,
                     "is neither an https:// URL nor an http:// one to loopback or to the ECS and \
                      EKS credential addresses"
                         .to_owned(),
                 );
-            }
+            };
             return Ok(Chained::EksPodIdentity {
                 full_uri,
                 token_file,
+                reach,
             });
         }
         (Some(_), None) => {
@@ -295,32 +354,32 @@ fn is_a_path_on_the_task_address(relative: &str) -> bool {
             .is_ok()
 }
 
-/// Whether `uri` is `https://`, or `http://` to loopback or to the addresses
-/// ECS and EKS serve credentials on: what AWS's SDKs accept for a full URI.
-fn reaches_a_credential_address(uri: &str) -> bool {
-    let Ok(uri) = uri.parse::<http::Uri>() else {
-        return false;
-    };
+/// How a fetch reaches `uri`: verified for `https://`, direct for `http://` to
+/// loopback or to the addresses ECS and EKS serve credentials on — what AWS's
+/// SDKs accept for a full URI — and `None` for anything else.
+fn reach_of(uri: &str) -> Option<Reach> {
+    let uri = uri.parse::<http::Uri>().ok()?;
     match (uri.scheme_str(), uri.host()) {
-        (Some("https"), Some(_)) => true,
+        (Some("https"), Some(_)) => Some(Reach::Verified),
         (Some("http"), Some(host)) => {
             let host = host.strip_circumfix('[', ']').unwrap_or(host);
-            nest_rs_config::__private::is_loopback(host)
-                || [TASK_CREDENTIALS_ADDRESS, "169.254.170.23", "fd00:ec2::23"].contains(&host)
+            (nest_rs_config::__private::is_loopback(host)
+                || [TASK_CREDENTIALS_ADDRESS, "169.254.170.23", "fd00:ec2::23"].contains(&host))
+            .then_some(Reach::Direct)
         }
-        _ => false,
+        _ => None,
     }
 }
 
 /// What signs `config`'s requests to `bucket`, and its provider: the static
-/// pair, or the source of the chain `read` names, fetching through
-/// `connector` with `options` and `retries`.
+/// pair, or the source of the chain `read` names, fetching through what
+/// `connector` gives for the source's [`Reach`], with `options` and `retries`.
 pub(crate) fn open<C: HttpConnector>(
     config: &StorageConfig,
     bucket: &str,
     retries: RetryConfig,
     options: ClientOptions,
-    connector: C,
+    connector: impl FnOnce(Reach) -> C,
     read: &dyn Fn(&str) -> Option<String>,
 ) -> Result<(Signing, AwsCredentialProvider)> {
     let chained = match config.credentials().map_err(init)? {
@@ -329,7 +388,7 @@ pub(crate) fn open<C: HttpConnector>(
         }
         Credentials::Chain => resolve(read).map_err(init)?,
     };
-    let (signing, settings) = match chained {
+    let (signing, reach, settings) = match chained {
         Chained::Env {
             key_id,
             secret_key,
@@ -342,6 +401,7 @@ pub(crate) fn open<C: HttpConnector>(
             sts_endpoint,
         } => (
             Signing::WebIdentity,
+            Reach::Verified,
             [
                 Some((AmazonS3ConfigKey::WebIdentityTokenFile, token_file)),
                 Some((AmazonS3ConfigKey::RoleArn, role_arn)),
@@ -354,6 +414,7 @@ pub(crate) fn open<C: HttpConnector>(
         ),
         Chained::EcsTask { relative_uri } => (
             Signing::EcsTask,
+            Reach::Direct,
             vec![(
                 AmazonS3ConfigKey::ContainerCredentialsRelativeUri,
                 relative_uri,
@@ -362,8 +423,10 @@ pub(crate) fn open<C: HttpConnector>(
         Chained::EksPodIdentity {
             full_uri,
             token_file,
+            reach,
         } => (
             Signing::EksPodIdentity,
+            reach,
             vec![
                 (AmazonS3ConfigKey::ContainerCredentialsFullUri, full_uri),
                 (
@@ -372,14 +435,14 @@ pub(crate) fn open<C: HttpConnector>(
                 ),
             ],
         ),
-        Chained::InstanceMetadata => (Signing::InstanceMetadata, Vec::new()),
+        Chained::InstanceMetadata => (Signing::InstanceMetadata, Reach::Direct, Vec::new()),
     };
     let built = settings
         .into_iter()
         .fold(AmazonS3Builder::new(), |builder, (key, value)| {
             builder.with_config(key, value)
         })
-        .with_http_connector(Fetching(connector))
+        .with_http_connector(Fetching(connector(reach)))
         .with_client_options(options)
         .with_retry(retries)
         .with_region(&config.region)
@@ -605,7 +668,7 @@ fn init(refused: impl std::error::Error + Send + Sync + 'static) -> StorageError
 mod tests {
     use std::cell::RefCell;
     use std::sync::Mutex;
-    use std::time::Duration;
+    use std::sync::atomic::{AtomicUsize, Ordering};
 
     use super::*;
     use crate::store::retries_within;
@@ -668,12 +731,128 @@ mod tests {
             "bucket",
             retries_within(Duration::from_secs(2)),
             ClientOptions::new(),
-            endpoint,
+            |_| endpoint,
             read,
         )
     }
 
     const FULL: &str = "http://127.0.0.1:1/credentials";
+
+    /// A bare loopback listener counting the connections it accepts, and
+    /// speaking no protocol on them.
+    async fn counting() -> (std::net::SocketAddr, Arc<AtomicUsize>) {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+            .await
+            .expect("a port");
+        let addr = listener.local_addr().expect("its address");
+        let accepted = Arc::new(AtomicUsize::new(0));
+        let counted = Arc::clone(&accepted);
+        tokio::spawn(async move {
+            while let Ok((stream, _)) = listener.accept().await {
+                counted.fetch_add(1, Ordering::SeqCst);
+                drop(stream);
+            }
+        });
+        (addr, accepted)
+    }
+
+    #[test]
+    fn each_source_dials_as_its_endpoint_is_reached() {
+        for (named, reached) in [
+            (
+                vec![(WEB_IDENTITY_TOKEN_FILE, "/token"), (ROLE_ARN, "arn:role")],
+                Some(Reach::Verified),
+            ),
+            (
+                vec![(CONTAINER_CREDENTIALS_RELATIVE_URI, "/v2/credentials")],
+                Some(Reach::Direct),
+            ),
+            (
+                vec![
+                    (CONTAINER_CREDENTIALS_FULL_URI, FULL),
+                    (CONTAINER_AUTHORIZATION_TOKEN_FILE, "/token"),
+                ],
+                Some(Reach::Direct),
+            ),
+            (
+                vec![
+                    (
+                        CONTAINER_CREDENTIALS_FULL_URI,
+                        "https://credentials.example/credentials",
+                    ),
+                    (CONTAINER_AUTHORIZATION_TOKEN_FILE, "/token"),
+                ],
+                Some(Reach::Verified),
+            ),
+            (vec![], Some(Reach::Direct)),
+            (
+                vec![(ACCESS_KEY_ID, "AKIA"), (SECRET_ACCESS_KEY, "secret")],
+                None,
+            ),
+        ] {
+            let seen = Cell::new(None);
+            open(
+                &chain(),
+                "bucket",
+                retries_within(Duration::from_secs(2)),
+                ClientOptions::new(),
+                |reach| {
+                    seen.set(Some(reach));
+                    Endpoint::answering(200)
+                },
+                &vars(&named),
+            )
+            .expect("a whole source");
+            assert_eq!(seen.get(), reached, "{named:?}");
+        }
+    }
+
+    #[test]
+    #[expect(
+        clippy::result_large_err,
+        reason = "figment::Jail fixes the closure's error type"
+    )]
+    fn a_plaintext_fetch_dials_its_address_whatever_proxy_the_process_names() {
+        const PROXY_VARIABLES: [&str; 4] = ["HTTP_PROXY", "http_proxy", "ALL_PROXY", "all_proxy"];
+        figment::Jail::expect_with(|jail| {
+            jail.clear_env();
+            tokio::runtime::Builder::new_current_thread()
+                .enable_all()
+                .build()
+                .expect("a runtime")
+                .block_on(async {
+                    let (dialed_addr, dialed) = counting().await;
+                    let (proxy_addr, proxy) = counting().await;
+                    for name in PROXY_VARIABLES {
+                        jail.set_env(name, format!("http://{proxy_addr}"));
+                    }
+                    let token = crate::testing::SecretFile::new("direct-token", "pod-token");
+                    let full_uri = format!("http://{dialed_addr}/credentials");
+                    let (_, provider) = open(
+                        &chain(),
+                        "bucket",
+                        RetryConfig {
+                            max_retries: 0,
+                            ..RetryConfig::default()
+                        },
+                        ClientOptions::new(),
+                        |reach| Dialed::reaching(reach, Duration::from_secs(1)),
+                        &vars(&[
+                            (CONTAINER_CREDENTIALS_FULL_URI, &full_uri),
+                            (CONTAINER_AUTHORIZATION_TOKEN_FILE, token.path()),
+                        ]),
+                    )
+                    .expect("a full URI to loopback");
+                    provider
+                        .get_credential()
+                        .await
+                        .expect_err("nothing answers there");
+                    assert!(dialed.load(Ordering::SeqCst) >= 1, "the address is dialed");
+                    assert_eq!(proxy.load(Ordering::SeqCst), 0, "no proxy is");
+                });
+            Ok(())
+        });
+    }
 
     #[test]
     fn the_chain_takes_the_first_source_named_in_the_sdks_order() {

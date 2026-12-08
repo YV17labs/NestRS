@@ -180,12 +180,13 @@ impl Store {
             ),
             Backend::S3 { bucket, prefix } => {
                 let retries = retries_within(config.operation_timeout);
+                let fetch = fetch_timeout(config.operation_timeout);
                 let (signing, provider) = signing::open(
                     config,
                     bucket,
                     retries.clone(),
-                    client_options(config)?.with_timeout(fetch_timeout(config.operation_timeout)),
-                    ReqwestConnector::default(),
+                    client_options(config)?.with_timeout(fetch),
+                    |reach| signing::Dialed::reaching(reach, fetch),
                     read,
                 )?;
                 let s3 = s3(config, bucket, connector, retries, Arc::clone(&provider))?;

@@ -37,11 +37,11 @@ _site-links +paths:
     set -euo pipefail
     link='nestrs\.dev/[A-Za-z0-9/._~%#?=&+@:;,-]*[A-Za-z0-9/_~%#=&+@-]'
     major=$(cargo metadata --no-deps --format-version 1 | jq -r '.packages[] | select(.name == "nest-rs") | .version | split(".")[0]')
-    links=$({ grep -rHn --include='*.html' --include='*.md' --exclude-dir=src 'nestrs\.dev/' {{paths}} || true; } | link="$link" perl -ne '
-        my ($file, $at, $text) = /^(.*?):(\d+):(.*)$/ or next;
-        my %named = (lt => "<", gt => ">", quot => "\"", apos => "\x27", amp => "&", nbsp => " ");
-        $text =~ s/&(?:#(\d+)|#[xX]([0-9A-Fa-f]+)|(lt|gt|quot|apos|amp|nbsp));/defined $1 ? chr $1 : defined $2 ? chr hex $2 : $named{$3}/ge if $file =~ /\.html\z/;
-        print "$file:$at:$1\n" while $text =~ /($ENV{link})/g;
+    links=$(find {{paths}} -type d -name src -prune -o -type f \( -name '*.html' -o -name '*.md' \) -print0 | link="$link" xargs -0 -r perl -ne '
+        BEGIN { %named = (lt => "<", gt => ">", quot => "\"", apos => "\x27", amp => "&", nbsp => " ") }
+        s/&(?:#(\d+)|#[xX]([0-9A-Fa-f]+)|(lt|gt|quot|apos|amp|nbsp));/defined $1 ? chr $1 : defined $2 ? chr hex $2 : $named{$3}/ge if $ARGV =~ /\.html\z/;
+        print "$ARGV:$.:$1\n" while /($ENV{link})/g;
+        close ARGV if eof;
     ')
     stray=$(grep -vE ":nestrs\.dev/${major}\.x/" <<< "$links" || true)
     if [ -n "$stray" ]; then

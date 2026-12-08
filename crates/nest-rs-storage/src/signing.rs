@@ -758,6 +758,8 @@ mod tests {
     struct Endpoint {
         status: http::StatusCode,
         heard: Arc<Mutex<Vec<(http::Method, http::Uri)>>>,
+        /// The `traceparent` each request carried.
+        traced: Arc<Mutex<Vec<Option<String>>>>,
         /// How long each answer takes once its request is heard.
         after: Duration,
     }
@@ -767,6 +769,7 @@ mod tests {
             Self {
                 status: http::StatusCode::from_u16(status).expect("a status"),
                 heard: Arc::default(),
+                traced: Arc::default(),
                 after: Duration::ZERO,
             }
         }
@@ -794,6 +797,13 @@ mod tests {
                 .lock()
                 .expect("heard")
                 .push((request.method().clone(), request.uri().clone()));
+            self.traced.lock().expect("traced").push(
+                request
+                    .headers()
+                    .get("traceparent")
+                    .and_then(|value| value.to_str().ok())
+                    .map(str::to_owned),
+            );
             tokio::time::sleep(self.after).await;
             let mut answer = HttpResponse::new(String::new().into());
             *answer.status_mut() = self.status;
@@ -1286,6 +1296,48 @@ mod tests {
                 assert_eq!(line.field("signing").as_deref(), Some("ecs_task"));
             }
         }
+    }
+
+    /// Every client operation recorded: its server address, method and status.
+    static RECORDED: Mutex<Vec<[Option<String>; 3]>> = Mutex::new(Vec::new());
+
+    fn record(operation: &nest_rs_core::client_operation::ClientOperation<'_>) {
+        use nest_rs_core::client_operation::{
+            HTTP_REQUEST_METHOD, HTTP_RESPONSE_STATUS_CODE, SERVER_ADDRESS,
+        };
+        RECORDED.lock().expect("recorded").push(
+            [
+                SERVER_ADDRESS,
+                HTTP_REQUEST_METHOD,
+                HTTP_RESPONSE_STATUS_CODE,
+            ]
+            .map(|key| operation.attribute(key).map(|value| value.to_string())),
+        );
+    }
+
+    #[tokio::test]
+    async fn every_fetch_request_is_recorded_as_a_client_operation_and_carries_the_trace() {
+        nest_rs_core::__private::set_client_recorder(record, true);
+        let endpoint = Endpoint::answering(403);
+        let (_, provider) = opened(&vars(&[]), endpoint.clone()).expect("the instance's role");
+        let unit = nest_rs_core::Correlation::minted(None);
+        nest_rs_core::with_request_scope(None, unit.clone(), provider.get_credential())
+            .await
+            .expect_err("the token is refused");
+        assert_eq!(
+            *RECORDED.lock().expect("recorded"),
+            [[
+                Some("169.254.169.254".to_owned()),
+                Some("PUT".to_owned()),
+                Some("403".to_owned()),
+            ]]
+        );
+        let traced = endpoint.traced.lock().expect("traced").clone();
+        let [Some(traceparent)] = traced.as_slice() else {
+            panic!("one request, carrying the unit's trace: {traced:?}");
+        };
+        let traceparent = nest_rs_core::TraceParent::parse(traceparent).expect("a traceparent");
+        assert_eq!(traceparent.trace_id, unit.trace_id(), "the unit's trace");
     }
 
     #[test]

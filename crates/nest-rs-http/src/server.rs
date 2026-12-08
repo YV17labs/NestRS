@@ -686,6 +686,7 @@ impl AcceptBackoff {
 mod tests {
     use std::pin::Pin;
     use std::sync::Mutex;
+    use std::sync::atomic::{AtomicUsize, Ordering};
     use std::task::Context;
 
     use bytes::Bytes;
@@ -972,6 +973,168 @@ mod tests {
             largest <= Some(MAX_HTTP1_BUFFER + PIECE),
             "hyper buffers at most its cap and one piece, here {largest:?}",
         );
+    }
+
+    /// A socket counting what the connection has read off it, so a test writes its next piece only once the last was taken: hyper's reads are then the pieces.
+    struct Counted {
+        inner: DuplexStream,
+        read: Arc<AtomicUsize>,
+    }
+
+    impl AsyncRead for Counted {
+        fn poll_read(
+            mut self: Pin<&mut Self>,
+            cx: &mut Context<'_>,
+            buf: &mut ReadBuf<'_>,
+        ) -> Poll<io::Result<()>> {
+            let before = buf.filled().len();
+            let polled = Pin::new(&mut self.inner).poll_read(cx, buf);
+            self.read
+                .fetch_add(buf.filled().len() - before, Ordering::Relaxed);
+            polled
+        }
+    }
+
+    impl AsyncWrite for Counted {
+        fn poll_write(
+            mut self: Pin<&mut Self>,
+            cx: &mut Context<'_>,
+            buf: &[u8],
+        ) -> Poll<io::Result<usize>> {
+            Pin::new(&mut self.inner).poll_write(cx, buf)
+        }
+
+        fn poll_flush(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<io::Result<()>> {
+            Pin::new(&mut self.inner).poll_flush(cx)
+        }
+
+        fn poll_shutdown(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<io::Result<()>> {
+            Pin::new(&mut self.inner).poll_shutdown(cx)
+        }
+    }
+
+    async fn taken(read: &AtomicUsize, bytes: usize) {
+        tokio::time::timeout(Duration::from_secs(5), async {
+            while read.load(Ordering::Relaxed) < bytes {
+                tokio::task::yield_now().await;
+            }
+        })
+        .await
+        .expect("the connection reads what was written");
+    }
+
+    async fn head_of(client: &mut DuplexStream) -> String {
+        let head = tokio::time::timeout(Duration::from_secs(5), async {
+            let mut head = Vec::with_capacity(256);
+            while !head.ends_with(b"\r\n\r\n") {
+                head.push(client.read_u8().await.expect("the head arrives"));
+            }
+            head
+        })
+        .await
+        .expect("the head arrives in time");
+        String::from_utf8_lossy(&head).to_lowercase()
+    }
+
+    fn edged(inner: impl Endpoint) -> impl Endpoint {
+        crate::edge::EdgeEndpoint::new(
+            inner,
+            nest_rs_core::Container::builder()
+                .build()
+                .expect("the container builds"),
+            None,
+            crate::RawBody::DEFAULT_LIMIT,
+            Deadlines::default().body_read,
+            crate::default_headers::DefaultHeaders::new(vec![
+                (
+                    http::header::X_CONTENT_TYPE_OPTIONS,
+                    HeaderValue::from_static("nosniff"),
+                ),
+                (
+                    http::header::CACHE_CONTROL,
+                    HeaderValue::from_static("no-store"),
+                ),
+            ]),
+            false,
+            false,
+            crate::trace_context::KnownMethods::default(),
+            crate::probe::Probes::default(),
+            Arc::default(),
+        )
+    }
+
+    #[tokio::test]
+    async fn a_head_read_whole_past_64_kib_on_a_reused_connection_is_parsed() {
+        // Canary of `.claude/upstream/hyper-util.md`: with `max_header_size` set, both rows answer `431`.
+        // Current-thread: the connection's task runs to its next wait before this one writes again.
+        const FIRST: &[u8] = b"GET / HTTP/1.1\r\nhost: localhost\r\n\r\n";
+        const HELD: usize = 65_000;
+        for (target, filler, status_line, defaults, expected_calls) in [
+            (65_596, 1, "http/1.1 414", false, 1),
+            (1, 69_000, "http/1.1 200", true, 2),
+        ] {
+            let (mut client, server) = tokio::io::duplex(256 * 1024);
+            let read = Arc::new(AtomicUsize::new(0));
+            let calls = Arc::new(AtomicUsize::new(0));
+            let counting = Arc::clone(&calls);
+            let endpoint = edged(endpoint_fn(move |_| {
+                counting.fetch_add(1, Ordering::Relaxed);
+                async { Ok(Response::builder().finish()) }
+            }));
+            let (socket, connection) = accepted(
+                Counted {
+                    inner: server,
+                    read: Arc::clone(&read),
+                },
+                endpoint,
+            );
+            let served = tokio::spawn(connection.serve(socket, None));
+
+            client.write_all(FIRST).await.expect("the request is sent");
+            let first = head_of(&mut client).await;
+            assert!(first.starts_with("http/1.1 200"), "{first}");
+            assert!(first.contains("x-content-type-options: nosniff"), "{first}");
+
+            let second = format!(
+                "GET /{} HTTP/1.1\r\nhost: localhost\r\nx-filler: {}\r\n\r\n",
+                "a".repeat(target - 1),
+                "a".repeat(filler),
+            );
+            assert!(second.len() > MAX_HTTP1_BUFFER, "{}", second.len());
+            client
+                .write_all(&second.as_bytes()[..HELD])
+                .await
+                .expect("the head's first part is sent");
+            taken(&read, FIRST.len() + HELD).await;
+            client
+                .write_all(&second.as_bytes()[HELD..])
+                .await
+                .expect("the head's rest is sent");
+
+            let answered = head_of(&mut client).await;
+            assert!(
+                answered.starts_with(status_line),
+                "{answered} after {} bytes read",
+                read.load(Ordering::Relaxed),
+            );
+            if defaults {
+                assert!(
+                    answered.contains("x-content-type-options: nosniff"),
+                    "{answered}"
+                );
+                assert!(answered.contains("cache-control: no-store"), "{answered}");
+            } else {
+                assert!(!answered.contains("x-content-type-options"), "{answered}");
+                assert!(!answered.contains("cache-control"), "{answered}");
+            }
+            assert_eq!(
+                calls.load(Ordering::Relaxed),
+                expected_calls,
+                "{status_line}"
+            );
+            drop(client);
+            served.await.expect("the connection ends");
+        }
     }
 
     #[test]

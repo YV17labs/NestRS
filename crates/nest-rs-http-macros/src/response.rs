@@ -181,7 +181,7 @@ pub(crate) fn take_response_shapers(
     Ok(out)
 }
 
-/// `#[http_code(201)]`'s one argument: a status code from 100 to 999.
+/// `#[http_code(201)]`'s one argument: a final status code from 200 to 999, an interim one (RFC 9110 §15.2) being no answer a route ends on.
 ///
 /// Re-emitted unsuffixed: `201u8` is the right number and the wrong type for
 /// `StatusCode::from_u16`.
@@ -196,7 +196,7 @@ fn http_code_value(attr: &Attribute) -> syn::Result<LitInt> {
             takes_value(
                 "http_code",
                 None,
-                "a status code from 100 to 999, e.g. `#[http_code(201)]`",
+                "a final status code from 200 to 999, e.g. `#[http_code(201)]`",
             ),
         )
     };
@@ -208,7 +208,7 @@ fn http_code_value(attr: &Attribute) -> syn::Result<LitInt> {
         return Err(refused(ungrouped_expr(&written)));
     };
     match lit.base10_parse::<u16>() {
-        Ok(code) if (100..=999).contains(&code) => Ok(LitInt::new(&code.to_string(), lit.span())),
+        Ok(code) if (200..=999).contains(&code) => Ok(LitInt::new(&code.to_string(), lit.span())),
         _ => Err(refused(lit)),
     }
 }

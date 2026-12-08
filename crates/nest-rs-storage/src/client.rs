@@ -17,6 +17,7 @@ use object_store::{
 
 use crate::config::StorageConfig;
 use crate::error::{CallTimedOut, Exchange, Result, SaidFailure, StorageError};
+use crate::signing;
 use crate::store::{Store, witnessed};
 use crate::transfer::download;
 
@@ -140,20 +141,27 @@ impl Storage {
         let expires = Duration::from_secs(lifetime);
         // SigV4 dates a signature to its second (`X-Amz-Date`): the second read
         // before signing is at or before it, so the URL never lapses before this.
-        let expires_at = whole_second(SystemTime::now()) + expires;
-        let url = self
-            .answered(signer.signed_url_opts(
-                method.clone(),
-                &self.store.rooted(key),
-                expires,
-                &options,
-            ))
+        let own = whole_second(SystemTime::now()) + expires;
+        let (url, lapses) = self
+            .answered(async {
+                let (url, lapses) = signing::lapsing(signer.signed_url_opts(
+                    method.clone(),
+                    &self.store.rooted(key),
+                    expires,
+                    &options,
+                ))
+                .await;
+                url.map(|url| (url, lapses))
+            })
             .await
             .map_err(|source| StorageError::Presign {
                 method: method.clone(),
                 store: self.store.shown.clone(),
                 source: SaidFailure::of(&source),
             })?;
+        // Nor later than the credentials that signed it, which the store stops
+        // accepting at their own expiry.
+        let expires_at = lapses.map_or(own, |lapses| own.min(whole_second(lapses)));
         Ok(PresignedRequest {
             url: url.into(),
             method,
@@ -641,7 +649,8 @@ pub struct PresignedRequest {
     /// each, verbatim.
     pub headers: Vec<(String, String)>,
     /// When the store stops accepting the URL, to the second, and never later
-    /// than it does.
+    /// than it does: never later than the expiry of the credentials that signed
+    /// it, when their source names one.
     pub expires_at: SystemTime,
 }
 
@@ -711,6 +720,107 @@ mod tests {
                 config: Arc::new(config),
             }
         }
+
+        /// [`dialing`](Self::dialing), the AWS default chain reading `read`
+        /// for the deployment's variables.
+        fn reading<C: HttpConnector>(
+            config: StorageConfig,
+            connector: C,
+            read: &dyn Fn(&str) -> Option<String>,
+        ) -> Self {
+            Self {
+                store: Arc::new(
+                    Store::reading(&config, connector, read).expect("the store builds"),
+                ),
+                config: Arc::new(config),
+            }
+        }
+    }
+
+    /// A client signing with what an EKS Pod Identity endpoint answering
+    /// `document` hands out, and that endpoint.
+    async fn signing_with_fetched(
+        document: String,
+        token: &crate::testing::SecretFile,
+    ) -> (Storage, nest_rs_testing::HttpsPeer) {
+        let authority = nest_rs_testing::TestAuthority::new();
+        let endpoint = nest_rs_testing::HttpsPeer::answering(
+            &authority.server(&["127.0.0.1"]),
+            [nest_rs_testing::PeerAnswer::body(200, document)],
+        )
+        .await;
+        let storage = Storage::reading(
+            StorageConfig {
+                url: "s3://bucket".into(),
+                endpoint: Some("https://127.0.0.1:9".into()),
+                credentials: crate::StorageCredentials::Chain,
+                tls: authority.client_tls(),
+                ..StorageConfig::default()
+            },
+            ReqwestConnector::default(),
+            &crate::testing::vars(&[
+                (
+                    "AWS_CONTAINER_CREDENTIALS_FULL_URI",
+                    &endpoint.url("/credentials"),
+                ),
+                ("AWS_CONTAINER_AUTHORIZATION_TOKEN_FILE", token.path()),
+            ]),
+        );
+        (storage, endpoint)
+    }
+
+    /// The document an EKS Pod Identity endpoint answers, its credentials
+    /// lapsing at `expiration`.
+    fn credentials_lapsing(expiration: &str) -> String {
+        format!(
+            r#"{{"AccessKeyId":"ASIAFETCHED","SecretAccessKey":"fetched-secret","Token":"fetched-token","Expiration":"{expiration}"}}"#
+        )
+    }
+
+    #[tokio::test]
+    async fn a_presigned_url_lapses_no_later_than_the_credentials_that_signed_it() {
+        let expiry = jiff::Timestamp::now() + jiff::SignedDuration::from_mins(10);
+        let token = crate::testing::SecretFile::new("eks-token", "pod-token");
+        let (storage, endpoint) =
+            signing_with_fetched(credentials_lapsing(&expiry.to_string()), &token).await;
+        let lapses = whole_second(SystemTime::from(expiry));
+        let hour = Duration::from_secs(60 * 60);
+        let put = storage
+            .presign_put("a.png", &SignedPut::new("image/png"), hour)
+            .await
+            .expect("signed with the fetched credentials");
+        let get = storage
+            .presign_get("a.png", hour)
+            .await
+            .expect("signed with the kept credentials");
+        for signed in [put, get] {
+            assert_eq!(signed.expires_at, lapses, "{:?}", signed.method);
+            assert!(
+                signed.url.contains("X-Amz-Security-Token"),
+                "{}",
+                signed.method
+            );
+        }
+        assert_eq!(endpoint.requests().len(), 1, "fetched once");
+    }
+
+    #[tokio::test]
+    async fn credentials_outliving_the_url_leave_its_own_expiry() {
+        let token = crate::testing::SecretFile::new("eks-token", "pod-token");
+        let (storage, _endpoint) =
+            signing_with_fetched(credentials_lapsing("2099-01-01T00:00:00Z"), &token).await;
+        let expires = Duration::from_secs(60 * 60);
+        let before = whole_second(SystemTime::now());
+        let signed = storage
+            .presign_get("a.png", expires)
+            .await
+            .expect("signed with the fetched credentials");
+        let after = whole_second(SystemTime::now());
+        assert!(
+            before + expires <= signed.expires_at && signed.expires_at <= after + expires,
+            "{:?}",
+            signed.expires_at
+        );
     }
 
     /// An `s3://` config reaching `endpoint` with a pair of its own.

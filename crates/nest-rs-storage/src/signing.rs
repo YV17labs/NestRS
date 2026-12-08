@@ -3,7 +3,9 @@
 //! is handed that source's settings and no other.
 
 use std::cell::Cell;
+use std::future::Future;
 use std::sync::Arc;
+use std::time::SystemTime;
 
 use nest_rs_config::{ConfigError, ConfigService, ConfigSource, EnvSource, Namespaced};
 use nest_rs_core::Secret;
@@ -365,15 +367,79 @@ pub(crate) fn open<C: HttpConnector>(
     ))
 }
 
+/// What a fetch [`Chain`] runs met: what the credential endpoint did with its
+/// last request, and the expiry its documents named.
+#[derive(Clone, Copy, Default)]
+struct Noted {
+    met: Option<Fetched>,
+    lapses: Option<SystemTime>,
+}
+
 tokio::task_local! {
-    /// What the credential endpoint did with the last request of the fetch
-    /// [`Chain`] runs.
-    static FETCH: Cell<Option<Fetched>>;
+    /// What the fetch [`Chain`] runs met.
+    static FETCH: Cell<Noted>;
+    /// The expiry of the credentials [`Chain`] handed the unit [`lapsing`]
+    /// runs, when their source named one.
+    static HANDED: Cell<Option<SystemTime>>;
 }
 
 /// Keep what the credential endpoint did, for the fetch [`Chain`] runs.
 pub(crate) fn note(met: Fetched) {
-    FETCH.try_with(|last| last.set(Some(met))).ok();
+    FETCH
+        .try_with(|noted| {
+            noted.set(Noted {
+                met: Some(met),
+                ..noted.get()
+            });
+        })
+        .ok();
+}
+
+/// Keep the expiry a credential document named, for the fetch [`Chain`] runs.
+fn note_lapses(lapses: SystemTime) {
+    FETCH
+        .try_with(|noted| {
+            noted.set(Noted {
+                lapses: Some(lapses),
+                ..noted.get()
+            });
+        })
+        .ok();
+}
+
+/// `unit`'s output, and the expiry of the credentials that signed in it, when
+/// their source named one.
+pub(crate) async fn lapsing<F: Future>(unit: F) -> (F::Output, Option<SystemTime>) {
+    HANDED
+        .scope(Cell::new(None), async {
+            let output = unit.await;
+            (output, HANDED.with(Cell::get))
+        })
+        .await
+}
+
+/// The expiry a credential document names: the JSON the ECS, EKS and instance
+/// metadata endpoints answer, or the XML STS does.
+fn expiry_in(document: &[u8]) -> Option<SystemTime> {
+    #[derive(serde::Deserialize)]
+    struct Expiring {
+        #[serde(rename = "Expiration")]
+        expiration: String,
+    }
+    let named = match serde_json::from_slice::<Expiring>(document) {
+        Ok(expiring) => expiring.expiration,
+        Err(_) => {
+            let (_, rest) = std::str::from_utf8(document)
+                .ok()?
+                .split_once("<Expiration>")?;
+            rest.split_once("</Expiration>")?.0.to_owned()
+        }
+    };
+    named
+        .trim()
+        .parse::<jiff::Timestamp>()
+        .ok()
+        .map(SystemTime::from)
 }
 
 /// The connector a fetch dials through: `C`'s, each request [`sent`] as every
@@ -407,6 +473,9 @@ impl HttpService for Fetch {
         })?;
         // object_store quotes a refusal's body in its error: it meets an empty one.
         let body = if status.is_success() {
+            if let Some(lapses) = expiry_in(&document) {
+                note_lapses(lapses);
+            }
             bytes::Bytes::from(document)
         } else {
             bytes::Bytes::new()
@@ -415,17 +484,24 @@ impl HttpService for Fetch {
     }
 }
 
-/// The provider a fetched source signs through: `inner`'s credentials, and a
-/// failed fetch said as a [`FetchFailed`] naming `signing`.
+/// The provider a fetched source signs through: `inner`'s credentials, the
+/// expiry their fetch named handed to the unit [`lapsing`] runs, and a failed
+/// fetch said as a [`FetchFailed`] naming `signing`.
 struct Chain {
     signing: Signing,
     inner: AwsCredentialProvider,
+    /// The credentials last fetched, and the expiry their fetch named.
+    kept: tokio::sync::Mutex<Option<(Arc<AwsCredential>, Option<SystemTime>)>>,
 }
 
 impl Chain {
     /// `inner`, its failures said as `signing`'s.
     fn over(signing: Signing, inner: AwsCredentialProvider) -> AwsCredentialProvider {
-        Arc::new(Self { signing, inner })
+        Arc::new(Self {
+            signing,
+            inner,
+            kept: tokio::sync::Mutex::new(None),
+        })
     }
 }
 
@@ -442,8 +518,11 @@ impl CredentialProvider for Chain {
     type Credential = AwsCredential;
 
     async fn get_credential(&self) -> object_store::Result<Arc<AwsCredential>> {
-        let (got, met) = FETCH
-            .scope(Cell::new(None), async {
+        // Held across the fetch: it pairs a credential with the expiry of the
+        // fetch that produced it.
+        let mut kept = self.kept.lock().await;
+        let (got, noted) = FETCH
+            .scope(Cell::new(Noted::default()), async {
                 (self.inner.get_credential().await, FETCH.with(Cell::take))
             })
             .await;
@@ -451,13 +530,31 @@ impl CredentialProvider for Chain {
             clippy::map_err_ignore,
             reason = "object_store's fetch error quotes the endpoint's URL and its document"
         )]
-        got.map_err(|_| object_store::Error::Generic {
+        let credential = got.map_err(|_| object_store::Error::Generic {
             store: "s3",
             source: Box::new(FetchFailed {
                 signing: self.signing,
-                met,
+                met: noted.met,
             }),
-        })
+        })?;
+        let lapses = if noted.met.is_some() {
+            if noted.lapses.is_none() {
+                tracing::warn!(
+                    target: crate::TARGET,
+                    signing = self.signing.as_str(),
+                    "fetched credentials named no expiry — a presigned URL's expires_at is then \
+                     its own",
+                );
+            }
+            *kept = Some((Arc::clone(&credential), noted.lapses));
+            noted.lapses
+        } else {
+            kept.as_ref()
+                .filter(|(held, _)| Arc::ptr_eq(held, &credential))
+                .and_then(|(_, lapses)| *lapses)
+        };
+        HANDED.try_with(|handed| handed.set(lapses)).ok();
+        Ok(credential)
     }
 }
 
@@ -771,5 +868,81 @@ mod tests {
             !said.contains("http") && !said.contains("169.254"),
             "{said}"
         );
+    }
+
+    #[test]
+    fn an_expiry_is_read_off_the_documents_the_sources_answer() {
+        let lapses = SystemTime::from(
+            "2099-01-01T00:00:00Z"
+                .parse::<jiff::Timestamp>()
+                .expect("a timestamp"),
+        );
+        for (document, read) in [
+            (
+                r#"{"Code":"Success","AccessKeyId":"ASIA","SecretAccessKey":"s","Token":"t","Expiration":"2099-01-01T00:00:00Z"}"#,
+                Some(lapses),
+            ),
+            (
+                "<AssumeRoleWithWebIdentityResponse><AssumeRoleWithWebIdentityResult><Credentials>\
+                 <AccessKeyId>ASIA</AccessKeyId><Expiration>2099-01-01T00:00:00Z</Expiration>\
+                 </Credentials></AssumeRoleWithWebIdentityResult></AssumeRoleWithWebIdentityResponse>",
+                Some(lapses),
+            ),
+            (r#"{"AccessKeyId":"ASIA","SecretAccessKey":"s"}"#, None),
+            (r#"{"Expiration":"next tuesday"}"#, None),
+            ("<Expiration>soon</Expiration>", None),
+            ("", None),
+        ] {
+            assert_eq!(expiry_in(document.as_bytes()), read, "{document}");
+        }
+    }
+
+    /// An inner provider handing one credential, noting an exchange or not.
+    #[derive(Debug)]
+    struct Handing {
+        credential: Arc<AwsCredential>,
+        noting: bool,
+    }
+
+    #[async_trait::async_trait]
+    impl CredentialProvider for Handing {
+        type Credential = AwsCredential;
+
+        async fn get_credential(&self) -> object_store::Result<Arc<AwsCredential>> {
+            if self.noting {
+                note(Fetched::Answered(http::StatusCode::OK));
+            }
+            Ok(Arc::clone(&self.credential))
+        }
+    }
+
+    #[tokio::test]
+    async fn fetched_credentials_naming_no_expiry_are_said_once_per_fetch() {
+        const NO_EXPIRY: &str =
+            "fetched credentials named no expiry — a presigned URL's expires_at is then its own";
+        let credential = Arc::new(AwsCredential {
+            key_id: "ASIA".into(),
+            secret_key: "secret".into(),
+            token: Some("token".into()),
+        });
+        for (noting, said) in [(true, 1), (false, 0)] {
+            let logs = nest_rs_testing::LogCapture::install();
+            let chain = Chain::over(
+                Signing::EcsTask,
+                Arc::new(Handing {
+                    credential: Arc::clone(&credential),
+                    noting,
+                }),
+            );
+            let (handed, lapses) = lapsing(chain.get_credential()).await;
+            assert!(Arc::ptr_eq(&handed.expect("handed"), &credential));
+            assert_eq!(lapses, None);
+            let lines = logs.find(crate::TARGET, NO_EXPIRY);
+            assert_eq!(lines.len(), said, "{noting}");
+            for line in lines {
+                assert_eq!(line.level, "warn");
+                assert_eq!(line.field("signing").as_deref(), Some("ecs_task"));
+            }
+        }
     }
 }

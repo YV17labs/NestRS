@@ -2577,6 +2577,42 @@ mod tests {
         );
     }
 
+    /// A patch's own refusals come before its caller is barred, a key before the
+    /// stamp: a request holding no ability hears what it sent wrong, never `0`.
+    #[tokio::test]
+    async fn a_bulk_patch_is_refused_before_its_caller_is_barred() {
+        let answers = with_request_executor(pool(), async {
+            let mut answers = Vec::new();
+            for patch in [
+                tombstone::ActiveModel {
+                    id: Set(9),
+                    deleted_at: Set(None),
+                    ..Default::default()
+                },
+                tombstone::ActiveModel {
+                    deleted_at: Set(None),
+                    ..Default::default()
+                },
+                <tombstone::ActiveModel as Default>::default(),
+            ] {
+                answers.push(Repo::<tombstone::Entity>::update_many(patch, Condition::all()).await);
+            }
+            answers
+        })
+        .await;
+
+        for (refused, named) in answers.iter().zip([
+            "tombstones.id",
+            "tombstones.deleted_at",
+            "tombstones sets no column",
+        ]) {
+            assert!(
+                matches!(refused, Err(err @ RepoError::Other { .. }) if err.to_string().contains(named)),
+                "{named}: {refused:?}"
+            );
+        }
+    }
+
     #[tokio::test]
     async fn a_bulk_patch_by_a_caller_no_row_passes_for_touches_nothing() {
         let touched = with_request_executor(

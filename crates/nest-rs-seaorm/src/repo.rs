@@ -607,6 +607,9 @@ impl<E: EntityTrait> Repo<E> {
         E::Model: IntoActiveModel<A>,
     {
         let conn = Self::conn()?;
+        if action == Action::Update {
+            no_tombstone_set_by(&active)?;
+        }
         if barred_from_class::<E>(action) {
             return Err(DbErr::RecordNotUpdated);
         }
@@ -759,6 +762,26 @@ fn live_row_of<E: EntityTrait>(active: &E::ActiveModel) -> Result<(), DbErr> {
             "an upsert carries {}.{}, the soft-delete stamp: an upsert writes a live row \
              — refused before any statement",
             E::default().table_name(),
+            column.as_str(),
+        )));
+    }
+    Ok(())
+}
+
+/// Refused when `active` sets a non-null soft-delete stamp: an update is held to the
+/// `Update` scope, and the stamp is [`Repo::soft_delete`]'s to write, under `Delete`'s.
+/// A null stamp passes, as a replacement carrying back what it read sets it.
+fn no_tombstone_set_by<A: ActiveModelTrait>(active: &A) -> Result<(), DbErr> {
+    let Some(column) = tombstone_column::<A::Entity>() else {
+        return Ok(());
+    };
+    if let ActiveValue::Set(value) = active.get(column)
+        && value != value.as_null()
+    {
+        return Err(DbErr::Custom(format!(
+            "an update sets {}.{}, the soft-delete stamp: a delete is Repo::soft_delete's, \
+             held to the Delete scope — refused before any statement",
+            A::Entity::default().table_name(),
             column.as_str(),
         )));
     }
@@ -1475,6 +1498,46 @@ mod tests {
                 self.name = sea_orm::ActiveValue::NotSet;
                 Ok(self)
             }
+        }
+    }
+
+    mod entombing {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+
+        use sea_orm::entity::prelude::*;
+
+        /// How many saves reached the entity's `before_save`.
+        pub(super) static SAVES: AtomicUsize = AtomicUsize::new(0);
+
+        #[derive(Clone, Debug, PartialEq, DeriveEntityModel)]
+        #[sea_orm(table_name = "entombing")]
+        pub(super) struct Model {
+            #[sea_orm(primary_key)]
+            pub id: i32,
+            pub deleted_at: Option<DateTimeWithTimeZone>,
+        }
+
+        #[derive(Copy, Clone, Debug, EnumIter, DeriveRelation)]
+        pub(super) enum Relation {}
+
+        #[async_trait::async_trait]
+        impl ActiveModelBehavior for ActiveModel {
+            async fn before_save<C: ConnectionTrait>(
+                mut self,
+                _: &C,
+                _: bool,
+            ) -> Result<Self, DbErr> {
+                SAVES.fetch_add(1, Ordering::SeqCst);
+                self.deleted_at = sea_orm::Set(Some(crate::now()));
+                Ok(self)
+            }
+        }
+    }
+
+    inventory::submit! {
+        crate::soft_delete::SoftDeleteRegistration {
+            entity: || std::any::TypeId::of::<entombing::Entity>(),
+            column: || sea_orm::IdenStatic::as_str(&entombing::Column::DeletedAt),
         }
     }
 
@@ -2237,6 +2300,86 @@ mod tests {
                 "{refused:?}"
             );
         }
+    }
+
+    /// A delete is `Delete`'s: an update setting the stamp is refused before its
+    /// hook or a statement, under a grant denying `Delete` and in a job alike.
+    #[tokio::test]
+    async fn an_update_setting_the_soft_delete_stamp_runs_no_hook_and_sends_nothing() {
+        let stamping = || entombing::ActiveModel {
+            id: Set(7),
+            deleted_at: Set(Some(crate::now())),
+        };
+        let mut b = AbilityBuilder::new();
+        b.can(Action::Manage, entombing::Entity);
+        b.cannot(Action::Delete, entombing::Entity);
+        let granted = in_a_request(b, Repo::<entombing::Entity>::update(stamping())).await;
+        let in_a_job =
+            with_job_executor(pool(), Repo::<entombing::Entity>::update(stamping())).await;
+
+        for refused in [granted, in_a_job] {
+            assert!(
+                matches!(&refused, Err(err @ RepoError::Other { .. }) if err.to_string().contains("soft-delete stamp")),
+                "{refused:?}"
+            );
+        }
+        assert_eq!(
+            entombing::SAVES.load(std::sync::atomic::Ordering::SeqCst),
+            0
+        );
+    }
+
+    /// A null stamp, one left as it stands, the soft delete's and the hook's own
+    /// each reach their statement, which the pool refuses.
+    #[tokio::test]
+    async fn an_update_leaving_the_stamp_to_delete_reaches_its_statement() {
+        let answers = with_job_executor(a_pool_refusing_every_statement().await, async {
+            let mut unchanged = tombstone::Model {
+                id: 7,
+                deleted_at: Some(crate::now()),
+                note: None,
+            }
+            .into_active_model();
+            unchanged.note = Set(Some("kept".to_owned()));
+            [
+                Repo::<tombstone::Entity>::update(tombstone::ActiveModel {
+                    id: Set(7),
+                    deleted_at: Set(None),
+                    note: Set(Some("kept".to_owned())),
+                })
+                .await
+                .map(drop),
+                Repo::<tombstone::Entity>::update(unchanged).await.map(drop),
+                Repo::<tombstone::Entity>::soft_delete(
+                    tombstone::Model {
+                        id: 7,
+                        deleted_at: None,
+                        note: None,
+                    },
+                    tombstone::Column::DeletedAt,
+                )
+                .await,
+                Repo::<entombing::Entity>::update(entombing::ActiveModel {
+                    id: Set(7),
+                    ..Default::default()
+                })
+                .await
+                .map(drop),
+            ]
+        })
+        .await;
+
+        for sent in answers {
+            assert!(
+                sent.as_ref()
+                    .is_err_and(|err| !err.to_string().contains("soft-delete stamp")),
+                "{sent:?}"
+            );
+        }
+        assert_eq!(
+            entombing::SAVES.load(std::sync::atomic::Ordering::SeqCst),
+            1
+        );
     }
 
     #[tokio::test]

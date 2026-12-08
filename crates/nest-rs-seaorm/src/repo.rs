@@ -1824,6 +1824,31 @@ mod tests {
         );
     }
 
+    /// A stamped row is refused before its hook runs, which would stamp it again.
+    #[tokio::test]
+    async fn an_upsert_carrying_a_tombstone_runs_no_hook() {
+        let stamped = with_job_executor(
+            pool(),
+            Repo::<entombing::Entity>::upsert_unscoped(
+                entombing::ActiveModel {
+                    id: Set(7),
+                    deleted_at: Set(Some(crate::now())),
+                },
+                [entombing::Column::Id],
+            ),
+        )
+        .await;
+
+        assert!(
+            matches!(&stamped, Err(err @ RepoError::Other { .. }) if err.to_string().contains("writes a live row")),
+            "{stamped:?}"
+        );
+        assert_eq!(
+            entombing::SAVES.load(std::sync::atomic::Ordering::SeqCst),
+            0
+        );
+    }
+
     /// The sibling's refusal of a stamped row, before any hook or statement; a null
     /// stamp reaches its statement, which the pool refuses.
     #[tokio::test]

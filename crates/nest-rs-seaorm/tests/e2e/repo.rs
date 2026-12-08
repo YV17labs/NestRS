@@ -876,35 +876,42 @@ async fn an_upsert_the_table_refuses_is_rejected() {
     assert!(balance_of(&conn, &account).await.is_empty());
 }
 
-/// One statement patches every matching row, and only those.
+/// One statement patches the rows both the caller's scope and the condition admit:
+/// a row the condition names outside the scope, and one inside it the condition
+/// leaves out, both stand.
 #[tokio::test]
-async fn update_many_patches_the_rows_its_condition_matches() {
-    let conn = balances().await;
-    let (a, b, other) = (address("many-a"), address("many-b"), address("many-other"));
-    for account in [&a, &b, &other] {
-        balance(account, 5)
-            .insert(&conn)
-            .await
-            .expect("a probe row");
-    }
+async fn update_many_patches_only_the_rows_its_scope_and_its_condition_admit() {
+    let conn = db().await;
+    let (org, other) = (Uuid::now_v7(), Uuid::now_v7());
+    let mine = an_article(&conn, org).await;
+    let beside = an_article(&conn, org).await;
+    let theirs = an_article(&conn, other).await;
+    let ability = granting(|b| {
+        b.can(Action::Update, article::Entity)
+            .when(|p| p.eq(article::Column::OrgId, org));
+    });
 
-    let touched = in_a_unit(&conn, async {
-        let patch = balance::ActiveModel {
-            note: Set(Some("audited".to_owned())),
-            ..Default::default()
-        };
-        Repo::<balance::Entity>::update_many(
-            patch,
-            balance::Column::Account.is_in([a.clone(), b.clone()]),
-        )
-        .await
-    })
+    let touched = under(
+        &conn,
+        ability,
+        Repo::<article::Entity>::update_many(
+            article::ActiveModel {
+                note: Set(Some("audited".to_owned())),
+                ..Default::default()
+            },
+            article::Column::Id.is_in([mine.id, theirs.id]),
+        ),
+    )
     .await
-    .expect("the unit commits");
+    .expect("the patch is sent");
 
-    assert_eq!(touched, 2);
-    for (account, note) in [(&a, Some("audited")), (&b, Some("audited")), (&other, None)] {
-        let rows = balance_of(&conn, account).await;
-        assert_eq!(rows[0].note.as_deref(), note, "{account}");
+    assert_eq!(touched, 1);
+    for (row, note) in [(&mine, Some("audited")), (&theirs, None), (&beside, None)] {
+        let stored = article::Entity::find_by_id(row.id)
+            .one(&conn)
+            .await
+            .expect("the article is read")
+            .expect("the article stands");
+        assert_eq!(stored.note.as_deref(), note, "{}", row.id);
     }
 }

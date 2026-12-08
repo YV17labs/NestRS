@@ -11,7 +11,7 @@ use sea_orm::{
     ActiveModelBehavior, ActiveModelTrait, ActiveValue, ColumnTrait, ConnectionTrait, DbBackend,
     DbErr, Delete, DeleteResult, EntityName, EntityTrait, FromQueryResult, IdenStatic, Insert,
     IntoActiveModel, Iterable, ModelTrait, PrimaryKeyToColumn, PrimaryKeyTrait, QueryFilter,
-    QueryTrait, Select, Update, Value,
+    QueryTrait, Select, Update, UpdateMany, Value,
 };
 
 use crate::column_default::fill_column_defaults;
@@ -501,7 +501,9 @@ impl<E: EntityTrait> Repo<E> {
     ///
     /// No row is loaded, so no [`ActiveModelBehavior`] hook runs: a column a
     /// hook would stamp (`updated_at`) is set in `patch` or by the database.
-    /// A caller no row could pass for touches nothing and answers `0`.
+    /// A caller no row could pass for touches nothing and answers `0`. A patch
+    /// setting a primary key, the soft-delete stamp or no column is refused
+    /// before any statement.
     pub async fn update_many(
         patch: E::ActiveModel,
         condition: impl sea_orm::sea_query::IntoCondition,
@@ -510,20 +512,58 @@ impl<E: EntityTrait> Repo<E> {
         E::ActiveModel: ActiveModelTrait<Entity = E> + Send,
     {
         let conn = Self::conn()?;
-        if barred_from_class::<E>(Action::Update) {
+        let Some(update) = Self::patching(patch, condition.into_condition())? else {
             return Ok(0);
+        };
+        let touched = update.exec(&conn).await?.rows_affected;
+        tracing::trace!(target: crate::target::ORM, entity = E::default().table_name(), touched, "update many");
+        Ok(touched)
+    }
+
+    /// `patch`'s statement over the rows `condition` matches within the caller's
+    /// scope, or `None` when no row can pass it. Refused before any statement: a
+    /// primary key, which addresses a row; the soft-delete stamp, since `Repo` has
+    /// no scoped bulk delete and no write un-deletes a row; a patch setting nothing.
+    fn patching(patch: E::ActiveModel, condition: Condition) -> Result<Option<UpdateMany<E>>, DbErr>
+    where
+        E::ActiveModel: ActiveModelTrait<Entity = E>,
+    {
+        let table = E::default().table_name();
+        let is_set = |column| matches!(patch.get(column), ActiveValue::Set(_));
+        if let Some(key) = E::PrimaryKey::iter()
+            .map(PrimaryKeyToColumn::into_column)
+            .find(|&column| is_set(column))
+        {
+            return Err(DbErr::Custom(format!(
+                "a bulk patch sets {table}.{}, a primary key: a key addresses a row and is \
+                 never rewritten — refused before any statement",
+                key.as_str()
+            )));
+        }
+        if let Some(stamp) = tombstone_column::<E>().filter(|&column| is_set(column)) {
+            return Err(DbErr::Custom(format!(
+                "a bulk patch sets {table}.{}, the soft-delete stamp: Repo has no scoped bulk \
+                 delete and no write un-deletes a row — refused before any statement",
+                stamp.as_str()
+            )));
+        }
+        if !E::Column::iter().any(is_set) {
+            return Err(DbErr::Custom(format!(
+                "a bulk patch of {table} sets no column — refused before any statement"
+            )));
+        }
+        if barred_from_class::<E>(Action::Update) {
+            return Ok(None);
         }
         let scope = write_scope(Action::Update, &patch)?;
         contained_values(&patch)?;
-        let operand = crate::contained::contained(condition.into_condition())
-            .map_err(crate::contained::refused::<E>)?;
+        let operand =
+            crate::contained::contained(condition).map_err(crate::contained::refused::<E>)?;
         let mut update = E::update_many().set(patch).filter(scope);
         if let Some(operand) = operand {
             update = update.filter(operand);
         }
-        let touched = update.exec(&conn).await?.rows_affected;
-        tracing::trace!(target: crate::target::ORM, entity = E::default().table_name(), touched, "update many");
-        Ok(touched)
+        Ok(Some(update))
     }
 
     /// Update a row, gated by `condition_for(Update)` ANDed with the primary
@@ -813,7 +853,7 @@ mod tests {
     use nest_rs_authz::AbilityBuilder;
     use nest_rs_database::__private::{with_executor, with_job_executor, with_request_executor};
     use nest_rs_database::Executor;
-    use sea_orm::sea_query::{Condition, Expr};
+    use sea_orm::sea_query::{Condition, Expr, IntoCondition};
     use sea_orm::{DatabaseBackend, EntityTrait, QueryFilter, QueryTrait, Set};
 
     use super::*;
@@ -853,6 +893,7 @@ mod tests {
             #[sea_orm(primary_key)]
             pub id: i32,
             pub deleted_at: Option<chrono::DateTime<chrono::FixedOffset>>,
+            pub note: Option<String>,
         }
 
         #[derive(Copy, Clone, Debug, EnumIter, DeriveRelation)]
@@ -1619,6 +1660,7 @@ mod tests {
         let live = tombstone::ActiveModel {
             id: Set(7),
             deleted_at: Set(None),
+            ..Default::default()
         };
         let sql = upsert_sql::<tombstone::Entity, 1>(live, [tombstone::Column::Id]).await;
         assert_eq!(
@@ -1636,6 +1678,7 @@ mod tests {
                 tombstone::ActiveModel {
                     id: Set(7),
                     deleted_at: Set(deleted_at),
+                    ..Default::default()
                 },
                 [tombstone::Column::Id],
             )
@@ -2078,7 +2121,7 @@ mod tests {
     }
 
     /// Each write sends nothing for such a value: an update or a soft delete, its hook
-    /// run first, an insert and an upsert. A key cannot hold one: sea-orm reads no key into it.
+    /// run first, an insert, an upsert and a bulk patch. A key cannot hold one: sea-orm reads no key into it.
     #[tokio::test]
     async fn a_write_carrying_an_enum_type_name_leaving_its_quotes_sends_nothing() {
         let refused =
@@ -2095,12 +2138,211 @@ mod tests {
                 Labelled::upsert_unscoped(carrying(), [labelled::Column::Id])
                     .await
                     .map(drop),
+                Labelled::update_many(
+                    labelled::ActiveModel {
+                        label: Set(labelled::escaping()),
+                        ..Default::default()
+                    },
+                    Condition::all(),
+                )
+                .await
+                .map(drop),
             ]
         })
         .await;
         for answer in answers {
             assert!(answer.as_ref().is_err_and(refused), "{answer:?}");
         }
+    }
+
+    fn renamed_widget() -> widget::ActiveModel {
+        widget::ActiveModel {
+            name: Set("renamed".to_owned()),
+            ..Default::default()
+        }
+    }
+
+    /// `ability`, installed in a request unit on a pool that dials nothing.
+    async fn in_a_request<T>(ability: AbilityBuilder, work: impl Future<Output = T>) -> T {
+        let ability = Arc::new(ability.build().expect("valid test ability"));
+        with_request_executor(pool(), install_ability(ability, work)).await
+    }
+
+    /// A key addresses a row: a patch rewriting one is refused before any statement,
+    /// in a job and past a `.fields` grant, which never names the key.
+    #[tokio::test]
+    async fn a_bulk_patch_setting_a_primary_key_sends_nothing() {
+        let in_a_job = with_job_executor(pool(), async {
+            Repo::<widget::Entity>::update_many(
+                widget::ActiveModel {
+                    id: Set(9),
+                    ..renamed_widget()
+                },
+                Condition::all(),
+            )
+            .await
+        })
+        .await;
+        let mut b = AbilityBuilder::new();
+        b.can(Action::Update, stamped::Entity)
+            .fields([stamped::Column::Name]);
+        let past_a_grant = in_a_request(
+            b,
+            Repo::<stamped::Entity>::update_many(
+                stamped::ActiveModel {
+                    id: Set(9),
+                    name: Set("grace".to_owned()),
+                    ..Default::default()
+                },
+                Condition::all(),
+            ),
+        )
+        .await;
+
+        for refused in [in_a_job, past_a_grant] {
+            assert!(
+                matches!(&refused, Err(err @ RepoError::Other { .. }) if err.to_string().contains("primary key")),
+                "{refused:?}"
+            );
+        }
+    }
+
+    /// No scoped bulk delete, and no write un-deletes a row: a stamp, null or not,
+    /// is refused before any statement.
+    #[tokio::test]
+    async fn a_bulk_patch_setting_the_soft_delete_stamp_sends_nothing() {
+        let answers = with_job_executor(pool(), async {
+            let mut answers = Vec::new();
+            for deleted_at in [Some(crate::now()), None] {
+                let patch = tombstone::ActiveModel {
+                    deleted_at: Set(deleted_at),
+                    ..Default::default()
+                };
+                answers.push(Repo::<tombstone::Entity>::update_many(patch, Condition::all()).await);
+            }
+            answers
+        })
+        .await;
+
+        for refused in answers {
+            assert!(
+                matches!(&refused, Err(err @ RepoError::Other { .. }) if err.to_string().contains("soft-delete stamp")),
+                "{refused:?}"
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn a_bulk_patch_setting_nothing_sends_nothing() {
+        let refused = with_job_executor(pool(), async {
+            Repo::<widget::Entity>::update_many(
+                <widget::ActiveModel as Default>::default(),
+                Condition::all(),
+            )
+            .await
+        })
+        .await;
+
+        assert!(
+            matches!(&refused, Err(err @ RepoError::Other { .. }) if err.to_string().contains("sets no column")),
+            "{refused:?}"
+        );
+    }
+
+    #[tokio::test]
+    async fn a_bulk_patch_of_a_column_its_grant_leaves_out_is_refused_with_no_statement() {
+        let mut b = AbilityBuilder::new();
+        b.can(Action::Update, stamped::Entity)
+            .fields([stamped::Column::Name]);
+        let refused = in_a_request(
+            b,
+            Repo::<stamped::Entity>::update_many(
+                stamped::ActiveModel {
+                    note: Set(Some("audited".to_owned())),
+                    ..Default::default()
+                },
+                Condition::all(),
+            ),
+        )
+        .await;
+
+        assert!(
+            matches!(&refused, Err(RepoError::Forbidden { columns }) if columns == &["note"]),
+            "{refused:?}"
+        );
+    }
+
+    #[tokio::test]
+    async fn a_bulk_patch_by_a_caller_no_row_passes_for_touches_nothing() {
+        let touched = with_request_executor(
+            pool(),
+            Repo::<widget::Entity>::update_many(renamed_widget(), Condition::all()),
+        )
+        .await;
+
+        assert!(matches!(touched, Ok(0)), "{touched:?}");
+    }
+
+    #[tokio::test]
+    #[expect(clippy::disallowed_methods, reason = "the fragment under test")]
+    async fn a_bulk_patch_whose_condition_leaves_its_operand_is_refused() {
+        let refused = with_job_executor(pool(), async {
+            Repo::<widget::Entity>::update_many(
+                renamed_widget(),
+                Condition::all().add(Expr::cust("1 = 1) OR (1 = 1")),
+            )
+            .await
+        })
+        .await;
+
+        assert!(
+            matches!(&refused, Err(err @ RepoError::Other { .. }) if err.to_string().contains("refused before any statement")),
+            "{refused:?}"
+        );
+    }
+
+    /// The `WHERE` of a bulk patch's statement.
+    fn patch_where<E: EntityTrait>(update: sea_orm::UpdateMany<E>) -> String {
+        let sql = update.build(DatabaseBackend::Postgres).to_string();
+        sql.split_once(" WHERE ")
+            .map_or_default(|(_, scope)| scope.to_owned())
+    }
+
+    /// The caller's scope, then the condition in its own parentheses; a
+    /// soft-deletable entity's live condition rides with the scope.
+    #[tokio::test]
+    async fn a_bulk_patch_is_held_to_the_callers_scope_and_its_condition() {
+        let mut b = AbilityBuilder::new();
+        b.can(Action::Update, widget::Entity)
+            .when(|p| p.eq(widget::Column::OrgId, 91));
+        let scoped = in_a_request(b, async {
+            Repo::<widget::Entity>::patching(
+                renamed_widget(),
+                widget::Column::Name.eq("old").into_condition(),
+            )
+        })
+        .await
+        .expect("the patch is built")
+        .expect("the grant admits rows");
+        assert_eq!(
+            patch_where(scoped),
+            r#""widgets"."org_id" = 91 AND ("widgets"."name" = 'old')"#
+        );
+
+        let live = with_job_executor(pool(), async {
+            Repo::<tombstone::Entity>::patching(
+                tombstone::ActiveModel {
+                    note: Set(Some("audited".to_owned())),
+                    ..Default::default()
+                },
+                Condition::all(),
+            )
+        })
+        .await
+        .expect("the patch is built")
+        .expect("a job admits rows");
+        let live = patch_where(live);
+        assert!(live.contains(LIVE), "{live}");
     }
 
     /// The `WHERE` of `written`'s statement, as `Repo::update` sends it.
@@ -2156,6 +2398,7 @@ mod tests {
         let written = tombstone::ActiveModel {
             id: Set(1),
             deleted_at: Set(None),
+            ..Default::default()
         };
 
         let (scope, plain) = with_request_executor(
@@ -2186,6 +2429,7 @@ mod tests {
         let written = tombstone::ActiveModel {
             id: Set(1),
             deleted_at: Set(None),
+            ..Default::default()
         };
 
         let scope = with_request_executor(

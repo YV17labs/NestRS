@@ -16,6 +16,9 @@ const filesIn = (dir) => readdirSync(dir, { recursive: true }).map((file) => fil
 // (`llms-full.txt`), a custom set (`_llms-txt/<set>.txt`).
 const LLMS = /^(?:llms(?:-[^/]+)?\.txt|_llms-txt\/[^/]+\.txt)$/;
 
+/** Each page under `content`, the folder a tree's pages are read from, as its path below it (`PAGE`, pages.mjs). */
+export const pagesIn = (content) => filesIn(content).filter((file) => PAGE.test(file));
+
 /**
  * The route of each page under `content`, the folder a tree's pages are read from, sorted: a page is served at its
  * file's path, an `index` at its folder's (`pageIds`, pages.mjs). A file that is no page (`PAGE`, pages.mjs) has no
@@ -23,8 +26,7 @@ const LLMS = /^(?:llms(?:-[^/]+)?\.txt|_llms-txt\/[^/]+\.txt)$/;
  * outside it. Nor has the error page, `404`.
  */
 export function routesIn(content) {
-  return filesIn(content)
-    .filter((file) => PAGE.test(file))
+  return pagesIn(content)
     .map((file) => file.replace(EXTENSION, '').replace(/(^|\/)index$/, ''))
     .filter((id) => id !== '404')
     .map((id) => (id === '' ? '/' : `/${id}/`))

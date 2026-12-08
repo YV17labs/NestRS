@@ -507,12 +507,11 @@ mod tests {
     }
 
     /// What follows the host, to the end of its line, at each link to the site
-    /// `text` writes outside this binary's line.
+    /// `text` writes off this binary's line (`docs::on_line`).
     fn links_off_the_line(text: &str) -> Vec<&str> {
-        let line = concat!("/", env!("CARGO_PKG_VERSION_MAJOR"), ".x/");
         crate::docs::site_links(text)
             .into_iter()
-            .filter(|rest| !rest.starts_with(line))
+            .filter(|rest| !crate::docs::on_line(rest))
             .map(|rest| rest.lines().next().unwrap_or_default())
             .collect()
     }
@@ -535,11 +534,20 @@ mod tests {
         let line = concat!("/", env!("CARGO_PKG_VERSION_MAJOR"), ".x/");
         // Finding nothing reads exactly like finding nothing wrong.
         let control = format!(
-            "Home: {site}\nSee {site}.\n{host}/cli/\nDocs: {site}{line}cli/\nits path on {host} (e.g. `x`)\nDocs: {shouted_site}{line}cli/\n{shouted}/api/\n[x](//{host})\n//{host}{line}cli/\nhttps://docs.{host}/cli/\n{site}post.example/\n"
+            "Home: {site}\nSee {site}.\n{host}/cli/\nDocs: {site}{line}cli/\nits path on {host} (e.g. `x`)\nDocs: {shouted_site}{line}cli/\n{shouted}/api/\n[x](//{host})\n//{host}{line}cli/\nhttps://docs.{host}/cli/\n{site}post.example/\n[up]({site}{line}../cli/)\n{site}{line}%2e%2e/cli/\n{site}{line}cli\n({site}{line}cli/).\n{site}{line}cli/diagnostics/#docs,\n"
         );
         assert_eq!(
             links_off_the_line(&control),
-            ["", ".", "/cli/", "/api/", ")"]
+            [
+                String::new(),
+                ".".to_owned(),
+                "/cli/".to_owned(),
+                "/api/".to_owned(),
+                ")".to_owned(),
+                format!("{line}../cli/)"),
+                format!("{line}%2e%2e/cli/"),
+                format!("{line}cli"),
+            ]
         );
 
         let mut helps = Vec::new();
@@ -553,7 +561,7 @@ mod tests {
         assert!(
             helps.iter().any(|help| crate::docs::site_links(help)
                 .iter()
-                .any(|rest| rest.starts_with(line))),
+                .any(|rest| crate::docs::on_line(rest))),
             "no help links the site under {line}"
         );
         let stray: Vec<&str> = helps

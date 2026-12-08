@@ -41,16 +41,19 @@ fn slug(file: &str) -> Option<&str> {
     let stem = file
         .strip_suffix(".mdx")
         .or_else(|| file.strip_suffix(".md"))?;
-    let named = |segment: &str| {
-        !segment.is_empty()
-            && segment
-                .bytes()
-                .all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit() || byte == b'-')
-    };
-    if !stem.split('/').all(named) {
+    if !stem.split('/').all(is_route_segment) {
         return None;
     }
     Some(stem.strip_suffix("/index").unwrap_or(stem))
+}
+
+/// Whether `segment` is one the site serves a page under: lowercase ASCII
+/// letters, digits and `-`, at least one.
+fn is_route_segment(segment: &str) -> bool {
+    !segment.is_empty()
+        && segment
+            .bytes()
+            .all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit() || byte == b'-')
 }
 
 /// Every page, sorted by slug.
@@ -205,6 +208,51 @@ pub(crate) fn site_links(text: &str) -> Vec<&str> {
             (text[..at].ends_with("//") || goes_on).then_some(rest)
         })
         .collect()
+}
+
+/// Whether `rest`, what follows the site's host in a link, is on this CLI's
+/// line, written the one way [`url_of`] writes a page's URL.
+#[cfg(test)]
+pub(crate) fn on_line(rest: &str) -> bool {
+    on_line_of(env!("CARGO_PKG_VERSION_MAJOR"), rest)
+}
+
+/// [`on_line`], for the major `major`. The link ends at the first ASCII
+/// whitespace, `"`, `<` or `>` (RFC 3986 appendix C), and reads, in order and
+/// with nothing else: `/<major>.x/`; segments [`is_route_segment`] accepts,
+/// each closed by `/`; at most one `#` and a fragment of lowercase ASCII
+/// letters, digits, `-` and `_`; any run of `)`, `]`, `'`, a backtick and `*`;
+/// at most one of `. , ; : ! ?`, the sentence's.
+#[cfg(test)]
+fn on_line_of(major: &str, rest: &str) -> bool {
+    let written = rest
+        .split(|c: char| c.is_ascii_whitespace() || matches!(c, '"' | '<' | '>'))
+        .next()
+        .unwrap_or_default();
+    let Some(route) = written
+        .strip_prefix('/')
+        .and_then(|rest| rest.strip_prefix(major))
+        .and_then(|rest| rest.strip_prefix(".x/"))
+    else {
+        return false;
+    };
+    let route = route
+        .strip_suffix(['.', ',', ';', ':', '!', '?'])
+        .unwrap_or(route);
+    let route = route.trim_end_matches([')', ']', '\'', '`', '*']);
+    let (path, fragment) = match route.split_once('#') {
+        Some((path, fragment)) => (path, Some(fragment)),
+        None => (route, None),
+    };
+    let anchors = |fragment: &str| {
+        !fragment.is_empty()
+            && fragment.bytes().all(|byte| {
+                byte.is_ascii_lowercase() || byte.is_ascii_digit() || byte == b'-' || byte == b'_'
+            })
+    };
+    fragment.is_none_or(anchors)
+        && (path.is_empty() || path.ends_with('/'))
+        && path.split_terminator('/').all(is_route_segment)
 }
 
 /// Whether `segment` names a line the site serves under its name, as
@@ -580,6 +628,78 @@ mod tests {
             (format!("{site}_x/"), "_x/"),
         ] {
             assert_eq!(site_links(&text), [rest], "{text}");
+        }
+    }
+
+    #[test]
+    fn a_link_is_on_the_line_only_written_as_a_page_s_route_under_it() {
+        for rest in [
+            "/7.x/",
+            "/7.x/cli/",
+            "/7.x/cli/diagnostics/#docs",
+            "/7.x/a-b/9/#c_d-9",
+            "/7.x/cli/).",
+            "/7.x/cli/)) and",
+            "/7.x/cli/\">x</a>",
+            "/7.x/cli/\nRepository:",
+            "/7.x/cli/'",
+            "/7.x/cli/`,",
+            "/7.x/cli/**",
+            "/7.x/#top]",
+            "/7.x/cli/?",
+            "/7.x/cli/. Then",
+            "/7.x/cli/<",
+            "/7.x/cli/>",
+        ] {
+            assert!(on_line_of("7", rest), "{rest}");
+        }
+        for rest in [
+            "",
+            "/",
+            "/cli/",
+            "/7.x",
+            "/7.x/cli",
+            "/8.x/cli/",
+            "/main/cli/",
+            "/77.x/cli/",
+            "/7.X/cli/",
+            "/7.x/../cli/",
+            "/7.x/cli/../../cli/",
+            "/7.x/./cli/",
+            "/7.x/%2e%2e/cli/",
+            "/7.x/%2E%2E/cli/",
+            "/7.x/.%2e/cli/",
+            "/7.x/..",
+            "/7.x/cli/..",
+            "/7.x/..)",
+            "/7.x/cli/)/../../../cli/",
+            "/7.x/cli/\\..\\..\\cli/",
+            "/7.x//cli/",
+            "/7.x/CLI/",
+            "/7.x/cli/?x=1",
+            "/7.x/cli/#",
+            "/7.x/cli/#a#b",
+            "/7.x/cli/#Docs",
+            "/7.x/cli/).)",
+            "/7.x/cli/.,",
+            "/7.x/llms.txt",
+            "/7.x/cli/\u{e9}/",
+            "/7.x/cli/\u{201d}",
+            ":443/7.x/cli/",
+            "./7.x/cli/",
+            "@x/7.x/cli/",
+            "/7.x/cli/&amp;",
+            "/7.x/cli_x/",
+            "/7.x/cli/_",
+        ] {
+            assert!(!on_line_of("7", rest), "{rest}");
+        }
+        assert!(on_line_of("12", "/12.x/"));
+        assert!(!on_line_of("1", "/12.x/"));
+        let (site, _) = site_and_host(env!("CARGO_PKG_HOMEPAGE"));
+        for page in pages() {
+            let url = url_of(&page.slug);
+            assert!(on_line(&url[site.len()..]), "{url}");
         }
     }
 

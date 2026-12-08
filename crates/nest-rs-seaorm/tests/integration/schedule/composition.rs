@@ -2,9 +2,14 @@
 //! before any statement is sent.
 
 use std::sync::Arc;
+use std::time::Duration;
 
-use nest_rs_core::{App, Collecting, ContainerBuilder, LateFactoryError, Module, Registering};
-use nest_rs_schedule::{Occurrence, OccurrenceClaim, OccurrenceLock, OccurrenceLockError};
+use nest_rs_core::{
+    App, BudgetPastNetError, Collecting, ContainerBuilder, LateFactoryError, Module, Registering,
+};
+use nest_rs_schedule::{
+    LOCK_TIMEOUT, Occurrence, OccurrenceClaim, OccurrenceLock, OccurrenceLockError,
+};
 use nest_rs_seaorm::{SeaOrmConfig, SeaOrmScheduleModule};
 use sea_orm::DatabaseConnection;
 
@@ -100,5 +105,71 @@ async fn the_binding_registered_without_its_collect_fails_the_boot_naming_its_lo
     assert_eq!(
         late.type_name,
         std::any::type_name::<Arc<dyn OccurrenceLock>>()
+    );
+}
+
+/// A lazy pool on nothing that listens, waiting `acquire` for a connection and
+/// bounding its statements to `statement` when given: were the proof to run,
+/// the boot would fail on the dial, never on a budget.
+async fn pool(acquire: Duration, statement: Option<Duration>) -> DatabaseConnection {
+    let mut options = sea_orm::ConnectOptions::new("postgres://nestrs@127.0.0.1:1/nowhere");
+    options.connect_lazy(true).acquire_timeout(acquire);
+    if let Some(statement) = statement {
+        options.statement_timeout(statement);
+    }
+    sea_orm::Database::connect(options)
+        .await
+        .expect("a lazy pool dials nothing")
+}
+
+/// The budget refusal a boot of the binding over `pool` answers.
+async fn refused(pool: DatabaseConnection) -> BudgetPastNetError {
+    let Err(refused) = App::builder()
+        .provide(pool)
+        .provide(SeaOrmConfig::default())
+        .module::<SeaOrmScheduleModule>()
+        .build()
+        .await
+    else {
+        panic!("a lock waiting as long as the scheduler must not boot");
+    };
+    refused
+        .downcast::<BudgetPastNetError>()
+        .unwrap_or_else(|other| panic!("not a budget refusal: {other:#}"))
+}
+
+/// Each budget under the net, their sum at it: the lock waits for both, so
+/// the boot refuses naming both settings — before the proof sends anything.
+#[tokio::test]
+async fn budgets_that_together_reach_the_schedulers_net_fail_the_boot_naming_both_settings() {
+    let refused = refused(pool(Duration::from_secs(30), Some(Duration::from_secs(20))).await).await;
+    assert_eq!(
+        (refused.resource, refused.port, refused.budget, refused.net),
+        (
+            "the SeaORM occurrence lock",
+            "the scheduler",
+            LOCK_TIMEOUT,
+            LOCK_TIMEOUT
+        )
+    );
+    for variable in ["CONNECT_TIMEOUT_SECS", "STATEMENT_TIMEOUT_SECS"] {
+        assert!(
+            refused
+                .setting
+                .contains(&nest_rs_config::var_name("seaorm", variable)),
+            "{refused}"
+        );
+    }
+}
+
+/// A pool whose statement bound cannot be read is awaited as one holding the
+/// default, and held to the net as it is awaited.
+#[tokio::test]
+async fn a_pool_with_no_statement_bound_is_held_to_the_default_it_is_awaited_for() {
+    let refused = refused(pool(Duration::from_secs(40), None).await).await;
+    assert_eq!(refused.resource, "the SeaORM occurrence lock");
+    assert_eq!(
+        refused.budget,
+        Duration::from_secs(40) + nest_rs_seaorm::__private::DEFAULT_STATEMENT_TIMEOUT
     );
 }

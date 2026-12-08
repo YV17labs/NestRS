@@ -21,7 +21,7 @@ use crate::error::ConnectError;
 use crate::statements::Statements;
 
 /// Where the substrate's variables live: `<PREFIX>_SEAORM__*`.
-const NAMESPACE: &str = <SeaOrmConfig as Namespaced>::NAMESPACE;
+pub(crate) const NAMESPACE: &str = <SeaOrmConfig as Namespaced>::NAMESPACE;
 
 nest_rs_core::inventory::submit! {
     nest_rs_core::DependencyRemedy::new(

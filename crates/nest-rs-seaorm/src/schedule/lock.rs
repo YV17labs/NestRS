@@ -14,8 +14,8 @@ use sea_orm::{
     ConnectionTrait, DatabaseConnection, DbBackend, DbErr, QueryResult, Statement, Value,
 };
 
-use crate::RepoError;
 use crate::config::{DEFAULT_CONNECT_TIMEOUT, DEFAULT_STATEMENT_TIMEOUT};
+use crate::{RepoError, SeaOrmConfig};
 
 /// The table every claim is a row of, keyed by the port's token verbatim.
 pub(crate) const TABLE: &str = "nestrs_schedule_claims";
@@ -56,6 +56,12 @@ const _: () = assert!(
     "the longest hold is an interval Postgres holds"
 );
 
+const _: () = assert!(
+    DEFAULT_CONNECT_TIMEOUT.as_millis() + DEFAULT_STATEMENT_TIMEOUT.as_millis()
+        < nest_rs_schedule::LOCK_TIMEOUT.as_millis(),
+    "the pool's default budgets together answer before the scheduler's net"
+);
+
 /// Claims each occurrence of a job declared `replicas = "one"` in the app's
 /// Postgres, so one replica of the deployment fires it.
 ///
@@ -89,6 +95,20 @@ impl SeaOrmOccurrenceLock {
             holder: holder(),
             answer_within,
         }
+    }
+
+    /// The lock's budget, what one answer is awaited, as its binding declares
+    /// it under the scheduler's net.
+    pub(crate) fn declared_budget() -> nest_rs_core::Budget {
+        nest_rs_core::Budget::of::<Self>(
+            "the SeaORM occurrence lock",
+            format!(
+                "{}, or {}",
+                SeaOrmConfig::CONNECT_TIMEOUT.var_or_field(crate::module::NAMESPACE),
+                SeaOrmConfig::STATEMENT_TIMEOUT.var_or_field(crate::module::NAMESPACE)
+            ),
+            |lock| Some(lock.answer_within),
+        )
     }
 
     /// `statement`'s answer, given up past the pool's budgets.

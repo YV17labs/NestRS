@@ -1,8 +1,9 @@
 //! [`SeaOrmScheduleModule`] — the Postgres binding of the schedule port's
 //! occurrence lock. A bare import, which imports the [`SeaOrmModule`] opening
-//! its pool: it declares [`SeaOrmOccurrenceLock`] as the `dyn OccurrenceLock` a
-//! job declared `replicas = "one"` claims its occurrences through. Enabled by
-//! the `schedule` feature.
+//! its pool: it registers [`SeaOrmOccurrenceLock`], declares its budget under
+//! the scheduler's net, and declares it as the `dyn OccurrenceLock` a job
+//! declared `replicas = "one"` claims its occurrences through. Enabled by the
+//! `schedule` feature.
 
 use std::sync::Arc;
 
@@ -20,7 +21,8 @@ use crate::schedule::SeaOrmOccurrenceLock;
 /// and the boot refuses without it), and each occurrence fires on at most one
 /// of them. It claims on the pool [`SeaOrmModule`] opens — the one
 /// [`SeaOrmDatabaseModule`](crate::SeaOrmDatabaseModule) runs on — and imports
-/// that module.
+/// that module, registering the lock and declaring its budget — the pool's
+/// connection and statement budgets together — under the scheduler's net.
 pub struct SeaOrmScheduleModule;
 
 impl Module for SeaOrmScheduleModule {
@@ -36,18 +38,36 @@ impl Module for SeaOrmScheduleModule {
                 "the scheduler",
                 nest_rs_schedule::LOCK_TIMEOUT,
             ))
+            // Read off the lock, never the pool: a net around a guard's strategy
+            // reaches the pool's budgets, and this sum is the scheduler's alone.
+            .provide_meta(SeaOrmOccurrenceLock::declared_budget())
+            .provide_meta(Net::over::<SeaOrmOccurrenceLock>(
+                "the scheduler",
+                nest_rs_schedule::LOCK_TIMEOUT,
+            ))
             // Declared, so a second lock backend contests it by name (`BACKEND_REMEDY`).
-            .provide_declared_factory_after::<Arc<dyn OccurrenceLock>, (DatabaseConnection,), _, _>(
+            .provide_declared_factory_after::<Arc<dyn OccurrenceLock>, (SeaOrmOccurrenceLock,), _, _>(
                 nest_rs_schedule::BACKEND_REMEDY,
+                |container| async move {
+                    let lock = container.get::<SeaOrmOccurrenceLock>().ok_or_else(|| {
+                        anyhow::anyhow!(
+                            "SeaOrmScheduleModule: `SeaOrmOccurrenceLock` was not resolved"
+                        )
+                    })?;
+                    lock.prove().await?;
+                    Ok(lock as Arc<dyn OccurrenceLock>)
+                },
+            )
+            // No I/O: the boot holds the lock's budget under the net as this
+            // installs, before the proof sends anything.
+            .provide_factory_after::<SeaOrmOccurrenceLock, (DatabaseConnection,), _, _>(
                 |container| async move {
                     let db = container.get::<DatabaseConnection>().ok_or_else(|| {
                         anyhow::anyhow!(
                             "SeaOrmScheduleModule: `DatabaseConnection` was not resolved"
                         )
                     })?;
-                    let lock = SeaOrmOccurrenceLock::new((*db).clone());
-                    lock.prove().await?;
-                    Ok(Arc::new(lock) as Arc<dyn OccurrenceLock>)
+                    Ok(SeaOrmOccurrenceLock::new((*db).clone()))
                 },
             )
             .import::<SeaOrmModule>()

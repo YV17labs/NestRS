@@ -25,6 +25,22 @@ fn sent(http: &reqwest::Client, request: &PresignedRequest) -> reqwest::RequestB
     )
 }
 
+/// The status the store answers `upload` with, and its error document's `<Code>`.
+async fn answered(upload: reqwest::RequestBuilder) -> (reqwest::StatusCode, Option<String>) {
+    let answer = upload
+        .body(b"ref,amount".to_vec())
+        .send()
+        .await
+        .expect("PUT send");
+    let status = answer.status();
+    let said = answer.text().await.unwrap_or_default();
+    let code = said
+        .split_once("<Code>")
+        .and_then(|(_, rest)| rest.split_once("</Code>"))
+        .map(|(code, _)| code.to_owned());
+    (status, code)
+}
+
 #[tokio::test]
 async fn presign_put_get_round_trip() {
     let s = storage().await;
@@ -337,10 +353,13 @@ async fn a_presigned_put_lands_only_with_the_user_metadata_it_signed() {
 /// What the dev container's RustFS does with an `x-amz-*` header a presigned
 /// `PUT` did not sign (`.claude/decisions/storage-port-by-url.md`).
 #[tokio::test]
-async fn a_presigned_put_adding_an_x_amz_header_it_did_not_sign_is_refused() {
+async fn a_presigned_put_adding_an_x_amz_header_it_did_not_sign_is_refused_under_one_code_whichever_header()
+ {
     let s = storage().await;
     let http = reqwest::Client::new();
+    let signed = Put::new("text/csv").with_user_metadata([("environment", "staging")]);
 
+    let mut refusals = Vec::new();
     for (name, value) in [
         ("x-amz-meta-workspace-id", "added"),
         ("x-amz-acl", "public-read"),
@@ -349,32 +368,53 @@ async fn a_presigned_put_adding_an_x_amz_header_it_did_not_sign_is_refused() {
         let key = unique("added.csv");
         let _deleting = deleting(&key);
         let put = s
-            .presign_put(
-                &key,
-                &Put::new("text/csv").with_user_metadata([("environment", "staging")]),
-                Duration::from_secs(300),
-            )
+            .presign_put(&key, &signed, Duration::from_secs(300))
             .await
             .expect("presign_put");
 
-        let added = sent(&http, &put)
-            .header(name, value)
-            .body(b"ref,amount".to_vec())
-            .send()
-            .await
-            .expect("PUT send");
-        let status = added.status();
-        let stored = s.head(&key).await.expect("head");
-
+        let refusal = answered(sent(&http, &put).header(name, value)).await;
         assert!(
-            status.is_client_error(),
-            "{name}: a header the URL did not sign is refused: {status}"
+            refusal.0.is_client_error(),
+            "{name}: a header the URL did not sign is refused: {refusal:?}"
         );
+        assert!(
+            refusal.1.is_some(),
+            "{name}: the store says why: {refusal:?}"
+        );
+        let stored = s.head(&key).await.expect("head");
         assert!(
             stored.is_none(),
             "{name}: nothing landed under the key: {stored:?}"
         );
+        refusals.push((name, refusal));
     }
+    let (_, unsigned_metadata) = &refusals[0];
+    for (name, refusal) in &refusals[1..] {
+        assert_eq!(
+            refusal, unsigned_metadata,
+            "{name}: refused as unsigned user metadata is"
+        );
+    }
+
+    let key = unique("changed.csv");
+    let _deleting = deleting(&key);
+    let put = s
+        .presign_put(&key, &signed, Duration::from_secs(300))
+        .await
+        .expect("presign_put");
+    let changed = answered(
+        http.request(put.method.clone(), &put.url)
+            .header("content-type", "text/csv")
+            .header("x-amz-meta-environment", "production"),
+    )
+    .await;
+    assert_ne!(
+        &changed, unsigned_metadata,
+        "a changed signed value is refused under another code: the pair tells two refusals apart"
+    );
+    let stored = s.head(&key).await.expect("head");
+    assert!(stored.is_none(), "nothing landed under the key: {stored:?}");
+    eprintln!("unsigned x-amz-*: {unsigned_metadata:?}; changed signed value: {changed:?}");
 }
 
 /// What the dev container's RustFS does with a signed value its uploader pads

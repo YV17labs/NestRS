@@ -137,7 +137,7 @@ pub(crate) fn upgrade_guides() -> Vec<String> {
 /// The site's URL and its host, the two ways a link names the site, with its
 /// scheme and without: `homepage` less the slash it may end with, and what
 /// follows its `://`.
-fn site_and_host(homepage: &str) -> (&str, &str) {
+pub(crate) fn site_and_host(homepage: &str) -> (&str, &str) {
     let site = homepage.trim_end_matches('/');
     (site, site.split_once("://").map_or(site, |(_, host)| host))
 }
@@ -155,6 +155,30 @@ fn on_site_of<'a>(homepage: &str, link: &'a str) -> Option<&'a str> {
         .strip_prefix(site)
         .or_else(|| link.strip_prefix(host))?;
     (rest.is_empty() || rest.starts_with('/')).then_some(rest)
+}
+
+/// What follows the site's host at each link to the site `text` writes, each
+/// to the end of `text`. The host is a link where a scheme's `://` leads it or
+/// a URL goes on after it (a `/`, or a `?` or `#` and what it introduces, RFC
+/// 3986 section 3), and the site's name anywhere else, as a sentence writes it
+/// (`.claude/decisions/docs-line-per-branch.md`, 2026-12-08).
+#[cfg(test)]
+pub(crate) fn site_links(text: &str) -> Vec<&str> {
+    let (_, host) = site_and_host(env!("CARGO_PKG_HOMEPAGE"));
+    text.match_indices(host)
+        .filter_map(|(at, _)| {
+            let rest = &text[at + host.len()..];
+            let mut after = rest.chars();
+            let goes_on = match after.next() {
+                Some('/') => true,
+                Some('?' | '#') => after
+                    .next()
+                    .is_some_and(|next| next.is_ascii_alphanumeric()),
+                _ => false,
+            };
+            (text[..at].ends_with("://") || goes_on).then_some(rest)
+        })
+        .collect()
 }
 
 /// Whether `segment` names a line the site serves under its name, as
@@ -414,6 +438,35 @@ mod tests {
                 "{homepage}"
             );
         }
+    }
+
+    #[test]
+    fn a_link_to_the_site_is_told_from_the_site_s_name() {
+        let (site, host) = site_and_host(env!("CARGO_PKG_HOMEPAGE"));
+        for (text, rest) in [
+            (format!("See {site}."), "."),
+            (format!("at {site}"), ""),
+            (format!("or {site}#"), "#"),
+            (format!("[x]({site}/cli/)"), "/cli/)"),
+            (format!("on {host}/cli/"), "/cli/"),
+            (format!("{host}/"), "/"),
+            (format!("{host}?x=1"), "?x=1"),
+            (format!("{host}#cli"), "#cli"),
+        ] {
+            assert_eq!(site_links(&text), [rest], "{text}");
+        }
+        for text in [
+            format!("its path on {host}, or a link to it"),
+            format!("not on {host}."),
+            format!("the page's {host} URL"),
+            format!("is it on {host}? No"),
+            format!("{host}#"),
+            host.to_owned(),
+        ] {
+            assert!(site_links(&text).is_empty(), "{text}");
+        }
+        let both = format!("{site}/a/ then {host}, then {host}/b/");
+        assert_eq!(site_links(&both), [&both[site.len()..], "/b/"]);
     }
 
     #[test]

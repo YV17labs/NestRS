@@ -12,20 +12,22 @@ pub(crate) const EXEMPLAR: &str = "demo/crates/features/src/users";
 /// form, which serves a folder and redirects for a file; the only place this
 /// crate builds a URL of the repository.
 pub(crate) fn url_of(path: &str) -> String {
-    format!(
-        "{}/tree/v{}/{path}",
-        HOME.trim_end_matches('/'),
-        env!("CARGO_PKG_VERSION")
-    )
+    url_of_on(HOME, env!("CARGO_PKG_VERSION"), path)
+}
+
+/// [`url_of`], for the release `version` of a repository a manifest names
+/// `home`.
+fn url_of_on(home: &str, version: &str, path: &str) -> String {
+    format!("{}/tree/v{version}/{path}", home.trim_end_matches('/'))
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{EXEMPLAR, url_of};
+    use super::{EXEMPLAR, url_of, url_of_on};
 
     #[test]
     fn a_file_of_the_repository_is_named_at_the_tag_this_release_is_published_from() {
-        let repository = env!("CARGO_PKG_REPOSITORY");
+        let repository = env!("CARGO_PKG_REPOSITORY").trim_end_matches('/');
         let version = env!("CARGO_PKG_VERSION");
         assert_eq!(
             url_of("demo/apps/api"),
@@ -35,5 +37,19 @@ mod tests {
             url_of(EXEMPLAR),
             format!("{repository}/tree/v{version}/demo/crates/features/src/users")
         );
+    }
+
+    #[test]
+    fn a_file_s_url_is_one_url_whatever_the_repository_s_home_ends_with() {
+        for home in [
+            "https://example.org/Acme/Widgets/",
+            "https://example.org/Acme/Widgets",
+        ] {
+            assert_eq!(
+                url_of_on(home, "1.2.3", "demo/apps/api"),
+                "https://example.org/Acme/Widgets/tree/v1.2.3/demo/apps/api",
+                "{home}"
+            );
+        }
     }
 }

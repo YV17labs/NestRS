@@ -138,7 +138,7 @@ mod tests {
         assert!(
             rendered.contains(&format!(
                 "[`users/`]({}/tree/v{}/demo/crates/features/src/users)",
-                env!("CARGO_PKG_REPOSITORY"),
+                env!("CARGO_PKG_REPOSITORY").trim_end_matches('/'),
                 env!("CARGO_PKG_VERSION")
             )),
             "{rendered}"

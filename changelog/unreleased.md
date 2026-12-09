@@ -576,6 +576,21 @@ project's `AGENTS.md` sends a coding agent there.
 
 ### Changed
 
+- **Every HTTP response stating no `Cache-Control` is sent `Cache-Control:
+  no-store`**, the edge's and the CORS layer's included. OWASP's REST Security
+  Cheat Sheet asks it on every API response; RFC 9111 lets a cache keep one
+  that states nothing. `HttpSecurityHeaders` gains `cache_control`, read from
+  `<PREFIX>_HTTP__SECURITY_HEADERS_CACHE_CONTROL` like its siblings, `off`
+  dropping it.
+  ([Default security headers](https://nestrs.dev/main/http/cors/#default-security-headers))
+  **Breaking:** a route meant to be cached states its own `Cache-Control`, on
+  its `304` too, or the deployment sets the variable to `off` (upgrading, step
+  13).
+- **`#[http_code]` takes a final status, `200..=999`**: an interim one (`1xx`,
+  RFC 9110 §15.2) is no answer a route ends on, and is a compile error naming
+  the range. ([Responses](https://nestrs.dev/main/http/responses/#http_coden))
+  **Breaking:** a route declaring `#[http_code(100..=199)]` declares the final
+  status it answers (upgrading, step 12).
 - **`nest-rs-mcp` requires rmcp 3.12**, a minor of a public dependency. 3.12
   answers a body typed JSON that is no JSON-RPC message with a `400` of its own,
   which `nest-rs-mcp` reads and answers as before: no `id`, `-32700` (Parse
@@ -761,6 +776,15 @@ project's `AGENTS.md` sends a coding agent there.
 
 ### Security
 
+- **The CORS layer's own answers carry the transport's default headers**: a
+  refused origin's or preflight's `403` and an admitted preflight left with
+  none of `X-Content-Type-Options`, `X-Frame-Options`, `Referrer-Policy`, the
+  `Cross-Origin-*` pair, HSTS under TLS or `Server`. Every answer the HTTP
+  transport writes now takes one header policy. hyper's own `400`, `431` and
+  `414` to a request head it cannot read are written before any request
+  exists, and still take none
+  ([Limits](https://nestrs.dev/main/http/cors/#limits)).
+
 - **Under the `reqwest` feature, beneath a failure of a reqwest client's
   middlewares, every reader of an error's chain answers a resilience policy's
   refusal alone.** Core's chain search, which every edge, the queue and
@@ -826,6 +850,12 @@ project's `AGENTS.md` sends a coding agent there.
 
 ### Fixed
 
+- An HTTP answer carrying an interim status — a response built by hand, an
+  error rendered at a `1xx`, a layer's answer, a `101` on HTTP/1.0 or HTTP/2 —
+  is answered the opaque `500`, its unit of work rolled back and the refusal
+  filed at `error`, where hyper wrote a bare `500` over it on HTTP/1, hung the
+  stream on HTTP/2, and the unit committed.
+  ([Responses](https://nestrs.dev/main/http/responses/#http_coden))
 - A text redacted against the chain it was built from no longer says a
   driver's sentence twice: where a `SafeLink`'s sentence goes on from its
   link's own `Display` (a resilience refusal's `…: 503 UNAVAILABLE`), a text

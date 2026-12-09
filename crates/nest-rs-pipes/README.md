@@ -2,7 +2,7 @@
 
 Transport-agnostic transformation pipes and validation for NestRS, applied by each edge between decoding an argument and its handler.
 
-Part of [NestRS](https://nestrs.dev) — every framework crate ships at the same version in lockstep, under one [semver policy](https://nestrs.dev/7.x/semver/).
+Part of [NestRS](https://nestrs.dev/7.x/) — every framework crate ships at the same version in lockstep, under one [semver policy](https://nestrs.dev/7.x/semver/).
 
 ```sh
 cargo add nest-rs --features pipes

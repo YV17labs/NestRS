@@ -41,16 +41,19 @@ fn slug(file: &str) -> Option<&str> {
     let stem = file
         .strip_suffix(".mdx")
         .or_else(|| file.strip_suffix(".md"))?;
-    let named = |segment: &str| {
-        !segment.is_empty()
-            && segment
-                .bytes()
-                .all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit() || byte == b'-')
-    };
-    if !stem.split('/').all(named) {
+    if !stem.split('/').all(is_route_segment) {
         return None;
     }
     Some(stem.strip_suffix("/index").unwrap_or(stem))
+}
+
+/// Whether `segment` is one the site serves a page under: lowercase ASCII
+/// letters, digits and `-`, at least one.
+fn is_route_segment(segment: &str) -> bool {
+    !segment.is_empty()
+        && segment
+            .bytes()
+            .all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit() || byte == b'-')
 }
 
 /// Every page, sorted by slug.
@@ -134,15 +137,143 @@ pub(crate) fn upgrade_guides() -> Vec<String> {
         .collect()
 }
 
+/// The site's URL and its host, the two ways a link names the site, with its
+/// scheme and without: `homepage` less the slash it may end with, and what
+/// follows its `://`.
+pub(crate) fn site_and_host(homepage: &str) -> (&str, &str) {
+    let site = homepage.trim_end_matches('/');
+    (site, site.split_once("://").map_or(site, |(_, host)| host))
+}
+
+/// `text` less `prefix` where it starts with it, ASCII case aside: a URL's
+/// scheme and host are case-insensitive (RFC 3986 section 6.2.2.1), its path is
+/// not.
+fn strip_prefix_ignore_ascii_case<'a>(text: &'a str, prefix: &str) -> Option<&'a str> {
+    let (head, rest) = text.split_at_checked(prefix.len())?;
+    head.eq_ignore_ascii_case(prefix).then_some(rest)
+}
+
 /// What follows the site's own URL in a link written whole, with its scheme or
 /// without: its path, when a `/` or nothing follows the host.
 fn on_site(link: &str) -> Option<&str> {
-    let site = env!("CARGO_PKG_HOMEPAGE").trim_end_matches('/');
-    let host = site.split_once("://").map_or(site, |(_, host)| host);
-    let rest = link
-        .strip_prefix(site)
-        .or_else(|| link.strip_prefix(host))?;
+    on_site_of(env!("CARGO_PKG_HOMEPAGE"), link)
+}
+
+/// [`on_site`], for the site a manifest names `homepage`.
+fn on_site_of<'a>(homepage: &str, link: &'a str) -> Option<&'a str> {
+    let (site, host) = site_and_host(homepage);
+    let rest = strip_prefix_ignore_ascii_case(link, site)
+        .or_else(|| strip_prefix_ignore_ascii_case(link, host))?;
     (rest.is_empty() || rest.starts_with('/')).then_some(rest)
+}
+
+/// Whether the characters `nearest` yields, read away from a host, make it
+/// part of a longer host's name: a letter, a digit or `-` touching it, or a
+/// `.` with one of those beyond it (RFC 1123 section 2.1).
+#[cfg(test)]
+fn extends_a_host(mut nearest: impl Iterator<Item = char>) -> bool {
+    let names = |c: char| c.is_ascii_alphanumeric() || c == '-';
+    match nearest.next() {
+        Some('.') => nearest.next().is_some_and(names),
+        Some(c) => names(c),
+        None => false,
+    }
+}
+
+/// Whether `c` ends a link written in text: ASCII whitespace, `"`, `<` or `>`
+/// (RFC 3986 appendix C). U+00A0 is none of them and ends no link.
+#[cfg(test)]
+fn ends_a_link(c: char) -> bool {
+    c.is_ascii_whitespace() || matches!(c, '"' | '<' | '>')
+}
+
+/// Whether `before`, the text up to a host, ends on what opens that host's
+/// authority: `//`, or `//`, a userinfo and its `@` (RFC 3986 section 3.2.1).
+/// A userinfo is read as a browser reads one, to the last `@` before the host.
+#[cfg(test)]
+fn opens_an_authority(before: &str) -> bool {
+    let opening = before.strip_suffix('@').map_or(before, |userinfo| {
+        userinfo.trim_end_matches(|c: char| !matches!(c, '/' | '?' | '#') && !ends_a_link(c))
+    });
+    opening.ends_with("//")
+}
+
+/// Whether a URL goes on after a host that `after` follows, past the root's
+/// `.` (RFC 3986 section 3.2.2) and a port (section 3.2.3).
+#[cfg(test)]
+fn goes_on(after: &str) -> bool {
+    let after = after.strip_prefix('.').unwrap_or(after);
+    let after = after.strip_prefix(':').map_or(after, |port| {
+        port.trim_start_matches(|c: char| c.is_ascii_digit())
+    });
+    let mut next = after.chars();
+    match next.next() {
+        Some('/') => true,
+        Some('?' | '#') => next.next().is_some_and(|c| c.is_ascii_alphanumeric()),
+        _ => false,
+    }
+}
+
+/// What follows the site's host at each link to the site `text` writes, each
+/// to the end of `text`. The host is read whole (RFC 3986 section 3.2.2),
+/// never inside a longer host's name ([`extends_a_host`], RFC 1123 section 2.1).
+/// It is a link where `//` opens its authority ([`opens_an_authority`]) or a
+/// URL goes on after it ([`goes_on`]), and the site's name anywhere else, as a
+/// sentence writes it (`.claude/decisions/docs-line-per-branch.md`,
+/// 2026-12-08).
+#[cfg(test)]
+pub(crate) fn site_links(text: &str) -> Vec<&str> {
+    let (_, host) = site_and_host(env!("CARGO_PKG_HOMEPAGE"));
+    text.char_indices()
+        .filter_map(|(at, _)| {
+            let rest = strip_prefix_ignore_ascii_case(&text[at..], host)?;
+            if extends_a_host(text[..at].chars().rev()) || extends_a_host(rest.chars()) {
+                return None;
+            }
+            (opens_an_authority(&text[..at]) || goes_on(rest)).then_some(rest)
+        })
+        .collect()
+}
+
+/// Whether `rest`, what follows the site's host in a link, is on this CLI's
+/// line, written the one way [`url_of`] writes a page's URL.
+#[cfg(test)]
+pub(crate) fn on_line(rest: &str) -> bool {
+    on_line_of(env!("CARGO_PKG_VERSION_MAJOR"), rest)
+}
+
+/// [`on_line`], for the major `major`. The link ends where [`ends_a_link`]
+/// says, and reads, in order and with nothing else: `/<major>.x/`; segments
+/// [`is_route_segment`] accepts, each closed by `/`; at most one `#` and a
+/// fragment of lowercase ASCII letters, digits, `-` and `_`; any run of `)`,
+/// `]`, `'`, a backtick and `*`; at most one of `. , ; : ! ?`, the sentence's.
+#[cfg(test)]
+fn on_line_of(major: &str, rest: &str) -> bool {
+    let written = rest.split(ends_a_link).next().unwrap_or_default();
+    let Some(route) = written
+        .strip_prefix('/')
+        .and_then(|rest| rest.strip_prefix(major))
+        .and_then(|rest| rest.strip_prefix(".x/"))
+    else {
+        return false;
+    };
+    let route = route
+        .strip_suffix(['.', ',', ';', ':', '!', '?'])
+        .unwrap_or(route);
+    let route = route.trim_end_matches([')', ']', '\'', '`', '*']);
+    let (path, fragment) = match route.split_once('#') {
+        Some((path, fragment)) => (path, Some(fragment)),
+        None => (route, None),
+    };
+    let anchors = |fragment: &str| {
+        !fragment.is_empty()
+            && fragment.bytes().all(|byte| {
+                byte.is_ascii_lowercase() || byte.is_ascii_digit() || byte == b'-' || byte == b'_'
+            })
+    };
+    fragment.is_none_or(anchors)
+        && (path.is_empty() || path.ends_with('/'))
+        && path.split_terminator('/').all(is_route_segment)
 }
 
 /// Whether `segment` names a line the site serves under its name, as
@@ -175,11 +306,20 @@ pub(crate) fn slug_of(link: &str) -> &str {
 /// address of it that still serves this release's line once a newer major is
 /// the site's latest, and the only place this crate builds a URL of the site.
 pub(crate) fn url_of(slug: &str) -> String {
-    let site = env!("CARGO_PKG_HOMEPAGE").trim_end_matches('/');
-    let line = concat!(env!("CARGO_PKG_VERSION_MAJOR"), ".x");
+    url_of_on(
+        env!("CARGO_PKG_HOMEPAGE"),
+        env!("CARGO_PKG_VERSION_MAJOR"),
+        slug,
+    )
+}
+
+/// [`url_of`], for the major `major` of a release whose manifest names the
+/// site `homepage`.
+fn url_of_on(homepage: &str, major: &str, slug: &str) -> String {
+    let (site, _) = site_and_host(homepage);
     match slug {
-        "index" => format!("{site}/{line}/"),
-        slug => format!("{site}/{line}/{slug}/"),
+        "index" => format!("{site}/{major}.x/"),
+        slug => format!("{site}/{major}.x/{slug}/"),
     }
 }
 
@@ -340,7 +480,7 @@ mod tests {
 
     #[test]
     fn a_page_s_url_is_under_the_line_this_cli_is_cut_from() {
-        let site = env!("CARGO_PKG_HOMEPAGE");
+        let (site, _) = site_and_host(env!("CARGO_PKG_HOMEPAGE"));
         let line = concat!(env!("CARGO_PKG_VERSION_MAJOR"), ".x");
         assert!(is_line(line), "{line}");
         assert_eq!(url_of("cli"), format!("{site}/{line}/cli/"));
@@ -355,8 +495,286 @@ mod tests {
     }
 
     #[test]
+    fn the_site_is_one_url_whatever_the_homepage_ends_with() {
+        for homepage in ["https://nestrs.dev/", "https://nestrs.dev"] {
+            assert_eq!(
+                url_of_on(homepage, "7", "cli"),
+                "https://nestrs.dev/7.x/cli/",
+                "{homepage}"
+            );
+            assert_eq!(
+                url_of_on(homepage, "7", "cli/diagnostics"),
+                "https://nestrs.dev/7.x/cli/diagnostics/",
+                "{homepage}"
+            );
+            assert_eq!(
+                url_of_on(homepage, "7", "index"),
+                "https://nestrs.dev/7.x/",
+                "{homepage}"
+            );
+            assert_eq!(
+                on_site_of(homepage, "https://nestrs.dev/cli/"),
+                Some("/cli/"),
+                "{homepage}"
+            );
+            assert_eq!(
+                on_site_of(homepage, "nestrs.dev/cli/"),
+                Some("/cli/"),
+                "{homepage}"
+            );
+            assert_eq!(
+                on_site_of(homepage, "https://nestrs.dev"),
+                Some(""),
+                "{homepage}"
+            );
+            assert_eq!(
+                on_site_of(homepage, "nestrs.dev.example/cli/"),
+                None,
+                "{homepage}"
+            );
+        }
+    }
+
+    #[test]
+    fn the_site_is_one_site_whatever_the_case_of_its_scheme_and_host() {
+        for homepage in [
+            "https://nestrs.dev",
+            "https://NestRS.dev/",
+            "HTTPS://NESTRS.DEV",
+        ] {
+            for (link, rest) in [
+                ("https://nestrs.dev/cli/", Some("/cli/")),
+                ("https://NestRS.dev/cli/", Some("/cli/")),
+                ("HTTPS://NESTRS.DEV/cli/", Some("/cli/")),
+                ("NestRS.dev/cli/", Some("/cli/")),
+                ("NESTRS.DEV", Some("")),
+                ("https://NestRS.dev/CLI/", Some("/CLI/")),
+                ("NestRS.dev.example/cli/", None),
+                ("HTTP://NestRS.dev/cli/", None),
+                ("nestrs.de\u{e9}", None),
+                ("https://nestrs.de\u{e9}/cli/", None),
+                ("//nestrs.dev/cli/", None),
+                ("//NestRS.dev/cli/", None),
+                ("//nestrs.dev", None),
+                ("https://u@nestrs.dev/cli/", None),
+                ("https://nestrs.dev:443/cli/", None),
+                ("https://nestrs.dev./cli/", None),
+            ] {
+                assert_eq!(on_site_of(homepage, link), rest, "{homepage} {link}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_link_to_the_site_is_told_from_the_site_s_name() {
+        let (site, host) = site_and_host(env!("CARGO_PKG_HOMEPAGE"));
+        for (text, rest) in [
+            (format!("See {site}."), "."),
+            (format!("at {site}"), ""),
+            (format!("or {site}#"), "#"),
+            (format!("[x]({site}/cli/)"), "/cli/)"),
+            (format!("on {host}/cli/"), "/cli/"),
+            (format!("{host}/"), "/"),
+            (format!("{host}?x=1"), "?x=1"),
+            (format!("{host}#cli"), "#cli"),
+            (format!("[the site](//{host})."), ")."),
+            (format!("<a href=\"//{host}\">"), "\">"),
+            (format!("//{host}/cli/"), "/cli/"),
+        ] {
+            assert_eq!(site_links(&text), [rest], "{text}");
+        }
+        for text in [
+            format!("its path on {host}, or a link to it"),
+            format!("not on {host}."),
+            format!("the page's {host} URL"),
+            format!("the folder sites/{host}, kept"),
+            format!("is it on {host}? No"),
+            format!("{host}#"),
+            host.to_owned(),
+        ] {
+            assert!(site_links(&text).is_empty(), "{text}");
+        }
+        let both = format!("{site}/a/ then {host}, then {host}/b/");
+        assert_eq!(site_links(&both), [&both[site.len()..], "/b/"]);
+    }
+
+    #[test]
+    fn a_link_to_the_site_is_read_whatever_the_case_of_its_host() {
+        let (site, host) = site_and_host(env!("CARGO_PKG_HOMEPAGE"));
+        let (site, host) = (site.to_ascii_uppercase(), host.to_ascii_uppercase());
+        for (text, rest) in [
+            (
+                format!("See {site}/cli/ for the reference."),
+                "/cli/ for the reference.",
+            ),
+            (format!("Part of [NestRS]({site})"), ")"),
+            (format!("[x](//{host})"), ")"),
+            (format!("on {host}/cli/"), "/cli/"),
+            (format!("{host}#cli"), "#cli"),
+            (
+                format!("\u{2014} {host}/\u{e9}/ \u{2014}"),
+                "/\u{e9}/ \u{2014}",
+            ),
+        ] {
+            assert_eq!(site_links(&text), [rest], "{text}");
+        }
+        for text in [
+            format!("its path on {host}, or a link to it"),
+            format!("not on {host}."),
+            host.clone(),
+        ] {
+            assert!(site_links(&text).is_empty(), "{text}");
+        }
+    }
+
+    #[test]
+    fn a_longer_host_s_name_is_no_link_to_the_site() {
+        let (site, host) = site_and_host(env!("CARGO_PKG_HOMEPAGE"));
+        for text in [
+            format!("[hackathon]({site}post.example/)"),
+            format!("//{host}.example/cli/"),
+            format!("{site}-x.example/cli/"),
+            format!("https://docs.{host}/cli/"),
+            format!("https://not{host}/cli/"),
+            format!("my-{host}/cli/"),
+            format!("{}POST.example/cli/", site.to_ascii_uppercase()),
+        ] {
+            assert!(site_links(&text).is_empty(), "{text}");
+        }
+        for (text, rest) in [
+            (format!("{site}:443/cli/"), ":443/cli/"),
+            (format!("{site}./cli/"), "./cli/"),
+            (format!("//user@{host}/cli/"), "/cli/"),
+            (format!("{site}\u{201d}"), "\u{201d}"),
+            (format!("\u{2014}{host}/cli/"), "/cli/"),
+            (format!("sites/.{host}/cli/"), "/cli/"),
+            (format!("https://x.example/?to=//{host}/cli/"), "/cli/"),
+            (format!("{site}_x/"), "_x/"),
+        ] {
+            assert_eq!(site_links(&text), [rest], "{text}");
+        }
+    }
+
+    #[test]
+    fn a_link_is_read_by_its_whole_authority() {
+        let (_, host) = site_and_host(env!("CARGO_PKG_HOMEPAGE"));
+        let shouted = host.to_ascii_uppercase();
+        for (text, rest) in [
+            (format!("[docs](https://u@{host}:443/)"), ":443/)"),
+            (format!("//u@{host}./cli/"), "./cli/"),
+            (format!("//u@{host}?_x=1"), "?_x=1"),
+            (format!("[mail](//u@{host})"), ")"),
+            (format!("//@{host}"), ""),
+            (format!("//a:b@c@{host}."), "."),
+            (format!("//x\u{a0}y@{host}"), ""),
+            (format!("//U@{shouted}:443"), ":443"),
+            (format!("{host}:443/cli/"), ":443/cli/"),
+            (format!("{host}./cli/"), "./cli/"),
+            (format!("{host}.:443/cli/"), ".:443/cli/"),
+            (format!("{host}:/cli/"), ":/cli/"),
+            (format!("{host}:443#cli"), ":443#cli"),
+            (format!("{host}.?q"), ".?q"),
+            (format!("mail u@{host}/cli/"), "/cli/"),
+        ] {
+            assert_eq!(site_links(&text), [rest], "{text}");
+        }
+        for text in [
+            format!("mail u@{host}, then"),
+            format!("mail u@{host}"),
+            format!("on {host}:443, the port"),
+            format!("{host}:443"),
+            format!("{host}: /cli/"),
+            format!("{host}. /cli/"),
+            format!("{host}.:"),
+            format!("{host}:x/cli/"),
+            format!("{host}:443?"),
+            format!("a/b@{host}."),
+            format!("// see u@{host}."),
+            format!("/@{host}"),
+        ] {
+            assert!(site_links(&text).is_empty(), "{text}");
+        }
+        for stop in ['/', '?', '#', '"', '<', '>', '\t'] {
+            let text = format!("//x{stop}y@{host}");
+            assert!(site_links(&text).is_empty(), "{text}");
+        }
+    }
+
+    #[test]
+    fn a_link_is_on_the_line_only_written_as_a_page_s_route_under_it() {
+        for rest in [
+            "/7.x/",
+            "/7.x/cli/",
+            "/7.x/cli/diagnostics/#docs",
+            "/7.x/a-b/9/#c_d-9",
+            "/7.x/cli/).",
+            "/7.x/cli/)) and",
+            "/7.x/cli/\">x</a>",
+            "/7.x/cli/\nRepository:",
+            "/7.x/cli/'",
+            "/7.x/cli/`,",
+            "/7.x/cli/**",
+            "/7.x/#top]",
+            "/7.x/cli/?",
+            "/7.x/cli/. Then",
+            "/7.x/cli/<",
+            "/7.x/cli/>",
+        ] {
+            assert!(on_line_of("7", rest), "{rest}");
+        }
+        for rest in [
+            "",
+            "/",
+            "/cli/",
+            "/7.x",
+            "/7.x/cli",
+            "/8.x/cli/",
+            "/main/cli/",
+            "/77.x/cli/",
+            "/7.X/cli/",
+            "/7.x/../cli/",
+            "/7.x/cli/../../cli/",
+            "/7.x/./cli/",
+            "/7.x/%2e%2e/cli/",
+            "/7.x/%2E%2E/cli/",
+            "/7.x/.%2e/cli/",
+            "/7.x/..",
+            "/7.x/cli/..",
+            "/7.x/..)",
+            "/7.x/cli/)/../../../cli/",
+            "/7.x/cli/\\..\\..\\cli/",
+            "/7.x//cli/",
+            "/7.x/CLI/",
+            "/7.x/cli/?x=1",
+            "/7.x/cli/#",
+            "/7.x/cli/#a#b",
+            "/7.x/cli/#Docs",
+            "/7.x/cli/).)",
+            "/7.x/cli/.,",
+            "/7.x/llms.txt",
+            "/7.x/cli/\u{e9}/",
+            "/7.x/cli/\u{201d}",
+            ":443/7.x/cli/",
+            "./7.x/cli/",
+            "@x/7.x/cli/",
+            "/7.x/cli/&amp;",
+            "/7.x/cli_x/",
+            "/7.x/cli/_",
+        ] {
+            assert!(!on_line_of("7", rest), "{rest}");
+        }
+        assert!(on_line_of("12", "/12.x/"));
+        assert!(!on_line_of("1", "/12.x/"));
+        let (site, _) = site_and_host(env!("CARGO_PKG_HOMEPAGE"));
+        for page in pages() {
+            let url = url_of(&page.slug);
+            assert!(on_line(&url[site.len()..]), "{url}");
+        }
+    }
+
+    #[test]
     fn a_link_written_as_the_site_s_url_names_its_page() {
-        let site = env!("CARGO_PKG_HOMEPAGE");
+        let (site, _) = site_and_host(env!("CARGO_PKG_HOMEPAGE"));
         assert_eq!(
             slug_of(&format!("{site}/configuration/env-cascade/")),
             "configuration/env-cascade"
@@ -372,8 +790,7 @@ mod tests {
 
     #[test]
     fn a_link_written_as_the_site_s_host_names_its_page() {
-        let site = env!("CARGO_PKG_HOMEPAGE");
-        let host = site.split_once("://").unwrap().1.trim_end_matches('/');
+        let (_, host) = site_and_host(env!("CARGO_PKG_HOMEPAGE"));
         assert_eq!(
             slug_of(&format!("{host}/fundamentals/modules/")),
             "fundamentals/modules"
@@ -389,11 +806,31 @@ mod tests {
             slug_of(&format!("http://{host}/cli/")),
             format!("http://{host}/cli")
         );
+        assert_eq!(slug_of(&format!("//{host}/cli/")), format!("{host}/cli"));
+        let shouted = host.to_ascii_uppercase();
+        assert_eq!(
+            slug_of(&format!("//{shouted}/cli/")),
+            format!("{shouted}/cli")
+        );
+    }
+
+    #[test]
+    fn a_link_whose_scheme_and_host_are_in_another_case_names_its_page() {
+        let (site, host) = site_and_host(env!("CARGO_PKG_HOMEPAGE"));
+        let (site, host) = (site.to_ascii_uppercase(), host.to_ascii_uppercase());
+        assert_eq!(slug_of(&format!("{site}/cli/#commands")), "cli");
+        assert_eq!(
+            slug_of(&format!("{host}/main/fundamentals/modules/?x=1")),
+            "fundamentals/modules"
+        );
+        assert_eq!(slug_of(&site), "index");
+        assert_eq!(slug_of(&format!("{host}/CLI/")), "CLI");
+        assert_eq!(slug_of(&format!("{host}/MAIN/cli/")), "MAIN/cli");
     }
 
     #[test]
     fn a_link_under_a_line_s_name_names_its_page() {
-        let site = env!("CARGO_PKG_HOMEPAGE");
+        let (site, _) = site_and_host(env!("CARGO_PKG_HOMEPAGE"));
         assert_eq!(
             slug_of(&format!("{site}/main/cli/diagnostics/#docs")),
             "cli/diagnostics"
@@ -418,8 +855,7 @@ mod tests {
 
     #[test]
     fn a_link_s_query_is_dropped_with_its_fragment() {
-        let site = env!("CARGO_PKG_HOMEPAGE");
-        let host = site.split_once("://").unwrap().1.trim_end_matches('/');
+        let (site, host) = site_and_host(env!("CARGO_PKG_HOMEPAGE"));
         assert_eq!(slug_of("/cli/?x=1#commands"), "cli");
         assert_eq!(slug_of("cli?x"), "cli");
         assert_eq!(slug_of("/cli/#a?b"), "cli");

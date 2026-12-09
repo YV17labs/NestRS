@@ -40,6 +40,27 @@ mod ledger {
     }
 }
 
+mod docket {
+    use nest_rs_seaorm::expose;
+    use sea_orm::entity::prelude::*;
+
+    /// The stamp's type under another name: rustc holds the type, not its spelling.
+    pub(super) type Stamp = Option<DateTimeWithTimeZone>;
+
+    #[expose(name = "Docket", soft_delete)]
+    #[sea_orm::model]
+    #[derive(Clone, Debug, DeriveEntityModel)]
+    #[sea_orm(table_name = "dockets")]
+    pub(super) struct Model {
+        #[sea_orm(primary_key, auto_increment = false)]
+        #[expose]
+        pub id: Uuid,
+        pub deleted_at: Stamp,
+    }
+
+    impl ActiveModelBehavior for ActiveModel {}
+}
+
 mod memo {
     use nest_rs_core::wire_enum;
     use nest_rs_seaorm::expose;
@@ -156,6 +177,19 @@ fn the_tombstone_is_the_column_the_entity_maps_deleted_at_to() {
         .build(DatabaseBackend::Postgres)
         .to_string();
     assert!(live.contains(LIVE), "{live}");
+}
+
+#[test]
+fn a_stamp_declared_through_an_alias_of_its_type_is_the_tombstone() {
+    assert!(matches!(
+        docket::Entity::deleted_at_column(),
+        docket::Column::DeletedAt
+    ));
+    let live = docket::Entity::find()
+        .filter(live_condition::<docket::Entity>())
+        .build(DatabaseBackend::Postgres)
+        .to_string();
+    assert!(live.contains(r#""dockets"."deleted_at" IS NULL"#), "{live}");
 }
 
 #[test]

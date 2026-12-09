@@ -1918,6 +1918,24 @@ mod tests {
         }
     }
 
+    // No `timestamps` registration: a soft delete reaches its stamp with no `updated_at` first.
+    mod misstamped {
+        use sea_orm::entity::prelude::*;
+
+        #[derive(Clone, Debug, PartialEq, DeriveEntityModel)]
+        #[sea_orm(table_name = "misstamped")]
+        pub(super) struct Model {
+            #[sea_orm(primary_key)]
+            pub id: i32,
+            pub deleted_at: Option<DateTimeUtc>,
+        }
+
+        #[derive(Copy, Clone, Debug, EnumIter, DeriveRelation)]
+        pub(super) enum Relation {}
+
+        impl ActiveModelBehavior for ActiveModel {}
+    }
+
     /// A stamp set by its column's name is a `Value`. Where the column's type cannot hold
     /// it, which only a registration written by hand reaches, the write answers an error
     /// before any statement, on a pool that dials nothing.
@@ -1935,6 +1953,14 @@ mod tests {
                 misdated::Column::DeletedAt,
             )
             .await;
+            let stamped = Repo::<misstamped::Entity>::stamp_tombstone(
+                misstamped::Model {
+                    id: 1,
+                    deleted_at: None,
+                },
+                misstamped::Column::DeletedAt,
+            )
+            .await;
             let patched = Repo::<misdated::Entity>::update_many(
                 misdated::ActiveModel {
                     label: Set("y".to_owned()),
@@ -1944,7 +1970,8 @@ mod tests {
             )
             .await;
             let answers = [
-                ("stamp_tombstone", deleted.map(drop)),
+                ("stamp_tombstone, its updated_at", deleted.map(drop)),
+                ("stamp_tombstone, its stamp", stamped.map(drop)),
                 ("update_many", patched.map(drop)),
             ];
             for (call, answer) in answers {

@@ -8,7 +8,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 | Line | Releases |
 |---|---|
-| [7.0](changelog/7.0.md) | 7.0.2 — 2026-12-09, 7.0.1 — 2026-12-04, 7.0.0 — 2026-11-18 |
+| [7.0](changelog/7.0.md) | 7.0.2 — 2026-12-10, 7.0.1 — 2026-12-04, 7.0.0 — 2026-11-18 |
 | [6.1](changelog/6.1.md) | 6.1.0 — 2026-08-29 |
 | [6.0](changelog/6.0.md) | 6.0.0 — 2026-08-26 |
 | [5.1](changelog/5.1.md) | 5.1.0 — 2026-08-18 |

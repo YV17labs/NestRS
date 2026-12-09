@@ -6,12 +6,13 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { cpSync, existsSync, mkdirSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { cpSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { pageIds } from './pages.mjs';
 import { pagesIn } from './permalinks.mjs';
 import { redirectsIn } from './redirects.mjs';
+import { REPOSITORY } from './repository.mjs';
 
 const DOCS = fileURLToPath(new URL('..', import.meta.url));
 const PAGES = join(DOCS, 'src', 'content', 'docs');
@@ -28,10 +29,11 @@ const COPY_PAGES = join(COPY, 'src', 'content', 'docs');
 const HELD = [...pagesIn(PAGES), 'old.mdx'];
 
 /**
- * `use()` over a copy of this tree's shell at `COPY`, holding `pages`, each a path below the pages' folder, and
- * `redirects` as its redirects.json. The copy replaces whatever stood at `COPY`, and is removed once `use` ends.
+ * `use()` over a copy of this tree's shell at `COPY`, holding `pages`, each a path below the pages' folder and a stub
+ * unless `sources` gives its text, and `redirects` as its redirects.json. The copy replaces whatever stood at `COPY`,
+ * and is removed once `use` ends.
  */
-function overCopy(pages, redirects, use) {
+function overCopy(pages, redirects, use, sources = {}) {
   rmSync(COPY, { recursive: true, force: true });
   try {
     mkdirSync(COPY);
@@ -44,7 +46,7 @@ function overCopy(pages, redirects, use) {
     for (const page of pages) {
       const file = join(COPY_PAGES, page);
       mkdirSync(dirname(file), { recursive: true });
-      writeFileSync(file, STUB);
+      writeFileSync(file, sources[page] ?? STUB);
     }
     writeFileSync(join(COPY, 'src', 'redirects.json'), JSON.stringify(redirects));
     return use();
@@ -53,8 +55,8 @@ function overCopy(pages, redirects, use) {
   }
 }
 
-/** `astro build` over a copy holding `HELD`. */
-function build(redirects) {
+/** `astro build` over a copy holding `HELD`, `sources` giving a page's text; `page` is the built `old/index.html`, when written. */
+function build(redirects, sources = {}) {
   return overCopy(HELD, redirects, () => {
     // One tree alone at `/`, whatever line the caller builds; and a build failed on purpose sends Astro's telemetry nothing.
     const env = { ...process.env, ASTRO_TELEMETRY_DISABLED: '1' };
@@ -65,9 +67,10 @@ function build(redirects) {
       encoding: 'utf8',
       timeout: 120_000,
     });
-    // Read before the copy is removed: whether the build went as far as writing a site.
-    return { ...run, site: existsSync(join(COPY, 'dist')) };
-  });
+    // Read before the copy is removed: whether the build went as far as writing a site, and the page it built.
+    const page = join(COPY, 'dist', 'old', 'index.html');
+    return { ...run, site: existsSync(join(COPY, 'dist')), page: existsSync(page) ? readFileSync(page, 'utf8') : undefined };
+  }, sources);
 }
 
 /** The sentence `refusal` throws, which its own test pins: the build is held to the function's words. */
@@ -100,9 +103,15 @@ test('the copy replaces the one a killed run left, and is gone once used', () =>
 });
 
 test('a copy holding a page and a redirect to it builds', () => {
-  const { status, stderr, site } = build({ '/moved/': '/old/' });
+  const { status, stderr, site, page } = build(
+    { '/moved/': '/old/' },
+    { 'old.mdx': `---\ntitle: A page\n---\n\n[a folder](${REPOSITORY}/tree/HEAD/demo) and [a file](${REPOSITORY}/blob/HEAD/README.md).\n` },
+  );
   assert.equal(status, 0, stderr);
   assert.equal(site, true);
+  assert.ok(page.includes(`${REPOSITORY}/tree/main/demo"`), page);
+  assert.ok(page.includes(`${REPOSITORY}/blob/main/README.md"`), page);
+  assert.ok(!page.includes('/HEAD'), page);
 });
 
 test("a build holding a page at a redirected route is refused, in pageIds' sentence", () => {

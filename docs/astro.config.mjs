@@ -8,16 +8,19 @@ import mermaid from 'astro-mermaid';
 import rehypeExternalLinks from 'rehype-external-links';
 import TABLE from './src/redirects.json' with { type: 'json' };
 import { linksUnderBase, redirectsUnder, rehypeBase, withBase } from './src/base.mjs';
-import { LINES, branchOf } from './src/lines.mjs';
+import { LINES, refOf } from './src/lines.mjs';
 import { lineOnEveryPage } from './src/faults.mjs';
 import { DEFAULT_DESCRIPTION, homeOfItsBuild, llmsDetails, socialImage } from './src/brand.mjs';
 import { permalinkOnEveryLlmsFile, permalinkOnEveryRoute, permalinksOf, routesIn } from './src/permalinks.mjs';
 import { fragmentOnEveryRedirect } from './src/fragments.mjs';
 import { redirectsIn } from './src/redirects.mjs';
+import { REPOSITORY, rehypeRepository } from './src/repository.mjs';
 
 // GitHub Pages: nestrs.dev (custom domain). One tree builds at ASTRO_BASE, default /; the Docs workflow builds each documented line under its own (src/lines.mjs).
 const base = process.env.ASTRO_BASE || '/';
 const site = process.env.ASTRO_SITE || 'https://nestrs.dev';
+// The branch this build's pages are committed on, where the edit link and every link into the repository's tree lead (src/repository.mjs).
+const ref = refOf(LINES);
 
 const defaultDescription = DEFAULT_DESCRIPTION;
 const ogImage = socialImage(base, site);
@@ -139,10 +142,13 @@ export default defineConfig({
       gfm: true,
       // External links open in a new tab (with rel="noopener noreferrer") so a
       // reader following e.g. the SeaORM link keeps the docs open. An internal
-      // link goes under the base (`rehypeBase`, src/base.mjs).
+      // link goes under the base (`rehypeBase`, src/base.mjs), and a link into
+      // the repository's tree goes to the line's branch (`rehypeRepository`,
+      // src/repository.mjs).
       rehypePlugins: [
         [rehypeExternalLinks, { target: '_blank', rel: ['noopener', 'noreferrer'] }],
         [rehypeBase, base],
+        [rehypeRepository, ref],
       ],
     }),
   },
@@ -276,7 +282,7 @@ export default defineConfig({
         Sidebar: './src/components/Sidebar.astro',
       },
       editLink: {
-        baseUrl: `https://github.com/YV17labs/NestRS/edit/${LINES ? branchOf(LINES.line) : 'main'}/docs/`,
+        baseUrl: `${REPOSITORY}/edit/${ref}/docs/`,
       },
       lastUpdated: true,
       // Two levels, and never a third: a group names a section, its items are

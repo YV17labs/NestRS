@@ -839,6 +839,9 @@ const ROLE_PASSWORD: &str = "nestrs-e2e-role";
 struct ConfinedRole {
     name: String,
     database_url: String,
+    /// The search path its connections open with, as a startup option sets
+    /// it: verbatim, where `SET` would quote or lowercase it.
+    search_path: Option<&'static str>,
 }
 
 impl ConfinedRole {
@@ -857,7 +860,14 @@ impl ConfinedRole {
         Self {
             name,
             database_url: database.url().to_owned(),
+            search_path: None,
         }
+    }
+
+    /// This role, its connections opening with `path` as their search path.
+    fn searching(mut self, path: &'static str) -> Self {
+        self.search_path = Some(path);
+        self
     }
 
     /// Run `statement` on `db`, its `<role>` naming this role.
@@ -869,7 +879,12 @@ impl ConfinedRole {
 
     /// The test's database, as this role.
     fn url(&self) -> String {
-        nest_rs_testing::url_as(&self.database_url, &self.name, ROLE_PASSWORD)
+        let url = nest_rs_testing::url_as(&self.database_url, &self.name, ROLE_PASSWORD);
+        let Some(path) = self.search_path else {
+            return url;
+        };
+        let separator = if url.contains('?') { '&' } else { '?' };
+        format!("{url}{separator}options=-c%20search_path%3D{path}")
     }
 
     /// The pool's configuration, connecting as this role.
@@ -1054,8 +1069,8 @@ async fn refused_as(role: &ConfinedRole) -> String {
 }
 
 /// `role`'s boot is refused naming `schema`, as SQL writes it, and the page's
-/// schema grant — never the migration, the role or its password — and once
-/// that grant is run, a scheduler boots as `role`.
+/// schema grant — never the migration, the role but as that schema, or its
+/// password — and once that grant is run, a scheduler boots as `role`.
 async fn assert_closed_then_granted(
     database: &EphemeralDatabase,
     role: &ConfinedRole,
@@ -1072,7 +1087,10 @@ async fn assert_closed_then_granted(
     let grant = documented_schema_grant().replace("<schema>", schema);
     assert!(refused.contains(grant.trim_end_matches(';')), "{refused}");
     assert!(!refused.contains("is missing"), "{refused}");
-    assert!(!refused.contains(&role.name), "{refused}");
+    assert!(
+        !refused.replace(schema, "").contains(&role.name),
+        "{refused}"
+    );
     assert!(!refused.contains(ROLE_PASSWORD), "{refused}");
 
     role.granted(&database.connection(), &grant).await;
@@ -1123,6 +1141,43 @@ async fn the_boot_tells_a_schema_of_the_apps_own_closed_to_the_role_from_a_missi
     role.granted(&db, "ALTER ROLE <role> SET search_path = \"Claims Kept\"")
         .await;
     assert_closed_then_granted(&database, &role, "\"Claims Kept\"").await;
+}
+
+/// The default search path's `$user` is read as the connected role: a table
+/// moved into a schema named for the role, closed to it, is told apart from a
+/// missing one.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_boot_reads_the_search_paths_user_as_the_connected_role() {
+    let database = EphemeralDatabase::create::<ClaimsMigrator>()
+        .await
+        .expect("a database holding the claims table");
+    let role = ConfinedRole::create(&database).await;
+    let db = database.connection();
+    role.granted(&db, &documented_grants()).await;
+    role.granted(&db, "CREATE SCHEMA <role>").await;
+    role.granted(&db, "ALTER TABLE nestrs_schedule_claims SET SCHEMA <role>")
+        .await;
+    assert_closed_then_granted(&database, &role, &role.name).await;
+}
+
+/// A search path entry written unquoted is read as Postgres reads it,
+/// lowercased: a role whose connections open searching `Claims` is told the
+/// schema `claims` withholds `USAGE`, never that the table is missing.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_boot_reads_an_unquoted_search_path_entry_lowercased() {
+    let database = EphemeralDatabase::create::<ClaimsMigrator>()
+        .await
+        .expect("a database holding the claims table");
+    let role = ConfinedRole::create(&database).await.searching("Claims");
+    let db = database.connection();
+    role.granted(&db, &documented_grants()).await;
+    db.execute_unprepared("CREATE SCHEMA claims")
+        .await
+        .expect("create the schema");
+    db.execute_unprepared("ALTER TABLE nestrs_schedule_claims SET SCHEMA claims")
+        .await
+        .expect("move the claims table");
+    assert_closed_then_granted(&database, &role, "claims").await;
 }
 
 /// Of two schemas on the role's search path, both closed to it and both holding

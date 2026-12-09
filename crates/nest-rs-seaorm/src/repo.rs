@@ -355,9 +355,12 @@ impl<E: EntityTrait> Repo<E> {
     /// alone (`WHERE deleted_at IS NULL`) is inferred too, and a tombstone is
     /// never returned.
     ///
-    /// A key column the row leaves unset, or its `before_save` unsets, is refused
-    /// before anything is sent ([`RepoError::Other`]), and the row holding the
-    /// key is read by what that hook returned, the values the insert sends. When
+    /// Refused as [`RepoError::Other`] before anything is sent: a key column the
+    /// row leaves unset, or its `before_save` unsets, and, on an entity declared
+    /// `soft_delete`, a non-null stamp before the hook or after it — the key is
+    /// met among live rows alone, so a tombstone written beside the live row
+    /// holding it would never be met. The row holding the key is read by what
+    /// that hook returned, the values the insert sends. When
     /// no live row holds the key after all — a
     /// tombstone a unique index counts holds it, or the row was deleted since
     /// — the insert is sent again inside a savepoint, so its own outcome
@@ -439,11 +442,11 @@ impl<E: EntityTrait> Repo<E> {
     }
 
     /// [`insert_unscoped`](Self::insert_unscoped), or — when a live row already
-    /// holds the row's values of the unique `key` — that row overwritten with
-    /// every column `active` sets but `key` and the primary key, in one
-    /// statement: `INSERT … ON CONFLICT (key) DO UPDATE SET … RETURNING`. The
-    /// row as it stands after the statement is returned, as an [`Upsertion`]
-    /// saying whether it was inserted or updated, which `after_save` is told too.
+    /// holds the row's values of the unique `key` — that row updated, in one
+    /// statement: `INSERT … ON CONFLICT (key) DO UPDATE SET … RETURNING`. The row
+    /// as it stands after the statement is returned: [`Upsertion::New`] when it was
+    /// inserted, [`Upsertion::Updated`] when it held the key, and `after_save` is
+    /// handed `true` or `false` to match.
     ///
     /// Bar: [`insert_unscoped`](Self::insert_unscoped)'s — principal-less system
     /// work — where the row is a projection keyed by a natural key that a
@@ -451,10 +454,22 @@ impl<E: EntityTrait> Repo<E> {
     /// normalized twice, a ledger line imported twice), so the second write
     /// must land on the first row instead of failing or duplicating it.
     ///
+    /// The `SET` list is read off `active` as its caller hands it, before a column
+    /// default or `before_save` fills it: every column it sets but the `key`
+    /// columns, the primary key, the soft-delete stamp and a `timestamps` entity's
+    /// `created_at`, which an insert alone writes; then a `timestamps` entity's
+    /// `updated_at`, always, at the instant its hook stamped. A listed column the
+    /// hook leaves unset is dropped, so no default or `NULL` overwrites a stored
+    /// value; with nothing else to set, a met row is returned as it stands.
+    /// `before_save(.., true)` runs once.
+    ///
     /// The key needs a unique index over exactly its columns (on an entity
-    /// declared `soft_delete`, one over its live rows is inferred too); a key
-    /// column the row leaves unset is refused before anything is sent. Column
-    /// defaults fill only the insert: a conflicting row keeps its primary key.
+    /// declared `soft_delete`, one over its live rows is inferred too), and the row
+    /// is refused before anything is sent as
+    /// [`insert_unscoped_or_existing`](Self::insert_unscoped_or_existing) refuses
+    /// it. The update never lands on a tombstone: where one holds the key, the
+    /// insert is sent again inside a savepoint and its own outcome stands, the row
+    /// or [`RepoError::UniqueViolation`].
     pub async fn upsert_unscoped<const N: usize>(
         active: E::ActiveModel,
         key: [E::Column; N],
@@ -584,6 +599,12 @@ impl<E: EntityTrait> Repo<E> {
     /// column no grant permits is [`RepoError::Forbidden`] naming it, before any hook
     /// runs or anything is sent, and a row whose grants do not permit each column is
     /// outside the scope.
+    ///
+    /// An `active` setting a `soft_delete` entity's stamp to a value is refused as
+    /// [`RepoError::Other`], naming its table and column, before the caller is
+    /// barred or narrowed, any hook runs or anything is sent: a delete is
+    /// [`soft_delete`](Self::soft_delete)'s, held to the `Delete` scope. A null stamp
+    /// passes, as a replacement carrying back what it read sets it.
     pub async fn update<A>(active: A) -> Result<E::Model, RepoError>
     where
         A: ActiveModelTrait<Entity = E> + ActiveModelBehavior + Send,
@@ -646,15 +667,22 @@ impl<E: EntityTrait> Repo<E> {
 
     /// Soft-delete a loaded row: stamp its `deleted_at` with `now()` in the request
     /// transaction, gated by `condition_for(Delete)` ANDed with the primary key.
-    /// Idempotent when the row is already tombstoned. Hard purge stays on
-    /// [`Self::delete`]. A caller no row could pass for gets [`RepoError::NotFound`]
-    /// before any hook runs, as [`update`](Self::update).
+    /// Hard purge stays on [`Self::delete`]. A caller no row could pass for gets
+    /// [`RepoError::NotFound`] before any hook runs, as [`update`](Self::update), and
+    /// a row outside the scope, or gone, gets it after.
     ///
     /// `E` is declared `#[expose(..., soft_delete)]`, whose `deleted_at` is the
-    /// column stamped; the statement sets that stamp and what the entity's
-    /// `before_save` sets, nothing of the row as loaded, so no column is written
-    /// under the `Delete` scope that an update would hold to `Update`'s. The row is
-    /// then hidden from every read but [`with_tombstones`](Self::with_tombstones).
+    /// column stamped. `before_save(.., false)` runs on the row as loaded, before the
+    /// stamp and without it; the statement sets what the hook set and the stamp,
+    /// nothing else of the row as loaded, so no column is written under the `Delete`
+    /// scope that an update would hold to `Update`'s. On an entity declared
+    /// `timestamps`, `updated_at` takes the stamp's instant, over the hook's.
+    /// `after_save(.., false)` then runs on the row stamped, which is
+    /// hidden from every read but [`with_tombstones`](Self::with_tombstones).
+    ///
+    /// On a row already a tombstone the call answers `Ok` and writes nothing — no
+    /// new stamp, no column the hook set — and `after_save` does not run;
+    /// `before_save` has run by then, as the statement is what tells a tombstone.
     ///
     /// ```
     /// # use nest_rs_seaorm::{Repo, RepoError};
@@ -791,9 +819,8 @@ fn absorbing_conflicts_on<E: EntityTrait>(
     E::insert(active).on_conflict(on_conflict)
 }
 
-/// The columns an upsert overwrites on a met key: those its caller set, read before
-/// a default or a hook fills the row, but the key, the primary key, the soft-delete
-/// stamp and a `timestamps` entity's `created_at`, which only an insert writes.
+/// The columns [`Repo::upsert_unscoped`] overwrites on a met key because its caller
+/// set them, `updated_at` aside.
 fn overwritten_by<E: EntityTrait>(active: &E::ActiveModel, key: &[E::Column]) -> Vec<E::Column> {
     let kept: Vec<E::Column> = key
         .iter()
@@ -896,9 +923,7 @@ where
         .filter(stamp.is_null()))
 }
 
-/// Refused when `active` sets a non-null soft-delete stamp: an update is held to the
-/// `Update` scope, and the stamp is [`Repo::soft_delete`]'s to write, under `Delete`'s.
-/// A null stamp passes, as a replacement carrying back what it read sets it.
+/// [`Repo::update`]'s refusal of a non-null soft-delete stamp.
 fn no_tombstone_set_by<A: ActiveModelTrait>(active: &A) -> Result<(), DbErr> {
     let Some(column) = tombstone_column::<A::Entity>() else {
         return Ok(());

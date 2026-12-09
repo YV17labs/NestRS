@@ -345,8 +345,11 @@ pub enum RepoError {
     /// Inside a transaction nothing it wrote stands, so another attempt may
     /// succeed.
     QueryCanceled(Diagnostics),
-    /// The server refused a value the row alone decides: a data exception
-    /// (SQLSTATE class `22`), a `NOT NULL` (`23502`) or a `CHECK` (`23514`).
+    /// The server refused a value: a data exception (SQLSTATE class `22`: a cast,
+    /// an overflow, a division by zero, on a read or a write), a `NOT NULL`
+    /// (`23502`) or a `CHECK` (`23514`). The rest of class `23` but the unique and
+    /// foreign keys, which another row's presence decides, stays
+    /// [`Other`](Self::Other). A `500`.
     Rejected(Diagnostics),
     /// Any other failure — a refusal no variant names, a connection lost, a
     /// value that would not bind — said by its kind: a `500`.

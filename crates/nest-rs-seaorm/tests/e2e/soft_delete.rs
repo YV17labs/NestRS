@@ -46,8 +46,9 @@ mod wreath {
     use nest_rs_seaorm::expose;
     use sea_orm::entity::prelude::*;
 
-    /// The `insert` flag each `after_save` was handed, in order.
-    pub(super) static SAVED: Mutex<Vec<bool>> = Mutex::new(Vec::new());
+    /// The `insert` flag each `after_save` was handed, and whether its row was
+    /// stamped, in order.
+    pub(super) static SAVED: Mutex<Vec<(bool, bool)>> = Mutex::new(Vec::new());
 
     #[expose(name = "Wreath", soft_delete)]
     #[derive(Clone, Debug, PartialEq, DeriveEntityModel)]
@@ -74,7 +75,7 @@ mod wreath {
             SAVED
                 .lock()
                 .expect("no test panicked holding it")
-                .push(insert);
+                .push((insert, model.deleted_at.is_some()));
             Ok(model)
         }
     }
@@ -389,8 +390,8 @@ async fn a_soft_delete_runs_after_save_only_when_it_stamps_and_writes_back_no_lo
 
     assert_eq!(
         *wreath::SAVED.lock().expect("no test panicked holding it"),
-        [false, false],
-        "after_save runs once per stamp, and never on a repeat",
+        [(false, true), (false, true)],
+        "after_save runs once per stamp, on the row stamped, and never on a repeat",
     );
     let tombstones = wreath::Entity::find()
         .filter(wreath::Column::Id.is_in(ids))

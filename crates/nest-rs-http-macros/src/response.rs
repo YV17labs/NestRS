@@ -480,3 +480,39 @@ fn headers_tokens(headers: &[(LitStr, LitStr)], response: &syn::Ident) -> TokenS
     });
     quote! { #(#writes)* }
 }
+
+#[cfg(test)]
+mod tests {
+    use syn::parse_quote;
+
+    use super::*;
+
+    /// `#[http_code]` takes a final status and nothing else: every `1xx` is
+    /// refused, the `101` an upgrade answers included, and the range holds at
+    /// both ends.
+    #[test]
+    fn http_code_takes_a_final_status_from_200_to_999() {
+        for (code, taken) in [
+            (100, false),
+            (101, false),
+            (103, false),
+            (199, false),
+            (200, true),
+            (204, true),
+            (999, true),
+            (1000, false),
+        ] {
+            let lit = LitInt::new(&code.to_string(), proc_macro2::Span::call_site());
+            let attr: Attribute = parse_quote!(#[http_code(#lit)]);
+            let read = http_code_value(&attr);
+            assert_eq!(read.is_ok(), taken, "{code}");
+            if let Err(refused) = read {
+                assert_eq!(
+                    refused.to_string(),
+                    "#[http_code] takes a final status code from 200 to 999, e.g. `#[http_code(201)]`",
+                    "{code}"
+                );
+            }
+        }
+    }
+}

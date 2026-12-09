@@ -1106,6 +1106,34 @@ async fn the_boot_tells_a_schema_of_the_apps_own_closed_to_the_role_from_a_missi
     assert_closed_then_granted(&database, &role, "\"Claims Kept\"").await;
 }
 
+/// Of two schemas on the role's search path, both closed to it and both holding
+/// a table of the lock's name, the boot names the one the path reaches first,
+/// where a claim lands once it is opened, whatever their names' order.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_boot_names_the_closed_schema_the_search_path_reaches_first() {
+    let database = EphemeralDatabase::create::<ClaimsMigrator>()
+        .await
+        .expect("a database holding the claims table");
+    let role = ConfinedRole::create(&database).await;
+    let db = database.connection();
+    role.granted(&db, &documented_grants()).await;
+    db.execute_unprepared("CREATE SCHEMA tenant")
+        .await
+        .expect("create the schema the path reaches first");
+    db.execute_unprepared("ALTER TABLE nestrs_schedule_claims SET SCHEMA tenant")
+        .await
+        .expect("move the claims table");
+    db.execute_unprepared("CREATE SCHEMA archive")
+        .await
+        .expect("create the schema the path reaches last");
+    db.execute_unprepared("CREATE TABLE archive.nestrs_schedule_claims (token text PRIMARY KEY)")
+        .await
+        .expect("a table of the lock's name the path reaches last");
+    role.granted(&db, "ALTER ROLE <role> SET search_path = tenant, archive")
+        .await;
+    assert_closed_then_granted(&database, &role, "tenant").await;
+}
+
 /// A table of the lock's name in a schema off the role's search path is no
 /// schema to grant: the boot names the migration, never that schema.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

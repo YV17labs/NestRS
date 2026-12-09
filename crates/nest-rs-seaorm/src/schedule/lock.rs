@@ -44,28 +44,28 @@ const GRANT: &str = "GRANT SELECT, INSERT, UPDATE, DELETE ON nestrs_schedule_cla
 
 /// The boot's proof, in one statement: whether the table exists, each of
 /// [`PRIVILEGES`] the connected role holds on it — `false` where it does not —
-/// and, where the table is not visible, the schema on the role's search path
-/// that holds it and withholds `USAGE`.
+/// and, where the table is not visible, the first schema the role's search path
+/// reaches that holds it and withholds `USAGE`: the one `to_regclass` resolves
+/// once it is opened.
 const PROOF: &str = r#"SELECT claims IS NOT NULL AS present,
     COALESCE(has_table_privilege(claims, 'SELECT'), false) AS may_select,
     COALESCE(has_table_privilege(claims, 'INSERT'), false) AS may_insert,
     COALESCE(has_table_privilege(claims, 'UPDATE'), false) AS may_update,
     COALESCE(has_table_privilege(claims, 'DELETE'), false) AS may_delete,
     (SELECT quote_ident(closed.nspname)
-       FROM pg_catalog.pg_namespace AS closed
+       FROM unnest(string_to_array(current_setting('search_path'), ','))
+            WITH ORDINALITY AS path(entry, nth)
+       JOIN pg_catalog.pg_namespace AS closed ON closed.nspname::text = CASE
+                WHEN btrim(path.entry) IN ('$user', '"$user"') THEN current_user::text
+                WHEN btrim(path.entry) LIKE '"%"'
+                    THEN replace(substr(btrim(path.entry), 2, length(btrim(path.entry)) - 2), '""', '"')
+                ELSE lower(btrim(path.entry))
+            END
        JOIN pg_catalog.pg_class AS hidden ON hidden.relnamespace = closed.oid
       WHERE hidden.relname = 'nestrs_schedule_claims'
         AND hidden.relkind IN ('r', 'p')
         AND NOT has_schema_privilege(closed.oid, 'USAGE')
-        AND closed.nspname::text IN (
-            SELECT CASE
-                WHEN btrim(entry) IN ('$user', '"$user"') THEN current_user::text
-                WHEN btrim(entry) LIKE '"%"'
-                    THEN replace(substr(btrim(entry), 2, length(btrim(entry)) - 2), '""', '"')
-                ELSE lower(btrim(entry))
-            END
-            FROM unnest(string_to_array(current_setting('search_path'), ',')) AS path(entry))
-      ORDER BY closed.nspname
+      ORDER BY path.nth
       LIMIT 1) AS closed_schema
     FROM (SELECT to_regclass('nestrs_schedule_claims')::oid AS claims) AS located"#;
 
@@ -75,8 +75,8 @@ pub(crate) enum ClaimsTableError {
     /// No migration created it where the role's search path reaches.
     #[error("the schedule's claims table `{}` is missing: {}", TABLE, REMEDY)]
     Missing,
-    /// A schema on the role's search path holds it and withholds `USAGE` from
-    /// the role.
+    /// The first schema on the role's search path holding it withholds `USAGE`
+    /// from the role.
     #[error(
         "the schedule's claims table `{}` is in the schema `{}`, which withholds `USAGE` \
          from the role {} names: run `GRANT USAGE ON SCHEMA {} TO <role>`",

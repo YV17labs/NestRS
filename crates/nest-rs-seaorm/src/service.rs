@@ -667,8 +667,10 @@ pub trait Deletable: CrudService {
         let id = line_id::<Self::Entity>(&model);
         match crate::soft_delete::tombstone_column::<Self::Entity>() {
             Some(col) => match Repo::<Self::Entity>::stamp_tombstone(model, col).await {
-                Ok(()) => {
-                    tracing::debug!(target: crate::target::ORM, entity, id, "row soft-deleted");
+                Ok(stamped) => {
+                    if stamped {
+                        tracing::debug!(target: crate::target::ORM, entity, id, "row soft-deleted");
+                    }
                     Ok(())
                 }
                 Err(RepoError::NotFound) => {

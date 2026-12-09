@@ -168,6 +168,30 @@ async fn a_soft_deleted_row_is_hidden_from_every_read_and_update_but_with_tombst
             Repo::<gravestone::Entity>::soft_delete(tombstone.clone())
                 .await
                 .expect("a second soft delete is idempotent");
+            GravestonesService
+                .delete(tombstone.clone())
+                .await
+                .expect("and so is the service's");
+            let again = Repo::<gravestone::Entity>::with_tombstones(Action::Read)
+                .filter(this(id))
+                .one()
+                .await
+                .unwrap()
+                .expect("the tombstone stands");
+            assert_eq!(
+                again.deleted_at, tombstone.deleted_at,
+                "the first stamp stands"
+            );
+            assert_eq!(
+                again.updated_at, tombstone.updated_at,
+                "a repeat writes nothing"
+            );
+            assert_eq!(
+                logs.find(nest_rs_seaorm::target::ORM, "row soft-deleted")
+                    .len(),
+                1,
+                "one delete, one line",
+            );
 
             let purged = Repo::<gravestone::Entity>::delete(tombstone).await.unwrap();
             assert_eq!(purged.rows_affected, 1, "the hard purge erases it");
@@ -179,6 +203,33 @@ async fn a_soft_deleted_row_is_hidden_from_every_read_and_update_but_with_tombst
                     .unwrap()
                     .is_none()
             );
+        })
+        .await;
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn a_soft_delete_outside_the_callers_delete_scope_is_not_found_and_stamps_nothing() {
+    let conn = crate::harness::connect().await;
+    let row = seed(&conn).await;
+    let mut b = AbilityBuilder::new();
+    b.can(Action::Read, gravestone::Entity);
+    b.can(Action::Delete, gravestone::Entity)
+        .when(|p| p.eq(gravestone::Column::Id, Uuid::now_v7()));
+    let ability = Arc::new(b.build().expect("valid test ability"));
+
+    with_request_executor(SeaOrmExecutor::Pool(conn.clone()).into(), async {
+        install_ability(ability, async {
+            assert!(matches!(
+                Repo::<gravestone::Entity>::soft_delete(row.clone()).await,
+                Err(RepoError::NotFound)
+            ));
+            let kept = Repo::<gravestone::Entity>::find_by_id(row.id)
+                .await
+                .unwrap()
+                .expect("the row is still live");
+            assert_eq!(kept.deleted_at, None);
         })
         .await;
     })

@@ -11,7 +11,7 @@ use sea_orm::{
     ActiveModelBehavior, ActiveModelTrait, ActiveValue, ColumnTrait, ConnectionTrait, DbBackend,
     DbErr, Delete, DeleteResult, EntityName, EntityTrait, FromQueryResult, IdenStatic, Insert,
     IntoActiveModel, Iterable, ModelTrait, PrimaryKeyToColumn, PrimaryKeyTrait, QueryFilter,
-    QueryTrait, Select, Update, UpdateMany, Value,
+    QueryTrait, Select, Update, UpdateMany, ValidatedUpdateOne, Value,
 };
 
 use crate::column_default::fill_column_defaults;
@@ -589,7 +589,7 @@ impl<E: EntityTrait> Repo<E> {
         A: ActiveModelTrait<Entity = E> + ActiveModelBehavior + Send,
         E::Model: IntoActiveModel<A>,
     {
-        Ok(Self::scoped_save(active, Action::Update).await?)
+        Ok(Self::scoped_save(active).await?)
     }
 
     /// The scope filter forces sea-orm's `Update::one`, which does not run
@@ -597,23 +597,17 @@ impl<E: EntityTrait> Repo<E> {
     /// moves. A caller no row could pass for (see [`barred_from_class`]) gets
     /// what a row outside its scope gets, before any hook runs; a job, which
     /// holds no ability, is unscoped.
-    async fn scoped_save<A>(active: A, action: Action) -> Result<E::Model, DbErr>
+    async fn scoped_save<A>(active: A) -> Result<E::Model, DbErr>
     where
         A: ActiveModelTrait<Entity = E> + ActiveModelBehavior + Send,
         E::Model: IntoActiveModel<A>,
     {
         let conn = Self::conn()?;
-        if action == Action::Update {
-            no_tombstone_set_by(&active)?;
-        }
-        if barred_from_class::<E>(action) {
+        no_tombstone_set_by(&active)?;
+        if barred_from_class::<E>(Action::Update) {
             return Err(DbErr::RecordNotUpdated);
         }
-        // A soft delete's stamp is the framework's, whatever a grant's `.fields` say.
-        let scope = match action {
-            Action::Update => write_scope(action, &active)?,
-            _ => scope_for::<E>(action),
-        };
+        let scope = write_scope(Action::Update, &active)?;
         let active = A::before_save(active, &conn, false).await?;
         contained_values(&active)?;
         let key = active.get_primary_key_value();
@@ -720,18 +714,52 @@ impl<E: EntityTrait> Repo<E> {
         E::ActiveModel: ActiveModelBehavior + Send,
         E::Model: IntoActiveModel<E::ActiveModel>,
     {
-        Self::stamp_tombstone(model, E::deleted_at_column()).await
+        Self::stamp_tombstone(model, E::deleted_at_column())
+            .await
+            .map(drop)
     }
 
     /// [`soft_delete`](Self::soft_delete) on the column `Deletable::delete` reads off
-    /// the registry, where no bound names the entity's declaration.
-    pub(crate) async fn stamp_tombstone(model: E::Model, stamp: E::Column) -> Result<(), RepoError>
+    /// the registry, where no bound names the entity's declaration. Answers whether it
+    /// stamped: `false` for a row already tombstoned, which it leaves as it stands.
+    pub(crate) async fn stamp_tombstone(
+        model: E::Model,
+        stamp: E::Column,
+    ) -> Result<bool, RepoError>
     where
         E::ActiveModel: ActiveModelBehavior + Send,
         E::Model: IntoActiveModel<E::ActiveModel>,
     {
-        Self::scoped_save(tombstoned::<E>(model, stamp)?, Action::Delete).await?;
-        Ok(())
+        let conn = Self::conn()?;
+        if barred_from_class::<E>(Action::Delete) {
+            return Err(RepoError::NotFound);
+        }
+        // A soft delete's stamp is the framework's, whatever a grant's `.fields` say.
+        let scope = scope_for::<E>(Action::Delete);
+        let row = pk_condition::<E>(&model);
+        let active = E::ActiveModel::before_save(model.into_active_model(), &conn, false).await?;
+        match tombstoning::<E>(active, stamp, scope.clone())?
+            .exec(&conn)
+            .await
+        {
+            Ok(model) => {
+                E::ActiveModel::after_save(model, &conn, false).await?;
+                Ok(true)
+            }
+            Err(DbErr::RecordNotUpdated) => {
+                let tombstone = E::find()
+                    .filter(row)
+                    .filter(scope)
+                    .filter(stamp.is_not_null())
+                    .one(&conn)
+                    .await?;
+                match tombstone {
+                    Some(_) => Ok(false),
+                    None => Err(RepoError::NotFound),
+                }
+            }
+            Err(err) => Err(err.into()),
+        }
     }
 }
 
@@ -842,15 +870,24 @@ fn live_row_of<E: EntityTrait>(active: &E::ActiveModel) -> Result<(), DbErr> {
     Ok(())
 }
 
-/// The row as loaded, no column set but `stamp`.
-fn tombstoned<E>(model: E::Model, stamp: E::Column) -> Result<E::ActiveModel, DbErr>
+/// A soft delete's statement: `stamp` set to now over whatever `active` held there,
+/// on the row `active` addresses, within `scope`, while it is live. A tombstone
+/// matches nothing and keeps its stamp.
+fn tombstoning<E>(
+    mut active: E::ActiveModel,
+    stamp: E::Column,
+    scope: Condition,
+) -> Result<ValidatedUpdateOne<E::ActiveModel>, DbErr>
 where
     E: EntityTrait,
-    E::Model: IntoActiveModel<E::ActiveModel>,
+    E::ActiveModel: ActiveModelTrait<Entity = E>,
 {
-    let mut active = model.into_active_model();
     active.try_set(stamp, Value::from(crate::now()))?;
-    Ok(active)
+    contained_values(&active)?;
+    Ok(Update::one(active)
+        .validate()?
+        .filter(scope)
+        .filter(stamp.is_null()))
 }
 
 /// Refused when `active` sets a non-null soft-delete stamp: an update is held to the
@@ -2521,7 +2558,7 @@ mod tests {
         assert!(
             !matches!(
                 deleted,
-                Ok(()) | Err(RepoError::NotFound | RepoError::Forbidden { .. })
+                Ok(_) | Err(RepoError::NotFound | RepoError::Forbidden { .. })
             ),
             "{deleted:?}"
         );
@@ -3149,18 +3186,28 @@ mod tests {
     }
 
     #[test]
-    fn a_soft_delete_sets_the_stamp_alone() {
-        let row = tombstone::Model {
+    fn a_soft_delete_sets_the_stamp_alone_on_a_live_row() {
+        let mut row = tombstone::Model {
             id: 7,
             deleted_at: None,
             note: Some("kept".to_owned()),
-        };
-        let active = tombstoned::<tombstone::Entity>(row, tombstone::Column::DeletedAt)
-            .expect("the stamp fits its column");
-        let set: Vec<tombstone::Column> = tombstone::Column::iter()
-            .filter(|column| matches!(active.get(*column), ActiveValue::Set(_)))
-            .collect();
-        assert_eq!(names(set), ["deleted_at"]);
+        }
+        .into_active_model();
+        // As a hook leaving the stamp null would.
+        row.deleted_at = Set(None);
+        let sql =
+            tombstoning::<tombstone::Entity>(row, tombstone::Column::DeletedAt, Condition::all())
+                .expect("the stamp fits its column")
+                .build(DatabaseBackend::Postgres)
+                .to_string();
+        let (set, held) = sql.split_once(" WHERE ").expect("a held statement");
+        assert!(
+            set.starts_with(r#"UPDATE "tombstones" SET "deleted_at" = '"#),
+            "the stamp is an instant: {set}"
+        );
+        assert!(!set.contains("note"), "{set}");
+        assert!(held.contains(r#""tombstones"."id" = 7"#), "{held}");
+        assert!(held.contains(LIVE), "{held}");
     }
 
     #[tokio::test]

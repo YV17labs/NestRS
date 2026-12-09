@@ -245,10 +245,10 @@ impl SeaOrmOccurrenceLock {
                 "Disconnected".to_owned(),
             ))));
         };
-        let given_up = tokio::time::Instant::now() + self.answer_within;
+        let asked_at = tokio::time::Instant::now();
         let asked = bound(sqlx::query(sql));
         let pool = self.db.get_postgres_connection_pool();
-        let connection = match tokio::time::timeout_at(given_up, pool.acquire())
+        let connection = match tokio::time::timeout(self.answer_within, pool.acquire())
             .await
             .ok()?
         {
@@ -266,7 +266,8 @@ impl SeaOrmOccurrenceLock {
                 .await
                 .map_err(|err| DbErr::Query(RuntimeErr::SqlxError(Arc::new(err))))
         });
-        let answer = tokio::time::timeout_at(given_up, sent).await.ok();
+        let left = self.answer_within.saturating_sub(asked_at.elapsed());
+        let answer = tokio::time::timeout(left, sent).await.ok();
         lent.answered = answer.is_some();
         answer.map(|answer| answer.map(|row| row.map(QueryResult::from)))
     }
@@ -431,6 +432,28 @@ mod tests {
             ))
             .await
             .expect_err("a connection holding no pool claims nothing");
+    }
+
+    /// A wait the clock cannot add is handed to the timer whole: the claim
+    /// reaches the pool and fails as the pool does, where adding it to an
+    /// instant would unwind.
+    #[tokio::test]
+    async fn a_wait_the_clock_cannot_add_still_reaches_the_pool() {
+        let db = pool(Duration::from_millis(50), None).await;
+        let lock = SeaOrmOccurrenceLock {
+            answer_within: Duration::MAX,
+            ..SeaOrmOccurrenceLock::new(db)
+        };
+        let refused = lock
+            .claim(&Occurrence::new(
+                "probe:EndlessWait:sweep:1000",
+                Duration::from_secs(90),
+                "run-a",
+            ))
+            .await
+            .expect_err("nothing listens for the pool to connect to");
+        let printed = nest_rs_testing::printed(&refused);
+        assert!(!printed.contains("did not answer within"), "{printed}");
     }
 
     /// A hold is sent as whole milliseconds, never none and never past what

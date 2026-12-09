@@ -870,9 +870,10 @@ fn live_row_of<E: EntityTrait>(active: &E::ActiveModel) -> Result<(), DbErr> {
     Ok(())
 }
 
-/// A soft delete's statement: `stamp` set to now over whatever `active` held there,
-/// on the row `active` addresses, within `scope`, while it is live. A tombstone
-/// matches nothing and keeps its stamp.
+/// A soft delete's statement: `stamp` set to now over whatever `active` held there, and
+/// a `timestamps` entity's `updated_at` to that same instant, on the row `active`
+/// addresses, within `scope`, while it is live. A tombstone matches nothing and keeps
+/// its stamp.
 fn tombstoning<E>(
     mut active: E::ActiveModel,
     stamp: E::Column,
@@ -882,7 +883,12 @@ where
     E: EntityTrait,
     E::ActiveModel: ActiveModelTrait<Entity = E>,
 {
-    active.try_set(stamp, Value::from(crate::now()))?;
+    // One instant per save: `timestamps`' `updated_at` takes the stamp's, over the hook's.
+    let now = Value::from(crate::now());
+    if let Some(updated_at) = crate::timestamps::updated_at_column::<E>() {
+        active.try_set(updated_at, now.clone())?;
+    }
+    active.try_set(stamp, now)?;
     contained_values(&active)?;
     Ok(Update::one(active)
         .validate()?
@@ -3183,6 +3189,79 @@ mod tests {
 
     fn names<C: IdenStatic>(columns: Vec<C>) -> Vec<&'static str> {
         columns.iter().map(IdenStatic::as_str).collect()
+    }
+
+    mod interred {
+        use sea_orm::entity::prelude::*;
+
+        #[derive(Clone, Debug, PartialEq, DeriveEntityModel)]
+        #[sea_orm(table_name = "interred")]
+        pub(super) struct Model {
+            #[sea_orm(primary_key)]
+            pub id: i32,
+            pub name: String,
+            pub created_at: DateTimeWithTimeZone,
+            pub updated_at: DateTimeWithTimeZone,
+            pub deleted_at: Option<DateTimeWithTimeZone>,
+        }
+
+        #[derive(Copy, Clone, Debug, EnumIter, DeriveRelation)]
+        pub(super) enum Relation {}
+
+        impl ActiveModelBehavior for ActiveModel {}
+    }
+
+    // The registration `#[expose(soft_delete, timestamps)]` submits for its stamps.
+    inventory::submit! {
+        crate::timestamps::TimestampsRegistration {
+            entity: || std::any::TypeId::of::<interred::Entity>(),
+            created_at: || sea_orm::IdenStatic::as_str(&interred::Column::CreatedAt),
+            updated_at: || Some(sea_orm::IdenStatic::as_str(&interred::Column::UpdatedAt)),
+        }
+    }
+
+    #[test]
+    fn a_soft_delete_writes_one_instant_in_updated_at_and_the_stamp() {
+        let loaded = crate::now() - chrono::TimeDelta::days(30);
+        let mut row = interred::Model {
+            id: 7,
+            name: "kept".to_owned(),
+            created_at: loaded,
+            updated_at: loaded,
+            deleted_at: None,
+        }
+        .into_active_model();
+        // As the hook `timestamps` writes would, at an instant of its own.
+        let hooked = crate::now() - chrono::TimeDelta::days(1);
+        row.updated_at = Set(hooked);
+        let statement =
+            tombstoning::<interred::Entity>(row, interred::Column::DeletedAt, Condition::all())
+                .expect("both stamps fit their columns")
+                .build(DatabaseBackend::Postgres);
+        let (set, _) = statement
+            .sql
+            .split_once(" WHERE ")
+            .expect("a held statement");
+        assert!(
+            set.contains(r#""updated_at" = "#)
+                && set.contains(r#""deleted_at" = "#)
+                && !set.contains("created_at")
+                && !set.contains("name"),
+            "{set}"
+        );
+        let instants: Vec<&Value> = statement
+            .values
+            .iter()
+            .flat_map(|values| &values.0)
+            .filter(|value| matches!(value, Value::ChronoDateTimeWithTimeZone(Some(_))))
+            .collect();
+        assert_eq!(instants.len(), 2, "{statement}");
+        assert_eq!(instants[0], instants[1], "one instant per save");
+        assert_ne!(
+            *instants[0],
+            Value::from(hooked),
+            "the stamp's instant, over the hook's"
+        );
     }
 
     #[test]

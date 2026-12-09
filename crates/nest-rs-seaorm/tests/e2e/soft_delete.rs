@@ -140,6 +140,11 @@ async fn a_soft_deleted_row_is_hidden_from_every_read_and_update_but_with_tombst
                 .unwrap()
                 .expect("the escape reads the tombstone");
             assert!(tombstone.deleted_at.is_some(), "stamped, not erased");
+            assert_eq!(
+                tombstone.deleted_at,
+                Some(tombstone.updated_at),
+                "one instant per save",
+            );
 
             let mut renamed = tombstone.clone().into_active_model();
             renamed.name = Set("revived".to_owned());

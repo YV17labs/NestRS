@@ -182,10 +182,11 @@ fn header_value(value: &str) -> Option<HeaderValue> {
     HeaderValue::from_str(value).ok()
 }
 
-/// Whether SigV4 signs `value` as it signs no other sending. Its canonical
-/// form trims a value, makes each run of spaces one and joins the lines a
-/// header is sent in with commas: a value holding neither a space nor a
-/// comma is the only one signed as it is.
+/// Whether `value` is the only field value of visible ASCII that SigV4 signs
+/// as it signs `value`: its canonical form trims a value, makes each run of
+/// whitespace one space and joins a header's lines with commas. A verifier
+/// folding whitespace outside ASCII also admits `value` padded with it, an
+/// object `head` and a download refuse ([`UNREAD`](crate::error::UNREAD)).
 fn signed_as_itself(value: &str) -> bool {
     !value.contains([' ', ','])
 }
@@ -483,16 +484,54 @@ mod tests {
         );
     }
 
-    /// What SigV4 signs for the lines one header is sent in, at the widest a
-    /// verifier reads it (AWS, *Create a canonical request*; object_store's
-    /// `canonicalize_headers`): each line trimmed, each run of whitespace one
-    /// space, the lines joined by commas.
-    fn signed_for(lines: &[&str]) -> String {
+    /// What SigV4 signs for the lines one header is sent in (AWS, *Create a
+    /// canonical request*): each line trimmed, each run of whitespace one space,
+    /// the lines joined by commas, `whitespace` being what the verifier folds.
+    fn signed_for(lines: &[&str], whitespace: fn(char) -> bool) -> String {
         lines
             .iter()
-            .map(|line| line.split_whitespace().collect::<Vec<_>>().join(" "))
+            .map(|line| {
+                line.split(whitespace)
+                    .filter(|word| !word.is_empty())
+                    .collect::<Vec<_>>()
+                    .join(" ")
+            })
             .collect::<Vec<_>>()
             .join(",")
+    }
+
+    /// A space or a tab: what a field value leaves out around it (RFC 9110
+    /// §5.5), and the least a verifier folds.
+    fn is_field_space(letter: char) -> bool {
+        matches!(letter, ' ' | '\t')
+    }
+
+    /// Every sending of one or two lines among `lines`, under what a verifier
+    /// folding `whitespace` signs for it.
+    fn sendings(lines: &[String], whitespace: fn(char) -> bool) -> HashMap<String, Vec<Vec<&str>>> {
+        let mut sendings: HashMap<String, Vec<Vec<&str>>> = HashMap::new();
+        for first in lines {
+            sendings
+                .entry(signed_for(&[first], whitespace))
+                .or_default()
+                .push(vec![first]);
+            for second in lines {
+                sendings
+                    .entry(signed_for(&[first, second], whitespace))
+                    .or_default()
+                    .push(vec![first, second]);
+            }
+        }
+        sendings
+    }
+
+    /// What a client reads of `line` as text: its field value, when a header
+    /// carries it as visible ASCII.
+    fn read(line: &str) -> Option<&str> {
+        let value = line.trim_matches(is_field_space);
+        HeaderValue::from_bytes(value.as_bytes())
+            .is_ok_and(|kept| kept.to_str().is_ok())
+            .then_some(value)
     }
 
     /// Every string of `length` characters among `alphabet`.
@@ -512,49 +551,47 @@ mod tests {
     }
 
     #[test]
-    fn a_presigned_put_signs_a_value_exactly_when_no_other_sending_is_signed_as_it() {
-        let alphabet = ['a', ' ', '\t', '\u{a0}', ','];
+    fn a_presigned_put_signs_a_value_exactly_when_no_other_field_value_is_signed_as_it() {
+        let alphabet = ['a', ' ', '\t', ','];
         let lines: Vec<String> = (0..=3)
             .flat_map(|length| spelled(&alphabet, length))
             .collect();
-        let mut sendings: HashMap<String, Vec<Vec<&str>>> = HashMap::new();
-        for first in &lines {
-            sendings
-                .entry(signed_for(&[first]))
-                .or_default()
-                .push(vec![first]);
-            for second in &lines {
-                sendings
-                    .entry(signed_for(&[first, second]))
-                    .or_default()
-                    .push(vec![first, second]);
+        let sendings = sendings(&lines, is_field_space);
+        for value in lines.iter().filter(|value| header_value(value).is_some()) {
+            let alike = &sendings[&signed_for(&[value], is_field_space)];
+            let only = alike.iter().all(|sending| {
+                matches!(sending[..], [line] if line.trim_matches(is_field_space) == value.as_str())
+            });
+            for put in [
+                Put::new(value.as_str()),
+                Put::new("text/csv").with_user_metadata([("k", value.as_str())]),
+            ] {
+                assert_eq!(put.signed_headers().is_ok(), only, "{value:?}");
             }
         }
+    }
+
+    #[test]
+    fn a_verifier_folding_every_unicode_whitespace_admits_a_signed_value_or_one_no_client_reads() {
+        let alphabet = ['a', ' ', '\t', '\u{b}', '\u{a0}', ','];
+        let lines: Vec<String> = (0..=3)
+            .flat_map(|length| spelled(&alphabet, length))
+            .collect();
+        let sendings = sendings(&lines, char::is_whitespace);
         for value in lines.iter().filter(|value| header_value(value).is_some()) {
-            let alike = &sendings[&signed_for(&[value])];
-            let bound = alike
-                .iter()
-                .all(|sending| matches!(sending[..], [line] if line.trim() == value.as_str()));
+            let alike = &sendings[&signed_for(&[value], char::is_whitespace)];
+            let bound = alike.iter().all(|sending| {
+                matches!(sending[..], [line] if read(line).is_none_or(|read| read == value.as_str()))
+            });
             for put in [
                 Put::new(value.as_str()),
                 Put::new("text/csv").with_user_metadata([("k", value.as_str())]),
             ] {
                 assert_eq!(put.signed_headers().is_ok(), bound, "{value:?}");
             }
-            if !bound {
-                continue;
-            }
-            for sending in alike {
-                // A field value leaves out the spaces and tabs around it (RFC 9110 §5.5).
-                let received = sending[0].trim_matches([' ', '\t']);
-                let unread = HeaderValue::from_bytes(received.as_bytes())
-                    .is_ok_and(|kept| kept.to_str().is_err());
-                assert!(
-                    received == value.as_str() || unread,
-                    "{value:?} sent as {sending:?}"
-                );
-            }
         }
+        assert!(sendings[&signed_for(&["a"], char::is_whitespace)].contains(&vec!["\u{a0}a"]));
+        assert_eq!(read("\u{a0}a"), None);
     }
 
     /// Comparing every pair of 100 000 names takes minutes; one pass, well under a second.

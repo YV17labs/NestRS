@@ -1812,6 +1812,10 @@ mod tests {
     /// `café`, its UTF-8 bytes.
     const CAFE: &[u8] = "caf\u{e9}".as_bytes();
 
+    /// A type padded with a no-break space, as a verifier folding Unicode
+    /// whitespace admits it for one signed bare.
+    const PADDED: &[u8] = "\u{a0}text/csv".as_bytes();
+
     /// A bucket's listing holding `k` alone, as S3 answers it.
     const ONE_OBJECT_PAGE: &str = "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\
         <ListBucketResult xmlns=\"http://s3.amazonaws.com/doc/2006-03-01/\">\
@@ -1860,29 +1864,35 @@ mod tests {
             ("x-amz-meta-zzqx", "user metadata"),
             ("content-type", "Content-Type"),
         ] {
-            let storage = Storage::dialing(
-                s3_at("https://s3.test", Surface::Closed),
-                AnsweringRaw(name, CAFE),
-            );
-            let head = storage.head("k").await;
-            let Err(head @ StorageError::Head { .. }) = head else {
-                panic!("{name}: head is not refused: {head:?}");
-            };
-            let Err(bytes @ StorageError::Get { .. }) = storage.get_bytes("k").await else {
-                panic!("{name}: get_bytes is not refused");
-            };
-            let Err(stream @ StorageError::Get { .. }) = storage.get_stream("k").await else {
-                panic!("{name}: get_stream is not refused");
-            };
-            for failed in [head, bytes, stream] {
-                let chain = nest_rs_core::error_message(&failed);
-                assert!(
-                    chain.ends_with(&format!("S3: the object's {what} {}", crate::error::UNREAD)),
-                    "{name}: {chain}"
+            for raw in [CAFE, PADDED] {
+                let storage = Storage::dialing(
+                    s3_at("https://s3.test", Surface::Closed),
+                    AnsweringRaw(name, raw),
                 );
-                let printed = nest_rs_testing::printed(&failed);
-                assert!(!printed.contains(MARK), "{name}: {printed}");
-                assert!(!printed.contains("caf"), "{name}: {printed}");
+                let head = storage.head("k").await;
+                let Err(head @ StorageError::Head { .. }) = head else {
+                    panic!("{name}: head is not refused: {head:?}");
+                };
+                let Err(bytes @ StorageError::Get { .. }) = storage.get_bytes("k").await else {
+                    panic!("{name}: get_bytes is not refused");
+                };
+                let Err(stream @ StorageError::Get { .. }) = storage.get_stream("k").await else {
+                    panic!("{name}: get_stream is not refused");
+                };
+                for failed in [head, bytes, stream] {
+                    let chain = nest_rs_core::error_message(&failed);
+                    assert!(
+                        chain.ends_with(&format!(
+                            "S3: the object's {what} {}",
+                            crate::error::UNREAD
+                        )),
+                        "{name}: {chain}"
+                    );
+                    let printed = nest_rs_testing::printed(&failed);
+                    assert!(!printed.contains(MARK), "{name}: {printed}");
+                    assert!(!printed.contains("caf"), "{name}: {printed}");
+                    assert!(!printed.contains("csv"), "{name}: {printed}");
+                }
             }
         }
     }

@@ -1612,6 +1612,39 @@ mod tests {
     }
 
     #[tokio::test(start_paused = true)]
+    async fn a_call_waiting_behind_a_dropped_fetch_runs_its_own_within_what_is_left_of_its_bound() {
+        let within = Duration::from_secs(1);
+        let asked = Arc::new(AtomicUsize::new(0));
+        let chain = Chain::over(
+            Signing::EcsTask,
+            Arc::new(Failing {
+                asked: Arc::clone(&asked),
+                after: None,
+            }),
+            within,
+        );
+        let mut holding = chain.get_credential();
+        assert!(
+            futures_util::FutureExt::now_or_never(&mut holding).is_none(),
+            "the first fetch is under way"
+        );
+        let began = tokio::time::Instant::now();
+        let mut waiting = chain.get_credential();
+        assert!(
+            futures_util::FutureExt::now_or_never(&mut waiting).is_none(),
+            "queued behind it"
+        );
+        tokio::time::sleep(within / 2).await;
+        drop(holding);
+        let failed = waiting.await.expect_err("no credentials");
+        assert_eq!(began.elapsed(), within);
+        assert_eq!(asked.load(Ordering::SeqCst), 2, "it ran a fetch of its own");
+        let fetch = fetch_of(&failed);
+        assert_eq!(fetch.cut, Some(within));
+        assert_eq!(fetch.met, None);
+    }
+
+    #[tokio::test(start_paused = true)]
     async fn a_failed_fetch_is_the_failure_of_each_call_waiting_on_it_and_of_none_after() {
         let within = Duration::from_secs(1);
         for (after, met, cut, ended) in [

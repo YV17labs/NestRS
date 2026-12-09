@@ -924,9 +924,15 @@ mod tests {
              on {shouted}/cli/\n\
              its path on {shouted}, not on {shouted}.\n\
              [the site](//{host}).\n\
-             [hackathon]({site}post.example/), //{host}.example/cli/ and docs.{host}/cli/\n"
+             [hackathon]({site}post.example/), //{host}.example/cli/ and docs.{host}/cli/\n\
+             [docs](//u@{host}:443/)\n\
+             mail u@{host}, port {host}:443.\n\
+             on {host}:443/cli/\n"
         );
-        assert_eq!(lines_linking_the_site(&control), [2, 3, 4, 6, 7, 8, 10]);
+        assert_eq!(
+            lines_linking_the_site(&control),
+            [2, 3, 4, 6, 7, 8, 10, 12, 14]
+        );
 
         let scanned = sources();
         let linked: Vec<String> = scanned

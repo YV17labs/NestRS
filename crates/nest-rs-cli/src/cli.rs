@@ -534,7 +534,7 @@ mod tests {
         let line = concat!("/", env!("CARGO_PKG_VERSION_MAJOR"), ".x/");
         // Finding nothing reads exactly like finding nothing wrong.
         let control = format!(
-            "Home: {site}\nSee {site}.\n{host}/cli/\nDocs: {site}{line}cli/\nits path on {host} (e.g. `x`)\nDocs: {shouted_site}{line}cli/\n{shouted}/api/\n[x](//{host})\n//{host}{line}cli/\nhttps://docs.{host}/cli/\n{site}post.example/\n[up]({site}{line}../cli/)\n{site}{line}%2e%2e/cli/\n{site}{line}cli\n({site}{line}cli/).\n{site}{line}cli/diagnostics/#docs,\n"
+            "Home: {site}\nSee {site}.\n{host}/cli/\nDocs: {site}{line}cli/\nits path on {host} (e.g. `x`)\nDocs: {shouted_site}{line}cli/\n{shouted}/api/\n[x](//{host})\n//{host}{line}cli/\nhttps://docs.{host}/cli/\n{site}post.example/\n[up]({site}{line}../cli/)\n{site}{line}%2e%2e/cli/\n{site}{line}cli\n({site}{line}cli/).\n{site}{line}cli/diagnostics/#docs,\n[docs](https://u@{host}:443/)\n{host}:443{line}cli/\n//u@{host}{line}cli/\nmail u@{host}, port {host}:443\n"
         );
         assert_eq!(
             links_off_the_line(&control),
@@ -547,6 +547,8 @@ mod tests {
                 format!("{line}../cli/)"),
                 format!("{line}%2e%2e/cli/"),
                 format!("{line}cli"),
+                ":443/)".to_owned(),
+                format!(":443{line}cli/"),
             ]
         );
 

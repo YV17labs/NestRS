@@ -180,12 +180,45 @@ fn extends_a_host(mut nearest: impl Iterator<Item = char>) -> bool {
     }
 }
 
+/// Whether `c` ends a link written in text: ASCII whitespace, `"`, `<` or `>`
+/// (RFC 3986 appendix C). U+00A0 is none of them and ends no link.
+#[cfg(test)]
+fn ends_a_link(c: char) -> bool {
+    c.is_ascii_whitespace() || matches!(c, '"' | '<' | '>')
+}
+
+/// Whether `before`, the text up to a host, ends on what opens that host's
+/// authority: `//`, or `//`, a userinfo and its `@` (RFC 3986 section 3.2.1).
+/// A userinfo is read as a browser reads one, to the last `@` before the host.
+#[cfg(test)]
+fn opens_an_authority(before: &str) -> bool {
+    let opening = before.strip_suffix('@').map_or(before, |userinfo| {
+        userinfo.trim_end_matches(|c: char| !matches!(c, '/' | '?' | '#') && !ends_a_link(c))
+    });
+    opening.ends_with("//")
+}
+
+/// Whether a URL goes on after a host that `after` follows, past the root's
+/// `.` (RFC 3986 section 3.2.2) and a port (section 3.2.3).
+#[cfg(test)]
+fn goes_on(after: &str) -> bool {
+    let after = after.strip_prefix('.').unwrap_or(after);
+    let after = after.strip_prefix(':').map_or(after, |port| {
+        port.trim_start_matches(|c: char| c.is_ascii_digit())
+    });
+    let mut next = after.chars();
+    match next.next() {
+        Some('/') => true,
+        Some('?' | '#') => next.next().is_some_and(|c| c.is_ascii_alphanumeric()),
+        _ => false,
+    }
+}
+
 /// What follows the site's host at each link to the site `text` writes, each
 /// to the end of `text`. The host is read only where it stands whole, never
 /// inside a longer host's name ([`extends_a_host`], RFC 3986 section 3.2.2).
-/// It is a link where `//` leads it, a scheme before it or none (RFC 3986
-/// sections 3.2 and 4.2), or a URL goes on after it (a `/`, or a `?` or `#`
-/// and what it introduces, section 3), and the site's name anywhere else, as a
+/// It is a link where `//` opens its authority ([`opens_an_authority`]) or a
+/// URL goes on after it ([`goes_on`]), and the site's name anywhere else, as a
 /// sentence writes it (`.claude/decisions/docs-line-per-branch.md`,
 /// 2026-12-08).
 #[cfg(test)]
@@ -197,15 +230,7 @@ pub(crate) fn site_links(text: &str) -> Vec<&str> {
             if extends_a_host(text[..at].chars().rev()) || extends_a_host(rest.chars()) {
                 return None;
             }
-            let mut after = rest.chars();
-            let goes_on = match after.next() {
-                Some('/') => true,
-                Some('?' | '#') => after
-                    .next()
-                    .is_some_and(|next| next.is_ascii_alphanumeric()),
-                _ => false,
-            };
-            (text[..at].ends_with("//") || goes_on).then_some(rest)
+            (opens_an_authority(&text[..at]) || goes_on(rest)).then_some(rest)
         })
         .collect()
 }
@@ -217,18 +242,14 @@ pub(crate) fn on_line(rest: &str) -> bool {
     on_line_of(env!("CARGO_PKG_VERSION_MAJOR"), rest)
 }
 
-/// [`on_line`], for the major `major`. The link ends at the first ASCII
-/// whitespace, `"`, `<` or `>` (RFC 3986 appendix C), and reads, in order and
-/// with nothing else: `/<major>.x/`; segments [`is_route_segment`] accepts,
-/// each closed by `/`; at most one `#` and a fragment of lowercase ASCII
-/// letters, digits, `-` and `_`; any run of `)`, `]`, `'`, a backtick and `*`;
-/// at most one of `. , ; : ! ?`, the sentence's.
+/// [`on_line`], for the major `major`. The link ends where [`ends_a_link`]
+/// says, and reads, in order and with nothing else: `/<major>.x/`; segments
+/// [`is_route_segment`] accepts, each closed by `/`; at most one `#` and a
+/// fragment of lowercase ASCII letters, digits, `-` and `_`; any run of `)`,
+/// `]`, `'`, a backtick and `*`; at most one of `. , ; : ! ?`, the sentence's.
 #[cfg(test)]
 fn on_line_of(major: &str, rest: &str) -> bool {
-    let written = rest
-        .split(|c: char| c.is_ascii_whitespace() || matches!(c, '"' | '<' | '>'))
-        .next()
-        .unwrap_or_default();
+    let written = rest.split(ends_a_link).next().unwrap_or_default();
     let Some(route) = written
         .strip_prefix('/')
         .and_then(|rest| rest.strip_prefix(major))
@@ -535,6 +556,9 @@ mod tests {
                 ("//nestrs.dev/cli/", None),
                 ("//NestRS.dev/cli/", None),
                 ("//nestrs.dev", None),
+                ("https://u@nestrs.dev/cli/", None),
+                ("https://nestrs.dev:443/cli/", None),
+                ("https://nestrs.dev./cli/", None),
             ] {
                 assert_eq!(on_site_of(homepage, link), rest, "{homepage} {link}");
             }
@@ -628,6 +652,51 @@ mod tests {
             (format!("{site}_x/"), "_x/"),
         ] {
             assert_eq!(site_links(&text), [rest], "{text}");
+        }
+    }
+
+    #[test]
+    fn a_link_is_read_by_its_whole_authority() {
+        let (_, host) = site_and_host(env!("CARGO_PKG_HOMEPAGE"));
+        let shouted = host.to_ascii_uppercase();
+        for (text, rest) in [
+            (format!("[docs](https://u@{host}:443/)"), ":443/)"),
+            (format!("//u@{host}./cli/"), "./cli/"),
+            (format!("//u@{host}?_x=1"), "?_x=1"),
+            (format!("[mail](//u@{host})"), ")"),
+            (format!("//@{host}"), ""),
+            (format!("//a:b@c@{host}."), "."),
+            (format!("//x\u{a0}y@{host}"), ""),
+            (format!("//U@{shouted}:443"), ":443"),
+            (format!("{host}:443/cli/"), ":443/cli/"),
+            (format!("{host}./cli/"), "./cli/"),
+            (format!("{host}.:443/cli/"), ".:443/cli/"),
+            (format!("{host}:/cli/"), ":/cli/"),
+            (format!("{host}:443#cli"), ":443#cli"),
+            (format!("{host}.?q"), ".?q"),
+            (format!("mail u@{host}/cli/"), "/cli/"),
+        ] {
+            assert_eq!(site_links(&text), [rest], "{text}");
+        }
+        for text in [
+            format!("mail u@{host}, then"),
+            format!("mail u@{host}"),
+            format!("on {host}:443, the port"),
+            format!("{host}:443"),
+            format!("{host}: /cli/"),
+            format!("{host}. /cli/"),
+            format!("{host}.:"),
+            format!("{host}:x/cli/"),
+            format!("{host}:443?"),
+            format!("a/b@{host}."),
+            format!("// see u@{host}."),
+            format!("/@{host}"),
+        ] {
+            assert!(site_links(&text).is_empty(), "{text}");
+        }
+        for stop in ['/', '?', '#', '"', '<', '>', '\t'] {
+            let text = format!("//x{stop}y@{host}");
+            assert!(site_links(&text).is_empty(), "{text}");
         }
     }
 

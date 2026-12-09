@@ -35,7 +35,7 @@ fn assert_reference_resolves_where_the_reader_is(stdout: &str) {
         .unwrap_or_else(|| panic!("`g feature` prints a Reference line: {stdout}"));
     let url = format!(
         "{}/tree/v{}/demo/crates/features/src/users",
-        env!("CARGO_PKG_REPOSITORY"),
+        env!("CARGO_PKG_REPOSITORY").trim_end_matches('/'),
         env!("CARGO_PKG_VERSION")
     );
     assert_eq!(

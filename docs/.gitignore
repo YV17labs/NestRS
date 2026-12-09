@@ -3,6 +3,9 @@ node_modules/
 dist/
 .astro/
 
+# The site docs/src/build.test.mjs builds to be refused: removed as each test ends, replaced by the next run after a killed one
+.build-test/
+
 # Build output
 .output/
 

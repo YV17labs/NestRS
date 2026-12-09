@@ -2,7 +2,7 @@
 
 Model Context Protocol server support for NestRS — wraps the rmcp SDK behind the DI container and mounts it on the HTTP transport.
 
-Part of [NestRS](https://nestrs.dev) — every framework crate ships at the same version in lockstep, under one [semver policy](https://nestrs.dev/7.x/semver/).
+Part of [NestRS](https://nestrs.dev/7.x/) — every framework crate ships at the same version in lockstep, under one [semver policy](https://nestrs.dev/7.x/semver/).
 
 ```sh
 cargo add nest-rs --features mcp

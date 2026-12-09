@@ -785,6 +785,12 @@ project's `AGENTS.md` sends a coding agent there.
   exists, and still take none
   ([Limits](https://nestrs.dev/main/http/cors/#limits)).
 
+- **The lockfiles resolve serde_json 1.0.157, past RUSTSEC-2026-0649,
+  RUSTSEC-2026-0650 and RUSTSEC-2026-0659.** RUSTSEC-2026-0650 was reached:
+  every edge parses a request into a `serde_json::Value` before typing it; the
+  other two sit on paths nestrs does not call. An app runs
+  `cargo update -p serde_json`, its own lockfile deciding the version it builds.
+
 - **Under the `reqwest` feature, beneath a failure of a reqwest client's
   middlewares, every reader of an error's chain answers a resilience policy's
   refusal alone.** Core's chain search, which every edge, the queue and

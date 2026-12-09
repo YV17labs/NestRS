@@ -171,6 +171,11 @@ async fn a_presigned_put_lands_only_with_the_type_it_signed() {
         "and so is no type at all: {}",
         untyped.text().await.unwrap_or_default()
     );
+    let doubled = answered(sent(&http, &put).header("content-type", "text/html")).await;
+    assert!(
+        doubled.0.is_client_error(),
+        "and so is the signed type followed by a second line: {doubled:?}"
+    );
     assert!(
         s.head(&key).await.expect("head").is_none(),
         "nothing landed under the key"
@@ -326,6 +331,11 @@ async fn a_presigned_put_lands_only_with_the_user_metadata_it_signed() {
         reqwest::StatusCode::FORBIDDEN,
         "and so is no metadata at all: {}",
         bare.text().await.unwrap_or_default()
+    );
+    let doubled = answered(sent(&http, &put).header("x-amz-meta-environment", "production")).await;
+    assert!(
+        doubled.0.is_client_error(),
+        "and so is the signed value followed by a second line: {doubled:?}"
     );
     assert!(
         s.head(&key).await.expect("head").is_none(),

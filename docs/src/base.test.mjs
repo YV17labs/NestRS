@@ -9,6 +9,7 @@ import {
   attributeOf,
   elementsOf,
   linksUnderBase,
+  moveUrls,
   pagesIn,
   paginationUnder,
   pathUnder,
@@ -16,6 +17,7 @@ import {
   refreshes,
   rehypeBase,
   straysOf,
+  urlsOf,
   withBase,
   writtenIn,
 } from './base.mjs';
@@ -96,6 +98,51 @@ test('rehypeBase puts every internal link of a page under the base', () => {
   const [home, crates] = f.data.astro.frontmatter.hero.actions;
   assert.equal(home.link, '/main/');
   assert.equal(crates.link, 'https://crates.io/');
+});
+
+test('the walk hands each listed URL of a page to its mover, in document order, and keeps what it returns', () => {
+  const t = tree();
+  const handed = [];
+  moveUrls(t, (url) => {
+    handed.push(url);
+    return `moved:${url}`;
+  });
+  assert.deepEqual(handed, ['/x/', '/y/', '/z/', '#top']);
+  assert.equal(t.children[0].children[0].properties.href, 'moved:/x/');
+  assert.equal(t.children[1].attributes[0].value, 'moved:/y/');
+  assert.equal(t.children[1].children[0].attributes[0].value, 'moved:/z/');
+  assert.equal(t.children[2].properties.href, 'moved:#top');
+  const expression = { type: 'mdxJsxAttributeValueExpression', value: 'x' };
+  const other = {
+    type: 'root',
+    children: [
+      {
+        type: 'mdxJsxFlowElement',
+        name: 'X',
+        attributes: [
+          { type: 'mdxJsxAttribute', name: 'href', value: expression },
+          { type: 'mdxJsxAttribute', name: 'link', value: '/l/' },
+          { type: 'mdxJsxAttribute', name: 'data-href', value: '/d/' },
+        ],
+        children: [],
+      },
+      { type: 'element', tagName: 'a', properties: { title: '/t/' }, children: [] },
+    ],
+  };
+  const seen = [];
+  moveUrls(other, (url) => {
+    seen.push(url);
+    return url;
+  });
+  assert.deepEqual(seen, [expression]);
+  assert.equal(seen[0], expression);
+});
+
+test('the URLs of a built element are its listed attributes, named as HTML writes them', () => {
+  assert.deepEqual(
+    elementsOf('<a href="/x" title="t" data-href="/n"></a><svg><use xlink:href="/i.svg#a"/></svg><img SRC="/p.png">').flatMap(urlsOf),
+    [['href', '/x'], ['xlink:href', '/i.svg#a'], ['src', '/p.png']],
+  );
 });
 
 test('rehypeBase under / changes nothing, and needs no file', () => {

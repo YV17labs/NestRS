@@ -62,6 +62,9 @@ export function elementsOf(page) {
 /** An attribute's name as HTML writes it, lower case: `xlink:href` for the one SVG reads in the XLink namespace. */
 const nameOf = ({ prefix, name }) => (prefix ? `${prefix}:${name}` : name).toLowerCase();
 
+/** The URLs an element of a built page holds, each `[name, url]`: the name as HTML writes it, the value as the parser read it. */
+export const urlsOf = (element) => element.attrs.map((attribute) => [nameOf(attribute), attribute.value]).filter(([name]) => URL_ATTRIBUTES.has(name));
+
 /** An element's attribute as the parser read it, character references decoded; `undefined` when it holds none of that name. */
 export const attributeOf = (element, name) => element.attrs.find((attribute) => nameOf(attribute) === name)?.value;
 
@@ -74,6 +77,28 @@ export const refreshes = (element) =>
 
 /** Whether an element says its URLs lead to the latest release: `latest-version` (RFC 5829), one word of its `rel`, in any case. */
 const opens = (element) => wordsOf(attributeOf(element, 'rel')).some((word) => word.toLowerCase() === 'latest-version');
+
+/**
+ * Each URL a page's tree holds as the whole value of a listed attribute (`URL_ATTRIBUTES`), a property of a hast
+ * element or an attribute of an MDX JSX element, replaced by what `move` returns for it, handed as the tree holds it, a
+ * string or not. The walk `rehypeBase` and `rehypeRepository` (repository.mjs) share; a `raw` node is not read.
+ */
+export function moveUrls(tree, move) {
+  const visit = (node) => {
+    if (node.type === 'element' && node.properties) {
+      for (const name of Object.keys(node.properties)) {
+        if (listed(name)) node.properties[name] = move(node.properties[name]);
+      }
+    }
+    if (node.type === 'mdxJsxFlowElement' || node.type === 'mdxJsxTextElement') {
+      for (const attribute of node.attributes ?? []) {
+        if (attribute.type === 'mdxJsxAttribute' && listed(attribute.name)) attribute.value = move(attribute.value);
+      }
+    }
+    for (const child of node.children ?? []) visit(child);
+  };
+  visit(tree);
+}
 
 /**
  * rehype: a root-absolute URL (`rooted`) a page writes goes under `base` where it is the whole value of a listed
@@ -98,20 +123,7 @@ const opens = (element) => wordsOf(attributeOf(element, 'rel')).some((word) => w
 export function rehypeBase(base) {
   const under = (url) => withBase(base, url);
   return (tree, file) => {
-    const visit = (node) => {
-      if (node.type === 'element' && node.properties) {
-        for (const name of Object.keys(node.properties)) {
-          if (listed(name)) node.properties[name] = under(node.properties[name]);
-        }
-      }
-      if (node.type === 'mdxJsxFlowElement' || node.type === 'mdxJsxTextElement') {
-        for (const attribute of node.attributes ?? []) {
-          if (attribute.type === 'mdxJsxAttribute' && listed(attribute.name)) attribute.value = under(attribute.value);
-        }
-      }
-      for (const child of node.children ?? []) visit(child);
-    };
-    visit(tree);
+    moveUrls(tree, under);
     // starlight-links-validator reads these links off this frontmatter; `Hero.astro` and the route middleware render them under the base.
     const frontmatter = file?.data?.astro?.frontmatter;
     for (const action of frontmatter?.hero?.actions ?? []) {
@@ -133,7 +145,7 @@ export function paginationUnder(base, pagination, data) {
 }
 
 // What a page's URL resolves against: nestrs.dev's scheme and a host no page names (RFC 6761, `.invalid`), so a URL keeping this origin is the site's own.
-const ORIGIN = 'https://nestrs.invalid';
+export const ORIGIN = 'https://nestrs.invalid';
 
 /**
  * The path below a build's root that `url` names on the page's own origin, as a browser resolves it (WHATWG URL: dot
@@ -198,11 +210,10 @@ export function straysOf(base, page, written) {
   const strays = [];
   for (const element of elementsOf(page)) {
     if (opens(element)) continue;
-    for (const attribute of element.attrs) {
-      const name = nameOf(attribute);
-      if (!URL_ATTRIBUTES.has(name) || !rooted(attribute.value)) continue;
-      const path = pathUnder(base, attribute.value);
-      if (path === undefined || !written(path)) strays.push(`${name}=${JSON.stringify(attribute.value)}`);
+    for (const [name, url] of urlsOf(element)) {
+      if (!rooted(url)) continue;
+      const path = pathUnder(base, url);
+      if (path === undefined || !written(path)) strays.push(`${name}=${JSON.stringify(url)}`);
     }
   }
   return strays;

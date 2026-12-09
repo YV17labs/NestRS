@@ -298,8 +298,9 @@ pub(crate) fn refuse_interim(response: &mut Response, version: Version) -> bool 
 }
 
 /// A site's tail as the pipeline runs it: the request the view holds handed
-/// to it, the answer written back into the view. A handler's error, or a
-/// `4xx`/`5xx` it answered, fails the unit, answered: the exception filters
+/// to it, the answer written back into the view. A handler's error, a
+/// `4xx`/`5xx` it answered or an interim status, answered `500` in its place
+/// ([`refuse_interim`]), fails the unit, answered: the exception filters
 /// see it, and a failed unit never commits. A reply's row that refused files its
 /// line here, before a filter can answer over it; what the client is not told is
 /// filed once the unit's answer is final ([`render`]).
@@ -311,11 +312,13 @@ impl<T: SiteTail> Tail for Running<'_, T> {
         async move {
             let handler = cx.handler();
             let view = HttpView::of(cx)?;
+            let version = view.request().version();
             let answered = tail.answer(view.request_mut()).await;
             match answered {
                 Ok(mut response) => {
                     let served = view.served_address().unwrap_or_default();
                     file_refused_reply(handler, served, &mut response);
+                    refuse_interim(&mut response, version);
                     let status = response.status();
                     let failed = is_error(&response);
                     let settled = view.respond(response);
@@ -781,6 +784,52 @@ mod tests {
                 "{status} {version:?}"
             );
         }
+    }
+
+    /// What `tail` leaves in a fresh view of a `POST`, and the outcome it ran to.
+    async fn run_tail(tail: &EndpointTail, version: Version) -> (Outcome, Option<StatusCode>) {
+        let mut req = Request::builder().method(Method::POST).finish();
+        req.head_mut().version = version;
+        let mut view = HttpView::new(req);
+        let outcome = {
+            let mut cx = new_unit_context(&ROUTE, &mut view, None, None);
+            Running(tail).call(&mut cx).await
+        };
+        (outcome, view.response().map(Response::status))
+    }
+
+    #[tokio::test]
+    async fn an_interim_answer_fails_its_unit_with_the_500_in_the_view() {
+        let logs = nest_rs_testing::LogCapture::install();
+        let unit = Recording::new(Duration::ZERO, Settlement::Settled);
+        let hinting = site(
+            &unit,
+            UnitPolicy::ByMethod,
+            answering_after(Duration::ZERO, StatusCode::EARLY_HINTS),
+        );
+
+        let (outcome, held) = run_tail(&hinting.tail, Version::HTTP_11).await;
+
+        let failure = outcome.expect_err("an interim answer fails its unit");
+        assert!(failure.is_answered());
+        assert_eq!(
+            failure.find::<HttpError>().map(HttpError::status),
+            Some(StatusCode::INTERNAL_SERVER_ERROR)
+        );
+        assert_eq!(held, Some(StatusCode::INTERNAL_SERVER_ERROR));
+        logs.expect_one(
+            crate::target::HTTP,
+            "a response carried an interim status; answered 500",
+        );
+
+        let switching = site(
+            &unit,
+            UnitPolicy::ByMethod,
+            answering_after(Duration::ZERO, StatusCode::SWITCHING_PROTOCOLS),
+        );
+        let (outcome, held) = run_tail(&switching.tail, Version::HTTP_11).await;
+        assert!(outcome.is_ok(), "an HTTP/1.1 upgrade is a success");
+        assert_eq!(held, Some(StatusCode::SWITCHING_PROTOCOLS));
     }
 
     #[test]

@@ -3,8 +3,10 @@
 
 use std::sync::{Mutex, PoisonError};
 
-use nest_rs_core::{Interceptor, Layer, Next, Outcome, UnitContext, async_trait};
-use nest_rs_core::{injectable, module};
+use nest_rs_core::{
+    Caught, ExceptionFilter, Interceptor, Layer, Next, Outcome, UnitContext, async_trait,
+};
+use nest_rs_core::{injectable, interceptor, module};
 use nest_rs_http::{HttpView, Response, StatusCode, controller, routes};
 use nest_rs_testing::LogCapture;
 
@@ -19,6 +21,25 @@ static SETTLED: Mutex<Vec<bool>> = Mutex::new(Vec::new());
 /// The settlements since the last read.
 fn settled() -> Vec<bool> {
     std::mem::take(&mut *SETTLED.lock().unwrap_or_else(PoisonError::into_inner))
+}
+
+/// What each layer read once the unit's tail ran, in order: the layer, whether
+/// the outcome it was handed is a success, the status the view held.
+static READ: Mutex<Vec<(&'static str, bool, Option<u16>)>> = Mutex::new(Vec::new());
+
+/// What the layers read since the last read.
+fn read() -> Vec<(&'static str, bool, Option<u16>)> {
+    std::mem::take(&mut *READ.lock().unwrap_or_else(PoisonError::into_inner))
+}
+
+/// Record what `layer` read of `cx`, handed an outcome that is `ok` or not.
+fn note(layer: &'static str, cx: &mut UnitContext<'_>, ok: bool) {
+    let held = HttpView::of(cx)
+        .ok()
+        .and_then(|view| view.response().map(|response| response.status().as_u16()));
+    READ.lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .push((layer, ok, held));
 }
 
 /// A unit of work recording how each unit settled.
@@ -97,6 +118,49 @@ impl Interceptor for Hinting {
     }
 }
 
+/// Reads what the handler stage made of the handler's answer.
+#[injectable]
+#[derive(Default, Layer)]
+struct Auditing;
+
+#[async_trait]
+impl Interceptor for Auditing {
+    async fn intercept(&self, cx: &mut UnitContext<'_>, next: Next<'_>) -> Outcome {
+        let outcome = next.run(cx).await;
+        note("handler", cx, outcome.is_ok());
+        outcome
+    }
+}
+
+/// Reads what the unit answers, around the guards.
+#[interceptor(stage = unit)]
+#[derive(Default, Layer)]
+struct Timing;
+
+#[async_trait]
+impl Interceptor for Timing {
+    async fn intercept(&self, cx: &mut UnitContext<'_>, next: Next<'_>) -> Outcome {
+        let outcome = next.run(cx).await;
+        note("unit", cx, outcome.is_ok());
+        outcome
+    }
+}
+
+/// Reads any failure it is handed, and answers none.
+#[injectable]
+#[derive(Default, Layer)]
+struct Witnessing;
+
+#[async_trait]
+impl ExceptionFilter for Witnessing {
+    type Exception = dyn std::error::Error + Send + Sync;
+
+    async fn catch(&self, _: &Self::Exception, cx: &mut UnitContext<'_>) -> Caught {
+        note("filter", cx, false);
+        Caught::Declined
+    }
+}
+
 #[controller(path = "/hints")]
 struct HintsController;
 
@@ -108,9 +172,17 @@ impl HintsController {
     async fn layer(&self) -> &'static str {
         "written"
     }
+
+    #[post("/answered")]
+    #[public]
+    #[use_interceptors(Auditing)]
+    #[use_exception_filters(Witnessing)]
+    async fn answered(&self) -> Response {
+        Response::builder().status(StatusCode::EARLY_HINTS).finish()
+    }
 }
 
-#[module(providers = [Hinting, HintsController, RecordedUnits])]
+#[module(providers = [Hinting, Auditing, Timing, Witnessing, HintsController, RecordedUnits])]
 struct HintsModule;
 
 #[tokio::test]
@@ -127,4 +199,28 @@ async fn an_interim_status_a_layer_answers_is_refused_and_its_unit_rolled_back()
     assert_eq!(settled(), [false]);
     let refusal = logs.expect_one(nest_rs_http::target::HTTP, REFUSED);
     assert_eq!(refusal.field("status").as_deref(), Some("103"));
+}
+
+#[tokio::test]
+async fn a_handlers_interim_answer_is_a_failure_every_layer_around_it_reads() {
+    let logs = LogCapture::install();
+    let client = boot::<HintsModule>().await;
+
+    client
+        .post("/hints/answered")
+        .send()
+        .await
+        .assert_status(StatusCode::INTERNAL_SERVER_ERROR);
+
+    assert_eq!(
+        read(),
+        [
+            ("handler", false, Some(500)),
+            ("filter", false, Some(500)),
+            ("unit", false, Some(500)),
+        ]
+    );
+    assert_eq!(settled(), [false]);
+    logs.expect_one(nest_rs_http::target::HTTP, REFUSED);
+    logs.expect_none(nest_rs_http::target::HTTP, "request failed");
 }

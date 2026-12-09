@@ -16,7 +16,7 @@ A service is the entity's single DB gateway. Every read and write goes
 through `Repo<Posts>`; controllers, resolvers, gateways never touch
 SeaORM directly. The controller's `#[crud(...)]` expands against the service's
 `CrudService`, which
-[**`nest-rs-seaorm`**](https://github.com/YV17labs/NestRS/tree/main/crates/nest-rs-seaorm)
+[**`nest-rs-seaorm`**](https://github.com/YV17labs/NestRS/tree/HEAD/crates/nest-rs-seaorm)
 provides beside `Repo` and `ServiceError`.
 
 ```rust title="crates/features/src/posts/service.rs"

@@ -167,7 +167,7 @@ billable parts behind.
 `StorageError` says no problem of its own: an infrastructure error does not
 get to pick what a client reads, so wrap it in the feature's own error, which is
 where that is decided — see
-[`audio/error.rs`](https://github.com/YV17labs/NestRS/tree/main/demo/crates/features/src/audio),
+[`audio/error.rs`](https://github.com/YV17labs/NestRS/tree/HEAD/demo/crates/features/src/audio),
 an error the client is owed no word of, answered with `.opaque()?` and its
 chain filed at `error`. Its sentences
 name the store and the operation, never a key: a key often carries user input,
@@ -251,7 +251,7 @@ boot says at `warn` once it opens the store, naming the endpoint.
 - `crates/nest-rs-storage/` — `Storage`, `SignedPut`, `PresignedRequest`,
   `ObjectMetadata`, `ObjectEntry`, `StorageConfig`, `StorageModule`, and
   `StorageError`; the store's indicator under the `health` feature.
-- [`audio` in the demo](https://github.com/YV17labs/NestRS/tree/main/demo/crates/features/src/audio)
+- [`audio` in the demo](https://github.com/YV17labs/NestRS/tree/HEAD/demo/crates/features/src/audio)
   — mints the key, presigns an upload bound to `audio/mpeg`, and the worker
   reads the stored object and writes a derived one.
 

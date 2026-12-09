@@ -180,7 +180,7 @@ load balancer that targets pod IPs can take longer to deregister one, so the
 sleep matches its deregistration time and the grace grows with it. The `sleep`
 action needs nothing in the image, so it works on a distroless one, where a
 `preStop` that runs `sleep` would find no binary. The
-[demo's chart](https://github.com/YV17labs/NestRS/tree/main/demo/charts/demo#graceful-shutdown)
+[demo's chart](https://github.com/YV17labs/NestRS/tree/HEAD/demo/charts/demo#graceful-shutdown)
 sets both, and refuses a grace that holds less.
 
 **Readiness does not take the replica out.** `/health/ready` answers `200`

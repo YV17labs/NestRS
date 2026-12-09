@@ -33,8 +33,8 @@ slices.
 
 | Crate | Cargo feature | What it is | Docs |
 |---|---|---|---|
-| [`nest-rs`](https://github.com/YV17labs/NestRS/tree/main/crates/nest-rs) | *(always)* | Re-exports core + optional surface crates; `nest_rs::prelude` for the common case. One version to bump, and the **only** framework line your manifest needs — a decorator's expansion resolves through it | [Getting started](/getting-started/) |
-| [`nest-rs-core`](https://github.com/YV17labs/NestRS/tree/main/crates/nest-rs-core) | *(via umbrella)* | DI container, `#[module]`, lifecycle hooks, boot-time access graph, and the one pipeline every unit runs through — `Interceptor`, `ExceptionFilter`, `#[interceptor]` | [Fundamentals](/fundamentals/) |
+| [`nest-rs`](https://github.com/YV17labs/NestRS/tree/HEAD/crates/nest-rs) | *(always)* | Re-exports core + optional surface crates; `nest_rs::prelude` for the common case. One version to bump, and the **only** framework line your manifest needs — a decorator's expansion resolves through it | [Getting started](/getting-started/) |
+| [`nest-rs-core`](https://github.com/YV17labs/NestRS/tree/HEAD/crates/nest-rs-core) | *(via umbrella)* | DI container, `#[module]`, lifecycle hooks, boot-time access graph, and the one pipeline every unit runs through — `Interceptor`, `ExceptionFilter`, `#[interceptor]` | [Fundamentals](/fundamentals/) |
 
 Default features: `http`, `config` — every other surface crate is opt-in via
 `features = [...]`.
@@ -48,20 +48,20 @@ names the transport only to pin it. HTTP-shaped surfaces
 
 | Crate | Cargo feature | What it is | Docs |
 |---|---|---|---|
-| [`nest-rs-http`](https://github.com/YV17labs/NestRS/tree/main/crates/nest-rs-http) | `http` | HTTP transport — controllers, routes, extractors, on the `http` crate's types | [HTTP](/http/) |
-| [`nest-rs-graphql`](https://github.com/YV17labs/NestRS/tree/main/crates/nest-rs-graphql) | `graphql` | Resolver discovery, schema composition, async-graphql integration | [GraphQL](/graphql/) |
-| [`nest-rs-ws`](https://github.com/YV17labs/NestRS/tree/main/crates/nest-rs-ws) | `ws` | WebSocket gateways — self-mount on the HTTP transport | [WebSockets](/websockets/) |
-| [`nest-rs-openapi`](https://github.com/YV17labs/NestRS/tree/main/crates/nest-rs-openapi) | `openapi` | OpenAPI 3 document + bundled Swagger UI from the route table | [OpenAPI](/openapi/) |
-| [`nest-rs-static-files`](https://github.com/YV17labs/NestRS/tree/main/crates/nest-rs-static-files) | `static-files` | A built front end and public files, from a directory or embedded, as the router's fallback | [Static files](/http/static-files/) |
-| [`nest-rs-mcp`](https://github.com/YV17labs/NestRS/tree/main/crates/nest-rs-mcp) | `mcp` | Model Context Protocol server over HTTP | [MCP](/mcp/) |
+| [`nest-rs-http`](https://github.com/YV17labs/NestRS/tree/HEAD/crates/nest-rs-http) | `http` | HTTP transport — controllers, routes, extractors, on the `http` crate's types | [HTTP](/http/) |
+| [`nest-rs-graphql`](https://github.com/YV17labs/NestRS/tree/HEAD/crates/nest-rs-graphql) | `graphql` | Resolver discovery, schema composition, async-graphql integration | [GraphQL](/graphql/) |
+| [`nest-rs-ws`](https://github.com/YV17labs/NestRS/tree/HEAD/crates/nest-rs-ws) | `ws` | WebSocket gateways — self-mount on the HTTP transport | [WebSockets](/websockets/) |
+| [`nest-rs-openapi`](https://github.com/YV17labs/NestRS/tree/HEAD/crates/nest-rs-openapi) | `openapi` | OpenAPI 3 document + bundled Swagger UI from the route table | [OpenAPI](/openapi/) |
+| [`nest-rs-static-files`](https://github.com/YV17labs/NestRS/tree/HEAD/crates/nest-rs-static-files) | `static-files` | A built front end and public files, from a directory or embedded, as the router's fallback | [Static files](/http/static-files/) |
+| [`nest-rs-mcp`](https://github.com/YV17labs/NestRS/tree/HEAD/crates/nest-rs-mcp) | `mcp` | Model Context Protocol server over HTTP | [MCP](/mcp/) |
 
 ## Data
 
 | Crate | Cargo feature | What it is | Docs |
 |---|---|---|---|
-| [`nest-rs-database`](https://github.com/YV17labs/NestRS/tree/main/crates/nest-rs-database) | `database` | The unit-of-work port every edge runs through — `UnitOfWork`, `run_unit` and the ambient executor any driver implements | [Database](/database/) · [Writing a driver](/database/writing-a-driver/) |
-| [`nest-rs-seaorm`](https://github.com/YV17labs/NestRS/tree/main/crates/nest-rs-seaorm) | `seaorm` | First-class SeaORM integration — `SeaOrmDatabaseModule`, `Repo`, transactions, dataloaders, and `#[expose]`: one entity declaration for GraphQL + OpenAPI + CRUD | [Database](/database/) · [CRUD](/database/crud/) · [Relations](/graphql/relations/) |
-| [`nest-rs-storage`](https://github.com/YV17labs/NestRS/tree/main/crates/nest-rs-storage) | `storage` | Object storage whose URL picks the backend, `s3://` or `memory:///` — injectable `Storage`, presigned URLs, via `object_store` | [Storage](/storage/) |
+| [`nest-rs-database`](https://github.com/YV17labs/NestRS/tree/HEAD/crates/nest-rs-database) | `database` | The unit-of-work port every edge runs through — `UnitOfWork`, `run_unit` and the ambient executor any driver implements | [Database](/database/) · [Writing a driver](/database/writing-a-driver/) |
+| [`nest-rs-seaorm`](https://github.com/YV17labs/NestRS/tree/HEAD/crates/nest-rs-seaorm) | `seaorm` | First-class SeaORM integration — `SeaOrmDatabaseModule`, `Repo`, transactions, dataloaders, and `#[expose]`: one entity declaration for GraphQL + OpenAPI + CRUD | [Database](/database/) · [CRUD](/database/crud/) · [Relations](/graphql/relations/) |
+| [`nest-rs-storage`](https://github.com/YV17labs/NestRS/tree/HEAD/crates/nest-rs-storage) | `storage` | Object storage whose URL picks the backend, `s3://` or `memory:///` — injectable `Storage`, presigned URLs, via `object_store` | [Storage](/storage/) |
 
 ## Security
 
@@ -71,12 +71,12 @@ these crates are the engine.
 
 | Crate | Cargo feature | What it is | Docs |
 |---|---|---|---|
-| [`nest-rs-authn`](https://github.com/YV17labs/NestRS/tree/main/crates/nest-rs-authn) | `authn` | JWT service, pluggable `Strategy`, `AuthnGuard` | [Authentication](/security/authentication/) |
-| [`nest-rs-authz`](https://github.com/YV17labs/NestRS/tree/main/crates/nest-rs-authz) | `authz` | Ability-based authorization — access gate, row-level filter, response masking | [Authorization](/security/authorization/) |
-| [`nest-rs-oauth-server`](https://github.com/YV17labs/NestRS/tree/main/crates/nest-rs-oauth-server) | `oauth-server` | The OAuth 2.0 *authorization server* role — RFC 6749 §2.3 client authentication through a guard, §4.4.2 token request, §5.1 access token response, §5.2 token-endpoint errors; brings `authn`, whose `Strategy` the guard runs | [Split deployment](/security/authentication/split-deployment/) |
-| [`nest-rs-oauth-client`](https://github.com/YV17labs/NestRS/tree/main/crates/nest-rs-oauth-client) | `oauth-client` | The OAuth 2.0 *client* role — Authorization Code flow with PKCE against someone else's authorization server | [OAuth 2.0](/security/authentication/oauth2/) |
-| [`nest-rs-oauth-resource`](https://github.com/YV17labs/NestRS/tree/main/crates/nest-rs-oauth-resource) | `oauth-resource` | RFC 9728 protected-resource metadata — the well-known document, and the `401` challenge pointer | [Split deployment](/security/authentication/split-deployment/) |
-| [`nest-rs-social`](https://github.com/YV17labs/NestRS/tree/main/crates/nest-rs-social) | `social` | Open `SocialProvider` contract — first-party GitHub/Google, third-party providers via the same seam | [Social login](/security/authentication/social-login/) |
+| [`nest-rs-authn`](https://github.com/YV17labs/NestRS/tree/HEAD/crates/nest-rs-authn) | `authn` | JWT service, pluggable `Strategy`, `AuthnGuard` | [Authentication](/security/authentication/) |
+| [`nest-rs-authz`](https://github.com/YV17labs/NestRS/tree/HEAD/crates/nest-rs-authz) | `authz` | Ability-based authorization — access gate, row-level filter, response masking | [Authorization](/security/authorization/) |
+| [`nest-rs-oauth-server`](https://github.com/YV17labs/NestRS/tree/HEAD/crates/nest-rs-oauth-server) | `oauth-server` | The OAuth 2.0 *authorization server* role — RFC 6749 §2.3 client authentication through a guard, §4.4.2 token request, §5.1 access token response, §5.2 token-endpoint errors; brings `authn`, whose `Strategy` the guard runs | [Split deployment](/security/authentication/split-deployment/) |
+| [`nest-rs-oauth-client`](https://github.com/YV17labs/NestRS/tree/HEAD/crates/nest-rs-oauth-client) | `oauth-client` | The OAuth 2.0 *client* role — Authorization Code flow with PKCE against someone else's authorization server | [OAuth 2.0](/security/authentication/oauth2/) |
+| [`nest-rs-oauth-resource`](https://github.com/YV17labs/NestRS/tree/HEAD/crates/nest-rs-oauth-resource) | `oauth-resource` | RFC 9728 protected-resource metadata — the well-known document, and the `401` challenge pointer | [Split deployment](/security/authentication/split-deployment/) |
+| [`nest-rs-social`](https://github.com/YV17labs/NestRS/tree/HEAD/crates/nest-rs-social) | `social` | Open `SocialProvider` contract — first-party GitHub/Google, third-party providers via the same seam | [Social login](/security/authentication/social-login/) |
 
 ## Request pipeline
 
@@ -92,8 +92,8 @@ the argument.
 
 | Crate | Cargo feature | What it is | Docs |
 |---|---|---|---|
-| [`nest-rs-guards`](https://github.com/YV17labs/NestRS/tree/main/crates/nest-rs-guards) | `guards` | The `Guard` trait — gates access before the handler runs | [Guards](/fundamentals/guards/) |
-| [`nest-rs-pipes`](https://github.com/YV17labs/NestRS/tree/main/crates/nest-rs-pipes) | `pipes` | Stateless input validation and transformation at the edge | [Pipes](/fundamentals/pipes/) |
+| [`nest-rs-guards`](https://github.com/YV17labs/NestRS/tree/HEAD/crates/nest-rs-guards) | `guards` | The `Guard` trait — gates access before the handler runs | [Guards](/fundamentals/guards/) |
+| [`nest-rs-pipes`](https://github.com/YV17labs/NestRS/tree/HEAD/crates/nest-rs-pipes) | `pipes` | Stateless input validation and transformation at the edge | [Pipes](/fundamentals/pipes/) |
 
 Interceptors and exception filters take no feature: `Interceptor`,
 `ExceptionFilter` and `#[interceptor]` live in `nest_rs::core`, beside the
@@ -105,28 +105,28 @@ event as around a request. See [Interceptors](/fundamentals/interceptors/) and
 
 | Crate | Cargo feature | What it is | Docs |
 |---|---|---|---|
-| [`nest-rs-queue`](https://github.com/YV17labs/NestRS/tree/main/crates/nest-rs-queue) | `queue` | Backend-agnostic job contract, `#[process]` registry and the `QueueWorker` that runs it | [Queue](/queue/) |
-| [`nest-rs-redis`](https://github.com/YV17labs/NestRS/tree/main/crates/nest-rs-redis) | `redis`, `redis-queue`, `redis-throttler`, `redis-schedule` | The Redis connection (`redis`), one per instance, and a feature per binding over it — the queue on Redis Streams, the rate-limit store, the schedule's occurrence lock | [Queue wiring](/queue/wiring/) |
-| [`nest-rs-schedule`](https://github.com/YV17labs/NestRS/tree/main/crates/nest-rs-schedule) | `schedule` | Cron-style scheduled jobs — `#[scheduled]` + `ScheduleModule` | [Schedule](/schedule/) |
-| [`nest-rs-events`](https://github.com/YV17labs/NestRS/tree/main/crates/nest-rs-events) | `events` | Typed in-process event bus — `#[listeners]` / `#[on_event]` | [Events](/events/) |
+| [`nest-rs-queue`](https://github.com/YV17labs/NestRS/tree/HEAD/crates/nest-rs-queue) | `queue` | Backend-agnostic job contract, `#[process]` registry and the `QueueWorker` that runs it | [Queue](/queue/) |
+| [`nest-rs-redis`](https://github.com/YV17labs/NestRS/tree/HEAD/crates/nest-rs-redis) | `redis`, `redis-queue`, `redis-throttler`, `redis-schedule` | The Redis connection (`redis`), one per instance, and a feature per binding over it — the queue on Redis Streams, the rate-limit store, the schedule's occurrence lock | [Queue wiring](/queue/wiring/) |
+| [`nest-rs-schedule`](https://github.com/YV17labs/NestRS/tree/HEAD/crates/nest-rs-schedule) | `schedule` | Cron-style scheduled jobs — `#[scheduled]` + `ScheduleModule` | [Schedule](/schedule/) |
+| [`nest-rs-events`](https://github.com/YV17labs/NestRS/tree/HEAD/crates/nest-rs-events) | `events` | Typed in-process event bus — `#[listeners]` / `#[on_event]` | [Events](/events/) |
 
 ## Platform
 
 | Crate | Cargo feature | What it is | Docs |
 |---|---|---|---|
-| [`nest-rs-config`](https://github.com/YV17labs/NestRS/tree/main/crates/nest-rs-config) | `config` | Namespaced env + file config bound to typed `#[config]` structs | [Configuration](/configuration/) |
-| [`nest-rs-health`](https://github.com/YV17labs/NestRS/tree/main/crates/nest-rs-health) | `health` | Kubernetes-style liveness / readiness / startup probes | [Health](/health/) |
-| [`nest-rs-throttler`](https://github.com/YV17labs/NestRS/tree/main/crates/nest-rs-throttler) | `throttler` | Per-route rate limiting via `ThrottlerGuard` | [Throttler](/rate-limiting/) |
-| [`nest-rs-opentelemetry`](https://github.com/YV17labs/NestRS/tree/main/crates/nest-rs-opentelemetry) | `opentelemetry` | Logs, traces, metrics, W3C propagation, OTLP export | [OpenTelemetry](/opentelemetry/) |
-| [`nest-rs-server-timing`](https://github.com/YV17labs/NestRS/tree/main/crates/nest-rs-server-timing) | `server-timing` | W3C `Server-Timing` response header (independent of OTel) | [Server-Timing](/server-timing/) |
-| [`nest-rs-reqwest`](https://github.com/YV17labs/NestRS/tree/main/crates/nest-rs-reqwest) | `reqwest` | The unit's trace and client telemetry on the reqwest client your app builds | [Calling another service](/fundamentals/calling-another-service/) |
+| [`nest-rs-config`](https://github.com/YV17labs/NestRS/tree/HEAD/crates/nest-rs-config) | `config` | Namespaced env + file config bound to typed `#[config]` structs | [Configuration](/configuration/) |
+| [`nest-rs-health`](https://github.com/YV17labs/NestRS/tree/HEAD/crates/nest-rs-health) | `health` | Kubernetes-style liveness / readiness / startup probes | [Health](/health/) |
+| [`nest-rs-throttler`](https://github.com/YV17labs/NestRS/tree/HEAD/crates/nest-rs-throttler) | `throttler` | Per-route rate limiting via `ThrottlerGuard` | [Throttler](/rate-limiting/) |
+| [`nest-rs-opentelemetry`](https://github.com/YV17labs/NestRS/tree/HEAD/crates/nest-rs-opentelemetry) | `opentelemetry` | Logs, traces, metrics, W3C propagation, OTLP export | [OpenTelemetry](/opentelemetry/) |
+| [`nest-rs-server-timing`](https://github.com/YV17labs/NestRS/tree/HEAD/crates/nest-rs-server-timing) | `server-timing` | W3C `Server-Timing` response header (independent of OTel) | [Server-Timing](/server-timing/) |
+| [`nest-rs-reqwest`](https://github.com/YV17labs/NestRS/tree/HEAD/crates/nest-rs-reqwest) | `reqwest` | The unit's trace and client telemetry on the reqwest client your app builds | [Calling another service](/fundamentals/calling-another-service/) |
 
 ## Developer tools
 
 | Crate | Cargo feature | What it is | Docs |
 |---|---|---|---|
-| [`nest-rs-cli`](https://github.com/YV17labs/NestRS/tree/main/crates/nest-rs-cli) | *(binary: `nestrs`)* | Scaffold workspaces, generate features, project health checks | [CLI](/cli/) |
-| [`nest-rs-testing`](https://github.com/YV17labs/NestRS/tree/main/crates/nest-rs-testing) | `testing` | In-process harness — boot the real DI graph headless (`HeadlessApp`), drive HTTP/GraphQL/MCP without a socket beside `http` (`TestApp`), issue TLS test certificates (`TestAuthority`); beside `queue` it carries `queue_kit!`, the behaviour a queue driver runs against its backend | [Testing](/testing/) · [Binding a queue driver](/queue/binding-a-driver/#test-it) |
+| [`nest-rs-cli`](https://github.com/YV17labs/NestRS/tree/HEAD/crates/nest-rs-cli) | *(binary: `nestrs`)* | Scaffold workspaces, generate features, project health checks | [CLI](/cli/) |
+| [`nest-rs-testing`](https://github.com/YV17labs/NestRS/tree/HEAD/crates/nest-rs-testing) | `testing` | In-process harness — boot the real DI graph headless (`HeadlessApp`), drive HTTP/GraphQL/MCP without a socket beside `http` (`TestApp`), issue TLS test certificates (`TestAuthority`); beside `queue` it carries `queue_kit!`, the behaviour a queue driver runs against its backend | [Testing](/testing/) · [Binding a queue driver](/queue/binding-a-driver/#test-it) |
 
 ## Typical binary profiles
 
@@ -157,7 +157,7 @@ For a decorator index see [Decorators](/decorators/).
 
 **Your product's `features` crate** holds domain modules (entities, services,
 controllers per transport). It is workspace-local and not published to
-crates.io — copy [`crates/features/src/users/`](https://github.com/YV17labs/NestRS/tree/main/demo/crates/features/src/users/)
+crates.io — copy [`crates/features/src/users/`](https://github.com/YV17labs/NestRS/tree/HEAD/demo/crates/features/src/users/)
 as the exemplar.
 
 ## Adding a capability to your app

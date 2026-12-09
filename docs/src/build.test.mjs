@@ -12,7 +12,7 @@ import { fileURLToPath } from 'node:url';
 import { pageIds } from './pages.mjs';
 import { pagesIn } from './permalinks.mjs';
 import { redirectsIn } from './redirects.mjs';
-import { REPOSITORY } from './repository.mjs';
+import { REPOSITORY, rehypeRepository } from './repository.mjs';
 
 const DOCS = fileURLToPath(new URL('..', import.meta.url));
 const PAGES = join(DOCS, 'src', 'content', 'docs');
@@ -89,6 +89,12 @@ function refuses({ status, stderr, site }, sentence) {
   assert.equal(site, false, `the build wrote a site: the refusal did not end it\n${stderr}`);
 }
 
+/** The build failed in `sentence`, each of its lines standing in the log: when in a build a page is compiled is Astro's, so whether it wrote a site is not read. */
+function stops({ status, stderr }, sentence) {
+  assert.equal(status, 1, stderr);
+  for (const line of sentence.split('\n')) assert.ok(stderr.includes(line), `${line}\n${stderr}`);
+}
+
 test('the copy replaces the one a killed run left, and is gone once used', () => {
   try {
     mkdirSync(COPY_PAGES, { recursive: true });
@@ -123,4 +129,12 @@ test("a build holding a page at a redirected route is refused, in pageIds' sente
 test("a build holding a redirect under a line's name is refused, in redirectsIn's sentence", () => {
   const redirects = { '/main/old/': '/' };
   refuses(build(redirects), sentenceOf(() => redirectsIn(redirects)));
+});
+
+test("a build holding a page that links the repository at a ref of its own is refused, in rehypeRepository's sentence", () => {
+  // A one-tree build's ref is `main`: the link is at the build's own ref, and is refused all the same.
+  const link = `${REPOSITORY}/tree/main/demo`;
+  const run = build({}, { 'old.mdx': `---\ntitle: A page\n---\n\n[a folder](${link}).\n` });
+  const tree = { type: 'root', children: [{ type: 'element', tagName: 'a', properties: { href: link }, children: [] }] };
+  stops(run, sentenceOf(() => rehypeRepository('main')(tree)));
 });

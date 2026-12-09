@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { REPOSITORY, atRef, rehypeRepository } from './repository.mjs';
+import { REPOSITORY, atRef, refPathOf, rehypeRepository } from './repository.mjs';
 
 const R = REPOSITORY;
 
@@ -40,4 +40,65 @@ test('rehypeRepository puts every link of a page written at HEAD at the ref, on 
   assert.equal(tree.children[1].attributes[0].value, `${R}/blob/release/7.x/README.md`);
   assert.equal(tree.children[2].properties.href, '/x/');
   assert.equal(tree.children[3].properties.href, 'https://crates.io/');
+});
+
+test('a URL names a file or a folder of the repository as a browser resolves it', () => {
+  for (const [url, refPath] of [
+    [`${R}/tree/main/demo`, 'main/demo'],
+    [`${R}/blob/main/x.rs`, 'main/x.rs'],
+    [`${R}/tree/HEAD`, 'HEAD'],
+    [`${R}/tree/release/7.x/demo#x`, 'release/7.x/demo'],
+    [`${R}/tree/v7.0.1/x?y=1`, 'v7.0.1/x'],
+    [`${R}/tree`, ''],
+    [`${R}/tree/`, ''],
+    ['HTTP://GitHub.com/yv17labs/nestrs/tree/main/x', 'main/x'],
+    ['http://github.com/YV17labs/NestRS/tree/main/x', 'main/x'],
+    ['//github.com/YV17labs/NestRS/tree/main/x', 'main/x'],
+    ['https://user@github.com:443/YV17labs/NestRS/tree/main/x', 'main/x'],
+    [`${R}/tree/HEAD/../main/x`, 'main/x'],
+  ]) {
+    assert.equal(refPathOf(url), refPath, url);
+  }
+});
+
+test('any other URL names none', () => {
+  for (const url of [
+    R, `${R}/`, `${R}/issues/1`, `${R}/edit/main/docs/`, `${R}/Tree/main/x`,
+    'https://github.com/YV17labs/NestRS2/tree/main/x', 'https://github.com/YV17labs/tree/main',
+    'https://www.github.com/YV17labs/NestRS/tree/main/x', 'https://github.com./YV17labs/NestRS/tree/main/x',
+    'https://raw.githubusercontent.com/YV17labs/NestRS/main/x', 'https://gitlab.com/YV17labs/NestRS/tree/main/x',
+    'ssh://git@github.com/YV17labs/NestRS/tree/main/x', '/YV17labs/NestRS/tree/main/x', 'x/', '', 'https://[',
+    undefined, null, {},
+  ]) {
+    assert.equal(refPathOf(url), undefined, JSON.stringify(url));
+  }
+});
+
+test("a page naming a ref of its own stops the build, each link on a line, and a link at the build's own ref is one", () => {
+  const expression = { type: 'mdxJsxAttributeValueExpression', value: 'x' };
+  const tree = {
+    type: 'root',
+    children: [
+      a(`${R}/tree/main/demo`),
+      jsx(`${R}/blob/v7.0.1/README.md`),
+      a('https://github.com/yv17labs/nestrs/tree/HEAD/x'),
+      a(`${R}/tree/HEAD/ok`),
+      a(R),
+      jsx(expression),
+    ],
+  };
+  assert.throws(() => rehypeRepository('main')(tree), {
+    message:
+      "3 link(s) name a file or a folder of the repository at a ref of their own. A page of a line shows that line's code: " +
+      'write `https://github.com/YV17labs/NestRS/tree/HEAD/<path>` for a folder and ' +
+      '`https://github.com/YV17labs/NestRS/blob/HEAD/<path>` for a file, in that spelling, and the site puts the branch ' +
+      'its pages are built from where `HEAD` stands (`rehypeRepository`, docs/src/repository.mjs).\n' +
+      '"https://github.com/YV17labs/NestRS/tree/main/demo"\n' +
+      '"https://github.com/YV17labs/NestRS/blob/v7.0.1/README.md"\n' +
+      '"https://github.com/yv17labs/nestrs/tree/HEAD/x"',
+  });
+  for (const ref of ['main', 'release/7.x']) {
+    const clean = { type: 'root', children: [a(`${R}/tree/HEAD/ok`), a(R), a(`${R}/edit/main/docs/`), jsx(expression)] };
+    assert.doesNotThrow(() => rehypeRepository(ref)(clean), ref);
+  }
 });

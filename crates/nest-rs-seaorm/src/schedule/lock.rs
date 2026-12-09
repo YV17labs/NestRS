@@ -42,29 +42,45 @@ const PRIVILEGES: [(&str, &str); 4] = [
 /// role short of one says.
 const GRANT: &str = "GRANT SELECT, INSERT, UPDATE, DELETE ON nestrs_schedule_claims TO <role>";
 
-/// The boot's proof, in one statement: whether the table exists, each of
-/// [`PRIVILEGES`] the connected role holds on it — `false` where it does not —
-/// and, where the table is not visible, the first schema the role's search path
-/// reaches that holds it and withholds `USAGE`: the one `to_regclass` resolves
-/// once it is opened.
-const PROOF: &str = r#"SELECT claims IS NOT NULL AS present,
-    COALESCE(has_table_privilege(claims, 'SELECT'), false) AS may_select,
+/// One entry of a `search_path`, as Postgres's reader of an identifier list
+/// delimits it: a quoted name whole, a doubled quote standing for one, or a run
+/// up to the next comma or blank. Bound to the proof: its blanks are characters,
+/// and a backslash in a standard string reads as the server's settings say.
+const PATH_ENTRY: &str = "\"(?:[^\"]|\"\")*\"|[^, \t\n\x0B\x0C\r]+";
+
+/// The boot's proof, in one statement. The claims table is the first relation
+/// of that name the role's `search_path` names a schema of, in the path's order,
+/// whether or not the role may use that schema. Each entry [`PATH_ENTRY`] (`$1`)
+/// delimits is read by Postgres: `$user` as the connected role, digits as the
+/// name they spell (`to_regnamespace` reads them as an OID), any other by
+/// `to_regnamespace`, which unquotes, folds and truncates as the path's reader.
+/// `closed_schema` is that schema where it withholds `USAGE`; `open_schema` and
+/// each of [`PRIVILEGES`] say what `to_regclass` resolves for the role.
+const PROOF: &str = r#"SELECT COALESCE(has_table_privilege(claims, 'SELECT'), false) AS may_select,
     COALESCE(has_table_privilege(claims, 'INSERT'), false) AS may_insert,
     COALESCE(has_table_privilege(claims, 'UPDATE'), false) AS may_update,
     COALESCE(has_table_privilege(claims, 'DELETE'), false) AS may_delete,
-    (SELECT quote_ident(closed.nspname)
-       FROM unnest(string_to_array(current_setting('search_path'), ','))
+    (SELECT quote_ident(resolved.nspname)
+       FROM pg_catalog.pg_class AS claimed
+       JOIN pg_catalog.pg_namespace AS resolved ON resolved.oid = claimed.relnamespace
+      WHERE claimed.oid = claims) AS open_schema,
+    (SELECT CASE WHEN has_schema_privilege(reached.oid, 'USAGE') THEN NULL
+                 ELSE quote_ident(reached.nspname) END
+       FROM regexp_matches(current_setting('search_path'), $1, 'g')
             WITH ORDINALITY AS path(entry, nth)
-       JOIN pg_catalog.pg_namespace AS closed ON closed.nspname::text = CASE
-                WHEN btrim(path.entry) IN ('$user', '"$user"') THEN current_user::text
-                WHEN btrim(path.entry) LIKE '"%"'
-                    THEN replace(substr(btrim(path.entry), 2, length(btrim(path.entry)) - 2), '""', '"')
-                ELSE lower(btrim(path.entry))
+       JOIN pg_catalog.pg_namespace AS reached ON reached.oid = CASE
+                WHEN path.entry[1] = '"$user"'
+                  OR translate(path.entry[1], 'USER', 'user') = '$user'
+                    THEN (SELECT named.oid FROM pg_catalog.pg_namespace AS named
+                           WHERE named.nspname = current_user)
+                WHEN path.entry[1] ~ '^[0-9]+$'
+                    THEN (SELECT named.oid FROM pg_catalog.pg_namespace AS named
+                           WHERE named.nspname = path.entry[1])
+                ELSE to_regnamespace(path.entry[1])::oid
             END
-       JOIN pg_catalog.pg_class AS hidden ON hidden.relnamespace = closed.oid
-      WHERE hidden.relname = 'nestrs_schedule_claims'
-        AND hidden.relkind IN ('r', 'p')
-        AND NOT has_schema_privilege(closed.oid, 'USAGE')
+      WHERE EXISTS (SELECT 1 FROM pg_catalog.pg_class AS held
+                     WHERE held.relnamespace = reached.oid
+                       AND held.relname = 'nestrs_schedule_claims')
       ORDER BY path.nth
       LIMIT 1) AS closed_schema
     FROM (SELECT to_regclass('nestrs_schedule_claims')::oid AS claims) AS located"#;
@@ -76,7 +92,7 @@ pub(crate) enum ClaimsTableError {
     #[error("the schedule's claims table `{}` is missing: {}", TABLE, REMEDY)]
     Missing,
     /// The first schema on the role's search path holding it withholds `USAGE`
-    /// from the role.
+    /// from the role, which resolves none.
     #[error(
         "the schedule's claims table `{}` is in the schema `{}`, which withholds `USAGE` \
          from the role {} names: run `GRANT USAGE ON SCHEMA {} TO <role>`",
@@ -88,6 +104,24 @@ pub(crate) enum ClaimsTableError {
     Hidden {
         /// The schema, as SQL writes it.
         schema: String,
+        /// The variable naming the URL the pool connected with.
+        url: String,
+    },
+    /// The first schema on the role's search path holding it withholds `USAGE`
+    /// from the role, which resolves another of that name further along: replicas
+    /// the first is open to would claim in a table this one never reads.
+    #[error(
+        "the schedule's claims table `{}` is in the schema `{}`, which withholds `USAGE` \
+         from the role {} names, and that role would claim in another of that name, in the \
+         schema `{}`: run `GRANT USAGE ON SCHEMA {} TO <role>` to claim where its search \
+         path leads first, or take `{}` off its `search_path` to claim in `{}`",
+        TABLE, .schema, .url, .open, .schema, .schema, .open
+    )]
+    Split {
+        /// The closed schema, as SQL writes it.
+        schema: String,
+        /// The schema of the table the role resolves, as SQL writes it.
+        open: String,
         /// The variable naming the URL the pool connected with.
         url: String,
     },
@@ -285,28 +319,38 @@ impl SeaOrmOccurrenceLock {
             .map_err(failed)
     }
 
-    /// Refuse a database without the lock's table, or whose schema is closed
-    /// to the role, or whose role may not claim in it, naming the migration or
-    /// the grant — what the binding runs at boot, awaited as a claim is.
+    /// Refuse a database without the lock's table, or whose schema is closed to
+    /// the role, or whose role would claim past a closed schema holding it, or
+    /// may not claim in it, naming the migration or the grant: what the binding
+    /// runs at boot, awaited as a claim is.
     pub(crate) async fn prove(&self) -> Result<(), ClaimsTableError> {
         let unread = |err: DbErr| ClaimsTableError::Unread(RepoError::from(err));
+        let url = || SeaOrmConfig::URL.var(crate::module::NAMESPACE);
         let row = self
-            .answered(PROOF, |proof| proof)
+            .answered(PROOF, |proof| proof.bind(PATH_ENTRY))
             .await
             .ok_or(ClaimsTableError::Unanswered {
                 within: self.answer_within,
             })?
             .map_err(unread)?
             .ok_or(ClaimsTableError::Missing)?;
-        if !row.try_get::<bool>("", "present").map_err(unread)? {
-            let closed = row.try_get::<Option<String>>("", "closed_schema");
-            return Err(match closed.map_err(unread)? {
-                Some(schema) => ClaimsTableError::Hidden {
+        let closed = row
+            .try_get::<Option<String>>("", "closed_schema")
+            .map_err(unread)?;
+        let open = row
+            .try_get::<Option<String>>("", "open_schema")
+            .map_err(unread)?;
+        match (closed, open) {
+            (Some(schema), Some(open)) => {
+                return Err(ClaimsTableError::Split {
                     schema,
-                    url: SeaOrmConfig::URL.var(crate::module::NAMESPACE),
-                },
-                None => ClaimsTableError::Missing,
-            });
+                    open,
+                    url: url(),
+                });
+            }
+            (Some(schema), None) => return Err(ClaimsTableError::Hidden { schema, url: url() }),
+            (None, None) => return Err(ClaimsTableError::Missing),
+            (None, Some(_)) => {}
         }
         let mut withheld = Vec::new();
         for (privilege, column) in PRIVILEGES {
@@ -319,7 +363,7 @@ impl SeaOrmOccurrenceLock {
         }
         Err(ClaimsTableError::Withheld {
             withheld: withheld.join(", "),
-            url: SeaOrmConfig::URL.var(crate::module::NAMESPACE),
+            url: url(),
         })
     }
 }
@@ -623,6 +667,25 @@ mod tests {
             hidden.to_string(),
             "the schedule's claims table `nestrs_schedule_claims` is in the schema `app`, which \
              withholds `USAGE` from the role X names: run `GRANT USAGE ON SCHEMA app TO <role>`"
+        );
+    }
+
+    /// A table behind a closed schema, where the role resolves another of that
+    /// name, names both schemas and both remedies.
+    #[test]
+    fn a_table_behind_a_closed_schema_names_both_schemas_and_both_remedies() {
+        let split = ClaimsTableError::Split {
+            schema: "tenant".into(),
+            open: "public".into(),
+            url: "X".into(),
+        };
+        assert_eq!(
+            split.to_string(),
+            "the schedule's claims table `nestrs_schedule_claims` is in the schema `tenant`, \
+             which withholds `USAGE` from the role X names, and that role would claim in \
+             another of that name, in the schema `public`: run `GRANT USAGE ON SCHEMA tenant \
+             TO <role>` to claim where its search path leads first, or take `tenant` off its \
+             `search_path` to claim in `public`"
         );
     }
 

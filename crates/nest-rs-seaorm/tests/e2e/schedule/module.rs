@@ -1123,7 +1123,7 @@ async fn the_boot_tells_a_public_schema_closed_to_the_role_from_a_missing_table(
 }
 
 /// A role whose search path names a schema of the app's own, closed to it, is
-/// told that schema as SQL writes it, quotes included.
+/// told that schema as SQL writes it, quotes included, a comma inside them too.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn the_boot_tells_a_schema_of_the_apps_own_closed_to_the_role_from_a_missing_table() {
     let database = EphemeralDatabase::create::<ClaimsMigrator>()
@@ -1132,52 +1132,83 @@ async fn the_boot_tells_a_schema_of_the_apps_own_closed_to_the_role_from_a_missi
     let role = ConfinedRole::create(&database).await;
     let db = database.connection();
     role.granted(&db, &documented_grants()).await;
-    db.execute_unprepared("CREATE SCHEMA \"Claims Kept\"")
+    db.execute_unprepared("CREATE SCHEMA \"Claims, Kept\"")
         .await
         .expect("create the schema");
-    db.execute_unprepared("ALTER TABLE nestrs_schedule_claims SET SCHEMA \"Claims Kept\"")
+    db.execute_unprepared("ALTER TABLE nestrs_schedule_claims SET SCHEMA \"Claims, Kept\"")
         .await
         .expect("move the claims table");
-    role.granted(&db, "ALTER ROLE <role> SET search_path = \"Claims Kept\"")
+    role.granted(&db, "ALTER ROLE <role> SET search_path = \"Claims, Kept\"")
         .await;
-    assert_closed_then_granted(&database, &role, "\"Claims Kept\"").await;
+    assert_closed_then_granted(&database, &role, "\"Claims, Kept\"").await;
 }
 
-/// The default search path's `$user` is read as the connected role: a table
-/// moved into a schema named for the role, closed to it, is told apart from a
-/// missing one.
+/// The default search path's `$user` is read as the connected role, in whatever
+/// case an unquoted entry writes it: a table moved into a schema named for the
+/// role, closed to it, is told apart from a missing one.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn the_boot_reads_the_search_paths_user_as_the_connected_role() {
+    let database = EphemeralDatabase::create::<ClaimsMigrator>()
+        .await
+        .expect("a database holding the claims table");
+    let mut role = ConfinedRole::create(&database).await;
+    let db = database.connection();
+    role.granted(&db, &documented_grants()).await;
+    role.granted(&db, "CREATE SCHEMA <role>").await;
+    role.granted(&db, "ALTER TABLE nestrs_schedule_claims SET SCHEMA <role>")
+        .await;
+    role.search_path = Some("$USER");
+    let refused = refused_as(&role).await;
+    assert!(
+        refused.contains(&format!("is in the schema `{}`", role.name)),
+        "{refused}"
+    );
+    role.search_path = None;
+    assert_closed_then_granted(&database, &role, &role.name).await;
+}
+
+/// A search path entry written unquoted is folded by Postgres, ASCII letters
+/// alone in a UTF-8 database: a role whose connections open searching `ÉQUIPE`
+/// is told the schema `"Équipe"` withholds `USAGE`, never that the table is
+/// missing.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_boot_folds_an_unquoted_search_path_entry_as_postgres_does() {
+    let database = EphemeralDatabase::create::<ClaimsMigrator>()
+        .await
+        .expect("a database holding the claims table");
+    let role = ConfinedRole::create(&database)
+        .await
+        .searching("%C3%89QUIPE");
+    let db = database.connection();
+    role.granted(&db, &documented_grants()).await;
+    db.execute_unprepared("CREATE SCHEMA \"Équipe\"")
+        .await
+        .expect("create the schema");
+    db.execute_unprepared("ALTER TABLE nestrs_schedule_claims SET SCHEMA \"Équipe\"")
+        .await
+        .expect("move the claims table");
+    assert_closed_then_granted(&database, &role, "\"Équipe\"").await;
+}
+
+/// A search path entry of digits names the schema spelled so, where
+/// `to_regnamespace` would read an OID.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_boot_reads_a_search_path_entry_of_digits_as_the_schema_it_names() {
     let database = EphemeralDatabase::create::<ClaimsMigrator>()
         .await
         .expect("a database holding the claims table");
     let role = ConfinedRole::create(&database).await;
     let db = database.connection();
     role.granted(&db, &documented_grants()).await;
-    role.granted(&db, "CREATE SCHEMA <role>").await;
-    role.granted(&db, "ALTER TABLE nestrs_schedule_claims SET SCHEMA <role>")
-        .await;
-    assert_closed_then_granted(&database, &role, &role.name).await;
-}
-
-/// A search path entry written unquoted is read as Postgres reads it,
-/// lowercased: a role whose connections open searching `Claims` is told the
-/// schema `claims` withholds `USAGE`, never that the table is missing.
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn the_boot_reads_an_unquoted_search_path_entry_lowercased() {
-    let database = EphemeralDatabase::create::<ClaimsMigrator>()
-        .await
-        .expect("a database holding the claims table");
-    let role = ConfinedRole::create(&database).await.searching("Claims");
-    let db = database.connection();
-    role.granted(&db, &documented_grants()).await;
-    db.execute_unprepared("CREATE SCHEMA claims")
+    db.execute_unprepared("CREATE SCHEMA \"123\"")
         .await
         .expect("create the schema");
-    db.execute_unprepared("ALTER TABLE nestrs_schedule_claims SET SCHEMA claims")
+    db.execute_unprepared("ALTER TABLE nestrs_schedule_claims SET SCHEMA \"123\"")
         .await
         .expect("move the claims table");
-    assert_closed_then_granted(&database, &role, "claims").await;
+    role.granted(&db, "ALTER ROLE <role> SET search_path = 123")
+        .await;
+    assert_closed_then_granted(&database, &role, "\"123\"").await;
 }
 
 /// Of two schemas on the role's search path, both closed to it and both holding
@@ -1206,6 +1237,75 @@ async fn the_boot_names_the_closed_schema_the_search_path_reaches_first() {
     role.granted(&db, "ALTER ROLE <role> SET search_path = tenant, archive")
         .await;
     assert_closed_then_granted(&database, &role, "tenant").await;
+}
+
+/// A role whose search path reaches a claims table in a schema closed to it,
+/// then another it may use, is refused naming both: its peers the first is open
+/// to claim there. Either remedy the refusal prints then boots it.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_boot_refuses_a_role_claiming_past_a_closed_schema_that_holds_the_table() {
+    let database = EphemeralDatabase::create::<ClaimsMigrator>()
+        .await
+        .expect("a database holding the claims table");
+    let role = ConfinedRole::create(&database).await;
+    let db = database.connection();
+    role.granted(&db, &documented_grants()).await;
+    db.execute_unprepared("CREATE SCHEMA tenant")
+        .await
+        .expect("create the schema the path reaches first");
+    db.execute_unprepared("ALTER TABLE nestrs_schedule_claims SET SCHEMA tenant")
+        .await
+        .expect("move the claims table");
+    db.execute_unprepared(
+        "CREATE TABLE public.nestrs_schedule_claims \
+         (LIKE tenant.nestrs_schedule_claims INCLUDING ALL)",
+    )
+    .await
+    .expect("a table of the lock's name the role may use");
+    role.granted(&db, &documented_grants()).await;
+    role.granted(&db, "ALTER ROLE <role> SET search_path = tenant, public")
+        .await;
+
+    let refused = refused_as(&role).await;
+    let url = nest_rs_config::var_name("seaorm", "URL");
+    let grant = documented_schema_grant().replace("<schema>", "tenant");
+    assert!(
+        refused.contains(&format!(
+            "is in the schema `tenant`, which withholds `USAGE` from the role {url} names, and \
+             that role would claim in another of that name, in the schema `public`"
+        )),
+        "{refused}"
+    );
+    assert!(refused.contains(grant.trim_end_matches(';')), "{refused}");
+    assert!(
+        refused.contains("or take `tenant` off its `search_path` to claim in `public`"),
+        "{refused}"
+    );
+    assert!(!refused.contains(&role.name), "{refused}");
+    assert!(!refused.contains(ROLE_PASSWORD), "{refused}");
+
+    role.granted(&db, "ALTER ROLE <role> SET search_path = public")
+        .await;
+    HeadlessApp::builder()
+        .provide(role.config())
+        .module::<BareLockModule>()
+        .build_headless()
+        .await
+        .expect("a role whose search path no longer names the closed schema boots")
+        .close()
+        .await;
+
+    role.granted(&db, "ALTER ROLE <role> SET search_path = tenant, public")
+        .await;
+    role.granted(&db, &grant).await;
+    HeadlessApp::builder()
+        .provide(role.config())
+        .module::<BareLockModule>()
+        .build_headless()
+        .await
+        .expect("a role the schema is opened to boots")
+        .close()
+        .await;
 }
 
 /// A table of the lock's name in a schema off the role's search path is no

@@ -7,13 +7,21 @@ use nest_rs_core::{
     Caught, ExceptionFilter, Interceptor, Layer, Next, Outcome, UnitContext, async_trait,
 };
 use nest_rs_core::{injectable, interceptor, module};
-use nest_rs_http::{HttpView, Response, StatusCode, controller, routes};
+use nest_rs_http::{HttpError, HttpView, Response, StatusCode, controller, routes};
 use nest_rs_testing::LogCapture;
 
 use crate::boot;
 
 /// The line a refused interim answer files.
 const REFUSED: &str = "a response carried an interim status; answered 500";
+
+/// What the ledger refused with, the operator's words alone.
+const LEDGER: &str = "the ledger at the eu-west warehouse refused";
+
+/// An error whose status is interim, over a chain the client is never told.
+fn hinted() -> HttpError {
+    HttpError::new(std::io::Error::other(LEDGER), StatusCode::EARLY_HINTS)
+}
 
 /// How each unit of work settled, in order: `true` for a commit.
 static SETTLED: Mutex<Vec<bool>> = Mutex::new(Vec::new());
@@ -180,7 +188,35 @@ impl HintsController {
     async fn answered(&self) -> Response {
         Response::builder().status(StatusCode::EARLY_HINTS).finish()
     }
+
+    #[post("/failed")]
+    #[public]
+    #[use_interceptors(Auditing)]
+    #[use_exception_filters(Witnessing)]
+    async fn failed(&self) -> nest_rs_http::Result<Response> {
+        Err(hinted())
+    }
 }
+
+#[controller(path = "/plain-hints")]
+struct PlainHintsController;
+
+#[routes]
+impl PlainHintsController {
+    #[post("/failed")]
+    #[public]
+    async fn failed(&self) -> nest_rs_http::Result<Response> {
+        Err(hinted())
+    }
+}
+
+/// No layer and no unit of work: the edge renders the handler's `Err`.
+#[module(providers = [PlainHintsController])]
+struct PlainHintsModule;
+
+/// No layer, inside a unit of work: the site renders it for the edge.
+#[module(providers = [PlainHintsController, RecordedUnits])]
+struct PlainUnitHintsModule;
 
 #[module(providers = [Hinting, Auditing, Timing, Witnessing, HintsController, RecordedUnits])]
 struct HintsModule;
@@ -223,4 +259,47 @@ async fn a_handlers_interim_answer_is_a_failure_every_layer_around_it_reads() {
     assert_eq!(settled(), [false]);
     logs.expect_one(nest_rs_http::target::HTTP, REFUSED);
     logs.expect_none(nest_rs_http::target::HTTP, "request failed");
+}
+
+#[tokio::test]
+async fn the_chain_behind_an_errors_interim_status_is_filed_naming_its_route() {
+    for (sent, units) in [
+        ("/plain-hints/failed", false),
+        ("/plain-hints/failed", true),
+        ("/hints/failed", true),
+    ] {
+        let client = match (sent, units) {
+            ("/hints/failed", _) => boot::<HintsModule>().await,
+            (_, true) => boot::<PlainUnitHintsModule>().await,
+            _ => boot::<PlainHintsModule>().await,
+        };
+        let logs = LogCapture::install();
+
+        client
+            .post(sent)
+            .send()
+            .await
+            .assert_status(StatusCode::INTERNAL_SERVER_ERROR);
+
+        let failed = logs.expect_one(nest_rs_http::target::HTTP, "request failed");
+        assert_eq!(failed.level, "error", "{sent}");
+        assert_eq!(failed.field("error").as_deref(), Some(LEDGER), "{sent}");
+        assert_eq!(failed.field("verb").as_deref(), Some("POST"), "{sent}");
+        assert_eq!(failed.field("path").as_deref(), Some(sent), "{sent}");
+        let refusal = logs.expect_one(nest_rs_http::target::HTTP, REFUSED);
+        assert_eq!(refusal.field("status").as_deref(), Some("103"), "{sent}");
+        if units {
+            assert_eq!(settled(), [false], "{sent}");
+        }
+        if sent == "/hints/failed" {
+            assert_eq!(
+                read(),
+                [
+                    ("handler", false, Some(500)),
+                    ("filter", false, Some(500)),
+                    ("unit", false, Some(500)),
+                ]
+            );
+        }
+    }
 }

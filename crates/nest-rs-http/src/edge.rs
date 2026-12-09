@@ -317,7 +317,7 @@ impl<E: Endpoint> EdgeEndpoint<E> {
             Err(err) => {
                 let route = matched.route();
                 let at = nest_rs_core::ServedAddress::route(verb, route.as_deref());
-                let answered = continuation.enter(|| err.answer_at(at));
+                let answered = continuation.enter(|| err.answer_at(at, version));
                 crate::problem::normalize_error_response(answered).await
             }
         };
@@ -1066,6 +1066,41 @@ mod tests {
                 "{version:?}"
             );
         }
+    }
+
+    /// What the ledger refused with, the operator's words alone.
+    const LEDGER: &str = "the ledger at the eu-west warehouse refused";
+
+    /// An error whose status is interim, over a chain the client is never told.
+    fn hinted() -> HttpError {
+        HttpError::new(std::io::Error::other(LEDGER), StatusCode::EARLY_HINTS)
+    }
+
+    #[tokio::test]
+    async fn the_chain_behind_an_errors_interim_status_is_filed_by_the_500_sent() {
+        let logs = nest_rs_testing::LogCapture::install();
+        let ep = edge(
+            endpoint_fn(|_| async { Err(hinted()) }),
+            None,
+            None,
+            nosniff(),
+        );
+        let resp = answer(&ep, get()).await;
+        assert_eq!(resp.status(), StatusCode::INTERNAL_SERVER_ERROR);
+        assert_eq!(opaque_document(&text(resp).await), internal_document());
+
+        let failed = logs.expect_one(crate::target::HTTP, "request failed");
+        assert_eq!(failed.level, "error", "{failed:#?}");
+        assert_eq!(
+            failed.field("error").as_deref(),
+            Some(LEDGER),
+            "{failed:#?}"
+        );
+        let refusal = logs.expect_one(
+            crate::target::HTTP,
+            "a response carried an interim status; answered 500",
+        );
+        assert_eq!(refusal.field("status").as_deref(), Some("103"));
     }
 
     #[tokio::test]

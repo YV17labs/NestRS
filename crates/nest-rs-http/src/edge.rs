@@ -76,21 +76,6 @@ fn refused(overrun: Overrun, version: Version) -> Response {
     resp
 }
 
-/// `resp`, or the `500` answered in its place when its status is an interim
-/// one: hyper writes a bare `500` over such a head on HTTP/1 and sends it as
-/// written on HTTP/2, where no final response follows. Said once at `error`.
-fn final_answer(resp: Response) -> Response {
-    if !crate::site::is_interim(&resp) {
-        return resp;
-    }
-    tracing::error!(
-        target: crate::target::HTTP,
-        status = resp.status().as_u16(),
-        "a response carried an interim status; answered 500",
-    );
-    ProblemDetails::internal().into_response()
-}
-
 /// The path without its trailing slashes, or `None` when already canonical.
 /// An interior `//` stays: an empty segment mid-path is a different path.
 pub(crate) fn canonical_path(path: &str) -> Option<&str> {
@@ -327,7 +312,7 @@ impl<E: Endpoint> EdgeEndpoint<E> {
         if let Some(overrun) = verdict.and_then(|verdict| verdict.get().copied()) {
             return self.finish(refused(overrun, version));
         }
-        let resp = match result {
+        let mut resp = match result {
             Ok(resp) => resp,
             Err(err) => {
                 let route = matched.route();
@@ -336,7 +321,8 @@ impl<E: Endpoint> EdgeEndpoint<E> {
                 crate::problem::normalize_error_response(answered).await
             }
         };
-        self.finish(final_answer(resp))
+        crate::site::refuse_interim(&mut resp, version);
+        self.finish(resp)
     }
 }
 
@@ -1049,6 +1035,37 @@ mod tests {
         let resp = answer(&upgrade, get()).await;
         assert_eq!(resp.status(), StatusCode::SWITCHING_PROTOCOLS);
         assert_eq!(resp.headers()["x-content-type-options"], "nosniff");
+    }
+
+    #[tokio::test]
+    async fn a_101_passes_on_http_1_1_alone() {
+        for version in [Version::HTTP_10, Version::HTTP_2] {
+            let logs = nest_rs_testing::LogCapture::install();
+            let ep = edge(
+                answering(StatusCode::SWITCHING_PROTOCOLS, None),
+                None,
+                None,
+                nosniff(),
+            );
+            let mut request = get();
+            request.head_mut().version = version;
+            let resp = answer(&ep, request).await;
+            assert_eq!(
+                resp.status(),
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "{version:?}"
+            );
+            assert_eq!(resp.headers()["x-content-type-options"], "nosniff");
+            let refusal = logs.expect_one(
+                crate::target::HTTP,
+                "a response carried an interim status; answered 500",
+            );
+            assert_eq!(
+                refusal.field("status").as_deref(),
+                Some("101"),
+                "{version:?}"
+            );
+        }
     }
 
     #[tokio::test]

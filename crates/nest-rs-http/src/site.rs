@@ -7,7 +7,7 @@
 use std::future::Future;
 use std::sync::Arc;
 
-use http::StatusCode;
+use http::{StatusCode, Version};
 use nest_rs_core::__private::{
     RefusedAnswer, Shape, Tail, UnitChains, Withheld, caught_problem, dispatch, new_unit_context,
 };
@@ -142,9 +142,9 @@ struct Answered {
 
 /// A unit commits on a success: a handler error, a refusal or a `4xx`/`5xx`
 /// it answered — however a layer answered it — rolls it back, as does an
-/// interim status, which the edge answers `500` for.
+/// interim status, which the site answers `500` for ([`refuse_interim`]).
 fn commits(answered: &Answered) -> bool {
-    answered.commits && !answered.response.as_ref().is_ok_and(is_interim)
+    answered.commits
 }
 
 /// What a unit whose binding could not honour it answers: the opaque `500`,
@@ -218,11 +218,13 @@ impl<T: SiteTail> SiteEndpoint<T> {
 
     /// The unit through its chains, answered.
     async fn dispatched(&self, mut req: Request) -> Answered {
+        let version = req.version();
         if self.chains.shape() == Shape::Bare {
             return match self.tail.answer(&mut req).await {
                 Ok(mut response) => {
                     let served = ServedAddress::route(req.verb(), req.route());
                     file_refused_reply(self.handler, served, &mut response);
+                    refuse_interim(&mut response, version);
                     Answered {
                         commits: !is_error(&response),
                         response: Ok(response),
@@ -252,9 +254,11 @@ impl<T: SiteTail> SiteEndpoint<T> {
         // What a layer answered around the tail: an exception filter's own reply.
         let served = view.served_address().unwrap_or_default();
         file_refused_reply(self.handler, served, &mut response);
+        // What a layer answered over the unit, refused once every layer returned.
+        let refused = refuse_interim(&mut response, version);
         Answered {
             response: Ok(response),
-            commits,
+            commits: commits && !refused,
         }
     }
 }
@@ -265,11 +269,32 @@ pub(crate) fn is_error(response: &Response) -> bool {
     status.is_client_error() || status.is_server_error()
 }
 
-/// Whether `response` carries an interim status (RFC 9110 §15.2) no final
-/// answer may: a `1xx` other than the `101` an upgrade answers, which hyper sends.
-pub(crate) fn is_interim(response: &Response) -> bool {
+/// Whether `status`, answered to a request of `version`, is interim (RFC 9110
+/// §15.2), no final answer: any `1xx` but the `101` of an HTTP/1.1 upgrade,
+/// the one hyper switches on. HTTP/1.0 defines no `1xx`, and HTTP/2 removed
+/// the `101` (RFC 9113 §8.6).
+fn is_interim(status: StatusCode, version: Version) -> bool {
+    status.is_informational()
+        && !(status == StatusCode::SWITCHING_PROTOCOLS && version == Version::HTTP_11)
+}
+
+/// Answer the opaque `500` in place of `response` when its status is interim
+/// for a request of `version`, and say whether it did: hyper writes a bare
+/// `500` over such a head on HTTP/1 and sends it as written on HTTP/2, where
+/// no final response follows. Said once at `error`, by the first stage holding
+/// the answer: the `500` it leaves is final.
+pub(crate) fn refuse_interim(response: &mut Response, version: Version) -> bool {
     let status = response.status();
-    status.is_informational() && status != StatusCode::SWITCHING_PROTOCOLS
+    if !is_interim(status, version) {
+        return false;
+    }
+    tracing::error!(
+        target: crate::target::HTTP,
+        status = status.as_u16(),
+        "a response carried an interim status; answered 500",
+    );
+    *response = ProblemDetails::internal().into_response();
+    true
 }
 
 /// A site's tail as the pipeline runs it: the request the view holds handed
@@ -705,23 +730,56 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn an_interim_status_rolls_its_unit_back_and_a_101_commits() {
+    async fn an_interim_status_is_answered_500_and_rolls_its_unit_back() {
         let unit = Recording::new(Duration::ZERO, Settlement::Settled);
-        for (status, commits) in [
-            (StatusCode::CONTINUE, false),
-            (StatusCode::EARLY_HINTS, false),
-            (StatusCode::SWITCHING_PROTOCOLS, true),
+        for (status, version, answers, commits) in [
+            (
+                StatusCode::CONTINUE,
+                Version::HTTP_11,
+                StatusCode::INTERNAL_SERVER_ERROR,
+                false,
+            ),
+            (
+                StatusCode::EARLY_HINTS,
+                Version::HTTP_11,
+                StatusCode::INTERNAL_SERVER_ERROR,
+                false,
+            ),
+            (
+                StatusCode::SWITCHING_PROTOCOLS,
+                Version::HTTP_11,
+                StatusCode::SWITCHING_PROTOCOLS,
+                true,
+            ),
+            (
+                StatusCode::SWITCHING_PROTOCOLS,
+                Version::HTTP_10,
+                StatusCode::INTERNAL_SERVER_ERROR,
+                false,
+            ),
+            (
+                StatusCode::SWITCHING_PROTOCOLS,
+                Version::HTTP_2,
+                StatusCode::INTERNAL_SERVER_ERROR,
+                false,
+            ),
         ] {
+            let mut req = Request::builder().method(Method::POST).finish();
+            req.head_mut().version = version;
             let answered = site(
                 &unit,
                 UnitPolicy::ByMethod,
                 answering_after(Duration::ZERO, status),
             )
-            .call(Request::builder().method(Method::POST).finish())
+            .call(req)
             .await
             .expect("answers");
-            assert_eq!(answered.status(), status);
-            assert_eq!(unit.settled().last(), Some(&commits), "{status}");
+            assert_eq!(answered.status(), answers, "{status} {version:?}");
+            assert_eq!(
+                unit.settled().last(),
+                Some(&commits),
+                "{status} {version:?}"
+            );
         }
     }
 

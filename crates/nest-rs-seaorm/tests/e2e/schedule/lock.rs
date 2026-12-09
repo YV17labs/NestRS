@@ -465,20 +465,49 @@ async fn a_claim_its_caller_drops_unanswered_gives_its_connection_up_with_it() {
     );
 }
 
-/// A claim is one statement on the wire, and recorded once as a client
-/// operation, as any statement the pool sends.
+/// A claim and an overrun question are each one statement on the wire, and
+/// recorded once as a client operation, as any statement the pool sends.
 #[tokio::test]
-async fn a_claim_is_recorded_once_as_a_client_operation() {
+async fn each_statement_the_lock_sends_is_recorded_once_as_a_client_operation() {
     let database = claims_database().await;
     let lock = lock_on(&database);
+    let token = "probe:RecordedProbe:sweep:1000";
+    crate::statements::record_operations();
+    lock.claim(&occurrence(token, Duration::from_secs(30), "run"))
+        .await
+        .expect("Postgres answers");
+    assert!(lock.claimed(token).await.expect("Postgres answers"));
+    assert_eq!(
+        crate::statements::recorded(),
+        ["INSERT nestrs_schedule_claims", "SELECT"]
+    );
+    assert_eq!(crate::statements::recorded_classes(), [None, None]);
+}
+
+/// A claim the pool lends no connection sends nothing, so it records nothing:
+/// the wait for a connection is no statement's.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_claim_the_pool_lends_no_connection_records_no_operation() {
+    let database = claims_database().await;
+    let double = PostgresDouble::start(&database).await;
+    let pool = pool_pinged_never(&double, &database).await;
+    let lock = SeaOrmOccurrenceLock::new(pool.clone());
+    let held = pool
+        .get_postgres_connection_pool()
+        .acquire()
+        .await
+        .expect("the pool's one connection");
     crate::statements::record_operations();
     lock.claim(&occurrence(
-        "probe:RecordedProbe:sweep:1000",
-        Duration::from_secs(30),
+        "probe:UnlentProbe:sweep:1000",
+        Duration::from_secs(60),
         "run",
     ))
     .await
-    .expect("Postgres answers");
-    let recorded = crate::statements::recorded();
-    assert_eq!(recorded.len(), 1, "{recorded:?}");
+    .expect_err("a pool whose one connection is held lends the claim none");
+    assert_eq!(
+        crate::statements::recorded_classes(),
+        Vec::<Option<String>>::new()
+    );
+    drop(held);
 }

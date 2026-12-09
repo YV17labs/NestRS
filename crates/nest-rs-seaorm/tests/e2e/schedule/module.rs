@@ -509,6 +509,25 @@ async fn a_renamed_job_pinning_its_key_shares_its_occurrences_with_the_old_build
 #[module(imports = [ScheduleModule, SeaOrmScheduleModule])]
 struct BareLockModule;
 
+/// The boot's proof is one statement on the wire, recorded once as a client
+/// operation, as a claim is.
+#[tokio::test]
+async fn the_boots_proof_is_recorded_once_as_a_client_operation() {
+    let database = EphemeralDatabase::create::<ClaimsMigrator>()
+        .await
+        .expect("a database holding the claims table");
+    crate::statements::record_operations();
+    let app = HeadlessApp::builder()
+        .provide_arc(database.connection())
+        .module::<BareLockModule>()
+        .build_headless()
+        .await
+        .expect("the lock proves its table and boots");
+    assert_eq!(crate::statements::recorded(), ["SELECT"]);
+    assert_eq!(crate::statements::recorded_classes(), [None]);
+    app.close().await;
+}
+
 /// A database the claims table was never migrated into refuses the boot,
 /// naming the migration that creates it — before any occurrence is due.
 #[tokio::test]

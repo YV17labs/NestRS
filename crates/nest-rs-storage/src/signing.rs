@@ -485,14 +485,12 @@ pub(crate) fn open<C: HttpConnector>(
         .with_bucket_name(bucket)
         .build()
         .map_err(init)?;
-    Ok((
+    let provider: AwsCredentialProvider = Chain::over(
         signing,
-        Chain::over(
-            signing,
-            Arc::clone(built.credentials()),
-            crate::store::fetch_within(config.operation_timeout),
-        ),
-    ))
+        Arc::clone(built.credentials()),
+        crate::store::fetch_within(config.operation_timeout),
+    );
+    Ok((signing, provider))
 }
 
 /// What a fetch [`Chain`] runs met: what the credential endpoint did with its
@@ -674,18 +672,15 @@ struct Chain {
 struct Kept {
     /// The credentials last fetched, and the expiry their fetch named.
     held: Option<(Arc<AwsCredential>, Option<SystemTime>)>,
-    /// How the last fetch that failed did, for the calls that waited on it.
+    /// How the last fetch to end did, when it failed: `None` once a fetch has
+    /// handed credentials, for the calls that waited on it.
     failed: Option<FetchFailed>,
 }
 
 impl Chain {
     /// `inner`, its failures said as `signing`'s and each call's wait for its
     /// credentials cut at `within`.
-    fn over(
-        signing: Signing,
-        inner: AwsCredentialProvider,
-        within: Duration,
-    ) -> AwsCredentialProvider {
+    fn over(signing: Signing, inner: AwsCredentialProvider, within: Duration) -> Arc<Self> {
         Arc::new(Self {
             signing,
             inner,
@@ -703,31 +698,10 @@ impl Chain {
             cut,
         }
     }
-}
 
-/// `failure` as the error a provider returns.
-fn as_error(failure: FetchFailed) -> object_store::Error {
-    object_store::Error::Generic {
-        store: "s3",
-        source: Box::new(failure),
-    }
-}
-
-impl std::fmt::Debug for Chain {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("Chain")
-            .field("signing", &self.signing)
-            .finish_non_exhaustive()
-    }
-}
-
-#[async_trait::async_trait]
-impl CredentialProvider for Chain {
-    type Credential = AwsCredential;
-
-    async fn get_credential(&self) -> object_store::Result<Arc<AwsCredential>> {
+    /// The credentials of a call that asked when `failures` fetches had failed.
+    async fn asked_when(&self, failures: u64) -> object_store::Result<Arc<AwsCredential>> {
         let cut = tokio::time::Instant::now() + self.within;
-        let failures = self.failures.load(Ordering::SeqCst);
         // Held across the fetch: it pairs a credential with the expiry of the
         // fetch that produced it. Waited for inside the call's own bound: the
         // future holding it may never be polled again.
@@ -760,6 +734,7 @@ impl CredentialProvider for Chain {
                 return Err(as_error(failed));
             }
         };
+        kept.failed = None;
         let lapses = if noted.met.is_some() {
             if noted.lapses.is_none() {
                 tracing::warn!(
@@ -780,6 +755,31 @@ impl CredentialProvider for Chain {
         HANDED.try_with(|handed| handed.set(lapses)).ok();
         ATTEMPT_SIGNED.try_with(|signed| signed.set(true)).ok();
         Ok(credential)
+    }
+}
+
+/// `failure` as the error a provider returns.
+fn as_error(failure: FetchFailed) -> object_store::Error {
+    object_store::Error::Generic {
+        store: "s3",
+        source: Box::new(failure),
+    }
+}
+
+impl std::fmt::Debug for Chain {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Chain")
+            .field("signing", &self.signing)
+            .finish_non_exhaustive()
+    }
+}
+
+#[async_trait::async_trait]
+impl CredentialProvider for Chain {
+    type Credential = AwsCredential;
+
+    async fn get_credential(&self) -> object_store::Result<Arc<AwsCredential>> {
+        self.asked_when(self.failures.load(Ordering::SeqCst)).await
     }
 }
 
@@ -1575,6 +1575,31 @@ mod tests {
         }
     }
 
+    /// An inner provider whose first fetch fails as its endpoint answering 503
+    /// would, and whose later ones hand `credential`.
+    #[derive(Debug)]
+    struct Recovering {
+        asked: AtomicUsize,
+        credential: Arc<AwsCredential>,
+    }
+
+    #[async_trait::async_trait]
+    impl CredentialProvider for Recovering {
+        type Credential = AwsCredential;
+
+        async fn get_credential(&self) -> object_store::Result<Arc<AwsCredential>> {
+            if self.asked.fetch_add(1, Ordering::SeqCst) == 0 {
+                note(Fetched::Answered(http::StatusCode::SERVICE_UNAVAILABLE));
+                return Err(object_store::Error::Generic {
+                    store: "s3",
+                    source: "failed".into(),
+                });
+            }
+            note(Fetched::Answered(http::StatusCode::OK));
+            Ok(Arc::clone(&self.credential))
+        }
+    }
+
     /// The [`FetchFailed`] a call's failure says.
     fn fetch_of(failed: &object_store::Error) -> &FetchFailed {
         nest_rs_core::__private::find_in_chain::<FetchFailed>(failed)
@@ -1682,6 +1707,37 @@ mod tests {
                 .expect_err("the endpoint fails again");
             assert_eq!(asked.load(Ordering::SeqCst), 2, "a later call fetches anew");
         }
+    }
+
+    #[tokio::test]
+    async fn a_failed_fetch_is_no_calls_failure_once_a_later_fetch_handed_credentials() {
+        let credential = Arc::new(AwsCredential {
+            key_id: "ASIA".into(),
+            secret_key: "secret".into(),
+            token: None,
+        });
+        let chain = Chain::over(
+            Signing::EcsTask,
+            Arc::new(Recovering {
+                asked: AtomicUsize::new(0),
+                credential: Arc::clone(&credential),
+            }),
+            Duration::from_secs(1),
+        );
+        chain
+            .get_credential()
+            .await
+            .expect_err("the first fetch fails");
+        chain
+            .get_credential()
+            .await
+            .expect("the second hands credentials");
+        // A call that asked before the first fetch failed, and takes its turn only now.
+        let handed = chain
+            .asked_when(0)
+            .await
+            .expect("the credentials the later fetch obtained");
+        assert!(Arc::ptr_eq(&handed, &credential));
     }
 
     #[tokio::test]

@@ -513,15 +513,9 @@ pub(crate) fn parse(args: TokenStream2, item: &mut ItemStruct) -> syn::Result<Re
         let Some(field) = fields.iter().find(|f| f.ident == "deleted_at") else {
             return Err(syn::Error::new_spanned(
                 &source_ident,
-                "`#[expose(..., soft_delete)]` requires a `deleted_at: Option<…>` column",
+                "`#[expose(..., soft_delete)]` requires a `deleted_at: Option<DateTimeWithTimeZone>` column",
             ));
         };
-        if !crate::lifecycle::is_option_type(&field.ty) {
-            return Err(syn::Error::new_spanned(
-                &field.ident,
-                "`deleted_at` must be `Option<DateTimeWithTimeZone>` (or similar) for soft delete",
-            ));
-        }
         let Some(column) = &field.column else {
             return Err(syn::Error::new_spanned(
                 &field.ident,

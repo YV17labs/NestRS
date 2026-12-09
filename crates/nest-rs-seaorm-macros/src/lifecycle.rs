@@ -8,7 +8,8 @@
 //! own.
 
 use proc_macro2::TokenStream as TokenStream2;
-use quote::{ToTokens, quote};
+use quote::{ToTokens, quote, quote_spanned};
+use syn::spanned::Spanned;
 use syn::{Ident, Type};
 
 use crate::attr::{ResourceModel, is_uuid};
@@ -16,7 +17,10 @@ use crate::attr::{ResourceModel, is_uuid};
 // `attr::parse` has validated the `deleted_at` / `created_at` / `updated_at` columns.
 pub(crate) fn emit(model: &ResourceModel) -> TokenStream2 {
     let column_defaults = emit_column_defaults(model);
-    let soft_deletable = model.deleted_at.as_ref().map(emit_soft_deletable);
+    let soft_deletable = model.deleted_at.as_ref().and_then(|column| {
+        let stamp = &model.fields.iter().find(|f| f.ident == "deleted_at")?.ty;
+        Some(emit_soft_deletable(column, stamp))
+    });
     let timestamps = model.timestamps.then(|| emit_timestamps(model));
     quote! {
         #column_defaults
@@ -58,10 +62,13 @@ fn emit_column_defaults(model: &ResourceModel) -> TokenStream2 {
     }
 }
 
-/// The trait, its seal, and the registration every `Repo` read consults: an
-/// entity declared `soft_delete` hides its tombstones whether or not it names
-/// a service.
-fn emit_soft_deletable(column: &Ident) -> TokenStream2 {
+/// The trait, its seal, the assertion holding `deleted_at` to the stamp's
+/// type, and the registration every `Repo` read consults: an entity declared
+/// `soft_delete` hides its tombstones whether or not it names a service.
+fn emit_soft_deletable(column: &Ident, stamp: &Type) -> TokenStream2 {
+    let declared = quote_spanned! {stamp.span()=>
+        const _: () = <#stamp as ::nest_rs_seaorm::__private::SoftDeleteStamp>::DECLARED;
+    };
     quote! {
         impl ::nest_rs_seaorm::__private::SoftDeleteDeclared for Entity {}
 
@@ -70,6 +77,8 @@ fn emit_soft_deletable(column: &Ident) -> TokenStream2 {
                 Column::#column
             }
         }
+
+        #declared
 
         ::nest_rs_seaorm::__private::inventory::submit! {
             ::nest_rs_seaorm::__private::SoftDeleteRegistration {

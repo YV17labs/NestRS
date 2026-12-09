@@ -144,7 +144,7 @@ pub mod __private {
     pub use crate::column_default::ColumnDefaultRegistration;
     pub use crate::exposed::{ExposeDeclared, nullable_schema};
     pub use crate::hidden_columns::{AModelCrossesNoWire, HiddenColumns};
-    pub use crate::soft_delete::{SoftDeleteDeclared, SoftDeleteRegistration};
+    pub use crate::soft_delete::{SoftDeleteDeclared, SoftDeleteRegistration, SoftDeleteStamp};
     pub use crate::timestamps::TimestampsRegistration;
     pub use crate::unique_key::UniqueKeyRegistration;
     pub use crate::wire_date_time::WireDateTime;

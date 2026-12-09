@@ -557,7 +557,7 @@ impl<E: EntityTrait> Repo<E> {
         }
         let scope = write_scope(Action::Update, &patch)?;
         if let Some(column) = crate::timestamps::updated_at_column::<E>() {
-            patch.set(column, Value::from(crate::now()));
+            patch.try_set(column, Value::from(crate::now()))?;
         }
         contained_values(&patch)?;
         let operand =
@@ -730,7 +730,7 @@ impl<E: EntityTrait> Repo<E> {
         E::ActiveModel: ActiveModelBehavior + Send,
         E::Model: IntoActiveModel<E::ActiveModel>,
     {
-        Self::scoped_save(tombstoned::<E>(model, stamp), Action::Delete).await?;
+        Self::scoped_save(tombstoned::<E>(model, stamp)?, Action::Delete).await?;
         Ok(())
     }
 }
@@ -843,14 +843,14 @@ fn live_row_of<E: EntityTrait>(active: &E::ActiveModel) -> Result<(), DbErr> {
 }
 
 /// The row as loaded, no column set but `stamp`.
-fn tombstoned<E>(model: E::Model, stamp: E::Column) -> E::ActiveModel
+fn tombstoned<E>(model: E::Model, stamp: E::Column) -> Result<E::ActiveModel, DbErr>
 where
     E: EntityTrait,
     E::Model: IntoActiveModel<E::ActiveModel>,
 {
     let mut active = model.into_active_model();
-    active.set(stamp, Value::from(crate::now()));
-    active
+    active.try_set(stamp, Value::from(crate::now()))?;
+    Ok(active)
 }
 
 /// Refused when `active` sets a non-null soft-delete stamp: an update is held to the
@@ -1844,6 +1844,76 @@ mod tests {
                 }
             },
         }
+    }
+
+    mod misdated {
+        use sea_orm::entity::prelude::*;
+
+        #[derive(Clone, Debug, PartialEq, DeriveEntityModel)]
+        #[sea_orm(table_name = "misdated")]
+        pub(super) struct Model {
+            #[sea_orm(primary_key)]
+            pub id: i32,
+            pub label: String,
+            pub created_at: DateTimeUtc,
+            pub updated_at: DateTimeUtc,
+            pub deleted_at: Option<DateTimeUtc>,
+        }
+
+        #[derive(Copy, Clone, Debug, EnumIter, DeriveRelation)]
+        pub(super) enum Relation {}
+
+        impl ActiveModelBehavior for ActiveModel {}
+    }
+
+    // A registration the decorator cannot write: its typed hook would not compile.
+    inventory::submit! {
+        crate::timestamps::TimestampsRegistration {
+            entity: || std::any::TypeId::of::<misdated::Entity>(),
+            created_at: || sea_orm::IdenStatic::as_str(&misdated::Column::CreatedAt),
+            updated_at: || Some(sea_orm::IdenStatic::as_str(&misdated::Column::UpdatedAt)),
+        }
+    }
+
+    /// A stamp set by its column's name is a `Value`. Where the column's type cannot hold
+    /// it, which only a registration written by hand reaches, the write answers an error
+    /// before any statement, on a pool that dials nothing.
+    #[tokio::test]
+    async fn a_stamp_its_column_cannot_hold_is_an_error_and_never_a_panic() {
+        with_job_executor(pool(), async {
+            let deleted = Repo::<misdated::Entity>::stamp_tombstone(
+                misdated::Model {
+                    id: 1,
+                    label: "x".to_owned(),
+                    created_at: chrono::Utc::now(),
+                    updated_at: chrono::Utc::now(),
+                    deleted_at: None,
+                },
+                misdated::Column::DeletedAt,
+            )
+            .await;
+            let patched = Repo::<misdated::Entity>::update_many(
+                misdated::ActiveModel {
+                    label: Set("y".to_owned()),
+                    ..Default::default()
+                },
+                Condition::all(),
+            )
+            .await;
+            let answers = [
+                ("stamp_tombstone", deleted.map(drop)),
+                ("update_many", patched.map(drop)),
+            ];
+            for (call, answer) in answers {
+                let said = answer.as_ref().err().map(ToString::to_string);
+                assert!(
+                    matches!(&answer, Err(RepoError::Other { .. }))
+                        && said.as_deref() == Some("Type Error"),
+                    "{call}: {answer:?}",
+                );
+            }
+        })
+        .await;
     }
 
     /// What follows ` ON CONFLICT ` in `sql`.
@@ -3085,7 +3155,8 @@ mod tests {
             deleted_at: None,
             note: Some("kept".to_owned()),
         };
-        let active = tombstoned::<tombstone::Entity>(row, tombstone::Column::DeletedAt);
+        let active = tombstoned::<tombstone::Entity>(row, tombstone::Column::DeletedAt)
+            .expect("the stamp fits its column");
         let set: Vec<tombstone::Column> = tombstone::Column::iter()
             .filter(|column| matches!(active.get(*column), ActiveValue::Set(_)))
             .collect();

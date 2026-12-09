@@ -434,6 +434,43 @@ mod tests {
             .expect_err("a connection holding no pool claims nothing");
     }
 
+    /// A connection holding no pool fails each statement as sea-orm fails one
+    /// of its own on it.
+    #[tokio::test]
+    async fn a_connection_holding_no_pool_answers_disconnected() {
+        let answer = lock()
+            .answered(CLAIMED, |held| held.bind("probe:NoPool:sweep:1000"))
+            .await;
+        assert!(
+            matches!(
+                &answer,
+                Some(Err(DbErr::Conn(RuntimeErr::Internal(why)))) if why == "Disconnected"
+            ),
+            "{answer:?}"
+        );
+    }
+
+    /// A pool that lends no connection answers what sea-orm answers for a
+    /// statement of its own, so the pool's acquire timeouts count the lock's.
+    #[test]
+    fn a_pool_lending_no_connection_answers_as_sea_orm_does() {
+        let timed_out = unacquired(sqlx::Error::PoolTimedOut);
+        assert!(crate::pool::is_acquire_timeout(&timed_out), "{timed_out:?}");
+        let closed = unacquired(sqlx::Error::PoolClosed);
+        assert!(
+            matches!(
+                closed,
+                DbErr::ConnectionAcquire(ConnAcquireErr::ConnectionClosed)
+            ),
+            "{closed:?}"
+        );
+        let crashed = unacquired(sqlx::Error::WorkerCrashed);
+        assert!(
+            matches!(&crashed, DbErr::Conn(RuntimeErr::SqlxError(err)) if matches!(**err, sqlx::Error::WorkerCrashed)),
+            "{crashed:?}"
+        );
+    }
+
     /// A wait the clock cannot add is handed to the timer whole: the claim
     /// reaches the pool and fails as the pool does, where adding it to an
     /// instant would unwind.

@@ -16,7 +16,7 @@ use nest_rs_authz::{Ability, AbilityBuilder, Action};
 use nest_rs_database::__private::with_request_executor;
 use nest_rs_database::{ExecutorScope, TransactionPolicy, UnitOfWork, UnitSpec, run_unit};
 use nest_rs_seaorm::__private::SeaOrmExecutor;
-use nest_rs_seaorm::{Insertion, Repo, RepoError, SeaOrmConfig, SeaOrmUnitOfWork};
+use nest_rs_seaorm::{Insertion, Repo, RepoError, SeaOrmConfig, SeaOrmUnitOfWork, Upsertion};
 use sea_orm::prelude::Uuid;
 use sea_orm::{
     ActiveModelTrait, ColumnTrait, DatabaseConnection, DbErr, EntityTrait, IntoActiveModel,
@@ -88,8 +88,13 @@ mod member {
 }
 
 mod legacy {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
     use nest_rs_seaorm::expose;
     use sea_orm::entity::prelude::*;
+
+    /// How many saves reached the entity's `before_save`.
+    pub(super) static SAVES: AtomicUsize = AtomicUsize::new(0);
 
     #[expose(name = "Legacy", soft_delete)]
     #[derive(Clone, Debug, PartialEq, DeriveEntityModel)]
@@ -106,7 +111,13 @@ mod legacy {
     #[derive(Copy, Clone, Debug, EnumIter, DeriveRelation)]
     pub(super) enum Relation {}
 
-    impl ActiveModelBehavior for ActiveModel {}
+    #[async_trait::async_trait]
+    impl ActiveModelBehavior for ActiveModel {
+        async fn before_save<C: ConnectionTrait>(self, _: &C, _: bool) -> Result<Self, DbErr> {
+            SAVES.fetch_add(1, Ordering::SeqCst);
+            Ok(self)
+        }
+    }
 }
 
 mod article {
@@ -638,4 +649,317 @@ async fn an_instance_check_on_manage_answers_per_row_in_sql() {
 
     assert!(on_mine.expect("the check runs"));
     assert!(!on_theirs.expect("the check runs"));
+}
+
+mod balance {
+    use std::sync::Mutex;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    use sea_orm::entity::prelude::*;
+
+    /// How many saves reached the entity's `before_save`.
+    pub(super) static SAVES: AtomicUsize = AtomicUsize::new(0);
+
+    /// The `insert` flag each `after_save` was handed, in order.
+    pub(super) static SAVED: Mutex<Vec<bool>> = Mutex::new(Vec::new());
+
+    #[derive(Clone, Debug, PartialEq, DeriveEntityModel)]
+    #[sea_orm(table_name = "repo_probe_balances")]
+    pub(super) struct Model {
+        #[sea_orm(primary_key, auto_increment = false)]
+        pub id: Uuid,
+        pub account: String,
+        pub amount: i64,
+        pub note: Option<String>,
+    }
+
+    #[derive(Copy, Clone, Debug, EnumIter, DeriveRelation)]
+    pub(super) enum Relation {}
+
+    #[async_trait::async_trait]
+    impl ActiveModelBehavior for ActiveModel {
+        async fn before_save<C: ConnectionTrait>(self, _: &C, _: bool) -> Result<Self, DbErr> {
+            SAVES.fetch_add(1, Ordering::SeqCst);
+            Ok(self)
+        }
+
+        async fn after_save<C: ConnectionTrait>(
+            model: Model,
+            _: &C,
+            insert: bool,
+        ) -> Result<Model, DbErr> {
+            SAVED
+                .lock()
+                .expect("no test panicked holding it")
+                .push(insert);
+            Ok(model)
+        }
+    }
+}
+
+/// A projection keyed by a natural key, its amount refused below zero.
+async fn balances() -> DatabaseConnection {
+    let conn = crate::harness::connect().await;
+    crate::harness::setup_shared_table(
+        &conn,
+        "repo_probe_balances",
+        "CREATE TABLE IF NOT EXISTS repo_probe_balances (
+            id UUID PRIMARY KEY,
+            account TEXT NOT NULL CONSTRAINT repo_probe_balances_account_key UNIQUE,
+            amount BIGINT NOT NULL CHECK (amount >= 0),
+            note TEXT
+        );",
+    )
+    .await;
+    conn
+}
+
+fn balance(account: &str, amount: i64) -> balance::ActiveModel {
+    balance::ActiveModel {
+        id: Set(Uuid::now_v7()),
+        account: Set(account.to_owned()),
+        amount: Set(amount),
+        ..Default::default()
+    }
+}
+
+async fn balance_of(conn: &DatabaseConnection, account: &str) -> Vec<balance::Model> {
+    balance::Entity::find()
+        .filter(balance::Column::Account.eq(account))
+        .all(conn)
+        .await
+        .expect("the probe rows are read")
+}
+
+/// A key no row holds inserts; the same key written again updates the row it
+/// met, keeping its primary key and every column the second write left unset, and
+/// the writes beside it commit with the unit. Each answer says which it was, and so
+/// does the flag `after_save` is handed.
+#[tokio::test]
+async fn an_upsert_inserts_then_overwrites_the_row_holding_its_key() {
+    let conn = balances().await;
+    let account = address("upsert");
+    let logs = nest_rs_testing::LogCapture::install();
+
+    let (first, second) = in_a_unit(&conn, async {
+        let noted = balance::ActiveModel {
+            note: Set(Some("kept".to_owned())),
+            ..balance(&account, 100)
+        };
+        let first =
+            Repo::<balance::Entity>::upsert_unscoped(noted, [balance::Column::Account]).await?;
+        let second = Repo::<balance::Entity>::upsert_unscoped(
+            balance(&account, 250),
+            [balance::Column::Account],
+        )
+        .await?;
+        Ok((first, second))
+    })
+    .await
+    .expect("the unit commits: no statement in it failed");
+
+    let Upsertion::New(first) = first else {
+        panic!("no row held the key: {first:?}");
+    };
+    let Upsertion::Updated(second) = second else {
+        panic!("the first row held the key: {second:?}");
+    };
+    assert_eq!(
+        second.id, first.id,
+        "a conflicting row keeps its primary key"
+    );
+    assert_eq!(second.amount, 250);
+    assert_eq!(
+        second.note.as_deref(),
+        Some("kept"),
+        "a column the second write left unset stands"
+    );
+    assert_eq!(balance_of(&conn, &account).await, vec![second]);
+    assert_eq!(
+        *balance::SAVED.lock().expect("no test panicked holding it"),
+        [true, false]
+    );
+    assert_eq!(
+        balance::SAVES.load(std::sync::atomic::Ordering::SeqCst),
+        2,
+        "before_save runs once per upsert, on an insert and on an update"
+    );
+    let said = logs.find(nest_rs_seaorm::target::ORM, "upsert unscoped");
+    assert_eq!(
+        said.iter()
+            .map(|event| (
+                event.level.as_str(),
+                event.field("entity"),
+                event.field("inserted")
+            ))
+            .collect::<Vec<_>>(),
+        [true, false].map(|inserted| (
+            "trace",
+            Some("repo_probe_balances".to_owned()),
+            Some(inserted.to_string())
+        )),
+        "{said:#?}"
+    );
+}
+
+/// A partial index over live rows is inferred, so a tombstone holding the key is
+/// neither met nor written: the upsert inserts a live row, and the next one
+/// updates that row.
+#[tokio::test]
+async fn an_upsert_over_a_live_key_never_meets_a_tombstone() {
+    let conn = db().await;
+    let email = address("member-upsert");
+    let tombstone = member::ActiveModel {
+        id: Set(Uuid::now_v7()),
+        email: Set(email.clone()),
+        deleted_at: Set(Some(nest_rs_seaorm::now())),
+    }
+    .insert(&conn)
+    .await
+    .expect("a tombstone holds the address");
+    let fresh = || member::ActiveModel {
+        email: Set(email.clone()),
+        ..Default::default()
+    };
+
+    let (first, second) = in_a_unit(&conn, async {
+        let first =
+            Repo::<member::Entity>::upsert_unscoped(fresh(), [member::Column::Email]).await?;
+        let second =
+            Repo::<member::Entity>::upsert_unscoped(fresh(), [member::Column::Email]).await?;
+        Ok((first, second))
+    })
+    .await
+    .expect("the unit commits");
+
+    let Upsertion::New(live) = first else {
+        panic!("a tombstone holds no live key: {first:?}");
+    };
+    assert_eq!(live.deleted_at, None);
+    let Upsertion::Updated(updated) = second else {
+        panic!("the live row held the key: {second:?}");
+    };
+    assert_eq!(updated.id, live.id);
+    let stored = member::Entity::find_by_id(tombstone.id)
+        .one(&conn)
+        .await
+        .expect("the tombstone is read")
+        .expect("the tombstone stands");
+    assert_eq!(stored, tombstone, "the tombstone was not written");
+}
+
+/// A unique key counting tombstones meets one the update may not land on: the
+/// statement writes nothing, the insert is sent again inside a savepoint, and its
+/// violation answers while the unit's other writes still commit.
+#[tokio::test]
+async fn an_upsert_meeting_a_tombstone_its_index_counts_answers_the_violation_and_aborts_nothing() {
+    let conn = db().await;
+    let email = address("legacy-upsert");
+    let tombstone = legacy::ActiveModel {
+        id: Set(Uuid::now_v7()),
+        email: Set(email.clone()),
+        deleted_at: Set(Some(nest_rs_seaorm::now())),
+    }
+    .insert(&conn)
+    .await
+    .expect("a tombstone holds the address");
+    let after = address("after-upsert");
+    let hooked = legacy::SAVES.load(std::sync::atomic::Ordering::SeqCst);
+
+    let met = in_a_unit(&conn, async {
+        let met = Repo::<legacy::Entity>::upsert_unscoped(
+            legacy::ActiveModel {
+                email: Set(email.clone()),
+                deleted_at: Set(None),
+                ..Default::default()
+            },
+            [legacy::Column::Email],
+        )
+        .await;
+        Repo::<account::Entity>::insert_unscoped(account(&after)).await?;
+        Ok(met)
+    })
+    .await
+    .expect("the unit commits: the violation stayed in its savepoint");
+
+    let Err(violation) = met else {
+        panic!("a tombstone is never updated: {met:?}");
+    };
+    assert!(
+        matches!(&violation, RepoError::UniqueViolation(key) if key.table() == Some("repo_probe_legacy")),
+        "{violation:?}"
+    );
+    let stored = legacy::Entity::find_by_id(tombstone.id)
+        .one(&conn)
+        .await
+        .expect("the tombstone is read")
+        .expect("the tombstone stands");
+    assert_eq!(stored, tombstone, "never un-deleted");
+    assert_eq!(accounts_with(&conn, &after).await, 1);
+    assert_eq!(
+        legacy::SAVES.load(std::sync::atomic::Ordering::SeqCst) - hooked,
+        1,
+        "the insert sent again carries the row the hook made once"
+    );
+}
+
+/// A value the table refuses is classified as such, never as a failure that
+/// may clear.
+#[tokio::test]
+async fn an_upsert_the_table_refuses_is_rejected() {
+    let conn = balances().await;
+    let account = address("refused");
+
+    let refused = in_a_unit(&conn, async {
+        Repo::<balance::Entity>::upsert_unscoped(balance(&account, -1), [balance::Column::Account])
+            .await
+    })
+    .await
+    .expect_err("a negative amount breaks the CHECK");
+
+    assert!(
+        matches!(&refused, RepoError::Rejected(d) if d.sqlstate() == "23514"),
+        "{refused:?}"
+    );
+    assert!(balance_of(&conn, &account).await.is_empty());
+}
+
+/// One statement patches the rows both the caller's scope and the condition admit:
+/// a row the condition names outside the scope, and one inside it the condition
+/// leaves out, both stand.
+#[tokio::test]
+async fn update_many_patches_only_the_rows_its_scope_and_its_condition_admit() {
+    let conn = db().await;
+    let (org, other) = (Uuid::now_v7(), Uuid::now_v7());
+    let mine = an_article(&conn, org).await;
+    let beside = an_article(&conn, org).await;
+    let theirs = an_article(&conn, other).await;
+    let ability = granting(|b| {
+        b.can(Action::Update, article::Entity)
+            .when(|p| p.eq(article::Column::OrgId, org));
+    });
+
+    let touched = under(
+        &conn,
+        ability,
+        Repo::<article::Entity>::update_many(
+            article::ActiveModel {
+                note: Set(Some("audited".to_owned())),
+                ..Default::default()
+            },
+            article::Column::Id.is_in([mine.id, theirs.id]),
+        ),
+    )
+    .await
+    .expect("the patch is sent");
+
+    assert_eq!(touched, 1);
+    for (row, note) in [(&mine, Some("audited")), (&theirs, None), (&beside, None)] {
+        let stored = article::Entity::find_by_id(row.id)
+            .one(&conn)
+            .await
+            .expect("the article is read")
+            .expect("the article stands");
+        assert_eq!(stored.note.as_deref(), note, "{}", row.id);
+    }
 }

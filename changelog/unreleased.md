@@ -12,6 +12,27 @@ is the order to take its breaks in.
 
 ### Added
 
+#### Data — a keyed upsert, a scoped bulk patch, and a refused value told apart
+
+- **`Repo::upsert_unscoped(active, key)`** writes a projection keyed by a
+  natural key in one statement, `INSERT … ON CONFLICT (key) DO UPDATE …
+  RETURNING`: a redelivered job or a re-imported file lands on the row it
+  wrote the first time, overwriting the columns its caller set, and answers
+  `Upsertion::New` or `Upsertion::Updated`. Same bar as `insert_unscoped`; it
+  needs PostgreSQL 18.
+  ([Transactions](https://nestrs.dev/main/database/transactions/#a-unique-key-someone-else-may-hold))
+- **`Repo::update_many(patch, condition)`** sets a patch on every row a
+  condition matches under the `Update` scope and its `.fields`, in one
+  `UPDATE`, and answers how many rows it touched.
+  ([Repo and executor](https://nestrs.dev/main/database/repo-and-executor/#repos-surface))
+- **`RepoError::Rejected`** names a value the server refused — a data
+  exception (SQLSTATE class `22`), a `NOT NULL` (`23502`) or a `CHECK`
+  (`23514`) — which `RepoError::Other` carried, so a service matches it on its
+  constraint and answers a `422` of its own; every edge still answers it `500`.
+  ([Database errors](https://nestrs.dev/main/database/errors/))
+  **Breaking** for a `match` reading such a failure as `Other`: match
+  `Rejected` (upgrading, step 15).
+
 #### Resilience — a named policy around every call to a dependency
 
 `cargo add nest-rs --features resilience` brings `nest_rs::resilience`: a
@@ -576,6 +597,28 @@ project's `AGENTS.md` sends a coding agent there.
 
 ### Changed
 
+- **A soft delete stamps a live row alone, and hands `before_save` the row as
+  loaded.** `Repo::soft_delete(model)` takes the loaded `Model` of an entity
+  declared `soft_delete` and stamps the `deleted_at` it declares, where it took
+  any active model and a column, so an update's columns could ride under the
+  `Delete` scope. `before_save` sees the row as loaded, before the stamp, and a
+  tombstone is left as it stands, with no `after_save`; `Deletable::delete`
+  files `row soft-deleted` only when it stamped.
+  ([Lifecycle columns](https://nestrs.dev/main/database/lifecycle/#soft-delete-and-timestamps))
+  **Breaking:** `Repo::soft_delete(model, column)`, or one handed an active
+  model, no longer compiles — pass the loaded `Model`; an entity not declared
+  `soft_delete` has none. A `before_save` telling a delete by `deleted_at` reads
+  it unset, and an `after_save` counting deletes is not run on a repeat
+  (upgrading, step 14).
+- **`soft_delete`'s `deleted_at` is `Option<DateTimeWithTimeZone>`, and no
+  update input carries it.** `#[expose(..., soft_delete)]` refuses another
+  `Option` at compile time — `Option<DateTimeUtc>`, a naive time — where `Repo`
+  panicked setting the stamp, and refuses
+  `input(update)` on that column, which every edge would have answered with a
+  `500`. **Breaking:** declare it `Option<DateTimeWithTimeZone>` (both are
+  `timestamptz`: no migration) and drop `update` from its `input(…)`
+  (upgrading, step 14).
+
 - **Every HTTP response stating no `Cache-Control` is sent `Cache-Control:
   no-store`**, the edge's and the CORS layer's included. OWASP's REST Security
   Cheat Sheet asks it on every API response; RFC 9111 lets a cache keep one
@@ -776,6 +819,14 @@ project's `AGENTS.md` sends a coding agent there.
 
 ### Security
 
+- **`Repo::update` refuses the soft-delete stamp.** An update setting a
+  `soft_delete` entity's `deleted_at` to a value is refused, naming its table
+  and column, before the caller's grants are read and before anything is sent:
+  an `Update` grant deleted a row its `Delete` grant refused. A null stamp
+  passes. `Repo::update_many` and `Repo::upsert_unscoped` refuse it too.
+  **Breaking** for code deleting a row through an update: call
+  `Repo::soft_delete` or `Deletable::delete` (upgrading, step 14).
+
 - **The CORS layer's own answers carry the transport's default headers**: a
   refused origin's or preflight's `403` and an admitted preflight left with
   none of `X-Content-Type-Options`, `X-Frame-Options`, `Referrer-Policy`, the
@@ -855,6 +906,11 @@ project's `AGENTS.md` sends a coding agent there.
   was the client's implements `ToProblem`.
 
 ### Fixed
+
+- `Repo::insert_unscoped_or_existing` refuses a row carrying a non-null
+  soft-delete stamp, which it wrote beside the live row holding its key,
+  never meeting it. **Breaking** for an import inserting a row already deleted
+  through it: insert that row with `insert_unscoped` (upgrading, step 14).
 
 - An HTTP answer carrying an interim status — a response built by hand, an
   error rendered at a `1xx`, a layer's answer, a `101` on HTTP/1.0 or HTTP/2 —

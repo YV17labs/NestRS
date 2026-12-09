@@ -259,15 +259,15 @@ impl SeaOrmOccurrenceLock {
             connection,
             answered: false,
         };
-        let statements = Statements::of(&self.db);
-        let sent = statements.sent(sql, async {
-            asked
-                .fetch_optional(&mut *lent.connection)
-                .await
-                .map_err(|err| DbErr::Query(RuntimeErr::SqlxError(Arc::new(err))))
-        });
         let left = self.answer_within.saturating_sub(asked_at.elapsed());
-        let answer = tokio::time::timeout(left, sent).await.ok();
+        let answer = Statements::of(&self.db)
+            .sent_within(sql, left, async {
+                asked
+                    .fetch_optional(&mut *lent.connection)
+                    .await
+                    .map_err(|err| DbErr::Query(RuntimeErr::SqlxError(Arc::new(err))))
+            })
+            .await;
         lent.answered = answer.is_some();
         answer.map(|answer| answer.map(|row| row.map(QueryResult::from)))
     }

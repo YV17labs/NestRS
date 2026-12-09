@@ -58,6 +58,17 @@ pub(crate) fn recorded() -> Vec<String> {
         .collect()
 }
 
+/// The class each operation recorded since [`record_operations`] failed with,
+/// `None` for one that did not fail.
+pub(crate) fn recorded_classes() -> Vec<Option<String>> {
+    RECORDED
+        .lock()
+        .expect("the recorded operations")
+        .iter()
+        .map(|(_, _, class)| class.clone())
+        .collect()
+}
+
 #[module(imports = [SeaOrmModule])]
 struct PoolModule;
 

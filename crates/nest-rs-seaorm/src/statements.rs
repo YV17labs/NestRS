@@ -1,7 +1,7 @@
 //! Every statement the app's pool sends, handed to the observability stack as
 //! the client operation the database conventions name — its summary, its
 //! database and its server, never its text or a value it binds — once the
-//! database answered it.
+//! database answered it, or its sender gave it up.
 //!
 //! sea-orm times each statement it prepares and calls back with it; what it
 //! sends untimed — `BEGIN`, `COMMIT`, `ROLLBACK` and `execute_unprepared`'s text
@@ -89,29 +89,45 @@ impl Statements {
         sql: &str,
         statement: impl Future<Output = Result<T, DbErr>>,
     ) -> Result<T, DbErr> {
-        let Some(options) = self
-            .options
-            .as_deref()
-            .filter(|_| client_operation::is_recorded_here())
-        else {
+        let Some(pending) = self.pending(sql) else {
             return statement.await;
         };
-        let pending = described(options, sql, |name, attributes| {
-            PendingClientOperation::start(&DB_CLIENT_OPERATION_DURATION, name.clone(), attributes)
-        });
         let answer = statement.await;
-        match &answer {
-            Ok(_) => pending.ended_with(Ok(())),
-            Err(err) => {
-                let code = crate::error::server_error(err).and_then(|server| server.code());
-                pending.ended_with(Err(match code.as_deref() {
-                    Some(code) => DatabaseFailure::Refused(code),
-                    None if is_acquire_timeout(err) => DatabaseFailure::TimedOut,
-                    None => DatabaseFailure::Unanswered,
-                }));
+        ended(pending, &answer);
+        answer
+    }
+
+    /// Await `statement` as [`sent`](Self::sent) does, for `within` at most: past
+    /// it the statement is given up, `None`, and recorded as timed out. The wait
+    /// is its sender's own, where one a caller drops records no failure.
+    #[cfg(feature = "schedule")]
+    pub(crate) async fn sent_within<T>(
+        &self,
+        sql: &str,
+        within: std::time::Duration,
+        statement: impl Future<Output = Result<T, DbErr>>,
+    ) -> Option<Result<T, DbErr>> {
+        let pending = self.pending(sql);
+        let answer = tokio::time::timeout(within, statement).await.ok();
+        if let Some(pending) = pending {
+            match &answer {
+                Some(answer) => ended(pending, answer),
+                None => pending.ended_with(Err(DatabaseFailure::TimedOut)),
             }
         }
         answer
+    }
+
+    /// The operation `sql` is recorded as, started now; nothing where nothing
+    /// would record it.
+    fn pending(&self, sql: &str) -> Option<PendingClientOperation> {
+        let options = self
+            .options
+            .as_deref()
+            .filter(|_| client_operation::is_recorded_here())?;
+        Some(described(options, sql, |name, attributes| {
+            PendingClientOperation::start(&DB_CLIENT_OPERATION_DURATION, name.clone(), attributes)
+        }))
     }
 
     /// Hand the statement sea-orm timed and reports in `info` to the recorder;
@@ -134,6 +150,21 @@ impl Statements {
             .failed(info.failed.then_some(OTHER))
             .record();
         });
+    }
+}
+
+/// Record `pending` as the database answered it.
+fn ended<T>(pending: PendingClientOperation, answer: &Result<T, DbErr>) {
+    match answer {
+        Ok(_) => pending.ended_with(Ok(())),
+        Err(err) => {
+            let code = crate::error::server_error(err).and_then(|server| server.code());
+            pending.ended_with(Err(match code.as_deref() {
+                Some(code) => DatabaseFailure::Refused(code),
+                None if is_acquire_timeout(err) => DatabaseFailure::TimedOut,
+                None => DatabaseFailure::Unanswered,
+            }));
+        }
     }
 }
 

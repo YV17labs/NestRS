@@ -363,9 +363,9 @@ async fn a_claim_commits_on_the_pool_whatever_the_unit_around_it_does() {
 }
 
 /// A claim whose answer never comes — Postgres ran it, the peer then fell
-/// silent for good — is given up within the pool's budgets, and its connection
-/// with it: the next claim gets a connection of its own rather than waiting on
-/// one the pool still asks whether it answers.
+/// silent for good — is given up within the pool's budgets, and recorded as the
+/// timeout it was, and its connection with it: the next claim gets a connection
+/// of its own rather than waiting on one the pool still asks whether it answers.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_claim_whose_answer_never_comes_gives_its_connection_up_with_it() {
     let database = claims_database().await;
@@ -385,11 +385,17 @@ async fn a_claim_whose_answer_never_comes_gives_its_connection_up_with_it() {
     })
     .await;
 
+    crate::statements::record_operations();
     double.set(Relay::Discarding);
     let given_up = lock
         .claim(&occurrence("probe:SilentProbe:sweep:2000", hold, "run"))
         .await
         .expect_err("a claim whose answer never comes is given up");
+    assert_eq!(
+        crate::statements::recorded_classes(),
+        [Some("timeout".to_owned())],
+        "a claim given up at the lock's own wait is one operation, timed out"
+    );
     double.set(Relay::Through);
     let printed = nest_rs_testing::printed(&given_up);
     assert!(

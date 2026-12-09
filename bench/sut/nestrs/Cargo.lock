@@ -1696,7 +1696,7 @@ checksum = "743fb55ba31b18fb1ecef6bdc9aa2743314978ac084044301a7eee33fb99a20d"
 
 [[package]]
 name = "nest-rs"
-version = "7.0.1"
+version = "7.0.2"
 dependencies = [
  "nest-rs-authz",
  "nest-rs-config",
@@ -1711,7 +1711,7 @@ dependencies = [
 
 [[package]]
 name = "nest-rs-authz"
-version = "7.0.1"
+version = "7.0.2"
 dependencies = [
  "inventory",
  "nest-rs-authz-macros",
@@ -1726,7 +1726,7 @@ dependencies = [
 
 [[package]]
 name = "nest-rs-authz-macros"
-version = "7.0.1"
+version = "7.0.2"
 dependencies = [
  "nest-rs-codegen",
  "proc-macro2",
@@ -1736,7 +1736,7 @@ dependencies = [
 
 [[package]]
 name = "nest-rs-codegen"
-version = "7.0.1"
+version = "7.0.2"
 dependencies = [
  "proc-macro-crate",
  "proc-macro2",
@@ -1746,7 +1746,7 @@ dependencies = [
 
 [[package]]
 name = "nest-rs-config"
-version = "7.0.1"
+version = "7.0.2"
 dependencies = [
  "anyhow",
  "base64 0.23.1",
@@ -1767,7 +1767,7 @@ dependencies = [
 
 [[package]]
 name = "nest-rs-config-macros"
-version = "7.0.1"
+version = "7.0.2"
 dependencies = [
  "nest-rs-codegen",
  "proc-macro2",
@@ -1777,7 +1777,7 @@ dependencies = [
 
 [[package]]
 name = "nest-rs-core"
-version = "7.0.1"
+version = "7.0.2"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -1804,7 +1804,7 @@ dependencies = [
 
 [[package]]
 name = "nest-rs-core-macros"
-version = "7.0.1"
+version = "7.0.2"
 dependencies = [
  "nest-rs-codegen",
  "proc-macro2",
@@ -1814,7 +1814,7 @@ dependencies = [
 
 [[package]]
 name = "nest-rs-database"
-version = "7.0.1"
+version = "7.0.2"
 dependencies = [
  "futures-util",
  "nest-rs-core",
@@ -1824,7 +1824,7 @@ dependencies = [
 
 [[package]]
 name = "nest-rs-guards"
-version = "7.0.1"
+version = "7.0.2"
 dependencies = [
  "async-trait",
  "nest-rs-core",
@@ -1834,7 +1834,7 @@ dependencies = [
 
 [[package]]
 name = "nest-rs-http"
-version = "7.0.1"
+version = "7.0.2"
 dependencies = [
  "anyhow",
  "async-compression",
@@ -1870,7 +1870,7 @@ dependencies = [
 
 [[package]]
 name = "nest-rs-http-macros"
-version = "7.0.1"
+version = "7.0.2"
 dependencies = [
  "nest-rs-codegen",
  "proc-macro2",
@@ -1880,7 +1880,7 @@ dependencies = [
 
 [[package]]
 name = "nest-rs-opentelemetry"
-version = "7.0.1"
+version = "7.0.2"
 dependencies = [
  "libc",
  "nest-rs-config",
@@ -1902,7 +1902,7 @@ dependencies = [
 
 [[package]]
 name = "nest-rs-pipes"
-version = "7.0.1"
+version = "7.0.2"
 dependencies = [
  "nest-rs-core",
  "serde_json",
@@ -1913,7 +1913,7 @@ dependencies = [
 
 [[package]]
 name = "nest-rs-seaorm"
-version = "7.0.1"
+version = "7.0.2"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -1943,7 +1943,7 @@ dependencies = [
 
 [[package]]
 name = "nest-rs-seaorm-macros"
-version = "7.0.1"
+version = "7.0.2"
 dependencies = [
  "heck 0.5.0",
  "nest-rs-codegen",
@@ -1954,7 +1954,7 @@ dependencies = [
 
 [[package]]
 name = "nest-rs-testing"
-version = "7.0.1"
+version = "7.0.2"
 dependencies = [
  "anyhow",
  "nest-rs-config",

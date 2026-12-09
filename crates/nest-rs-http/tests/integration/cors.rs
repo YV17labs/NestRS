@@ -223,6 +223,43 @@ async fn a_refused_preflight_varies_on_the_origin() {
 }
 
 #[tokio::test]
+async fn the_layers_own_answers_carry_the_transports_default_headers() {
+    let client = crate::boot_on::<CorsModule>(policy(listed())).await;
+
+    let refused = client
+        .get("/cors")
+        .header(header::ORIGIN, "https://evil.example")
+        .send()
+        .await;
+    refused.assert_status(StatusCode::FORBIDDEN);
+    refused.assert_header(header::X_CONTENT_TYPE_OPTIONS, "nosniff");
+    refused.assert_header(header::X_FRAME_OPTIONS, "DENY");
+    refused.assert_header_all(header::CACHE_CONTROL, ["no-store"]);
+
+    let refused = preflight(&client, "/cors", "DELETE").await;
+    refused.assert_status(StatusCode::FORBIDDEN);
+    refused.assert_header(header::X_CONTENT_TYPE_OPTIONS, "nosniff");
+
+    let refused = client
+        .request(Method::OPTIONS, "/cors")
+        .header(header::ORIGIN, LISTED)
+        .header(header::ACCESS_CONTROL_REQUEST_METHOD, "PUT")
+        .header(header::ACCESS_CONTROL_REQUEST_HEADERS, "x-other")
+        .send()
+        .await;
+    refused.assert_status(StatusCode::FORBIDDEN);
+    refused.assert_header(header::X_CONTENT_TYPE_OPTIONS, "nosniff");
+    refused.assert_header_all(header::CACHE_CONTROL, ["no-store"]);
+
+    let admitted = preflight(&client, "/cors", "PUT").await;
+    assert!(admitted.0.status().is_success(), "{}", admitted.0.status());
+    admitted.assert_header(header::X_CONTENT_TYPE_OPTIONS, "nosniff");
+    admitted.assert_header(header::ACCESS_CONTROL_ALLOW_ORIGIN, LISTED);
+    admitted.assert_header(header::ACCESS_CONTROL_MAX_AGE, "600");
+    admitted.assert_header_all(header::CACHE_CONTROL, ["no-store"]);
+}
+
+#[tokio::test]
 async fn a_request_without_an_origin_is_no_cors_request_and_is_answered() {
     let client = crate::boot_on::<CorsModule>(policy(listed())).await;
 

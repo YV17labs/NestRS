@@ -108,6 +108,10 @@ jobs:
               git worktree add --detach "$tree" FETCH_HEAD
             fi
             (cd "$tree/docs" && npm ci)
+            # A tree is called by its manifest's `test` and `build` alone, never by what they run: a line is deployed
+            # by its own `build` whichever branch pushed. The tree under test alone runs its tests, once: another
+            # line's tests belong to that line's own branch job, and docs/src/build.test.mjs builds sites of its own.
+            [ "$line" != "$OWN" ] || (cd "$tree/docs" && npm test)
             # The tree under test is built once more at the path it is not served at yet
             # (docs/src/run.mjs), and discarded. Served at `/`, it is built under its line's
             # path as one tree: a URL that does not follow the base stops this run. `main`'s,

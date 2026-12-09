@@ -21,13 +21,23 @@ pub fn print_version() {
 }
 
 pub fn print_about() {
-    println!("NestRS");
-    println!("Version:       {}", env!("CARGO_PKG_VERSION"));
-    println!("Tagline:       {PROJECT_TAGLINE}");
-    println!("Documentation: {}", crate::docs::url_of("cli"));
-    println!("Repository:    {}", crate::repository::HOME);
-    println!("License:       {}", env!("CARGO_PKG_LICENSE"));
-    println!("Authors:       Yoann Vanitou");
+    print!("{}", about());
+}
+
+fn about() -> String {
+    format!(
+        "NestRS\n\
+         Version:       {}\n\
+         Tagline:       {PROJECT_TAGLINE}\n\
+         Documentation: {}\n\
+         Repository:    {}\n\
+         License:       {}\n\
+         Authors:       Yoann Vanitou\n",
+        env!("CARGO_PKG_VERSION"),
+        crate::docs::url_of("cli"),
+        crate::repository::HOME,
+        env!("CARGO_PKG_LICENSE"),
+    )
 }
 
 #[derive(Parser, Debug)]
@@ -479,19 +489,37 @@ mod tests {
             "no page is held under `cli`, the slug the footer links"
         );
         let footer = after_help();
-        assert!(
-            footer.contains(&format!("Documentation: {link}\n")),
-            "{footer}"
+        assert_eq!(
+            footer,
+            format!(
+                "Documentation: {link}\nRepository:    {}",
+                env!("CARGO_PKG_REPOSITORY")
+            )
         );
-        assert!(footer.contains(env!("CARGO_PKG_REPOSITORY")), "{footer}");
-        let help = Cli::command().render_long_help().to_string();
-        assert!(help.contains(&link), "{help}");
+        assert!(about().contains(&format!("\n{footer}\n")), "{}", about());
+        let mut cli = Cli::command();
+        for help in [
+            cli.render_help().to_string(),
+            cli.render_long_help().to_string(),
+        ] {
+            assert!(help.trim_end().ends_with(&footer), "{help}");
+        }
+    }
+
+    /// What follows the host, to the end of its line, at each link to the site
+    /// `text` writes off this binary's line (`docs::on_line`).
+    fn links_off_the_line(text: &str) -> Vec<&str> {
+        crate::docs::site_links(text)
+            .into_iter()
+            .filter(|rest| !crate::docs::on_line(rest))
+            .map(|rest| rest.lines().next().unwrap_or_default())
+            .collect()
     }
 
     /// The site's bare routes serve whichever major is the latest: no command's
-    /// help sends a reader there.
+    /// help, nor `about`, sends a reader there.
     #[test]
-    fn no_help_names_the_site_outside_this_binary_s_line() {
+    fn no_help_nor_about_names_the_site_outside_this_binary_s_line() {
         use clap::CommandFactory;
 
         fn walk(command: &mut clap::Command, helps: &mut Vec<String>) {
@@ -501,33 +529,50 @@ mod tests {
             }
         }
 
-        let site = env!("CARGO_PKG_HOMEPAGE").trim_end_matches('/');
-        let host = site.split_once("://").map_or(site, |(_, host)| host);
-        let named = format!("{host}/");
-        let line = concat!(env!("CARGO_PKG_VERSION_MAJOR"), ".x/");
+        let (site, host) = crate::docs::site_and_host(env!("CARGO_PKG_HOMEPAGE"));
+        let (shouted_site, shouted) = (site.to_ascii_uppercase(), host.to_ascii_uppercase());
+        let line = concat!("/", env!("CARGO_PKG_VERSION_MAJOR"), ".x/");
+        // Finding nothing reads exactly like finding nothing wrong.
+        let control = format!(
+            "Home: {site}\nSee {site}.\n{host}/cli/\nDocs: {site}{line}cli/\nits path on {host} (e.g. `x`)\nDocs: {shouted_site}{line}cli/\n{shouted}/api/\n[x](//{host})\n//{host}{line}cli/\nhttps://docs.{host}/cli/\n{site}post.example/\n[up]({site}{line}../cli/)\n{site}{line}%2e%2e/cli/\n{site}{line}cli\n({site}{line}cli/).\n{site}{line}cli/diagnostics/#docs,\n[docs](https://u@{host}:443/)\n{host}:443{line}cli/\n//u@{host}{line}cli/\nmail u@{host}, port {host}:443\n"
+        );
+        assert_eq!(
+            links_off_the_line(&control),
+            [
+                String::new(),
+                ".".to_owned(),
+                "/cli/".to_owned(),
+                "/api/".to_owned(),
+                ")".to_owned(),
+                format!("{line}../cli/)"),
+                format!("{line}%2e%2e/cli/"),
+                format!("{line}cli"),
+                ":443/)".to_owned(),
+                format!(":443{line}cli/"),
+            ]
+        );
 
         let mut helps = Vec::new();
         walk(&mut Cli::command(), &mut helps);
-        // Finding nothing reads exactly like finding nothing wrong.
         assert!(
             helps.len() >= 20,
             "the walk rendered {} helps: it stopped descending",
             helps.len()
         );
+        helps.push(about());
         assert!(
-            helps
+            helps.iter().any(|help| crate::docs::site_links(help)
                 .iter()
-                .any(|help| help.contains(&format!("{named}{line}"))),
-            "no help names {named}{line}"
+                .any(|rest| crate::docs::on_line(rest))),
+            "no help links the site under {line}"
         );
-        for help in &helps {
-            for rest in help.split(&named).skip(1) {
-                assert!(
-                    rest.starts_with(line),
-                    "{named}{}",
-                    rest.lines().next().unwrap_or_default()
-                );
-            }
-        }
+        let stray: Vec<&str> = helps
+            .iter()
+            .flat_map(|help| links_off_the_line(help))
+            .collect();
+        assert!(
+            stray.is_empty(),
+            "these links to the site are outside {line}: {stray:?}"
+        );
     }
 }

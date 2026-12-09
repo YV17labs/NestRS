@@ -1,7 +1,7 @@
-//! `#[http_code]` takes a status code, and anything else is refused in one
+//! `#[http_code]` takes a final status code, and anything else is refused in one
 //! sentence opening with the decorator: a string, a number outside the
-//! three-digit range, one too large for a `u16`, and no argument at all. Two of
-//! these used to be syn's own sentences and two said "expects".
+//! three-digit range, one too large for a `u16`, no argument at all, and an
+//! interim status, which no route ends on.
 
 use nest_rs::http::{controller, routes};
 
@@ -52,6 +52,19 @@ impl DController {
     #[post("/")]
     #[public]
     #[http_code]
+    async fn create(&self) -> String {
+        String::new()
+    }
+}
+
+#[controller(path = "/e")]
+struct EController;
+
+#[routes]
+impl EController {
+    #[post("/")]
+    #[public]
+    #[http_code(103)]
     async fn create(&self) -> String {
         String::new()
     }

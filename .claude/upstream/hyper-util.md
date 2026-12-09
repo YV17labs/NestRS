@@ -40,3 +40,41 @@
   > except by matching the `Display` text. Could `proxy` re-export
   > `TunnelError`, `#[non_exhaustive]` if its variants are to stay free to
   > change?
+
+## The auto builder cannot bound an HTTP/1 head
+
+- **Seen** — 0.1.21: `server::conn::auto::Http1Builder`
+  (`src/server/conn/auto/mod.rs:721-870`) forwards `max_buf_size` and
+  `max_headers`, never `max_header_size`, which hyper 1.13.0's
+  `server::conn::http1::Builder` offers (`src/server/conn/http1.rs:356`). The
+  read buffer is then the only bound on a head (`src/proto/h1/io.rs:174-245`):
+  checked before each read, it is exact on a connection's first head, but on a
+  reused one the buffer's spare capacity, which bytes 1.12.2's `reserve` grows
+  past what was asked, lets a head arriving whole in the read that crosses
+  `max_buf_size` be read and parsed.
+- **Effect** — a request head on a reused HTTP/1 connection may reach about
+  twice `MAX_HTTP1_BUFFER` (64 KiB) where its first is held to it: it is served
+  when its target is under 65,535 bytes, and answered hyper's bare `414`
+  otherwise (`src/proto/h1/role.rs:183-192`, `494-511`), which carries none of
+  the transport's default headers.
+- **Our side** — documented: `MAX_HTTP1_BUFFER`'s rustdoc
+  (`crates/nest-rs-http/src/server.rs`). No workaround: such a head stays
+  bounded, at about twice the buffer.
+- **Canary** — `a_head_read_whole_past_64_kib_on_a_reused_connection_is_parsed`
+  (`crates/nest-rs-http/src/server.rs`): with `max_header_size` set, both of its
+  rows answer `431`.
+- **Upstream** — not filed.
+- **When fixed** — `builder()` calls `.max_header_size(MAX_HTTP1_BUFFER)`, the
+  canary is rewritten to expect `431` on both rows, and the rustdoc's clause on a
+  reused connection goes. An hour.
+- **Ticket** —
+
+  > **Forward `max_header_size` from `auto::Http1Builder`**
+  >
+  > hyper's `server::conn::http1::Builder::max_header_size` bounds the bytes of
+  > a request head, but `hyper_util::server::conn::auto::Http1Builder` does not
+  > offer it, so a server built on the auto builder bounds a head by
+  > `max_buf_size` alone. That bound is checked before each read, so on a
+  > kept-alive connection whose buffer holds spare capacity a head arriving in
+  > the read that crosses it is parsed whole, up to about twice the size set.
+  > Could `Http1Builder` forward `max_header_size` as it forwards `max_headers`?

@@ -157,7 +157,7 @@ pub fn crud(args: TokenStream, input: TokenStream) -> TokenStream {
     ::nest_rs_codegen::__private::reroot_as("`#[crud]`", crud::entry(args, input).into()).into()
 }
 
-/// `#[http_code(N)]` — override the response status (`100..=999`). A marker
+/// `#[http_code(N)]` — override the response status (`200..=999`). A marker
 /// consumed by `#[routes]`, written bare or path-qualified. Mutually exclusive
 /// with `#[redirect]`.
 ///

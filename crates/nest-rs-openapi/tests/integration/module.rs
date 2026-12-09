@@ -36,7 +36,7 @@ impl WidgetsController {
 
     #[get("/feed")]
     #[public]
-    #[response_header("cache-control", "no-store")]
+    #[response_header("cache-control", "public, max-age=60")]
     async fn feed(&self) -> String {
         "[]".into()
     }
@@ -271,10 +271,10 @@ async fn a_public_route_states_its_opening_and_the_headers_it_always_sends() {
         "`#[public]` is an explicit opening in the document too: {feed}",
     );
     let header = &feed["responses"]["200"]["headers"]["cache-control"];
-    assert_eq!(header["schema"]["const"], "no-store", "{feed}");
+    assert_eq!(header["schema"]["const"], "public, max-age=60", "{feed}");
 
     let served = app.http().get("/widgets/feed").send().await;
-    served.assert_header("cache-control", "no-store");
+    served.assert_header_all("cache-control", ["public, max-age=60"]);
 }
 
 #[tokio::test]

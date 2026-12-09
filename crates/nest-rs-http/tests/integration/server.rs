@@ -9,7 +9,7 @@ use std::time::Duration;
 use bytes::Bytes;
 use nest_rs_core::module;
 use nest_rs_http::Body;
-use nest_rs_http::{HttpConfig, controller, routes};
+use nest_rs_http::{HeaderValue, HttpConfig, StatusCode, controller, header, routes};
 use nest_rs_testing::{LogCapture, wait_until};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpStream;
@@ -99,6 +99,17 @@ impl ServerController {
         Body::from_stream(futures_util::stream::iter([Ok::<_, std::io::Error>(
             Bytes::from(vec![b'x'; TAIL]),
         )]))
+    }
+
+    /// The switch to the `echo` protocol, whatever the request.
+    #[get("/switch")]
+    #[public]
+    async fn switch(&self) -> nest_rs_http::Response {
+        nest_rs_http::Response::builder()
+            .status(StatusCode::SWITCHING_PROTOCOLS)
+            .header(header::CONNECTION, HeaderValue::from_static("upgrade"))
+            .header(header::UPGRADE, HeaderValue::from_static("echo"))
+            .finish()
     }
 
     /// 16 KiB chunks, for as long as it is read.
@@ -234,6 +245,28 @@ async fn a_head_that_does_not_parse_answers_400_before_any_route() {
     cancel.cancel();
 }
 
+/// An HTTP/1 head of 100 fields is served; one more is refused `431` before
+/// any request exists, however small the head (hyper's `DEFAULT_MAX_HEADERS`).
+#[tokio::test]
+async fn an_http1_head_past_100_fields_answers_431_before_any_route() {
+    let (port, cancel) = serve(HttpConfig::default()).await;
+    for (fields, status) in [(100, "HTTP/1.1 200"), (101, "HTTP/1.1 431")] {
+        let others = "X-N: 1\r\n".repeat(fields - 1);
+        let mut stream = connect(port).await;
+        let _ = stream
+            .write_all(
+                format!("GET /server/ping HTTP/1.1\r\nHost: localhost\r\n{others}\r\n").as_bytes(),
+            )
+            .await;
+        let head = read_head(&mut stream).await;
+        assert!(head.starts_with(status), "{fields} fields: {head}");
+        if fields > 100 {
+            assert_no_route_answered(&head);
+        }
+    }
+    cancel.cancel();
+}
+
 /// An HTTP/2 header list past the 16 KiB the connection advertises is refused
 /// `431` on its stream alone, by the HTTP/2 layer before any route; one under
 /// it is served, and the connection serves on after the refusal.
@@ -301,6 +334,33 @@ async fn a_request_target_past_the_head_s_bound_is_refused_before_any_route() {
     cancel.cancel();
 }
 
+/// A `101` is a switch on an HTTP/1.1 connection alone: HTTP/2 has none and
+/// HTTP/1.0 no `1xx`, so either is answered the opaque `500`, its defaults on
+/// it, and an HTTP/2 connection serves on.
+#[tokio::test]
+async fn a_101_over_http2_or_to_an_http_1_0_request_is_answered_500() {
+    let (port, cancel) = serve(HttpConfig::default()).await;
+    let (client, connection) = h2::client::handshake(connect(port).await)
+        .await
+        .expect("the HTTP/2 preface is accepted");
+    let connection = tokio::spawn(connection);
+    let request = http::Request::get(format!("http://127.0.0.1:{port}/server/switch"))
+        .body(())
+        .expect("a request");
+    let answered = h2_answer(&client, request).await;
+    assert_eq!(answered.status(), 500);
+    assert_eq!(answered.headers()[header::CACHE_CONTROL], "no-store");
+    assert!(!connection.is_finished(), "the connection serves on");
+
+    let mut stream = connect(port).await;
+    let _ = stream
+        .write_all(b"GET /server/switch HTTP/1.0\r\nHost: localhost\r\n\r\n")
+        .await;
+    let head = read_head(&mut stream).await;
+    assert_eq!(head.split(' ').nth(1), Some("500"), "{head}");
+    cancel.cancel();
+}
+
 /// The answer to `request`, sent bodiless on a new stream of `client`'s
 /// connection, within [`PATIENCE`].
 async fn h2_answer(
@@ -330,6 +390,7 @@ fn assert_no_route_answered(head: &str) {
         "x-request-id",
         "traceparent",
         "x-content-type-options",
+        "cache-control",
     ] {
         assert!(!head.contains(stamp), "{stamp} in {head}");
     }

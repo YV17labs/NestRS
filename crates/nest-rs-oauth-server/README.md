@@ -2,7 +2,7 @@
 
 OAuth 2.0 authorization-server vocabulary for NestRS: RFC 6749 §2.3 client authentication at the token endpoint through a guard, §4.4.2's token request with RFC 8707's `resource`, §5.1's access token response and §5.2's token-endpoint error set.
 
-Part of [NestRS](https://nestrs.dev) — every framework crate ships at the same version in lockstep, under one [semver policy](https://nestrs.dev/semver/).
+Part of [NestRS](https://nestrs.dev/7.x/) — every framework crate ships at the same version in lockstep, under one [semver policy](https://nestrs.dev/7.x/semver/).
 
 ```sh
 cargo add nest-rs --features oauth-server

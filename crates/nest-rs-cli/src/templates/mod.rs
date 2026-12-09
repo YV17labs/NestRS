@@ -14,45 +14,627 @@ pub(crate) mod resource;
 pub(crate) mod shared;
 pub(crate) mod workspace;
 
-/// Every template module, as `(file name, source)` — **read from the
-/// directory**, never listed, so no template escapes the guards below.
-/// `include_str!` cannot glob, so the scan is a test-only `read_dir`; the
-/// `generate::cargo` sweep reads the same corpus.
+/// What the build reads from this folder, as `(file name, text)`: every guard
+/// below judges a scaffold's sources through it.
 #[cfg(test)]
 pub(crate) fn sources() -> Vec<(String, String)> {
-    let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src/templates");
-    let mut files: Vec<std::path::PathBuf> = std::fs::read_dir(&dir)
-        .expect("the templates directory")
-        .filter_map(|entry| entry.ok().map(|e| e.path()))
-        .filter(|path| path.extension().and_then(|e| e.to_str()) == Some("rs"))
-        .filter(|path| path.file_name().and_then(|n| n.to_str()) != Some("mod.rs"))
-        .collect();
-    files.sort();
-    let found: Vec<(String, String)> = files
-        .iter()
-        .map(|path| {
-            (
-                path.file_name()
-                    .and_then(|n| n.to_str())
-                    .unwrap_or_default()
-                    .to_owned(),
-                std::fs::read_to_string(path).expect("a template source"),
-            )
-        })
-        .collect();
+    // `file!()` is the index the build compiled: a folder moved, or a `#[path]`
+    // on `mod templates`, would leave the one read below judged in its place.
+    assert!(
+        std::path::Path::new(file!()).ends_with("src/templates/mod.rs"),
+        "the template guards read src/templates, and their index is compiled from {}",
+        file!(),
+    );
+    let found = sources_in(&std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src/templates"));
     // Finding nothing reads exactly like finding nothing wrong.
     assert!(
-        found.len() >= 10,
-        "the templates scan found {} modules — it stopped matching, and a \
+        found.len() >= 11,
+        "the templates scan found {} files — it stopped matching, and a \
          template added since would now pass every guard unread",
         found.len(),
     );
     found
 }
 
+/// The links to the site `scanned` holds, its host read in any case, and
+/// those outside this CLI's line, each `<file>:<line>: <host><rest of the line>`:
+/// every text the CLI writes is judged by it.
+#[cfg(test)]
+pub(crate) fn site_links(scanned: &[(String, String)]) -> (usize, Vec<String>) {
+    let site = env!("CARGO_PKG_HOMEPAGE").trim_end_matches('/');
+    let host = site
+        .split_once("://")
+        .map_or(site, |(_, host)| host)
+        .to_ascii_lowercase();
+    let line = concat!("/", env!("CARGO_PKG_VERSION_MAJOR"), ".x/");
+
+    let mut links = 0;
+    let mut stray = Vec::new();
+    for (file, src) in scanned {
+        for (at, text) in src.lines().enumerate() {
+            for (found, _) in text.to_ascii_lowercase().match_indices(&host) {
+                links += 1;
+                if !text[found + host.len()..].starts_with(line) {
+                    stray.push(format!("{file}:{}: {}", at + 1, &text[found..]));
+                }
+            }
+        }
+    }
+    (links, stray)
+}
+
+/// The files the build reads from `dir`, sorted by name: the module each
+/// out-of-line `mod` of its `mod.rs` declares, and each file one of them names
+/// in an `include_str!`. Read off the declarations, never the directory: a
+/// file no `mod` declares and nothing embeds is no part of the crate (an
+/// editor's swap file, a merge's backup), and `architecture.md` reaches every
+/// scaffold's `AGENTS.md`. What it would not read is refused: a `path`
+/// attribute, or a module declared anywhere but the index's top level, names a
+/// file the build reads; any other item of the index but a `fn` or an inline
+/// `mod` under `#[cfg(test)]` is text the build holds, where a template is a
+/// module's.
+#[cfg(test)]
+fn sources_in(dir: &std::path::Path) -> Vec<(String, String)> {
+    let read = |name: &str| {
+        let path = dir.join(name);
+        std::fs::read_to_string(&path)
+            .unwrap_or_else(|error| panic!("a template source, {}: {error}", path.display()))
+    };
+    let index_text = read("mod.rs");
+    let index = syn::parse_file(&index_text).expect("the templates index parses");
+    let index_tokens: proc_macro2::TokenStream =
+        index_text.parse().expect("the templates index lexes");
+    for tree in index_tokens {
+        if let proc_macro2::TokenTree::Group(group) = tree {
+            refuse_modules_in("mod.rs", group.stream());
+        }
+    }
+    let mut found = std::collections::BTreeMap::new();
+    for item in index.items {
+        let line = syn::spanned::Spanned::span(&item).start().line;
+        let module = match item {
+            syn::Item::Mod(module) => module,
+            syn::Item::Fn(function) if gates_on_test_alone(&function.attrs) => continue,
+            _ => refuse_item_at(line),
+        };
+        assert!(
+            !names_a_path(&module.attrs),
+            "a template source, mod.rs, declares `mod {name}` under a `path` attribute: \
+             this scan reads `{name}.rs`, the build the file the attribute names",
+            name = module.ident,
+        );
+        if module.content.is_some() {
+            if gates_on_test_alone(&module.attrs) {
+                continue;
+            }
+            refuse_item_at(line);
+        }
+        let name = format!("{}.rs", module.ident);
+        let text = read(&name);
+        let tokens: proc_macro2::TokenStream = text
+            .parse()
+            .unwrap_or_else(|error| panic!("a template source, {name}, does not lex: {error}"));
+        refuse_modules_in(&name, tokens.clone());
+        let mut embedded = Vec::new();
+        embedded_in(&name, tokens, &mut embedded);
+        for file in embedded {
+            let text = read(&file);
+            found.insert(file, text);
+        }
+        found.insert(name, text);
+    }
+    found.into_iter().collect()
+}
+
+/// The files `tokens`, of the module `module`, names in an `include_str!`, at
+/// any depth: `AGENTS_BODY` embeds its file inside a `concat!`, whose arguments
+/// syn leaves unparsed.
+#[cfg(test)]
+fn embedded_in(module: &str, tokens: proc_macro2::TokenStream, found: &mut Vec<String>) {
+    use proc_macro2::TokenTree;
+
+    let trees: Vec<TokenTree> = tokens.into_iter().collect();
+    for window in trees.windows(3) {
+        if let [
+            TokenTree::Ident(name),
+            TokenTree::Punct(bang),
+            TokenTree::Group(arguments),
+        ] = window
+            && name == "include_str"
+            && bang.as_char() == '!'
+        {
+            let file: syn::LitStr = syn::parse2(arguments.stream()).unwrap_or_else(|error| {
+                panic!("a template source, {module}, names an `include_str!` file in no string literal: {error}")
+            });
+            found.push(file.value());
+        }
+    }
+    for tree in trees {
+        if let TokenTree::Group(group) = tree {
+            embedded_in(module, group.stream(), found);
+        }
+    }
+}
+
+/// Refuses a `mod <name>;` anywhere in `tokens`, of the file `file`: its file is
+/// one the build reads and this scan would not.
+#[cfg(test)]
+fn refuse_modules_in(file: &str, tokens: proc_macro2::TokenStream) {
+    use proc_macro2::TokenTree;
+
+    let trees: Vec<TokenTree> = tokens.into_iter().collect();
+    for window in trees.windows(3) {
+        if let [
+            TokenTree::Ident(keyword),
+            TokenTree::Ident(name),
+            TokenTree::Punct(end),
+        ] = window
+            && keyword == "mod"
+            && end.as_char() == ';'
+        {
+            panic!(
+                "a template source, {file}, declares `mod {name};` where this scan follows \
+                 none: a template module is one file, declared at the top of mod.rs"
+            );
+        }
+    }
+    for tree in trees {
+        if let TokenTree::Group(group) = tree {
+            refuse_modules_in(file, group.stream());
+        }
+    }
+}
+
+/// Whether `attributes` name a module's file: a `path`, outright or behind a
+/// `cfg_attr`.
+#[cfg(test)]
+fn names_a_path(attributes: &[syn::Attribute]) -> bool {
+    attributes.iter().any(|attribute| {
+        attribute.path().is_ident("path")
+            || matches!(
+                &attribute.meta,
+                syn::Meta::List(list)
+                    if list.path.is_ident("cfg_attr") && sets_a_path(list.tokens.clone())
+            )
+    })
+}
+
+/// Whether `tokens` hold `path =`, at any depth: a `cfg_attr` nests.
+#[cfg(test)]
+fn sets_a_path(tokens: proc_macro2::TokenStream) -> bool {
+    use proc_macro2::TokenTree;
+
+    let trees: Vec<TokenTree> = tokens.into_iter().collect();
+    trees.windows(2).any(|window| {
+        matches!(
+            window,
+            [TokenTree::Ident(key), TokenTree::Punct(equals)]
+                if key == "path" && equals.as_char() == '='
+        )
+    }) || trees
+        .into_iter()
+        .any(|tree| matches!(tree, TokenTree::Group(group) if sets_a_path(group.stream())))
+}
+
+/// Whether `attributes` hold `#[cfg(test)]`, written so: under any other
+/// predicate the item may build into the binary.
+#[cfg(test)]
+fn gates_on_test_alone(attributes: &[syn::Attribute]) -> bool {
+    attributes.iter().any(|attribute| {
+        attribute.path().is_ident("cfg")
+            && attribute
+                .parse_args::<syn::Ident>()
+                .is_ok_and(|predicate| predicate == "test")
+    })
+}
+
+/// Refuses the item at `line` of the index: text it held would be a template
+/// `sources_in` returns to no guard.
+#[cfg(test)]
+fn refuse_item_at(line: usize) -> ! {
+    panic!(
+        "a template source, mod.rs, holds at line {line} an item no guard reads: the index \
+         declares `mod <name>;` and keeps `#[cfg(test)]` functions and modules, and a template \
+         is a module's"
+    );
+}
+
 #[cfg(test)]
 mod tests {
-    use super::sources;
+    use super::{site_links, sources};
+
+    /// A file a module embeds is a template whatever its extension.
+    #[test]
+    fn the_templates_scan_reads_each_module_and_each_file_one_embeds() {
+        let files: Vec<String> = sources().into_iter().map(|(file, _)| file).collect();
+        assert!(
+            files.iter().any(|file| file == "architecture.md"),
+            "{files:?}"
+        );
+        assert!(files.iter().any(|file| file == "shared.rs"), "{files:?}");
+        assert!(files.iter().all(|file| file != "mod.rs"), "{files:?}");
+    }
+
+    /// What the build does not read is no template: an editor's swap file,
+    /// Finder's index, a merge's backup, a module no `mod` declares, a file
+    /// nothing embeds.
+    #[test]
+    fn the_templates_scan_opens_only_what_the_build_reads() {
+        let dir = tempfile::tempdir().unwrap();
+        let write =
+            |name: &str, bytes: &[u8]| std::fs::write(dir.path().join(name), bytes).unwrap();
+        write(
+            "mod.rs",
+            b"pub(crate) mod shared;\n\n#[cfg(test)]\nmod tests {}\n",
+        );
+        write(
+            "shared.rs",
+            b"pub(crate) static BODY: &str = concat!(\"\\n\", include_str!(\"rules.md\"));\n",
+        );
+        write("rules.md", b"# Rules\n");
+        write(
+            ".shared.rs.swp",
+            &[0x62, 0x30, 0x56, 0x49, 0x4d, 0x00, 0xff, 0xfe],
+        );
+        write(
+            ".DS_Store",
+            &[0x00, 0x00, 0x00, 0x01, 0x42, 0x75, 0x64, 0x31, 0xff],
+        );
+        write(
+            "shared.rs.orig",
+            b"pub(crate) const STALE: &str = \"stale\";\n",
+        );
+        write("stale.rs", b"pub(crate) const STALE: &str = \"stale\";\n");
+        write("notes.md", b"stale\n");
+
+        let found = super::sources_in(dir.path());
+        let files: Vec<&str> = found.iter().map(|(file, _)| file.as_str()).collect();
+        assert_eq!(files, ["rules.md", "shared.rs"]);
+        assert_eq!(
+            found.first().map(|(_, text)| text.as_str()),
+            Some("# Rules\n")
+        );
+    }
+
+    /// A scratch templates folder holding `files`, each `(path below it, text)`.
+    fn scratch(files: &[(&str, &str)]) -> tempfile::TempDir {
+        let dir = tempfile::tempdir().unwrap();
+        for (name, text) in files {
+            let path = dir.path().join(name);
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(path, text).unwrap();
+        }
+        dir
+    }
+
+    /// The message `sources_in` refuses `index` with, the index of a folder
+    /// whose one module, `shared.rs`, it reads.
+    fn refusal_of(index: &str) -> String {
+        let dir = scratch(&[
+            ("mod.rs", index),
+            ("shared.rs", "pub(crate) const BODY: &str = \"body\";\n"),
+        ]);
+        let payload = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            super::sources_in(dir.path())
+        }))
+        .expect_err(index);
+        *payload
+            .downcast::<String>()
+            .expect("every refusal of the scan is a formatted message")
+    }
+
+    /// `cfg(not(test))` builds into every release and `cfg(any(test, ..))` under
+    /// its other arm; `cfg(all(test))` and `cfg_attr(test, ..)` read close enough
+    /// to `cfg(test)` to be taken for it.
+    #[test]
+    fn the_templates_scan_exempts_an_item_under_cfg_test_written_so_alone() {
+        const ITEMS: [&str; 2] = [
+            "pub(crate) fn workflow() -> &'static str {\n    \"uses: \
+             Acme/Widgets/.github/actions/setup@main\"\n}\n",
+            "pub(crate) mod ci {\n    pub(crate) const WORKFLOW: &str = \"uses: \
+             Acme/Widgets/.github/actions/setup@main\";\n}\n",
+        ];
+        const PREDICATES: [&str; 4] = [
+            "#[cfg(not(test))]",
+            "#[cfg(all(test))]",
+            "#[cfg_attr(test, allow(dead_code))]",
+            "#[cfg(any(test, feature = \"ci\"))]",
+        ];
+        for item in ITEMS {
+            for predicate in PREDICATES {
+                let index = format!("pub(crate) mod shared;\n{predicate}\n{item}");
+                let refusal = refusal_of(&index);
+                assert!(
+                    refusal.contains(
+                        "a template source, mod.rs, holds at line 2 an item no guard reads"
+                    ),
+                    "{index}\n{refusal}"
+                );
+            }
+        }
+    }
+
+    /// Every other item is text, or code writing text, the build holds and no
+    /// guard reads; `use` brings text from outside the folder, a macro writes
+    /// it. Named by its first line, doc comment included.
+    #[test]
+    fn the_templates_scan_refuses_every_other_item_of_the_index_by_its_first_line() {
+        const ITEMS: [&str; 12] = [
+            "pub(crate) const WORKFLOW: &str = \"uses: Acme/Widgets/.github/actions/setup@main\";",
+            "pub(crate) static WORKFLOW: &str = \"uses: Acme/Widgets/.github/actions/setup@main\";",
+            "pub(crate) use crate::commands::new::readme::BODY;",
+            "macro_rules! ci {\n    () => {\n        \"uses: Acme/Widgets/.github/actions/setup@main\"\n    \
+             };\n}",
+            "include!(\"ci.rs\");",
+            "pub(crate) struct Workflow(&'static str);",
+            "pub(crate) enum Workflow {\n    Ci,\n}",
+            "pub(crate) type Workflow = &'static str;",
+            "pub(crate) trait Workflow {\n    const TEXT: &'static str = \"uses: \
+             Acme/Widgets/.github/actions/setup@main\";\n}",
+            "impl Workflow {\n    const TEXT: &str = \"uses: Acme/Widgets/.github/actions/setup@main\";\n}",
+            "pub(crate) fn workflow() -> &'static str {\n    \"uses: \
+             Acme/Widgets/.github/actions/setup@main\"\n}",
+            "#[cfg(feature = \"ci\")]\npub(crate) mod ci {\n    pub(crate) const WORKFLOW: &str = \
+             \"uses: Acme/Widgets/.github/actions/setup@main\";\n}",
+        ];
+        for item in ITEMS {
+            let index = format!("pub(crate) mod shared;\n/// The CI workflow.\n{item}\n");
+            let refusal = refusal_of(&index);
+            assert!(
+                refusal
+                    .contains("a template source, mod.rs, holds at line 2 an item no guard reads"),
+                "{index}\n{refusal}"
+            );
+        }
+    }
+
+    /// rustc compiles the file a `#[path]` names and leaves `<name>.rs` unread,
+    /// so the scan would judge the stale one.
+    #[test]
+    #[should_panic(
+        expected = "a template source, mod.rs, declares `mod workspace` under a `path` attribute"
+    )]
+    fn the_templates_scan_refuses_a_module_declared_at_another_path() {
+        let dir = scratch(&[
+            (
+                "mod.rs",
+                "#[path = \"workspace_v2.rs\"]\npub(crate) mod workspace;\n",
+            ),
+            (
+                "workspace.rs",
+                "pub(crate) const STALE: &str = \"stale\";\n",
+            ),
+            (
+                "workspace_v2.rs",
+                "pub(crate) const README: &str = \"read\";\n",
+            ),
+        ]);
+        super::sources_in(dir.path());
+    }
+
+    /// A `cfg_attr` sets the same `path`, at any depth.
+    #[test]
+    #[should_panic(
+        expected = "a template source, mod.rs, declares `mod workspace` under a `path` attribute"
+    )]
+    fn the_templates_scan_refuses_a_path_behind_a_cfg_attr() {
+        let dir = scratch(&[
+            (
+                "mod.rs",
+                "#[cfg_attr(not(test), cfg_attr(unix, path = \"workspace_v2.rs\"))]\npub(crate) \
+                 mod workspace;\n",
+            ),
+            (
+                "workspace.rs",
+                "pub(crate) const STALE: &str = \"stale\";\n",
+            ),
+            (
+                "workspace_v2.rs",
+                "pub(crate) const README: &str = \"read\";\n",
+            ),
+        ]);
+        super::sources_in(dir.path());
+    }
+
+    /// An inline module under a `path` still names the folder its own modules
+    /// are read from.
+    #[test]
+    #[should_panic(
+        expected = "a template source, mod.rs, declares `mod inline` under a `path` attribute"
+    )]
+    fn the_templates_scan_refuses_a_path_on_an_inline_module() {
+        let dir = scratch(&[(
+            "mod.rs",
+            "#[path = \"v2\"]\npub(crate) mod inline {\n    pub(crate) const A: &str = \"a\";\n}\n",
+        )]);
+        super::sources_in(dir.path());
+    }
+
+    /// The `path` is refused before any file is opened: a missing `<name>.rs`
+    /// would otherwise hide which file the build reads.
+    #[test]
+    #[should_panic(
+        expected = "a template source, mod.rs, declares `mod workspace` under a `path` attribute"
+    )]
+    fn the_templates_scan_refuses_a_path_before_opening_the_module() {
+        let dir = scratch(&[
+            (
+                "mod.rs",
+                "#[path = \"workspace_v2.rs\"]\npub(crate) mod workspace;\n",
+            ),
+            (
+                "workspace_v2.rs",
+                "pub(crate) const README: &str = \"read\";\n",
+            ),
+        ]);
+        super::sources_in(dir.path());
+    }
+
+    /// A module declared inside an inline one lives in a folder the scan never
+    /// opens.
+    #[test]
+    #[should_panic(expected = "a template source, mod.rs, declares `mod extra;`")]
+    fn the_templates_scan_refuses_a_module_declared_below_the_index_s_top_level() {
+        let dir = scratch(&[
+            (
+                "mod.rs",
+                "pub(crate) mod shared;\nmod more {\n    mod deeper {\n        pub(crate) mod \
+                 extra;\n    }\n}\n",
+            ),
+            ("shared.rs", "pub(crate) const BODY: &str = \"body\";\n"),
+            (
+                "more/deeper/extra.rs",
+                "pub(crate) const UNREAD: &str = \"unread\";\n",
+            ),
+        ]);
+        super::sources_in(dir.path());
+    }
+
+    /// A template module's own submodule is a file the scan never opens.
+    #[test]
+    #[should_panic(expected = "a template source, shared.rs, declares `mod extra;`")]
+    fn the_templates_scan_refuses_a_module_a_template_module_declares() {
+        let dir = scratch(&[
+            ("mod.rs", "pub(crate) mod shared;\n"),
+            ("shared.rs", "pub(crate) mod extra;\n"),
+            (
+                "shared/extra.rs",
+                "pub(crate) const UNREAD: &str = \"unread\";\n",
+            ),
+        ]);
+        super::sources_in(dir.path());
+    }
+
+    /// An inline module's text, and the file it embeds, are in the build and in
+    /// no file the scan returns.
+    #[test]
+    #[should_panic(expected = "a template source, mod.rs, holds at line 3 an item no guard reads")]
+    fn the_templates_scan_refuses_an_inline_module_of_the_index() {
+        let dir = scratch(&[
+            (
+                "mod.rs",
+                "pub(crate) mod shared;\n\npub(crate) mod ci {\n    pub(crate) const WORKFLOW: \
+                 &str = include_str!(\"ci.yml\");\n}\n",
+            ),
+            ("shared.rs", "pub(crate) const BODY: &str = \"body\";\n"),
+            ("ci.yml", "uses: Acme/Widgets/.github/actions/setup@main\n"),
+        ]);
+        super::sources_in(dir.path());
+    }
+
+    /// Refusing everything reads like refusing rightly: the guards live in the index.
+    #[test]
+    fn the_templates_scan_passes_the_index_s_own_test_items() {
+        let dir = scratch(&[
+            (
+                "mod.rs",
+                "pub(crate) mod shared;\n\n/// What the build reads.\n#[cfg(test)]\npub(crate) fn \
+                 sources() {}\n\n#[cfg(test)]\nmod tests {\n    const CONTROL: &str = \"uses: \
+                 Acme/Widgets/.github/actions/setup@main\";\n}\n",
+            ),
+            ("shared.rs", "pub(crate) const BODY: &str = \"body\";\n"),
+        ]);
+        let found = super::sources_in(dir.path());
+        let files: Vec<&str> = found.iter().map(|(file, _)| file.as_str()).collect();
+        assert_eq!(files, ["shared.rs"]);
+    }
+
+    /// A declared module the scan cannot read fails the guard rather than
+    /// leaving it to judge less.
+    #[test]
+    #[should_panic(expected = "shared.rs: No such file or directory")]
+    fn the_templates_scan_refuses_a_declared_module_that_is_missing() {
+        let dir = scratch(&[("mod.rs", "pub(crate) mod shared;\n")]);
+        super::sources_in(dir.path());
+    }
+
+    #[test]
+    #[should_panic(expected = "shared.rs: stream did not contain valid UTF-8")]
+    fn the_templates_scan_refuses_a_declared_module_that_is_not_utf_8() {
+        let dir = scratch(&[("mod.rs", "pub(crate) mod shared;\n")]);
+        std::fs::write(dir.path().join("shared.rs"), [0x2f, 0x2f, 0xff, 0xfe]).unwrap();
+        super::sources_in(dir.path());
+    }
+
+    #[test]
+    #[should_panic(expected = "rules.md: No such file or directory")]
+    fn the_templates_scan_refuses_an_embedded_file_that_is_missing() {
+        let dir = scratch(&[
+            ("mod.rs", "pub(crate) mod shared;\n"),
+            (
+                "shared.rs",
+                "pub(crate) static BODY: &str = include_str!(\"rules.md\");\n",
+            ),
+        ]);
+        super::sources_in(dir.path());
+    }
+
+    #[test]
+    #[should_panic(expected = "rules.md: stream did not contain valid UTF-8")]
+    fn the_templates_scan_refuses_an_embedded_file_that_is_not_utf_8() {
+        let dir = scratch(&[
+            ("mod.rs", "pub(crate) mod shared;\n"),
+            (
+                "shared.rs",
+                "pub(crate) static BODY: &str = include_str!(\"rules.md\");\n",
+            ),
+        ]);
+        std::fs::write(dir.path().join("rules.md"), [0x23, 0x20, 0xff, 0xfe]).unwrap();
+        super::sources_in(dir.path());
+    }
+
+    #[test]
+    #[should_panic(expected = "a template source, shared.rs, does not lex")]
+    fn the_templates_scan_refuses_a_module_that_does_not_lex() {
+        let dir = scratch(&[
+            ("mod.rs", "pub(crate) mod shared;\n"),
+            (
+                "shared.rs",
+                "pub(crate) const BODY: &str = \"unterminated;\n",
+            ),
+        ]);
+        super::sources_in(dir.path());
+    }
+
+    /// A computed `include_str!` argument still embeds its file, which the scan
+    /// would otherwise drop from every guard.
+    #[test]
+    #[should_panic(
+        expected = "a template source, shared.rs, names an `include_str!` file in no string literal"
+    )]
+    fn the_templates_scan_refuses_an_embedded_file_named_by_no_string_literal() {
+        let dir = scratch(&[
+            ("mod.rs", "pub(crate) mod shared;\n"),
+            (
+                "shared.rs",
+                "pub(crate) static BODY: &str = include_str!(concat!(\"rules\", \".md\"));\n",
+            ),
+            ("rules.md", "# Rules\n"),
+        ]);
+        super::sources_in(dir.path());
+    }
+
+    /// Text is no declaration: refusing everything reads like refusing rightly.
+    #[test]
+    fn the_templates_scan_reads_a_module_whose_text_alone_names_a_path_or_a_module() {
+        let dir = scratch(&[
+            (
+                "mod.rs",
+                "#[cfg_attr(test, allow(dead_code))]\n/// Declared at the path = \
+                 \"shared.rs\".\npub(crate) mod shared;\n",
+            ),
+            (
+                "shared.rs",
+                concat!(
+                    r#"pub(crate) const MOD: &str = "mod module;\nmod more { mod extra; }\n";"#,
+                    "\n"
+                ),
+            ),
+        ]);
+        let found = super::sources_in(dir.path());
+        let files: Vec<&str> = found.iter().map(|(file, _)| file.as_str()).collect();
+        assert_eq!(files, ["shared.rs"]);
+    }
 
     /// A template that spells `NESTRS_` writes a variable an `--env-prefix`
     /// project never reads; the placeholder is the only legal form.
@@ -72,6 +654,79 @@ mod tests {
             literals.is_empty(),
             "templates must write {{{{env_prefix}}}}_, not a literal: {literals:#?}",
         );
+    }
+
+    /// A scaffolded file outlives its line's turn at the site's bare routes,
+    /// which serve whichever major is the latest.
+    #[test]
+    fn a_template_links_the_site_under_the_line_this_cli_is_cut_from() {
+        let (links, stray) = site_links(&sources());
+        let site = env!("CARGO_PKG_HOMEPAGE").trim_end_matches('/');
+        let host = site.split_once("://").map_or(site, |(_, host)| host);
+        let line = concat!("/", env!("CARGO_PKG_VERSION_MAJOR"), ".x/");
+        assert!(
+            links >= 2,
+            "the scan found {links} links to {host}: it stopped matching",
+        );
+        assert!(
+            stray.is_empty(),
+            "a template links the site outside {host}{line}:\n{}",
+            stray.join("\n"),
+        );
+    }
+
+    /// `architecture.md` reaches every scaffold's `AGENTS.md` through an `include_str!`: a bare route there is a template's.
+    #[test]
+    fn a_bare_route_in_a_file_a_template_embeds_is_refused() {
+        let site = env!("CARGO_PKG_HOMEPAGE").trim_end_matches('/');
+        let host = site.split_once("://").map_or(site, |(_, host)| host);
+        let major = env!("CARGO_PKG_VERSION_MAJOR");
+        let dir = scratch(&[
+            ("mod.rs", "pub(crate) mod shared;\n"),
+            (
+                "shared.rs",
+                "pub(crate) static BODY: &str = concat!(\"\\n\", include_str!(\"rules.md\"));\n",
+            ),
+            (
+                "rules.md",
+                &format!("See {site}/architecture/\nand {site}/{major}.x/cli/\n"),
+            ),
+        ]);
+        let (links, stray) = site_links(&super::sources_in(dir.path()));
+        assert_eq!(links, 2);
+        assert_eq!(stray, [format!("rules.md:1: {host}/architecture/")]);
+    }
+
+    /// The site's home serves whichever major is the latest, with its slash or without.
+    #[test]
+    fn a_link_to_the_site_s_home_is_refused_however_it_ends() {
+        let site = env!("CARGO_PKG_HOMEPAGE").trim_end_matches('/');
+        let host = site.split_once("://").map_or(site, |(_, host)| host);
+        let major = env!("CARGO_PKG_VERSION_MAJOR");
+        let text = format!("See {site}.\nor {site}#cli\nand {site}/{major}.x/cli/\n");
+        let (links, stray) = site_links(&[("rules.md".to_owned(), text)]);
+        assert_eq!(links, 3);
+        assert_eq!(
+            stray,
+            [
+                format!("rules.md:1: {host}."),
+                format!("rules.md:2: {host}#cli")
+            ]
+        );
+    }
+
+    /// A host is matched whatever its case, as a browser resolves it.
+    #[test]
+    fn a_link_to_the_site_is_read_whatever_the_host_s_case() {
+        let site = env!("CARGO_PKG_HOMEPAGE").trim_end_matches('/');
+        let host = site.split_once("://").map_or(site, |(_, host)| host);
+        let shouted = host.to_ascii_uppercase();
+        let major = env!("CARGO_PKG_VERSION_MAJOR");
+        let text =
+            format!("See https://{shouted}/architecture/\nand https://{shouted}/{major}.x/cli/\n");
+        let (links, stray) = site_links(&[("rules.md".to_owned(), text)]);
+        assert_eq!(links, 2);
+        assert_eq!(stray, [format!("rules.md:1: {shouted}/architecture/")]);
     }
 
     /// The declared profile picks the console's format: a development file
@@ -288,6 +943,73 @@ mod tests {
             literal.is_empty(),
             "these scaffolded logs spell their target as a literal:\n{}",
             literal.join("\n"),
+        );
+    }
+
+    /// The 1-based lines of `text` holding `repository`, whatever its case: GitHub
+    /// matches an owner and a repository's name without it.
+    fn lines_naming(text: &str, repository: &str) -> Vec<usize> {
+        let repository = repository.to_ascii_lowercase();
+        text.lines()
+            .enumerate()
+            .filter(|(_, line)| line.to_ascii_lowercase().contains(&repository))
+            .map(|(at, _)| at + 1)
+            .collect()
+    }
+
+    /// GitHub's `<owner>/<name>` of the repository whose home is `home`: every
+    /// host serving its files, and every command cloning it, spells that much.
+    fn owner_and_name(home: &str) -> String {
+        let mut segments = home.trim_end_matches('/').rsplit('/');
+        match (segments.next(), segments.next()) {
+            (Some(name), Some(owner)) if !name.is_empty() && !owner.is_empty() => {
+                format!("{owner}/{name}")
+            }
+            _ => panic!("the manifest's repository, {home}, names no `<owner>/<name>`"),
+        }
+    }
+
+    /// `main` carries the next major: a template names a file of the framework's
+    /// repository by `{{exemplar_url}}`, filled at the tag this release is
+    /// published from.
+    #[test]
+    fn a_template_names_the_repository_by_the_renderer_never_by_its_owner_and_name() {
+        assert_eq!(
+            owner_and_name("https://example.org/Acme/Widgets/"),
+            "Acme/Widgets"
+        );
+        let repository = owner_and_name(crate::repository::HOME);
+        // Finding nothing reads exactly like finding nothing wrong.
+        let shouted = owner_and_name(crate::repository::HOME).to_ascii_uppercase();
+        let control = format!(
+            "see {{{{exemplar_url}}}}\n\
+             [x](https://github.com/{shouted}/tree/main/demo)\n\
+             curl https://raw.githubusercontent.com/{shouted}/main/demo/compose/base.yml\n\
+             curl https://api.github.com/repos/{shouted}/contents/demo\n\
+             git clone git@github.com:{shouted}.git\n\
+             uses: {shouted}/.github/actions/setup@main\n"
+        );
+        assert_eq!(lines_naming(&control, &repository), [2, 3, 4, 5, 6]);
+
+        let scanned = sources();
+        let linked: Vec<String> = scanned
+            .iter()
+            .flat_map(|(file, src)| {
+                lines_naming(src, &repository)
+                    .into_iter()
+                    .map(move |at| format!("{file}: {at}"))
+            })
+            .collect();
+        assert!(
+            linked.is_empty(),
+            "these template lines name the repository rather than fill `{{{{exemplar_url}}}}`:\n{}",
+            linked.join("\n"),
+        );
+        assert!(
+            scanned
+                .iter()
+                .any(|(_, src)| src.contains("{{exemplar_url}}")),
+            "no template holds `{{{{exemplar_url}}}}`: the scan stopped matching",
         );
     }
 }

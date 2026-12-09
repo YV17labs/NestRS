@@ -8,26 +8,47 @@ use crate::naming::{Names, Transport};
 
 const PROJECT_TAGLINE: &str = "The Rust framework for modular, scalable backends.";
 
-const AFTER_HELP: &str = concat!(
-    "Documentation: ",
-    env!("CARGO_PKG_HOMEPAGE"),
-    "/cli/\n",
-    "Repository:    ",
-    env!("CARGO_PKG_REPOSITORY"),
-);
+/// The CLI reference under the line this binary is cut from
+/// (`<homepage>/<major>.x/cli/`): the site's bare routes serve whichever major
+/// is the latest, and a binary outlives its line's turn there.
+fn reference_url() -> String {
+    reference_url_on(env!("CARGO_PKG_HOMEPAGE"), env!("CARGO_PKG_VERSION_MAJOR"))
+}
+
+fn reference_url_on(homepage: &str, major: &str) -> String {
+    format!("{}/{major}.x/cli/", homepage.trim_end_matches('/'))
+}
+
+fn after_help() -> String {
+    format!(
+        "Documentation: {}\nRepository:    {}",
+        reference_url(),
+        crate::repository::HOME
+    )
+}
 
 pub fn print_version() {
     println!("NestRS {}", env!("CARGO_PKG_VERSION"));
 }
 
 pub fn print_about() {
-    println!("NestRS");
-    println!("Version:       {}", env!("CARGO_PKG_VERSION"));
-    println!("Tagline:       {PROJECT_TAGLINE}");
-    println!("Documentation: {}/cli/", env!("CARGO_PKG_HOMEPAGE"));
-    println!("Repository:    {}", env!("CARGO_PKG_REPOSITORY"));
-    println!("License:       {}", env!("CARGO_PKG_LICENSE"));
-    println!("Authors:       Yoann Vanitou");
+    print!("{}", about());
+}
+
+fn about() -> String {
+    format!(
+        "NestRS\n\
+         Version:       {}\n\
+         Tagline:       {PROJECT_TAGLINE}\n\
+         Documentation: {}\n\
+         Repository:    {}\n\
+         License:       {}\n\
+         Authors:       Yoann Vanitou\n",
+        env!("CARGO_PKG_VERSION"),
+        reference_url(),
+        crate::repository::HOME,
+        env!("CARGO_PKG_LICENSE"),
+    )
 }
 
 #[derive(Parser, Debug)]
@@ -40,7 +61,7 @@ pub fn print_about() {
     // `--version` / `-V` are intercepted in `main` so they print exactly what
     // `nestrs version` prints, rather than clap's `<bin> <ver>` rendering.
     disable_version_flag = true,
-    after_help = AFTER_HELP,
+    after_help = after_help(),
 )]
 pub struct Cli {
     #[command(subcommand)]
@@ -439,9 +460,66 @@ mod tests {
         assert!(help.contains(":nullable"), "{help}");
     }
 
+    /// A binary outlives its line's turn at the site's bare routes, so the footer
+    /// names the reference under the line it was cut from.
     #[test]
-    fn after_help_includes_docs_and_repo() {
-        assert!(AFTER_HELP.contains("/cli/"));
-        assert!(AFTER_HELP.contains("github.com"));
+    fn the_help_footer_names_the_cli_reference_on_this_binary_s_line() {
+        use clap::CommandFactory;
+
+        let link = reference_url();
+        assert!(
+            link.ends_with(concat!("/", env!("CARGO_PKG_VERSION_MAJOR"), ".x/cli/")),
+            "{link}"
+        );
+        let footer = after_help();
+        assert_eq!(
+            footer,
+            format!(
+                "Documentation: {link}\nRepository:    {}",
+                env!("CARGO_PKG_REPOSITORY")
+            )
+        );
+        let help = Cli::command().render_long_help().to_string();
+        assert!(help.trim_end().ends_with(&footer), "{help}");
+    }
+
+    #[test]
+    fn the_cli_reference_is_one_url_whatever_the_homepage_ends_with() {
+        for homepage in ["https://nestrs.dev/", "https://nestrs.dev"] {
+            assert_eq!(
+                reference_url_on(homepage, "7"),
+                "https://nestrs.dev/7.x/cli/"
+            );
+        }
+    }
+
+    /// The site's bare routes serve whichever major is the latest: no command's
+    /// help, nor `about`, sends a reader there.
+    #[test]
+    fn no_help_nor_about_names_the_site_outside_this_binary_s_line() {
+        use clap::CommandFactory;
+
+        fn walk(command: &mut clap::Command, helps: &mut Vec<(String, String)>) {
+            let help = command.render_long_help().to_string();
+            helps.push((format!("{} --help", command.get_name()), help));
+            for sub in command.get_subcommands_mut() {
+                walk(sub, helps);
+            }
+        }
+
+        let mut helps = vec![("about".to_owned(), super::about())];
+        walk(&mut Cli::command(), &mut helps);
+        // Finding nothing reads exactly like finding nothing wrong.
+        assert!(
+            helps.len() >= 20,
+            "the walk rendered {} helps: it stopped descending",
+            helps.len()
+        );
+        let (links, stray) = crate::templates::site_links(&helps);
+        assert!(
+            links >= 1,
+            "no help names the site: the scan stopped matching"
+        );
+        assert!(stray.is_empty(), "{}", stray.join("\n"));
     }
 }

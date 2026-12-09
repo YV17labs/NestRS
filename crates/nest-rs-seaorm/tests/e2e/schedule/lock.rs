@@ -392,9 +392,9 @@ async fn a_claim_whose_answer_never_comes_gives_its_connection_up_with_it() {
         .await
         .expect_err("a claim whose answer never comes is given up");
     assert_eq!(
-        crate::statements::recorded_classes(),
-        [Some("timeout".to_owned())],
-        "a claim given up at the lock's own wait is one operation, timed out"
+        crate::statements::recorded_outcomes(),
+        [(Some("timeout".to_owned()), None)],
+        "a claim given up at the lock's own wait is one operation, timed out, with no status code"
     );
     double.set(Relay::Through);
     let printed = nest_rs_testing::printed(&given_up);
@@ -419,7 +419,8 @@ async fn a_claim_whose_answer_never_comes_gives_its_connection_up_with_it() {
 /// A claim its caller stops waiting on before the lock's own wait is past (the
 /// scheduler, at the instant the occurrence goes stale or at shutdown) gives
 /// its connection up as one the lock gave up itself: the pool lends the next
-/// claim a connection of its own.
+/// claim a connection of its own, and is recorded as a call its caller
+/// cancelled, with no failure.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_claim_its_caller_drops_unanswered_gives_its_connection_up_with_it() {
     let database = claims_database().await;
@@ -439,6 +440,7 @@ async fn a_claim_its_caller_drops_unanswered_gives_its_connection_up_with_it() {
     })
     .await;
 
+    crate::statements::record_operations();
     double.set(Relay::Discarding);
     let token = "probe:DroppedProbe:sweep:2000";
     let dropped = occurrence(token, hold, "run");
@@ -452,6 +454,11 @@ async fn a_claim_its_caller_drops_unanswered_gives_its_connection_up_with_it() {
         }) => {}
     }
     drop(claiming);
+    assert_eq!(
+        crate::statements::recorded_outcomes(),
+        [(None, None)],
+        "a claim its caller dropped is one operation, recorded with no failure"
+    );
     double.set(Relay::Through);
 
     // Closed and its permit returned: an order, where the next claim's one-second
@@ -481,7 +488,10 @@ async fn each_statement_the_lock_sends_is_recorded_once_as_a_client_operation() 
         crate::statements::recorded(),
         ["INSERT nestrs_schedule_claims", "SELECT"]
     );
-    assert_eq!(crate::statements::recorded_classes(), [None, None]);
+    assert_eq!(
+        crate::statements::recorded_outcomes(),
+        [(None, None), (None, None)]
+    );
 }
 
 /// A claim the pool lends no connection sends nothing, so it records nothing:
@@ -506,8 +516,8 @@ async fn a_claim_the_pool_lends_no_connection_records_no_operation() {
     .await
     .expect_err("a pool whose one connection is held lends the claim none");
     assert_eq!(
-        crate::statements::recorded_classes(),
-        Vec::<Option<String>>::new()
+        crate::statements::recorded_outcomes(),
+        Vec::<(Option<String>, Option<String>)>::new()
     );
     drop(held);
 }

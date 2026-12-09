@@ -524,7 +524,7 @@ async fn the_boots_proof_is_recorded_once_as_a_client_operation() {
         .await
         .expect("the lock proves its table and boots");
     assert_eq!(crate::statements::recorded(), ["SELECT"]);
-    assert_eq!(crate::statements::recorded_classes(), [None]);
+    assert_eq!(crate::statements::recorded_outcomes(), [(None, None)]);
     app.close().await;
 }
 

@@ -11,6 +11,7 @@ use std::time::Duration;
 
 use async_trait::async_trait;
 use nest_rs_schedule::{Occurrence, OccurrenceClaim, OccurrenceLock, OccurrenceLockError};
+use sea_orm::sqlx::pool::PoolConnection;
 use sea_orm::sqlx::postgres::PgArguments;
 use sea_orm::sqlx::query::Query;
 use sea_orm::sqlx::{self, Postgres};
@@ -149,6 +150,24 @@ const CLAIMED: &str = "SELECT EXISTS ( \
 /// A statement of the lock's: its text a constant, its values bound.
 type Asked = Query<'static, Postgres, PgArguments>;
 
+/// A connection the pool lent for one statement. Dropped before the statement
+/// answered (the lock's wait past, its caller's, a shutdown, an unwind) it is
+/// closed, never handed back: sqlx asks a connection dropped mid-statement
+/// whether it still answers before pooling it, with no bound
+/// (`.claude/upstream/sqlx.md`).
+struct Lent {
+    connection: PoolConnection<Postgres>,
+    answered: bool,
+}
+
+impl Drop for Lent {
+    fn drop(&mut self) {
+        if !self.answered {
+            self.connection.close_on_drop();
+        }
+    }
+}
+
 /// The longest hold sent to Postgres: enough to reach the last instant RFC 3339
 /// writes from the Unix epoch, and short enough that `now()` plus it is a
 /// `timestamptz` and the interval it becomes fits Postgres's microseconds.
@@ -215,9 +234,7 @@ impl SeaOrmOccurrenceLock {
     }
 
     /// `sql`'s answer, its values bound by `bound`, or `None` once the lock's
-    /// wait is past. The connection given up on is closed, never handed back:
-    /// sqlx asks one dropped mid-statement whether it still answers before
-    /// pooling it, with no bound (`.claude/upstream/sqlx.md`).
+    /// wait is past.
     async fn answered(
         &self,
         sql: &'static str,
@@ -231,27 +248,27 @@ impl SeaOrmOccurrenceLock {
         let given_up = tokio::time::Instant::now() + self.answer_within;
         let asked = bound(sqlx::query(sql));
         let pool = self.db.get_postgres_connection_pool();
-        let mut connection = match tokio::time::timeout_at(given_up, pool.acquire())
+        let connection = match tokio::time::timeout_at(given_up, pool.acquire())
             .await
             .ok()?
         {
             Ok(connection) => connection,
             Err(err) => return Some(Err(unacquired(err))),
         };
+        let mut lent = Lent {
+            connection,
+            answered: false,
+        };
         let statements = Statements::of(&self.db);
         let sent = statements.sent(sql, async {
             asked
-                .fetch_optional(&mut *connection)
+                .fetch_optional(&mut *lent.connection)
                 .await
                 .map_err(|err| DbErr::Query(RuntimeErr::SqlxError(Arc::new(err))))
         });
-        match tokio::time::timeout_at(given_up, sent).await {
-            Ok(answer) => Some(answer.map(|row| row.map(QueryResult::from))),
-            Err(_) => {
-                connection.close_on_drop();
-                None
-            }
-        }
+        let answer = tokio::time::timeout_at(given_up, sent).await.ok();
+        lent.answered = answer.is_some();
+        answer.map(|answer| answer.map(|row| row.map(QueryResult::from)))
     }
 
     /// `sql`'s answer, its values bound by `bound`, given up past the pool's

@@ -2,8 +2,9 @@
 //! holding the lock's table: what the port's contract asks of a lock, proved
 //! where only Postgres can — one claim wins among many, a claim lapses with its
 //! hold, a lapsed claim is pruned, a claim commits on the pool whatever the
-//! unit around its caller does, and an answer that never comes costs its claim
-//! its connection, never the pool's next claim.
+//! unit around its caller does, and an answer that never comes, or a claim its
+//! caller stops waiting on, costs that claim its connection, never the pool's
+//! next claim.
 
 use std::sync::Arc;
 use std::time::Duration;
@@ -14,7 +15,9 @@ use nest_rs_seaorm::{SeaOrmDatabaseModule, SeaOrmOccurrenceLock};
 use nest_rs_testing::{EphemeralDatabase, TestApp};
 use sea_orm::{ConnectionTrait, DatabaseConnection, DbBackend, Statement};
 
-use super::{ClaimsMigrator, PostgresDouble, Relay, WITHIN, pool_pinged_never};
+use super::{
+    ClaimsMigrator, PostgresDouble, Relay, WITHIN, pool_pinged_never, pool_pinged_never_bounded,
+};
 
 async fn claims_database() -> EphemeralDatabase {
     EphemeralDatabase::create::<ClaimsMigrator>()
@@ -404,6 +407,55 @@ async fn a_claim_whose_answer_never_comes_gives_its_connection_up_with_it() {
             .await
             .is_some(),
         "Postgres ran the claim whose answer never came"
+    );
+}
+
+/// A claim its caller stops waiting on before the lock's own wait is past (the
+/// scheduler, at the instant the occurrence goes stale or at shutdown) gives
+/// its connection up as one the lock gave up itself: the pool lends the next
+/// claim a connection of its own.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_claim_its_caller_drops_unanswered_gives_its_connection_up_with_it() {
+    let database = claims_database().await;
+    let double = PostgresDouble::start(&database).await;
+    // A statement bound of `WITHIN`: the lock's own wait outlasts every wait below.
+    let pool = pool_pinged_never_bounded(&double, &database, WITHIN).await;
+    let lock = SeaOrmOccurrenceLock::new(pool.clone());
+    let hold = Duration::from_secs(60);
+    assert_eq!(
+        lock.claim(&occurrence("probe:DroppedProbe:sweep:1000", hold, "run"))
+            .await
+            .expect("Postgres answers through the double"),
+        OccurrenceClaim::Claimed
+    );
+    nest_rs_testing::wait_until(WITHIN, || {
+        pool.get_postgres_connection_pool().num_idle() == 1
+    })
+    .await;
+
+    double.set(Relay::Discarding);
+    let token = "probe:DroppedProbe:sweep:2000";
+    let dropped = occurrence(token, hold, "run");
+    let observer = database.connection();
+    let mut claiming = lock.claim(&dropped);
+    tokio::select! {
+        answered = &mut claiming => panic!("a claim whose answer is discarded answered: {answered:?}"),
+        () = nest_rs_testing::wait_for(WITHIN, || {
+            let observer = Arc::clone(&observer);
+            async move { row(&observer, token).await.is_some() }
+        }) => {}
+    }
+    drop(claiming);
+    double.set(Relay::Through);
+
+    // Closed and its permit returned: an order, where the next claim's one-second
+    // acquire would be a margin.
+    nest_rs_testing::wait_until(WITHIN, || pool.get_postgres_connection_pool().size() == 0).await;
+    assert_eq!(
+        lock.claim(&occurrence("probe:DroppedProbe:sweep:3000", hold, "run"))
+            .await
+            .expect("the next claim gets a connection of its own"),
+        OccurrenceClaim::Claimed
     );
 }
 

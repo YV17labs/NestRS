@@ -153,19 +153,28 @@ where
 }
 
 /// A pool of one connection reaching `database` through `double`, lent without
-/// a ping first, waiting a second at most for the connection and Postgres a
-/// second for a statement.
-pub(crate) async fn pool_pinged_never(
+/// a ping first, waiting a second at most for the connection and Postgres
+/// `statement` for a statement.
+pub(crate) async fn pool_pinged_never_bounded(
     double: &PostgresDouble,
     database: &EphemeralDatabase,
+    statement: Duration,
 ) -> DatabaseConnection {
     let mut options = crate::harness::options(double.url(database));
     options
         .max_connections(1)
         .test_before_acquire(false)
         .connect_timeout(Duration::from_secs(1))
-        .statement_timeout(Duration::from_secs(1));
+        .statement_timeout(statement);
     sea_orm::Database::connect(options)
         .await
         .expect("the pool opens through the double")
+}
+
+/// [`pool_pinged_never_bounded`], Postgres bounding a statement to a second.
+pub(crate) async fn pool_pinged_never(
+    double: &PostgresDouble,
+    database: &EphemeralDatabase,
+) -> DatabaseConnection {
+    pool_pinged_never_bounded(double, database, Duration::from_secs(1)).await
 }

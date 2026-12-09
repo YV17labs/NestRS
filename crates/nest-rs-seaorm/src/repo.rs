@@ -1900,7 +1900,8 @@ mod tests {
             pub label: String,
             pub created_at: DateTimeUtc,
             pub updated_at: DateTimeUtc,
-            pub deleted_at: Option<DateTimeUtc>,
+            // Holds `now()`, so its soft delete fails on `updated_at` alone.
+            pub deleted_at: Option<DateTimeWithTimeZone>,
         }
 
         #[derive(Copy, Clone, Debug, EnumIter, DeriveRelation)]

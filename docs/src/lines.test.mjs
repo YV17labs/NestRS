@@ -17,6 +17,7 @@ import {
   underLine,
   optionsOf,
   readLines,
+  refOf,
 } from './lines.mjs';
 
 test('a build with no DOCS_LINE is a build of one tree alone', () => {
@@ -59,6 +60,12 @@ test('each line has a kind, a path and a branch', () => {
   );
   assert.equal(branchOf('main'), 'main');
   assert.equal(branchOf('7.x'), 'release/7.x');
+});
+
+test("a build's ref is its line's branch, main for a build of one tree alone", () => {
+  assert.equal(refOf(null), 'main');
+  assert.equal(refOf({ line: 'main', latest: '7.x', names: ['7.x', 'main'] }), 'main');
+  assert.equal(refOf({ line: '7.x', latest: '7.x', names: ['7.x', 'main'] }), 'release/7.x');
 });
 
 test("a page or a route under a line's name is told from every other", () => {

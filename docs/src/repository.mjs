@@ -3,7 +3,8 @@
 // build's pages are committed on, as base.mjs puts a site URL under the line's
 // base (.claude/decisions/docs-line-per-branch.md, 2026-12-09).
 
-import { ORIGIN, moveUrls } from './base.mjs';
+import { fileURLToPath } from 'node:url';
+import { ORIGIN, elementsOf, moveUrls, pagesIn, urlsOf } from './base.mjs';
 
 /** The repository's home, no view. */
 export const REPOSITORY = 'https://github.com/YV17labs/NestRS';
@@ -59,8 +60,8 @@ export function refPathOf(url) {
  * listed attribute (base.mjs `URL_ATTRIBUTES`), on a hast element or an MDX JSX element, by the walk `rehypeBase` takes
  * (`moveUrls`). Any other URL naming a file or a folder of the repository (`refPathOf`), at a ref of the page's own,
  * the build's included, or in another spelling of `HEAD`, stops the build, each on a line. Read by neither, as by
- * `rehypeBase`: the HTML of a `.md` page, a JSX expression, a prop the list does not name, a frontmatter link; text in
- * a code block is no link.
+ * `rehypeBase`, and held once built by `linksAtRef`: the HTML of a `.md` page, a JSX expression, a prop the list does
+ * not name, a frontmatter link; text in a code block is no link.
  */
 export function rehypeRepository(ref) {
   return (tree) => {
@@ -75,5 +76,41 @@ export function rehypeRepository(ref) {
         `${refused.length} link(s) name a file or a folder of the repository at a ref of their own. A page of a line shows that line's code: write \`${REPOSITORY}/tree/HEAD/<path>\` for a folder and \`${REPOSITORY}/blob/HEAD/<path>\` for a file, in that spelling, and the site puts the branch its pages are built from where \`HEAD\` stands (\`rehypeRepository\`, docs/src/repository.mjs).\n${refused.join('\n')}`,
       );
     }
+  };
+}
+
+/** Whether `<ref>/<path>` (`refPathOf`) is at `ref`: that ref, then nothing or a `/`. */
+const at = (ref, path) => path === ref || path.startsWith(`${ref}/`);
+
+/**
+ * The URLs a built page holds that name a file or a folder of the repository (`refPathOf`) at another ref than `ref`,
+ * each `name="url"`, the URL escaped as JSON. The page is read as the HTML parser reads it (base.mjs `elementsOf`,
+ * `urlsOf`): this check holds what `rehypeRepository` does not read (the HTML of a `.md` page, a component's output, a
+ * JSX expression, a frontmatter link) and a link left at `HEAD`.
+ */
+export function otherRefsOf(ref, page) {
+  return elementsOf(page)
+    .flatMap(urlsOf)
+    .filter(([, url]) => {
+      const path = refPathOf(url);
+      return path !== undefined && !at(ref, path);
+    })
+    .map(([name, url]) => `${name}=${JSON.stringify(url)}`);
+}
+
+/** Astro integration: the build stops on a page holding a URL into the repository at another ref than `ref` (`otherRefsOf`). */
+export function linksAtRef(ref) {
+  return {
+    name: 'nestrs-links-at-ref',
+    hooks: {
+      'astro:build:done': ({ dir }) => {
+        const faults = pagesIn(fileURLToPath(dir)).flatMap(([file, html]) => otherRefsOf(ref, html).map((fault) => `${file}: ${fault}`));
+        if (faults.length > 0) {
+          throw new Error(
+            `${faults.length} URL(s) name a file or a folder of the repository at another ref than \`${ref}\`, the branch this build's pages are committed on. \`rehypeRepository\` (docs/src/repository.mjs) puts there a link a page writes at \`HEAD\`, as a Markdown link or as HTML in an \`.mdx\` page. Whatever else writes one (a component, the config, a JSX expression, a frontmatter field) passes it, written at \`HEAD\`, through \`atRef\` (same file) with \`refOf(LINES)\` (docs/src/lines.mjs), once. The HTML of a \`.md\` page is not moved: write a Markdown link, or the page as \`.mdx\`.\n${faults.join('\n')}`,
+          );
+        }
+      },
+    },
   };
 }

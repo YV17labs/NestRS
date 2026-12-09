@@ -25,6 +25,7 @@ use object_store::path::Path;
 use object_store::prefix::PrefixStore;
 use object_store::{BackoffConfig, ClientOptions, ObjectStore, RetryConfig};
 
+use crate::address::Address;
 use crate::backend::Backend;
 use crate::config::{StorageConfig, is_plaintext};
 use crate::error::{Exchange, FetchFailed, Result, SaidFailure, StorageError};
@@ -186,6 +187,9 @@ impl Store {
                 None,
             ),
             Backend::S3 { bucket, prefix } => {
+                let address = config
+                    .address(bucket)
+                    .map_err(|refused| StorageError::Init(Box::new(refused)))?;
                 let retries = retries_within(config.operation_timeout);
                 let fetch = fetch_timeout(config.operation_timeout);
                 let (signing, provider) = signing::open(
@@ -196,8 +200,15 @@ impl Store {
                     |reach| signing::Dialed::reaching(reach, fetch),
                     read,
                 )?;
-                let s3 = s3(config, bucket, connector, retries, Arc::clone(&provider))?;
-                let probe = Probe::new(config, bucket, prefix, provider, signing)?;
+                let s3 = s3(
+                    config,
+                    &address,
+                    bucket,
+                    connector,
+                    retries,
+                    Arc::clone(&provider),
+                )?;
+                let probe = Probe::new(config, &address, bucket, prefix, provider, signing)?;
                 let shown = match &config.endpoint {
                     Some(endpoint) => format!("{url} at {}", endpoint_shown(endpoint)),
                     None => url.clone(),
@@ -284,11 +295,12 @@ fn confined<S: ObjectStore>(store: S, prefix: &Path) -> Arc<dyn ObjectStore> {
     }
 }
 
-/// The S3 client `config` describes for `bucket`, dialing through `connector`,
-/// each exchange [`Witnessed`], retrying a failed request as `retries` says,
-/// and signing with `credentials`.
+/// The S3 client `config` describes for `bucket`, reached at `address`,
+/// dialing through `connector`, each exchange [`Witnessed`], retrying a failed
+/// request as `retries` says, and signing with `credentials`.
 fn s3<C: HttpConnector>(
     config: &StorageConfig,
+    address: &Address,
     bucket: &str,
     connector: C,
     retries: RetryConfig,
@@ -302,18 +314,17 @@ fn s3<C: HttpConnector>(
             endpoint: endpoint_shown(endpoint),
         });
     }
-    let mut builder = AmazonS3Builder::new()
+    AmazonS3Builder::new()
         .with_http_connector(Witnessed(connector))
         .with_client_options(client_options(config)?)
         .with_retry(retries)
         .with_region(&config.region)
         .with_credentials(credentials)
         .with_bucket_name(bucket)
-        .with_virtual_hosted_style_request(!config.force_path_style);
-    if let Some(endpoint) = &config.endpoint {
-        builder = builder.with_endpoint(endpoint);
-    }
-    builder
+        // object_store takes an endpoint whole as the bucket's address only
+        // under virtual-hosted style: `StorageConfig::address` wrote the bucket in.
+        .with_endpoint(address.as_str())
+        .with_virtual_hosted_style_request(true)
         .build()
         .map_err(|refused| StorageError::Init(Box::new(refused)))
 }
@@ -372,10 +383,11 @@ struct Probe {
 }
 
 impl Probe {
-    /// The probe of `bucket` under `prefix`, dialing as `config` says and
-    /// signing with `provider`, which `signing` names.
+    /// The probe of `bucket` under `prefix`, reached at `address`, dialing as
+    /// `config` says and signing with `provider`, which `signing` names.
     fn new(
         config: &StorageConfig,
+        address: &Address,
         bucket: &str,
         prefix: &Path,
         provider: AwsCredentialProvider,
@@ -383,6 +395,7 @@ impl Probe {
     ) -> Result<Self> {
         let client = s3(
             config,
+            address,
             bucket,
             ReqwestConnector::default(),
             RetryConfig {
@@ -1838,6 +1851,54 @@ mod tests {
         .expect("memory opens in a test profile");
         assert_eq!(store.rooted("a.png"), Path::from("tenants/acme/a.png"));
         assert!(store.signer().is_err());
+    }
+
+    #[tokio::test]
+    async fn the_bucket_is_addressed_as_the_endpoint_the_region_and_the_style_say() {
+        let at = |endpoint: Option<&str>, region: &str, force_path_style| StorageConfig {
+            url: "s3://bucket".into(),
+            endpoint: endpoint.map(str::to_owned),
+            region: region.into(),
+            force_path_style,
+            access_key: "AKIATEST".into(),
+            secret_key: "test-secret".into(),
+            ..StorageConfig::default()
+        };
+        for (config, host, port, path) in [
+            (
+                at(Some("https://minio:9000/"), "us-east-1", true),
+                "minio",
+                Some(9000),
+                "/bucket",
+            ),
+            (
+                at(Some("https://bucket.minio:9000"), "us-east-1", false),
+                "bucket.minio",
+                Some(9000),
+                "/",
+            ),
+            (
+                at(None, "eu-west-3", true),
+                "s3.eu-west-3.amazonaws.com",
+                None,
+                "/bucket",
+            ),
+            (
+                at(None, "eu-west-3", false),
+                "bucket.s3.eu-west-3.amazonaws.com",
+                None,
+                "/",
+            ),
+        ] {
+            let endpoint = crate::testing::Endpoint::answering(404);
+            let store = Store::dialing(&config, endpoint.clone()).expect("a whole config");
+            store.objects.list(None).next().await;
+            let heard = endpoint.heard();
+            let dialed = &heard.first().expect("the listing is sent").1;
+            assert_eq!(dialed.host(), Some(host), "{config:?}");
+            assert_eq!(dialed.port_u16(), port, "{config:?}");
+            assert_eq!(dialed.path(), path, "{config:?}");
+        }
     }
 
     /// A chain config whose store is the S3 peer `s3`, trusted through

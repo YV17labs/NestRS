@@ -18,6 +18,7 @@ use object_store::client::{
 use object_store::{ClientOptions, CredentialProvider, RetryConfig, StaticCredentialProvider};
 
 use crate::StorageCredentials;
+use crate::address::Address;
 use crate::config::{Credentials, StorageConfig};
 use crate::error::{FetchFailed, Fetched, Result, StorageError};
 use crate::store::{document_within_bound, sent};
@@ -271,7 +272,7 @@ fn resolve(read: &dyn Fn(&str) -> Option<String>) -> nest_rs_config::Result<Chai
                     "is not an https:// URL: the web identity token is sent to it".to_owned(),
                 );
             }
-            if let Some(Err(why)) = sts_endpoint.as_deref().map(dialed) {
+            if let Some(Err(why)) = sts_endpoint.as_deref().map(Address::parse) {
                 return half(ENDPOINT_URL_STS, why);
             }
             return Ok(Chained::WebIdentity {
@@ -305,11 +306,11 @@ fn resolve(read: &dyn Fn(&str) -> Option<String>) -> nest_rs_config::Result<Chai
         set(CONTAINER_AUTHORIZATION_TOKEN_FILE),
     ) {
         (Some(full_uri), Some(token_file)) => {
-            let dialed = match dialed(&full_uri) {
-                Ok(dialed) => dialed,
+            let address = match Address::parse(&full_uri) {
+                Ok(address) => address,
                 Err(why) => return half(CONTAINER_CREDENTIALS_FULL_URI, why),
             };
-            let Some(reach) = reach_of(&dialed) else {
+            let Some(reach) = reach_of(&address) else {
                 return half(
                     CONTAINER_CREDENTIALS_FULL_URI,
                     "is neither an https:// URL nor an http:// one to loopback or to the ECS and \
@@ -368,40 +369,23 @@ fn both_or_neither(other: &str) -> String {
 /// `:port/` would extend it.
 fn is_a_path_on_the_task_address(relative: &str) -> bool {
     relative.starts_with('/')
-        && dialed(&format!("http://{TASK_CREDENTIALS_ADDRESS}{relative}"))
-            .is_ok_and(|dialed| dialed.host_str() == Some(TASK_CREDENTIALS_ADDRESS))
+        && Address::on_host("http", TASK_CREDENTIALS_ADDRESS, relative).is_ok()
 }
 
-/// `uri` as object_store's HTTP client dials it: the request URI it builds
-/// from the string, said back and parsed as its reqwest service parses it —
-/// which unwraps that second parse (object_store 0.14's
-/// `client/http/connection.rs`), so an address is refused here or panics its
-/// first fetch. The refusal is the parser's own kind, which quotes nothing of
-/// the value.
-fn dialed(uri: &str) -> std::result::Result<url::Url, String> {
-    let why = |kind: &dyn std::fmt::Display| format!("is not a URL the HTTP client dials: {kind}");
-    let uri = uri.parse::<http::Uri>().map_err(|refused| why(&refused))?;
-    uri.to_string()
-        .parse::<url::Url>()
-        .map_err(|refused| why(&refused))
-}
-
-/// How a fetch reaches the address it `dialed`, read off the address as the
-/// client dials it: verified for `https://`, direct for `http://` to loopback
-/// or to the addresses ECS and EKS serve credentials on — what AWS's SDKs
-/// accept for a full URI — and `None` for anything else.
-fn reach_of(dialed: &url::Url) -> Option<Reach> {
-    let host = dialed.host_str()?;
-    match dialed.scheme() {
-        "https" => Some(Reach::Verified),
-        "http" => {
-            let host = host.strip_circumfix('[', ']').unwrap_or(host);
-            (nest_rs_config::__private::is_loopback(host)
-                || [TASK_CREDENTIALS_ADDRESS, "169.254.170.23", "fd00:ec2::23"].contains(&host))
-            .then_some(Reach::Direct)
-        }
-        _ => None,
+/// How a fetch reaches `address`, read off the address as the client dials
+/// it: verified for `https://`, direct for `http://` to loopback or to the
+/// addresses ECS and EKS serve credentials on — what AWS's SDKs accept for a
+/// full URI — and `None` for anything else.
+fn reach_of(address: &Address) -> Option<Reach> {
+    let dialed = address.dialed();
+    if dialed.scheme() == "https" {
+        return Some(Reach::Verified);
     }
+    let host = dialed.host_str()?;
+    let host = host.strip_circumfix('[', ']').unwrap_or(host);
+    (nest_rs_config::__private::is_loopback(host)
+        || [TASK_CREDENTIALS_ADDRESS, "169.254.170.23", "fd00:ec2::23"].contains(&host))
+    .then_some(Reach::Direct)
 }
 
 /// What signs `config`'s requests to `bucket`, and its provider: the static
@@ -809,66 +793,7 @@ mod tests {
 
     use super::*;
     use crate::store::retries_within;
-    use crate::testing::vars;
-
-    /// A credential endpoint answering every request `status`, and keeping
-    /// each request's method and URI.
-    #[derive(Debug, Clone)]
-    struct Endpoint {
-        status: http::StatusCode,
-        heard: Arc<Mutex<Vec<(http::Method, http::Uri)>>>,
-        /// The `traceparent` each request carried.
-        traced: Arc<Mutex<Vec<Option<String>>>>,
-        /// How long each answer takes once its request is heard.
-        after: Duration,
-    }
-
-    impl Endpoint {
-        fn answering(status: u16) -> Self {
-            Self {
-                status: http::StatusCode::from_u16(status).expect("a status"),
-                heard: Arc::default(),
-                traced: Arc::default(),
-                after: Duration::ZERO,
-            }
-        }
-
-        fn after(mut self, after: Duration) -> Self {
-            self.after = after;
-            self
-        }
-
-        fn heard(&self) -> Vec<(http::Method, http::Uri)> {
-            self.heard.lock().expect("heard").clone()
-        }
-    }
-
-    impl HttpConnector for Endpoint {
-        fn connect(&self, _options: &ClientOptions) -> object_store::Result<HttpClient> {
-            Ok(HttpClient::new(self.clone()))
-        }
-    }
-
-    #[async_trait::async_trait]
-    impl HttpService for Endpoint {
-        async fn call(&self, request: HttpRequest) -> std::result::Result<HttpResponse, HttpError> {
-            self.heard
-                .lock()
-                .expect("heard")
-                .push((request.method().clone(), request.uri().clone()));
-            self.traced.lock().expect("traced").push(
-                request
-                    .headers()
-                    .get("traceparent")
-                    .and_then(|value| value.to_str().ok())
-                    .map(str::to_owned),
-            );
-            tokio::time::sleep(self.after).await;
-            let mut answer = HttpResponse::new(String::new().into());
-            *answer.status_mut() = self.status;
-            Ok(answer)
-        }
-    }
+    use crate::testing::{Endpoint, vars};
 
     fn chain() -> StorageConfig {
         StorageConfig {

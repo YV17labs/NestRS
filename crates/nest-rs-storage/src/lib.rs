@@ -119,6 +119,7 @@
 /// This crate's span target — Object storage operations.
 pub const TARGET: &str = "nest_rs::storage";
 
+mod address;
 mod backend;
 mod client;
 mod config;

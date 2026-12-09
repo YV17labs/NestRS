@@ -8,6 +8,7 @@ use nest_rs_config::{
 };
 use nest_rs_core::Secret;
 
+use crate::address::{Address, aws_host};
 use crate::backend::{Backend, Unopened};
 use crate::credentials::StorageCredentials;
 
@@ -217,6 +218,9 @@ impl Config for StorageConfig {
             read_timeout,
         };
         resolved.credentials()?;
+        if let Backend::S3 { bucket, .. } = &backend {
+            resolved.address(bucket)?;
+        }
         Ok(resolved)
     }
 }
@@ -311,6 +315,9 @@ impl StorageConfig {
         }
         refuse_tls(&env, self.endpoint.as_deref(), &self.tls)?;
         self.credentials()?;
+        if let Backend::S3 { bucket, .. } = &backend {
+            self.address(bucket)?;
+        }
         Ok(backend)
     }
 
@@ -353,6 +360,51 @@ impl StorageConfig {
             }
         }
     }
+
+    /// The address `bucket` is reached at, as object_store is handed it whole —
+    /// the endpoint, or AWS's own built from the region — refused naming the
+    /// setting whose part it cannot hold.
+    pub(crate) fn address(&self, bucket: &str) -> nest_rs_config::Result<Address> {
+        let endpoint = self
+            .endpoint
+            .as_deref()
+            .filter(|endpoint| !endpoint.trim().is_empty());
+        let of_bucket = |why: String| {
+            ConfigError::parse(
+                Self::URL.var(Self::NAMESPACE),
+                format!("names a bucket that builds the store's address, which {why}"),
+            )
+        };
+        let Some(endpoint) = endpoint else {
+            let host = aws_host("s3", &self.region);
+            Address::on_host("https", &host, "")
+                .map_err(|why| refuse_region("s3", &why, &Self::ENDPOINT.var(Self::NAMESPACE)))?;
+            return if self.force_path_style {
+                Address::on_host("https", &host, &format!("/{bucket}"))
+            } else {
+                Address::on_host("https", &format!("{bucket}.{host}"), "")
+            }
+            .map_err(of_bucket);
+        };
+        let base = Address::parse(endpoint)
+            .map_err(|why| ConfigError::parse(Self::ENDPOINT.var(Self::NAMESPACE), why))?;
+        if !self.force_path_style {
+            return Ok(base);
+        }
+        Address::parse(&format!("{}/{bucket}", endpoint.trim_end_matches('/'))).map_err(of_bucket)
+    }
+}
+
+/// Refuse a region AWS's `service` address cannot hold, `instead` naming the
+/// variable that gives the address whole.
+pub(crate) fn refuse_region(service: &str, why: &str, instead: &str) -> ConfigError {
+    ConfigError::parse(
+        StorageConfig::REGION.var(StorageConfig::NAMESPACE),
+        format!(
+            "builds https://{service}.<region>.amazonaws.com, which {why} — set the region AWS \
+             names, or the address in {instead}"
+        ),
+    )
 }
 
 /// What an `s3://` store's requests are signed with.
@@ -1678,5 +1730,91 @@ mod tests {
                 prefix: object_store::path::Path::default(),
             }
         );
+    }
+
+    #[test]
+    fn an_address_the_http_client_cannot_dial_is_refused_naming_the_variable_that_builds_it() {
+        for (key, value, refused) in [
+            ("ENDPOINT", "https://minio:9000x", "ENDPOINT"),
+            ("ENDPOINT", "https://user:s3cr3t@minio:99999", "ENDPOINT"),
+            ("ENDPOINT", "minio:9000", "ENDPOINT"),
+            ("REGION", "us-east-1:x", "REGION"),
+            ("REGION", "eu-west-1:", "REGION"),
+            ("REGION", "other.example/s3cr3t", "REGION"),
+        ] {
+            let read = StorageConfig::from_env(
+                &ConfigService::with_vars(
+                    "storage",
+                    [
+                        ("URL", "s3://media"),
+                        ("ACCESS_KEY", "AKIA"),
+                        ("SECRET_KEY", "secret"),
+                        (key, value),
+                    ],
+                ),
+                StorageConfig::default(),
+            )
+            .map(drop);
+            let pinned = match key {
+                "ENDPOINT" => StorageConfig {
+                    endpoint: Some(value.into()),
+                    ..paired()
+                },
+                _ => StorageConfig {
+                    region: value.into(),
+                    ..paired()
+                },
+            }
+            .backend()
+            .map(drop);
+            for said in [read, pinned] {
+                let said = said
+                    .expect_err("an address the client cannot dial")
+                    .to_string();
+                assert!(
+                    said.contains(&format!(
+                        "invalid value for {}:",
+                        nest_rs_config::var_name("storage", refused)
+                    )),
+                    "{key}={value}: {said}"
+                );
+                assert!(!said.contains("s3cr3t"), "{said}");
+            }
+        }
+        StorageConfig {
+            endpoint: Some("https://minio:9000".into()),
+            region: "eu-west-1:".into(),
+            ..paired()
+        }
+        .backend()
+        .expect("a region that builds no address is the signing scope alone");
+        let bucket = paired()
+            .address("me dia")
+            .expect_err("a bucket no address holds")
+            .to_string();
+        assert!(
+            bucket.contains(&format!(
+                "invalid value for {}:",
+                nest_rs_config::var_name("storage", "URL")
+            )),
+            "{bucket}"
+        );
+        let blank = StorageConfig {
+            endpoint: Some("  ".into()),
+            ..paired()
+        }
+        .address("media")
+        .expect("a blank endpoint is AWS's own");
+        assert_eq!(
+            blank.dialed().host_str(),
+            Some("s3.us-east-1.amazonaws.com")
+        );
+        assert!(matches!(
+            crate::store::Store::built(&StorageConfig {
+                endpoint: Some("https://minio:9000x".into()),
+                ..paired()
+            }),
+            Err(crate::StorageError::Init(_))
+        ));
     }
 }

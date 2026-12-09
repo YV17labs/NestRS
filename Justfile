@@ -69,7 +69,7 @@ _site-links +paths:
             close ARGV if eof;
         '
     }
-    # What fails the scan, read off its entries: each `off` one without its verdict, and whether any is `on`.
+    # The control below runs these same two, so an edit to either is checked there.
     off_links() { grep -P '^off\t' | cut -f2- || true; }
     any_on() { grep -qP '^on\t'; }
     # Finding nothing reads exactly like finding nothing wrong.

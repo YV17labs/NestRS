@@ -215,8 +215,8 @@ fn goes_on(after: &str) -> bool {
 }
 
 /// What follows the site's host at each link to the site `text` writes, each
-/// to the end of `text`. The host is read only where it stands whole, never
-/// inside a longer host's name ([`extends_a_host`], RFC 3986 section 3.2.2).
+/// to the end of `text`. The host is read whole (RFC 3986 section 3.2.2),
+/// never inside a longer host's name ([`extends_a_host`], RFC 1123 section 2.1).
 /// It is a link where `//` opens its authority ([`opens_an_authority`]) or a
 /// URL goes on after it ([`goes_on`]), and the site's name anywhere else, as a
 /// sentence writes it (`.claude/decisions/docs-line-per-branch.md`,

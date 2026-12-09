@@ -2,8 +2,9 @@
 //! `<PREFIX>_HTTP__SECURITY_HEADERS_*` or the pinned struct. The family is
 //! [OWASP's list](https://owasp.org/www-project-secure-headers/).
 //!
-//! Each is a default: the edge writes it only on a response that sets none, so
-//! a route's own value — a `#[response_header]`, a surface's own policy — wins.
+//! Each is a default: the transport writes it only on a response that sets
+//! none, so a route's own value — a `#[response_header]`, a surface's own
+//! policy — wins. [`HttpSecurityHeaders`] says which answers take them.
 //!
 //! Emitted by default:
 //!
@@ -50,7 +51,15 @@ const KEY_COEP: &str = "SECURITY_HEADERS_CROSS_ORIGIN_EMBEDDER_POLICY";
 const KEY_PERMISSIONS_POLICY: &str = "SECURITY_HEADERS_PERMISSIONS_POLICY";
 const KEY_CSP: &str = "SECURITY_HEADERS_CONTENT_SECURITY_POLICY";
 
-/// Default-on security headers, each written only on a response that sets none.
+/// Default-on response headers, each written only on a response that sets none.
+///
+/// The transport writes them on every answer it sends: a handler's, a layer's,
+/// the edge's own refusals and the CORS layer's. Every status takes them alike,
+/// a `304` included: its fields update the copy a cache stored (RFC 9111 §3.2),
+/// and a route answering one states there what its `200` states (RFC 9110
+/// §15.4.5). hyper's own answer to a request head it cannot read (`400`, `431`,
+/// `414`) is written before any request exists, and takes none.
+///
 /// Disable the whole set with `enabled = false`; drop an individual header with
 /// `None` in code, or `off` in the environment.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -75,7 +84,8 @@ pub struct HttpSecurityHeaders {
     /// to be embedded by other origins.
     pub cross_origin_resource_policy: Option<String>,
     /// `Cache-Control` value for a response that states none; `None`/empty ⇒
-    /// omitted. Default `no-store`.
+    /// omitted. Default `no-store`. A route meant to be cached states its own,
+    /// on its `304` too.
     pub cache_control: Option<String>,
     /// `Cross-Origin-Embedder-Policy` value; `None` (the default) ⇒ omitted.
     pub cross_origin_embedder_policy: Option<String>,

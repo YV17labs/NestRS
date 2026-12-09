@@ -1,12 +1,15 @@
 //! [`DefaultHeaders`] is the headers a transport writes on an answer that sets
-//! none of that name, filled by the edge on what passes it and by a layer
-//! outside the edge on what that layer answers itself.
+//! none of that name, whatever its status, filled by the edge on what passes it
+//! and by a layer outside the edge on what that layer answers itself.
 
 use std::sync::Arc;
 
 use http::header::{HeaderMap, HeaderName, HeaderValue};
 
 /// The headers a transport writes on an answer that sets none of that name.
+///
+/// Every status takes them alike, a `304` included, for the reason
+/// [`HttpSecurityHeaders`](crate::HttpSecurityHeaders) states.
 #[derive(Clone, Default)]
 pub(crate) struct DefaultHeaders(Arc<[(HeaderName, HeaderValue)]>);
 
@@ -16,10 +19,9 @@ impl DefaultHeaders {
     }
 
     /// Writes each default `headers` holds none of: a value a handler, a
-    /// decorator or a surface set is its own. It is given no status: a `304`
-    /// is filled as its `200` is (RFC 9110 §15.4.5), which is how a stored
-    /// copy meets a policy changed since
-    /// (`.claude/decisions/default-headers-read-no-status.md`).
+    /// decorator or a surface set is its own. It is given no status, so a `304`
+    /// is filled as its `200` is, which is how a stored copy meets a policy
+    /// changed since (`.claude/decisions/default-headers-read-no-status.md`).
     pub(crate) fn fill(&self, headers: &mut HeaderMap) {
         for (name, value) in self.0.iter() {
             headers.entry(name).or_insert_with(|| value.clone());

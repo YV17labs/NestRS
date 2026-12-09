@@ -163,10 +163,9 @@ async fn dropping_cache_control_sends_none_and_keeps_the_other_defaults() {
     resp.assert_header("x-content-type-options", "nosniff");
 }
 
-/// Issue #42's four reproductions and the router's own two: each answer the
-/// edge writes before a guard, an interceptor or a handler can touch it.
+/// Each answer the edge or the router writes in a handler's place.
 #[tokio::test(start_paused = true)]
-async fn the_answers_the_edge_writes_before_any_layer_carry_no_store() {
+async fn the_answers_the_edge_and_the_router_write_themselves_carry_no_store() {
     let client = crate::boot_on::<PagesModule>(HttpConfig {
         max_body_bytes: 16,
         request_timeout: Some(Duration::from_secs(1)),

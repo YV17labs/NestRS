@@ -64,9 +64,11 @@ const MAX_PENDING_ACCEPT_RESET_STREAMS: usize = 20;
 /// The decoded size of an HTTP/2 header list.
 const MAX_HEADER_LIST_SIZE: u32 = 16 * 1024;
 
-/// An HTTP/1 connection's read buffer, the sibling of the header-list cap: a
-/// head that outgrows it is answered `431` (RFC 6585 §5) by hyper, where its
-/// default buffer would let each slow head pin about 400 KiB.
+/// An HTTP/1 connection's read buffer, the sibling of the header-list cap, where
+/// hyper's default would let each slow head pin about 400 KiB. A connection's
+/// first head that outgrows it is answered `431` (RFC 6585 §5) by hyper; on a
+/// reused connection one arriving whole in the read that crosses it is parsed,
+/// up to about twice the bound (`.claude/upstream/hyper-util.md`).
 const MAX_HTTP1_BUFFER: usize = 64 * 1024;
 
 /// How often an idle HTTP/2 connection is pinged, and how long the ping waits.

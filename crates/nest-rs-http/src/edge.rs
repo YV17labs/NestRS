@@ -124,8 +124,7 @@ pub(crate) struct EdgeEndpoint<E> {
     body_limit: usize,
     /// The gap a body may leave between two frames once something reads it.
     body_read_timeout: Duration,
-    /// Each fills only what the response left unset: a value a handler, a
-    /// decorator or a surface set is its own.
+    /// Written on every answer the edge sends, by [`DefaultHeaders::fill`].
     headers: DefaultHeaders,
     /// The edge is outermost (no CORS or compression) and runs the problem
     /// normalizer itself.
@@ -886,8 +885,7 @@ mod tests {
         })
     }
 
-    /// A `304` least of all is an exception: its fields update the copy a cache
-    /// stored (RFC 9111 §3.2), which is how that copy meets a policy changed since.
+    /// A `304` is filled as every other status (`DefaultHeaders::fill`).
     #[tokio::test]
     async fn every_status_takes_the_defaults_it_states_none_of() {
         let mut defaults = nosniff();

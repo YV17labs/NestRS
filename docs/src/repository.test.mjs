@@ -1,6 +1,10 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { REPOSITORY, atRef, refPathOf, rehypeRepository } from './repository.mjs';
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { pathToFileURL } from 'node:url';
+import { REPOSITORY, atRef, linksAtRef, otherRefsOf, refPathOf, rehypeRepository } from './repository.mjs';
 
 const R = REPOSITORY;
 
@@ -100,5 +104,51 @@ test("a page naming a ref of its own stops the build, each link on a line, and a
   for (const ref of ['main', 'release/7.x']) {
     const clean = { type: 'root', children: [a(`${R}/tree/HEAD/ok`), a(R), a(`${R}/edit/main/docs/`), jsx(expression)] };
     assert.doesNotThrow(() => rehypeRepository(ref)(clean), ref);
+  }
+});
+
+test('a built page serves the repository at its ref alone', () => {
+  const clean = [
+    `<a href="${R}/tree/release/7.x/demo">`, `<a href="${R}/tree/release/7.x">`, `<a href="${R}/blob/release/7.x/README.md#top">`,
+    `<a href="${R}">`, `<a href="${R}/edit/main/docs/x.mdx">`, '<a href="/x/">', `<pre><code>${R}/tree/main/x</code></pre>`,
+    `<div data-code="${R}/tree/main/x"></div>`, `<!-- <a href="${R}/tree/main/x"> -->`,
+  ].join('');
+  assert.deepEqual(otherRefsOf('release/7.x', clean), []);
+  const faulty = [
+    `<a href="${R}/tree/main/demo">`, `<a href="${R}/tree/HEAD/x">`, `<a href="${R}/blob/release/7.x-old/x">`,
+    `<img src="${R}/blob/main/logo.png">`, `<a href="${R}/tree/">`,
+  ].join('');
+  assert.deepEqual(otherRefsOf('release/7.x', faulty), [
+    `href="${R}/tree/main/demo"`, `href="${R}/tree/HEAD/x"`, `href="${R}/blob/release/7.x-old/x"`,
+    `src="${R}/blob/main/logo.png"`, `href="${R}/tree/"`,
+  ]);
+  assert.deepEqual(otherRefsOf('main', `<a href="${R}/tree/main/demo">`), []);
+  assert.deepEqual(otherRefsOf('main', `<a href="${R}/tree/main-old/demo">`), [`href="${R}/tree/main-old/demo"`]);
+});
+
+test('a build stops on a link into the repository at another ref, naming its file', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'nestrs-repository-'));
+  try {
+    for (const folder of ['a', 'pagefind']) mkdirSync(join(dir, folder));
+    writeFileSync(join(dir, 'index.html'), `<a href="${R}/tree/main/demo">`);
+    writeFileSync(join(dir, 'a', 'index.html'), `<a href="${R}/tree/release/7.x/demo"><img src="${R}/blob/HEAD/x.png">`);
+    writeFileSync(join(dir, 'pagefind', 'p.html'), `<a href="${R}/tree/main/x">`);
+    const done = () => linksAtRef('release/7.x').hooks['astro:build:done']({ dir: pathToFileURL(dir + '/') });
+    assert.throws(done, {
+      message: [
+        "2 URL(s) name a file or a folder of the repository at another ref than `release/7.x`, the branch this build's pages " +
+          'are committed on. `rehypeRepository` (docs/src/repository.mjs) puts there a link a page writes at `HEAD`, as a ' +
+          'Markdown link or as HTML in an `.mdx` page. Whatever else writes one (a component, the config, a JSX expression, ' +
+          'a frontmatter field) passes it, written at `HEAD`, through `atRef` (same file) with `refOf(LINES)` ' +
+          '(docs/src/lines.mjs), once. The HTML of a `.md` page is not moved: write a Markdown link, or the page as `.mdx`.',
+        'a/index.html: src="https://github.com/YV17labs/NestRS/blob/HEAD/x.png"',
+        'index.html: href="https://github.com/YV17labs/NestRS/tree/main/demo"',
+      ].join('\n'),
+    });
+    writeFileSync(join(dir, 'index.html'), `<a href="${R}/tree/release/7.x/demo">`);
+    writeFileSync(join(dir, 'a', 'index.html'), `<a href="${R}/tree/release/7.x/demo"><img src="${R}/blob/release/7.x/x.png">`);
+    assert.doesNotThrow(done);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
   }
 });

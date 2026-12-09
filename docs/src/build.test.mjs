@@ -6,13 +6,14 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { cpSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import { pageIds } from './pages.mjs';
 import { pagesIn } from './permalinks.mjs';
 import { redirectsIn } from './redirects.mjs';
-import { REPOSITORY, rehypeRepository } from './repository.mjs';
+import { REPOSITORY, linksAtRef, rehypeRepository } from './repository.mjs';
 
 const DOCS = fileURLToPath(new URL('..', import.meta.url));
 const PAGES = join(DOCS, 'src', 'content', 'docs');
@@ -137,4 +138,20 @@ test("a build holding a page that links the repository at a ref of its own is re
   const run = build({}, { 'old.mdx': `---\ntitle: A page\n---\n\n[a folder](${link}).\n` });
   const tree = { type: 'root', children: [{ type: 'element', tagName: 'a', properties: { href: link }, children: [] }] };
   stops(run, sentenceOf(() => rehypeRepository('main')(tree)));
+});
+
+test("a build serving a link into the repository at another ref is refused, in linksAtRef's sentence", () => {
+  // An expression no rehype plugin reads: the link reaches the built page as written.
+  const link = `${REPOSITORY}/tree/v1/x`;
+  const run = build({}, { 'old.mdx': `---\ntitle: A page\n---\n\n<a href={'${link}'}>x</a>\n` });
+  const dir = mkdtempSync(join(tmpdir(), 'nestrs-build-'));
+  let sentence;
+  try {
+    mkdirSync(join(dir, 'old'));
+    writeFileSync(join(dir, 'old', 'index.html'), `<a href="${link}">`);
+    sentence = sentenceOf(() => linksAtRef('main').hooks['astro:build:done']({ dir: pathToFileURL(dir + '/') }));
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+  stops(run, sentence);
 });

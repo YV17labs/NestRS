@@ -954,6 +954,19 @@ async fn upgrade_status(app: &TestApp, path: &str) -> StatusCode {
 }
 
 #[tokio::test]
+async fn a_refused_handshake_carries_the_transports_default_headers() {
+    let app = TestApp::for_module::<VersionedModule>()
+        .await
+        .expect("a versioned gateway boots like any other");
+
+    let refused = app.http().get("/v1/ws").send().await;
+
+    refused.assert_status(StatusCode::BAD_REQUEST);
+    refused.assert_header_all(header::CACHE_CONTROL, ["no-store"]);
+    refused.assert_header(header::X_CONTENT_TYPE_OPTIONS, "nosniff");
+}
+
+#[tokio::test]
 async fn a_versioned_gateway_serves_at_its_version_segment_and_nowhere_else() {
     let app = TestApp::for_module::<VersionedModule>()
         .await

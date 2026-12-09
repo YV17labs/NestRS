@@ -23,7 +23,7 @@ use std::task::Poll;
 use std::time::Duration;
 
 use http::uri::{PathAndQuery, Uri};
-use http::{HeaderName, HeaderValue, Version, header};
+use http::{HeaderValue, Version, header};
 use http_body_util::combinators::BoxBody;
 use nest_rs_core::__private::RequestScopes;
 use nest_rs_core::{Container, RequestContinuation};
@@ -36,6 +36,7 @@ use crate::body::Body;
 use crate::capped::{Capped, Overrun, Verdict};
 use crate::client_ip::ClientOrigin;
 use crate::deadline::RequestDeadline;
+use crate::default_headers::DefaultHeaders;
 use crate::drain::Drain;
 use crate::endpoint::Endpoint;
 use crate::error::{ResponseError, Result};
@@ -123,9 +124,8 @@ pub(crate) struct EdgeEndpoint<E> {
     body_limit: usize,
     /// The gap a body may leave between two frames once something reads it.
     body_read_timeout: Duration,
-    /// Each fills only what the response left unset: a value a handler, a
-    /// decorator or a surface set is its own.
-    headers: Vec<(HeaderName, HeaderValue)>,
+    /// Written on every answer the edge sends, by [`DefaultHeaders::fill`].
+    headers: DefaultHeaders,
     /// The edge is outermost (no CORS or compression) and runs the problem
     /// normalizer itself.
     normalize: bool,
@@ -156,7 +156,7 @@ impl<E> EdgeEndpoint<E> {
         timeout: Option<Duration>,
         body_limit: usize,
         body_read_timeout: Duration,
-        headers: Vec<(HeaderName, HeaderValue)>,
+        headers: DefaultHeaders,
         normalize: bool,
         counts_body: bool,
         known_methods: KnownMethods,
@@ -189,10 +189,7 @@ impl<E> EdgeEndpoint<E> {
     }
 
     fn finish(&self, mut resp: Response) -> Response {
-        let headers = resp.headers_mut();
-        for (name, value) in &self.headers {
-            headers.entry(name).or_insert_with(|| value.clone());
-        }
+        self.headers.fill(resp.headers_mut());
         resp
     }
 
@@ -314,15 +311,16 @@ impl<E: Endpoint> EdgeEndpoint<E> {
         if let Some(overrun) = verdict.and_then(|verdict| verdict.get().copied()) {
             return self.finish(refused(overrun, version));
         }
-        let resp = match result {
+        let mut resp = match result {
             Ok(resp) => resp,
             Err(err) => {
                 let route = matched.route();
                 let at = nest_rs_core::ServedAddress::route(verb, route.as_deref());
-                let answered = continuation.enter(|| err.answer_at(at));
+                let answered = continuation.enter(|| err.answer_at(at, version));
                 crate::problem::normalize_error_response(answered).await
             }
         };
+        crate::site::refuse_interim(&mut resp, version);
         self.finish(resp)
     }
 }
@@ -426,7 +424,7 @@ mod tests {
     use futures_util::StreamExt;
     use nest_rs_core::current_request_scope;
 
-    use http::StatusCode;
+    use http::{HeaderName, StatusCode};
 
     use super::*;
     use crate::endpoint::{BoxEndpoint, endpoint_fn};
@@ -448,7 +446,7 @@ mod tests {
             timeout,
             body_limit.unwrap_or(crate::RawBody::DEFAULT_LIMIT),
             GAP,
-            headers,
+            DefaultHeaders::new(headers),
             false,
             false,
             KnownMethods::default(),
@@ -469,7 +467,7 @@ mod tests {
             None,
             body_limit.unwrap_or(crate::RawBody::DEFAULT_LIMIT),
             GAP,
-            headers,
+            DefaultHeaders::new(headers),
             true,
             false,
             KnownMethods::default(),
@@ -589,7 +587,7 @@ mod tests {
             None,
             crate::RawBody::DEFAULT_LIMIT,
             GAP,
-            Vec::new(),
+            DefaultHeaders::default(),
             false,
             false,
             KnownMethods::default(),
@@ -837,7 +835,7 @@ mod tests {
             unit_answering(None),
             Some(Duration::from_secs(5)),
             None,
-            Vec::new(),
+            nosniff(),
         );
         let resp = ep.call(arrived()).await.expect("the edge answers");
         assert_eq!(resp.status(), StatusCode::INTERNAL_SERVER_ERROR);
@@ -845,6 +843,7 @@ mod tests {
             resp.headers().get(header::RETRY_AFTER).is_none(),
             "what may have landed is never invited again"
         );
+        assert_eq!(resp.headers()["x-content-type-options"], "nosniff");
         assert_eq!(started.elapsed(), Duration::from_secs(7));
         assert_eq!(opaque_document(&text(resp).await), internal_document());
         let line = logs.expect_one(
@@ -873,6 +872,233 @@ mod tests {
             "the handler's value is kept, never doubled",
         );
         assert_eq!(resp.headers()["x-frame-options"], "DENY");
+    }
+
+    /// Answers `status`, stating `cache_control` when one is given.
+    fn answering(status: StatusCode, cache_control: Option<&'static str>) -> impl Endpoint {
+        endpoint_fn(move |_| async move {
+            let mut resp = Response::builder().status(status);
+            if let Some(stated) = cache_control {
+                resp = resp.header(header::CACHE_CONTROL, HeaderValue::from_static(stated));
+            }
+            Ok(resp.finish())
+        })
+    }
+
+    /// A `304` is filled as every other status (`DefaultHeaders::fill`).
+    #[tokio::test]
+    async fn every_status_takes_the_defaults_it_states_none_of() {
+        let mut defaults = nosniff();
+        defaults.push((header::CACHE_CONTROL, HeaderValue::from_static("no-store")));
+        let sent = |resp: &Response, name: &str| {
+            resp.headers()
+                .get_all(name)
+                .iter()
+                .cloned()
+                .collect::<Vec<_>>()
+        };
+        for status in [
+            StatusCode::OK,
+            StatusCode::NO_CONTENT,
+            StatusCode::PARTIAL_CONTENT,
+            StatusCode::MOVED_PERMANENTLY,
+            StatusCode::FOUND,
+            StatusCode::SEE_OTHER,
+            StatusCode::NOT_MODIFIED,
+            StatusCode::TEMPORARY_REDIRECT,
+            StatusCode::PERMANENT_REDIRECT,
+            StatusCode::BAD_REQUEST,
+            StatusCode::NOT_FOUND,
+            StatusCode::INTERNAL_SERVER_ERROR,
+            StatusCode::SERVICE_UNAVAILABLE,
+        ] {
+            let bare = edge(answering(status, None), None, None, defaults.clone());
+            let bare = answer(&bare, get()).await;
+            assert_eq!(bare.status(), status);
+            assert_eq!(
+                sent(&bare, "x-content-type-options"),
+                ["nosniff"],
+                "a {status}"
+            );
+            assert_eq!(
+                sent(&bare, "cache-control"),
+                ["no-store"],
+                "a {status} stating none"
+            );
+
+            let stating = edge(
+                answering(status, Some("no-cache")),
+                None,
+                None,
+                defaults.clone(),
+            );
+            let stating = answer(&stating, get()).await;
+            assert_eq!(
+                sent(&stating, "cache-control"),
+                ["no-cache"],
+                "a {status} stating its own"
+            );
+            assert_eq!(
+                sent(&stating, "x-content-type-options"),
+                ["nosniff"],
+                "a {status}"
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn a_response_carrying_an_interim_status_is_answered_500_and_said_once() {
+        let logs = nest_rs_testing::LogCapture::install();
+        let mut defaults = nosniff();
+        defaults.push((header::CACHE_CONTROL, HeaderValue::from_static("no-store")));
+        let ep = edge(
+            answering(StatusCode::EARLY_HINTS, Some("public, max-age=60")),
+            None,
+            None,
+            defaults,
+        );
+        let resp = answer(&ep, get()).await;
+        assert_eq!(resp.status(), StatusCode::INTERNAL_SERVER_ERROR);
+        assert_eq!(
+            resp.headers()[header::CONTENT_TYPE],
+            "application/problem+json"
+        );
+        assert_eq!(resp.headers()["x-content-type-options"], "nosniff");
+        assert_eq!(
+            resp.headers()
+                .get_all(header::CACHE_CONTROL)
+                .iter()
+                .cloned()
+                .collect::<Vec<_>>(),
+            ["no-store"],
+            "the refused answer's own header left with it",
+        );
+        let body = text(resp).await;
+        assert_eq!(opaque_document(&body), internal_document(), "{body}");
+
+        let refusal = logs.expect_one(
+            crate::target::HTTP,
+            "a response carried an interim status; answered 500",
+        );
+        assert_eq!(refusal.level, "error", "{refusal:#?}");
+        assert_eq!(
+            refusal.field("status").as_deref(),
+            Some("103"),
+            "{refusal:#?}"
+        );
+        let line = logs.expect_one(
+            nest_rs_core::operation_log::TARGET,
+            crate::unit::REQUEST.name(),
+        );
+        assert_eq!(line.field("status").as_deref(), Some("500"), "{line:#?}");
+    }
+
+    #[tokio::test]
+    async fn every_interim_status_is_refused_however_it_was_answered_and_a_101_passes() {
+        for ep in [
+            BoxEndpoint::new(edge(
+                answering(StatusCode::CONTINUE, None),
+                None,
+                None,
+                nosniff(),
+            )),
+            BoxEndpoint::new(edge(
+                answering(StatusCode::PROCESSING, None),
+                None,
+                None,
+                nosniff(),
+            )),
+            BoxEndpoint::new(edge(
+                rendering(StatusCode::EARLY_HINTS),
+                None,
+                None,
+                nosniff(),
+            )),
+            BoxEndpoint::new(fused_edge(
+                answering(StatusCode::EARLY_HINTS, None),
+                None,
+                nosniff(),
+            )),
+        ] {
+            let resp = answer(&ep, get()).await;
+            assert_eq!(resp.status(), StatusCode::INTERNAL_SERVER_ERROR);
+            assert_eq!(resp.headers()["x-content-type-options"], "nosniff");
+        }
+        let upgrade = edge(
+            answering(StatusCode::SWITCHING_PROTOCOLS, None),
+            None,
+            None,
+            nosniff(),
+        );
+        let resp = answer(&upgrade, get()).await;
+        assert_eq!(resp.status(), StatusCode::SWITCHING_PROTOCOLS);
+        assert_eq!(resp.headers()["x-content-type-options"], "nosniff");
+    }
+
+    #[tokio::test]
+    async fn a_101_passes_on_http_1_1_alone() {
+        for version in [Version::HTTP_10, Version::HTTP_2] {
+            let logs = nest_rs_testing::LogCapture::install();
+            let ep = edge(
+                answering(StatusCode::SWITCHING_PROTOCOLS, None),
+                None,
+                None,
+                nosniff(),
+            );
+            let mut request = get();
+            request.head_mut().version = version;
+            let resp = answer(&ep, request).await;
+            assert_eq!(
+                resp.status(),
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "{version:?}"
+            );
+            assert_eq!(resp.headers()["x-content-type-options"], "nosniff");
+            let refusal = logs.expect_one(
+                crate::target::HTTP,
+                "a response carried an interim status; answered 500",
+            );
+            assert_eq!(
+                refusal.field("status").as_deref(),
+                Some("101"),
+                "{version:?}"
+            );
+        }
+    }
+
+    /// What the ledger refused with, the operator's words alone.
+    const LEDGER: &str = "the ledger at the eu-west warehouse refused";
+
+    /// An error whose status is interim, over a chain the client is never told.
+    fn hinted() -> HttpError {
+        HttpError::new(std::io::Error::other(LEDGER), StatusCode::EARLY_HINTS)
+    }
+
+    #[tokio::test]
+    async fn the_chain_behind_an_errors_interim_status_is_filed_by_the_500_sent() {
+        let logs = nest_rs_testing::LogCapture::install();
+        let ep = edge(
+            endpoint_fn(|_| async { Err(hinted()) }),
+            None,
+            None,
+            nosniff(),
+        );
+        let resp = answer(&ep, get()).await;
+        assert_eq!(resp.status(), StatusCode::INTERNAL_SERVER_ERROR);
+        assert_eq!(opaque_document(&text(resp).await), internal_document());
+
+        let failed = logs.expect_one(crate::target::HTTP, "request failed");
+        assert_eq!(failed.level, "error", "{failed:#?}");
+        assert_eq!(
+            failed.field("error").as_deref(),
+            Some(LEDGER),
+            "{failed:#?}"
+        );
+        let refusal = logs.expect_one(
+            crate::target::HTTP,
+            "a response carried an interim status; answered 500",
+        );
+        assert_eq!(refusal.field("status").as_deref(), Some("103"));
     }
 
     #[tokio::test]
@@ -963,6 +1189,10 @@ mod tests {
 
     fn failing() -> impl Endpoint {
         crate::endpoint_fn(|_| async { Err(HttpError::from_status(StatusCode::BAD_REQUEST)) })
+    }
+
+    fn rendering(status: StatusCode) -> impl Endpoint {
+        crate::endpoint_fn(move |_| async move { Err(HttpError::from_status(status)) })
     }
 
     #[tokio::test]

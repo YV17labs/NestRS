@@ -340,12 +340,10 @@ pub struct HttpConfig {
     /// `None`; a pinned zero is refused.
     #[config(bounds = UNIT_TIMEOUT_BOUNDS)]
     pub request_timeout: Option<Duration>,
-    /// Default security response headers (`nosniff`, `X-Frame-Options`,
-    /// `Referrer-Policy`, the `Cross-Origin-*` pair, HSTS under TLS), each on a
-    /// response that sets none. On by default; tune via
-    /// `<PREFIX>_HTTP__SECURITY_HEADERS_ENABLED` (the switch) and one key per
-    /// header, each its field's name after `SECURITY_HEADERS_` — see
-    /// [`HttpSecurityHeaders`].
+    /// The default response headers, each written on an answer that sets none
+    /// — [`HttpSecurityHeaders`] lists them and which answers take them. On by
+    /// default; tune via `<PREFIX>_HTTP__SECURITY_HEADERS_ENABLED` (the switch)
+    /// and one key per header, each its field's name after `SECURITY_HEADERS_`.
     #[config(with = security_headers)]
     pub security_headers: HttpSecurityHeaders,
     /// Negotiate response compression (gzip / deflate / brotli / zstd) from the

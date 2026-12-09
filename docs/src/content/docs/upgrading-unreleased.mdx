@@ -1,6 +1,6 @@
 ---
 title: Upgrading to the unreleased changes
-description: "The order that moves a project onto the unreleased changes — manifest, GraphQL, errors, drivers, postures, reqwest — and what fails when a step is missed."
+description: "The order that moves a project onto the unreleased changes — manifest, GraphQL, errors, drivers, postures, reqwest, caching — and what fails if one is missed."
 ---
 
 import { Steps } from '@astrojs/starlight/components';
@@ -13,7 +13,9 @@ only a route's decorator opens its reads, an HTTP reply's `detail` is a
 sentence written for the client, a tick or listener failing with a `503`
 is filed at `warn`, a Redis line of the default instance names none, and,
 under the `reqwest` feature, a reqwest middleware's own failure says each URL by
-its origin and answers no client its problem.
+its origin and answers no client its problem. `#[http_code]` takes a final
+status alone, and an HTTP response stating no `Cache-Control` is sent
+`no-store`.
 This page is the order to take the changes in; the
 [changelog](https://github.com/YV17labs/NestRS/blob/main/changelog/unreleased.md) says
 why each was made. The release holding them is numbered when it is cut, and
@@ -28,7 +30,8 @@ compile error only where a route read through one of the types it names, and
 steps 7 and 8 change behaviour alone, so no compiler sends you back to them; an
 app on Redis reads step 9 too, and one calling through reqwest-middleware
 under the `reqwest` feature reads steps 10 and 11, each of which changes
-behaviour alone.
+behaviour alone. Every app serving HTTP reads step 13, which changes behaviour
+alone; step 12 is a compile error where a route declares an interim status.
 
 <Steps>
 
@@ -212,6 +215,21 @@ behaviour alone.
     reqwest-middleware's behind `#[error(transparent)]` hides it from every
     reader and still answers that problem: hold it as the `#[source]`.
 
+12. **Declare the final status a route answers.** `#[http_code(N)]` takes
+    `200..=999`: a `1xx` is an interim status (RFC 9110 §15.2), never an
+    answer a route ends on, and it is refused at compile time where the
+    published release took `100..=999`. Write the status the route answers in
+    its place ([Responses](/http/responses/#http_coden)).
+
+13. **State the `Cache-Control` of a route meant to be cached.** Every HTTP
+    response stating no `Cache-Control` is now sent `no-store`, where the
+    published release sent none and left it to a cache's heuristics. Give a
+    route meant to be cached its own,
+    `#[response_header("cache-control", "public, max-age=60")]`, or set
+    `<PREFIX>_HTTP__SECURITY_HEADERS_CACHE_CONTROL=off` (`cache_control: None`
+    pinned) to keep the published behaviour for every response
+    ([Default security headers](/http/cors/#default-security-headers)).
+
 </Steps>
 
 ## What fails if you get it wrong
@@ -257,6 +275,12 @@ behaviour alone.
   is not reached under that feature, the request answering as if it were absent,
   and **`Failure::find`** of such a type reads `None`, but for the `Problem` of
   a policy's refusal, the one link read there.
+
+- **`#[http_code(1xx)]`** is a compile error naming the range it takes:
+  `#[http_code] takes a final status code from 200 to 999`.
+- **A route a cache kept by heuristic under the published release** reaches
+  the server on every request: it states no `Cache-Control`, so it is sent
+  `no-store`, which no browser, proxy or CDN keeps.
 
 ## Reference
 

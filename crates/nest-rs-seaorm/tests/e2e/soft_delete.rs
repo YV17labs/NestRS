@@ -12,7 +12,11 @@ use nest_rs_seaorm::__private::SeaOrmExecutor;
 use nest_rs_seaorm::{Access, Creatable, CrudService, Deletable, Repo, RepoError};
 use sea_orm::prelude::Uuid;
 use sea_orm::sea_query::Condition;
-use sea_orm::{ActiveModelTrait, ColumnTrait, DatabaseConnection, IntoActiveModel, Set};
+use sea_orm::sea_query::Expr;
+use sea_orm::{
+    ActiveModelTrait, ColumnTrait, DatabaseConnection, EntityTrait, IntoActiveModel, QueryFilter,
+    Set,
+};
 
 mod gravestone {
     use nest_rs_seaorm::expose;
@@ -35,6 +39,54 @@ mod gravestone {
         pub deleted_at: Option<DateTimeWithTimeZone>,
     }
 }
+
+mod wreath {
+    use std::sync::Mutex;
+
+    use nest_rs_seaorm::expose;
+    use sea_orm::entity::prelude::*;
+
+    /// The `insert` flag each `after_save` was handed, in order.
+    pub(super) static SAVED: Mutex<Vec<bool>> = Mutex::new(Vec::new());
+
+    #[expose(name = "Wreath", soft_delete)]
+    #[derive(Clone, Debug, PartialEq, DeriveEntityModel)]
+    #[sea_orm(table_name = "soft_delete_wreath")]
+    pub(super) struct Model {
+        #[sea_orm(primary_key, auto_increment = false)]
+        #[expose]
+        pub id: Uuid,
+        #[expose]
+        pub name: String,
+        pub deleted_at: Option<DateTimeWithTimeZone>,
+    }
+
+    #[derive(Copy, Clone, Debug, EnumIter, DeriveRelation)]
+    pub(super) enum Relation {}
+
+    #[async_trait::async_trait]
+    impl ActiveModelBehavior for ActiveModel {
+        async fn after_save<C: ConnectionTrait>(
+            model: Model,
+            _: &C,
+            insert: bool,
+        ) -> Result<Model, DbErr> {
+            SAVED
+                .lock()
+                .expect("no test panicked holding it")
+                .push(insert);
+            Ok(model)
+        }
+    }
+}
+
+struct WreathsService;
+
+impl CrudService for WreathsService {
+    type Entity = wreath::Entity;
+}
+
+impl Deletable for WreathsService {}
 
 struct GravestonesService;
 
@@ -271,4 +323,86 @@ async fn a_row_inserted_already_deleted_passes_the_create_check_and_reads_as_abs
         .await;
     })
     .await;
+}
+
+/// A soft delete writes back no column of the row as loaded and hands `after_save`
+/// the row it stamped; a repeat on the tombstone writes nothing and runs no
+/// `after_save`, through `Repo::soft_delete` and `Deletable::delete` alike.
+#[tokio::test]
+async fn a_soft_delete_runs_after_save_only_when_it_stamps_and_writes_back_no_loaded_column() {
+    let conn = crate::harness::connect().await;
+    crate::harness::setup_shared_table(
+        &conn,
+        "soft_delete_wreath",
+        "CREATE TABLE IF NOT EXISTS soft_delete_wreath ( \
+             id uuid PRIMARY KEY, \
+             name text NOT NULL, \
+             deleted_at timestamptz \
+         );",
+    )
+    .await;
+    let mut laid = Vec::new();
+    for _ in 0..2 {
+        let row = wreath::Entity::insert(wreath::ActiveModel {
+            id: Set(Uuid::now_v7()),
+            name: Set("loaded".to_owned()),
+            deleted_at: Set(None),
+        })
+        .exec_with_returning(&conn)
+        .await
+        .expect("seed a live row, no hook run");
+        laid.push(row);
+    }
+    let ids: Vec<Uuid> = laid.iter().map(|row| row.id).collect();
+    // Renamed after it was loaded: a soft delete writing the loaded row back undoes it.
+    wreath::Entity::update_many()
+        .col_expr(wreath::Column::Name, Expr::value("renamed meanwhile"))
+        .filter(wreath::Column::Id.is_in(ids.clone()))
+        .exec(&conn)
+        .await
+        .expect("rename the rows behind the loaded models");
+    let mut b = AbilityBuilder::new();
+    b.can(Action::Manage, wreath::Entity);
+    let ability = Arc::new(b.build().expect("valid test ability"));
+    let (by_repo, by_service) = (laid[0].clone(), laid[1].clone());
+
+    with_request_executor(SeaOrmExecutor::Pool(conn.clone()).into(), async {
+        install_ability(ability, async {
+            Repo::<wreath::Entity>::soft_delete(by_repo.clone())
+                .await
+                .expect("stamps a live row");
+            WreathsService
+                .delete(by_service.clone())
+                .await
+                .expect("stamps a live row");
+            Repo::<wreath::Entity>::soft_delete(by_repo)
+                .await
+                .expect("a repeat is idempotent");
+            WreathsService
+                .delete(by_service)
+                .await
+                .expect("and so is the service's");
+        })
+        .await;
+    })
+    .await;
+
+    assert_eq!(
+        *wreath::SAVED.lock().expect("no test panicked holding it"),
+        [false, false],
+        "after_save runs once per stamp, and never on a repeat",
+    );
+    let tombstones = wreath::Entity::find()
+        .filter(wreath::Column::Id.is_in(ids))
+        .all(&conn)
+        .await
+        .expect("read the tombstones");
+    assert_eq!(tombstones.len(), 2);
+    for tombstone in tombstones {
+        assert!(tombstone.deleted_at.is_some(), "{tombstone:?}");
+        assert_eq!(
+            tombstone.name, "renamed meanwhile",
+            "no column of the row as loaded is written back",
+        );
+    }
 }

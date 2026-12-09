@@ -3264,6 +3264,92 @@ mod tests {
         );
     }
 
+    mod witnessing {
+        use std::sync::Mutex;
+
+        use sea_orm::Iterable;
+        use sea_orm::entity::prelude::*;
+
+        use crate::soft_delete::{SoftDeletable, SoftDeleteDeclared};
+
+        /// What each `before_save` was handed: whether the stamp was set, and how many
+        /// columns were.
+        pub(super) static SEEN: Mutex<Vec<(bool, usize)>> = Mutex::new(Vec::new());
+
+        #[derive(Clone, Debug, PartialEq, DeriveEntityModel)]
+        #[sea_orm(table_name = "witnessing")]
+        pub(super) struct Model {
+            #[sea_orm(primary_key)]
+            pub id: i32,
+            pub note: Option<String>,
+            pub deleted_at: Option<DateTimeWithTimeZone>,
+        }
+
+        #[derive(Copy, Clone, Debug, EnumIter, DeriveRelation)]
+        pub(super) enum Relation {}
+
+        #[async_trait::async_trait]
+        impl ActiveModelBehavior for ActiveModel {
+            async fn before_save<C: ConnectionTrait>(self, _: &C, _: bool) -> Result<Self, DbErr> {
+                let set = Column::iter()
+                    .filter(|column| self.get(*column).is_set())
+                    .count();
+                SEEN.lock()
+                    .expect("no test panicked holding it")
+                    .push((self.deleted_at.is_set(), set));
+                Ok(self)
+            }
+        }
+
+        impl SoftDeleteDeclared for Entity {}
+
+        impl SoftDeletable for Entity {
+            fn deleted_at_column() -> Column {
+                Column::DeletedAt
+            }
+        }
+    }
+
+    inventory::submit! {
+        crate::soft_delete::SoftDeleteRegistration {
+            entity: || std::any::TypeId::of::<witnessing::Entity>(),
+            column: || sea_orm::IdenStatic::as_str(&witnessing::Column::DeletedAt),
+        }
+    }
+
+    /// Both soft deletes hand `before_save` the row as loaded, no column set and the
+    /// stamp not on it yet, then send their statement, which the pool refuses.
+    #[tokio::test]
+    async fn a_soft_delete_hands_its_hook_the_row_as_loaded() {
+        let loaded = || witnessing::Model {
+            id: 7,
+            note: Some("loaded".to_owned()),
+            deleted_at: None,
+        };
+        let answers = with_job_executor(a_pool_refusing_every_statement().await, async {
+            [
+                Repo::<witnessing::Entity>::soft_delete(loaded()).await,
+                Repo::<witnessing::Entity>::stamp_tombstone(
+                    loaded(),
+                    witnessing::Column::DeletedAt,
+                )
+                .await
+                .map(drop),
+            ]
+        })
+        .await;
+
+        for sent in answers {
+            assert!(sent.is_err(), "{sent:?}");
+        }
+        assert_eq!(
+            *witnessing::SEEN
+                .lock()
+                .expect("no test panicked holding it"),
+            [(false, 0); 2],
+        );
+    }
+
     #[test]
     fn a_soft_delete_sets_the_stamp_alone_on_a_live_row() {
         let mut row = tombstone::Model {

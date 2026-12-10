@@ -12,36 +12,45 @@ export const REPOSITORY = 'https://github.com/YV17labs/NestRS';
 const { hostname: HOST, pathname } = new URL(REPOSITORY);
 const [OWNER, NAME] = pathname.slice(1).toLowerCase().split('/');
 
-/** The views GitHub browses a file or a folder in at a ref, `<view>/<ref>/<path>`: the closed list the rewrite moves and the checks read. */
-const VIEWS = ['tree', 'blob'];
+/** The hosts GitHub serves the repository's pages on, `www.` redirecting to the bare one. */
+const HOSTS = [HOST, `www.${HOST}`];
+
+/** The host GitHub serves a file's bytes from at a ref, with no view: `<owner>/<name>/<ref>/<path>`. */
+const RAW_HOST = 'raw.githubusercontent.com';
+
+/** The views GitHub shows a file or a folder in at a ref, `<view>/<ref>/<path>`: the closed list the rewrite moves and the checks read. */
+const VIEWS = ['tree', 'blob', 'raw', 'blame', 'commits'];
 
 /** What a page writes where the ref goes: git's name for the commit checked out. */
 const WRITTEN = 'HEAD';
 
+/** Each URL a ref follows, in the one spelling a page writes: each view of the repository, then its raw files. */
+const BEFORE_REF = [...VIEWS.map((view) => `${REPOSITORY}/${view}`), `https://${RAW_HOST}${pathname}`];
+
 /**
- * `url` at `ref` when it is a link into the repository written at `HEAD`, `${REPOSITORY}/<view>/HEAD` followed by
- * nothing, a `/`, a `?` or a `#`; as given otherwise, a non-string included. No other spelling is moved (another case,
- * `http:`, no scheme, a leading space). Called once, by whoever writes the URL.
+ * `url` at `ref` when it is a link into the repository written at `HEAD`, one of `BEFORE_REF` then `/HEAD` followed
+ * by nothing, a `/`, a `?` or a `#`; as given otherwise, a non-string included. No other spelling is moved (another
+ * case, `http:`, `www.`, no scheme, a leading space). Called once, by whoever writes the URL.
  */
 export function atRef(ref, url) {
   if (typeof url !== 'string') return url;
-  for (const view of VIEWS) {
-    const written = `${REPOSITORY}/${view}/${WRITTEN}`;
+  for (const before of BEFORE_REF) {
+    const written = `${before}/${WRITTEN}`;
     if (!url.startsWith(written)) continue;
     const rest = url.slice(written.length);
-    if (rest === '' || '/?#'.includes(rest[0])) return `${REPOSITORY}/${view}/${ref}${rest}`;
+    if (rest === '' || '/?#'.includes(rest[0])) return `${before}/${ref}${rest}`;
   }
   return url;
 }
 
 /**
- * What follows the view, `<ref>/<path>`, in a URL a browser resolves (WHATWG URL, against an https origin) to a file or
- * a folder of the repository; `undefined` for any other URL and a non-string. The host is read as the URL parser gives
- * it (its case, a userinfo and a port aside), the owner and the name ASCII case aside as GitHub matches them, the view
- * as written. Not read: another host (`www.github.com`, `github.com.`, `raw.githubusercontent.com`), another view
- * (`edit`, `raw`, `blame`, `commits`), an escape in the owner, the name or the view.
+ * A URL a browser resolves (WHATWG URL, against an https origin) to a file or a folder of the repository, as
+ * `{ view, refPath }`: the view (`raw` on the raw host) and what follows it, `<ref>/<path>`; `undefined` for any other
+ * URL and a non-string. The host is read as the URL parser gives it (its case, a userinfo and a port aside), the owner
+ * and the name ASCII case aside as GitHub matches them, the view as written. Not read: another host
+ * (`github.com.`, `gist.github.com`), another view (`edit`, the config's), an escape in the owner, the name or the view.
  */
-export function refPathOf(url) {
+function linkOf(url) {
   if (typeof url !== 'string') return undefined;
   let parsed;
   try {
@@ -49,10 +58,18 @@ export function refPathOf(url) {
   } catch {
     return undefined;
   }
-  if (!['http:', 'https:'].includes(parsed.protocol) || parsed.hostname !== HOST) return undefined;
-  const [owner = '', name = '', view, ...rest] = parsed.pathname.slice(1).split('/');
-  if (owner.toLowerCase() !== OWNER || name.toLowerCase() !== NAME || !VIEWS.includes(view)) return undefined;
-  return rest.join('/');
+  if (!['http:', 'https:'].includes(parsed.protocol)) return undefined;
+  const [owner = '', name = '', ...rest] = parsed.pathname.slice(1).split('/');
+  if (owner.toLowerCase() !== OWNER || name.toLowerCase() !== NAME) return undefined;
+  if (parsed.hostname === RAW_HOST) return { view: 'raw', refPath: rest.join('/') };
+  const [view, ...refPath] = rest;
+  if (!HOSTS.includes(parsed.hostname) || !VIEWS.includes(view)) return undefined;
+  return { view, refPath: refPath.join('/') };
+}
+
+/** What follows the view, `<ref>/<path>`, in a URL naming a file or a folder of the repository (`linkOf`); `undefined` for any other. */
+export function refPathOf(url) {
+  return linkOf(url)?.refPath;
 }
 
 /**

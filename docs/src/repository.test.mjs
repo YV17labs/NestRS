@@ -17,6 +17,11 @@ test('a link written at HEAD goes to the ref, whatever follows it', () => {
     [`${R}/tree/HEAD/demo/charts/demo#graceful-shutdown`, `${R}/tree/main/demo/charts/demo#graceful-shutdown`],
     [`${R}/tree/HEAD#readme`, `${R}/tree/main#readme`],
     [`${R}/blob/HEAD?plain=1`, `${R}/blob/main?plain=1`],
+    [`${R}/raw/HEAD/x.png`, `${R}/raw/main/x.png`],
+    [`${R}/blame/HEAD/x.rs`, `${R}/blame/main/x.rs`],
+    [`${R}/commits/HEAD/demo`, `${R}/commits/main/demo`],
+    [`${R}/commits/HEAD`, `${R}/commits/main`],
+    ['https://raw.githubusercontent.com/YV17labs/NestRS/HEAD/x.sh', 'https://raw.githubusercontent.com/YV17labs/NestRS/main/x.sh'],
   ]) {
     assert.equal(atRef('main', written), served, written);
   }
@@ -25,6 +30,8 @@ test('a link written at HEAD goes to the ref, whatever follows it', () => {
 test('any other URL is left as written, and no other spelling of a link at HEAD is moved', () => {
   for (const url of [
     R, `${R}/`, `${R}/tree/HEADS/x`, `${R}/tree/main/x`, `${R}/tree/head/x`, `${R}/edit/HEAD/docs/`, `${R}/issues/1`,
+    'https://www.github.com/YV17labs/NestRS/tree/HEAD/x', 'https://raw.githubusercontent.com/YV17labs/NestRS/main/x',
+    'https://raw.githubusercontent.com/yv17labs/nestrs/HEAD/x', 'https://raw.githubusercontent.com/YV17labs/NestRS/HEADS/x',
     'http://github.com/YV17labs/NestRS/tree/HEAD/x', 'https://github.com/yv17labs/nestrs/tree/HEAD/x',
     '//github.com/YV17labs/NestRS/tree/HEAD/x', ` ${R}/tree/HEAD/x`, '/tree/HEAD/x', '/x/', '#h', '', undefined, null,
   ]) {
@@ -60,6 +67,14 @@ test('a URL names a file or a folder of the repository as a browser resolves it'
     ['//github.com/YV17labs/NestRS/tree/main/x', 'main/x'],
     ['https://user@github.com:443/YV17labs/NestRS/tree/main/x', 'main/x'],
     [`${R}/tree/HEAD/../main/x`, 'main/x'],
+    [`${R}/raw/main/x.png`, 'main/x.png'],
+    [`${R}/blame/main/x.rs`, 'main/x.rs'],
+    [`${R}/commits/main`, 'main'],
+    ['https://www.github.com/YV17labs/NestRS/tree/main/x', 'main/x'],
+    ['https://WWW.GitHub.com/yv17labs/nestrs/blob/main/x', 'main/x'],
+    ['https://raw.githubusercontent.com/YV17labs/NestRS/main/x.sh', 'main/x.sh'],
+    ['https://raw.githubusercontent.com/yv17labs/nestrs/release/7.x/x?token=1', 'release/7.x/x'],
+    ['https://raw.githubusercontent.com/YV17labs/NestRS', ''],
   ]) {
     assert.equal(refPathOf(url), refPath, url);
   }
@@ -67,10 +82,12 @@ test('a URL names a file or a folder of the repository as a browser resolves it'
 
 test('any other URL names none', () => {
   for (const url of [
-    R, `${R}/`, `${R}/issues/1`, `${R}/edit/main/docs/`, `${R}/Tree/main/x`,
+    R, `${R}/`, `${R}/issues/1`, `${R}/edit/main/docs/`, `${R}/Tree/main/x`, `${R}/Raw/main/x`,
     'https://github.com/YV17labs/NestRS2/tree/main/x', 'https://github.com/YV17labs/tree/main',
-    'https://www.github.com/YV17labs/NestRS/tree/main/x', 'https://github.com./YV17labs/NestRS/tree/main/x',
-    'https://raw.githubusercontent.com/YV17labs/NestRS/main/x', 'https://gitlab.com/YV17labs/NestRS/tree/main/x',
+    'https://github.com./YV17labs/NestRS/tree/main/x', 'https://www.github.com./YV17labs/NestRS/tree/main/x',
+    'https://gist.github.com/YV17labs/NestRS/tree/main/x', 'https://raw.githubusercontent.com/YV17labs/NestRS2/main/x',
+    'https://raw.githubusercontent.com/YV17labs', 'https://raw.githubusercontent.com./YV17labs/NestRS/main/x',
+    'https://gitlab.com/YV17labs/NestRS/tree/main/x',
     'ssh://git@github.com/YV17labs/NestRS/tree/main/x', '/YV17labs/NestRS/tree/main/x', 'x/', '', 'https://[',
     undefined, null, {},
   ]) {
@@ -86,6 +103,8 @@ test("a page naming a ref of its own stops the build, each link on a line, and a
       a(`${R}/tree/main/demo`),
       jsx(`${R}/blob/v7.0.1/README.md`),
       a('https://github.com/yv17labs/nestrs/tree/HEAD/x'),
+      a('https://raw.githubusercontent.com/YV17labs/NestRS/main/x.sh'),
+      a('https://www.github.com/YV17labs/NestRS/blame/HEAD/x.rs'),
       a(`${R}/tree/HEAD/ok`),
       a(R),
       jsx(expression),
@@ -93,16 +112,21 @@ test("a page naming a ref of its own stops the build, each link on a line, and a
   };
   assert.throws(() => rehypeRepository('main')(tree), {
     message:
-      "3 link(s) name a file or a folder of the repository at a ref of their own. A page of a line shows that line's code: " +
+      "5 link(s) name a file or a folder of the repository at a ref of their own. A page of a line shows that line's code: " +
       'write `https://github.com/YV17labs/NestRS/tree/HEAD/<path>` for a folder and ' +
       '`https://github.com/YV17labs/NestRS/blob/HEAD/<path>` for a file, in that spelling, and the site puts the branch ' +
       'its pages are built from where `HEAD` stands (`rehypeRepository`, docs/src/repository.mjs).\n' +
       '"https://github.com/YV17labs/NestRS/tree/main/demo"\n' +
       '"https://github.com/YV17labs/NestRS/blob/v7.0.1/README.md"\n' +
-      '"https://github.com/yv17labs/nestrs/tree/HEAD/x"',
+      '"https://github.com/yv17labs/nestrs/tree/HEAD/x"\n' +
+      '"https://raw.githubusercontent.com/YV17labs/NestRS/main/x.sh"\n' +
+      '"https://www.github.com/YV17labs/NestRS/blame/HEAD/x.rs"',
   });
   for (const ref of ['main', 'release/7.x']) {
-    const clean = { type: 'root', children: [a(`${R}/tree/HEAD/ok`), a(R), a(`${R}/edit/main/docs/`), jsx(expression)] };
+    const clean = {
+      type: 'root',
+      children: [a(`${R}/tree/HEAD/ok`), a('https://raw.githubusercontent.com/YV17labs/NestRS/HEAD/x'), a(R), a(`${R}/edit/main/docs/`), jsx(expression)],
+    };
     assert.doesNotThrow(() => rehypeRepository(ref)(clean), ref);
   }
 });
@@ -112,15 +136,18 @@ test('a built page serves the repository at its ref alone', () => {
     `<a href="${R}/tree/release/7.x/demo">`, `<a href="${R}/tree/release/7.x">`, `<a href="${R}/blob/release/7.x/README.md#top">`,
     `<a href="${R}">`, `<a href="${R}/edit/main/docs/x.mdx">`, '<a href="/x/">', `<pre><code>${R}/tree/main/x</code></pre>`,
     `<div data-code="${R}/tree/main/x"></div>`, `<!-- <a href="${R}/tree/main/x"> -->`,
+    `<img src="https://raw.githubusercontent.com/YV17labs/NestRS/release/7.x/x.png">`, `<a href="${R}/commits/release/7.x">`,
   ].join('');
   assert.deepEqual(otherRefsOf('release/7.x', clean), []);
   const faulty = [
     `<a href="${R}/tree/main/demo">`, `<a href="${R}/tree/HEAD/x">`, `<a href="${R}/blob/release/7.x-old/x">`,
     `<img src="${R}/blob/main/logo.png">`, `<a href="${R}/tree/">`,
+    `<img src="https://raw.githubusercontent.com/YV17labs/NestRS/HEAD/x.png">`, `<a href="https://www.github.com/YV17labs/NestRS/blame/main/x">`,
   ].join('');
   assert.deepEqual(otherRefsOf('release/7.x', faulty), [
     `href="${R}/tree/main/demo"`, `href="${R}/tree/HEAD/x"`, `href="${R}/blob/release/7.x-old/x"`,
     `src="${R}/blob/main/logo.png"`, `href="${R}/tree/"`,
+    'src="https://raw.githubusercontent.com/YV17labs/NestRS/HEAD/x.png"', 'href="https://www.github.com/YV17labs/NestRS/blame/main/x"',
   ]);
   assert.deepEqual(otherRefsOf('main', `<a href="${R}/tree/main/demo">`), []);
   assert.deepEqual(otherRefsOf('main', `<a href="${R}/tree/main-old/demo">`), [`href="${R}/tree/main-old/demo"`]);

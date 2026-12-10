@@ -84,7 +84,7 @@ pub enum StorageError {
         /// The argument refused (`"Put::content_type"`, `"Put::user_metadata"`,
         /// `"expires"`).
         argument: &'static str,
-        /// What the store takes in its place.
+        /// Why it is refused, and what the call takes instead.
         reason: &'static str,
     },
     /// Signing a presigned URL failed.

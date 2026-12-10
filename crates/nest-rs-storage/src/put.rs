@@ -11,13 +11,13 @@ use crate::error::{Result, StorageError};
 /// The prefix S3 stores a user metadata entry's name under.
 pub(crate) const USER_METADATA_PREFIX: &str = "x-amz-meta-";
 
-/// Why a content type no header carries is refused.
-const NOT_A_HEADER_VALUE: &str =
-    "is not a header value: printable ASCII, neither blank nor padded, no two spaces in a row";
+/// Why a content type the store would not hold as written is refused.
+const NOT_A_HEADER_VALUE: &str = "is not a value the store holds as written: printable ASCII, \
+                                  neither blank nor padded, no two spaces in a row";
 
 /// Why a user metadata name no header carries is refused.
-const NOT_A_HEADER_NAME: &str = "holds a name that is not an HTTP token: ASCII letters, digits and \
-                                 punctuation, neither empty nor spaced";
+const NOT_A_HEADER_NAME: &str = "holds a name that is not an HTTP token: one or more ASCII \
+                                 letters, digits or any of !#$%&'*+-.^_`|~";
 
 /// The most user metadata S3 holds for one object, in bytes: each header's
 /// name, `x-amz-meta-` included, and its value.
@@ -29,9 +29,9 @@ const DUPLICATE_NAME: &str = "names one entry twice, letter case aside";
 /// Why user metadata past S3's limit is refused.
 const PAST_LIMIT: &str = "is past S3's 2 KB of user metadata, each header's name and value counted";
 
-/// Why a user metadata value no header carries is refused.
-const NOT_A_METADATA_VALUE: &str = "holds a value that is not a header value: printable ASCII, \
-                                    neither blank nor padded, no two spaces in a row";
+/// Why a user metadata value the store would not hold as written is refused.
+const NOT_A_METADATA_VALUE: &str = "holds a value the store does not hold as written: printable \
+                                    ASCII, neither blank nor padded, no two spaces in a row";
 
 /// Why a content type a presigned `PUT` cannot bind is refused.
 const NOT_A_SIGNED_TYPE: &str = "holds a space or a comma, which a presigned `PUT` cannot bind: \
@@ -55,7 +55,7 @@ pub struct Put {
     /// for any.
     pub content_type: String,
     /// The name/value pairs stored beside the object as its user metadata
-    /// (S3's `x-amz-meta-<name>`), each name lowercased as S3 stores it.
+    /// (S3's `x-amz-meta-<name>`), under each name lowercased.
     pub user_metadata: Vec<(String, String)>,
 }
 
@@ -107,8 +107,8 @@ impl Put {
                 header_value(value).ok_or(refused("Put::user_metadata", NOT_A_METADATA_VALUE))
             })
             .collect::<Result<Vec<_>>>()?;
-        // std's `HashSet` is keyed per process: names a client chose cannot
-        // be made to collide.
+        // std's `RandomState` keys each map at random: names a client chose
+        // cannot be made to collide.
         let mut seen = HashSet::with_capacity(names.len());
         if !names.iter().all(|name| seen.insert(name.as_str())) {
             return Err(refused("Put::user_metadata", DUPLICATE_NAME));

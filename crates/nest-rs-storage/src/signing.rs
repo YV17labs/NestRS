@@ -561,11 +561,22 @@ pub(crate) fn open<C: HttpConnector>(
 }
 
 /// What a fetch [`Chain`] runs met: what the credential endpoint did with its
-/// last request, and the expiry its documents named.
+/// last request, and what its last document read said of an expiry.
 #[derive(Default)]
 struct Noted {
     met: Option<Fetched>,
-    lapses: Option<SystemTime>,
+    expiry: Option<Expiry>,
+}
+
+/// What a credential document says of its expiry.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Expiry {
+    /// It names none.
+    Absent,
+    /// It names one that does not read as a timestamp.
+    Unreadable,
+    /// The credentials lapse then.
+    At(SystemTime),
 }
 
 tokio::task_local! {
@@ -609,12 +620,13 @@ pub(crate) fn note(met: Fetched) {
         .ok();
 }
 
-/// Keep the expiry a credential document named, for the fetch [`Chain`] runs.
-fn note_lapses(lapses: SystemTime) {
+/// Keep what a credential document said of its expiry, for the fetch
+/// [`Chain`] runs.
+fn note_expiry(expiry: Expiry) {
     FETCH
         .try_with(|noted| {
             let mut kept = noted.take();
-            kept.lapses = Some(lapses);
+            kept.expiry = Some(expiry);
             noted.set(kept);
         })
         .ok();
@@ -633,26 +645,45 @@ pub(crate) async fn lapsing<F: Future>(unit: F) -> (F::Output, Option<SystemTime
 
 /// The expiry a credential document names: the JSON the ECS, EKS and instance
 /// metadata endpoints answer, or the XML STS does.
-fn expiry_in(document: &[u8]) -> Option<SystemTime> {
+fn expiry_in(document: &[u8]) -> Expiry {
     #[derive(serde::Deserialize)]
     struct Expiring {
-        #[serde(rename = "Expiration")]
-        expiration: String,
+        #[serde(rename = "Expiration", default)]
+        expiration: Option<Named>,
+    }
+    #[derive(serde::Deserialize)]
+    #[serde(untagged)]
+    enum Named {
+        Text(String),
+        Other(serde::de::IgnoredAny),
     }
     let named = match serde_json::from_slice::<Expiring>(document) {
-        Ok(expiring) => expiring.expiration,
+        Ok(Expiring { expiration: None }) => return Expiry::Absent,
+        Ok(Expiring {
+            expiration: Some(Named::Other(_)),
+        }) => return Expiry::Unreadable,
+        Ok(Expiring {
+            expiration: Some(Named::Text(named)),
+        }) => named,
         Err(_) => {
-            let (_, rest) = std::str::from_utf8(document)
-                .ok()?
-                .split_once("<Expiration>")?;
-            rest.split_once("</Expiration>")?.0.to_owned()
+            let Some((_, rest)) = std::str::from_utf8(document)
+                .ok()
+                .and_then(|text| text.split_once("<Expiration>"))
+            else {
+                return Expiry::Absent;
+            };
+            match rest.split_once("</Expiration>") {
+                Some((named, _)) => named.to_owned(),
+                None => return Expiry::Unreadable,
+            }
         }
     };
     named
         .trim()
         .parse::<jiff::Timestamp>()
-        .ok()
-        .map(SystemTime::from)
+        .map_or(Expiry::Unreadable, |lapses| {
+            Expiry::At(SystemTime::from(lapses))
+        })
 }
 
 /// The connector a fetch dials through: `C`'s, each request [`sent`] as every
@@ -708,9 +739,7 @@ impl HttpService for Fetch {
         })?;
         // object_store quotes a refusal's body in its error: it meets an empty one.
         let body = if status.is_success() {
-            if let Some(lapses) = expiry_in(&document) {
-                note_lapses(lapses);
-            }
+            note_expiry(expiry_in(&document));
             bytes::Bytes::from(document)
         } else {
             if let Some(code) = code_among(&TRANSIENT_CODES, &document) {
@@ -819,17 +848,30 @@ impl Chain {
         };
         kept.failed = None;
         let lapses = if noted.met.is_some() {
-            if noted.lapses.is_none() {
-                tracing::warn!(
-                    target: crate::TARGET,
-                    signing = self.signing.as_str(),
-                    "fetched credentials named no expiry — a presigned URL's expires_at is then \
-                     its own",
-                );
-            }
+            let lapses = match noted.expiry {
+                Some(Expiry::At(lapses)) => Some(lapses),
+                Some(Expiry::Unreadable) => {
+                    tracing::warn!(
+                        target: crate::TARGET,
+                        signing = self.signing.as_str(),
+                        "fetched credentials named an expiry that does not read as a timestamp — \
+                         a presigned URL's expires_at is then its own",
+                    );
+                    None
+                }
+                Some(Expiry::Absent) | None => {
+                    tracing::warn!(
+                        target: crate::TARGET,
+                        signing = self.signing.as_str(),
+                        "fetched credentials named no expiry — a presigned URL's expires_at is \
+                         then its own",
+                    );
+                    None
+                }
+            };
             *self.held.write().unwrap_or_else(PoisonError::into_inner) =
-                Some((Arc::clone(&credential), noted.lapses));
-            noted.lapses
+                Some((Arc::clone(&credential), lapses));
+            lapses
         } else {
             self.held
                 .read()
@@ -1624,30 +1666,34 @@ mod tests {
         for (document, read) in [
             (
                 r#"{"Code":"Success","AccessKeyId":"ASIA","SecretAccessKey":"s","Token":"t","Expiration":"2099-01-01T00:00:00Z"}"#,
-                Some(lapses),
+                Expiry::At(lapses),
             ),
             (
                 "<AssumeRoleWithWebIdentityResponse><AssumeRoleWithWebIdentityResult><Credentials>\
                  <AccessKeyId>ASIA</AccessKeyId><Expiration>2099-01-01T00:00:00Z</Expiration>\
                  </Credentials></AssumeRoleWithWebIdentityResult></AssumeRoleWithWebIdentityResponse>",
-                Some(lapses),
+                Expiry::At(lapses),
             ),
-            (r#"{"AccessKeyId":"ASIA","SecretAccessKey":"s"}"#, None),
-            (r#"{"Expiration":"next tuesday"}"#, None),
-            ("<Expiration>soon</Expiration>", None),
-            ("", None),
+            (
+                r#"{"AccessKeyId":"ASIA","SecretAccessKey":"s"}"#,
+                Expiry::Absent,
+            ),
+            (r#"{"Expiration":"next tuesday"}"#, Expiry::Unreadable),
+            (r#"{"Expiration":4102444800}"#, Expiry::Unreadable),
+            ("<Expiration>soon</Expiration>", Expiry::Unreadable),
+            ("", Expiry::Absent),
         ] {
             assert_eq!(expiry_in(document.as_bytes()), read, "{document}");
         }
     }
 
     /// An inner provider handing one credential, noting an exchange or not,
-    /// and the expiry its document names, if any.
+    /// and what its document says of its expiry, when it read one.
     #[derive(Debug)]
     struct Handing {
         credential: Arc<AwsCredential>,
         noting: bool,
-        lapses: Option<SystemTime>,
+        expiry: Option<Expiry>,
     }
 
     #[async_trait::async_trait]
@@ -1658,8 +1704,8 @@ mod tests {
             if self.noting {
                 note(Fetched::Answered(http::StatusCode::OK));
             }
-            if let Some(lapses) = self.lapses {
-                note_lapses(lapses);
+            if let Some(expiry) = self.expiry {
+                note_expiry(expiry);
             }
             Ok(Arc::clone(&self.credential))
         }
@@ -1860,30 +1906,38 @@ mod tests {
     async fn fetched_credentials_naming_no_expiry_are_said_once_per_fetch() {
         const NO_EXPIRY: &str =
             "fetched credentials named no expiry — a presigned URL's expires_at is then its own";
+        const UNREADABLE: &str = "fetched credentials named an expiry that does not read as a \
+                                  timestamp — a presigned URL's expires_at is then its own";
         let credential = Arc::new(AwsCredential {
             key_id: "ASIA".into(),
             secret_key: "secret".into(),
             token: Some("token".into()),
         });
-        for (noting, said) in [(true, 1), (false, 0)] {
+        for (noting, expiry, absent, unreadable) in [
+            (true, Some(Expiry::Absent), 1, 0),
+            (true, Some(Expiry::Unreadable), 0, 1),
+            (false, None, 0, 0),
+        ] {
             let logs = nest_rs_testing::LogCapture::install();
             let chain = Chain::over(
                 Signing::ContainerRelative,
                 Arc::new(Handing {
                     credential: Arc::clone(&credential),
                     noting,
-                    lapses: None,
+                    expiry,
                 }),
                 Duration::from_secs(1),
             );
             let (handed, lapses) = lapsing(chain.get_credential()).await;
             assert!(Arc::ptr_eq(&handed.expect("handed"), &credential));
             assert_eq!(lapses, None);
-            let lines = logs.find(crate::TARGET, NO_EXPIRY);
-            assert_eq!(lines.len(), said, "{noting}");
-            for line in lines {
-                assert_eq!(line.level, "warn");
-                assert_eq!(line.field("signing").as_deref(), Some("container"));
+            for (message, said) in [(NO_EXPIRY, absent), (UNREADABLE, unreadable)] {
+                let lines = logs.find(crate::TARGET, message);
+                assert_eq!(lines.len(), said, "{expiry:?}: {message}");
+                for line in lines {
+                    assert_eq!(line.level, "warn");
+                    assert_eq!(line.field("signing").as_deref(), Some("container"));
+                }
             }
         }
     }
@@ -1905,7 +1959,7 @@ mod tests {
                 Arc::new(Handing {
                     credential: Arc::clone(&credential),
                     noting: true,
-                    lapses: Some(lapses),
+                    expiry: Some(Expiry::At(lapses)),
                 }),
                 Duration::from_secs(1),
             );
@@ -2047,7 +2101,7 @@ mod tests {
                     token: None,
                 }),
                 noting: true,
-                lapses: None,
+                expiry: None,
             }),
             Duration::from_secs(1),
         );

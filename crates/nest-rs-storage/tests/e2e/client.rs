@@ -7,8 +7,9 @@ use std::time::{Duration, UNIX_EPOCH};
 use futures_util::StreamExt;
 use nest_rs_storage::__private::{MULTIPART_PART_SIZE, USER_METADATA_LIMIT};
 use nest_rs_storage::{PresignedRequest, Put, StorageConfig, StorageError, TARGET};
+use reqwest::StatusCode;
 
-use crate::{Carry, config, deleting, proxied, proxy, storage, unique};
+use crate::{Carry, config, deleting, deleting_each, proxied, proxy, storage, unique};
 
 /// What the client logs about an interrupted upload's parts, copied: exported,
 /// a wording change would break the API. The abort's only witness, since
@@ -26,7 +27,7 @@ fn sent(http: &reqwest::Client, request: &PresignedRequest) -> reqwest::RequestB
 }
 
 /// The status the store answers `upload` with, and its error document's `<Code>`.
-async fn answered(upload: reqwest::RequestBuilder) -> (reqwest::StatusCode, Option<String>) {
+async fn answered(upload: reqwest::RequestBuilder) -> (StatusCode, Option<String>) {
     let answer = upload
         .body(b"ref,amount".to_vec())
         .send()
@@ -93,6 +94,7 @@ async fn presign_put_get_round_trip() {
     let info = s.head(key).await.expect("head").expect("object present");
     assert_eq!(info.byte_size, body.len() as u64, "head size mismatch");
     assert_eq!(info.content_type.as_deref(), Some("text/plain"));
+    assert!(info.etag.is_some(), "{info:?}");
     eprintln!("head           {} -> size={}", key, info.byte_size);
 
     let absent = s
@@ -134,70 +136,239 @@ async fn an_object_a_test_files_is_deleted_though_the_test_panics() {
     );
 }
 
+/// What is under a key once a presigned `PUT` to it was answered, as `head` reads it.
+#[derive(Debug, PartialEq, Eq)]
+enum Kept {
+    /// No object.
+    Nothing,
+    /// An object, its content type and its user metadata.
+    Read(Option<String>, BTreeMap<String, String>),
+    /// An object `head` refuses to read.
+    Unread,
+}
+
+/// What the store does with one sending of a presigned `PUT`, compared whole.
+#[derive(Debug, PartialEq, Eq)]
+struct Outcome {
+    status: StatusCode,
+    /// Its error document's `<Code>`.
+    code: Option<String>,
+    kept: Kept,
+}
+
+/// One sending of a presigned `PUT`, and what the store was recorded doing with it.
+struct Sending {
+    said: &'static str,
+    /// The signed headers not sent.
+    left_out: &'static [&'static str],
+    /// The lines sent after the signed ones.
+    added: &'static [(&'static str, &'static [u8])],
+    answered: Outcome,
+}
+
+/// A sending refused with `status` under `code`, nothing landing.
+fn refused(status: StatusCode, code: &str) -> Outcome {
+    Outcome {
+        status,
+        code: Some(code.to_owned()),
+        kept: Kept::Nothing,
+    }
+}
+
+/// A sending refused as signed for another request.
+fn mismatch() -> Outcome {
+    refused(StatusCode::FORBIDDEN, "SignatureDoesNotMatch")
+}
+
+/// A sending refused for a header its URL did not sign.
+fn denied() -> Outcome {
+    refused(StatusCode::FORBIDDEN, "AccessDenied")
+}
+
+/// A sending refused for a field value the store does not take.
+fn invalid() -> Outcome {
+    refused(StatusCode::BAD_REQUEST, "InvalidArgument")
+}
+
+/// A sending landed with the signed type, `head` reading `environment` as its
+/// one user metadata entry.
+fn landed(environment: &str) -> Outcome {
+    Outcome {
+        status: StatusCode::OK,
+        code: None,
+        kept: Kept::Read(
+            Some("text/csv".to_owned()),
+            metadata(&[("environment", environment)]),
+        ),
+    }
+}
+
+/// What the dev container's RustFS does with each sending of one presigned
+/// `PUT` (`.claude/decisions/storage-port-by-url.md`).
 #[tokio::test]
-async fn a_presigned_put_lands_only_with_the_type_it_signed() {
+async fn the_dev_store_answers_each_sending_of_a_presigned_put_as_recorded() {
+    const TYPE: &str = "content-type";
+    const ENVIRONMENT: &str = "x-amz-meta-environment";
+    const PADDED_TYPE: &[u8] = "\u{a0}text/csv".as_bytes();
+    const PADDED_ENVIRONMENT: &[u8] = "\u{a0}staging".as_bytes();
+    const CAFE: &[u8] = "caf\u{e9}".as_bytes();
     let s = storage().await;
     let http = reqwest::Client::new();
+    let signed = Put::new("text/csv").with_user_metadata([("Environment", "staging")]);
 
-    let key = unique("bound.mp3");
-    let _deleting = deleting(&key);
-    let put = s
-        .presign_put(&key, &Put::new("audio/mpeg"), Duration::from_secs(300))
-        .await
-        .expect("presign_put");
+    let sendings = [
+        Sending {
+            said: "sent as signed",
+            left_out: &[],
+            added: &[],
+            answered: landed("staging"),
+        },
+        Sending {
+            said: "the signed type changed",
+            left_out: &[TYPE],
+            added: &[(TYPE, b"text/html")],
+            answered: mismatch(),
+        },
+        Sending {
+            said: "the signed type left out",
+            left_out: &[TYPE],
+            added: &[],
+            answered: mismatch(),
+        },
+        Sending {
+            said: "the signed type followed by a second line",
+            left_out: &[],
+            added: &[(TYPE, b"text/html")],
+            answered: mismatch(),
+        },
+        Sending {
+            said: "the signed type padded with spaces",
+            left_out: &[TYPE],
+            added: &[(TYPE, b"  text/csv  ")],
+            answered: landed("staging"),
+        },
+        Sending {
+            said: "the signed type padded with a no-break space",
+            left_out: &[TYPE],
+            added: &[(TYPE, PADDED_TYPE)],
+            answered: invalid(),
+        },
+        Sending {
+            said: "a signed user metadata value changed",
+            left_out: &[ENVIRONMENT],
+            added: &[(ENVIRONMENT, b"production")],
+            answered: mismatch(),
+        },
+        Sending {
+            said: "a signed user metadata entry left out",
+            left_out: &[ENVIRONMENT],
+            added: &[],
+            answered: mismatch(),
+        },
+        Sending {
+            said: "a signed user metadata entry followed by a second line",
+            left_out: &[],
+            added: &[(ENVIRONMENT, b"production")],
+            answered: mismatch(),
+        },
+        Sending {
+            said: "a signed user metadata value padded with spaces",
+            left_out: &[ENVIRONMENT],
+            added: &[(ENVIRONMENT, b"  staging  ")],
+            answered: landed("staging"),
+        },
+        Sending {
+            said: "a signed user metadata value padded with a no-break space",
+            left_out: &[ENVIRONMENT],
+            added: &[(ENVIRONMENT, PADDED_ENVIRONMENT)],
+            answered: landed("=?UTF-8?B?wqBzdGFnaW5n?="),
+        },
+        Sending {
+            said: "an unsigned user metadata entry added",
+            left_out: &[],
+            added: &[("x-amz-meta-workspace-id", b"added")],
+            answered: denied(),
+        },
+        Sending {
+            said: "an unsigned x-amz-acl added",
+            left_out: &[],
+            added: &[("x-amz-acl", b"public-read")],
+            answered: denied(),
+        },
+        Sending {
+            said: "an unsigned x-amz-tagging added",
+            left_out: &[],
+            added: &[("x-amz-tagging", b"added=1")],
+            answered: denied(),
+        },
+        Sending {
+            said: "an unsigned cache-control outside visible ASCII added",
+            left_out: &[],
+            added: &[("cache-control", CAFE)],
+            answered: invalid(),
+        },
+        Sending {
+            said: "an unsigned content-disposition outside visible ASCII added",
+            left_out: &[],
+            added: &[("content-disposition", CAFE)],
+            answered: invalid(),
+        },
+        Sending {
+            said: "an unsigned content-encoding outside visible ASCII added",
+            left_out: &[],
+            added: &[("content-encoding", CAFE)],
+            answered: invalid(),
+        },
+        Sending {
+            said: "an unsigned content-language outside visible ASCII added",
+            left_out: &[],
+            added: &[("content-language", CAFE)],
+            answered: invalid(),
+        },
+    ];
+    let keys: Vec<String> = (0..sendings.len())
+        .map(|at| unique(&format!("sending-{at}.csv")))
+        .collect();
+    let _deleting = deleting_each(&keys);
 
-    let html = http
-        .request(put.method.clone(), &put.url)
-        .header("content-type", "text/html")
-        .body(b"<script>alert(1)</script>".to_vec())
-        .send()
-        .await
-        .expect("PUT send");
-    assert_eq!(
-        html.status(),
-        reqwest::StatusCode::FORBIDDEN,
-        "a type other than the signed one is refused: {}",
-        html.text().await.unwrap_or_default()
-    );
-    let untyped = http
-        .request(put.method.clone(), &put.url)
-        .body(b"no type at all".to_vec())
-        .send()
-        .await
-        .expect("PUT send");
-    assert_eq!(
-        untyped.status(),
-        reqwest::StatusCode::FORBIDDEN,
-        "and so is no type at all: {}",
-        untyped.text().await.unwrap_or_default()
-    );
-    let doubled = answered(sent(&http, &put).header("content-type", "text/html")).await;
-    assert!(
-        doubled.0.is_client_error(),
-        "and so is the signed type followed by a second line: {doubled:?}"
-    );
-    assert!(
-        s.head(&key).await.expect("head").is_none(),
-        "nothing landed under the key"
-    );
+    let answers =
+        futures_util::future::join_all(sendings.iter().zip(&keys).map(|(sending, key)| async {
+            let mut put = s
+                .presign_put(key, &signed, Duration::from_secs(300))
+                .await
+                .expect("presign_put");
+            put.headers
+                .retain(|(name, _)| !sending.left_out.contains(&name.as_str()));
+            let upload = sending
+                .added
+                .iter()
+                .fold(sent(&http, &put), |upload, (name, value)| {
+                    upload.header(
+                        *name,
+                        reqwest::header::HeaderValue::from_bytes(value).expect("a field value"),
+                    )
+                });
+            let (status, code) = answered(upload).await;
+            let kept = match s.head(key).await {
+                Ok(None) => Kept::Nothing,
+                Ok(Some(meta)) => Kept::Read(meta.content_type, meta.user_metadata),
+                Err(StorageError::Head { .. }) => Kept::Unread,
+                Err(other) => panic!("{}: head: {other:?}", sending.said),
+            };
+            Outcome { status, code, kept }
+        }))
+        .await;
 
-    let payload = b"ID3 nestrs signed audio".to_vec();
-    let landed = sent(&http, &put)
-        .body(payload.clone())
-        .send()
-        .await
-        .expect("PUT send");
+    let differing: Vec<_> = sendings
+        .iter()
+        .zip(&answers)
+        .filter(|(sending, answered)| sending.answered != **answered)
+        .map(|(sending, answered)| (sending.said, &sending.answered, answered))
+        .collect();
     assert!(
-        landed.status().is_success(),
-        "the signed type lands: {} — {}",
-        landed.status(),
-        landed.text().await.unwrap_or_default()
+        differing.is_empty(),
+        "(sending, recorded, answered): {differing:#?}"
     );
-    let stored = s.head(&key).await.expect("head").expect("object present");
-    assert_eq!(stored.content_type.as_deref(), Some("audio/mpeg"));
-    assert_eq!(stored.byte_size, payload.len() as u64);
-    assert!(stored.etag.is_some(), "{stored:?}");
-    eprintln!("PUT(signed type) {key} -> {:?}", stored.content_type);
 }
 
 /// `pairs` as [`head`](nest_rs_storage::Storage::head) reads user metadata.
@@ -224,11 +395,7 @@ async fn what_a_put_names_is_stored_names_lowercased_and_read_back_as_written_wh
         unique("stream.csv"),
         unique("plain.csv"),
     );
-    let _deleting = (
-        deleting(&bytes_key),
-        deleting(&stream_key),
-        deleting(&plain_key),
-    );
+    let _deleting = deleting_each([&bytes_key, &stream_key, &plain_key]);
     s.put_bytes(&bytes_key, b"ref,amount".to_vec(), &put)
         .await
         .expect("put_bytes");
@@ -289,181 +456,6 @@ async fn user_metadata_at_the_limit_the_call_accepts_is_stored() {
     assert_eq!(*read, value);
 }
 
-#[tokio::test]
-async fn a_presigned_put_lands_only_with_the_user_metadata_it_signed() {
-    let s = storage().await;
-    let http = reqwest::Client::new();
-
-    let key = unique("bound.csv");
-    let _deleting = deleting(&key);
-    let put = s
-        .presign_put(
-            &key,
-            &Put::new("text/csv").with_user_metadata([("Environment", "staging")]),
-            Duration::from_secs(300),
-        )
-        .await
-        .expect("presign_put");
-
-    let other = http
-        .request(put.method.clone(), &put.url)
-        .header("content-type", "text/csv")
-        .header("x-amz-meta-environment", "production")
-        .body(b"ref,amount".to_vec())
-        .send()
-        .await
-        .expect("PUT send");
-    assert_eq!(
-        other.status(),
-        reqwest::StatusCode::FORBIDDEN,
-        "a value other than the signed one is refused: {}",
-        other.text().await.unwrap_or_default()
-    );
-    let bare = http
-        .request(put.method.clone(), &put.url)
-        .header("content-type", "text/csv")
-        .body(b"ref,amount".to_vec())
-        .send()
-        .await
-        .expect("PUT send");
-    assert_eq!(
-        bare.status(),
-        reqwest::StatusCode::FORBIDDEN,
-        "and so is no metadata at all: {}",
-        bare.text().await.unwrap_or_default()
-    );
-    let doubled = answered(sent(&http, &put).header("x-amz-meta-environment", "production")).await;
-    assert!(
-        doubled.0.is_client_error(),
-        "and so is the signed value followed by a second line: {doubled:?}"
-    );
-    assert!(
-        s.head(&key).await.expect("head").is_none(),
-        "nothing landed under the key"
-    );
-
-    let landed = sent(&http, &put)
-        .body(b"ref,amount".to_vec())
-        .send()
-        .await
-        .expect("PUT send");
-    assert!(
-        landed.status().is_success(),
-        "the signed metadata lands: {} — {}",
-        landed.status(),
-        landed.text().await.unwrap_or_default()
-    );
-    let stored = s.head(&key).await.expect("head").expect("object present");
-    assert_eq!(
-        stored.user_metadata,
-        metadata(&[("environment", "staging")])
-    );
-}
-
-/// What the dev container's RustFS does with an `x-amz-*` header a presigned
-/// `PUT` did not sign (`.claude/decisions/storage-port-by-url.md`).
-#[tokio::test]
-async fn a_presigned_put_adding_an_x_amz_header_it_did_not_sign_is_refused_under_one_code_whichever_header()
- {
-    let s = storage().await;
-    let http = reqwest::Client::new();
-    let signed = Put::new("text/csv").with_user_metadata([("environment", "staging")]);
-
-    let mut refusals = Vec::new();
-    for (name, value) in [
-        ("x-amz-meta-workspace-id", "added"),
-        ("x-amz-acl", "public-read"),
-        ("x-amz-tagging", "added=1"),
-    ] {
-        let key = unique("added.csv");
-        let _deleting = deleting(&key);
-        let put = s
-            .presign_put(&key, &signed, Duration::from_secs(300))
-            .await
-            .expect("presign_put");
-
-        let refusal = answered(sent(&http, &put).header(name, value)).await;
-        assert!(
-            refusal.0.is_client_error(),
-            "{name}: a header the URL did not sign is refused: {refusal:?}"
-        );
-        assert!(
-            refusal.1.is_some(),
-            "{name}: the store says why: {refusal:?}"
-        );
-        let stored = s.head(&key).await.expect("head");
-        assert!(
-            stored.is_none(),
-            "{name}: nothing landed under the key: {stored:?}"
-        );
-        refusals.push((name, refusal));
-    }
-    let (_, unsigned_metadata) = &refusals[0];
-    for (name, refusal) in &refusals[1..] {
-        assert_eq!(
-            refusal, unsigned_metadata,
-            "{name}: refused as unsigned user metadata is"
-        );
-    }
-
-    let key = unique("changed.csv");
-    let _deleting = deleting(&key);
-    let put = s
-        .presign_put(&key, &signed, Duration::from_secs(300))
-        .await
-        .expect("presign_put");
-    let changed = answered(
-        http.request(put.method.clone(), &put.url)
-            .header("content-type", "text/csv")
-            .header("x-amz-meta-environment", "production"),
-    )
-    .await;
-    assert_ne!(
-        &changed, unsigned_metadata,
-        "a changed signed value is refused under another code: the pair tells two refusals apart"
-    );
-    let stored = s.head(&key).await.expect("head");
-    assert!(stored.is_none(), "nothing landed under the key: {stored:?}");
-    eprintln!("unsigned x-amz-*: {unsigned_metadata:?}; changed signed value: {changed:?}");
-}
-
-/// What the dev container's RustFS does with a signed value its uploader pads
-/// (`.claude/decisions/storage-port-by-url.md`).
-#[tokio::test]
-async fn a_presigned_put_sent_with_a_signed_value_padded_stores_it_as_signed() {
-    let s = storage().await;
-    let http = reqwest::Client::new();
-
-    let key = unique("padded.csv");
-    let _deleting = deleting(&key);
-    let put = s
-        .presign_put(
-            &key,
-            &Put::new("text/csv").with_user_metadata([("environment", "staging")]),
-            Duration::from_secs(300),
-        )
-        .await
-        .expect("presign_put");
-
-    let padded = http
-        .request(put.method.clone(), &put.url)
-        .header("content-type", "text/csv")
-        .header("x-amz-meta-environment", "  staging  ")
-        .body(b"ref,amount".to_vec())
-        .send()
-        .await
-        .expect("PUT send");
-    let status = padded.status();
-    let said = padded.text().await.unwrap_or_default();
-    let stored = s.head(&key).await.expect("head");
-
-    assert!(status.is_success(), "{status}: {said}: {stored:?}");
-    assert_eq!(
-        stored.expect("object present").user_metadata,
-        metadata(&[("environment", "staging")])
-    );
-}
-
 /// What the dev container's RustFS does with an entity header a presigned
 /// `PUT` did not sign (`.claude/decisions/storage-port-by-url.md`).
 #[tokio::test]
@@ -499,64 +491,16 @@ async fn the_dev_store_keeps_an_entity_header_a_presigned_put_did_not_sign() {
         .get("content-disposition")
         .map(|value| value.as_bytes().to_vec());
 
-    assert!(status.is_success(), "{status}: {said}");
-    assert!(stored.is_some(), "the upload landed");
+    assert_eq!(status, StatusCode::OK, "{said}");
+    let stored = stored.expect("the upload landed");
+    assert_eq!(stored.content_type.as_deref(), Some("text/csv"));
+    assert!(stored.user_metadata.is_empty(), "{stored:?}");
     assert_eq!(
         served.as_deref(),
         Some(b"attachment; filename=\"added.csv\"".as_slice()),
         "{:?}",
         served.as_deref().map(String::from_utf8_lossy)
     );
-}
-
-#[tokio::test]
-async fn an_object_a_presigned_put_lands_is_read_whatever_entity_header_its_uploader_added() {
-    let s = storage().await;
-    let http = reqwest::Client::new();
-
-    for name in [
-        "cache-control",
-        "content-disposition",
-        "content-encoding",
-        "content-language",
-    ] {
-        let key = unique("entity.csv");
-        let _deleting = deleting(&key);
-        let put = s
-            .presign_put(&key, &Put::new("text/csv"), Duration::from_secs(300))
-            .await
-            .expect("presign_put");
-        let status = sent(&http, &put)
-            .header(
-                name,
-                reqwest::header::HeaderValue::from_bytes("caf\u{e9}".as_bytes())
-                    .expect("a field value"),
-            )
-            .body(b"ref,amount".to_vec())
-            .send()
-            .await
-            .expect("PUT send")
-            .status();
-        let stored = s.head(&key).await;
-        let read = s.get_bytes(&key).await;
-
-        if status.is_success() {
-            let stored = stored.unwrap_or_else(|e| panic!("{name}: {status}: head: {e:?}"));
-            assert_eq!(
-                stored.and_then(|meta| meta.content_type).as_deref(),
-                Some("text/csv"),
-                "{name}: {status}"
-            );
-            let read = read.unwrap_or_else(|e| panic!("{name}: {status}: get_bytes: {e:?}"));
-            assert_eq!(&*read, b"ref,amount", "{name}: {status}");
-        } else {
-            assert!(status.is_client_error(), "{name}: {status}");
-            assert!(
-                matches!(stored, Ok(None)),
-                "{name}: {status}: nothing landed: {stored:?}"
-            );
-        }
-    }
 }
 
 #[tokio::test]
@@ -741,11 +685,7 @@ async fn list_streams_exactly_the_objects_under_a_prefix() {
     ];
     // Shares the prefix's characters but not its path segments.
     let outside = format!("{prefix}-other/c.txt");
-    let _deleting = (
-        deleting(&inside[0].0),
-        deleting(&inside[1].0),
-        deleting(&outside),
-    );
+    let _deleting = deleting_each([&inside[0].0, &inside[1].0, &outside]);
     for (key, body) in &inside {
         s.put_bytes(key, body.clone(), &Put::new("application/octet-stream"))
             .await

@@ -90,19 +90,28 @@ fn unique(label: &str) -> String {
     format!("e2e-{}-{}-{}", std::process::id(), nanos, label)
 }
 
-/// What [`deleting`] answers.
-#[must_use = "the object is deleted when this drops"]
-struct Deleting(String);
+/// What [`deleting`] and [`deleting_each`] answer.
+#[must_use = "the objects are deleted when this drops"]
+struct Deleting(Vec<String>);
 
 /// Delete the object at `key` when the answer drops, however the test ends: a
 /// key named for its run is one no later run reaches.
 fn deleting(key: &str) -> Deleting {
-    Deleting(key.to_owned())
+    Deleting(vec![key.to_owned()])
+}
+
+/// [`deleting`], for each of `keys`, through one client.
+fn deleting_each(keys: impl IntoIterator<Item = impl AsRef<str>>) -> Deleting {
+    Deleting(
+        keys.into_iter()
+            .map(|key| key.as_ref().to_owned())
+            .collect(),
+    )
 }
 
 impl Drop for Deleting {
     fn drop(&mut self) {
-        let key = std::mem::take(&mut self.0);
+        let keys = std::mem::take(&mut self.0);
         // On a thread of its own: a panic unwinds through the test's runtime,
         // which cannot be blocked on.
         let deleted = std::thread::spawn(move || {
@@ -110,12 +119,20 @@ impl Drop for Deleting {
                 .enable_all()
                 .build()
                 .expect("a runtime of its own")
-                .block_on(async { storage().await.delete(&key).await.expect("delete") });
+                .block_on(async {
+                    let storage = storage().await;
+                    let deleted =
+                        futures_util::future::join_all(keys.iter().map(|key| storage.delete(key)))
+                            .await;
+                    for answer in deleted {
+                        answer.expect("delete");
+                    }
+                });
         })
         .join();
         assert!(
             deleted.is_ok() || std::thread::panicking(),
-            "the test's object is deleted"
+            "the test's objects are deleted"
         );
     }
 }

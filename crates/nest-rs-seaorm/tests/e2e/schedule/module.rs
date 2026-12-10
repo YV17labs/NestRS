@@ -24,7 +24,7 @@ use nest_rs_testing::{
 };
 use sea_orm::{ConnectionTrait, DatabaseConnection, DbBackend, Statement};
 
-use super::{ClaimsMigrator, PostgresDouble, Relay, WITHIN, pool_pinged_never};
+use super::{PostgresDouble, Relay, WITHIN, claims_database, pool_pinged_never};
 use crate::harness::NoMigrations;
 
 /// The sentence a replica files for an occurrence whose claim shutdown cut.
@@ -221,9 +221,7 @@ struct WiredModule;
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn the_documented_wiring_claims_each_occurrence_it_fires_in_postgres() {
     let logs = LogCapture::install_global();
-    let database = EphemeralDatabase::create::<ClaimsMigrator>()
-        .await
-        .expect("a database holding the claims table");
+    let database = claims_database().await;
     let db = database.connection();
     let started_ms = now_ms();
     let scheduler = replica_over::<WiredModule>(&database).await;
@@ -315,9 +313,7 @@ struct ReplicatedModule;
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn two_replicas_sharing_postgres_fire_each_occurrence_once() {
     let logs = LogCapture::install_global();
-    let database = EphemeralDatabase::create::<ClaimsMigrator>()
-        .await
-        .expect("a database holding the claims table");
+    let database = claims_database().await;
     let db = database.connection();
     let started_ms = now_ms();
     let first = replica_over::<ReplicatedModule>(&database).await;
@@ -387,9 +383,7 @@ struct OverlapModule;
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_run_outlasting_its_period_leaves_the_next_occurrences_to_its_peers() {
     let logs = LogCapture::install_global();
-    let database = EphemeralDatabase::create::<ClaimsMigrator>()
-        .await
-        .expect("a database holding the claims table");
+    let database = claims_database().await;
     let db = database.connection();
     let started_ms = now_ms();
     let replicas = [
@@ -478,9 +472,7 @@ mod after {
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_renamed_job_pinning_its_key_shares_its_occurrences_with_the_old_build() {
     let logs = LogCapture::install_global();
-    let database = EphemeralDatabase::create::<ClaimsMigrator>()
-        .await
-        .expect("a database holding the claims table");
+    let database = claims_database().await;
     let db = database.connection();
     let pinned = job("InvoiceTasks:close_day");
     let started_ms = now_ms();
@@ -525,9 +517,7 @@ struct BareLockModule;
 /// operation, as a claim is.
 #[tokio::test]
 async fn the_boots_proof_is_recorded_once_as_a_client_operation() {
-    let database = EphemeralDatabase::create::<ClaimsMigrator>()
-        .await
-        .expect("a database holding the claims table");
+    let database = claims_database().await;
     crate::statements::record_operations();
     let app = HeadlessApp::builder()
         .provide_arc(database.connection())
@@ -671,9 +661,7 @@ struct OutageModule;
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_postgres_outage_skips_occurrences_aloud_and_the_schedule_recovers() {
     let logs = LogCapture::install_global();
-    let database = EphemeralDatabase::create::<ClaimsMigrator>()
-        .await
-        .expect("a database holding the claims table");
+    let database = claims_database().await;
     let double = PostgresDouble::start(&database).await;
     let scheduler = replica_through::<OutageModule>(&double, &database).await;
     nest_rs_testing::wait_until(WITHIN, || OUTAGE_RUNS.load(Ordering::SeqCst) >= 1).await;
@@ -754,9 +742,7 @@ struct StalledModule;
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_claim_whose_answer_is_lost_costs_that_occurrence_alone() {
     let logs = LogCapture::install_global();
-    let database = EphemeralDatabase::create::<ClaimsMigrator>()
-        .await
-        .expect("a database holding the claims table");
+    let database = claims_database().await;
     let db = database.connection();
     let double = PostgresDouble::start(&database).await;
     let scheduler = replica_pinged_never::<StalledModule>(&double, &database).await;
@@ -965,9 +951,7 @@ struct ConfinedModule;
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_scheduler_claims_through_exactly_the_grants_its_page_prescribes() {
     let logs = LogCapture::install_global();
-    let database = EphemeralDatabase::create::<ClaimsMigrator>()
-        .await
-        .expect("a database holding the claims table");
+    let database = claims_database().await;
     let role = ConfinedRole::create(&database).await;
     let db = database.connection();
     role.granted(&db, &documented_grants()).await;
@@ -993,9 +977,7 @@ async fn a_scheduler_claims_through_exactly_the_grants_its_page_prescribes() {
 /// withheld and the page's grant — never the role or its password.
 #[tokio::test]
 async fn the_boot_refuses_a_role_its_grants_do_not_cover_naming_what_is_withheld() {
-    let database = EphemeralDatabase::create::<ClaimsMigrator>()
-        .await
-        .expect("a database holding the claims table");
+    let database = claims_database().await;
     let role = ConfinedRole::create(&database).await;
     role.granted(
         &database.connection(),
@@ -1031,9 +1013,7 @@ async fn the_boot_refuses_a_role_its_grants_do_not_cover_naming_what_is_withheld
 /// naming the variable to point at a primary, never the role or its password.
 #[tokio::test]
 async fn the_boot_refuses_a_role_whose_sessions_open_read_only() {
-    let database = EphemeralDatabase::create::<ClaimsMigrator>()
-        .await
-        .expect("a database holding the claims table");
+    let database = claims_database().await;
     let role = ConfinedRole::create(&database).await;
     let db = database.connection();
     role.granted(&db, &documented_grants()).await;
@@ -1067,9 +1047,7 @@ async fn the_boot_refuses_a_role_whose_sessions_open_read_only() {
 /// the boot within the pool's two budgets, naming the table it asked for.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn the_boot_gives_up_a_proof_postgres_never_answers() {
-    let database = EphemeralDatabase::create::<ClaimsMigrator>()
-        .await
-        .expect("a database holding the claims table");
+    let database = claims_database().await;
     let double = PostgresDouble::start(&database).await;
     let pool = pool_pinged_never(&double, &database).await;
     pool.execute_unprepared("SELECT 1")
@@ -1159,9 +1137,7 @@ async fn assert_closed_then_granted(
 /// is missing.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn the_boot_tells_a_public_schema_closed_to_the_role_from_a_missing_table() {
-    let database = EphemeralDatabase::create::<ClaimsMigrator>()
-        .await
-        .expect("a database holding the claims table");
+    let database = claims_database().await;
     let role = ConfinedRole::create(&database).await;
     let db = database.connection();
     role.granted(&db, &documented_grants()).await;
@@ -1175,9 +1151,7 @@ async fn the_boot_tells_a_public_schema_closed_to_the_role_from_a_missing_table(
 /// told that schema as SQL writes it, quotes included, a comma inside them too.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn the_boot_tells_a_schema_of_the_apps_own_closed_to_the_role_from_a_missing_table() {
-    let database = EphemeralDatabase::create::<ClaimsMigrator>()
-        .await
-        .expect("a database holding the claims table");
+    let database = claims_database().await;
     let role = ConfinedRole::create(&database).await;
     let db = database.connection();
     role.granted(&db, &documented_grants()).await;
@@ -1197,9 +1171,7 @@ async fn the_boot_tells_a_schema_of_the_apps_own_closed_to_the_role_from_a_missi
 /// role, closed to it, is told apart from a missing one.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn the_boot_reads_the_search_paths_user_as_the_connected_role() {
-    let database = EphemeralDatabase::create::<ClaimsMigrator>()
-        .await
-        .expect("a database holding the claims table");
+    let database = claims_database().await;
     let mut role = ConfinedRole::create(&database).await;
     let db = database.connection();
     role.granted(&db, &documented_grants()).await;
@@ -1222,9 +1194,7 @@ async fn the_boot_reads_the_search_paths_user_as_the_connected_role() {
 /// missing.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn the_boot_folds_an_unquoted_search_path_entry_as_postgres_does() {
-    let database = EphemeralDatabase::create::<ClaimsMigrator>()
-        .await
-        .expect("a database holding the claims table");
+    let database = claims_database().await;
     let role = ConfinedRole::create(&database)
         .await
         .searching("%C3%89QUIPE");
@@ -1243,9 +1213,7 @@ async fn the_boot_folds_an_unquoted_search_path_entry_as_postgres_does() {
 /// `to_regnamespace` would read an OID.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn the_boot_reads_a_search_path_entry_of_digits_as_the_schema_it_names() {
-    let database = EphemeralDatabase::create::<ClaimsMigrator>()
-        .await
-        .expect("a database holding the claims table");
+    let database = claims_database().await;
     let role = ConfinedRole::create(&database).await;
     let db = database.connection();
     role.granted(&db, &documented_grants()).await;
@@ -1265,9 +1233,7 @@ async fn the_boot_reads_a_search_path_entry_of_digits_as_the_schema_it_names() {
 /// where a claim lands once it is opened, whatever their names' order.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn the_boot_names_the_closed_schema_the_search_path_reaches_first() {
-    let database = EphemeralDatabase::create::<ClaimsMigrator>()
-        .await
-        .expect("a database holding the claims table");
+    let database = claims_database().await;
     let role = ConfinedRole::create(&database).await;
     let db = database.connection();
     role.granted(&db, &documented_grants()).await;
@@ -1293,9 +1259,7 @@ async fn the_boot_names_the_closed_schema_the_search_path_reaches_first() {
 /// to claim there. Either remedy the refusal prints then boots it.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn the_boot_refuses_a_role_claiming_past_a_closed_schema_that_holds_the_table() {
-    let database = EphemeralDatabase::create::<ClaimsMigrator>()
-        .await
-        .expect("a database holding the claims table");
+    let database = claims_database().await;
     let role = ConfinedRole::create(&database).await;
     let db = database.connection();
     role.granted(&db, &documented_grants()).await;

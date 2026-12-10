@@ -13,17 +13,15 @@ use nest_rs_database::{ExecutorScope, TransactionPolicy, UnitOfWork, UnitSpec, r
 use nest_rs_schedule::{Occurrence, OccurrenceClaim, OccurrenceLock};
 use nest_rs_seaorm::{SeaOrmDatabaseModule, SeaOrmOccurrenceLock};
 use nest_rs_testing::{EphemeralDatabase, TestApp};
-use sea_orm::{ConnectionTrait, DatabaseConnection, DbBackend, Statement, TransactionTrait};
-
-use super::{
-    ClaimsMigrator, PostgresDouble, Relay, WITHIN, pool_pinged_never, pool_pinged_never_bounded,
+use sea_orm::{
+    ConnectionTrait, DatabaseConnection, DatabaseTransaction, DbBackend, Statement,
+    TransactionTrait,
 };
 
-async fn claims_database() -> EphemeralDatabase {
-    EphemeralDatabase::create::<ClaimsMigrator>()
-        .await
-        .expect("a database of the test's own, holding the claims table")
-}
+use super::{
+    ClaimsMigrator, PostgresDouble, Relay, WITHIN, claims_database, pool_pinged_never,
+    pool_pinged_never_bounded,
+};
 
 fn lock_on(db: &EphemeralDatabase) -> SeaOrmOccurrenceLock {
     SeaOrmOccurrenceLock::new((*db.connection()).clone())
@@ -148,6 +146,32 @@ async fn of_many_replicas_claiming_one_occurrence_at_once_exactly_one_wins() {
     );
 }
 
+/// A pool on `database` lending up to sixteen connections, its sessions opened
+/// after whatever the test set on the database.
+async fn wide_pool(database: &EphemeralDatabase) -> DatabaseConnection {
+    let mut options = crate::harness::options(database.url().to_owned());
+    options.max_connections(16);
+    sea_orm::Database::connect(options)
+        .await
+        .expect("a pool of sixteen connections")
+}
+
+/// A transaction holding a row for `token` it has not committed: every claim
+/// on `token` waits on it until it ends.
+async fn uncommitted_claim(db: &DatabaseConnection, token: &str) -> DatabaseTransaction {
+    let blocking = db.begin().await.expect("a transaction of the test's own");
+    blocking
+        .execute_raw(Statement::from_sql_and_values(
+            DbBackend::Postgres,
+            "INSERT INTO nestrs_schedule_claims (token, claimed_by, run, expires_at) \
+             VALUES ($1, 'blocker', 'blocker', now() + interval '1 minute')",
+            [token.into()],
+        ))
+        .await
+        .expect("the blocking row");
+    blocking
+}
+
 /// The sessions on the test's database waiting on a lock.
 async fn waiting_on_a_lock(db: &DatabaseConnection) -> i64 {
     db.query_one_raw(Statement::from_string(
@@ -179,11 +203,7 @@ async fn of_many_replicas_claiming_at_once_under_serializable_isolation_exactly_
     )
     .await
     .expect("the database's owner sets its default isolation");
-    let mut options = crate::harness::options(database.url().to_owned());
-    options.max_connections(16);
-    let serializable = sea_orm::Database::connect(options)
-        .await
-        .expect("a pool whose sessions open after the setting");
+    let serializable = wide_pool(&database).await;
     let isolation = serializable
         .query_one_raw(Statement::from_string(
             DbBackend::Postgres,
@@ -196,16 +216,7 @@ async fn of_many_replicas_claiming_at_once_under_serializable_isolation_exactly_
         .expect("the isolation");
     assert_eq!(isolation, "serializable");
 
-    let blocking = db.begin().await.expect("a transaction of the test's own");
-    blocking
-        .execute_raw(Statement::from_sql_and_values(
-            DbBackend::Postgres,
-            "INSERT INTO nestrs_schedule_claims (token, claimed_by, run, expires_at) \
-             VALUES ($1, 'blocker', 'blocker', now() + interval '1 minute')",
-            [TOKEN.into()],
-        ))
-        .await
-        .expect("the blocking row");
+    let blocking = uncommitted_claim(&db, TOKEN).await;
     let mut claims = tokio::task::JoinSet::new();
     for replica in 0..16 {
         let lock = SeaOrmOccurrenceLock::new(serializable.clone());
@@ -242,22 +253,8 @@ async fn one_lock_sends_four_statements_at_a_time() {
     const TOKEN: &str = "probe:CappedLock:sweep:1000";
     let database = claims_database().await;
     let db = database.connection();
-    let mut options = crate::harness::options(database.url().to_owned());
-    options.max_connections(16);
-    let pool = sea_orm::Database::connect(options)
-        .await
-        .expect("a pool wider than the lock's cap");
-    let lock = Arc::new(SeaOrmOccurrenceLock::new(pool));
-    let blocking = db.begin().await.expect("a transaction of the test's own");
-    blocking
-        .execute_raw(Statement::from_sql_and_values(
-            DbBackend::Postgres,
-            "INSERT INTO nestrs_schedule_claims (token, claimed_by, run, expires_at) \
-             VALUES ($1, 'blocker', 'blocker', now() + interval '1 minute')",
-            [TOKEN.into()],
-        ))
-        .await
-        .expect("the blocking row");
+    let lock = Arc::new(SeaOrmOccurrenceLock::new(wide_pool(&database).await));
+    let blocking = uncommitted_claim(&db, TOKEN).await;
     let mut claims = tokio::task::JoinSet::new();
     for replica in 0..10 {
         let lock = Arc::clone(&lock);

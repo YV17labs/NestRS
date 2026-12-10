@@ -26,6 +26,13 @@ impl MigratorTrait for ClaimsMigrator {
     }
 }
 
+/// A database of the test's own, holding the lock's table.
+pub(crate) async fn claims_database() -> EphemeralDatabase {
+    EphemeralDatabase::create::<ClaimsMigrator>()
+        .await
+        .expect("a database of the test's own, holding the claims table")
+}
+
 /// How long a test waits for what a live Postgres or scheduler is about to do:
 /// a regression's bound, never a pace.
 pub(crate) const WITHIN: Duration = Duration::from_secs(20);

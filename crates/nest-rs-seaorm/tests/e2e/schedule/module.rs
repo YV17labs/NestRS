@@ -1026,6 +1026,43 @@ async fn the_boot_refuses_a_role_its_grants_do_not_cover_naming_what_is_withheld
     assert!(!refused.contains(ROLE_PASSWORD), "{refused}");
 }
 
+/// A role whose sessions open read-only — as on a hot standby or a reader
+/// endpoint — refuses the boot whatever its grants, since every claim writes:
+/// naming the variable to point at a primary, never the role or its password.
+#[tokio::test]
+async fn the_boot_refuses_a_role_whose_sessions_open_read_only() {
+    let database = EphemeralDatabase::create::<ClaimsMigrator>()
+        .await
+        .expect("a database holding the claims table");
+    let role = ConfinedRole::create(&database).await;
+    let db = database.connection();
+    role.granted(&db, &documented_grants()).await;
+    role.granted(
+        &db,
+        "ALTER ROLE <role> SET default_transaction_read_only = on",
+    )
+    .await;
+    let refused = HeadlessApp::builder()
+        .provide(role.config())
+        .module::<BareLockModule>()
+        .build_headless()
+        .await
+        .err()
+        .expect("a role that may only read refuses the boot");
+    let refused = format!("{refused:#}");
+    let url = nest_rs_config::var_name("seaorm", "URL");
+    assert!(
+        refused.contains(&format!(
+            "the schedule's claims table `nestrs_schedule_claims` is read-only to the role \
+             {url} names"
+        )),
+        "{refused}"
+    );
+    assert!(refused.contains("transaction_read_only"), "{refused}");
+    assert!(!refused.contains(&role.name), "{refused}");
+    assert!(!refused.contains(ROLE_PASSWORD), "{refused}");
+}
+
 /// The proof is awaited as a claim is: a Postgres that never answers it fails
 /// the boot within the pool's two budgets, naming the table it asked for.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

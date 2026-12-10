@@ -55,8 +55,10 @@ const PATH_ENTRY: &str = "\"(?:[^\"]|\"\")*\"|[^, \t\n\x0B\x0C\r]+";
 /// name they spell (`to_regnamespace` reads them as an OID), any other by
 /// `to_regnamespace`, which unquotes, folds and truncates as the path's reader.
 /// `closed_schema` is that schema where it withholds `USAGE`; `open_schema` and
-/// each of [`PRIVILEGES`] say what `to_regclass` resolves for the role.
-const PROOF: &str = r#"SELECT COALESCE(has_table_privilege(claims, 'SELECT'), false) AS may_select,
+/// each of [`PRIVILEGES`] say what `to_regclass` resolves for the role, and
+/// `read_only` whether the session may write at all.
+const PROOF: &str = r#"SELECT current_setting('transaction_read_only') = 'on' AS read_only,
+    COALESCE(has_table_privilege(claims, 'SELECT'), false) AS may_select,
     COALESCE(has_table_privilege(claims, 'INSERT'), false) AS may_insert,
     COALESCE(has_table_privilege(claims, 'UPDATE'), false) AS may_update,
     COALESCE(has_table_privilege(claims, 'DELETE'), false) AS may_delete,
@@ -136,6 +138,20 @@ pub(crate) enum ClaimsTableError {
     Withheld {
         /// The privileges lacked, each in backticks.
         withheld: String,
+        /// The variable naming the URL the pool connected with.
+        url: String,
+    },
+    /// The role's session opens read-only — a hot standby, a reader endpoint,
+    /// `default_transaction_read_only` — and every claim writes.
+    #[error(
+        "the schedule's claims table `{}` is read-only to the role {} names, its session \
+         opening with `transaction_read_only` on (a standby, a reader endpoint, or \
+         `default_transaction_read_only`): point {} at a primary the role writes to",
+        TABLE,
+        .url,
+        .url
+    )]
+    ReadOnly {
         /// The variable naming the URL the pool connected with.
         url: String,
     },
@@ -335,10 +351,11 @@ impl SeaOrmOccurrenceLock {
             .map_err(failed)
     }
 
-    /// Refuse a database without the lock's table, or whose schema is closed to
-    /// the role, or whose role would claim past a closed schema holding it, or
-    /// may not claim in it, naming the migration or the grant: what the binding
-    /// runs at boot, awaited as a claim is.
+    /// Refuse a session that may not write, a database without the lock's
+    /// table, or whose schema is closed to the role, or whose role would claim
+    /// past a closed schema holding it, or may not claim in it, naming the
+    /// primary, the migration or the grant: what the binding runs at boot,
+    /// awaited as a claim is.
     pub(crate) async fn prove(&self) -> Result<(), ClaimsTableError> {
         let unread = |err: DbErr| ClaimsTableError::Unread(RepoError::from(err));
         let url = || SeaOrmConfig::URL.var(crate::module::NAMESPACE);
@@ -350,6 +367,9 @@ impl SeaOrmOccurrenceLock {
             })?
             .map_err(unread)?
             .ok_or(ClaimsTableError::Missing)?;
+        if row.try_get::<bool>("", "read_only").map_err(unread)? {
+            return Err(ClaimsTableError::ReadOnly { url: url() });
+        }
         let closed = row
             .try_get::<Option<String>>("", "closed_schema")
             .map_err(unread)?;
@@ -718,6 +738,18 @@ mod tests {
              role's privileges"
         );
         assert!(std::error::Error::source(&unread).is_some());
+    }
+
+    /// A session opening read-only names the variable to point at a primary.
+    #[test]
+    fn a_session_opening_read_only_names_the_variable_to_point_at_a_primary() {
+        assert_eq!(
+            ClaimsTableError::ReadOnly { url: "X".into() }.to_string(),
+            "the schedule's claims table `nestrs_schedule_claims` is read-only to the role X \
+             names, its session opening with `transaction_read_only` on (a standby, a reader \
+             endpoint, or `default_transaction_read_only`): point X at a primary the role \
+             writes to"
+        );
     }
 
     /// A missing table names the migration creating it.

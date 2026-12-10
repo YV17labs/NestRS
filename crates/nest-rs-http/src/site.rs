@@ -7,7 +7,7 @@
 use std::future::Future;
 use std::sync::Arc;
 
-use http::StatusCode;
+use http::{StatusCode, Version};
 use nest_rs_core::__private::{
     RefusedAnswer, Shape, Tail, UnitChains, Withheld, caught_problem, dispatch, new_unit_context,
 };
@@ -141,7 +141,8 @@ struct Answered {
 }
 
 /// A unit commits on a success: a handler error, a refusal or a `4xx`/`5xx`
-/// it answered — however a layer answered it — rolls it back.
+/// it answered — however a layer answered it — rolls it back, as does an
+/// interim status, which the site answers `500` for ([`refuse_interim`]).
 fn commits(answered: &Answered) -> bool {
     answered.commits
 }
@@ -217,18 +218,20 @@ impl<T: SiteTail> SiteEndpoint<T> {
 
     /// The unit through its chains, answered.
     async fn dispatched(&self, mut req: Request) -> Answered {
+        let version = req.version();
         if self.chains.shape() == Shape::Bare {
             return match self.tail.answer(&mut req).await {
                 Ok(mut response) => {
                     let served = ServedAddress::route(req.verb(), req.route());
                     file_refused_reply(self.handler, served, &mut response);
+                    refuse_interim(&mut response, version);
                     Answered {
                         commits: !is_error(&response),
                         response: Ok(response),
                     }
                 }
                 Err(error) => Answered {
-                    response: Err(error.prerendered()),
+                    response: Err(error.prerendered(version)),
                     commits: false,
                 },
             };
@@ -247,13 +250,15 @@ impl<T: SiteTail> SiteEndpoint<T> {
             dispatch(&mut cx, &self.chains, &mut Running(&self.tail)).await
         };
         let commits = outcome.is_ok();
-        let mut response = render(self.handler, &mut view, outcome);
+        let mut response = render(self.handler, &mut view, outcome, version);
         // What a layer answered around the tail: an exception filter's own reply.
         let served = view.served_address().unwrap_or_default();
         file_refused_reply(self.handler, served, &mut response);
+        // What a layer answered over the unit, refused once every layer returned.
+        let refused = refuse_interim(&mut response, version);
         Answered {
             response: Ok(response),
-            commits,
+            commits: commits && !refused,
         }
     }
 }
@@ -264,9 +269,38 @@ pub(crate) fn is_error(response: &Response) -> bool {
     status.is_client_error() || status.is_server_error()
 }
 
+/// Whether `status`, answered to a request of `version`, is interim (RFC 9110
+/// §15.2), no final answer: any `1xx` but the `101` of an HTTP/1.1 upgrade,
+/// the one hyper switches on. HTTP/1.0 defines no `1xx`, and HTTP/2 removed
+/// the `101` (RFC 9113 §8.6).
+fn is_interim(status: StatusCode, version: Version) -> bool {
+    status.is_informational()
+        && !(status == StatusCode::SWITCHING_PROTOCOLS && version == Version::HTTP_11)
+}
+
+/// Answer the opaque `500` in place of `response` when its status is interim
+/// for a request of `version`, and say whether it did: hyper writes a bare
+/// `500` over such a head on HTTP/1 and sends it as written on HTTP/2, where
+/// no final response follows. Said once at `error`, by the first stage holding
+/// the answer: the `500` it leaves is final.
+pub(crate) fn refuse_interim(response: &mut Response, version: Version) -> bool {
+    let status = response.status();
+    if !is_interim(status, version) {
+        return false;
+    }
+    tracing::error!(
+        target: crate::target::HTTP,
+        status = status.as_u16(),
+        "a response carried an interim status; answered 500",
+    );
+    *response = ProblemDetails::internal().into_response();
+    true
+}
+
 /// A site's tail as the pipeline runs it: the request the view holds handed
-/// to it, the answer written back into the view. A handler's error, or a
-/// `4xx`/`5xx` it answered, fails the unit, answered: the exception filters
+/// to it, the answer written back into the view. A handler's error, a
+/// `4xx`/`5xx` it answered or an interim status, answered `500` in its place
+/// ([`refuse_interim`]), fails the unit, answered: the exception filters
 /// see it, and a failed unit never commits. A reply's row that refused files its
 /// line here, before a filter can answer over it; what the client is not told is
 /// filed once the unit's answer is final ([`render`]).
@@ -278,11 +312,13 @@ impl<T: SiteTail> Tail for Running<'_, T> {
         async move {
             let handler = cx.handler();
             let view = HttpView::of(cx)?;
+            let version = view.request().version();
             let answered = tail.answer(view.request_mut()).await;
             match answered {
                 Ok(mut response) => {
                     let served = view.served_address().unwrap_or_default();
                     file_refused_reply(handler, served, &mut response);
+                    refuse_interim(&mut response, version);
                     let status = response.status();
                     let failed = is_error(&response);
                     let settled = view.respond(response);
@@ -294,7 +330,8 @@ impl<T: SiteTail> Tail for Running<'_, T> {
                     }
                 }
                 Err(error) => {
-                    let (response, error) = error.rendered_kept();
+                    let (mut response, error) = error.rendered_kept();
+                    refuse_interim(&mut response, version);
                     let settled = view.respond(response);
                     Err(Failure::from(error).answered(settled))
                 }
@@ -303,17 +340,20 @@ impl<T: SiteTail> Tail for Running<'_, T> {
     }
 
     fn answer_failure(&mut self, cx: &mut UnitContext<'_>, failure: &Failure) -> Option<Settled> {
-        let response = failure_response(failure);
-        HttpView::of(cx).ok().map(|view| view.respond(response))
+        let view = HttpView::of(cx).ok()?;
+        let mut response = failure_response(failure);
+        refuse_interim(&mut response, view.request().version());
+        Some(view.respond(response))
     }
 }
 
 /// The response `outcome` answers at `handler`'s site: the reply the view
 /// holds, an exception filter's problem over it, or, for a failure nobody
 /// answered, the edge's one rule. A failure's chain the answer keeps from the
-/// client is filed here, once, by the status it went out with, naming the
-/// route the view's request addresses.
-fn render(handler: &Handler, view: &mut HttpView, outcome: Outcome) -> Response {
+/// client is filed here, once, by the status it went out with, an interim
+/// status a layer answered it with refused first, naming the route the view's
+/// request addresses.
+fn render(handler: &Handler, view: &mut HttpView, outcome: Outcome, version: Version) -> Response {
     let failure = match outcome {
         Ok(_) => {
             return view.take_response().unwrap_or_else(|| {
@@ -327,10 +367,11 @@ fn render(handler: &Handler, view: &mut HttpView, outcome: Outcome) -> Response 
         }
         Err(failure) => failure,
     };
-    let response = match failure.is_answered().then(|| view.take_response()) {
+    let mut response = match failure.is_answered().then(|| view.take_response()) {
         Some(Some(response)) => response,
         _ => failure_response(&failure),
     };
+    refuse_interim(&mut response, version);
     if let Some(withheld) = withheld_behind(&failure, response.status()) {
         file(withheld, view.served_address().unwrap_or_default());
     }
@@ -696,12 +737,222 @@ mod tests {
         }
     }
 
+    #[tokio::test]
+    async fn an_interim_status_is_answered_500_and_rolls_its_unit_back() {
+        let unit = Recording::new(Duration::ZERO, Settlement::Settled);
+        for (status, version, answers, commits) in [
+            (
+                StatusCode::CONTINUE,
+                Version::HTTP_11,
+                StatusCode::INTERNAL_SERVER_ERROR,
+                false,
+            ),
+            (
+                StatusCode::EARLY_HINTS,
+                Version::HTTP_11,
+                StatusCode::INTERNAL_SERVER_ERROR,
+                false,
+            ),
+            (
+                StatusCode::SWITCHING_PROTOCOLS,
+                Version::HTTP_11,
+                StatusCode::SWITCHING_PROTOCOLS,
+                true,
+            ),
+            (
+                StatusCode::SWITCHING_PROTOCOLS,
+                Version::HTTP_10,
+                StatusCode::INTERNAL_SERVER_ERROR,
+                false,
+            ),
+            (
+                StatusCode::SWITCHING_PROTOCOLS,
+                Version::HTTP_2,
+                StatusCode::INTERNAL_SERVER_ERROR,
+                false,
+            ),
+        ] {
+            let mut req = Request::builder().method(Method::POST).finish();
+            req.head_mut().version = version;
+            let answered = site(
+                &unit,
+                UnitPolicy::ByMethod,
+                answering_after(Duration::ZERO, status),
+            )
+            .call(req)
+            .await
+            .expect("answers");
+            assert_eq!(answered.status(), answers, "{status} {version:?}");
+            assert_eq!(
+                unit.settled().last(),
+                Some(&commits),
+                "{status} {version:?}"
+            );
+        }
+    }
+
+    /// What `tail` leaves in a fresh view of a `POST`, and the outcome it ran to.
+    async fn run_tail(tail: &EndpointTail, version: Version) -> (Outcome, Option<StatusCode>) {
+        let mut req = Request::builder().method(Method::POST).finish();
+        req.head_mut().version = version;
+        let mut view = HttpView::new(req);
+        let outcome = {
+            let mut cx = new_unit_context(&ROUTE, &mut view, None, None);
+            Running(tail).call(&mut cx).await
+        };
+        (outcome, view.response().map(Response::status))
+    }
+
+    #[tokio::test]
+    async fn an_interim_answer_fails_its_unit_with_the_500_in_the_view() {
+        let logs = nest_rs_testing::LogCapture::install();
+        let unit = Recording::new(Duration::ZERO, Settlement::Settled);
+        let hinting = site(
+            &unit,
+            UnitPolicy::ByMethod,
+            answering_after(Duration::ZERO, StatusCode::EARLY_HINTS),
+        );
+
+        let (outcome, held) = run_tail(&hinting.tail, Version::HTTP_11).await;
+
+        let failure = outcome.expect_err("an interim answer fails its unit");
+        assert!(failure.is_answered());
+        assert_eq!(
+            failure.find::<HttpError>().map(HttpError::status),
+            Some(StatusCode::INTERNAL_SERVER_ERROR)
+        );
+        assert_eq!(held, Some(StatusCode::INTERNAL_SERVER_ERROR));
+        logs.expect_one(
+            crate::target::HTTP,
+            "a response carried an interim status; answered 500",
+        );
+
+        let switching = site(
+            &unit,
+            UnitPolicy::ByMethod,
+            answering_after(Duration::ZERO, StatusCode::SWITCHING_PROTOCOLS),
+        );
+        let (outcome, held) = run_tail(&switching.tail, Version::HTTP_11).await;
+        assert!(outcome.is_ok(), "an HTTP/1.1 upgrade is a success");
+        assert_eq!(held, Some(StatusCode::SWITCHING_PROTOCOLS));
+    }
+
+    /// What the ledger refused with, the operator's words alone.
+    const LEDGER: &str = "the ledger at the eu-west warehouse refused";
+
+    /// An error whose status is interim, over a chain the client is never told.
+    fn hinted() -> HttpError {
+        HttpError::new(std::io::Error::other(LEDGER), StatusCode::EARLY_HINTS)
+    }
+
+    /// The one `request failed` line `logs` holds files the ledger's chain.
+    fn filed_the_ledger(logs: &nest_rs_testing::LogCapture) {
+        let failed = logs.expect_one(crate::target::HTTP, "request failed");
+        assert_eq!(failed.level, "error", "{failed:#?}");
+        assert_eq!(
+            failed.field("error").as_deref(),
+            Some(LEDGER),
+            "{failed:#?}"
+        );
+    }
+
+    #[tokio::test]
+    async fn an_error_rendering_an_interim_status_goes_on_as_the_500_keeping_its_chain() {
+        let logs = nest_rs_testing::LogCapture::install();
+        let unit = Recording::new(Duration::ZERO, Settlement::Settled);
+        let refused = site(
+            &unit,
+            UnitPolicy::ByMethod,
+            endpoint_fn(|_req| async { Err(hinted()) }),
+        )
+        .call(Request::builder().method(Method::POST).finish())
+        .await
+        .expect_err("the edge renders it");
+        assert_eq!(refused.status(), StatusCode::INTERNAL_SERVER_ERROR);
+        assert_eq!(unit.settled(), [false]);
+        logs.expect_none(crate::target::HTTP, "request failed");
+
+        assert_eq!(refused.answer().status(), StatusCode::INTERNAL_SERVER_ERROR);
+        filed_the_ledger(&logs);
+    }
+
+    #[tokio::test]
+    async fn a_handlers_error_rendering_an_interim_status_is_the_500_its_layers_read() {
+        let logs = nest_rs_testing::LogCapture::install();
+        let unit = Recording::new(Duration::ZERO, Settlement::Settled);
+        let failing = site(
+            &unit,
+            UnitPolicy::ByMethod,
+            endpoint_fn(|_req| async { Err(hinted()) }),
+        );
+        let mut view = HttpView::new(Request::builder().method(Method::POST).finish());
+        let outcome = {
+            let mut cx = new_unit_context(&ROUTE, &mut view, None, None);
+            Running(&failing.tail).call(&mut cx).await
+        };
+        let failure = outcome.expect_err("the handler failed");
+        assert_eq!(
+            failure.find::<HttpError>().map(HttpError::status),
+            Some(StatusCode::EARLY_HINTS),
+            "the handler's own error, for the filters"
+        );
+        assert_eq!(
+            view.response().map(Response::status),
+            Some(StatusCode::INTERNAL_SERVER_ERROR)
+        );
+
+        let answered = render(&ROUTE, &mut view, Err(failure), Version::HTTP_11);
+        assert_eq!(answered.status(), StatusCode::INTERNAL_SERVER_ERROR);
+        filed_the_ledger(&logs);
+    }
+
+    #[test]
+    fn a_failure_no_layer_answered_never_renders_an_interim_status() {
+        let unit = Recording::new(Duration::ZERO, Settlement::Settled);
+        let failing = site(
+            &unit,
+            UnitPolicy::ByMethod,
+            endpoint_fn(|_req| async { Err(hinted()) }),
+        );
+        let mut view = HttpView::new(Request::builder().method(Method::POST).finish());
+        {
+            let mut cx = new_unit_context(&ROUTE, &mut view, None, None);
+            let answered = Running(&failing.tail).answer_failure(&mut cx, &Failure::from(hinted()));
+            assert!(answered.is_some());
+        }
+        assert_eq!(
+            view.response().map(Response::status),
+            Some(StatusCode::INTERNAL_SERVER_ERROR)
+        );
+    }
+
+    #[test]
+    fn a_layers_interim_answer_to_a_failure_files_the_chain_behind_the_500() {
+        let logs = nest_rs_testing::LogCapture::install();
+        let mut view = HttpView::new(Request::builder().method(Method::POST).finish());
+        let settled = view.respond(Response::builder().status(StatusCode::EARLY_HINTS).finish());
+        let failure = Failure::from(HttpError::new(
+            std::io::Error::other(LEDGER),
+            StatusCode::BAD_GATEWAY,
+        ))
+        .answered(settled);
+
+        let answered = render(&ROUTE, &mut view, Err(failure), Version::HTTP_11);
+        assert_eq!(answered.status(), StatusCode::INTERNAL_SERVER_ERROR);
+        filed_the_ledger(&logs);
+    }
+
     #[test]
     fn a_unit_settled_without_a_response_is_answered_500_naming_its_site() {
         let logs = nest_rs_testing::LogCapture::install();
         let mut view = HttpView::new(Request::builder().finish());
 
-        let answered = render(&ROUTE, &mut view, Ok(nest_rs_core::__private::settled()));
+        let answered = render(
+            &ROUTE,
+            &mut view,
+            Ok(nest_rs_core::__private::settled()),
+            Version::HTTP_11,
+        );
 
         assert_eq!(answered.status(), StatusCode::INTERNAL_SERVER_ERROR);
         let line = logs.expect_one(

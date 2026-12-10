@@ -2,8 +2,9 @@
 //! `<PREFIX>_HTTP__SECURITY_HEADERS_*` or the pinned struct. The family is
 //! [OWASP's list](https://owasp.org/www-project-secure-headers/).
 //!
-//! Each is a default: the edge writes it only on a response that sets none, so
-//! a route's own value — a `#[response_header]`, a surface's own policy — wins.
+//! Each is a default: the transport writes it only on a response that sets
+//! none, so a route's own value — a `#[response_header]`, a surface's own
+//! policy — wins. [`HttpSecurityHeaders`] says which answers take them.
 //!
 //! Emitted by default:
 //!
@@ -13,6 +14,7 @@
 //! - `Cross-Origin-Opener-Policy: same-origin`
 //! - `Cross-Origin-Resource-Policy: same-origin` — binds `no-cors` loads only,
 //!   so CORS requests are untouched; set `cross-origin` to be embedded.
+//! - `Cache-Control: no-store`
 //!
 //! Configurable, off by default:
 //!
@@ -31,6 +33,9 @@ const DEFAULT_FRAME_OPTIONS: &str = "DENY";
 const DEFAULT_REFERRER_POLICY: &str = "strict-origin-when-cross-origin";
 const DEFAULT_COOP: &str = "same-origin";
 const DEFAULT_CORP: &str = "same-origin";
+/// The value OWASP's REST Security Cheat Sheet asks on every API response: no
+/// cache keeps any part of the response (RFC 9111 §5.2.2.5).
+const DEFAULT_CACHE_CONTROL: &str = "no-store";
 
 // Each key is its field's name under `SECURITY_HEADERS`, the key of the
 // `HttpConfig` field holding the set.
@@ -41,11 +46,20 @@ const KEY_HSTS: &str = "SECURITY_HEADERS_HSTS";
 const KEY_REFERRER_POLICY: &str = "SECURITY_HEADERS_REFERRER_POLICY";
 const KEY_COOP: &str = "SECURITY_HEADERS_CROSS_ORIGIN_OPENER_POLICY";
 const KEY_CORP: &str = "SECURITY_HEADERS_CROSS_ORIGIN_RESOURCE_POLICY";
+const KEY_CACHE_CONTROL: &str = "SECURITY_HEADERS_CACHE_CONTROL";
 const KEY_COEP: &str = "SECURITY_HEADERS_CROSS_ORIGIN_EMBEDDER_POLICY";
 const KEY_PERMISSIONS_POLICY: &str = "SECURITY_HEADERS_PERMISSIONS_POLICY";
 const KEY_CSP: &str = "SECURITY_HEADERS_CONTENT_SECURITY_POLICY";
 
-/// Default-on security headers, each written only on a response that sets none.
+/// Default-on response headers, each written only on a response that sets none.
+///
+/// The transport writes them on every answer it sends: a handler's, a layer's,
+/// the edge's own refusals and the CORS layer's. Every status takes them alike,
+/// a `304` included: its fields update the copy a cache stored (RFC 9111 §3.2),
+/// and a route answering one states there what its `200` states (RFC 9110
+/// §15.4.5). hyper's own answer to a request head it cannot read (`400`, `431`,
+/// `414`) is written before any request exists, and takes none.
+///
 /// Disable the whole set with `enabled = false`; drop an individual header with
 /// `None` in code, or `off` in the environment.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -69,6 +83,10 @@ pub struct HttpSecurityHeaders {
     /// `same-origin`; set `cross-origin` on a server whose responses are meant
     /// to be embedded by other origins.
     pub cross_origin_resource_policy: Option<String>,
+    /// `Cache-Control` value for a response that states none; `None`/empty ⇒
+    /// omitted. Default `no-store`. A route meant to be cached states its own,
+    /// on its `304` too.
+    pub cache_control: Option<String>,
     /// `Cross-Origin-Embedder-Policy` value; `None` (the default) ⇒ omitted.
     pub cross_origin_embedder_policy: Option<String>,
     /// `Permissions-Policy` value; `None` (the default) ⇒ omitted.
@@ -87,6 +105,7 @@ impl Default for HttpSecurityHeaders {
             referrer_policy: Some(DEFAULT_REFERRER_POLICY.to_owned()),
             cross_origin_opener_policy: Some(DEFAULT_COOP.to_owned()),
             cross_origin_resource_policy: Some(DEFAULT_CORP.to_owned()),
+            cache_control: Some(DEFAULT_CACHE_CONTROL.to_owned()),
             cross_origin_embedder_policy: None,
             permissions_policy: None,
             content_security_policy: None,
@@ -126,6 +145,7 @@ impl HttpSecurityHeaders {
                 KEY_CORP,
                 base.cross_origin_resource_policy,
             )?,
+            cache_control: override_header(env, KEY_CACHE_CONTROL, base.cache_control)?,
             cross_origin_embedder_policy: override_header(
                 env,
                 KEY_COEP,
@@ -148,7 +168,7 @@ impl HttpSecurityHeaders {
 
     /// The value-carrying headers, in emission order, read by both the boot
     /// validation and the emitted list.
-    fn value_headers(&self) -> [ValueHeader<'_>; 8] {
+    fn value_headers(&self) -> [ValueHeader<'_>; 9] {
         [
             ValueHeader {
                 key: KEY_FRAME_OPTIONS,
@@ -173,6 +193,12 @@ impl HttpSecurityHeaders {
                 name: HeaderName::from_static("cross-origin-resource-policy"),
                 tls_only: false,
                 value: &self.cross_origin_resource_policy,
+            },
+            ValueHeader {
+                key: KEY_CACHE_CONTROL,
+                name: header::CACHE_CONTROL,
+                tls_only: false,
+                value: &self.cache_control,
             },
             ValueHeader {
                 key: KEY_COEP,
@@ -301,6 +327,10 @@ mod tests {
             value_of(&plain, &header::STRICT_TRANSPORT_SECURITY).is_none(),
             "HSTS must not be emitted over plain HTTP",
         );
+        assert_eq!(
+            value_of(&plain, &header::CACHE_CONTROL).as_deref(),
+            Some("no-store"),
+        );
     }
 
     #[test]
@@ -370,6 +400,7 @@ mod tests {
     #[test]
     fn every_value_header_is_settable_from_the_environment() {
         for key in [
+            KEY_CACHE_CONTROL,
             KEY_FRAME_OPTIONS,
             KEY_HSTS,
             KEY_REFERRER_POLICY,

@@ -85,8 +85,8 @@ fn assert_agents_md_carries_the_conventions(root: &std::path::Path) {
         "CLAUDE.md is the pointer — duplicating the conventions is what drifts:\n{claude}"
     );
     // Right after the opening paragraph, and true whatever the pin moves to: no
-    // version and no URL path. That it names no page is asked of the resolver,
-    // in `templates::tests`.
+    // version and no URL. That it names no page, and links the site in no form,
+    // is asked in `templates::tests`.
     let paragraphs: Vec<&str> = agents.split("\n\n").collect();
     assert!(
         paragraphs[1].starts_with("How this project is laid out"),
@@ -94,10 +94,7 @@ fn assert_agents_md_carries_the_conventions(root: &std::path::Path) {
     );
     let docs = paragraphs[2];
     assert!(!docs.chars().any(|c| c.is_ascii_digit()), "{docs}");
-    assert!(
-        !docs.contains("nestrs.dev/") && !docs.contains("://"),
-        "{docs}"
-    );
+    assert!(!docs.contains("://"), "{docs}");
     assert!(!docs.contains("nestrs info"), "{docs}");
     let said = docs.split_whitespace().collect::<Vec<_>>().join(" ");
     assert!(

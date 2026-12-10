@@ -1,0 +1,305 @@
+//! What a site makes of an answer no client is sent: an interim status is its
+//! unit's failure, answered `500` and rolled back, whoever wrote it.
+
+use std::sync::{Mutex, PoisonError};
+
+use nest_rs_core::{
+    Caught, ExceptionFilter, Interceptor, Layer, Next, Outcome, UnitContext, async_trait,
+};
+use nest_rs_core::{injectable, interceptor, module};
+use nest_rs_http::{HttpError, HttpView, Response, StatusCode, controller, routes};
+use nest_rs_testing::LogCapture;
+
+use crate::boot;
+
+/// The line a refused interim answer files.
+const REFUSED: &str = "a response carried an interim status; answered 500";
+
+/// What the ledger refused with, the operator's words alone.
+const LEDGER: &str = "the ledger at the eu-west warehouse refused";
+
+/// An error whose status is interim, over a chain the client is never told.
+fn hinted() -> HttpError {
+    HttpError::new(std::io::Error::other(LEDGER), StatusCode::EARLY_HINTS)
+}
+
+/// How each unit of work settled, in order: `true` for a commit.
+static SETTLED: Mutex<Vec<bool>> = Mutex::new(Vec::new());
+
+/// The settlements since the last read.
+fn settled() -> Vec<bool> {
+    std::mem::take(&mut *SETTLED.lock().unwrap_or_else(PoisonError::into_inner))
+}
+
+/// What each layer read once the unit's tail ran, in order: the layer, whether
+/// the outcome it was handed is a success, the status the view held.
+static READ: Mutex<Vec<(&'static str, bool, Option<u16>)>> = Mutex::new(Vec::new());
+
+/// What the layers read since the last read.
+fn read() -> Vec<(&'static str, bool, Option<u16>)> {
+    std::mem::take(&mut *READ.lock().unwrap_or_else(PoisonError::into_inner))
+}
+
+/// Record what `layer` read of `cx`, handed an outcome that is `ok` or not.
+fn note(layer: &'static str, cx: &mut UnitContext<'_>, ok: bool) {
+    let held = HttpView::of(cx)
+        .ok()
+        .and_then(|view| view.response().map(|response| response.status().as_u16()));
+    READ.lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .push((layer, ok, held));
+}
+
+/// A unit of work recording how each unit settled.
+struct Recording;
+
+struct RecordedUnit;
+
+struct NoExecutor;
+
+impl nest_rs_database::Executor for NoExecutor {
+    fn holds(&self) -> nest_rs_database::Holds<'_> {
+        nest_rs_database::Holds::Pool(self)
+    }
+}
+
+impl nest_rs_database::HeldPool for NoExecutor {
+    fn transaction(&self) -> std::sync::Arc<dyn nest_rs_database::AtomicBlock> {
+        unreachable!("no test opens a block on this handle")
+    }
+
+    fn outbox(&self) -> Option<&dyn nest_rs_database::OutboxKept> {
+        None
+    }
+}
+
+impl nest_rs_database::OpenUnit for RecordedUnit {
+    fn executor(&self) -> std::sync::Arc<dyn nest_rs_database::Executor> {
+        std::sync::Arc::new(NoExecutor)
+    }
+
+    fn settle(
+        self: Box<Self>,
+        ok: bool,
+    ) -> std::pin::Pin<Box<dyn std::future::Future<Output = nest_rs_database::Settlement> + Send>>
+    {
+        SETTLED
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .push(ok);
+        Box::pin(std::future::ready(nest_rs_database::Settlement::Settled))
+    }
+}
+
+impl nest_rs_database::UnitOfWork for Recording {
+    fn open(
+        &self,
+        _: &nest_rs_database::UnitSpec,
+    ) -> Result<Box<dyn nest_rs_database::OpenUnit>, nest_rs_database::Unhonoured> {
+        Ok(Box::new(RecordedUnit))
+    }
+
+    fn settle_net(&self) -> std::time::Duration {
+        std::time::Duration::from_secs(16)
+    }
+}
+
+/// The routes below, over a binding recording each settlement.
+struct RecordedUnits;
+
+impl nest_rs_core::Discoverable for RecordedUnits {
+    fn register(builder: nest_rs_core::ContainerBuilder) -> nest_rs_core::ContainerBuilder {
+        builder.provide_dyn::<dyn nest_rs_database::UnitOfWork>(std::sync::Arc::new(Recording))
+    }
+}
+
+/// Answers `103` in place of the handler.
+#[injectable]
+#[derive(Default, Layer)]
+struct Hinting;
+
+#[async_trait]
+impl Interceptor for Hinting {
+    async fn intercept(&self, cx: &mut UnitContext<'_>, _next: Next<'_>) -> Outcome {
+        let hint = Response::builder().status(StatusCode::EARLY_HINTS).finish();
+        Ok(HttpView::of(cx)?.respond(hint))
+    }
+}
+
+/// Reads what the handler stage made of the handler's answer.
+#[injectable]
+#[derive(Default, Layer)]
+struct Auditing;
+
+#[async_trait]
+impl Interceptor for Auditing {
+    async fn intercept(&self, cx: &mut UnitContext<'_>, next: Next<'_>) -> Outcome {
+        let outcome = next.run(cx).await;
+        note("handler", cx, outcome.is_ok());
+        outcome
+    }
+}
+
+/// Reads what the unit answers, around the guards.
+#[interceptor(stage = unit)]
+#[derive(Default, Layer)]
+struct Timing;
+
+#[async_trait]
+impl Interceptor for Timing {
+    async fn intercept(&self, cx: &mut UnitContext<'_>, next: Next<'_>) -> Outcome {
+        let outcome = next.run(cx).await;
+        note("unit", cx, outcome.is_ok());
+        outcome
+    }
+}
+
+/// Reads any failure it is handed, and answers none.
+#[injectable]
+#[derive(Default, Layer)]
+struct Witnessing;
+
+#[async_trait]
+impl ExceptionFilter for Witnessing {
+    type Exception = dyn std::error::Error + Send + Sync;
+
+    async fn catch(&self, _: &Self::Exception, cx: &mut UnitContext<'_>) -> Caught {
+        note("filter", cx, false);
+        Caught::Declined
+    }
+}
+
+#[controller(path = "/hints")]
+struct HintsController;
+
+#[routes]
+impl HintsController {
+    #[post("/layer")]
+    #[public]
+    #[use_interceptors(Hinting)]
+    async fn layer(&self) -> &'static str {
+        "written"
+    }
+
+    #[post("/answered")]
+    #[public]
+    #[use_interceptors(Auditing)]
+    #[use_exception_filters(Witnessing)]
+    async fn answered(&self) -> Response {
+        Response::builder().status(StatusCode::EARLY_HINTS).finish()
+    }
+
+    #[post("/failed")]
+    #[public]
+    #[use_interceptors(Auditing)]
+    #[use_exception_filters(Witnessing)]
+    async fn failed(&self) -> nest_rs_http::Result<Response> {
+        Err(hinted())
+    }
+}
+
+#[controller(path = "/plain-hints")]
+struct PlainHintsController;
+
+#[routes]
+impl PlainHintsController {
+    #[post("/failed")]
+    #[public]
+    async fn failed(&self) -> nest_rs_http::Result<Response> {
+        Err(hinted())
+    }
+}
+
+/// No layer and no unit of work: the edge renders the handler's `Err`.
+#[module(providers = [PlainHintsController])]
+struct PlainHintsModule;
+
+/// No layer, inside a unit of work: the site renders it for the edge.
+#[module(providers = [PlainHintsController, RecordedUnits])]
+struct PlainUnitHintsModule;
+
+#[module(providers = [Hinting, Auditing, Timing, Witnessing, HintsController, RecordedUnits])]
+struct HintsModule;
+
+#[tokio::test]
+async fn an_interim_status_a_layer_answers_is_refused_and_its_unit_rolled_back() {
+    let logs = LogCapture::install();
+    let client = boot::<HintsModule>().await;
+
+    client
+        .post("/hints/layer")
+        .send()
+        .await
+        .assert_status(StatusCode::INTERNAL_SERVER_ERROR);
+
+    assert_eq!(settled(), [false]);
+    let refusal = logs.expect_one(nest_rs_http::target::HTTP, REFUSED);
+    assert_eq!(refusal.field("status").as_deref(), Some("103"));
+}
+
+#[tokio::test]
+async fn a_handlers_interim_answer_is_a_failure_every_layer_around_it_reads() {
+    let logs = LogCapture::install();
+    let client = boot::<HintsModule>().await;
+
+    client
+        .post("/hints/answered")
+        .send()
+        .await
+        .assert_status(StatusCode::INTERNAL_SERVER_ERROR);
+
+    assert_eq!(
+        read(),
+        [
+            ("handler", false, Some(500)),
+            ("filter", false, Some(500)),
+            ("unit", false, Some(500)),
+        ]
+    );
+    assert_eq!(settled(), [false]);
+    logs.expect_one(nest_rs_http::target::HTTP, REFUSED);
+    logs.expect_none(nest_rs_http::target::HTTP, "request failed");
+}
+
+#[tokio::test]
+async fn the_chain_behind_an_errors_interim_status_is_filed_naming_its_route() {
+    for (sent, units) in [
+        ("/plain-hints/failed", false),
+        ("/plain-hints/failed", true),
+        ("/hints/failed", true),
+    ] {
+        let client = match (sent, units) {
+            ("/hints/failed", _) => boot::<HintsModule>().await,
+            (_, true) => boot::<PlainUnitHintsModule>().await,
+            _ => boot::<PlainHintsModule>().await,
+        };
+        let logs = LogCapture::install();
+
+        client
+            .post(sent)
+            .send()
+            .await
+            .assert_status(StatusCode::INTERNAL_SERVER_ERROR);
+
+        let failed = logs.expect_one(nest_rs_http::target::HTTP, "request failed");
+        assert_eq!(failed.level, "error", "{sent}");
+        assert_eq!(failed.field("error").as_deref(), Some(LEDGER), "{sent}");
+        assert_eq!(failed.field("verb").as_deref(), Some("POST"), "{sent}");
+        assert_eq!(failed.field("path").as_deref(), Some(sent), "{sent}");
+        let refusal = logs.expect_one(nest_rs_http::target::HTTP, REFUSED);
+        assert_eq!(refusal.field("status").as_deref(), Some("103"), "{sent}");
+        if units {
+            assert_eq!(settled(), [false], "{sent}");
+        }
+        if sent == "/hints/failed" {
+            assert_eq!(
+                read(),
+                [
+                    ("handler", false, Some(500)),
+                    ("filter", false, Some(500)),
+                    ("unit", false, Some(500)),
+                ]
+            );
+        }
+    }
+}

@@ -1,0 +1,12 @@
+error[E0277]: `soft_delete` stamps `deleted_at` with a `DateTimeWithTimeZone` on a delete and leaves it null on a live row: `std::option::Option<sea_orm::sea_query::prelude::DateTime<Utc>>` is not `Option<DateTimeWithTimeZone>`
+  --> tests/integration/diagnostics/seaorm/deleted_at_is_another_instant.rs:16:25
+   |
+16 |         pub deleted_at: Option<DateTimeUtc>,
+   |                         ^^^^^^^^^^^^^^^^^^^ declare this column `Option<DateTimeWithTimeZone>`
+   |
+   = help: the trait `nest_rs::seaorm::__private::SoftDeleteStamp` is not implemented for `std::option::Option<sea_orm::sea_query::prelude::DateTime<Utc>>`
+help: the trait `nest_rs::seaorm::__private::SoftDeleteStamp` is implemented for `std::option::Option<sea_orm::sea_query::prelude::DateTime<FixedOffset>>`
+  --> $WORKSPACE/crates/nest-rs-seaorm/src/soft_delete.rs
+   |
+   | impl SoftDeleteStamp for Option<sea_orm::prelude::DateTimeWithTimeZone> {}
+   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^

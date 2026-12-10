@@ -8,7 +8,7 @@ use std::error::Error;
 use std::fmt;
 use std::time::Duration;
 
-use http::{Extensions, StatusCode};
+use http::{Extensions, StatusCode, Version};
 
 use nest_rs_config::Namespaced as _;
 use nest_rs_core::__private::Withheld;
@@ -469,22 +469,39 @@ impl HttpError {
 
 impl HttpError {
     /// The response this error answers where no route is at hand to name, as
-    /// [`answer_at`](Self::answer_at) renders and files it.
+    /// [`rendered_kept`](Self::rendered_kept) renders it, what a `5xx` answer of
+    /// it withholds filed naming none: a layer outside the edge answers through
+    /// it an `Err` the edge, rendering its own, never hands it.
     pub(crate) fn answer(self) -> Response {
-        self.answer_at(ServedAddress::default())
+        let (response, error) = self.rendered_kept();
+        if let Some(withheld) = error.withheld_behind(response.status()) {
+            file(withheld, ServedAddress::default());
+        }
+        response
     }
 
     /// The response this error answers at the edge, for the request `at`
-    /// addresses: as [`into_response`](Self::into_response) renders it, except
-    /// that a [`Problem`] its cause carries answers its own document; the
-    /// chain a `5xx` answer withholds is filed once at `error`, at `warn`
-    /// behind a `503`, naming the route.
-    pub(crate) fn answer_at(self, at: ServedAddress<'_>) -> Response {
-        let (response, error) = self.rendered_kept();
-        if let Some(withheld) = error.withheld_behind(response.status()) {
+    /// addresses, of `version`: as [`into_response`](Self::into_response) renders
+    /// it, except that a [`Problem`] its cause carries answers its own document
+    /// and an interim status the opaque `500`; the chain a `5xx` answer withholds
+    /// is filed once at `error`, at `warn` behind a `503`, naming the route.
+    pub(crate) fn answer_at(self, at: ServedAddress<'_>, version: Version) -> Response {
+        let (response, withheld) = self.rendered_final(version);
+        if let Some(withheld) = withheld {
             file(withheld, at);
         }
         response
+    }
+
+    /// The final response this error answers a request of `version`, and what it
+    /// keeps from the client: an interim status is refused first
+    /// ([`refuse_interim`](crate::site::refuse_interim)), so the chain is judged
+    /// by the status that goes out.
+    fn rendered_final(self, version: Version) -> (Response, Option<Withheld>) {
+        let (mut response, error) = self.rendered_kept();
+        crate::site::refuse_interim(&mut response, version);
+        let withheld = error.withheld_behind(response.status());
+        (response, withheld)
     }
 
     /// The response this error answers, as [`answer_at`](Self::answer_at)
@@ -498,14 +515,14 @@ impl HttpError {
         }
     }
 
-    /// This error rendered now as [`answer_at`](Self::answer_at) renders it,
-    /// filing nothing: a ready response keeping the chain its answer withholds,
-    /// for the edge to answer as it is and file naming the route. A site renders
+    /// This error rendered now, for a request of `version`, as
+    /// [`answer_at`](Self::answer_at) renders it, filing nothing: a ready
+    /// response keeping the chain its answer withholds, for the edge to answer
+    /// as it is and file naming the route. A site renders
     /// it while the unit of work it failed in is ambient, which the edge answers
     /// after: a cancelled statement's problem reads its wait off that unit's pool.
-    pub(crate) fn prerendered(self) -> Self {
-        let (response, error) = self.rendered_kept();
-        let withheld = error.withheld_behind(response.status());
+    pub(crate) fn prerendered(self, version: Version) -> Self {
+        let (response, withheld) = self.rendered_final(version);
         let mut rendered = Self::from_response(response);
         rendered.0.withheld = withheld;
         rendered

@@ -27,6 +27,13 @@ error is filed once at `error` on `nest_rs::orm`, said by its SQLSTATE and the
 constraint, table and column the server named. The server's own message never
 reaches the client or the log, since it quotes the input it refused.
 
+A value the server refused — a `CHECK`, a `NOT NULL`, a data exception such as a
+malformed UUID — is one of those `500`s, and a queue attempt failing on it is
+retried: the framework cannot tell which input a constraint guards. A service
+that can matches `RepoError::Rejected` on its constraint, as
+[a unique key is matched](#what-a-failure-says), and answers a sentence of its
+own — `ServiceError::invalid("an amount is never negative")`, a `422`.
+
 A create or an update a unique key refuses also names what the client can
 fix: the input's fields that key holds, under `errors` on HTTP and
 `extensions.errors` on GraphQL, each as that edge's client spells them
@@ -73,8 +80,9 @@ is Non-Null, whose `null` reaches `data` and rolls the whole operation back
 Every `Repo` method, every `RepoSelect` and every `CrudService` method answers a
 `RepoError`, and `?` turns it into the `ServiceError` every edge answers. What
 a service decides on is one `match` away — a row a write found gone, a write the
-caller's grants do not cover, a unique or a foreign key and which one, a
-serialization failure worth another attempt, a statement cancelled at its bound:
+caller's grants do not cover, a unique or a foreign key and which one, a value
+the server refused (`RepoError::Rejected`), a serialization failure worth another
+attempt, a statement cancelled at its bound:
 
 ```rust title="a service reading which key refused the row"
 match self.create_from_active(active).await {

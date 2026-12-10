@@ -16,7 +16,8 @@ Requires **Node.js 22.12 or newer** — Astro 7's own floor, and what
 cd docs
 npm install
 npm run dev        # → http://localhost:4321
-npm run build      # the site's unit tests, then the static site under docs/dist/, its links checked
+npm test           # the site's unit tests, docs/src/build.test.mjs's builds included
+npm run build      # the static site under docs/dist/, its links checked
 ```
 
 `npm run build` produces a fully static tree (HTML, CSS, minimal JS, a static

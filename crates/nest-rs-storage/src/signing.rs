@@ -18,8 +18,8 @@ use object_store::client::{
 use object_store::{ClientOptions, CredentialProvider, RetryConfig, StaticCredentialProvider};
 
 use crate::StorageCredentials;
-use crate::address::Address;
-use crate::config::{Credentials, StorageConfig};
+use crate::address::{Address, aws_host};
+use crate::config::{Credentials, StorageConfig, refuse_region};
 use crate::error::{FetchFailed, Fetched, Result, StorageError};
 use crate::store::{document_within_bound, sent};
 
@@ -416,19 +416,27 @@ pub(crate) fn open<C: HttpConnector>(
             role_arn,
             session_name,
             sts_endpoint,
-        } => (
-            Signing::WebIdentity,
-            Reach::Verified,
-            [
-                Some((AmazonS3ConfigKey::WebIdentityTokenFile, token_file)),
-                Some((AmazonS3ConfigKey::RoleArn, role_arn)),
-                session_name.map(|name| (AmazonS3ConfigKey::RoleSessionName, name)),
-                sts_endpoint.map(|endpoint| (AmazonS3ConfigKey::StsEndpoint, endpoint)),
-            ]
-            .into_iter()
-            .flatten()
-            .collect(),
-        ),
+        } => {
+            // object_store builds STS's address from the region, which only an
+            // unset endpoint makes the store's address check.
+            if sts_endpoint.is_none() {
+                Address::on_host("https", &aws_host("sts", &config.region), "")
+                    .map_err(|why| init(refuse_region("sts", &why, ENDPOINT_URL_STS)))?;
+            }
+            (
+                Signing::WebIdentity,
+                Reach::Verified,
+                [
+                    Some((AmazonS3ConfigKey::WebIdentityTokenFile, token_file)),
+                    Some((AmazonS3ConfigKey::RoleArn, role_arn)),
+                    session_name.map(|name| (AmazonS3ConfigKey::RoleSessionName, name)),
+                    sts_endpoint.map(|endpoint| (AmazonS3ConfigKey::StsEndpoint, endpoint)),
+                ]
+                .into_iter()
+                .flatten()
+                .collect(),
+            )
+        }
         Chained::EcsTask { relative_uri } => (
             Signing::EcsTask,
             Reach::Direct,
@@ -1348,6 +1356,38 @@ mod tests {
         let (signing, _) =
             opened(&web("https://sts.example"), Endpoint::answering(200)).expect("https");
         assert_eq!(signing, Signing::WebIdentity);
+    }
+
+    #[test]
+    fn a_region_building_another_sts_host_is_refused_before_the_token_is_sent() {
+        for region in ["eu-west-1:", "other.example/x"] {
+            let endpoint = Endpoint::answering(200);
+            let config = StorageConfig {
+                endpoint: Some("https://rustfs:9000".into()),
+                region: region.into(),
+                ..chain()
+            };
+            let refused = open(
+                &config,
+                "bucket",
+                retries_within(Duration::from_secs(2)),
+                ClientOptions::new(),
+                |_| endpoint.clone(),
+                &vars(&[(WEB_IDENTITY_TOKEN_FILE, "/token"), (ROLE_ARN, "arn:role")]),
+            )
+            .map(|(signing, _)| signing)
+            .expect_err("STS's host is built from the region");
+            assert!(matches!(refused, StorageError::Init(_)), "{refused:?}");
+            let said = nest_rs_core::error_message(&refused);
+            assert!(
+                said.contains(&format!(
+                    "invalid value for {}:",
+                    StorageConfig::REGION.var(StorageConfig::NAMESPACE)
+                )) && said.contains(ENDPOINT_URL_STS),
+                "{region}: {said}"
+            );
+            assert!(endpoint.heard().is_empty());
+        }
     }
 
     #[test]

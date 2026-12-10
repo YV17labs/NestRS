@@ -226,8 +226,11 @@ const _: () = assert!(
 /// row only to the replica that wrote it; an overrun question is one `SELECT
 /// EXISTS`. Atomic, so two replicas cannot both win; expiring with the port's
 /// hold, on the database's clock; pruning claims whose hold ended as it goes.
-/// Both run on the pool, outside every unit's transaction. A failure skips the
-/// occurrence: it is fired **at most once**.
+/// Both run on the pool, outside every unit's transaction. A statement Postgres
+/// refuses as a serialization failure or a deadlock (`40001`, `40P01`, which a
+/// default isolation above `READ COMMITTED` raises for a claim losing a race)
+/// is asked once more, within the same wait. A failure skips the occurrence:
+/// it is fired **at most once**.
 ///
 /// Each answer is awaited as long as the pool's budgets allow — its wait for a
 /// connection, then its `statement_timeout` — and no longer: Postgres cancels a
@@ -268,11 +271,15 @@ impl SeaOrmOccurrenceLock {
     }
 
     /// `sql`'s answer, its values bound by `bound`, or `None` once the lock's
-    /// wait is past.
+    /// wait is past. A statement Postgres refused as a serialization failure
+    /// or a deadlock (`40001`, `40P01`: a default isolation above `READ
+    /// COMMITTED` refuses a claim losing to a row committed after its
+    /// snapshot) is sent once more on the same connection, within the same
+    /// wait, where a fresh snapshot answers it.
     async fn answered(
         &self,
         sql: &'static str,
-        bound: impl FnOnce(Asked) -> Asked,
+        bound: impl Fn(Asked) -> Asked,
     ) -> Option<Result<Option<QueryResult>, DbErr>> {
         let DatabaseConnectionType::SqlxPostgresPoolConnection(_) = self.db.inner else {
             return Some(Err(DbErr::Conn(RuntimeErr::Internal(
@@ -280,7 +287,6 @@ impl SeaOrmOccurrenceLock {
             ))));
         };
         let asked_at = tokio::time::Instant::now();
-        let asked = bound(sqlx::query(sql));
         let pool = self.db.get_postgres_connection_pool();
         let connection = match tokio::time::timeout(self.answer_within, pool.acquire())
             .await
@@ -293,17 +299,27 @@ impl SeaOrmOccurrenceLock {
             connection,
             answered: false,
         };
-        let left = self.answer_within.saturating_sub(asked_at.elapsed());
-        let answer = Statements::of(&self.db)
-            .sent_within(sql, left, async {
-                asked
-                    .fetch_optional(&mut *lent.connection)
-                    .await
-                    .map_err(|err| DbErr::Query(RuntimeErr::SqlxError(Arc::new(err))))
-            })
-            .await;
-        lent.answered = answer.is_some();
-        answer.map(|answer| answer.map(|row| row.map(QueryResult::from)))
+        let mut retried = false;
+        loop {
+            lent.answered = false;
+            let left = self.answer_within.saturating_sub(asked_at.elapsed());
+            let asked = bound(sqlx::query(sql));
+            let answer = Statements::of(&self.db)
+                .sent_within(sql, left, async {
+                    asked
+                        .fetch_optional(&mut *lent.connection)
+                        .await
+                        .map_err(|err| DbErr::Query(RuntimeErr::SqlxError(Arc::new(err))))
+                })
+                .await;
+            lent.answered = answer.is_some();
+            match answer {
+                Some(Err(err)) if !retried && crate::retry::is_retryable_conflict(&err) => {
+                    retried = true;
+                }
+                answer => return answer.map(|answer| answer.map(|row| row.map(QueryResult::from))),
+            }
+        }
     }
 
     /// `sql`'s answer, its values bound by `bound`, given up past the pool's
@@ -311,7 +327,7 @@ impl SeaOrmOccurrenceLock {
     async fn ask(
         &self,
         sql: &'static str,
-        bound: impl FnOnce(Asked) -> Asked,
+        bound: impl Fn(Asked) -> Asked,
     ) -> Result<Option<QueryResult>, OccurrenceLockError> {
         self.answered(sql, bound)
             .await

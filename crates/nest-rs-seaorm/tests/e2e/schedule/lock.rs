@@ -13,7 +13,7 @@ use nest_rs_database::{ExecutorScope, TransactionPolicy, UnitOfWork, UnitSpec, r
 use nest_rs_schedule::{Occurrence, OccurrenceClaim, OccurrenceLock};
 use nest_rs_seaorm::{SeaOrmDatabaseModule, SeaOrmOccurrenceLock};
 use nest_rs_testing::{EphemeralDatabase, TestApp};
-use sea_orm::{ConnectionTrait, DatabaseConnection, DbBackend, Statement};
+use sea_orm::{ConnectionTrait, DatabaseConnection, DbBackend, Statement, TransactionTrait};
 
 use super::{
     ClaimsMigrator, PostgresDouble, Relay, WITHIN, pool_pinged_never, pool_pinged_never_bounded,
@@ -146,6 +146,88 @@ async fn of_many_replicas_claiming_one_occurrence_at_once_exactly_one_wins() {
         1,
         "{answers:?}"
     );
+}
+
+/// Many replicas claiming one occurrence at once on a database whose default
+/// isolation is `SERIALIZABLE`. A row another session inserted and has not
+/// committed holds all sixteen claims waiting, each on a snapshot taken before;
+/// it rolls back, one claim inserts, and Postgres refuses every other, which
+/// would conflict with a row committed after its snapshot (`40001`). The lock
+/// asks again on a fresh one, which sees the winner's row: exactly one wins,
+/// fifteen lose, none fails.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn of_many_replicas_claiming_at_once_under_serializable_isolation_exactly_one_wins() {
+    const TOKEN: &str = "probe:SerializableRace:sweep:1000";
+    let database = claims_database().await;
+    let db = database.connection();
+    db.execute_unprepared(
+        "DO $$ BEGIN EXECUTE format('ALTER DATABASE %I SET default_transaction_isolation \
+         = serializable', current_database()); END $$",
+    )
+    .await
+    .expect("the database's owner sets its default isolation");
+    let mut options = crate::harness::options(database.url().to_owned());
+    options.max_connections(16);
+    let serializable = sea_orm::Database::connect(options)
+        .await
+        .expect("a pool whose sessions open after the setting");
+    let isolation = serializable
+        .query_one_raw(Statement::from_string(
+            DbBackend::Postgres,
+            "SELECT current_setting('transaction_isolation') AS isolation",
+        ))
+        .await
+        .expect("Postgres answers")
+        .expect("a row")
+        .try_get::<String>("", "isolation")
+        .expect("the isolation");
+    assert_eq!(isolation, "serializable");
+
+    let blocking = db.begin().await.expect("a transaction of the test's own");
+    blocking
+        .execute_raw(Statement::from_sql_and_values(
+            DbBackend::Postgres,
+            "INSERT INTO nestrs_schedule_claims (token, claimed_by, run, expires_at) \
+             VALUES ($1, 'blocker', 'blocker', now() + interval '1 minute')",
+            [TOKEN.into()],
+        ))
+        .await
+        .expect("the blocking row");
+    let mut claims = tokio::task::JoinSet::new();
+    for replica in 0..16 {
+        let lock = SeaOrmOccurrenceLock::new(serializable.clone());
+        claims.spawn(async move {
+            lock.claim(&occurrence(
+                TOKEN,
+                Duration::from_secs(30),
+                &format!("run-{replica}"),
+            ))
+            .await
+            .map_err(|err| nest_rs_testing::printed(&err))
+        });
+    }
+    nest_rs_testing::wait_for(WITHIN, || async {
+        db.query_one_raw(Statement::from_string(
+            DbBackend::Postgres,
+            "SELECT count(*) AS waiting FROM pg_stat_activity \
+             WHERE datname = current_database() AND wait_event_type = 'Lock'",
+        ))
+        .await
+        .expect("Postgres answers")
+        .and_then(|row| row.try_get::<i64>("", "waiting").ok())
+            == Some(16)
+    })
+    .await;
+    blocking.rollback().await.expect("the blocking row goes");
+
+    let answers = claims.join_all().await;
+    let failed: Vec<_> = answers.iter().filter(|answer| answer.is_err()).collect();
+    assert!(failed.is_empty(), "{failed:?}");
+    let won = answers
+        .iter()
+        .filter(|answer| **answer == Ok(OccurrenceClaim::Claimed))
+        .count();
+    assert_eq!((won, answers.len() - won), (1, 15), "{answers:?}");
 }
 
 /// A claim lasts its hold and no longer: once it ends, `claimed` answers

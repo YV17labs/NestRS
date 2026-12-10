@@ -3,6 +3,8 @@
 // build's pages are committed on, as base.mjs puts a site URL under the line's
 // base (.claude/decisions/docs-line-per-branch.md, 2026-12-09).
 
+import { existsSync, lstatSync, readdirSync } from 'node:fs';
+import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { ORIGIN, elementsOf, moveUrls, pagesIn, urlsOf } from './base.mjs';
 
@@ -18,14 +20,17 @@ const HOSTS = [HOST, `www.${HOST}`];
 /** The host GitHub serves a file's bytes from at a ref, with no view: `<owner>/<name>/<ref>/<path>`. */
 const RAW_HOST = 'raw.githubusercontent.com';
 
-/** The views GitHub shows a file or a folder in at a ref, `<view>/<ref>/<path>`: the closed list the rewrite moves and the checks read. */
-const VIEWS = ['tree', 'blob', 'raw', 'blame', 'commits'];
+/**
+ * The views GitHub shows a file or a folder in at a ref, `<view>/<ref>/<path>`, each with the kind of path it shows
+ * (`undefined`: either): the closed list the rewrite moves and the checks read.
+ */
+const VIEWS = { tree: 'folder', blob: 'file', raw: 'file', blame: 'file', commits: undefined };
 
 /** What a page writes where the ref goes: git's name for the commit checked out. */
 const WRITTEN = 'HEAD';
 
 /** Each URL a ref follows, in the one spelling a page writes: each view of the repository, then its raw files. */
-const BEFORE_REF = [...VIEWS.map((view) => `${REPOSITORY}/${view}`), `https://${RAW_HOST}${pathname}`];
+const BEFORE_REF = [...Object.keys(VIEWS).map((view) => `${REPOSITORY}/${view}`), `https://${RAW_HOST}${pathname}`];
 
 /**
  * `url` at `ref` when it is a link into the repository written at `HEAD`, one of `BEFORE_REF` then `/HEAD` followed
@@ -65,7 +70,7 @@ function linkOf(url) {
   const { hash } = parsed;
   if (parsed.hostname === RAW_HOST) return { view: 'raw', refPath: rest.join('/'), hash };
   const [view, ...refPath] = rest;
-  if (!HOSTS.includes(parsed.hostname) || !VIEWS.includes(view)) return undefined;
+  if (!HOSTS.includes(parsed.hostname) || !Object.hasOwn(VIEWS, view)) return undefined;
   return { view, refPath: refPath.join('/'), hash };
 }
 
@@ -149,8 +154,51 @@ export function lineAnchorsOf(ref, page) {
   return linksOf(page, ({ refPath, hash }) => at(ref, refPath) && LINE.test(hash));
 }
 
-/** Astro integration: the build stops on a page holding a URL into the repository at another ref than `ref` (`otherRefsOf`), or naming a line at it (`lineAnchorsOf`). */
-export function linksAtRef(ref) {
+/**
+ * The kind of what `path` names in `checkout`, as GitHub shows it: `folder`, `file` (a symbolic link included, which
+ * GitHub shows as a file and never browses through), or `undefined` when the checkout holds nothing there in that exact
+ * case. Each segment is percent-decoded and read in its folder's listing, so `..`, `.` and a decoded `/` name nothing.
+ */
+function kindOf(checkout, path) {
+  let at = checkout;
+  for (const segment of path.split('/').filter(Boolean)) {
+    let name;
+    try {
+      name = decodeURIComponent(segment);
+    } catch {
+      return undefined;
+    }
+    if (!lstatSync(at).isDirectory() || !readdirSync(at).includes(name)) return undefined;
+    at = join(at, name);
+  }
+  return lstatSync(at).isDirectory() ? 'folder' : 'file';
+}
+
+/**
+ * The URLs a built page holds that name, at `ref`, a path `checkout` does not hold as their view shows one (`VIEWS`),
+ * read as `otherRefsOf` reads them. A link at a commit's SHA is not read: the checkout holds its line's branch alone.
+ */
+export function absentPathsOf(checkout, ref, page) {
+  return linksOf(page, ({ view, refPath }) => {
+    if (!at(ref, refPath)) return false;
+    const kind = kindOf(checkout, refPath.slice(ref.length));
+    return kind === undefined || (VIEWS[view] !== undefined && kind !== VIEWS[view]);
+  });
+}
+
+/** The git checkout holding `dir`: the nearest folder, `dir` included, holding a `.git` (a folder, or a worktree's file). */
+export function checkoutOf(dir) {
+  for (let at = dir; ; at = dirname(at)) {
+    if (existsSync(join(at, '.git'))) return at;
+    if (dirname(at) === at) throw new Error(`no git checkout holds \`${dir}\`: the site checks each link into the repository against the checkout it is built in`);
+  }
+}
+
+/**
+ * Astro integration: the build stops on a page holding a URL into the repository at another ref than `ref`
+ * (`otherRefsOf`), naming a line at it (`lineAnchorsOf`), or naming a path `checkout` does not hold (`absentPathsOf`).
+ */
+export function linksAtRef(ref, checkout) {
   return {
     name: 'nestrs-links-at-ref',
     hooks: {
@@ -165,6 +213,10 @@ export function linksAtRef(ref) {
           ...report(
             faultsOf((html) => lineAnchorsOf(ref, html)),
             `URL(s) name a line of a file (\`#L…\`) at \`${ref}\`, which the next commit moves. A page links the file, or the line at a commit's full SHA (\`rehypeRepository\`, docs/src/repository.mjs).`,
+          ),
+          ...report(
+            faultsOf((html) => absentPathsOf(checkout, ref, html)),
+            `URL(s) name a path at \`${ref}\` that this checkout does not hold as its view shows one: \`tree\` a folder, \`blob\`, \`raw\` and \`blame\` a file, \`commits\` either, each in its case. Link the path as the line's branch holds it (\`absentPathsOf\`, docs/src/repository.mjs).`,
           ),
         ];
         if (faults.length > 0) throw new Error(faults.join('\n'));

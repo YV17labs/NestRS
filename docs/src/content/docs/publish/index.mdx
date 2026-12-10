@@ -57,7 +57,7 @@ and the resources a sign-in may name
 
 The workspace ships a container and a Helm chart. One image holds every binary,
 so a Deployment's `command` is the whole difference between the five apps —
-[`demo/Dockerfile`](https://github.com/YV17labs/NestRS/tree/HEAD/demo/Dockerfile)
+[`demo/Dockerfile`](https://github.com/YV17labs/NestRS/blob/HEAD/demo/Dockerfile)
 builds it, and the chart under
 [`demo/charts/demo/`](https://github.com/YV17labs/NestRS/tree/HEAD/demo/charts/demo)
 deploys it.
@@ -81,7 +81,7 @@ helm install demo demo/charts/demo \
   --set-file secrets.OAUTH__SERVER__CLIENTS=clients.json
 ```
 
-The secrets are the *Required* list in [`values.yaml`](https://github.com/YV17labs/NestRS/tree/HEAD/demo/charts/demo/values.yaml): a cluster's own services, the
+The secrets are the *Required* list in [`values.yaml`](https://github.com/YV17labs/NestRS/blob/HEAD/demo/charts/demo/values.yaml): a cluster's own services, the
 object store's credentials, the signing keypair, and `clients.json`, the array of clients
 `auth` registers, each with its `client_id`, `client_secret`, `payload`, `scopes` and
 `resources`. The chart derives the cross-app URLs from the hostnames, and each app's

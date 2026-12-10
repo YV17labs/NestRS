@@ -88,28 +88,36 @@ const fixed = (refPath) => COMMIT.test(refPath.split('/')[0]);
 /** Whether a fragment names a line of a file, as GitHub writes one (`#L10`, `#L10-L20`, `#L3C2-L4C1`). */
 const LINE = /^#L\d/;
 
+/** `node`'s one child, when it is a text reading `url` (an autolink, a bare URL GFM links), made to read `moved`. */
+function showMoved(node, url, moved) {
+  const [text, ...others] = node.children ?? [];
+  if (others.length === 0 && text?.type === 'text' && text.value === url) text.value = moved;
+}
+
 /** The faults a check found, each on a line after its sentence; empty when none. */
 const report = (faults, sentence) => (faults.length > 0 ? [`${faults.length} ${sentence}`, ...faults] : []);
 
 /**
  * rehype: a link a page writes into the repository at `HEAD` (`atRef`) goes to `ref` where it is the whole value of a
  * listed attribute (base.mjs `URL_ATTRIBUTES`), on a hast element or an MDX JSX element, by the walk `rehypeBase` takes
- * (`moveUrls`). Any other URL naming a file or a folder of the repository (`refPathOf`) stops the build, each on a
- * line: at a ref of the page's own, the build's included, or in another spelling of `HEAD`, but for a commit's full
- * SHA, which never moves; at `HEAD` with a line's fragment (`#L…`), which the next commit moves. Read by neither, as by
- * `rehypeBase`, and held once built by `linksAtRef`: the HTML of a `.md` page, a JSX expression, a prop the list does
- * not name, a frontmatter link; text in a code block is no link.
+ * (`moveUrls`), and a link's one text reading that URL reads where it leads. Any other URL naming a file or a folder
+ * of the repository (`refPathOf`) stops the build, each on a line: at a ref of the page's own, the build's included,
+ * or in another spelling of `HEAD`, but for a commit's full SHA, which never moves; at `HEAD` with a line's fragment
+ * (`#L…`), which the next commit moves. Read by neither, as by `rehypeBase`, and held once built by `linksAtRef`: the
+ * HTML of a `.md` page, a JSX expression, a prop the list does not name, a frontmatter link; text in a code block is no
+ * link.
  */
 export function rehypeRepository(ref) {
   return (tree) => {
     const refused = [];
     const anchored = [];
-    moveUrls(tree, (url) => {
+    moveUrls(tree, (url, node) => {
       const link = linkOf(url);
       if (link === undefined) return url;
       const moved = atRef(ref, url);
       if (moved === url && !fixed(link.refPath)) refused.push(JSON.stringify(url));
       if (moved !== url && LINE.test(link.hash)) anchored.push(JSON.stringify(url));
+      if (moved !== url) showMoved(node, url, moved);
       return moved;
     });
     const faults = [

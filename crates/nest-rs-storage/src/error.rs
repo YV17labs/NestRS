@@ -242,8 +242,9 @@ pub(crate) enum Exchange {
     },
     /// The store answered that it rejects the credentials the request was signed
     /// with: a `401`, or S3's own code for it — a key it does not know, a
-    /// signature, or a session token that lapsed (`ExpiredToken`) or that it does
-    /// not know (`InvalidToken`). Its document is never quoted past that code, for
+    /// signature, or a session token that lapsed (`ExpiredToken`), that it does
+    /// not know (`InvalidToken`) or that must be refreshed
+    /// (`TokenRefreshRequired`). Its document is never quoted past that code, for
     /// it echoes the key and the request signed.
     #[error("the store rejected the credentials: {status}{}", said_code(*.code))]
     KeyRejected {

@@ -41,14 +41,16 @@ const REFUSAL_DOCUMENT_BOUND: usize = 64 * 1024;
 
 /// The codes S3 answers for credentials it rejects before it reads any policy: a
 /// key it does not know, a signature its secret does not make, a security token
-/// it does not accept, a session token that lapsed or that it does not know.
-/// Every call would fail alike, so no policy explains them away.
-const KEY_REJECTED_CODES: [&str; 5] = [
+/// it does not accept, a session token that lapsed, that it does not know or
+/// that must be refreshed. Every call would fail alike, so no policy explains
+/// them away.
+const KEY_REJECTED_CODES: [&str; 6] = [
     "InvalidAccessKeyId",
     "SignatureDoesNotMatch",
     "InvalidSecurity",
     "ExpiredToken",
     "InvalidToken",
+    "TokenRefreshRequired",
 ];
 
 /// S3's other codes for a `403`, none naming a rejected key: all a line ever says
@@ -822,13 +824,14 @@ mod tests {
     const ECHOED_KEY: &str = "AKIAECHOED";
 
     /// Every answer that says the store rejects the key itself.
-    fn rejected_keys() -> [(u16, String); 6] {
+    fn rejected_keys() -> [(u16, String); 7] {
         [
             (403, error_document("InvalidAccessKeyId")),
             (403, error_document("SignatureDoesNotMatch")),
             (403, error_document("InvalidSecurity")),
             (400, error_document("ExpiredToken")),
             (400, error_document("InvalidToken")),
+            (400, error_document("TokenRefreshRequired")),
             (401, String::new()),
         ]
     }
@@ -868,6 +871,10 @@ mod tests {
             (error_document("InvalidSecurity"), Some("InvalidSecurity")),
             (error_document("ExpiredToken"), Some("ExpiredToken")),
             (error_document("InvalidToken"), Some("InvalidToken")),
+            (
+                error_document("TokenRefreshRequired"),
+                Some("TokenRefreshRequired"),
+            ),
             (error_document("AccessDenied"), None),
             (error_document("SomeVendorsOwnCode"), None),
             (error_document("signaturedoesnotmatch"), None),

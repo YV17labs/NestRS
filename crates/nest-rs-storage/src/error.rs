@@ -11,7 +11,7 @@ use object_store::client::{HttpError, HttpErrorKind};
 use thiserror::Error;
 
 use crate::config::StorageConfig;
-use crate::signing::Signing;
+use crate::signing::{DialedBy, Signing};
 
 /// What lies beneath a failure, boxed so no library's release is this crate's
 /// API: what the store answered, as a [`SaidFailure`], or what refused the
@@ -377,21 +377,19 @@ pub(crate) enum Fetched {
 }
 
 impl Fetched {
-    /// The request of `signing`'s fetch that `failed` with no whole answer: a
-    /// handshake every attempt would fail, where the source dials over TLS, or
-    /// the HTTP client's kind of failure.
-    pub(crate) fn unanswered(failed: &HttpError, signing: Signing) -> Self {
+    /// The request of a fetch that `failed` with no whole answer: a handshake
+    /// every attempt would fail, where the source dials over TLS at the address
+    /// `dialed_by` names, or the HTTP client's kind of failure.
+    pub(crate) fn unanswered(failed: &HttpError, dialed_by: Option<&DialedBy>) -> Self {
         let cause = nest_rs_core::__private::find_in_chain::<std::io::Error>(failed)
             .map(ToString::to_string);
-        match signing
-            .dialed_by()
-            .filter(|_| ClientTls::negotiation_failed(failed))
-        {
+        match dialed_by.filter(|_| ClientTls::negotiation_failed(failed)) {
             Some(dialed_by) => Self::HandshakeRefused {
                 remedy: nest_rs_config::__private::handshake_remedy(
                     &ConfigService::for_namespace(StorageConfig::NAMESPACE),
                     "the credential endpoint",
-                    dialed_by,
+                    &dialed_by.named,
+                    &dialed_by.spellings,
                     crate::config::OBJECT_STORE,
                     failed,
                 ),

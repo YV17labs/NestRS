@@ -72,16 +72,6 @@ impl Signing {
         }
     }
 
-    /// The variable naming where the source's fetch dials over TLS, as a
-    /// handshake's remedy cites it; `None` for a source that never does.
-    pub(crate) const fn dialed_by(self) -> Option<&'static str> {
-        match self {
-            Self::WebIdentity => Some(ENDPOINT_URL_STS),
-            Self::ContainerFull => Some(CONTAINER_CREDENTIALS_FULL_URI),
-            Self::Static | Self::Env | Self::ContainerRelative | Self::InstanceMetadata => None,
-        }
-    }
-
     /// What a deployment whose credentials the store rejects changes: the pair
     /// it set, or the grant of what the source resolved.
     pub(crate) fn remedy(self, env: &ConfigService) -> String {
@@ -177,6 +167,60 @@ enum Chained {
     InstanceMetadata {
         endpoint: &'static str,
     },
+}
+
+impl Chained {
+    /// The variable naming the host the source's fetch dials over TLS, as a
+    /// handshake's remedy cites it: STS's own address is built from the region
+    /// unless AWS_ENDPOINT_URL_STS names one; `None` for a source that never
+    /// dials over TLS.
+    fn dialed_by(&self) -> Option<DialedBy> {
+        match self {
+            Self::WebIdentity {
+                sts_endpoint: Some(_),
+                ..
+            } => Some(DialedBy::fixed(ENDPOINT_URL_STS)),
+            Self::WebIdentity {
+                sts_endpoint: None, ..
+            } => Some(DialedBy::setting(StorageConfig::REGION.key())),
+            Self::ContainerFull {
+                reach: Reach::Verified,
+                ..
+            } => Some(DialedBy::fixed(CONTAINER_CREDENTIALS_FULL_URI)),
+            Self::Env { .. }
+            | Self::ContainerRelative { .. }
+            | Self::ContainerFull { .. }
+            | Self::InstanceMetadata { .. } => None,
+        }
+    }
+}
+
+/// The variable naming where a fetch dials over TLS: as a sentence names it,
+/// and as every way a deployment sets it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct DialedBy {
+    pub(crate) named: String,
+    pub(crate) spellings: String,
+}
+
+impl DialedBy {
+    /// A variable a specification fixes, which no prefix renames and no file
+    /// spells.
+    fn fixed(name: &str) -> Self {
+        Self {
+            named: name.to_owned(),
+            spellings: name.to_owned(),
+        }
+    }
+
+    /// The setting `key` of the store's namespace.
+    fn setting(key: &str) -> Self {
+        let env = ConfigService::for_namespace(StorageConfig::NAMESPACE);
+        Self {
+            named: env.var_name(key),
+            spellings: env.spellings(key),
+        }
+    }
 }
 
 /// How a source's fetch reaches its endpoint.
@@ -431,6 +475,7 @@ pub(crate) fn open<C: HttpConnector>(
         }
         SignedWith::Chain => resolve(read).map_err(init)?,
     };
+    let dialed_by = chained.dialed_by();
     let (signing, reach, settings) = match chained {
         Chained::Env {
             key_id,
@@ -499,7 +544,7 @@ pub(crate) fn open<C: HttpConnector>(
         })
         .with_http_connector(Fetching {
             connector: connector(reach),
-            signing,
+            dialed_by,
         })
         .with_client_options(options)
         .with_retry(retries)
@@ -617,14 +662,15 @@ fn expiry_in(document: &[u8]) -> Option<SystemTime> {
 #[derive(Debug)]
 struct Fetching<C> {
     connector: C,
-    signing: Signing,
+    /// What names the host it dials over TLS, when it does.
+    dialed_by: Option<DialedBy>,
 }
 
 impl<C: HttpConnector> HttpConnector for Fetching<C> {
     fn connect(&self, options: &ClientOptions) -> object_store::Result<HttpClient> {
         Ok(HttpClient::new(Fetch {
             client: self.connector.connect(options)?,
-            signing: self.signing,
+            dialed_by: self.dialed_by.clone(),
         }))
     }
 }
@@ -633,7 +679,7 @@ impl<C: HttpConnector> HttpConnector for Fetching<C> {
 #[derive(Debug)]
 struct Fetch {
     client: HttpClient,
-    signing: Signing,
+    dialed_by: Option<DialedBy>,
 }
 
 #[async_trait::async_trait]
@@ -642,7 +688,7 @@ impl HttpService for Fetch {
         let answered = match sent(&self.client, request).await {
             Ok(answered) => answered,
             Err(failed) => {
-                let met = Fetched::unanswered(&failed, self.signing);
+                let met = Fetched::unanswered(&failed, self.dialed_by.as_ref());
                 let refused = matches!(met, Fetched::HandshakeRefused { .. });
                 note(met);
                 // object_store retries a failed connection: a handshake every
@@ -658,7 +704,7 @@ impl HttpService for Fetch {
         note(Fetched::Answered(status));
         let (parts, body) = answered.into_parts();
         let document = document_within_bound(body).await.inspect_err(|failed| {
-            note(Fetched::unanswered(failed, self.signing));
+            note(Fetched::unanswered(failed, self.dialed_by.as_ref()));
         })?;
         // object_store quotes a refusal's body in its error: it meets an empty one.
         let body = if status.is_success() {
@@ -1924,16 +1970,45 @@ mod tests {
 
     #[test]
     fn a_source_dialing_over_tls_names_the_variable_its_remedy_cites() {
-        for (signing, dialed_by) in [
-            (Signing::Static, None),
-            (Signing::Env, None),
-            (Signing::WebIdentity, Some(ENDPOINT_URL_STS)),
-            (Signing::ContainerRelative, None),
-            (Signing::ContainerFull, Some(CONTAINER_CREDENTIALS_FULL_URI)),
-            (Signing::InstanceMetadata, None),
+        let web = [(WEB_IDENTITY_TOKEN_FILE, "/token"), (ROLE_ARN, "arn:role")];
+        let region = DialedBy::setting(StorageConfig::REGION.key());
+        for (named, dialed_by) in [
+            (
+                vec![(ACCESS_KEY_ID, "AKIA"), (SECRET_ACCESS_KEY, "secret")],
+                None,
+            ),
+            (web.to_vec(), Some(region.clone())),
+            (
+                [&web[..], &[(ENDPOINT_URL_STS, "https://sts.example")]].concat(),
+                Some(DialedBy::fixed(ENDPOINT_URL_STS)),
+            ),
+            (
+                vec![(CONTAINER_CREDENTIALS_RELATIVE_URI, "/v2/credentials")],
+                None,
+            ),
+            (
+                vec![
+                    (
+                        CONTAINER_CREDENTIALS_FULL_URI,
+                        "https://credentials.example/credentials",
+                    ),
+                    (CONTAINER_AUTHORIZATION_TOKEN_FILE, "/token"),
+                ],
+                Some(DialedBy::fixed(CONTAINER_CREDENTIALS_FULL_URI)),
+            ),
+            (vec![], None),
         ] {
-            assert_eq!(signing.dialed_by(), dialed_by, "{signing:?}");
+            let chained = resolve(&vars(&named)).expect("a whole source");
+            assert_eq!(chained.dialed_by(), dialed_by, "{named:?}");
         }
+        let env = ConfigService::for_namespace(StorageConfig::NAMESPACE);
+        assert_eq!(
+            region,
+            DialedBy {
+                named: env.var_name(StorageConfig::REGION.key()),
+                spellings: env.spellings(StorageConfig::REGION.key()),
+            }
+        );
     }
 
     #[tokio::test(start_paused = true)]

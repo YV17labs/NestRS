@@ -659,15 +659,18 @@ fn remedy_naming(
 /// `client`, as [`ClientTls::refuse_identity`] names it — `dialed_by` being the
 /// variable naming where it dials, written as a deployment sets it: `env`'s
 /// own, or one a specification fixes and no prefix renames
-/// (`AWS_ENDPOINT_URL_STS`). The TLS material is `env`'s.
+/// (`AWS_ENDPOINT_URL_STS`); `spellings` is every way it is set, `env`'s
+/// [`spellings`](ConfigService::spellings) for its own. The TLS material is
+/// `env`'s.
 pub fn handshake_remedy(
     env: &ConfigService,
     peer: &str,
     dialed_by: &str,
+    spellings: &str,
     client: &str,
     error: &(dyn Error + 'static),
 ) -> String {
-    remedy_naming(env, peer, dialed_by, dialed_by, Some(client), error)
+    remedy_naming(env, peer, dialed_by, spellings, Some(client), error)
 }
 
 #[cfg(test)]
@@ -1268,6 +1271,7 @@ mod tests {
             &redis(),
             "the credential endpoint",
             "AWS_ENDPOINT_URL_STS",
+            "AWS_ENDPOINT_URL_STS",
             "the library",
             &negotiation(Error::InvalidCertificate(CertificateError::NotValidForName)),
         );
@@ -1284,12 +1288,32 @@ mod tests {
             &redis(),
             "the credential endpoint",
             "AWS_ENDPOINT_URL_STS",
+            "AWS_ENDPOINT_URL_STS",
             "the library",
             &negotiation(Error::InvalidCertificate(CertificateError::UnknownIssuer)),
         );
         assert!(
             untrusted.contains(&crate::spellings("redis", "TLS_CA_CERT")),
             "the material is still the namespace's: {untrusted}"
+        );
+    }
+
+    #[test]
+    fn a_remedy_naming_no_tls_error_names_every_spelling_of_the_address() {
+        let said = handshake_remedy(
+            &redis(),
+            "the object store",
+            &var("URL"),
+            &crate::spellings("redis", "URL"),
+            "the library",
+            &io::Error::other("no TLS error below"),
+        );
+        assert!(
+            said.contains(&format!(
+                "check {} and the TLS settings",
+                crate::spellings("redis", "URL")
+            )),
+            "{said}"
         );
     }
 
@@ -1305,6 +1329,7 @@ mod tests {
             let said = handshake_remedy(
                 &redis(),
                 "the credential endpoint",
+                "AWS_ENDPOINT_URL_STS",
                 "AWS_ENDPOINT_URL_STS",
                 "the library",
                 &negotiation(Error::AlertReceived(alert)),

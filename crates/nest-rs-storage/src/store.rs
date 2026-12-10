@@ -554,6 +554,7 @@ fn classify(
                 env,
                 "the object store",
                 &env.var_name(StorageConfig::ENDPOINT.key()),
+                &env.spellings(StorageConfig::ENDPOINT.key()),
                 crate::config::OBJECT_STORE,
                 &error,
             )

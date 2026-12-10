@@ -11,9 +11,10 @@ use crate::error::{Result, StorageError};
 /// The prefix S3 stores a user metadata entry's name under.
 pub(crate) const USER_METADATA_PREFIX: &str = "x-amz-meta-";
 
-/// Why a content type the store would not hold as written is refused.
-const NOT_A_HEADER_VALUE: &str = "is not a value the store holds as written: printable ASCII, \
-                                  neither blank nor padded, no two spaces in a row";
+/// Why a content type or a user metadata value the store would not hold as
+/// written is refused.
+const NOT_A_HEADER_VALUE: &str = "holds a value the store does not hold as written: printable \
+                                  ASCII, neither blank nor padded, no two spaces in a row";
 
 /// Why a user metadata name no header carries is refused.
 const NOT_A_HEADER_NAME: &str = "holds a name that is not an HTTP token: one or more ASCII \
@@ -29,19 +30,11 @@ const DUPLICATE_NAME: &str = "names one entry twice, letter case aside";
 /// Why user metadata past S3's limit is refused.
 const PAST_LIMIT: &str = "is past S3's 2 KB of user metadata, each header's name and value counted";
 
-/// Why a user metadata value the store would not hold as written is refused.
-const NOT_A_METADATA_VALUE: &str = "holds a value the store does not hold as written: printable \
-                                    ASCII, neither blank nor padded, no two spaces in a row";
-
-/// Why a content type a presigned `PUT` cannot bind is refused.
-const NOT_A_SIGNED_TYPE: &str = "holds a space or a comma, which a presigned `PUT` cannot bind: \
-                                 SigV4 signs a run of spaces as one, and a header's lines as one \
-                                 value joined by commas";
-
-/// Why a user metadata value a presigned `PUT` cannot bind is refused.
-const NOT_A_SIGNED_VALUE: &str = "holds a value with a space or a comma, which a presigned `PUT` \
-                                  cannot bind: SigV4 signs a run of spaces as one, and a \
-                                  header's lines as one value joined by commas";
+/// Why a content type or a user metadata value a presigned `PUT` cannot bind
+/// is refused.
+const NOT_A_SIGNED_VALUE: &str = "holds a space or a comma, which a presigned `PUT` cannot bind: \
+                                  SigV4 signs a run of spaces as one, and a header's lines as \
+                                  one value joined by commas";
 
 /// What an upload stores beside its bytes, the one value
 /// [`put_bytes`](crate::Storage::put_bytes),
@@ -125,7 +118,7 @@ impl Put {
             .user_metadata
             .iter()
             .map(|(_, value)| {
-                header_value(value).ok_or(refused("Put::user_metadata", NOT_A_METADATA_VALUE))
+                header_value(value).ok_or(refused("Put::user_metadata", NOT_A_HEADER_VALUE))
             })
             .collect::<Result<Vec<_>>>()?;
         // std's `RandomState` keys each map at random: names a client chose
@@ -159,11 +152,12 @@ impl Put {
     pub(crate) fn signed_headers(&self) -> Result<Vec<(HeaderName, HeaderValue, &str)>> {
         let headers = self.headers()?;
         if let Some((name, _, _)) = headers.iter().find(|(_, _, said)| !signed_as_itself(said)) {
-            return Err(if *name == CONTENT_TYPE {
-                refused("Put::content_type", NOT_A_SIGNED_TYPE)
+            let argument = if *name == CONTENT_TYPE {
+                "Put::content_type"
             } else {
-                refused("Put::user_metadata", NOT_A_SIGNED_VALUE)
-            });
+                "Put::user_metadata"
+            };
+            return Err(refused(argument, NOT_A_SIGNED_VALUE));
         }
         Ok(headers)
     }
@@ -299,7 +293,7 @@ mod tests {
             cases.push((
                 Put::new("text/csv").with_user_metadata([("k", value)]),
                 "Put::user_metadata",
-                NOT_A_METADATA_VALUE,
+                NOT_A_HEADER_VALUE,
             ));
         }
 
@@ -350,7 +344,7 @@ mod tests {
             (
                 Put::new("text/csv").with_user_metadata([("a", "1"), ("A", "2"), ("b", " 3")]),
                 "Put::user_metadata",
-                NOT_A_METADATA_VALUE,
+                NOT_A_HEADER_VALUE,
             ),
             (
                 Put::new("text/csv").with_user_metadata([
@@ -368,7 +362,7 @@ mod tests {
                     ("c", " v"),
                 ]),
                 "Put::user_metadata",
-                NOT_A_METADATA_VALUE,
+                NOT_A_HEADER_VALUE,
             ),
             (
                 Put::new("text/csv").with_user_metadata([
@@ -423,7 +417,7 @@ mod tests {
             (
                 Put::new("text/plain; charset=utf-8"),
                 "Put::content_type",
-                NOT_A_SIGNED_TYPE,
+                NOT_A_SIGNED_VALUE,
             ),
             (
                 Put::new("text/csv").with_user_metadata([("k", "zzqx 1")]),
@@ -433,7 +427,7 @@ mod tests {
             (
                 Put::new("text/plain; charset=utf-8").with_user_metadata([("k", "zzqx 1")]),
                 "Put::content_type",
-                NOT_A_SIGNED_TYPE,
+                NOT_A_SIGNED_VALUE,
             ),
             (
                 Put::new("text/plain; charset=utf-8").with_user_metadata([("a b", "v")]),
@@ -448,7 +442,7 @@ mod tests {
             (
                 Put::new("multipart/mixed;boundary=zzqx,1"),
                 "Put::content_type",
-                NOT_A_SIGNED_TYPE,
+                NOT_A_SIGNED_VALUE,
             ),
             (
                 Put::new("text/csv").with_user_metadata([("k", "zzqx,1")]),
@@ -458,7 +452,7 @@ mod tests {
             (
                 Put::new("text/plain; charset=utf-8").with_user_metadata([("k", "zzqx,1")]),
                 "Put::content_type",
-                NOT_A_SIGNED_TYPE,
+                NOT_A_SIGNED_VALUE,
             ),
             (
                 Put::new("text/csv").with_user_metadata([("a", "zzqx,1"), ("A", "v")]),
@@ -482,7 +476,7 @@ mod tests {
             for part in ["zzqx", "charset", "boundary"] {
                 assert!(!printed.contains(part), "{put:?}: {printed}");
             }
-            if [NOT_A_SIGNED_TYPE, NOT_A_SIGNED_VALUE].contains(&reason) {
+            if reason == NOT_A_SIGNED_VALUE {
                 put.headers().expect("an upload carries it");
             }
         }

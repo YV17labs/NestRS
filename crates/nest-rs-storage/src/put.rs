@@ -46,8 +46,29 @@ const NOT_A_SIGNED_VALUE: &str = "holds a value with a space or a comma, which a
 /// What an upload stores beside its bytes, the one value
 /// [`put_bytes`](crate::Storage::put_bytes),
 /// [`put_stream`](crate::Storage::put_stream) and
-/// [`presign_put`](crate::Storage::presign_put) take: a presigned `PUT` binds
-/// each, so the store refuses an upload sending other values.
+/// [`presign_put`](crate::Storage::presign_put) take.
+///
+/// Each call refuses a `Put` with [`StorageError::InvalidArgument`] before
+/// anything reaches a backend, naming the field and never its value, unless:
+///
+/// - the content type and every user metadata value is printable ASCII, not
+///   blank, not padded with spaces, and holds no two spaces in a row: a value
+///   the store holds as written;
+/// - every user metadata name is an HTTP token — one or more ASCII letters,
+///   digits or any of ``!#$%&'*+-.^_`|~`` — stored lowercased;
+/// - no two names differ only by letter case;
+/// - the user metadata stays within 2 KB, each entry counted as its header's
+///   name, `x-amz-meta-` included, plus its value;
+/// - for `presign_put`, no value holds a space or a comma, the content type
+///   included: SigV4's canonical form signs a run of spaces as one and a
+///   header's lines joined by commas, so a URL would not bind such a value as
+///   written. Write `text/plain;charset=utf-8`, not `text/plain; charset=utf-8`.
+///
+/// A presigned `PUT` binds each value it signs, up to Unicode whitespace
+/// padding a store's verifier may fold: RustFS 1.0.5 then keeps the value as an
+/// RFC 2047 encoded-word, which [`head`](crate::Storage::head) returns as is,
+/// so an app comparing what it reads with what it signed sees a mismatch, never
+/// a value of the uploader's choosing.
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct Put {

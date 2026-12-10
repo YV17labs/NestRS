@@ -163,9 +163,9 @@ impl Storage {
         })
     }
 
-    /// A presigned `PUT` the client uploads its bytes with, directly: the URL
-    /// binds what `put` names, so the store refuses an upload sending other
-    /// values for [`PresignedRequest::headers`].
+    /// A presigned `PUT` the client uploads its bytes with, directly, binding
+    /// what `put` names as [`Put`] says; refuses a `put` breaking [`Put`]'s
+    /// rules with [`StorageError::InvalidArgument`].
     ///
     /// `expires` is SigV4's, 1 second to 7 days; a backend that cannot sign —
     /// `memory` — answers [`StorageError::Unsupported`], once `put` and
@@ -188,8 +188,15 @@ impl Storage {
         self.presigned(Method::GET, key, &[], expires).await
     }
 
-    /// An object's size, content type, ETag and last write, `None` if it
-    /// does not exist yet.
+    /// An object's size, content type, ETag, last write and user metadata,
+    /// `None` if it does not exist yet.
+    ///
+    /// A value is returned as the store answers it: an RFC 2047 encoded-word,
+    /// as a store may keep a value outside ASCII (a presigned `PUT`'s uploader
+    /// padding a signed one, [`Put`]), comes back as is, never decoded. Fails
+    /// as [`StorageError::Head`] on an object whose user metadata or
+    /// `Content-Type` holds bytes outside visible ASCII, which this client
+    /// cannot read; a download of it still reads.
     pub async fn head(&self, key: &str) -> Result<Option<ObjectMetadata>> {
         let head = GetOptions::new().with_head(true);
         match self
@@ -326,7 +333,8 @@ impl Storage {
     }
 
     /// Upload bytes (e.g. a media worker writes a WebP variant), stored with
-    /// what `put` names.
+    /// what `put` names; refuses a `put` breaking [`Put`]'s rules with
+    /// [`StorageError::InvalidArgument`].
     pub async fn put_bytes(
         &self,
         key: &str,
@@ -348,7 +356,8 @@ impl Storage {
     }
 
     /// Upload an object from a byte stream, stored with what `put` names,
-    /// without ever holding it whole.
+    /// without ever holding it whole; refuses a `put` breaking [`Put`]'s rules
+    /// with [`StorageError::InvalidArgument`].
     ///
     /// Bytes are buffered into 5 MiB multipart parts, so peak memory is one
     /// part, and the object becomes visible only once every part landed. A
@@ -640,7 +649,9 @@ pub struct ObjectMetadata {
     /// When the object was last written.
     pub last_modified: SystemTime,
     /// The user metadata the object was stored with — S3's `x-amz-meta-*`
-    /// headers — keyed by name without the prefix, lowercased as S3 returns it.
+    /// headers — keyed by name without the prefix, lowercased as S3 returns it;
+    /// each value as the store answers it, an RFC 2047 encoded-word never
+    /// decoded.
     pub user_metadata: BTreeMap<String, String>,
 }
 

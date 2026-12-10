@@ -67,7 +67,7 @@ pub async fn store_upload(
 ) -> Result<PresignedUrlDto, AudioError> {
     let key = Uuid::now_v7().to_string();
     self.storage
-        .put_stream(&key, AUDIO_CONTENT_TYPE, part)
+        .put_stream(&key, &Put::new(AUDIO_CONTENT_TYPE), part)
         .await?;
     // …
 }

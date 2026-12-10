@@ -1,6 +1,6 @@
 ---
 title: Upgrading to the unreleased changes
-description: "The order that moves a project onto the unreleased changes — manifest, GraphQL, errors, drivers, postures, reqwest, caching, data — and what fails if missed."
+description: "The order that moves a project onto the unreleased changes — manifest, GraphQL, errors, drivers, postures, reqwest, caching, data, storage — and what fails if missed."
 ---
 
 import { Steps } from '@astrojs/starlight/components';
@@ -16,7 +16,8 @@ under the `reqwest` feature, a reqwest middleware's own failure says each URL by
 its origin and answers no client its problem. `#[http_code]` takes a final
 status alone, and an HTTP response stating no `Cache-Control` is sent
 `no-store`. A soft delete takes the row as loaded and is the one write that
-stamps it, and a value the database refused is `RepoError::Rejected`.
+stamps it, and a value the database refused is `RepoError::Rejected`. An
+upload takes a `Put`, which a presigned `PUT` signs whole.
 This page is the order to take the changes in; the
 [changelog](https://github.com/YV17labs/NestRS/blob/main/changelog/unreleased.md) says
 why each was made. The release holding them is numbered when it is cut, and
@@ -34,7 +35,9 @@ under the `reqwest` feature reads steps 10 and 11, each of which changes
 behaviour alone. Every app serving HTTP reads step 13, which changes behaviour
 alone; step 12 is a compile error where a route declares an interim status. An
 app on SeaORM takes step 14, mostly compile errors where an entity declares
-`soft_delete`, and reads step 15, which changes behaviour alone.
+`soft_delete`, and reads step 15, which changes behaviour alone. An app on
+storage takes step 16, a compile error wherever it uploads, whose refusals of a
+spaced type change behaviour alone.
 
 <Steps>
 
@@ -255,6 +258,25 @@ app on SeaORM takes step 14, mostly compile errors where an entity declares
     ([Database errors](/database/errors/#when-the-database-refuses)). This step
     changes behaviour alone: every edge still answers it `500`.
 
+16. **Upload with a `Put`.** The three upload calls take one `Put`, what an
+    upload stores beside its bytes
+    ([Uploads and downloads](/storage/transfers/#presigned-uploads)):
+
+    | Before | Now |
+    |---|---|
+    | `presign_put(key, &SignedPut::new(t), expires)` | `presign_put(key, &Put::new(t), expires)` |
+    | `put_bytes(key, bytes, t)` | `put_bytes(key, bytes, &Put::new(t))` |
+    | `put_stream(key, t, stream)` | `put_stream(key, &Put::new(t), stream)` |
+    | `StorageError::Unsignable { argument, reason }` | `StorageError::InvalidArgument { argument, reason }`, answered by all three calls |
+
+    Three refusals change behaviour alone, each answered at the call before
+    anything is sent: `presign_put` refuses a type holding a space or a comma,
+    so `text/plain; charset=utf-8` is written `text/plain;charset=utf-8`; every
+    call refuses a type holding two spaces in a row; and `put_bytes` and
+    `put_stream` refuse a type no header carries — a control character, a byte
+    beyond ASCII, a blank or padded value — which `presign_put` already
+    refused.
+
 </Steps>
 
 ## What fails if you get it wrong
@@ -319,6 +341,13 @@ app on SeaORM takes step 14, mostly compile errors where an entity declares
   on every edge.
 - **A `match` arm on `RepoError::Other` for a `CHECK` or `NOT NULL` failure**
   is no longer reached: the failure is `RepoError::Rejected`.
+- **`SignedPut`** is rustc's `E0432`, **a content type passed where a `Put` is
+  taken** `E0308`, and **`StorageError::Unsignable`** `E0599`.
+- **A presigned upload typed `text/plain; charset=utf-8`**, or any type
+  holding two spaces in a row, answers `StorageError::InvalidArgument`:
+  `` refusing the call: `Put::content_type` holds a space or a comma, which a
+  presigned `PUT` cannot bind… ``, a `500` on every edge that does not catch
+  it.
 
 ## Reference
 

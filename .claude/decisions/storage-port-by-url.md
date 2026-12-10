@@ -170,3 +170,70 @@ policy refuses names it. Kept as a limit; `TODO.md` lists it.
 grants it, and reading the key's own policies, which takes administrative rights
 no application key should hold.
 
+
+## 2026-12-10 — one `Put` for every upload, its user metadata signed
+
+User metadata (S3's `x-amz-meta-<name>`, pull request #31) is a field of the
+value an upload already took, so `SignedPut` became `Put` — `content_type` and
+`user_metadata`, `#[non_exhaustive]` — and `put_bytes`, `put_stream` and
+`presign_put` take it alike. `Put::headers` is the one function refusing it,
+before any backend: a value the store would not hold as written (printable
+ASCII, not blank, not padded, no two spaces in a row), a name no HTTP token
+holds, two names differing by letter case alone, and past 2 KB. `head` reads
+the entries back as `ObjectMetadata::user_metadata`.
+`StorageError::Unsignable` became `InvalidArgument`, an argument refused
+before the store whichever call took it.
+
+- **A presigned `PUT` refuses a value holding a space or a comma**, read off
+  SigV4's canonical form: a value is trimmed, each run of spaces made one, and
+  a header's lines joined by commas. A value holding neither is the only
+  visible-ASCII value signed as itself (`signed_as_itself`); `put_bytes` and
+  `put_stream` send the one line they sign, so they keep a single space and a
+  comma.
+- **The 2 KB counts each header's name, `x-amz-meta-` included**: AWS documents
+  the limit over each key and value, and counting the prefix accepts nothing a
+  server counting it would refuse, on `memory:///` as on `s3://`.
+- **An RFC 2047 encoded-word is returned as the store answers it.** A store
+  keeps a value outside ASCII that way (RustFS 1.0.5 does), and `head` returns
+  what the store holds.
+- **The client drops from an answer the headers it never returns** before
+  object_store reads them, since object_store fails a call on any holding a
+  byte outside visible ASCII (`.claude/upstream/object_store.md`): the four
+  entity headers from every answer, and the type and user metadata from an
+  answer to a `GET`. `head`, which returns those two, fails as
+  `StorageError::Head` naming the header, never its value.
+- **What RustFS does with each sending of one presigned `PUT`** is the table
+  `the_dev_store_answers_each_sending_of_a_presigned_put_as_recorded` holds,
+  compared whole: a changed, missing or second-line signed value is `403
+  SignatureDoesNotMatch`; an unsigned `x-amz-meta-*`, `x-amz-acl` or
+  `x-amz-tagging` is `403 AccessDenied`; a signed value padded with spaces
+  lands as signed; a type padded with a no-break space is `400
+  InvalidArgument`; a user metadata value padded with one lands, kept as an
+  encoded-word; an unsigned entity header outside visible ASCII is `400
+  InvalidArgument`, and one within it is kept.
+
+**Refused:**
+
+- **A `*_with_metadata` beside each upload call.** Three calls would grow a
+  twin per field a `Put` takes next; one value carries every field.
+- **Decoding an encoded-word in `head`.** It would hand back a value outside
+  the ASCII `Put` accepts, a decoder of a 1996 mail standard to own, and a
+  value no longer the one the store holds.
+- **`head` dropping an entry it cannot read**, or failing on an encoded-word: the
+  first swallows what the object holds, the second hands an uploader a way to
+  make an object `head` refuses.
+
+**Limits:**
+
+- **A presigned `PUT` binds each value it signs, up to Unicode whitespace
+  padding a store's verifier may fold**: RustFS 1.0.5 then keeps the value as
+  an RFC 2047 encoded-word, which `head` returns as is, so an app comparing what
+  it reads with what it signed sees a mismatch, never a value of the uploader's
+  choosing (`.claude/upstream/rustfs.md`).
+- **A presigned `PUT` cannot forbid an entity header it did not sign**:
+  `Content-Disposition`, `Cache-Control`, `Content-Encoding` and
+  `Content-Language` are kept and served by a presigned `GET`. Closing it takes
+  a POST policy, as the length does (its `content-length-range`, 2026-10-17
+  above).
+- **Only RustFS is run.** AWS S3 checks every signed header as SigV4 defines;
+  another server is proved with the same table before the binding is relied on.

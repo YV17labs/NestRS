@@ -60,10 +60,12 @@
 //!
 //! - [`Storage::presign_put`] / [`Storage::presign_get`] — short-lived
 //!   [`PresignedRequest`]s handed to a client to upload or download directly;
-//!   a `PUT` binds the content type its [`Put`] names, so the store
-//!   refuses an upload sending another.
-//! - [`Storage::head`] — an object's size, stored content type, ETag and last
-//!   write ([`ObjectMetadata`]), `None` if absent.
+//!   a `PUT` binds the content type and user metadata its [`Put`] names.
+//! - [`Put`] — what an upload stores beside its bytes, its content type and
+//!   user metadata, taken by `put_bytes`, `put_stream` and `presign_put`.
+//! - [`Storage::head`] — an object's size, stored content type, ETag, last
+//!   write and user metadata ([`ObjectMetadata::user_metadata`]), `None` if
+//!   absent.
 //! - [`Storage::get_bytes`] / [`Storage::put_bytes`] — server-side byte
 //!   read/write (e.g. a worker transforming an original).
 //! - [`Storage::get_stream`] / [`Storage::put_stream`] — the same read/write

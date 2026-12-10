@@ -21,7 +21,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use nest_rs::core::injectable;
-use nest_rs::storage::{ObjectMetadata, PresignedRequest, Result, SignedPut, Storage};
+use nest_rs::storage::{ObjectMetadata, PresignedRequest, Put, Result, Storage};
 use uuid::Uuid;
 
 #[injectable]
@@ -37,7 +37,7 @@ impl AudioService {
             .storage
             .presign_put(
                 &key.to_string(),
-                &SignedPut::new("audio/mpeg"),
+                &Put::new("audio/mpeg"),
                 Duration::from_secs(900),
             )
             .await?;
@@ -56,31 +56,94 @@ The `PresignedRequest` is everything the uploader needs: the `url`, its
 `method`, the `headers` to send verbatim, and `expires_at`. Hand the client
 all of it — the URL alone is not enough.
 
-`SignedPut::new(content_type)` folds the type into the signature, so the
-store refuses an upload that sends another `Content-Type`, or none, with a
-`403`: a client can no longer store `text/html` or `image/svg+xml` under a
-key your app later serves. The type is required — accepting any is
-`SignedPut::new("application/octet-stream")`, an opening in sight. A type no
-header carries as sent — a control character, a letter beyond ASCII, a blank
-or padded value — is refused at the call with `StorageError::Unsignable`,
-naming the argument and never the value. `expires` is SigV4's, one second to
+A `Put` is what an upload stores beside its bytes, the one value
+`presign_put`, `put_bytes` and `put_stream` take. `Put::new(content_type)`
+folds the type into the signature, so the store refuses an upload that sends
+another `Content-Type`, or none, with a `403`: a client can no longer store
+`text/html` or `image/svg+xml` under a key your app later serves. The type is
+required — accepting any is `Put::new("application/octet-stream")`, an
+opening in sight. A type the store would not hold as written — a control
+character, a letter beyond ASCII, a blank or padded value, two spaces in a
+row — is refused at the call with `StorageError::InvalidArgument`, naming the
+argument and never the value, by all three calls.
+
+A presigned `PUT` also refuses a type or a user metadata value holding a
+space or a comma. SigV4's canonical form signs a value with each run of spaces
+made one and a header's lines joined by commas, so the URL would bind values
+the app never signed: write `text/plain;charset=utf-8`, not
+`text/plain; charset=utf-8`. `put_bytes` and `put_stream` send the one line
+they sign, and store either as written. `expires` is SigV4's, one second to
 seven days, for `presign_get` too; anything else is refused the same way,
 rather than minting a URL the store would refuse when it is used.
 
-`head` reads back what was stored: `byte_size`, `content_type`, `etag` and
-`last_modified`, or `None` while the client has not uploaded.
+`head` reads back what was stored: `byte_size`, `content_type`, `etag`,
+`last_modified` and `user_metadata`, or `None` while the client has not
+uploaded.
+
+## User metadata
+
+A `Put` carries name/value pairs stored beside the object, S3's
+`x-amz-meta-<name>`: an uploader tags a file — the environment it belongs to,
+the tenant that sent it — without encoding it into the key.
+
+```rust
+let put = Put::new("text/csv").with_user_metadata([("Workspace-Id", "42")]);
+storage.put_bytes(&key, bytes, &put).await?;
+
+let stored = storage.head(&key).await?.expect("just stored");
+assert_eq!(stored.user_metadata["workspace-id"], "42");
+```
+
+Each call refuses user metadata, with `InvalidArgument` and before anything
+reaches the store, unless:
+
+- every name is an HTTP token — ASCII letters, digits and
+  ``!#$%&'*+-.^_`|~`` — and no two differ only by letter case: S3 stores each
+  lowercased;
+- every value is printable ASCII, not blank, not padded, with no two spaces in
+  a row;
+- the whole stays within S3's 2 KB, each entry counted as its header's name,
+  `x-amz-meta-` included, plus its value.
+
+`head` returns each value as the store answers it, an RFC 2047 encoded-word
+(`=?UTF-8?B?…?=`) included, never decoded. An object whose user metadata or
+`Content-Type` another writer set outside visible ASCII fails `head` as
+`StorageError::Head`, naming the header and never its value; `get_bytes`,
+`get_stream`, `list` and `delete` still reach it.
+
+A presigned `PUT` signs each entry beside the type, and `PresignedRequest`'s
+`headers` lists every one: the uploader sends them verbatim. A browser
+uploading cross-origin names them in its preflight, so the bucket's CORS rule
+must list each `x-amz-meta-<name>` the app signs in `AllowedHeaders`, beside
+`Content-Type`, or the browser sends nothing. A presigned `PUT` binds each value it signs, up to Unicode
+whitespace padding a store's verifier may fold: RustFS 1.0.5 then keeps the
+value as an RFC 2047 encoded-word, which `head` returns as is, so an app
+comparing what it reads with what it signed sees a mismatch, never a value of
+the uploader's choosing.
 
 <Aside type="caution">
 A presigned `PUT` does not bound the upload's size. `object_store` refuses
-to sign `Content-Length`, so `SignedPut` has no length to bind: read
+to sign `Content-Length`, so `Put` has no length to bind: read
 `byte_size` back with `head` once the upload lands and delete what exceeds
 your bound. S3 caps a single `PUT` at 5 GiB.
 </Aside>
 
-The suite proves RustFS refuses a type other than the signed one; AWS S3
-checks every signed header, as SigV4 defines. A server speaking the S3 API
-that skipped signed headers would accept any type, so prove another server
-with the same request before relying on the binding.
+<Aside type="caution">
+A presigned `PUT` cannot forbid an entity header it did not sign. Its uploader
+can add `Content-Disposition`, `Cache-Control`, `Content-Encoding` or
+`Content-Language`, which the store keeps and your app's presigned `GET` then
+serves as sent — an `attachment` turned `inline`, a cache lifetime of the
+uploader's choosing. Treat what an upload's `GET` serves as the uploader's.
+</Aside>
+
+The suite proves what RustFS does with each sending of one presigned `PUT`:
+it refuses a type or a user metadata value other than the signed one, one left
+out or sent on a second line (`403 SignatureDoesNotMatch`), and an unsigned
+`x-amz-meta-*`, `x-amz-acl` or `x-amz-tagging` (`403 AccessDenied`); it stores a
+signed value padded with spaces as signed, and keeps an unsigned entity header.
+AWS S3 checks every signed header, as SigV4 defines. A server speaking the S3
+API that skipped signed headers would accept any value, so prove another
+server with the same request before relying on the binding.
 
 ## Server-side read and write
 
@@ -90,7 +153,7 @@ Workers that transform objects read and write bytes directly:
 let original = self.storage.get_bytes(&key).await?;   // -> bytes::Bytes
 let transcoded = transcode(&original)?;
 self.storage
-    .put_bytes(&format!("transcoded/{file}"), transcoded, "audio/mpeg")
+    .put_bytes(&format!("transcoded/{file}"), transcoded, &Put::new("audio/mpeg"))
     .await?;
 ```
 

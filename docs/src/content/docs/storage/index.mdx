@@ -149,20 +149,22 @@ writes objects itself, within a bound: [Uploads and downloads](/storage/transfer
 |---|---|
 | `connect(&config)` | open and prove a store outside the container — a tool, a test |
 | `url() -> &str` | the store's URL, shown without what a URL may carry beside its bucket and prefix |
-| `presign_put(key, &put, expires) -> PresignedRequest` | a signed `PUT` for direct client upload, binding `put`'s content type |
+| `presign_put(key, &put, expires) -> PresignedRequest` | a signed `PUT` for direct client upload, binding `put`'s content type and user metadata |
 | `presign_get(key, expires) -> PresignedRequest` | a signed `GET` for serving private originals |
-| `head(key) -> Option<ObjectMetadata>` | the object's size, content type, ETag and last write; `None` if absent |
+| `head(key) -> Option<ObjectMetadata>` | the object's size, content type, ETag, last write and user metadata; `None` if absent |
 | `get_bytes(key) -> Bytes` | download full bytes (server-side) |
 | `get_stream(key) -> impl Stream<Item = Result<Bytes>>` | download chunk by chunk, never buffering the whole object |
 | `list(prefix) -> impl Stream<Item = Result<ObjectEntry>>` | the keys under a prefix, streamed page by page; `""` lists every key the URL reaches |
-| `put_bytes(key, bytes, content_type)` | upload bytes — takes anything `Into<Bytes>`, so the `Bytes` from `get_bytes` composes without a copy |
-| `put_stream(key, content_type, stream)` | upload from a stream of `std::io::Result<Bytes>` as a multipart upload, one 5 MiB part at a time |
+| `put_bytes(key, bytes, &put)` | upload bytes with `put`'s content type and user metadata — takes anything `Into<Bytes>`, so the `Bytes` from `get_bytes` composes without a copy |
+| `put_stream(key, &put, stream)` | upload from a stream of `std::io::Result<Bytes>` as a multipart upload, one 5 MiB part at a time |
 | `delete(key)` | remove an object; an absent key succeeds, so retention sweeps and failed-upload cleanup are idempotent |
 
 `list` matches on path segments, so `posts/cover` returns `posts/cover/a.png`
 and never `posts/cover-2.png`. `put_stream` aborts its multipart upload on any
 failure — the store's or your stream's — so an interrupted upload leaves no
-billable parts behind.
+billable parts behind. A [`Put`](/storage/transfers/#presigned-uploads) is
+what each upload stores beside its bytes, refused at the call when the store
+would not hold it as written.
 
 `StorageError` says no problem of its own: an infrastructure error does not
 get to pick what a client reads, so wrap it in the feature's own error, which is
@@ -240,15 +242,17 @@ boot says at `warn` once it opens the store, naming the endpoint.
   for a seam that keeps a generic module's providers in the access graph
   ([instances](/fundamentals/instances/)); the default store's spelling
   stays when they arrive.
-- **An upload is bound by its type, not its size.** `object_store` signs no
-  `Content-Length`, so a presigned `PUT` takes any size up to S3's 5 GiB:
-  check `head`'s `byte_size` once it lands.
+- **An upload is bound by its type and user metadata, not its size.**
+  `object_store` signs no `Content-Length`, so a presigned `PUT` takes any size
+  up to S3's 5 GiB: check `head`'s `byte_size` once it lands. Nor does it
+  forbid an entity header it did not sign
+  ([Uploads and downloads](/storage/transfers/#presigned-uploads)).
 - **Redirects are object_store's.** The framework's outbound clients follow no
   redirect; object_store follows S3's, and offers no option to refuse them.
 
 ## Reference
 
-- `crates/nest-rs-storage/` — `Storage`, `SignedPut`, `PresignedRequest`,
+- `crates/nest-rs-storage/` — `Storage`, `Put`, `PresignedRequest`,
   `ObjectMetadata`, `ObjectEntry`, `StorageConfig`, `StorageModule`, and
   `StorageError`; the store's indicator under the `health` feature.
 - [`audio` in the demo](https://github.com/YV17labs/NestRS/tree/main/demo/crates/features/src/audio)

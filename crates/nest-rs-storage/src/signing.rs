@@ -4,8 +4,8 @@
 
 use std::cell::Cell;
 use std::future::Future;
-use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, PoisonError};
 use std::time::{Duration, SystemTime};
 
 use nest_rs_config::{ConfigError, ConfigService, ConfigSource, EnvSource, Namespaced};
@@ -685,6 +685,9 @@ struct Chain {
     /// How long a call waits for its credentials — for a fetch under way, then
     /// for its own — before it is cut.
     within: Duration,
+    /// The credentials last fetched, and the expiry their fetch named: written
+    /// under `kept`, read by a call that needs no fetch without waiting for one.
+    held: std::sync::RwLock<Option<(Arc<AwsCredential>, Option<SystemTime>)>>,
     /// What its fetches left, behind the lock one fetch runs under.
     kept: tokio::sync::Mutex<Kept>,
     /// How many fetches have failed: a call that sees it move while it waits
@@ -695,8 +698,6 @@ struct Chain {
 /// What [`Chain`] keeps of its fetches.
 #[derive(Default)]
 struct Kept {
-    /// The credentials last fetched, and the expiry their fetch named.
-    held: Option<(Arc<AwsCredential>, Option<SystemTime>)>,
     /// How the last fetch to end did, when it failed: `None` once a fetch has
     /// handed credentials, for the calls that waited on it.
     failed: Option<FetchFailed>,
@@ -710,6 +711,7 @@ impl Chain {
             signing,
             inner,
             within,
+            held: std::sync::RwLock::default(),
             kept: tokio::sync::Mutex::default(),
             failures: AtomicU64::new(0),
         })
@@ -722,6 +724,16 @@ impl Chain {
             met,
             cut,
         }
+    }
+
+    /// The credentials held while object_store would hand them without a fetch:
+    /// their expiry named and further than [`REFETCHED_WITHIN`] away.
+    fn fresh(&self) -> Option<(Arc<AwsCredential>, SystemTime)> {
+        let held = self.held.read().unwrap_or_else(PoisonError::into_inner);
+        let (credential, lapses) = held.as_ref()?;
+        let lapses = (*lapses)?;
+        let left = lapses.duration_since(SystemTime::now()).ok()?;
+        (left > REFETCHED_WITHIN).then(|| (Arc::clone(credential), lapses))
     }
 
     /// The credentials of a call that asked when `failures` fetches had failed.
@@ -769,19 +781,32 @@ impl Chain {
                      its own",
                 );
             }
-            kept.held = Some((Arc::clone(&credential), noted.lapses));
+            *self.held.write().unwrap_or_else(PoisonError::into_inner) =
+                Some((Arc::clone(&credential), noted.lapses));
             noted.lapses
         } else {
-            kept.held
+            self.held
+                .read()
+                .unwrap_or_else(PoisonError::into_inner)
                 .as_ref()
                 .filter(|(held, _)| Arc::ptr_eq(held, &credential))
                 .and_then(|(_, lapses)| *lapses)
         };
-        HANDED.try_with(|handed| handed.set(lapses)).ok();
-        ATTEMPT_SIGNED.try_with(|signed| signed.set(true)).ok();
-        Ok(credential)
+        Ok(handed(credential, lapses))
     }
 }
+
+/// `credential`, handed to the unit [`lapsing`] runs with the expiry `lapses`
+/// of the fetch that produced it, and to the attempt [`attempts`] runs.
+fn handed(credential: Arc<AwsCredential>, lapses: Option<SystemTime>) -> Arc<AwsCredential> {
+    HANDED.try_with(|handed| handed.set(lapses)).ok();
+    ATTEMPT_SIGNED.try_with(|signed| signed.set(true)).ok();
+    credential
+}
+
+// object_store's `TokenCache` fetches anew once credentials lapse within this
+// (its `min_ttl`), and hands those it holds before.
+const REFETCHED_WITHIN: Duration = Duration::from_secs(300);
 
 /// `failure` as the error a provider returns.
 fn as_error(failure: FetchFailed) -> object_store::Error {
@@ -804,6 +829,9 @@ impl CredentialProvider for Chain {
     type Credential = AwsCredential;
 
     async fn get_credential(&self) -> object_store::Result<Arc<AwsCredential>> {
+        if let Some((credential, lapses)) = self.fresh() {
+            return Ok(handed(credential, Some(lapses)));
+        }
         self.asked_when(self.failures.load(Ordering::SeqCst)).await
     }
 }
@@ -1572,11 +1600,13 @@ mod tests {
         }
     }
 
-    /// An inner provider handing one credential, noting an exchange or not.
+    /// An inner provider handing one credential, noting an exchange or not,
+    /// and the expiry its document names, if any.
     #[derive(Debug)]
     struct Handing {
         credential: Arc<AwsCredential>,
         noting: bool,
+        lapses: Option<SystemTime>,
     }
 
     #[async_trait::async_trait]
@@ -1586,6 +1616,9 @@ mod tests {
         async fn get_credential(&self) -> object_store::Result<Arc<AwsCredential>> {
             if self.noting {
                 note(Fetched::Answered(http::StatusCode::OK));
+            }
+            if let Some(lapses) = self.lapses {
+                note_lapses(lapses);
             }
             Ok(Arc::clone(&self.credential))
         }
@@ -1798,6 +1831,7 @@ mod tests {
                 Arc::new(Handing {
                     credential: Arc::clone(&credential),
                     noting,
+                    lapses: None,
                 }),
                 Duration::from_secs(1),
             );
@@ -1810,6 +1844,44 @@ mod tests {
                 assert_eq!(line.level, "warn");
                 assert_eq!(line.field("signing").as_deref(), Some("ecs_task"));
             }
+        }
+    }
+
+    #[tokio::test]
+    async fn a_call_on_fresh_credentials_never_waits_for_a_fetch_under_way() {
+        let credential = Arc::new(AwsCredential {
+            key_id: "ASIA".into(),
+            secret_key: "secret".into(),
+            token: Some("token".into()),
+        });
+        for (left, waits) in [
+            (Duration::from_secs(3600), false),
+            (Duration::from_secs(60), true),
+        ] {
+            let lapses = SystemTime::now() + left;
+            let chain = Chain::over(
+                Signing::EcsTask,
+                Arc::new(Handing {
+                    credential: Arc::clone(&credential),
+                    noting: true,
+                    lapses: Some(lapses),
+                }),
+                Duration::from_secs(1),
+            );
+            let (handed, said) = lapsing(chain.get_credential()).await;
+            assert!(Arc::ptr_eq(&handed.expect("fetched"), &credential));
+            assert_eq!(said, Some(lapses));
+            let fetching = chain.kept.lock().await;
+            let asked = futures_util::FutureExt::now_or_never(lapsing(chain.get_credential()));
+            match asked {
+                Some((handed, said)) => {
+                    assert!(!waits, "{left:?}: handed while a fetch may run");
+                    assert!(Arc::ptr_eq(&handed.expect("held"), &credential));
+                    assert_eq!(said, Some(lapses), "paired with its own expiry");
+                }
+                None => assert!(waits, "{left:?}: waited behind a fetch"),
+            }
+            drop(fetching);
         }
     }
 
@@ -1908,6 +1980,7 @@ mod tests {
                     token: None,
                 }),
                 noting: true,
+                lapses: None,
             }),
             Duration::from_secs(1),
         );

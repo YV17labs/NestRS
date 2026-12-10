@@ -1543,6 +1543,19 @@ mod tests {
         }
     }
 
+    /// What S3 answers a `HEAD` or a `GET` of an object of no bytes.
+    fn empty_object() -> HttpResponse {
+        let mut answer = HttpResponse::new(String::new().into());
+        let headers = answer.headers_mut();
+        headers.insert("content-length", http::HeaderValue::from_static("0"));
+        headers.insert("etag", http::HeaderValue::from_static("\"etag\""));
+        headers.insert(
+            "last-modified",
+            http::HeaderValue::from_static("Wed, 21 Oct 2015 07:28:00 GMT"),
+        );
+        answer
+    }
+
     /// An S3 double answering `503` to its first request and `200` to every
     /// later one, so object_store's retry of the first lands.
     #[derive(Debug, Clone, Default)]
@@ -1559,20 +1572,12 @@ mod tests {
     #[async_trait::async_trait]
     impl HttpService for UnavailableOnce {
         async fn call(&self, _request: HttpRequest) -> Exchanged {
-            let mut answer = HttpResponse::new(String::new().into());
             if !self.met.swap(true, Ordering::SeqCst) {
+                let mut answer = HttpResponse::new(String::new().into());
                 *answer.status_mut() = StatusCode::SERVICE_UNAVAILABLE;
                 return Ok(answer);
             }
-            // What a `HEAD` S3 answers for an object of no bytes.
-            let headers = answer.headers_mut();
-            headers.insert("content-length", http::HeaderValue::from_static("0"));
-            headers.insert("etag", http::HeaderValue::from_static("\"etag\""));
-            headers.insert(
-                "last-modified",
-                http::HeaderValue::from_static("Wed, 21 Oct 2015 07:28:00 GMT"),
-            );
-            Ok(answer)
+            Ok(empty_object())
         }
     }
 
@@ -1688,6 +1693,56 @@ mod tests {
         let inside = nest_rs_core::TraceParent::parse(inside).expect("a traceparent");
         assert_eq!(inside.trace_id, unit.trace_id(), "the unit's trace");
         assert_ne!(inside.parent_id, unit.span_id(), "a span of its own");
+    }
+
+    /// An S3 double answering every request as an object of no bytes whose
+    /// header of this name holds `café`, its UTF-8 bytes sent raw.
+    #[derive(Debug, Clone)]
+    struct AnsweringRaw(&'static str);
+
+    impl HttpConnector for AnsweringRaw {
+        fn connect(&self, _options: &ClientOptions) -> object_store::Result<HttpClient> {
+            Ok(HttpClient::new(self.clone()))
+        }
+    }
+
+    #[async_trait::async_trait]
+    impl HttpService for AnsweringRaw {
+        async fn call(&self, _request: HttpRequest) -> Exchanged {
+            let mut answer = empty_object();
+            answer.headers_mut().insert(
+                self.0,
+                http::HeaderValue::from_bytes("caf\u{e9}".as_bytes()).expect("a field value"),
+            );
+            Ok(answer)
+        }
+    }
+
+    #[tokio::test]
+    async fn an_object_answered_with_a_header_this_client_returns_none_of_is_read_whatever_it_holds()
+     {
+        for name in [
+            "cache-control",
+            "content-disposition",
+            "content-encoding",
+            "content-language",
+        ] {
+            let storage = Storage::dialing(
+                s3_at("https://s3.test", Surface::Closed),
+                AnsweringRaw(name),
+            );
+            let head = storage.head("k").await;
+            let Ok(Some(meta)) = head else {
+                panic!("{name}: head is not read: {head:?}");
+            };
+            assert_eq!(meta.byte_size, 0, "{name}");
+            let bytes = storage.get_bytes("k").await;
+            assert!(
+                bytes.as_ref().is_ok_and(Bytes::is_empty),
+                "{name}: {bytes:?}"
+            );
+            assert!(storage.get_stream("k").await.is_ok(), "{name}");
+        }
     }
 
     #[tokio::test]

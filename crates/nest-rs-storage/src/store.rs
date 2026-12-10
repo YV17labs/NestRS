@@ -11,6 +11,7 @@ use std::time::Duration;
 
 use futures_util::StreamExt;
 use http::StatusCode;
+use http::header::{CACHE_CONTROL, CONTENT_DISPOSITION, CONTENT_ENCODING, CONTENT_LANGUAGE};
 use nest_rs_config::{ClientTls, ConfigService, Namespaced, endpoint_shown};
 use nest_rs_core::client_operation::{self, HttpClientRequest};
 use nest_rs_core::{Attempt, Backoff, Proving, Unproved, process_seed, prove};
@@ -528,7 +529,8 @@ fn request_identity(method: &http::Method, uri: &http::Uri) -> u64 {
 
 /// The HTTP connector of every S3 client the store opens: `C`'s, keeping how
 /// each exchange ended for the unit [`witnessed`] runs it in, each carrying the
-/// unit's trace and recorded as the client operation the HTTP conventions name.
+/// unit's trace and recorded as the client operation the HTTP conventions name,
+/// and each answer rid of the headers this client returns none of.
 #[derive(Debug)]
 struct Witnessed<C>(C);
 
@@ -583,7 +585,23 @@ impl HttpService for Witness {
                 .inspect_err(|failed| keep(Exchange::unanswered(failed)))?;
             keep(refusal);
         }
+        drop_unreturned(answered.headers_mut());
         Ok(answered)
+    }
+}
+
+/// Drop from an answer the headers this client returns none of: object_store
+/// fails a read on any holding a byte outside visible ASCII
+/// (`.claude/upstream/object_store.md`), and a presigned `PUT`'s uploader
+/// sets them unsigned.
+fn drop_unreturned(headers: &mut http::HeaderMap) {
+    for name in [
+        CACHE_CONTROL,
+        CONTENT_DISPOSITION,
+        CONTENT_ENCODING,
+        CONTENT_LANGUAGE,
+    ] {
+        headers.remove(name);
     }
 }
 

@@ -35,7 +35,8 @@ pub(crate) const WITHIN: Duration = Duration::from_secs(20);
 pub(crate) enum Relay {
     /// Every byte, both ways, as it comes.
     Through,
-    /// Nothing: every connection is cut and every new one refused — Postgres gone.
+    /// Nothing: every connection is cut once its handshakes are done — Postgres
+    /// gone.
     Severed,
     /// What the pool sends reaches Postgres, which runs it; what Postgres
     /// answers is held until the relay goes through again, in order — a
@@ -73,10 +74,6 @@ impl PostgresDouble {
         let watching = relay.subscribe();
         tokio::spawn(async move {
             while let Ok((client, _)) = listener.accept().await {
-                if *watching.borrow() == Relay::Severed {
-                    drop(client);
-                    continue;
-                }
                 let (acceptor, postgres, watching) =
                     (acceptor.clone(), postgres.clone(), watching.clone());
                 tokio::spawn(async move {

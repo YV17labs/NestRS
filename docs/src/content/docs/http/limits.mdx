@@ -118,16 +118,20 @@ What one connection may do is fixed:
   advertises in `SETTINGS_MAX_CONCURRENT_STREAMS` (RFC 9113 §5.1.2), and a
   client resetting streams faster than they are answered is sent `GOAWAY`
   ([CVE-2023-44487](https://nvd.nist.gov/vuln/detail/CVE-2023-44487));
-- an HTTP/1 request head larger than `64 KiB` is answered
-  `431 Request Header Fields Too Large` (RFC 6585 §5) rather than buffered,
-  and an HTTP/2 header list larger than `16 KiB`, the limit the connection
-  advertises in `SETTINGS_MAX_HEADER_LIST_SIZE` (RFC 9113 §6.5.2), is answered
+- an HTTP/1 request head larger than `64 KiB`, or holding more than `100`
+  fields, is answered `431 Request Header Fields Too Large` (RFC 6585 §5)
+  rather than buffered — on a reused connection, a head arriving whole may
+  reach about twice that, and a target past `65 534` bytes is then answered
+  `414` — and an HTTP/2 header list larger than `16 KiB`, the limit the
+  connection advertises in `SETTINGS_MAX_HEADER_LIST_SIZE` (RFC 9113 §6.5.2), is answered
   `431` on its stream alone, the connection serving on. A request target counts
   in both — the head's first line, or `:path` in the list — so one past them is
   answered `431` too, where RFC 9112 §3 names `414 URI Too Long` for a request
   line: hyper, which reads the head, cannot tell the two apart
   ([hyperium/hyper#3874](https://github.com/hyperium/hyper/issues/3874)). Short
-  of those bounds, a long target reaches the router like any other;
+  of those bounds, a long target reaches the router like any other. hyper
+  writes these refusals before any request exists, so they carry none of the
+  [default headers](/http/cors/#default-security-headers);
 - a client speaking HTTP/2 from its first byte is served in plaintext too, and
   every socket is written without Nagle's delay (`TCP_NODELAY`).
 

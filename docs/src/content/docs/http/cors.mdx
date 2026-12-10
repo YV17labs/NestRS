@@ -137,17 +137,34 @@ to remember them:
   load of a response from this server is blocked. It does not touch CORS
   requests, which is why an API can carry it; set `cross-origin` on a server
   whose images or downloads are meant to be embedded elsewhere.
+- `Cache-Control: no-store` — no browser, proxy or CDN keeps a copy of
+  the response. Without it, a cache may keep a `200`, a `404` or a `301`
+  that states nothing (RFC 9111 §4.2.2), and only a request carrying
+  `Authorization` is shielded from a shared one (§3.5), not one a cookie
+  authenticates. OWASP's REST Security Cheat Sheet asks it on every API
+  response.
 - `Strict-Transport-Security: max-age=31536000; includeSubDomains` —
   emitted **only when TLS is active** (HSTS over plain HTTP is
   meaningless and a footgun on localhost).
 
-Each one is a default: the edge writes it only on a response that sets none, so
-a route's own value wins. A post's cover image meant to be embedded elsewhere
-carries `#[response_header("cross-origin-resource-policy", "cross-origin")]` on
-its route, and every other response keeps the deployment's `same-origin`. The
-same holds for every header below, and for `Server:`. A route that sets a weaker
+Each one is a default: the transport writes it only on a response that sets
+none, so a route's own value wins. A post's cover image meant to be embedded
+elsewhere carries `#[response_header("cross-origin-resource-policy",
+"cross-origin")]` on its route, and every other response keeps the deployment's
+`same-origin`. A route meant to be cached says so the same way:
+`#[response_header("cache-control", "public, max-age=60")]`. Static files, an
+`#[sse]` stream and a GraphQL answer with cache hints keep their own. The same
+holds for every header below, and for `Server:`. A route that sets a weaker
 value than the deployment's keeps it: that line is the opening, in the route
 where a reviewer reads it.
+
+Every answer the transport writes takes them, whatever wrote it: a handler, a
+guard's denial, the edge's own refusals — a body past the cap, a stalled body,
+the request deadline's `503`, a handler that panicked — and the CORS layer's
+refusals and preflights (hyper's own refusals aside, see [Limits](#limits)).
+Every status takes them, a `304 Not Modified` included. A `304` updates the
+copy a cache stored (RFC 9111 §3.2), so state there the `Cache-Control` its
+`200` states (RFC 9110 §15.4.5).
 
 Three more are **settable and off by default**, each because a default would
 be the framework guessing about a document it does not serve:
@@ -184,6 +201,14 @@ HttpModule::for_root(HttpConfig {
     ..Default::default()
 });
 ```
+
+## Limits
+
+- **A request head the server cannot read is answered with no default
+  header.** A head that does not parse (`400`) and one past a
+  [connection's bounds](/http/limits/#connections) (`431`, or `414` for a long
+  target on a reused HTTP/1 connection) are answered by hyper before any
+  request exists, so nothing of this page reaches them.
 
 ## Going further
 

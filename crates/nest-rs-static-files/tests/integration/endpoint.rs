@@ -148,7 +148,18 @@ async fn a_current_copy_is_answered_not_modified() {
         .await;
     by_tag.assert_status(StatusCode::NOT_MODIFIED);
     by_tag.assert_header("etag", &etag);
-    by_tag.assert_header("cache-control", "no-cache");
+    by_tag.assert_header_all("cache-control", ["no-cache"]);
+    for default in [
+        "x-content-type-options",
+        "x-frame-options",
+        "referrer-policy",
+        "cross-origin-opener-policy",
+        "cross-origin-resource-policy",
+    ] {
+        let stated = header(&first, default);
+        assert!(stated.is_some(), "the 200 carries `{default}`");
+        assert_eq!(header(&by_tag, default), stated, "the 304's `{default}`");
+    }
     assert!(text(by_tag).await.is_empty());
 
     app.http()

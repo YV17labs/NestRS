@@ -217,7 +217,7 @@ impl Config for StorageConfig {
             operation_timeout,
             read_timeout,
         };
-        resolved.credentials()?;
+        resolved.signed_with()?;
         if let Backend::S3 { bucket, .. } = &backend {
             resolved.address(bucket)?;
         }
@@ -314,7 +314,7 @@ impl StorageConfig {
             return Ok(backend);
         }
         refuse_tls(&env, self.endpoint.as_deref(), &self.tls)?;
-        self.credentials()?;
+        self.signed_with()?;
         if let Backend::S3 { bucket, .. } = &backend {
             self.address(bucket)?;
         }
@@ -325,12 +325,12 @@ impl StorageConfig {
     /// says: the static pair and its session token, refused naming the first
     /// half blank; or the AWS default chain, refused naming the first static
     /// credential set beside it.
-    pub(crate) fn credentials(&self) -> nest_rs_config::Result<Credentials<'_>> {
+    pub(crate) fn signed_with(&self) -> nest_rs_config::Result<SignedWith<'_>> {
         let (key, secret) = (&self.access_key, &self.secret_key);
         let token = Some(&self.session_token).filter(|token| held(token));
         match self.credentials {
             StorageCredentials::Static if held(key) && held(secret) => {
-                Ok(Credentials::Static { key, secret, token })
+                Ok(SignedWith::Pair { key, secret, token })
             }
             StorageCredentials::Static => Err(ConfigError::unset(
                 Self::NAMESPACE,
@@ -348,7 +348,7 @@ impl StorageConfig {
                     .zip(set)
                     .find(|(_, set)| *set)
                 {
-                    None => Ok(Credentials::Chain),
+                    None => Ok(SignedWith::Chain),
                     Some((field, _)) => Err(ConfigError::parse(
                         field.var(Self::NAMESPACE),
                         beside_chain(
@@ -407,13 +407,15 @@ pub(crate) fn refuse_region(service: &str, why: &str, instead: &str) -> ConfigEr
     )
 }
 
-/// What an `s3://` store's requests are signed with.
+/// What an `s3://` store's requests are signed with, once
+/// [`credentials`](field@StorageConfig::credentials) is read.
 #[derive(Debug, PartialEq, Eq)]
-pub(crate) enum Credentials<'a> {
-    /// None set: the AWS default chain resolves them from the process.
+pub(crate) enum SignedWith<'a> {
+    /// `chain`: what the AWS default chain resolves from the deployment's
+    /// variables, no static credential set.
     Chain,
-    /// The static pair, and its session token if any.
-    Static {
+    /// `static`: the pair, and its session token if any.
+    Pair {
         key: &'a Secret<String>,
         secret: &'a Secret<String>,
         token: Option<&'a Secret<String>>,
@@ -742,7 +744,7 @@ mod tests {
         )
         .expect("chain with no static credential");
         assert_eq!(said.credentials, StorageCredentials::Chain);
-        assert_eq!(said.credentials().expect("chain"), Credentials::Chain);
+        assert_eq!(said.signed_with().expect("chain"), SignedWith::Chain);
         let unsaid = StorageConfig::from_env(&unset(), s3())
             .expect_err("no pair and no chain")
             .to_string();
@@ -754,7 +756,7 @@ mod tests {
             credentials: StorageCredentials::Chain,
             ..s3()
         };
-        assert_eq!(pinned.credentials().expect("chain"), Credentials::Chain);
+        assert_eq!(pinned.signed_with().expect("chain"), SignedWith::Chain);
         assert!(pinned.backend().is_ok());
         assert_eq!(
             StorageConfig::from_env(&unset(), pinned)
@@ -834,8 +836,8 @@ mod tests {
         )
         .expect("a whole pair");
         assert_eq!(
-            read.credentials().expect("a whole pair"),
-            Credentials::Static {
+            read.signed_with().expect("a whole pair"),
+            SignedWith::Pair {
                 key: &"AKIAREAL".into(),
                 secret: &"real-secret".into(),
                 token: None
@@ -854,8 +856,8 @@ mod tests {
         )
         .expect("a token beside a whole pair");
         assert_eq!(
-            temporary.credentials().expect("a whole pair"),
-            Credentials::Static {
+            temporary.signed_with().expect("a whole pair"),
+            SignedWith::Pair {
                 key: &"ASIAREAL".into(),
                 secret: &"real-secret".into(),
                 token: Some(&"session".into())
@@ -877,8 +879,8 @@ mod tests {
         )
         .expect("a whole pair over a whole pin");
         assert_eq!(
-            read.credentials().expect("a whole pair"),
-            Credentials::Static {
+            read.signed_with().expect("a whole pair"),
+            SignedWith::Pair {
                 key: &"AKIAREAL".into(),
                 secret: &"real-secret".into(),
                 token: None
@@ -893,8 +895,8 @@ mod tests {
             ..paired()
         };
         assert_eq!(
-            pinned.credentials().expect("a blank token is unset"),
-            Credentials::Static {
+            pinned.signed_with().expect("a blank token is unset"),
+            SignedWith::Pair {
                 key: &"AKIAPINNED".into(),
                 secret: &"pinned-secret".into(),
                 token: None
@@ -981,7 +983,7 @@ mod tests {
             s3(),
         )
         .expect("three credentials");
-        for printed in [format!("{:?}", config.credentials()), format!("{config:?}")] {
+        for printed in [format!("{:?}", config.signed_with()), format!("{config:?}")] {
             for marked in ["MARKED-KEY", "MARKED-SECRET", "MARKED-TOKEN"] {
                 assert!(!printed.contains(marked), "{printed}");
             }

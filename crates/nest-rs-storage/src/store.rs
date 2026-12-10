@@ -1133,7 +1133,7 @@ mod tests {
                 ..StorageConfig::default()
             })
             .expect("the task's role signs");
-            assert_eq!(store.signing, Some(Signing::EcsTask));
+            assert_eq!(store.signing, Some(Signing::ContainerRelative));
             Ok(())
         });
     }
@@ -1157,6 +1157,18 @@ mod tests {
             ("AWS_ACCESS_KEY_ID", "AKIACHAIN"),
             ("AWS_SECRET_ACCESS_KEY", "chain-secret"),
         ];
+        let web_identity = [
+            ("AWS_WEB_IDENTITY_TOKEN_FILE", "/token"),
+            ("AWS_ROLE_ARN", "arn:aws:iam::1:role/workload"),
+        ];
+        let relative_uri = [("AWS_CONTAINER_CREDENTIALS_RELATIVE_URI", "/v2/credentials")];
+        let full_uri = [
+            (
+                "AWS_CONTAINER_CREDENTIALS_FULL_URI",
+                "http://169.254.170.23/v1/credentials",
+            ),
+            ("AWS_CONTAINER_AUTHORIZATION_TOKEN_FILE", "/token"),
+        ];
         let stat = reaching("https://127.0.0.1:9", "s3://bucket", ClientTls::default());
         figment::Jail::expect_with(|jail| {
             jail.set_env(nest_rs_config::Environment::var_name(), "test");
@@ -1164,6 +1176,9 @@ mod tests {
                 (&stat, &[][..], "info", Some("static")),
                 (&memory, &[][..], "info", None),
                 (&chain, &env_pair[..], "info", Some("env")),
+                (&chain, &web_identity[..], "info", Some("web_identity")),
+                (&chain, &relative_uri[..], "info", Some("container")),
+                (&chain, &full_uri[..], "info", Some("container")),
                 (&chain, &[][..], "warn", Some("instance_metadata")),
             ] {
                 let logs = nest_rs_testing::LogCapture::install();
@@ -1383,7 +1398,7 @@ mod tests {
                     ("AWS_CONTAINER_CREDENTIALS_FULL_URI", full_uri.as_str()),
                     ("AWS_CONTAINER_AUTHORIZATION_TOKEN_FILE", token.path()),
                 ],
-                "eks_pod_identity",
+                "container",
                 "AWS_CONTAINER_CREDENTIALS_FULL_URI and AWS_CONTAINER_AUTHORIZATION_TOKEN_FILE",
             ),
         ] {
@@ -1989,7 +2004,7 @@ mod tests {
         )
         .await
         .expect_err("no credentials, no store");
-        refused_by_the_credential_endpoint(&refused, "eks_pod_identity", &endpoint, &s3);
+        refused_by_the_credential_endpoint(&refused, "container", &endpoint, &s3);
     }
 
     #[tokio::test]
@@ -2255,7 +2270,7 @@ mod tests {
             assert!(s3.requests().is_empty(), "{status}: {:?}", s3.requests());
             let said = nest_rs_core::error_message(&failed);
             assert!(
-                said.contains("signing as eks_pod_identity")
+                said.contains("signing as container")
                     && said.contains(&format!(
                         "answered {}",
                         StatusCode::from_u16(status).expect("a status")

@@ -879,7 +879,7 @@ mod tests {
             let said = nest_rs_core::error_message(error);
             assert!(
                 said.contains(
-                    "signing as eks_pod_identity (AWS_CONTAINER_CREDENTIALS_FULL_URI and \
+                    "signing as container (AWS_CONTAINER_CREDENTIALS_FULL_URI and \
                      AWS_CONTAINER_AUTHORIZATION_TOKEN_FILE): the credential endpoint answered \
                      403 Forbidden"
                 ),

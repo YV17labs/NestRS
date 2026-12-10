@@ -498,7 +498,7 @@ impl std::fmt::Display for FetchFailed {
                 )?;
                 caused(f, cause.as_deref())
             }
-            None if matches!(self.signing, Signing::WebIdentity | Signing::EksPodIdentity) => f
+            None if matches!(self.signing, Signing::WebIdentity | Signing::ContainerFull) => f
                 .write_str(
                     "nothing was asked of the credential endpoint — the token file could not be \
                      read",
@@ -685,7 +685,7 @@ mod tests {
 
     #[test]
     fn a_failed_fetch_says_its_source_and_what_the_endpoint_did() {
-        let eks = "signing as eks_pod_identity (AWS_CONTAINER_CREDENTIALS_FULL_URI and \
+        let eks = "signing as container (AWS_CONTAINER_CREDENTIALS_FULL_URI and \
                    AWS_CONTAINER_AUTHORIZATION_TOKEN_FILE): ";
         let answered = |status: u16| {
             Some(Fetched::Answered(
@@ -697,28 +697,28 @@ mod tests {
         let cut_said = "the fetch did not end within 7.5s, every request and retry included";
         for (signing, met, cut, said, permanent) in [
             (
-                Signing::EksPodIdentity,
+                Signing::ContainerFull,
                 answered(403),
                 None,
                 format!("{eks}the credential endpoint answered 403 Forbidden"),
                 true,
             ),
             (
-                Signing::EksPodIdentity,
+                Signing::ContainerFull,
                 answered(404),
                 None,
                 format!("{eks}the credential endpoint answered 404 Not Found"),
                 true,
             ),
             (
-                Signing::EksPodIdentity,
+                Signing::ContainerFull,
                 answered(400),
                 None,
                 format!("{eks}the credential endpoint answered 400 Bad Request"),
                 true,
             ),
             (
-                Signing::EksPodIdentity,
+                Signing::ContainerFull,
                 answered(200),
                 None,
                 format!(
@@ -727,7 +727,7 @@ mod tests {
                 true,
             ),
             (
-                Signing::EksPodIdentity,
+                Signing::ContainerFull,
                 None,
                 None,
                 format!(
@@ -746,30 +746,30 @@ mod tests {
                 true,
             ),
             (
-                Signing::EcsTask,
+                Signing::ContainerRelative,
                 answered(500),
                 None,
-                "signing as ecs_task (AWS_CONTAINER_CREDENTIALS_RELATIVE_URI): the credential \
+                "signing as container (AWS_CONTAINER_CREDENTIALS_RELATIVE_URI): the credential \
                  endpoint answered 500 Internal Server Error"
                     .to_owned(),
                 false,
             ),
             (
-                Signing::EksPodIdentity,
+                Signing::ContainerFull,
                 answered(503),
                 None,
                 format!("{eks}the credential endpoint answered 503 Service Unavailable"),
                 false,
             ),
             (
-                Signing::EksPodIdentity,
+                Signing::ContainerFull,
                 answered(429),
                 None,
                 format!("{eks}the credential endpoint answered 429 Too Many Requests"),
                 false,
             ),
             (
-                Signing::EksPodIdentity,
+                Signing::ContainerFull,
                 answered(408),
                 None,
                 format!("{eks}the credential endpoint answered 408 Request Timeout"),
@@ -788,7 +788,7 @@ mod tests {
                 false,
             ),
             (
-                Signing::EksPodIdentity,
+                Signing::ContainerFull,
                 Some(Fetched::Unanswered {
                     kind: HttpErrorKind::Connect,
                     cause: None,
@@ -815,7 +815,7 @@ mod tests {
                 true,
             ),
             (
-                Signing::EksPodIdentity,
+                Signing::ContainerFull,
                 Some(Fetched::Unanswered {
                     kind: HttpErrorKind::Connect,
                     cause: Some("connection refused".into()),
@@ -845,7 +845,7 @@ mod tests {
                 false,
             ),
             (
-                Signing::EksPodIdentity,
+                Signing::ContainerFull,
                 Some(Fetched::Unanswered {
                     kind: HttpErrorKind::Connect,
                     cause: Some("Connection refused (os error 111)".into()),
@@ -858,7 +858,7 @@ mod tests {
                 false,
             ),
             (
-                Signing::EksPodIdentity,
+                Signing::ContainerFull,
                 Some(Fetched::Unanswered {
                     kind: HttpErrorKind::Timeout,
                     cause: None,

@@ -19,7 +19,7 @@ use object_store::{ClientOptions, CredentialProvider, RetryConfig, StaticCredent
 
 use crate::StorageCredentials;
 use crate::address::{Address, aws_host};
-use crate::config::{Credentials, StorageConfig, refuse_region};
+use crate::config::{SignedWith, StorageConfig, refuse_region};
 use crate::error::{FetchFailed, Fetched, Result, StorageError};
 use crate::store::{code_among, document_within_bound, sent};
 
@@ -32,23 +32,23 @@ pub(crate) enum Signing {
     Env,
     /// A web identity token exchanged with STS for the role it names.
     WebIdentity,
-    /// The ECS task's role.
-    EcsTask,
-    /// EKS Pod Identity.
-    EksPodIdentity,
+    /// A container's role, at the relative URI ECS serves it on.
+    ContainerRelative,
+    /// A container's role, at a full URI: EKS Pod Identity's, or any other.
+    ContainerFull,
     /// The EC2 instance's role, over IMDSv2.
     InstanceMetadata,
 }
 
 impl Signing {
-    /// The word a line says it in.
+    /// The word a line says it in: the pair's own, or the name AWS's SDKs give
+    /// the chain's provider.
     pub(crate) const fn as_str(self) -> &'static str {
         match self {
             Self::Static => "static",
             Self::Env => "env",
             Self::WebIdentity => "web_identity",
-            Self::EcsTask => "ecs_task",
-            Self::EksPodIdentity => "eks_pod_identity",
+            Self::ContainerRelative | Self::ContainerFull => "container",
             Self::InstanceMetadata => "instance_metadata",
         }
     }
@@ -64,8 +64,8 @@ impl Signing {
             ),
             Self::Env => format!("{ACCESS_KEY_ID} and {SECRET_ACCESS_KEY}"),
             Self::WebIdentity => format!("{WEB_IDENTITY_TOKEN_FILE} and {ROLE_ARN}"),
-            Self::EcsTask => CONTAINER_CREDENTIALS_RELATIVE_URI.to_owned(),
-            Self::EksPodIdentity => {
+            Self::ContainerRelative => CONTAINER_CREDENTIALS_RELATIVE_URI.to_owned(),
+            Self::ContainerFull => {
                 format!("{CONTAINER_CREDENTIALS_FULL_URI} and {CONTAINER_AUTHORIZATION_TOKEN_FILE}")
             }
             Self::InstanceMetadata => "the EC2 instance's role".to_owned(),
@@ -77,8 +77,8 @@ impl Signing {
     pub(crate) const fn dialed_by(self) -> Option<&'static str> {
         match self {
             Self::WebIdentity => Some(ENDPOINT_URL_STS),
-            Self::EksPodIdentity => Some(CONTAINER_CREDENTIALS_FULL_URI),
-            Self::Static | Self::Env | Self::EcsTask | Self::InstanceMetadata => None,
+            Self::ContainerFull => Some(CONTAINER_CREDENTIALS_FULL_URI),
+            Self::Static | Self::Env | Self::ContainerRelative | Self::InstanceMetadata => None,
         }
     }
 
@@ -166,10 +166,10 @@ enum Chained {
         session_name: Option<String>,
         sts_endpoint: Option<String>,
     },
-    EcsTask {
+    ContainerRelative {
         relative_uri: String,
     },
-    EksPodIdentity {
+    ContainerFull {
         full_uri: String,
         token_file: String,
         reach: Reach,
@@ -310,7 +310,7 @@ fn resolve(read: &dyn Fn(&str) -> Option<String>) -> nest_rs_config::Result<Chai
                 ),
             );
         }
-        return Ok(Chained::EcsTask { relative_uri });
+        return Ok(Chained::ContainerRelative { relative_uri });
     }
 
     match (
@@ -330,7 +330,7 @@ fn resolve(read: &dyn Fn(&str) -> Option<String>) -> nest_rs_config::Result<Chai
                         .to_owned(),
                 );
             };
-            return Ok(Chained::EksPodIdentity {
+            return Ok(Chained::ContainerFull {
                 full_uri,
                 token_file,
                 reach,
@@ -425,11 +425,11 @@ pub(crate) fn open<C: HttpConnector>(
     connector: impl FnOnce(Reach) -> C,
     read: &dyn Fn(&str) -> Option<String>,
 ) -> Result<(Signing, AwsCredentialProvider)> {
-    let chained = match config.credentials().map_err(init)? {
-        Credentials::Static { key, secret, token } => {
+    let chained = match config.signed_with().map_err(init)? {
+        SignedWith::Pair { key, secret, token } => {
             return Ok((Signing::Static, fixed(key, secret, token)));
         }
-        Credentials::Chain => resolve(read).map_err(init)?,
+        SignedWith::Chain => resolve(read).map_err(init)?,
     };
     let (signing, reach, settings) = match chained {
         Chained::Env {
@@ -463,20 +463,20 @@ pub(crate) fn open<C: HttpConnector>(
                 .collect(),
             )
         }
-        Chained::EcsTask { relative_uri } => (
-            Signing::EcsTask,
+        Chained::ContainerRelative { relative_uri } => (
+            Signing::ContainerRelative,
             Reach::Direct,
             vec![(
                 AmazonS3ConfigKey::ContainerCredentialsRelativeUri,
                 relative_uri,
             )],
         ),
-        Chained::EksPodIdentity {
+        Chained::ContainerFull {
             full_uri,
             token_file,
             reach,
         } => (
-            Signing::EksPodIdentity,
+            Signing::ContainerFull,
             reach,
             vec![
                 (AmazonS3ConfigKey::ContainerCredentialsFullUri, full_uri),
@@ -1176,8 +1176,11 @@ mod tests {
         for (named, signing) in [
             ([&env[..], &web, &ecs, &eks].concat(), Signing::Env),
             ([&web[..], &ecs, &eks].concat(), Signing::WebIdentity),
-            ([&ecs[..], &eks, &disabled].concat(), Signing::EcsTask),
-            (eks.to_vec(), Signing::EksPodIdentity),
+            (
+                [&ecs[..], &eks, &disabled].concat(),
+                Signing::ContainerRelative,
+            ),
+            (eks.to_vec(), Signing::ContainerFull),
             (Vec::new(), Signing::InstanceMetadata),
         ] {
             let (opened, _) = opened(&vars(&named), Endpoint::answering(200))
@@ -1366,7 +1369,7 @@ mod tests {
             match opened {
                 Ok(signing) => {
                     assert!(accepted, "{uri}");
-                    assert_eq!(signing, Signing::EksPodIdentity);
+                    assert_eq!(signing, Signing::ContainerFull);
                 }
                 Err(refused) => {
                     assert!(!accepted, "{uri}: {refused:?}");
@@ -1403,7 +1406,7 @@ mod tests {
             match opened {
                 Ok((signing, provider)) => {
                     assert!(accepted, "{value}");
-                    assert_eq!(signing, Signing::EcsTask);
+                    assert_eq!(signing, Signing::ContainerRelative);
                     provider.get_credential().await.ok();
                     let heard = endpoint.heard();
                     assert_eq!(heard.len(), 1, "{value}: {heard:?}");
@@ -1678,7 +1681,7 @@ mod tests {
         let within = Duration::from_secs(1);
         let asked = Arc::new(AtomicUsize::new(0));
         let chain = Chain::over(
-            Signing::EcsTask,
+            Signing::ContainerRelative,
             Arc::new(Failing {
                 asked: Arc::clone(&asked),
                 after: None,
@@ -1708,7 +1711,7 @@ mod tests {
         let within = Duration::from_secs(1);
         let asked = Arc::new(AtomicUsize::new(0));
         let chain = Chain::over(
-            Signing::EcsTask,
+            Signing::ContainerRelative,
             Arc::new(Failing {
                 asked: Arc::clone(&asked),
                 after: None,
@@ -1750,7 +1753,7 @@ mod tests {
         ] {
             let asked = Arc::new(AtomicUsize::new(0));
             let chain = Chain::over(
-                Signing::EcsTask,
+                Signing::ContainerRelative,
                 Arc::new(Failing {
                     asked: Arc::clone(&asked),
                     after,
@@ -1784,7 +1787,7 @@ mod tests {
             token: None,
         });
         let chain = Chain::over(
-            Signing::EcsTask,
+            Signing::ContainerRelative,
             Arc::new(Recovering {
                 asked: AtomicUsize::new(0),
                 credential: Arc::clone(&credential),
@@ -1819,7 +1822,7 @@ mod tests {
         for (noting, said) in [(true, 1), (false, 0)] {
             let logs = nest_rs_testing::LogCapture::install();
             let chain = Chain::over(
-                Signing::EcsTask,
+                Signing::ContainerRelative,
                 Arc::new(Handing {
                     credential: Arc::clone(&credential),
                     noting,
@@ -1834,7 +1837,7 @@ mod tests {
             assert_eq!(lines.len(), said, "{noting}");
             for line in lines {
                 assert_eq!(line.level, "warn");
-                assert_eq!(line.field("signing").as_deref(), Some("ecs_task"));
+                assert_eq!(line.field("signing").as_deref(), Some("container"));
             }
         }
     }
@@ -1852,7 +1855,7 @@ mod tests {
         ] {
             let lapses = SystemTime::now() + left;
             let chain = Chain::over(
-                Signing::EcsTask,
+                Signing::ContainerRelative,
                 Arc::new(Handing {
                     credential: Arc::clone(&credential),
                     noting: true,
@@ -1925,11 +1928,8 @@ mod tests {
             (Signing::Static, None),
             (Signing::Env, None),
             (Signing::WebIdentity, Some(ENDPOINT_URL_STS)),
-            (Signing::EcsTask, None),
-            (
-                Signing::EksPodIdentity,
-                Some(CONTAINER_CREDENTIALS_FULL_URI),
-            ),
+            (Signing::ContainerRelative, None),
+            (Signing::ContainerFull, Some(CONTAINER_CREDENTIALS_FULL_URI)),
             (Signing::InstanceMetadata, None),
         ] {
             assert_eq!(signing.dialed_by(), dialed_by, "{signing:?}");
@@ -1964,7 +1964,7 @@ mod tests {
     #[tokio::test]
     async fn an_attempt_is_signed_once_its_credentials_are_handed() {
         let chain = Chain::over(
-            Signing::EcsTask,
+            Signing::ContainerRelative,
             Arc::new(Handing {
                 credential: Arc::new(AwsCredential {
                     key_id: "ASIA".into(),

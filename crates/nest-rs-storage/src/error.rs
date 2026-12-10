@@ -77,11 +77,13 @@ pub enum StorageError {
         /// The backend that cannot (`"memory"`).
         backend: &'static str,
     },
-    /// A presign's argument holds what no signature binds: refused before
-    /// anything is signed, naming the argument and never its value.
-    #[error("refusing to presign a URL: `{argument}` {reason}")]
+    /// A presign's or an upload's argument holds what no signature binds:
+    /// refused before anything is signed or sent, naming the argument and never
+    /// its value.
+    #[error("refusing the call: `{argument}` {reason}")]
     Unsignable {
-        /// The argument refused (`"SignedPut::content_type"`, `"expires"`).
+        /// The argument refused (`"SignedPut::content_type"`, `"expires"`,
+        /// `"content_type"`).
         argument: &'static str,
         /// What a signature takes in its place.
         reason: &'static str,

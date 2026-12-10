@@ -131,11 +131,7 @@ impl Storage {
         }
         let mut options = SignedUrlOptions::new();
         for &(ref name, argument, value) in headers {
-            let value = header_value(value).ok_or(StorageError::Unsignable {
-                argument,
-                reason: "is not a header value: printable ASCII, neither blank nor padded",
-            })?;
-            options = options.with_signed_header(name.clone(), value);
+            options = options.with_signed_header(name.clone(), carried(argument, value)?);
         }
         let expires = Duration::from_secs(lifetime);
         // SigV4 dates a signature to its second (`X-Amz-Date`): the second read
@@ -328,10 +324,8 @@ impl Storage {
         bytes: impl Into<Bytes> + Send,
         content_type: &str,
     ) -> Result<()> {
-        let mut attributes = Attributes::new();
-        attributes.insert(Attribute::ContentType, content_type.to_string().into());
         let opts = PutOptions {
-            attributes,
+            attributes: upload_attributes(content_type)?,
             ..Default::default()
         };
         self.answered(
@@ -358,10 +352,8 @@ impl Storage {
     {
         use futures_util::StreamExt;
 
-        let mut attributes = Attributes::new();
-        attributes.insert(Attribute::ContentType, content_type.to_string().into());
         let opts = PutMultipartOptions {
-            attributes,
+            attributes: upload_attributes(content_type)?,
             ..Default::default()
         };
         let mut upload = UploadGuard::new(
@@ -594,6 +586,25 @@ fn header_value(value: &str) -> Option<HeaderValue> {
         return None;
     }
     HeaderValue::from_str(value).ok()
+}
+
+/// `value` as the header `argument` sets, or its refusal naming the argument
+/// and never the value.
+fn carried(argument: &'static str, value: &str) -> Result<HeaderValue> {
+    header_value(value).ok_or(StorageError::Unsignable {
+        argument,
+        reason: "is not a header value: printable ASCII, neither blank nor padded",
+    })
+}
+
+/// An upload's attributes, typed `content_type`: refused before any backend
+/// when no header carries it, for object_store panics on such a type when it
+/// signs the request (`.claude/upstream/object_store.md`).
+fn upload_attributes(content_type: &str) -> Result<Attributes> {
+    carried("content_type", content_type)?;
+    let mut attributes = Attributes::new();
+    attributes.insert(Attribute::ContentType, content_type.to_string().into());
+    Ok(attributes)
 }
 
 /// `at`, down to the start of its second.
@@ -1677,6 +1688,61 @@ mod tests {
         let inside = nest_rs_core::TraceParent::parse(inside).expect("a traceparent");
         assert_eq!(inside.trace_id, unit.trace_id(), "the unit's trace");
         assert_ne!(inside.parent_id, unit.span_id(), "a span of its own");
+    }
+
+    #[tokio::test]
+    async fn an_upload_whose_type_no_header_carries_is_refused_before_either_store() {
+        let heard = Heard::default();
+        let s3 = Storage::dialing(s3_at("https://s3.test", Surface::Closed), heard.clone());
+        nest_rs_testing::load_project_env();
+        let memory = Storage::connect(&StorageConfig {
+            url: "memory:///".into(),
+            ..StorageConfig::default()
+        })
+        .await
+        .expect("memory opens in a test profile");
+
+        for content_type in [
+            "text/html\r\nx-injected: yes",
+            "",
+            " audio/mpeg",
+            "audio/mpég",
+            "audio/\u{7f}mpeg",
+        ] {
+            for storage in [&s3, &memory] {
+                for refused in [
+                    storage.put_bytes("k", "body", content_type).await,
+                    storage
+                        .put_stream("k", content_type, futures_util::stream::empty())
+                        .await,
+                ] {
+                    let refused = refused.expect_err("no header carries the type");
+                    assert!(
+                        matches!(
+                            refused,
+                            StorageError::Unsignable {
+                                argument: "content_type",
+                                ..
+                            }
+                        ),
+                        "{content_type:?}: {refused:?}"
+                    );
+                    let printed = nest_rs_testing::printed(&refused);
+                    assert!(!printed.contains("presign"), "{printed}");
+                    for part in ["x-injected", "mpeg"] {
+                        assert!(
+                            !content_type.contains(part) || !printed.contains(part),
+                            "{content_type:?}: the value is described, never quoted: {printed}"
+                        );
+                    }
+                }
+            }
+        }
+        assert!(
+            heard.0.lock().expect("the heard").is_empty(),
+            "nothing reached S3"
+        );
+        assert_eq!(memory.head("k").await.expect("memory answers"), None);
     }
 
     /// An S3 double refusing every connection once it has held its thread for

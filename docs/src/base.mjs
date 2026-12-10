@@ -220,6 +220,15 @@ export function straysOf(base, page, written) {
   return strays;
 }
 
+/** Each fault `check` finds in each page, `[file, content]`, as `<file>: <fault>`. */
+export const faultsIn = (pages, check) => pages.flatMap(([file, content]) => check(content).map((fault) => `${file}: ${fault}`));
+
+/** Stops a build on every section `[faults, sentence]` holding a fault: its count and its sentence, then each fault on a line. */
+export function stopOn(...sections) {
+  const lines = sections.flatMap(([faults, sentence]) => (faults.length > 0 ? [`${faults.length} ${sentence}`, ...faults] : []));
+  if (lines.length > 0) throw new Error(lines.join('\n'));
+}
+
 /** Astro integration: the build stops on a page holding a URL that names no file it serves under `base`. */
 export function linksUnderBase(base) {
   return {
@@ -228,12 +237,10 @@ export function linksUnderBase(base) {
       'astro:build:done': ({ dir }) => {
         const root = fileURLToPath(dir);
         const written = writtenIn(root);
-        const strays = pagesIn(root).flatMap(([file, html]) => straysOf(base, html, written).map((stray) => `${file}: ${stray}`));
-        if (strays.length > 0) {
-          throw new Error(
-            `${strays.length} URL(s) name no file this build serves under \`${base}\`. One written under the base is dead, carries the base twice, or holds in its path an escape that names no file. An escaped \`/\`, \`\\\` or NUL (\`%2F\`, \`%5C\`, \`%00\`) names none, so a \`/\` is written as itself. A malformed escape names none either, a \`%\` that two hex digits do not follow or escapes whose bytes are not UTF-8, so a \`%\` meant literally is written \`%25\`. One written without it was left as written: \`rehypeBase\` (docs/src/base.mjs) puts under the base a Markdown link or image, a URL attribute of an element in an \`.mdx\` page, a hero action, \`prev\` and \`next\`, and its doc comment lists what it does not read. Write the URL as a Markdown link or image, or as HTML in an \`.mdx\` page. Whatever else writes one (a component or the config for a URL of its own, a JSX expression, another frontmatter field) passes it through \`withBase\` (same file), once: a URL attribute a component receives as a string is already under the base.\n${strays.join('\n')}`,
-          );
-        }
+        stopOn([
+          faultsIn(pagesIn(root), (html) => straysOf(base, html, written)),
+          `URL(s) name no file this build serves under \`${base}\`. One written under the base is dead, carries the base twice, or holds in its path an escape that names no file. An escaped \`/\`, \`\\\` or NUL (\`%2F\`, \`%5C\`, \`%00\`) names none, so a \`/\` is written as itself. A malformed escape names none either, a \`%\` that two hex digits do not follow or escapes whose bytes are not UTF-8, so a \`%\` meant literally is written \`%25\`. One written without it was left as written: \`rehypeBase\` (docs/src/base.mjs) puts under the base a Markdown link or image, a URL attribute of an element in an \`.mdx\` page, a hero action, \`prev\` and \`next\`, and its doc comment lists what it does not read. Write the URL as a Markdown link or image, or as HTML in an \`.mdx\` page. Whatever else writes one (a component or the config for a URL of its own, a JSX expression, another frontmatter field) passes it through \`withBase\` (same file), once: a URL attribute a component receives as a string is already under the base.`,
+        ]);
       },
     },
   };

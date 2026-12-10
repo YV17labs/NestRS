@@ -6,7 +6,7 @@
 import { existsSync, lstatSync, readdirSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { ORIGIN, elementsOf, moveUrls, pagesIn, urlsOf } from './base.mjs';
+import { ORIGIN, elementsOf, faultsIn, moveUrls, pagesIn, stopOn, urlsOf } from './base.mjs';
 
 /** The repository's home, no view. */
 export const REPOSITORY = 'https://github.com/YV17labs/NestRS';
@@ -49,28 +49,38 @@ export function atRef(ref, url) {
 }
 
 /**
- * A URL a browser resolves (WHATWG URL, against an https origin) to a file or a folder of the repository, as
- * `{ view, refPath, hash }`: the view (`raw` on the raw host), what follows it, `<ref>/<path>`, and the fragment with
- * its `#`; `undefined` for any other
- * URL and a non-string. The host is read as the URL parser gives it (its case, a userinfo and a port aside), the owner
- * and the name ASCII case aside as GitHub matches them, the view as written. Not read: another host
- * (`github.com.`, `gist.github.com`), another view (`edit`, the config's), an escape in the owner, the name or the view.
+ * A URL of the repository as the URL parser reads it (WHATWG URL, against `base`): its host, the segments after the
+ * owner and the name, and its fragment with its `#`; `undefined` for any other and for a scheme but `http:` and
+ * `https:`. The owner and the name are read ASCII case aside, as GitHub matches them, an escape in either naming
+ * neither.
  */
-function linkOf(url) {
-  if (typeof url !== 'string') return undefined;
+function partsOf(url, base) {
   let parsed;
   try {
-    parsed = new URL(url, ORIGIN);
+    parsed = new URL(url, base);
   } catch {
     return undefined;
   }
   if (!['http:', 'https:'].includes(parsed.protocol)) return undefined;
   const [owner = '', name = '', ...rest] = parsed.pathname.slice(1).split('/');
   if (owner.toLowerCase() !== OWNER || name.toLowerCase() !== NAME) return undefined;
-  const { hash } = parsed;
-  if (parsed.hostname === RAW_HOST) return { view: 'raw', refPath: rest.join('/'), hash };
+  return { hostname: parsed.hostname, rest, hash: parsed.hash };
+}
+
+/**
+ * A URL a browser resolves (against an https origin) to a file or a folder of the repository (`partsOf`), as
+ * `{ view, refPath, hash }`: the view (`raw` on the raw host), what follows it, `<ref>/<path>`, and the fragment;
+ * `undefined` for any other URL and a non-string. The host is read as the URL parser gives it (its case, a userinfo
+ * and a port aside), the view as written. Not read: another host (`github.com.`, `gist.github.com`), another view
+ * (`edit`, the config's), an escape in the view.
+ */
+function linkOf(url) {
+  const parts = typeof url === 'string' ? partsOf(url, ORIGIN) : undefined;
+  if (parts === undefined) return undefined;
+  const { hostname, rest, hash } = parts;
+  if (hostname === RAW_HOST) return { view: 'raw', refPath: rest.join('/'), hash };
   const [view, ...refPath] = rest;
-  if (!HOSTS.includes(parsed.hostname) || !Object.hasOwn(VIEWS, view)) return undefined;
+  if (!HOSTS.includes(hostname) || !Object.hasOwn(VIEWS, view)) return undefined;
   return { view, refPath: refPath.join('/'), hash };
 }
 
@@ -94,9 +104,6 @@ function showMoved(node, url, moved) {
   if (others.length === 0 && text?.type === 'text' && text.value === url) text.value = moved;
 }
 
-/** The faults a check found, each on a line after its sentence; empty when none. */
-const report = (faults, sentence) => (faults.length > 0 ? [`${faults.length} ${sentence}`, ...faults] : []);
-
 /**
  * rehype: a link a page writes into the repository at `HEAD` (`atRef`) goes to `ref` where it is the whole value of a
  * listed attribute (base.mjs `URL_ATTRIBUTES`), on a hast element or an MDX JSX element, by the walk `rehypeBase` takes
@@ -115,39 +122,35 @@ export function rehypeRepository(ref) {
       const link = linkOf(url);
       if (link === undefined) return url;
       const moved = atRef(ref, url);
-      if (moved === url && !fixed(link.refPath)) refused.push(JSON.stringify(url));
-      if (moved !== url && LINE.test(link.hash)) anchored.push(JSON.stringify(url));
-      if (moved !== url) showMoved(node, url, moved);
+      if (moved === url) {
+        if (!fixed(link.refPath)) refused.push(JSON.stringify(url));
+        return url;
+      }
+      if (LINE.test(link.hash)) anchored.push(JSON.stringify(url));
+      showMoved(node, url, moved);
       return moved;
     });
-    const faults = [
-      ...report(
+    stopOn(
+      [
         refused,
         `link(s) name a file or a folder of the repository at a ref of their own. A page of a line shows that line's code: write \`${REPOSITORY}/tree/HEAD/<path>\` for a folder and \`${REPOSITORY}/blob/HEAD/<path>\` for a file, in that spelling, and the site puts its line's branch where \`HEAD\` stands (\`rehypeRepository\`, docs/src/repository.mjs).`,
-      ),
-      ...report(
+      ],
+      [
         anchored,
         "link(s) at `HEAD` name a line of a file (`#L…`), which the next commit moves. A page links the file: name what it points at in the text, or link the line at a commit's full SHA, which never moves (`rehypeRepository`, docs/src/repository.mjs).",
-      ),
-    ];
-    if (faults.length > 0) throw new Error(faults.join('\n'));
+      ],
+    );
   };
 }
 
 /** Whether a word of a command is the repository's URL, as `git clone` takes it: on its host, ASCII case aside, a `.git` or a `/` after it. */
 function isRepository(word) {
-  let parsed;
-  try {
-    parsed = new URL(word);
-  } catch {
-    return false;
-  }
-  const path = parsed.pathname.replace(/\/$/, '').replace(/\.git$/, '').toLowerCase();
-  return ['http:', 'https:'].includes(parsed.protocol) && HOSTS.includes(parsed.hostname) && path === `/${OWNER}/${NAME}`;
+  const parts = partsOf(word.replace(/(\.git)?\/?$/, ''));
+  return parts !== undefined && HOSTS.includes(parts.hostname) && parts.rest.length === 0;
 }
 
-/** A `git clone` command: the words after `clone` run to the end of its line or to the shell's next command. */
-const CLONE = /\bgit\s+clone(?=\s)([^\n&|;]*)/g;
+/** A `git clone` command, then its words: they run to the end of its line or to the shell's next command. */
+const CLONE = /(\bgit\s+clone)(?=\s)([^\n&|;]*)/g;
 
 /** A word naming the branch `git clone` checks out: `--branch`, `--branch=<name>`, `-b`, `-b<name>`. */
 const BRANCH = /^(--branch(=|$)|-b)/;
@@ -162,39 +165,44 @@ export function remarkClone(ref) {
     const refused = [];
     const visit = (node) => {
       if (node.type === 'code') {
-        node.value = node.value.replace(CLONE, (command, words) => {
-          const word = words.trim().split(/\s+/);
-          if (!word.some(isRepository)) return command;
-          if (word.some((w) => BRANCH.test(w))) {
+        node.value = node.value.replace(CLONE, (command, clone, rest) => {
+          const words = rest.trim().split(/\s+/);
+          if (!words.some(isRepository)) return command;
+          if (words.some((word) => BRANCH.test(word))) {
             refused.push(JSON.stringify(command.trim()));
             return command;
           }
-          return `${command.slice(0, command.length - words.length)} --branch ${ref}${words}`;
+          return `${clone} --branch ${ref}${rest}`;
         });
       }
       for (const child of node.children ?? []) visit(child);
     };
     visit(tree);
-    const faults = report(
+    stopOn([
       refused,
       `clone(s) of the repository name a branch of their own. A page of a line clones that line's branch: write \`git clone ${REPOSITORY}\`, and the site puts \`--branch\` and its line's branch after \`clone\` (\`remarkClone\`, docs/src/repository.mjs).`,
-    );
-    if (faults.length > 0) throw new Error(faults.join('\n'));
+    ]);
   };
 }
 
 /** Whether `<ref>/<path>` (`refPathOf`) is at `ref`: that ref, then nothing or a `/`. */
 const at = (ref, path) => path === ref || path.startsWith(`${ref}/`);
 
-/** The URLs a built page holds naming a file or a folder of the repository (`linkOf`) for which `faulty(link)` holds, each `name="url"`, the URL escaped as JSON. */
-const linksOf = (page, faulty) =>
+/** The URLs a built page holds that name a file or a folder of the repository, each `{ link, fault }`: what `linkOf` reads, and `name="url"`, the URL escaped as JSON. */
+const repositoryLinksOf = (page) =>
   elementsOf(page)
     .flatMap(urlsOf)
-    .filter(([, url]) => {
-      const link = linkOf(url);
-      return link !== undefined && faulty(link);
-    })
-    .map(([name, url]) => `${name}=${JSON.stringify(url)}`);
+    .map(([name, url]) => ({ link: linkOf(url), fault: `${name}=${JSON.stringify(url)}` }))
+    .filter(({ link }) => link !== undefined);
+
+/** The faults among `links` (`repositoryLinksOf`) whose link `faulty` holds of. */
+const faultsAmong = (links, faulty) => links.filter(({ link }) => faulty(link)).map(({ fault }) => fault);
+
+/** Whether a link is at another ref than `ref`, and no commit's full SHA. */
+const otherRef = (ref) => ({ refPath }) => !at(ref, refPath) && !fixed(refPath);
+
+/** Whether a link names a line of a file (`#L…`) at `ref`. */
+const lineAnchor = (ref) => ({ refPath, hash }) => at(ref, refPath) && LINE.test(hash);
 
 /**
  * The URLs a built page holds that name a file or a folder of the repository (`refPathOf`) at another ref than `ref`
@@ -203,12 +211,12 @@ const linksOf = (page, faulty) =>
  * a component's output, a JSX expression, a frontmatter link) and a link left at `HEAD`.
  */
 export function otherRefsOf(ref, page) {
-  return linksOf(page, ({ refPath }) => !at(ref, refPath) && !fixed(refPath));
+  return faultsAmong(repositoryLinksOf(page), otherRef(ref));
 }
 
 /** The URLs a built page holds that name a line of a file (`#L…`) at `ref`, a branch the next commit moves, read as `otherRefsOf` reads them. */
 export function lineAnchorsOf(ref, page) {
-  return linksOf(page, ({ refPath, hash }) => at(ref, refPath) && LINE.test(hash));
+  return faultsAmong(repositoryLinksOf(page), lineAnchor(ref));
 }
 
 /**
@@ -217,7 +225,7 @@ export function lineAnchorsOf(ref, page) {
  * case. Each segment is percent-decoded and read in its folder's listing, so `..`, `.` and a decoded `/` name nothing.
  */
 function kindOf(checkout, path) {
-  let at = checkout;
+  let folder = checkout;
   for (const segment of path.split('/').filter(Boolean)) {
     let name;
     try {
@@ -225,58 +233,61 @@ function kindOf(checkout, path) {
     } catch {
       return undefined;
     }
-    if (!lstatSync(at).isDirectory() || !readdirSync(at).includes(name)) return undefined;
-    at = join(at, name);
+    if (!lstatSync(folder).isDirectory() || !readdirSync(folder).includes(name)) return undefined;
+    folder = join(folder, name);
   }
-  return lstatSync(at).isDirectory() ? 'folder' : 'file';
+  return lstatSync(folder).isDirectory() ? 'folder' : 'file';
 }
+
+/** Whether a link at `ref` names a path `checkout` does not hold as its view shows one (`VIEWS`, `kindOf`). */
+const absentPath = (checkout, ref) => ({ view, refPath }) => {
+  if (!at(ref, refPath)) return false;
+  const kind = kindOf(checkout, refPath.slice(ref.length));
+  return kind === undefined || (VIEWS[view] !== undefined && kind !== VIEWS[view]);
+};
 
 /**
  * The URLs a built page holds that name, at `ref`, a path `checkout` does not hold as their view shows one (`VIEWS`),
  * read as `otherRefsOf` reads them. A link at a commit's SHA is not read: the checkout holds its line's branch alone.
  */
 export function absentPathsOf(checkout, ref, page) {
-  return linksOf(page, ({ view, refPath }) => {
-    if (!at(ref, refPath)) return false;
-    const kind = kindOf(checkout, refPath.slice(ref.length));
-    return kind === undefined || (VIEWS[view] !== undefined && kind !== VIEWS[view]);
-  });
+  return faultsAmong(repositoryLinksOf(page), absentPath(checkout, ref));
 }
 
 /** The git checkout holding `dir`: the nearest folder, `dir` included, holding a `.git` (a folder, or a worktree's file). */
 export function checkoutOf(dir) {
-  for (let at = dir; ; at = dirname(at)) {
-    if (existsSync(join(at, '.git'))) return at;
-    if (dirname(at) === at) throw new Error(`no git checkout holds \`${dir}\`: the site checks each link into the repository against the checkout it is built in`);
+  for (let folder = dir; ; folder = dirname(folder)) {
+    if (existsSync(join(folder, '.git'))) return folder;
+    if (dirname(folder) === folder) throw new Error(`no git checkout holds \`${dir}\`: the site checks each link into the repository against the checkout it is built in`);
   }
 }
 
 /**
  * Astro integration: the build stops on a page holding a URL into the repository at another ref than `ref`
  * (`otherRefsOf`), naming a line at it (`lineAnchorsOf`), or naming a path `checkout` does not hold (`absentPathsOf`).
+ * Each page is parsed once, for the three.
  */
 export function linksAtRef(ref, checkout) {
   return {
     name: 'nestrs-links-at-ref',
     hooks: {
       'astro:build:done': ({ dir }) => {
-        const pages = pagesIn(fileURLToPath(dir));
-        const faultsOf = (check) => pages.flatMap(([file, html]) => check(html).map((fault) => `${file}: ${fault}`));
-        const faults = [
-          ...report(
-            faultsOf((html) => otherRefsOf(ref, html)),
+        const pages = pagesIn(fileURLToPath(dir)).map(([file, html]) => [file, repositoryLinksOf(html)]);
+        const faultsOf = (faulty) => faultsIn(pages, (links) => faultsAmong(links, faulty));
+        stopOn(
+          [
+            faultsOf(otherRef(ref)),
             `URL(s) name a file or a folder of the repository at another ref than \`${ref}\`, its line's branch, \`main\` for a build of one tree alone. \`rehypeRepository\` (docs/src/repository.mjs) puts there a link a page writes at \`HEAD\`, as a Markdown link or as HTML in an \`.mdx\` page. Whatever else writes one (a component, the config, a JSX expression, a frontmatter field) passes it, written at \`HEAD\`, through \`atRef\` (same file) with \`refOf(LINES)\` (docs/src/lines.mjs), once. The HTML of a \`.md\` page is not moved: write a Markdown link, or the page as \`.mdx\`.`,
-          ),
-          ...report(
-            faultsOf((html) => lineAnchorsOf(ref, html)),
+          ],
+          [
+            faultsOf(lineAnchor(ref)),
             `URL(s) name a line of a file (\`#L…\`) at \`${ref}\`, which the next commit moves. A page links the file, or the line at a commit's full SHA (\`rehypeRepository\`, docs/src/repository.mjs).`,
-          ),
-          ...report(
-            faultsOf((html) => absentPathsOf(checkout, ref, html)),
+          ],
+          [
+            faultsOf(absentPath(checkout, ref)),
             `URL(s) name a path at \`${ref}\` that this checkout does not hold as its view shows one: \`tree\` a folder, \`blob\`, \`raw\` and \`blame\` a file, \`commits\` either, each in its case. Link the path as the line's branch holds it (\`absentPathsOf\`, docs/src/repository.mjs).`,
-          ),
-        ];
-        if (faults.length > 0) throw new Error(faults.join('\n'));
+          ],
+        );
       },
     },
   };

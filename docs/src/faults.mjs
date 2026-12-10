@@ -2,7 +2,7 @@
 // Apart from `lines.mjs`, which `run.mjs` loads before `npm ci` (.github/workflows/docs.yml): reading a page takes
 // the HTML parser `base.mjs` imports.
 import { fileURLToPath } from 'node:url';
-import { attributeOf, elementsOf, pagesIn, refreshes, wordsOf } from './base.mjs';
+import { attributeOf, elementsOf, faultsIn, pagesIn, refreshes, stopOn, wordsOf } from './base.mjs';
 
 const SELECT = 'nestrs-line-select';
 // The group Starlight's `Header.astro` hides below 50rem, which the select must stay out of.
@@ -37,12 +37,7 @@ export function lineOnEveryPage(lines) {
     hooks: {
       'astro:build:done': ({ dir }) => {
         if (!lines) return;
-        const faults = pagesIn(fileURLToPath(dir)).flatMap(([file, html]) => faultsOf(lines, html).map((fault) => `${file}: ${fault}`));
-        if (faults.length > 0) {
-          throw new Error(
-            `${faults.length} fault(s) in how the pages of line \`${lines.line}\` carry it (docs/src/faults.mjs, \`faultsOf\`):\n${faults.join('\n')}`,
-          );
-        }
+        stopOn([faultsIn(pagesIn(fileURLToPath(dir)), (html) => faultsOf(lines, html)), `fault(s) in how the pages of line \`${lines.line}\` carry it (docs/src/faults.mjs, \`faultsOf\`):`]);
       },
     },
   };

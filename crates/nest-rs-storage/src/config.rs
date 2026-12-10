@@ -64,8 +64,10 @@ pub struct StorageConfig {
     /// most S3-compatible servers require; `false` ⇒ virtual-hosted-style
     /// (`bucket.endpoint/key`), AWS's.
     pub force_path_style: bool,
-    /// S3 only: what requests are signed with — the static pair by default,
-    /// what the AWS default chain resolves where it says [`Chain`](StorageCredentials::Chain).
+    /// S3 only: what requests are signed with, read from
+    /// `<PREFIX>_STORAGE__CREDENTIALS` — `static`, the default, for the pair
+    /// below, or `chain` for what the AWS default chain resolves
+    /// ([`StorageCredentials`]).
     pub credentials: StorageCredentials,
     /// S3 only: the access key id requests are signed with, set with
     /// [`secret_key`](Self::secret_key).

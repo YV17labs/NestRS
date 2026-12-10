@@ -107,9 +107,14 @@ page of its listing under the URL's prefix, within `OPERATION_TIMEOUT_SECS`:
   or a `400` — fails it at once, naming the status and the variables that shape
   the request: `REGION`, `ENDPOINT`, `FORCE_PATH_STYLE`;
 - a store that rejects the key — a `401`, or S3's `InvalidAccessKeyId`,
-  `SignatureDoesNotMatch` or `InvalidSecurity` — fails it at once, naming
-  `ACCESS_KEY` and `SECRET_KEY`, and the AWS default chain when it signed, since
-  every call would fail the same way;
+  `SignatureDoesNotMatch`, `InvalidSecurity`, or for a session token
+  `ExpiredToken`, `InvalidToken` or `TokenRefreshRequired` — fails it at once,
+  naming what signed: `ACCESS_KEY` and `SECRET_KEY`, or the variables of the
+  chain's source, since every call would fail the same way;
+- credentials the chain could not fetch fail it as
+  `StorageError::Credentials`, the store never asked: at once when every
+  attempt would meet the same refusal, within the budget otherwise
+  ([When a fetch fails](#when-a-fetch-fails));
 - any other `403` boots on with one `warn` on `nest_rs::storage` naming the
   credential variables. It is most often a policy without `s3:ListBucket` on the
   prefix: a least-privilege policy is no reason to stop an app, and granting it
@@ -132,7 +137,8 @@ ours runs against them.
 `StorageModule` attaches the store's indicator, so an app importing
 `HealthModule` gates `/health/ready` and `/health/startup` on one attempt of
 that proof, under the key `storage`, with no import of its own:
-what the boot refuses reads `down`, a key the store rejects included; what it
+what the boot refuses reads `down`, a key the store rejects and a credential
+fetch that fails included; what it
 boots on reads `up` — a policy refusing the listing included, with the boot's
 `warn` filed by the probe that first meets the refusal, never by every probe —
 and what it would retry reads `down` until the store answers again. One listing request per
@@ -196,8 +202,8 @@ StorageModule::for_root(StorageConfig {
 }),
 ```
 
-`Default` is the one base, the bare import's and a pin's — no store, no static
-credential, and plain HTTP a
+`Default` is the one base, the bare import's and a pin's — no store, the static
+pair with no credential in it, and plain HTTP a
 [`Surface`](/configuration/surfaces/) left to the profile.
 A declared development or test profile allows plain HTTP and names nothing more:
 the store, its endpoint and its pair are the deployment's, or the profile's
@@ -211,41 +217,74 @@ of reaching a default.
 | `TLS_CA_CERT` | unset | S3 only: the authorities the endpoint's certificate must chain to, replacing the system's (`TLS_CA_CERT_FILE` for a path), read at the start: a renewed file takes effect at the next one |
 | `TLS_CERT` / `TLS_KEY` | unset | refused: `object_store` presents no client certificate, so setting one fails the boot |
 | `REGION` | `us-east-1` | S3 only: the region requests are signed for |
-| `ACCESS_KEY` / `SECRET_KEY` | unset ⇒ the AWS default chain | S3 only: static credentials, set together or not at all — see [Credentials](#credentials) |
-| `SESSION_TOKEN` | unset | S3 only: the session token of temporary static credentials, beside `ACCESS_KEY` and `SECRET_KEY` alone |
+| `CREDENTIALS` | `static` | S3 only: what signs — `static`, the pair below, or `chain`, the AWS default chain: see [Credentials](#credentials) |
+| `ACCESS_KEY` / `SECRET_KEY` | **none** | S3 only, under `static`: the pair, both required — unset, the boot fails naming `ACCESS_KEY`; refused under `chain` |
+| `SESSION_TOKEN` | unset | S3 only, under `static`: the session token of temporary credentials, beside the pair alone; refused under `chain` |
 | `FORCE_PATH_STYLE` | `true` | S3 only: `true` ⇒ `endpoint/bucket/key`; `false` ⇒ virtual-hosted |
 | `ALLOW_HTTP` | `Surface::ByProfile`: open in dev/test, **closed otherwise** | S3 only: reach the endpoint over plain `http://` — see the caution below |
 | `OPERATION_TIMEOUT_SECS` | `15` | the most a call, and the boot's proof, wait for the store, retries included |
 | `READ_TIMEOUT_SECS` | `30` | the most a download waits for its next bytes while it is read |
 
-So an `s3://` store on AWS sets `URL` alone when its workload has a role, and
-`ACCESS_KEY` and `SECRET_KEY` beside it otherwise; a server speaking S3's API
-sets `ENDPOINT` and its pair too; `memory:///` sets `URL` alone.
+So an `s3://` store sets `URL` and what signs — `ACCESS_KEY` and `SECRET_KEY`,
+or `CREDENTIALS=chain` for a workload with an AWS role — and `ENDPOINT` unless
+it is AWS; `memory:///` sets `URL` alone.
 
 ### Credentials
 
-An `s3://` store signs with `ACCESS_KEY` and `SECRET_KEY` when they are set,
-with `SESSION_TOKEN` beside them for temporary credentials. With neither set it
-signs with what the AWS default chain resolves from the process, in this order:
+`CREDENTIALS` says what signs an `s3://` store's requests, and the deployment
+says it: no credential is ever a default.
 
-1. `AWS_ACCESS_KEY_ID` and `AWS_SECRET_ACCESS_KEY`, with `AWS_SESSION_TOKEN`;
-2. a web identity — `AWS_WEB_IDENTITY_TOKEN_FILE` with `AWS_ROLE_ARN`, which
-   EKS sets for a service account's role (IRSA);
-3. the ECS task's role — `AWS_CONTAINER_CREDENTIALS_RELATIVE_URI`;
-4. EKS Pod Identity — `AWS_CONTAINER_CREDENTIALS_FULL_URI` with
-   `AWS_CONTAINER_AUTHORIZATION_TOKEN_FILE`;
-5. the EC2 instance's role, through its metadata service.
+- **`static`**, the default, signs with `ACCESS_KEY` and `SECRET_KEY`, with
+  `SESSION_TOKEN` beside them for temporary credentials. An unset pair fails
+  the boot naming `ACCESS_KEY`, so a secret that was not mounted never signs as
+  something else; half a pair, or a token beside none, fails it naming what is
+  missing.
+- **`chain`** signs with what the AWS default chain resolves, and with no
+  static credential: `ACCESS_KEY`, `SECRET_KEY` or `SESSION_TOKEN` set beside
+  it fails the boot naming it. A workload with a role on ECS, EKS or EC2 sets
+  `<PREFIX>_STORAGE__CREDENTIALS=chain` and no key.
 
-So an app on ECS, EKS or EC2 sets no key and signs as its role, the boot's
-proof of the bucket included. Of the `AWS_*` variables, the chain reads only
-those naming credentials — never `AWS_ENDPOINT`, `AWS_REGION` or
-`AWS_ALLOW_INVALID_CERTIFICATES`, which `<PREFIX>_STORAGE__*` decides — and
-reads them from the process, as AWS's tools do, never from `.env`. Credentials
-it fetches are renewed before they expire.
+The chain takes the first source the deployment's own variables name — the
+process's, never a `.env` file's — in the order of AWS's SDKs, and a source
+named by half is refused naming the variable missing, never completed by the
+next:
 
-Half a pair, or `SESSION_TOKEN` beside none, fails the boot naming the half
-that is missing, rather than signing with the chain: one key set means the
-deployment meant static credentials.
+| Source | `signing` | Variables |
+|---|---|---|
+| a pair | `env` | `AWS_ACCESS_KEY_ID` and `AWS_SECRET_ACCESS_KEY`, with `AWS_SESSION_TOKEN` |
+| a web identity (EKS's IRSA) | `web_identity` | `AWS_WEB_IDENTITY_TOKEN_FILE` and `AWS_ROLE_ARN`, with `AWS_ROLE_SESSION_NAME`; the token is exchanged at `AWS_ENDPOINT_URL_STS`, `https://` alone, or at `https://sts.<REGION>.amazonaws.com`, whose host `REGION` must leave whole |
+| a container's role | `container` | `AWS_CONTAINER_CREDENTIALS_RELATIVE_URI`, a path on ECS's `169.254.170.2`; or `AWS_CONTAINER_CREDENTIALS_FULL_URI` with `AWS_CONTAINER_AUTHORIZATION_TOKEN_FILE` (EKS Pod Identity among them), `https://`, or `http://` to loopback, `169.254.170.2`, `169.254.170.23` or `[fd00:ec2::23]` |
+| the EC2 instance's role | `instance_metadata` | none: IMDSv2 alone, never v1, at `169.254.169.254`, or `[fd00:ec2::254]` where `AWS_EC2_METADATA_SERVICE_ENDPOINT_MODE` is `IPv6` (`IPv4` or `IPv6`, anything else refused); `AWS_EC2_METADATA_DISABLED=true` fails the boot instead |
+
+Of the `AWS_*` variables, the chain reads those and no other — never
+`AWS_METADATA_ENDPOINT`, `AWS_IMDSV1_FALLBACK`, `AWS_REGION` or
+`AWS_ALLOW_INVALID_CERTIFICATES`, which would move a credential request or the
+store past `<PREFIX>_STORAGE__*`. A fetch in plaintext dials its link-local or
+loopback address straight, through no proxy the process names and following no
+redirect, within a second to connect; one over `https://` is verified as the
+store is, against the system's authorities or `TLS_CA_CERT`'s, which replace
+them — a bundle there holds the authority of each endpoint.
+
+The store's opening line on `nest_rs::storage` names what signs in its
+`signing` field: `static`, or the chain source's word above. It says it at
+`warn` for `instance_metadata`, a role any process on the instance holds.
+Fetched credentials are fetched again five minutes before they lapse, and a
+URL presigned with them answers an `expires_at` no later than their own expiry,
+since the URL stops working with them; credentials naming no expiry, or one
+that does not read, are said at `warn` and leave `expires_at` the URL's own.
+
+#### When a fetch fails
+
+A fetch that obtains no credentials is `StorageError::Credentials`, naming the
+source and what its endpoint did, never its address or its document; the store
+is never asked. At boot it fails at once when every attempt would meet it — a
+`4xx` or a redirect, an answer that does not read as credentials, a
+certificate the client does not trust, a token file that cannot be read — and
+is retried within `OPERATION_TIMEOUT_SECS` when it may clear: no
+answer, a `5xx`, a `408`, a `429`, or STS's `Throttling`, `ThrottlingException`
+and `IDPCommunicationError`, each attempt a `warn`, then said as
+`Credentials` once the budget is spent. A call meeting one fails with it, and a
+call waiting on a fetch under way shares its outcome rather than asking again.
 
 <Aside type="caution">
 `ALLOW_HTTP` closed — `false`, or unset outside a declared development or test
@@ -261,11 +300,13 @@ boot says at `warn` once it opens the store, naming the endpoint.
 
 - **Two backends.** `s3` and `memory` open in this release; `file`, `gs` and
   `az` are refused until someone needs them.
-- **The default chain is object_store's.** It reads no shared profile
-  (`~/.aws/credentials`, `AWS_PROFILE`) and no SSO session, which the AWS SDK's
-  chain does: a laptop signing as a profile sets `ACCESS_KEY` and
-  `SECRET_KEY`, or exports `AWS_*` from it. A URL presigned with a role's
-  credentials stops working once they expire, whatever its own expiry.
+- **The chain reads no shared profile.** `~/.aws/credentials`, `AWS_PROFILE`,
+  an SSO session and a `credential_process`, which the AWS SDK's chain reads,
+  are not: a laptop signing as a profile exports its `AWS_*` pair under
+  `CREDENTIALS=chain`, or sets `ACCESS_KEY` and `SECRET_KEY`.
+- **The chain is proved against doubles.** STS, the container endpoints and
+  the instance metadata service are stood in for in process; no test of ours
+  reaches AWS's own.
 - **One store per app.** Named stores, `Storage<I>` beside the default, wait
   for a seam that keeps a generic module's providers in the access graph
   ([instances](/fundamentals/instances/)); the default store's spelling

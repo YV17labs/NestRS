@@ -28,7 +28,7 @@ compile error only where a route read through one of the types it names, and
 steps 7 and 8 change behaviour alone, so no compiler sends you back to them; an
 app on Redis reads step 9 too, and one calling through reqwest-middleware
 under the `reqwest` feature reads steps 10 and 11, each of which changes
-behaviour alone.
+behaviour alone; an app on an `s3://` store reads step 12.
 
 <Steps>
 
@@ -212,6 +212,21 @@ behaviour alone.
     reqwest-middleware's behind `#[error(transparent)]` hides it from every
     reader and still answers that problem: hold it as the `#[source]`.
 
+12. **Say what signs your store.** An `s3://` store signs as
+    `<PREFIX>_STORAGE__CREDENTIALS` says, `static` unless set: `ACCESS_KEY`
+    and `SECRET_KEY` as before, an unset pair still failing the boot. A
+    workload holding an AWS role — on ECS, EKS or EC2 — can drop its pair: set
+    `<PREFIX>_STORAGE__CREDENTIALS=chain` and remove `ACCESS_KEY`, `SECRET_KEY`
+    and `SESSION_TOKEN`, each of which fails the boot beside it
+    ([Credentials](/storage/#credentials)). This step changes behaviour alone,
+    and only where a deployment sets a variable the store now reads:
+    `<PREFIX>_STORAGE__CREDENTIALS` or `<PREFIX>_STORAGE__SESSION_TOKEN` beside
+    `memory:///` fails the boot naming it, as every S3 setting there does;
+    under `chain`, the chain's `AWS_*` variables are read from the deployment —
+    `AWS_ACCESS_KEY_ID` and its pair, a web identity's, a container's,
+    `AWS_EC2_METADATA_DISABLED` and `AWS_EC2_METADATA_SERVICE_ENDPOINT_MODE` —
+    each failing the boot naming it where it cannot be used.
+
 </Steps>
 
 ## What fails if you get it wrong
@@ -257,6 +272,18 @@ behaviour alone.
   is not reached under that feature, the request answering as if it were absent,
   and **`Failure::find`** of such a type reads `None`, but for the `Problem` of
   a policy's refusal, the one link read there.
+
+- **`<PREFIX>_STORAGE__CREDENTIALS=chain` beside `ACCESS_KEY`, `SECRET_KEY`
+  or `SESSION_TOKEN`**, set in the deployment or pinned in code, refuses the
+  boot naming the first one set; **`static` with no pair** refuses it naming
+  `ACCESS_KEY`, as the published release did.
+- **`CREDENTIALS` or `SESSION_TOKEN` beside `memory:///`** refuses the boot
+  naming the variable.
+- **A source of the chain named by half** — a web identity's token file with no
+  role, a container's full URI with no token file — refuses the boot naming the
+  variable missing; so does `AWS_EC2_METADATA_DISABLED=true` with no other
+  source named, and an `AWS_EC2_METADATA_SERVICE_ENDPOINT_MODE` other than
+  `IPv4` or `IPv6`.
 
 ## Reference
 

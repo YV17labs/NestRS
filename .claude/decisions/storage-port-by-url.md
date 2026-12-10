@@ -33,9 +33,10 @@ handshake refuses at once, the rest is retried within the operation budget.
   parsers build the client from the URL and string options, past the explicit
   setters, `ClientTls` and the namespace's refusals. The URL is parsed here and
   the client built with explicit setters; `clippy.toml` disallows all three.
-  The AWS default chain, used when the namespace sets no pair, takes from the
-  process the `AWS_*` variables naming credentials alone (`store.rs`,
-  `chain_settings`), never `from_env`'s whole set.
+  The AWS default chain, which `<PREFIX>_STORAGE__CREDENTIALS=chain` names and
+  nothing else, reads the variables naming one of its sources alone, from the
+  deployment (`signing.rs`, `READ`), never `from_env`'s whole set
+  (`storage-credentials-chain-explicit.md`).
 - **Classifying the probe by object_store's error variant.** A listing's 404
   arrives as `Error::Generic`, never `NotFound`; reading the status off the
   error's sentence would parse a dependency's wording.

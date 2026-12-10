@@ -574,20 +574,40 @@ prints in a project on an earlier line, the one it is written for. A new
 project's `AGENTS.md` sends a coding agent there.
 ([Docs](https://nestrs.dev/main/cli/diagnostics/#docs))
 
-#### Storage signs as the workload's AWS role when no key is set
+#### Storage signs as the workload's AWS role where `CREDENTIALS` says `chain`
 
-An `s3://` store whose `<PREFIX>_STORAGE__ACCESS_KEY` and `SECRET_KEY` are both
-unset signs with what the AWS default chain resolves from the process — the
-`AWS_ACCESS_KEY_ID` pair, a web identity (EKS's IRSA), the ECS task's role, EKS
-Pod Identity, then the EC2 instance's role — the boot's proof of the bucket
-included, so an app on ECS, EKS or EC2 needs no static key. Of the `AWS_*`
-variables it reads only those naming credentials. `SESSION_TOKEN`
-(`StorageConfig::session_token`) carries the token of temporary static
-credentials beside the pair. Half a pair, or a token beside none, still fails
-the boot, naming the missing half; a store rejecting what the chain resolved
-fails it naming the chain. **Breaking:** an unset pair no longer fails the boot,
-and a `StorageConfig` written without `..Default::default()` names
-`session_token`. ([Credentials](https://nestrs.dev/main/storage/#credentials))
+`<PREFIX>_STORAGE__CREDENTIALS` (`StorageConfig::credentials`, a
+`#[non_exhaustive]` `StorageCredentials`) says what signs an `s3://` store, and
+no credential is ever chosen for the deployment. `static`, the default, signs
+with `ACCESS_KEY` and `SECRET_KEY` as before: an unset pair still fails the boot
+naming `ACCESS_KEY`, so a secret that was not mounted never signs as a role.
+`chain` signs with what the AWS default chain resolves from the deployment's own
+variables, never a `.env` file's — the `AWS_ACCESS_KEY_ID` pair, a web identity
+(EKS's IRSA), a container's role (ECS, EKS Pod Identity), or the EC2 instance's
+over IMDSv2 alone, said at `warn` — the boot's proof of the bucket included, so
+an app on ECS, EKS or EC2 sets no key. `SESSION_TOKEN`
+(`StorageConfig::session_token`) carries a temporary pair's token. A fetch that
+obtains no credentials is `StorageError::Credentials`, refused at once when
+every attempt would meet it and retried within the budget otherwise; S3's
+`ExpiredToken`, `InvalidToken` and `TokenRefreshRequired` refuse a boot as a
+rejected key does; the opening line names what signs in `signing`; and a URL
+presigned with fetched credentials answers an `expires_at` no later than theirs.
+
+Newly read, and refused where nothing would read them:
+`<PREFIX>_STORAGE__CREDENTIALS` and `<PREFIX>_STORAGE__SESSION_TOKEN` fail the
+boot beside `memory:///`, the token beside a pair pinned in code or beside
+`chain`, and a static credential, the deployment's or pinned, beside `chain`.
+Under `chain` alone the store reads `AWS_ACCESS_KEY_ID`,
+`AWS_SECRET_ACCESS_KEY`, `AWS_SESSION_TOKEN`, `AWS_WEB_IDENTITY_TOKEN_FILE`,
+`AWS_ROLE_ARN`, `AWS_ROLE_SESSION_NAME`, `AWS_ENDPOINT_URL_STS`,
+`AWS_CONTAINER_CREDENTIALS_RELATIVE_URI`, `AWS_CONTAINER_CREDENTIALS_FULL_URI`,
+`AWS_CONTAINER_AUTHORIZATION_TOKEN_FILE`, `AWS_EC2_METADATA_DISABLED` and
+`AWS_EC2_METADATA_SERVICE_ENDPOINT_MODE`, each refused naming it when it cannot
+be used; a `static` store reads none of them.
+([Credentials](https://nestrs.dev/main/storage/#credentials))
+
+Thanks to HatemSaadallah, whose pull request (#35) brought the AWS default
+chain to the store.
 
 ### Changed
 

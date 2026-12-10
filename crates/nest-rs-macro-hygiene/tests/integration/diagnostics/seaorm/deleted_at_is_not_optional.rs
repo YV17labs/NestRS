@@ -2,17 +2,24 @@
 //! non-`Option` one would make "deleted" unrepresentable and the emitted
 //! `SoftDeletable` impl a lie.
 
-use nest_rs::seaorm::expose;
-use sea_orm::entity::prelude::*;
+mod thing {
+    use nest_rs::seaorm::expose;
+    use sea_orm::entity::prelude::*;
 
-#[expose(name = "Thing", service = ThingsService, soft_delete)]
-#[derive(Clone, Debug, PartialEq, DeriveEntityModel)]
-#[sea_orm(table_name = "things")]
-pub struct Model {
-    #[sea_orm(primary_key, auto_increment = false)]
-    #[expose]
-    pub id: Uuid,
-    pub deleted_at: DateTimeWithTimeZone,
+    #[expose(name = "Thing", soft_delete)]
+    #[derive(Clone, Debug, PartialEq, DeriveEntityModel)]
+    #[sea_orm(table_name = "things")]
+    pub struct Model {
+        #[sea_orm(primary_key)]
+        #[expose]
+        pub id: i32,
+        pub deleted_at: DateTimeWithTimeZone,
+    }
+
+    #[derive(Copy, Clone, Debug, EnumIter, DeriveRelation)]
+    pub enum Relation {}
+
+    impl ActiveModelBehavior for ActiveModel {}
 }
 
 fn main() {}

@@ -48,6 +48,20 @@ pub trait SoftDeletable: EntityTrait + SoftDeleteDeclared {
 /// hand.
 pub trait SoftDeleteDeclared {}
 
+/// The type a `soft_delete` entity declares `deleted_at` as: the one holding
+/// [`now`](crate::now) or no stamp, so the stamp `Repo` sets by its column fits.
+/// Named by the decorator's expansion, and implemented for that type alone.
+#[diagnostic::on_unimplemented(
+    message = "`soft_delete` stamps `deleted_at` with a `DateTimeWithTimeZone` on a delete and leaves it null on a live row: `{Self}` is not `Option<DateTimeWithTimeZone>`",
+    label = "declare this column `Option<DateTimeWithTimeZone>`"
+)]
+pub trait SoftDeleteStamp {
+    /// What the expansion names, so a column of another type does not compile.
+    const DECLARED: () = ();
+}
+
+impl SoftDeleteStamp for Option<sea_orm::prelude::DateTimeWithTimeZone> {}
+
 /// `deleted_at IS NULL` for a [`SoftDeletable`] entity, table-qualified: the
 /// condition every [`Repo`](crate::Repo) read of it already carries, for a
 /// query built on [`Repo::with_tombstones`](crate::Repo::with_tombstones) or

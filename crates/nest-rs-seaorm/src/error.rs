@@ -345,6 +345,12 @@ pub enum RepoError {
     /// Inside a transaction nothing it wrote stands, so another attempt may
     /// succeed.
     QueryCanceled(Diagnostics),
+    /// The server refused a value: a data exception (SQLSTATE class `22`: a cast,
+    /// an overflow, a division by zero, on a read or a write), a `NOT NULL`
+    /// (`23502`) or a `CHECK` (`23514`). The rest of class `23` but the unique and
+    /// foreign keys, which another row's presence decides, stays
+    /// [`Other`](Self::Other). A `500`.
+    Rejected(Diagnostics),
     /// Any other failure — a refusal no variant names, a connection lost, a
     /// value that would not bind — said by its kind: a `500`.
     #[non_exhaustive]
@@ -385,7 +391,8 @@ impl fmt::Display for RepoError {
             Self::UniqueViolation(diagnostics)
             | Self::ForeignKeyViolation(diagnostics)
             | Self::SerializationFailure(diagnostics)
-            | Self::QueryCanceled(diagnostics) => fmt::Display::fmt(diagnostics, f),
+            | Self::QueryCanceled(diagnostics)
+            | Self::Rejected(diagnostics) => fmt::Display::fmt(diagnostics, f),
             Self::Other { __said } => f.write_str(__said),
         }
     }
@@ -406,6 +413,7 @@ impl fmt::Debug for RepoError {
             Self::ForeignKeyViolation(diagnostics) => ("ForeignKeyViolation", diagnostics),
             Self::SerializationFailure(diagnostics) => ("SerializationFailure", diagnostics),
             Self::QueryCanceled(diagnostics) => ("QueryCanceled", diagnostics),
+            Self::Rejected(diagnostics) => ("Rejected", diagnostics),
         };
         f.debug_tuple(variant).field(diagnostics).finish()
     }
@@ -444,6 +452,8 @@ impl From<DbErr> for RepoError {
                     Self::SerializationFailure(diagnostics)
                 }
                 CANCELLED => Self::QueryCanceled(diagnostics),
+                NOT_NULL_VIOLATION | CHECK_VIOLATION => Self::Rejected(diagnostics),
+                state if state.starts_with(DATA_EXCEPTION) => Self::Rejected(diagnostics),
                 _ => Self::other(said_db(&err)),
             },
         }
@@ -570,6 +580,15 @@ fn refused_columns(err: &DbErr) -> Option<&str> {
 /// SQLSTATE `query_canceled`: a statement Postgres cancelled, at its
 /// `statement_timeout` or by an operator.
 pub(crate) const CANCELLED: &str = "57014";
+
+/// SQLSTATE `not_null_violation`.
+pub(crate) const NOT_NULL_VIOLATION: &str = "23502";
+
+/// SQLSTATE `check_violation`.
+pub(crate) const CHECK_VIOLATION: &str = "23514";
+
+/// SQLSTATE class `22`, `data_exception`.
+const DATA_EXCEPTION: &str = "22";
 
 /// SQLSTATE `serialization_failure`.
 pub(crate) const SERIALIZATION_FAILURE: &str = "40001";
@@ -1721,6 +1740,16 @@ pub(crate) mod tests {
         })
     }
 
+    /// A `CHECK` refusing a row, as Postgres reports one: its message quoting the row.
+    fn broken_check() -> DbErr {
+        refused(ServerRefusal {
+            code: "23514",
+            constraint: Some("orders_amount_check"),
+            table: Some("orders"),
+            message: "new row for relation \"orders\" violates check constraint: (amount)=(secret-123)",
+        })
+    }
+
     /// Postgres cancelling a statement past its `statement_timeout`.
     pub(crate) fn cancelled_statement() -> DbErr {
         refused(ServerRefusal {
@@ -1845,12 +1874,15 @@ pub(crate) mod tests {
             classed(DbErr::Custom("boom".into())),
             "Other(\"Custom Error: boom\")"
         );
-        assert_eq!(
-            classed(bad_uuid()),
-            "Other(\"Execution Error: database error 22P02\")"
-        );
+        assert!(classed(bad_uuid()).starts_with("Rejected(Diagnostics { sqlstate: \"22P02\""));
         for (code, class) in [
             ("23503", "ForeignKeyViolation"),
+            ("23502", "Rejected"),
+            ("23514", "Rejected"),
+            ("22003", "Rejected"),
+            ("23P01", "Other"),
+            ("23001", "Other"),
+            ("23000", "Other"),
             ("40001", "SerializationFailure"),
             ("40P01", "SerializationFailure"),
             ("57014", "QueryCanceled"),
@@ -1933,6 +1965,36 @@ pub(crate) mod tests {
             ServiceError::from(bad_uuid()),
             ServiceError::Db(_)
         ));
+    }
+
+    /// A value the server refused blames no one by its type: opaque on every edge,
+    /// and retried by a queue, until its service names the constraint.
+    #[test]
+    fn a_value_the_server_refused_is_the_servers_until_its_service_names_the_constraint() {
+        use nest_rs_core::ToProblem;
+
+        for refusal in [broken_check(), bad_uuid()] {
+            let error = ServiceError::from(refusal);
+            assert!(
+                matches!(&error, ServiceError::Db(RepoError::Rejected(_))),
+                "{error:?}"
+            );
+            assert_eq!(
+                error.to_problem(),
+                None,
+                "opaque on every edge, and retried by a queue: {error:?}"
+            );
+        }
+        let named = match RepoError::from(broken_check()) {
+            RepoError::Rejected(refused) if refused.constraint() == Some("orders_amount_check") => {
+                ServiceError::invalid("an amount is never negative")
+            }
+            other => ServiceError::from(other),
+        };
+        assert_eq!(
+            named.to_problem().map(|problem| problem.status()),
+            Some(422)
+        );
     }
 
     #[test]
@@ -2083,7 +2145,7 @@ pub(crate) mod tests {
             ),
             (
                 ServiceError::Db(RepoError::from(bad_uuid())),
-                "database error: Execution Error: database error 22P02",
+                "database error: database error 22P02",
             ),
         ] {
             assert_eq!(error_message(&error), sentence);
@@ -2096,7 +2158,7 @@ pub(crate) mod tests {
         }
         assert_eq!(
             format!("{:?}", ServiceError::Db(RepoError::from(bad_uuid()))),
-            "Db(Other(\"Execution Error: database error 22P02\"))"
+            "Db(Rejected(Diagnostics { sqlstate: \"22P02\", constraint: None, table: None, column: None }))"
         );
         assert_eq!(
             format!("{:?}", ServiceError::Validation(short_password())),
@@ -2200,7 +2262,7 @@ pub(crate) mod tests {
             ),
             (
                 ServiceError::Db(RepoError::from(bad_uuid())),
-                "database error: Execution Error: database error 22P02",
+                "database error: database error 22P02",
             ),
             (
                 ServiceError::internal_because("the export failed", bad_uuid()),

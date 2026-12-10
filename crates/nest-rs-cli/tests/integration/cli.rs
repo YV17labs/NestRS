@@ -18,7 +18,7 @@ fn version_prints_single_line() {
 }
 
 #[test]
-fn about_prints_metadata_block() {
+fn about_prints_its_seven_lines_byte_for_byte() {
     let output = Command::new(env!("CARGO_BIN_EXE_nestrs"))
         .arg("about")
         .output()
@@ -26,15 +26,22 @@ fn about_prints_metadata_block() {
 
     assert!(output.status.success());
     let stdout = String::from_utf8_lossy(&output.stdout);
-    assert!(stdout.contains("Version:"));
-    assert!(stdout.contains("Tagline:"));
-    assert!(stdout.contains("Yoann Vanitou"));
-    let documentation = format!(
-        "Documentation: {}/{}.x/cli/\n",
-        env!("CARGO_PKG_HOMEPAGE"),
-        env!("CARGO_PKG_VERSION_MAJOR")
-    );
-    assert!(stdout.contains(&documentation), "{stdout}");
+    let expected = [
+        "NestRS".to_owned(),
+        format!("Version:       {}", env!("CARGO_PKG_VERSION")),
+        "Tagline:       The Rust framework for modular, scalable backends.".to_owned(),
+        format!(
+            "Documentation: {}/{}.x/cli/",
+            env!("CARGO_PKG_HOMEPAGE").trim_end_matches('/'),
+            env!("CARGO_PKG_VERSION_MAJOR")
+        ),
+        format!("Repository:    {}", env!("CARGO_PKG_REPOSITORY")),
+        format!("License:       {}", env!("CARGO_PKG_LICENSE")),
+        "Authors:       Yoann Vanitou".to_owned(),
+    ]
+    .map(|line| line + "\n")
+    .concat();
+    assert_eq!(stdout, expected);
 }
 
 #[test]

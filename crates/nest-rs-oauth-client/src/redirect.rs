@@ -150,6 +150,22 @@ mod tests {
         assert_eq!(redirect.url(), provider().as_str());
     }
 
+    /// The edge defaults `Cache-Control: no-store` too, so only the answer read
+    /// before it passes the edge tells the type's own.
+    #[test]
+    fn the_answer_is_a_302_stating_no_store_itself() {
+        let response = AuthorizationRedirect::new(&provider(), "tok")
+            .expect("valid")
+            .into_response();
+
+        assert_eq!(response.status(), StatusCode::FOUND);
+        let headers = response.headers();
+        assert_eq!(headers[header::LOCATION], provider().as_str());
+        assert!(headers.contains_key(header::SET_COOKIE));
+        assert_eq!(headers.get_all(header::CACHE_CONTROL).iter().count(), 1);
+        assert_eq!(headers[header::CACHE_CONTROL], "no-store");
+    }
+
     /// What a header cannot carry never becomes an answer, and its refusal
     /// quotes neither field.
     #[test]

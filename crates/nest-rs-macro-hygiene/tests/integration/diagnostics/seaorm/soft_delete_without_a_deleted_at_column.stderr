@@ -1,4 +1,4 @@
-error: `#[expose(..., soft_delete)]` requires a `deleted_at: Option<…>` column
+error: `#[expose(..., soft_delete)]` requires a `deleted_at: Option<DateTimeWithTimeZone>` column
   --> tests/integration/diagnostics/seaorm/soft_delete_without_a_deleted_at_column.rs:11:12
    |
 11 | pub struct Model {

@@ -139,6 +139,15 @@ dropped.
 open it skips; the stylesheet left to each line, which shows the site's fixes on
 one line and not the next.
 
+## 2026-12-08 — one reading of a link to the site
+
+Every reader of the text a release ships reads a link to the site one way: the
+host, whole, after `//` (a scheme before it or none, a userinfo between), or
+before a `/`, a `?x` or a `#x` (past a root's `.` and a port). The site's name
+in a sentence is no link. A link is on the line only written as a page's route
+under `/<major>.x/`. Held by the CLI's guards (`docs::site_links`, whose rustdoc
+states the reading) and by `just _site-links`, each with its control.
+
 ## Every page
 
 What a component renders is read on every page by the line's own build

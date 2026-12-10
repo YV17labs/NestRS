@@ -2,7 +2,7 @@
 
 HTTP transport for NestRS: the route table, the request and response vocabulary on the `http` crate's types, and the accept loop on hyper.
 
-Part of [NestRS](https://nestrs.dev) — every framework crate ships at the same version in lockstep, under one [semver policy](https://nestrs.dev/7.x/semver/).
+Part of [NestRS](https://nestrs.dev/7.x/) — every framework crate ships at the same version in lockstep, under one [semver policy](https://nestrs.dev/7.x/semver/).
 
 ```sh
 cargo add nest-rs --features http

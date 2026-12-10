@@ -22,7 +22,7 @@ to:
 | `id` | `Uuid` | Primary key, `auto_increment = false`. Every insert through `Repo` that leaves it unset gets `Uuid::now_v7()` — time-ordered, index-friendly. |
 | `created_at` | `DateTimeWithTimeZone` | Stamped once on insert by `timestamps`. Read-only on the wire. |
 | `updated_at` | `DateTimeWithTimeZone` | Stamped on every save by `timestamps`. Read-only on the wire. |
-| `deleted_at` | `Option<DateTimeWithTimeZone>` | The soft-delete tombstone. **Left unexposed** — it's server-side state, never a wire field. |
+| `deleted_at` | `Option<DateTimeWithTimeZone>` | The soft-delete tombstone, which `soft_delete` takes in this type alone: any other is a compile error. **Left unexposed** — it's server-side state, never a wire field. |
 
 ```rust title="crates/features/src/posts/entity.rs"
 #[sea_orm(primary_key, auto_increment = false)]
@@ -113,11 +113,17 @@ impl Deletable for PostsService {}
 | Concern | Behaviour |
 |---------|-----------|
 | Every `Repo` read and update — `list`, `page`, `access`, a bound subject, relation batches, a custom `Repo::scoped` query, `Repo::unscoped` | ANDs `deleted_at IS NULL` after the ability scope: a deleted row reads as absent |
-| `delete` (via `Deletable`) | `UPDATE … SET deleted_at = now()` — idempotent |
+| `delete` (via `Deletable`), `Repo::soft_delete(model)` | `UPDATE … SET deleted_at = now()` on a live row; a tombstone is left as it stands |
+| Setting `deleted_at` any other way | Refused: `input(update)` at compile time; `Repo::update`, `update_many`, `upsert_unscoped` and `insert_unscoped_or_existing` before anything is sent. A create may insert a row already deleted |
 | Reading a deleted row | `Repo::<E>::with_tombstones(action)` — the one way (admin, retention) |
 | Restoring a deleted row | Not offered yet: `Repo::update` hides a tombstone too; `Repo::restore` is planned for a minor |
 | Hard purge | `Repo::delete` directly, which reaches a tombstone |
-| `timestamps` flag | Emits `ActiveModelBehavior::before_save`, which stamps `created_at` on insert and `updated_at`, when the entity has one, on every save — **remove** any manual empty `impl ActiveModelBehavior` on the entity |
+| `timestamps` flag | Emits `ActiveModelBehavior::before_save`, which stamps `created_at` on insert and `updated_at`, when the entity has one, on every save — **remove** any manual empty `impl ActiveModelBehavior` on the entity. A [bulk patch](/database/repo-and-executor/#repos-surface), which runs no hook, stamps `updated_at` too |
+
+A soft delete runs `before_save` on the row as loaded, before the stamp, and
+writes what the hook set beside the stamp, nothing else of the row; a
+`timestamps` entity's `updated_at` takes the stamp's instant. On a tombstone it
+writes nothing, and `after_save` does not run.
 
 Migration snippet (Postgres):
 

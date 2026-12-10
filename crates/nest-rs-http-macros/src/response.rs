@@ -181,7 +181,7 @@ pub(crate) fn take_response_shapers(
     Ok(out)
 }
 
-/// `#[http_code(201)]`'s one argument: a status code from 100 to 999.
+/// `#[http_code(201)]`'s one argument: a final status code from 200 to 999, an interim one (RFC 9110 §15.2) being no answer a route ends on.
 ///
 /// Re-emitted unsuffixed: `201u8` is the right number and the wrong type for
 /// `StatusCode::from_u16`.
@@ -196,7 +196,7 @@ fn http_code_value(attr: &Attribute) -> syn::Result<LitInt> {
             takes_value(
                 "http_code",
                 None,
-                "a status code from 100 to 999, e.g. `#[http_code(201)]`",
+                "a final status code from 200 to 999, e.g. `#[http_code(201)]`",
             ),
         )
     };
@@ -208,7 +208,7 @@ fn http_code_value(attr: &Attribute) -> syn::Result<LitInt> {
         return Err(refused(ungrouped_expr(&written)));
     };
     match lit.base10_parse::<u16>() {
-        Ok(code) if (100..=999).contains(&code) => Ok(LitInt::new(&code.to_string(), lit.span())),
+        Ok(code) if (200..=999).contains(&code) => Ok(LitInt::new(&code.to_string(), lit.span())),
         _ => Err(refused(lit)),
     }
 }
@@ -479,4 +479,40 @@ fn headers_tokens(headers: &[(LitStr, LitStr)], response: &syn::Ident) -> TokenS
         }
     });
     quote! { #(#writes)* }
+}
+
+#[cfg(test)]
+mod tests {
+    use syn::parse_quote;
+
+    use super::*;
+
+    /// `#[http_code]` takes a final status and nothing else: every `1xx` is
+    /// refused, the `101` an upgrade answers included, and the range holds at
+    /// both ends.
+    #[test]
+    fn http_code_takes_a_final_status_from_200_to_999() {
+        for (code, taken) in [
+            (100, false),
+            (101, false),
+            (103, false),
+            (199, false),
+            (200, true),
+            (204, true),
+            (999, true),
+            (1000, false),
+        ] {
+            let lit = LitInt::new(&code.to_string(), proc_macro2::Span::call_site());
+            let attr: Attribute = parse_quote!(#[http_code(#lit)]);
+            let read = http_code_value(&attr);
+            assert_eq!(read.is_ok(), taken, "{code}");
+            if let Err(refused) = read {
+                assert_eq!(
+                    refused.to_string(),
+                    "#[http_code] takes a final status code from 200 to 999, e.g. `#[http_code(201)]`",
+                    "{code}"
+                );
+            }
+        }
+    }
 }

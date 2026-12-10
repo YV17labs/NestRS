@@ -159,8 +159,10 @@ as an unknown directive.
 
 An operation's answer is `application/json`, status `200` whatever its
 `errors` hold. It carries the schema's cache hints as `Cache-Control` when every
-operation in it succeeded, and every header a resolver set with
-`ctx.insert_http_header` or `ctx.append_http_header`.
+operation in it succeeded, the transport's default otherwise (`no-store`, see
+[Default security headers](/http/cors/#default-security-headers)), and every
+header a resolver set with `ctx.insert_http_header` or
+`ctx.append_http_header`.
 
 The path is a route on the HTTP transport, which `GraphqlModule` imports bare,
 so the surrounding `HttpModule` config (host, port, CORS, TLS, the body cap)

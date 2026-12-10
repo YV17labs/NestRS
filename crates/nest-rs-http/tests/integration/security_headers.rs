@@ -2,8 +2,11 @@
 //! code, which no environment read validated: an invalid value must not make a
 //! header quietly disappear, and a value a route set is its own.
 
+use std::time::Duration;
+
+use http::StatusCode;
 use nest_rs_core::{Module, module};
-use nest_rs_http::{HttpConfig, HttpSecurityHeaders, controller, routes};
+use nest_rs_http::{HttpConfig, HttpSecurityHeaders, Path, controller, routes};
 use nest_rs_testing::TestClient;
 
 #[controller(path = "/pages")]
@@ -23,6 +26,33 @@ impl PagesController {
     #[response_header("cross-origin-resource-policy", "cross-origin")]
     async fn badge(&self) -> &'static str {
         "an embeddable badge"
+    }
+
+    /// A page meant to be cached states it.
+    #[get("/catalogue")]
+    #[public]
+    #[response_header("cache-control", "public, max-age=60")]
+    async fn catalogue(&self) -> &'static str {
+        "a catalogue worth caching"
+    }
+
+    #[get("/by/{slug}")]
+    #[public]
+    async fn by_slug(&self, Path(slug): Path<String>) -> String {
+        slug
+    }
+
+    #[get("/slow")]
+    #[public]
+    async fn slow(&self) -> &'static str {
+        tokio::time::sleep(Duration::from_secs(60)).await;
+        "too late"
+    }
+
+    #[get("/broken")]
+    #[public]
+    async fn broken(&self) -> &'static str {
+        panic!("a page that unwinds")
     }
 }
 
@@ -102,4 +132,74 @@ async fn a_route_that_sets_corp_keeps_its_value() {
     resp.assert_status_is_ok();
     resp.assert_header_all("cross-origin-resource-policy", ["cross-origin"]);
     resp.assert_header("x-frame-options", "DENY");
+}
+
+#[tokio::test]
+async fn a_response_stating_no_cache_control_is_sent_no_store() {
+    let client = boot_with::<PagesModule>(HttpSecurityHeaders::default()).await;
+    let resp = client.get("/pages").send().await;
+    resp.assert_status_is_ok();
+    resp.assert_header_all("cache-control", ["no-store"]);
+}
+
+#[tokio::test]
+async fn a_route_that_states_its_cache_control_keeps_it() {
+    let client = boot_with::<PagesModule>(HttpSecurityHeaders::default()).await;
+    let resp = client.get("/pages/catalogue").send().await;
+    resp.assert_status_is_ok();
+    resp.assert_header_all("cache-control", ["public, max-age=60"]);
+}
+
+#[tokio::test]
+async fn dropping_cache_control_sends_none_and_keeps_the_other_defaults() {
+    let client = boot_with::<PagesModule>(HttpSecurityHeaders {
+        cache_control: None,
+        ..HttpSecurityHeaders::default()
+    })
+    .await;
+    let resp = client.get("/pages").send().await;
+    resp.assert_status_is_ok();
+    resp.assert_header_is_not_exist("cache-control");
+    resp.assert_header("x-content-type-options", "nosniff");
+}
+
+/// Each answer the edge or the router writes in a handler's place.
+#[tokio::test(start_paused = true)]
+async fn the_answers_the_edge_and_the_router_write_themselves_carry_no_store() {
+    let client = crate::boot_on::<PagesModule>(HttpConfig {
+        max_body_bytes: 16,
+        request_timeout: Some(Duration::from_secs(1)),
+        ..HttpConfig::default()
+    })
+    .await;
+    let edge_answer = |resp: &nest_rs_testing::TestResponse, status: StatusCode| {
+        resp.assert_status(status);
+        resp.assert_content_type("application/problem+json");
+        resp.assert_header_all("cache-control", ["no-store"]);
+    };
+
+    let too_large = client
+        .post("/pages")
+        .header("content-length", "64")
+        .body(vec![0u8; 64])
+        .send()
+        .await;
+    edge_answer(&too_large, StatusCode::PAYLOAD_TOO_LARGE);
+
+    let not_utf_8 = client.get("/pages/by/%FF").send().await;
+    edge_answer(&not_utf_8, StatusCode::BAD_REQUEST);
+
+    let late = client.get("/pages/slow").send().await;
+    edge_answer(&late, StatusCode::SERVICE_UNAVAILABLE);
+    late.assert_header("retry-after", "1");
+
+    let unwound = client.get("/pages/broken").send().await;
+    edge_answer(&unwound, StatusCode::INTERNAL_SERVER_ERROR);
+
+    let nowhere = client.get("/nowhere").send().await;
+    edge_answer(&nowhere, StatusCode::NOT_FOUND);
+
+    let unrouted = client.delete("/pages").send().await;
+    edge_answer(&unrouted, StatusCode::METHOD_NOT_ALLOWED);
+    assert!(unrouted.0.headers().contains_key("allow"));
 }

@@ -1,6 +1,6 @@
 ---
 title: Upgrading to the unreleased changes
-description: "The order that moves a project onto the unreleased changes — manifest, GraphQL, errors, drivers, postures, reqwest — and what fails when a step is missed."
+description: "The order that moves a project onto the unreleased changes — manifest, GraphQL, errors, drivers, postures, reqwest, caching, data — and what fails if missed."
 ---
 
 import { Steps } from '@astrojs/starlight/components';
@@ -13,7 +13,10 @@ only a route's decorator opens its reads, an HTTP reply's `detail` is a
 sentence written for the client, a tick or listener failing with a `503`
 is filed at `warn`, a Redis line of the default instance names none, and,
 under the `reqwest` feature, a reqwest middleware's own failure says each URL by
-its origin and answers no client its problem.
+its origin and answers no client its problem. `#[http_code]` takes a final
+status alone, and an HTTP response stating no `Cache-Control` is sent
+`no-store`. A soft delete takes the row as loaded and is the one write that
+stamps it, and a value the database refused is `RepoError::Rejected`.
 This page is the order to take the changes in; the
 [changelog](https://github.com/YV17labs/NestRS/blob/main/changelog/unreleased.md) says
 why each was made. The release holding them is numbered when it is cut, and
@@ -28,7 +31,11 @@ compile error only where a route read through one of the types it names, and
 steps 7 and 8 change behaviour alone, so no compiler sends you back to them; an
 app on Redis reads step 9 too, and one calling through reqwest-middleware
 under the `reqwest` feature reads steps 10 and 11, each of which changes
-behaviour alone; an app on an `s3://` store reads step 12.
+behaviour alone. Every app serving HTTP reads step 13, which changes behaviour
+alone; step 12 is a compile error where a route declares an interim status. An
+app on SeaORM takes step 14, mostly compile errors where an entity declares
+`soft_delete`, and reads step 15, which changes behaviour alone; an app on an
+`s3://` store reads step 16.
 
 <Steps>
 
@@ -212,7 +219,44 @@ behaviour alone; an app on an `s3://` store reads step 12.
     reqwest-middleware's behind `#[error(transparent)]` hides it from every
     reader and still answers that problem: hold it as the `#[source]`.
 
-12. **Say what signs your store.** An `s3://` store signs as
+12. **Declare the final status a route answers.** `#[http_code(N)]` takes
+    `200..=999`: a `1xx` is an interim status (RFC 9110 §15.2), never an
+    answer a route ends on, and it is refused at compile time where the
+    published release took `100..=999`. Write the status the route answers in
+    its place ([Responses](/http/responses/#http_coden)).
+
+13. **State the `Cache-Control` of a route meant to be cached.** Every HTTP
+    response stating no `Cache-Control` is now sent `no-store`, where the
+    published release sent none and left it to a cache's heuristics. Give a
+    route meant to be cached its own,
+    `#[response_header("cache-control", "public, max-age=60")]`, or set
+    `<PREFIX>_HTTP__SECURITY_HEADERS_CACHE_CONTROL=off` (`cache_control: None`
+    pinned) to keep the published behaviour for every response
+    ([Default security headers](/http/cors/#default-security-headers)).
+
+14. **Hand a soft delete the row as loaded, and stamp a row with it alone.**
+    On an entity declared `soft_delete`
+    ([Lifecycle columns](/database/lifecycle/#soft-delete-and-timestamps)):
+
+    | Before | Now |
+    |---|---|
+    | `Repo::soft_delete(model, Column::DeletedAt)`, or an active model rewritten first | `Repo::soft_delete(model)`, the loaded `Model`: the entity's declared `deleted_at` is stamped |
+    | `deleted_at: Option<DateTimeUtc>`, or another time type | `deleted_at: Option<DateTimeWithTimeZone>`, the same `timestamptz`: no migration |
+    | `#[expose(input(create, update))]` on `deleted_at` | `input(create)`, or no input: a delete alone writes the stamp |
+    | `Repo::update` setting `deleted_at` to a value | `Repo::soft_delete` or `Deletable::delete` |
+    | `insert_unscoped_or_existing` of a row already deleted | `insert_unscoped`, which meets no key |
+
+    The last two are refused at run time, before anything is sent. A hook
+    changes behaviour alone: `before_save` sees `deleted_at` unset, and a repeat
+    delete on a tombstone runs no `after_save`.
+
+15. **Match a refused value as `RepoError::Rejected`.** A data exception
+    (SQLSTATE class `22`, a malformed UUID among them), a `NOT NULL` or a
+    `CHECK` refusal is `RepoError::Rejected`, where it was `RepoError::Other`
+    ([Database errors](/database/errors/#when-the-database-refuses)). This step
+    changes behaviour alone: every edge still answers it `500`.
+
+16. **Say what signs your store.** An `s3://` store signs as
     `<PREFIX>_STORAGE__CREDENTIALS` says, `static` unless set: `ACCESS_KEY`
     and `SECRET_KEY` as before, an unset pair still failing the boot. A
     workload holding an AWS role — on ECS, EKS or EC2 — can drop its pair: set
@@ -273,6 +317,24 @@ behaviour alone; an app on an `s3://` store reads step 12.
   and **`Failure::find`** of such a type reads `None`, but for the `Problem` of
   a policy's refusal, the one link read there.
 
+- **`#[http_code(1xx)]`** is a compile error naming the range it takes:
+  `#[http_code] takes a final status code from 200 to 999`.
+- **A route a cache kept by heuristic under the published release** reaches
+  the server on every request: it states no `Cache-Control`, so it is sent
+  `no-store`, which no browser, proxy or CDN keeps.
+- **`Repo::soft_delete(model, column)`** is rustc's `E0061`, and one handed an
+  active model `E0308`; on an entity not declared `soft_delete`, its
+  `SoftDeletable` bound is unmet.
+- **A `deleted_at` of another type** is `E0277` at the column:
+  `` `soft_delete` stamps `deleted_at` with a `DateTimeWithTimeZone` on a delete
+  and leaves it null on a live row ``, and **`input(update)` on it** is refused
+  at `update`:
+  `` `soft_delete` stamps this column on a delete, which alone writes it ``.
+- **An update setting `deleted_at`** answers an error naming its table and
+  column — `an update sets posts.deleted_at, the soft-delete stamp` — a `500`
+  on every edge.
+- **A `match` arm on `RepoError::Other` for a `CHECK` or `NOT NULL` failure**
+  is no longer reached: the failure is `RepoError::Rejected`.
 - **`<PREFIX>_STORAGE__CREDENTIALS=chain` beside `ACCESS_KEY`, `SECRET_KEY`
   or `SESSION_TOKEN`**, set in the deployment or pinned in code, refuses the
   boot naming the first one set; **`static` with no pair** refuses it naming

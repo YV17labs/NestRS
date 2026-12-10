@@ -3,16 +3,15 @@
 `nestrs docs` compiles `docs/src/content/docs` into the CLI and names a page by
 its file's path (`docs-ship-in-the-cli.md`), so on 2026-12-03 the site was made
 to serve each page at that path or refuse the build. `generateId`, the option
-`docsLoader` documents, is given `pageId` in `docs/src/content.config.ts`: it
-refuses a name outside lowercase ASCII letters, digits and `-`, a frontmatter
-`slug`, and `draft: true`. Astro's own id is the frontmatter `slug`, else each
-segment through github-slugger, and Starlight reads seven Markdown extensions
-and drops drafts in production: three review rounds each met one more clause of
+`docsLoader` documents, is given `pageIds` (`docs/src/pages.mjs`), whose doc
+comment lists what it refuses, in its order. Astro's own id is the frontmatter
+`slug`, else each segment through github-slugger, and Starlight reads seven
+Markdown extensions and drops drafts in production: three review rounds each met one more clause of
 that rule. Passing an option the vendor declares is configuration within
 `docs-vendor-first.md`: no override, no patch of the vendor's tree, and on the
 tree of that day every id was the one Astro's default gave.
 
-- **One path, one page.** `pageId` refuses two files at one id from a map of its
+- **One path, one page.** `pageIds` refuses two files at one id from a map of its
   own. Astro's check is not relied on: its glob loader reads the store across an
   `await`, so two files synced together pass it, and it only warns.
 - **A route is a page or a redirect.** Astro sorts a static redirect before
@@ -20,13 +19,14 @@ tree of that day every id was the one Astro's default gave.
   holds the page.
 - **No page and no redirect stands under a line's name.** The site serves a
   line there (`/main/`), and `nestrs docs` drops a leading line's name from a
-  link, so `pageId` and the table's check refuse a first segment that is one
-  (`underLine`, `docs/src/lines.mjs`). The join refused it only once that tree
-  was the latest release, after its CLI could ship.
+  link, so `pageIds` and `redirectsIn` (`docs/src/redirects.mjs`) refuse a
+  first segment that is one (`underLine`, `docs/src/lines.mjs`). The join
+  refused it only once that tree was the latest release, after its CLI could
+  ship.
 - **The redirect table is `docs/src/redirects.json`**, read by the site and
-  compiled into the CLI, which follows it as a browser does. `astro.config.mjs`
-  holds each side to a route's shape at config load, since a throw at
-  `content.config.ts`'s module load is logged and skipped.
+  compiled into the CLI, which follows it as a browser does. `redirectsIn`
+  holds each side to a route's shape, and `astro.config.mjs` calls it at config
+  load.
 
 **Refused:**
 
@@ -53,5 +53,6 @@ tree of that day every id was the one Astro's default gave.
 build, which reads a redirect's page as a file it serves; the CLI follows a chain
 to its end and answers a loop with its page-not-found error. A redirect whose
 destination is no page stops the build (`straysOf`, `docs/src/base.mjs`, held by
-its test). No automated test runs the refusals in `content.config.ts` and
-`astro.config.mjs`: their proof is `npm run build`.
+its test). Each refusal above is `pageIds`' or `redirectsIn`'s, its sentence
+pinned by its module's test; `docs/src/build.test.mjs` builds a copy of the
+site to hold each call in place.

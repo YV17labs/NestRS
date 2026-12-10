@@ -2121,46 +2121,83 @@ mod tests {
         never_told_to_present(&said);
     }
 
+    /// A loopback peer counting its connections, answering the first hello with
+    /// one fatal TLS alert of `code` and handing every later connection to
+    /// `peer`.
+    async fn refusing_the_first_hello(
+        code: u8,
+        peer: &nest_rs_testing::HttpsPeer,
+    ) -> (String, Arc<AtomicUsize>) {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+            .await
+            .expect("a port");
+        let addr = listener.local_addr().expect("its address");
+        let forwarded = peer.url("").trim_start_matches("https://").to_owned();
+        let accepted = Arc::new(AtomicUsize::new(0));
+        let counted = Arc::clone(&accepted);
+        tokio::spawn(async move {
+            while let Ok((mut socket, _)) = listener.accept().await {
+                if counted.fetch_add(1, Ordering::SeqCst) == 0 {
+                    let mut hello = [0; 4096];
+                    if socket.read(&mut hello).await.is_ok_and(|read| read > 0) {
+                        socket.write_all(&[21, 3, 3, 0, 2, 2, code]).await.ok();
+                    }
+                    continue;
+                }
+                let forwarded = forwarded.clone();
+                tokio::spawn(async move {
+                    if let Ok(mut upstream) = tokio::net::TcpStream::connect(forwarded).await {
+                        tokio::io::copy_bidirectional(&mut socket, &mut upstream)
+                            .await
+                            .ok();
+                    }
+                });
+            }
+        });
+        (format!("https://{addr}"), accepted)
+    }
+
     #[tokio::test]
     async fn a_credential_endpoints_handshake_failing_in_a_way_that_may_clear_is_retried() {
         let authority = nest_rs_testing::TestAuthority::new();
+        let certificate = authority.server(&["127.0.0.1"]);
         let s3 = nest_rs_testing::HttpsPeer::answering(
-            &authority.server(&["127.0.0.1"]),
+            &certificate,
             [nest_rs_testing::PeerAnswer::body(200, EMPTY_PAGE)],
         )
         .await;
+        let sts = nest_rs_testing::HttpsPeer::answering(
+            &certificate,
+            [nest_rs_testing::PeerAnswer::body(200, ASSUMED_ROLE)],
+        )
+        .await;
         // An internal-error alert (80): the peer's own fault, which may clear.
-        let (sts, accepted) = refusing_every_hello(80).await;
+        let (endpoint, accepted) = refusing_the_first_hello(80, &sts).await;
         let token = crate::testing::SecretFile::new("failing-sts-token", "web-token");
         let config = StorageConfig {
-            operation_timeout: Duration::from_millis(400),
+            operation_timeout: Duration::from_secs(10),
             ..chained_at(&s3, &authority)
         };
-        // Guards a hang alone: object_store's retry reads the real clock.
-        let refused = tokio::time::timeout(
-            Duration::from_secs(30),
-            proven_reading(
-                &config,
-                &[
-                    ("AWS_WEB_IDENTITY_TOKEN_FILE", token.path()),
-                    ("AWS_ROLE_ARN", "arn:aws:iam::1:role/workload"),
-                    ("AWS_ENDPOINT_URL_STS", &sts),
-                ],
-            ),
+        proven_reading(
+            &config,
+            &[
+                ("AWS_WEB_IDENTITY_TOKEN_FILE", token.path()),
+                ("AWS_ROLE_ARN", "arn:aws:iam::1:role/workload"),
+                ("AWS_ENDPOINT_URL_STS", &endpoint),
+            ],
         )
         .await
-        .expect("the budget ends the proof")
-        .expect_err("no credentials within the budget");
-        assert!(
-            matches!(refused, StorageError::Credentials { .. }),
-            "{refused:?}"
-        );
-        assert!(accepted.load(Ordering::SeqCst) > 1, "retried");
-        assert!(s3.requests().is_empty(), "{:?}", s3.requests());
-        let said = nest_rs_core::error_message(&refused);
-        assert!(said.contains("signing as web_identity"), "{said}");
-        assert!(!said.contains("as it would every attempt"), "{said}");
+        .expect("proved once the handshake clears");
+        assert_eq!(accepted.load(Ordering::SeqCst), 2, "one retry");
+        assert_eq!(sts.requests().len(), 1, "{:?}", sts.requests());
     }
+
+    /// What STS answers a role it assumes, expiring well past any test.
+    const ASSUMED_ROLE: &str = "<AssumeRoleWithWebIdentityResponse>\
+        <AssumeRoleWithWebIdentityResult><Credentials>\
+        <AccessKeyId>ASIAASSUMED</AccessKeyId><SecretAccessKey>assumed-secret</SecretAccessKey>\
+        <SessionToken>assumed-token</SessionToken><Expiration>2099-01-01T00:00:00Z</Expiration>\
+        </Credentials></AssumeRoleWithWebIdentityResult></AssumeRoleWithWebIdentityResponse>";
 
     #[tokio::test]
     async fn an_sts_refusal_naming_a_code_that_may_clear_is_retried_within_the_budget() {
@@ -2174,42 +2211,40 @@ mod tests {
             .await;
             let sts = nest_rs_testing::HttpsPeer::answering(
                 &certificate,
-                [nest_rs_testing::PeerAnswer::body(
-                    400,
-                    format!(
-                        "<ErrorResponse><Error><Type>Sender</Type><Code>{code}</Code>\
-                         <Message>Rate exceeded</Message></Error></ErrorResponse>"
+                [
+                    nest_rs_testing::PeerAnswer::body(
+                        400,
+                        format!(
+                            "<ErrorResponse><Error><Type>Sender</Type><Code>{code}</Code>\
+                             <Message>Rate exceeded</Message></Error></ErrorResponse>"
+                        ),
                     ),
-                )],
+                    nest_rs_testing::PeerAnswer::body(200, ASSUMED_ROLE),
+                ],
             )
             .await;
             let token = crate::testing::SecretFile::new("throttled-sts-token", "web-token");
             let config = StorageConfig {
-                operation_timeout: Duration::from_millis(400),
+                operation_timeout: Duration::from_secs(10),
                 ..chained_at(&s3, &authority)
             };
-            // Guards a hang alone: object_store's retry reads the real clock.
-            let refused = tokio::time::timeout(
-                Duration::from_secs(30),
-                proven_reading(
-                    &config,
-                    &[
-                        ("AWS_WEB_IDENTITY_TOKEN_FILE", token.path()),
-                        ("AWS_ROLE_ARN", "arn:aws:iam::1:role/workload"),
-                        ("AWS_ENDPOINT_URL_STS", &sts.url("")),
-                    ],
-                ),
+            let logs = nest_rs_testing::LogCapture::install();
+            proven_reading(
+                &config,
+                &[
+                    ("AWS_WEB_IDENTITY_TOKEN_FILE", token.path()),
+                    ("AWS_ROLE_ARN", "arn:aws:iam::1:role/workload"),
+                    ("AWS_ENDPOINT_URL_STS", &sts.url("")),
+                ],
             )
             .await
-            .expect("the budget ends the proof")
-            .expect_err("no credentials within the budget");
-            assert!(
-                matches!(refused, StorageError::Credentials { .. }),
-                "{code}: {refused:?}"
+            .unwrap_or_else(|refused| panic!("{code}: proved on the second fetch: {refused:?}"));
+            assert_eq!(sts.requests().len(), 2, "{code}: one retry");
+            let retrying = logs.expect_one(
+                crate::TARGET,
+                "object store credentials not obtained — retrying within the operation budget",
             );
-            assert!(sts.requests().len() > 1, "{code}: retried");
-            assert!(s3.requests().is_empty(), "{:?}", s3.requests());
-            let said = nest_rs_core::error_message(&refused);
+            let said = retrying.field("error").unwrap_or_default();
             assert!(
                 said.contains("signing as web_identity")
                     && said.contains(&format!("answered 400 Bad Request, {code}")),

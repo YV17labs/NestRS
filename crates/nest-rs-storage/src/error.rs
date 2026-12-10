@@ -775,6 +775,32 @@ mod tests {
             ),
             (
                 Signing::WebIdentity,
+                Some(Fetched::Transient {
+                    status: StatusCode::BAD_REQUEST,
+                    code: "Throttling",
+                }),
+                None,
+                "signing as web_identity (AWS_WEB_IDENTITY_TOKEN_FILE and AWS_ROLE_ARN): the \
+                 credential endpoint answered 400 Bad Request, Throttling, a refusal that may clear"
+                    .to_owned(),
+                false,
+            ),
+            (
+                Signing::WebIdentity,
+                Some(Fetched::Transient {
+                    status: StatusCode::BAD_REQUEST,
+                    code: "IDPCommunicationError",
+                }),
+                cut,
+                format!(
+                    "signing as web_identity (AWS_WEB_IDENTITY_TOKEN_FILE and AWS_ROLE_ARN): \
+                     {cut_said} — the credential endpoint last answered 400 Bad Request, \
+                     IDPCommunicationError"
+                ),
+                false,
+            ),
+            (
+                Signing::WebIdentity,
                 Some(Fetched::Unanswered {
                     kind: HttpErrorKind::Timeout,
                     cause: None,

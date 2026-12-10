@@ -116,13 +116,14 @@ const CONTAINER_CREDENTIALS_RELATIVE_URI: &str = "AWS_CONTAINER_CREDENTIALS_RELA
 const CONTAINER_CREDENTIALS_FULL_URI: &str = "AWS_CONTAINER_CREDENTIALS_FULL_URI";
 const CONTAINER_AUTHORIZATION_TOKEN_FILE: &str = "AWS_CONTAINER_AUTHORIZATION_TOKEN_FILE";
 const EC2_METADATA_DISABLED: &str = "AWS_EC2_METADATA_DISABLED";
+const EC2_METADATA_SERVICE_ENDPOINT_MODE: &str = "AWS_EC2_METADATA_SERVICE_ENDPOINT_MODE";
 
 /// The codes STS refuses with, `400` and all, for a failure it documents as
 /// clearing: its own throttling, and the identity provider it could not reach.
 const TRANSIENT_CODES: [&str; 3] = ["Throttling", "ThrottlingException", "IDPCommunicationError"];
 
 /// Every variable the chain reads, and none other.
-pub(crate) const READ: [&str; 11] = [
+pub(crate) const READ: [&str; 12] = [
     ACCESS_KEY_ID,
     SECRET_ACCESS_KEY,
     SESSION_TOKEN,
@@ -134,11 +135,16 @@ pub(crate) const READ: [&str; 11] = [
     CONTAINER_CREDENTIALS_FULL_URI,
     CONTAINER_AUTHORIZATION_TOKEN_FILE,
     EC2_METADATA_DISABLED,
+    EC2_METADATA_SERVICE_ENDPOINT_MODE,
 ];
 
 /// The address ECS serves a task's credentials on, which object_store appends
 /// the relative URI to.
 const TASK_CREDENTIALS_ADDRESS: &str = "169.254.170.2";
+
+/// The addresses EC2 serves an instance's metadata on, one per endpoint mode.
+const INSTANCE_METADATA_IPV4: &str = "http://169.254.169.254";
+const INSTANCE_METADATA_IPV6: &str = "http://[fd00:ec2::254]";
 
 /// `name` as the deployment sets it: never a `.env`'s, which
 /// `#[nest_rs::main]` publishes into the process, so a committed pair never
@@ -168,7 +174,9 @@ enum Chained {
         token_file: String,
         reach: Reach,
     },
-    InstanceMetadata,
+    InstanceMetadata {
+        endpoint: &'static str,
+    },
 }
 
 /// How a source's fetch reaches its endpoint.
@@ -359,7 +367,21 @@ fn resolve(read: &dyn Fn(&str) -> Option<String>) -> nest_rs_config::Result<Chai
             ),
         );
     }
-    Ok(Chained::InstanceMetadata)
+    let mode = set(EC2_METADATA_SERVICE_ENDPOINT_MODE);
+    let endpoint = match mode.as_deref().map(str::trim) {
+        None => INSTANCE_METADATA_IPV4,
+        Some(mode) if mode.eq_ignore_ascii_case("IPv4") => INSTANCE_METADATA_IPV4,
+        Some(mode) if mode.eq_ignore_ascii_case("IPv6") => INSTANCE_METADATA_IPV6,
+        Some(_) => {
+            return Err(ConfigError::parse(
+                EC2_METADATA_SERVICE_ENDPOINT_MODE,
+                "is neither IPv4 nor IPv6: it picks which of the two addresses EC2 serves an \
+                 instance's metadata on is asked"
+                    .to_owned(),
+            ));
+        }
+    };
+    Ok(Chained::InstanceMetadata { endpoint })
 }
 
 /// Why half the `AWS_ACCESS_KEY_ID` pair is refused, `other` being set.
@@ -464,7 +486,11 @@ pub(crate) fn open<C: HttpConnector>(
                 ),
             ],
         ),
-        Chained::InstanceMetadata => (Signing::InstanceMetadata, Reach::Direct, Vec::new()),
+        Chained::InstanceMetadata { endpoint } => (
+            Signing::InstanceMetadata,
+            Reach::Direct,
+            vec![(AmazonS3ConfigKey::MetadataEndpoint, endpoint.to_owned())],
+        ),
     };
     let built = settings
         .into_iter()
@@ -1184,6 +1210,7 @@ mod tests {
                 (CONTAINER_AUTHORIZATION_TOKEN_FILE, "/token"),
             ],
             vec![],
+            vec![(EC2_METADATA_SERVICE_ENDPOINT_MODE, "IPv6")],
         ] {
             let answer = vars(&named);
             let asked = RefCell::new(Vec::new());
@@ -1221,6 +1248,49 @@ mod tests {
         assert_eq!(heard.len(), 1, "{heard:?}");
         assert_eq!(heard[0].0, http::Method::PUT, "{heard:?}");
         assert_eq!(heard[0].1.host(), Some("169.254.169.254"), "{heard:?}");
+    }
+
+    #[tokio::test]
+    async fn an_instances_endpoint_mode_picks_its_link_local_address_and_nothing_else() {
+        for (mode, host) in [
+            (None, "169.254.169.254"),
+            (Some("IPv4"), "169.254.169.254"),
+            (Some("ipv6"), "[fd00:ec2::254]"),
+            (Some("IPv6"), "[fd00:ec2::254]"),
+        ] {
+            let endpoint = Endpoint::answering(403);
+            let named: Vec<_> = mode
+                .map(|mode| (EC2_METADATA_SERVICE_ENDPOINT_MODE, mode))
+                .into_iter()
+                .collect();
+            let (signing, provider) =
+                opened(&vars(&named), endpoint.clone()).expect("the instance's role");
+            assert_eq!(signing, Signing::InstanceMetadata);
+            provider.get_credential().await.ok();
+            let heard = endpoint.heard();
+            assert_eq!(heard.len(), 1, "{mode:?}: {heard:?}");
+            assert_eq!(heard[0].1.scheme_str(), Some("http"), "{heard:?}");
+            assert_eq!(heard[0].1.host(), Some(host), "{mode:?}: {heard:?}");
+        }
+        for mode in ["IPv7", "http://metadata.example/s3cr3t", "dualstack"] {
+            let endpoint = Endpoint::answering(200);
+            let refused = opened(
+                &vars(&[(EC2_METADATA_SERVICE_ENDPOINT_MODE, mode)]),
+                endpoint.clone(),
+            )
+            .map(|(signing, _)| signing)
+            .expect_err("no third address");
+            assert!(matches!(refused, StorageError::Init(_)), "{refused:?}");
+            let said = nest_rs_core::error_message(&refused);
+            assert!(
+                said.contains(&format!(
+                    "invalid value for {EC2_METADATA_SERVICE_ENDPOINT_MODE}:"
+                )),
+                "{mode}: {said}"
+            );
+            assert!(!said.contains("s3cr3t"), "{said}");
+            assert!(endpoint.heard().is_empty());
+        }
     }
 
     #[test]

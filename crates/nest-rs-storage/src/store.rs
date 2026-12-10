@@ -10,8 +10,10 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use futures_util::StreamExt;
-use http::StatusCode;
-use http::header::{CACHE_CONTROL, CONTENT_DISPOSITION, CONTENT_ENCODING, CONTENT_LANGUAGE};
+use http::header::{
+    CACHE_CONTROL, CONTENT_DISPOSITION, CONTENT_ENCODING, CONTENT_LANGUAGE, CONTENT_TYPE,
+};
+use http::{Method, StatusCode};
 use nest_rs_config::{ClientTls, ConfigService, Namespaced, endpoint_shown};
 use nest_rs_core::client_operation::{self, HttpClientRequest};
 use nest_rs_core::{Attempt, Backoff, Proving, Unproved, process_seed, prove};
@@ -28,6 +30,7 @@ use object_store::{BackoffConfig, ClientOptions, ObjectStore, RetryConfig};
 use crate::backend::Backend;
 use crate::config::{StorageConfig, is_plaintext};
 use crate::error::{Exchange, Result, SaidFailure, StorageError};
+use crate::put::USER_METADATA_PREFIX;
 
 /// The longest a dial to S3 waits — DNS, TCP and the TLS handshake; never
 /// scaled down with the budget, since a dial cut shorter never connects.
@@ -562,6 +565,7 @@ impl HttpService for Witness {
         // After object_store signed it: SigV4 covers the headers it lists
         // alone, so a trace header leaves the signature whole.
         sent.announce(request.headers_mut());
+        let method = request.method().clone();
         let answered = self.0.execute(request).await;
         if let Some(identity) = identity {
             let failed = answered.as_ref().map_or(true, |answered| {
@@ -585,7 +589,7 @@ impl HttpService for Witness {
                 .inspect_err(|failed| keep(Exchange::unanswered(failed)))?;
             keep(refusal);
         }
-        drop_unreturned(answered.headers_mut());
+        drop_unreturned(answered.headers_mut(), &method);
         Ok(answered)
     }
 }
@@ -593,8 +597,9 @@ impl HttpService for Witness {
 /// Drop from an answer the headers this client returns none of: object_store
 /// fails a read on any holding a byte outside visible ASCII
 /// (`.claude/upstream/object_store.md`), and a presigned `PUT`'s uploader
-/// sets them unsigned.
-fn drop_unreturned(headers: &mut http::HeaderMap) {
+/// sets them unsigned. An answer to a `GET`, a download's or a listing's,
+/// returns neither the type nor the user metadata, which `head` alone reads.
+fn drop_unreturned(headers: &mut http::HeaderMap, method: &Method) {
     for name in [
         CACHE_CONTROL,
         CONTENT_DISPOSITION,
@@ -602,6 +607,17 @@ fn drop_unreturned(headers: &mut http::HeaderMap) {
         CONTENT_LANGUAGE,
     ] {
         headers.remove(name);
+    }
+    if method == Method::GET {
+        headers.remove(CONTENT_TYPE);
+        let metadata: Vec<_> = headers
+            .keys()
+            .filter(|name| name.as_str().starts_with(USER_METADATA_PREFIX))
+            .cloned()
+            .collect();
+        for name in metadata {
+            headers.remove(name);
+        }
     }
 }
 

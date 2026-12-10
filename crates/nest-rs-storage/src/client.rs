@@ -660,6 +660,7 @@ pub struct ObjectEntry {
 mod tests {
     use std::sync::atomic::{AtomicBool, Ordering};
 
+    use futures_util::TryStreamExt;
     use http::StatusCode;
     use nest_rs_config::Surface;
     use nest_rs_core::Secret;
@@ -1856,9 +1857,10 @@ mod tests {
     }
 
     /// object_store reads each of these headers as visible ASCII or fails the
-    /// call: the canary of `.claude/upstream/object_store.md`.
+    /// call: the canary of `.claude/upstream/object_store.md`. `head` returns
+    /// them; a download returns neither, and reads the object.
     #[tokio::test]
-    async fn an_object_answered_with_a_header_outside_visible_ascii_is_not_read_and_the_failure_says_what_it_holds()
+    async fn an_object_answered_with_a_header_outside_visible_ascii_is_downloaded_and_head_fails_saying_what_it_holds()
      {
         for (name, what) in [
             ("x-amz-meta-zzqx", "user metadata"),
@@ -1873,26 +1875,29 @@ mod tests {
                 let Err(head @ StorageError::Head { .. }) = head else {
                     panic!("{name}: head is not refused: {head:?}");
                 };
-                let Err(bytes @ StorageError::Get { .. }) = storage.get_bytes("k").await else {
-                    panic!("{name}: get_bytes is not refused");
-                };
-                let Err(stream @ StorageError::Get { .. }) = storage.get_stream("k").await else {
-                    panic!("{name}: get_stream is not refused");
-                };
-                for failed in [head, bytes, stream] {
-                    let chain = nest_rs_core::error_message(&failed);
-                    assert!(
-                        chain.ends_with(&format!(
-                            "S3: the object's {what} {}",
-                            crate::error::UNREAD
-                        )),
-                        "{name}: {chain}"
-                    );
-                    let printed = nest_rs_testing::printed(&failed);
-                    assert!(!printed.contains(MARK), "{name}: {printed}");
-                    assert!(!printed.contains("caf"), "{name}: {printed}");
-                    assert!(!printed.contains("csv"), "{name}: {printed}");
-                }
+                let chain = nest_rs_core::error_message(&head);
+                assert!(
+                    chain.ends_with(&format!("S3: the object's {what} {}", crate::error::UNREAD)),
+                    "{name}: {chain}"
+                );
+                let printed = nest_rs_testing::printed(&head);
+                assert!(!printed.contains(MARK), "{name}: {printed}");
+                assert!(!printed.contains("caf"), "{name}: {printed}");
+                assert!(!printed.contains("csv"), "{name}: {printed}");
+
+                let bytes = storage
+                    .get_bytes("k")
+                    .await
+                    .unwrap_or_else(|e| panic!("{name}: get_bytes: {e:?}"));
+                assert!(bytes.is_empty(), "{name}");
+                let streamed: Vec<Bytes> = storage
+                    .get_stream("k")
+                    .await
+                    .unwrap_or_else(|e| panic!("{name}: get_stream: {e:?}"))
+                    .try_collect()
+                    .await
+                    .unwrap_or_else(|e| panic!("{name}: get_stream: {e:?}"));
+                assert!(streamed.iter().all(Bytes::is_empty), "{name}");
             }
         }
     }
@@ -1901,7 +1906,6 @@ mod tests {
     /// `head` cannot read.
     #[tokio::test]
     async fn an_object_whose_headers_are_not_read_is_still_listed_and_deleted() {
-        use futures_util::TryStreamExt;
         for name in ["x-amz-meta-zzqx", "content-type"] {
             let storage = Storage::dialing(
                 s3_at("https://s3.test", Surface::Closed),

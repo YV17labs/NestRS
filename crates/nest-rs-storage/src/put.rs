@@ -9,7 +9,7 @@ use object_store::{Attribute, Attributes};
 use crate::error::{Result, StorageError};
 
 /// The prefix S3 stores a user metadata entry's name under.
-const USER_METADATA_PREFIX: &str = "x-amz-meta-";
+pub(crate) const USER_METADATA_PREFIX: &str = "x-amz-meta-";
 
 /// Why a content type no header carries is refused.
 const NOT_A_HEADER_VALUE: &str =
@@ -185,8 +185,7 @@ fn header_value(value: &str) -> Option<HeaderValue> {
 /// Whether `value` is the only field value of visible ASCII that SigV4 signs
 /// as it signs `value`: its canonical form trims a value, makes each run of
 /// whitespace one space and joins a header's lines with commas. A verifier
-/// folding whitespace outside ASCII also admits `value` padded with it, an
-/// object `head` and a download refuse ([`UNREAD`](crate::error::UNREAD)).
+/// folding whitespace outside ASCII also admits `value` padded with it.
 fn signed_as_itself(value: &str) -> bool {
     !value.contains([' ', ','])
 }

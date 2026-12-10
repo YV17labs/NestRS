@@ -254,7 +254,7 @@ next:
 | a pair | `env` | `AWS_ACCESS_KEY_ID` and `AWS_SECRET_ACCESS_KEY`, with `AWS_SESSION_TOKEN` |
 | a web identity (EKS's IRSA) | `web_identity` | `AWS_WEB_IDENTITY_TOKEN_FILE` and `AWS_ROLE_ARN`, with `AWS_ROLE_SESSION_NAME`; the token is exchanged at `AWS_ENDPOINT_URL_STS`, `https://` alone, or at `https://sts.<REGION>.amazonaws.com`, whose host `REGION` must leave whole |
 | a container's role | `container` | `AWS_CONTAINER_CREDENTIALS_RELATIVE_URI`, a path on ECS's `169.254.170.2`; or `AWS_CONTAINER_CREDENTIALS_FULL_URI` with `AWS_CONTAINER_AUTHORIZATION_TOKEN_FILE` (EKS Pod Identity among them), `https://`, or `http://` to loopback, `169.254.170.2`, `169.254.170.23` or `[fd00:ec2::23]` |
-| the EC2 instance's role | `instance_metadata` | none: IMDSv2 alone, never v1, at `169.254.169.254`, or `[fd00:ec2::254]` where `AWS_EC2_METADATA_SERVICE_ENDPOINT_MODE` is `IPv6` (`IPv4` or `IPv6`, anything else refused); `AWS_EC2_METADATA_DISABLED=true` fails the boot instead |
+| the EC2 instance's role | `instance_metadata` | none: IMDSv2 alone, never v1, at `169.254.169.254`, or `[fd00:ec2::254]` where `AWS_EC2_METADATA_SERVICE_ENDPOINT_MODE` is `IPv6` (`IPv4` or `IPv6`, anything else refused) or `AWS_EC2_METADATA_SERVICE_ENDPOINT` names it (`http://169.254.169.254` or `http://[fd00:ec2::254]`, anything else refused, as is naming the other address than the mode); `AWS_EC2_METADATA_DISABLED=true` fails the boot instead |
 
 Of the `AWS_*` variables, the chain reads those and no other — never
 `AWS_METADATA_ENDPOINT`, `AWS_IMDSV1_FALLBACK`, `AWS_REGION` or

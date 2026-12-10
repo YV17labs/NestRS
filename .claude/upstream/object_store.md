@@ -178,15 +178,17 @@
 - **Seen** — 0.14.2: the instance provider asks `metadata_endpoint`,
   `http://169.254.169.254` by default; the only way to reach EC2's IPv6 address
   is to set that endpoint to any URL (`AWS_METADATA_ENDPOINT` through
-  `from_env`). `AWS_EC2_METADATA_SERVICE_ENDPOINT_MODE` is not read.
+  `from_env`). `AWS_EC2_METADATA_SERVICE_ENDPOINT_MODE` and
+  `AWS_EC2_METADATA_SERVICE_ENDPOINT`, the SDKs' names, are not read.
 - **Effect** — an IPv6-only instance cannot sign as its role unless the
   deployment may point the credential request anywhere.
 - **Our side** — the store reads `AWS_EC2_METADATA_SERVICE_ENDPOINT_MODE`
-  (`IPv4` or `IPv6`) and hands object_store one of the two fixed addresses;
-  `AWS_METADATA_ENDPOINT` is never read
+  (`IPv4` or `IPv6`) and `AWS_EC2_METADATA_SERVICE_ENDPOINT`, accepted only
+  when it is one of the two fixed addresses and agrees with the mode, and hands
+  object_store that address; `AWS_METADATA_ENDPOINT` is never read
   (`crates/nest-rs-storage/src/signing.rs`, `resolve`).
 - **Canary** —
-  `signing::tests::an_instances_endpoint_mode_picks_its_link_local_address_and_nothing_else`.
+  `signing::tests::an_instances_endpoint_or_its_mode_picks_its_link_local_address_and_nothing_else`.
 - **Upstream** — not filed.
 - **When fixed** — hand object_store the mode and drop the two addresses.
 - **Ticket** —

@@ -268,7 +268,8 @@ app on SeaORM takes step 14, mostly compile errors where an entity declares
     `memory:///` fails the boot naming it, as every S3 setting there does;
     under `chain`, the chain's `AWS_*` variables are read from the deployment —
     `AWS_ACCESS_KEY_ID` and its pair, a web identity's, a container's,
-    `AWS_EC2_METADATA_DISABLED` and `AWS_EC2_METADATA_SERVICE_ENDPOINT_MODE` —
+    `AWS_EC2_METADATA_DISABLED`, `AWS_EC2_METADATA_SERVICE_ENDPOINT` and its
+    `_MODE` —
     each failing the boot naming it where it cannot be used.
 
 </Steps>
@@ -344,8 +345,9 @@ app on SeaORM takes step 14, mostly compile errors where an entity declares
 - **A source of the chain named by half** — a web identity's token file with no
   role, a container's full URI with no token file — refuses the boot naming the
   variable missing; so does `AWS_EC2_METADATA_DISABLED=true` with no other
-  source named, and an `AWS_EC2_METADATA_SERVICE_ENDPOINT_MODE` other than
-  `IPv4` or `IPv6`.
+  source named, an `AWS_EC2_METADATA_SERVICE_ENDPOINT_MODE` other than
+  `IPv4` or `IPv6`, and an `AWS_EC2_METADATA_SERVICE_ENDPOINT` naming neither of
+  EC2's two metadata addresses, or the other one than the mode.
 
 ## Reference
 

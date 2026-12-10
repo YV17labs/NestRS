@@ -16,7 +16,9 @@ deployment's variables name in the order of AWS's SDKs (`signing.rs`,
 `resolve`), each of its variables read from the process's own environment
 (`EnvSource::get_from_deployment`), every one listed in `READ`, and object_store
 handed that source's settings and no other. Each address a fetch dials is
-fixed by AWS or checked before it is handed on; a plaintext fetch dials its
+fixed by AWS or checked before it is handed on — the instance's is one of
+EC2's two, whether `AWS_EC2_METADATA_SERVICE_ENDPOINT` or its `_MODE` picks it,
+any other address refused; a plaintext fetch dials its
 link-local or loopback address through no proxy and follows no redirect; one
 over `https://` is verified against the store's authorities. The opening line
 names the source in `signing`, AWS's provider names (`env`, `web_identity`,

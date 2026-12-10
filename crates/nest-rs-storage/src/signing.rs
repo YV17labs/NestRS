@@ -107,6 +107,7 @@ const CONTAINER_CREDENTIALS_RELATIVE_URI: &str = "AWS_CONTAINER_CREDENTIALS_RELA
 const CONTAINER_CREDENTIALS_FULL_URI: &str = "AWS_CONTAINER_CREDENTIALS_FULL_URI";
 const CONTAINER_AUTHORIZATION_TOKEN_FILE: &str = "AWS_CONTAINER_AUTHORIZATION_TOKEN_FILE";
 const EC2_METADATA_DISABLED: &str = "AWS_EC2_METADATA_DISABLED";
+const EC2_METADATA_SERVICE_ENDPOINT: &str = "AWS_EC2_METADATA_SERVICE_ENDPOINT";
 const EC2_METADATA_SERVICE_ENDPOINT_MODE: &str = "AWS_EC2_METADATA_SERVICE_ENDPOINT_MODE";
 
 /// The codes STS refuses with, `400` and all, for a failure it documents as
@@ -114,7 +115,7 @@ const EC2_METADATA_SERVICE_ENDPOINT_MODE: &str = "AWS_EC2_METADATA_SERVICE_ENDPO
 const TRANSIENT_CODES: [&str; 3] = ["Throttling", "ThrottlingException", "IDPCommunicationError"];
 
 /// Every variable the chain reads, and none other.
-pub(crate) const READ: [&str; 12] = [
+pub(crate) const READ: [&str; 13] = [
     ACCESS_KEY_ID,
     SECRET_ACCESS_KEY,
     SESSION_TOKEN,
@@ -126,6 +127,7 @@ pub(crate) const READ: [&str; 12] = [
     CONTAINER_CREDENTIALS_FULL_URI,
     CONTAINER_AUTHORIZATION_TOKEN_FILE,
     EC2_METADATA_DISABLED,
+    EC2_METADATA_SERVICE_ENDPOINT,
     EC2_METADATA_SERVICE_ENDPOINT_MODE,
 ];
 
@@ -384,18 +386,55 @@ fn resolve(read: &dyn Fn(&str) -> Option<String>) -> nest_rs_config::Result<Chai
             ),
         );
     }
-    let mode = set(EC2_METADATA_SERVICE_ENDPOINT_MODE).unwrap_or_else(|| "IPv4".to_owned());
-    let endpoint = match mode.trim() {
-        mode if mode.eq_ignore_ascii_case("IPv4") => INSTANCE_METADATA_IPV4,
-        mode if mode.eq_ignore_ascii_case("IPv6") => INSTANCE_METADATA_IPV6,
-        _ => {
-            return Err(ConfigError::parse(
+    let by_mode = match set(EC2_METADATA_SERVICE_ENDPOINT_MODE)
+        .as_deref()
+        .map(str::trim)
+    {
+        None => None,
+        Some(mode) if mode.eq_ignore_ascii_case("IPv4") => Some(INSTANCE_METADATA_IPV4),
+        Some(mode) if mode.eq_ignore_ascii_case("IPv6") => Some(INSTANCE_METADATA_IPV6),
+        Some(_) => {
+            return half(
                 EC2_METADATA_SERVICE_ENDPOINT_MODE,
                 "is neither IPv4 nor IPv6: it picks which of the two addresses EC2 serves an \
                  instance's metadata on is asked"
                     .to_owned(),
-            ));
+            );
         }
+    };
+    let by_endpoint = match set(EC2_METADATA_SERVICE_ENDPOINT) {
+        None => None,
+        Some(named) => {
+            let named = named.trim();
+            let named = named.strip_suffix('/').unwrap_or(named);
+            let Some(endpoint) = [INSTANCE_METADATA_IPV4, INSTANCE_METADATA_IPV6]
+                .into_iter()
+                .find(|address| address.eq_ignore_ascii_case(named))
+            else {
+                return half(
+                    EC2_METADATA_SERVICE_ENDPOINT,
+                    format!(
+                        "is neither of the two addresses EC2 serves an instance's metadata on, \
+                         and no other is asked: set {EC2_METADATA_SERVICE_ENDPOINT_MODE} to IPv4 \
+                         or IPv6 instead"
+                    ),
+                );
+            };
+            Some(endpoint)
+        }
+    };
+    let endpoint = match (by_endpoint, by_mode) {
+        (Some(endpoint), Some(mode)) if endpoint != mode => {
+            return half(
+                EC2_METADATA_SERVICE_ENDPOINT,
+                format!(
+                    "names the other address than {EC2_METADATA_SERVICE_ENDPOINT_MODE} picks: \
+                     unset one, or set both to the same address"
+                ),
+            );
+        }
+        (Some(endpoint), _) | (None, Some(endpoint)) => endpoint,
+        (None, None) => INSTANCE_METADATA_IPV4,
     };
     Ok(Chained::InstanceMetadata { endpoint })
 }
@@ -1294,6 +1333,7 @@ mod tests {
             ],
             vec![],
             vec![(EC2_METADATA_SERVICE_ENDPOINT_MODE, "IPv6")],
+            vec![(EC2_METADATA_SERVICE_ENDPOINT, "http://169.254.169.254")],
         ] {
             let answer = vars(&named);
             let asked = RefCell::new(Vec::new());
@@ -1334,45 +1374,91 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn an_instances_endpoint_mode_picks_its_link_local_address_and_nothing_else() {
-        for (mode, host) in [
-            (None, "169.254.169.254"),
-            (Some("IPv4"), "169.254.169.254"),
-            (Some("ipv6"), "[fd00:ec2::254]"),
-            (Some("IPv6"), "[fd00:ec2::254]"),
+    async fn an_instances_endpoint_or_its_mode_picks_its_link_local_address_and_nothing_else() {
+        const IPV4: &str = "169.254.169.254";
+        const IPV6: &str = "[fd00:ec2::254]";
+        let mode = |mode| (EC2_METADATA_SERVICE_ENDPOINT_MODE, mode);
+        let endpoint = |endpoint| (EC2_METADATA_SERVICE_ENDPOINT, endpoint);
+        for (named, host) in [
+            (vec![], IPV4),
+            (vec![mode("IPv4")], IPV4),
+            (vec![mode("ipv6")], IPV6),
+            (vec![mode("IPv6")], IPV6),
+            (vec![endpoint("http://169.254.169.254")], IPV4),
+            (vec![endpoint("http://169.254.169.254/")], IPV4),
+            (vec![endpoint("http://[fd00:ec2::254]")], IPV6),
+            (vec![endpoint("http://[FD00:EC2::254]/")], IPV6),
+            (
+                vec![mode("IPv6"), endpoint("http://[fd00:ec2::254]/")],
+                IPV6,
+            ),
+            (vec![mode("ipv4"), endpoint("http://169.254.169.254")], IPV4),
         ] {
-            let endpoint = Endpoint::answering(403);
-            let named: Vec<_> = mode
-                .map(|mode| (EC2_METADATA_SERVICE_ENDPOINT_MODE, mode))
-                .into_iter()
-                .collect();
+            let answering = Endpoint::answering(403);
             let (signing, provider) =
-                opened(&vars(&named), endpoint.clone()).expect("the instance's role");
+                opened(&vars(&named), answering.clone()).expect("the instance's role");
             assert_eq!(signing, Signing::InstanceMetadata);
             provider.get_credential().await.ok();
-            let heard = endpoint.heard();
-            assert_eq!(heard.len(), 1, "{mode:?}: {heard:?}");
+            let heard = answering.heard();
+            assert_eq!(heard.len(), 1, "{named:?}: {heard:?}");
             assert_eq!(heard[0].1.scheme_str(), Some("http"), "{heard:?}");
-            assert_eq!(heard[0].1.host(), Some(host), "{mode:?}: {heard:?}");
+            assert_eq!(heard[0].1.host(), Some(host), "{named:?}: {heard:?}");
         }
-        for mode in ["IPv7", "http://metadata.example/s3cr3t", "dualstack"] {
-            let endpoint = Endpoint::answering(200);
-            let refused = opened(
-                &vars(&[(EC2_METADATA_SERVICE_ENDPOINT_MODE, mode)]),
-                endpoint.clone(),
-            )
-            .map(|(signing, _)| signing)
-            .expect_err("no third address");
+        for (named, refused_by, points_to) in [
+            (vec![mode("IPv7")], EC2_METADATA_SERVICE_ENDPOINT_MODE, None),
+            (
+                vec![mode("http://metadata.example/s3cr3t")],
+                EC2_METADATA_SERVICE_ENDPOINT_MODE,
+                None,
+            ),
+            (
+                vec![mode("dualstack")],
+                EC2_METADATA_SERVICE_ENDPOINT_MODE,
+                None,
+            ),
+            (
+                vec![endpoint("http://metadata.example/s3cr3t")],
+                EC2_METADATA_SERVICE_ENDPOINT,
+                Some(EC2_METADATA_SERVICE_ENDPOINT_MODE),
+            ),
+            (
+                vec![endpoint("https://169.254.169.254")],
+                EC2_METADATA_SERVICE_ENDPOINT,
+                Some(EC2_METADATA_SERVICE_ENDPOINT_MODE),
+            ),
+            (
+                vec![endpoint("http://169.254.169.254/s3cr3t")],
+                EC2_METADATA_SERVICE_ENDPOINT,
+                Some(EC2_METADATA_SERVICE_ENDPOINT_MODE),
+            ),
+            (
+                vec![mode("IPv6"), endpoint("http://169.254.169.254")],
+                EC2_METADATA_SERVICE_ENDPOINT,
+                Some(EC2_METADATA_SERVICE_ENDPOINT_MODE),
+            ),
+            (
+                vec![mode("IPv4"), endpoint("http://[fd00:ec2::254]")],
+                EC2_METADATA_SERVICE_ENDPOINT,
+                Some(EC2_METADATA_SERVICE_ENDPOINT_MODE),
+            ),
+        ] {
+            let answering = Endpoint::answering(200);
+            let refused = opened(&vars(&named), answering.clone())
+                .map(|(signing, _)| signing)
+                .expect_err("no third address");
             assert!(matches!(refused, StorageError::Init(_)), "{refused:?}");
             let said = nest_rs_core::error_message(&refused);
             assert!(
-                said.contains(&format!(
-                    "invalid value for {EC2_METADATA_SERVICE_ENDPOINT_MODE}:"
-                )),
-                "{mode}: {said}"
+                said.contains(&format!("invalid value for {refused_by}:")),
+                "{named:?}: {said}"
             );
-            assert!(!said.contains("s3cr3t"), "{said}");
-            assert!(endpoint.heard().is_empty());
+            if let Some(points_to) = points_to {
+                assert!(said.contains(points_to), "{named:?}: {said}");
+            }
+            for never in ["s3cr3t", "169.254", "fd00", "https://"] {
+                assert!(!said.contains(never), "{named:?}: {said}");
+            }
+            assert!(answering.heard().is_empty());
         }
     }
 

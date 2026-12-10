@@ -45,7 +45,8 @@ export function atRef(ref, url) {
 
 /**
  * A URL a browser resolves (WHATWG URL, against an https origin) to a file or a folder of the repository, as
- * `{ view, refPath }`: the view (`raw` on the raw host) and what follows it, `<ref>/<path>`; `undefined` for any other
+ * `{ view, refPath, hash }`: the view (`raw` on the raw host), what follows it, `<ref>/<path>`, and the fragment with
+ * its `#`; `undefined` for any other
  * URL and a non-string. The host is read as the URL parser gives it (its case, a userinfo and a port aside), the owner
  * and the name ASCII case aside as GitHub matches them, the view as written. Not read: another host
  * (`github.com.`, `gist.github.com`), another view (`edit`, the config's), an escape in the owner, the name or the view.
@@ -61,10 +62,11 @@ function linkOf(url) {
   if (!['http:', 'https:'].includes(parsed.protocol)) return undefined;
   const [owner = '', name = '', ...rest] = parsed.pathname.slice(1).split('/');
   if (owner.toLowerCase() !== OWNER || name.toLowerCase() !== NAME) return undefined;
-  if (parsed.hostname === RAW_HOST) return { view: 'raw', refPath: rest.join('/') };
+  const { hash } = parsed;
+  if (parsed.hostname === RAW_HOST) return { view: 'raw', refPath: rest.join('/'), hash };
   const [view, ...refPath] = rest;
   if (!HOSTS.includes(parsed.hostname) || !VIEWS.includes(view)) return undefined;
-  return { view, refPath: refPath.join('/') };
+  return { view, refPath: refPath.join('/'), hash };
 }
 
 /** What follows the view, `<ref>/<path>`, in a URL naming a file or a folder of the repository (`linkOf`); `undefined` for any other. */
@@ -72,61 +74,100 @@ export function refPathOf(url) {
   return linkOf(url)?.refPath;
 }
 
+/** A commit's full SHA, the one ref a page names besides `HEAD`: it never moves. */
+const COMMIT = /^[0-9a-f]{40}$/;
+
+/** Whether `<ref>/<path>` (`refPathOf`) is at a commit's full SHA. */
+const fixed = (refPath) => COMMIT.test(refPath.split('/')[0]);
+
+/** Whether a fragment names a line of a file, as GitHub writes one (`#L10`, `#L10-L20`, `#L3C2-L4C1`). */
+const LINE = /^#L\d/;
+
+/** The faults a check found, each on a line after its sentence; empty when none. */
+const report = (faults, sentence) => (faults.length > 0 ? [`${faults.length} ${sentence}`, ...faults] : []);
+
 /**
  * rehype: a link a page writes into the repository at `HEAD` (`atRef`) goes to `ref` where it is the whole value of a
  * listed attribute (base.mjs `URL_ATTRIBUTES`), on a hast element or an MDX JSX element, by the walk `rehypeBase` takes
- * (`moveUrls`). Any other URL naming a file or a folder of the repository (`refPathOf`), at a ref of the page's own,
- * the build's included, or in another spelling of `HEAD`, stops the build, each on a line. Read by neither, as by
+ * (`moveUrls`). Any other URL naming a file or a folder of the repository (`refPathOf`) stops the build, each on a
+ * line: at a ref of the page's own, the build's included, or in another spelling of `HEAD`, but for a commit's full
+ * SHA, which never moves; at `HEAD` with a line's fragment (`#L…`), which the next commit moves. Read by neither, as by
  * `rehypeBase`, and held once built by `linksAtRef`: the HTML of a `.md` page, a JSX expression, a prop the list does
  * not name, a frontmatter link; text in a code block is no link.
  */
 export function rehypeRepository(ref) {
   return (tree) => {
     const refused = [];
+    const anchored = [];
     moveUrls(tree, (url) => {
+      const link = linkOf(url);
+      if (link === undefined) return url;
       const moved = atRef(ref, url);
-      if (moved === url && refPathOf(url) !== undefined) refused.push(JSON.stringify(url));
+      if (moved === url && !fixed(link.refPath)) refused.push(JSON.stringify(url));
+      if (moved !== url && LINE.test(link.hash)) anchored.push(JSON.stringify(url));
       return moved;
     });
-    if (refused.length > 0) {
-      throw new Error(
-        `${refused.length} link(s) name a file or a folder of the repository at a ref of their own. A page of a line shows that line's code: write \`${REPOSITORY}/tree/HEAD/<path>\` for a folder and \`${REPOSITORY}/blob/HEAD/<path>\` for a file, in that spelling, and the site puts the branch its pages are built from where \`HEAD\` stands (\`rehypeRepository\`, docs/src/repository.mjs).\n${refused.join('\n')}`,
-      );
-    }
+    const faults = [
+      ...report(
+        refused,
+        `link(s) name a file or a folder of the repository at a ref of their own. A page of a line shows that line's code: write \`${REPOSITORY}/tree/HEAD/<path>\` for a folder and \`${REPOSITORY}/blob/HEAD/<path>\` for a file, in that spelling, and the site puts the branch its pages are built from where \`HEAD\` stands (\`rehypeRepository\`, docs/src/repository.mjs).`,
+      ),
+      ...report(
+        anchored,
+        "link(s) at `HEAD` name a line of a file (`#L…`), which the next commit moves. A page links the file: name what it points at in the text, or link the line at a commit's full SHA, which never moves (`rehypeRepository`, docs/src/repository.mjs).",
+      ),
+    ];
+    if (faults.length > 0) throw new Error(faults.join('\n'));
   };
 }
 
 /** Whether `<ref>/<path>` (`refPathOf`) is at `ref`: that ref, then nothing or a `/`. */
 const at = (ref, path) => path === ref || path.startsWith(`${ref}/`);
 
-/**
- * The URLs a built page holds that name a file or a folder of the repository (`refPathOf`) at another ref than `ref`,
- * each `name="url"`, the URL escaped as JSON. The page is read as the HTML parser reads it (base.mjs `elementsOf`,
- * `urlsOf`): this check holds what `rehypeRepository` does not read (the HTML of a `.md` page, a component's output, a
- * JSX expression, a frontmatter link) and a link left at `HEAD`.
- */
-export function otherRefsOf(ref, page) {
-  return elementsOf(page)
+/** The URLs a built page holds naming a file or a folder of the repository (`linkOf`) for which `faulty(link)` holds, each `name="url"`, the URL escaped as JSON. */
+const linksOf = (page, faulty) =>
+  elementsOf(page)
     .flatMap(urlsOf)
     .filter(([, url]) => {
-      const path = refPathOf(url);
-      return path !== undefined && !at(ref, path);
+      const link = linkOf(url);
+      return link !== undefined && faulty(link);
     })
     .map(([name, url]) => `${name}=${JSON.stringify(url)}`);
+
+/**
+ * The URLs a built page holds that name a file or a folder of the repository (`refPathOf`) at another ref than `ref`
+ * and no commit's full SHA, each `name="url"`, the URL escaped as JSON. The page is read as the HTML parser reads it
+ * (base.mjs `elementsOf`, `urlsOf`): this check holds what `rehypeRepository` does not read (the HTML of a `.md` page,
+ * a component's output, a JSX expression, a frontmatter link) and a link left at `HEAD`.
+ */
+export function otherRefsOf(ref, page) {
+  return linksOf(page, ({ refPath }) => !at(ref, refPath) && !fixed(refPath));
 }
 
-/** Astro integration: the build stops on a page holding a URL into the repository at another ref than `ref` (`otherRefsOf`). */
+/** The URLs a built page holds that name a line of a file (`#L…`) at `ref`, a branch the next commit moves, read as `otherRefsOf` reads them. */
+export function lineAnchorsOf(ref, page) {
+  return linksOf(page, ({ refPath, hash }) => at(ref, refPath) && LINE.test(hash));
+}
+
+/** Astro integration: the build stops on a page holding a URL into the repository at another ref than `ref` (`otherRefsOf`), or naming a line at it (`lineAnchorsOf`). */
 export function linksAtRef(ref) {
   return {
     name: 'nestrs-links-at-ref',
     hooks: {
       'astro:build:done': ({ dir }) => {
-        const faults = pagesIn(fileURLToPath(dir)).flatMap(([file, html]) => otherRefsOf(ref, html).map((fault) => `${file}: ${fault}`));
-        if (faults.length > 0) {
-          throw new Error(
-            `${faults.length} URL(s) name a file or a folder of the repository at another ref than \`${ref}\`, the branch this build's pages are committed on. \`rehypeRepository\` (docs/src/repository.mjs) puts there a link a page writes at \`HEAD\`, as a Markdown link or as HTML in an \`.mdx\` page. Whatever else writes one (a component, the config, a JSX expression, a frontmatter field) passes it, written at \`HEAD\`, through \`atRef\` (same file) with \`refOf(LINES)\` (docs/src/lines.mjs), once. The HTML of a \`.md\` page is not moved: write a Markdown link, or the page as \`.mdx\`.\n${faults.join('\n')}`,
-          );
-        }
+        const pages = pagesIn(fileURLToPath(dir));
+        const faultsOf = (check) => pages.flatMap(([file, html]) => check(html).map((fault) => `${file}: ${fault}`));
+        const faults = [
+          ...report(
+            faultsOf((html) => otherRefsOf(ref, html)),
+            `URL(s) name a file or a folder of the repository at another ref than \`${ref}\`, the branch this build's pages are committed on. \`rehypeRepository\` (docs/src/repository.mjs) puts there a link a page writes at \`HEAD\`, as a Markdown link or as HTML in an \`.mdx\` page. Whatever else writes one (a component, the config, a JSX expression, a frontmatter field) passes it, written at \`HEAD\`, through \`atRef\` (same file) with \`refOf(LINES)\` (docs/src/lines.mjs), once. The HTML of a \`.md\` page is not moved: write a Markdown link, or the page as \`.mdx\`.`,
+          ),
+          ...report(
+            faultsOf((html) => lineAnchorsOf(ref, html)),
+            `URL(s) name a line of a file (\`#L…\`) at \`${ref}\`, which the next commit moves. A page links the file, or the line at a commit's full SHA (\`rehypeRepository\`, docs/src/repository.mjs).`,
+          ),
+        ];
+        if (faults.length > 0) throw new Error(faults.join('\n'));
       },
     },
   };

@@ -80,19 +80,20 @@ const opens = (element) => wordsOf(attributeOf(element, 'rel')).some((word) => w
 
 /**
  * Each URL a page's tree holds as the whole value of a listed attribute (`URL_ATTRIBUTES`), a property of a hast
- * element or an attribute of an MDX JSX element, replaced by what `move` returns for it, handed as the tree holds it, a
- * string or not. The walk `rehypeBase` and `rehypeRepository` (repository.mjs) share; a `raw` node is not read.
+ * element or an attribute of an MDX JSX element, replaced by what `move(url, node)` returns for it, the URL handed as
+ * the tree holds it, a string or not, beside the node holding it. The walk `rehypeBase` and `rehypeRepository`
+ * (repository.mjs) share; a `raw` node is not read.
  */
 export function moveUrls(tree, move) {
   const visit = (node) => {
     if (node.type === 'element' && node.properties) {
       for (const name of Object.keys(node.properties)) {
-        if (listed(name)) node.properties[name] = move(node.properties[name]);
+        if (listed(name)) node.properties[name] = move(node.properties[name], node);
       }
     }
     if (node.type === 'mdxJsxFlowElement' || node.type === 'mdxJsxTextElement') {
       for (const attribute of node.attributes ?? []) {
-        if (attribute.type === 'mdxJsxAttribute' && listed(attribute.name)) attribute.value = move(attribute.value);
+        if (attribute.type === 'mdxJsxAttribute' && listed(attribute.name)) attribute.value = move(attribute.value, node);
       }
     }
     for (const child of node.children ?? []) visit(child);

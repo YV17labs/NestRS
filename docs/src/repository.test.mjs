@@ -54,6 +54,28 @@ test('rehypeRepository puts every link of a page written at HEAD at the ref, on 
   assert.equal(tree.children[3].properties.href, 'https://crates.io/');
 });
 
+test("a link whose text is its URL, an autolink or a bare URL, shows the URL it opens", () => {
+  const text = (value) => ({ type: 'text', value });
+  const linked = (href, ...children) => ({ ...a(href), children });
+  const written = `${R}/tree/HEAD/demo`;
+  const tree = {
+    type: 'root',
+    children: [
+      linked(written, text(written)),
+      { ...jsx(written), name: 'a', type: 'mdxJsxTextElement', children: [text(written)] },
+      linked(written, text('the demo')),
+      linked(written, text(written), text('!')),
+      linked(written, { type: 'element', tagName: 'code', properties: {}, children: [text(written)] }),
+      linked(`${R}/edit/HEAD/x`, text(`${R}/edit/HEAD/x`)),
+    ],
+  };
+  rehypeRepository('release/7.x')(tree);
+  const served = `${R}/tree/release/7.x/demo`;
+  assert.deepEqual(tree.children.map((node) => node.children[0].value ?? node.children[0].children[0].value), [
+    served, served, 'the demo', written, written, `${R}/edit/HEAD/x`,
+  ]);
+});
+
 test('a URL names a file or a folder of the repository as a browser resolves it', () => {
   for (const [url, refPath] of [
     [`${R}/tree/main/demo`, 'main/demo'],

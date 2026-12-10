@@ -112,12 +112,17 @@ test('the copy replaces the one a killed run left, and is gone once used', () =>
 test('a copy holding a page and a redirect to it builds', () => {
   const { status, stderr, site, page } = build(
     { '/moved/': '/old/' },
-    { 'old.mdx': `---\ntitle: A page\n---\n\n[a folder](${REPOSITORY}/tree/HEAD/demo) and [a file](${REPOSITORY}/blob/HEAD/README.md).\n` },
+    {
+      'old.mdx':
+        `---\ntitle: A page\n---\n\n[a folder](${REPOSITORY}/tree/HEAD/demo) and [a file](${REPOSITORY}/blob/HEAD/README.md).\n\n` +
+        `See ${REPOSITORY}/tree/HEAD/demo.\n`,
+    },
   );
   assert.equal(status, 0, stderr);
   assert.equal(site, true);
   assert.ok(page.includes(`${REPOSITORY}/tree/main/demo"`), page);
   assert.ok(page.includes(`${REPOSITORY}/blob/main/README.md"`), page);
+  assert.ok(page.includes(`>${REPOSITORY}/tree/main/demo</a>`), page);
   assert.ok(!page.includes('/HEAD'), page);
 });
 

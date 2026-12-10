@@ -14,7 +14,7 @@ import { DEFAULT_DESCRIPTION, homeOfItsBuild, llmsDetails, socialImage } from '.
 import { permalinkOnEveryLlmsFile, permalinkOnEveryRoute, permalinksOf, routesIn } from './src/permalinks.mjs';
 import { fragmentOnEveryRedirect } from './src/fragments.mjs';
 import { redirectsIn } from './src/redirects.mjs';
-import { REPOSITORY, checkoutOf, linksAtRef, rehypeRepository } from './src/repository.mjs';
+import { REPOSITORY, checkoutOf, linksAtRef, rehypeRepository, remarkClone } from './src/repository.mjs';
 
 // GitHub Pages: nestrs.dev (custom domain). One tree builds at ASTRO_BASE, default /; the Docs workflow builds each documented line under its own (src/lines.mjs).
 const base = process.env.ASTRO_BASE || '/';
@@ -144,7 +144,9 @@ export default defineConfig({
       // reader following e.g. the SeaORM link keeps the docs open. An internal
       // link goes under the base (`rehypeBase`, src/base.mjs), and a link into
       // the repository's tree goes to the line's branch (`rehypeRepository`,
-      // src/repository.mjs).
+      // src/repository.mjs), as does a clone of it in a code block
+      // (`remarkClone`, same file).
+      remarkPlugins: [[remarkClone, ref]],
       rehypePlugins: [
         [rehypeExternalLinks, { target: '_blank', rel: ['noopener', 'noreferrer'] }],
         [rehypeBase, base],

@@ -1,0 +1,81 @@
+# The schedule's occurrence lock claims in Postgres on the pool, within a budget of its own
+
+Settled on 2026-12-10, by correctness, from contributor pull request #33:
+`SeaOrmScheduleModule` binds the schedule port's `OccurrenceLock` to the app's
+Postgres, sibling of `RedisScheduleModule`, so an app with no Redis fires a
+`replicas = "one"` job once per occurrence. The claim is one statement on
+`nestrs_schedule_claims`: an `INSERT … ON CONFLICT (token) DO UPDATE … WHERE`
+the held row's hold ended, on the database's clock, pruning up to a hundred
+lapsed claims under `FOR UPDATE SKIP LOCKED`.
+
+**Chosen:**
+
+- **The claim runs on the pool, outside every unit.** A claim commits at once,
+  whatever the tick or the unit around its caller does; one joined to a
+  transaction that rolls back would be claimed by no one and fired.
+- **The lock gives an answer up on the client's side, after the pool's connect
+  and statement budgets together.** It waits for a connection, then the
+  answer, so its budget is their sum. A pool opened with no statement bound
+  the lock can read is counted at the default bound, `15` seconds.
+- **The budget is declared on the lock** (`SeaOrmOccurrenceLock::declared_budget`),
+  netted under the scheduler's `LOCK_TIMEOUT`, and the refusal names the sum
+  of the two settings.
+- **The lock owns the connection it claims on** and marks one whose answer it
+  gave up, or whose caller dropped it, `close_on_drop`: sqlx pings a connection
+  dropped mid-statement before pooling it, with no bound
+  (`.claude/upstream/sqlx.md`).
+- **The boot's proof reads the role's `search_path` itself**, entry by entry as
+  Postgres's reader does (`$user`, quoting, folding, an entry of digits), and
+  refuses the first schema holding the table that withholds `USAGE`, alone or
+  in front of another table of that name the role would resolve.
+- **The proof refuses a read-only session** (`transaction_read_only`: a hot
+  standby, a reader endpoint, `default_transaction_read_only`), naming the
+  URL's variable: every claim writes.
+- **A statement refused as `40001` or `40P01` is sent once more** on the same
+  connection, within the same budget: a default isolation of `REPEATABLE READ`
+  or `SERIALIZABLE` refuses the claims losing a race to a row committed after
+  their snapshot, and a fresh snapshot answers them as lost. Once, since the
+  retry's snapshot sees the committed winner.
+- **One lock sends at most four statements at a time** (`IN_FLIGHT`), a wait
+  for one counted in its budget: the scheduler asks up to a hundred overrun
+  questions at once, each of which held a connection of the app's pool.
+- **`nest_rs::seaorm::ScheduleClaimsMigration` stays at the crate's root**,
+  beside the binding, as the schedule's other public items are; the outbox's
+  `nest_rs::seaorm::queue::OutboxMigration`, under a `queue` module, is the
+  outlier, left as it stands until a major moves it.
+
+**Refused:**
+
+- **Trusting `statement_timeout` to bound the wait.** Postgres cancels a
+  statement still running; an answer it sent that never arrives (a failover, a
+  dropped NAT entry) would hold the claim to the scheduler's fifty-second net.
+- **Refusing at boot a pool with no statement bound.** An app's own pool is
+  legitimate, and a role's setting may bound it all the same; it is counted at
+  the default instead.
+- **The budget declared on the pool.** A guard's net (18 s) reaches the pool
+  too, and the pool's two defaults together, 25 s, would fail every app running
+  the authentication guard, though each budget alone passes it.
+- **An `after_release` hook closing what was given up.** sqlx pings after it
+  all the same, so the permit would still wait on the ping.
+- **`to_regclass` alone as the proof.** It resolves past a schema closed to the
+  role, so a role would claim in another table of that name than the one its
+  peers read.
+- **Retrying until the claim answers.** A second serialization failure means
+  another race, not this one; skipping that occurrence aloud is the port's
+  promise.
+
+**Limits:**
+
+- Every other statement dropped mid-flight on the pool — a unit cut at its
+  deadline, the boot's catalog read (`unique_key.rs`), the health probe, the
+  outbox relay — is still left to sqlx's unbounded release ping, until the
+  ticket in `.claude/upstream/sqlx.md` is filed and fixed.
+- `SeaOrmOutbox::arm` proves its table by `to_regclass` alone: no grants, no
+  closed schema, no read-only session read.
+- No contract kit ships for occurrence locks: each binding's e2e suite proves
+  the port's contract on its own.
+- Never run under the `postgres-mutual-tls` dev container: the lock adds no
+  connection of its own, so it inherits the pool's client certificate, unproved.
+
+Reopened if sqlx bounds its release ping, or a third lock binding arrives (the
+contract kit, at the third occurrence).

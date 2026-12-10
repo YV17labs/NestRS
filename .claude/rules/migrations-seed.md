@@ -23,7 +23,8 @@ from `demo/` with `nestrs run db <recipe>`.
   `nest_rs::seaorm::ScheduleClaimsMigration`
   (`m20261205_000001_nestrs_schedule_claims`) the occurrence lock's, and the
   `nestrs_` prefix is the framework's alone. `nestrs g migration
-  nestrs_outbox` writes the entry, and regenerating `migrator.rs` keeps it.
+  nestrs_outbox` and `nestrs g migration nestrs_schedule_claims` write each
+  entry, and regenerating `migrator.rs` keeps it.
 - **House columns:** `created_at` / `updated_at` defaulting to
   `current_timestamp`; a nullable `deleted_at` for soft delete. A table no
   entity `#[expose]`s defaults its `Uuid` key to `uuidv7()`, since nothing

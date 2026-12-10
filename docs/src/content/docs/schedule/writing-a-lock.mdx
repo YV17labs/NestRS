@@ -70,13 +70,16 @@ held row's hold ended, returning a row only to the replica that wrote it:
 #[async_trait]
 impl OccurrenceLock for SeaOrmOccurrenceLock {
     async fn claim(&self, occurrence: &Occurrence) -> Result<OccurrenceClaim, OccurrenceLockError> {
-        // A hold of none ends as it starts: every replica would win the token.
-        if occurrence.hold.is_zero() {
-            return Err(OccurrenceLockError::new(
-                "a claim's hold is never none, and one held for none fires nothing",
-            ));
-        }
-        match self.ask(self.claim_of(occurrence)).await? {
+        let claimed = self
+            .ask(CLAIM, |claim| {
+                claim
+                    .bind(occurrence.token.as_str())
+                    .bind(self.holder.as_str())
+                    .bind(occurrence.run.as_str())
+                    .bind(hold_millis(occurrence.hold))
+            })
+            .await?;
+        match claimed {
             Some(_) => Ok(OccurrenceClaim::Claimed),
             None => Ok(OccurrenceClaim::ClaimedElsewhere),
         }
@@ -84,6 +87,10 @@ impl OccurrenceLock for SeaOrmOccurrenceLock {
     // …
 }
 ```
+
+`hold_millis` sends the hold as whole milliseconds, never fewer than one: a
+claim held for none would lapse as it is written, and every replica would win
+it.
 
 What a lock owes:
 
@@ -128,11 +135,11 @@ fn collect(builder: ContainerBuilder, _: Collecting<Self>) -> ContainerBuilder {
 Its `register` imports `RedisModule<I>` too: a binding imports the module opening
 what it runs on, bare, from both phases, so an app writes the binding alone.
 `SeaOrmScheduleModule` is the same shape over `SeaOrmModule`'s pool: it nets
-`DatabaseConnection` under `LOCK_TIMEOUT` with `Net::over`, declares its lock
-with the same remedy, and its factory proves the claims table exists before the
-app serves. Every
-app that runs such a job imports it at its root, beside the schedule adapters,
-whose hosts bring `ScheduleModule`.
+`DatabaseConnection` under `LOCK_TIMEOUT` with `Net::over`, declares the lock's
+own budget beside it and nets that too, declares its lock with the same remedy,
+and its factory [proves](#proof-at-boot) the claims table before the app
+serves. Every app that runs such a job imports it at its root, beside the
+schedule adapters, whose hosts bring `ScheduleModule`.
 
 ## Budget and net
 
@@ -143,9 +150,30 @@ beside the connection's budget, and the boot refuses a budget at or past it:
 the scheduler would abandon a claim the store was still answering. Bound each
 command yourself, well inside it, on the client's side: a server-side bound —
 Postgres's `statement_timeout` — cancels a statement still running, never an
-answer lost on its way back. The Postgres lock gives up each answer past its
-pool's connection and statement budgets together, Redis's past its
+answer lost on its way back. Redis's lock gives up an answer past its
 connection's budget, so a lost answer costs its occurrence alone.
+
+The Postgres lock waits for two things in turn, a connection from the pool and
+the statement's answer, so its budget is **the sum** of the pool's connection
+and statement budgets, declared on the lock rather than on the pool: the pool
+is reached by a guard's net as well, which each of its budgets stays under
+alone and their defaults' sum, 25 seconds, would pass. A pool opened with no statement
+bound the lock can read is counted at the default one. What the lock does
+inside that budget:
+
+- **It claims on a connection of its own**, acquired from the app's pool,
+  outside every unit's transaction, and at most four statements at a time per
+  lock — the scheduler asks up to a hundred overrun questions at once — a wait
+  for one of those four counted in the same budget.
+- **A connection whose answer it gave up is closed**, never handed back: sqlx
+  asks a connection dropped mid-statement whether it still answers before
+  pooling it, with no bound, and a peer that fell silent would hold the pool's
+  permit for good. The same holds when its caller stops waiting first, at a
+  stale occurrence or at shutdown.
+- **A statement refused as a serialization failure or a deadlock** (`40001`,
+  `40P01`), which a database whose default isolation is `REPEATABLE READ` or
+  `SERIALIZABLE` raises for a claim losing a race, is sent once more on the same
+  connection, within the same budget, where a fresh snapshot answers it.
 
 ## When the backend fails
 
@@ -169,9 +197,25 @@ reads `nest_rs::config::ClientTls` under its namespace, as the
 ## Proof at boot
 
 `RedisModule` proves the connection the lock claims over before the app
-serves, and `SeaOrmModule` the pool — `SeaOrmScheduleModule` then refuses a
-database without its table, naming the migration. A client your crate opens is proved through `nest_rs::core::prove` —
-see the [queue driver page](/queue/binding-a-driver/#proof-at-boot).
+serves, and `SeaOrmModule` the pool. `SeaOrmScheduleModule` then sends one
+statement, within the lock's budget, and refuses the boot on what it reads:
+
+- **a read-only session** — a hot standby, a reader endpoint,
+  `default_transaction_read_only` — naming the URL's variable to point at a
+  primary;
+- **no table**, naming the migration;
+- **a schema closed to the role**: the first schema on the role's
+  `search_path` holding the table withholds `USAGE`, which the proof reads
+  entry by entry as Postgres does (`$user`, quoting, case folding), since
+  `to_regclass` alone would resolve a table of that name further along and
+  claim where the other replicas never read — naming the schema and its grant;
+- **a privilege withheld**, naming each one and the grant;
+- **no answer** within the lock's budget.
+
+The boot refuses before the proof too, when the lock's budget reaches the
+scheduler's net. A client your crate opens is proved through
+`nest_rs::core::prove` — see the
+[queue driver page](/queue/binding-a-driver/#proof-at-boot).
 
 ## Health
 

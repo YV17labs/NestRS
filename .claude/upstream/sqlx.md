@@ -54,7 +54,22 @@
   boot's catalog read (`unique_key.rs`), the health probe, the outbox relay — is
   left to the ping.
 - **Canary** — none: the test passes with the fix upstream too.
-- **Upstream** — not filed.
+- **Upstream** — not filed: the owner's go. Ready to run:
+
+  ```bash
+  gh issue create --repo launchbadge/sqlx \
+    --title "The release ping of a connection dropped mid-query has no timeout" \
+    --body-file - <<'EOF'
+  When a `PoolConnection` is dropped while a query is in flight (its future
+  cancelled by a timeout), `return_to_pool` pings it before releasing it.
+  Against a peer that stopped answering without closing the socket, the
+  Postgres ping waits for `ReadyForQuery` forever, and the pool's permit is
+  held for as long: a pool of one connection lends nothing more. Could the
+  release ping be bounded (by `acquire_timeout`, or an option of its own), or
+  a connection dropped mid-query be closed rather than pinged?
+  EOF
+  ```
+
 - **When fixed** — `answered` drops its connection like any other, and the
   family above holds without change. An hour.
 - **Ticket** —

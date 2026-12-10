@@ -178,8 +178,9 @@ cannot run within its budgets — `<PREFIX>_SEAORM__CONNECT_TIMEOUT_SECS` to
 acquire a connection, `<PREFIX>_SEAORM__STATEMENT_TIMEOUT_SECS` to run the
 statement — is skipped with the same `warn`, its `error` naming the SQLSTATE or
 the budget, and the boot refuses the two budgets **together** at fifty seconds
-or more. The lock gives up an answer past their sum, not only when Postgres
-cancels the statement: a claim Postgres ran whose answer was lost on the way
+or more. A pool the app opened with no statement bound the lock can read is
+counted at the default, fifteen seconds. The lock gives up an answer past their
+sum, not only when Postgres cancels the statement: a claim Postgres ran whose answer was lost on the way
 back costs that occurrence, which nobody fires, and nothing more. Every
 occurrence of an outage is said, and once Postgres answers again the next one
 is claimed and fired, with no restart.
@@ -297,9 +298,9 @@ question is one `SELECT EXISTS`.
 Both run **on the pool, never in a unit's transaction**: a claim commits at
 once, whatever the tick or the unit around it does next. They draw on the app's
 own pool, at most four statements at a time per replica, beside the requests
-and jobs that pool serves. The role the app
-connects as needs `SELECT`, `INSERT`, `UPDATE` and `DELETE` on
-`nestrs_schedule_claims`, and nothing more for the lock:
+and jobs that pool serves. The role the app connects as needs `SELECT`,
+`INSERT`, `UPDATE` and `DELETE` on `nestrs_schedule_claims`, and nothing more
+for the lock:
 
 ```sql title="Postgres grants — schedule"
 GRANT SELECT, INSERT, UPDATE, DELETE ON nestrs_schedule_claims TO <role>;
@@ -312,6 +313,15 @@ a boot short of it says so, naming the schema:
 ```sql title="Postgres schema grant — schedule"
 GRANT USAGE ON SCHEMA <schema> TO <role>;
 ```
+
+The boot proves all of it in one statement, before the scheduler starts, and
+refuses, naming the remedy: a session that opens read-only — a hot standby, a
+reader endpoint, a role with `default_transaction_read_only` — since every
+claim writes; no table; a closed schema; a privilege withheld; and, before it
+sends anything, the pool's two budgets together at fifty seconds or more. A
+claim Postgres refuses as a serialization failure, which a default isolation of
+`REPEATABLE READ` or `SERIALIZABLE` raises for the replicas losing a race, is
+asked once more and answered as lost.
 
 Two deployments sharing a server are separated by their database, as their
 other tables are.

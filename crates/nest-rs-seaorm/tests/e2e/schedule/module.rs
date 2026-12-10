@@ -110,17 +110,24 @@ async fn await_claims(db: &DatabaseConnection, job: &str, since_ms: u64, count: 
     }
 }
 
-/// The tokens of claims that are not `job`'s.
-async fn foreign_tokens(db: &DatabaseConnection, job: &str) -> Vec<String> {
-    db.query_all_raw(Statement::from_sql_and_values(
+/// Every token in the table that is not a claim of `job`'s, `{job}:` and the
+/// occurrence's instant in milliseconds: the database is the test's own, so
+/// the lock writes claims of that job and nothing else.
+async fn stray_tokens(db: &DatabaseConnection, job: &str) -> Vec<String> {
+    let claim = format!("{job}:");
+    db.query_all_raw(Statement::from_string(
         DbBackend::Postgres,
-        "SELECT token FROM nestrs_schedule_claims WHERE NOT starts_with(token, $1)",
-        [format!("{job}:").into()],
+        "SELECT token FROM nestrs_schedule_claims",
     ))
     .await
     .expect("read the claims")
     .iter()
     .map(|row| row.try_get::<String>("", "token").expect("a token"))
+    .filter(|token| {
+        token.strip_prefix(&claim).is_none_or(|instant| {
+            instant.is_empty() || !instant.bytes().all(|b| b.is_ascii_digit())
+        })
+    })
     .collect()
 }
 
@@ -303,8 +310,8 @@ impl ReplicatedTasks {
 struct ReplicatedModule;
 
 /// Two replicas sharing one Postgres fire each occurrence once between them:
-/// every claim fired once, and the replica that lost a contested occurrence
-/// says so.
+/// every claim fired once, the replica that lost a contested occurrence says
+/// so, and the table holds claims and nothing else.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn two_replicas_sharing_postgres_fire_each_occurrence_once() {
     let logs = LogCapture::install_global();
@@ -338,6 +345,11 @@ async fn two_replicas_sharing_postgres_fire_each_occurrence_once() {
     assert!(
         lost >= 1,
         "the replica that lost a contested occurrence says so, and none did"
+    );
+    let stray = stray_tokens(&db, &job("ReplicatedTasks:sweep")).await;
+    assert!(
+        stray.is_empty(),
+        "the occurrence lock writes claims and nothing else: {stray:?}"
     );
 }
 
@@ -397,10 +409,10 @@ async fn a_run_outlasting_its_period_leaves_the_next_occurrences_to_its_peers() 
     let claims = claims_since(&db, &job("OverlapTasks:purge"), started_ms).await;
     assert!(claims.len() >= 2, "{claims:?}");
     assert_each_claim_fired_once(&claims, &logs, &["OverlapTasks"]);
-    let foreign = foreign_tokens(&db, &job("OverlapTasks:purge")).await;
+    let stray = stray_tokens(&db, &job("OverlapTasks:purge")).await;
     assert!(
-        foreign.is_empty(),
-        "a run leaves no row behind: {foreign:?}"
+        stray.is_empty(),
+        "the occurrence lock writes claims and nothing else: {stray:?}"
     );
 }
 

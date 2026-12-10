@@ -892,28 +892,55 @@ mod tests {
             .collect()
     }
 
+    /// The 1-based lines of `text` linking the site.
+    fn lines_linking_the_site(text: &str) -> Vec<usize> {
+        text.lines()
+            .enumerate()
+            .filter(|(_, line)| !crate::docs::site_links(line).is_empty())
+            .map(|(at, _)| at + 1)
+            .collect()
+    }
+
     /// A scaffolded file is read at the release the project builds, at its
     /// minor; the site serves one line per major at its latest minor, so a
     /// template names a page by the command, and by a slug it prints directly.
     #[test]
     fn a_template_names_a_page_by_nestrs_docs_never_by_a_url_of_the_site() {
-        let site = env!("CARGO_PKG_HOMEPAGE").trim_end_matches('/');
-        let host = site.split_once("://").map_or(site, |(_, host)| host);
+        let (site, host) = crate::docs::site_and_host(env!("CARGO_PKG_HOMEPAGE"));
+        let (shouted_site, shouted) = (site.to_ascii_uppercase(), host.to_ascii_uppercase());
         // Finding nothing reads exactly like finding nothing wrong.
         assert_eq!(
             pages_sent_to("`nestrs docs`, `nestrs docs <page>`, `nestrs docs cli`"),
             ["cli"]
         );
+        let control = format!(
+            "its path on {host}, not on {host}.\n\
+             See {site}.\n\
+             or {host}#cli\n\
+             [x]({site}/cli/)\n\
+             the page's {host} URL\n\
+             {site}\n\
+             See {shouted_site}/cli/ for the reference.\n\
+             on {shouted}/cli/\n\
+             its path on {shouted}, not on {shouted}.\n\
+             [the site](//{host}).\n\
+             [hackathon]({site}post.example/), //{host}.example/cli/ and docs.{host}/cli/\n\
+             [docs](//u@{host}:443/)\n\
+             mail u@{host}, port {host}:443.\n\
+             on {host}:443/cli/\n"
+        );
+        assert_eq!(
+            lines_linking_the_site(&control),
+            [2, 3, 4, 6, 7, 8, 10, 12, 14]
+        );
 
-        let link = format!("{host}/");
         let scanned = sources();
         let linked: Vec<String> = scanned
             .iter()
             .flat_map(|(file, src)| {
-                src.lines()
-                    .enumerate()
-                    .filter(|(_, line)| line.contains(&link))
-                    .map(move |(at, _)| format!("{file}: {}", at + 1))
+                lines_linking_the_site(src)
+                    .into_iter()
+                    .map(move |at| format!("{file}: {at}"))
             })
             .collect();
         assert!(

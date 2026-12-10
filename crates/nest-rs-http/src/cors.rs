@@ -17,6 +17,7 @@ use nest_rs_config::{
     Bound, BoundedSetting, ConfigService, DurationBounds, Field, Floor, Namespaced,
 };
 
+use crate::default_headers::DefaultHeaders;
 use crate::endpoint::Endpoint;
 use crate::error::{HttpError, ORIGIN_GRAMMAR};
 use crate::origin::ListedOrigins;
@@ -336,10 +337,11 @@ pub(crate) struct ServedCorsPolicy {
 
 impl ServedCorsPolicy {
     /// `inner`, answered under this policy.
-    pub(crate) fn around<E>(self, inner: E) -> Cors<E> {
+    pub(crate) fn around<E>(self, inner: E, defaults: DefaultHeaders) -> Cors<E> {
         Cors {
             inner,
             policy: self,
+            defaults,
         }
     }
 
@@ -404,16 +406,23 @@ impl ServedCorsPolicy {
 pub(crate) struct Cors<E> {
     inner: E,
     policy: ServedCorsPolicy,
+    defaults: DefaultHeaders,
 }
 
 impl<E: Endpoint> Cors<E> {
+    /// `resp`, an answer the layer writes itself, which the edge inside it never sees.
+    fn own(&self, mut resp: Response) -> Response {
+        self.defaults.fill(resp.headers_mut());
+        resp
+    }
+
     /// The answer to a request carrying `origin`, before it varies. An
     /// admitted answer echoes `origin` as sent, the bytes a browser compares
     /// `Access-Control-Allow-Origin` with.
     async fn answer(&self, req: Request, origin: HeaderValue) -> Response {
         let policy = &self.policy;
         if !policy.origins.admits(&origin) {
-            return CorsRefusal::Origin.answer();
+            return self.own(CorsRefusal::Origin.answer());
         }
         // WHATWG Fetch: an `OPTIONS` naming no method is no preflight, and goes
         // on like any other request; a page's own `OPTIONS` is one.
@@ -421,13 +430,13 @@ impl<E: Endpoint> Cors<E> {
             && let Some(method) = req.headers().get(ACCESS_CONTROL_REQUEST_METHOD)
         {
             if !policy.admits_method(method) {
-                return CorsRefusal::Method.answer();
+                return self.own(CorsRefusal::Method.answer());
             }
             let requested = req.headers().get(ACCESS_CONTROL_REQUEST_HEADERS);
             if !policy.admits_headers(requested) {
-                return CorsRefusal::Headers.answer();
+                return self.own(CorsRefusal::Headers.answer());
             }
-            return policy.preflight(origin, requested);
+            return self.own(policy.preflight(origin, requested));
         }
         let mut resp = self.inner.call(req).await.unwrap_or_else(HttpError::answer);
         let headers = resp.headers_mut();
@@ -839,9 +848,12 @@ mod tests {
             .expect("the policy builds")
             .expect("the test lists an origin")
             .serving(&[Method::GET], false)
-            .around(crate::endpoint_fn(|_req: Request| async {
-                Ok(Response::builder().body("served"))
-            }))
+            .around(
+                crate::endpoint_fn(|_req: Request| async {
+                    Ok(Response::builder().body("served"))
+                }),
+                DefaultHeaders::default(),
+            )
     }
 
     /// A preflight from the listed origin, asking for `method` and `headers`.

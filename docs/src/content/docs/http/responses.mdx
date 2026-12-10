@@ -107,8 +107,10 @@ async fn moved(&self) {}
 
 ### `#[http_code(N)]`
 
-Overrides the response status on the **success path**. `N` must be in
-`100..=999` and is validated at compile time. When the handler returns a
+Overrides the response status on the **success path**. `N` is a final status,
+in `200..=999`, validated at compile time: an interim one (`1xx`, RFC 9110
+§15.2) is no answer a route ends on, and one a handler builds by hand is
+answered the [opaque `500`](/http/errors/#an-error-the-client-is-not-owed). When the handler returns a
 `Result` and yields `Err`, the shaper short-circuits: the status the error
 answers stands and `#[http_code]` never touches it — so a
 `202` handler that errors still returns the error's `4xx`/`5xx`, not
@@ -128,9 +130,8 @@ is appended. Repeatable; stack as many as the route needs. Two checks run at com
 A typo (`Cache-Control` instead of `cache-control`, a stray newline in
 the value) is caught by `cargo build`, never at runtime.
 
-A header the route sets wins over the transport's default for it: a
-[security header](/http/cors/#default-security-headers) or `Server:`
-is written only on a response that sets none.
+A header the route sets, `Cache-Control` included, wins over the transport's
+[default](/http/cors/#default-security-headers) for it, and `Server:` too.
 
 ### `#[redirect("url"[, status])]`
 

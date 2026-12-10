@@ -1,5 +1,6 @@
 //! `nest-rs-seaorm`'s suite against the dev container's Postgres: every test
-//! here needs the database. What the decorators emit runs in process, in
+//! here needs the database, at 18 or later, whose `RETURNING old` tells an
+//! upsert's insert from its update. What the decorators emit runs in process, in
 //! `tests/integration`.
 #![allow(
     clippy::unwrap_used,

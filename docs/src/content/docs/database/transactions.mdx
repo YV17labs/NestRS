@@ -223,6 +223,24 @@ entity declared `soft_delete`, one over its live rows alone is inferred too,
 and a tombstone is never returned. It is `insert_unscoped`'s escape, under the
 same bar — provisioning before a principal exists, work no principal does.
 
+A row a redelivered job or a re-imported file writes again takes the other
+form, `Repo::upsert_unscoped`: `INSERT … ON CONFLICT (key) DO UPDATE …
+RETURNING` lands the second write on the row the first one made, its primary key
+kept, and answers which it was.
+
+```rust title="a ledger line imported twice"
+match Repo::<Balances>::upsert_unscoped(line, [balance::Column::Account]).await? {
+    Upsertion::New(row) => { /* … */ }
+    Upsertion::Updated(row) => { /* … */ }
+}
+```
+
+It overwrites the columns the caller set, never a column default, a key, the
+soft-delete stamp or `created_at`, and stamps a `timestamps` entity's
+`updated_at`; it never lands on a tombstone, and its rustdoc states the whole
+list. It reads PostgreSQL 18's `RETURNING old` to tell an insert from an
+update. Same index, same bar.
+
 ## Atomic blocks
 
 A statement that may fail any other way runs in `nest_rs::database::atomic`.

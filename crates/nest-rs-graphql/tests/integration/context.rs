@@ -643,7 +643,7 @@ mod the_answer_on_the_wire {
     ];
 
     #[tokio::test]
-    async fn an_answer_holding_errors_is_200_and_carries_no_cache_control() {
+    async fn an_answer_holding_errors_is_200_and_carries_no_cache_hint() {
         let app = boot().await;
 
         let resp = app
@@ -654,7 +654,7 @@ mod the_answer_on_the_wire {
             .await;
 
         resp.assert_status_is_ok();
-        resp.assert_header_is_not_exist(header::CACHE_CONTROL);
+        resp.assert_header_all(header::CACHE_CONTROL, ["no-store"]);
         let body: serde_json::Value = resp.json().await.value().deserialize();
         assert_eq!(body["errors"][0]["message"], "refused on purpose", "{body}");
     }
@@ -671,7 +671,7 @@ mod the_answer_on_the_wire {
             .await;
 
         resp.assert_status_is_ok();
-        resp.assert_header_is_not_exist(header::CACHE_CONTROL);
+        resp.assert_header_all(header::CACHE_CONTROL, ["no-store"]);
         assert_eq!(tags(&resp), ["first", "second"]);
         let body: serde_json::Value = resp.json().await.value().deserialize();
         assert_eq!(body[0], json!({ "data": { "tagged": 2 } }), "{body}");

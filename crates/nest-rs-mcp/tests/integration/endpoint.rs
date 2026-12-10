@@ -177,6 +177,29 @@ async fn a_browser_request_from_another_origin_is_refused_while_cors_is_off() {
     }
 }
 
+#[tokio::test]
+async fn a_refused_origin_carries_the_transports_default_headers() {
+    let app = TestApp::for_module::<ListeningModule>()
+        .await
+        .expect("boots");
+    let initialize = nest_rs_testing::mcp::initialize_request();
+
+    let refused = app
+        .http()
+        .post(LISTENING)
+        .header("host", "host-marker.example")
+        .header("origin", "https://origin-marker.example")
+        .header("content-type", "application/json")
+        .header("accept", "application/json, text/event-stream")
+        .body_json(&initialize)
+        .send()
+        .await;
+
+    refused.assert_status(StatusCode::FORBIDDEN);
+    refused.assert_header_all("cache-control", ["no-store"]);
+    refused.assert_header("x-content-type-options", "nosniff");
+}
+
 /// [`ListeningModule`]'s mount, served on `config`.
 async fn listening_on(config: nest_rs_mcp::McpConfig) -> TestApp {
     TestApp::builder()

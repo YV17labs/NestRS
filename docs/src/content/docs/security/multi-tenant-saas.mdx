@@ -60,8 +60,8 @@ reason, and each is a place a reviewer must look.
 `Repo` hands out no connection, so a service cannot run a query of its own on
 the unit's executor. A step around the scope goes through a method named
 for it, whose rustdoc states the bar its caller must clear: `Repo::unscoped` and
-`unscoped_by_id` read with no ability, `insert_unscoped` (and its on-conflict form,
-`insert_unscoped_or_existing`) writes with none, and `with_tombstones` keeps the
+`unscoped_by_id` read with no ability, `insert_unscoped` (and its on-conflict forms,
+`insert_unscoped_or_existing` and `upsert_unscoped`) writes with none, and `with_tombstones` keeps the
 ability and reads past soft deletion. The
 credential lookup before sign-in is one, and it reads **across every tenant**:
 
@@ -177,7 +177,8 @@ Run this before a tenant-facing release. Each step is one `grep` or one
 read:
 
 1. **Grep for `Repo::unscoped`, `unscoped_by_id`, `insert_unscoped` (which
-   finds `insert_unscoped_or_existing` too) and `with_tombstones`** in
+   finds `insert_unscoped_or_existing` too), `upsert_unscoped` and
+   `with_tombstones`** in
    feature code. Confirm each call site clears the bar
    the method's rustdoc states, and is not a forgotten scope.
 2. **Grep for `clippy::disallowed_`, `sea_query::Enum` and `impl Iden`** in feature

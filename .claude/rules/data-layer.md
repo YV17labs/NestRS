@@ -48,12 +48,14 @@ callers must clear; the method's doc is the authority, not this list.
   uniqueness probes such as `resolve_unique_slug`.
 - **`Repo::insert_unscoped`** — the write pendant: pre-principal provisioning
   (a social-login user) and principal-less system work. An authorized create
-  stays on `Creatable`. Its on-conflict form, `insert_unscoped_or_existing`,
-  under the same bar, returns the live row already holding a unique key
-  (`INSERT … ON CONFLICT (key) DO NOTHING RETURNING`, then a read), so a
-  collision a concurrent caller may cause never aborts the unit and needs no
-  savepoint; no savepoint wraps every write by default, a round trip per
-  write on the hot path.
+  stays on `Creatable`. Its on-conflict forms, under the same bar, meet the
+  live row already holding a unique key in the statement itself —
+  `insert_unscoped_or_existing` returns it, `upsert_unscoped` overwrites it —
+  so a collision a concurrent caller may cause never aborts the unit and needs
+  no savepoint; no savepoint wraps every write by default, a round trip per
+  write on the hot path. No ability-less write reaches stored rows by a
+  condition; `update_many` does, under the `Update` scope
+  (`.claude/decisions/upsert-and-bulk-patch.md`).
 - **`Repo::with_tombstones`** — the ability-scoped read that keeps
   soft-deleted rows: an administrator's view of deleted records, a retention
   job. Every other read hides them. It reads only: no `Repo` write un-deletes
@@ -101,7 +103,8 @@ update — the ability-less escapes included, since hiding a tombstone is no
 authorization filter — ANDs `deleted_at IS NULL` after the ability's
 condition; `Deletable::delete` then stamps rather than erases. `Delete` alone
 reaches a tombstone: `Repo::delete` is the hard purge, and `Repo::soft_delete`
-stays idempotent. `Create`'s check of a fresh row tests the ability alone, so a
+stays idempotent. **A delete alone stamps a stored row**: every other write
+refuses the stamp, or an `Update` grant would delete what `Delete` refuses. `Create`'s check of a fresh row tests the ability alone, so a
 row inserted already deleted (an archive import) is no denial. A service never
 writes the condition.
 

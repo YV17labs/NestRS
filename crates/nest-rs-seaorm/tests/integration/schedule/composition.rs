@@ -153,6 +153,7 @@ async fn budgets_that_together_reach_the_schedulers_net_fail_the_boot_naming_bot
             LOCK_TIMEOUT
         )
     );
+    assert!(refused.setting.starts_with("the sum of "), "{refused}");
     for variable in ["CONNECT_TIMEOUT_SECS", "STATEMENT_TIMEOUT_SECS"] {
         assert!(
             refused
@@ -175,8 +176,9 @@ async fn a_pool_with_no_statement_bound_is_held_to_the_default_it_is_awaited_for
     );
 }
 
-/// A proof Postgres answers with an error refuses the boot as unread: never
-/// booting, and never told to run the migration.
+/// A proof the driver fails — here on a connection holding no pool, which
+/// sends nothing — refuses the boot as unread: never booting, and never told to
+/// run the migration.
 #[tokio::test]
 async fn a_proof_answered_with_an_error_refuses_the_boot_as_unread() {
     let Err(refused) = App::builder()

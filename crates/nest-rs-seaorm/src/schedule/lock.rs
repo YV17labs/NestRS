@@ -282,13 +282,14 @@ impl SeaOrmOccurrenceLock {
         }
     }
 
-    /// The lock's budget, what one answer is awaited, as its binding declares
-    /// it under the scheduler's net.
+    /// The lock's budget, what one answer is awaited — the pool's wait for a
+    /// connection and its statement bound together, as the refusal says — as
+    /// its binding declares it under the scheduler's net.
     pub(crate) fn declared_budget() -> nest_rs_core::Budget {
         nest_rs_core::Budget::of::<Self>(
             "the SeaORM occurrence lock",
             format!(
-                "{}, or {}",
+                "the sum of {}, and of {}",
                 SeaOrmConfig::CONNECT_TIMEOUT.var_or_field(crate::module::NAMESPACE),
                 SeaOrmConfig::STATEMENT_TIMEOUT.var_or_field(crate::module::NAMESPACE)
             ),

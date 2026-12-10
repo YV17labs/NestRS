@@ -177,8 +177,8 @@ The Postgres lock fails the same way: a claim Postgres refuses, or one the pool
 cannot run within its budgets — `<PREFIX>_SEAORM__CONNECT_TIMEOUT_SECS` to
 acquire a connection, `<PREFIX>_SEAORM__STATEMENT_TIMEOUT_SECS` to run the
 statement — is skipped with the same `warn`, its `error` naming the SQLSTATE or
-the budget, and the boot refuses either budget at fifty seconds or more. The
-lock gives up an answer past the two budgets together, not only when Postgres
+the budget, and the boot refuses the two budgets **together** at fifty seconds
+or more. The lock gives up an answer past their sum, not only when Postgres
 cancels the statement: a claim Postgres ran whose answer was lost on the way
 back costs that occurrence, which nobody fires, and nothing more. Every
 occurrence of an outage is said, and once Postgres answers again the next one

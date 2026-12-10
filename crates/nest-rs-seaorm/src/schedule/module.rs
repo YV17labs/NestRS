@@ -39,7 +39,8 @@ impl Module for SeaOrmScheduleModule {
                 nest_rs_schedule::LOCK_TIMEOUT,
             ))
             // On the lock, not the pool, which a guard's net reaches too: its two
-            // defaults together pass that net (`.claude/decisions/deadline-order.md`).
+            // defaults together pass that net
+            // (`.claude/decisions/schedule-claims-in-postgres.md`).
             .provide_meta(SeaOrmOccurrenceLock::declared_budget())
             .provide_meta(Net::over::<SeaOrmOccurrenceLock>(
                 "the scheduler",

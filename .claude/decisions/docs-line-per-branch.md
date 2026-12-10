@@ -148,6 +148,64 @@ in a sentence is no link. A link is on the line only written as a page's route
 under `/<major>.x/`. Held by the CLI's guards (`docs::site_links`, whose rustdoc
 states the reading) and by `just _site-links`, each with its control.
 
+## 2026-12-09 — a page links the repository at its line
+
+A page linked the repository at `tree/main` and `blob/main`, so a released
+line's page opened unreleased code. A page now writes `HEAD` where the ref goes
+— `tree/HEAD/<path>` for a folder, `blob/HEAD/<path>` for a file — and the site
+puts its line's branch there (`refOf`, `docs/src/lines.mjs`: `main`,
+`release/<major>.x`, `main` for a build of one tree alone), as `base.mjs` puts a
+URL under the base: `rehypeRepository` for what a page writes, `atRef` for what
+a component or the config does (`docs/src/repository.mjs`). `HEAD` because it
+resolves on GitHub as written: a page read in its source opens working code,
+and a link the rewrite misses still lands where `main` did.
+
+Read: the views GitHub shows a path at a ref in — `tree`, `blob`, `raw`,
+`blame`, `commits` — on `github.com` and `www.github.com`, and the raw host,
+`raw.githubusercontent.com/<owner>/<name>/<ref>/<path>`; `edit` is the
+config's, which names the ref itself. A link at another ref stops the build,
+but for a commit's full SHA, which never moves; a line's fragment (`#L…`) at
+`HEAD` stops it too, since the next commit moves the line — a page links the
+file and names what it points at. Once built, `linksAtRef` reads every page as
+the HTML parser does, and stops on a link at another ref, a line at the build's
+ref, or a path the checkout the build runs in does not hold as its view shows
+one: a folder under `tree`, a file under `blob`, `raw` and `blame`, in its exact
+case. A `git clone` of the repository in a code block clones the line's branch:
+`remarkClone` puts `--branch <ref>` after `clone` before Expressive Code renders
+the block, and stops on a clone naming a branch of its own. What each reads is
+its doc comment's.
+
+**The port carries pages.** The 2026-12-06 entry drops a line's own part from a
+site change it carries; this check stops a line whose pages link the repository
+at a ref, so the port to `release/7.x` carries that line's own pages, each link
+rewritten to `HEAD` and nothing else. Without them 7.x's build stops.
+
+**Refused:**
+
+- The `v<version>` tag `nestrs docs` is cut from: a line follows its branch,
+  which a correction reaches with a push and no release.
+- A placeholder that resolves nowhere (`{ref}`): a page read in its source, and
+  a link the rewrite misses, would be dead.
+- Rewriting the pages at a major's cut: a step a cut can skip, and every
+  correction ported from `main` afterwards would bring `main` back.
+
+**Limits**, each with what closes it:
+
+- **`nestrs docs` prints a page's source**, its links at `HEAD` and its clone
+  without `--branch`: on 7.x a project's agent opens and clones `main`.
+  Proposal: the CLI swaps exactly `<repository>/(tree|blob)/HEAD` for its own
+  `v<version>` tag as it prints, the release it was cut from, which no push
+  moves. It changes `docs-ship-in-the-cli.md`, which prints a page as its
+  source, so it is the owner's; the clone would take `--branch v<version>` the
+  same way.
+- **A link at a commit's SHA is not checked against the checkout**, which holds
+  its line's branch alone. Closing: `git cat-file -e <sha>:<path>`, over a
+  history the job's `--depth=1` fetch does not hold.
+- **The checkout is read as it stands**: a file the build or a developer left
+  untracked passes, where GitHub answers 404. CI's checkout is clean.
+- **A clone over SSH, in inline code or continued on the next line is not
+  read**: no page writes one.
+
 ## Every page
 
 What a component renders is read on every page by the line's own build

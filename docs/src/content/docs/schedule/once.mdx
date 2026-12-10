@@ -295,7 +295,9 @@ skipping any another replica is deleting, so the table never fills. An overrun
 question is one `SELECT EXISTS`.
 
 Both run **on the pool, never in a unit's transaction**: a claim commits at
-once, whatever the tick or the unit around it does next. The role the app
+once, whatever the tick or the unit around it does next. They draw on the app's
+own pool, at most four statements at a time per replica, beside the requests
+and jobs that pool serves. The role the app
 connects as needs `SELECT`, `INSERT`, `UPDATE` and `DELETE` on
 `nestrs_schedule_claims`, and nothing more for the lock:
 

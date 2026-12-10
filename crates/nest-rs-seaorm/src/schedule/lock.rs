@@ -18,6 +18,7 @@ use sea_orm::sqlx::{self, Postgres};
 use sea_orm::{
     ConnAcquireErr, DatabaseConnection, DatabaseConnectionType, DbErr, QueryResult, RuntimeErr,
 };
+use tokio::sync::Semaphore;
 
 use crate::config::{DEFAULT_CONNECT_TIMEOUT, DEFAULT_STATEMENT_TIMEOUT};
 use crate::statements::Statements;
@@ -218,6 +219,11 @@ impl Drop for Lent {
     }
 }
 
+/// The most statements one lock has in flight: the scheduler asks up to a
+/// hundred overrun questions at once, each of which would hold a connection of
+/// the app's pool.
+const IN_FLIGHT: usize = 4;
+
 /// The longest hold sent to Postgres: enough to reach the last instant RFC 3339
 /// writes from the Unix epoch, and short enough that `now()` plus it is a
 /// `timestamptz` and the interval it becomes fits Postgres's microseconds.
@@ -253,12 +259,15 @@ const _: () = assert!(
 /// statement past its bound, but an answer it sent that never arrives is the
 /// client's to give up, so a lost one costs its occurrence alone rather than
 /// the scheduler's net. A pool opened without a statement bound it can read is
-/// waited on as one holding the default.
+/// waited on as one holding the default. Statements draw on the app's pool, at
+/// most four at a time per lock, a wait for one of those counted in the same
+/// budget.
 #[derive(Clone)]
 pub struct SeaOrmOccurrenceLock {
     db: DatabaseConnection,
     holder: String,
     answer_within: Duration,
+    in_flight: Arc<Semaphore>,
 }
 
 impl SeaOrmOccurrenceLock {
@@ -269,6 +278,7 @@ impl SeaOrmOccurrenceLock {
             db,
             holder: holder(),
             answer_within,
+            in_flight: Arc::new(Semaphore::new(IN_FLIGHT)),
         }
     }
 
@@ -303,11 +313,17 @@ impl SeaOrmOccurrenceLock {
             ))));
         };
         let asked_at = tokio::time::Instant::now();
-        let pool = self.db.get_postgres_connection_pool();
-        let connection = match tokio::time::timeout(self.answer_within, pool.acquire())
+        let Ok(_slot) = tokio::time::timeout(self.answer_within, self.in_flight.acquire())
             .await
             .ok()?
-        {
+        else {
+            return Some(Err(DbErr::Conn(RuntimeErr::Internal(
+                "the occurrence lock's statement cap is closed".to_owned(),
+            ))));
+        };
+        let left = self.answer_within.saturating_sub(asked_at.elapsed());
+        let pool = self.db.get_postgres_connection_pool();
+        let connection = match tokio::time::timeout(left, pool.acquire()).await.ok()? {
             Ok(connection) => connection,
             Err(err) => return Some(Err(unacquired(err))),
         };
@@ -571,6 +587,37 @@ mod tests {
             .expect_err("nothing listens for the pool to connect to");
         let printed = nest_rs_testing::printed(&refused);
         assert!(!printed.contains("did not answer within"), "{printed}");
+    }
+
+    /// A statement waiting for the lock's cap waits within the lock's budget:
+    /// with every slot taken, a claim is given up as unanswered once the budget
+    /// is past, never reaching the pool.
+    #[tokio::test]
+    async fn a_wait_for_the_cap_counts_within_the_budget() {
+        let db = pool(Duration::from_secs(5), None).await;
+        let lock = SeaOrmOccurrenceLock {
+            answer_within: Duration::from_millis(50),
+            ..SeaOrmOccurrenceLock::new(db)
+        };
+        let _taken = Arc::clone(&lock.in_flight)
+            .acquire_many_owned(IN_FLIGHT as u32)
+            .await
+            .expect("the cap is never closed");
+        let refused = tokio::time::timeout(
+            Duration::from_secs(2),
+            lock.claim(&Occurrence::new(
+                "probe:CapTaken:sweep:1000",
+                Duration::from_secs(90),
+                "run-a",
+            )),
+        )
+        .await
+        .expect("a claim waiting for the cap is given up within the lock's budget")
+        .expect_err("a claim given up fails");
+        assert_eq!(
+            refused.to_string(),
+            unanswered(lock.answer_within).to_string()
+        );
     }
 
     /// A hold is sent as whole milliseconds, never none and never past what

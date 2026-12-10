@@ -148,6 +148,19 @@ async fn of_many_replicas_claiming_one_occurrence_at_once_exactly_one_wins() {
     );
 }
 
+/// The sessions on the test's database waiting on a lock.
+async fn waiting_on_a_lock(db: &DatabaseConnection) -> i64 {
+    db.query_one_raw(Statement::from_string(
+        DbBackend::Postgres,
+        "SELECT count(*) AS waiting FROM pg_stat_activity \
+         WHERE datname = current_database() AND wait_event_type = 'Lock'",
+    ))
+    .await
+    .expect("Postgres answers")
+    .and_then(|row| row.try_get::<i64>("", "waiting").ok())
+    .expect("a count")
+}
+
 /// Many replicas claiming one occurrence at once on a database whose default
 /// isolation is `SERIALIZABLE`. A row another session inserted and has not
 /// committed holds all sixteen claims waiting, each on a snapshot taken before;
@@ -206,18 +219,7 @@ async fn of_many_replicas_claiming_at_once_under_serializable_isolation_exactly_
             .map_err(|err| nest_rs_testing::printed(&err))
         });
     }
-    nest_rs_testing::wait_for(WITHIN, || async {
-        db.query_one_raw(Statement::from_string(
-            DbBackend::Postgres,
-            "SELECT count(*) AS waiting FROM pg_stat_activity \
-             WHERE datname = current_database() AND wait_event_type = 'Lock'",
-        ))
-        .await
-        .expect("Postgres answers")
-        .and_then(|row| row.try_get::<i64>("", "waiting").ok())
-            == Some(16)
-    })
-    .await;
+    nest_rs_testing::wait_for(WITHIN, || async { waiting_on_a_lock(&db).await == 16 }).await;
     blocking.rollback().await.expect("the blocking row goes");
 
     let answers = claims.join_all().await;
@@ -228,6 +230,63 @@ async fn of_many_replicas_claiming_at_once_under_serializable_isolation_exactly_
         .filter(|answer| **answer == Ok(OccurrenceClaim::Claimed))
         .count();
     assert_eq!((won, answers.len() - won), (1, 15), "{answers:?}");
+}
+
+/// One lock asked many things at once — the scheduler asks up to a hundred
+/// overrun questions together — sends four statements at a time, so it never
+/// holds more of the app's pool than that: with ten claims held behind a row
+/// another session has not committed, four wait in Postgres and the rest wait
+/// for them; once the row goes, every claim is answered.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn one_lock_sends_four_statements_at_a_time() {
+    const TOKEN: &str = "probe:CappedLock:sweep:1000";
+    let database = claims_database().await;
+    let db = database.connection();
+    let mut options = crate::harness::options(database.url().to_owned());
+    options.max_connections(16);
+    let pool = sea_orm::Database::connect(options)
+        .await
+        .expect("a pool wider than the lock's cap");
+    let lock = Arc::new(SeaOrmOccurrenceLock::new(pool));
+    let blocking = db.begin().await.expect("a transaction of the test's own");
+    blocking
+        .execute_raw(Statement::from_sql_and_values(
+            DbBackend::Postgres,
+            "INSERT INTO nestrs_schedule_claims (token, claimed_by, run, expires_at) \
+             VALUES ($1, 'blocker', 'blocker', now() + interval '1 minute')",
+            [TOKEN.into()],
+        ))
+        .await
+        .expect("the blocking row");
+    let mut claims = tokio::task::JoinSet::new();
+    for replica in 0..10 {
+        let lock = Arc::clone(&lock);
+        claims.spawn(async move {
+            lock.claim(&occurrence(
+                TOKEN,
+                Duration::from_secs(30),
+                &format!("run-{replica}"),
+            ))
+            .await
+            .map_err(|err| nest_rs_testing::printed(&err))
+        });
+    }
+    nest_rs_testing::wait_for(WITHIN, || async { waiting_on_a_lock(&db).await >= 4 }).await;
+    // What a fifth statement would need to reach Postgres, were it sent.
+    tokio::time::sleep(Duration::from_millis(250)).await;
+    assert_eq!(waiting_on_a_lock(&db).await, 4);
+    blocking.rollback().await.expect("the blocking row goes");
+
+    let answers = claims.join_all().await;
+    let won = answers
+        .iter()
+        .filter(|answer| **answer == Ok(OccurrenceClaim::Claimed))
+        .count();
+    let lost = answers
+        .iter()
+        .filter(|answer| **answer == Ok(OccurrenceClaim::ClaimedElsewhere))
+        .count();
+    assert_eq!((won, lost), (1, 9), "{answers:?}");
 }
 
 /// A claim lasts its hold and no longer: once it ends, `claimed` answers

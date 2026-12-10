@@ -115,7 +115,7 @@ test('a copy holding a page and a redirect to it builds', () => {
     {
       'old.mdx':
         `---\ntitle: A page\n---\n\n[a folder](${REPOSITORY}/tree/HEAD/demo) and [a file](${REPOSITORY}/blob/HEAD/README.md).\n\n` +
-        `See ${REPOSITORY}/tree/HEAD/demo.\n`,
+        `See ${REPOSITORY}/tree/HEAD/demo.\n\n\`\`\`bash\ngit clone ${REPOSITORY} && cd NestRS\n\`\`\`\n`,
     },
   );
   assert.equal(status, 0, stderr);
@@ -123,6 +123,7 @@ test('a copy holding a page and a redirect to it builds', () => {
   assert.ok(page.includes(`${REPOSITORY}/tree/main/demo"`), page);
   assert.ok(page.includes(`${REPOSITORY}/blob/main/README.md"`), page);
   assert.ok(page.includes(`>${REPOSITORY}/tree/main/demo</a>`), page);
+  assert.ok(page.includes(`data-code="git clone --branch main ${REPOSITORY} `), page);
   assert.ok(!page.includes('/HEAD'), page);
 });
 

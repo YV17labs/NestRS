@@ -134,6 +134,55 @@ export function rehypeRepository(ref) {
   };
 }
 
+/** Whether a word of a command is the repository's URL, as `git clone` takes it: on its host, ASCII case aside, a `.git` or a `/` after it. */
+function isRepository(word) {
+  let parsed;
+  try {
+    parsed = new URL(word);
+  } catch {
+    return false;
+  }
+  const path = parsed.pathname.replace(/\/$/, '').replace(/\.git$/, '').toLowerCase();
+  return ['http:', 'https:'].includes(parsed.protocol) && HOSTS.includes(parsed.hostname) && path === `/${OWNER}/${NAME}`;
+}
+
+/** A `git clone` command: the words after `clone` run to the end of its line or to the shell's next command. */
+const CLONE = /\bgit\s+clone(?=\s)([^\n&|;]*)/g;
+
+/** A word naming the branch `git clone` checks out: `--branch`, `--branch=<name>`, `-b`, `-b<name>`. */
+const BRANCH = /^(--branch(=|$)|-b)/;
+
+/**
+ * remark: each `git clone` of the repository (`isRepository`) in a code block clones `ref`, `--branch <ref>` put after
+ * `clone`, before Expressive Code renders the block; one naming a branch of its own stops the build, each on a line. Not
+ * read: inline code, a clone over SSH (`git@github.com:…`), a command continued on the next line.
+ */
+export function remarkClone(ref) {
+  return (tree) => {
+    const refused = [];
+    const visit = (node) => {
+      if (node.type === 'code') {
+        node.value = node.value.replace(CLONE, (command, words) => {
+          const word = words.trim().split(/\s+/);
+          if (!word.some(isRepository)) return command;
+          if (word.some((w) => BRANCH.test(w))) {
+            refused.push(JSON.stringify(command.trim()));
+            return command;
+          }
+          return `${command.slice(0, command.length - words.length)} --branch ${ref}${words}`;
+        });
+      }
+      for (const child of node.children ?? []) visit(child);
+    };
+    visit(tree);
+    const faults = report(
+      refused,
+      `clone(s) of the repository name a branch of their own. A page of a line clones that line's branch: write \`git clone ${REPOSITORY}\`, and the site puts \`--branch\` and the branch its pages are built from after \`clone\` (\`remarkClone\`, docs/src/repository.mjs).`,
+    );
+    if (faults.length > 0) throw new Error(faults.join('\n'));
+  };
+}
+
 /** Whether `<ref>/<path>` (`refPathOf`) is at `ref`: that ref, then nothing or a `/`. */
 const at = (ref, path) => path === ref || path.startsWith(`${ref}/`);
 

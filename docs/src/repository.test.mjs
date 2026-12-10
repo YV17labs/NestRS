@@ -4,7 +4,9 @@ import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { REPOSITORY, absentPathsOf, atRef, checkoutOf, lineAnchorsOf, linksAtRef, otherRefsOf, refPathOf, rehypeRepository } from './repository.mjs';
+import {
+  REPOSITORY, absentPathsOf, atRef, checkoutOf, lineAnchorsOf, linksAtRef, otherRefsOf, refPathOf, rehypeRepository, remarkClone,
+} from './repository.mjs';
 
 const R = REPOSITORY;
 const SHA = '0123456789abcdef0123456789abcdef01234567';
@@ -74,6 +76,55 @@ test("a link whose text is its URL, an autolink or a bare URL, shows the URL it 
   assert.deepEqual(tree.children.map((node) => node.children[0].value ?? node.children[0].children[0].value), [
     served, served, 'the demo', written, written, `${R}/edit/HEAD/x`,
   ]);
+});
+
+const code = (value) => ({ type: 'code', lang: 'bash', value });
+
+test("a clone of the repository in a code block clones the line's branch", () => {
+  const tree = {
+    type: 'root',
+    children: [
+      code(`git clone ${R} && cd NestRS/demo\nnestrs run db up`),
+      { type: 'listItem', children: [code(`git clone ${R} && code NestRS\n# then:\ncd demo`)] },
+      { type: 'mdxJsxFlowElement', name: 'Tabs', children: [code(`$ git  clone\thttps://github.com/yv17labs/nestrs.git x; git clone ${R}/`)] },
+      code(`git clone ${R} && git checkout -b mine`),
+      code('git clone https://github.com/other/repo && git clone https://github.com/YV17labs/NestRS2'),
+      code(`git cloned ${R}\ngit clone`),
+      { type: 'inlineCode', value: `git clone ${R}` },
+    ],
+  };
+  remarkClone('release/7.x')(tree);
+  assert.deepEqual(
+    [tree.children[0], tree.children[1].children[0], tree.children[2].children[0], ...tree.children.slice(3)].map((node) => node.value),
+    [
+      `git clone --branch release/7.x ${R} && cd NestRS/demo\nnestrs run db up`,
+      `git clone --branch release/7.x ${R} && code NestRS\n# then:\ncd demo`,
+      `$ git  clone --branch release/7.x\thttps://github.com/yv17labs/nestrs.git x; git clone --branch release/7.x ${R}/`,
+      `git clone --branch release/7.x ${R} && git checkout -b mine`,
+      'git clone https://github.com/other/repo && git clone https://github.com/YV17labs/NestRS2',
+      `git cloned ${R}\ngit clone`,
+      `git clone ${R}`,
+    ],
+  );
+});
+
+test('a clone of the repository naming a branch of its own stops the build, each on a line', () => {
+  const tree = {
+    type: 'root',
+    children: [
+      code(`git clone --branch v7.0.1 ${R} && cd NestRS`),
+      code(`git clone -b main ${R}\ngit clone --branch=main --depth 1 ${R}.git\ngit clone -bmain ${R}`),
+      code('git clone -b main https://github.com/other/repo'),
+    ],
+  };
+  assert.throws(() => remarkClone('main')(tree), {
+    message:
+      '4 clone(s) of the repository name a branch of their own. A page of a line clones that line\'s branch: write ' +
+      '`git clone https://github.com/YV17labs/NestRS`, and the site puts `--branch` and the branch its pages are built ' +
+      'from after `clone` (`remarkClone`, docs/src/repository.mjs).\n' +
+      `"git clone --branch v7.0.1 ${R}"\n"git clone -b main ${R}"\n"git clone --branch=main --depth 1 ${R}.git"\n` +
+      `"git clone -bmain ${R}"`,
+  });
 });
 
 test('a URL names a file or a folder of the repository as a browser resolves it', () => {

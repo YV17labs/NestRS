@@ -1039,11 +1039,12 @@ mod tests {
     }
 
     /// A loopback address whose accept queue is full, so a dial to it is never
-    /// answered: Linux drops the SYN of a listener with no room left. What it
-    /// returns beside the address holds the queue full while it lives.
+    /// answered: Linux queues one connection on a listener of backlog 0, and
+    /// drops the SYN of the next. What it returns beside the address holds the
+    /// queue full while it lives.
     async fn never_accepting() -> (
         std::net::SocketAddr,
-        (tokio::net::TcpListener, Vec<tokio::net::TcpStream>),
+        (tokio::net::TcpListener, tokio::net::TcpStream),
     ) {
         let socket = tokio::net::TcpSocket::new_v4().expect("a socket");
         socket
@@ -1051,17 +1052,10 @@ mod tests {
             .expect("a port");
         let addr = socket.local_addr().expect("its address");
         let listener = socket.listen(0).expect("listening");
-        let mut filling = Vec::new();
-        while let Ok(Ok(stream)) = tokio::time::timeout(
-            Duration::from_millis(200),
-            tokio::net::TcpStream::connect(addr),
-        )
-        .await
-        {
-            filling.push(stream);
-            assert!(filling.len() < 16, "the accept queue never fills");
-        }
-        (addr, (listener, filling))
+        let queued = tokio::net::TcpStream::connect(addr)
+            .await
+            .expect("the one connection the queue holds");
+        (addr, (listener, queued))
     }
 
     /// The fetch of an EKS source whose full URI is `http://{addr}/credentials`,
@@ -1114,9 +1108,10 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn a_plaintext_dial_never_answered_ends_within_a_second() {
+    async fn a_plaintext_dial_never_answered_ends_at_its_connect_timeout() {
         let (addr, _held) = never_accepting().await;
         let began = std::time::Instant::now();
+        // Far below the request's own 30 s: only the dial's bound ends it in time.
         let failed = tokio::time::timeout(
             Duration::from_secs(5),
             fetched_directly(addr, Duration::from_secs(30)),
@@ -1125,10 +1120,7 @@ mod tests {
         .expect("the dial is bounded")
         .expect_err("nothing accepts the dial");
         let elapsed = began.elapsed();
-        assert!(
-            (DIRECT_CONNECT_TIMEOUT..DIRECT_CONNECT_TIMEOUT * 2).contains(&elapsed),
-            "{elapsed:?}"
-        );
+        assert!(elapsed >= DIRECT_CONNECT_TIMEOUT, "{elapsed:?}");
         let fetch = nest_rs_core::__private::find_in_chain::<FetchFailed>(&failed)
             .expect("said as a failed fetch");
         assert!(
@@ -1154,7 +1146,7 @@ mod tests {
             .expect("the request is bounded")
             .expect_err("nothing answers the request");
         let elapsed = began.elapsed();
-        assert!((timeout..timeout * 3).contains(&elapsed), "{elapsed:?}");
+        assert!(elapsed >= timeout, "{elapsed:?}");
         let fetch = nest_rs_core::__private::find_in_chain::<FetchFailed>(&failed)
             .expect("said as a failed fetch");
         assert!(

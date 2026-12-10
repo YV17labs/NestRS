@@ -8,6 +8,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, PoisonError};
 use std::time::{Duration, SystemTime};
 
+use nest_rs_config::__private::DialedBy;
 use nest_rs_config::{ConfigError, ConfigService, ConfigSource, EnvSource, Namespaced};
 use nest_rs_core::Secret;
 use object_store::aws::{AmazonS3Builder, AmazonS3ConfigKey, AwsCredential, AwsCredentialProvider};
@@ -174,51 +175,23 @@ impl Chained {
     /// handshake's remedy cites it: STS's own address is built from the region
     /// unless AWS_ENDPOINT_URL_STS names one; `None` for a source that never
     /// dials over TLS.
-    fn dialed_by(&self) -> Option<DialedBy> {
+    fn dialed_by(&self) -> Option<DialedBy<'static>> {
         match self {
             Self::WebIdentity {
                 sts_endpoint: Some(_),
                 ..
-            } => Some(DialedBy::fixed(ENDPOINT_URL_STS)),
+            } => Some(DialedBy::Fixed(ENDPOINT_URL_STS)),
             Self::WebIdentity {
                 sts_endpoint: None, ..
-            } => Some(DialedBy::setting(StorageConfig::REGION.key())),
+            } => Some(DialedBy::Setting(StorageConfig::REGION.key())),
             Self::ContainerFull {
                 reach: Reach::Verified,
                 ..
-            } => Some(DialedBy::fixed(CONTAINER_CREDENTIALS_FULL_URI)),
+            } => Some(DialedBy::Fixed(CONTAINER_CREDENTIALS_FULL_URI)),
             Self::Env { .. }
             | Self::ContainerRelative { .. }
             | Self::ContainerFull { .. }
             | Self::InstanceMetadata { .. } => None,
-        }
-    }
-}
-
-/// The variable naming where a fetch dials over TLS: as a sentence names it,
-/// and as every way a deployment sets it.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) struct DialedBy {
-    pub(crate) named: String,
-    pub(crate) spellings: String,
-}
-
-impl DialedBy {
-    /// A variable a specification fixes, which no prefix renames and no file
-    /// spells.
-    fn fixed(name: &str) -> Self {
-        Self {
-            named: name.to_owned(),
-            spellings: name.to_owned(),
-        }
-    }
-
-    /// The setting `key` of the store's namespace.
-    fn setting(key: &str) -> Self {
-        let env = ConfigService::for_namespace(StorageConfig::NAMESPACE);
-        Self {
-            named: env.var_name(key),
-            spellings: env.spellings(key),
         }
     }
 }
@@ -411,12 +384,11 @@ fn resolve(read: &dyn Fn(&str) -> Option<String>) -> nest_rs_config::Result<Chai
             ),
         );
     }
-    let mode = set(EC2_METADATA_SERVICE_ENDPOINT_MODE);
-    let endpoint = match mode.as_deref().map(str::trim) {
-        None => INSTANCE_METADATA_IPV4,
-        Some(mode) if mode.eq_ignore_ascii_case("IPv4") => INSTANCE_METADATA_IPV4,
-        Some(mode) if mode.eq_ignore_ascii_case("IPv6") => INSTANCE_METADATA_IPV6,
-        Some(_) => {
+    let mode = set(EC2_METADATA_SERVICE_ENDPOINT_MODE).unwrap_or_else(|| "IPv4".to_owned());
+    let endpoint = match mode.trim() {
+        mode if mode.eq_ignore_ascii_case("IPv4") => INSTANCE_METADATA_IPV4,
+        mode if mode.eq_ignore_ascii_case("IPv6") => INSTANCE_METADATA_IPV6,
+        _ => {
             return Err(ConfigError::parse(
                 EC2_METADATA_SERVICE_ENDPOINT_MODE,
                 "is neither IPv4 nor IPv6: it picks which of the two addresses EC2 serves an \
@@ -565,13 +537,14 @@ pub(crate) fn open<C: HttpConnector>(
 #[derive(Default)]
 struct Noted {
     met: Option<Fetched>,
-    expiry: Option<Expiry>,
+    expiry: Expiry,
 }
 
 /// What a credential document says of its expiry.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 enum Expiry {
-    /// It names none.
+    /// It names none, or none was read.
+    #[default]
     Absent,
     /// It names one that does not read as a timestamp.
     Unreadable,
@@ -611,22 +584,21 @@ pub(crate) fn attempt_begins() {
 
 /// Keep what the credential endpoint did, for the fetch [`Chain`] runs.
 pub(crate) fn note(met: Fetched) {
-    FETCH
-        .try_with(|noted| {
-            let mut kept = noted.take();
-            kept.met = Some(met);
-            noted.set(kept);
-        })
-        .ok();
+    noting(|kept| kept.met = Some(met));
 }
 
 /// Keep what a credential document said of its expiry, for the fetch
 /// [`Chain`] runs.
 fn note_expiry(expiry: Expiry) {
+    noting(|kept| kept.expiry = expiry);
+}
+
+/// `keep` what the fetch [`Chain`] runs met, outside one doing nothing.
+fn noting(keep: impl FnOnce(&mut Noted)) {
     FETCH
         .try_with(|noted| {
             let mut kept = noted.take();
-            kept.expiry = Some(expiry);
+            keep(&mut kept);
             noted.set(kept);
         })
         .ok();
@@ -694,14 +666,14 @@ fn expiry_in(document: &[u8]) -> Expiry {
 struct Fetching<C> {
     connector: C,
     /// What names the host it dials over TLS, when it does.
-    dialed_by: Option<DialedBy>,
+    dialed_by: Option<DialedBy<'static>>,
 }
 
 impl<C: HttpConnector> HttpConnector for Fetching<C> {
     fn connect(&self, options: &ClientOptions) -> object_store::Result<HttpClient> {
         Ok(HttpClient::new(Fetch {
             client: self.connector.connect(options)?,
-            dialed_by: self.dialed_by.clone(),
+            dialed_by: self.dialed_by,
         }))
     }
 }
@@ -710,7 +682,7 @@ impl<C: HttpConnector> HttpConnector for Fetching<C> {
 #[derive(Debug)]
 struct Fetch {
     client: HttpClient,
-    dialed_by: Option<DialedBy>,
+    dialed_by: Option<DialedBy<'static>>,
 }
 
 #[async_trait::async_trait]
@@ -719,7 +691,7 @@ impl HttpService for Fetch {
         let answered = match sent(&self.client, request).await {
             Ok(answered) => answered,
             Err(failed) => {
-                let met = Fetched::unanswered(&failed, self.dialed_by.as_ref());
+                let met = Fetched::unanswered(&failed, self.dialed_by);
                 let refused = matches!(met, Fetched::HandshakeRefused { .. });
                 note(met);
                 // object_store retries a failed connection: a handshake every
@@ -735,7 +707,7 @@ impl HttpService for Fetch {
         note(Fetched::Answered(status));
         let (parts, body) = answered.into_parts();
         let document = document_within_bound(body).await.inspect_err(|failed| {
-            note(Fetched::unanswered(failed, self.dialed_by.as_ref()));
+            note(Fetched::unanswered(failed, self.dialed_by));
         })?;
         // object_store quotes a refusal's body in its error: it meets an empty one.
         let body = if status.is_success() {
@@ -849,8 +821,8 @@ impl Chain {
         kept.failed = None;
         let lapses = if noted.met.is_some() {
             let lapses = match noted.expiry {
-                Some(Expiry::At(lapses)) => Some(lapses),
-                Some(Expiry::Unreadable) => {
+                Expiry::At(lapses) => Some(lapses),
+                Expiry::Unreadable => {
                     tracing::warn!(
                         target: crate::TARGET,
                         signing = self.signing.as_str(),
@@ -859,7 +831,7 @@ impl Chain {
                     );
                     None
                 }
-                Some(Expiry::Absent) | None => {
+                Expiry::Absent => {
                     tracing::warn!(
                         target: crate::TARGET,
                         signing = self.signing.as_str(),
@@ -1693,7 +1665,7 @@ mod tests {
     struct Handing {
         credential: Arc<AwsCredential>,
         noting: bool,
-        expiry: Option<Expiry>,
+        expiry: Expiry,
     }
 
     #[async_trait::async_trait]
@@ -1704,9 +1676,7 @@ mod tests {
             if self.noting {
                 note(Fetched::Answered(http::StatusCode::OK));
             }
-            if let Some(expiry) = self.expiry {
-                note_expiry(expiry);
-            }
+            note_expiry(self.expiry);
             Ok(Arc::clone(&self.credential))
         }
     }
@@ -1914,9 +1884,9 @@ mod tests {
             token: Some("token".into()),
         });
         for (noting, expiry, absent, unreadable) in [
-            (true, Some(Expiry::Absent), 1, 0),
-            (true, Some(Expiry::Unreadable), 0, 1),
-            (false, None, 0, 0),
+            (true, Expiry::Absent, 1, 0),
+            (true, Expiry::Unreadable, 0, 1),
+            (false, Expiry::Absent, 0, 0),
         ] {
             let logs = nest_rs_testing::LogCapture::install();
             let chain = Chain::over(
@@ -1959,7 +1929,7 @@ mod tests {
                 Arc::new(Handing {
                     credential: Arc::clone(&credential),
                     noting: true,
-                    expiry: Some(Expiry::At(lapses)),
+                    expiry: Expiry::At(lapses),
                 }),
                 Duration::from_secs(1),
             );
@@ -2025,16 +1995,16 @@ mod tests {
     #[test]
     fn a_source_dialing_over_tls_names_the_variable_its_remedy_cites() {
         let web = [(WEB_IDENTITY_TOKEN_FILE, "/token"), (ROLE_ARN, "arn:role")];
-        let region = DialedBy::setting(StorageConfig::REGION.key());
+        let region = DialedBy::Setting(StorageConfig::REGION.key());
         for (named, dialed_by) in [
             (
                 vec![(ACCESS_KEY_ID, "AKIA"), (SECRET_ACCESS_KEY, "secret")],
                 None,
             ),
-            (web.to_vec(), Some(region.clone())),
+            (web.to_vec(), Some(region)),
             (
                 [&web[..], &[(ENDPOINT_URL_STS, "https://sts.example")]].concat(),
-                Some(DialedBy::fixed(ENDPOINT_URL_STS)),
+                Some(DialedBy::Fixed(ENDPOINT_URL_STS)),
             ),
             (
                 vec![(CONTAINER_CREDENTIALS_RELATIVE_URI, "/v2/credentials")],
@@ -2048,21 +2018,13 @@ mod tests {
                     ),
                     (CONTAINER_AUTHORIZATION_TOKEN_FILE, "/token"),
                 ],
-                Some(DialedBy::fixed(CONTAINER_CREDENTIALS_FULL_URI)),
+                Some(DialedBy::Fixed(CONTAINER_CREDENTIALS_FULL_URI)),
             ),
             (vec![], None),
         ] {
             let chained = resolve(&vars(&named)).expect("a whole source");
             assert_eq!(chained.dialed_by(), dialed_by, "{named:?}");
         }
-        let env = ConfigService::for_namespace(StorageConfig::NAMESPACE);
-        assert_eq!(
-            region,
-            DialedBy {
-                named: env.var_name(StorageConfig::REGION.key()),
-                spellings: env.spellings(StorageConfig::REGION.key()),
-            }
-        );
     }
 
     #[tokio::test(start_paused = true)]
@@ -2101,7 +2063,7 @@ mod tests {
                     token: None,
                 }),
                 noting: true,
-                expiry: None,
+                expiry: Expiry::Absent,
             }),
             Duration::from_secs(1),
         );

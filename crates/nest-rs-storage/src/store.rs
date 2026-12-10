@@ -11,6 +11,7 @@ use std::time::Duration;
 
 use futures_util::StreamExt;
 use http::StatusCode;
+use nest_rs_config::__private::DialedBy;
 use nest_rs_config::{ClientTls, ConfigService, Namespaced, endpoint_shown};
 use nest_rs_core::__private::find_in_chain;
 use nest_rs_core::client_operation::{self, HttpClientRequest};
@@ -553,8 +554,7 @@ fn classify(
             nest_rs_config::__private::handshake_remedy(
                 env,
                 "the object store",
-                &env.var_name(StorageConfig::ENDPOINT.key()),
-                &env.spellings(StorageConfig::ENDPOINT.key()),
+                DialedBy::Setting(StorageConfig::ENDPOINT.key()),
                 crate::config::OBJECT_STORE,
                 &error,
             )

@@ -6,12 +6,13 @@ use std::error::Error;
 use std::time::Duration;
 
 use http::{Method, StatusCode};
+use nest_rs_config::__private::DialedBy;
 use nest_rs_config::{ClientTls, ConfigService, Namespaced as _};
 use object_store::client::{HttpError, HttpErrorKind};
 use thiserror::Error;
 
 use crate::config::StorageConfig;
-use crate::signing::{DialedBy, Signing};
+use crate::signing::Signing;
 
 /// What lies beneath a failure, boxed so no library's release is this crate's
 /// API: what the store answered, as a [`SaidFailure`], or what refused the
@@ -380,7 +381,7 @@ impl Fetched {
     /// The request of a fetch that `failed` with no whole answer: a handshake
     /// every attempt would fail, where the source dials over TLS at the address
     /// `dialed_by` names, or the HTTP client's kind of failure.
-    pub(crate) fn unanswered(failed: &HttpError, dialed_by: Option<&DialedBy>) -> Self {
+    pub(crate) fn unanswered(failed: &HttpError, dialed_by: Option<DialedBy<'static>>) -> Self {
         let cause = nest_rs_core::__private::find_in_chain::<std::io::Error>(failed)
             .map(ToString::to_string);
         match dialed_by.filter(|_| ClientTls::negotiation_failed(failed)) {
@@ -388,8 +389,7 @@ impl Fetched {
                 remedy: nest_rs_config::__private::handshake_remedy(
                     &ConfigService::for_namespace(StorageConfig::NAMESPACE),
                     "the credential endpoint",
-                    &dialed_by.named,
-                    &dialed_by.spellings,
+                    dialed_by,
                     crate::config::OBJECT_STORE,
                     failed,
                 ),

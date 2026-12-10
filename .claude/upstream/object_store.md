@@ -197,3 +197,27 @@
   > `AWS_EC2_METADATA_SERVICE_ENDPOINT_MODE=IPv6`. object_store only offers
   > `metadata_endpoint`, an arbitrary URL. Could the builder take an endpoint
   > mode (`IPv4`/`IPv6`) choosing between the two documented addresses?
+
+## When a cached credential is fetched again is private
+
+- **Seen** — 0.14.2: `TokenCache` hands the credentials it holds until they
+  lapse within `min_ttl`, 300 s by default, and fetches again past it; the
+  field and its default are crate-private (`client/token.rs`).
+- **Effect** — a provider wrapping object_store's cannot ask whether a call
+  would fetch, so every call takes the lock a fetch runs under.
+- **Our side** — the chain's provider hands the credentials it last saw
+  fetched without the lock while their expiry is further than its own copy of
+  that bound (`crates/nest-rs-storage/src/signing.rs`, `REFETCHED_WITHIN`). A
+  smaller `min_ttl` upstream only sends more calls through the lock; a larger
+  one would have the fast path hand credentials object_store would refresh.
+- **Canary** — none: read `min_ttl`'s default when the version moves.
+- **Upstream** — not filed.
+- **When fixed** — read the bound, or ask the cache, and drop the copy.
+- **Ticket** —
+
+  > **Expose `TokenCache`'s refresh threshold, or a non-blocking peek**
+  >
+  > A `CredentialProvider` wrapping one of object_store's AWS providers cannot
+  > tell whether a call will refresh (`min_ttl`, 300 s, is private), so it
+  > cannot avoid serialising calls on cached credentials. Could the threshold be
+  > public, or the cache offer a lock-free read of a token still valid past it?

@@ -655,22 +655,32 @@ fn remedy_naming(
     }
 }
 
+/// The variable naming where a client dials, as a remedy names it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum DialedBy<'a> {
+    /// A key of the namespace, named and spelled as `env` writes it.
+    Setting(&'a str),
+    /// A variable a specification fixes, which no prefix renames and no file
+    /// spells (`AWS_ENDPOINT_URL_STS`).
+    Fixed(&'a str),
+}
+
 /// [`ClientTls::remedy`] for a client that cannot present a certificate —
-/// `client`, as [`ClientTls::refuse_identity`] names it — `dialed_by` being the
-/// variable naming where it dials, written as a deployment sets it: `env`'s
-/// own, or one a specification fixes and no prefix renames
-/// (`AWS_ENDPOINT_URL_STS`); `spellings` is every way it is set, `env`'s
-/// [`spellings`](ConfigService::spellings) for its own. The TLS material is
-/// `env`'s.
+/// `client`, as [`ClientTls::refuse_identity`] names it — where `dialed_by`
+/// names where it dials. The TLS material is `env`'s.
 pub fn handshake_remedy(
     env: &ConfigService,
     peer: &str,
-    dialed_by: &str,
-    spellings: &str,
+    dialed_by: DialedBy<'_>,
     client: &str,
     error: &(dyn Error + 'static),
 ) -> String {
-    remedy_naming(env, peer, dialed_by, spellings, Some(client), error)
+    let (named, spellings) = match dialed_by {
+        DialedBy::Setting(key) => (env.var_name(key), env.spellings(key)),
+        DialedBy::Fixed(name) => (name.to_owned(), name.to_owned()),
+    };
+    remedy_naming(env, peer, &named, &spellings, Some(client), error)
 }
 
 #[cfg(test)]
@@ -1270,8 +1280,7 @@ mod tests {
         let named = handshake_remedy(
             &redis(),
             "the credential endpoint",
-            "AWS_ENDPOINT_URL_STS",
-            "AWS_ENDPOINT_URL_STS",
+            DialedBy::Fixed("AWS_ENDPOINT_URL_STS"),
             "the library",
             &negotiation(Error::InvalidCertificate(CertificateError::NotValidForName)),
         );
@@ -1287,8 +1296,7 @@ mod tests {
         let untrusted = handshake_remedy(
             &redis(),
             "the credential endpoint",
-            "AWS_ENDPOINT_URL_STS",
-            "AWS_ENDPOINT_URL_STS",
+            DialedBy::Fixed("AWS_ENDPOINT_URL_STS"),
             "the library",
             &negotiation(Error::InvalidCertificate(CertificateError::UnknownIssuer)),
         );
@@ -1303,8 +1311,7 @@ mod tests {
         let said = handshake_remedy(
             &redis(),
             "the object store",
-            &var("URL"),
-            &crate::spellings("redis", "URL"),
+            DialedBy::Setting("URL"),
             "the library",
             &io::Error::other("no TLS error below"),
         );
@@ -1329,8 +1336,7 @@ mod tests {
             let said = handshake_remedy(
                 &redis(),
                 "the credential endpoint",
-                "AWS_ENDPOINT_URL_STS",
-                "AWS_ENDPOINT_URL_STS",
+                DialedBy::Fixed("AWS_ENDPOINT_URL_STS"),
                 "the library",
                 &negotiation(Error::AlertReceived(alert)),
             );

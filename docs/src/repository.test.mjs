@@ -1,10 +1,10 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { REPOSITORY, atRef, lineAnchorsOf, linksAtRef, otherRefsOf, refPathOf, rehypeRepository } from './repository.mjs';
+import { REPOSITORY, absentPathsOf, atRef, checkoutOf, lineAnchorsOf, linksAtRef, otherRefsOf, refPathOf, rehypeRepository } from './repository.mjs';
 
 const R = REPOSITORY;
 const SHA = '0123456789abcdef0123456789abcdef01234567';
@@ -198,15 +198,68 @@ test('a built page serves the repository at its ref alone', () => {
   assert.deepEqual(otherRefsOf('main', `<a href="${R}/tree/main-old/demo">`), [`href="${R}/tree/main-old/demo"`]);
 });
 
-test('a build stops on a link into the repository at another ref, naming its file', () => {
+/** `use(dir)` over a fresh temporary folder, removed once `use` ends. */
+function overTemporary(use) {
   const dir = mkdtempSync(join(tmpdir(), 'nestrs-repository-'));
   try {
-    for (const folder of ['a', 'pagefind']) mkdirSync(join(dir, folder));
+    return use(dir);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+}
+
+test('a link at the ref names a path the checkout holds, a folder in `tree`, a file in `blob`, `raw` and `blame`', () => {
+  overTemporary((checkout) => {
+    mkdirSync(join(checkout, 'demo', 'apps'), { recursive: true });
+    for (const file of ['README.md', 'a b.md', join('demo', 'Dockerfile')]) writeFileSync(join(checkout, file), '');
+    symlinkSync('demo', join(checkout, 'link'));
+    const at = (view, path) => `<a href="${R}/${view}/release/7.x${path}">`;
+    const clean = [
+      at('tree', ''), at('tree', '/'), at('tree', '/demo'), at('tree', '/demo/apps/'), at('blob', '/README.md#top'),
+      at('blob', '/a%20b.md'), at('blob', '/link'), at('raw', '/README.md'), at('blame', '/demo/Dockerfile'),
+      at('commits', ''), at('commits', '/demo'), at('commits', '/README.md'),
+      '<img src="https://raw.githubusercontent.com/YV17labs/NestRS/release/7.x/README.md">',
+      `<a href="${R}/tree/main/missing">`, `<a href="${R}/blob/${SHA}/missing">`, `<a href="${R}/tree/release/7.x-old/missing">`,
+    ].join('');
+    assert.deepEqual(absentPathsOf(checkout, 'release/7.x', clean), []);
+    const faulty = [
+      at('tree', '/demo/Dockerfile'), at('blob', '/demo'), at('blob', ''), at('tree', '/missing'), at('blob', '/readme.md'),
+      at('tree', '/link'), at('blob', '/link/Dockerfile'), at('tree', '/..%2F..%2Fetc'), at('blob', '/%E0%A4%A'),
+      at('commits', '/missing'), '<img src="https://raw.githubusercontent.com/YV17labs/NestRS/release/7.x/demo">',
+    ].join('');
+    assert.deepEqual(absentPathsOf(checkout, 'release/7.x', faulty), [
+      `href="${R}/tree/release/7.x/demo/Dockerfile"`, `href="${R}/blob/release/7.x/demo"`, `href="${R}/blob/release/7.x"`,
+      `href="${R}/tree/release/7.x/missing"`, `href="${R}/blob/release/7.x/readme.md"`, `href="${R}/tree/release/7.x/link"`,
+      `href="${R}/blob/release/7.x/link/Dockerfile"`, `href="${R}/tree/release/7.x/..%2F..%2Fetc"`,
+      `href="${R}/blob/release/7.x/%E0%A4%A"`, `href="${R}/commits/release/7.x/missing"`,
+      'src="https://raw.githubusercontent.com/YV17labs/NestRS/release/7.x/demo"',
+    ]);
+  });
+});
+
+test('the checkout is the nearest folder holding `.git`, a worktree\'s file included', () => {
+  overTemporary((dir) => {
+    mkdirSync(join(dir, 'docs', '.build-test'), { recursive: true });
+    assert.throws(() => checkoutOf(join(dir, 'docs', '.build-test')), /no git checkout holds/);
+    writeFileSync(join(dir, '.git'), 'gitdir: elsewhere\n');
+    assert.equal(checkoutOf(join(dir, 'docs', '.build-test')), dir);
+    assert.equal(checkoutOf(dir), dir);
+  });
+});
+
+test('a build stops on a link into the repository at another ref, naming its file', () => {
+  overTemporary((temporary) => {
+    const dir = join(temporary, 'site');
+    const checkout = join(temporary, 'checkout');
+    mkdirSync(join(checkout, 'demo'), { recursive: true });
+    for (const file of ['x.png', 'x.rs']) writeFileSync(join(checkout, file), '');
+    for (const folder of ['a', 'pagefind']) mkdirSync(join(dir, folder), { recursive: true });
     writeFileSync(join(dir, 'index.html'), `<a href="${R}/tree/main/demo">`);
     writeFileSync(join(dir, 'a', 'index.html'), `<a href="${R}/tree/release/7.x/demo"><img src="${R}/blob/HEAD/x.png">`);
     writeFileSync(join(dir, 'pagefind', 'p.html'), `<a href="${R}/tree/main/x">`);
     writeFileSync(join(dir, 'a', 'b.html'), `<a href="${R}/blob/release/7.x/x.rs#L3">`);
-    const done = () => linksAtRef('release/7.x').hooks['astro:build:done']({ dir: pathToFileURL(dir + '/') });
+    writeFileSync(join(dir, 'a', 'c.html'), `<a href="${R}/blob/release/7.x/demo">`);
+    const done = () => linksAtRef('release/7.x', checkout).hooks['astro:build:done']({ dir: pathToFileURL(dir + '/') });
     assert.throws(done, {
       message: [
         "2 URL(s) name a file or a folder of the repository at another ref than `release/7.x`, the branch this build's pages " +
@@ -219,13 +272,16 @@ test('a build stops on a link into the repository at another ref, naming its fil
         "1 URL(s) name a line of a file (`#L…`) at `release/7.x`, which the next commit moves. A page links the file, or the " +
           "line at a commit's full SHA (`rehypeRepository`, docs/src/repository.mjs).",
         'a/b.html: href="https://github.com/YV17labs/NestRS/blob/release/7.x/x.rs#L3"',
+        '1 URL(s) name a path at `release/7.x` that this checkout does not hold as its view shows one: `tree` a folder, ' +
+          '`blob`, `raw` and `blame` a file, `commits` either, each in its case. Link the path as the line\'s branch holds ' +
+          'it (`absentPathsOf`, docs/src/repository.mjs).',
+        'a/c.html: href="https://github.com/YV17labs/NestRS/blob/release/7.x/demo"',
       ].join('\n'),
     });
     rmSync(join(dir, 'a', 'b.html'));
+    rmSync(join(dir, 'a', 'c.html'));
     writeFileSync(join(dir, 'index.html'), `<a href="${R}/tree/release/7.x/demo">`);
     writeFileSync(join(dir, 'a', 'index.html'), `<a href="${R}/tree/release/7.x/demo"><img src="${R}/blob/release/7.x/x.png">`);
     assert.doesNotThrow(done);
-  } finally {
-    rmSync(dir, { recursive: true, force: true });
-  }
+  });
 });

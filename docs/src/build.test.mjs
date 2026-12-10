@@ -13,7 +13,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import { pageIds } from './pages.mjs';
 import { pagesIn } from './permalinks.mjs';
 import { redirectsIn } from './redirects.mjs';
-import { REPOSITORY, linksAtRef, rehypeRepository } from './repository.mjs';
+import { REPOSITORY, checkoutOf, linksAtRef, rehypeRepository } from './repository.mjs';
 
 const DOCS = fileURLToPath(new URL('..', import.meta.url));
 const PAGES = join(DOCS, 'src', 'content', 'docs');
@@ -140,16 +140,18 @@ test("a build holding a page that links the repository at a ref of its own is re
   stops(run, sentenceOf(() => rehypeRepository('main')(tree)));
 });
 
-test("a build serving a link into the repository at another ref is refused, in linksAtRef's sentence", () => {
-  // An expression no rehype plugin reads: the link reaches the built page as written.
-  const link = `${REPOSITORY}/tree/v1/x`;
-  const run = build({}, { 'old.mdx': `---\ntitle: A page\n---\n\n<a href={'${link}'}>x</a>\n` });
+test("a build serving a link into the repository at another ref, or naming a path its checkout lacks, is refused, in linksAtRef's sentence", () => {
+  // Expressions no rehype plugin reads: the links reach the built page as written.
+  const other = `${REPOSITORY}/tree/v1/x`;
+  const absent = `${REPOSITORY}/blob/main/demo`;
+  const run = build({}, { 'old.mdx': `---\ntitle: A page\n---\n\n<a href={'${other}'}>x</a> <a href={'${absent}'}>y</a>\n` });
   const dir = mkdtempSync(join(tmpdir(), 'nestrs-build-'));
   let sentence;
   try {
     mkdirSync(join(dir, 'old'));
-    writeFileSync(join(dir, 'old', 'index.html'), `<a href="${link}">`);
-    sentence = sentenceOf(() => linksAtRef('main').hooks['astro:build:done']({ dir: pathToFileURL(dir + '/') }));
+    writeFileSync(join(dir, 'old', 'index.html'), `<a href="${other}"><a href="${absent}">`);
+    const checkout = checkoutOf(DOCS);
+    sentence = sentenceOf(() => linksAtRef('main', checkout).hooks['astro:build:done']({ dir: pathToFileURL(dir + '/') }));
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }

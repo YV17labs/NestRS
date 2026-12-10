@@ -353,6 +353,14 @@ fn below(mut link: Option<&(dyn Error + 'static)>, said: String) -> String {
 pub(crate) enum Fetched {
     /// It answered this status.
     Answered(StatusCode),
+    /// It answered a refusal whose document names a failure its service says
+    /// may clear: STS's throttling, or the identity provider it could not reach.
+    Transient {
+        /// The status it answered.
+        status: StatusCode,
+        /// The code its document names.
+        code: &'static str,
+    },
     /// It gave no whole answer: the HTTP client's kind of failure, and the I/O
     /// error under it.
     Unanswered {
@@ -417,7 +425,7 @@ impl FetchFailed {
             return false;
         }
         match &self.met {
-            Some(Fetched::Unanswered { .. }) => false,
+            Some(Fetched::Unanswered { .. } | Fetched::Transient { .. }) => false,
             Some(Fetched::HandshakeRefused { .. }) | None => true,
             Some(Fetched::Answered(status)) => !crate::store::may_clear(*status),
         }
@@ -442,6 +450,11 @@ impl std::fmt::Display for FetchFailed {
                 Some(Fetched::Answered(status)) if !status.is_success() => {
                     write!(f, " — the credential endpoint last answered {status}")
                 }
+                Some(Fetched::Transient { status, code }) => write!(
+                    f,
+                    " — the credential endpoint last answered {status}{}",
+                    said_code(Some(code))
+                ),
                 Some(Fetched::Unanswered { kind, cause }) => {
                     write!(
                         f,
@@ -461,6 +474,11 @@ impl std::fmt::Display for FetchFailed {
             Some(Fetched::Answered(status)) => {
                 write!(f, "the credential endpoint answered {status}")
             }
+            Some(Fetched::Transient { status, code }) => write!(
+                f,
+                "the credential endpoint answered {status}{}, a refusal that may clear",
+                said_code(Some(code))
+            ),
             Some(Fetched::Unanswered { kind, cause }) => {
                 write!(
                     f,

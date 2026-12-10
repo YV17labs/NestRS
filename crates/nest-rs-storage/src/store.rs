@@ -786,7 +786,7 @@ pub(crate) async fn document_within_bound(
 
 /// The one of `codes` that `document`'s `<Code>` holds, S3's error document naming
 /// its error first and in that one element.
-fn code_among(codes: &[&'static str], document: &[u8]) -> Option<&'static str> {
+pub(crate) fn code_among(codes: &[&'static str], document: &[u8]) -> Option<&'static str> {
     let (_, code) = std::str::from_utf8(document).ok()?.split_once("<Code>")?;
     let (code, _) = code.split_once("</Code>")?;
     codes.iter().find(|known| **known == code).copied()
@@ -2137,6 +2137,65 @@ mod tests {
         let said = nest_rs_core::error_message(&refused);
         assert!(said.contains("signing as web_identity"), "{said}");
         assert!(!said.contains("as it would every attempt"), "{said}");
+    }
+
+    #[tokio::test]
+    async fn an_sts_refusal_naming_a_code_that_may_clear_is_retried_within_the_budget() {
+        let authority = nest_rs_testing::TestAuthority::new();
+        let certificate = authority.server(&["127.0.0.1"]);
+        for code in ["Throttling", "ThrottlingException", "IDPCommunicationError"] {
+            let s3 = nest_rs_testing::HttpsPeer::answering(
+                &certificate,
+                [nest_rs_testing::PeerAnswer::body(200, EMPTY_PAGE)],
+            )
+            .await;
+            let sts = nest_rs_testing::HttpsPeer::answering(
+                &certificate,
+                [nest_rs_testing::PeerAnswer::body(
+                    400,
+                    format!(
+                        "<ErrorResponse><Error><Type>Sender</Type><Code>{code}</Code>\
+                         <Message>Rate exceeded</Message></Error></ErrorResponse>"
+                    ),
+                )],
+            )
+            .await;
+            let token = crate::testing::SecretFile::new("throttled-sts-token", "web-token");
+            let config = StorageConfig {
+                operation_timeout: Duration::from_millis(400),
+                ..chained_at(&s3, &authority)
+            };
+            // Guards a hang alone: object_store's retry reads the real clock.
+            let refused = tokio::time::timeout(
+                Duration::from_secs(30),
+                proven_reading(
+                    &config,
+                    &[
+                        ("AWS_WEB_IDENTITY_TOKEN_FILE", token.path()),
+                        ("AWS_ROLE_ARN", "arn:aws:iam::1:role/workload"),
+                        ("AWS_ENDPOINT_URL_STS", &sts.url("")),
+                    ],
+                ),
+            )
+            .await
+            .expect("the budget ends the proof")
+            .expect_err("no credentials within the budget");
+            assert!(
+                matches!(refused, StorageError::Credentials { .. }),
+                "{code}: {refused:?}"
+            );
+            assert!(sts.requests().len() > 1, "{code}: retried");
+            assert!(s3.requests().is_empty(), "{:?}", s3.requests());
+            let said = nest_rs_core::error_message(&refused);
+            assert!(
+                said.contains("signing as web_identity")
+                    && said.contains(&format!("answered 400 Bad Request, {code}")),
+                "{said}"
+            );
+            for never in ["every attempt", "Rate exceeded"] {
+                assert!(!said.contains(never), "{code}: {said}");
+            }
+        }
     }
 
     /// A probe reads a failed fetch before any exchange with the store, as the

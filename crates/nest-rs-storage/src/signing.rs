@@ -21,7 +21,7 @@ use crate::StorageCredentials;
 use crate::address::{Address, aws_host};
 use crate::config::{Credentials, StorageConfig, refuse_region};
 use crate::error::{FetchFailed, Fetched, Result, StorageError};
-use crate::store::{document_within_bound, sent};
+use crate::store::{code_among, document_within_bound, sent};
 
 /// Where the credentials an `s3://` store signs with come from.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -116,6 +116,10 @@ const CONTAINER_CREDENTIALS_RELATIVE_URI: &str = "AWS_CONTAINER_CREDENTIALS_RELA
 const CONTAINER_CREDENTIALS_FULL_URI: &str = "AWS_CONTAINER_CREDENTIALS_FULL_URI";
 const CONTAINER_AUTHORIZATION_TOKEN_FILE: &str = "AWS_CONTAINER_AUTHORIZATION_TOKEN_FILE";
 const EC2_METADATA_DISABLED: &str = "AWS_EC2_METADATA_DISABLED";
+
+/// The codes STS refuses with, `400` and all, for a failure it documents as
+/// clearing: its own throttling, and the identity provider it could not reach.
+const TRANSIENT_CODES: [&str; 3] = ["Throttling", "ThrottlingException", "IDPCommunicationError"];
 
 /// Every variable the chain reads, and none other.
 pub(crate) const READ: [&str; 11] = [
@@ -637,6 +641,9 @@ impl HttpService for Fetch {
             }
             bytes::Bytes::from(document)
         } else {
+            if let Some(code) = code_among(&TRANSIENT_CODES, &document) {
+                note(Fetched::Transient { status, code });
+            }
             bytes::Bytes::new()
         };
         Ok(HttpResponse::from_parts(parts, body.into()))

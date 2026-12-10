@@ -11,6 +11,7 @@
  * instead (Benchmarks, crates.io).
  */
 import { withBase } from '../base.mjs';
+import { REPOSITORY } from '../repository.mjs';
 
 const base = import.meta.env.BASE_URL;
 const hasSidebar = Astro.locals.starlightRoute.hasSidebar;
@@ -39,7 +40,7 @@ const links = [
       ))
   }
   <a
-    href="https://github.com/YV17labs/NestRS"
+    href={REPOSITORY}
     class="rs-nav-button"
     target="_blank"
     rel="noopener me">GitHub <span aria-hidden="true">↗</span></a

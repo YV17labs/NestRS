@@ -120,8 +120,8 @@ test('a clone of the repository naming a branch of its own stops the build, each
   assert.throws(() => remarkClone('main')(tree), {
     message:
       '4 clone(s) of the repository name a branch of their own. A page of a line clones that line\'s branch: write ' +
-      '`git clone https://github.com/YV17labs/NestRS`, and the site puts `--branch` and the branch its pages are built ' +
-      'from after `clone` (`remarkClone`, docs/src/repository.mjs).\n' +
+      '`git clone https://github.com/YV17labs/NestRS`, and the site puts `--branch` and its line\'s branch after ' +
+      '`clone` (`remarkClone`, docs/src/repository.mjs).\n' +
       `"git clone --branch v7.0.1 ${R}"\n"git clone -b main ${R}"\n"git clone --branch=main --depth 1 ${R}.git"\n` +
       `"git clone -bmain ${R}"`,
   });
@@ -188,8 +188,8 @@ test("a page naming a ref of its own stops the build, each link on a line, and a
     message:
       "5 link(s) name a file or a folder of the repository at a ref of their own. A page of a line shows that line's code: " +
       'write `https://github.com/YV17labs/NestRS/tree/HEAD/<path>` for a folder and ' +
-      '`https://github.com/YV17labs/NestRS/blob/HEAD/<path>` for a file, in that spelling, and the site puts the branch ' +
-      'its pages are built from where `HEAD` stands (`rehypeRepository`, docs/src/repository.mjs).\n' +
+      '`https://github.com/YV17labs/NestRS/blob/HEAD/<path>` for a file, in that spelling, and the site puts its line\'s ' +
+      'branch where `HEAD` stands (`rehypeRepository`, docs/src/repository.mjs).\n' +
       '"https://github.com/YV17labs/NestRS/tree/main/demo"\n' +
       '"https://github.com/YV17labs/NestRS/blob/v7.0.1/README.md"\n' +
       '"https://github.com/yv17labs/nestrs/tree/HEAD/x"\n' +
@@ -335,8 +335,8 @@ test('a build stops on a link into the repository at another ref, naming its fil
     const done = () => linksAtRef('release/7.x', checkout).hooks['astro:build:done']({ dir: pathToFileURL(dir + '/') });
     assert.throws(done, {
       message: [
-        "2 URL(s) name a file or a folder of the repository at another ref than `release/7.x`, the branch this build's pages " +
-          'are committed on. `rehypeRepository` (docs/src/repository.mjs) puts there a link a page writes at `HEAD`, as a ' +
+        '2 URL(s) name a file or a folder of the repository at another ref than `release/7.x`, its line\'s branch, `main` ' +
+          'for a build of one tree alone. `rehypeRepository` (docs/src/repository.mjs) puts there a link a page writes at `HEAD`, as a ' +
           'Markdown link or as HTML in an `.mdx` page. Whatever else writes one (a component, the config, a JSX expression, ' +
           'a frontmatter field) passes it, written at `HEAD`, through `atRef` (same file) with `refOf(LINES)` ' +
           '(docs/src/lines.mjs), once. The HTML of a `.md` page is not moved: write a Markdown link, or the page as `.mdx`.',

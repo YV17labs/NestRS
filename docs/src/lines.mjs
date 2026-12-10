@@ -55,7 +55,7 @@ export function branchOf(name) {
   return name === UNRELEASED ? 'main' : `release/${name}`;
 }
 
-/** The branch a build's pages are committed on, the ref its links into the repository name: its line's, `main` for a build of one tree alone. */
+/** The ref a build's links into the repository name: its line's branch, `main` for a build of one tree alone. */
 export function refOf(lines) {
   return branchOf(lines ? lines.line : UNRELEASED);
 }

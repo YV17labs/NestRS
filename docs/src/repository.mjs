@@ -1,7 +1,7 @@
 // A page of a line shows that line's code: a link to a file or a folder of the
-// repository is written at `HEAD`, and this file puts it at the branch the
-// build's pages are committed on, as base.mjs puts a site URL under the line's
-// base (.claude/decisions/docs-line-per-branch.md, 2026-12-09).
+// repository is written at `HEAD`, and this file puts it at its line's branch,
+// `main` for a build of one tree alone, as base.mjs puts a site URL under the
+// line's base (.claude/decisions/docs-line-per-branch.md, 2026-12-09).
 
 import { existsSync, lstatSync, readdirSync } from 'node:fs';
 import { dirname, join } from 'node:path';
@@ -123,7 +123,7 @@ export function rehypeRepository(ref) {
     const faults = [
       ...report(
         refused,
-        `link(s) name a file or a folder of the repository at a ref of their own. A page of a line shows that line's code: write \`${REPOSITORY}/tree/HEAD/<path>\` for a folder and \`${REPOSITORY}/blob/HEAD/<path>\` for a file, in that spelling, and the site puts the branch its pages are built from where \`HEAD\` stands (\`rehypeRepository\`, docs/src/repository.mjs).`,
+        `link(s) name a file or a folder of the repository at a ref of their own. A page of a line shows that line's code: write \`${REPOSITORY}/tree/HEAD/<path>\` for a folder and \`${REPOSITORY}/blob/HEAD/<path>\` for a file, in that spelling, and the site puts its line's branch where \`HEAD\` stands (\`rehypeRepository\`, docs/src/repository.mjs).`,
       ),
       ...report(
         anchored,
@@ -177,7 +177,7 @@ export function remarkClone(ref) {
     visit(tree);
     const faults = report(
       refused,
-      `clone(s) of the repository name a branch of their own. A page of a line clones that line's branch: write \`git clone ${REPOSITORY}\`, and the site puts \`--branch\` and the branch its pages are built from after \`clone\` (\`remarkClone\`, docs/src/repository.mjs).`,
+      `clone(s) of the repository name a branch of their own. A page of a line clones that line's branch: write \`git clone ${REPOSITORY}\`, and the site puts \`--branch\` and its line's branch after \`clone\` (\`remarkClone\`, docs/src/repository.mjs).`,
     );
     if (faults.length > 0) throw new Error(faults.join('\n'));
   };
@@ -265,7 +265,7 @@ export function linksAtRef(ref, checkout) {
         const faults = [
           ...report(
             faultsOf((html) => otherRefsOf(ref, html)),
-            `URL(s) name a file or a folder of the repository at another ref than \`${ref}\`, the branch this build's pages are committed on. \`rehypeRepository\` (docs/src/repository.mjs) puts there a link a page writes at \`HEAD\`, as a Markdown link or as HTML in an \`.mdx\` page. Whatever else writes one (a component, the config, a JSX expression, a frontmatter field) passes it, written at \`HEAD\`, through \`atRef\` (same file) with \`refOf(LINES)\` (docs/src/lines.mjs), once. The HTML of a \`.md\` page is not moved: write a Markdown link, or the page as \`.mdx\`.`,
+            `URL(s) name a file or a folder of the repository at another ref than \`${ref}\`, its line's branch, \`main\` for a build of one tree alone. \`rehypeRepository\` (docs/src/repository.mjs) puts there a link a page writes at \`HEAD\`, as a Markdown link or as HTML in an \`.mdx\` page. Whatever else writes one (a component, the config, a JSX expression, a frontmatter field) passes it, written at \`HEAD\`, through \`atRef\` (same file) with \`refOf(LINES)\` (docs/src/lines.mjs), once. The HTML of a \`.md\` page is not moved: write a Markdown link, or the page as \`.mdx\`.`,
           ),
           ...report(
             faultsOf((html) => lineAnchorsOf(ref, html)),

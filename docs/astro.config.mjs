@@ -19,7 +19,7 @@ import { REPOSITORY, checkoutOf, linksAtRef, rehypeRepository, remarkClone } fro
 // GitHub Pages: nestrs.dev (custom domain). One tree builds at ASTRO_BASE, default /; the Docs workflow builds each documented line under its own (src/lines.mjs).
 const base = process.env.ASTRO_BASE || '/';
 const site = process.env.ASTRO_SITE || 'https://nestrs.dev';
-// The branch this build's pages are committed on, where the edit link and every link into the repository's tree lead (src/repository.mjs).
+// Its line's branch, `main` for a build of one tree alone: where the edit link and every link into the repository lead (src/repository.mjs).
 const ref = refOf(LINES);
 
 const defaultDescription = DEFAULT_DESCRIPTION;
@@ -214,7 +214,7 @@ export default defineConfig({
       ],
       favicon: '/favicon.svg',
       social: [
-        { icon: 'github', label: 'GitHub', href: 'https://github.com/YV17labs/NestRS' },
+        { icon: 'github', label: 'GitHub', href: REPOSITORY },
       ],
       expressiveCode: {
         themes: codeThemes,

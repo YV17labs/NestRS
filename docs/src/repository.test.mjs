@@ -4,9 +4,10 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { REPOSITORY, atRef, linksAtRef, otherRefsOf, refPathOf, rehypeRepository } from './repository.mjs';
+import { REPOSITORY, atRef, lineAnchorsOf, linksAtRef, otherRefsOf, refPathOf, rehypeRepository } from './repository.mjs';
 
 const R = REPOSITORY;
+const SHA = '0123456789abcdef0123456789abcdef01234567';
 
 test('a link written at HEAD goes to the ref, whatever follows it', () => {
   assert.equal(atRef('release/7.x', `${R}/tree/HEAD/demo/apps/api`), `${R}/tree/release/7.x/demo/apps/api`);
@@ -131,6 +132,50 @@ test("a page naming a ref of its own stops the build, each link on a line, and a
   }
 });
 
+test("a line of a file is linked at a commit's full SHA alone: at HEAD the build stops, each link on a line", () => {
+  const kept = () => [
+    a(`${R}/blob/HEAD/x.rs#readme`), a(`${R}/blob/HEAD/x.rs#l10`), a(`${R}/blob/HEAD/x.rs#L`), a(`${R}/blob/${SHA}/x.rs#L10`),
+    a(`${R}/tree/${SHA}/demo`),
+  ];
+  const tree = {
+    type: 'root',
+    children: [a(`${R}/blob/HEAD/x.rs#L10`), jsx(`${R}/blob/HEAD/x.rs#L10-L20`), a(`${R}/blame/HEAD/x.rs#L3C2-L4C1`), ...kept()],
+  };
+  assert.throws(() => rehypeRepository('main')(tree), {
+    message:
+      "3 link(s) at `HEAD` name a line of a file (`#L…`), which the next commit moves. A page links the file: name what it " +
+      "points at in the text, or link the line at a commit's full SHA, which never moves (`rehypeRepository`, " +
+      'docs/src/repository.mjs).\n' +
+      '"https://github.com/YV17labs/NestRS/blob/HEAD/x.rs#L10"\n' +
+      '"https://github.com/YV17labs/NestRS/blob/HEAD/x.rs#L10-L20"\n' +
+      '"https://github.com/YV17labs/NestRS/blame/HEAD/x.rs#L3C2-L4C1"',
+  });
+  const clean = { type: 'root', children: kept() };
+  rehypeRepository('release/7.x')(clean);
+  assert.deepEqual(clean.children.map((node) => node.properties.href), [
+    `${R}/blob/release/7.x/x.rs#readme`, `${R}/blob/release/7.x/x.rs#l10`, `${R}/blob/release/7.x/x.rs#L`,
+    `${R}/blob/${SHA}/x.rs#L10`, `${R}/tree/${SHA}/demo`,
+  ]);
+});
+
+test('a ref of its own is refused, and both refusals stop one build', () => {
+  for (const ref of [SHA.slice(1), `${SHA}0`, SHA.toUpperCase(), `${SHA.slice(1)}g`]) {
+    assert.throws(() => rehypeRepository('main')({ type: 'root', children: [a(`${R}/blob/${ref}/x.rs`)] }), /ref of their own/, ref);
+  }
+  assert.throws(() => rehypeRepository('main')({ type: 'root', children: [a(`${R}/tree/main/x`), a(`${R}/blob/HEAD/x#L1`)] }), (error) =>
+    error.message.startsWith('1 link(s) name a file') && error.message.includes('\n1 link(s) at `HEAD` name a line'));
+});
+
+test('a built page names no line of a file at its ref, and any line at a commit', () => {
+  const page = [
+    `<a href="${R}/blob/release/7.x/x.rs#L3">`, `<a href="${R}/blob/release/7.x/x.rs#readme">`,
+    `<a href="${R}/blob/${SHA}/x.rs#L3">`, `<a href="${R}/blob/main/x.rs#L3">`, `<a href="/x/#L3">`,
+  ].join('');
+  assert.deepEqual(lineAnchorsOf('release/7.x', page), [`href="${R}/blob/release/7.x/x.rs#L3"`]);
+  assert.deepEqual(otherRefsOf('release/7.x', `<a href="${R}/blob/${SHA}/x">`), []);
+  assert.deepEqual(otherRefsOf('release/7.x', `<a href="${R}/blob/${SHA.slice(1)}/x">`), [`href="${R}/blob/${SHA.slice(1)}/x"`]);
+});
+
 test('a built page serves the repository at its ref alone', () => {
   const clean = [
     `<a href="${R}/tree/release/7.x/demo">`, `<a href="${R}/tree/release/7.x">`, `<a href="${R}/blob/release/7.x/README.md#top">`,
@@ -160,6 +205,7 @@ test('a build stops on a link into the repository at another ref, naming its fil
     writeFileSync(join(dir, 'index.html'), `<a href="${R}/tree/main/demo">`);
     writeFileSync(join(dir, 'a', 'index.html'), `<a href="${R}/tree/release/7.x/demo"><img src="${R}/blob/HEAD/x.png">`);
     writeFileSync(join(dir, 'pagefind', 'p.html'), `<a href="${R}/tree/main/x">`);
+    writeFileSync(join(dir, 'a', 'b.html'), `<a href="${R}/blob/release/7.x/x.rs#L3">`);
     const done = () => linksAtRef('release/7.x').hooks['astro:build:done']({ dir: pathToFileURL(dir + '/') });
     assert.throws(done, {
       message: [
@@ -170,8 +216,12 @@ test('a build stops on a link into the repository at another ref, naming its fil
           '(docs/src/lines.mjs), once. The HTML of a `.md` page is not moved: write a Markdown link, or the page as `.mdx`.',
         'a/index.html: src="https://github.com/YV17labs/NestRS/blob/HEAD/x.png"',
         'index.html: href="https://github.com/YV17labs/NestRS/tree/main/demo"',
+        "1 URL(s) name a line of a file (`#L…`) at `release/7.x`, which the next commit moves. A page links the file, or the " +
+          "line at a commit's full SHA (`rehypeRepository`, docs/src/repository.mjs).",
+        'a/b.html: href="https://github.com/YV17labs/NestRS/blob/release/7.x/x.rs#L3"',
       ].join('\n'),
     });
+    rmSync(join(dir, 'a', 'b.html'));
     writeFileSync(join(dir, 'index.html'), `<a href="${R}/tree/release/7.x/demo">`);
     writeFileSync(join(dir, 'a', 'index.html'), `<a href="${R}/tree/release/7.x/demo"><img src="${R}/blob/release/7.x/x.png">`);
     assert.doesNotThrow(done);

@@ -71,7 +71,10 @@ naming the job, and a second lock binding beside this one fails it too, naming
 the contested lock and the same remedy.
 An app already on Postgres and running no Redis imports
 `nest_rs::seaorm::SeaOrmScheduleModule` instead, under `seaorm-schedule` — see
-[Postgres](#postgres); the rest of this page holds for both.
+[Postgres](#postgres); the rest of this page holds for both. Switching an app
+from one binding to the other, or to another Redis, is a deploy during which the
+old replicas and the new claim in two stores, so an occurrence may fire once on
+each side: stop the old replicas before the new ones start (a recreate deploy).
 `#[after]` refuses the key — a one-shot fires on the replica that booted, and
 there is no shared occurrence to claim. Another store claims through the same
 port, `OccurrenceLock`, bound the same way — see

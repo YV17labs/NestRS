@@ -655,6 +655,18 @@ fn remedy_naming(
     }
 }
 
+/// Whether `error` is a certificate naming no host matching the one dialed.
+pub fn names_another_host(error: &(dyn Error + 'static)) -> bool {
+    use rustls::CertificateError as Certificate;
+
+    matches!(
+        negotiation_error(error),
+        Some(rustls::Error::InvalidCertificate(
+            Certificate::NotValidForName | Certificate::NotValidForNameContext { .. }
+        ))
+    )
+}
+
 /// The variable naming where a client dials, as a remedy names it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[non_exhaustive]

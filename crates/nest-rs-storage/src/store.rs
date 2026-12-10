@@ -383,6 +383,11 @@ struct Probe {
     prefix: Path,
     /// What signs its requests, as a refusal names it.
     signing: Signing,
+    /// The setting deciding the host it dials, as a refused handshake names it.
+    dialed_by: DialedBy<'static>,
+    /// Whether that host is AWS's under a bucket whose name holds a dot, which
+    /// a wildcard certificate cannot name.
+    bucket_past_the_wildcard: bool,
 }
 
 impl Probe {
@@ -407,11 +412,23 @@ impl Probe {
             },
             provider,
         )?;
+        let endpoint_set = config
+            .endpoint
+            .as_deref()
+            .is_some_and(|endpoint| !endpoint.trim().is_empty());
         Ok(Self {
             client,
             refusing: tokio::sync::Mutex::new(false),
             prefix: prefix.clone(),
             signing,
+            dialed_by: DialedBy::Setting(if endpoint_set {
+                StorageConfig::ENDPOINT.key()
+            } else {
+                StorageConfig::REGION.key()
+            }),
+            bucket_past_the_wildcard: !endpoint_set
+                && !config.force_path_style
+                && bucket.contains('.'),
         })
     }
 
@@ -427,7 +444,7 @@ impl Probe {
         let mut refusing = self.refusing.lock().await;
         let prefix = (!self.prefix.as_ref().is_empty()).then_some(&self.prefix);
         let listed = match witnessed(self.client.list(prefix).next()).await {
-            (Some(Err(error)), last) => classify(error, last.as_ref(), env, shown, self.signing),
+            (Some(Err(error)), last) => classify(error, last.as_ref(), env, shown, self),
             _ => Ok(Listed::Answered),
         };
         let was_refusing = std::mem::replace(
@@ -508,7 +525,7 @@ fn classify(
     last: Option<&Exchange>,
     env: &ConfigService,
     shown: &str,
-    signing: Signing,
+    probe: &Probe,
 ) -> std::result::Result<Listed, Attempt<object_store::Error, StorageError>> {
     // A fetch never reaches the store, so `last` is not its answer.
     if let Some(failed) = find_in_chain::<FetchFailed>(&error) {
@@ -524,8 +541,8 @@ fn classify(
     let reason = match last {
         Some(rejected @ Exchange::KeyRejected { .. }) => format!(
             "{rejected}, as it would on every call — signed as {}: {}",
-            signing.as_str(),
-            signing.remedy(env),
+            probe.signing.as_str(),
+            probe.signing.remedy(env),
         ),
         Some(Exchange::Answered(StatusCode::NOT_FOUND)) => format!(
             "the bucket {} names does not exist — create it, or name one that does",
@@ -550,11 +567,22 @@ fn classify(
                 env.var_name(StorageConfig::FORCE_PATH_STYLE.key()),
             )
         }
+        Some(Exchange::Unanswered { .. }) | None
+            if probe.bucket_past_the_wildcard
+                && nest_rs_config::__private::names_another_host(&error) =>
+        {
+            format!(
+                "the object store's certificate names no host matching the bucket's: a bucket \
+                 whose name holds a dot is a host AWS's wildcard certificate cannot name — set \
+                 {} to true, which asks for it by path",
+                env.var_name(StorageConfig::FORCE_PATH_STYLE.key()),
+            )
+        }
         Some(Exchange::Unanswered { .. }) | None if ClientTls::negotiation_failed(&error) => {
             nest_rs_config::__private::handshake_remedy(
                 env,
                 "the object store",
-                DialedBy::Setting(StorageConfig::ENDPOINT.key()),
+                probe.dialed_by,
                 crate::config::OBJECT_STORE,
                 &error,
             )
@@ -1464,6 +1492,60 @@ mod tests {
         for never in ["TLS_CERT", "TLS_KEY"] {
             let never = nest_rs_config::var_name("storage", never);
             assert!(!said.contains(&never), "and not {never}: {said}");
+        }
+    }
+
+    /// A store whose certificate names another host than the one dialed is told
+    /// what decides that host: the endpoint, the region AWS's is built from, or,
+    /// for a virtual-hosted bucket whose name holds a dot, the path style.
+    #[tokio::test]
+    async fn a_certificate_naming_another_host_is_told_what_decides_the_one_dialed() {
+        let authority = nest_rs_testing::TestAuthority::new();
+        let peer = nest_rs_testing::HttpsPeer::answering(
+            &authority.server(&["elsewhere.test"]),
+            [nest_rs_testing::PeerAnswer::body(200, EMPTY_PAGE)],
+        )
+        .await;
+        let address = Address::parse(&peer.url("")).expect("the peer's address");
+        let env = ConfigService::for_namespace(StorageConfig::NAMESPACE);
+        let endpoint = StorageConfig::ENDPOINT.key();
+        let region = StorageConfig::REGION.key();
+        let path_style = StorageConfig::FORCE_PATH_STYLE.key();
+        for (set_endpoint, force_path_style, bucket, named, never) in [
+            (true, false, "my.bucket", endpoint, [region, path_style]),
+            (false, true, "my.bucket", region, [endpoint, path_style]),
+            (false, false, "bucket", region, [endpoint, path_style]),
+            (false, false, "my.bucket", path_style, [endpoint, region]),
+        ] {
+            let config = StorageConfig {
+                endpoint: set_endpoint.then(|| peer.url("")),
+                force_path_style,
+                ..reaching("", &format!("s3://{bucket}"), authority.client_tls())
+            };
+            let probe = Probe::new(
+                &config,
+                &address,
+                bucket,
+                &Path::default(),
+                Arc::new(object_store::StaticCredentialProvider::new(
+                    object_store::aws::AwsCredential {
+                        key_id: "AKIATEST".to_owned(),
+                        secret_key: "test-secret".to_owned(),
+                        token: None,
+                    },
+                )),
+                Signing::Static,
+            )
+            .expect("the probe builds");
+            let Err(Attempt::Refused(StorageError::Refused { reason, .. })) =
+                probe.listed(&env, "the store").await
+            else {
+                panic!("{bucket}: a certificate naming another host is refused");
+            };
+            assert!(reason.contains(&env.var_name(named)), "{named}: {reason}");
+            for never in never {
+                assert!(!reason.contains(&env.var_name(never)), "{named}: {reason}");
+            }
         }
     }
 

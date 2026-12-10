@@ -102,7 +102,10 @@ page of its listing under the URL's prefix, within `OPERATION_TIMEOUT_SECS`:
 - a bucket that does not exist fails the boot at once, naming
   `<PREFIX>_STORAGE__URL`;
 - a certificate the client does not trust fails it at once, saying which
-  authority to install or name in `TLS_CA_CERT`;
+  authority to install or name in `TLS_CA_CERT`; one naming another host than
+  the one dialed names what decides that host — `ENDPOINT` when set, `REGION`
+  otherwise, or `FORCE_PATH_STYLE` for a virtual-hosted bucket whose name holds
+  a dot, a host AWS's wildcard certificate cannot name;
 - a status every attempt would meet — a redirect, the sign of a wrong region,
   or a `400` — fails it at once, naming the status and the variables that shape
   the request: `REGION`, `ENDPOINT`, `FORCE_PATH_STYLE`;

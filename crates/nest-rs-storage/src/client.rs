@@ -131,7 +131,11 @@ impl Storage {
         }
         let mut options = SignedUrlOptions::new();
         for &(ref name, argument, value) in headers {
-            options = options.with_signed_header(name.clone(), carried(argument, value)?);
+            let value = header_value(value).ok_or(StorageError::Unsignable {
+                argument,
+                reason: "is not a header value: printable ASCII, neither blank nor padded",
+            })?;
+            options = options.with_signed_header(name.clone(), value);
         }
         let expires = Duration::from_secs(lifetime);
         // SigV4 dates a signature to its second (`X-Amz-Date`): the second read
@@ -318,6 +322,10 @@ impl Storage {
     }
 
     /// Upload bytes (e.g. a media worker writes a WebP variant).
+    ///
+    /// A `content_type` holding a control character (CR, LF, any other C0
+    /// byte or DEL) is refused before anything is sent, as
+    /// [`StorageError::Unsignable`].
     pub async fn put_bytes(
         &self,
         key: &str,
@@ -345,7 +353,10 @@ impl Storage {
     /// [`StorageError`] converts into `std::io::Error`, so a stream read out of
     /// storage can be written straight back into it.
     ///
-    /// Any failure, or dropping this future mid-upload, aborts the upload.
+    /// Any failure, or dropping this future mid-upload, aborts the upload. A
+    /// `content_type` holding a control character (CR, LF, any other C0 byte
+    /// or DEL) is refused before anything is sent, as
+    /// [`StorageError::Unsignable`].
     pub async fn put_stream<S>(&self, key: &str, content_type: &str, stream: S) -> Result<()>
     where
         S: futures_util::Stream<Item = std::io::Result<Bytes>> + Send,
@@ -588,20 +599,17 @@ fn header_value(value: &str) -> Option<HeaderValue> {
     HeaderValue::from_str(value).ok()
 }
 
-/// `value` as the header `argument` sets, or its refusal naming the argument
-/// and never the value.
-fn carried(argument: &'static str, value: &str) -> Result<HeaderValue> {
-    header_value(value).ok_or(StorageError::Unsignable {
-        argument,
-        reason: "is not a header value: printable ASCII, neither blank nor padded",
-    })
-}
-
 /// An upload's attributes, typed `content_type`: refused before any backend
-/// when no header carries it, for object_store panics on such a type when it
-/// signs the request (`.claude/upstream/object_store.md`).
+/// when it holds a control byte. object_store panics on a control byte when it
+/// signs the request, HTAB aside (`.claude/upstream/object_store.md`), and CR
+/// or LF would inject a header (RFC 9110 §5.5).
 fn upload_attributes(content_type: &str) -> Result<Attributes> {
-    carried("content_type", content_type)?;
+    if content_type.bytes().any(|byte| byte.is_ascii_control()) {
+        return Err(StorageError::Unsignable {
+            argument: "content_type",
+            reason: "holds a control character",
+        });
+    }
     let mut attributes = Attributes::new();
     attributes.insert(Attribute::ContentType, content_type.to_string().into());
     Ok(attributes)
@@ -978,27 +986,29 @@ mod tests {
     #[tokio::test]
     async fn a_presigned_put_binds_its_content_type_for_the_uploader_to_send() {
         let storage = Storage::unproved(s3_at("https://s3.example", Surface::Closed));
-        let put = storage
-            .presign_put(
-                "covers/a.png",
-                &SignedPut::new("image/png"),
-                Duration::from_secs(900),
-            )
-            .await
-            .expect("signing is local");
+        for content_type in ["image/png", "text/csv; charset=utf-8"] {
+            let put = storage
+                .presign_put(
+                    "covers/a.png",
+                    &SignedPut::new(content_type),
+                    Duration::from_secs(900),
+                )
+                .await
+                .expect("signing is local");
 
-        assert_eq!(put.method, Method::PUT);
-        assert_eq!(
-            put.headers,
-            [("content-type".to_owned(), "image/png".to_owned())],
-            "the uploader sends the signed type verbatim"
-        );
-        assert!(
-            signed_query(&put.url)
-                .contains(&("X-Amz-SignedHeaders".into(), "content-type;host".into())),
-            "the type is folded into the signature: {:?}",
-            signed_query(&put.url)
-        );
+            assert_eq!(put.method, Method::PUT);
+            assert_eq!(
+                put.headers,
+                [("content-type".to_owned(), content_type.to_owned())],
+                "the uploader sends the signed type verbatim"
+            );
+            assert!(
+                signed_query(&put.url)
+                    .contains(&("X-Amz-SignedHeaders".into(), "content-type;host".into())),
+                "the type is folded into the signature: {:?}",
+                signed_query(&put.url)
+            );
+        }
     }
 
     #[tokio::test]
@@ -1776,13 +1786,8 @@ mod tests {
         downloaded(&storage, "content-type").await;
     }
 
-    /// Each case's panic is caught, so every upload object_store panics on, or
-    /// a store holds, is named rather than ending the test at the first.
-    #[tokio::test]
-    async fn an_upload_whose_type_no_header_carries_is_refused_before_either_store() {
-        use futures_util::FutureExt;
-        use std::panic::AssertUnwindSafe;
-
+    /// An `s3://` store dialing the [`Heard`] double, and a `memory:///` one.
+    async fn both_stores() -> (Heard, Storage, Storage) {
         let heard = Heard::default();
         let s3 = Storage::dialing(s3_at("https://s3.test", Surface::Closed), heard.clone());
         nest_rs_testing::load_project_env();
@@ -1792,34 +1797,40 @@ mod tests {
         })
         .await
         .expect("memory opens in a test profile");
+        (heard, s3, memory)
+    }
 
+    /// The upload of `body` typed `content_type` to `k`: whole, or `streamed`.
+    async fn upload(storage: &Storage, streamed: bool, content_type: &str) -> Result<()> {
+        if streamed {
+            storage
+                .put_stream("k", content_type, futures_util::stream::empty())
+                .await
+        } else {
+            storage.put_bytes("k", "body", content_type).await
+        }
+    }
+
+    /// Each case's panic is caught, so every upload object_store panics on, or
+    /// a store holds, is named rather than ending the test at the first.
+    #[tokio::test]
+    async fn an_upload_whose_type_holds_a_control_byte_is_refused_before_either_store() {
+        use futures_util::FutureExt;
+        use std::panic::AssertUnwindSafe;
+
+        let (heard, s3, memory) = both_stores().await;
         let mut unrefused = Vec::new();
         for content_type in [
             "text/html\r\nx-injected: yes",
-            "",
-            " audio/mpeg",
-            "audio/mpég",
             "audio/\u{7f}mpeg",
+            "audio/mpeg\u{0}",
+            "audio/\tmpeg",
         ] {
             for (store, storage) in [("s3", &s3), ("memory", &memory)] {
-                for (call, outcome) in [
-                    (
-                        "put_bytes",
-                        AssertUnwindSafe(storage.put_bytes("k", "body", content_type))
-                            .catch_unwind()
-                            .await,
-                    ),
-                    (
-                        "put_stream",
-                        AssertUnwindSafe(storage.put_stream(
-                            "k",
-                            content_type,
-                            futures_util::stream::empty(),
-                        ))
+                for streamed in [false, true] {
+                    let outcome = AssertUnwindSafe(upload(storage, streamed, content_type))
                         .catch_unwind()
-                        .await,
-                    ),
-                ] {
+                        .await;
                     let said = match outcome {
                         Ok(Err(
                             refused @ StorageError::Unsignable {
@@ -1842,7 +1853,9 @@ mod tests {
                         Ok(Ok(())) => "held".to_owned(),
                         Err(_) => "panicked".to_owned(),
                     };
-                    unrefused.push(format!("{store} {call} {content_type:?}: {said}"));
+                    unrefused.push(format!(
+                        "{store} streamed={streamed} {content_type:?}: {said}"
+                    ));
                 }
             }
         }
@@ -1852,6 +1865,37 @@ mod tests {
             "nothing reached S3"
         );
         assert_eq!(memory.head("k").await.expect("memory answers"), None);
+    }
+
+    #[tokio::test]
+    async fn an_upload_whose_type_holds_no_control_byte_reaches_either_store() {
+        let (heard, s3, memory) = both_stores().await;
+        let sent = || heard.0.lock().expect("the heard").len();
+        for content_type in ["text/csv; charset=utf-8", "audio/mpég", "", " audio/mpeg"] {
+            for streamed in [false, true] {
+                let before = sent();
+                let uploaded = upload(&s3, streamed, content_type).await;
+                assert!(
+                    matches!(uploaded, Err(StorageError::Put { .. })),
+                    "streamed={streamed} {content_type:?}: the double answers 404: {uploaded:?}"
+                );
+                assert_eq!(
+                    sent(),
+                    before + 1,
+                    "streamed={streamed} {content_type:?}: one request"
+                );
+
+                upload(&memory, streamed, content_type)
+                    .await
+                    .unwrap_or_else(|e| panic!("streamed={streamed} {content_type:?}: {e:?}"));
+                let held = memory.head("k").await.expect("memory answers");
+                assert_eq!(
+                    held.and_then(|meta| meta.content_type).as_deref(),
+                    Some(content_type),
+                    "streamed={streamed}"
+                );
+            }
+        }
     }
 
     /// An S3 double refusing every connection once it has held its thread for

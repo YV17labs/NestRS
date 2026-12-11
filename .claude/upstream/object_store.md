@@ -30,21 +30,22 @@
 
 - **Seen** — 0.14.2: `CredentialExt::with_aws_sigv4` unwraps the request its
   builder holds (`src/aws/credential.rs:461`, `request.expect("request
-  valid")`), so a header the builder refused — a content type holding CR, LF
-  or DEL — panics inside the upload instead of failing it. A byte beyond ASCII
-  passes the builder (`HeaderValue` admits it as obs-text) and the request is
-  sent.
+  valid")`), so a header the builder refused — a content type holding a
+  control byte other than HTAB, such as CR, LF, NUL or DEL — panics inside the
+  upload instead of failing it. HTAB and a byte beyond ASCII pass the
+  builder (`HeaderValue` admits them, the latter as obs-text) and the request
+  is sent.
 - **Effect** — `put_bytes` or `put_stream` handed such a type panicked the task
   on `s3://`, where `memory:///` stored it.
-- **Our side** — both refuse a type no header carries before any backend
-  (`crates/nest-rs-storage/src/client.rs`, `upload_attributes`), so no header
-  object_store builds can fail.
+- **Our side** — both refuse a type holding any control byte before any
+  backend (`crates/nest-rs-storage/src/client.rs`, `upload_attributes`), so no
+  header object_store builds can fail.
 - **Canary** — none: the refusal comes first, so object_store never meets such
-  a header; `an_upload_whose_type_no_header_carries_is_refused_before_either_store`
+  a header; `an_upload_whose_type_holds_a_control_byte_is_refused_before_either_store`
   holds that it never does.
 - **Upstream** — not filed.
-- **When fixed** — nothing changes: the refusal stays, the store not holding
-  such a value as written.
+- **When fixed** — nothing changes: the refusal stays, CR or LF injecting a
+  header.
 - **Ticket** —
 
   > **A header that fails to build panics a signed S3 request**

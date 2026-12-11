@@ -72,8 +72,9 @@
   returns before object_store reads them (`crates/nest-rs-storage/src/store.rs`,
   `drop_unreturned`): the four entity headers and every `x-amz-meta-*` from
   every answer, the type from an answer to a `GET`. `head`, which returns the
-  type, fails as `StorageError::Head` on one it cannot read, its chain saying
-  `S3`.
+  type, fails as `StorageError::Head` on one it cannot read, its chain read off
+  object_store's sentence by `answered` (`crates/nest-rs-storage/src/error.rs`):
+  the store answered a `Content-Type` outside visible ASCII, never the value.
 - **Canary** —
   `an_object_whose_type_is_outside_visible_ascii_is_downloaded_and_head_fails`
   (`crates/nest-rs-storage/src/client.rs`): the day object_store reads such a
@@ -81,8 +82,8 @@
   `an_object_answered_with_a_header_this_client_returns_none_of_is_read_whatever_it_holds`
   holds that the others never reach object_store.
 - **Upstream** — not filed.
-- **When fixed** — `head` returns the type, and `drop_unreturned` may go. An
-  hour.
+- **When fixed** — `head` returns the type, `drop_unreturned` and the
+  sentence `answered` reads may go. An hour.
 - **Ticket** —
 
   > **`get` fails on a response header outside visible ASCII**

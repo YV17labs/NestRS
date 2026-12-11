@@ -1781,7 +1781,13 @@ mod tests {
         );
         let head = storage.head("k").await;
         assert!(matches!(head, Err(StorageError::Head { .. })), "{head:?}");
-        let printed = nest_rs_testing::printed(&head.expect_err("refused"));
+        let refused = head.expect_err("refused");
+        let chain = nest_rs_core::error_message(&refused);
+        assert!(
+            chain.ends_with("S3: the store answered a Content-Type outside visible ASCII"),
+            "{chain}"
+        );
+        let printed = nest_rs_testing::printed(&refused);
         assert!(!printed.contains("caf"), "{printed}");
         downloaded(&storage, "content-type").await;
     }

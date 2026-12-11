@@ -352,7 +352,9 @@ fn http_kind(kind: HttpErrorKind) -> &'static str {
 
 /// What the store answered, read off object_store's sentence for a failed
 /// request, whose type (`client::retry::RequestError`) is not reachable: its
-/// constant part, and a status without the body that follows it.
+/// constant part, a status without the body that follows it, and a
+/// `Content-Type` it could not read (`client::get::GetResultError`, not
+/// reachable either), never its value.
 fn answered(sentence: &str) -> Option<String> {
     if let Some(rest) = sentence.strip_prefix("Server returned non-2xx status code: ") {
         let code = rest.split(':').next().unwrap_or_default().trim();
@@ -360,6 +362,9 @@ fn answered(sentence: &str) -> Option<String> {
     }
     if sentence.starts_with("Server returned error response: ") {
         return Some("the store answered an error inside a successful answer".to_owned());
+    }
+    if sentence == "Content-Type header contained non UTF-8 characters" {
+        return Some("the store answered a Content-Type outside visible ASCII".to_owned());
     }
     sentence
         .starts_with("Received redirect without LOCATION")
@@ -473,5 +478,9 @@ mod tests {
         let said = answered("Server returned error response: <Key>ada</Key><Code>SlowDown</Code>")
             .expect("an error inside a successful answer is said");
         assert!(!said.contains("ada"), "{said}");
+        assert_eq!(
+            answered("Content-Type header contained non UTF-8 characters").as_deref(),
+            Some("the store answered a Content-Type outside visible ASCII")
+        );
     }
 }

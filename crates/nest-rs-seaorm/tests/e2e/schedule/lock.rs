@@ -185,6 +185,69 @@ async fn waiting_on_a_lock(db: &DatabaseConnection) -> i64 {
     .expect("a count")
 }
 
+/// A pool of sixteen connections on `database`, whose default isolation it sets
+/// to `SERIALIZABLE` first, so every session the pool opens takes it.
+async fn serializable_pool(database: &EphemeralDatabase) -> DatabaseConnection {
+    database
+        .connection()
+        .execute_unprepared(
+            "DO $$ BEGIN EXECUTE format('ALTER DATABASE %I SET default_transaction_isolation \
+             = serializable', current_database()); END $$",
+        )
+        .await
+        .expect("the database's owner sets its default isolation");
+    let serializable = wide_pool(database).await;
+    let isolation = serializable
+        .query_one_raw(Statement::from_string(
+            DbBackend::Postgres,
+            "SELECT current_setting('transaction_isolation') AS isolation",
+        ))
+        .await
+        .expect("Postgres answers")
+        .expect("a row")
+        .try_get::<String>("", "isolation")
+        .expect("the isolation");
+    assert_eq!(isolation, "serializable");
+    serializable
+}
+
+/// Sixteen replicas, each a lock of its own on `pool`, claiming `token` at
+/// once: each answer, an error printed whole.
+fn sixteen_claiming(
+    pool: &DatabaseConnection,
+    token: &'static str,
+) -> tokio::task::JoinSet<Result<OccurrenceClaim, String>> {
+    let mut claims = tokio::task::JoinSet::new();
+    for replica in 0..16 {
+        let lock = SeaOrmOccurrenceLock::new(pool.clone());
+        claims.spawn(async move {
+            lock.claim(&occurrence(
+                token,
+                Duration::from_secs(30),
+                &format!("run-{replica}"),
+            ))
+            .await
+            .map_err(|err| nest_rs_testing::printed(&err))
+        });
+    }
+    claims
+}
+
+/// One answer `Claimed`, every other `ClaimedElsewhere`, none an error.
+fn assert_exactly_one_won(answers: &[Result<OccurrenceClaim, String>]) {
+    let failed: Vec<_> = answers.iter().filter(|answer| answer.is_err()).collect();
+    assert!(failed.is_empty(), "{failed:?}");
+    let won = answers
+        .iter()
+        .filter(|answer| **answer == Ok(OccurrenceClaim::Claimed))
+        .count();
+    assert_eq!(
+        (won, answers.len() - won),
+        (1, answers.len() - 1),
+        "{answers:?}"
+    );
+}
+
 /// Many replicas claiming one occurrence at once on a database whose default
 /// isolation is `SERIALIZABLE`. A row another session inserted and has not
 /// committed holds all sixteen claims waiting, each on a snapshot taken before;
@@ -197,50 +260,51 @@ async fn of_many_replicas_claiming_at_once_under_serializable_isolation_exactly_
     const TOKEN: &str = "probe:SerializableRace:sweep:1000";
     let database = claims_database().await;
     let db = database.connection();
-    db.execute_unprepared(
-        "DO $$ BEGIN EXECUTE format('ALTER DATABASE %I SET default_transaction_isolation \
-         = serializable', current_database()); END $$",
-    )
-    .await
-    .expect("the database's owner sets its default isolation");
-    let serializable = wide_pool(&database).await;
-    let isolation = serializable
-        .query_one_raw(Statement::from_string(
-            DbBackend::Postgres,
-            "SELECT current_setting('transaction_isolation') AS isolation",
-        ))
-        .await
-        .expect("Postgres answers")
-        .expect("a row")
-        .try_get::<String>("", "isolation")
-        .expect("the isolation");
-    assert_eq!(isolation, "serializable");
+    let serializable = serializable_pool(&database).await;
 
     let blocking = uncommitted_claim(&db, TOKEN).await;
-    let mut claims = tokio::task::JoinSet::new();
-    for replica in 0..16 {
-        let lock = SeaOrmOccurrenceLock::new(serializable.clone());
-        claims.spawn(async move {
-            lock.claim(&occurrence(
-                TOKEN,
-                Duration::from_secs(30),
-                &format!("run-{replica}"),
-            ))
-            .await
-            .map_err(|err| nest_rs_testing::printed(&err))
-        });
-    }
+    let claims = sixteen_claiming(&serializable, TOKEN);
     nest_rs_testing::wait_for(WITHIN, || async { waiting_on_a_lock(&db).await == 16 }).await;
     blocking.rollback().await.expect("the blocking row goes");
 
-    let answers = claims.join_all().await;
-    let failed: Vec<_> = answers.iter().filter(|answer| answer.is_err()).collect();
-    assert!(failed.is_empty(), "{failed:?}");
-    let won = answers
-        .iter()
-        .filter(|answer| **answer == Ok(OccurrenceClaim::Claimed))
-        .count();
-    assert_eq!((won, answers.len() - won), (1, 15), "{answers:?}");
+    assert_exactly_one_won(&claims.join_all().await);
+}
+
+/// The same race, with a lapsed claim every waiting claim's snapshot still
+/// holds, which another session deletes and commits meanwhile: each claim's
+/// prune then meets a row deleted after its snapshot (`40001`), and an answer
+/// asked again can meet another behind a peer's claim in flight. The lock asks
+/// as long as its wait allows, each refusal a transaction another committed:
+/// exactly one wins, fifteen lose, none fails.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_serializable_race_whose_prune_meets_a_row_deleted_meanwhile_still_answers_every_claim() {
+    const TOKEN: &str = "probe:SerializablePrune:sweep:1000";
+    const LAPSED: &str = "probe:SerializablePrune:sweep:0";
+    let database = claims_database().await;
+    let db = database.connection();
+    db.execute_raw(Statement::from_sql_and_values(
+        DbBackend::Postgres,
+        "INSERT INTO nestrs_schedule_claims (token, claimed_by, run, expires_at) \
+         VALUES ($1, 'lapsed', 'lapsed', now() - interval '1 minute')",
+        [LAPSED.into()],
+    ))
+    .await
+    .expect("a lapsed claim");
+    let serializable = serializable_pool(&database).await;
+
+    let blocking = uncommitted_claim(&db, TOKEN).await;
+    let claims = sixteen_claiming(&serializable, TOKEN);
+    nest_rs_testing::wait_for(WITHIN, || async { waiting_on_a_lock(&db).await == 16 }).await;
+    db.execute_raw(Statement::from_sql_and_values(
+        DbBackend::Postgres,
+        "DELETE FROM nestrs_schedule_claims WHERE token = $1",
+        [LAPSED.into()],
+    ))
+    .await
+    .expect("another session deletes the lapsed claim");
+    blocking.rollback().await.expect("the blocking row goes");
+
+    assert_exactly_one_won(&claims.join_all().await);
 }
 
 /// One lock asked many things at once — the scheduler asks up to a hundred

@@ -31,11 +31,16 @@ lapsed claims under `FOR UPDATE SKIP LOCKED`.
 - **The proof refuses a read-only session** (`transaction_read_only`: a hot
   standby, a reader endpoint, `default_transaction_read_only`), naming the
   URL's variable: every claim writes.
-- **A statement refused as `40001` or `40P01` is sent once more** on the same
-  connection, within the same budget: a default isolation of `REPEATABLE READ`
-  or `SERIALIZABLE` refuses the claims losing a race to a row committed after
-  their snapshot, and a fresh snapshot answers them as lost. Once, since the
-  retry's snapshot sees the committed winner.
+- **A statement refused as `40001` or `40P01` is sent again** on the same
+  connection, for as long as the budget lasts. A default isolation of
+  `REPEATABLE READ` or `SERIALIZABLE` refuses a claim losing a race to a row
+  committed after its snapshot, and its prune locking a lapsed row another
+  claim deleted and committed meanwhile (`40001`); `40P01` is a deadlock
+  Postgres broke, at any isolation. Each refusal rolled back, and each means
+  another transaction committed, so asking again makes progress; a fresh
+  snapshot can still meet another refusal behind a peer's claim in flight, so
+  one retry is not enough (shown by the e2e prune race). A statement given up,
+  or failing any other way, is never sent again.
 - **One lock sends at most four statements at a time** (`IN_FLIGHT`), a wait
   for one counted in its budget: the scheduler asks up to a hundred overrun
   questions at once, each of which held a connection of the app's pool.
@@ -60,8 +65,11 @@ lapsed claims under `FOR UPDATE SKIP LOCKED`.
 - **`to_regclass` alone as the proof.** It resolves past a schema closed to the
   role, so a role would claim in another table of that name than the one its
   peers read.
-- **Retrying until the claim answers.** A second serialization failure means
-  another race, not this one; skipping that occurrence aloud is the port's
+- **One retry.** It was the first design: under `REPEATABLE READ` the retry
+  meets a second `40001` behind a peer's claim in flight, so a loser logs a
+  skip, and under `SERIALIZABLE` an occurrence can fire nowhere.
+- **Retrying past the budget.** The budget is what the scheduler's net holds
+  the lock to; a refusal at its end skips that occurrence aloud, the port's
   promise.
 
 **Limits:**

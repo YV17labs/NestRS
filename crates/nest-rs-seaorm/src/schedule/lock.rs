@@ -249,10 +249,10 @@ const _: () = assert!(
 /// EXISTS`. Atomic, so two replicas cannot both win; expiring with the port's
 /// hold, on the database's clock; pruning claims whose hold ended as it goes.
 /// Both run on the pool, outside every unit's transaction. A statement Postgres
-/// refuses as a serialization failure or a deadlock (`40001`, `40P01`, which a
-/// default isolation above `READ COMMITTED` raises for a claim losing a race)
-/// is asked once more, within the same wait. A failure skips the occurrence:
-/// it is fired **at most once**.
+/// refuses as a serialization failure (`40001`, which a default isolation
+/// above `READ COMMITTED` raises for a claim losing a race) or a deadlock it
+/// broke (`40P01`) is asked again for as long as the wait lasts. A failure
+/// skips the occurrence: it is fired **at most once**.
 ///
 /// Each answer is awaited as long as the pool's budgets allow — its wait for a
 /// connection, then its `statement_timeout` — and no longer: Postgres cancels a
@@ -299,10 +299,11 @@ impl SeaOrmOccurrenceLock {
 
     /// `sql`'s answer, its values bound by `bound`, or `None` once the lock's
     /// wait is past. A statement Postgres refused as a serialization failure
-    /// or a deadlock (`40001`, `40P01`: a default isolation above `READ
-    /// COMMITTED` refuses a claim losing to a row committed after its
-    /// snapshot) is sent once more on the same connection, within the same
-    /// wait, where a fresh snapshot answers it.
+    /// (`40001`: a default isolation above `READ COMMITTED` refuses a claim
+    /// meeting a row committed or deleted after its snapshot) or a deadlock it
+    /// broke (`40P01`) is sent again on the same connection while the wait
+    /// lasts: each refusal rolled back, and means another transaction
+    /// committed, so a fresh snapshot gets further.
     async fn answered(
         &self,
         sql: &'static str,
@@ -332,7 +333,6 @@ impl SeaOrmOccurrenceLock {
             connection,
             answered: false,
         };
-        let mut retried = false;
         loop {
             lent.answered = false;
             let left = self.answer_within.saturating_sub(asked_at.elapsed());
@@ -347,9 +347,7 @@ impl SeaOrmOccurrenceLock {
                 .await;
             lent.answered = answer.is_some();
             match answer {
-                Some(Err(err)) if !retried && crate::retry::is_retryable_conflict(&err) => {
-                    retried = true;
-                }
+                Some(Err(err)) if crate::retry::is_retryable_conflict(&err) => {}
                 answer => return answer.map(|answer| answer.map(|row| row.map(QueryResult::from))),
             }
         }

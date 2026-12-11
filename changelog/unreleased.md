@@ -859,10 +859,11 @@ project's `AGENTS.md` sends a coding agent there.
   (upgrading, step 16).
 - **A type or user metadata value holding two spaces in a row is refused by
   every upload call**, which object_store signs squeezed to one.
-- **`put_bytes` and `put_stream` refuse a content type no header carries** — a
-  control character, a byte beyond ASCII, a blank or padded value — with
-  `InvalidArgument`, where object_store panicked inside the upload on `s3://`
-  and `memory:///` stored it as written.
+- **`put_bytes` and `put_stream` refuse a content type no header carries as
+  written** — a control character, a byte beyond ASCII, a blank or padded
+  value — with `InvalidArgument`, on every store. On `s3://` one holding CR, LF
+  or DEL panicked inside the upload and the others reached the store;
+  `memory:///` stored each.
 
 - **`Repo::update` refuses the soft-delete stamp.** An update setting a
   `soft_delete` entity's `deleted_at` to a value is refused, naming its table

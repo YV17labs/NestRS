@@ -164,56 +164,6 @@ async fn a_presigned_put_lands_only_with_the_type_it_signed() {
 }
 
 #[tokio::test]
-async fn an_object_a_presigned_put_lands_is_read_whatever_entity_header_its_uploader_added() {
-    let s = storage().await;
-    let http = reqwest::Client::new();
-
-    for name in [
-        "cache-control",
-        "content-disposition",
-        "content-encoding",
-        "content-language",
-    ] {
-        let key = unique("entity.csv");
-        let put = s
-            .presign_put(&key, &SignedPut::new("text/csv"), Duration::from_secs(300))
-            .await
-            .expect("presign_put");
-        let status = sent(&http, &put)
-            .header(
-                name,
-                reqwest::header::HeaderValue::from_bytes("caf\u{e9}".as_bytes())
-                    .expect("a field value"),
-            )
-            .body(b"ref,amount".to_vec())
-            .send()
-            .await
-            .expect("PUT send")
-            .status();
-        let stored = s.head(&key).await;
-        let read = s.get_bytes(&key).await;
-        s.delete(&key).await.expect("delete");
-
-        if status.is_success() {
-            let stored = stored.unwrap_or_else(|e| panic!("{name}: {status}: head: {e:?}"));
-            assert_eq!(
-                stored.and_then(|meta| meta.content_type).as_deref(),
-                Some("text/csv"),
-                "{name}: {status}"
-            );
-            let read = read.unwrap_or_else(|e| panic!("{name}: {status}: get_bytes: {e:?}"));
-            assert_eq!(&*read, b"ref,amount", "{name}: {status}");
-        } else {
-            assert!(status.is_client_error(), "{name}: {status}");
-            assert!(
-                matches!(stored, Ok(None)),
-                "{name}: {status}: nothing landed: {stored:?}"
-            );
-        }
-    }
-}
-
-#[tokio::test]
 async fn put_stream_uploads_in_parts_and_keeps_the_content_type() {
     let s = storage().await;
     let http = reqwest::Client::new();

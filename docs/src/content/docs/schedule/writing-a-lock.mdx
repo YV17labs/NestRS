@@ -157,23 +157,27 @@ The Postgres lock waits for two things in turn, a connection from the pool and
 the statement's answer, so its budget is **the sum** of the pool's connection
 and statement budgets, declared on the lock rather than on the pool: the pool
 is reached by a guard's net as well, which each of its budgets stays under
-alone and their defaults' sum, 25 seconds, would pass. A pool opened with no statement
-bound the lock can read is counted at the default one. What the lock does
-inside that budget:
+alone and their defaults' sum, 25 seconds, would pass. A pool opened with no
+statement bound the lock can read is counted at the default one. What the lock
+does inside that budget:
 
 - **It claims on a connection of its own**, acquired from the app's pool,
-  outside every unit's transaction, and at most four statements at a time per
-  lock — the scheduler asks up to a hundred overrun questions at once — a wait
-  for one of those four counted in the same budget.
+  outside every unit's transaction.
+- **At most four overrun questions are in flight per lock** — the scheduler
+  asks up to a hundred at once — a wait for a slot counted in the same budget.
+  A claim and the boot's proof take no slot, so no burst of questions delays
+  them, and a question given up before it was sent says so.
 - **A connection whose answer it gave up is closed**, never handed back: sqlx
   asks a connection dropped mid-statement whether it still answers before
   pooling it, with no bound, and a peer that fell silent would hold the pool's
   permit for good. The same holds when its caller stops waiting first, at a
   stale occurrence or at shutdown.
-- **A statement refused as a serialization failure or a deadlock** (`40001`,
-  `40P01`), which a database whose default isolation is `REPEATABLE READ` or
-  `SERIALIZABLE` raises for a claim losing a race, is sent once more on the same
-  connection, within the same budget, where a fresh snapshot answers it.
+- **A statement refused as a serialization failure** (`40001`, which a
+  default isolation of `REPEATABLE READ` or `SERIALIZABLE` raises for a claim
+  losing a race) **or a deadlock Postgres broke** (`40P01`) is sent again on
+  the same connection for as long as the budget lasts: each refusal rolled
+  back and means another transaction committed, so a fresh snapshot gets
+  further.
 
 ## When the backend fails
 

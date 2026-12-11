@@ -72,7 +72,7 @@ the contested lock and the same remedy.
 An app already on Postgres and running no Redis imports
 `nest_rs::seaorm::SeaOrmScheduleModule` instead, under `seaorm-schedule` — see
 [Postgres](#postgres); the rest of this page holds for both. Switching an app
-from one binding to the other, or to another Redis, is a deploy during which the
+from one binding to the other, or to another store, is a deploy during which the
 old replicas and the new claim in two stores, so an occurrence may fire once on
 each side: stop the old replicas before the new ones start (a recreate deploy).
 `#[after]` refuses the key — a one-shot fires on the replica that booted, and
@@ -180,10 +180,10 @@ statement — is skipped with the same `warn`, its `error` naming the SQLSTATE o
 the budget, and the boot refuses the two budgets **together** at fifty seconds
 or more. A pool the app opened with no statement bound the lock can read is
 counted at the default, fifteen seconds. The lock gives up an answer past their
-sum, not only when Postgres cancels the statement: a claim Postgres ran whose answer was lost on the way
-back costs that occurrence, which nobody fires, and nothing more. Every
-occurrence of an outage is said, and once Postgres answers again the next one
-is claimed and fired, with no restart.
+sum, not only when Postgres cancels the statement: a claim Postgres ran whose
+answer was lost on the way back costs that occurrence, which nobody fires, and
+nothing more. Every occurrence of an outage is said, and once Postgres answers
+again the next one is claimed and fired, with no restart.
 
 Work that must not be lost belongs in a [queue](/queue/) job the tick pushes —
 a queue delivers at least once, with retries — and the tick itself stays the
@@ -297,10 +297,10 @@ question is one `SELECT EXISTS`.
 
 Both run **on the pool, never in a unit's transaction**: a claim commits at
 once, whatever the tick or the unit around it does next. They draw on the app's
-own pool, at most four statements at a time per replica, beside the requests
-and jobs that pool serves. The role the app connects as needs `SELECT`,
-`INSERT`, `UPDATE` and `DELETE` on `nestrs_schedule_claims`, and nothing more
-for the lock:
+own pool, beside the requests and jobs that pool serves, with at most four
+overrun questions in flight per lock. The role the app connects as needs
+`SELECT`, `INSERT`, `UPDATE` and `DELETE` on `nestrs_schedule_claims`, and
+nothing more for the lock:
 
 ```sql title="Postgres grants — schedule"
 GRANT SELECT, INSERT, UPDATE, DELETE ON nestrs_schedule_claims TO <role>;
@@ -314,14 +314,13 @@ a boot short of it says so, naming the schema:
 GRANT USAGE ON SCHEMA <schema> TO <role>;
 ```
 
-The boot proves all of it in one statement, before the scheduler starts, and
-refuses, naming the remedy: a session that opens read-only — a hot standby, a
-reader endpoint, a role with `default_transaction_read_only` — since every
-claim writes; no table; a closed schema; a privilege withheld; and, before it
-sends anything, the pool's two budgets together at fifty seconds or more. A
-claim Postgres refuses as a serialization failure, which a default isolation of
-`REPEATABLE READ` or `SERIALIZABLE` raises for the replicas losing a race, is
-asked once more and answered as lost.
+The boot proves all of it in one statement before the scheduler starts, a
+read-only session included, and refuses naming the remedy — see
+[Proof at boot](/schedule/writing-a-lock/#proof-at-boot). A claim Postgres
+refuses as a serialization failure (`40001`, which a default isolation of
+`REPEATABLE READ` or `SERIALIZABLE` raises for the replicas losing a race) or
+a deadlock it broke (`40P01`) is asked again while the lock's budget lasts,
+and a lost race is answered as lost.
 
 Two deployments sharing a server are separated by their database, as their
 other tables are.

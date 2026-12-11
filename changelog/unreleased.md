@@ -600,11 +600,13 @@ connection and statement budgets whose sum reaches the scheduler's net. Like
 Redis's, it fails closed: an outage skips each occurrence aloud and the
 schedule resumes once Postgres answers, and an answer lost on the way back is
 given up past that sum, its connection closed rather than pooled, costing that
-occurrence alone rather than the scheduler's fifty-second net. A claim losing a
-race under `REPEATABLE READ` or `SERIALIZABLE` is asked once more and answered
-as lost, and one lock sends at most four statements at a time on the app's
-pool. It contests `RedisScheduleModule` as one lock binding, the port's remedy
-naming both, and the umbrella's `full` takes the feature.
+occurrence alone rather than the scheduler's fifty-second net. A statement
+Postgres refuses as a serialization failure (`40001`, a race lost under
+`REPEATABLE READ` or `SERIALIZABLE`) or a deadlock it broke (`40P01`) is asked
+again while the budget lasts, so a lost race is answered as lost, and at most
+four overrun questions are in flight per lock on the app's pool. It contests
+`RedisScheduleModule` as one lock binding, the port's remedy naming both, and
+the umbrella's `full` takes the feature.
 ([Firing once across replicas](https://nestrs.dev/main/schedule/once/#postgres),
 [Writing an occurrence lock](https://nestrs.dev/main/schedule/writing-a-lock/))
 

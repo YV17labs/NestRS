@@ -298,7 +298,7 @@ impl SeaOrmOccurrenceLock {
         nest_rs_core::Budget::of::<Self>(
             "the SeaORM occurrence lock",
             format!(
-                "the sum of {}, and of {}",
+                "the sum of {} and {}",
                 SeaOrmConfig::CONNECT_TIMEOUT.var_or_field(crate::module::NAMESPACE),
                 SeaOrmConfig::STATEMENT_TIMEOUT.var_or_field(crate::module::NAMESPACE)
             ),

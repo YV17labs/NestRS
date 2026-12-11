@@ -649,6 +649,42 @@ mod tests {
         );
     }
 
+    /// A wait for a slot is counted once: the connection a question waits for
+    /// next gets what the budget has left, so the question is given up within
+    /// the budget, never a slot's wait past it.
+    #[tokio::test]
+    async fn a_question_waits_for_a_connection_only_what_its_slot_left() {
+        let db = pool(Duration::from_secs(5), None).await;
+        let lock = SeaOrmOccurrenceLock {
+            answer_within: Duration::from_secs(1),
+            ..SeaOrmOccurrenceLock::new(db)
+        };
+        let taken = Arc::clone(&lock.in_flight)
+            .acquire_many_owned(IN_FLIGHT as u32)
+            .await
+            .expect("the cap is never closed");
+        tokio::spawn(async move {
+            tokio::time::sleep(Duration::from_millis(600)).await;
+            drop(taken);
+        });
+        let asked_at = tokio::time::Instant::now();
+        let refused = lock
+            .claimed("probe:SlotThenPool:sweep:1000")
+            .await
+            .expect_err("nothing listens for the pool to connect to");
+        let waited = asked_at.elapsed();
+        assert!(
+            waited < Duration::from_millis(1_300),
+            "a question waited {waited:?}, past its one-second budget: {refused}"
+        );
+        assert!(
+            refused
+                .to_string()
+                .starts_with("the statement was not sent within 1000ms"),
+            "{refused}"
+        );
+    }
+
     /// The cap is the overrun questions' alone: with every slot taken, a claim
     /// still reaches the pool, and answers as the pool does.
     #[tokio::test]

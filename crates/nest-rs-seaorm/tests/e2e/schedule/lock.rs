@@ -185,9 +185,9 @@ async fn waiting_on_a_lock(db: &DatabaseConnection) -> i64 {
     .expect("a count")
 }
 
-/// A pool of sixteen connections on `database`, whose default isolation it sets
-/// to `SERIALIZABLE` first, so every session the pool opens takes it.
-async fn serializable_pool(database: &EphemeralDatabase) -> DatabaseConnection {
+/// Set `database`'s default isolation to `SERIALIZABLE`, for every session
+/// opened after.
+async fn make_serializable(database: &EphemeralDatabase) {
     database
         .connection()
         .execute_unprepared(
@@ -196,6 +196,12 @@ async fn serializable_pool(database: &EphemeralDatabase) -> DatabaseConnection {
         )
         .await
         .expect("the database's owner sets its default isolation");
+}
+
+/// A pool of sixteen connections on `database`, whose default isolation it sets
+/// to `SERIALIZABLE` first, so every session the pool opens takes it.
+async fn serializable_pool(database: &EphemeralDatabase) -> DatabaseConnection {
+    make_serializable(database).await;
     let serializable = wide_pool(database).await;
     let isolation = serializable
         .query_one_raw(Statement::from_string(
@@ -305,6 +311,94 @@ async fn a_serializable_race_whose_prune_meets_a_row_deleted_meanwhile_still_ans
     blocking.rollback().await.expect("the blocking row goes");
 
     assert_exactly_one_won(&claims.join_all().await);
+}
+
+/// A claim refused as a serialization failure near the end of its wait, then
+/// asked again behind a lock another session holds on the table, is given up
+/// within what its wait has left — before Postgres would cancel it at its own
+/// bound (`57014`) — and its connection with it: the next question gets a
+/// connection of its own at once.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_claim_asked_again_is_given_up_within_what_its_wait_left_its_connection_closed() {
+    const TOKEN: &str = "probe:RetryBound:sweep:1000";
+    let database = claims_database().await;
+    let db = database.connection();
+    make_serializable(&database).await;
+    let mut options = crate::harness::options(database.url().to_owned());
+    options
+        .max_connections(1)
+        .test_before_acquire(false)
+        .connect_timeout(Duration::from_secs(1))
+        .statement_timeout(Duration::from_secs(3));
+    let pool = sea_orm::Database::connect(options)
+        .await
+        .expect("a pool of one serializable connection");
+    let lock = Arc::new(SeaOrmOccurrenceLock::new(pool.clone()));
+    assert!(
+        !lock
+            .claimed("probe:RetryBound:sweep:0")
+            .await
+            .expect("Postgres answers")
+    );
+    // A connection handed back is asked whether it answers before it is idle.
+    nest_rs_testing::wait_until(WITHIN, || {
+        pool.get_postgres_connection_pool().num_idle() == 1
+    })
+    .await;
+
+    let blocking = uncommitted_claim(&db, TOKEN).await;
+    let asked_at = tokio::time::Instant::now();
+    let claim = {
+        let lock = Arc::clone(&lock);
+        tokio::spawn(async move {
+            lock.claim(&occurrence(TOKEN, Duration::from_secs(30), "run"))
+                .await
+                .map_err(|err| nest_rs_testing::printed(&err))
+        })
+    };
+    nest_rs_testing::wait_for(WITHIN, || async { waiting_on_a_lock(&db).await == 1 }).await;
+    let (release, released) = tokio::sync::oneshot::channel::<()>();
+    let share = {
+        let db = Arc::clone(&db);
+        tokio::spawn(async move {
+            let holding = db.begin().await.expect("a transaction of the test's own");
+            holding
+                .execute_unprepared("LOCK TABLE nestrs_schedule_claims IN SHARE MODE")
+                .await
+                .expect("the table, shared");
+            released.await.ok();
+            holding.rollback().await.expect("the table, free");
+        })
+    };
+    nest_rs_testing::wait_for(WITHIN, || async { waiting_on_a_lock(&db).await == 2 }).await;
+    // Two of the lock's four seconds, short of Postgres's three for one statement.
+    tokio::time::sleep_until(asked_at + Duration::from_secs(2)).await;
+    blocking
+        .commit()
+        .await
+        .expect("the row another session claimed");
+
+    let given_up = claim
+        .await
+        .expect("the claim's task")
+        .expect_err("a claim asked again past its wait is given up");
+    let waited = asked_at.elapsed();
+    assert!(
+        given_up.contains("Postgres did not answer within 4000ms"),
+        "{given_up}"
+    );
+    assert!(!given_up.contains("57014"), "{given_up}");
+    assert!(waited < Duration::from_millis(4_600), "{waited:?}");
+    let next = tokio::time::timeout(
+        Duration::from_millis(500),
+        lock.claimed("probe:RetryBound:sweep:2000"),
+    )
+    .await
+    .expect("the next question gets a connection of its own at once")
+    .expect("Postgres answers");
+    assert!(!next);
+    release.send(()).ok();
+    share.await.expect("the session sharing the table");
 }
 
 /// One lock asked many overrun questions at once — the scheduler asks up to a

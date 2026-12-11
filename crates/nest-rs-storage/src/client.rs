@@ -1718,6 +1718,25 @@ mod tests {
         }
     }
 
+    /// The object `storage` answers is downloaded whole, by `get_bytes` and
+    /// `get_stream` alike: an object of no bytes.
+    async fn downloaded(storage: &Storage, name: &str) {
+        use futures_util::TryStreamExt;
+        let bytes = storage
+            .get_bytes("k")
+            .await
+            .unwrap_or_else(|e| panic!("{name}: get_bytes: {e:?}"));
+        assert!(bytes.is_empty(), "{name}");
+        let streamed: Vec<Bytes> = storage
+            .get_stream("k")
+            .await
+            .unwrap_or_else(|e| panic!("{name}: get_stream: {e:?}"))
+            .try_collect()
+            .await
+            .unwrap_or_else(|e| panic!("{name}: get_stream: {e:?}"));
+        assert!(streamed.iter().all(Bytes::is_empty), "{name}");
+    }
+
     #[tokio::test]
     async fn an_object_answered_with_a_header_this_client_returns_none_of_is_read_whatever_it_holds()
      {
@@ -1726,6 +1745,7 @@ mod tests {
             "content-disposition",
             "content-encoding",
             "content-language",
+            "x-amz-meta-zzqx",
         ] {
             let storage = Storage::dialing(
                 s3_at("https://s3.test", Surface::Closed),
@@ -1736,13 +1756,24 @@ mod tests {
                 panic!("{name}: head is not read: {head:?}");
             };
             assert_eq!(meta.byte_size, 0, "{name}");
-            let bytes = storage.get_bytes("k").await;
-            assert!(
-                bytes.as_ref().is_ok_and(Bytes::is_empty),
-                "{name}: {bytes:?}"
-            );
-            assert!(storage.get_stream("k").await.is_ok(), "{name}");
+            downloaded(&storage, name).await;
         }
+    }
+
+    /// object_store reads a type as visible ASCII or fails the call: `head`,
+    /// which returns it, fails, and a download, which does not, reads the
+    /// object (`.claude/upstream/object_store.md`).
+    #[tokio::test]
+    async fn an_object_whose_type_is_outside_visible_ascii_is_downloaded_and_head_fails() {
+        let storage = Storage::dialing(
+            s3_at("https://s3.test", Surface::Closed),
+            AnsweringRaw("content-type"),
+        );
+        let head = storage.head("k").await;
+        assert!(matches!(head, Err(StorageError::Head { .. })), "{head:?}");
+        let printed = nest_rs_testing::printed(&head.expect_err("refused"));
+        assert!(!printed.contains("caf"), "{printed}");
+        downloaded(&storage, "content-type").await;
     }
 
     #[tokio::test]

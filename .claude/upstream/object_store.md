@@ -62,21 +62,24 @@
   `HeaderValue::to_str`, and fails the call on any holding a byte outside
   visible ASCII, a `GET` as much as a `HEAD`, through `GetResultError`, a
   private type (`:109`) whose sentence is all a caller gets.
-- **Effect** — an object whose entity header a presigned `PUT`'s uploader, or
-  any writer of the bucket, set outside visible ASCII could not be read by
-  `head`, `get_bytes` or `get_stream`, and the failure said only `S3`.
-- **Our side** — the store's HTTP connector drops the four entity headers,
-  which the client never returns, from every answer before object_store reads
-  them (`crates/nest-rs-storage/src/store.rs`, `drop_unreturned`). The type and
-  user metadata are left: neither is in a presigned `PUT`'s uploader's reach
-  (the type is signed, and the store refuses an unsigned `x-amz-*`), and an
-  object a writer of the bucket gave either outside visible ASCII still fails
-  every read.
-- **Canary** — none: the four never reach object_store.
+- **Effect** — an object whose header a presigned `PUT`'s uploader, or any
+  writer of the bucket, set outside visible ASCII could not be read by `head`,
+  `get_bytes` or `get_stream`, and the failure said only `S3`.
+- **Our side** — the store's HTTP connector drops the headers the client never
+  returns before object_store reads them (`crates/nest-rs-storage/src/store.rs`,
+  `drop_unreturned`): the four entity headers and every `x-amz-meta-*` from
+  every answer, the type from an answer to a `GET`. `head`, which returns the
+  type, fails as `StorageError::Head` on one it cannot read, its chain saying
+  `S3`.
+- **Canary** —
+  `an_object_whose_type_is_outside_visible_ascii_is_downloaded_and_head_fails`
+  (`crates/nest-rs-storage/src/client.rs`): the day object_store reads such a
+  type, `head` answers `Ok` and it fails.
   `an_object_answered_with_a_header_this_client_returns_none_of_is_read_whatever_it_holds`
-  (`crates/nest-rs-storage/src/client.rs`) holds that they never do.
+  holds that the others never reach object_store.
 - **Upstream** — not filed.
-- **When fixed** — `drop_unreturned` may go, or stay as harmless. An hour.
+- **When fixed** — `head` returns the type, and `drop_unreturned` may go. An
+  hour.
 - **Ticket** —
 
   > **`get` fails on a response header outside visible ASCII**

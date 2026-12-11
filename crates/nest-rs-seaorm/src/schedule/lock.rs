@@ -348,11 +348,12 @@ impl SeaOrmOccurrenceLock {
             connection,
             answered: false,
         };
+        let statements = Statements::of(&self.db);
         loop {
             lent.answered = false;
             let left = self.answer_within.saturating_sub(asked_at.elapsed());
             let asked = bound(sqlx::query(sql));
-            let answer = Statements::of(&self.db)
+            let answer = statements
                 .sent_within(sql, left, async {
                     asked
                         .fetch_optional(&mut *lent.connection)
@@ -620,6 +621,14 @@ mod tests {
         assert!(!printed.contains("did not answer within"), "{printed}");
     }
 
+    /// Every one of `lock`'s question slots, held until dropped.
+    async fn every_slot_taken(lock: &SeaOrmOccurrenceLock) -> tokio::sync::OwnedSemaphorePermit {
+        Arc::clone(&lock.in_flight)
+            .acquire_many_owned(IN_FLIGHT as u32)
+            .await
+            .expect("the cap is never closed")
+    }
+
     /// An overrun question waiting for one of the lock's slots waits within the
     /// lock's budget: with every slot taken it is given up once the budget is
     /// past, saying it was never sent.
@@ -630,10 +639,7 @@ mod tests {
             answer_within: Duration::from_millis(50),
             ..SeaOrmOccurrenceLock::new(db)
         };
-        let _taken = Arc::clone(&lock.in_flight)
-            .acquire_many_owned(IN_FLIGHT as u32)
-            .await
-            .expect("the cap is never closed");
+        let _taken = every_slot_taken(&lock).await;
         let refused = tokio::time::timeout(
             Duration::from_secs(2),
             lock.claimed("probe:CapTaken:sweep:1000"),
@@ -659,10 +665,7 @@ mod tests {
             answer_within: Duration::from_secs(1),
             ..SeaOrmOccurrenceLock::new(db)
         };
-        let taken = Arc::clone(&lock.in_flight)
-            .acquire_many_owned(IN_FLIGHT as u32)
-            .await
-            .expect("the cap is never closed");
+        let taken = every_slot_taken(&lock).await;
         tokio::spawn(async move {
             tokio::time::sleep(Duration::from_millis(600)).await;
             drop(taken);
@@ -694,10 +697,7 @@ mod tests {
             answer_within: Duration::from_secs(2),
             ..SeaOrmOccurrenceLock::new(db)
         };
-        let _taken = Arc::clone(&lock.in_flight)
-            .acquire_many_owned(IN_FLIGHT as u32)
-            .await
-            .expect("the cap is never closed");
+        let _taken = every_slot_taken(&lock).await;
         let refused = tokio::time::timeout(
             Duration::from_secs(1),
             lock.claim(&Occurrence::new(

@@ -20,7 +20,7 @@ use sea_orm::{
 
 use super::{
     ClaimsMigrator, PostgresDouble, Relay, WITHIN, claims_database, pool_pinged_never,
-    pool_pinged_never_bounded,
+    pool_pinged_never_at, pool_pinged_never_bounded,
 };
 
 fn lock_on(db: &EphemeralDatabase) -> SeaOrmOccurrenceLock {
@@ -118,32 +118,13 @@ async fn the_first_claim_wins_and_the_row_is_the_whole_claim() {
     );
 }
 
-/// Many replicas claiming one occurrence at once: exactly one wins.
+/// Many replicas claiming one occurrence at once: exactly one wins, every
+/// other loses, none fails.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn of_many_replicas_claiming_one_occurrence_at_once_exactly_one_wins() {
     let database = claims_database().await;
-    let mut claims = tokio::task::JoinSet::new();
-    for replica in 0..16 {
-        let lock = lock_on(&database);
-        claims.spawn(async move {
-            lock.claim(&occurrence(
-                "probe:RaceProbe:sweep:1000",
-                Duration::from_secs(30),
-                &format!("run-{replica}"),
-            ))
-            .await
-            .expect("Postgres answers every claimer")
-        });
-    }
-    let answers = claims.join_all().await;
-    assert_eq!(
-        answers
-            .iter()
-            .filter(|answer| **answer == OccurrenceClaim::Claimed)
-            .count(),
-        1,
-        "{answers:?}"
-    );
+    let claims = sixteen_claiming(&database.connection(), "probe:RaceProbe:sweep:1000");
+    assert_exactly_one_won(&claims.join_all().await);
 }
 
 /// A pool on `database` lending up to sixteen connections, its sessions opened
@@ -225,18 +206,21 @@ fn sixteen_claiming(
 ) -> tokio::task::JoinSet<Result<OccurrenceClaim, String>> {
     let mut claims = tokio::task::JoinSet::new();
     for replica in 0..16 {
-        let lock = SeaOrmOccurrenceLock::new(pool.clone());
-        claims.spawn(async move {
-            lock.claim(&occurrence(
-                token,
-                Duration::from_secs(30),
-                &format!("run-{replica}"),
-            ))
-            .await
-            .map_err(|err| nest_rs_testing::printed(&err))
-        });
+        let lock = Arc::new(SeaOrmOccurrenceLock::new(pool.clone()));
+        claims.spawn(claiming(lock, token, format!("run-{replica}")));
     }
     claims
+}
+
+/// `lock`'s claim on `token` for `run`: its answer, an error printed whole.
+async fn claiming(
+    lock: Arc<SeaOrmOccurrenceLock>,
+    token: &'static str,
+    run: impl Into<String>,
+) -> Result<OccurrenceClaim, String> {
+    lock.claim(&occurrence(token, Duration::from_secs(30), &run.into()))
+        .await
+        .map_err(|err| nest_rs_testing::printed(&err))
 }
 
 /// One answer `Claimed`, every other `ClaimedElsewhere`, none an error.
@@ -324,15 +308,7 @@ async fn a_claim_asked_again_is_given_up_within_what_its_wait_left_its_connectio
     let database = claims_database().await;
     let db = database.connection();
     make_serializable(&database).await;
-    let mut options = crate::harness::options(database.url().to_owned());
-    options
-        .max_connections(1)
-        .test_before_acquire(false)
-        .connect_timeout(Duration::from_secs(1))
-        .statement_timeout(Duration::from_secs(3));
-    let pool = sea_orm::Database::connect(options)
-        .await
-        .expect("a pool of one serializable connection");
+    let pool = pool_pinged_never_at(database.url().to_owned(), Duration::from_secs(3)).await;
     let lock = Arc::new(SeaOrmOccurrenceLock::new(pool.clone()));
     assert!(
         !lock
@@ -348,14 +324,7 @@ async fn a_claim_asked_again_is_given_up_within_what_its_wait_left_its_connectio
 
     let blocking = uncommitted_claim(&db, TOKEN).await;
     let asked_at = tokio::time::Instant::now();
-    let claim = {
-        let lock = Arc::clone(&lock);
-        tokio::spawn(async move {
-            lock.claim(&occurrence(TOKEN, Duration::from_secs(30), "run"))
-                .await
-                .map_err(|err| nest_rs_testing::printed(&err))
-        })
-    };
+    let claim = tokio::spawn(claiming(Arc::clone(&lock), TOKEN, "run"));
     nest_rs_testing::wait_for(WITHIN, || async { waiting_on_a_lock(&db).await == 1 }).await;
     let (release, released) = tokio::sync::oneshot::channel::<()>();
     let share = {
@@ -431,14 +400,7 @@ async fn one_lock_has_four_overrun_questions_in_flight_and_a_claim_passes_them()
     // What a fifth question would need to reach Postgres, were it sent.
     tokio::time::sleep(Duration::from_millis(250)).await;
     assert_eq!(waiting_on_a_lock(&db).await, 4);
-    let claim = {
-        let lock = Arc::clone(&lock);
-        tokio::spawn(async move {
-            lock.claim(&occurrence(TOKEN, Duration::from_secs(30), "run"))
-                .await
-                .map_err(|err| nest_rs_testing::printed(&err))
-        })
-    };
+    let claim = tokio::spawn(claiming(Arc::clone(&lock), TOKEN, "run"));
     nest_rs_testing::wait_for(WITHIN, || async { waiting_on_a_lock(&db).await == 5 }).await;
     closed.rollback().await.expect("the table, free");
 

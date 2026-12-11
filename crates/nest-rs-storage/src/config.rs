@@ -363,14 +363,18 @@ impl StorageConfig {
         }
     }
 
+    /// The endpoint, when one is set: `None` reaches AWS's own.
+    pub(crate) fn endpoint_set(&self) -> Option<&str> {
+        self.endpoint
+            .as_deref()
+            .filter(|endpoint| !endpoint.trim().is_empty())
+    }
+
     /// The address `bucket` is reached at, as object_store is handed it whole —
     /// the endpoint, or AWS's own built from the region — refused naming the
     /// setting whose part it cannot hold.
     pub(crate) fn address(&self, bucket: &str) -> nest_rs_config::Result<Address> {
-        let endpoint = self
-            .endpoint
-            .as_deref()
-            .filter(|endpoint| !endpoint.trim().is_empty());
+        let endpoint = self.endpoint_set();
         let of_bucket = |why: String| {
             ConfigError::parse(
                 Self::URL.var(Self::NAMESPACE),

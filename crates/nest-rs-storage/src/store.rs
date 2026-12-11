@@ -383,11 +383,30 @@ struct Probe {
     prefix: Path,
     /// What signs its requests, as a refusal names it.
     signing: Signing,
-    /// The setting deciding the host it dials, as a refused handshake names it.
-    dialed_by: DialedBy<'static>,
-    /// Whether that host is AWS's under a bucket whose name holds a dot, which
-    /// a wildcard certificate cannot name.
-    bucket_past_the_wildcard: bool,
+    /// What decides the host it dials, as a refused handshake names it.
+    host: HostDecidedBy,
+}
+
+/// What decides the host a store dials.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum HostDecidedBy {
+    /// The endpoint a deployment names.
+    Endpoint,
+    /// The region AWS's host is built from.
+    Region,
+    /// The region, under a bucket whose name holds a dot written into AWS's
+    /// host: two labels where AWS's wildcard certificate names one.
+    DottedBucket,
+}
+
+impl HostDecidedBy {
+    /// The setting a remedy names for it.
+    fn dialed_by(self) -> DialedBy<'static> {
+        DialedBy::Setting(match self {
+            Self::Endpoint => StorageConfig::ENDPOINT.key(),
+            Self::Region | Self::DottedBucket => StorageConfig::REGION.key(),
+        })
+    }
 }
 
 impl Probe {
@@ -412,23 +431,19 @@ impl Probe {
             },
             provider,
         )?;
-        let endpoint_set = config
-            .endpoint
-            .as_deref()
-            .is_some_and(|endpoint| !endpoint.trim().is_empty());
+        let host = if config.endpoint_set().is_some() {
+            HostDecidedBy::Endpoint
+        } else if !config.force_path_style && bucket.contains('.') {
+            HostDecidedBy::DottedBucket
+        } else {
+            HostDecidedBy::Region
+        };
         Ok(Self {
             client,
             refusing: tokio::sync::Mutex::new(false),
             prefix: prefix.clone(),
             signing,
-            dialed_by: DialedBy::Setting(if endpoint_set {
-                StorageConfig::ENDPOINT.key()
-            } else {
-                StorageConfig::REGION.key()
-            }),
-            bucket_past_the_wildcard: !endpoint_set
-                && !config.force_path_style
-                && bucket.contains('.'),
+            host,
         })
     }
 
@@ -568,7 +583,7 @@ fn classify(
             )
         }
         Some(Exchange::Unanswered { .. }) | None
-            if probe.bucket_past_the_wildcard
+            if probe.host == HostDecidedBy::DottedBucket
                 && nest_rs_config::__private::names_another_host(&error) =>
         {
             format!(
@@ -582,7 +597,7 @@ fn classify(
             nest_rs_config::__private::handshake_remedy(
                 env,
                 "the object store",
-                probe.dialed_by,
+                probe.host.dialed_by(),
                 crate::config::OBJECT_STORE,
                 &error,
             )
@@ -1460,17 +1475,32 @@ mod tests {
     }
 
     /// A loopback peer counting its connections, answering each hello with one
-    /// fatal TLS alert of `code`.
-    async fn refusing_every_hello(code: u8) -> (String, Arc<AtomicUsize>) {
+    /// fatal TLS alert of `code` — the first alone when `then` names the peer
+    /// every later connection is handed to.
+    async fn refusing_hellos(
+        code: u8,
+        then: Option<&nest_rs_testing::HttpsPeer>,
+    ) -> (String, Arc<AtomicUsize>) {
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
             .await
             .expect("a port");
         let addr = listener.local_addr().expect("its address");
+        let forwarded = then.map(|peer| peer.url("").trim_start_matches("https://").to_owned());
         let accepted = Arc::new(AtomicUsize::new(0));
         let counted = Arc::clone(&accepted);
         tokio::spawn(async move {
             while let Ok((mut socket, _)) = listener.accept().await {
-                counted.fetch_add(1, Ordering::SeqCst);
+                let first = counted.fetch_add(1, Ordering::SeqCst) == 0;
+                if let Some(forwarded) = forwarded.clone().filter(|_| !first) {
+                    tokio::spawn(async move {
+                        if let Ok(mut upstream) = tokio::net::TcpStream::connect(forwarded).await {
+                            tokio::io::copy_bidirectional(&mut socket, &mut upstream)
+                                .await
+                                .ok();
+                        }
+                    });
+                    continue;
+                }
                 let mut hello = [0; 4096];
                 if socket.read(&mut hello).await.is_ok_and(|read| read > 0) {
                     // One TLS record: an alert (21), TLS 1.2 (3, 3), two bytes —
@@ -1511,11 +1541,11 @@ mod tests {
         let endpoint = StorageConfig::ENDPOINT.key();
         let region = StorageConfig::REGION.key();
         let path_style = StorageConfig::FORCE_PATH_STYLE.key();
-        for (set_endpoint, force_path_style, bucket, named, never) in [
-            (true, false, "my.bucket", endpoint, [region, path_style]),
-            (false, true, "my.bucket", region, [endpoint, path_style]),
-            (false, false, "bucket", region, [endpoint, path_style]),
-            (false, false, "my.bucket", path_style, [endpoint, region]),
+        for (set_endpoint, force_path_style, bucket, named) in [
+            (true, false, "my.bucket", endpoint),
+            (false, true, "my.bucket", region),
+            (false, false, "bucket", region),
+            (false, false, "my.bucket", path_style),
         ] {
             let config = StorageConfig {
                 endpoint: set_endpoint.then(|| peer.url("")),
@@ -1543,7 +1573,10 @@ mod tests {
                 panic!("{bucket}: a certificate naming another host is refused");
             };
             assert!(reason.contains(&env.var_name(named)), "{named}: {reason}");
-            for never in never {
+            for never in [endpoint, region, path_style]
+                .into_iter()
+                .filter(|key| *key != named)
+            {
                 assert!(!reason.contains(&env.var_name(never)), "{named}: {reason}");
             }
         }
@@ -1551,7 +1584,7 @@ mod tests {
 
     #[tokio::test]
     async fn a_store_refusing_the_handshake_is_never_told_to_set_a_client_certificate() {
-        let (endpoint, accepted) = refusing_every_hello(40).await;
+        let (endpoint, accepted) = refusing_hellos(40, None).await;
         let refused = Store::open(&reaching(&endpoint, "s3://bucket", ClientTls::default()))
             .await
             .expect_err("a refused handshake opens nothing");
@@ -2174,7 +2207,7 @@ mod tests {
             [nest_rs_testing::PeerAnswer::body(200, EMPTY_PAGE)],
         )
         .await;
-        let (sts, accepted) = refusing_every_hello(40).await;
+        let (sts, accepted) = refusing_hellos(40, None).await;
         let token = crate::testing::SecretFile::new("refusing-sts-token", "web-token");
         let refused = proven_reading(
             &chained_at(&s3, &authority),
@@ -2203,42 +2236,6 @@ mod tests {
         never_told_to_present(&said);
     }
 
-    /// A loopback peer counting its connections, answering the first hello with
-    /// one fatal TLS alert of `code` and handing every later connection to
-    /// `peer`.
-    async fn refusing_the_first_hello(
-        code: u8,
-        peer: &nest_rs_testing::HttpsPeer,
-    ) -> (String, Arc<AtomicUsize>) {
-        let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
-            .await
-            .expect("a port");
-        let addr = listener.local_addr().expect("its address");
-        let forwarded = peer.url("").trim_start_matches("https://").to_owned();
-        let accepted = Arc::new(AtomicUsize::new(0));
-        let counted = Arc::clone(&accepted);
-        tokio::spawn(async move {
-            while let Ok((mut socket, _)) = listener.accept().await {
-                if counted.fetch_add(1, Ordering::SeqCst) == 0 {
-                    let mut hello = [0; 4096];
-                    if socket.read(&mut hello).await.is_ok_and(|read| read > 0) {
-                        socket.write_all(&[21, 3, 3, 0, 2, 2, code]).await.ok();
-                    }
-                    continue;
-                }
-                let forwarded = forwarded.clone();
-                tokio::spawn(async move {
-                    if let Ok(mut upstream) = tokio::net::TcpStream::connect(forwarded).await {
-                        tokio::io::copy_bidirectional(&mut socket, &mut upstream)
-                            .await
-                            .ok();
-                    }
-                });
-            }
-        });
-        (format!("https://{addr}"), accepted)
-    }
-
     #[tokio::test]
     async fn a_credential_endpoints_handshake_failing_in_a_way_that_may_clear_is_retried() {
         let authority = nest_rs_testing::TestAuthority::new();
@@ -2254,7 +2251,7 @@ mod tests {
         )
         .await;
         // An internal-error alert (80): the peer's own fault, which may clear.
-        let (endpoint, accepted) = refusing_the_first_hello(80, &sts).await;
+        let (endpoint, accepted) = refusing_hellos(80, Some(&sts)).await;
         let token = crate::testing::SecretFile::new("failing-sts-token", "web-token");
         let config = StorageConfig {
             operation_timeout: Duration::from_secs(10),

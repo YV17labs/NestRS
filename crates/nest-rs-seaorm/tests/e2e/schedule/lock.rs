@@ -307,47 +307,53 @@ async fn a_serializable_race_whose_prune_meets_a_row_deleted_meanwhile_still_ans
     assert_exactly_one_won(&claims.join_all().await);
 }
 
-/// One lock asked many things at once — the scheduler asks up to a hundred
-/// overrun questions together — sends four statements at a time, so it never
-/// holds more of the app's pool than that: with ten claims held behind a row
-/// another session has not committed, four wait in Postgres and the rest wait
-/// for them; once the row goes, every claim is answered.
+/// One lock asked many overrun questions at once — the scheduler asks up to a
+/// hundred together — has four in flight, so they never hold more of the app's
+/// pool than that: with ten questions held behind a lock another session took
+/// on the table, four wait in Postgres and the rest wait for them, while a
+/// claim, which takes no slot, still reaches Postgres; once the table is free,
+/// every question is answered.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn one_lock_sends_four_statements_at_a_time() {
+async fn one_lock_has_four_overrun_questions_in_flight_and_a_claim_passes_them() {
     const TOKEN: &str = "probe:CappedLock:sweep:1000";
     let database = claims_database().await;
     let db = database.connection();
     let lock = Arc::new(SeaOrmOccurrenceLock::new(wide_pool(&database).await));
-    let blocking = uncommitted_claim(&db, TOKEN).await;
-    let mut claims = tokio::task::JoinSet::new();
-    for replica in 0..10 {
+    let closed = db.begin().await.expect("a transaction of the test's own");
+    closed
+        .execute_unprepared("LOCK TABLE nestrs_schedule_claims IN ACCESS EXCLUSIVE MODE")
+        .await
+        .expect("the table, locked");
+    let mut questions = tokio::task::JoinSet::new();
+    for _ in 0..10 {
         let lock = Arc::clone(&lock);
-        claims.spawn(async move {
-            lock.claim(&occurrence(
-                TOKEN,
-                Duration::from_secs(30),
-                &format!("run-{replica}"),
-            ))
-            .await
-            .map_err(|err| nest_rs_testing::printed(&err))
+        questions.spawn(async move {
+            lock.claimed(TOKEN)
+                .await
+                .map_err(|err| nest_rs_testing::printed(&err))
         });
     }
     nest_rs_testing::wait_for(WITHIN, || async { waiting_on_a_lock(&db).await >= 4 }).await;
-    // What a fifth statement would need to reach Postgres, were it sent.
+    // What a fifth question would need to reach Postgres, were it sent.
     tokio::time::sleep(Duration::from_millis(250)).await;
     assert_eq!(waiting_on_a_lock(&db).await, 4);
-    blocking.rollback().await.expect("the blocking row goes");
+    let claim = {
+        let lock = Arc::clone(&lock);
+        tokio::spawn(async move {
+            lock.claim(&occurrence(TOKEN, Duration::from_secs(30), "run"))
+                .await
+                .map_err(|err| nest_rs_testing::printed(&err))
+        })
+    };
+    nest_rs_testing::wait_for(WITHIN, || async { waiting_on_a_lock(&db).await == 5 }).await;
+    closed.rollback().await.expect("the table, free");
 
-    let answers = claims.join_all().await;
-    let won = answers
-        .iter()
-        .filter(|answer| **answer == Ok(OccurrenceClaim::Claimed))
-        .count();
-    let lost = answers
-        .iter()
-        .filter(|answer| **answer == Ok(OccurrenceClaim::ClaimedElsewhere))
-        .count();
-    assert_eq!((won, lost), (1, 9), "{answers:?}");
+    assert_eq!(
+        claim.await.expect("the claim's task"),
+        Ok(OccurrenceClaim::Claimed)
+    );
+    let answers = questions.join_all().await;
+    assert!(answers.iter().all(|answer| answer.is_ok()), "{answers:?}");
 }
 
 /// A claim lasts its hold and no longer: once it ends, `claimed` answers

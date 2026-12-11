@@ -41,9 +41,13 @@ lapsed claims under `FOR UPDATE SKIP LOCKED`.
   snapshot can still meet another refusal behind a peer's claim in flight, so
   one retry is not enough (shown by the e2e prune race). A statement given up,
   or failing any other way, is never sent again.
-- **One lock sends at most four statements at a time** (`IN_FLIGHT`), a wait
-  for one counted in its budget: the scheduler asks up to a hundred overrun
-  questions at once, each of which held a connection of the app's pool.
+- **At most four overrun questions in flight per lock** (`IN_FLIGHT`), a wait
+  for a slot counted in the lock's budget: the scheduler asks up to a hundred
+  at once, each of which held a connection of the app's pool. The claim and the
+  boot's proof take no slot: the scheduler asks its overrun questions before
+  the claim, and a FIFO cap shared with them made the claim wait behind a
+  hundred questions. A question given up waiting for a slot or a connection
+  says it was never sent, never that it may have run.
 - **`nest_rs::seaorm::ScheduleClaimsMigration` stays at the crate's root**,
   beside the binding, as the schedule's other public items are; the outbox's
   `nest_rs::seaorm::queue::OutboxMigration`, under a `queue` module, is the
@@ -68,6 +72,8 @@ lapsed claims under `FOR UPDATE SKIP LOCKED`.
 - **One retry.** It was the first design: under `REPEATABLE READ` the retry
   meets a second `40001` behind a peer's claim in flight, so a loser logs a
   skip, and under `SERIALIZABLE` an occurrence can fire nowhere.
+- **One cap over every statement.** The claim queued behind the overrun
+  questions the scheduler asks first, and a burst starved it.
 - **Retrying past the budget.** The budget is what the scheduler's net holds
   the lock to; a refusal at its end skips that occurrence aloud, the port's
   promise.

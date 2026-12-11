@@ -219,10 +219,19 @@ impl Drop for Lent {
     }
 }
 
-/// The most statements one lock has in flight: the scheduler asks up to a
-/// hundred overrun questions at once, each of which would hold a connection of
-/// the app's pool.
+/// The most overrun questions one lock has in flight: the scheduler asks up to
+/// a hundred at once, each of which would hold a connection of the app's pool.
+/// A claim and the boot's proof take no slot, so no question delays them.
 const IN_FLIGHT: usize = 4;
+
+/// Why the lock gave a statement up within its wait.
+#[derive(Debug)]
+enum GivenUp {
+    /// Before it was sent: no slot or no connection came free.
+    Unsent,
+    /// Once sent: its answer did not come, so it may have run.
+    Unanswered,
+}
 
 /// The longest hold sent to Postgres: enough to reach the last instant RFC 3339
 /// writes from the Unix epoch, and short enough that `now()` plus it is a
@@ -259,9 +268,9 @@ const _: () = assert!(
 /// statement past its bound, but an answer it sent that never arrives is the
 /// client's to give up, so a lost one costs its occurrence alone rather than
 /// the scheduler's net. A pool opened without a statement bound it can read is
-/// waited on as one holding the default. Statements draw on the app's pool, at
-/// most four at a time per lock, a wait for one of those counted in the same
-/// budget.
+/// waited on as one holding the default. Statements draw on the app's pool, and
+/// at most four overrun questions are in flight per lock, a wait for a slot
+/// counted in the same budget.
 #[derive(Clone)]
 pub struct SeaOrmOccurrenceLock {
     db: DatabaseConnection,
@@ -297,8 +306,8 @@ impl SeaOrmOccurrenceLock {
         )
     }
 
-    /// `sql`'s answer, its values bound by `bound`, or `None` once the lock's
-    /// wait is past. A statement Postgres refused as a serialization failure
+    /// `sql`'s answer, its values bound by `bound`, or why it was given up once
+    /// the lock's wait is past, a wait for one of `slots` included. A statement Postgres refused as a serialization failure
     /// (`40001`: a default isolation above `READ COMMITTED` refuses a claim
     /// meeting a row committed or deleted after its snapshot) or a deadlock it
     /// broke (`40P01`) is sent again on the same connection while the wait
@@ -307,27 +316,33 @@ impl SeaOrmOccurrenceLock {
     async fn answered(
         &self,
         sql: &'static str,
+        slots: Option<&Semaphore>,
         bound: impl Fn(Asked) -> Asked,
-    ) -> Option<Result<Option<QueryResult>, DbErr>> {
+    ) -> Result<Result<Option<QueryResult>, DbErr>, GivenUp> {
         let DatabaseConnectionType::SqlxPostgresPoolConnection(_) = self.db.inner else {
-            return Some(Err(DbErr::Conn(RuntimeErr::Internal(
+            return Ok(Err(DbErr::Conn(RuntimeErr::Internal(
                 "Disconnected".to_owned(),
             ))));
         };
         let asked_at = tokio::time::Instant::now();
-        let Ok(_slot) = tokio::time::timeout(self.answer_within, self.in_flight.acquire())
-            .await
-            .ok()?
-        else {
-            return Some(Err(DbErr::Conn(RuntimeErr::Internal(
-                "the occurrence lock's statement cap is closed".to_owned(),
-            ))));
+        let _slot = match slots {
+            Some(slots) => match tokio::time::timeout(self.answer_within, slots.acquire()).await {
+                Ok(Ok(slot)) => Some(slot),
+                Ok(Err(_)) => {
+                    return Ok(Err(DbErr::Conn(RuntimeErr::Internal(
+                        "the occurrence lock's question slots are closed".to_owned(),
+                    ))));
+                }
+                Err(_) => return Err(GivenUp::Unsent),
+            },
+            None => None,
         };
         let left = self.answer_within.saturating_sub(asked_at.elapsed());
         let pool = self.db.get_postgres_connection_pool();
-        let connection = match tokio::time::timeout(left, pool.acquire()).await.ok()? {
-            Ok(connection) => connection,
-            Err(err) => return Some(Err(unacquired(err))),
+        let connection = match tokio::time::timeout(left, pool.acquire()).await {
+            Ok(Ok(connection)) => connection,
+            Ok(Err(err)) => return Ok(Err(unacquired(err))),
+            Err(_) => return Err(GivenUp::Unsent),
         };
         let mut lent = Lent {
             connection,
@@ -345,10 +360,13 @@ impl SeaOrmOccurrenceLock {
                         .map_err(|err| DbErr::Query(RuntimeErr::SqlxError(Arc::new(err))))
                 })
                 .await;
-            lent.answered = answer.is_some();
+            let Some(answer) = answer else {
+                return Err(GivenUp::Unanswered);
+            };
+            lent.answered = true;
             match answer {
-                Some(Err(err)) if crate::retry::is_retryable_conflict(&err) => {}
-                answer => return answer.map(|answer| answer.map(|row| row.map(QueryResult::from))),
+                Err(err) if crate::retry::is_retryable_conflict(&err) => {}
+                answer => return Ok(answer.map(|row| row.map(QueryResult::from))),
             }
         }
     }
@@ -358,12 +376,14 @@ impl SeaOrmOccurrenceLock {
     async fn ask(
         &self,
         sql: &'static str,
+        slots: Option<&Semaphore>,
         bound: impl Fn(Asked) -> Asked,
     ) -> Result<Option<QueryResult>, OccurrenceLockError> {
-        self.answered(sql, bound)
-            .await
-            .ok_or_else(|| unanswered(self.answer_within))?
-            .map_err(failed)
+        match self.answered(sql, slots, bound).await {
+            Ok(answer) => answer.map_err(failed),
+            Err(GivenUp::Unsent) => Err(unsent(self.answer_within)),
+            Err(GivenUp::Unanswered) => Err(unanswered(self.answer_within)),
+        }
     }
 
     /// Refuse a session that may not write, a database without the lock's
@@ -375,10 +395,12 @@ impl SeaOrmOccurrenceLock {
         let unread = |err: DbErr| ClaimsTableError::Unread(RepoError::from(err));
         let url = || SeaOrmConfig::URL.var(crate::module::NAMESPACE);
         let row = self
-            .answered(PROOF, |proof| proof.bind(PATH_ENTRY))
+            .answered(PROOF, None, |proof| proof.bind(PATH_ENTRY))
             .await
-            .ok_or(ClaimsTableError::Unanswered {
-                within: self.answer_within,
+            .map_err(|given_up| match given_up {
+                GivenUp::Unsent | GivenUp::Unanswered => ClaimsTableError::Unanswered {
+                    within: self.answer_within,
+                },
             })?
             .map_err(unread)?
             .ok_or(ClaimsTableError::Missing)?;
@@ -423,7 +445,7 @@ impl SeaOrmOccurrenceLock {
 impl OccurrenceLock for SeaOrmOccurrenceLock {
     async fn claim(&self, occurrence: &Occurrence) -> Result<OccurrenceClaim, OccurrenceLockError> {
         let claimed = self
-            .ask(CLAIM, |claim| {
+            .ask(CLAIM, None, |claim| {
                 claim
                     .bind(occurrence.token.as_str())
                     .bind(self.holder.as_str())
@@ -438,7 +460,7 @@ impl OccurrenceLock for SeaOrmOccurrenceLock {
     }
 
     async fn claimed(&self, token: &str) -> Result<bool, OccurrenceLockError> {
-        self.ask(CLAIMED, |held| held.bind(token))
+        self.ask(CLAIMED, Some(&self.in_flight), |held| held.bind(token))
             .await?
             .ok_or_else(|| OccurrenceLockError::new("the claim's `SELECT EXISTS` answered no row"))?
             .try_get::<bool>("", "held")
@@ -479,6 +501,16 @@ fn hold_millis(hold: Duration) -> i64 {
     i64::try_from(hold.min(LONGEST_HOLD).as_millis())
         .unwrap_or(i64::MAX)
         .max(1)
+}
+
+/// A statement given up before it was sent: nothing ran.
+fn unsent(within: Duration) -> OccurrenceLockError {
+    OccurrenceLockError::new(format!(
+        "the statement was not sent within {}ms, the pool's connection and statement \
+         budgets: the lock's overrun questions or the pool's connections were all taken, so \
+         nothing ran",
+        within.as_millis()
+    ))
 }
 
 /// An answer given up: the statement may have run.
@@ -534,12 +566,12 @@ mod tests {
     #[tokio::test]
     async fn a_connection_holding_no_pool_answers_disconnected() {
         let answer = lock()
-            .answered(CLAIMED, |held| held.bind("probe:NoPool:sweep:1000"))
+            .answered(CLAIMED, None, |held| held.bind("probe:NoPool:sweep:1000"))
             .await;
         assert!(
             matches!(
                 &answer,
-                Some(Err(DbErr::Conn(RuntimeErr::Internal(why)))) if why == "Disconnected"
+                Ok(Err(DbErr::Conn(RuntimeErr::Internal(why)))) if why == "Disconnected"
             ),
             "{answer:?}"
         );
@@ -588,11 +620,11 @@ mod tests {
         assert!(!printed.contains("did not answer within"), "{printed}");
     }
 
-    /// A statement waiting for the lock's cap waits within the lock's budget:
-    /// with every slot taken, a claim is given up as unanswered once the budget
-    /// is past, never reaching the pool.
+    /// An overrun question waiting for one of the lock's slots waits within the
+    /// lock's budget: with every slot taken it is given up once the budget is
+    /// past, saying it was never sent.
     #[tokio::test]
-    async fn a_wait_for_the_cap_counts_within_the_budget() {
+    async fn a_question_waiting_for_a_slot_is_given_up_unsent_within_the_budget() {
         let db = pool(Duration::from_secs(5), None).await;
         let lock = SeaOrmOccurrenceLock {
             answer_within: Duration::from_millis(50),
@@ -604,6 +636,34 @@ mod tests {
             .expect("the cap is never closed");
         let refused = tokio::time::timeout(
             Duration::from_secs(2),
+            lock.claimed("probe:CapTaken:sweep:1000"),
+        )
+        .await
+        .expect("a question waiting for a slot is given up within the lock's budget")
+        .expect_err("a question given up fails");
+        assert_eq!(
+            refused.to_string(),
+            "the statement was not sent within 50ms, the pool's connection and statement \
+             budgets: the lock's overrun questions or the pool's connections were all taken, \
+             so nothing ran"
+        );
+    }
+
+    /// The cap is the overrun questions' alone: with every slot taken, a claim
+    /// still reaches the pool, and answers as the pool does.
+    #[tokio::test]
+    async fn with_every_question_slot_taken_a_claim_still_reaches_the_pool() {
+        let db = pool(Duration::from_millis(50), None).await;
+        let lock = SeaOrmOccurrenceLock {
+            answer_within: Duration::from_secs(2),
+            ..SeaOrmOccurrenceLock::new(db)
+        };
+        let _taken = Arc::clone(&lock.in_flight)
+            .acquire_many_owned(IN_FLIGHT as u32)
+            .await
+            .expect("the cap is never closed");
+        let refused = tokio::time::timeout(
+            Duration::from_secs(1),
             lock.claim(&Occurrence::new(
                 "probe:CapTaken:sweep:1000",
                 Duration::from_secs(90),
@@ -611,12 +671,11 @@ mod tests {
             )),
         )
         .await
-        .expect("a claim waiting for the cap is given up within the lock's budget")
-        .expect_err("a claim given up fails");
-        assert_eq!(
-            refused.to_string(),
-            unanswered(lock.answer_within).to_string()
-        );
+        .expect("a claim takes no slot, so it reaches the pool before the lock's budget")
+        .expect_err("nothing listens for the pool to connect to");
+        let printed = nest_rs_testing::printed(&refused);
+        assert!(!printed.contains("did not answer within"), "{printed}");
+        assert!(!printed.contains("was not sent within"), "{printed}");
     }
 
     /// A hold is sent as whole milliseconds, never none and never past what

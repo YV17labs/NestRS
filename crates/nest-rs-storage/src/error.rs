@@ -78,8 +78,8 @@ pub enum StorageError {
         backend: &'static str,
     },
     /// A presign's argument holds what no signature binds, or an upload's type
-    /// a control character: refused before anything is signed or sent, naming
-    /// the argument and never its value.
+    /// a control character other than a tab: refused before anything is signed
+    /// or sent, naming the argument and never its value.
     #[error("refusing the call: `{argument}` {reason}")]
     Unsignable {
         /// The argument refused (`"SignedPut::content_type"`, `"expires"`,

@@ -323,8 +323,8 @@ impl Storage {
 
     /// Upload bytes (e.g. a media worker writes a WebP variant).
     ///
-    /// A `content_type` holding a control character (CR, LF, any other C0
-    /// byte or DEL) is refused before anything is sent, as
+    /// A `content_type` holding a control character but a tab (CR, LF, any
+    /// other C0 byte or DEL) is refused before anything is sent, as
     /// [`StorageError::Unsignable`].
     pub async fn put_bytes(
         &self,
@@ -354,8 +354,8 @@ impl Storage {
     /// storage can be written straight back into it.
     ///
     /// Any failure, or dropping this future mid-upload, aborts the upload. A
-    /// `content_type` holding a control character (CR, LF, any other C0 byte
-    /// or DEL) is refused before anything is sent, as
+    /// `content_type` holding a control character but a tab (CR, LF, any other
+    /// C0 byte or DEL) is refused before anything is sent, as
     /// [`StorageError::Unsignable`].
     pub async fn put_stream<S>(&self, key: &str, content_type: &str, stream: S) -> Result<()>
     where
@@ -600,11 +600,15 @@ fn header_value(value: &str) -> Option<HeaderValue> {
 }
 
 /// An upload's attributes, typed `content_type`: refused before any backend
-/// when it holds a control byte. object_store panics on a control byte when it
-/// signs the request, HTAB aside (`.claude/upstream/object_store.md`), and CR
-/// or LF would inject a header (RFC 9110 §5.5).
+/// when it holds a control byte other than HTAB, which RFC 9110 §5.5 admits in
+/// a field value. object_store panics on every other one when it signs the
+/// request (`.claude/upstream/object_store.md`), and CR or LF would inject a
+/// header.
 fn upload_attributes(content_type: &str) -> Result<Attributes> {
-    if content_type.bytes().any(|byte| byte.is_ascii_control()) {
+    if content_type
+        .bytes()
+        .any(|byte| byte.is_ascii_control() && byte != b'\t')
+    {
         return Err(StorageError::Unsignable {
             argument: "content_type",
             reason: "holds a control character",
@@ -1830,7 +1834,6 @@ mod tests {
             "text/html\r\nx-injected: yes",
             "audio/\u{7f}mpeg",
             "audio/mpeg\u{0}",
-            "audio/\tmpeg",
         ] {
             for (store, storage) in [("s3", &s3), ("memory", &memory)] {
                 for streamed in [false, true] {
@@ -1877,7 +1880,13 @@ mod tests {
     async fn an_upload_whose_type_holds_no_control_byte_reaches_either_store() {
         let (heard, s3, memory) = both_stores().await;
         let sent = || heard.0.lock().expect("the heard").len();
-        for content_type in ["text/csv; charset=utf-8", "audio/mpég", "", " audio/mpeg"] {
+        for content_type in [
+            "text/csv; charset=utf-8",
+            "audio/mpég",
+            "",
+            " audio/mpeg",
+            "audio/\tmpeg",
+        ] {
             for streamed in [false, true] {
                 let before = sent();
                 let uploaded = upload(&s3, streamed, content_type).await;

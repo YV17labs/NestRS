@@ -95,10 +95,10 @@ self.storage
 ```
 
 `put_bytes` and `put_stream` refuse a `content_type` holding a control
-character — CR, LF, any other C0 byte or DEL — before anything is sent, with
-`StorageError::Unsignable` naming the argument and never the value, so a type
-a client declared cannot inject a header. Any other type is passed to the
-store.
+character other than a tab — CR, LF, any other C0 byte or DEL — before
+anything is sent, with `StorageError::Unsignable` naming the argument and never
+the value, so a type a client declared cannot inject a header. Any other type
+is passed to the store.
 
 `presign_get` is the counterpart to `presign_put` for serving private
 originals: a short-lived signed `GET` URL the client fetches directly.

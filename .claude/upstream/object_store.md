@@ -147,8 +147,8 @@
 
 ## STS's throttling is not retried
 
-- **Seen** — 0.14.2: the retry loop retries a `5xx`, a `429` and a connection
-  failure; STS answers `400` for `Throttling`, `ThrottlingException` and
+- **Seen** — 0.14.2: the retry loop retries a `5xx`, a `408`, a `429` and a
+  connection failure; STS answers `400` for `Throttling`, `ThrottlingException` and
   `IDPCommunicationError`, which its documentation calls transient, and the
   token exchange fails at once.
 - **Effect** — a throttled exchange fails the fetch, and without a reading of

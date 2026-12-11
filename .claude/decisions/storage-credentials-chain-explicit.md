@@ -45,6 +45,10 @@ role at `warn`.
 - **Completing half a source from the next.** A token file with no role, or a
   full URI with no token file, says the deployment meant that source: it is
   refused naming the variable missing.
+- **Retrying STS's `InvalidIdentityToken`.** It refuses the token itself — its
+  issuer, audience or signature — which the deployment fixes; retried, it would
+  hold the boot for the whole budget on a refusal every attempt meets. It fails
+  at once with the other `4xx`, as `/storage/` says.
 
 **Limits.** The chain reads no shared profile, SSO session or
 `credential_process`, which the AWS SDK's does; a laptop exports its `AWS_*`

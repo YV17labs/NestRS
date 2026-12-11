@@ -74,7 +74,7 @@ impl Signing {
     }
 
     /// What a deployment whose credentials the store rejects changes: the pair
-    /// it set, or the grant of what the source resolved.
+    /// it set, or the credentials its source fetched.
     pub(crate) fn remedy(self, env: &ConfigService) -> String {
         match self {
             Self::Static => format!(
@@ -88,7 +88,7 @@ impl Signing {
                  {SESSION_TOKEN} beside them when the pair is temporary"
             ),
             fetched => format!(
-                "the store does not accept what {} resolved",
+                "the store does not accept the credentials fetched for {}",
                 fetched.shown(env)
             ),
         }
@@ -968,6 +968,31 @@ mod tests {
             url: "s3://bucket".into(),
             credentials: StorageCredentials::Chain,
             ..StorageConfig::default()
+        }
+    }
+
+    #[test]
+    fn a_rejected_fetch_is_said_as_the_credentials_its_source_fetched() {
+        let env = ConfigService::for_namespace(StorageConfig::NAMESPACE);
+        for (signing, said) in [
+            (
+                Signing::WebIdentity,
+                "AWS_WEB_IDENTITY_TOKEN_FILE and AWS_ROLE_ARN",
+            ),
+            (
+                Signing::ContainerRelative,
+                "AWS_CONTAINER_CREDENTIALS_RELATIVE_URI",
+            ),
+            (
+                Signing::ContainerFull,
+                "AWS_CONTAINER_CREDENTIALS_FULL_URI and AWS_CONTAINER_AUTHORIZATION_TOKEN_FILE",
+            ),
+            (Signing::InstanceMetadata, "the EC2 instance's role"),
+        ] {
+            assert_eq!(
+                signing.remedy(&env),
+                format!("the store does not accept the credentials fetched for {said}")
+            );
         }
     }
 

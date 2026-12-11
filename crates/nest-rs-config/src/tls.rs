@@ -591,9 +591,9 @@ fn remedy_naming(
         Tls::InvalidCertificate(
             Certificate::NotValidForName | Certificate::NotValidForNameContext { .. },
         ) => format!(
-            "{peer}'s certificate names no host matching the one {} dials — a certificate \
-             names its hosts in subjectAltName, and its common name is not read: dial a name \
-             it carries, or reissue it",
+            "{peer}'s certificate names no host matching the one dialed, which {} decides — a \
+             certificate names its hosts in subjectAltName, and its common name is not read: \
+             dial a name it carries, or reissue it",
             dialed_by
         ),
         Tls::InvalidCertificate(Certificate::UnknownIssuer | Certificate::BadSignature) => {
@@ -648,8 +648,8 @@ fn remedy_naming(
             ),
         },
         _ => format!(
-            "the peer did not complete a TLS handshake — check that the port {} dials serves \
-             TLS",
+            "the peer did not complete a TLS handshake — check that the port dialed, which {} \
+             decides, serves TLS",
             dialed_by
         ),
     }
@@ -1219,7 +1219,7 @@ mod tests {
             ),
             (
                 Error::InvalidCertificate(CertificateError::NotValidForName),
-                format!("{} dials", var("URL")),
+                format!("the one dialed, which {} decides", var("URL")),
                 var("TLS_CA_CERT"),
             ),
             (
@@ -1298,7 +1298,7 @@ mod tests {
         );
         assert!(
             named.starts_with("the credential endpoint's certificate")
-                && named.contains("the one AWS_ENDPOINT_URL_STS dials"),
+                && named.contains("the one dialed, which AWS_ENDPOINT_URL_STS decides"),
             "{named}"
         );
         assert!(

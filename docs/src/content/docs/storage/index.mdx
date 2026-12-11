@@ -281,12 +281,13 @@ that does not read, are said at `warn` and leave `expires_at` the URL's own.
 A fetch that obtains no credentials is `StorageError::Credentials`, naming the
 source and what its endpoint did, never its address or its document; the store
 is never asked. At boot it fails at once when every attempt would meet it — a
-`4xx` or a redirect, an answer that does not read as credentials, a
-certificate the client does not trust, a token file that cannot be read — and
-is retried within `OPERATION_TIMEOUT_SECS` when it may clear: no
-answer, a `5xx`, a `408`, a `429`, or STS's `Throttling`, `ThrottlingException`
-and `IDPCommunicationError`, each attempt a `warn`, then said as
-`Credentials` once the budget is spent. A call meeting one fails with it, and a
+`4xx` but those below, STS's `InvalidIdentityToken` among them; a redirect; an
+answer that does not read as credentials; a certificate the client does not
+trust; a token file that cannot be read — and is retried within
+`OPERATION_TIMEOUT_SECS` when it may clear: no answer, a `5xx`, a `408`, a
+`429`, or STS's `Throttling`, `ThrottlingException` and
+`IDPCommunicationError`, each attempt a `warn`, then said as `Credentials` once
+the budget is spent. A call meeting one fails with it, and a
 call waiting on a fetch under way shares its outcome rather than asking again.
 
 <Aside type="caution">

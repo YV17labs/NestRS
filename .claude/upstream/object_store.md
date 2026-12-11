@@ -65,9 +65,10 @@
   `HeaderValue::to_str`, and fails the call on any holding a byte outside
   visible ASCII, a `GET` as much as a `HEAD`, through `GetResultError`, a
   private type (`:109`) whose sentence is all a caller gets.
-- **Effect** — an object whose header a presigned `PUT`'s uploader, or any
-  writer of the bucket, set outside visible ASCII could not be read by `head`,
-  `get_bytes` or `get_stream`, and the failure said only `S3`.
+- **Effect** — an object another writer of the bucket stored with such a
+  header outside visible ASCII could not be read by `head`, `get_bytes` or
+  `get_stream`, and the failure said only `S3`. A presigned `PUT` carrying one
+  is refused by the dev container's RustFS (`400`).
 - **Our side** — the store's HTTP connector drops the headers the client never
   returns before object_store reads them (`crates/nest-rs-storage/src/store.rs`,
   `drop_unreturned`): the four entity headers and every `x-amz-meta-*` from

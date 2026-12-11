@@ -595,8 +595,8 @@ impl HttpService for Witness {
 
 /// Drop from an answer the headers this client returns none of: object_store
 /// fails a read on any holding a byte outside visible ASCII
-/// (`.claude/upstream/object_store.md`), and a presigned `PUT`'s uploader
-/// sets them unsigned. The user metadata goes from every answer, and the type
+/// (`.claude/upstream/object_store.md`), which another writer of the bucket
+/// may have stored. The user metadata goes from every answer, and the type
 /// from an answer to a `GET`: `head` alone reads it.
 fn drop_unreturned(headers: &mut http::HeaderMap, get: bool) {
     for name in [

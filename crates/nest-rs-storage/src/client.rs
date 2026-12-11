@@ -1776,8 +1776,13 @@ mod tests {
         downloaded(&storage, "content-type").await;
     }
 
+    /// Each case's panic is caught, so every upload object_store panics on, or
+    /// a store holds, is named rather than ending the test at the first.
     #[tokio::test]
     async fn an_upload_whose_type_no_header_carries_is_refused_before_either_store() {
+        use futures_util::FutureExt;
+        use std::panic::AssertUnwindSafe;
+
         let heard = Heard::default();
         let s3 = Storage::dialing(s3_at("https://s3.test", Surface::Closed), heard.clone());
         nest_rs_testing::load_project_env();
@@ -1788,6 +1793,7 @@ mod tests {
         .await
         .expect("memory opens in a test profile");
 
+        let mut unrefused = Vec::new();
         for content_type in [
             "text/html\r\nx-injected: yes",
             "",
@@ -1795,35 +1801,52 @@ mod tests {
             "audio/mpég",
             "audio/\u{7f}mpeg",
         ] {
-            for storage in [&s3, &memory] {
-                for refused in [
-                    storage.put_bytes("k", "body", content_type).await,
-                    storage
-                        .put_stream("k", content_type, futures_util::stream::empty())
+            for (store, storage) in [("s3", &s3), ("memory", &memory)] {
+                for (call, outcome) in [
+                    (
+                        "put_bytes",
+                        AssertUnwindSafe(storage.put_bytes("k", "body", content_type))
+                            .catch_unwind()
+                            .await,
+                    ),
+                    (
+                        "put_stream",
+                        AssertUnwindSafe(storage.put_stream(
+                            "k",
+                            content_type,
+                            futures_util::stream::empty(),
+                        ))
+                        .catch_unwind()
                         .await,
+                    ),
                 ] {
-                    let refused = refused.expect_err("no header carries the type");
-                    assert!(
-                        matches!(
-                            refused,
-                            StorageError::Unsignable {
+                    let said = match outcome {
+                        Ok(Err(
+                            refused @ StorageError::Unsignable {
                                 argument: "content_type",
                                 ..
+                            },
+                        )) => {
+                            let printed = nest_rs_testing::printed(&refused);
+                            assert!(!printed.contains("presign"), "{printed}");
+                            for part in ["x-injected", "mpeg"] {
+                                assert!(
+                                    !content_type.contains(part) || !printed.contains(part),
+                                    "{content_type:?}: the value is described, never quoted: \
+                                     {printed}"
+                                );
                             }
-                        ),
-                        "{content_type:?}: {refused:?}"
-                    );
-                    let printed = nest_rs_testing::printed(&refused);
-                    assert!(!printed.contains("presign"), "{printed}");
-                    for part in ["x-injected", "mpeg"] {
-                        assert!(
-                            !content_type.contains(part) || !printed.contains(part),
-                            "{content_type:?}: the value is described, never quoted: {printed}"
-                        );
-                    }
+                            continue;
+                        }
+                        Ok(Err(other)) => format!("{other:?}"),
+                        Ok(Ok(())) => "held".to_owned(),
+                        Err(_) => "panicked".to_owned(),
+                    };
+                    unrefused.push(format!("{store} {call} {content_type:?}: {said}"));
                 }
             }
         }
+        assert!(unrefused.is_empty(), "{unrefused:#?}");
         assert!(
             heard.0.lock().expect("the heard").is_empty(),
             "nothing reached S3"

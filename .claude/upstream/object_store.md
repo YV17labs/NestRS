@@ -30,10 +30,12 @@
 
 - **Seen** — 0.14.2: `CredentialExt::with_aws_sigv4` unwraps the request its
   builder holds (`src/aws/credential.rs:461`, `request.expect("request
-  valid")`), so a header the builder refused — a content type holding CR, LF,
-  DEL or a byte beyond ASCII — panics inside the upload instead of failing it.
+  valid")`), so a header the builder refused — a content type holding CR, LF
+  or DEL — panics inside the upload instead of failing it. A byte beyond ASCII
+  passes the builder (`HeaderValue` admits it as obs-text) and the request is
+  sent.
 - **Effect** — `put_bytes` or `put_stream` handed such a type panicked the task
-  on `s3://`, where `memory:///` stored it as written.
+  on `s3://`, where `memory:///` stored it.
 - **Our side** — both refuse a type no header carries before any backend
   (`crates/nest-rs-storage/src/client.rs`, `upload_attributes`), so no header
   object_store builds can fail.
@@ -49,7 +51,7 @@
   >
   > `CredentialExt::with_aws_sigv4` calls `request.expect("request valid")` on
   > the builder's request (`aws/credential.rs:461` in 0.14.2). Passing an
-  > `Attribute::ContentType` holding a newline or a non-ASCII byte to `put_opts`
+  > `Attribute::ContentType` holding a newline or DEL to `put_opts`
   > makes the builder's `header()` fail, and the upload panics instead of
   > returning an error. Could the builder's error be returned as an
   > `Error::Generic` (or a dedicated variant) instead?

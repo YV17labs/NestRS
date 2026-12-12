@@ -10,7 +10,10 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use futures_util::StreamExt;
-use http::StatusCode;
+use http::header::{
+    CACHE_CONTROL, CONTENT_DISPOSITION, CONTENT_ENCODING, CONTENT_LANGUAGE, CONTENT_TYPE,
+};
+use http::{Method, StatusCode};
 use nest_rs_config::__private::DialedBy;
 use nest_rs_config::{ClientTls, ConfigService, Namespaced, endpoint_shown};
 use nest_rs_core::__private::find_in_chain;
@@ -30,6 +33,7 @@ use crate::address::Address;
 use crate::backend::Backend;
 use crate::config::{StorageConfig, is_plaintext};
 use crate::error::{Exchange, FetchFailed, Result, SaidFailure, StorageError};
+use crate::put::USER_METADATA_PREFIX;
 use crate::signing::{self, Signing};
 
 /// The longest a dial to S3 waits — DNS, TCP and the TLS handshake; never
@@ -713,7 +717,8 @@ fn request_identity(method: &http::Method, uri: &http::Uri) -> u64 {
 
 /// The HTTP connector of every S3 client the store opens: `C`'s, keeping how
 /// each exchange ended for the unit [`witnessed`] runs it in, each carrying the
-/// unit's trace and recorded as the client operation the HTTP conventions name.
+/// unit's trace and recorded as the client operation the HTTP conventions name,
+/// and each answer rid of the headers this client returns none of.
 #[derive(Debug)]
 struct Witnessed<C>(C);
 
@@ -730,6 +735,7 @@ struct Witness(HttpClient);
 #[async_trait::async_trait]
 impl HttpService for Witness {
     async fn call(&self, request: HttpRequest) -> std::result::Result<HttpResponse, HttpError> {
+        let method = request.method().clone();
         let mut answered = sent(&self.0, request)
             .await
             .inspect_err(|failed| keep(Exchange::unanswered(failed)))?;
@@ -746,7 +752,35 @@ impl HttpService for Witness {
                 .inspect_err(|failed| keep(Exchange::unanswered(failed)))?;
             keep(refusal);
         }
+        drop_unreturned(answered.headers_mut(), &method);
         Ok(answered)
+    }
+}
+
+/// Drop from an answer the headers this client returns none of: object_store
+/// fails a read on any holding a byte outside visible ASCII
+/// (`.claude/upstream/object_store.md`), and a presigned `PUT`'s uploader
+/// sets them unsigned. An answer to a `GET`, a download's or a listing's,
+/// returns neither the type nor the user metadata, which `head` alone reads.
+fn drop_unreturned(headers: &mut http::HeaderMap, method: &Method) {
+    for name in [
+        CACHE_CONTROL,
+        CONTENT_DISPOSITION,
+        CONTENT_ENCODING,
+        CONTENT_LANGUAGE,
+    ] {
+        headers.remove(name);
+    }
+    if method == Method::GET {
+        headers.remove(CONTENT_TYPE);
+        let metadata: Vec<_> = headers
+            .keys()
+            .filter(|name| name.as_str().starts_with(USER_METADATA_PREFIX))
+            .cloned()
+            .collect();
+        for name in metadata {
+            headers.remove(name);
+        }
     }
 }
 

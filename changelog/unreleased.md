@@ -12,6 +12,21 @@ is the order to take its breaks in.
 
 ### Added
 
+#### Storage — one `Put` describes an upload, its user metadata read back by `head`
+
+- **`nest_rs::storage::Put`** is what an upload stores beside its bytes: its
+  content type and, through `Put::with_user_metadata`, name/value pairs stored
+  as the object's user metadata (S3's `x-amz-meta-<name>`), under each name
+  lowercased. It is the one value `put_bytes`, `put_stream` and `presign_put`
+  take, refused at the call when the store would not hold it as written.
+- **`ObjectMetadata::user_metadata`**, which `Storage::head` fills, reads them
+  back, each value as the store answers it: an uploader tags a file (the
+  environment it belongs to, the tenant that sent it) without encoding it into
+  the key. ([User metadata](https://nestrs.dev/main/storage/transfers/#user-metadata))
+
+Thanks to HatemSaadallah, whose pull request (#31) brought user metadata stored
+beside an object and read back by `head`.
+
 #### Data — a keyed upsert, a scoped bulk patch, and a refused value told apart
 
 - **`Repo::upsert_unscoped(active, key)`** writes a projection keyed by a
@@ -666,6 +681,16 @@ chain to the store.
 
 ### Changed
 
+- **An upload takes a `Put`.** `Storage::put_bytes(key, bytes, &put)`,
+  `put_stream(key, &put, stream)` and `presign_put(key, &put, expires)` take
+  one `Put`, where the first two took a content type and the third a
+  `SignedPut`; `StorageError::Unsignable` is `StorageError::InvalidArgument`,
+  which all three answer, before anything reaches the store. The pull
+  request's `put_bytes_with_metadata` is `put_bytes` with
+  `Put::with_user_metadata`.
+  ([Uploads and downloads](https://nestrs.dev/main/storage/transfers/#presigned-uploads))
+  **Breaking:** pass `&Put::new(content_type)` and match `InvalidArgument`
+  (upgrading, step 17).
 - **A soft delete stamps a live row alone, and hands `before_save` the row as
   loaded.** `Repo::soft_delete(model)` takes the loaded `Model` of an entity
   declared `soft_delete` and stamps the `deleted_at` it declares, where it took
@@ -888,6 +913,27 @@ chain to the store.
 
 ### Security
 
+- **A presigned `PUT` signs a `Put`'s user metadata**, each entry beside its
+  type, and `PresignedRequest::headers` lists every one for the uploader to
+  send verbatim. A store's verifier may fold Unicode whitespace padding a
+  signed value: RustFS 1.0.5 then keeps the value as an RFC 2047 encoded-word,
+  which `head` returns as is, so an app comparing what it reads with what it
+  signed sees a mismatch, never a value of the uploader's choosing.
+  ([User metadata](https://nestrs.dev/main/storage/transfers/#user-metadata))
+- **`presign_put` refuses a type or a user metadata value holding a space or a
+  comma.** SigV4's canonical form signs a value with each run of spaces made
+  one and a header's lines joined by commas, so a URL signing
+  `text/plain; charset=utf-8` let its uploader send another spacing, or two
+  lines, the app never signed. **Breaking:** write `text/plain;charset=utf-8`
+  (upgrading, step 17).
+- **A type or user metadata value holding two spaces in a row is refused by
+  every upload call**, which object_store signs squeezed to one.
+- **`put_bytes` and `put_stream` refuse a content type no header carries as
+  written** — a control character, a byte beyond ASCII, a blank or padded
+  value — with `InvalidArgument`, on every store. On `s3://` one holding CR, LF
+  or DEL panicked inside the upload and the others reached the store;
+  `memory:///` stored each.
+
 - **`Repo::update` refuses the soft-delete stamp.** An update setting a
   `soft_delete` entity's `deleted_at` to a value is refused, naming its table
   and column, before the caller's grants are read and before anything is sent:
@@ -975,6 +1021,21 @@ chain to the store.
   was the client's implements `ToProblem`.
 
 ### Fixed
+
+- `Storage::head`, `get_bytes` and `get_stream` read an object whatever its
+  `Cache-Control`, `Content-Disposition`, `Content-Encoding` or
+  `Content-Language` holds, which a presigned `PUT`'s uploader sets unsigned:
+  one outside visible ASCII failed all three.
+- `get_bytes` and `get_stream` read an object whatever its `Content-Type` and
+  user metadata hold, which neither returns; `head`, which returns them, still
+  fails on one outside visible ASCII, as `StorageError::Head`.
+- That failure's chain says which header the object holds unread — `S3: the
+  object's user metadata holds a value outside visible ASCII, which this client
+  cannot read` — where it ended on `S3`, and never the value.
+- `presign_put` and `presign_get` refuse an `expires` a fraction of a second
+  past seven days, where it was signed shortened to the week; on `memory:///`
+  they refuse an `expires` outside one second to seven days with
+  `InvalidArgument`, as `s3://` does, where they answered `Unsupported`.
 
 - `Repo::insert_unscoped_or_existing` refuses a row carrying a non-null
   soft-delete stamp, which it wrote beside the live row holding its key,

@@ -1,13 +1,15 @@
 //! Presign, list and streamed-upload round-trips through [`Storage`]
 //! (`src/client.rs`) against the live S3-compatible server.
 
+use std::collections::BTreeMap;
 use std::time::{Duration, UNIX_EPOCH};
 
 use futures_util::StreamExt;
-use nest_rs_storage::__private::MULTIPART_PART_SIZE;
-use nest_rs_storage::{PresignedRequest, SignedPut, StorageConfig, StorageError, TARGET};
+use nest_rs_storage::__private::{MULTIPART_PART_SIZE, USER_METADATA_LIMIT};
+use nest_rs_storage::{PresignedRequest, Put, StorageConfig, StorageError, TARGET};
+use reqwest::StatusCode;
 
-use crate::{Carry, config, proxied, proxy, storage, unique};
+use crate::{Carry, config, deleting, deleting_each, proxied, proxy, storage, unique};
 
 /// What the client logs about an interrupted upload's parts, copied: exported,
 /// a wording change would break the API. The abort's only witness, since
@@ -24,17 +26,34 @@ fn sent(http: &reqwest::Client, request: &PresignedRequest) -> reqwest::RequestB
     )
 }
 
+/// The status the store answers `upload` with, and its error document's `<Code>`.
+async fn answered(upload: reqwest::RequestBuilder) -> (StatusCode, Option<String>) {
+    let answer = upload
+        .body(b"ref,amount".to_vec())
+        .send()
+        .await
+        .expect("PUT send");
+    let status = answer.status();
+    let said = answer.text().await.unwrap_or_default();
+    let code = said
+        .split_once("<Code>")
+        .and_then(|(_, rest)| rest.split_once("</Code>"))
+        .map(|(code, _)| code.to_owned());
+    (status, code)
+}
+
 #[tokio::test]
 async fn presign_put_get_round_trip() {
     let s = storage().await;
     let http = reqwest::Client::new();
 
     let key = unique("hello.txt");
+    let _deleting = deleting(&key);
     let key = key.as_str();
     let body = b"object_store presign round-trip \xf0\x9f\x9a\x80".to_vec();
 
     let put = s
-        .presign_put(key, &SignedPut::new("text/plain"), Duration::from_secs(300))
+        .presign_put(key, &Put::new("text/plain"), Duration::from_secs(300))
         .await
         .expect("presign_put");
     let put_resp = sent(&http, &put)
@@ -75,6 +94,7 @@ async fn presign_put_get_round_trip() {
     let info = s.head(key).await.expect("head").expect("object present");
     assert_eq!(info.byte_size, body.len() as u64, "head size mismatch");
     assert_eq!(info.content_type.as_deref(), Some("text/plain"));
+    assert!(info.etag.is_some(), "{info:?}");
     eprintln!("head           {} -> size={}", key, info.byte_size);
 
     let absent = s
@@ -85,82 +105,402 @@ async fn presign_put_get_round_trip() {
     eprintln!("head(absent)   -> None (Ok)");
 
     let key2 = unique("variant.webp");
+    let _deleting_variant = deleting(&key2);
     let key2 = key2.as_str();
-    s.put_bytes(key2, vec![1, 2, 3, 4], "image/webp")
+    s.put_bytes(key2, vec![1, 2, 3, 4], &Put::new("image/webp"))
         .await
         .expect("put_bytes");
     let rt = s.get_bytes(key2).await.expect("get_bytes key2");
     assert_eq!(rt.as_ref(), &[1, 2, 3, 4], "put_bytes round-trip mismatch");
     eprintln!("put_bytes/get  {} -> 4 bytes match", key2);
-
-    s.delete(key).await.expect("delete key");
-    s.delete(key2).await.expect("delete key2");
 }
 
 #[tokio::test]
-async fn a_presigned_put_lands_only_with_the_type_it_signed() {
+async fn an_object_a_test_files_is_deleted_though_the_test_panics() {
+    let s = storage().await;
+    let key = unique("panicked.txt");
+    let filed = key.clone();
+    let ended = tokio::spawn(async move {
+        let s = storage().await;
+        let _deleting = deleting(&filed);
+        s.put_bytes(&filed, b"x".to_vec(), &Put::new("text/plain"))
+            .await
+            .expect("put_bytes");
+        panic!("the test fails with its object filed");
+    })
+    .await;
+    assert!(ended.expect_err("the task panicked").is_panic());
+    assert!(
+        s.head(&key).await.expect("head").is_none(),
+        "the object is deleted"
+    );
+}
+
+/// What is under a key once a presigned `PUT` to it was answered, as `head` reads it.
+#[derive(Debug, PartialEq, Eq)]
+enum Kept {
+    /// No object.
+    Nothing,
+    /// An object, its content type and its user metadata.
+    Read(Option<String>, BTreeMap<String, String>),
+    /// An object `head` refuses to read.
+    Unread,
+}
+
+/// What the store does with one sending of a presigned `PUT`, compared whole.
+#[derive(Debug, PartialEq, Eq)]
+struct Outcome {
+    status: StatusCode,
+    /// Its error document's `<Code>`.
+    code: Option<String>,
+    kept: Kept,
+}
+
+/// One sending of a presigned `PUT`, and what the store was recorded doing with it.
+struct Sending {
+    said: &'static str,
+    /// The signed headers not sent.
+    left_out: &'static [&'static str],
+    /// The lines sent after the signed ones.
+    added: &'static [(&'static str, &'static [u8])],
+    answered: Outcome,
+}
+
+/// A sending refused with `status` under `code`, nothing landing.
+fn refused(status: StatusCode, code: &str) -> Outcome {
+    Outcome {
+        status,
+        code: Some(code.to_owned()),
+        kept: Kept::Nothing,
+    }
+}
+
+/// A sending refused as signed for another request.
+fn mismatch() -> Outcome {
+    refused(StatusCode::FORBIDDEN, "SignatureDoesNotMatch")
+}
+
+/// A sending refused for a header its URL did not sign.
+fn denied() -> Outcome {
+    refused(StatusCode::FORBIDDEN, "AccessDenied")
+}
+
+/// A sending refused for a field value the store does not take.
+fn invalid() -> Outcome {
+    refused(StatusCode::BAD_REQUEST, "InvalidArgument")
+}
+
+/// A sending landed with the signed type, `head` reading `environment` as its
+/// one user metadata entry.
+fn landed(environment: &str) -> Outcome {
+    Outcome {
+        status: StatusCode::OK,
+        code: None,
+        kept: Kept::Read(
+            Some("text/csv".to_owned()),
+            metadata(&[("environment", environment)]),
+        ),
+    }
+}
+
+/// What the dev container's RustFS does with each sending of one presigned
+/// `PUT` (`.claude/decisions/storage-port-by-url.md`).
+#[tokio::test]
+async fn the_dev_store_answers_each_sending_of_a_presigned_put_as_recorded() {
+    const TYPE: &str = "content-type";
+    const ENVIRONMENT: &str = "x-amz-meta-environment";
+    const PADDED_TYPE: &[u8] = "\u{a0}text/csv".as_bytes();
+    const PADDED_ENVIRONMENT: &[u8] = "\u{a0}staging".as_bytes();
+    const CAFE: &[u8] = "caf\u{e9}".as_bytes();
+    let s = storage().await;
+    let http = reqwest::Client::new();
+    let signed = Put::new("text/csv").with_user_metadata([("Environment", "staging")]);
+
+    let sendings = [
+        Sending {
+            said: "sent as signed",
+            left_out: &[],
+            added: &[],
+            answered: landed("staging"),
+        },
+        Sending {
+            said: "the signed type changed",
+            left_out: &[TYPE],
+            added: &[(TYPE, b"text/html")],
+            answered: mismatch(),
+        },
+        Sending {
+            said: "the signed type left out",
+            left_out: &[TYPE],
+            added: &[],
+            answered: mismatch(),
+        },
+        Sending {
+            said: "the signed type followed by a second line",
+            left_out: &[],
+            added: &[(TYPE, b"text/html")],
+            answered: mismatch(),
+        },
+        Sending {
+            said: "the signed type padded with spaces",
+            left_out: &[TYPE],
+            added: &[(TYPE, b"  text/csv  ")],
+            answered: landed("staging"),
+        },
+        Sending {
+            said: "the signed type padded with a no-break space",
+            left_out: &[TYPE],
+            added: &[(TYPE, PADDED_TYPE)],
+            answered: invalid(),
+        },
+        Sending {
+            said: "a signed user metadata value changed",
+            left_out: &[ENVIRONMENT],
+            added: &[(ENVIRONMENT, b"production")],
+            answered: mismatch(),
+        },
+        Sending {
+            said: "a signed user metadata entry left out",
+            left_out: &[ENVIRONMENT],
+            added: &[],
+            answered: mismatch(),
+        },
+        Sending {
+            said: "a signed user metadata entry followed by a second line",
+            left_out: &[],
+            added: &[(ENVIRONMENT, b"production")],
+            answered: mismatch(),
+        },
+        Sending {
+            said: "a signed user metadata value padded with spaces",
+            left_out: &[ENVIRONMENT],
+            added: &[(ENVIRONMENT, b"  staging  ")],
+            answered: landed("staging"),
+        },
+        Sending {
+            said: "a signed user metadata value padded with a no-break space",
+            left_out: &[ENVIRONMENT],
+            added: &[(ENVIRONMENT, PADDED_ENVIRONMENT)],
+            answered: landed("=?UTF-8?B?wqBzdGFnaW5n?="),
+        },
+        Sending {
+            said: "an unsigned user metadata entry added",
+            left_out: &[],
+            added: &[("x-amz-meta-workspace-id", b"added")],
+            answered: denied(),
+        },
+        Sending {
+            said: "an unsigned x-amz-acl added",
+            left_out: &[],
+            added: &[("x-amz-acl", b"public-read")],
+            answered: denied(),
+        },
+        Sending {
+            said: "an unsigned x-amz-tagging added",
+            left_out: &[],
+            added: &[("x-amz-tagging", b"added=1")],
+            answered: denied(),
+        },
+        Sending {
+            said: "an unsigned cache-control outside visible ASCII added",
+            left_out: &[],
+            added: &[("cache-control", CAFE)],
+            answered: invalid(),
+        },
+        Sending {
+            said: "an unsigned content-disposition outside visible ASCII added",
+            left_out: &[],
+            added: &[("content-disposition", CAFE)],
+            answered: invalid(),
+        },
+        Sending {
+            said: "an unsigned content-encoding outside visible ASCII added",
+            left_out: &[],
+            added: &[("content-encoding", CAFE)],
+            answered: invalid(),
+        },
+        Sending {
+            said: "an unsigned content-language outside visible ASCII added",
+            left_out: &[],
+            added: &[("content-language", CAFE)],
+            answered: invalid(),
+        },
+    ];
+    let keys: Vec<String> = (0..sendings.len())
+        .map(|at| unique(&format!("sending-{at}.csv")))
+        .collect();
+    let _deleting = deleting_each(&keys);
+
+    let answers =
+        futures_util::future::join_all(sendings.iter().zip(&keys).map(|(sending, key)| async {
+            let mut put = s
+                .presign_put(key, &signed, Duration::from_secs(300))
+                .await
+                .expect("presign_put");
+            put.headers
+                .retain(|(name, _)| !sending.left_out.contains(&name.as_str()));
+            let upload = sending
+                .added
+                .iter()
+                .fold(sent(&http, &put), |upload, (name, value)| {
+                    upload.header(
+                        *name,
+                        reqwest::header::HeaderValue::from_bytes(value).expect("a field value"),
+                    )
+                });
+            let (status, code) = answered(upload).await;
+            let kept = match s.head(key).await {
+                Ok(None) => Kept::Nothing,
+                Ok(Some(meta)) => Kept::Read(meta.content_type, meta.user_metadata),
+                Err(StorageError::Head { .. }) => Kept::Unread,
+                Err(other) => panic!("{}: head: {other:?}", sending.said),
+            };
+            Outcome { status, code, kept }
+        }))
+        .await;
+
+    let differing: Vec<_> = sendings
+        .iter()
+        .zip(&answers)
+        .filter(|(sending, answered)| sending.answered != **answered)
+        .map(|(sending, answered)| (sending.said, &sending.answered, answered))
+        .collect();
+    assert!(
+        differing.is_empty(),
+        "(sending, recorded, answered): {differing:#?}"
+    );
+}
+
+/// `pairs` as [`head`](nest_rs_storage::Storage::head) reads user metadata.
+fn metadata(pairs: &[(&str, &str)]) -> BTreeMap<String, String> {
+    pairs
+        .iter()
+        .map(|&(name, value)| (name.to_owned(), value.to_owned()))
+        .collect()
+}
+
+#[tokio::test]
+async fn what_a_put_names_is_stored_names_lowercased_and_read_back_as_written_whichever_call_uploads()
+ {
+    let s = storage().await;
+    // An RFC 2047 encoded-word, `café`, is a value like any other: nothing decodes it.
+    let put = Put::new("text/plain; charset=utf-8").with_user_metadata([
+        ("Environment", "staging"),
+        ("workspace-id", "ws 1"),
+        ("tags", "public,draft"),
+        ("note", "=?UTF-8?B?Y2Fmw6k=?="),
+    ]);
+    let (bytes_key, stream_key, plain_key) = (
+        unique("bytes.csv"),
+        unique("stream.csv"),
+        unique("plain.csv"),
+    );
+    let _deleting = deleting_each([&bytes_key, &stream_key, &plain_key]);
+    s.put_bytes(&bytes_key, b"ref,amount".to_vec(), &put)
+        .await
+        .expect("put_bytes");
+    s.put_stream(
+        &stream_key,
+        &put,
+        futures_util::stream::iter([Ok(bytes::Bytes::from_static(b"ref,amount"))]),
+    )
+    .await
+    .expect("put_stream");
+    s.put_bytes(&plain_key, b"ref".to_vec(), &Put::new("text/csv"))
+        .await
+        .expect("put_bytes");
+
+    for key in [&bytes_key, &stream_key] {
+        let stored = s.head(key).await.expect("head").expect("object present");
+        assert_eq!(
+            stored.content_type.as_deref(),
+            Some("text/plain; charset=utf-8"),
+            "{key}"
+        );
+        assert_eq!(
+            stored.user_metadata,
+            metadata(&[
+                ("environment", "staging"),
+                ("note", "=?UTF-8?B?Y2Fmw6k=?="),
+                ("tags", "public,draft"),
+                ("workspace-id", "ws 1"),
+            ]),
+            "{key}"
+        );
+    }
+    let plain = s
+        .head(&plain_key)
+        .await
+        .expect("head")
+        .expect("object present");
+    assert!(plain.user_metadata.is_empty(), "{plain:?}");
+}
+
+#[tokio::test]
+async fn user_metadata_at_the_limit_the_call_accepts_is_stored() {
+    let s = storage().await;
+    let key = unique("at-limit.csv");
+    let _deleting = deleting(&key);
+    let value = "v".repeat(USER_METADATA_LIMIT - "x-amz-meta-a".len());
+    s.put_bytes(
+        &key,
+        b"ref".to_vec(),
+        &Put::new("text/csv").with_user_metadata([("a", value.as_str())]),
+    )
+    .await
+    .expect("the store holds what the call accepts");
+
+    let stored = s.head(&key).await.expect("head").expect("object present");
+    let read = stored.user_metadata.get("a").expect("the entry is stored");
+    assert_eq!(read.len(), value.len());
+    assert_eq!(*read, value);
+}
+
+/// What the dev container's RustFS does with an entity header a presigned
+/// `PUT` did not sign (`.claude/decisions/storage-port-by-url.md`).
+#[tokio::test]
+async fn the_dev_store_keeps_an_entity_header_a_presigned_put_did_not_sign() {
     let s = storage().await;
     let http = reqwest::Client::new();
 
-    let key = unique("bound.mp3");
+    let key = unique("disposed.csv");
+    let _deleting = deleting(&key);
     let put = s
-        .presign_put(
-            &key,
-            &SignedPut::new("audio/mpeg"),
-            Duration::from_secs(300),
-        )
+        .presign_put(&key, &Put::new("text/csv"), Duration::from_secs(300))
         .await
         .expect("presign_put");
 
-    let html = http
-        .request(put.method.clone(), &put.url)
-        .header("content-type", "text/html")
-        .body(b"<script>alert(1)</script>".to_vec())
+    let added = sent(&http, &put)
+        .header("content-disposition", "attachment; filename=\"added.csv\"")
+        .body(b"ref,amount".to_vec())
         .send()
         .await
         .expect("PUT send");
-    assert_eq!(
-        html.status(),
-        reqwest::StatusCode::FORBIDDEN,
-        "a type other than the signed one is refused: {}",
-        html.text().await.unwrap_or_default()
-    );
-    let untyped = http
-        .request(put.method.clone(), &put.url)
-        .body(b"no type at all".to_vec())
+    let status = added.status();
+    let said = added.text().await.unwrap_or_default();
+    let stored = s.head(&key).await.expect("head");
+    let get = s
+        .presign_get(&key, Duration::from_secs(300))
+        .await
+        .expect("presign_get");
+    let served = sent(&http, &get)
         .send()
         .await
-        .expect("PUT send");
-    assert_eq!(
-        untyped.status(),
-        reqwest::StatusCode::FORBIDDEN,
-        "and so is no type at all: {}",
-        untyped.text().await.unwrap_or_default()
-    );
-    assert!(
-        s.head(&key).await.expect("head").is_none(),
-        "nothing landed under the key"
-    );
+        .expect("GET send")
+        .headers()
+        .get("content-disposition")
+        .map(|value| value.as_bytes().to_vec());
 
-    let payload = b"ID3 nestrs signed audio".to_vec();
-    let landed = sent(&http, &put)
-        .body(payload.clone())
-        .send()
-        .await
-        .expect("PUT send");
-    assert!(
-        landed.status().is_success(),
-        "the signed type lands: {} — {}",
-        landed.status(),
-        landed.text().await.unwrap_or_default()
+    assert_eq!(status, StatusCode::OK, "{said}");
+    let stored = stored.expect("the upload landed");
+    assert_eq!(stored.content_type.as_deref(), Some("text/csv"));
+    assert!(stored.user_metadata.is_empty(), "{stored:?}");
+    assert_eq!(
+        served.as_deref(),
+        Some(b"attachment; filename=\"added.csv\"".as_slice()),
+        "{:?}",
+        served.as_deref().map(String::from_utf8_lossy)
     );
-    let stored = s.head(&key).await.expect("head").expect("object present");
-    assert_eq!(stored.content_type.as_deref(), Some("audio/mpeg"));
-    assert_eq!(stored.byte_size, payload.len() as u64);
-    assert!(stored.etag.is_some(), "{stored:?}");
-    eprintln!("PUT(signed type) {key} -> {:?}", stored.content_type);
-
-    s.delete(&key).await.expect("delete");
 }
 
 #[tokio::test]
@@ -169,6 +509,7 @@ async fn put_stream_uploads_in_parts_and_keeps_the_content_type() {
     let http = reqwest::Client::new();
 
     let key = unique("stream.mp3");
+    let _deleting = deleting(&key);
     // Past the 5 MiB part size, so the upload ships two parts.
     let chunk_size = 256 * 1024;
     let chunks: Vec<Vec<u8>> = (0..24u8)
@@ -182,7 +523,7 @@ async fn put_stream_uploads_in_parts_and_keeps_the_content_type() {
             .into_iter()
             .map(|chunk| Ok(bytes::Bytes::from(chunk))),
     );
-    s.put_stream(&key, "audio/mpeg", source)
+    s.put_stream(&key, &Put::new("audio/mpeg"), source)
         .await
         .expect("put_stream");
     eprintln!("put_stream     {} -> {} bytes", key, expected.len());
@@ -215,9 +556,14 @@ async fn put_stream_uploads_in_parts_and_keeps_the_content_type() {
     eprintln!("GET(presigned) {key} -> {content_type}");
 
     let empty_key = unique("stream-empty.mp3");
-    s.put_stream(&empty_key, "audio/mpeg", futures_util::stream::empty())
-        .await
-        .expect("put_stream of an empty source");
+    let _deleting_empty = deleting(&empty_key);
+    s.put_stream(
+        &empty_key,
+        &Put::new("audio/mpeg"),
+        futures_util::stream::empty(),
+    )
+    .await
+    .expect("put_stream of an empty source");
     let empty = s
         .head(&empty_key)
         .await
@@ -225,9 +571,6 @@ async fn put_stream_uploads_in_parts_and_keeps_the_content_type() {
         .expect("empty object present");
     assert_eq!(empty.byte_size, 0, "an empty stream stores zero bytes");
     eprintln!("put_stream     {empty_key} -> 0 bytes");
-
-    s.delete(&key).await.expect("delete");
-    s.delete(&empty_key).await.expect("delete empty");
 }
 
 /// What the store itself answers for a key holding nothing, whichever call reads
@@ -260,6 +603,7 @@ async fn a_failing_source_surfaces_its_own_error_and_leaves_no_object_or_parts_b
 
     let prefix = unique("aborted");
     let key = format!("{prefix}/interrupted.mp3");
+    let _deleting = deleting(&key);
 
     const SOURCE_FAILURE: &str = "the reader went away mid-upload";
     let chunk = vec![7u8; 512 * 1024];
@@ -277,7 +621,7 @@ async fn a_failing_source_surfaces_its_own_error_and_leaves_no_object_or_parts_b
 
     let logs = nest_rs_testing::LogCapture::install();
     let err = s
-        .put_stream(&key, "audio/mpeg", source)
+        .put_stream(&key, &Put::new("audio/mpeg"), source)
         .await
         .expect_err("a source that fails mid-upload cannot report success");
     match &err {
@@ -311,6 +655,7 @@ async fn a_successful_streamed_upload_discards_nothing() {
     let s = storage().await;
 
     let key = unique("completed.mp3");
+    let _deleting = deleting(&key);
     let chunk = vec![3u8; 512 * 1024];
     let full_parts = MULTIPART_PART_SIZE / chunk.len() + 2;
     let expected = chunk.len() * full_parts;
@@ -319,7 +664,7 @@ async fn a_successful_streamed_upload_discards_nothing() {
     );
 
     let logs = nest_rs_testing::LogCapture::install();
-    s.put_stream(&key, "audio/mpeg", source)
+    s.put_stream(&key, &Put::new("audio/mpeg"), source)
         .await
         .expect("put_stream");
 
@@ -327,8 +672,6 @@ async fn a_successful_streamed_upload_discards_nothing() {
     assert_eq!(info.byte_size, expected as u64);
     logs.expect_none(TARGET, DISCARDED);
     logs.expect_none(TARGET, DANGLING);
-
-    s.delete(&key).await.expect("delete");
 }
 
 #[tokio::test]
@@ -342,12 +685,13 @@ async fn list_streams_exactly_the_objects_under_a_prefix() {
     ];
     // Shares the prefix's characters but not its path segments.
     let outside = format!("{prefix}-other/c.txt");
+    let _deleting = deleting_each([&inside[0].0, &inside[1].0, &outside]);
     for (key, body) in &inside {
-        s.put_bytes(key, body.clone(), "application/octet-stream")
+        s.put_bytes(key, body.clone(), &Put::new("application/octet-stream"))
             .await
             .expect("put_bytes");
     }
-    s.put_bytes(&outside, vec![9u8], "application/octet-stream")
+    s.put_bytes(&outside, vec![9u8], &Put::new("application/octet-stream"))
         .await
         .expect("put_bytes outside");
 
@@ -391,6 +735,7 @@ async fn a_cancelled_upload_discards_its_parts_instead_of_leaving_them_billed() 
 
     let prefix = unique("cancelled");
     let key = format!("{prefix}/interrupted.mp3");
+    let _deleting = deleting(&key);
 
     // Past one part, then stall forever: a client that stopped sending.
     let chunk = vec![7u8; 512 * 1024];
@@ -407,7 +752,7 @@ async fn a_cancelled_upload_discards_its_parts_instead_of_leaving_them_billed() 
     // Dropped where it stands, as a request timeout drops it.
     let cancelled = tokio::time::timeout(
         std::time::Duration::from_millis(1500),
-        s.put_stream(&key, "audio/mpeg", source),
+        s.put_stream(&key, &Put::new("audio/mpeg"), source),
     )
     .await;
     assert!(cancelled.is_err(), "the upload is cancelled, not completed");
@@ -434,6 +779,7 @@ async fn a_cancelled_upload_discards_its_parts_instead_of_leaving_them_billed() 
 async fn an_upload_moving_slower_than_the_read_bound_completes() {
     let direct = storage().await;
     let key = unique("paced.bin");
+    let _deleting = deleting(&key);
     let body = Vec::from_fn(1024 * 1024, |i| (i % 251) as u8);
     // 16 KiB every 10 ms: the megabyte takes well over three read bounds.
     let (proxy, _) = proxy(|_| Carry {
@@ -451,13 +797,11 @@ async fn an_upload_moving_slower_than_the_read_bound_completes() {
     .await;
 
     paced
-        .put_bytes(&key, body.clone(), "application/octet-stream")
+        .put_bytes(&key, body.clone(), &Put::new("application/octet-stream"))
         .await
         .expect("an upload that moves is not cut by the read bound");
     let stored = direct.get_bytes(&key).await.expect("get_bytes");
     assert_eq!(stored.as_ref(), body.as_slice(), "the object is the body");
-
-    direct.delete(&key).await.expect("delete");
 }
 
 /// A signed request sent inside a unit of work carries the unit's
@@ -467,10 +811,13 @@ async fn an_upload_moving_slower_than_the_read_bound_completes() {
 async fn a_signed_request_inside_a_unit_carries_its_trace_and_is_answered() {
     let s = storage().await;
     let key = unique("traced.txt");
+    let _deleting = deleting(&key);
 
     let (put, read, deleted) =
         nest_rs_core::with_request_scope(None, nest_rs_core::Correlation::minted(None), async {
-            let put = s.put_bytes(&key, b"traced".to_vec(), "text/plain").await;
+            let put = s
+                .put_bytes(&key, b"traced".to_vec(), &Put::new("text/plain"))
+                .await;
             let read = s.get_bytes(&key).await;
             (put, read, s.delete(&key).await)
         })

@@ -6,7 +6,7 @@ use futures_util::{Stream, StreamExt, stream};
 use nest_rs::core::{error_message, injectable};
 use nest_rs::queue::Jobs;
 use nest_rs::redis::RedisConnection;
-use nest_rs::storage::{SignedPut, Storage, StorageError};
+use nest_rs::storage::{Put, Storage, StorageError};
 use uuid::Uuid;
 
 use super::command::{AUDIO_QUEUE, AudioQueue, TranscodeCommand};
@@ -45,7 +45,7 @@ impl AudioService {
         let key = Uuid::now_v7().to_string();
         let upload = self
             .storage
-            .presign_put(&key, &SignedPut::new(AUDIO_CONTENT_TYPE), PRESIGN_TTL)
+            .presign_put(&key, &Put::new(AUDIO_CONTENT_TYPE), PRESIGN_TTL)
             .await?;
         tracing::debug!(target: crate::audio::TARGET, %key, "minted presigned upload URL");
         Ok(PresignedUrlDto::signed(key, upload))
@@ -63,7 +63,7 @@ impl AudioService {
         let file = Uuid::now_v7();
         let bytes = format!("synthetic audio source for {file}").into_bytes();
         self.storage
-            .put_bytes(&file.to_string(), bytes, AUDIO_CONTENT_TYPE)
+            .put_bytes(&file.to_string(), bytes, &Put::new(AUDIO_CONTENT_TYPE))
             .await?;
         self.enqueue_transcode(file).await?;
         Ok(())
@@ -77,7 +77,7 @@ impl AudioService {
             .await?
             .map(|chunk| chunk.map_err(std::io::Error::other));
         self.storage
-            .put_stream(&derived, AUDIO_CONTENT_TYPE, source)
+            .put_stream(&derived, &Put::new(AUDIO_CONTENT_TYPE), source)
             .await?;
         redis::cmd("SET")
             .arg(Self::record_key(file))
@@ -109,7 +109,7 @@ impl AudioService {
     ) -> Result<PresignedUrlDto, AudioError> {
         let key = Uuid::now_v7().to_string();
         self.storage
-            .put_stream(&key, AUDIO_CONTENT_TYPE, part)
+            .put_stream(&key, &Put::new(AUDIO_CONTENT_TYPE), part)
             .await?;
         let download = self.storage.presign_get(&key, PRESIGN_TTL).await?;
         tracing::debug!(target: crate::audio::TARGET, key, "stored direct multipart upload");

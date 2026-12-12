@@ -27,7 +27,7 @@
 //! # use nest_rs_core::{injectable, module};
 //! # use nest_rs_testing::HeadlessApp;
 //! use futures_util::TryStreamExt;
-//! use nest_rs_storage::{Storage, StorageConfig, StorageModule};
+//! use nest_rs_storage::{Put, Storage, StorageConfig, StorageModule};
 //!
 //! // in a feature service:
 //! #[injectable]
@@ -49,7 +49,7 @@
 //! # let app = HeadlessApp::builder().module::<UploadsModule>().build_headless().await?;
 //! # let UploadsService { storage } = &*app.container().get::<UploadsService>().expect("provided");
 //!
-//! storage.put_bytes("abc.txt", "hello", "text/plain").await?;
+//! storage.put_bytes("abc.txt", "hello", &Put::new("text/plain")).await?;
 //! let keys: Vec<String> = storage.list("").map_ok(|entry| entry.key).try_collect().await?;
 //! assert_eq!(keys, ["abc.txt"]);
 //! # Ok(())
@@ -60,10 +60,12 @@
 //!
 //! - [`Storage::presign_put`] / [`Storage::presign_get`] — short-lived
 //!   [`PresignedRequest`]s handed to a client to upload or download directly;
-//!   a `PUT` binds the content type its [`SignedPut`] names, so the store
-//!   refuses an upload sending another.
-//! - [`Storage::head`] — an object's size, stored content type, ETag and last
-//!   write ([`ObjectMetadata`]), `None` if absent.
+//!   a `PUT` binds the content type and user metadata its [`Put`] names.
+//! - [`Put`] — what an upload stores beside its bytes, its content type and
+//!   user metadata, taken by `put_bytes`, `put_stream` and `presign_put`.
+//! - [`Storage::head`] — an object's size, stored content type, ETag, last
+//!   write and user metadata ([`ObjectMetadata::user_metadata`]), `None` if
+//!   absent.
 //! - [`Storage::get_bytes`] / [`Storage::put_bytes`] — server-side byte
 //!   read/write (e.g. a worker transforming an original).
 //! - [`Storage::get_stream`] / [`Storage::put_stream`] — the same read/write
@@ -133,17 +135,19 @@ mod error;
 #[cfg(feature = "health")]
 mod health;
 mod module;
+mod put;
 mod signing;
 mod store;
 #[cfg(test)]
 mod testing;
 mod transfer;
 
-pub use client::{ObjectEntry, ObjectMetadata, PresignedRequest, SignedPut, Storage};
+pub use client::{ObjectEntry, ObjectMetadata, PresignedRequest, Storage};
 pub use config::StorageConfig;
 pub use credentials::StorageCredentials;
 pub use error::{Result, StorageError};
 pub use module::{StorageModule, StorageSetup};
+pub use put::Put;
 
 #[doc(hidden)]
 pub mod __private {
@@ -152,4 +156,5 @@ pub mod __private {
 
     // An integration suite is a crate of its own: it cannot see `pub(crate)`.
     pub use crate::client::MULTIPART_PART_SIZE;
+    pub use crate::put::USER_METADATA_LIMIT;
 }

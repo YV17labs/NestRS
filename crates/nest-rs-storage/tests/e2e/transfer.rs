@@ -7,21 +7,21 @@ use std::sync::atomic::Ordering;
 use std::time::{Duration, Instant};
 
 use futures_util::StreamExt;
-use nest_rs_storage::{Storage, StorageConfig};
+use nest_rs_storage::{Put, StorageConfig};
 
-use crate::{Carry, Then, Until, config, proxied, proxy, storage, unique};
+use crate::{Carry, Then, Until, config, deleting, proxied, proxy, storage, unique};
 
 /// A megabyte no two offsets of which share a byte pattern for long, stored
 /// under a key of its own.
-async fn stored(label: &str) -> (Storage, String, Vec<u8>) {
+async fn stored(label: &str) -> (String, Vec<u8>) {
     let direct = storage().await;
     let key = unique(label);
     let body = Vec::from_fn(1024 * 1024, |i| (i % 251) as u8);
     direct
-        .put_bytes(&key, body.clone(), "application/octet-stream")
+        .put_bytes(&key, body.clone(), &Put::new("application/octet-stream"))
         .await
         .expect("put_bytes");
-    (direct, key, body)
+    (key, body)
 }
 
 fn reading_within(read_timeout: Duration) -> StorageConfig {
@@ -33,7 +33,8 @@ fn reading_within(read_timeout: Duration) -> StorageConfig {
 
 #[tokio::test]
 async fn a_download_stalled_mid_body_is_cut_at_the_read_bound_and_resumed() {
-    let (direct, key, body) = stored("stalled.bin").await;
+    let (key, body) = stored("stalled.bin").await;
+    let _deleting = deleting(&key);
     let (proxy, connections) = proxy(|n| Carry {
         answer_ends: (n == 0).then_some((Until::Bytes(64 * 1024), Then::Hold)),
         ..Carry::default()
@@ -57,13 +58,12 @@ async fn a_download_stalled_mid_body_is_cut_at_the_read_bound_and_resumed() {
         connections.load(Ordering::SeqCst) >= 2,
         "the stalled transfer was resumed on a connection of its own"
     );
-
-    direct.delete(&key).await.expect("delete");
 }
 
 #[tokio::test]
 async fn a_reader_pausing_past_the_read_bound_is_never_cut() {
-    let (direct, key, body) = stored("paused.bin").await;
+    let (key, body) = stored("paused.bin").await;
+    let _deleting = deleting(&key);
     let (proxy, connections) = proxy(|_| Carry::default()).await;
     let proxied = proxied(proxy, reading_within(Duration::from_millis(200))).await;
 
@@ -85,13 +85,12 @@ async fn a_reader_pausing_past_the_read_bound_is_never_cut() {
         1,
         "the pause was not taken for a stall and resumed"
     );
-
-    direct.delete(&key).await.expect("delete");
 }
 
 #[tokio::test]
 async fn a_resumed_download_stalled_before_its_first_byte_fails_naming_the_read_bound() {
-    let (direct, key, _) = stored("stalled-again.bin").await;
+    let (key, _) = stored("stalled-again.bin").await;
+    let _deleting = deleting(&key);
     let (proxy, connections) = proxy(|n| Carry {
         answer_ends: Some(if n == 0 {
             (Until::Bytes(64 * 1024), Then::Hold)
@@ -113,16 +112,15 @@ async fn a_resumed_download_stalled_before_its_first_byte_fails_naming_the_read_
         "{chain}"
     );
     assert_eq!(connections.load(Ordering::SeqCst), 2, "one resume, no more");
-
-    direct.delete(&key).await.expect("delete");
 }
 
 #[tokio::test]
 async fn an_empty_object_reads_as_no_bytes() {
     let direct = storage().await;
     let key = unique("empty.bin");
+    let _deleting = deleting(&key);
     direct
-        .put_bytes(&key, Vec::new(), "application/octet-stream")
+        .put_bytes(&key, Vec::new(), &Put::new("application/octet-stream"))
         .await
         .expect("put_bytes");
 
@@ -132,15 +130,14 @@ async fn an_empty_object_reads_as_no_bytes() {
         assert!(chunk.expect("an empty body reads").is_empty());
     }
     assert!(stream.next().await.is_none(), "an ended stream stays ended");
-
-    direct.delete(&key).await.expect("delete");
 }
 
 /// `object_store` resumes a broken body itself only within half the operation
 /// budget; past it, the client does.
 #[tokio::test]
 async fn a_download_broken_past_the_retries_is_resumed_and_says_so() {
-    let (direct, key, body) = stored("broken.bin").await;
+    let (key, body) = stored("broken.bin").await;
+    let _deleting = deleting(&key);
     let budget = Duration::from_secs(1);
     // 16 KiB every 10 ms: the 960 KiB before the break take over half the budget.
     let (proxy, connections) = proxy(|n| Carry {
@@ -180,6 +177,4 @@ async fn a_download_broken_past_the_retries_is_resumed_and_says_so() {
             .field("error")
             .is_some_and(|error| !error.is_empty())
     );
-
-    direct.delete(&key).await.expect("delete");
 }

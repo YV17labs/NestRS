@@ -4,7 +4,7 @@ use features::{Claims, Role};
 use nest_rs::core::Discovery;
 use nest_rs::http::HttpEndpointMeta;
 use nest_rs::http::StatusCode;
-use nest_rs::storage::Storage;
+use nest_rs::storage::{Put, Storage};
 use nest_rs::testing::mcp::{
     call_method, call_tool_with, initialize_request, open_session, post_message, result,
 };
@@ -161,7 +161,7 @@ async fn audio_tool_reports_transcode_status_through_a_guarded_session() {
         .put_bytes(
             &format!("transcoded/{file}"),
             b"derived bytes".to_vec(),
-            "audio/mpeg",
+            &Put::new("audio/mpeg"),
         )
         .await
         .expect("seed the derived object into live RustFS");

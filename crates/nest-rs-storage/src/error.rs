@@ -89,13 +89,14 @@ pub enum StorageError {
         /// The backend that cannot (`"memory"`).
         backend: &'static str,
     },
-    /// A presign's argument holds what no signature binds: refused before
-    /// anything is signed, naming the argument and never its value.
-    #[error("refusing to presign a URL: `{argument}` {reason}")]
-    Unsignable {
-        /// The argument refused (`"SignedPut::content_type"`, `"expires"`).
+    /// A call's argument holds what the store would not hold as written:
+    /// refused before anything is sent, naming the argument and never its value.
+    #[error("refusing the call: `{argument}` {reason}")]
+    InvalidArgument {
+        /// The argument refused (`"Put::content_type"`, `"Put::user_metadata"`,
+        /// `"expires"`).
         argument: &'static str,
-        /// What a signature takes in its place.
+        /// Why it is refused, and what the call takes instead.
         reason: &'static str,
     },
     /// Signing a presigned URL failed.
@@ -525,9 +526,25 @@ fn http_kind(kind: HttpErrorKind) -> &'static str {
     }
 }
 
+/// What a chain says an object's header holds when object_store could not
+/// read it.
+pub(crate) const UNREAD: &str =
+    "holds a value outside visible ASCII, which this client cannot read";
+
+/// The start of object_store's sentence for each header of an object's it
+/// still meets and reads as visible ASCII or fails the call on
+/// (`client::get::GetResultError`, not reachable;
+/// `.claude/upstream/object_store.md`), and what that header holds. The first
+/// quotes the entry's name: only its start is read.
+const UNREAD_HEADERS: [(&str, &str); 2] = [
+    ("Metadata value for ", "user metadata"),
+    ("Content-Type header contained ", "Content-Type"),
+];
+
 /// What the store answered, read off object_store's sentence for a failed
 /// request, whose type (`client::retry::RequestError`) is not reachable: its
-/// constant part, and a status without the body that follows it.
+/// constant part, a status without the body that follows it, and which of an
+/// object's headers it could not read, never that header's name or value.
 fn answered(sentence: &str) -> Option<String> {
     if let Some(rest) = sentence.strip_prefix("Server returned non-2xx status code: ") {
         let code = rest.split(':').next().unwrap_or_default().trim();
@@ -535,6 +552,12 @@ fn answered(sentence: &str) -> Option<String> {
     }
     if sentence.starts_with("Server returned error response: ") {
         return Some("the store answered an error inside a successful answer".to_owned());
+    }
+    if let Some((_, what)) = UNREAD_HEADERS
+        .iter()
+        .find(|(start, _)| sentence.starts_with(start))
+    {
+        return Some(format!("the object's {what} {UNREAD}"));
     }
     sentence
         .starts_with("Received redirect without LOCATION")
@@ -679,6 +702,29 @@ mod tests {
         let said = answered("Server returned error response: <Key>ada</Key><Code>SlowDown</Code>")
             .expect("an error inside a successful answer is said");
         assert!(!said.contains("ada"), "{said}");
+    }
+
+    #[test]
+    fn a_header_object_store_could_not_read_is_said_by_what_it_holds_never_its_name() {
+        let sentences = [
+            (
+                "Metadata value for \"\\\"x-amz-meta-zzqx\\\"\" contained non UTF-8 characters",
+                "user metadata",
+            ),
+            (
+                "Content-Type header contained non UTF-8 characters",
+                "Content-Type",
+            ),
+        ];
+        for (sentence, what) in sentences {
+            let said = answered(sentence);
+            assert_eq!(
+                said,
+                Some(format!("the object's {what} {UNREAD}")),
+                "{sentence}"
+            );
+            assert!(!said.unwrap_or_default().contains("zzqx"), "{sentence}");
+        }
     }
 
     #[test]

@@ -2,9 +2,9 @@
 //! confined under the prefix of the store's URL.
 
 use futures_util::TryStreamExt;
-use nest_rs_storage::{Storage, StorageConfig, StorageCredentials, StorageError};
+use nest_rs_storage::{Put, Storage, StorageConfig, StorageCredentials, StorageError};
 
-use crate::{config, storage, unique};
+use crate::{config, deleting, storage, unique};
 
 #[tokio::test]
 async fn a_bucket_that_does_not_exist_refuses_to_open_naming_the_url_variable() {
@@ -105,7 +105,7 @@ fn a_store_set_to_chain_opens_on_what_the_aws_default_chain_resolves() {
                     .expect("the chain's credentials prove the bucket");
                 let key = unique("chain");
                 storage
-                    .put_bytes(&key, "signed by the chain", "text/plain")
+                    .put_bytes(&key, "signed by the chain", &Put::new("text/plain"))
                     .await
                     .expect("an upload signed by the chain");
                 let read = storage.get_bytes(&key).await;
@@ -122,6 +122,7 @@ fn a_store_set_to_chain_opens_on_what_the_aws_default_chain_resolves() {
 #[tokio::test]
 async fn a_prefixed_url_confines_every_key_under_its_prefix() {
     let prefix = unique("confined");
+    let _deleting = deleting(&format!("{prefix}/a.txt"));
     let whole = storage().await;
     let confined = Storage::connect(&StorageConfig {
         url: format!("{}/{prefix}", config().url),
@@ -131,7 +132,7 @@ async fn a_prefixed_url_confines_every_key_under_its_prefix() {
     .expect("the prefix opens");
 
     confined
-        .put_bytes("a.txt", "inside", "text/plain")
+        .put_bytes("a.txt", "inside", &Put::new("text/plain"))
         .await
         .expect("put under the prefix");
     let stored = whole

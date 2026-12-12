@@ -5,7 +5,7 @@ use features::testing::delete_transcode;
 use futures_util::StreamExt;
 use nest_rs::core::module;
 use nest_rs::redis::{RedisConnection, RedisQueueModule};
-use nest_rs::storage::Storage;
+use nest_rs::storage::{Put, Storage};
 use nest_rs::testing::HeadlessApp;
 use uuid::Uuid;
 
@@ -28,7 +28,11 @@ async fn a_transcode_files_its_record_on_the_transcodes_instance_and_the_progres
         .expect("AudioModule opens the store");
     let file = Uuid::now_v7();
     storage
-        .put_bytes(&file.to_string(), "a source to transcode", "audio/mpeg")
+        .put_bytes(
+            &file.to_string(),
+            "a source to transcode",
+            &Put::new("audio/mpeg"),
+        )
         .await
         .expect("the source is stored");
 

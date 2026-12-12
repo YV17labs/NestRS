@@ -34,7 +34,8 @@ under the `reqwest` feature reads steps 10 and 11, each of which changes
 behaviour alone. Every app serving HTTP reads step 13, which changes behaviour
 alone; step 12 is a compile error where a route declares an interim status. An
 app on SeaORM takes step 14, mostly compile errors where an entity declares
-`soft_delete`, and reads step 15, which changes behaviour alone.
+`soft_delete`, and reads step 15, which changes behaviour alone; an app on an
+`s3://` store reads step 16.
 
 <Steps>
 
@@ -255,6 +256,22 @@ app on SeaORM takes step 14, mostly compile errors where an entity declares
     ([Database errors](/database/errors/#when-the-database-refuses)). This step
     changes behaviour alone: every edge still answers it `500`.
 
+16. **Say what signs your store.** An `s3://` store signs as
+    `<PREFIX>_STORAGE__CREDENTIALS` says, `static` unless set: `ACCESS_KEY`
+    and `SECRET_KEY` as before, an unset pair still failing the boot. A
+    workload holding an AWS role — on ECS, EKS or EC2 — can drop its pair: set
+    `<PREFIX>_STORAGE__CREDENTIALS=chain` and remove `ACCESS_KEY`, `SECRET_KEY`
+    and `SESSION_TOKEN`, each of which fails the boot beside it
+    ([Credentials](/storage/#credentials)). This step changes behaviour alone,
+    and only where a deployment sets a variable the store now reads:
+    `<PREFIX>_STORAGE__CREDENTIALS` or `<PREFIX>_STORAGE__SESSION_TOKEN` beside
+    `memory:///` fails the boot naming it, as every S3 setting there does;
+    under `chain`, the chain's `AWS_*` variables are read from the deployment —
+    `AWS_ACCESS_KEY_ID` and its pair, a web identity's, a container's,
+    `AWS_EC2_METADATA_DISABLED`, `AWS_EC2_METADATA_SERVICE_ENDPOINT` and its
+    `_MODE` —
+    each failing the boot naming it where it cannot be used.
+
 </Steps>
 
 ## What fails if you get it wrong
@@ -319,6 +336,18 @@ app on SeaORM takes step 14, mostly compile errors where an entity declares
   on every edge.
 - **A `match` arm on `RepoError::Other` for a `CHECK` or `NOT NULL` failure**
   is no longer reached: the failure is `RepoError::Rejected`.
+- **`<PREFIX>_STORAGE__CREDENTIALS=chain` beside `ACCESS_KEY`, `SECRET_KEY`
+  or `SESSION_TOKEN`**, set in the deployment or pinned in code, refuses the
+  boot naming the first one set; **`static` with no pair** refuses it naming
+  `ACCESS_KEY`, as the published release did.
+- **`CREDENTIALS` or `SESSION_TOKEN` beside `memory:///`** refuses the boot
+  naming the variable.
+- **A source of the chain named by half** — a web identity's token file with no
+  role, a container's full URI with no token file — refuses the boot naming the
+  variable missing; so does `AWS_EC2_METADATA_DISABLED=true` with no other
+  source named, an `AWS_EC2_METADATA_SERVICE_ENDPOINT_MODE` other than
+  `IPv4` or `IPv6`, and an `AWS_EC2_METADATA_SERVICE_ENDPOINT` naming neither of
+  EC2's two metadata addresses, or the other one than the mode.
 
 ## Reference
 

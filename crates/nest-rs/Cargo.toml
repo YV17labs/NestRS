@@ -52,7 +52,7 @@ default = ["http", "config"]
 # under `full` and does not find it is meeting a decision, not a hole.
 full = [
     "http", "config", "database", "seaorm", "graphql", "ws", "mcp", "queue",
-    "redis", "redis-queue", "redis-throttler", "redis-schedule",
+    "redis", "redis-queue", "redis-throttler", "redis-schedule", "seaorm-schedule",
     "schedule", "events", "authn", "authz",
     "oauth-client", "oauth-server", "oauth-resource", "social", "opentelemetry",
     "openapi", "health", "throttler", "server-timing", "guards", "pipes",
@@ -169,6 +169,11 @@ redis-throttler = ["redis", "throttler", "nest-rs-redis/throttler"]
 # The occurrence lock a `replicas = "one"` job claims through
 # (`RedisScheduleModule`).
 redis-schedule = ["redis", "schedule", "nest-rs-redis/schedule"]
+# `seaorm-<port>`, the same rule for a binding `nest-rs-seaorm` keeps behind an
+# import of the app's: the occurrence lock in the app's Postgres
+# (`SeaOrmScheduleModule`). The outbox needs none, since the database binding
+# keeps it beside `queue` with no import.
+seaorm-schedule = ["seaorm", "schedule", "nest-rs-seaorm/schedule"]
 # A scheduled method's `TransactionPolicy` is the database port's, a crate
 # `nest-rs-schedule` links already.
 schedule = ["dep:nest-rs-schedule", "database"]

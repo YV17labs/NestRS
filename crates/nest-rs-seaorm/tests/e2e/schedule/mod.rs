@@ -1,0 +1,188 @@
+//! The occurrence lock `SeaOrmScheduleModule` binds, against Postgres: [`lock`]
+//! for its claims, [`module`] for the scheduler running over it — through an
+//! outage and a lost answer, on exactly the grants its page prescribes — and
+//! what the binding refuses at boot. The double both files reach Postgres
+//! through sits here.
+
+mod lock;
+mod module;
+
+use std::time::Duration;
+
+use nest_rs_testing::EphemeralDatabase;
+use sea_orm::DatabaseConnection;
+use sea_orm::sqlx::postgres::PgConnectOptions;
+use sea_orm_migration::{MigrationTrait, MigratorTrait};
+use tokio::io::{AsyncRead, AsyncReadExt as _, AsyncWrite, AsyncWriteExt as _};
+use tokio::net::TcpListener;
+use tokio::sync::watch;
+
+/// The lock's table and nothing else.
+pub(crate) struct ClaimsMigrator;
+
+impl MigratorTrait for ClaimsMigrator {
+    fn migrations() -> Vec<Box<dyn MigrationTrait>> {
+        vec![Box::new(nest_rs_seaorm::ScheduleClaimsMigration)]
+    }
+}
+
+/// A database of the test's own, holding the lock's table.
+pub(crate) async fn claims_database() -> EphemeralDatabase {
+    EphemeralDatabase::create::<ClaimsMigrator>()
+        .await
+        .expect("a database of the test's own, holding the claims table")
+}
+
+/// How long a test waits for what a live Postgres or scheduler is about to do:
+/// a regression's bound, never a pace.
+pub(crate) const WITHIN: Duration = Duration::from_secs(20);
+
+/// What a double in front of Postgres does with what it relays.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Relay {
+    /// Every byte, both ways, as it comes.
+    Through,
+    /// Nothing: every connection is cut once its handshakes are done — Postgres
+    /// gone.
+    Severed,
+    /// What the pool sends reaches Postgres, which runs it; what Postgres
+    /// answers is held until the relay goes through again, in order — a
+    /// statement that ran while its answer was lost to its caller.
+    Holding,
+    /// What the pool sends reaches Postgres, which runs it; what Postgres answers
+    /// on a connection relayed meanwhile is dropped, and that connection hears
+    /// nothing more, whatever the relay says next: a peer silent for good, as
+    /// behind a failover or a dropped NAT entry. A connection opened once the
+    /// relay goes through again is relayed.
+    Discarding,
+}
+
+/// A double between a replica's pool and the suite's Postgres, relaying what
+/// [`Relay`] says. It ends TLS on both sides — the test authority's
+/// certificate to the pool, the system's trust to Postgres — so what it cuts or
+/// holds back is the protocol's bytes.
+pub(crate) struct PostgresDouble {
+    address: std::net::SocketAddr,
+    authority: tempfile::NamedTempFile,
+    relay: watch::Sender<Relay>,
+}
+
+impl PostgresDouble {
+    pub(crate) async fn start(database: &EphemeralDatabase) -> Self {
+        let authority = nest_rs_testing::TestAuthority::new();
+        let root = tempfile::NamedTempFile::new().expect("a file for the authority");
+        std::fs::write(root.path(), authority.pem()).expect("the authority's certificate");
+        let acceptor = authority.server(&["127.0.0.1", "localhost"]).acceptor(None);
+        let listener = TcpListener::bind("127.0.0.1:0").await.expect("a free port");
+        let address = listener.local_addr().expect("its address");
+        let server: PgConnectOptions = database.url().parse().expect("the suite's Postgres URL");
+        let postgres = nest_rs_testing::Upstream::postgres(server.get_host(), server.get_port());
+        let relay = watch::channel(Relay::Through).0;
+        let watching = relay.subscribe();
+        tokio::spawn(async move {
+            while let Ok((client, _)) = listener.accept().await {
+                let (acceptor, postgres, watching) =
+                    (acceptor.clone(), postgres.clone(), watching.clone());
+                tokio::spawn(async move {
+                    let Some((client, server)) = postgres.bridge(client, &acceptor).await else {
+                        return;
+                    };
+                    relaying(client, server, watching).await;
+                });
+            }
+        });
+        Self {
+            address,
+            authority: root,
+            relay,
+        }
+    }
+
+    /// `database`'s URL, at the double's address, verifying its certificate.
+    pub(crate) fn url(&self, database: &EphemeralDatabase) -> String {
+        let base = nest_rs_testing::url_at(database.url(), self.address);
+        let separator = if base.contains('?') { '&' } else { '?' };
+        format!(
+            "{base}{separator}sslmode=verify-full&sslrootcert={}",
+            self.authority.path().display()
+        )
+    }
+
+    pub(crate) fn set(&self, relay: Relay) {
+        self.relay.send_replace(relay);
+    }
+}
+
+async fn relaying<C, S>(client: C, server: S, relay: watch::Receiver<Relay>)
+where
+    C: AsyncRead + AsyncWrite + Unpin,
+    S: AsyncRead + AsyncWrite + Unpin,
+{
+    let (mut asked, mut answering) = tokio::io::split(client);
+    let (mut answered, mut asking) = tokio::io::split(server);
+    let asks = async {
+        let mut bytes = [0_u8; 8192];
+        while let Ok(read @ 1..) = asked.read(&mut bytes).await {
+            if asking.write_all(&bytes[..read]).await.is_err() || asking.flush().await.is_err() {
+                return;
+            }
+        }
+    };
+    let mut released = relay.clone();
+    let answers = async {
+        let mut bytes = [0_u8; 8192];
+        let mut silent = false;
+        while let Ok(read @ 1..) = answered.read(&mut bytes).await {
+            silent |= *released.borrow() == Relay::Discarding;
+            if silent {
+                continue;
+            }
+            if released
+                .wait_for(|relay| *relay == Relay::Through)
+                .await
+                .is_err()
+                || answering.write_all(&bytes[..read]).await.is_err()
+                || answering.flush().await.is_err()
+            {
+                return;
+            }
+        }
+    };
+    let mut cut = relay;
+    tokio::select! {
+        () = asks => {}
+        () = answers => {}
+        _ = cut.wait_for(|relay| *relay == Relay::Severed) => {}
+    }
+}
+
+/// A pool of one connection to `url`, lent without a ping first, waiting a
+/// second at most for the connection and Postgres `statement` for a statement.
+pub(crate) async fn pool_pinged_never_at(url: String, statement: Duration) -> DatabaseConnection {
+    let mut options = crate::harness::options(url);
+    options
+        .max_connections(1)
+        .test_before_acquire(false)
+        .connect_timeout(Duration::from_secs(1))
+        .statement_timeout(statement);
+    sea_orm::Database::connect(options)
+        .await
+        .expect("the pool of one connection opens")
+}
+
+/// [`pool_pinged_never_at`] reaching `database` through `double`.
+pub(crate) async fn pool_pinged_never_bounded(
+    double: &PostgresDouble,
+    database: &EphemeralDatabase,
+    statement: Duration,
+) -> DatabaseConnection {
+    pool_pinged_never_at(double.url(database), statement).await
+}
+
+/// [`pool_pinged_never_bounded`], Postgres bounding a statement to a second.
+pub(crate) async fn pool_pinged_never(
+    double: &PostgresDouble,
+    database: &EphemeralDatabase,
+) -> DatabaseConnection {
+    pool_pinged_never_bounded(double, database, Duration::from_secs(1)).await
+}

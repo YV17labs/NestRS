@@ -258,8 +258,8 @@ move. Ours is held to semver from its first release: each design is settled befo
   by a contract suite.
 - **Laravel Rust**: locks inside its cache (`SET NX PX`, an owner-checked release), with no fencing token.
 - **Today**:
-  - `replicas = "one"` on `#[cron]` and `#[every]` claims each occurrence on one replica; that matches
-    `@OnOneInstance`;
+  - `replicas = "one"` on `#[cron]` and `#[every]` claims each occurrence on one replica, in Redis or in the app's
+    Postgres (`SeaOrmScheduleModule`); that matches `@OnOneInstance`;
   - there is no general lock, no fencing token and no leader election.
 - **What it serves**:
   - code that must run on one instance at a time: a nightly export, a reconciliation, a migration step;
@@ -278,7 +278,8 @@ move. Ours is held to semver from its first release: each design is settled befo
 - **Laravel Rust**: `local`, `public` and `s3` disks, temporary URLs, and a local disk whose every path is confined to
   its root.
 - **Today**: `s3://` and `memory:///`, presigned `GET` and `PUT` (with the content type bound), `head`, streams, listing,
-  resumable transfers, the boot proof and health.
+  resumable transfers, the boot proof and health, and signing as the workload's AWS role through the default chain where
+  `<PREFIX>_STORAGE__CREDENTIALS=chain`.
 - **What it serves**:
   - a single-server deployment, or development without an S3 server: `file://`, with HMAC-signed URLs the app serves;
   - several buckets in one app: named stores, `Storage<I>`;

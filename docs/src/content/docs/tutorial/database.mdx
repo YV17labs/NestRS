@@ -21,9 +21,9 @@ in, over the pool `SeaOrmModule` opens from `<PREFIX>_SEAORM__URL`. Every route
 `#[crud]` generates runs its `Repo` call inside one, so an app importing
 `PostsHttpModule` without the binding never boots: the access graph refuses it,
 naming the line to add. The crates are
-[**`nest-rs-database`**](https://github.com/YV17labs/NestRS/tree/main/crates/nest-rs-database),
+[**`nest-rs-database`**](https://github.com/YV17labs/NestRS/tree/HEAD/crates/nest-rs-database),
 the store-agnostic seam, and
-[**`nest-rs-seaorm`**](https://github.com/YV17labs/NestRS/tree/main/crates/nest-rs-seaorm),
+[**`nest-rs-seaorm`**](https://github.com/YV17labs/NestRS/tree/HEAD/crates/nest-rs-seaorm),
 its implementation on [SeaORM](https://www.sea-ql.org/SeaORM/).
 
 No manifest line moves: the workspace's `nest-rs` already carries `seaorm`,

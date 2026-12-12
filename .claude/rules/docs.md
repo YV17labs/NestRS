@@ -59,7 +59,10 @@ did not ask for is done — no `overrides`, forced fix, downgrade or workaround
   line not elided with `// …` appears in it, in order.
   A title without the marker is an illustration and asserts nothing. Titles
   use the developer's workspace shape (`crates/features/…`); GitHub URLs use
-  the real repo path (`demo/crates/features/…`).
+  the real repo path (`demo/crates/features/…`), written at `HEAD` —
+  `tree/HEAD/<path>` for a folder, `blob/HEAD/<path>` for a file — which the
+  site opens at its line's branch (`rehypeRepository`'s doc comment,
+  `docs/src/repository.mjs`).
 - **A snippet with no counterpart in `demo/` or the owning crate's suite is
   undocumented** (`manifests-ci.md`, *Shipping a capability*).
 - **`npm test` and `npm run build` are the docs' checks**, `Docs / build` on

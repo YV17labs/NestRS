@@ -12,7 +12,7 @@ kept on Redis Streams, a resource opens once per named instance, and every edge
 runs its work through one unit-of-work port. This page is the order to take
 the changes in: a 6.1 workspace goes in, a 7.0 one comes out, and each step
 ends on something you can check. The
-[changelog](https://github.com/YV17labs/NestRS/blob/main/changelog/7.0.md) says why each
+[changelog](https://github.com/YV17labs/NestRS/blob/HEAD/changelog/7.0.md) says why each
 change was made; this page says what to do about it.
 
 You need the 6.1 project building, and — for a queue on Redis — its 6.x workers
@@ -105,7 +105,7 @@ lists what the boot, a log or the wire shows when one is missed.
 
    The check now fails on the calls steps 4 to 14 change. A refusal beyond them
    names the rule it applies: 7.0 judges every decorated method by one grammar,
-   and the [changelog](https://github.com/YV17labs/NestRS/blob/main/changelog/7.0.md)
+   and the [changelog](https://github.com/YV17labs/NestRS/blob/HEAD/changelog/7.0.md)
    lists what it refuses.
 
 2. **Declare each process's environment, and let `main` load it.** A process
@@ -2812,7 +2812,7 @@ folder; what a 6.1 project most often meets:
 
 ## Going further
 
-- [Changelog 7.0](https://github.com/YV17labs/NestRS/blob/main/changelog/7.0.md)
+- [Changelog 7.0](https://github.com/YV17labs/NestRS/blob/HEAD/changelog/7.0.md)
   — why each change was made, grouped by what it makes true.
 - [Upgrading queues from 6.x](/queue/upgrading/) — draining a queue's 6.x jobs.
 - [Execution context](/fundamentals/execution-context/) — what every layer

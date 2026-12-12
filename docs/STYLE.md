@@ -128,7 +128,10 @@ Skeletons live in `docs/templates/`.
   violations across 47 pages**, which is the measurement that settled it: the prefix was carrying
   the provenance, and only the provenance needed saying.
 
-  GitHub URLs still use the real repo paths (`demo/crates/features/…`) — a URL has to resolve.
+  GitHub URLs still use the real repo paths (`demo/crates/features/…`) — a URL has to resolve —
+  written at `HEAD`: `tree/HEAD/<path>` for a folder, `blob/HEAD/<path>` for a file. The site
+  opens each at its line's branch, and refuses another ref (`rehypeRepository`'s doc comment,
+  `docs/src/repository.mjs`).
 - Terminal transcripts: `$`-prefixed input lines, trimmed output (≤ ~8 meaningful lines), no
   fabricated sequencing (a log line never appears before the command that causes it).
 - One `Piped` destructuring style, one boot-log format across pages.

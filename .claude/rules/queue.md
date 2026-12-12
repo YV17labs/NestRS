@@ -263,8 +263,9 @@ scheduler is a `Transport` attached with `ContainerBuilder::provide_transport`.
   `replicas = "one"` pins the old identity and is refused elsewhere. Two
   once-jobs under one identity in one app fail its boot, naming both.
 - **`"one"` is at most once, never at least once.** It claims through the
-  `OccurrenceLock` port, selected by import (`RedisScheduleModule`); a reachable
-  `"one"` job with no binding fails the boot naming it. A claim that errors, is
+  `OccurrenceLock` port, selected by import (`RedisScheduleModule` or
+  `SeaOrmScheduleModule`); a reachable `"one"` job with no binding fails the
+  boot naming it. A claim that errors, is
   answered stale or late, or is unanswered at shutdown skips its occurrence at
   `warn`; a claim answered before shutdown still fires, since no other replica
   can. An in-process lock is refused — it decides nothing across replicas — so

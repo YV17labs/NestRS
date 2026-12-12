@@ -76,8 +76,9 @@ and the specification's `OTEL_*`, belong to no namespace:
 
 ## `seaorm` — `<PREFIX>_SEAORM__*`
 
-The one pool every SeaORM binding shares, opened by `SeaOrmModule`,
-on Postgres — the one engine the framework builds sea-orm with.
+The one pool every SeaORM binding shares (the unit of work and `Repo`, the
+outbox, the schedule's occurrence lock), opened by `SeaOrmModule` on Postgres,
+the one engine the framework builds sea-orm with.
 
 | Key | Meaning |
 |---|---|

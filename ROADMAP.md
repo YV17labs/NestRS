@@ -258,8 +258,8 @@ move. Ours is held to semver from its first release: each design is settled befo
   by a contract suite.
 - **Laravel Rust**: locks inside its cache (`SET NX PX`, an owner-checked release), with no fencing token.
 - **Today**:
-  - `replicas = "one"` on `#[cron]` and `#[every]` claims each occurrence on one replica; that matches
-    `@OnOneInstance`;
+  - `replicas = "one"` on `#[cron]` and `#[every]` claims each occurrence on one replica, in Redis or in the app's
+    Postgres (`SeaOrmScheduleModule`); that matches `@OnOneInstance`;
   - there is no general lock, no fencing token and no leader election.
 - **What it serves**:
   - code that must run on one instance at a time: a nightly export, a reconciliation, a migration step;

@@ -165,6 +165,44 @@ fn the_outbox_migration_is_registered_in_the_migrator_and_writes_no_file() {
     assert_eq!(again, migrator, "registering it twice changes nothing");
 }
 
+/// The occurrence lock's migration registers the same way, beside the
+/// outbox's, under the feature compiling it.
+#[test]
+fn the_schedule_claims_migration_is_registered_beside_the_outbox_s() {
+    const SCHEDULE_CLAIMS_ENTRY: &str = "Box::new(nest_rs::seaorm::ScheduleClaimsMigration)";
+    let dir = tempfile::tempdir().unwrap();
+    write_fake_workspace(dir.path());
+    write_fake_migrations_crate(dir.path());
+    let root = dir.path().to_str().unwrap();
+
+    run_ok(
+        dir.path(),
+        &["g", "migration", "nestrs_schedule_claims", "-p", root],
+    );
+    run_ok(dir.path(), &["g", "migration", "nestrs_outbox", "-p", root]);
+
+    assert_eq!(migration_files(dir.path()), ["m20260101_000000_init.rs"]);
+    let migrator = read_migrator(dir.path());
+    assert_eq!(
+        migrator.matches(SCHEDULE_CLAIMS_ENTRY).count(),
+        1,
+        "{migrator}"
+    );
+    assert!(
+        migrator.find(OUTBOX_ENTRY).unwrap() < migrator.find(SCHEDULE_CLAIMS_ENTRY).unwrap(),
+        "each entry sits at its date's place: {migrator}"
+    );
+    let manifest = fs::read_to_string(dir.path().join("Cargo.toml")).unwrap();
+    let nest_rs = manifest
+        .lines()
+        .find(|line| line.starts_with("nest-rs"))
+        .unwrap_or_else(|| panic!("the workspace depends on nest-rs: {manifest}"));
+    assert!(
+        nest_rs.contains("\"seaorm-schedule\""),
+        "the migration compiles under `seaorm-schedule`: {nest_rs}"
+    );
+}
+
 /// `migrator.rs` is regenerated from the `mod` list on every `g migration`;
 /// the framework's entry survives it, at its date's place.
 #[test]

@@ -19,9 +19,12 @@ from `demo/` with `nestrs run db <recipe>`.
   second, it never runs.
 - **A framework migration is one `migrator.rs` entry, at its date's place,
   and no file**: `nest_rs::seaorm::queue::OutboxMigration`
-  (`m20261009_000001_nestrs_outbox`) creates the outbox's table, and the
+  (`m20261009_000001_nestrs_outbox`) creates the outbox's table,
+  `nest_rs::seaorm::ScheduleClaimsMigration`
+  (`m20261205_000001_nestrs_schedule_claims`) the occurrence lock's, and the
   `nestrs_` prefix is the framework's alone. `nestrs g migration
-  nestrs_outbox` writes the entry, and regenerating `migrator.rs` keeps it.
+  nestrs_outbox` and `nestrs g migration nestrs_schedule_claims` write each
+  entry, and regenerating `migrator.rs` keeps it.
 - **House columns:** `created_at` / `updated_at` defaulting to
   `current_timestamp`; a nullable `deleted_at` for soft delete. A table no
   entity `#[expose]`s defaults its `Uuid` key to `uuidv7()`, since nothing

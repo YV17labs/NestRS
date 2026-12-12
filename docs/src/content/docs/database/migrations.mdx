@@ -162,6 +162,13 @@ refused, and so is a `g resource` or `g entity` whose table would take it. An
 app binding a queue backend refuses to boot without the table, and says how to
 create it.
 
+With `seaorm-schedule`, the occurrence lock a job declared `replicas = "one"`
+claims through keeps its claims in `nestrs_schedule_claims`, created by
+`nest_rs::seaorm::ScheduleClaimsMigration` and registered the same way —
+`nestrs g migration nestrs_schedule_claims`. An app importing
+`SeaOrmScheduleModule` refuses to boot without it, and says how to create it
+([Firing once across replicas](/schedule/once/#postgres)).
+
 ## Run them
 
 ```bash

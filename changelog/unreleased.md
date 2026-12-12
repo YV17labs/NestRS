@@ -581,6 +581,39 @@ back, pacing or severing what it relays writes only that.
 is, `RedisModule<Cache>`, spelled as the field injecting what it opens spells
 `RedisConnection<Cache>`.
 
+#### A job fires once across replicas through Postgres
+
+`cargo add nest-rs --features seaorm-schedule` brings
+`nest_rs::seaorm::SeaOrmScheduleModule`, the schedule port's occurrence lock in
+the app's Postgres: a bare import, owning no configuration, claiming over the
+pool `SeaOrmModule` opens, so an app with no Redis fires a `replicas = "one"`
+job once per occurrence. Each claim is one atomic statement on the framework's
+table `nestrs_schedule_claims`, on the pool and never in a unit's transaction,
+pruning the claims whose hold ended as it goes; `SeaOrmOccurrenceLock` is the
+lock it binds. `nest_rs::seaorm::ScheduleClaimsMigration` creates the table,
+registered by `nestrs g migration nestrs_schedule_claims`. The boot proves the
+table in one statement before the scheduler starts and refuses, naming the
+remedy, a session that opens read-only (a hot standby, a reader endpoint,
+`default_transaction_read_only`), a missing table, a schema on the role's
+`search_path` closed to it, a privilege a claim takes withheld, and the pool's
+connection and statement budgets whose sum reaches the scheduler's net. Like
+Redis's, it fails closed: an outage skips each occurrence aloud and the
+schedule resumes once Postgres answers, and an answer lost on the way back is
+given up past that sum, its connection closed rather than pooled, costing that
+occurrence alone rather than the scheduler's fifty-second net. A statement
+Postgres refuses as a serialization failure (`40001`, a race lost under
+`REPEATABLE READ` or `SERIALIZABLE`) or a deadlock it broke (`40P01`) is asked
+again while the budget lasts, so a lost race is answered as lost, and at most
+four overrun questions are in flight per lock on the app's pool. It contests
+`RedisScheduleModule` as one lock binding, the port's remedy naming both, and
+the umbrella's `full` takes the feature.
+([Firing once across replicas](https://nestrs.dev/main/schedule/once/#postgres),
+[Writing an occurrence lock](https://nestrs.dev/main/schedule/writing-a-lock/))
+
+Thanks to HatemSaadallah, whose pull request (#33) brought the Postgres
+occurrence lock: the claim on the database's clock, its `ON CONFLICT DO UPDATE
+… WHERE` and its `SKIP LOCKED` prune, all carried into this one.
+
 #### `nestrs docs` prints the documentation of the release a project builds
 
 `nestrs docs` lists the pages the CLI ships and `nestrs docs <page>` prints one,

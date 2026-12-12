@@ -264,8 +264,10 @@ pub struct {{tasks}} {
 impl {{tasks}} {
     // Fires on every replica (`replicas = "each"`, the default), which suits
     // per-process work. Work that is the deployment's declares
-    // `replicas = "one"`, and the app imports `RedisScheduleModule` (feature
-    // `redis-schedule`) so one replica claims each tick.
+    // `replicas = "one"`, and the app imports one occurrence lock so one
+    // replica claims each tick: `RedisScheduleModule` (feature
+    // `redis-schedule`) in Redis, or `SeaOrmScheduleModule` (feature
+    // `seaorm-schedule`) in the app's Postgres.
     #[every("60s")]
     async fn tick(&self) -> Result<()> {
 {{op_body}}

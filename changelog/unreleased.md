@@ -1082,3 +1082,8 @@ chain to the store.
   RFC 9110 gives it, an HTTP-date counted from the answer's own `Date`, where
   each read only its seconds; the OAuth client no longer takes `+5`, and reads
   a value past what fits as the longest wait rather than none.
+- A docs page's link to a file or a folder of the repository, and its `git clone`
+  of it, open its line's branch — `release/<major>.x` on a released line's page —
+  where they opened `main`; the build refuses a link naming a ref of its own or a
+  path its line's branch does not hold. No API is touched.
+  ([The demo apps](https://nestrs.dev/main/publish/))

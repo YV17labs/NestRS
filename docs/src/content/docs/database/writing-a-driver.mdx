@@ -5,7 +5,7 @@ sidebar:
   order: 12
 ---
 
-The [`nest-rs-database`](https://github.com/YV17labs/NestRS/tree/main/crates/nest-rs-database)
+The [`nest-rs-database`](https://github.com/YV17labs/NestRS/tree/HEAD/crates/nest-rs-database)
 crate is a port: one `UnitOfWork` every edge runs its units of work through —
 an HTTP request, a WebSocket message, an MCP operation, a queue attempt, a
 scheduled tick, a lifecycle hook — and an object-safe `Executor`, the handle
@@ -13,7 +13,7 @@ each unit's body reads from the ambient context. It names no store and no
 query API, so the same contract fits a SQL pool, a document store, a
 key-value session. This page and
 [Binding a database driver](/database/binding-a-driver/) walk
-[`nest-rs-seaorm`](https://github.com/YV17labs/NestRS/tree/main/crates/nest-rs-seaorm),
+[`nest-rs-seaorm`](https://github.com/YV17labs/NestRS/tree/HEAD/crates/nest-rs-seaorm),
 the reference driver, in the order every driver page follows: each excerpt is
 its code, compiled and tested in its suite.
 

@@ -6,12 +6,14 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { cpSync, existsSync, mkdirSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import { pageIds } from './pages.mjs';
 import { pagesIn } from './permalinks.mjs';
 import { redirectsIn } from './redirects.mjs';
+import { REPOSITORY, checkoutOf, linksAtRef, rehypeRepository } from './repository.mjs';
 
 const DOCS = fileURLToPath(new URL('..', import.meta.url));
 const PAGES = join(DOCS, 'src', 'content', 'docs');
@@ -28,10 +30,11 @@ const COPY_PAGES = join(COPY, 'src', 'content', 'docs');
 const HELD = [...pagesIn(PAGES), 'old.mdx'];
 
 /**
- * `use()` over a copy of this tree's shell at `COPY`, holding `pages`, each a path below the pages' folder, and
- * `redirects` as its redirects.json. The copy replaces whatever stood at `COPY`, and is removed once `use` ends.
+ * `use()` over a copy of this tree's shell at `COPY`, holding `pages`, each a path below the pages' folder and a stub
+ * unless `sources` gives its text, and `redirects` as its redirects.json. The copy replaces whatever stood at `COPY`,
+ * and is removed once `use` ends.
  */
-function overCopy(pages, redirects, use) {
+function overCopy(pages, redirects, use, sources = {}) {
   rmSync(COPY, { recursive: true, force: true });
   try {
     mkdirSync(COPY);
@@ -44,7 +47,7 @@ function overCopy(pages, redirects, use) {
     for (const page of pages) {
       const file = join(COPY_PAGES, page);
       mkdirSync(dirname(file), { recursive: true });
-      writeFileSync(file, STUB);
+      writeFileSync(file, sources[page] ?? STUB);
     }
     writeFileSync(join(COPY, 'src', 'redirects.json'), JSON.stringify(redirects));
     return use();
@@ -53,8 +56,8 @@ function overCopy(pages, redirects, use) {
   }
 }
 
-/** `astro build` over a copy holding `HELD`. */
-function build(redirects) {
+/** `astro build` over a copy holding `HELD`, `sources` giving a page's text; `page` is the built `old/index.html`, when written. */
+function build(redirects, sources = {}) {
   return overCopy(HELD, redirects, () => {
     // One tree alone at `/`, whatever line the caller builds; and a build failed on purpose sends Astro's telemetry nothing.
     const env = { ...process.env, ASTRO_TELEMETRY_DISABLED: '1' };
@@ -65,9 +68,10 @@ function build(redirects) {
       encoding: 'utf8',
       timeout: 120_000,
     });
-    // Read before the copy is removed: whether the build went as far as writing a site.
-    return { ...run, site: existsSync(join(COPY, 'dist')) };
-  });
+    // Read before the copy is removed: whether the build went as far as writing a site, and the page it built.
+    const page = join(COPY, 'dist', 'old', 'index.html');
+    return { ...run, site: existsSync(join(COPY, 'dist')), page: existsSync(page) ? readFileSync(page, 'utf8') : undefined };
+  }, sources);
 }
 
 /** The sentence `refusal` throws, which its own test pins: the build is held to the function's words. */
@@ -86,6 +90,12 @@ function refuses({ status, stderr, site }, sentence) {
   assert.equal(site, false, `the build wrote a site: the refusal did not end it\n${stderr}`);
 }
 
+/** The build failed in `sentence`, each of its lines standing in the log: when in a build a page is compiled is Astro's, so whether it wrote a site is not read. */
+function stops({ status, stderr }, sentence) {
+  assert.equal(status, 1, stderr);
+  for (const line of sentence.split('\n')) assert.ok(stderr.includes(line), `${line}\n${stderr}`);
+}
+
 test('the copy replaces the one a killed run left, and is gone once used', () => {
   try {
     mkdirSync(COPY_PAGES, { recursive: true });
@@ -100,9 +110,21 @@ test('the copy replaces the one a killed run left, and is gone once used', () =>
 });
 
 test('a copy holding a page and a redirect to it builds', () => {
-  const { status, stderr, site } = build({ '/moved/': '/old/' });
+  const { status, stderr, site, page } = build(
+    { '/moved/': '/old/' },
+    {
+      'old.mdx':
+        `---\ntitle: A page\n---\n\n[a folder](${REPOSITORY}/tree/HEAD/demo) and [a file](${REPOSITORY}/blob/HEAD/README.md).\n\n` +
+        `See ${REPOSITORY}/tree/HEAD/demo.\n\n\`\`\`bash\ngit clone ${REPOSITORY} && cd NestRS\n\`\`\`\n`,
+    },
+  );
   assert.equal(status, 0, stderr);
   assert.equal(site, true);
+  assert.ok(page.includes(`${REPOSITORY}/tree/main/demo"`), page);
+  assert.ok(page.includes(`${REPOSITORY}/blob/main/README.md"`), page);
+  assert.ok(page.includes(`>${REPOSITORY}/tree/main/demo</a>`), page);
+  assert.ok(page.includes(`data-code="git clone --branch main ${REPOSITORY} `), page);
+  assert.ok(!page.includes('/HEAD'), page);
 });
 
 test("a build holding a page at a redirected route is refused, in pageIds' sentence", () => {
@@ -114,4 +136,30 @@ test("a build holding a page at a redirected route is refused, in pageIds' sente
 test("a build holding a redirect under a line's name is refused, in redirectsIn's sentence", () => {
   const redirects = { '/main/old/': '/' };
   refuses(build(redirects), sentenceOf(() => redirectsIn(redirects)));
+});
+
+test("a build holding a page that links the repository at a ref of its own is refused, in rehypeRepository's sentence", () => {
+  // A one-tree build's ref is `main`: the link is at the build's own ref, and is refused all the same.
+  const link = `${REPOSITORY}/tree/main/demo`;
+  const run = build({}, { 'old.mdx': `---\ntitle: A page\n---\n\n[a folder](${link}).\n` });
+  const tree = { type: 'root', children: [{ type: 'element', tagName: 'a', properties: { href: link }, children: [] }] };
+  stops(run, sentenceOf(() => rehypeRepository('main')(tree)));
+});
+
+test("a build serving a link into the repository at another ref, or naming a path its checkout lacks, is refused, in linksAtRef's sentence", () => {
+  // Expressions no rehype plugin reads: the links reach the built page as written.
+  const other = `${REPOSITORY}/tree/v1/x`;
+  const absent = `${REPOSITORY}/blob/main/demo`;
+  const run = build({}, { 'old.mdx': `---\ntitle: A page\n---\n\n<a href={'${other}'}>x</a> <a href={'${absent}'}>y</a>\n` });
+  const dir = mkdtempSync(join(tmpdir(), 'nestrs-build-'));
+  let sentence;
+  try {
+    mkdirSync(join(dir, 'old'));
+    writeFileSync(join(dir, 'old', 'index.html'), `<a href="${other}"><a href="${absent}">`);
+    const checkout = checkoutOf(DOCS);
+    sentence = sentenceOf(() => linksAtRef('main', checkout).hooks['astro:build:done']({ dir: pathToFileURL(dir + '/') }));
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+  stops(run, sentence);
 });

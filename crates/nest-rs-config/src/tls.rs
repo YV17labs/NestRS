@@ -203,74 +203,14 @@ impl ClientTls {
         address: &str,
         error: &(dyn Error + 'static),
     ) -> String {
-        use rustls::{AlertDescription as Alert, CertificateError as Certificate, Error as Tls};
-
-        let Some(refused) = negotiation_error(error) else {
-            return format!(
-                "check {} and the TLS settings beside it",
-                env.spellings(address)
-            );
-        };
-        match refused {
-            Tls::InvalidCertificate(
-                Certificate::Expired
-                | Certificate::ExpiredContext { .. }
-                | Certificate::NotValidYet
-                | Certificate::NotValidYetContext { .. },
-            ) => format!(
-                "{peer}'s certificate is outside its validity period — renew it, or check this \
-                 host's clock"
-            ),
-            Tls::InvalidCertificate(
-                Certificate::NotValidForName | Certificate::NotValidForNameContext { .. },
-            ) => format!(
-                "{peer}'s certificate names no host matching the one {} dials — a certificate \
-                 names its hosts in subjectAltName, and its common name is not read: dial a name \
-                 it carries, or reissue it",
-                env.var_name(address)
-            ),
-            Tls::InvalidCertificate(Certificate::UnknownIssuer | Certificate::BadSignature) => {
-                format!(
-                    "{peer}'s certificate does not chain to an authority this app trusts — install \
-                     the authority that signed it in the system's store, or set {} to it, or have \
-                     {peer} serve the intermediate certificates that lead to one",
-                    env.spellings("TLS_CA_CERT")
-                )
-            }
-            Tls::InvalidCertificate(
-                Certificate::InvalidPurpose | Certificate::InvalidPurposeContext { .. },
-            ) => format!(
-                "{peer}'s certificate is not issued for server authentication — reissue it with \
-                 the serverAuth extended key usage"
-            ),
-            Tls::InvalidCertificate(_) => {
-                format!("{peer}'s certificate cannot serve as a server certificate — reissue it")
-            }
-            Tls::AlertReceived(Alert::ProtocolVersion) | Tls::PeerIncompatible(_) => format!(
-                "{peer}'s TLS settings share nothing with this client, which speaks TLS 1.2 and \
-                 1.3 with rustls's default cipher suites — check the protocol versions and the \
-                 cipher suites {peer} allows"
-            ),
-            Tls::AlertReceived(Alert::HandshakeFailure) => format!(
-                "{peer} refused the handshake — it requires a client certificate, set through {} \
-                 and {}, or shares no cipher suite, key-exchange group or certificate key type \
-                 with this client (the cipher suites it allows for TLS 1.2 and for TLS 1.3, and \
-                 the key its certificate holds)",
-                env.spellings("TLS_CERT"),
-                env.spellings("TLS_KEY")
-            ),
-            Tls::AlertReceived(_) => format!(
-                "{peer} refused the handshake — if it requires a client certificate, set {} and \
-                 {} to one it accepts",
-                env.spellings("TLS_CERT"),
-                env.spellings("TLS_KEY")
-            ),
-            _ => format!(
-                "the peer did not complete a TLS handshake — check that the port {} dials serves \
-                 TLS",
-                env.var_name(address)
-            ),
-        }
+        remedy_naming(
+            env,
+            peer,
+            &env.var_name(address),
+            &env.spellings(address),
+            None,
+            error,
+        )
     }
 
     /// Whether `error` is a TLS negotiation every attempt would fail the same
@@ -619,6 +559,140 @@ fn held<'a>(error: &'a (dyn Error + 'static)) -> Option<&'a (dyn Error + 'static
         .downcast_ref::<io::Error>()
         .and_then(io::Error::get_ref)
         .map(|inner| inner as &(dyn Error + 'static))
+}
+
+/// [`ClientTls::remedy`]'s sentence, the variable naming where the client dials
+/// written as `dialed_by`, and as `either_spelling` where both its spellings
+/// are; `cannot_present` names a client that cannot present a certificate, as
+/// [`ClientTls::refuse_identity`] does.
+fn remedy_naming(
+    env: &ConfigService,
+    peer: &str,
+    dialed_by: &str,
+    either_spelling: &str,
+    cannot_present: Option<&str>,
+    error: &(dyn Error + 'static),
+) -> String {
+    use rustls::{AlertDescription as Alert, CertificateError as Certificate, Error as Tls};
+
+    let Some(refused) = negotiation_error(error) else {
+        return format!("check {} and the TLS settings beside it", either_spelling);
+    };
+    match refused {
+        Tls::InvalidCertificate(
+            Certificate::Expired
+            | Certificate::ExpiredContext { .. }
+            | Certificate::NotValidYet
+            | Certificate::NotValidYetContext { .. },
+        ) => format!(
+            "{peer}'s certificate is outside its validity period — renew it, or check this \
+             host's clock"
+        ),
+        Tls::InvalidCertificate(
+            Certificate::NotValidForName | Certificate::NotValidForNameContext { .. },
+        ) => format!(
+            "{peer}'s certificate names no host matching the one dialed, which {} decides — a \
+             certificate names its hosts in subjectAltName, and its common name is not read: \
+             dial a name it carries, or reissue it",
+            dialed_by
+        ),
+        Tls::InvalidCertificate(Certificate::UnknownIssuer | Certificate::BadSignature) => {
+            format!(
+                "{peer}'s certificate does not chain to an authority this app trusts — install \
+                 the authority that signed it in the system's store, or set {} to it, or have \
+                 {peer} serve the intermediate certificates that lead to one",
+                env.spellings("TLS_CA_CERT")
+            )
+        }
+        Tls::InvalidCertificate(
+            Certificate::InvalidPurpose | Certificate::InvalidPurposeContext { .. },
+        ) => format!(
+            "{peer}'s certificate is not issued for server authentication — reissue it with \
+             the serverAuth extended key usage"
+        ),
+        Tls::InvalidCertificate(_) => {
+            format!("{peer}'s certificate cannot serve as a server certificate — reissue it")
+        }
+        Tls::AlertReceived(Alert::ProtocolVersion) | Tls::PeerIncompatible(_) => format!(
+            "{peer}'s TLS settings share nothing with this client, which speaks TLS 1.2 and \
+             1.3 with rustls's default cipher suites — check the protocol versions and the \
+             cipher suites {peer} allows"
+        ),
+        Tls::AlertReceived(Alert::HandshakeFailure) => match cannot_present {
+            None => format!(
+                "{peer} refused the handshake — it requires a client certificate, set through {} \
+                 and {}, or shares no cipher suite, key-exchange group or certificate key type \
+                 with this client (the cipher suites it allows for TLS 1.2 and for TLS 1.3, and \
+                 the key its certificate holds)",
+                env.spellings("TLS_CERT"),
+                env.spellings("TLS_KEY")
+            ),
+            Some(client) => format!(
+                "{peer} refused the handshake — it shares no cipher suite, key-exchange group or \
+                 certificate key type with this client (the cipher suites it allows for TLS 1.2 \
+                 and for TLS 1.3, and the key its certificate holds), or it requires a client \
+                 certificate, which {client} cannot present: have {peer} accept a client without \
+                 one"
+            ),
+        },
+        Tls::AlertReceived(_) => match cannot_present {
+            None => format!(
+                "{peer} refused the handshake — if it requires a client certificate, set {} and \
+                 {} to one it accepts",
+                env.spellings("TLS_CERT"),
+                env.spellings("TLS_KEY")
+            ),
+            Some(client) => format!(
+                "{peer} refused the handshake — if it requires a client certificate, {client} \
+                 cannot present one: have {peer} accept a client without one"
+            ),
+        },
+        _ => format!(
+            "the peer did not complete a TLS handshake — check that the port dialed, which {} \
+             decides, serves TLS",
+            dialed_by
+        ),
+    }
+}
+
+/// Whether `error` is a certificate naming no host matching the one dialed.
+pub fn names_another_host(error: &(dyn Error + 'static)) -> bool {
+    use rustls::CertificateError as Certificate;
+
+    matches!(
+        negotiation_error(error),
+        Some(rustls::Error::InvalidCertificate(
+            Certificate::NotValidForName | Certificate::NotValidForNameContext { .. }
+        ))
+    )
+}
+
+/// The variable naming where a client dials, as a remedy names it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum DialedBy<'a> {
+    /// A key of the namespace, named and spelled as `env` writes it.
+    Setting(&'a str),
+    /// A variable a specification fixes, which no prefix renames and no file
+    /// spells (`AWS_ENDPOINT_URL_STS`).
+    Fixed(&'a str),
+}
+
+/// [`ClientTls::remedy`] for a client that cannot present a certificate —
+/// `client`, as [`ClientTls::refuse_identity`] names it — where `dialed_by`
+/// names where it dials. The TLS material is `env`'s.
+pub fn handshake_remedy(
+    env: &ConfigService,
+    peer: &str,
+    dialed_by: DialedBy<'_>,
+    client: &str,
+    error: &(dyn Error + 'static),
+) -> String {
+    let (named, spellings) = match dialed_by {
+        DialedBy::Setting(key) => (env.var_name(key), env.spellings(key)),
+        DialedBy::Fixed(name) => (name.to_owned(), name.to_owned()),
+    };
+    remedy_naming(env, peer, &named, &spellings, Some(client), error)
 }
 
 #[cfg(test)]
@@ -1145,7 +1219,7 @@ mod tests {
             ),
             (
                 Error::InvalidCertificate(CertificateError::NotValidForName),
-                format!("{} dials", var("URL")),
+                format!("the one dialed, which {} decides", var("URL")),
                 var("TLS_CA_CERT"),
             ),
             (
@@ -1209,6 +1283,91 @@ mod tests {
                 && elsewhere.contains(&crate::var_name("authn", "JWKS_URI")),
             "the peer and the setting are the caller's: {elsewhere}"
         );
+    }
+
+    #[test]
+    fn a_remedy_names_a_specifications_variable_as_the_deployment_sets_it() {
+        use rustls::{CertificateError, Error};
+
+        let named = handshake_remedy(
+            &redis(),
+            "the credential endpoint",
+            DialedBy::Fixed("AWS_ENDPOINT_URL_STS"),
+            "the library",
+            &negotiation(Error::InvalidCertificate(CertificateError::NotValidForName)),
+        );
+        assert!(
+            named.starts_with("the credential endpoint's certificate")
+                && named.contains("the one dialed, which AWS_ENDPOINT_URL_STS decides"),
+            "{named}"
+        );
+        assert!(
+            !named.contains(&crate::var_name("redis", "AWS_ENDPOINT_URL_STS")),
+            "no prefix renames it: {named}"
+        );
+        let untrusted = handshake_remedy(
+            &redis(),
+            "the credential endpoint",
+            DialedBy::Fixed("AWS_ENDPOINT_URL_STS"),
+            "the library",
+            &negotiation(Error::InvalidCertificate(CertificateError::UnknownIssuer)),
+        );
+        assert!(
+            untrusted.contains(&crate::spellings("redis", "TLS_CA_CERT")),
+            "the material is still the namespace's: {untrusted}"
+        );
+    }
+
+    #[test]
+    fn a_remedy_naming_no_tls_error_names_every_spelling_of_the_address() {
+        let said = handshake_remedy(
+            &redis(),
+            "the object store",
+            DialedBy::Setting("URL"),
+            "the library",
+            &io::Error::other("no TLS error below"),
+        );
+        assert!(
+            said.contains(&format!(
+                "check {} and the TLS settings",
+                crate::spellings("redis", "URL")
+            )),
+            "{said}"
+        );
+    }
+
+    #[test]
+    fn a_client_that_presents_no_certificate_is_never_told_to_set_one() {
+        use rustls::{AlertDescription, Error};
+
+        for alert in [
+            AlertDescription::HandshakeFailure,
+            AlertDescription::CertificateRequired,
+            AlertDescription::BadCertificate,
+        ] {
+            let said = handshake_remedy(
+                &redis(),
+                "the credential endpoint",
+                DialedBy::Fixed("AWS_ENDPOINT_URL_STS"),
+                "the library",
+                &negotiation(Error::AlertReceived(alert)),
+            );
+            for says in [
+                "the library cannot present",
+                "have the credential endpoint accept a client without one",
+            ] {
+                assert!(said.contains(says), "{alert:?} says {says}: {said}");
+            }
+            for never in [var("TLS_CERT"), var("TLS_KEY")] {
+                assert!(!said.contains(&never), "{alert:?} and not {never}: {said}");
+            }
+            if alert == AlertDescription::HandshakeFailure {
+                assert!(
+                    said.contains("cipher suites it allows for TLS 1.2"),
+                    "{said}"
+                );
+            }
+        }
     }
 
     #[test]

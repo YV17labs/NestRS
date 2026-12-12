@@ -79,10 +79,14 @@
 //! certificate the client does not accept, or a status every attempt would
 //! meet (a redirect, a `400`) refuses the boot at once, as does a store
 //! rejecting the key (a `401`, or S3's `InvalidAccessKeyId`,
-//! `SignatureDoesNotMatch` or `InvalidSecurity`); any other `403`, most often a
-//! policy without `s3:ListBucket`, boots with one `warn`, saying S3's code when
-//! it is a known one; anything else — no whole answer, a `5xx`, a `408` or a
-//! `429` — is retried within the budget, then refused as unreachable.
+//! `SignatureDoesNotMatch`, `InvalidSecurity`, `ExpiredToken`, `InvalidToken`
+//! or `TokenRefreshRequired`); any other `403`, most often a policy without
+//! `s3:ListBucket`, boots with one `warn`, saying S3's code when it is a known
+//! one; anything else — no whole answer, a `5xx`, a `408` or a `429` — is
+//! retried within the budget, then refused as unreachable. Under
+//! [`StorageCredentials::Chain`], credentials whose fetch fails are
+//! [`StorageError::Credentials`], the store never asked: at once when every
+//! attempt would meet the failure, after the budget when it may clear.
 //!
 //! ## Health
 //!
@@ -91,7 +95,8 @@
 //! startup probes: one attempt of that proof, under the name `storage`. A
 //! store reached over verified TLS reads up, even one answering a `403` that
 //! names no rejected key, as it boots — and the probe that first meets that
-//! refusal files the boot's `warn`. A store rejecting the key reads down.
+//! refusal files the boot's `warn`. A store rejecting the key reads down, and
+//! so does a credential fetch that fails.
 //!
 //! ## How long a call waits
 //!
@@ -119,18 +124,24 @@
 /// This crate's span target — Object storage operations.
 pub const TARGET: &str = "nest_rs::storage";
 
+mod address;
 mod backend;
 mod client;
 mod config;
+mod credentials;
 mod error;
 #[cfg(feature = "health")]
 mod health;
 mod module;
+mod signing;
 mod store;
+#[cfg(test)]
+mod testing;
 mod transfer;
 
 pub use client::{ObjectEntry, ObjectMetadata, PresignedRequest, SignedPut, Storage};
 pub use config::StorageConfig;
+pub use credentials::StorageCredentials;
 pub use error::{Result, StorageError};
 pub use module::{StorageModule, StorageSetup};
 

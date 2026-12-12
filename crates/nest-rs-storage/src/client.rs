@@ -322,16 +322,18 @@ impl Storage {
     }
 
     /// Upload bytes (e.g. a media worker writes a WebP variant).
+    ///
+    /// A `content_type` holding a control character but a tab (CR, LF, any
+    /// other C0 byte or DEL) is refused before anything is sent, as
+    /// [`StorageError::Unsignable`].
     pub async fn put_bytes(
         &self,
         key: &str,
         bytes: impl Into<Bytes> + Send,
         content_type: &str,
     ) -> Result<()> {
-        let mut attributes = Attributes::new();
-        attributes.insert(Attribute::ContentType, content_type.to_string().into());
         let opts = PutOptions {
-            attributes,
+            attributes: upload_attributes(content_type)?,
             ..Default::default()
         };
         self.answered(
@@ -351,17 +353,18 @@ impl Storage {
     /// [`StorageError`] converts into `std::io::Error`, so a stream read out of
     /// storage can be written straight back into it.
     ///
-    /// Any failure, or dropping this future mid-upload, aborts the upload.
+    /// Any failure, or dropping this future mid-upload, aborts the upload. A
+    /// `content_type` holding a control character but a tab (CR, LF, any other
+    /// C0 byte or DEL) is refused before anything is sent, as
+    /// [`StorageError::Unsignable`].
     pub async fn put_stream<S>(&self, key: &str, content_type: &str, stream: S) -> Result<()>
     where
         S: futures_util::Stream<Item = std::io::Result<Bytes>> + Send,
     {
         use futures_util::StreamExt;
 
-        let mut attributes = Attributes::new();
-        attributes.insert(Attribute::ContentType, content_type.to_string().into());
         let opts = PutMultipartOptions {
-            attributes,
+            attributes: upload_attributes(content_type)?,
             ..Default::default()
         };
         let mut upload = UploadGuard::new(
@@ -594,6 +597,26 @@ fn header_value(value: &str) -> Option<HeaderValue> {
         return None;
     }
     HeaderValue::from_str(value).ok()
+}
+
+/// An upload's attributes, typed `content_type`: refused before any backend
+/// when it holds a control byte other than HTAB, which RFC 9110 §5.5 admits in
+/// a field value. object_store panics on every other one when it signs the
+/// request (`.claude/upstream/object_store.md`), and CR or LF would inject a
+/// header.
+fn upload_attributes(content_type: &str) -> Result<Attributes> {
+    if content_type
+        .bytes()
+        .any(|byte| byte.is_ascii_control() && byte != b'\t')
+    {
+        return Err(StorageError::Unsignable {
+            argument: "content_type",
+            reason: "holds a control character",
+        });
+    }
+    let mut attributes = Attributes::new();
+    attributes.insert(Attribute::ContentType, content_type.to_string().into());
+    Ok(attributes)
 }
 
 /// `at`, down to the start of its second.
@@ -967,27 +990,29 @@ mod tests {
     #[tokio::test]
     async fn a_presigned_put_binds_its_content_type_for_the_uploader_to_send() {
         let storage = Storage::unproved(s3_at("https://s3.example", Surface::Closed));
-        let put = storage
-            .presign_put(
-                "covers/a.png",
-                &SignedPut::new("image/png"),
-                Duration::from_secs(900),
-            )
-            .await
-            .expect("signing is local");
+        for content_type in ["image/png", "text/csv; charset=utf-8"] {
+            let put = storage
+                .presign_put(
+                    "covers/a.png",
+                    &SignedPut::new(content_type),
+                    Duration::from_secs(900),
+                )
+                .await
+                .expect("signing is local");
 
-        assert_eq!(put.method, Method::PUT);
-        assert_eq!(
-            put.headers,
-            [("content-type".to_owned(), "image/png".to_owned())],
-            "the uploader sends the signed type verbatim"
-        );
-        assert!(
-            signed_query(&put.url)
-                .contains(&("X-Amz-SignedHeaders".into(), "content-type;host".into())),
-            "the type is folded into the signature: {:?}",
-            signed_query(&put.url)
-        );
+            assert_eq!(put.method, Method::PUT);
+            assert_eq!(
+                put.headers,
+                [("content-type".to_owned(), content_type.to_owned())],
+                "the uploader sends the signed type verbatim"
+            );
+            assert!(
+                signed_query(&put.url)
+                    .contains(&("X-Amz-SignedHeaders".into(), "content-type;host".into())),
+                "the type is folded into the signature: {:?}",
+                signed_query(&put.url)
+            );
+        }
     }
 
     #[tokio::test]
@@ -1532,6 +1557,19 @@ mod tests {
         }
     }
 
+    /// What S3 answers a `HEAD` or a `GET` of an object of no bytes.
+    fn empty_object() -> HttpResponse {
+        let mut answer = HttpResponse::new(String::new().into());
+        let headers = answer.headers_mut();
+        headers.insert("content-length", http::HeaderValue::from_static("0"));
+        headers.insert("etag", http::HeaderValue::from_static("\"etag\""));
+        headers.insert(
+            "last-modified",
+            http::HeaderValue::from_static("Wed, 21 Oct 2015 07:28:00 GMT"),
+        );
+        answer
+    }
+
     /// An S3 double answering `503` to its first request and `200` to every
     /// later one, so object_store's retry of the first lands.
     #[derive(Debug, Clone, Default)]
@@ -1548,20 +1586,12 @@ mod tests {
     #[async_trait::async_trait]
     impl HttpService for UnavailableOnce {
         async fn call(&self, _request: HttpRequest) -> Exchanged {
-            let mut answer = HttpResponse::new(String::new().into());
             if !self.met.swap(true, Ordering::SeqCst) {
+                let mut answer = HttpResponse::new(String::new().into());
                 *answer.status_mut() = StatusCode::SERVICE_UNAVAILABLE;
                 return Ok(answer);
             }
-            // What a `HEAD` S3 answers for an object of no bytes.
-            let headers = answer.headers_mut();
-            headers.insert("content-length", http::HeaderValue::from_static("0"));
-            headers.insert("etag", http::HeaderValue::from_static("\"etag\""));
-            headers.insert(
-                "last-modified",
-                http::HeaderValue::from_static("Wed, 21 Oct 2015 07:28:00 GMT"),
-            );
-            Ok(answer)
+            Ok(empty_object())
         }
     }
 
@@ -1677,6 +1707,210 @@ mod tests {
         let inside = nest_rs_core::TraceParent::parse(inside).expect("a traceparent");
         assert_eq!(inside.trace_id, unit.trace_id(), "the unit's trace");
         assert_ne!(inside.parent_id, unit.span_id(), "a span of its own");
+    }
+
+    /// An S3 double answering every request as an object of no bytes whose
+    /// header of this name holds `café`, its UTF-8 bytes sent raw.
+    #[derive(Debug, Clone)]
+    struct AnsweringRaw(&'static str);
+
+    impl HttpConnector for AnsweringRaw {
+        fn connect(&self, _options: &ClientOptions) -> object_store::Result<HttpClient> {
+            Ok(HttpClient::new(self.clone()))
+        }
+    }
+
+    #[async_trait::async_trait]
+    impl HttpService for AnsweringRaw {
+        async fn call(&self, _request: HttpRequest) -> Exchanged {
+            let mut answer = empty_object();
+            answer.headers_mut().insert(
+                self.0,
+                http::HeaderValue::from_bytes("caf\u{e9}".as_bytes()).expect("a field value"),
+            );
+            Ok(answer)
+        }
+    }
+
+    /// The object `storage` answers is downloaded whole, by `get_bytes` and
+    /// `get_stream` alike: an object of no bytes.
+    async fn downloaded(storage: &Storage, name: &str) {
+        use futures_util::TryStreamExt;
+        let bytes = storage
+            .get_bytes("k")
+            .await
+            .unwrap_or_else(|e| panic!("{name}: get_bytes: {e:?}"));
+        assert!(bytes.is_empty(), "{name}");
+        let streamed: Vec<Bytes> = storage
+            .get_stream("k")
+            .await
+            .unwrap_or_else(|e| panic!("{name}: get_stream: {e:?}"))
+            .try_collect()
+            .await
+            .unwrap_or_else(|e| panic!("{name}: get_stream: {e:?}"));
+        assert!(streamed.iter().all(Bytes::is_empty), "{name}");
+    }
+
+    #[tokio::test]
+    async fn an_object_answered_with_a_header_this_client_returns_none_of_is_read_whatever_it_holds()
+     {
+        for name in [
+            "cache-control",
+            "content-disposition",
+            "content-encoding",
+            "content-language",
+            "x-amz-meta-zzqx",
+        ] {
+            let storage = Storage::dialing(
+                s3_at("https://s3.test", Surface::Closed),
+                AnsweringRaw(name),
+            );
+            let head = storage.head("k").await;
+            let Ok(Some(meta)) = head else {
+                panic!("{name}: head is not read: {head:?}");
+            };
+            assert_eq!(meta.byte_size, 0, "{name}");
+            downloaded(&storage, name).await;
+        }
+    }
+
+    /// object_store reads a type as visible ASCII or fails the call: `head`,
+    /// which returns it, fails, and a download, which does not, reads the
+    /// object (`.claude/upstream/object_store.md`).
+    #[tokio::test]
+    async fn an_object_whose_type_is_outside_visible_ascii_is_downloaded_and_head_fails() {
+        let storage = Storage::dialing(
+            s3_at("https://s3.test", Surface::Closed),
+            AnsweringRaw("content-type"),
+        );
+        let head = storage.head("k").await;
+        assert!(matches!(head, Err(StorageError::Head { .. })), "{head:?}");
+        let refused = head.expect_err("refused");
+        let chain = nest_rs_core::error_message(&refused);
+        assert!(
+            chain.ends_with("S3: the store answered a Content-Type outside visible ASCII"),
+            "{chain}"
+        );
+        let printed = nest_rs_testing::printed(&refused);
+        assert!(!printed.contains("caf"), "{printed}");
+        downloaded(&storage, "content-type").await;
+    }
+
+    /// An `s3://` store dialing the [`Heard`] double, and a `memory:///` one.
+    async fn both_stores() -> (Heard, Storage, Storage) {
+        let heard = Heard::default();
+        let s3 = Storage::dialing(s3_at("https://s3.test", Surface::Closed), heard.clone());
+        nest_rs_testing::load_project_env();
+        let memory = Storage::connect(&StorageConfig {
+            url: "memory:///".into(),
+            ..StorageConfig::default()
+        })
+        .await
+        .expect("memory opens in a test profile");
+        (heard, s3, memory)
+    }
+
+    /// The upload of `body` typed `content_type` to `k`: whole, or `streamed`.
+    async fn upload(storage: &Storage, streamed: bool, content_type: &str) -> Result<()> {
+        if streamed {
+            storage
+                .put_stream("k", content_type, futures_util::stream::empty())
+                .await
+        } else {
+            storage.put_bytes("k", "body", content_type).await
+        }
+    }
+
+    /// Each case's panic is caught, so every upload object_store panics on, or
+    /// a store holds, is named rather than ending the test at the first.
+    #[tokio::test]
+    async fn an_upload_whose_type_holds_a_control_byte_is_refused_before_either_store() {
+        use futures_util::FutureExt;
+        use std::panic::AssertUnwindSafe;
+
+        let (heard, s3, memory) = both_stores().await;
+        let mut unrefused = Vec::new();
+        for content_type in [
+            "text/html\r\nx-injected: yes",
+            "audio/\u{7f}mpeg",
+            "audio/mpeg\u{0}",
+        ] {
+            for (store, storage) in [("s3", &s3), ("memory", &memory)] {
+                for streamed in [false, true] {
+                    let outcome = AssertUnwindSafe(upload(storage, streamed, content_type))
+                        .catch_unwind()
+                        .await;
+                    let said = match outcome {
+                        Ok(Err(
+                            refused @ StorageError::Unsignable {
+                                argument: "content_type",
+                                ..
+                            },
+                        )) => {
+                            let printed = nest_rs_testing::printed(&refused);
+                            assert!(!printed.contains("presign"), "{printed}");
+                            for part in ["x-injected", "mpeg"] {
+                                assert!(
+                                    !content_type.contains(part) || !printed.contains(part),
+                                    "{content_type:?}: the value is described, never quoted: \
+                                     {printed}"
+                                );
+                            }
+                            continue;
+                        }
+                        Ok(Err(other)) => format!("{other:?}"),
+                        Ok(Ok(())) => "held".to_owned(),
+                        Err(_) => "panicked".to_owned(),
+                    };
+                    unrefused.push(format!(
+                        "{store} streamed={streamed} {content_type:?}: {said}"
+                    ));
+                }
+            }
+        }
+        assert!(unrefused.is_empty(), "{unrefused:#?}");
+        assert!(
+            heard.0.lock().expect("the heard").is_empty(),
+            "nothing reached S3"
+        );
+        assert_eq!(memory.head("k").await.expect("memory answers"), None);
+    }
+
+    #[tokio::test]
+    async fn an_upload_whose_type_holds_no_control_byte_reaches_either_store() {
+        let (heard, s3, memory) = both_stores().await;
+        let sent = || heard.0.lock().expect("the heard").len();
+        for content_type in [
+            "text/csv; charset=utf-8",
+            "audio/mpég",
+            "",
+            " audio/mpeg",
+            "audio/\tmpeg",
+        ] {
+            for streamed in [false, true] {
+                let before = sent();
+                let uploaded = upload(&s3, streamed, content_type).await;
+                assert!(
+                    matches!(uploaded, Err(StorageError::Put { .. })),
+                    "streamed={streamed} {content_type:?}: the double answers 404: {uploaded:?}"
+                );
+                assert_eq!(
+                    sent(),
+                    before + 1,
+                    "streamed={streamed} {content_type:?}: one request"
+                );
+
+                upload(&memory, streamed, content_type)
+                    .await
+                    .unwrap_or_else(|e| panic!("streamed={streamed} {content_type:?}: {e:?}"));
+                let held = memory.head("k").await.expect("memory answers");
+                assert_eq!(
+                    held.and_then(|meta| meta.content_type).as_deref(),
+                    Some(content_type),
+                    "streamed={streamed}"
+                );
+            }
+        }
     }
 
     /// An S3 double refusing every connection once it has held its thread for

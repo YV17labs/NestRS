@@ -10,7 +10,10 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use futures_util::StreamExt;
-use http::StatusCode;
+use http::header::{
+    CACHE_CONTROL, CONTENT_DISPOSITION, CONTENT_ENCODING, CONTENT_LANGUAGE, CONTENT_TYPE,
+};
+use http::{Method, StatusCode};
 use nest_rs_config::{ClientTls, ConfigService, Namespaced, endpoint_shown};
 use nest_rs_core::client_operation::{self, HttpClientRequest};
 use nest_rs_core::{Attempt, Backoff, Proving, Unproved, process_seed, prove};
@@ -528,7 +531,8 @@ fn request_identity(method: &http::Method, uri: &http::Uri) -> u64 {
 
 /// The HTTP connector of every S3 client the store opens: `C`'s, keeping how
 /// each exchange ended for the unit [`witnessed`] runs it in, each carrying the
-/// unit's trace and recorded as the client operation the HTTP conventions name.
+/// unit's trace and recorded as the client operation the HTTP conventions name,
+/// and each answer rid of the headers this client returns none of.
 #[derive(Debug)]
 struct Witnessed<C>(C);
 
@@ -560,6 +564,7 @@ impl HttpService for Witness {
         // After object_store signed it: SigV4 covers the headers it lists
         // alone, so a trace header leaves the signature whole.
         sent.announce(request.headers_mut());
+        let get = request.method() == Method::GET;
         let answered = self.0.execute(request).await;
         if let Some(identity) = identity {
             let failed = answered.as_ref().map_or(true, |answered| {
@@ -583,7 +588,35 @@ impl HttpService for Witness {
                 .inspect_err(|failed| keep(Exchange::unanswered(failed)))?;
             keep(refusal);
         }
+        drop_unreturned(answered.headers_mut(), get);
         Ok(answered)
+    }
+}
+
+/// Drop from an answer the headers this client returns none of: object_store
+/// fails a read on any holding a byte outside visible ASCII
+/// (`.claude/upstream/object_store.md`), which another writer of the bucket
+/// may have stored. The user metadata goes from every answer, and the type
+/// from an answer to a `GET`: `head` alone reads it.
+fn drop_unreturned(headers: &mut http::HeaderMap, get: bool) {
+    for name in [
+        CACHE_CONTROL,
+        CONTENT_DISPOSITION,
+        CONTENT_ENCODING,
+        CONTENT_LANGUAGE,
+    ] {
+        headers.remove(name);
+    }
+    if get {
+        headers.remove(CONTENT_TYPE);
+    }
+    let metadata: Vec<_> = headers
+        .keys()
+        .filter(|name| name.as_str().starts_with("x-amz-meta-"))
+        .cloned()
+        .collect();
+    for name in metadata {
+        headers.remove(name);
     }
 }
 

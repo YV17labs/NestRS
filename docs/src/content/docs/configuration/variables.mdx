@@ -175,7 +175,8 @@ variable like any other, and the call that needs the value reads it with
 rule judges the value, and its refusal names the field with the placeholder
 where `validator` would list the value. The framework's own configs hold their
 credentials this way: `SeaOrmConfig::url`, `RedisConfig::url`, the storage
-pair, the JWT secret and private key, every OAuth client secret.
+pair and its session token, the JWT secret and private key, every OAuth client
+secret.
 
 **A structured value is refused without its content, whichever spelling gave
 it.** `#[config(json)]` on a field — `env.json::<T>("KEY")?` in a reader of

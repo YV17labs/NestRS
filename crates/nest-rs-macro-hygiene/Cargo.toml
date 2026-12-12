@@ -49,6 +49,9 @@ schedule = ["nest-rs/schedule"]
 # `#[expose]` and the entity every `#[authorize(Action, Entity)]` witness names.
 # `#[crud]` rides `http` and `seaorm` together.
 seaorm = ["nest-rs/seaorm"]
+# `seaorm-<port>`, for `redis-<port>`'s reason: the schedule's Postgres binding
+# is reached through `seaorm-schedule` alone, `seaorm` compiling no lock.
+seaorm-schedule = ["nest-rs/seaorm-schedule"]
 static-files = ["nest-rs/static-files"]
 # `queue_kit!` and `TestAuthority` beside `queue`, as a driver's suite reaches
 # them, and the signing key beside `authn`, as an app's does. Off by default for `redis-<port>`'s reason: it links the harness into

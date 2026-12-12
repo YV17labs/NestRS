@@ -20,6 +20,11 @@ fn a_product_reads_every_field_through_its_binding() {
             "StorageConfig::force_path_style",
         ),
         (
+            StorageConfig::CREDENTIALS,
+            "CREDENTIALS",
+            "StorageConfig::credentials",
+        ),
+        (
             StorageConfig::ACCESS_KEY,
             "ACCESS_KEY",
             "StorageConfig::access_key",
@@ -28,6 +33,11 @@ fn a_product_reads_every_field_through_its_binding() {
             StorageConfig::SECRET_KEY,
             "SECRET_KEY",
             "StorageConfig::secret_key",
+        ),
+        (
+            StorageConfig::SESSION_TOKEN,
+            "SESSION_TOKEN",
+            "StorageConfig::session_token",
         ),
         (
             StorageConfig::ALLOW_HTTP,

@@ -14,7 +14,7 @@
 
 use std::path::{Path, PathBuf};
 
-use super::cargo::{Dep, OUTBOX, ensure_workspace_deps, migrations_deps};
+use super::cargo::{Dep, OUTBOX, SCHEDULE_CLAIMS, ensure_workspace_deps, migrations_deps};
 use super::support::{finish, list_dir};
 use crate::column::{ModelColumns, Table, read_model, table_name};
 use crate::commands::resolve_start;
@@ -86,8 +86,17 @@ pub(crate) const OUTBOX_MIGRATION: FrameworkMigration = FrameworkMigration {
     dep: &OUTBOX,
 };
 
+/// The occurrence lock's table, where a job declared `replicas = "one"` claims
+/// each occurrence in Postgres.
+pub(crate) const SCHEDULE_CLAIMS_MIGRATION: FrameworkMigration = FrameworkMigration {
+    name: "nestrs_schedule_claims",
+    version: "m20261205_000001_nestrs_schedule_claims",
+    path: "nest_rs::seaorm::ScheduleClaimsMigration",
+    dep: &SCHEDULE_CLAIMS,
+};
+
 /// Every migration the framework ships.
-const FRAMEWORK: &[FrameworkMigration] = &[OUTBOX_MIGRATION];
+const FRAMEWORK: &[FrameworkMigration] = &[OUTBOX_MIGRATION, SCHEDULE_CLAIMS_MIGRATION];
 
 /// What a migrator registers: the app's migration modules, and the framework's
 /// migrations listed beside them.
@@ -725,6 +734,17 @@ mod tests {
         );
     }
 
+    /// The same for the occurrence lock's table.
+    #[test]
+    fn the_schedule_claims_entry_is_the_framework_s_own_migration() {
+        use sea_orm_migration::MigrationName;
+
+        assert_eq!(
+            SCHEDULE_CLAIMS_MIGRATION.version,
+            nest_rs_seaorm::ScheduleClaimsMigration.name()
+        );
+    }
+
     #[test]
     fn a_migrator_listing_the_framework_s_migration_by_its_type_keeps_it() {
         let lib = "mod m20260101_000000_a;\nmod migrator;\n";
@@ -758,7 +778,7 @@ mod tests {
             else {
                 panic!("`{name}` takes the reserved prefix");
             };
-            assert_eq!(accepted, "`nestrs_outbox`");
+            assert_eq!(accepted, "`nestrs_outbox`, `nestrs_schedule_claims`");
         }
     }
 

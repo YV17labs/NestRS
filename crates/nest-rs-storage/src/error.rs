@@ -6,11 +6,13 @@ use std::error::Error;
 use std::time::Duration;
 
 use http::{Method, StatusCode};
-use nest_rs_config::Namespaced as _;
+use nest_rs_config::__private::DialedBy;
+use nest_rs_config::{ClientTls, ConfigService, Namespaced as _};
 use object_store::client::{HttpError, HttpErrorKind};
 use thiserror::Error;
 
 use crate::config::StorageConfig;
+use crate::signing::Signing;
 
 /// What lies beneath a failure, boxed so no library's release is this crate's
 /// API: what the store answered, as a [`SaidFailure`], or what refused the
@@ -68,6 +70,16 @@ pub enum StorageError {
         /// by its kind.
         #[source]
         source: Option<Source>,
+    },
+    /// The credentials the store's requests are signed with could not be
+    /// obtained from the source the AWS default chain resolved.
+    #[error("the credentials the object store {store} signs with were not obtained")]
+    Credentials {
+        /// The store, as its sentences show it.
+        store: String,
+        /// What the credential endpoint did, said with the source asked.
+        #[source]
+        source: Source,
     },
     /// The backend cannot do what was asked: presigning on `memory`.
     #[error("the object store's {backend} backend cannot {operation}")]
@@ -230,10 +242,13 @@ pub(crate) enum Exchange {
         /// S3's code for the refusal, when its document names a known one.
         code: Option<&'static str>,
     },
-    /// The store answered that it rejects the key the request was signed with:
-    /// a `401`, or S3's own code for it. Its document is never quoted past that
-    /// code, for it echoes the key and the request signed.
-    #[error("the store rejected the key: {status}{}", said_code(*.code))]
+    /// The store answered that it rejects the credentials the request was signed
+    /// with: a `401`, or S3's own code for it — a key it does not know, a
+    /// signature, or a session token that lapsed (`ExpiredToken`), that it does
+    /// not know (`InvalidToken`) or that must be refreshed
+    /// (`TokenRefreshRequired`). Its document is never quoted past that code, for
+    /// it echoes the key and the request signed.
+    #[error("the store rejected the credentials: {status}{}", said_code(*.code))]
     KeyRejected {
         /// The status it answered.
         status: StatusCode,
@@ -322,7 +337,7 @@ fn below(mut link: Option<&(dyn Error + 'static)>, said: String) -> String {
             None
         } else if let Some(http) = current.downcast_ref::<HttpError>() {
             Some(http_kind(http.kind()).to_owned())
-        } else if current.is::<Exchange>() {
+        } else if current.is::<Exchange>() || current.is::<FetchFailed>() {
             Some(current.to_string())
         } else {
             answered(&current.to_string())
@@ -334,6 +349,169 @@ fn below(mut link: Option<&(dyn Error + 'static)>, said: String) -> String {
         link = current.source();
     }
     sentence
+}
+
+/// What a credential endpoint did with the last request of a fetch.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum Fetched {
+    /// It answered this status.
+    Answered(StatusCode),
+    /// It answered a refusal whose document names a failure its service says
+    /// may clear: STS's throttling, or the identity provider it could not reach.
+    Transient {
+        /// The status it answered.
+        status: StatusCode,
+        /// The code its document names.
+        code: &'static str,
+    },
+    /// It gave no whole answer: the HTTP client's kind of failure, and the I/O
+    /// error under it.
+    Unanswered {
+        kind: HttpErrorKind,
+        cause: Option<String>,
+    },
+    /// Its TLS handshake failed as every attempt would: what to change, and
+    /// rustls's reason.
+    HandshakeRefused {
+        remedy: String,
+        cause: Option<String>,
+    },
+}
+
+impl Fetched {
+    /// The request of a fetch that `failed` with no whole answer: a handshake
+    /// every attempt would fail, where the source dials over TLS at the address
+    /// `dialed_by` names, or the HTTP client's kind of failure.
+    pub(crate) fn unanswered(failed: &HttpError, dialed_by: Option<DialedBy<'static>>) -> Self {
+        let cause = nest_rs_core::__private::find_in_chain::<std::io::Error>(failed)
+            .map(ToString::to_string);
+        match dialed_by.filter(|_| ClientTls::negotiation_failed(failed)) {
+            Some(dialed_by) => Self::HandshakeRefused {
+                remedy: nest_rs_config::__private::handshake_remedy(
+                    &ConfigService::for_namespace(StorageConfig::NAMESPACE),
+                    "the credential endpoint",
+                    dialed_by,
+                    crate::config::OBJECT_STORE,
+                    failed,
+                ),
+                cause,
+            },
+            None => Self::Unanswered {
+                kind: failed.kind(),
+                cause,
+            },
+        }
+    }
+}
+
+/// A credential fetch that failed: the source asked and what its endpoint did,
+/// in place of the library's error, which quotes the endpoint's URL and its
+/// document.
+#[derive(Clone, Debug)]
+pub(crate) struct FetchFailed {
+    /// The source of the chain that was asked.
+    pub(crate) signing: Signing,
+    /// What its endpoint did with the fetch's last request, if one was sent.
+    pub(crate) met: Option<Fetched>,
+    /// The bound the call's wait for its credentials was cut at, when it was.
+    pub(crate) cut: Option<Duration>,
+}
+
+impl FetchFailed {
+    /// Whether every attempt would meet it: an answer that is no failure
+    /// clearing, or nothing asked.
+    pub(crate) fn permanent(&self) -> bool {
+        if self.cut.is_some() {
+            return false;
+        }
+        match &self.met {
+            Some(Fetched::Unanswered { .. } | Fetched::Transient { .. }) => false,
+            Some(Fetched::HandshakeRefused { .. }) | None => true,
+            Some(Fetched::Answered(status)) => !crate::store::may_clear(*status),
+        }
+    }
+}
+
+impl std::fmt::Display for FetchFailed {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let env = ConfigService::for_namespace(StorageConfig::NAMESPACE);
+        write!(
+            f,
+            "signing as {} ({}): ",
+            self.signing.as_str(),
+            self.signing.shown(&env)
+        )?;
+        if let Some(bound) = self.cut {
+            write!(
+                f,
+                "the fetch did not end within {bound:?}, every request and retry included"
+            )?;
+            return match &self.met {
+                Some(Fetched::Answered(status)) if !status.is_success() => {
+                    write!(f, " — the credential endpoint last answered {status}")
+                }
+                Some(Fetched::Transient { status, code }) => write!(
+                    f,
+                    " — the credential endpoint last answered {status}{}",
+                    said_code(Some(code))
+                ),
+                Some(Fetched::Unanswered { kind, cause }) => {
+                    write!(
+                        f,
+                        " — the credential endpoint last did not answer: {}",
+                        http_kind(*kind)
+                    )?;
+                    caused(f, cause.as_deref())
+                }
+                Some(Fetched::Answered(_) | Fetched::HandshakeRefused { .. }) | None => Ok(()),
+            };
+        }
+        match &self.met {
+            Some(Fetched::Answered(status)) if status.is_success() => write!(
+                f,
+                "the credential endpoint's answer ({status}) did not read as credentials"
+            ),
+            Some(Fetched::Answered(status)) => {
+                write!(f, "the credential endpoint answered {status}")
+            }
+            Some(Fetched::Transient { status, code }) => write!(
+                f,
+                "the credential endpoint answered {status}{}, a refusal that may clear",
+                said_code(Some(code))
+            ),
+            Some(Fetched::Unanswered { kind, cause }) => {
+                write!(
+                    f,
+                    "the credential endpoint did not answer: {}",
+                    http_kind(*kind)
+                )?;
+                caused(f, cause.as_deref())
+            }
+            Some(Fetched::HandshakeRefused { remedy, cause }) => {
+                write!(
+                    f,
+                    "the TLS handshake with the credential endpoint failed, as it would every \
+                     attempt: {remedy} — the credential endpoint is verified against the \
+                     authorities the store is, so a bundle {} names holds the authority of each",
+                    env.spellings("TLS_CA_CERT")
+                )?;
+                caused(f, cause.as_deref())
+            }
+            None if matches!(self.signing, Signing::WebIdentity | Signing::ContainerFull) => f
+                .write_str(
+                    "nothing was asked of the credential endpoint — the token file could not be \
+                     read",
+                ),
+            None => f.write_str("nothing was asked of the credential endpoint"),
+        }
+    }
+}
+
+impl Error for FetchFailed {}
+
+/// `cause`, after the sentence it explains, when there is one.
+fn caused(f: &mut std::fmt::Formatter<'_>, cause: Option<&str>) -> std::fmt::Result {
+    cause.map_or(Ok(()), |cause| write!(f, ": {cause}"))
 }
 
 /// What an HTTP failure of `kind` was, as a link says it.
@@ -546,6 +724,239 @@ mod tests {
                 "{sentence}"
             );
             assert!(!said.unwrap_or_default().contains("zzqx"), "{sentence}");
+        }
+    }
+
+    #[test]
+    fn a_failed_fetch_says_its_source_and_what_the_endpoint_did() {
+        let eks = "signing as container (AWS_CONTAINER_CREDENTIALS_FULL_URI and \
+                   AWS_CONTAINER_AUTHORIZATION_TOKEN_FILE): ";
+        let answered = |status: u16| {
+            Some(Fetched::Answered(
+                StatusCode::from_u16(status).expect("a status"),
+            ))
+        };
+        let cut = Some(Duration::from_millis(7500));
+        let instance = "signing as instance_metadata (the EC2 instance's role): ";
+        let cut_said = "the fetch did not end within 7.5s, every request and retry included";
+        for (signing, met, cut, said, permanent) in [
+            (
+                Signing::ContainerFull,
+                answered(403),
+                None,
+                format!("{eks}the credential endpoint answered 403 Forbidden"),
+                true,
+            ),
+            (
+                Signing::ContainerFull,
+                answered(404),
+                None,
+                format!("{eks}the credential endpoint answered 404 Not Found"),
+                true,
+            ),
+            (
+                Signing::ContainerFull,
+                answered(400),
+                None,
+                format!("{eks}the credential endpoint answered 400 Bad Request"),
+                true,
+            ),
+            (
+                Signing::ContainerFull,
+                answered(200),
+                None,
+                format!(
+                    "{eks}the credential endpoint's answer (200 OK) did not read as credentials"
+                ),
+                true,
+            ),
+            (
+                Signing::ContainerFull,
+                None,
+                None,
+                format!(
+                    "{eks}nothing was asked of the credential endpoint — the token file could not \
+                     be read"
+                ),
+                true,
+            ),
+            (
+                Signing::InstanceMetadata,
+                None,
+                None,
+                "signing as instance_metadata (the EC2 instance's role): nothing was asked of the \
+                 credential endpoint"
+                    .to_owned(),
+                true,
+            ),
+            (
+                Signing::ContainerRelative,
+                answered(500),
+                None,
+                "signing as container (AWS_CONTAINER_CREDENTIALS_RELATIVE_URI): the credential \
+                 endpoint answered 500 Internal Server Error"
+                    .to_owned(),
+                false,
+            ),
+            (
+                Signing::ContainerFull,
+                answered(503),
+                None,
+                format!("{eks}the credential endpoint answered 503 Service Unavailable"),
+                false,
+            ),
+            (
+                Signing::ContainerFull,
+                answered(429),
+                None,
+                format!("{eks}the credential endpoint answered 429 Too Many Requests"),
+                false,
+            ),
+            (
+                Signing::ContainerFull,
+                answered(408),
+                None,
+                format!("{eks}the credential endpoint answered 408 Request Timeout"),
+                false,
+            ),
+            (
+                Signing::WebIdentity,
+                Some(Fetched::Transient {
+                    status: StatusCode::BAD_REQUEST,
+                    code: "Throttling",
+                }),
+                None,
+                "signing as web_identity (AWS_WEB_IDENTITY_TOKEN_FILE and AWS_ROLE_ARN): the \
+                 credential endpoint answered 400 Bad Request, Throttling, a refusal that may clear"
+                    .to_owned(),
+                false,
+            ),
+            (
+                Signing::WebIdentity,
+                Some(Fetched::Transient {
+                    status: StatusCode::BAD_REQUEST,
+                    code: "IDPCommunicationError",
+                }),
+                cut,
+                format!(
+                    "signing as web_identity (AWS_WEB_IDENTITY_TOKEN_FILE and AWS_ROLE_ARN): \
+                     {cut_said} — the credential endpoint last answered 400 Bad Request, \
+                     IDPCommunicationError"
+                ),
+                false,
+            ),
+            (
+                Signing::WebIdentity,
+                Some(Fetched::Unanswered {
+                    kind: HttpErrorKind::Timeout,
+                    cause: None,
+                }),
+                None,
+                "signing as web_identity (AWS_WEB_IDENTITY_TOKEN_FILE and AWS_ROLE_ARN): the \
+                 credential endpoint did not answer: the request timed out"
+                    .to_owned(),
+                false,
+            ),
+            (
+                Signing::ContainerFull,
+                Some(Fetched::Unanswered {
+                    kind: HttpErrorKind::Connect,
+                    cause: None,
+                }),
+                None,
+                format!("{eks}the credential endpoint did not answer: could not connect"),
+                false,
+            ),
+            (
+                Signing::WebIdentity,
+                Some(Fetched::HandshakeRefused {
+                    remedy: "reissue it".into(),
+                    cause: Some("invalid peer certificate: UnknownIssuer".into()),
+                }),
+                None,
+                format!(
+                    "signing as web_identity (AWS_WEB_IDENTITY_TOKEN_FILE and AWS_ROLE_ARN): the TLS \
+                     handshake with the credential endpoint failed, as it would every attempt: \
+                     reissue it — the credential endpoint is verified against the authorities the \
+                     store is, so a bundle {} names holds the authority of each: invalid peer \
+                     certificate: UnknownIssuer",
+                    nest_rs_config::spellings("storage", "TLS_CA_CERT")
+                ),
+                true,
+            ),
+            (
+                Signing::ContainerFull,
+                Some(Fetched::Unanswered {
+                    kind: HttpErrorKind::Connect,
+                    cause: Some("connection refused".into()),
+                }),
+                None,
+                format!(
+                    "{eks}the credential endpoint did not answer: could not connect: connection \
+                     refused"
+                ),
+                false,
+            ),
+            (
+                Signing::InstanceMetadata,
+                answered(429),
+                cut,
+                format!(
+                    "{instance}{cut_said} — the credential endpoint last answered 429 Too Many \
+                     Requests"
+                ),
+                false,
+            ),
+            (
+                Signing::InstanceMetadata,
+                answered(200),
+                cut,
+                format!("{instance}{cut_said}"),
+                false,
+            ),
+            (
+                Signing::ContainerFull,
+                Some(Fetched::Unanswered {
+                    kind: HttpErrorKind::Connect,
+                    cause: Some("Connection refused (os error 111)".into()),
+                }),
+                cut,
+                format!(
+                    "{eks}{cut_said} — the credential endpoint last did not answer: could not \
+                     connect: Connection refused (os error 111)"
+                ),
+                false,
+            ),
+            (
+                Signing::ContainerFull,
+                Some(Fetched::Unanswered {
+                    kind: HttpErrorKind::Timeout,
+                    cause: None,
+                }),
+                cut,
+                format!(
+                    "{eks}{cut_said} — the credential endpoint last did not answer: the request \
+                     timed out"
+                ),
+                false,
+            ),
+            (
+                Signing::InstanceMetadata,
+                None,
+                cut,
+                format!("{instance}{cut_said}"),
+                false,
+            ),
+        ] {
+            let failed = FetchFailed { signing, met, cut };
+            assert_eq!(failed.to_string(), said);
+            assert_eq!(failed.permanent(), permanent, "{said}");
+            let wrapped = object_store::Error::Generic {
+                store: "s3",
+                source: Box::new(failed),
+            };
+            let chain = nest_rs_core::error_message(&wrapped);
+            assert!(chain.contains(&said), "{chain}");
         }
     }
 }

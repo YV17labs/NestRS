@@ -58,6 +58,19 @@ pub(crate) fn recorded() -> Vec<String> {
         .collect()
 }
 
+/// How each operation recorded since [`record_operations`] ended: its
+/// `error.type`, `None` where it did not fail, and its
+/// `db.response.status_code`, `None` where the database answered none.
+pub(crate) fn recorded_outcomes() -> Vec<(Option<String>, Option<String>)> {
+    let recorded = RECORDED.lock().expect("the recorded operations");
+    let codes = STATUS_CODES.lock().expect("the status codes");
+    recorded
+        .iter()
+        .map(|(_, _, class)| class.clone())
+        .zip(codes.iter().cloned())
+        .collect()
+}
+
 #[module(imports = [SeaOrmModule])]
 struct PoolModule;
 

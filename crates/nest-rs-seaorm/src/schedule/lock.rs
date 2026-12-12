@@ -1,0 +1,914 @@
+//! [`SeaOrmOccurrenceLock`] — the schedule port's occurrence lock over the
+//! app's Postgres: one atomic `INSERT … ON CONFLICT` per occurrence, in the
+//! table [`ScheduleClaimsMigration`](crate::ScheduleClaimsMigration) creates.
+//!
+//! A named escape of `Repo` (`data-layer.md`): framework statements on a
+//! framework table, on the pool and never in a caller's transaction, so a
+//! claim commits whatever the unit around the caller does.
+
+use std::sync::Arc;
+use std::time::Duration;
+
+use async_trait::async_trait;
+use nest_rs_schedule::{Occurrence, OccurrenceClaim, OccurrenceLock, OccurrenceLockError};
+use sea_orm::sqlx::pool::PoolConnection;
+use sea_orm::sqlx::postgres::PgArguments;
+use sea_orm::sqlx::query::Query;
+use sea_orm::sqlx::{self, Postgres};
+use sea_orm::{
+    ConnAcquireErr, DatabaseConnection, DatabaseConnectionType, DbErr, QueryResult, RuntimeErr,
+};
+use tokio::sync::Semaphore;
+
+use crate::config::{DEFAULT_CONNECT_TIMEOUT, DEFAULT_STATEMENT_TIMEOUT};
+use crate::statements::Statements;
+use crate::{RepoError, SeaOrmConfig};
+
+/// The table every claim is a row of, keyed by the port's token verbatim.
+pub(crate) const TABLE: &str = "nestrs_schedule_claims";
+
+/// What creates the table, as the boot refusing without it says.
+const REMEDY: &str = "run `nestrs g migration nestrs_schedule_claims`, then `nestrs run db up`";
+
+/// Each privilege a claim takes on the table, and the column the proof answers
+/// it in.
+const PRIVILEGES: [(&str, &str); 4] = [
+    ("SELECT", "may_select"),
+    ("INSERT", "may_insert"),
+    ("UPDATE", "may_update"),
+    ("DELETE", "may_delete"),
+];
+
+/// What grants a role every privilege a claim takes, as the boot refusing a
+/// role short of one says.
+const GRANT: &str = "GRANT SELECT, INSERT, UPDATE, DELETE ON nestrs_schedule_claims TO <role>";
+
+/// One entry of a `search_path`, as Postgres's reader of an identifier list
+/// delimits it: a quoted name whole, a doubled quote standing for one, or a run
+/// up to the next comma or blank. Bound to the proof: its blanks are characters,
+/// and a backslash in a standard string reads as the server's settings say.
+const PATH_ENTRY: &str = "\"(?:[^\"]|\"\")*\"|[^, \t\n\x0B\x0C\r]+";
+
+/// The boot's proof, in one statement. The claims table is the first relation
+/// of that name the role's `search_path` names a schema of, in the path's order,
+/// whether or not the role may use that schema. Each entry [`PATH_ENTRY`] (`$1`)
+/// delimits is read by Postgres: `$user` as the connected role, digits as the
+/// name they spell (`to_regnamespace` reads them as an OID), any other by
+/// `to_regnamespace`, which unquotes, folds and truncates as the path's reader.
+/// `closed_schema` is that schema where it withholds `USAGE`; `open_schema` and
+/// each of [`PRIVILEGES`] say what `to_regclass` resolves for the role, and
+/// `read_only` whether the session may write at all.
+const PROOF: &str = r#"SELECT current_setting('transaction_read_only') = 'on' AS read_only,
+    COALESCE(has_table_privilege(claims, 'SELECT'), false) AS may_select,
+    COALESCE(has_table_privilege(claims, 'INSERT'), false) AS may_insert,
+    COALESCE(has_table_privilege(claims, 'UPDATE'), false) AS may_update,
+    COALESCE(has_table_privilege(claims, 'DELETE'), false) AS may_delete,
+    (SELECT quote_ident(resolved.nspname)
+       FROM pg_catalog.pg_class AS claimed
+       JOIN pg_catalog.pg_namespace AS resolved ON resolved.oid = claimed.relnamespace
+      WHERE claimed.oid = claims) AS open_schema,
+    (SELECT CASE WHEN has_schema_privilege(reached.oid, 'USAGE') THEN NULL
+                 ELSE quote_ident(reached.nspname) END
+       FROM regexp_matches(current_setting('search_path'), $1, 'g')
+            WITH ORDINALITY AS path(entry, nth)
+       JOIN pg_catalog.pg_namespace AS reached ON reached.oid = CASE
+                WHEN path.entry[1] = '"$user"'
+                  OR translate(path.entry[1], 'USER', 'user') = '$user'
+                    THEN (SELECT named.oid FROM pg_catalog.pg_namespace AS named
+                           WHERE named.nspname = current_user)
+                WHEN path.entry[1] ~ '^[0-9]+$'
+                    THEN (SELECT named.oid FROM pg_catalog.pg_namespace AS named
+                           WHERE named.nspname = path.entry[1])
+                ELSE to_regnamespace(path.entry[1])::oid
+            END
+      WHERE EXISTS (SELECT 1 FROM pg_catalog.pg_class AS held
+                     WHERE held.relnamespace = reached.oid
+                       AND held.relname = 'nestrs_schedule_claims')
+      ORDER BY path.nth
+      LIMIT 1) AS closed_schema
+    FROM (SELECT to_regclass('nestrs_schedule_claims')::oid AS claims) AS located"#;
+
+/// Why the boot refuses the lock's table.
+#[derive(Debug, thiserror::Error)]
+pub(crate) enum ClaimsTableError {
+    /// No migration created it where the role's search path reaches.
+    #[error("the schedule's claims table `{}` is missing: {}", TABLE, REMEDY)]
+    Missing,
+    /// The first schema on the role's search path holding it withholds `USAGE`
+    /// from the role, which resolves none.
+    #[error(
+        "the schedule's claims table `{}` is in the schema `{}`, which withholds `USAGE` \
+         from the role {} names: run `GRANT USAGE ON SCHEMA {} TO <role>`",
+        TABLE,
+        .schema,
+        .url,
+        .schema
+    )]
+    Hidden {
+        /// The schema, as SQL writes it.
+        schema: String,
+        /// The variable naming the URL the pool connected with.
+        url: String,
+    },
+    /// The first schema on the role's search path holding it withholds `USAGE`
+    /// from the role, which resolves another of that name further along: replicas
+    /// the first is open to would claim in a table this one never reads.
+    #[error(
+        "the schedule's claims table `{}` is in the schema `{}`, which withholds `USAGE` \
+         from the role {} names, and that role would claim in another of that name, in the \
+         schema `{}`: run `GRANT USAGE ON SCHEMA {} TO <role>` to claim where its search \
+         path leads first, or take `{}` off its `search_path` to claim in `{}`",
+        TABLE, .schema, .url, .open, .schema, .schema, .open
+    )]
+    Split {
+        /// The closed schema, as SQL writes it.
+        schema: String,
+        /// The schema of the table the role resolves, as SQL writes it.
+        open: String,
+        /// The variable naming the URL the pool connected with.
+        url: String,
+    },
+    /// The connected role lacks a privilege a claim takes.
+    #[error(
+        "the schedule's claims table `{}` withholds {} from the role {} names: run `{}`",
+        TABLE,
+        .withheld,
+        .url,
+        GRANT
+    )]
+    Withheld {
+        /// The privileges lacked, each in backticks.
+        withheld: String,
+        /// The variable naming the URL the pool connected with.
+        url: String,
+    },
+    /// The role's session opens read-only — a hot standby, a reader endpoint,
+    /// `default_transaction_read_only` — and every claim writes.
+    #[error(
+        "the schedule's claims table `{}` is read-only to the role {} names, its session \
+         opening with `transaction_read_only` on (a standby, a reader endpoint, or \
+         `default_transaction_read_only`): point {} at a primary the role writes to",
+        TABLE,
+        .url,
+        .url
+    )]
+    ReadOnly {
+        /// The variable naming the URL the pool connected with.
+        url: String,
+    },
+    /// Postgres did not answer the proof within the lock's wait.
+    #[error(
+        "Postgres did not answer within {}ms, the pool's connection and statement budgets, \
+         when asked for the schedule's claims table `{}`",
+        .within.as_millis(),
+        TABLE
+    )]
+    Unanswered {
+        /// The wait given up after.
+        within: Duration,
+    },
+    /// Postgres answered with an error, or a row the proof cannot read.
+    #[error(
+        "could not read the schedule's claims table `{}` and its role's privileges",
+        TABLE
+    )]
+    Unread(#[source] RepoError),
+}
+
+/// The claim, in one statement: a row for the token, inserted, or taking over
+/// a row whose hold ended — so of every replica claiming one token while it is
+/// held, exactly one gets a row back. Beside it, up to a hundred claims whose
+/// hold ended are pruned; `SKIP LOCKED` keeps two replicas' prunes from waiting
+/// on, or deadlocking over, the same rows, and the claimed token is never one
+/// of them.
+const CLAIM: &str = "WITH pruned AS ( \
+     DELETE FROM nestrs_schedule_claims WHERE token IN ( \
+     SELECT token FROM nestrs_schedule_claims \
+     WHERE expires_at <= now() AND token <> $1 \
+     ORDER BY expires_at LIMIT 100 \
+     FOR UPDATE SKIP LOCKED)) \
+     INSERT INTO nestrs_schedule_claims AS held (token, claimed_by, run, expires_at) \
+     VALUES ($1, $2, $3, now() + $4::bigint * interval '1 millisecond') \
+     ON CONFLICT (token) DO UPDATE SET claimed_by = EXCLUDED.claimed_by, run = EXCLUDED.run, \
+     claimed_at = now(), expires_at = EXCLUDED.expires_at \
+     WHERE held.expires_at <= now() \
+     RETURNING true AS claimed";
+
+/// Whether a claim on the token is still held, on the database's clock.
+const CLAIMED: &str = "SELECT EXISTS ( \
+     SELECT 1 FROM nestrs_schedule_claims WHERE token = $1 AND expires_at > now()) AS held";
+
+/// A statement of the lock's: its text a constant, its values bound.
+type Asked = Query<'static, Postgres, PgArguments>;
+
+/// A connection the pool lent for one statement. Dropped before the statement
+/// answered (the lock's wait past, its caller's, a shutdown, an unwind) it is
+/// closed, never handed back: sqlx asks a connection dropped mid-statement
+/// whether it still answers before pooling it, with no bound
+/// (`.claude/upstream/sqlx.md`).
+struct Lent {
+    connection: PoolConnection<Postgres>,
+    answered: bool,
+}
+
+impl Drop for Lent {
+    fn drop(&mut self) {
+        if !self.answered {
+            self.connection.close_on_drop();
+        }
+    }
+}
+
+/// The most overrun questions one lock has in flight: the scheduler asks up to
+/// a hundred at once, each of which would hold a connection of the app's pool.
+/// A claim and the boot's proof take no slot, so no question delays them.
+const IN_FLIGHT: usize = 4;
+
+/// Why the lock gave a statement up within its wait.
+#[derive(Debug)]
+enum GivenUp {
+    /// Before it was sent: no slot or no connection came free.
+    Unsent,
+    /// Once sent: its answer did not come, so it may have run.
+    Unanswered,
+}
+
+/// The longest hold sent to Postgres: enough to reach the last instant RFC 3339
+/// writes from the Unix epoch, and short enough that `now()` plus it is a
+/// `timestamptz` and the interval it becomes fits Postgres's microseconds.
+const LONGEST_HOLD: Duration = Duration::from_millis(253_402_300_799_999);
+
+const _: () = assert!(
+    LONGEST_HOLD.as_micros() < 1 << 63,
+    "the longest hold is an interval Postgres holds"
+);
+
+const _: () = assert!(
+    DEFAULT_CONNECT_TIMEOUT.as_millis() + DEFAULT_STATEMENT_TIMEOUT.as_millis()
+        < nest_rs_schedule::LOCK_TIMEOUT.as_millis(),
+    "the pool's default budgets together answer before the scheduler's net"
+);
+
+/// Claims each occurrence of a job declared `replicas = "one"` in the app's
+/// Postgres, so one replica of the deployment fires it.
+///
+/// A claim is one statement on `nestrs_schedule_claims`, an `INSERT … ON
+/// CONFLICT (token) DO UPDATE … WHERE` the held row's hold ended, answering a
+/// row only to the replica that wrote it; an overrun question is one `SELECT
+/// EXISTS`. Atomic, so two replicas cannot both win; expiring with the port's
+/// hold, on the database's clock; pruning claims whose hold ended as it goes.
+/// Both run on the pool, outside every unit's transaction. A statement Postgres
+/// refuses as a serialization failure (`40001`, which a default isolation
+/// above `READ COMMITTED` raises for a claim losing a race) or a deadlock it
+/// broke (`40P01`) is asked again for as long as the wait lasts. A failure
+/// skips the occurrence: it is fired **at most once**.
+///
+/// Each answer is awaited as long as the pool's budgets allow — its wait for a
+/// connection, then its `statement_timeout` — and no longer: Postgres cancels a
+/// statement past its bound, but an answer it sent that never arrives is the
+/// client's to give up, so a lost one costs its occurrence alone rather than
+/// the scheduler's net. A pool opened without a statement bound it can read is
+/// waited on as one holding the default. Statements draw on the app's pool, and
+/// at most four overrun questions are in flight per lock, a wait for a slot
+/// counted in the same budget.
+#[derive(Clone)]
+pub struct SeaOrmOccurrenceLock {
+    db: DatabaseConnection,
+    holder: String,
+    answer_within: Duration,
+    in_flight: Arc<Semaphore>,
+}
+
+impl SeaOrmOccurrenceLock {
+    /// A lock over the app's pool (shared, never reopened).
+    pub fn new(db: DatabaseConnection) -> Self {
+        let answer_within = answer_within(&db);
+        Self {
+            db,
+            holder: holder(),
+            answer_within,
+            in_flight: Arc::new(Semaphore::new(IN_FLIGHT)),
+        }
+    }
+
+    /// The lock's budget, what one answer is awaited — the pool's wait for a
+    /// connection and its statement bound together, as the refusal says — as
+    /// its binding declares it under the scheduler's net.
+    pub(crate) fn declared_budget() -> nest_rs_core::Budget {
+        nest_rs_core::Budget::of::<Self>(
+            "the SeaORM occurrence lock",
+            format!(
+                "the sum of {} and {}",
+                SeaOrmConfig::CONNECT_TIMEOUT.var_or_field(crate::module::NAMESPACE),
+                SeaOrmConfig::STATEMENT_TIMEOUT.var_or_field(crate::module::NAMESPACE)
+            ),
+            |lock| Some(lock.answer_within),
+        )
+    }
+
+    /// `sql`'s answer, its values bound by `bound`, or why it was given up once
+    /// the lock's wait is past, a wait for one of `slots` included. A statement Postgres refused as a serialization failure
+    /// (`40001`: a default isolation above `READ COMMITTED` refuses a claim
+    /// meeting a row committed or deleted after its snapshot) or a deadlock it
+    /// broke (`40P01`) is sent again on the same connection while the wait
+    /// lasts: each refusal rolled back, and means another transaction
+    /// committed, so a fresh snapshot gets further.
+    async fn answered(
+        &self,
+        sql: &'static str,
+        slots: Option<&Semaphore>,
+        bound: impl Fn(Asked) -> Asked,
+    ) -> Result<Result<Option<QueryResult>, DbErr>, GivenUp> {
+        let DatabaseConnectionType::SqlxPostgresPoolConnection(_) = self.db.inner else {
+            return Ok(Err(DbErr::Conn(RuntimeErr::Internal(
+                "Disconnected".to_owned(),
+            ))));
+        };
+        let asked_at = tokio::time::Instant::now();
+        let _slot = match slots {
+            Some(slots) => match tokio::time::timeout(self.answer_within, slots.acquire()).await {
+                Ok(Ok(slot)) => Some(slot),
+                Ok(Err(_)) => {
+                    return Ok(Err(DbErr::Conn(RuntimeErr::Internal(
+                        "the occurrence lock's question slots are closed".to_owned(),
+                    ))));
+                }
+                Err(_) => return Err(GivenUp::Unsent),
+            },
+            None => None,
+        };
+        let left = self.answer_within.saturating_sub(asked_at.elapsed());
+        let pool = self.db.get_postgres_connection_pool();
+        let connection = match tokio::time::timeout(left, pool.acquire()).await {
+            Ok(Ok(connection)) => connection,
+            Ok(Err(err)) => return Ok(Err(unacquired(err))),
+            Err(_) => return Err(GivenUp::Unsent),
+        };
+        let mut lent = Lent {
+            connection,
+            answered: false,
+        };
+        let statements = Statements::of(&self.db);
+        loop {
+            lent.answered = false;
+            let left = self.answer_within.saturating_sub(asked_at.elapsed());
+            let asked = bound(sqlx::query(sql));
+            let answer = statements
+                .sent_within(sql, left, async {
+                    asked
+                        .fetch_optional(&mut *lent.connection)
+                        .await
+                        .map_err(|err| DbErr::Query(RuntimeErr::SqlxError(Arc::new(err))))
+                })
+                .await;
+            let Some(answer) = answer else {
+                return Err(GivenUp::Unanswered);
+            };
+            lent.answered = true;
+            match answer {
+                Err(err) if crate::retry::is_retryable_conflict(&err) => {}
+                answer => return Ok(answer.map(|row| row.map(QueryResult::from))),
+            }
+        }
+    }
+
+    /// `sql`'s answer, its values bound by `bound`, given up past the pool's
+    /// budgets.
+    async fn ask(
+        &self,
+        sql: &'static str,
+        slots: Option<&Semaphore>,
+        bound: impl Fn(Asked) -> Asked,
+    ) -> Result<Option<QueryResult>, OccurrenceLockError> {
+        match self.answered(sql, slots, bound).await {
+            Ok(answer) => answer.map_err(failed),
+            Err(GivenUp::Unsent) => Err(unsent(self.answer_within)),
+            Err(GivenUp::Unanswered) => Err(unanswered(self.answer_within)),
+        }
+    }
+
+    /// Refuse a session that may not write, a database without the lock's
+    /// table, or whose schema is closed to the role, or whose role would claim
+    /// past a closed schema holding it, or may not claim in it, naming the
+    /// primary, the migration or the grant: what the binding runs at boot,
+    /// awaited as a claim is.
+    pub(crate) async fn prove(&self) -> Result<(), ClaimsTableError> {
+        let unread = |err: DbErr| ClaimsTableError::Unread(RepoError::from(err));
+        let url = || SeaOrmConfig::URL.var(crate::module::NAMESPACE);
+        let row = self
+            .answered(PROOF, None, |proof| proof.bind(PATH_ENTRY))
+            .await
+            .map_err(|given_up| match given_up {
+                GivenUp::Unsent | GivenUp::Unanswered => ClaimsTableError::Unanswered {
+                    within: self.answer_within,
+                },
+            })?
+            .map_err(unread)?
+            .ok_or(ClaimsTableError::Missing)?;
+        if row.try_get::<bool>("", "read_only").map_err(unread)? {
+            return Err(ClaimsTableError::ReadOnly { url: url() });
+        }
+        let closed = row
+            .try_get::<Option<String>>("", "closed_schema")
+            .map_err(unread)?;
+        let open = row
+            .try_get::<Option<String>>("", "open_schema")
+            .map_err(unread)?;
+        match (closed, open) {
+            (Some(schema), Some(open)) => {
+                return Err(ClaimsTableError::Split {
+                    schema,
+                    open,
+                    url: url(),
+                });
+            }
+            (Some(schema), None) => return Err(ClaimsTableError::Hidden { schema, url: url() }),
+            (None, None) => return Err(ClaimsTableError::Missing),
+            (None, Some(_)) => {}
+        }
+        let mut withheld = Vec::new();
+        for (privilege, column) in PRIVILEGES {
+            if !row.try_get::<bool>("", column).map_err(unread)? {
+                withheld.push(format!("`{privilege}`"));
+            }
+        }
+        if withheld.is_empty() {
+            return Ok(());
+        }
+        Err(ClaimsTableError::Withheld {
+            withheld: withheld.join(", "),
+            url: url(),
+        })
+    }
+}
+
+#[async_trait]
+impl OccurrenceLock for SeaOrmOccurrenceLock {
+    async fn claim(&self, occurrence: &Occurrence) -> Result<OccurrenceClaim, OccurrenceLockError> {
+        let claimed = self
+            .ask(CLAIM, None, |claim| {
+                claim
+                    .bind(occurrence.token.as_str())
+                    .bind(self.holder.as_str())
+                    .bind(occurrence.run.as_str())
+                    .bind(hold_millis(occurrence.hold))
+            })
+            .await?;
+        match claimed {
+            Some(_) => Ok(OccurrenceClaim::Claimed),
+            None => Ok(OccurrenceClaim::ClaimedElsewhere),
+        }
+    }
+
+    async fn claimed(&self, token: &str) -> Result<bool, OccurrenceLockError> {
+        self.ask(CLAIMED, Some(&self.in_flight), |held| held.bind(token))
+            .await?
+            .ok_or_else(|| OccurrenceLockError::new("the claim's `SELECT EXISTS` answered no row"))?
+            .try_get::<bool>("", "held")
+            .map_err(failed)
+    }
+}
+
+/// How long the lock awaits an answer on `db`: the pool's wait for a
+/// connection and its statement bound together, each the pool module's default
+/// where the pool holds none to read — a connection holding no pool, or a pool
+/// opened without the bound, whose statements a role's setting may bound all
+/// the same.
+fn answer_within(db: &DatabaseConnection) -> Duration {
+    crate::module::acquire_budget(db)
+        .unwrap_or(DEFAULT_CONNECT_TIMEOUT)
+        .saturating_add(crate::module::statement_bound(db).unwrap_or(DEFAULT_STATEMENT_TIMEOUT))
+}
+
+/// A driver's error as the lock's: the framework's, said by its SQLSTATE and
+/// never by a value the statement carried.
+fn failed(err: DbErr) -> OccurrenceLockError {
+    OccurrenceLockError::new(RepoError::from(err))
+}
+
+/// Why the pool lent no connection, as sea-orm says it for a statement of its
+/// own.
+fn unacquired(err: sqlx::Error) -> DbErr {
+    match err {
+        sqlx::Error::PoolTimedOut => DbErr::ConnectionAcquire(ConnAcquireErr::Timeout),
+        sqlx::Error::PoolClosed => DbErr::ConnectionAcquire(ConnAcquireErr::ConnectionClosed),
+        other => DbErr::Conn(RuntimeErr::SqlxError(Arc::new(other))),
+    }
+}
+
+/// `hold` in whole milliseconds, at least one — a claim held for none lapses as
+/// it is written, and every replica would win it — and at most [`LONGEST_HOLD`].
+fn hold_millis(hold: Duration) -> i64 {
+    i64::try_from(hold.min(LONGEST_HOLD).as_millis())
+        .unwrap_or(i64::MAX)
+        .max(1)
+}
+
+/// A statement given up before it was sent: nothing ran.
+fn unsent(within: Duration) -> OccurrenceLockError {
+    OccurrenceLockError::new(format!(
+        "the statement was not sent within {}ms, the pool's connection and statement \
+         budgets: the lock's overrun questions or the pool's connections were all taken, so \
+         nothing ran",
+        within.as_millis()
+    ))
+}
+
+/// An answer given up: the statement may have run.
+fn unanswered(within: Duration) -> OccurrenceLockError {
+    OccurrenceLockError::new(format!(
+        "Postgres did not answer within {}ms, the pool's connection and statement \
+         budgets: the statement may have run, so the occurrence is skipped",
+        within.as_millis()
+    ))
+}
+
+/// What a claim records about the process that wrote it — for an operator
+/// reading the row during an incident, never for the claim, which decides on
+/// the row alone. `HOSTNAME` is the platform's (a container's, a pod's), not a
+/// framework variable.
+#[expect(
+    clippy::disallowed_methods,
+    reason = "HOSTNAME is the platform's variable, not a framework setting the env prefix renames"
+)]
+fn holder() -> String {
+    match std::env::var("HOSTNAME") {
+        Ok(host) if !host.is_empty() => format!("{host}:{}", std::process::id()),
+        _ => format!("pid:{}", std::process::id()),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::time::Duration;
+
+    use super::*;
+
+    fn lock() -> SeaOrmOccurrenceLock {
+        SeaOrmOccurrenceLock::new(DatabaseConnection::default())
+    }
+
+    /// A connection holding no pool has none to claim on, so the claim fails
+    /// where sea-orm's accessor would panic.
+    #[tokio::test]
+    async fn a_connection_holding_no_pool_fails_the_claim() {
+        lock()
+            .claim(&Occurrence::new(
+                "probe:NoPool:sweep:1000",
+                Duration::from_secs(90),
+                "run-a",
+            ))
+            .await
+            .expect_err("a connection holding no pool claims nothing");
+    }
+
+    /// A connection holding no pool fails each statement as sea-orm fails one
+    /// of its own on it.
+    #[tokio::test]
+    async fn a_connection_holding_no_pool_answers_disconnected() {
+        let answer = lock()
+            .answered(CLAIMED, None, |held| held.bind("probe:NoPool:sweep:1000"))
+            .await;
+        assert!(
+            matches!(
+                &answer,
+                Ok(Err(DbErr::Conn(RuntimeErr::Internal(why)))) if why == "Disconnected"
+            ),
+            "{answer:?}"
+        );
+    }
+
+    /// A pool that lends no connection answers what sea-orm answers for a
+    /// statement of its own, so the pool's acquire timeouts count the lock's.
+    #[test]
+    fn a_pool_lending_no_connection_answers_as_sea_orm_does() {
+        let timed_out = unacquired(sqlx::Error::PoolTimedOut);
+        assert!(crate::pool::is_acquire_timeout(&timed_out), "{timed_out:?}");
+        let closed = unacquired(sqlx::Error::PoolClosed);
+        assert!(
+            matches!(
+                closed,
+                DbErr::ConnectionAcquire(ConnAcquireErr::ConnectionClosed)
+            ),
+            "{closed:?}"
+        );
+        let crashed = unacquired(sqlx::Error::WorkerCrashed);
+        assert!(
+            matches!(&crashed, DbErr::Conn(RuntimeErr::SqlxError(err)) if matches!(**err, sqlx::Error::WorkerCrashed)),
+            "{crashed:?}"
+        );
+    }
+
+    /// A wait the clock cannot add is handed to the timer whole: the claim
+    /// reaches the pool and fails as the pool does, where adding it to an
+    /// instant would unwind.
+    #[tokio::test]
+    async fn a_wait_the_clock_cannot_add_still_reaches_the_pool() {
+        let db = pool(Duration::from_millis(50), None).await;
+        let lock = SeaOrmOccurrenceLock {
+            answer_within: Duration::MAX,
+            ..SeaOrmOccurrenceLock::new(db)
+        };
+        let refused = lock
+            .claim(&Occurrence::new(
+                "probe:EndlessWait:sweep:1000",
+                Duration::from_secs(90),
+                "run-a",
+            ))
+            .await
+            .expect_err("nothing listens for the pool to connect to");
+        let printed = nest_rs_testing::printed(&refused);
+        assert!(!printed.contains("did not answer within"), "{printed}");
+    }
+
+    /// Every one of `lock`'s question slots, held until dropped.
+    async fn every_slot_taken(lock: &SeaOrmOccurrenceLock) -> tokio::sync::OwnedSemaphorePermit {
+        Arc::clone(&lock.in_flight)
+            .acquire_many_owned(IN_FLIGHT as u32)
+            .await
+            .expect("the cap is never closed")
+    }
+
+    /// An overrun question waiting for one of the lock's slots waits within the
+    /// lock's budget: with every slot taken it is given up once the budget is
+    /// past, saying it was never sent.
+    #[tokio::test]
+    async fn a_question_waiting_for_a_slot_is_given_up_unsent_within_the_budget() {
+        let db = pool(Duration::from_secs(5), None).await;
+        let lock = SeaOrmOccurrenceLock {
+            answer_within: Duration::from_millis(50),
+            ..SeaOrmOccurrenceLock::new(db)
+        };
+        let _taken = every_slot_taken(&lock).await;
+        let refused = tokio::time::timeout(
+            Duration::from_secs(2),
+            lock.claimed("probe:CapTaken:sweep:1000"),
+        )
+        .await
+        .expect("a question waiting for a slot is given up within the lock's budget")
+        .expect_err("a question given up fails");
+        assert_eq!(
+            refused.to_string(),
+            "the statement was not sent within 50ms, the pool's connection and statement \
+             budgets: the lock's overrun questions or the pool's connections were all taken, \
+             so nothing ran"
+        );
+    }
+
+    /// A wait for a slot is counted once: the connection a question waits for
+    /// next gets what the budget has left, so the question is given up within
+    /// the budget, never a slot's wait past it.
+    #[tokio::test]
+    async fn a_question_waits_for_a_connection_only_what_its_slot_left() {
+        let db = pool(Duration::from_secs(5), None).await;
+        let lock = SeaOrmOccurrenceLock {
+            answer_within: Duration::from_secs(1),
+            ..SeaOrmOccurrenceLock::new(db)
+        };
+        let taken = every_slot_taken(&lock).await;
+        tokio::spawn(async move {
+            tokio::time::sleep(Duration::from_millis(600)).await;
+            drop(taken);
+        });
+        let asked_at = tokio::time::Instant::now();
+        let refused = lock
+            .claimed("probe:SlotThenPool:sweep:1000")
+            .await
+            .expect_err("nothing listens for the pool to connect to");
+        let waited = asked_at.elapsed();
+        assert!(
+            waited < Duration::from_millis(1_300),
+            "a question waited {waited:?}, past its one-second budget: {refused}"
+        );
+        assert!(
+            refused
+                .to_string()
+                .starts_with("the statement was not sent within 1000ms"),
+            "{refused}"
+        );
+    }
+
+    /// The cap is the overrun questions' alone: with every slot taken, a claim
+    /// still reaches the pool, and answers as the pool does.
+    #[tokio::test]
+    async fn with_every_question_slot_taken_a_claim_still_reaches_the_pool() {
+        let db = pool(Duration::from_millis(50), None).await;
+        let lock = SeaOrmOccurrenceLock {
+            answer_within: Duration::from_secs(2),
+            ..SeaOrmOccurrenceLock::new(db)
+        };
+        let _taken = every_slot_taken(&lock).await;
+        let refused = tokio::time::timeout(
+            Duration::from_secs(1),
+            lock.claim(&Occurrence::new(
+                "probe:CapTaken:sweep:1000",
+                Duration::from_secs(90),
+                "run-a",
+            )),
+        )
+        .await
+        .expect("a claim takes no slot, so it reaches the pool before the lock's budget")
+        .expect_err("nothing listens for the pool to connect to");
+        let printed = nest_rs_testing::printed(&refused);
+        assert!(!printed.contains("did not answer within"), "{printed}");
+        assert!(!printed.contains("was not sent within"), "{printed}");
+    }
+
+    /// A hold is sent as whole milliseconds, never none and never past what
+    /// Postgres's clock holds.
+    #[test]
+    fn a_hold_is_sent_between_a_millisecond_and_the_longest_postgres_holds() {
+        assert_eq!(hold_millis(Duration::from_micros(500)), 1);
+        assert_eq!(hold_millis(Duration::ZERO), 1);
+        assert_eq!(hold_millis(Duration::from_secs(90)), 90_000);
+        assert_eq!(hold_millis(Duration::MAX), 253_402_300_799_999);
+        assert_eq!(
+            hold_millis(Duration::from_millis(u64::MAX)),
+            253_402_300_799_999
+        );
+    }
+
+    /// A lazy pool on nothing that listens, waiting `acquire` for a connection
+    /// and bounding its statements to `statement` when given.
+    async fn pool(acquire: Duration, statement: Option<Duration>) -> DatabaseConnection {
+        let mut options = sea_orm::ConnectOptions::new("postgres://nestrs@127.0.0.1:1/nowhere");
+        options.connect_lazy(true).acquire_timeout(acquire);
+        if let Some(statement) = statement {
+            options.statement_timeout(statement);
+        }
+        sea_orm::Database::connect(options)
+            .await
+            .expect("a lazy pool dials nothing")
+    }
+
+    /// An answer is awaited for the pool's wait for a connection and its
+    /// statement bound together.
+    #[tokio::test]
+    async fn an_answer_is_awaited_for_the_pools_two_budgets_together() {
+        let db = pool(Duration::from_secs(2), Some(Duration::from_secs(3))).await;
+        assert_eq!(
+            SeaOrmOccurrenceLock::new(db).answer_within,
+            Duration::from_secs(5)
+        );
+    }
+
+    /// A pool opened without a statement bound — whose statements a role's
+    /// setting may bound all the same — is awaited as one holding the default.
+    #[tokio::test]
+    async fn a_pool_with_no_statement_bound_is_awaited_as_one_holding_the_default() {
+        let db = pool(Duration::from_secs(2), None).await;
+        assert_eq!(
+            SeaOrmOccurrenceLock::new(db).answer_within,
+            Duration::from_secs(2) + DEFAULT_STATEMENT_TIMEOUT
+        );
+    }
+
+    /// A connection holding no pool has no budgets to read, so its answers are
+    /// awaited for the pool module's defaults.
+    #[test]
+    fn a_connection_holding_no_pool_is_awaited_for_the_pools_defaults() {
+        assert_eq!(
+            lock().answer_within,
+            DEFAULT_CONNECT_TIMEOUT + DEFAULT_STATEMENT_TIMEOUT
+        );
+    }
+
+    /// A claim given up says so in one sentence, naming the wait it gave up
+    /// after.
+    #[test]
+    fn an_answer_given_up_is_said_in_one_sentence() {
+        assert_eq!(
+            unanswered(Duration::from_millis(2_000)).to_string(),
+            "Postgres did not answer within 2000ms, the pool's connection and statement \
+             budgets: the statement may have run, so the occurrence is skipped"
+        );
+    }
+
+    /// The proof asks Postgres for each privilege the page's grant names, and
+    /// the grant the refusal prints names each the proof asks for.
+    #[test]
+    fn the_proof_asks_every_privilege_the_grant_names() {
+        for (privilege, column) in PRIVILEGES {
+            assert!(
+                PROOF.contains(&format!("has_table_privilege(claims, '{privilege}')")),
+                "{PROOF}"
+            );
+            assert!(PROOF.contains(&format!("AS {column}")), "{PROOF}");
+        }
+        let names: Vec<&str> = PRIVILEGES.iter().map(|(name, _)| *name).collect();
+        assert_eq!(
+            GRANT,
+            format!("GRANT {} ON {TABLE} TO <role>", names.join(", "))
+        );
+    }
+
+    /// A role short of a claim is told what it lacks, the variable naming the
+    /// URL it connected with, and the grant to run.
+    #[test]
+    fn a_table_withholding_privileges_names_them_and_the_grant() {
+        let withheld = ClaimsTableError::Withheld {
+            withheld: "`UPDATE`, `DELETE`".into(),
+            url: "X".into(),
+        };
+        assert_eq!(
+            withheld.to_string(),
+            "the schedule's claims table `nestrs_schedule_claims` withholds `UPDATE`, `DELETE` \
+             from the role X names: run `GRANT SELECT, INSERT, UPDATE, DELETE ON \
+             nestrs_schedule_claims TO <role>`"
+        );
+    }
+
+    /// A proof given up names the wait it gave up after and the table it asked
+    /// for.
+    #[test]
+    fn a_proof_given_up_names_the_wait_and_the_table() {
+        let unanswered = ClaimsTableError::Unanswered {
+            within: Duration::from_secs(2),
+        };
+        assert_eq!(
+            unanswered.to_string(),
+            "Postgres did not answer within 2000ms, the pool's connection and statement \
+             budgets, when asked for the schedule's claims table `nestrs_schedule_claims`"
+        );
+    }
+
+    /// A table in a schema closed to the role names that schema and the grant
+    /// opening it, never the migration.
+    #[test]
+    fn a_table_in_a_schema_closed_to_the_role_names_the_schema_and_its_grant() {
+        let hidden = ClaimsTableError::Hidden {
+            schema: "app".into(),
+            url: "X".into(),
+        };
+        assert_eq!(
+            hidden.to_string(),
+            "the schedule's claims table `nestrs_schedule_claims` is in the schema `app`, which \
+             withholds `USAGE` from the role X names: run `GRANT USAGE ON SCHEMA app TO <role>`"
+        );
+    }
+
+    /// A table behind a closed schema, where the role resolves another of that
+    /// name, names both schemas and both remedies.
+    #[test]
+    fn a_table_behind_a_closed_schema_names_both_schemas_and_both_remedies() {
+        let split = ClaimsTableError::Split {
+            schema: "tenant".into(),
+            open: "public".into(),
+            url: "X".into(),
+        };
+        assert_eq!(
+            split.to_string(),
+            "the schedule's claims table `nestrs_schedule_claims` is in the schema `tenant`, \
+             which withholds `USAGE` from the role X names, and that role would claim in \
+             another of that name, in the schema `public`: run `GRANT USAGE ON SCHEMA tenant \
+             TO <role>` to claim where its search path leads first, or take `tenant` off its \
+             `search_path` to claim in `public`"
+        );
+    }
+
+    /// A proof Postgres answered with an error, or a row it cannot read, names
+    /// the table it asked for and keeps the cause in its chain.
+    #[test]
+    fn a_proof_postgres_could_not_read_names_the_table() {
+        let unread = ClaimsTableError::Unread(RepoError::from(DbErr::Conn(RuntimeErr::Internal(
+            "Disconnected".to_owned(),
+        ))));
+        assert_eq!(
+            unread.to_string(),
+            "could not read the schedule's claims table `nestrs_schedule_claims` and its \
+             role's privileges"
+        );
+        assert!(std::error::Error::source(&unread).is_some());
+    }
+
+    /// A session opening read-only names the variable to point at a primary.
+    #[test]
+    fn a_session_opening_read_only_names_the_variable_to_point_at_a_primary() {
+        assert_eq!(
+            ClaimsTableError::ReadOnly { url: "X".into() }.to_string(),
+            "the schedule's claims table `nestrs_schedule_claims` is read-only to the role X \
+             names, its session opening with `transaction_read_only` on (a standby, a reader \
+             endpoint, or `default_transaction_read_only`): point X at a primary the role \
+             writes to"
+        );
+    }
+
+    /// A missing table names the migration creating it.
+    #[test]
+    fn a_missing_table_names_the_migration() {
+        assert_eq!(
+            ClaimsTableError::Missing.to_string(),
+            "the schedule's claims table `nestrs_schedule_claims` is missing: run `nestrs g \
+             migration nestrs_schedule_claims`, then `nestrs run db up`"
+        );
+    }
+
+    /// A refused claim reaches the scheduler as the framework's database
+    /// failure, naming no value a statement carried.
+    #[test]
+    fn a_refused_claim_names_no_value() {
+        let printed = nest_rs_testing::printed(&failed(crate::error::tests::taken_email()));
+        assert!(printed.contains("23505"), "{printed}");
+        assert!(!printed.contains("ada@example.com"), "{printed}");
+    }
+}

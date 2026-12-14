@@ -27,7 +27,7 @@ export const tableOf = (from) => tableFile(from.split('/')[1]);
  */
 export function tablesIn(folder) {
   if (!existsSync(folder)) return {};
-  const tables = {};
+  const sections = [];
   for (const name of readdirSync(folder).sort()) {
     if (name.startsWith('.')) continue;
     const section = TABLE.exec(name)?.[1];
@@ -36,6 +36,12 @@ export function tablesIn(folder) {
         `src/redirects/${name}: a redirect table is named \`<section>.json\`, the first segment of the routes it moves, in lowercase ASCII letters, digits and \`-\``,
       );
     }
+    sections.push(section);
+  }
+  // Sorted by section, never by file: `redis-queue.json` sorts ahead of `redis.json`, `-` ahead of `.`.
+  const tables = {};
+  for (const section of sections.sort()) {
+    const name = `${section}.json`;
     try {
       tables[section] = JSON.parse(readFileSync(join(folder, name), 'utf8'));
     } catch (error) {

@@ -41,6 +41,12 @@ test('the tables of a folder are read by section, sorted, and a folder that does
   );
 });
 
+test('sections sort by their names, never their files', () => {
+  overFolder({ 'redis-queue.json': '{}', 'redis.json': '{}' }, (dir) =>
+    assert.deepEqual(Object.keys(tablesIn(dir)), ['redis', 'redis-queue']),
+  );
+});
+
 test('a file that is not `<section>.json` is refused by its name', () => {
   for (const name of ['Queue.json', 'a_b.json', 'a.txt']) {
     overFolder({ 'a.json': '{}', [name]: '{}' }, (dir) =>

@@ -237,6 +237,13 @@ test("a build whose menu names one page by two slugs is refused, in menuOn's sen
   stops(run, sentenceOf(() => menuOn([{ type: 'group', label: 'Start here', entries: [root, root] }], '', 'x')));
 });
 
+// Starlight 0.43 reads a group carrying `slug` as a slug link, its `items` dropped (`InternalSidebarLinkItemSchema`, the one option of its
+// sidebar union that is not strict): the day it refuses that config itself, this test goes and `menuOn`'s refusal stays.
+test("a build whose menu writes a slug on a group is refused, in menuOn's sentence", () => {
+  const run = build({}, {}, HELD, (text) => rewritten(text, "{ label: 'Tutorial', items:", "{ label: 'Tutorial', slug: 'tutorial', items:"));
+  stops(run, sentenceOf(() => menuOn([{ type: 'link', label: 'Tutorial', href: '/tutorial/', isCurrent: false }], 'x', 'x')));
+});
+
 test("a build holding a page that links the repository at a ref of its own is refused, in rehypeRepository's sentence", () => {
   // A one-tree build's ref is `main`: the link is at the build's own ref, and is refused all the same.
   const link = `${REPOSITORY}/tree/main/demo`;

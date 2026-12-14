@@ -14,6 +14,8 @@ const rendered = (label, entries) => ({ type: 'group', label, entries, collapsed
 const third = (label, inner, href) => `the menu's group \`${label}\` renders a group inside it, \`${inner}\`, holding \`${href}\`: the menu is two levels, a group and its pages (docs/STYLE.md §H) — a page in a folder below one the group autogenerates renders so: move it up into that folder, or into a folder of its own that a group autogenerates`;
 const linkedTwice = (href, first, second) => `the menu links \`${href}\` twice, in \`${first}\` and in \`${second}\`: a page stands in the menu once (docs/STYLE.md §H) — drop one of the two items of docs/astro.config.mjs listing it`;
 const linkedNowhere = (file) => `the menu links the page \`${file}\` nowhere: a page stands in the menu once, named by its slug or in a folder a group autogenerates (docs/STYLE.md §H) — list it in docs/astro.config.mjs, in the group of what its reader does`;
+const rowIsLink = (label, href) => `the menu's entry \`${label}\` renders a link, \`${href}\`, not a group: every row of the menu is a group and its pages (docs/STYLE.md §H) — an entry of docs/astro.config.mjs carrying \`slug\` renders so, its \`items\` dropped: remove the \`slug\`, a group naming a page among its \`items\``;
+const row = (label, href, isCurrent = false) => ({ ...link(href, isCurrent), label });
 const stopsOn = (sidebar, message, id = 'x', file = 'src/content/docs/x.mdx') => assert.throws(() => menuOn(sidebar, id, file), { name: 'Error', message });
 
 test('a menu of twelve groups is returned as it is written, an empty one too', () => {
@@ -39,7 +41,13 @@ test('two groups under one label are refused', () => {
 
 test('a group inside a group is refused, naming both, and a page or a folder passes', () => {
   refuses([{ label: 'A', items: [{ label: 'B', items: [] }] }], nested('A', 'B'));
+  refuses([{ label: 'A', items: [{ label: 'Wiring', slug: 'queue/wiring', items: [] }] }], nested('A', 'Wiring'));
   const menu = [{ label: 'A', items: [{ autogenerate: { directory: 'a' } }, { label: 'B', slug: 'b' }] }];
+  assert.equal(menuIn(menu), menu);
+});
+
+test("an entry written as a group is returned whatever else it carries: what it renders is menuOn's", () => {
+  const menu = [{ label: 'Reference', slug: 'glossary', items: [{ autogenerate: { directory: 'cli' } }] }];
   assert.equal(menuIn(menu), menu);
 });
 
@@ -72,6 +80,12 @@ test('a group Starlight renders inside a group is refused, naming both and the f
   stopsOn([rendered('A', [rendered('b', [rendered('c', [link('/a/b/c/x/', true)])])])], third('A', 'b', '/a/b/c/x/'));
 });
 
+test('a row Starlight renders as a link is refused, naming its label and where it leads, whatever page is rendered', () => {
+  stopsOn([rendered('Start here', [link('/', true)]), row('Reference', '/glossary/')], rowIsLink('Reference', '/glossary/'));
+  stopsOn([row('Reference', '/glossary/', true)], rowIsLink('Reference', '/glossary/'), 'glossary', 'src/content/docs/glossary.mdx');
+  stopsOn([row('Reference', '/glossary/')], rowIsLink('Reference', '/glossary/'), '404', 'src/content/docs/404.md');
+});
+
 test('a place the menu links twice is refused, naming both groups, whatever page is rendered', () => {
   stopsOn(
     [rendered('Data', [link('/redis/')]), rendered('Background work', [link('/x/', true), link('/redis/')])],
@@ -94,4 +108,7 @@ test("the first fault in the menu's order is the one named, ahead of the page li
   stopsOn([rendered('A', [link('/x/'), link('/x/'), rendered('g', [link('/a/g/y/')])])], third('A', 'g', '/a/g/y/'));
   stopsOn([rendered('A', [link('/x/')]), rendered('B', [link('/x/')])], linkedTwice('/x/', 'A', 'B'));
   stopsOn([rendered('A', [rendered('g', [link('/a/g/y/')])])], third('A', 'g', '/a/g/y/'));
+  stopsOn([rendered('A', [link('/x/'), link('/x/')]), row('B', '/y/')], linkedTwice('/x/', 'A', 'A'));
+  stopsOn([row('B', '/x/'), rendered('A', [link('/x/'), link('/x/')])], rowIsLink('B', '/x/'));
+  stopsOn([rendered('A', [link('/x/')]), row('B', '/x/')], rowIsLink('B', '/x/'));
 });

@@ -11,6 +11,7 @@ const underALine = (section, from, to) => `src/redirects/${section}.json: \`${fr
 const outsideItsSection = (section, from) => `src/redirects/${section}.json: \`${from}\` is not a route under \`/${section}/\` — a redirect is written in the table named for its old route's first segment, so two sections never meet in one file`;
 const notAnObject = (section) => `src/redirects/${section}.json: not an object of redirects, each \`"/old/route/": "/live/route/"\``;
 const misnamed = (name) => `src/redirects/${name}: a redirect table is named \`<section>.json\`, the first segment of the routes it moves, in lowercase ASCII letters, digits and \`-\``;
+const toARedirect = (section, from, to, next, other) => `src/redirects/${section}.json: \`${from}\` to \`${to}\` leads to a redirect, \`${to}\` to \`${next}\` in \`src/redirects/${other}.json\`: a redirect leads to a page, in one hop — write the route that page is served at now`;
 
 /** `use(dir)` over a temporary folder holding `files`, name to text, removed once `use` ends. */
 function overFolder(files, use) {
@@ -115,6 +116,19 @@ test("an entry outside its table's section is refused, the home included", () =>
   refuses({ index: { '/': '/a/' } }, outsideItsSection('index', '/'));
 });
 
+test('a redirect leading to a redirect is refused, naming both tables: itself, a loop across two tables, a chain', () => {
+  refuses({ queue: { '/queue/x/': '/queue/x/' } }, toARedirect('queue', '/queue/x/', '/queue/x/', '/queue/x/', 'queue'));
+  refuses(
+    { database: { '/database/b/': '/graphql/a/' }, graphql: { '/graphql/a/': '/database/b/' } },
+    toARedirect('database', '/database/b/', '/graphql/a/', '/database/b/', 'graphql'),
+  );
+  refuses({ a: { '/a/x/': '/b/' }, b: { '/b/': '/c/' } }, toARedirect('a', '/a/x/', '/b/', '/c/', 'b'));
+  refuses({ a: { '/a/': '/c/' }, b: { '/b/x/': '/a/' } }, toARedirect('b', '/b/x/', '/a/', '/c/', 'a'));
+  refuses({ a: { '/a/x/': '/a/y/', '/a/y/': '/b/' } }, toARedirect('a', '/a/x/', '/a/y/', '/b/', 'a'));
+  const queue = { '/queue/a/': '/queue/', '/queue/b/': '/queue/' };
+  assert.deepEqual(redirectsIn({ queue }), queue);
+});
+
 test('a table that is not an object is refused', () => {
   for (const table of [null, [], 'x', 5]) refuses({ a: table }, notAnObject('a'));
 });
@@ -124,4 +138,6 @@ test("the first entry at fault, in the sections' order then the table's, is the 
   refuses({ a: { '/a/': '/b/', '/b/': '/b/', '/a/C/': '/b/' } }, outsideItsSection('a', '/b/'));
   refuses({ a: { '/a/': '/main/' }, b: null }, underALine('a', '/a/', '/main/'));
   refuses({ a: { '/a/': '/b/' }, b: null, c: { '/C/': '/b/' } }, notAnObject('b'));
+  refuses({ a: { '/a/': '/b/' }, b: { '/b/': '/c/', '/B/': '/c/' } }, misshapen('b', '/B/', '/c/'));
+  refuses({ a: { '/a/x/': '/b/', '/a/y/': '/b/' }, b: { '/b/': '/c/' } }, toARedirect('a', '/a/x/', '/b/', '/c/', 'b'));
 });

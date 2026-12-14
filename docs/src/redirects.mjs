@@ -56,7 +56,8 @@ export function tablesIn(folder) {
  * the first entry at fault, per section then per entry: a table that is not an object; an entry that is not route to
  * route (`ROUTE`, each side `/like/this/`); one naming a route under a line's name on either side (`underLine`,
  * lines.mjs); a `from` that is not under `/<section>/`, so `/` in any table. The shape is read first, so `underLine`
- * is asked of a route alone.
+ * is asked of a route alone. Then, once every table is joined, since a destination may be a later table's route, it
+ * throws on the first entry whose `to` is a `from`: a redirect to itself, a chain or a loop.
  */
 export function redirectsIn(tables) {
   const joined = {};
@@ -82,6 +83,13 @@ export function redirectsIn(tables) {
         );
       }
       joined[from] = to;
+    }
+  }
+  for (const [from, to] of Object.entries(joined)) {
+    if (Object.hasOwn(joined, to)) {
+      throw new Error(
+        `${tableOf(from)}: \`${from}\` to \`${to}\` leads to a redirect, \`${to}\` to \`${joined[to]}\` in \`${tableOf(to)}\`: a redirect leads to a page, in one hop — write the route that page is served at now`,
+      );
     }
   }
   return joined;

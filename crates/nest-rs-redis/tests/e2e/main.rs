@@ -1510,6 +1510,12 @@ const QUEUE_PAGE: &str = "queue/delivery.mdx";
 /// standalone.
 const CONNECTION_PAGE: &str = "queue/topologies.mdx";
 
+/// The page prescribing the rate limiter's rule.
+const RATE_LIMITING_PAGE: &str = "rate-limiting/index.mdx";
+
+/// The page prescribing the scheduler's rule.
+const SCHEDULE_PAGE: &str = "schedule/once.mdx";
+
 /// What the suite's topology adds to every role's rule, as the connection's
 /// page prescribes it: nothing on one server or under Sentinel.
 fn topology_addition() -> String {

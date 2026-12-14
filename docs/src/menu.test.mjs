@@ -9,6 +9,7 @@ const notAGroup = (n) => `the menu's entry ${n} is not a group: every row of the
 const twice = (label) => `the menu holds two groups labelled \`${label}\`: a group is one row`;
 const nested = (label, inner) => `the menu's group \`${label}\` holds a group, \`${inner}\`: the menu is two levels, a group and its pages (docs/STYLE.md §H)`;
 const nestedAt = (label, n) => `the menu's group \`${label}\` holds a group, its item ${n}: the menu is two levels, a group and its pages (docs/STYLE.md §H)`;
+const beside = (label, key, n) => `the menu's group \`${label}\` holds an item carrying \`${key}\` beside \`slug\`, its item ${n}: an item naming a page carries \`slug\`, \`label\`, \`badge\`, \`attrs\` and \`translations\` alone, and Starlight drops any other key unsaid (docs/STYLE.md §H) — remove \`${key}\`, or write it in an item of its own`;
 const tooMany = (count) => `the menu holds ${count} groups, and at most 12: a page joins the group of what its reader does, never a group of its own (docs/STYLE.md §H)`;
 const link = (href, isCurrent = false) => ({ type: 'link', label: href, href, isCurrent, badge: undefined, attrs: {} });
 const rendered = (label, entries) => ({ type: 'group', label, entries, collapsed: false, badge: undefined });
@@ -70,6 +71,37 @@ test("a group inside a group that carries no label is named by its place among t
   refuses([{ label: 'A', items: ['a', { items: [] }] }], nestedAt('A', 2));
   refuses([{ label: 'A', items: ['a', 'b', { label: 5, autogenerate: { directory: 'b' } }] }], nestedAt('A', 3));
   refuses([{ label: 'A', items: ['a', { label: 'B', items: [] }] }], nested('A', 'B'));
+});
+
+test("a key beside an item's slug is refused, naming the key and the item's place, and a slug link's own keys pass", () => {
+  refuses([{ label: 'Background work', items: [{ slug: 'queue', autogenerate: { directory: 'redis-queue' } }] }], beside('Background work', 'autogenerate', 1));
+  refuses([{ label: 'A', items: ['a', { label: 'B', slug: 'b', link: '/b/' }] }], beside('A', 'link', 2));
+  refuses([{ label: 'A', items: [{ slug: 'a', lable: 'A', collapsed: true }] }], beside('A', 'lable', 1));
+  refuses([{ label: 'A', items: [{ collapsed: true, slug: 'a' }] }], beside('A', 'collapsed', 1));
+  refuses([{ label: 'A', items: [{ slug: 5, autogenerate: { directory: 'a' } }] }], beside('A', 'autogenerate', 1));
+  const menu = [
+    {
+      label: 'A',
+      items: [
+        'a',
+        { slug: 'b' },
+        { slug: 'c', label: 'C', badge: 'New', attrs: { class: 'c' }, translations: { fr: 'C' } },
+        { autogenerate: { directory: 'd', collapsed: true } },
+        { label: 'E', link: '/e/', badge: { text: 'x' } },
+      ],
+    },
+  ];
+  assert.equal(menuIn(menu), menu);
+});
+
+test("an item's faults are named in order, the group ahead of the key, the first item at fault ahead of a later one and of the count", () => {
+  refuses([{ label: 'A', items: [{ slug: 'a', autogenerate: { directory: 'a' } }, { label: 'B', items: [] }] }], beside('A', 'autogenerate', 1));
+  refuses([{ label: 'A', items: [{ label: 'B', items: [] }, { slug: 'a', autogenerate: { directory: 'a' } }] }], nested('A', 'B'));
+  refuses([{ label: 'A', items: [{ label: 'B', slug: 'b', autogenerate: { directory: 'b' } }] }], nested('A', 'B'));
+  refuses([{ label: 'A', items: [{ slug: 'queue/wiring', items: [] }] }], nestedAt('A', 1));
+  const menu = groups(13);
+  menu[1] = group('G2', [{ slug: 'a', autogenerate: { directory: 'a' } }]);
+  refuses(menu, beside('G2', 'autogenerate', 1));
 });
 
 test('a menu linking the page once is returned as Starlight computed it', () => {

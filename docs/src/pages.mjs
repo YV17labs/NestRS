@@ -43,7 +43,7 @@ export function pageIds(redirects) {
     }
     if (data.sidebar?.hidden === true) {
       throw new Error(
-        `docs page \`${entry}\` sets \`sidebar.hidden: true\`: every page stands in the menu, where \`menuIn\` (docs/src/menu.mjs) counts it listed (docs/STYLE.md §H) — remove the key`,
+        `docs page \`${entry}\` sets \`sidebar.hidden: true\`: every page stands in the menu, where \`menuOn\` (docs/src/menu.mjs) reads its link (docs/STYLE.md §H) — remove the key`,
       );
     }
     const id = entry.replace(/\.mdx?$/, '').replace(/\/index$/, '');

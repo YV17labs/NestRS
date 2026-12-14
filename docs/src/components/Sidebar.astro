@@ -17,9 +17,9 @@
  *
  * **Two levels, and the config is what keeps it that way.** The recursion below
  * renders whatever depth `astro.config.mjs` declares; that file declares a
- * group per section and pages under it, and `menuIn` (src/menu.mjs) refuses a
- * third level, written there or reaching it through a folder's sub-folder.
- * STYLE.md §H says why.
+ * group per section and pages under it; `menuIn` (src/menu.mjs) refuses a
+ * third level written there, and `menuOn` (same file, from src/routeData.ts)
+ * one a folder's sub-folder renders. STYLE.md §H says why.
  */
 import { Icon } from '@astrojs/starlight/components';
 import MobileMenuFooter from 'virtual:starlight/components/MobileMenuFooter';

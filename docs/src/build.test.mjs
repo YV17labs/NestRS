@@ -11,7 +11,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { attributeOf, elementsOf, wordsOf } from './base.mjs';
-import { menuIn } from './menu.mjs';
+import { menuIn, menuOn } from './menu.mjs';
 import { pageIds } from './pages.mjs';
 import { pagesIn } from './permalinks.mjs';
 import { redirectsIn } from './redirects.mjs';
@@ -64,11 +64,13 @@ function overCopy(pages, tables, use, sources = {}) {
 }
 
 /**
- * `astro build` over a copy holding `pages`, `HELD` unless given, `sources` giving a page's text; `page` is the built
- * `tutorial/old/index.html`, when written.
+ * `astro build` over a copy holding `pages`, `HELD` unless given, `sources` giving a page's text, and `config` rewriting
+ * the copy's astro.config.mjs; `page` is the built `tutorial/old/index.html`, when written.
  */
-function build(tables, sources = {}, pages = HELD) {
+function build(tables, sources = {}, pages = HELD, config = (text) => text) {
   return overCopy(pages, tables, () => {
+    const file = join(COPY, 'astro.config.mjs');
+    writeFileSync(file, config(readFileSync(file, 'utf8')));
     // One tree alone at `/`, whatever line the caller builds; and a build failed on purpose sends Astro's telemetry nothing.
     const env = { ...process.env, ASTRO_TELEMETRY_DISABLED: '1' };
     for (const name of ['DOCS_LINE', 'DOCS_LINES', 'DOCS_BUILT', 'ASTRO_BASE', 'ASTRO_SITE']) delete env[name];
@@ -82,6 +84,12 @@ function build(tables, sources = {}, pages = HELD) {
     const page = join(COPY, 'dist', 'tutorial', 'old', 'index.html');
     return { ...run, site: existsSync(join(COPY, 'dist')), page: existsSync(page) ? readFileSync(page, 'utf8') : undefined };
   }, sources);
+}
+
+/** `text` with its one `from` written `to`. */
+function rewritten(text, from, to) {
+  assert.equal(text.split(from).length, 2, `astro.config.mjs holds \`${from}\` once`);
+  return text.replace(from, to);
 }
 
 /** The sentence `refusal` throws, which its own test pins: the build is held to the function's words. */
@@ -206,6 +214,21 @@ test("a build holding a page in a folder below one the menu autogenerates is ref
   const page = 'queue/drivers/sqs.mdx';
   const menu = [{ label: 'Background work', items: [{ autogenerate: { directory: 'queue' } }] }];
   refuses(build({}, {}, [...HELD, page]), sentenceOf(() => menuIn(menu, [page])));
+});
+
+test("a build whose menu autogenerates a folder Starlight reads as another is refused, in menuOn's sentence", () => {
+  const pages = [...HELD.filter((page) => !page.startsWith('queue/')), 'queue/index.mdx'];
+  const run = build({}, {}, pages, (text) =>
+    rewritten(text, "{ autogenerate: { directory: 'queue' } }", "{ autogenerate: { directory: '//queue' } }"),
+  );
+  stops(run, sentenceOf(() => menuOn([], 'queue', 'src/content/docs/queue/index.mdx')));
+});
+
+test("a build whose menu names one page by two slugs is refused, in menuOn's sentence", () => {
+  const item = "{ label: 'Introduction', slug: 'index' },";
+  const run = build({}, {}, HELD, (text) => rewritten(text, item, `${item} { label: 'Home', slug: '' },`));
+  const root = { type: 'link', href: '/', isCurrent: false };
+  stops(run, sentenceOf(() => menuOn([{ type: 'group', label: 'Start here', entries: [root, root] }], '', 'x')));
 });
 
 test("a build holding a page that links the repository at a ref of its own is refused, in rehypeRepository's sentence", () => {

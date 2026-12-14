@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { menuIn } from './menu.mjs';
+import { menuIn, menuOn } from './menu.mjs';
 import { pageIds } from './pages.mjs';
 
 const group = (label, items = [{ autogenerate: { directory: label.toLowerCase() } }]) => ({ label, items });
@@ -16,6 +16,12 @@ const listedTwice = (page, first, second) => `the menu lists the page \`${page}\
 const byFolder = (directory, label) => `the folder \`${directory}/\` in \`${label}\``;
 const bySlug = (slug, label) => `the slug \`${slug}\` in \`${label}\``;
 const nowhere = (page, slug) => `the menu lists the page \`${page}\` nowhere: a page stands in the menu once, by its slug (\`${slug}\`) or in a folder a group autogenerates (docs/STYLE.md §H) — list it in the group of what its reader does`;
+const link = (href, isCurrent = false) => ({ type: 'link', label: href, href, isCurrent, badge: undefined, attrs: {} });
+const rendered = (label, entries) => ({ type: 'group', label, entries, collapsed: false, badge: undefined });
+const third = (label, inner, href) => `the menu's group \`${label}\` renders a group inside it, \`${inner}\`, holding \`${href}\`: the menu is two levels, a group and its pages (docs/STYLE.md §H) — a page in a folder below one the group autogenerates renders so: move it up into that folder, or into a folder of its own that a group autogenerates`;
+const linkedTwice = (href, first, second) => `the menu links \`${href}\` twice, in \`${first}\` and in \`${second}\`: a page stands in the menu once (docs/STYLE.md §H) — drop one of the two items of docs/astro.config.mjs listing it`;
+const linkedNowhere = (file) => `the menu links the page \`${file}\` nowhere: a page stands in the menu once, named by its slug or in a folder a group autogenerates (docs/STYLE.md §H) — list it in docs/astro.config.mjs, in the group of what its reader does`;
+const stopsOn = (sidebar, message, id = 'x', file = 'src/content/docs/x.mdx') => assert.throws(() => menuOn(sidebar, id, file), { name: 'Error', message });
 
 test('a menu of twelve groups is returned as it is written, an empty one too', () => {
   const menu = groups(12);
@@ -171,4 +177,45 @@ test('a slug names a page by the id pageIds gives it', () => {
     const menu = [group('A', [{ slug: ids({ entry, base: new URL('file:///nestrs-menu/'), data: {} }) }])];
     assert.equal(menuIn(menu, [entry]), menu, entry);
   }
+});
+
+test('a menu linking the page once is returned as Starlight computed it', () => {
+  const sidebar = [
+    rendered('Start here', [link('/', true), link('/why/')]),
+    rendered('Data', [link('/redis/'), link('/redis-queue/')]),
+    rendered('A', [link('/glossary/'), link('/glossary/#terms')]),
+  ];
+  assert.equal(menuOn(sidebar, '', 'src/content/docs/index.mdx'), sidebar);
+});
+
+test('a group Starlight renders inside a group is refused, naming both and the first page it holds', () => {
+  stopsOn(
+    [rendered('Background work', [link('/queue/', true), rendered('drivers', [link('/queue/drivers/sqs/'), link('/queue/drivers/kafka/')])])],
+    third('Background work', 'drivers', '/queue/drivers/sqs/'),
+  );
+  stopsOn([rendered('A', [rendered('b', [rendered('c', [link('/a/b/c/x/', true)])])])], third('A', 'b', '/a/b/c/x/'));
+});
+
+test('a place the menu links twice is refused, naming both groups, whatever page is rendered', () => {
+  stopsOn(
+    [rendered('Data', [link('/redis/')]), rendered('Background work', [link('/x/', true), link('/redis/')])],
+    linkedTwice('/redis/', 'Data', 'Background work'),
+  );
+  stopsOn([rendered('A', [link('/glossary/', true), link('/glossary')])], linkedTwice('/glossary', 'A', 'A'));
+  stopsOn([rendered('Start here', [link('/', true), link('/')])], linkedTwice('/', 'Start here', 'Start here'));
+});
+
+test('a page the menu links nowhere is refused by its file, but the error page', () => {
+  const menu = [rendered('Security', [link('/security/'), link('/security/add-login/')])];
+  stopsOn(menu, linkedNowhere('src/content/docs/security/sessions.mdx'), 'security/sessions', 'src/content/docs/security/sessions.mdx');
+  assert.equal(menuOn(menu, '404', 'src/content/docs/404.md'), menu);
+  assert.equal(menuOn([], '404', 'src/content/docs/404.md').length, 0);
+  stopsOn([], linkedNowhere('src/content/docs/index.mdx'), '', 'src/content/docs/index.mdx');
+});
+
+test("the first fault in the menu's order is the one named, ahead of the page linked nowhere", () => {
+  stopsOn([rendered('A', [link('/x/'), link('/x/')]), rendered('B', [rendered('g', [link('/b/g/y/')])])], linkedTwice('/x/', 'A', 'A'));
+  stopsOn([rendered('A', [link('/x/'), link('/x/'), rendered('g', [link('/a/g/y/')])])], third('A', 'g', '/a/g/y/'));
+  stopsOn([rendered('A', [link('/x/')]), rendered('B', [link('/x/')])], linkedTwice('/x/', 'A', 'B'));
+  stopsOn([rendered('A', [rendered('g', [link('/a/g/y/')])])], third('A', 'g', '/a/g/y/'));
 });

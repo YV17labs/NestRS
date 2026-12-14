@@ -1,6 +1,6 @@
 // The menu of nestrs.dev, twice read (docs/STYLE.md §H): as astro.config.mjs declares it (`menuIn`: at most twelve
-// groups, never a group written inside a group) and as Starlight computed it for a page (`menuOn`: two levels, each
-// page linked once). This file imports nothing and reads no file.
+// groups, never a group written inside a group) and as Starlight computed it for a page (`menuOn`: a group per row,
+// two levels, each page linked once). This file imports nothing and reads no file.
 
 /** The most groups the menu holds. */
 export const GROUPS_AT_MOST = 12;
@@ -48,16 +48,23 @@ const linksUnder = (entries) => entries.flatMap((entry) => (entry.type === 'grou
 
 /**
  * The `sidebar` as given: the route data Starlight computed for the page being rendered, whose id is `id` and entry's
- * file `file`, from a config `menuIn` returned, so each top-level entry is a group. Group by group in the menu's order,
- * it throws on a group rendered inside the group, then on the first of its links leading where an earlier link of the
- * menu leads, a trailing slash aside; then, after the walk, when no link is the page's (`isCurrent`, Starlight's own
+ * file `file`. Entry by entry in the menu's order, it throws on a top-level entry rendered as a link, whatever `menuIn`
+ * returned; then on a group rendered inside the group, then on the first of its links leading where an earlier link of
+ * the menu leads, a trailing slash aside; then, after the walk, when no link is the page's (`isCurrent`, Starlight's own
  * mark), but on the error page, `404`.
  */
 export function menuOn(sidebar, id, file) {
   // Each place a link leads: the label of the group linking it.
   const linked = new Map();
   let here = false;
-  for (const { label, entries } of sidebar) {
+  for (const { type, label, href, entries } of sidebar) {
+    // Starlight reads a config group carrying `slug` as a slug link and drops its `items`: `InternalSidebarLinkItemSchema`,
+    // the one option of its sidebar union that is not strict.
+    if (type !== 'group') {
+      throw new Error(
+        `the menu's entry \`${label}\` renders a link, \`${href}\`, not a group: every row of the menu is a group and its pages (docs/STYLE.md §H) — an entry of docs/astro.config.mjs carrying \`slug\` renders so, its \`items\` dropped: remove the \`slug\`, a group naming a page among its \`items\``,
+      );
+    }
     const inner = entries.find((entry) => entry.type === 'group');
     if (inner !== undefined) {
       throw new Error(

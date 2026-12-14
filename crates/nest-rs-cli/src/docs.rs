@@ -24,6 +24,7 @@ const UPGRADE_GUIDE_PREFIX: &str = "upgrading";
 /// build holds each side to a route's shape and each entry to its section's
 /// table, refuses a page at a redirected route and a redirect to a route
 /// nothing stands at. A chain that loops passes it, and names no page here.
+/// Every file of the folder is compiled in; [`section`] says which are tables.
 #[derive(rust_embed::RustEmbed)]
 #[folder = "docs-redirects/"]
 struct Redirects;
@@ -57,6 +58,15 @@ fn is_route_segment(segment: &str) -> bool {
         && segment
             .bytes()
             .all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit() || byte == b'-')
+}
+
+/// A redirect table's section: its file's name without `.json`. `None` for a
+/// file that is no table: the site reads one from a file of the folder itself
+/// named `<section>.json`, a route's segment, skips a name led by `.` and
+/// refuses the build on any other (`tablesIn`, `docs/src/redirects.mjs`).
+fn section(file: &str) -> Option<&str> {
+    file.strip_suffix(".json")
+        .filter(|section| is_route_segment(section))
 }
 
 /// Every page, sorted by slug.
@@ -95,16 +105,27 @@ pub(crate) fn redirects_of(name: &str, table: &[u8]) -> CliResult<BTreeMap<Strin
         .collect())
 }
 
-/// Every redirect this CLI was built with, its tables joined: the site files a
-/// route in the one table named for its first segment, so no two tables name
-/// one route.
+/// Every redirect this CLI was built with.
 fn redirects() -> CliResult<BTreeMap<String, String>> {
+    redirects_in(
+        Redirects::iter()
+            .filter_map(|file| Redirects::get(&file).map(|embedded| (file, embedded.data))),
+    )
+}
+
+/// The redirects `files` hold, each a file of the tables' folder and its
+/// bytes: the tables among them ([`section`]) joined, any other file left
+/// unread. The site files a route in the one table named for its first
+/// segment, so no two tables name one route.
+fn redirects_in<N: AsRef<str>, T: AsRef<[u8]>>(
+    files: impl IntoIterator<Item = (N, T)>,
+) -> CliResult<BTreeMap<String, String>> {
     let mut redirects = BTreeMap::new();
-    for (file, table) in Redirects::iter()
-        .filter(|file| file.ends_with(".json"))
-        .filter_map(|file| Redirects::get(&file).map(|embedded| (file, embedded.data)))
-    {
-        redirects.extend(redirects_of(&file, &table)?);
+    for (file, table) in files {
+        let file = file.as_ref();
+        if section(file).is_some() {
+            redirects.extend(redirects_of(file, table.as_ref())?);
+        }
     }
     Ok(redirects)
 }
@@ -458,6 +479,67 @@ mod tests {
         assert_eq!(
             redirects.get("graphql/dataloader").map(String::as_str),
             Some("database/dataloaders")
+        );
+    }
+
+    #[test]
+    fn a_table_is_a_file_of_the_folder_named_for_its_section() {
+        assert_eq!(section("queue.json"), Some("queue"));
+        assert_eq!(
+            section("coming-from-nestjs.json"),
+            Some("coming-from-nestjs")
+        );
+        assert_eq!(section("7.json"), Some("7"));
+        for file in [
+            ".queue.json",
+            "._throttler.json",
+            ".DS_Store",
+            ".json",
+            "queue",
+            "queue.JSON",
+            "queue.json.bak",
+            "Queue.json",
+            "a_b.json",
+            "a b.json",
+            "a.b.json",
+            "drivers/sqs.json",
+            ".parked/queue.json",
+            "queue.json/x",
+        ] {
+            assert_eq!(section(file), None, "{file}");
+        }
+    }
+
+    #[test]
+    fn only_the_tables_of_the_folder_are_read() {
+        let files: [(&str, &[u8]); 6] = [
+            (".queue.json", br#"{"/parked/": "/queue/"}"#),
+            ("._throttler.json", b"\x00\x05\x16\x07 not JSON"),
+            (
+                ".parked/queue.json",
+                br#"{"/parked/in/a/folder/": "/queue/"}"#,
+            ),
+            ("Queue.json", b"not JSON"),
+            ("queue.json", br#"{"/queue/wiring/": "/queue/"}"#),
+            ("throttler.json", br#"{"/throttler/": "/rate-limiting/"}"#),
+        ];
+
+        assert_eq!(
+            redirects_in(files).unwrap(),
+            table(&[("queue/wiring", "queue"), ("throttler", "rate-limiting")])
+        );
+    }
+
+    #[test]
+    fn a_table_that_does_not_parse_refuses_the_join_by_its_name() {
+        let error = redirects_in([("queue.json", b"{".as_slice())]).unwrap_err();
+        let chain = crate::error::chain(&error);
+
+        assert!(
+            chain.starts_with(
+                "the redirect table queue.json this CLI was built with does not parse: line 1, column "
+            ),
+            "{chain}"
         );
     }
 

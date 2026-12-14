@@ -300,11 +300,9 @@ export default defineConfig({
             { label: 'Why NestRS', slug: 'why' },
             { label: 'Why not axum?', slug: 'why-not-axum' },
             { label: 'Benchmarks', slug: 'benchmarks' },
-            { label: 'Coming from NestJS', slug: 'coming-from-nestjs' },
-            { label: 'What runs differently from NestJS', slug: 'coming-from-nestjs/what-runs-differently' },
-            { label: 'Telemetry from @nestjs/observe', slug: 'coming-from-nestjs/observe' },
+            { autogenerate: { directory: 'coming-from-nestjs' } },
             { label: 'Getting started', slug: 'getting-started' },
-            { label: 'The demo apps (Publish)', slug: 'publish' },
+            { autogenerate: { directory: 'publish' } },
             { label: 'Semver policy', slug: 'semver' },
             // Last in the group a returning reader opens first: the page a
             // project follows to the next major, beside the orientation it no
@@ -373,7 +371,7 @@ export default defineConfig({
           label: 'Reference',
           items: [
             { autogenerate: { directory: 'cli' } },
-            { label: 'Packages', slug: 'packages' },
+            { autogenerate: { directory: 'packages' } },
             { label: 'Decorator reference', slug: 'decorators' },
             { label: 'Glossary', slug: 'glossary' },
             { autogenerate: { directory: 'extending' } },

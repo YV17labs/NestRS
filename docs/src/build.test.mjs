@@ -1,8 +1,9 @@
 // What `astro build` does with a tree it must refuse. pages.test.mjs, redirects.test.mjs and menu.test.mjs pin each
 // refusal's sentence by calling the function; a call dropped from content.config.ts, astro.config.mjs or routeData.ts
 // leaves them green, so the tests here build a copy of this tree's shell (the config, public/ and src/, each page a
-// stub) holding pages and redirect tables of their own: a copy at no fault builds, and one at fault is refused in the
-// function's sentence before it writes a site. The first test holds the copy itself, and starts no Astro.
+// stub) holding pages and redirect tables of their own: a copy at no fault builds, and one at fault ends in the
+// function's sentence — before it writes a site where the function runs at config load (`refuses`), and with no claim on
+// what was written where it runs as a page renders (`stops`). The first test holds the copy itself, and starts no Astro.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
@@ -237,8 +238,7 @@ test("a build whose menu names one page by two slugs is refused, in menuOn's sen
   stops(run, sentenceOf(() => menuOn([{ type: 'group', label: 'Start here', entries: [root, root] }], '', 'x')));
 });
 
-// Starlight 0.43 reads a group carrying `slug` as a slug link, its `items` dropped (`InternalSidebarLinkItemSchema`, the one option of its
-// sidebar union that is not strict): the day it refuses that config itself, this test goes and `menuOn`'s refusal stays.
+// A canary of .claude/upstream/starlight.md: the day Starlight refuses this config itself, this test goes and `menuOn`'s refusal stays.
 test("a build whose menu writes a slug on a group is refused, in menuOn's sentence", () => {
   const run = build({}, {}, HELD, (text) => rewritten(text, "{ label: 'Tutorial', items:", "{ label: 'Tutorial', slug: 'tutorial', items:"));
   stops(run, sentenceOf(() => menuOn([{ type: 'link', label: 'Tutorial', href: '/tutorial/', isCurrent: false }], 'x', 'x')));
@@ -251,8 +251,8 @@ test("a build whose menu writes a folder beside an item's slug is refused, in me
   refuses(run, sentenceOf(() => menuIn(menu)));
 });
 
-// Starlight 0.43 reads an item carrying `slug` as that page's link and drops its `autogenerate` unsaid (the schema above): the config as
-// Starlight alone reads it, `menuIn` taken off. The day it refuses that config itself, this test goes.
+// A canary of .claude/upstream/starlight.md, on the config as Starlight alone reads it, `menuIn` taken off: the day Starlight refuses
+// it itself, this test goes.
 test("a build whose menu Starlight alone reads links the slug's page alone, where an item writes a folder beside its slug", () => {
   const pages = [...HELD.filter((page) => !page.startsWith('queue/')), 'queue/index.mdx', 'queue/writing-a-driver.mdx'];
   const item = "{ slug: 'queue', autogenerate: { directory: 'queue' } }";

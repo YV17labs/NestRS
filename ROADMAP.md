@@ -216,7 +216,7 @@ Effort is in engineering hours, review and gates included. It is a guess calibra
 | 10 | Durable workflows | `nest-rs-workflows` | 100–180 h | item 2 helps | Proposed |
 | 11 | An ORM of our own | `nest-rs-orm`, `nest-rs-orm-macros`; `nest-rs-database` gains the connection and the engines | 250–400 h | — | Accepted |
 | 12 | A second engine: MySQL and MariaDB | `nest-rs-database` | 80–130 h | item 11 | Accepted |
-| 14 | Docs: one page per capability, an example per idea | `docs/` | 80–140 h | — | Accepted |
+| 14 | Docs: one page per capability, an example per idea | `docs/` | 80–140 h | — | In progress, `docs/docs-style-is-an-example-per-idea` |
 | 15 | The benchmark races Laravel Rust | `bench/` | 15–25 h | — | Proposed |
 | 16 | Notifications | `nest-rs-notifications` | 40–70 h | item 4; item 11 for its in-app channel | Proposed |
 | 17 | Cache | `nest-rs-cache`, plus a Valkey binding | 30–50 h | — | Proposed |

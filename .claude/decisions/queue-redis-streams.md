@@ -308,7 +308,7 @@ alone, never for a server the queue shares. The rate limiter's windows (`PEXPIRE
 claims (`SET … NX PX`) each carry an expiry, so under `volatile-*` at
 `maxmemory` an evicted denying window lets its client through and an evicted
 claim fires its occurrence twice. A server holding either runs `noeviction`: the
-connection's page says so once (`/queue/topologies/#eviction`), and each
+connection's page says so once (`/redis/#eviction`), and each
 binding's page repeats its own line. The boot does not check it — `CONFIG GET`
 is outside every rule the pages prescribe — so the policy is the deployment's.
 

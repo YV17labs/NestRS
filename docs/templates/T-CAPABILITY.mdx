@@ -1,0 +1,124 @@
+---
+title: The capability's name
+description: "One sentence: what this capability gives the reader (≤160 chars, quoted if it contains # or :)."
+sidebar:
+  order: 1
+---
+
+import { Aside } from '@astrojs/starlight/components';
+
+One to three sentences: what the capability does, in the reader's words, ending on
+what the first snippet shows:
+
+```rust title="crates/features/src/<module>/<role>.rs"
+// The first working snippet: about 15 lines, no Aside above it, compiles as pasted.
+```
+
+One to three sentences on what the framework did that the snippet never asked
+for.
+
+## Install
+
+```bash
+cargo add nest-rs --features <capability>
+```
+
+One sentence on what the feature pulls in, when it is more than its name.
+
+## Wire it in
+
+The import that activates it, in the app that runs it:
+
+```rust title="apps/<app>/src/module.rs"
+// The module importing it.
+```
+
+One to three sentences on what the import attaches.
+
+## Run it
+
+```bash
+nestrs run dev <app>
+```
+
+```text frame="terminal"
+ INFO … the line that proves it runs …
+```
+
+## A family of tasks
+
+### Doing the first task
+
+One to three sentences, ending on a colon:
+
+```rust title="crates/features/src/<module>/<role>.rs"
+// The task, shown once.
+```
+
+One to three sentences on the consequence: what it guarantees, what it refuses.
+
+### Doing the second task
+
+One to three sentences, ending on a colon:
+
+```rust title="crates/features/src/<module>/<role>.rs"
+// The task, shown once.
+```
+
+One to three sentences on the consequence.
+
+## Another family of tasks
+
+### Doing the third task
+
+One to three sentences, ending on a colon:
+
+```rust title="crates/features/src/<module>/<role>.rs"
+// The task, shown once.
+```
+
+One to three sentences on the consequence.
+
+### Doing the fourth task
+
+One to three sentences, ending on a colon:
+
+```rust title="crates/features/src/<module>/<role>.rs"
+// The task, shown once.
+```
+
+One to three sentences on the consequence.
+
+## Testing
+
+### Doing the task in a test
+
+One to three sentences, ending on a colon:
+
+```rust title="apps/<app>/tests/e2e/<module>.rs"
+// The test that proves it.
+```
+
+One to three sentences on what the harness did.
+
+## Configuration
+
+A bare import reads these; `<Capability>Module::for_root(cfg)` pins a base they
+overlay. Bounds are on the [environment reference](/configuration/env-reference/):
+
+| Variable | Default | What it sets |
+|---|---|---|
+| `<PREFIX>_<CAPABILITY>__<KEY>` | `…` | one line |
+
+## Limits
+
+- **What it will not do.** Why, and what to reach for instead.
+
+## What fails if you get it wrong
+
+- The common mistake, and the error the compiler or the boot answers with.
+
+## Going further
+
+- [The next page a reader opens](/section/page/)
+- [One related capability](/other/)

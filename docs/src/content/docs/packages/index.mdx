@@ -106,7 +106,7 @@ event as around a request. See [Interceptors](/fundamentals/interceptors/) and
 | Crate | Cargo feature | What it is | Docs |
 |---|---|---|---|
 | [`nest-rs-queue`](https://github.com/YV17labs/NestRS/tree/HEAD/crates/nest-rs-queue) | `queue` | Backend-agnostic job contract, `#[process]` registry and the `QueueWorker` that runs it | [Queue](/queue/) |
-| [`nest-rs-redis`](https://github.com/YV17labs/NestRS/tree/HEAD/crates/nest-rs-redis) | `redis`, `redis-queue`, `redis-throttler`, `redis-schedule` | The Redis connection (`redis`), one per instance, and a feature per binding over it — the queue on Redis Streams, the rate-limit store, the schedule's occurrence lock | [Queue wiring](/queue/wiring/) |
+| [`nest-rs-redis`](https://github.com/YV17labs/NestRS/tree/HEAD/crates/nest-rs-redis) | `redis`, `redis-queue`, `redis-throttler`, `redis-schedule` | The Redis connection (`redis`), one per instance, and a feature per binding over it — the queue on Redis Streams, the rate-limit store, the schedule's occurrence lock | [Queue](/queue/#wire-it-in) |
 | [`nest-rs-schedule`](https://github.com/YV17labs/NestRS/tree/HEAD/crates/nest-rs-schedule) | `schedule` | Cron-style scheduled jobs — `#[scheduled]` + `ScheduleModule` | [Schedule](/schedule/) |
 | [`nest-rs-events`](https://github.com/YV17labs/NestRS/tree/HEAD/crates/nest-rs-events) | `events` | Typed in-process event bus — `#[listeners]` / `#[on_event]` | [Events](/events/) |
 
@@ -127,7 +127,7 @@ event as around a request. See [Interceptors](/fundamentals/interceptors/) and
 | Crate | Cargo feature | What it is | Docs |
 |---|---|---|---|
 | [`nest-rs-cli`](https://github.com/YV17labs/NestRS/tree/HEAD/crates/nest-rs-cli) | *(binary: `nestrs`)* | Scaffold workspaces, generate features, project health checks | [CLI](/cli/) |
-| [`nest-rs-testing`](https://github.com/YV17labs/NestRS/tree/HEAD/crates/nest-rs-testing) | `testing` | In-process harness — boot the real DI graph headless (`HeadlessApp`), drive HTTP/GraphQL/MCP without a socket beside `http` (`TestApp`), issue TLS test certificates (`TestAuthority`); beside `queue` it carries `queue_kit!`, the behaviour a queue driver runs against its backend | [Testing](/testing/) · [Binding a queue driver](/queue/binding-a-driver/#test-it) |
+| [`nest-rs-testing`](https://github.com/YV17labs/NestRS/tree/HEAD/crates/nest-rs-testing) | `testing` | In-process harness — boot the real DI graph headless (`HeadlessApp`), drive HTTP/GraphQL/MCP without a socket beside `http` (`TestApp`), issue TLS test certificates (`TestAuthority`); beside `queue` it carries `queue_kit!`, the behaviour a queue driver runs against its backend | [Testing](/testing/) · [Writing a queue driver](/queue/writing-a-driver/#testing) |
 
 ## Typical binary profiles
 

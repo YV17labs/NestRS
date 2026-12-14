@@ -10,7 +10,7 @@ import { Aside } from '@astrojs/starlight/components';
 One opening paragraph: what you'll have working by the end. Three sentences at most. State the
 framework's term for the concept here — not in the title.
 
-```rust title="src/feature/handler.rs"
+```rust title="crates/features/src/<module>/<role>.rs"
 // First working snippet: ≤ ~15 lines, no Aside above it, compiles as pasted (imports included).
 ```
 
@@ -24,13 +24,18 @@ code, never in ours.
 
 The module import that activates it. One snippet.
 
-## The 80% case
+## A family of tasks
 
-The common shape, shown once, working.
+### Doing one task
 
-### Advanced
+One to three sentences, ending on a colon:
 
-Gated material a newcomer can skip. Escape hatches live here, after the happy path.
+```rust title="crates/features/src/<module>/<role>.rs"
+// The task, shown once.
+```
+
+One to three sentences on the consequence. A `## Testing` section follows the
+page's own sections when the concept has its own way to be tested.
 
 ## Limits
 

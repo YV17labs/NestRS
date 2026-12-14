@@ -1,0 +1,67 @@
+---
+title: Writing a <port> driver
+description: "One sentence: what a driver plugs into the port, and what proves it keeps the contract."
+sidebar:
+  order: 2
+---
+
+One to three sentences: what plugs into which port, and what the port keeps
+for itself, ending on the trait the driver implements:
+
+```rust title="crates/nestrs-<storage>/src/<role>.rs"
+// The trait skeleton: each call the port makes, bodies left `todo!()`.
+```
+
+## Install
+
+```bash
+cargo add nest-rs --no-default-features --features <port>
+cargo add nest-rs --dev --no-default-features --features <port>,testing
+```
+
+## The contract
+
+### Answering the first call
+
+One to three sentences, ending on a colon:
+
+```rust title="from the reference driver, abridged"
+// The call, as a driver the framework ships answers it.
+```
+
+One to three sentences on what the port owes the call and what it owes back.
+
+### Answering the second call
+
+One to three sentences, ending on a colon:
+
+```rust title="from the reference driver, abridged"
+// The call.
+```
+
+One to three sentences on the consequence.
+
+## The binding
+
+The module an app imports in place of the shipped driver's:
+
+```rust title="from the reference driver's binding, abridged"
+// The declaration that binds it to the port.
+```
+
+## Testing
+
+The port's kit holds every driver to the contract:
+
+```rust title="crates/nestrs-<storage>/tests/integration/kit.rs"
+// impl the kit's backend trait, then <subject>_kit!(…);
+```
+
+## What fails if you get it wrong
+
+- **The contract clause broken**: the kit's case that fails, or the boot's refusal.
+
+## Going further
+
+- [The shipped driver](/section/page/)
+- [Extending NestRS](/extending/)

@@ -1,88 +1,15 @@
 ---
 title: Queue
-description: Redis-backed durable job queues — handlers declared as methods on any provider, activated by importing one module.
+description: "Durable background jobs: a #[process] method on any provider, a typed queue both sides import, retries, and delivery at least once."
 sidebar:
   order: 1
 ---
 
 import { Aside } from '@astrojs/starlight/components';
 
-Background work shares the rest of the framework's shape. A queue
-handler is a method on any `#[injectable]` provider, tagged
-`#[process(queue = <Name>Queue, retries)]` inside a
-`#[processor]` impl block. The decorator brings `QueueModule` to the queue
-adapter listing it, which attaches the port's worker at boot; the worker
-discovers the reachable methods and runs each with permits of its own. A producer-only
-app imports no queue adapter and only pushes — same crate, same types, no
-worker.
-
-A queue is named by a **type**, not a string. `#[queue(name = "...", job =
-<Payload>)]` on a unit struct at the feature port declares the wire name
-and the payload in one artifact both sides import, so a typo or a
-mismatched payload is a compile error rather than a job that silently
-never drains.
-
-Read this section, then start from the working reference: the
-[`worker`](/publish/) app in Publish — audio transcoding jobs, with the
-`api` app as the producer.
-
-The contract — `Queue`, the `Jobs` handle a feature pushes through and the
-`JobProducer` a backend implements, `PushOptions`, the `#[processor]`
-macro, what one attempt at a job is, and the `QueueWorker` that runs them —
-ships in **`nest-rs-queue`**. The first-class storage, **Redis**, ships in
-**`nest-rs-redis`**, written on Redis Streams: `RedisQueueModule` binds its
-`RedisQueueProducer` and the consumer the worker runs jobs through. Both are
-compilation units, not lines you write: the `redis-queue` feature below pulls
-them together, and an app's manifest names neither.
-
-## Install
-
-```bash
-cargo add nest-rs --features redis-queue
-```
-
-One line in the feature crate's manifest: `redis-queue` implies `queue` and
-`redis` — the Redis connection and the queue's binding over it, the macros, the
-job timeout and the pipe fold `#[process]` expands to, together. `redis`
-alone is the connection, and compiles no queue.
-
-A job payload declares `serde` itself; `anyhow` and `tracing` come through
-`nest_rs::core::anyhow` and `nest_rs::core::tracing`.
-`nestrs g queue <feature>` writes the stanza for you.
-
-## The queue's identity
-
-One declaration, at the feature **port** — beside the payload, not inside
-the `queue/` adapter. The producer is usually the port's own service, so
-this is the artifact both sides reach for:
-
-```rust title="crates/features/src/audio/command.rs (from the demo)"
-use nest_rs::queue::{Queue, queue};
-use serde::{Deserialize, Serialize};
-use uuid::Uuid;
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct TranscodeCommand {
-    pub file: Uuid,
-}
-
-#[queue(name = "audio", job = TranscodeCommand)]
-pub struct AudioQueue;
-
-pub const AUDIO_QUEUE: &str = <AudioQueue as Queue>::NAME;
-```
-
-Re-export both from the feature's `mod.rs`: a producer pushes through the
-marker, so one it cannot reach is a queue it cannot push onto.
-
-The name is 1 to 128 of `A-Z a-z 0-9 _ . -`, checked when the macro expands:
-`:` separates the levels of a key, and whitespace would reach a log field.
-
-## A first queue handler
-
-A regular `#[injectable]` service with one decorated method. The
-`#[processor]` attribute marks the impl block; `#[process]` marks the
-method as a queue consumer.
+A queue handler is a method on any `#[injectable]` provider, tagged `#[process]`
+inside a [`#[processor]`](/decorators/) block. An app importing its module runs
+it as a worker:
 
 ```rust title="crates/features/src/audio/queue/processor.rs (from the demo, abridged)"
 use std::sync::Arc;
@@ -109,84 +36,26 @@ impl AudioProcessor {
 }
 ```
 
-The processor is thin: it owns no business logic of its own — it hands
-`job.file` to `AudioService::transcode` and propagates the result. The
-same `AudioService` is what an HTTP producer calls to enqueue, so a
-single audited choke point describes everything the feature can do.
-Adapters carry transport mechanics; the service carries intent.
+The framework decodes the job, runs the attempt in one transaction under the
+trace that pushed it, retries a failure three times on a backoff, and runs four
+attempts at once on each replica. The processor holds no logic of its own: it
+hands the job to the service an HTTP route enqueues through.
 
-- **`#[injectable]`** makes `AudioProcessor` a regular DI provider.
-- **`#[processor]`** on the impl block orchestrates the per-method
-  `#[process]` attributes and submits one queue consumer per decorated
-  method.
-- **`#[process(queue, retries, concurrency)]`** binds the method to a
-  `Queue` **type**, gives it a retry budget, and lets `concurrency`
-  attempts run side by side on each replica — see
-  [How many at once](#how-many-at-once-and-how-fast). The job type is read from the
-  one parameter that is neither an `Attempt` nor a `Checkpoint<_>`, and the macro asserts it is
-  `AudioQueue::Job` — a handler consuming the wrong payload is a compile
-  error naming both types. A queue is drained by one method: a second
-  `#[process]` on the same queue fails the boot naming both.
+## Install
 
-A job is held to the `validator` rules of every value it carries once it
-decodes ([validation](/fundamentals/pipes/#validation-at-the-edge)), and the job argument may bind a [pipe](/fundamentals/pipes/): `Piped<P>`
-exposes the pipe's input as the wire payload, runs the pipe after
-deserialization, and hands the handler the transformed value. Either
-rejection is a job error that dead-letters at once — the same payload would
-fail every attempt.
-
-Beside the job, a method may take what the port hands one attempt, recognised
-by its type, once each and in any order: an `Attempt` — the job's id, the one
-its push's receipt returned and the same on every attempt, and the attempt's
-number from 1 — and a `Checkpoint<S>`, the job's saved progress
-([Retries and failure](/queue/retries-and-failure/)).
-
-```rust title="crates/features/src/notifications/queue/processor.rs"
-use nest_rs::queue::Attempt;
-
-#[process(queue = NotifyQueue, retries = 3)]
-async fn notify(&self, job: NotifyCommand, attempt: Attempt) -> Result<()> {
-    self.svc.send(&job, &attempt.job_id().to_string()).await
-}
+```bash
+cargo add nest-rs --features redis-queue
 ```
 
-## How many at once, and how fast
-
-A `#[process]` method runs **one attempt at a time** per worker replica unless
-it declares more — `concurrency = 4` lets four run side by side in each
-replica — and throughput beyond that comes from running more replicas. A
-`throttle(limit = 120, window = "1m")` caps how many attempts **start** per
-window across every replica together, which is the key for a provider's rate
-limit. Both, the pool they draw on, and scaling replicas on queue depth, are on
-[Concurrency and scaling](/queue/scaling/).
-
-<Aside type="caution">
-**Delivery is at least once, so a handler is idempotent.** Two replicas never
-receive the same job from the queue: each delivery holds a lease on its job,
-renewed while the attempt runs, and every write it makes is fenced on that
-lease. A job runs again only once a lease lapses — its replica crashed, froze,
-or was cut off from Redis for longer than the lease — so a handler whose effects
-leave the process keys them on `attempt.job_id()`, the one name its job keeps
-across every attempt and redelivery. See
-[Leases and redelivery](/queue/leases/#at-least-once-and-the-fence).
-</Aside>
+`redis-queue` implies `queue`, the port, and `redis`, the
+[Valkey connection](/redis/). A job payload declares `serde` itself, and
+`nestrs g queue <feature>` writes the stanza for you.
 
 ## Wire it in
 
-Two modules, two roles:
+### The worker app
 
-- **`RedisQueueModule`** — binds the queue port over the Redis connection: the
-  `Jobs` handle a feature injects as `Arc<Jobs>`, and the consumer the worker
-  runs jobs through. Every app that enqueues or runs jobs imports it, and it
-  imports the `RedisModule` opening that connection (`<PREFIX>_REDIS__URL`),
-  which a root names only to pin it; a
-  [second Valkey](/queue/topologies/#a-second-valkey) is a named instance.
-- **`QueueModule`** — from `nest_rs::queue`, attaches the port's
-  `QueueWorker` transport. At boot it discovers the reachable `#[process]`
-  methods, runs each over the bound consumer, and drains them with the app.
-  Each `#[processor]` host brings it bare, so the app importing a queue adapter
-  runs its jobs and a producer-only app, which imports none, runs no worker;
-  `QueueModule::for_root(cfg)` at the root only pins the drain window.
+The worker imports the backend's binding and each feature's queue adapter:
 
 ```rust title="apps/worker/src/module.rs (from the demo, abridged)"
 use nest_rs::core::module;
@@ -195,7 +64,7 @@ use nest_rs::redis::{RedisQueueModule, RedisScheduleModule};
 // …
 
 use features::audio::AudioQueueModule;
-// …
+use features::notifications::{NotificationsQueueModule, NotificationsScheduleModule};
 
 #[module(
     imports = [
@@ -203,20 +72,56 @@ use features::audio::AudioQueueModule;
         RedisQueueModule,
         // …
         AudioQueueModule,
+        NotificationsQueueModule,
         // …
     ],
 )]
 pub struct WorkerModule;
 ```
 
-The demo's worker also opens the database — its notifications job writes a
-row — runs the notifications purge on a schedule, and serves health probes on
-HTTP. `AudioQueueModule` imports the
-`AudioModule` port and its processor brings `QueueModule`, so the app lists only
-the adapter and the backend binding it chooses — registration is idempotent.
+[`RedisQueueModule`](https://docs.rs/nest-rs-redis/latest/nest_rs_redis/struct.RedisQueueModule.html)
+binds the port's `Jobs` and its consumer over the connection `RedisModule` opens
+from `<PREFIX>_REDIS__URL`. `AudioQueueModule` brings the `AudioModule` port, and
+its `#[processor]` host brings
+[`QueueModule`](https://docs.rs/nest-rs-queue/latest/nest_rs_queue/struct.QueueModule.html),
+which attaches the `QueueWorker` transport once, however many hosts bring it.
 
-`main` is the universal skeleton every app shares
-([Fundamentals](/fundamentals/)), booting `WorkerModule`.
+### A producer-only app
+
+An app that only pushes imports the binding and no queue adapter:
+
+```rust title="apps/api/src/module.rs (from the demo, abridged)"
+use nest_rs::core::{GlobalInterceptors, module};
+// …
+use nest_rs::redis::{RedisQueueModule, RedisScheduleModule};
+use nest_rs::seaorm::SeaOrmDatabaseModule;
+// …
+use features::audio::{AudioHttpModule, AudioScheduleModule};
+// …
+
+#[module(
+    imports = [
+        SeaOrmDatabaseModule,
+        RedisQueueModule,
+        // …
+        RedisScheduleModule,
+        // …
+        AudioHttpModule,
+        AudioScheduleModule,
+    ],
+    // …
+)]
+pub struct ApiModule;
+```
+
+It injects `Arc<Jobs>` and runs no worker: nothing it imports brings
+`QueueModule`. Leave `RedisQueueModule` out and the boot refuses `AudioService`,
+naming the binding to import.
+
+`AudioProcessor` is linked into this binary too, through the shared `features`
+crate, and stays inert. Every transport keeps only the providers reachable from
+the app's root ([module-gating](/fundamentals/modules/)), and says each one it
+skips once at boot: at `debug` for a shared crate's, at `warn` for the app's own.
 
 ## Run it
 
@@ -231,64 +136,952 @@ DEBUG features::audio: transcoded file=01a015a9-2520-7f30-8c45-9e1a7b3d5f62 deri
  INFO nest_rs::operation: queue.job queue=audio host="AudioProcessor" method="transcode" job_id=01a0deaa-cf87-732d-9226-abd166aa514c backend_id="1790442131336-0" attempt=1 outcome="ok" duration_ms=32.129 trace_id=01a0deaacf87732d9226abd2af0d5896 span_id=0da7f0208abbae0b
 ```
 
-The last two lines share the job's `trace_id`, and it is the producer's; the
-`job_id` is the one the push returned — see
-[Observability](/queue/observability/) for the full field set.
+The last two lines share the producer's `trace_id`, and `job_id` is the id the
+push returned. A producer-only app logs neither the `transport attached` line
+nor a `mounted` line on `nest_rs::queue`.
 
-## In this section
+## Declaring a queue
 
-### Basics
+A queue is a type. `#[queue(name, job)]` on a unit struct at the feature's port
+pairs the wire name with the payload, and producer and worker both import it:
 
-- [Processors](/queue/processors/) — several queues on one provider, the
-  layers around an attempt, and its one transaction.
-- [Producing jobs](/queue/producing-jobs/) — typing payloads, the publisher
-  handle, and the rule that keeps a push behind a service.
-- [Wiring](/queue/wiring/) — `RedisModule`, `RedisQueueModule` and
-  `QueueModule`, and module-gating across a shared features crate.
+```rust title="crates/features/src/audio/command.rs (from the demo)"
+use nest_rs::queue::{Queue, queue};
+use serde::{Deserialize, Serialize};
+use uuid::Uuid;
 
-### All options
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct TranscodeCommand {
+    pub file: Uuid,
+}
 
-- [Delays, unique keys and cancels](/queue/push-options/) — what a push may
-  declare besides its payload, and a waiting job taken back.
-- [The outbox](/queue/outbox/) — a push inside a transaction, filed once it
-  commits.
-- [Valkey topologies](/queue/topologies/) — one server, Sentinel or Cluster,
-  the URL of each, a failover under a running queue, and the ACL each adds.
-- [Retries and failure](/queue/retries-and-failure/) — what an `Err` means,
-  the retry budget and its backoff, panics, dead-lettering.
-- [Long-running jobs](/queue/long-running-jobs/) — an attempt's timeout, and
-  a checkpoint to resume from.
-- [Wire format](/queue/wire-format/) — a job another release sealed, across
-  a rolling deploy.
-- [Concurrency and scaling](/queue/scaling/) — `concurrency`, `throttle`, the
-  database pool, and replicas on queue depth with KEDA.
-- [Delivery on Redis](/queue/delivery/) — where a queue's keys live, the ACL
-  each role takes, what each capability keeps, and the dead letters.
-- [Leases and redelivery](/queue/leases/) — the lease and the fence, a crash,
-  a slow Redis and a shutdown.
-- [Writing a queue driver](/queue/writing-a-driver/) — the contract a
-  non-Redis backend implements.
-- [Binding a queue driver](/queue/binding-a-driver/) — the module an app
-  imports, its budget, its failures, its TLS and the behaviour kit.
-- [Observability](/queue/observability/) — the span, its fields, and the
-  lines a worker emits per job.
-- [Upgrading queues from 6.x](/queue/upgrading/) — draining 6.x jobs before
-  7.0 takes over, and the calls a producer changes.
+#[queue(name = "audio", job = TranscodeCommand)]
+pub struct AudioQueue;
 
-## Reference
+pub const AUDIO_QUEUE: &str = <AudioQueue as Queue>::NAME;
+```
 
-- `crates/nest-rs-queue/` — the contract: `#[queue]`, `#[processor]`,
-  `#[process]`, `Queue`, `Jobs`, `JobProducer`, `PushOptions`, `PushReceipt`,
-  `Checkpoint`, `Capability`, and `QueueModule` with its `QueueWorker`.
-- `crates/nest-rs-redis/` — the Redis storage: `RedisModule` and its
-  `RedisConnection`, `RedisQueueModule` with its `RedisQueueProducer` and the
-  consumer it binds.
+A renamed queue or a changed payload fails the build on the side that did not
+follow. The name is 1 to 128 of `A-Z a-z 0-9 _ . -`, checked when the macro
+expands. Re-export the marker from the feature's `mod.rs`: a producer that
+cannot reach it cannot push.
+
+A payload derives `serde`, never `#[input]`, whose `deny_unknown_fields` would
+make an older worker refuse every job of a producer one deploy ahead. A decode
+failure dead-letters at once, so a payload accepts a field it does not know
+yet. An imperative payload handled once is a `Command`; a past-tense fact with
+many consumers is an `Event`.
+
+### Naming a queue another deployment drains
+
+A queue whose worker runs in another binary takes a marker of its own on this
+side, naming that queue and the payload both sides agree on:
+
+```rust title="crates/features/src/notifications/command.rs"
+#[queue(name = "digests", job = DigestCommand)]
+pub struct DigestQueue;
+```
+
+The push is then as typed as any other. Keep the payload in a crate both
+binaries link, so the producer writes the type its consumer reads.
+
+## Processing jobs
+
+`#[process]` names the queue by its type, and the macro asserts the job
+parameter is that queue's `Job`. A queue is drained by one method: a second
+`#[process]` on it fails the boot, naming both.
+
+| Key | Default | What it sets |
+|---|---|---|
+| `queue = <Queue>` | required | the queue the method drains |
+| `retries = N` | `0` | how many failed attempts run again, so `N + 1` in all ([retries](#retries-and-failure)) |
+| `concurrency = N` | `1` | attempts running at once, per method and per replica |
+| `throttle(limit = N, window = "…")` | none | attempts starting per window, every replica together |
+| `timeout = "…"` | `"10m"` | how long one attempt's body runs, up to `"24h"` |
+| `transactional = false` | `true` | whether an attempt runs in one transaction or on the pool |
+
+### Serving several queues from one provider
+
+One provider declares its dependencies once, and each method drains its own
+queue:
+
+```rust title="crates/features/src/audio/queue/processor.rs"
+#[processor]
+impl AudioProcessor {
+    #[process(queue = AudioQueue, retries = 3)]
+    async fn transcode(&self, job: TranscodeCommand) -> Result<()> {
+        self.audio_svc.transcode(job.file).await?;
+        Ok(())
+    }
+
+    #[process(queue = AudioPreviewQueue, retries = 1)]
+    async fn preview(&self, job: PreviewCommand) -> Result<()> {
+        self.media_svc.preview(&job.file).await
+    }
+}
+```
+
+Both methods share one instance and its services, and each still delegates.
+Keep every handler of a provider in one `#[processor]` block: the layers a
+block binds cover its methods alone.
+
+### Reading the attempt
+
+Beside the job, a method may take what the port hands one attempt, by its type,
+once each and in any order:
+
+```rust title="crates/features/src/notifications/queue/processor.rs"
+use nest_rs::queue::Attempt;
+
+#[process(queue = NotifyQueue, retries = 3)]
+async fn notify(&self, job: NotifyCommand, attempt: Attempt) -> Result<()> {
+    self.svc.send(&job, &attempt.job_id().to_string()).await
+}
+```
+
+[`Attempt`](https://docs.rs/nest-rs-queue/latest/nest_rs_queue/struct.Attempt.html)
+carries the job's id, the same on every attempt, and the attempt's `number()`
+from 1. The other is a `Checkpoint<S>` ([resuming](#resuming-from-a-checkpoint)).
+
+### Validating the payload
+
+A job is held to the `validator` rules of every value it carries once it
+decodes. Its argument may also bind a [pipe](/fundamentals/pipes/), whose input
+is the wire payload, a `String` here:
+
+```rust title="crates/features/src/notifications/queue/processor.rs"
+use nest_rs::pipes::{Piped, Trim};
+
+#[process(queue = AnnounceQueue, retries = 3)]
+async fn announce(&self, message: Piped<Trim>) -> Result<()> {
+    self.svc.announce(message.into_inner()).await
+}
+```
+
+A rule broken or a pipe's rejection dead-letters the job at once: the same
+payload would fail every attempt.
+
+### Binding layers around an attempt
+
+An attempt runs through the app's interceptors and exception filters, then the
+block's and the method's:
+
+```rust title="crates/features/src/audio/queue/processor.rs"
+#[processor]
+#[use_interceptors(TranscodeMetrics)]
+impl AudioProcessor {
+    #[process(queue = AudioQueue, retries = 3)]
+    #[use_exception_filters(UnsupportedFormatFilter)]
+    async fn transcode(&self, job: TranscodeCommand) -> Result<()> {
+        self.svc.transcode(job.file).await?;
+        Ok(())
+    }
+}
+```
+
+A layer reads the attempt through `cx.switch_to::<QueueView>()`: `attempt()`,
+`processor()` and `backend_id()`. One returning `Ok(job.acknowledge())` settles
+the job done without running it, the inbox pattern. A job has no caller, so
+`#[use_guards]` beside `#[process]` is a compile error: guard where the work is
+produced.
+
+An app interceptor that means something for a request alone narrows itself with
+`Layer::serves`, reading the unit `nest_rs::queue::unit::JOB`.
+
+### Running an attempt in one transaction
+
+An attempt opens a transaction on its first `Repo` call, commits on `Ok` and
+rolls back otherwise. A job that brackets long work outside the database runs
+on the pool instead:
+
+```rust title="crates/features/src/audio/queue/processor.rs"
+#[process(queue = AudioQueue, transactional = false)]
+async fn transcode(&self, job: TranscodeCommand) -> Result<()> {
+    self.svc.transcode(job.file).await?;
+    Ok(())
+}
+```
+
+Such a job owns its idempotency. A job has no caller either, so its `Repo`
+reads are unscoped ([job transactions](/database/job-transactions/)). The
+transaction bounds what a retry repeats, never a redelivery
+([at least once](#delivery-is-at-least-once)).
+
+## Pushing jobs
+
+### Pushing from a service
+
+A service names the queue; the routes, resolvers and ticks that enqueue call
+the service:
+
+```rust title="crates/features/src/audio/service.rs (from the demo, abridged)"
+use std::sync::Arc;
+// …
+use nest_rs::core::{error_message, injectable};
+use nest_rs::queue::Jobs;
+// …
+use uuid::Uuid;
+
+use super::command::{AUDIO_QUEUE, AudioQueue, TranscodeCommand};
+use super::error::AudioError;
+// …
+
+#[injectable]
+pub struct AudioService {
+    #[inject]
+    jobs: Arc<Jobs>,
+    // …
+}
+
+impl AudioService {
+    // …
+    pub async fn enqueue_transcode(&self, file: Uuid) -> Result<(), AudioError> {
+        self.jobs
+            .push(AudioQueue, TranscodeCommand { file })
+            .await?;
+        tracing::debug!(target: crate::audio::TARGET, queue = AUDIO_QUEUE, "enqueued transcode job");
+        Ok(())
+    }
+    // …
+}
+```
+
+[`Jobs`](https://docs.rs/nest-rs-queue/latest/nest_rs_queue/struct.Jobs.html)
+takes the name and the payload's type from the marker, so the wrong queue or
+payload does not compile, and answers a `PushReceipt`. The port mints the job's
+id, a UUID v7, and seals your trace, actor and tenant into the envelope:
+`current_tenant_id()` answers in the processor what it answered at the push
+([correlation](/fundamentals/correlation/)).
+
+One service per queue is one place to audit, to add a check before a push, or
+to rename the queue. `Arc<Jobs>` names no backend, so the feature compiles
+unchanged on another driver.
+
+### Pushing from an HTTP route
+
+A route takes its own DTO, calls the service and answers `202`, since the job is
+queued, not done:
+
+```rust title="crates/features/src/audio/http/controller.rs (from the demo, abridged)"
+use std::sync::Arc;
+// …
+#[controller(path = "/audio")]
+#[use_guards(AuthnGuard, AuthzGuard, ThrottlerGuard)]
+pub struct AudioController {
+    #[inject]
+    svc: Arc<AudioService>,
+}
+
+#[routes]
+impl AudioController {
+    // …
+    #[post("/transcode")]
+    #[authorize(Manage, Transcoding)]
+    #[meta(Throttle::per_minute(20))]
+    // … #[api(…)]
+    #[http_code(202)]
+    async fn transcode(&self, Json(body): Json<TranscodeDto>) -> Result<()> {
+        self.svc.enqueue_transcode(body.file).await.opaque()?;
+        Ok(())
+    }
+}
+```
+
+`TranscodeDto` is an `#[input]`, a type apart from `TranscodeCommand`: its
+`file` parses as a UUID at the edge, so a name the client chose is a `400`
+before the service runs. A resolver, a gateway or a tick swaps the route alone.
+
+### Pushing many jobs
+
+`push_many` files an iterator of jobs for one queue and answers one receipt per
+job, in order:
+
+```rust title="crates/features/src/audio/service.rs"
+let receipts = self
+    .jobs
+    .push_many(AudioQueue, files.into_iter().map(|file| TranscodeCommand { file }))
+    .await?;
+```
+
+`push_many_with` gives every job one delay. The port hands the backend a
+hundred jobs per call (`ENQUEUE_BATCH`), so the push is not atomic
+([a failed push](#handling-a-failed-push)).
+
+### Holding a job back
+
+`push_with` carries what a push declares besides its payload. A delay holds
+the job for a `Duration`, or until a `SystemTime`:
+
+```rust title="crates/features/src/audio/service.rs"
+self.jobs
+    .push_with(
+        AudioQueue,
+        TranscodeCommand { file },
+        PushOptions::default().with_delay(Duration::from_secs(60)),
+    )
+    .await?;
+```
+
+A running worker files the job within a second of falling due. A backend not
+declaring `Capability::DelayedPush` refuses the push with
+`QueueError::Unsupported` before filing anything: a delay is never dropped
+unsaid.
+
+### Keeping one job per key
+
+While a job pushed under a unique key is pending or running, a second push under
+that key files nothing and is refused with `QueueError::UniqueKeyHeld`:
+
+```rust title="crates/features/src/audio/service.rs"
+let pushed = self
+    .jobs
+    .push_with(
+        AudioQueue,
+        TranscodeCommand { file },
+        PushOptions::default().with_unique(format!("transcode-{file}")),
+    )
+    .await;
+match pushed {
+    Ok(receipt) => Ok(Some(receipt)),
+    Err(QueueError::UniqueKeyHeld { holder, .. }) => {
+        tracing::debug!(target: crate::audio::TARGET, holder = %holder, "transcode already queued");
+        Ok(None)
+    }
+    Err(error) => Err(error.into()),
+}
+```
+
+The refusal names the job holding the key, never the key, which a push most
+often reads off its payload. The key is free once that job completes,
+dead-letters or is cancelled, and is scoped to its queue.
+
+A key is 1 to 256 bytes with no control character, and `push_many_with` refuses
+one. It is at most once over pushes, never a lock: a job redelivered after its
+replica died runs again under the key it holds.
+
+### Cancelling a job
+
+The receipt a push returns names the job, and `cancel` takes it back while it
+waits:
+
+```rust title="crates/features/src/audio/service.rs"
+let receipt = self.jobs.push(AudioQueue, job).await?;
+
+if self.jobs.cancel(&receipt).await? {
+    tracing::info!(target: crate::audio::TARGET, job_id = %receipt.id(), "transcode withdrawn");
+}
+```
+
+`Ok(true)` promises the job had not started and never will, its unique key and
+checkpoint let go. `Ok(false)` says it already started, finished, or was never
+known; a job is never stopped mid-attempt.
+
+A receipt serializes as `{"queue": …, "id": …}`, so a later cancel keeps it
+wherever it keeps state. `cancel_unique(AudioQueue, key)` cancels the job
+holding a key, and a job still waiting in the outbox is cancelled there.
+
+### Pushing inside a transaction
+
+A push inside a transaction (a mutating request, a message, an attempt, a
+listener) is written into it, as a row of `nestrs_outbox`. Your migrator lists
+the table's migration:
+
+```rust title="crates/migrations/src/migrator.rs"
+fn migrations() -> Vec<Box<dyn MigrationTrait>> {
+    vec![
+        // …
+        Box::new(nest_rs::seaorm::queue::OutboxMigration),
+    ]
+}
+```
+
+`nestrs g queue` registers it, or `nestrs g migration nestrs_outbox`, and the
+boot refuses without it, naming that remedy. `SeaOrmDatabaseModule` beside a
+queue binding keeps the outbox and attaches its relay, with nothing listed.
+
+A rollback leaves no job, a crash after the commit loses none, and a
+`push_many` lands whole. Once the transaction commits, the relay claims records
+with `FOR UPDATE SKIP LOCKED`, files them and deletes them. A relay that dies
+before its delete sends the job again, which the backend files once.
+
+A unique key is then checked after the commit: a held one drops the record, said
+at `info` while the caller saw `Ok`. A push on the pool, or in an app binding no
+database, is filed at once.
+
+### Handling a failed push
+
+`push_many` stops at the call that failed, and the jobs of the calls before it
+are queued:
+
+```rust title="crates/features/src/audio/service.rs"
+match self.jobs.push_many(AudioQueue, commands).await {
+    Ok(receipts) => Ok(receipts),
+    Err(QueueError::PartiallyQueued { receipts, source }) => {
+        for receipt in &receipts {
+            self.jobs.cancel(receipt).await?;
+        }
+        Err((*source).into())
+    }
+    Err(error) => Err(error.into()),
+}
+```
+
+The failing call's own jobs may be queued too, and no receipt says which. A
+push failing at its first call returns that failure alone.
+
+A push is refused before anything is filed for an option the backend lacks, a
+key no backend could file (`InvalidUniqueKey`) or a delay past
+`Delay::LATEST_DUE`. Past those, an error is a failure to answer: the job may be
+queued, so a retried push without a unique key can queue it twice.
+
+The port waits
+[`BACKEND_TIMEOUT`](https://docs.rs/nest-rs-queue/latest/nest_rs_queue/constant.BACKEND_TIMEOUT.html),
+eighteen seconds, then fails the push with `QueueError::Unanswered`, under the
+HTTP request timeout. A backend that panics fails it as `QueueError::Panicked`,
+the panic filed once at `error`.
+
+## Retries and failure
+
+### Setting the retry budget
+
+`retries = N` is `N + 1` attempts. `Ok(())` commits the attempt's transaction
+and completes the job; `Err(_)` fails the attempt:
+
+```rust title="crates/features/src/audio/queue/processor.rs"
+#[process(queue = AudioQueue, retries = 3)]
+async fn transcode(&self, job: TranscodeCommand) -> Result<()> {
+    self.svc.transcode(job.file).await?;
+    Ok(())
+}
+```
+
+A failed attempt runs again under the same `job_id`, `attempt` one higher,
+after `min(5 min, 1 s · 2^(n − 1))` scaled by a jitter between 0.8 and 1.2. The
+jitter is drawn from the job's id, so jobs one outage failed together come back
+apart:
+
+| After attempt | Wait before jitter | Wait |
+|---|---|---|
+| 1 | 1 s | 0.8 – 1.2 s |
+| 2 | 2 s | 1.6 – 2.4 s |
+| 3 | 4 s | 3.2 – 4.8 s |
+| 9 | 256 s | 204.8 – 307.2 s |
+| 10 and after | 5 min | 4 – 6 min |
+
+The worker says the wait it chose on the line reporting the failure:
+
+```text frame="terminal"
+ WARN nest_rs::queue: job failed; will retry within the budget error=transcode failed retry_after_ms=1143 trace_id=01a0deaacf9670f8a924efd95a2ec64b span_id=a83a4d58c89c3d5d
+```
+
+The budget is the port's, on every backend, and holds no permit while a job
+waits. It counts attempts that answered: a delivery whose process died spends
+none ([the stall limit](/redis-queue/#crashes-and-the-stall-limit)). A commit
+the database could not honour fails an attempt that returned `Ok`
+([job transactions](/database/job-transactions/)).
+
+### Asking for a longer wait
+
+A `Problem` carrying `with_retry_after` holds the next attempt back at least
+that long, so a refusing upstream does not spend the budget:
+
+```rust title="crates/features/src/notifications/queue/processor.rs"
+#[process(queue = NotifyQueue, retries = 3)]
+async fn notify(&self, job: NotifyCommand) -> Result<()> {
+    if self.svc.provider_throttled().await {
+        return Err(Problem::new(429, code::RATE_LIMITED).with_retry_after(30).into());
+    }
+    self.svc.persist(job).await?;
+    Ok(())
+}
+```
+
+The wait is the longer of the two, the asked one counted up to an hour and
+stretched by up to a fifth: 30 to 36 seconds here. The line adds
+`retry_after_asked_ms=30000`. Beneath a reqwest client's middlewares,
+[only a policy's refusal asks](/fundamentals/calling-another-service/#the-error-of-a-call).
+
+### Dead-lettering at once
+
+A `4xx` problem is the client's error (RFC 9110 §15.5) and dead-letters the job
+on the attempt it happens; `408`, `429` and a `5xx` retry:
+
+```rust title="crates/features/src/audio/queue/processor.rs"
+#[process(queue = AudioQueue, retries = 3)]
+async fn transcode(&self, job: TranscodeCommand) -> Result<()> {
+    if job.file.get_version_num() != 7 {
+        return Err(Problem::new(422, code::INVALID_ARGUMENT).into());
+    }
+    self.svc.transcode(job.file).await?;
+    Ok(())
+}
+```
+
+What decides, in order: the problem an exception filter answered; a `JobError`
+the failure carries (`JobError::abort` or `retry`); the method's `ToProblem`
+error, or a `Problem` in its chain. Anything else retries within the budget.
+
+A `NotFound` dead-letters too, and a job pushed on the pool can run before the
+write it reads commits. Push from a listener on the commit, inside the unit
+([the outbox](#pushing-inside-a-transaction)), or return `JobError::retry`. A
+filter may answer `job.acknowledge()`: the job settles done, its writes rolled
+back, said at `warn`.
+
+### Reading a dead letter
+
+On Valkey a dead letter is an entry of the queue's `…:dead` stream: its `job`
+id, its `record` as stored, and the `reason` its line carried:
+
+```console
+$ valkey-cli XRANGE 'nestrs:queue:{audio}:dead' - +
+1) 1) "1790442140102-0"
+   2) 1) "job"
+      2) "01a0deaa-cf96-70f8-a924-efd8fbbe3d38"
+      3) "record"
+      4) "{\"v\":1,…}"
+      5) "reason"
+      6) "transcode failed"
+```
+
+The reason is the failure and every cause beneath it, a decode failure without
+its value and a database error by its SQLSTATE, never the server's message. The
+stream keeps a week, about the last 10,000, and
+[filing one back](/redis-queue/#filing-a-dead-letter-back) is one command.
+
+### Routing dead letters yourself
+
+The framework routes no dead letter. For alerting, replay or archival, catch the
+failure and hand the job to a queue of your own before returning it:
+
+```rust title="crates/features/src/audio/queue/processor.rs"
+#[process(queue = AudioQueue, retries = 3)]
+async fn transcode(&self, job: TranscodeCommand) -> Result<()> {
+    match self.svc.transcode(job.file).await {
+        Ok(_) => Ok(()),
+        Err(e) => {
+            self.svc.report_dead(&job, &e).await?;
+            Err(e.into())
+        }
+    }
+}
+```
+
+A `#[processor]` on that queue runs your dead-letter logic, the same on any
+backend.
+
+### What dead-letters without a retry
+
+A failure no retry clears dead-letters on the attempt it happens, the budget
+unspent:
+
+| Failure | Said at `error` as |
+|---|---|
+| a panic in the method, caught around the handler | `job dead-lettered: handler panicked`, with `panic_location` |
+| a payload that does not decode, or a pipe's rejection | `job dead-lettered: non-retryable failure`, naming where and what kind, never the value |
+| a `#[processor]` host the container does not hold | the same, naming the host: a configuration mistake |
+| a commit checked at `COMMIT`, or one whose outcome is unknown | the same: it may have landed, and a replay would write twice |
+
+```text frame="terminal"
+ERROR nest_rs::queue: job dead-lettered: handler panicked panic=transcoder state corrupted panic_location=crates/features/src/audio/service.rs:88:9 trace_id=… span_id=…
+```
+
+The worker keeps running, and the attempt's `queue.job` line says
+`outcome="panic"` under the same `span_id`. Under `#[nest_rs::main]` no raw
+`thread … panicked` line reaches stderr
+([a panic is said once](/opentelemetry/operation-log/#a-panic-is-said-once-without-its-value)).
+A conflict, a deadlock or a dropped connection before `COMMIT` retries.
+
+## Long-running jobs
+
+### Setting a timeout
+
+An attempt runs at most ten minutes unless its decorator says otherwise, in
+whole `ms`, `s`, `m` or `h`, up to `"24h"`:
+
+```rust title="crates/features/src/audio/queue/processor.rs"
+#[process(queue = AudioQueue, retries = 3, timeout = "30m")]
+async fn transcode(&self, job: TranscodeCommand) -> Result<()> {
+    self.svc.transcode(job.file).await?;
+    Ok(())
+}
+```
+
+Past it, the body is cut where it waits and fails retryably, its writes rolled
+back:
+
+```text frame="terminal"
+ WARN nest_rs::queue: job failed; will retry within the budget error=the attempt did not end within its 1800s timeout, and was cut — the `timeout` key on its job decorator sets it retry_after_ms=1143 trace_id=… span_id=…
+```
+
+The timeout bounds the body, never its `COMMIT`. A commit that does not answer
+in time may have landed, so its job is dead-lettered as
+`outcome="in_doubt"`, never replayed. `#[every]`, `#[cron]` and `#[after]`
+take the same key ([a tick's run](/schedule/ticks/#how-long-a-run-lasts)).
+
+### Resuming from a checkpoint
+
+A retry replays the whole body. A `Checkpoint<S>` keeps a long job's place
+across retries and redeliveries:
+
+```rust title="crates/features/src/audio/queue/processor.rs"
+#[process(queue = AudioQueue, retries = 3, transactional = false)]
+async fn transcode(&self, job: TranscodeCommand, mut progress: Checkpoint<TranscodeProgress>) -> Result<()> {
+    let first = progress.get().map_or(0, |saved| saved.next_chunk);
+    for chunk in first..self.svc.chunks(&job.file).await? {
+        self.svc.transcode_chunk(&job.file, chunk).await?;
+        progress.save(TranscodeProgress { next_chunk: chunk + 1 }).await?;
+    }
+    Ok(())
+}
+```
+
+`get` answers the last state saved for the job, by any attempt or replica;
+`save` stores a new one at once. The state is cleared when the job ends, in
+the step that settles it.
+
+The decorator refuses a `Checkpoint` without `transactional = false`: a rolled
+back attempt would resume past undone rows. The backend declares
+`Capability::Checkpoint`, and a store silent past `BACKEND_TIMEOUT` fails the
+attempt, retryably.
+
+## Concurrency and throttling
+
+`concurrency` bounds the attempts running at once in one replica, `throttle`
+the attempts starting per window across the deployment, and replicas are what
+an autoscaler adds:
+
+```rust title="crates/features/src/notifications/queue/processor.rs"
+#[processor]
+impl NotificationsProcessor {
+    #[process(queue = NotifyQueue, retries = 3, concurrency = 4, throttle(limit = 120, window = "1m"))]
+    async fn notify(&self, job: NotifyCommand) -> Result<()> {
+        self.svc.persist(job).await?;
+        Ok(())
+    }
+}
+```
+
+The worker states both at boot:
+
+```text frame="terminal"
+ INFO nest_rs::queue: mounted host="NotificationsProcessor" method="notify" queue="notifications" retries=3 concurrency=4 throttle_limit=120 throttle_window_ms=60000
+```
+
+### Running several attempts at once
+
+Without the key, a method runs one attempt at a time per replica. Each method
+has permits of its own, so a slow queue never takes another's, and three
+replicas run up to three times `N`:
+
+```rust title="crates/features/src/audio/queue/processor.rs"
+#[process(queue = AudioQueue, retries = 3, concurrency = 4)]
+async fn transcode(&self, job: TranscodeCommand) -> Result<()> {
+    self.svc.transcode(job.file).await?;
+    Ok(())
+}
+```
+
+A job holds its permit for its whole delivery, and a replica asks only for as
+many jobs as it has permits free, so it never holds a job it has not started.
+Every backend honours `concurrency`.
+
+### Sizing against the database pool
+
+An attempt's transaction holds one connection from its first `Repo` call until
+it ends, so a replica wants the sum of its methods' `concurrency`:
+
+```bash title=".env"
+NESTRS_SEAORM__MAX_CONNECTIONS=12
+NESTRS_SEAORM__CONNECT_TIMEOUT_SECS=5
+```
+
+An attempt past the pool waits for a connection, and fails retryably once it
+waits past the connect timeout. A `transactional = false` method borrows one per
+statement. A running job holds no Valkey connection of its own.
+
+### Throttling starts
+
+`throttle(limit, window)` caps the attempts that start in a window, counted
+across every replica. After 125 pushes to the method above, 120 had started
+with 42 seconds of the window left:
+
+```console
+$ valkey-cli GET 'nestrs:queue:{notifications}:throttle'
+"120"
+$ valkey-cli PTTL 'nestrs:queue:{notifications}:throttle'
+(integer) 42022
+$ valkey-cli XLEN 'nestrs:queue:{notifications}:jobs'
+(integer) 5
+```
+
+The other five wait on the stream for the window to end. A start over the
+limit is never read, so the job keeps its attempt and costs no retry; a retry
+counts as a start. Reach for a throttle when a provider imposes a rate, and for
+`concurrency` for what a job holds while it runs.
+
+On Valkey the window is fixed and opens with its first start, as the
+[HTTP rate limiter's](/rate-limiting/) does, counted on the server's clock in
+milliseconds. Starts on either side of its end can reach twice the limit in a
+short span. A backend lacking `Capability::Throttle` fails the worker's boot.
+
+### Adding replicas
+
+Throughput past one replica's permits comes from more replicas of the worker
+app:
+
+```bash
+kubectl scale deploy/worker --replicas=6
+```
+
+No two replicas receive one job, and a starting replica takes nothing from its
+peers: a job moves only once its lease lapses. A worker waiting on I/O sits near
+0% CPU, so scale it on
+[queue depth](/redis-queue/#scaling-on-queue-depth).
+
+## Delivery is at least once
+
+<Aside type="caution">
+**A handler is idempotent.** Two replicas never receive one job: each delivery
+holds a lease, renewed while the attempt runs, and its writes are fenced on it.
+A job runs again only once a lease lapses (a crash, a freeze, a cut-off longer
+than the lease), so an effect leaving the process is keyed on the job's id.
+</Aside>
+
+### Keying a handler on the job id
+
+The job's id is the same on every attempt and redelivery, so a provider given
+it as an idempotency key refuses to act twice:
+
+```rust title="crates/features/src/notifications/queue/processor.rs"
+#[process(queue = NotifyQueue, retries = 3)]
+async fn notify(&self, job: NotifyCommand, attempt: Attempt) -> Result<()> {
+    self.svc.send(&job, &attempt.job_id().to_string()).await
+}
+```
+
+A worker crashing between its commit and the job's outcome leaves the job to its
+lease, and the next delivery runs the body from its start. How a backend
+holds the lease is its own ([on Valkey](/redis-queue/#at-least-once-and-the-fence)).
+
+### Draining on shutdown
+
+A shutdown stops reading at once and gives running attempts the drain window,
+20 seconds unless pinned:
+
+```rust title="apps/worker/src/module.rs"
+use std::time::Duration;
+
+use nest_rs::core::module;
+use nest_rs::queue::{QueueConfig, QueueModule};
+use nest_rs::redis::RedisQueueModule;
+
+use features::audio::AudioQueueModule;
+
+#[module(imports = [
+    QueueModule::for_root(QueueConfig {
+        shutdown_timeout: Duration::from_secs(45),
+        ..QueueConfig::default()
+    }),
+    RedisQueueModule,
+    AudioQueueModule,
+])]
+pub struct WorkerModule;
+```
+
+What still runs as the window closes is interrupted, filed
+`outcome="cancelled"`, and handed back for another replica
+([on Valkey](/redis-queue/#shutdown)). A window you raise needs the pod's grace
+period 9.5 seconds above it ([the way down](/fundamentals/shutdown/#the-way-down)).
+
+## Rolling deploys
+
+A worker reads the envelope versions it knows. A job a newer release sealed goes
+back unread, as stored, due again in a minute, with no attempt spent:
+
+```text
+WARN nest_rs::queue: job sealed by a newer release handed back unread queue=audio job_id=01a0… version=2 supported=1 retry_after_ms=60000 waited_ms=0 patience_ms=86400000 hint="a newer release sealed this job and only its consumers can run it: finish rolling them forward, or, rolling back, keep one running until the queue holds none of its jobs — a job still unread a day after it was first handed back is dead-lettered, naming both versions, and kept with the dead letters for a consumer of that release" trace_id=4bf9… span_id=…
+```
+
+During a rollout the new workers run those jobs as they come up. A job still
+unread a day after its first hand-back (`NEWER_RELEASE_PATIENCE`) is
+dead-lettered, once:
+
+```text
+ERROR nest_rs::queue: job dead-lettered: a newer release sealed it, and none of its consumers ran it in time version=2 supported=1 waited_ms=86400412 patience_ms=86400000 hint="…"
+```
+
+Rolling producers back recovers no job already sealed: keep one consumer of
+that release running, or let its jobs reach the dead letters. An older version
+dead-letters at once. An envelope from before `id` and `attempt` runs as
+attempt 1, and a bare legacy payload runs with a `warn`.
+
+## Logs and traces
+
+Every queue event targets `nest_rs::queue`, and each attempt runs in one span:
+
+| Target | What | Level |
+|---|---|---|
+| `nest_rs::queue` | boot, each attempt's events, why a job failed, deliveries and leases | `debug` on start, `warn` on a retry, `error` on a dead letter |
+| `nest_rs::operation` | one `queue.job` line per attempt, shared with every edge | `info` |
+| `nest_rs::app` | `transport attached transport="queue"` | `info` |
+| `features::<feature>` | what your service logs inside the method | yours |
+
+The span is `queue.job`, of kind `consumer`, exported as `process <queue>` with
+the messaging attributes ([every name a span exports](/opentelemetry/traces/#every-name-a-span-exports)):
+`messaging.message.id` is the job's id, `backend_id` the backend's record,
+`attempt` the number, and `enduser.id` who the push was served for.
+
+### Following one job
+
+A job files `job started` at `debug`, what the handler logs, and one `queue.job`
+line, all under the producer's trace:
+
+```text frame="terminal"
+DEBUG nest_rs::queue: job started attempt=1 trace_id=01a0deaacf87732d9226abd2af0d5896 span_id=0da7f0208abbae0b
+DEBUG features::audio: transcoded file=01a015a9-2520-7f30-8c45-9e1a7b3d5f62 derived_key="transcoded/01a015a9-2520-7f30-8c45-9e1a7b3d5f62" trace_id=01a0deaacf87732d9226abd2af0d5896 span_id=0da7f0208abbae0b
+ INFO nest_rs::operation: queue.job queue=audio host="AudioProcessor" method="transcode" job_id=01a0deaa-cf87-732d-9226-abd166aa514c backend_id="1790442131336-0" attempt=1 outcome="ok" duration_ms=32.129 trace_id=01a0deaacf87732d9226abd2af0d5896 span_id=0da7f0208abbae0b
+```
+
+A failure adds one event saying why, and the line says `outcome="error"`: a
+retry is the same `job_id` with `attempt=2`, a fresh span in the same trace.
+An attempt a drain cut files `outcome="cancelled"`; one whose process died files
+nothing. Besides each attempt, the worker says what happens to a delivery:
+
+| Message | Level | When |
+|---|---|---|
+| `job acknowledged without running` | `debug` | a layer settled the job before its method ran |
+| `queue receive waits for its throttle's next window` | `debug` | the throttle window is full, `window_left_ms` |
+| `job handed back to the queue` | `info` | a drain cut the attempt, `reason="shutdown"` |
+| `job failed; a layer acknowledged it, so it settles done and its writes rolled back` | `warn` | a filter acknowledged a failure |
+| `queue receive failed; retrying`, `queue upkeep failed; retrying`, `job leases not renewed; retrying` | `warn` | a backend call failed, tried again on a backoff |
+| `job lease not renewed for a whole lease; its attempt is cut and the job handed back` | `warn` | the lease lapsed under the attempt |
+| `job lease taken by another delivery; its attempt is cut, and the delivery holding the job decides it` | `warn` | another worker took the job |
+| `job outcome dropped: its lease lapsed and another worker holds its delivery` | `warn` | the attempt answered too late |
+| `queue jobs still running as the shutdown window closes; interrupting them to hand their jobs back` | `warn` | the drain's patience ran out |
+| `job outcome not confirmed; unless it was written, the job runs again once its lease lapses` | `error` | the backend never confirmed an outcome |
+| `queue workers did not stop within the shutdown window; a delivery cut here leaves its job to its lease, after which another worker runs it` | `error` | the drain waited past its reserve |
+| `queue backend panicked answering the worker; the call counts as unanswered` | `error` | a driver's defect, with `call` and `panic` |
+| `queue backend panicked answering a call; the call is abandoned` | `error` | a push, a cancel or a checkpoint call: its caller gets `QueueError::Panicked` |
+| `queue delivery panicked outside its attempt; its job is left to its lease` | `error` | code outside the handler and any backend call panicked |
+| `queue backend handed over more deliveries than asked; …` | `error` | a backend broke the consumer contract |
+
+A cancel that answered `true` files `queued job cancelled` or
+`unique job cancelled` at `info`. What only Valkey says is on
+[its page](/redis-queue/#limits).
+
+### Filtering the lines
+
+`info` everywhere and `debug` on the queue adds each `job started` and each
+throttle wait:
+
+```bash
+RUST_LOG=info,nest_rs::queue=debug nestrs run dev worker
+```
+
+A `#[process]` method whose module this app does not import is skipped at boot.
+Your app's own is a `warn` naming the module to import; one of a shared crate
+is said at `debug`, `cause="dependency"`, since every binary of a workspace links
+the others' handlers:
+
+```text frame="terminal"
+ WARN nest_rs::queue: skipped #[process] method: no instance of the provider in
+      this app's container host="ReportJobs" method="weekly" queue=reports
+      origin="worker::reports::queue::processor" cause="module_not_imported"
+      hint="its module `ReportsQueueModule` is not imported by this app: import it,
+      or delete the methods"
+```
+
+## Testing
+
+### Running a worker in a test
+
+A suite boots the worker headless, on a Valkey database of its own, and spawns
+its queue transport:
+
+```rust title="apps/worker/tests/e2e/module.rs (from the demo, abridged)"
+let worker = HeadlessApp::builder()
+    .module::<WorkerModule>()
+    .ephemeral_database::<migrations::Migrator>()
+    .provide(RedisDatabase::WorkerRuns.config())
+    .build_headless()
+    .await
+    .expect("WorkerModule boots against the throwaway database and its own Redis database");
+let queue = worker
+    .spawn_transport(QueueWorker::new())
+    .await
+    .expect("WorkerModule's QueueWorker configures against Redis");
+```
+
+Once `spawn_transport` returns, the worker reads. Why a worker takes a database
+of its own is on [Queue on Valkey](/redis-queue/#testing), and the harness on
+[Headless apps](/testing/headless/).
+
+### Relaying the outbox in a test
+
+A harness arms the outbox and runs no relay, so a job pushed inside a unit waits
+in the throwaway database. A test needing it run spawns one:
+
+```rust title="apps/api/tests/e2e/posts.rs (from the demo, abridged)"
+let app = boot_on(RedisDatabase::PostsNotify).await;
+// …
+let relaying = worker
+    .spawn_transport(OutboxRelay::new())
+    .await
+    .expect("the worker's relay files what the api committed");
+```
+
+Any relay files any app's records from the shared table, so a request that
+answers `409` leaves no job, and the one that committed runs once.
+
+## Configuration
+
+A bare import reads these, and `QueueModule::for_root(QueueConfig { .. })` and
+`OutboxModule::for_root(OutboxConfig { .. })` pin a base they overlay. Bounds are
+on the [environment reference](/configuration/env-reference/#queue--prefix_queue__):
+
+| Variable | Default | What it sets |
+|---|---|---|
+| `<PREFIX>_QUEUE__SHUTDOWN_TIMEOUT_SECS` | `20` | the drain window, hand-backs included |
+| `<PREFIX>_QUEUE__OUTBOX__SWEEP_INTERVAL_MS` | `1000` | how long the relay waits for a commit before it looks anyway |
+| `<PREFIX>_QUEUE__OUTBOX__BATCH_SIZE` | `100` | the records one pass claims and holds locked |
+| `<PREFIX>_QUEUE__OUTBOX__STALL_WARNING_SECS` | `300` | how long records wait unfiled before the relay says so at `error` |
+
+The lease is the backend's
+([`<PREFIX>_REDIS__QUEUE__LEASE_SECS`](/redis-queue/#configuration)).
+
+## Limits
+
+- **No dead letter is routed.** Nothing alerts or archives on your behalf, and
+  Valkey keeps a week of them: [route them yourself](#routing-dead-letters-yourself)
+  for more.
+- **A retry replays the whole body.** The transaction bounds what the database
+  keeps, never an email sent or an API called before the failure: key those on
+  the job's id.
+- **Delivery is at least once.** No backend promises more, and a handler is
+  idempotent.
+
+## What fails if you get it wrong
+
+- `concurrency = 0` does not compile: `` #[process] `concurrency` takes a whole
+  number of at least 1 — how many jobs of this method one worker replica runs at
+  once; 0 would never run a job ``.
+- `throttle(limit = 10)` with no window does not compile:
+  `` #[process] `throttle` needs both `limit` and `window` — write `throttle(limit = 10, window = "1m")` ``.
+- `window = "60"` does not compile: the window takes a duration literal, and a
+  number with no suffix is not one.
+- A drain window under a second or above an hour fails the boot, naming
+  `<PREFIX>_QUEUE__SHUTDOWN_TIMEOUT_SECS` and why the bound is there.
+- A worker with no `<PREFIX>_REDIS__URL`, or an unreachable one, fails its boot
+  within `<PREFIX>_REDIS__CONNECT_TIMEOUT_SECS`, naming it.
+- A container no boot sealed, one a test builds by hand, is refused by
+  `QueueWorker::configure` with `UngatedDiscoveryError`.
 
 ## Going further
 
-- [Scheduling](/schedule/) — recurring work driven by a clock rather than a
-  producer.
-- [Events](/events/) — in-process fan-out, when the work need not outlive
-  the request.
-- [Correlation](/fundamentals/correlation/) — the trace an enqueue hands to
-  the attempt, across the process boundary.
+- [Queue on Valkey](/redis-queue/) — where a queue lives, its leases, its dead
+  letters and its autoscaling.
+- [Writing a queue driver](/queue/writing-a-driver/) — the contract another
+  backend implements.
+- [Scheduling](/schedule/) — recurring work driven by a clock.
+- [Events](/events/) — in-process fan-out, when the work need not outlive the
+  request.

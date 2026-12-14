@@ -1,6 +1,8 @@
 ---
 title: Running a tick
 description: "What bounds and surrounds one scheduled run — its deadline, the layers around it, its transaction and trace, and the five seconds it gets at shutdown."
+sidebar:
+  order: 2
 ---
 
 A [scheduled method](/schedule/) runs as a tick: one unit of work per
@@ -27,7 +29,7 @@ commit did not answer within the driver's bound is reported failed with
 `retryable=false`: what it wrote may have landed.
 
 `#[process]` takes the same key, with the same default and ceiling — see
-[How long an attempt runs](/queue/long-running-jobs/#how-long-an-attempt-runs).
+[Setting a timeout](/queue/#setting-a-timeout).
 
 ## Layers around a tick
 

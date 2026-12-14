@@ -116,7 +116,7 @@ what it answered in the request that pushed the job. The ambient tenant comes
 from a verified principal or a sealed envelope and nothing else — never a
 header — and a record whose `tenant_id` names no tenant is dead-lettered
 rather than run for none. An envelope is as trusted as
-[whoever can write the queue's keys](/queue/delivery/#where-a-queue-lives), so
+[whoever can write the queue's keys](/redis-queue/#where-a-queue-lives), so
 the Redis rules that allow it are part of your tenant isolation.
 
 A job's own facts still travel in its payload. The demo's publish notification

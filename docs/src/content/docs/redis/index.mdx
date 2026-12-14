@@ -1,0 +1,348 @@
+---
+title: Valkey
+description: "The Valkey connection every Redis binding shares: one server, Sentinel or Cluster declared by the URL's scheme, TLS on each, and a second instance."
+sidebar:
+  order: 1
+---
+
+The `redis` feature opens one connection to Valkey, shared by every binding of
+the app: the queue's, the rate limiter's store and the schedule's lock. Its
+URL's scheme declares the topology, and one server is the simplest:
+
+```bash title=".env"
+NESTRS_REDIS__URL=rediss://app:s3cret@valkey:6379/2
+```
+
+The boot dials it, proves it with a `PING`, and checks in the server's `HELLO`
+that it serves the topology the scheme declares. The server is Valkey 9.1 on
+every topology, over TLS on each, and Redis is not a supported server.
+
+## Install
+
+```bash
+cargo add nest-rs --features redis
+```
+
+`redis` is the connection alone, and compiles no queue. Each binding is a
+feature of its own, `redis-queue`, `redis-throttler` and `redis-schedule`, which
+implies it.
+
+## Wire it in
+
+A binding imports the connection it runs on, so an app names it only to inject
+it or to pin its config. A provider of yours injects it, and sends the
+[`redis`](https://docs.rs/redis) crate's commands over it:
+
+```rust title="crates/features/src/audio/service.rs"
+use std::sync::Arc;
+
+use nest_rs::core::injectable;
+use nest_rs::redis::RedisConnection;
+use uuid::Uuid;
+
+use super::error::AudioError;
+
+#[injectable]
+pub struct AudioService {
+    #[inject]
+    redis: Arc<RedisConnection>,
+}
+
+impl AudioService {
+    pub async fn seen(&self, file: Uuid) -> Result<bool, AudioError> {
+        let seen: bool = redis::cmd("EXISTS")
+            .arg(format!("audio:seen:{file}"))
+            .query_async(&mut RedisConnection::clone(&self.redis))
+            .await?;
+        Ok(seen)
+    }
+}
+```
+
+A bare `RedisModule` reads `<PREFIX>_REDIS__*`, and `for_root` pins a base the
+environment overlays, field by field:
+
+```rust title="apps/api/src/module.rs"
+use std::time::Duration;
+
+use nest_rs::core::module;
+use nest_rs::redis::{RedisConfig, RedisModule};
+
+use features::audio::AudioHttpModule;
+
+#[module(imports = [
+    RedisModule::for_root(RedisConfig {
+        connect_timeout: Duration::from_secs(5),
+        ..RedisConfig::default()
+    }),
+    AudioHttpModule,
+])]
+pub struct ApiModule;
+```
+
+No profile names a Valkey: an unset `<PREFIX>_REDIS__URL` fails the boot by
+name, so development's sits in `.env.development`, as `nestrs new` writes it.
+[`RedisModule`](https://docs.rs/nest-rs-redis/latest/nest_rs_redis/struct.RedisModule.html)
+also attaches each instance's readiness check beside `HealthModule`.
+
+## The URL of each topology
+
+The scheme is the one line a deployment changes between topologies, and the
+`s` encrypts:
+
+| Topology | Scheme | Encrypted |
+|---|---|---|
+| One server | `redis://` | `rediss://` |
+| Sentinel | `redis-sentinel://` | `rediss-sentinel://` |
+| Cluster | `redis-cluster://` | `rediss-cluster://` |
+
+A URL naming several hosts reads as the grammar
+[fred's `Config::from_url`](https://docs.rs/fred/latest/fred/types/config/struct.Config.html#method.from_url)
+documents, a plain RFC 3986 URL: the first host in the authority, each further
+one in a `node` parameter.
+
+| Part | One server | Sentinel | Cluster |
+|---|---|---|---|
+| `user:password@` | the server's credentials | the primary's | every node's |
+| host and port | the server, port 6379 unless set | the first sentinel, port 26379 unless set | the first seed, port 6379 unless set |
+| `node=host:port` | — | each further sentinel | each further seed |
+| `/<db>` | the database selected | the database selected on the primary | the database selected on every node |
+| `sentinelServiceName` | — | the name the sentinels monitor the primary under — required | — |
+| `sentinelUsername`, `sentinelPassword` | — | the sentinels' own credentials, when they hold users — the password alone authenticates their `default` user | — |
+
+A parameter the topology does not take fails the boot, naming its place in the
+query, never its text. A value carrying `+`, `&` or `=` is percent-encoded. The
+URL may hold passwords, so set it through `<PREFIX>_REDIS__URL_FILE` from a
+secret: no error or line quotes it.
+
+### One server
+
+A primary, with or without replicas, behind one address:
+
+```text title="One server"
+rediss://app:s3cret@valkey:6379/2
+```
+
+`node` on such a URL fails the boot, naming the scheme to use instead. A
+deployed profile says a plaintext scheme once at `warn`
+([what the framework dials](/security/threat-model/#what-the-framework-dials)).
+
+### Sentinel
+
+Sentinels watch a primary and promote a replica when it fails:
+
+```text title="Sentinel"
+rediss-sentinel://app:s3cret@sentinel-a:26379/2?node=sentinel-b:26379&node=sentinel-c:26379&sentinelServiceName=orders
+```
+
+The connection follows Valkey's
+[Sentinel client spec](https://valkey.io/topics/sentinel-clients/): it asks
+each sentinel in turn for the primary named `sentinelServiceName`, and keeps
+the address once the server there says it is a primary in its `HELLO`.
+
+Every reconnection asks the sentinels again, never the address it had, which a
+failover made a replica. Until one opens, it asks again after a wait doubling
+from 250 ms to 2 s, jittered per replica, and a command sent meanwhile waits
+within `<PREFIX>_REDIS__CONNECT_TIMEOUT_SECS`.
+
+The line `redis connection follows the new primary the sentinels name`, at
+`warn` on `nest_rs::redis`, names the old and the new.
+
+### Cluster
+
+Primaries share the keyspace by hash slot:
+
+```text title="Cluster"
+rediss-cluster://app:s3cret@node-a:6379/2?node=node-b:6379&node=node-c:6379
+```
+
+Each command goes to the node serving its keys' slot, and a `MOVED` or `ASK` is
+followed within its budget. Every key one script touches shares its queue's
+hash tag, and a script naming two slots is refused before it is sent, on every
+topology.
+
+A worker's blocked read holds a connection to the one primary serving its
+queue's slot. A database other than 0 needs Valkey 9's `cluster-databases`
+above its index on every node, or the boot fails naming the index.
+
+## TLS on every topology
+
+The `s` of the scheme encrypts every connection the topology opens, to each
+sentinel, primary and node, and each verifies the certificate for the host it
+dials:
+
+```bash title=".env"
+NESTRS_REDIS__URL_FILE=/run/secrets/valkey-url
+NESTRS_REDIS__TLS_CA_CERT_FILE=/run/secrets/valkey-ca.pem
+NESTRS_REDIS__TLS_CERT_FILE=/run/secrets/valkey-client.pem
+NESTRS_REDIS__TLS_KEY_FILE=/run/secrets/valkey-client.key
+```
+
+A server refusing the client certificate presented, or its absence, fails the
+boot naming `<PREFIX>_REDIS__TLS_CERT` and `<PREFIX>_REDIS__TLS_KEY`, and is
+said at `warn` wherever the connection opens again. The material is read at
+the start: rotate it with a rolling restart.
+
+The host a sentinel or a Cluster names is the one dialled, so have them announce
+hostnames the certificate carries:
+
+```text title="sentinel.conf"
+sentinel resolve-hostnames yes
+sentinel announce-hostnames yes
+```
+
+Each node sets `replica-announce-ip`, and a Cluster sets
+`cluster-announce-hostname` with `cluster-preferred-endpoint-type hostname`. A
+Cluster's nodes present their certificate to each other on the bus
+(`tls-cluster yes`), so it carries `clientAuth` beside `serverAuth`.
+
+## A second Valkey
+
+A cache that lives by evicting cannot share the queue's server, so an app doing
+both opens a second connection, a named [instance](/fundamentals/instances/):
+
+```rust title="apps/api/src/module.rs"
+use nest_rs::core::{instance, module};
+use nest_rs::redis::{RedisModule, RedisQueueModule};
+
+#[instance]
+pub struct Cache;
+
+#[module(imports = [
+    RedisQueueModule,
+    RedisModule<Cache>,
+])]
+pub struct ApiModule;
+```
+
+The cache reads the same keys with its name after the vendor,
+`<PREFIX>_REDIS__CACHE__URL`, and `RedisModule::for_root((Cache, cfg))` pins
+it. A provider injects `Arc<RedisConnection<Cache>>`; in an app opening no such
+instance, the boot refuses it naming `RedisModule<Cache>`.
+
+A binding runs on the default instance unless its import names another:
+`RedisScheduleModule<Locks>` claims on `locks`, reading
+`<PREFIX>_REDIS__LOCKS__*`. Each instance's lines carry `instance`, and its
+readiness answers as `redis:cache` ([indicators](/health/indicators/#framework-shipped-indicators)).
+
+## Eviction
+
+A server at its `maxmemory` evicts by its policy, and two bindings keep their
+state in keys with an expiry, so a server holding either runs `noeviction`:
+
+```text title="valkey.conf"
+maxmemory-policy noeviction
+```
+
+| Binding | Keys with an expiry | What an eviction costs |
+|---|---|---|
+| [The rate limiter](/rate-limiting/#redis-shipped) | every window | a full window gone, so the client it denied is let through: the limit fails open |
+| [The schedule](/schedule/once/#the-keys) | every claim | a claim gone before its hold ends, so another replica fires the occurrence twice |
+| [The queue](/redis-queue/#limits) | its throttle window alone | a window that starts early; an `allkeys-*` policy evicts jobs |
+
+A server holding the queue alone tolerates a `volatile-*` policy. The boot
+cannot read the policy, since `CONFIG GET` is in no rule these pages grant, so
+it is the deployment's to set.
+
+## ACL on Sentinel and Cluster
+
+A Valkey user is kept per server, so each binding's rule
+([the queue's](/redis-queue/#granting-each-role-its-rule),
+[the rate limiter's](/rate-limiting/#redis-shipped),
+[the schedule's](/schedule/once/)) is created on every node, with what its
+topology adds. Under Sentinel, the connection asks sentinels holding users one
+question:
+
+```text title="Redis ACL — sentinels"
+ACL SETUSER <user> reset on ><password> +sentinel|get-master-addr-by-name
+```
+
+On a Cluster, the connection reads the slots and answers a redirection to a
+slot being moved:
+
+```text title="Redis ACL — Cluster"
++cluster|slots +asking
+```
+
+[KEDA](/redis-queue/#scaling-on-queue-depth)'s client, go-redis, sends more. On
+a Cluster it reads the slots and every command's key positions:
+
+```text title="Redis ACL — KEDA on a Cluster"
++cluster|slots +command
+```
+
+Under Sentinel, its user on the sentinels finds the primary and the other
+sentinels, and listens for a failover:
+
+```text title="Redis ACL — KEDA's sentinels"
+ACL SETUSER <user> reset on ><password> &+switch-master &+replica-reconf-done +client|setinfo +sentinel|get-master-addr-by-name +sentinel|sentinels +subscribe
+```
+
+## Testing
+
+### Pointing the suites at their own database
+
+A committed `.env.test`, loaded under the test profile alone, points every
+suite at a database nothing drains, apart from your running app's:
+
+```bash title=".env.test"
+NESTRS_REDIS__URL=rediss://valkey-standalone:6379/1
+NESTRS_REDIS__TRANSCODES__URL=rediss://valkey-standalone:6379/8
+NESTRS_STORAGE__URL=s3://nestrs-test
+```
+
+The one `nestrs new` writes puts Valkey on database 1, beside
+`.env.development`'s 0. A named instance reads a URL of its own, so it takes a
+line on another database; a worker test takes one more
+([its own database](/redis-queue/#testing)).
+
+## Configuration
+
+A bare `RedisModule` reads these; a named instance reads them with its name
+after `REDIS`. Bounds are on the
+[environment reference](/configuration/env-reference/#redis--prefix_redis__):
+
+| Variable | Default | What it sets |
+|---|---|---|
+| `<PREFIX>_REDIS__URL` | none, required | the server and its topology, by scheme; `_FILE` reads it from a path |
+| `<PREFIX>_REDIS__CONNECT_TIMEOUT_SECS` | `10` | the boot's budget to reach Valkey, then the most any command takes |
+| `<PREFIX>_REDIS__TLS_CA_CERT` | the system's authorities | the authorities the server's certificate chains to; `_FILE` reads a path |
+| `<PREFIX>_REDIS__TLS_CERT` | none | the client certificate chain presented; `_FILE` reads a path |
+| `<PREFIX>_REDIS__TLS_KEY` | none | the client certificate's key, beside `TLS_CERT`; `_FILE` reads a path |
+
+TLS material beside a `redis://` URL fails the boot, since it would go unused.
+
+## Limits
+
+- **A slot moved key by key holds its queue's scripts until it has moved.** A
+  legacy migration (`MIGRATING` / `IMPORTING`) answers `TRYAGAIN`, retried
+  within the budget. Valkey 9's `CLUSTER MIGRATESLOTS` moves a slot whole: move
+  a queue's slot that way.
+- **KEDA reads database 0 on a Cluster.** Its cluster client takes no database,
+  so a queue it scales there sits in database 0.
+- **Every command goes to a primary.** Reading from replicas is not offered: a
+  script never runs on a copy that lags.
+- **The sentinels' Pub/Sub is not followed.** The spec leaves `+switch-master`
+  optional; asking the sentinels again on every reconnection follows a failover.
+- **No map rewrites the addresses a Cluster announces**: Valkey announces
+  hostnames itself (`cluster-announce-hostname`).
+- **`valkey://` is not a scheme the connection reads**: it speaks the Redis
+  protocol, and Valkey's own URLs are `redis://` and `rediss://`.
+
+## What fails if you get it wrong
+
+| The deployment | What the boot says |
+|---|---|
+| A URL naming a parameter its topology does not take, or `node` on a URL of one server | `RedisError::InvalidUrl`, naming the parameter's place in the query and the scheme to use, at once |
+| A scheme declaring another topology than the server serves — `rediss://` at a Cluster node or a sentinel, `rediss-cluster://` at a server of its own, `rediss-sentinel://` at a data node | `RedisError::TopologyMismatch`, naming both, at once |
+| No sentinel answering within `<PREFIX>_REDIS__CONNECT_TIMEOUT_SECS` | `RedisError::SentinelUnreachable`, naming every sentinel |
+| Sentinels that know no primary by `sentinelServiceName` | `RedisError::PrimaryUnknown`, naming the service |
+| A database past a Cluster's `cluster-databases` | `RedisError::DatabaseRefused`, naming the index, at once |
+| Slots no primary serves yet | retried within the budget, then `RedisError::Unready` |
+
+## Going further
+
+- [Queue on Valkey](/redis-queue/) — the queue's keys, leases and dead letters.
+- [Rate limiting](/rate-limiting/) — the throttler's store on this connection.
+- [Environment variables](/configuration/env-reference/) — every
+  `<PREFIX>_REDIS__*`, with its bounds.

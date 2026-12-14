@@ -1504,11 +1504,11 @@ fn documented_acl(page: &str, role: &str) -> String {
 
 /// The page prescribing the queue's rules, KEDA's and the operator's, and the
 /// command filing a dead letter back.
-const QUEUE_PAGE: &str = "queue/delivery.mdx";
+const QUEUE_PAGE: &str = "redis-queue/index.mdx";
 
 /// The page naming what every role's rule adds on a topology other than
 /// standalone.
-const CONNECTION_PAGE: &str = "queue/topologies.mdx";
+const CONNECTION_PAGE: &str = "redis/index.mdx";
 
 /// The page prescribing the rate limiter's rule.
 const RATE_LIMITING_PAGE: &str = "rate-limiting/index.mdx";

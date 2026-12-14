@@ -51,7 +51,7 @@ controller's and any pool that module's providers list, and the OpenAPI document
 describes them. The boot also arms the
 app's outbox, as the binary's relay does, so what a test pushes waits in the
 throwaway database
-([a job pushed inside a transaction](/testing/headless/#a-job-pushed-inside-a-transaction-waits-for-a-relay)). Each test gets
+([a job pushed inside a transaction](/queue/#relaying-the-outbox-in-a-test)). Each test gets
 a database of its own, created and migrated at the boot and dropped after the
 app, and the app verifies the tokens of a key the test holds, so `sign` mints a
 bearer the guards admit ([a bearer the app verifies](/testing/driving/#a-bearer-the-app-verifies)). Nothing else is

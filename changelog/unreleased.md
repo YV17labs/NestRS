@@ -681,6 +681,14 @@ chain to the store.
 
 ### Changed
 
+- **The queue's documentation is one page per capability.**
+  [Queue](https://nestrs.dev/main/queue/) holds the port, from the first job to
+  its retries, its scaling and its tests;
+  [Queue on Valkey](https://nestrs.dev/main/redis-queue/) what the Valkey
+  binding adds; [Valkey](https://nestrs.dev/main/redis/) the connection every
+  binding shares, each topology and its TLS. Every earlier queue route
+  redirects to the section that holds its text now, and `nestrs docs` follows
+  the same redirects.
 - **An upload takes a `Put`.** `Storage::put_bytes(key, bytes, &put)`,
   `put_stream(key, &put, stream)` and `presign_put(key, &put, expires)` take
   one `Put`, where the first two took a content type and the third a

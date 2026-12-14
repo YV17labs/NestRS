@@ -1,23 +1,32 @@
 ---
 title: Writing a queue driver
-description: "Plug a storage into the queue port: the contract a backend implements — declare it, file jobs, and hand them over under a lease."
+description: "Plug a storage into the queue port: declare the backend, file jobs, hand them over under a lease, bind it, and prove it with queue_kit!."
 sidebar:
-  order: 8
+  order: 2
 ---
 
-import { Aside, Steps } from '@astrojs/starlight/components';
+A queue driver plugs a storage (a broker, a stream, a database table) into the
+queue port. The port runs the attempt, its retries, the trace, the permits, the
+lease's renewal and the drain on every backend, so a driver moves records and
+keeps leases:
 
-A queue driver connects the queue port to a storage — a broker, a stream, a
-database table. The port owns what consuming a job *is*: the attempt, its
-retry budget and backoff, the trace, each method's permits, the lease's
-renewal, the drain. Its `QueueWorker` runs all of it on every backend, so a
-driver only moves records and keeps leases. At the end of this page and
-[Binding a queue driver](/queue/binding-a-driver/), your backend runs every
-`#[process]` method an app declares, and the port's behaviour kit proves it
-keeps the contract.
+```rust title="crates/nestrs-<storage>/src/consumer.rs"
+impl JobConsumer for StorageConsumer {
+    type Lease = StorageLease;
+
+    fn backend(&self) -> &'static QueueBackend {
+        &BACKEND
+    }
+
+    async fn prepare(&self, methods: &[&'static ProcessMethod]) -> Result<Prepared, QueueError> { todo!() }
+    async fn receive(&self, method: &'static ProcessMethod, ask: Ask) -> Result<Received<StorageLease>, QueueError> { todo!() }
+    async fn renew(&self, method: &'static ProcessMethod, leases: &[&StorageLease]) -> Result<Vec<LeaseHold>, QueueError> { todo!() }
+    async fn settle(&self, method: &'static ProcessMethod, lease: &StorageLease, disposition: Disposition<'_>) -> Result<LeaseHold, QueueError> { todo!() }
+}
+```
 
 Every excerpt below is lifted from `nest-rs-queue`'s in-memory test backend or
-from the Redis binding, so each compiles and runs in the framework's suite.
+the Valkey binding, so each runs in the framework's suite.
 
 ## Install
 
@@ -26,148 +35,333 @@ cargo add nest-rs --no-default-features --features queue
 cargo add nest-rs --dev --no-default-features --features queue,testing
 ```
 
-Your crate is `nestrs-<storage>`, and it depends on the umbrella alone, so
-neither line links an HTTP stack. The [naming rule](/semver/#naming-a-package)
-roots every name your driver owns at that crate — its target, its keys, its
+Your crate is `nestrs-<storage>` and depends on the umbrella alone, so neither
+line links an HTTP stack. The [naming rule](/semver/#naming-a-package) roots
+every name your driver owns at that crate: its target, its keys, its
 `<PREFIX>_<STORAGE>__*` settings.
 
 ## The contract
 
-<Steps>
+### Declaring the backend
 
-1. **Declare the backend.** One `QueueBackend` constant names your storage — its
-   OpenTelemetry `messaging.system` — and each optional capability it honours,
-   one at a time, never `Capabilities::ALL`:
+One [`QueueBackend`](https://docs.rs/nest-rs-queue/latest/nest_rs_queue/struct.QueueBackend.html)
+constant names your storage, its OpenTelemetry `messaging.system`, and each
+optional capability it honours, one at a time:
 
-   ```rust title="from nest-rs-queue's test backend"
-   pub(crate) static DELAYING: QueueBackend = QueueBackend::new(
-       "memory",
-       Capabilities::NONE
-           .with(Capability::DelayedPush)
-           .with(Capability::Checkpoint),
-   );
-   ```
+```rust title="from nest-rs-queue's test backend"
+pub(crate) static DELAYING: QueueBackend = QueueBackend::new(
+    "memory",
+    Capabilities::NONE
+        .with(Capability::DelayedPush)
+        .with(Capability::Checkpoint),
+);
+```
 
-   The retry budget, one transaction per attempt and a method's `concurrency`
-   are not capabilities: the port keeps all three on every backend. Checkpoint:
-   a method declaring `throttle(..)` on this backend fails the boot, naming the
-   capability and the backend.
+Never `Capabilities::ALL`, which would claim a capability the port names later.
+The retry budget, one transaction per attempt and `concurrency` are no
+capability: the port keeps them on every backend. A `throttle(..)` on this
+backend fails the worker's boot, naming the capability and the backend.
 
-2. **File jobs.** Implement `JobProducer`. The port has refused every option
-   your backend does not declare, minted each job's id and sealed each
-   envelope; store the record as the bytes it gives you, keyed by
-   `envelope.id()`, and never read inside it. Skip an envelope whose job your
-   storage still holds — waiting, held back or running — and answer `Ok` for
-   it, so a call sent again after its answer was lost files nothing twice:
+### Filing jobs
 
-   ```rust title="from nest-rs-queue's test backend, abridged"
-   #[async_trait]
-   impl JobProducer for Memory {
-       fn backend(&self) -> &'static QueueBackend {
-           self.inner.backend
-       }
+Implement [`JobProducer`](https://docs.rs/nest-rs-queue/latest/nest_rs_queue/trait.JobProducer.html).
+The port has refused every option you do not declare, minted each job's id and
+sealed each envelope; store the bytes, keyed by `envelope.id()`:
 
-       async fn enqueue(
-           &self,
-           queue: &QueueName,
-           envelopes: Vec<Envelope>,
-           options: &PushOptions,
-       ) -> Result<(), QueueError> {
-           // …
-           for envelope in envelopes {
-               if state.queue(queue.as_str()).holds_job(envelope.id()) {
-                   continue;
-               }
-               let job = Some(envelope.id().clone());
-               let entry = state.entry(job, envelope.into_json().to_string().into_bytes());
-               // …
-           }
-           // …
-       }
-   }
-   ```
+```rust title="from nest-rs-queue's test backend, abridged"
+#[async_trait]
+impl JobProducer for Memory {
+    fn backend(&self) -> &'static QueueBackend {
+        self.inner.backend
+    }
 
-   A backend declaring `UniquePush` makes that check first: a held envelope's own
-   job holds its key, which never refuses it. A backend declaring
-   `Cancellation` implements `remove`, and `remove_unique` beside `UniquePush`.
-   Checkpoint: a push answers a receipt naming the job.
+    async fn enqueue(
+        &self,
+        queue: &QueueName,
+        envelopes: Vec<Envelope>,
+        options: &PushOptions,
+    ) -> Result<(), QueueError> {
+        // …
+        for envelope in envelopes {
+            if state.queue(queue.as_str()).holds_job(envelope.id()) {
+                continue;
+            }
+            let job = Some(envelope.id().clone());
+            let entry = state.entry(job, envelope.into_json().to_string().into_bytes());
+            // …
+        }
+        // …
+    }
+}
+```
 
-   The skip is also what the outbox leans on: a job pushed inside a
-   transaction reaches `enqueue` from the port's relay after the commit, and a
-   relay that dies before deleting its record sends the same envelope again.
-   Your backend owes the outbox nothing more.
+Skip an envelope whose job you still hold, waiting, held back or running, and
+answer `Ok`: a call sent again after a lost answer files nothing twice, and the
+outbox's relay leans on it. A backend declaring `UniquePush` checks the key
+first, and one declaring `Cancellation` implements `remove`, plus
+`remove_unique` beside `UniquePush`.
 
-3. **Hand jobs over under a lease.** Implement `JobConsumer`. The worker asks;
-   your storage answers in the backend's own words:
+### Handing jobs over under a lease
 
-   | Call | What it owes |
-   |---|---|
-   | `prepare` | Ready the storage for the methods, once, at boot, and say how long a call takes to answer at most — under `BACKEND_TIMEOUT`, or the boot refuses the backend, naming it. |
-   | `receive` | At most `ask.max` deliveries, waiting at most `ask.wait` for the first — each **leased in the step that hands it over**, with its delivery count: 1 the first time, one more each time it is handed over again. |
-   | `renew` | Extend each lease still yours, **without counting a delivery**; one `LeaseHold` per lease, in order. |
-   | `settle` | End one delivery as its `Disposition` says, **in the step that checks the lease is still yours** — and answer `Lost`, writing nothing, when it is not. |
-   | `maintain`, `close`, `checkpoint` | Optional: upkeep while nothing runs (a delayed record falling due), letting go at the end of the drain, and a checkpoint store for a backend declaring `Checkpoint`. |
+Implement [`JobConsumer`](https://docs.rs/nest-rs-queue/latest/nest_rs_queue/trait.JobConsumer.html),
+whose calls the worker makes:
 
-   The fence on `settle` is the heart of it. A worker whose lease lapsed — frozen,
-   or cut off from the storage — must write nothing once another delivery holds
-   the job:
+| Call | What it owes |
+|---|---|
+| `prepare` | ready the storage once at boot, and say how long a call answers at most, under `BACKEND_TIMEOUT` |
+| `receive` | at most `ask.max` deliveries within `ask.wait`, each **leased in the step that hands it over**, with its delivery count |
+| `renew` | extend each lease still yours **without counting a delivery**, one `LeaseHold` per lease, in order |
+| `settle` | end a delivery as its `Disposition` says, **in the step that checks the lease is still yours**, else `Lost` |
+| `maintain`, `close`, `checkpoint` | optional: upkeep, letting go at the drain's end, and a store for `Checkpoint` |
 
-   ```rust title="from nest-rs-queue's test backend, abridged"
-   async fn settle(
-       &self,
-       _method: &'static ProcessMethod,
-       lease: &MemoryLease,
-       disposition: Disposition<'_>,
-   ) -> Result<LeaseHold, QueueError> {
-       let mut state = self.memory.lock();
-       if !state.queue(&lease.queue).holds(lease) {
-           return Ok(LeaseHold::Lost);
-       }
-       // …
-       match disposition {
-           Disposition::Complete => {
-               // …
-           }
-           Disposition::Retry { after, record, .. } | Disposition::Defer { after, record, .. } => {
-               refile(&mut state, record, after);
-           }
-           Disposition::Requeue { record, .. } => refile(&mut state, record, Duration::ZERO),
-           Disposition::DeadLetter { reason, record, .. } => {
-               // …
-           }
-           other => panic!("a disposition the in-memory backend was not written for: {other:?}"),
-       }
-       // …
-       Ok(LeaseHold::Held)
-   }
-   ```
+The fence on `settle` is the heart of it: a worker whose lease lapsed writes
+nothing once another delivery holds the job:
 
-   `Complete` and `DeadLetter` end the job: let every record of it go — its
-   unique key and its checkpoint with it — and keep a dead letter with the
-   value-free `reason`. `Retry`, `Defer` and `Requeue` file the record given,
-   due once `after` passed, and a record filed again starts its delivery count
-   over. A backend without `DelayedPush` is never handed a wait: the port waits
-   in process. `Disposition` is non-exhaustive, and a variant added later goes
-   only to a backend declaring the capability that names it. Checkpoint: a
-   delivery the worker never settles comes back once its lease lapses, with its
-   count one higher.
+```rust title="from nest-rs-queue's test backend, abridged"
+async fn settle(
+    &self,
+    _method: &'static ProcessMethod,
+    lease: &MemoryLease,
+    disposition: Disposition<'_>,
+) -> Result<LeaseHold, QueueError> {
+    let mut state = self.memory.lock();
+    if !state.queue(&lease.queue).holds(lease) {
+        return Ok(LeaseHold::Lost);
+    }
+    // …
+    match disposition {
+        Disposition::Complete => {
+            // …
+        }
+        Disposition::Retry { after, record, .. } | Disposition::Defer { after, record, .. } => {
+            refile(&mut state, record, after);
+        }
+        Disposition::Requeue { record, .. } => refile(&mut state, record, Duration::ZERO),
+        Disposition::DeadLetter { reason, record, .. } => {
+            // …
+        }
+        other => panic!("a disposition the in-memory backend was not written for: {other:?}"),
+    }
+    // …
+    Ok(LeaseHold::Held)
+}
+```
 
-</Steps>
-
-<Aside type="caution">
-**Delivery is at least once, and no driver promises more.** A storage that loses
-no job delivers some twice — a lease that lapsed under a frozen worker, an
-acknowledgement lost — and a `#[process]` handler is idempotent.
-</Aside>
+`Complete` and `DeadLetter` end the job and let every record of it go, keeping a
+dead letter with the value-free `reason`. `Retry`, `Defer` and `Requeue` file
+the record due once `after` passed, its delivery count starting over. A backend
+without `DelayedPush` is never handed a wait, and a variant added later reaches
+only a backend declaring its capability.
 
 ## The binding
 
-The module an app imports, and what it owes in production — its budget, its
-failures, its TLS, its proof at boot, its health, the behaviour kit that tests
-it — continue on [Binding a queue driver](/queue/binding-a-driver/).
+`<Vendor>QueueModule` binds the producer as the port's `Jobs` and the consumer
+as `BoundConsumer`, each a declaration carrying `BACKEND_REMEDY`:
+
+```rust title="from nest-rs-redis's queue binding, abridged"
+fn bind(builder: ContainerBuilder) -> ContainerBuilder {
+    RedisConnection::<I>::netted(builder, "the queue port", BACKEND_TIMEOUT)
+        // …
+        .provide_declared_factory_after::<Jobs, (RedisQueueProducer<I>,), _, _>(
+            BACKEND_REMEDY,
+            |container| async move {
+                // …
+                Ok(Jobs::new(producer))
+            },
+        )
+        .provide_declared_factory_after::<
+            BoundConsumer,
+            (RedisConnection<I>, I::Of<RedisQueueConfig>),
+            _,
+            _,
+        >(BACKEND_REMEDY, |container| async move {
+            let conn = RedisConnection::<I>::of(&container, "RedisQueueModule")?;
+            // …
+            renewable::<I>(config.lease, conn.budget())?;
+            Ok(BoundConsumer::new(RedisQueueConsumer::new(conn, config.lease)))
+        })
+}
+```
+
+A second backend beside yours fails the boot naming both. Refuse a lease no
+renewal fits in with `nest_rs::queue::lease_fits_renewal`, as `renewable` does,
+and import the module opening what the binding runs on, bare.
+
+## Budget and net
+
+The port waits `BACKEND_TIMEOUT`, eighteen seconds, for each call. Your client's
+own budget answers first, with its cause, and the boot refuses one at or past
+the net with `BudgetPastNetError`:
+
+```rust title="from nest-rs-redis's connection"
+pub(crate) fn netted(
+    builder: nest_rs_core::ContainerBuilder,
+    port: &'static str,
+    net: Duration,
+) -> nest_rs_core::ContainerBuilder {
+    builder
+        .provide_meta(Self::declared_budget())
+        .provide_meta(nest_rs_core::Net::over::<Self>(port, net))
+}
+```
+
+`declared_budget` reads the budget off the connection the app opened
+([a resource it opens](/extending/package/#a-resource-it-opens)), and
+`Net::over` names the port in the refusal.
+
+## When the backend fails
+
+The port decides, so your backend returns its error rather than logging it:
+
+- **A push or a cancel** answers the caller your `Err` as it is, a call silent
+  past the net as `QueueError::Unanswered`, and a panic as
+  `QueueError::Panicked`, filed once at `error`. Never `unwrap` your client's
+  failure.
+- **A consumer call** that fails, falls silent or panics counts as unanswered,
+  and the worker makes it again under its backoff; a `settle` only while its
+  lease holds, and `prepare` never: it fails the boot.
+- **A checkpoint's read or save** that fails fails the attempt, retryably.
+
+## TLS
+
+A client your driver opens verifies its server, with nothing that turns
+verification off. Read its material as `nest_rs::config::ClientTls`, a field
+named `tls` of your config:
+
+```rust title="from nest-rs-redis's config, abridged"
+#[config(namespace = "redis")]
+#[derive(Clone, Debug)]
+pub struct RedisConfig {
+    // …
+    #[config(with = url)]
+    pub url: Secret<String>,
+    // …
+    #[config(bounds = CONNECT_TIMEOUT)]
+    pub connect_timeout: Duration,
+    // …
+    pub tls: ClientTls,
+}
+```
+
+It reads `<PREFIX>_<STORAGE>__TLS_CA_CERT`, `__TLS_CERT` and `__TLS_KEY`.
+`ClientTls::check` refuses material no handshake could use and installs the
+process's rustls provider, and `refuse_beside_plaintext` refuses it beside a URL
+that does not encrypt. Hand your client `authorities_pem()` and `identity_pem()`.
+
+## Proof at boot
+
+The connection is proved before the app serves, through `nest_rs::core::prove`,
+attempt after attempt within the connect budget on `Backoff::RECONNECT`'s
+curve, seeded per process:
+
+```rust title="from nest-rs-redis's connection"
+pub(crate) async fn proved<T, E, F, Fut>(
+    instance: &RedisInstance,
+    budget: Duration,
+    endpoint: &str,
+    seed: u64,
+    attempt: F,
+) -> Result<T, Unproved<E, RedisError>>
+where
+    F: FnMut(Duration) -> Fut,
+    Fut: Future<Output = Result<T, Attempt<E, RedisError>>>,
+    E: std::error::Error + 'static,
+{
+    prove(
+        budget,
+        Backoff::RECONNECT,
+        seed,
+        said(instance, endpoint, budget),
+        attempt,
+    )
+    .await
+}
+```
+
+`Attempt::Refused` ends the boot at once for what every attempt would meet,
+refused credentials or a handshake `ClientTls::negotiation_failed` recognises,
+with `ClientTls::remedy`'s sentence. `Attempt::Failed` is retried, and `said`
+names the server by its endpoint, never by a URL carrying a password.
+
+## Health
+
+The module that opens the connection attaches its readiness check, never the
+queue's binding: an `IndicatorEntry` keyed `nestrs_<storage>`, from the
+`register` of the module its `for_root` imports, so an app importing
+`HealthModule` checks it once
+([an indicator a module attaches](/health/indicators/#an-indicator-a-module-attaches)).
+It runs on readiness and startup, never liveness.
+
+## Testing
+
+Implement `KitBackend`, an app reaching your storage on each lease a case asks
+for and three hooks on the storage, and `queue_kit!` writes one test per case:
+
+```rust title="from nest-rs-queue's suite, abridged"
+impl KitBackend for MemoryKit {
+    const IN_PROCESS: bool = true;
+
+    fn app(&self, lease: KitLease) -> nest_rs_testing::TestAppBuilder {
+        let memory = self.memory(lease);
+        HeadlessApp::builder()
+            .provide(BoundConsumer::new(memory.consumer()))
+            .provide(Jobs::new(Arc::new(memory.clone())))
+    }
+
+    fn lease(&self, lease: KitLease) -> Duration {
+        lease_of(lease)
+    }
+
+    async fn purge(&self, queue: &QueueName) -> anyhow::Result<()> {
+        // …
+    }
+
+    async fn lapse(&self, queue: &QueueName) -> anyhow::Result<()> {
+        // …
+    }
+
+    async fn take(&self, queue: &QueueName) -> anyhow::Result<()> {
+        // …
+    }
+}
+
+/// The kit over a backend that files a record due later.
+mod delaying {
+    use super::MemoryKit;
+
+    nest_rs_testing::queue_kit!(MemoryKit::delaying());
+}
+```
+
+Your crate reaches it as `nest_rs::testing::queue_kit!` and
+`nest_rs::testing::queue::{KitBackend, KitLease}`, its `app` starting from
+`nest_rs::testing::HeadlessApp::builder()`. `IN_PROCESS` is for a backend in the
+test's process, whose leases run on paused time.
+
+`purge` empties a queue, `lapse` makes every lease lapse, and `take` hands every
+delivery to a holder that lapses at once. Twelve tests pass, among them a worker
+dying mid-attempt, the stall limit, the drain and an envelope enqueued twice.
+
+## What fails if you get it wrong
+
+- **A settle that does not check its lease** lets two outcomes land for one job:
+  the kit's case for a lease taken under a running attempt fails.
+- **A renewal that counts a delivery** spends the stall limit on a job that
+  answered every time, and dead-letters it without running.
+- **An enqueue filing an envelope whose job it still holds** runs that job
+  twice: the kit's case for an envelope enqueued again fails.
+- **A receive handing over more than it was asked** keeps no permit for the
+  extra: the worker hands them back and says `queue backend handed over more
+  deliveries than asked; …` at `error`.
+- **A second backend imported** fails the boot, its message ending in
+  `BACKEND_REMEDY`.
+- **A capability declared and not honoured** passes the boot and fails the kit:
+  a delayed push the backend files at once runs before its delay.
 
 ## Going further
 
-- [Delivery on Redis](/queue/delivery/) — the reference driver: one Lua script per transition, each fenced.
-- [Retries and failure](/queue/retries-and-failure/) — what the port does with each outcome.
-- [Extending NestRS](/extending/) — every contract a driver's crate may implement.
+- [Queue on Valkey](/redis-queue/) — the reference driver, one fenced script per
+  transition.
+- [Queue](/queue/#retries-and-failure) — what the port does with each outcome.
+- [Extending NestRS](/extending/) — every contract a driver's crate may
+  implement.

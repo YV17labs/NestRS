@@ -1,6 +1,8 @@
 ---
 title: Writing an occurrence lock
 description: "Claim a scheduled job's occurrences in a store of your own: the OccurrenceLock contract, its binding, its net, and why a failure skips the occurrence — as the Redis and Postgres locks do."
+sidebar:
+  order: 4
 ---
 
 A job declared `replicas = "one"` fires each occurrence on the one replica
@@ -196,7 +198,7 @@ queue job the tick pushes.
 A lock over a connection another module opens — Redis's, over
 `RedisModule`'s; Postgres's, over `SeaOrmModule`'s pool — inherits its TLS. A lock whose crate opens its own client
 reads `nest_rs::config::ClientTls` under its namespace, as the
-[queue driver page](/queue/binding-a-driver/#tls) shows.
+[queue driver page](/queue/writing-a-driver/#tls) shows.
 
 ## Proof at boot
 
@@ -219,7 +221,7 @@ statement, within the lock's budget, and refuses the boot on what it reads:
 The boot refuses before the proof too, when the lock's budget reaches the
 scheduler's net. A client your crate opens is proved through
 `nest_rs::core::prove` — see the
-[queue driver page](/queue/binding-a-driver/#proof-at-boot).
+[queue driver page](/queue/writing-a-driver/#proof-at-boot).
 
 ## Health
 

@@ -1,6 +1,8 @@
 ---
 title: Events
 description: A typed in-process event bus — emit any Clone event, listeners declared as methods on any provider, activated by importing one module.
+sidebar:
+  order: 1
 ---
 
 import { Aside } from '@astrojs/starlight/components';
@@ -80,7 +82,7 @@ A listener reacts in process, and a reaction lost to a crash is lost. Work
 that must survive one — the org's notification of the same publish — is a
 [queue](/queue/) job, and the service pushes it inside its own transaction
 rather than from a listener: the job is
-[written into that transaction](/queue/outbox/)
+[written into that transaction](/queue/#pushing-inside-a-transaction)
 and filed once it commits, so a crash after the commit loses nothing and a
 refused push fails the request that made it.
 

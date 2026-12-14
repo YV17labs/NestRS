@@ -11,7 +11,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { attributeOf, elementsOf, wordsOf } from './base.mjs';
-import { menuOn } from './menu.mjs';
+import { menuIn, menuOn } from './menu.mjs';
 import { pageIds } from './pages.mjs';
 import { pagesIn } from './permalinks.mjs';
 import { redirectsIn } from './redirects.mjs';
@@ -242,6 +242,24 @@ test("a build whose menu names one page by two slugs is refused, in menuOn's sen
 test("a build whose menu writes a slug on a group is refused, in menuOn's sentence", () => {
   const run = build({}, {}, HELD, (text) => rewritten(text, "{ label: 'Tutorial', items:", "{ label: 'Tutorial', slug: 'tutorial', items:"));
   stops(run, sentenceOf(() => menuOn([{ type: 'link', label: 'Tutorial', href: '/tutorial/', isCurrent: false }], 'x', 'x')));
+});
+
+test("a build whose menu writes a folder beside an item's slug is refused, in menuIn's sentence", () => {
+  const item = "{ slug: 'queue', autogenerate: { directory: 'queue' } }";
+  const run = build({}, {}, HELD, (text) => rewritten(text, "{ autogenerate: { directory: 'queue' } }", item));
+  const menu = [{ label: 'Background work', items: [{ slug: 'queue', autogenerate: { directory: 'queue' } }] }];
+  refuses(run, sentenceOf(() => menuIn(menu)));
+});
+
+// Starlight 0.43 reads an item carrying `slug` as that page's link and drops its `autogenerate` unsaid (the schema above): the config as
+// Starlight alone reads it, `menuIn` taken off. The day it refuses that config itself, this test goes.
+test("a build whose menu Starlight alone reads links the slug's page alone, where an item writes a folder beside its slug", () => {
+  const pages = [...HELD.filter((page) => !page.startsWith('queue/')), 'queue/index.mdx', 'queue/writing-a-driver.mdx'];
+  const item = "{ slug: 'queue', autogenerate: { directory: 'queue' } }";
+  const run = build({}, {}, pages, (text) =>
+    rewritten(rewritten(text, 'sidebar: menuIn([', 'sidebar: (['), "{ autogenerate: { directory: 'queue' } }", item),
+  );
+  stops(run, sentenceOf(() => menuOn([], 'queue/writing-a-driver', 'src/content/docs/queue/writing-a-driver.mdx')));
 });
 
 test("a build holding a page that links the repository at a ref of its own is refused, in rehypeRepository's sentence", () => {

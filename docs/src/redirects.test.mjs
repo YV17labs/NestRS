@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { redirectsIn, tablesIn } from './redirects.mjs';
@@ -25,7 +25,13 @@ function overFolder(files, use) {
 
 test('the tables of a folder are read by section, sorted, and a folder that does not exist holds none', () => {
   overFolder(
-    { 'b.json': '{"/b/": "/a/"}', 'a.json': '{"/a/x/": "/a/"}', '.DS_Store': 'not JSON' },
+    {
+      'b.json': '{"/b/": "/a/"}',
+      'a.json': '{"/a/x/": "/a/"}',
+      '.DS_Store': 'not JSON',
+      '.queue.json': '{"/b/": "/c/"}',
+      '._a.json': 'not JSON',
+    },
     (dir) => {
       const tables = tablesIn(dir);
       assert.deepEqual(Object.keys(tables), ['a', 'b']);
@@ -41,6 +47,16 @@ test('a file that is not `<section>.json` is refused by its name', () => {
       assert.throws(() => tablesIn(dir), { name: 'Error', message: misnamed(name) }),
     );
   }
+});
+
+test("a folder inside the tables' folder is refused by its name, and one led by a dot is skipped", () => {
+  overFolder({ 'a.json': '{}' }, (dir) => {
+    mkdirSync(join(dir, '.parked'));
+    writeFileSync(join(dir, '.parked', 'b.json'), '{"/b/": "/a/"}');
+    assert.deepEqual(tablesIn(dir), { a: {} });
+    mkdirSync(join(dir, 'drivers'));
+    assert.throws(() => tablesIn(dir), { name: 'Error', message: misnamed('drivers') });
+  });
 });
 
 test('a table that does not parse is refused by its file', () => {

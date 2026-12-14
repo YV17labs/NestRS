@@ -22,7 +22,8 @@ export const tableOf = (from) => tableFile(from.split('/')[1]);
 /**
  * The tables `folder` holds, `{ <section>: table }`, sections sorted; none for a folder that does not exist, which git
  * keeps no empty one of. A name starting with `.` is skipped; it throws on any other file not named `<section>.json`,
- * and on a file that does not parse, naming the file.
+ * and on a file that does not parse, naming the file. `main`'s `nestrs docs` reads the same files as tables (`section`,
+ * `main`'s crates/nest-rs-cli/src/docs.rs): the two change together.
  */
 export function tablesIn(folder) {
   if (!existsSync(folder)) return {};

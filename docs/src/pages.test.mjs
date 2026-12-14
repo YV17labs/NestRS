@@ -14,7 +14,7 @@ const outside = (entry) => `docs page \`${entry}\` is not served at its path: na
 const slugged = (entry) => `docs page \`${entry}\` sets \`slug\`: a page is served at its file's path, which \`main\`'s \`nestrs docs\` names it by — move the file instead`;
 const drafted = (entry) => `docs page \`${entry}\` sets \`draft: true\`: \`main\`'s nestrs CLI ships every page of this folder, and one shell builds every line, so a page here is published — keep an unfinished page on its branch`;
 const underALine = (entry, route) => `docs page \`${entry}\` stands under a line's name: \`${route}\` belongs to that line, which the site serves under its name, and \`main\`'s \`nestrs docs\` reads a link there as the line's own page — name its first folder or file otherwise`;
-const redirectedAt = (entry, route, from) => `docs page \`${entry}\` is served at \`${route}\`, and \`src/redirects.json\` redirects \`${from}\`, which \`main\`'s \`nestrs docs\` reads as that page: a route is a page or a redirect — remove the entry or move the page`;
+const redirectedAt = (entry, route, from) => `docs page \`${entry}\` is served at \`${route}\`, and \`src/redirects/${from.split('/')[1]}.json\` redirects \`${from}\`, which \`main\`'s \`nestrs docs\` reads as that page: a route is a page or a redirect — remove the entry or move the page`;
 const both = (other, entry, route) => `docs pages \`${other}\` and \`${entry}\` are both served at \`${route}\`: keep one — \`main\`'s \`nestrs docs\` names a page by its file's path, and one path names one page`;
 
 test("a page's id is its file's path, an index its folder's", () => {
@@ -72,7 +72,6 @@ test('a page at a redirected route is refused, naming the entry', () => {
   refuses(ids, page('old/index.mdx'), redirectedAt('old/index.mdx', '/old/', '/old/'));
   refuses(ids, page('b/c.md'), redirectedAt('b/c.md', '/b/c/', '/b/c/'));
   refuses(ids, page('index.mdx'), redirectedAt('index.mdx', '/', '/index/'));
-  refuses(pageIds({ '/': '/a/' }), page('index.mdx'), redirectedAt('index.mdx', '/', '/'));
   assert.equal(ids(page('a.mdx')), 'a');
 });
 

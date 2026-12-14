@@ -6,14 +6,13 @@ import starlightLlmsTxt from 'starlight-llms-txt';
 import starlightLinksValidator from 'starlight-links-validator';
 import mermaid from 'astro-mermaid';
 import rehypeExternalLinks from 'rehype-external-links';
-import TABLE from './src/redirects.json' with { type: 'json' };
 import { linksUnderBase, redirectsUnder, rehypeBase, withBase } from './src/base.mjs';
 import { LINES, refOf } from './src/lines.mjs';
 import { lineOnEveryPage } from './src/faults.mjs';
 import { DEFAULT_DESCRIPTION, homeOfItsBuild, llmsDetails, socialImage } from './src/brand.mjs';
 import { permalinkOnEveryLlmsFile, permalinkOnEveryRoute, permalinksOf, routesIn } from './src/permalinks.mjs';
 import { fragmentOnEveryRedirect } from './src/fragments.mjs';
-import { redirectsIn } from './src/redirects.mjs';
+import { TABLES, redirectsIn, tablesIn } from './src/redirects.mjs';
 import { REPOSITORY, checkoutOf, linksAtRef, rehypeRepository, remarkClone } from './src/repository.mjs';
 
 // GitHub Pages: nestrs.dev (custom domain). One tree builds at ASTRO_BASE, default /; the Docs workflow builds each documented line under its own (src/lines.mjs).
@@ -120,8 +119,8 @@ const codeThemes = [
   }),
 ];
 
-// No check is written here, where no test could import it: a refusal of the table is `redirectsIn`'s.
-const REDIRECTS = redirectsIn(TABLE);
+// No check is written here, where no test could import it: a refusal of a table is `redirectsIn`'s.
+const REDIRECTS = redirectsIn(tablesIn(TABLES));
 
 // One entry per moved/deleted/renamed page (audit §2.8.B). No 404 for a URL
 // that ever shipped. The latest release adds its permalinks (src/permalinks.mjs).

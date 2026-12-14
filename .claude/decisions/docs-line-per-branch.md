@@ -80,7 +80,7 @@ A line keeps one URL for its whole life: `/<major>.x/<page>` answers while the
 major is the latest and once a newer one is. The latest release's build writes
 a redirect from each route it serves under its line's name to the bare route
 (`permalinksOf`, `docs/src/permalinks.mjs`), one hop for a moved route
-(`redirects.json`), and copies its `llms.txt` family there, files an agent
+(`docs/src/redirects/`), and copies its `llms.txt` family there, files an agent
 reads whole. A static redirect is HTML's refresh, which drops the request's
 fragment: every redirect page carries a script sending a request with one to
 the destination with it (`docs/src/fragments.mjs`, RFC 9110 §10.2.2), and a
@@ -128,7 +128,7 @@ Carried as it is merged, the site never drifts, and a major's branch, cut from
 documented lines in `site`, and its Port step carries the change to each.
 
 A line's own is what tells its release: its pages, its menu's entries
-(`docs/astro.config.mjs`), its redirect table (`docs/src/redirects.json`), the
+(`docs/astro.config.mjs`), its redirect tables (`docs/src/redirects/`), the
 figures its components state (a count of decorators), its crates and what its
 CLI ships. Everything else under `docs/` but the pages is the site's —
 `docs/src/`, `docs/public/`, the config, the npm manifests and lockfile its code

@@ -201,14 +201,14 @@ Running attempts get the drain window, less a reserve, their leases renewed
 until each ends:
 
 ```text frame="terminal"
- WARN nest_rs::queue: queue jobs still running as the shutdown window closes; interrupting them to hand their jobs back shutdown_timeout_ms=20000 reserve_ms=5000
+ WARN nest_rs::queue: queue jobs still running as the shutdown window closes; interrupting them to hand their jobs back shutdown_timeout_ms=20000 reserve_ms=10000
  INFO nest_rs::queue: job handed back to the queue queue=audio job_id=01a0deaa-cf87-732d-9226-abd166aa514c attempt=1 reason="shutdown" trace_id=… span_id=…
 ```
 
 What still runs as the window closes is interrupted and handed back to the
 stream inside the reserve, due at once for another replica, so an
 orchestrator's `SIGKILL` lands on no job the worker holds. The reserve is one
-Valkey call long: the connection's budget, five seconds at most, never more
+Valkey call long: the connection's budget, five seconds at least, never more
 than half the window.
 
 The window is [the port's](/queue/#draining-on-shutdown), 20 seconds by

@@ -10,6 +10,7 @@ import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, 
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
+import { attributeOf, elementsOf, wordsOf } from './base.mjs';
 import { menuIn } from './menu.mjs';
 import { pageIds } from './pages.mjs';
 import { pagesIn } from './permalinks.mjs';
@@ -92,6 +93,16 @@ function sentenceOf(refusal) {
   return sentence;
 }
 
+/** The label of each group of the menu a built page renders, in its order: a `<summary>` the sidebar's top-level list holds. */
+function groupsOf(page) {
+  const top = elementsOf(page).find((element) => element.tagName === 'ul' && wordsOf(attributeOf(element, 'class')).includes('top-level'));
+  const child = (node, tagName) => node?.childNodes?.find((element) => element.tagName === tagName);
+  return top.childNodes
+    .map((item) => child(child(item, 'details'), 'summary'))
+    .filter(Boolean)
+    .map((summary) => summary.childNodes.filter((node) => node.nodeName === '#text').map((node) => node.value).join('').trim());
+}
+
 function refuses({ status, stderr, site }, sentence) {
   assert.equal(status, 1, stderr);
   assert.ok(stderr.includes(sentence), stderr);
@@ -117,7 +128,7 @@ test('the copy replaces the one a killed run left, and is gone once used', () =>
   }
 });
 
-test('a copy holding a page and a redirect to it builds', () => {
+test("a copy holding a page and a redirect to it builds, its menu the config's twelve groups in their order", () => {
   const { status, stderr, site, page } = build(
     { moved: { '/moved/': '/old/' } },
     {
@@ -133,6 +144,20 @@ test('a copy holding a page and a redirect to it builds', () => {
   assert.ok(page.includes(`>${REPOSITORY}/tree/main/demo</a>`), page);
   assert.ok(page.includes(`data-code="git clone --branch main ${REPOSITORY} `), page);
   assert.ok(!page.includes('/HEAD'), page);
+  assert.deepEqual(groupsOf(page), [
+    'Start here',
+    'Tutorial',
+    'Fundamentals',
+    'HTTP',
+    'GraphQL',
+    'WebSockets',
+    'MCP',
+    'Data',
+    'Security',
+    'Background work',
+    'Operations',
+    'Reference',
+  ]);
 });
 
 test("a build holding a page at a redirected route is refused, in pageIds' sentence", () => {

@@ -20,6 +20,7 @@ on:
       - 'crates/**/src/**'
       - 'crates/*/README.md'
       - 'docs/src/content/docs/queue/delivery.mdx'
+      - 'docs/src/content/docs/queue/topologies.mdx'
       - 'docs/src/content/docs/rate-limiting/index.mdx'
       - 'docs/src/content/docs/schedule/once.mdx'
       - 'docs/src/content/docs/tutorial/scaffold.mdx'

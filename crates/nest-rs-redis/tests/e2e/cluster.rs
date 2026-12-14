@@ -129,7 +129,7 @@ async fn a_queue_runs_on_while_its_slot_moves_to_another_node() {
     let user = crate::acl_user("nestrs-e2e-moved");
     let _forgetting_user = crate::forgetting_user(&user);
     let as_worker =
-        crate::documented_user("queue/delivery.mdx", "worker", &user, crate::DB_SHARED).await;
+        crate::documented_user(crate::QUEUE_PAGE, "worker", &user, crate::DB_SHARED).await;
     let replica = crate::patient_replica_on::<MovedModule>(as_worker).await;
     let mut asked_while_moving = 0;
     for _ in 0..100 {
@@ -364,7 +364,7 @@ async fn a_queue_runs_on_through_an_atomic_migration_of_its_slot() {
     let user = crate::acl_user("nestrs-e2e-atomic");
     let _forgetting_user = crate::forgetting_user(&user);
     let as_worker =
-        crate::documented_user("queue/delivery.mdx", "worker", &user, crate::DB_SHARED).await;
+        crate::documented_user(crate::QUEUE_PAGE, "worker", &user, crate::DB_SHARED).await;
     let replica = crate::patient_replica_on::<AtomicModule>(as_worker).await;
     let run = crate::this_run();
 

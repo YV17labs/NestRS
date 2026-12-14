@@ -1472,15 +1472,20 @@ impl Destination for Named {
 /// secret.
 const ACL_PASSWORD: &str = "nestrs-e2e-acl";
 
+/// The text of the docs page `page`, a path below the pages' folder.
+fn documented_page(page: &str) -> String {
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../docs/src/content/docs")
+        .join(page);
+    std::fs::read_to_string(&path)
+        .unwrap_or_else(|error| panic!("the page {} reads: {error}", path.display()))
+}
+
 /// The Redis ACL rule the docs page `page` prescribes for `role`: the line of
 /// its `` ```text title="Redis ACL — <role>" `` block, read from the page
 /// itself.
 fn documented_acl(page: &str, role: &str) -> String {
-    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../../docs/src/content/docs")
-        .join(page);
-    let text = std::fs::read_to_string(&path)
-        .unwrap_or_else(|error| panic!("the page {} reads: {error}", path.display()));
+    let text = documented_page(page);
     let fence = format!("```text title=\"Redis ACL — {role}\"");
     let mut blocks = text
         .lines()
@@ -1496,6 +1501,10 @@ fn documented_acl(page: &str, role: &str) -> String {
     );
     rule
 }
+
+/// The page prescribing the queue's rules, KEDA's and the operator's, and the
+/// command filing a dead letter back.
+const QUEUE_PAGE: &str = "queue/delivery.mdx";
 
 /// The page naming what every role's rule adds on a topology other than
 /// standalone.

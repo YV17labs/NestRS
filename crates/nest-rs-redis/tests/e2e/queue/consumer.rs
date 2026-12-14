@@ -1155,17 +1155,15 @@ impl RefiledProcessor {
 )]
 struct RefiledModule;
 
-/// The command the delivery page prints to file a dead letter back, read off
+/// The command the queue's page prints to file a dead letter back, read off
 /// the page as an operator copies it: its script, and its keys — printed for
 /// the queue `audio` — for `queue`.
 fn documented_refile(queue: &str) -> (String, Vec<String>) {
-    let page = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../../docs/src/content/docs/queue/delivery.mdx");
-    let text = std::fs::read_to_string(&page).expect("the delivery page reads");
+    let text = crate::documented_page(crate::QUEUE_PAGE);
     let line = text
         .lines()
         .find(|line| line.starts_with("valkey-cli EVAL \""))
-        .expect("the delivery page prints the command that files a dead letter back");
+        .expect("the queue's page prints the command that files a dead letter back");
     let quoted = &line["valkey-cli EVAL \"".len()..];
     let end = quoted.find('"').expect("the script is quoted");
     let mut rest = quoted[end + 1..].split_whitespace();
@@ -1253,7 +1251,7 @@ async fn a_dead_letter_filed_back_takes_its_unique_key_again_or_names_its_holder
     let user = crate::acl_user(OPERATOR_USER);
     let _forgetting_user = crate::forgetting_user(&user);
     let config =
-        crate::documented_user("queue/delivery.mdx", "operator", &user, crate::DB_SHARED).await;
+        crate::documented_user(crate::QUEUE_PAGE, "operator", &user, crate::DB_SHARED).await;
     let mut operator = nest_rs_redis::RedisConnection::connect(&crate::at_default_budget(config))
         .await
         .expect("the page's user passes the boot's proof");

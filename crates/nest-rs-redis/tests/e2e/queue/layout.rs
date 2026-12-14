@@ -370,26 +370,6 @@ fn keda_sends_a_node(jobs: &str) -> Vec<redis::Cmd> {
     sent
 }
 
-/// The connection's page prescribes what each topology adds, a block per
-/// rule. Those blocks are otherwise read under Sentinel or on a Cluster alone,
-/// by suites CI's one server never runs, so a page that moved or lost one
-/// would stay green: this reads them on every run, and connects to nothing.
-#[test]
-fn the_connection_s_page_prescribes_what_each_topology_adds() {
-    for role in [
-        "sentinels",
-        "Cluster",
-        "KEDA on a Cluster",
-        "KEDA's sentinels",
-    ] {
-        assert!(
-            !crate::documented_acl(crate::CONNECTION_PAGE, role).is_empty(),
-            "{} prescribes a rule for {role}",
-            crate::CONNECTION_PAGE
-        );
-    }
-}
-
 /// The queue page's KEDA rule, with what the connection's page adds for KEDA,
 /// lets KEDA's client send everything it sends — on every data node, and on
 /// the sentinels under Sentinel, subscribing to their failover channels

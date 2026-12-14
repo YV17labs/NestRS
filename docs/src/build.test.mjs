@@ -11,7 +11,7 @@ import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, 
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { attributeOf, elementsOf, wordsOf } from './base.mjs';
+import { attributeOf, elementsOf, refreshes, wordsOf } from './base.mjs';
 import { menuIn, menuOn } from './menu.mjs';
 import { pageIds } from './pages.mjs';
 import { pagesIn } from './permalinks.mjs';
@@ -66,7 +66,8 @@ function overCopy(pages, tables, use, sources = {}) {
 
 /**
  * `astro build` over a copy holding `pages`, `HELD` unless given, `sources` giving a page's text, and `config` rewriting
- * the copy's astro.config.mjs; `page` is the built `tutorial/old/index.html`, when written.
+ * the copy's astro.config.mjs; `page` is the built `tutorial/old/index.html` and `moved` the built
+ * `tutorial/moved/index.html`, each when written.
  */
 function build(tables, sources = {}, pages = HELD, config = (text) => text) {
   return overCopy(pages, tables, () => {
@@ -81,9 +82,12 @@ function build(tables, sources = {}, pages = HELD, config = (text) => text) {
       encoding: 'utf8',
       timeout: 120_000,
     });
-    // Read before the copy is removed: whether the build went as far as writing a site, and the page it built.
-    const page = join(COPY, 'dist', 'tutorial', 'old', 'index.html');
-    return { ...run, site: existsSync(join(COPY, 'dist')), page: existsSync(page) ? readFileSync(page, 'utf8') : undefined };
+    // Read before the copy is removed: whether the build went as far as writing a site, and the pages it built.
+    const built = (route) => {
+      const file = join(COPY, 'dist', route, 'index.html');
+      return existsSync(file) ? readFileSync(file, 'utf8') : undefined;
+    };
+    return { ...run, site: existsSync(join(COPY, 'dist')), page: built('tutorial/old'), moved: built('tutorial/moved') };
   }, sources);
 }
 
@@ -159,8 +163,8 @@ const ADDED = [...new Set(HELD.filter((page) => page.includes('/')).map((page) =
   .filter((folder) => folder !== 'security')
   .map((folder) => `${folder}/added-to-the-folder.mdx`);
 
-test("a copy holding a page and a redirect to it builds, its menu the config's twelve groups in their order, a page added to a folder in it", () => {
-  const { status, stderr, site, page } = build(
+test("a copy holding a page and a redirect to it builds, the redirect's page refreshing to it, its menu the config's twelve groups in their order, a page added to a folder in it", () => {
+  const { status, stderr, site, page, moved } = build(
     { tutorial: { '/tutorial/moved/': '/tutorial/old/' } },
     {
       [OLD]:
@@ -171,6 +175,8 @@ test("a copy holding a page and a redirect to it builds, its menu the config's t
   );
   assert.equal(status, 0, stderr);
   assert.equal(site, true);
+  assert.ok(moved, 'the redirect table reached no page: astro.config.mjs dropped it from `redirects`');
+  assert.equal(attributeOf(elementsOf(moved).find(refreshes), 'content'), '0;url=/tutorial/old/', moved);
   assert.ok(page.includes(`${REPOSITORY}/tree/main/demo"`), page);
   assert.ok(page.includes(`${REPOSITORY}/blob/main/README.md"`), page);
   assert.ok(page.includes(`>${REPOSITORY}/tree/main/demo</a>`), page);

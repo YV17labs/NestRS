@@ -49,9 +49,10 @@ test('a group inside a group is refused, naming both, and a page or a folder pas
   assert.equal(menuIn(menu), menu);
 });
 
-test("an entry written as a group is returned whatever else it carries: what it renders is menuOn's", () => {
+test("an entry written as a group is returned whatever else it carries, its items still walked: what it renders is menuOn's", () => {
   const menu = [{ label: 'Reference', slug: 'glossary', items: [{ autogenerate: { directory: 'cli' } }] }];
   assert.equal(menuIn(menu), menu);
+  refuses([{ label: 'Reference', slug: 'glossary', items: [{ slug: 'a', autogenerate: { directory: 'a' } }] }], beside('Reference', 'autogenerate', 1));
 });
 
 test("the first fault in the menu's order is the one named, a walk fault ahead of the count", () => {

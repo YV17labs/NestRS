@@ -483,6 +483,18 @@ mod tests {
     }
 
     #[test]
+    fn the_tables_are_read_only_when_the_slug_names_no_page() {
+        let broken = || Err(CliError::Anyhow(anyhow::anyhow!("a table was read")));
+
+        let page = page_by(broken, "getting-started").unwrap();
+        assert_eq!(
+            page.map(|page| page.slug).as_deref(),
+            Some("getting-started")
+        );
+        assert!(page_by(broken, "no_page").is_err());
+    }
+
+    #[test]
     fn a_table_is_a_file_of_the_folder_named_for_its_section() {
         assert_eq!(section("queue.json"), Some("queue"));
         assert_eq!(

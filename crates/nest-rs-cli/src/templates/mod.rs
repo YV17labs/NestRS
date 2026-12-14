@@ -854,7 +854,7 @@ mod tests {
             .filter(|word| !word.is_empty())
             .filter(|word| {
                 crate::docs::page(crate::docs::slug_of(word))
-                    .expect("the redirect table this CLI was built with parses")
+                    .expect("the redirect tables this CLI was built with parse")
                     .is_some()
             })
             .collect()

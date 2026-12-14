@@ -15,7 +15,7 @@ on:
       # nest-rs-redis's e2e runs as printed, the tutorial pages nest-rs-cli's
       # e2e replays, and the pages its `nestrs docs` tests and `just lint`
       # name. The CLI compiles every page in, and no check this workflow runs
-      # reads another; it compiles the site's redirect table in too, which a
+      # reads another; it compiles the site's redirect tables in too, which a
       # `nestrs docs` test follows.
       - 'crates/**/src/**'
       - 'crates/*/README.md'
@@ -37,7 +37,7 @@ on:
       - 'docs/src/content/docs/fundamentals/modules.mdx'
       - 'docs/src/content/docs/getting-started.mdx'
       - 'docs/src/content/docs/upgrading.mdx'
-      - 'docs/src/redirects.json'
+      - 'docs/src/redirects/**'
   pull_request:
     paths: *tree
   workflow_dispatch:

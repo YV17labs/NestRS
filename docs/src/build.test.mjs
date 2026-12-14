@@ -1,7 +1,7 @@
 // What `astro build` does with a tree it must refuse. pages.test.mjs and redirects.test.mjs pin each refusal's
 // sentence by calling the function; a call dropped from content.config.ts or astro.config.mjs leaves them green,
-// so the tests here build a copy of this tree's shell (the config, public/ and src/, each page a stub) holding a
-// redirect table of their own: a copy at no fault builds, and one at fault is refused in the function's sentence
+// so the tests here build a copy of this tree's shell (the config, public/ and src/, each page a stub) holding
+// redirect tables of their own: a copy at no fault builds, and one at fault is refused in the function's sentence
 // before it writes a site. The first test holds the copy itself, and starts no Astro.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
@@ -17,6 +17,7 @@ import { REPOSITORY, checkoutOf, linksAtRef, rehypeRepository } from './reposito
 
 const DOCS = fileURLToPath(new URL('..', import.meta.url));
 const PAGES = join(DOCS, 'src', 'content', 'docs');
+const REDIRECTS = join(DOCS, 'src', 'redirects');
 const STUB = '---\ntitle: A page\n---\n\nA page.\n';
 
 // Under docs/, never the system's temporary folder: the copy finds `astro` in this tree's node_modules as the
@@ -31,10 +32,10 @@ const HELD = [...pagesIn(PAGES), 'old.mdx'];
 
 /**
  * `use()` over a copy of this tree's shell at `COPY`, holding `pages`, each a path below the pages' folder and a stub
- * unless `sources` gives its text, and `redirects` as its redirects.json. The copy replaces whatever stood at `COPY`,
- * and is removed once `use` ends.
+ * unless `sources` gives its text, and `tables`, `{ <section>: table }`, as its redirect tables. The copy replaces
+ * whatever stood at `COPY`, and is removed once `use` ends.
  */
-function overCopy(pages, redirects, use, sources = {}) {
+function overCopy(pages, tables, use, sources = {}) {
   rmSync(COPY, { recursive: true, force: true });
   try {
     mkdirSync(COPY);
@@ -42,14 +43,17 @@ function overCopy(pages, redirects, use, sources = {}) {
     cpSync(join(DOCS, 'public'), join(COPY, 'public'), { recursive: true });
     cpSync(join(DOCS, 'src'), join(COPY, 'src'), {
       recursive: true,
-      filter: (from) => from !== PAGES && !from.endsWith('.test.mjs'),
+      filter: (from) => from !== PAGES && from !== REDIRECTS && !from.endsWith('.test.mjs'),
     });
     for (const page of pages) {
       const file = join(COPY_PAGES, page);
       mkdirSync(dirname(file), { recursive: true });
       writeFileSync(file, sources[page] ?? STUB);
     }
-    writeFileSync(join(COPY, 'src', 'redirects.json'), JSON.stringify(redirects));
+    mkdirSync(join(COPY, 'src', 'redirects'));
+    for (const [section, table] of Object.entries(tables)) {
+      writeFileSync(join(COPY, 'src', 'redirects', `${section}.json`), JSON.stringify(table));
+    }
     return use();
   } finally {
     rmSync(COPY, { recursive: true, force: true });
@@ -57,8 +61,8 @@ function overCopy(pages, redirects, use, sources = {}) {
 }
 
 /** `astro build` over a copy holding `HELD`, `sources` giving a page's text; `page` is the built `old/index.html`, when written. */
-function build(redirects, sources = {}) {
-  return overCopy(HELD, redirects, () => {
+function build(tables, sources = {}) {
+  return overCopy(HELD, tables, () => {
     // One tree alone at `/`, whatever line the caller builds; and a build failed on purpose sends Astro's telemetry nothing.
     const env = { ...process.env, ASTRO_TELEMETRY_DISABLED: '1' };
     for (const name of ['DOCS_LINE', 'DOCS_LINES', 'DOCS_BUILT', 'ASTRO_BASE', 'ASTRO_SITE']) delete env[name];
@@ -111,7 +115,7 @@ test('the copy replaces the one a killed run left, and is gone once used', () =>
 
 test('a copy holding a page and a redirect to it builds', () => {
   const { status, stderr, site, page } = build(
-    { '/moved/': '/old/' },
+    { moved: { '/moved/': '/old/' } },
     {
       'old.mdx':
         `---\ntitle: A page\n---\n\n[a folder](${REPOSITORY}/tree/HEAD/demo) and [a file](${REPOSITORY}/blob/HEAD/README.md).\n\n` +
@@ -128,14 +132,19 @@ test('a copy holding a page and a redirect to it builds', () => {
 });
 
 test("a build holding a page at a redirected route is refused, in pageIds' sentence", () => {
-  const redirects = { '/old/': '/' };
+  const tables = { old: { '/old/': '/' } };
   const read = { entry: 'old.mdx', base: new URL('file:///nestrs-build/'), data: {} };
-  refuses(build(redirects), sentenceOf(() => pageIds(redirects)(read)));
+  refuses(build(tables), sentenceOf(() => pageIds(redirectsIn(tables))(read)));
 });
 
 test("a build holding a redirect under a line's name is refused, in redirectsIn's sentence", () => {
-  const redirects = { '/main/old/': '/' };
-  refuses(build(redirects), sentenceOf(() => redirectsIn(redirects)));
+  const tables = { main: { '/main/old/': '/' } };
+  refuses(build(tables), sentenceOf(() => redirectsIn(tables)));
+});
+
+test("a build holding a redirect in another section's table is refused, in redirectsIn's sentence", () => {
+  const tables = { old: { '/moved/': '/old/' } };
+  refuses(build(tables), sentenceOf(() => redirectsIn(tables)));
 });
 
 test("a build holding a page that links the repository at a ref of its own is refused, in rehypeRepository's sentence", () => {

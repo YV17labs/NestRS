@@ -1,28 +1,81 @@
-// The redirect table of nestrs.dev (redirects.json), one entry per route a release served and that moved. `nestrs docs`
-// compiles the table in and follows it as a browser does, so each side is written as `pageIds` shapes a page's route
-// (pages.mjs), or the build is refused (.claude/decisions/docs-page-is-its-path.md); a destination no file stands at
-// stops the build in `linksUnderBase` (base.mjs). This file imports Node alone.
+// The redirect tables of nestrs.dev, redirects/<section>.json: one file per section, so two sections never meet in one
+// file, and one entry per route a release served and that moved. `nestrs docs` compiles the tables in and follows them
+// as a browser does, so each side is written as `pageIds` shapes a page's route (pages.mjs), or the build is refused
+// (.claude/decisions/docs-page-is-its-path.md); a destination no file stands at stops the build in `linksUnderBase`
+// (base.mjs). This file imports Node alone.
+import { existsSync, readFileSync, readdirSync } from 'node:fs';
+import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { underLine } from './lines.mjs';
 
 const ROUTE = /^\/(?:[a-z0-9-]+\/)*$/;
+const TABLE = /^([a-z0-9-]+)\.json$/;
+
+/** The folder holding the tables, beside this file. */
+export const TABLES = fileURLToPath(new URL('./redirects', import.meta.url));
+
+const tableFile = (section) => `src/redirects/${section}.json`;
+
+/** The table a redirect from `from` is written in, the one named for the route's first segment. */
+export const tableOf = (from) => tableFile(from.split('/')[1]);
 
 /**
- * The redirects `table` holds, as given. It throws on the first entry at fault, in the table's order: one that is not
- * route to route (`ROUTE`, each side `/like/this/`), then one naming a route under a line's name on either side
- * (`underLine`, lines.mjs). The shape is read first, so `underLine` is asked of a route alone.
+ * The tables `folder` holds, `{ <section>: table }`, sections sorted; none for a folder that does not exist, which git
+ * keeps no empty one of. A name starting with `.` is skipped; it throws on any other file not named `<section>.json`,
+ * and on a file that does not parse, naming the file.
  */
-export function redirectsIn(table) {
-  for (const [from, to] of Object.entries(table)) {
-    if (!ROUTE.test(from) || typeof to !== 'string' || !ROUTE.test(to)) {
+export function tablesIn(folder) {
+  if (!existsSync(folder)) return {};
+  const tables = {};
+  for (const name of readdirSync(folder).sort()) {
+    if (name.startsWith('.')) continue;
+    const section = TABLE.exec(name)?.[1];
+    if (section === undefined) {
       throw new Error(
-        `src/redirects.json: \`${from}\` to ${JSON.stringify(to)} is not a redirect between two routes of the site, each written \`/like/this/\` in lowercase ASCII letters, digits and \`-\` — \`nestrs docs\` follows this table offline`,
+        `src/redirects/${name}: a redirect table is named \`<section>.json\`, the first segment of the routes it moves, in lowercase ASCII letters, digits and \`-\``,
       );
     }
-    if (underLine(from) || underLine(to)) {
-      throw new Error(
-        `src/redirects.json: \`${from}\` to \`${to}\` names a route under a line's name, where the site serves that line and \`nestrs docs\` reads the line's own page — a redirect is written as its own line serves it, with no line's name`,
-      );
+    try {
+      tables[section] = JSON.parse(readFileSync(join(folder, name), 'utf8'));
+    } catch (error) {
+      throw new Error(`src/redirects/${name}: does not parse as JSON — ${error.message}`);
     }
   }
-  return table;
+  return tables;
+}
+
+/**
+ * The redirects `tables` hold, `{ <section>: table }`, joined into one new table in the sections' order. It throws on
+ * the first entry at fault, per section then per entry: a table that is not an object; an entry that is not route to
+ * route (`ROUTE`, each side `/like/this/`); one naming a route under a line's name on either side (`underLine`,
+ * lines.mjs); a `from` that is not under `/<section>/`, so `/` in any table. The shape is read first, so `underLine`
+ * is asked of a route alone.
+ */
+export function redirectsIn(tables) {
+  const joined = {};
+  for (const [section, table] of Object.entries(tables)) {
+    const file = tableFile(section);
+    if (table === null || typeof table !== 'object' || Array.isArray(table)) {
+      throw new Error(`${file}: not an object of redirects, each \`"/old/route/": "/live/route/"\``);
+    }
+    for (const [from, to] of Object.entries(table)) {
+      if (!ROUTE.test(from) || typeof to !== 'string' || !ROUTE.test(to)) {
+        throw new Error(
+          `${file}: \`${from}\` to ${JSON.stringify(to)} is not a redirect between two routes of the site, each written \`/like/this/\` in lowercase ASCII letters, digits and \`-\` — \`nestrs docs\` follows these tables offline`,
+        );
+      }
+      if (underLine(from) || underLine(to)) {
+        throw new Error(
+          `${file}: \`${from}\` to \`${to}\` names a route under a line's name, where the site serves that line and \`nestrs docs\` reads the line's own page — a redirect is written as its own line serves it, with no line's name`,
+        );
+      }
+      if (!from.startsWith(`/${section}/`)) {
+        throw new Error(
+          `${file}: \`${from}\` is not a route under \`/${section}/\` — a redirect is written in the table named for its old route's first segment, so two sections never meet in one file`,
+        );
+      }
+      joined[from] = to;
+    }
+  }
+  return joined;
 }

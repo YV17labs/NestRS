@@ -19,11 +19,14 @@ const NOT_FOUND: &str = "404";
 /// `-` and a name (`upgrading-unreleased`).
 const UPGRADE_GUIDE_PREFIX: &str = "upgrading";
 
-/// The site's redirects, old route to live route: `docs-redirects.json` beside
-/// the manifest links `docs/src/redirects.json`, whose build holds each side to
-/// a route's shape, refuses a page at a redirected route and a redirect to a
-/// route nothing stands at. A chain that loops passes it, and names no page here.
-const REDIRECTS: &str = include_str!("../docs-redirects.json");
+/// The site's redirect tables, old route to live route, one file per section:
+/// `docs-redirects/` beside the manifest links `docs/src/redirects/`, whose
+/// build holds each side to a route's shape and each entry to its section's
+/// table, refuses a page at a redirected route and a redirect to a route
+/// nothing stands at. A chain that loops passes it, and names no page here.
+#[derive(rust_embed::RustEmbed)]
+#[folder = "docs-redirects/"]
+struct Redirects;
 
 /// One page: the slug it is named by, and its source as the site holds it.
 pub(crate) struct Page {
@@ -76,11 +79,12 @@ fn held(slug: &str) -> Option<Page> {
     pages().into_iter().find(|page| page.slug == slug)
 }
 
-/// A redirect table as slugs, each side read as a link names it.
-fn redirects_of(table: &str) -> CliResult<BTreeMap<String, String>> {
-    let routes: BTreeMap<String, String> = serde_json::from_str(table).map_err(|error| {
+/// The redirect table `name` holds, `table`, as slugs, each side read as a
+/// link names it.
+pub(crate) fn redirects_of(name: &str, table: &[u8]) -> CliResult<BTreeMap<String, String>> {
+    let routes: BTreeMap<String, String> = serde_json::from_slice(table).map_err(|error| {
         CliError::Anyhow(anyhow::anyhow!(
-            "the redirect table this CLI was built with does not parse: line {}, column {}",
+            "the redirect table {name} this CLI was built with does not parse: line {}, column {}",
             error.line(),
             error.column()
         ))
@@ -89,6 +93,20 @@ fn redirects_of(table: &str) -> CliResult<BTreeMap<String, String>> {
         .iter()
         .map(|(from, to)| (slug_of(from).to_owned(), slug_of(to).to_owned()))
         .collect())
+}
+
+/// Every redirect this CLI was built with, its tables joined: the site files a
+/// route in the one table named for its first segment, so no two tables name
+/// one route.
+fn redirects() -> CliResult<BTreeMap<String, String>> {
+    let mut redirects = BTreeMap::new();
+    for (file, table) in Redirects::iter()
+        .filter(|file| file.ends_with(".json"))
+        .filter_map(|file| Redirects::get(&file).map(|embedded| (file, embedded.data)))
+    {
+        redirects.extend(redirects_of(&file, &table)?);
+    }
+    Ok(redirects)
 }
 
 /// Where the site sends `slug`: the end of its chain of redirects, followed as
@@ -108,17 +126,19 @@ fn destination<'a>(redirects: &'a BTreeMap<String, String>, slug: &str) -> Optio
 /// The page `slug` names: its own, else the one the site redirects that route
 /// to.
 pub(crate) fn page(slug: &str) -> CliResult<Option<Page>> {
-    page_by(REDIRECTS, slug)
+    page_by(redirects, slug)
 }
 
-/// The page `slug` names under the redirect table `table`, read only when
+/// The page `slug` names under the redirects `tables` answers, asked only when
 /// `slug` names no page.
-pub(crate) fn page_by(table: &str, slug: &str) -> CliResult<Option<Page>> {
+pub(crate) fn page_by(
+    tables: impl FnOnce() -> CliResult<BTreeMap<String, String>>,
+    slug: &str,
+) -> CliResult<Option<Page>> {
     if let Some(page) = held(slug) {
         return Ok(Some(page));
     }
-    let redirects = redirects_of(table)?;
-    Ok(destination(&redirects, slug).and_then(held))
+    Ok(destination(&tables()?, slug).and_then(held))
 }
 
 /// Whether `slug` names an upgrade guide, the one kind of page written for a
@@ -398,24 +418,47 @@ mod tests {
     #[test]
     fn a_redirect_table_reads_each_route_as_a_link_names_it() {
         assert_eq!(
-            redirects_of(r#"{"/old/": "/new/", "/a/b/": "/c/d/", "/gone/": "/"}"#).unwrap(),
+            redirects_of(
+                "section.json",
+                r#"{"/old/": "/new/", "/a/b/": "/c/d/", "/gone/": "/"}"#.as_bytes()
+            )
+            .unwrap(),
             table(&[("old", "new"), ("a/b", "c/d"), ("gone", "index")])
         );
     }
 
     #[test]
     fn a_redirect_table_that_does_not_parse_is_refused_by_where_it_stops() {
-        let error = redirects_of("{\n  \"/old/\": [\"marked-value\"]\n}").unwrap_err();
+        let error = redirects_of(
+            "section.json",
+            "{\n  \"/old/\": [\"marked-value\"]\n}".as_bytes(),
+        )
+        .unwrap_err();
         let chain = crate::error::chain(&error);
 
         assert!(
             chain.starts_with(
-                "the redirect table this CLI was built with does not parse: line 2, column "
+                "the redirect table section.json this CLI was built with does not parse: line 2, column "
             ),
             "{chain}"
         );
         assert!(!chain.contains("marked-value"), "{chain}");
         assert!(!chain.contains("/old/"), "{chain}");
+    }
+
+    #[test]
+    fn every_table_of_the_folder_is_joined() {
+        // Two routes a release served, filed in two sections' tables.
+        let redirects = redirects().unwrap();
+
+        assert_eq!(
+            redirects.get("throttler").map(String::as_str),
+            Some("rate-limiting")
+        );
+        assert_eq!(
+            redirects.get("graphql/dataloader").map(String::as_str),
+            Some("database/dataloaders")
+        );
     }
 
     #[test]

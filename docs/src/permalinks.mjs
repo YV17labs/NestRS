@@ -35,7 +35,7 @@ export function routesIn(content) {
 
 /**
  * The latest release's permalinks, as redirects: each route it serves, a page's (`routes`) or a moved one's
- * (`redirects`, redirects.json), under the line's name, to where the bare URL serves it. None for any other line,
+ * (`redirects`, the redirect tables), under the line's name, to where the bare URL serves it. None for any other line,
  * which is served under its name, nor for a build of one tree, which has no name.
  */
 export function permalinksOf(lines, routes, redirects) {

@@ -1,8 +1,8 @@
-// What `astro build` does with a tree it must refuse. pages.test.mjs and redirects.test.mjs pin each refusal's
-// sentence by calling the function; a call dropped from content.config.ts or astro.config.mjs leaves them green,
-// so the tests here build a copy of this tree's shell (the config, public/ and src/, each page a stub) holding
-// redirect tables of their own: a copy at no fault builds, and one at fault is refused in the function's sentence
-// before it writes a site. The first test holds the copy itself, and starts no Astro.
+// What `astro build` does with a tree it must refuse. pages.test.mjs, redirects.test.mjs and menu.test.mjs pin each
+// refusal's sentence by calling the function; a call dropped from content.config.ts or astro.config.mjs leaves them
+// green, so the tests here build a copy of this tree's shell (the config, public/ and src/, each page a stub) holding
+// pages and redirect tables of their own: a copy at no fault builds, and one at fault is refused in the function's
+// sentence before it writes a site. The first test holds the copy itself, and starts no Astro.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
@@ -10,6 +10,7 @@ import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, 
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
+import { menuIn } from './menu.mjs';
 import { pageIds } from './pages.mjs';
 import { pagesIn } from './permalinks.mjs';
 import { redirectsIn } from './redirects.mjs';
@@ -60,9 +61,12 @@ function overCopy(pages, tables, use, sources = {}) {
   }
 }
 
-/** `astro build` over a copy holding `HELD`, `sources` giving a page's text; `page` is the built `old/index.html`, when written. */
-function build(tables, sources = {}) {
-  return overCopy(HELD, tables, () => {
+/**
+ * `astro build` over a copy holding `pages`, `HELD` unless given, `sources` giving a page's text; `page` is the built
+ * `old/index.html`, when written.
+ */
+function build(tables, sources = {}, pages = HELD) {
+  return overCopy(pages, tables, () => {
     // One tree alone at `/`, whatever line the caller builds; and a build failed on purpose sends Astro's telemetry nothing.
     const env = { ...process.env, ASTRO_TELEMETRY_DISABLED: '1' };
     for (const name of ['DOCS_LINE', 'DOCS_LINES', 'DOCS_BUILT', 'ASTRO_BASE', 'ASTRO_SITE']) delete env[name];
@@ -145,6 +149,12 @@ test("a build holding a redirect under a line's name is refused, in redirectsIn'
 test("a build holding a redirect in another section's table is refused, in redirectsIn's sentence", () => {
   const tables = { old: { '/moved/': '/old/' } };
   refuses(build(tables), sentenceOf(() => redirectsIn(tables)));
+});
+
+test("a build holding a page in a folder below one the menu autogenerates is refused, in menuIn's sentence", () => {
+  const page = 'queue/drivers/sqs.mdx';
+  const menu = [{ label: 'Background work', items: [{ autogenerate: { directory: 'queue' } }] }];
+  refuses(build({}, {}, [...HELD, page]), sentenceOf(() => menuIn(menu, [page])));
 });
 
 test("a build holding a page that links the repository at a ref of its own is refused, in rehypeRepository's sentence", () => {

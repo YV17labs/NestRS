@@ -14,9 +14,9 @@ const route = (id) => (id === 'index' ? '/' : `/${id}/`);
 /**
  * What `docsLoader` takes as `generateId`, for one build whose redirect table is `redirects` (the tables
  * redirects.mjs joins): a page's id is its file's path without its extension, an `index` its folder's, the root's
- * `index`. It throws on a page the site would not serve there, the first of, in this order: a path outside `PAGE`; a
- * frontmatter `slug`; `draft: true`; an id under a line's name (`underLine`, lines.mjs); an id the table redirects;
- * an id read from another file still on disk.
+ * `index`. It throws on a page the site would not serve there or would leave out of its menu, the first of, in this
+ * order: a path outside `PAGE`; a frontmatter `slug`; `draft: true`; `sidebar.hidden: true`; an id under a line's name
+ * (`underLine`, lines.mjs); an id the table redirects; an id read from another file still on disk.
  */
 export function pageIds(redirects) {
   // The file each id was read from. Astro's own duplicate check reads its store
@@ -39,6 +39,11 @@ export function pageIds(redirects) {
     if (data.draft === true) {
       throw new Error(
         `docs page \`${entry}\` sets \`draft: true\`: the nestrs CLI ships every page of this folder, so a page here is published — keep an unfinished page on its branch`,
+      );
+    }
+    if (data.sidebar?.hidden === true) {
+      throw new Error(
+        `docs page \`${entry}\` sets \`sidebar.hidden: true\`: every page stands in the menu, where \`menuIn\` (docs/src/menu.mjs) counts it listed (docs/STYLE.md §H) — remove the key`,
       );
     }
     const id = entry.replace(/\.mdx?$/, '').replace(/\/index$/, '');

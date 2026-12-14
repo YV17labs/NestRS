@@ -13,6 +13,7 @@ const refuses = (ids, read, message) => assert.throws(() => ids(read), { name: '
 const outside = (entry) => `docs page \`${entry}\` is not served at its path: name each folder and the file in lowercase ASCII letters, digits and \`-\`, ending \`.md\` or \`.mdx\` — \`main\`'s \`nestrs docs\` names a page by its file's path`;
 const slugged = (entry) => `docs page \`${entry}\` sets \`slug\`: a page is served at its file's path, which \`main\`'s \`nestrs docs\` names it by — move the file instead`;
 const drafted = (entry) => `docs page \`${entry}\` sets \`draft: true\`: \`main\`'s nestrs CLI ships every page of this folder, and one shell builds every line, so a page here is published — keep an unfinished page on its branch`;
+const hidden = (entry) => `docs page \`${entry}\` sets \`sidebar.hidden: true\`: every page stands in the menu, where \`menuIn\` (docs/src/menu.mjs) counts it listed (docs/STYLE.md §H) — remove the key`;
 const underALine = (entry, route) => `docs page \`${entry}\` stands under a line's name: \`${route}\` belongs to that line, which the site serves under its name, and \`main\`'s \`nestrs docs\` reads a link there as the line's own page — name its first folder or file otherwise`;
 const redirectedAt = (entry, route, from) => `docs page \`${entry}\` is served at \`${route}\`, and \`src/redirects/${from.split('/')[1]}.json\` redirects \`${from}\`, which \`main\`'s \`nestrs docs\` reads as that page: a route is a page or a redirect — remove the entry or move the page`;
 const both = (other, entry, route) => `docs pages \`${other}\` and \`${entry}\` are both served at \`${route}\`: keep one — \`main\`'s \`nestrs docs\` names a page by its file's path, and one path names one page`;
@@ -52,6 +53,16 @@ test("a draft is refused, ahead of the line's name", () => {
   const ids = pageIds({});
   refuses(ids, page('a.mdx', { draft: true }), drafted('a.mdx'));
   refuses(ids, page('main/x.mdx', { draft: true }), drafted('main/x.mdx'));
+});
+
+test("a page hidden from the menu is refused, after a draft and ahead of the line's name", () => {
+  const ids = pageIds({});
+  refuses(ids, page('a.mdx', { sidebar: { hidden: true } }), hidden('a.mdx'));
+  refuses(ids, page('main/x.mdx', { sidebar: { hidden: true } }), hidden('main/x.mdx'));
+  refuses(ids, page('a.mdx', { draft: true, sidebar: { hidden: true } }), drafted('a.mdx'));
+  for (const sidebar of [{ hidden: false }, { order: 2 }, null]) {
+    assert.equal(pageIds({})(page('a.mdx', { sidebar })), 'a');
+  }
 });
 
 test("a page under a line's name is refused, ahead of the redirected route", () => {

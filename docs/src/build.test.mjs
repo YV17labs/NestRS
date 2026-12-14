@@ -29,8 +29,9 @@ const COPY = join(DOCS, '.build-test');
 const COPY_PAGES = join(COPY, 'src', 'content', 'docs');
 // The tree's config names pages of its own (the menu's slugs, the links its components write) and its checks read
 // files of public/: a copy builds only with a page at each path this tree holds one, so each is a stub there.
-// Beside them, one a redirect can name.
-const HELD = [...pagesIn(PAGES), 'old.mdx'];
+// Beside them, one a redirect can name, in a folder the menu autogenerates: `menuIn` refuses a page no item lists.
+const OLD = 'tutorial/old.mdx';
+const HELD = [...pagesIn(PAGES), OLD];
 
 /**
  * `use()` over a copy of this tree's shell at `COPY`, holding `pages`, each a path below the pages' folder and a stub
@@ -64,7 +65,7 @@ function overCopy(pages, tables, use, sources = {}) {
 
 /**
  * `astro build` over a copy holding `pages`, `HELD` unless given, `sources` giving a page's text; `page` is the built
- * `old/index.html`, when written.
+ * `tutorial/old/index.html`, when written.
  */
 function build(tables, sources = {}, pages = HELD) {
   return overCopy(pages, tables, () => {
@@ -78,7 +79,7 @@ function build(tables, sources = {}, pages = HELD) {
       timeout: 120_000,
     });
     // Read before the copy is removed: whether the build went as far as writing a site, and the page it built.
-    const page = join(COPY, 'dist', 'old', 'index.html');
+    const page = join(COPY, 'dist', 'tutorial', 'old', 'index.html');
     return { ...run, site: existsSync(join(COPY, 'dist')), page: existsSync(page) ? readFileSync(page, 'utf8') : undefined };
   }, sources);
 }
@@ -144,16 +145,16 @@ test('the copy replaces the one a killed run left, and is gone once used', () =>
   }
 });
 
-// A page added to each folder of pages, but the root of security/, whose pages the menu names by slug (docs/STYLE.md §H).
+// A page added to each folder of pages, but the root of security/, whose pages the menu names by slug: `menuIn` refuses one added there (menu.test.mjs).
 const ADDED = [...new Set(HELD.filter((page) => page.includes('/')).map((page) => dirname(page)))]
   .filter((folder) => folder !== 'security')
   .map((folder) => `${folder}/added-to-the-folder.mdx`);
 
 test("a copy holding a page and a redirect to it builds, its menu the config's twelve groups in their order, a page added to a folder in it", () => {
   const { status, stderr, site, page } = build(
-    { moved: { '/moved/': '/old/' } },
+    { tutorial: { '/tutorial/moved/': '/tutorial/old/' } },
     {
-      'old.mdx':
+      [OLD]:
         `---\ntitle: A page\n---\n\n[a folder](${REPOSITORY}/tree/HEAD/demo) and [a file](${REPOSITORY}/blob/HEAD/README.md).\n\n` +
         `See ${REPOSITORY}/tree/HEAD/demo.\n\n\`\`\`bash\ngit clone ${REPOSITORY} && cd NestRS\n\`\`\`\n`,
     },
@@ -186,8 +187,8 @@ test("a copy holding a page and a redirect to it builds, its menu the config's t
 });
 
 test("a build holding a page at a redirected route is refused, in pageIds' sentence", () => {
-  const tables = { old: { '/old/': '/' } };
-  const read = { entry: 'old.mdx', base: new URL('file:///nestrs-build/'), data: {} };
+  const tables = { tutorial: { '/tutorial/old/': '/' } };
+  const read = { entry: OLD, base: new URL('file:///nestrs-build/'), data: {} };
   refuses(build(tables), sentenceOf(() => pageIds(redirectsIn(tables))(read)));
 });
 
@@ -210,7 +211,7 @@ test("a build holding a page in a folder below one the menu autogenerates is ref
 test("a build holding a page that links the repository at a ref of its own is refused, in rehypeRepository's sentence", () => {
   // A one-tree build's ref is `main`: the link is at the build's own ref, and is refused all the same.
   const link = `${REPOSITORY}/tree/main/demo`;
-  const run = build({}, { 'old.mdx': `---\ntitle: A page\n---\n\n[a folder](${link}).\n` });
+  const run = build({}, { [OLD]: `---\ntitle: A page\n---\n\n[a folder](${link}).\n` });
   const tree = { type: 'root', children: [{ type: 'element', tagName: 'a', properties: { href: link }, children: [] }] };
   stops(run, sentenceOf(() => rehypeRepository('main')(tree)));
 });
@@ -219,12 +220,12 @@ test("a build serving a link into the repository at another ref, or naming a pat
   // Expressions no rehype plugin reads: the links reach the built page as written.
   const other = `${REPOSITORY}/tree/v1/x`;
   const absent = `${REPOSITORY}/blob/main/demo`;
-  const run = build({}, { 'old.mdx': `---\ntitle: A page\n---\n\n<a href={'${other}'}>x</a> <a href={'${absent}'}>y</a>\n` });
+  const run = build({}, { [OLD]: `---\ntitle: A page\n---\n\n<a href={'${other}'}>x</a> <a href={'${absent}'}>y</a>\n` });
   const dir = mkdtempSync(join(tmpdir(), 'nestrs-build-'));
   let sentence;
   try {
-    mkdirSync(join(dir, 'old'));
-    writeFileSync(join(dir, 'old', 'index.html'), `<a href="${other}"><a href="${absent}">`);
+    mkdirSync(join(dir, 'tutorial', 'old'), { recursive: true });
+    writeFileSync(join(dir, 'tutorial', 'old', 'index.html'), `<a href="${other}"><a href="${absent}">`);
     const checkout = checkoutOf(DOCS);
     sentence = sentenceOf(() => linksAtRef('main', checkout).hooks['astro:build:done']({ dir: pathToFileURL(dir + '/') }));
   } finally {

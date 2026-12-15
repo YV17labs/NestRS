@@ -1,9 +1,10 @@
 //! `RedisModule::for_root` opening a named instance beside the default one, in
 //! process: two connections to two scripted servers, a named instance's budget
 //! held under each binding's net, a queue's config pinned on it, its refusals
-//! naming its own variables, its namespace refused when a linked config holds
-//! it, its variables claimed by the read that resolved them, and each binding
-//! opening the instance it runs on, under whatever pin the root names.
+//! naming its own variables, a pinned instance's URL refused when a `.env` file
+//! alone sets it, its namespace refused when a linked config holds it, its
+//! variables claimed by the read that resolved them, and each binding opening
+//! the instance it runs on, under whatever pin the root names.
 
 use std::sync::OnceLock;
 use std::time::Duration;
@@ -335,6 +336,55 @@ async fn an_unreachable_named_instance_fails_the_boot_naming_its_url() {
             ))
             && !said.contains(&nest_rs_config::var_name("redis", "URL")),
         "{said}"
+    );
+}
+
+/// The cache pinned for its budget alone, as an app pins one: no address.
+#[module(imports = [RedisModule::for_root((Cache, RedisConfig {
+    connect_timeout: Duration::from_secs(2),
+    ..RedisConfig::default()
+}))])]
+struct CachePinnedWithoutItsUrl;
+
+/// A pinned instance reads no `.env` file: its URL set there alone is said
+/// shadowed, then refused as unset under the instance's own variable.
+#[test]
+#[expect(
+    clippy::result_large_err,
+    reason = "figment::Jail fixes the closure's error type"
+)]
+fn a_pinned_instance_s_url_in_a_dotenv_file_is_said_shadowed_and_refused_as_unset() {
+    let logs = nest_rs_testing::LogCapture::install_global();
+    let url = nest_rs_config::var_name("redis__cache", "URL");
+    figment::Jail::expect_with(|jail| {
+        jail.create_file(".env", &format!("{url}=rediss://127.0.0.1:1/\n"))?;
+        let Err(refused) = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .expect("a runtime")
+            .block_on(App::builder().module::<CachePinnedWithoutItsUrl>().build())
+        else {
+            panic!("a pinned cache no deployment names must not boot");
+        };
+        let said = format!("{refused:#}");
+        assert!(said.contains(&format!("{url}: must be set")), "{said}");
+        assert!(
+            said.contains("a config pinned in code reads it from the deployment, not `.env`"),
+            "{said}"
+        );
+        Ok(())
+    });
+
+    let shadowed = logs.find(
+        nest_rs_config::TARGET,
+        nest_rs_config::unclaimed::SHADOWED_CONFIG_VARIABLE,
+    );
+    assert!(
+        shadowed
+            .iter()
+            .any(|event| event.field("variable").as_deref() == Some(url.as_str())),
+        "{:#?}",
+        logs.events()
     );
 }
 

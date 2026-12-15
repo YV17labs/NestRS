@@ -1,14 +1,14 @@
 //! A third party's `ConfigSource` read through the public surface: which of its
 //! tiers a pinned base holds against, under a reader narrowed with
 //! `over_pinned` and under one that is not, what keeps the deployment's
-//! variables over a store, and a source routing by namespace.
+//! variables over a store, a source routing by namespace, and what the boot's
+//! own load reads beside a source.
 
 use std::collections::HashMap;
 use std::sync::Arc;
 
 use nest_rs_config::{
-    Config, ConfigService, ConfigSource, EnvSource, Environment, MapSource, config, load_cascade,
-    var_name,
+    Config, ConfigService, ConfigSource, Environment, MapSource, config, load_cascade, var_name,
 };
 
 #[config(namespace = "source_tiers")]
@@ -94,27 +94,51 @@ fn a_source_at_the_default_tier_outranks_a_pinned_base_key_by_key() {
     assert_eq!(pool.min_connections, 2);
 }
 
-/// A store under the deployment's variables, as the docs' `Layered` is.
-struct Layered(MapSource);
+/// The wrappers the docs' `vault` crate exports, built from outside their
+/// module as the docs' `main` builds them: a private field stops the suite
+/// compiling.
+mod vault {
+    use nest_rs_config::{ConfigSource, EnvSource, MapSource, var_name};
 
-impl ConfigSource for Layered {
-    fn get(&self, var: &str) -> Option<String> {
-        self.get_from_deployment(var).or_else(|| self.0.get(var))
+    /// A store under the deployment's variables, as the docs' `Layered` is.
+    pub(super) struct Layered(pub(super) MapSource);
+
+    impl ConfigSource for Layered {
+        fn get(&self, var: &str) -> Option<String> {
+            self.get_from_deployment(var).or_else(|| self.0.get(var))
+        }
+
+        fn get_from_deployment(&self, var: &str) -> Option<String> {
+            EnvSource.get_from_deployment(var)
+        }
+
+        fn in_deployment(&self, var: &str) -> bool {
+            EnvSource.in_deployment(var)
+        }
     }
 
-    fn get_from_deployment(&self, var: &str) -> Option<String> {
-        EnvSource.get_from_deployment(var)
-    }
+    /// A store answering for its own namespace and the environment for the
+    /// rest, as the docs' `Dispatch` is.
+    pub(super) struct Dispatch(pub(super) MapSource);
 
-    fn in_deployment(&self, var: &str) -> bool {
-        EnvSource.in_deployment(var)
+    impl ConfigSource for Dispatch {
+        fn get(&self, var: &str) -> Option<String> {
+            let from_store = ["source_routed"]
+                .into_iter()
+                .any(|namespace| var.starts_with(&var_name(namespace, "")));
+            if from_store {
+                self.0.get(var)
+            } else {
+                EnvSource.get(var)
+            }
+        }
     }
 }
 
-/// What `KEY` reads through [`Layered`] over a store holding it as `stored`.
+/// What `KEY` reads through [`vault::Layered`] over a store holding it as `stored`.
 fn layered(stored: &str) -> Option<String> {
     let store = MapSource::from_iter([(var_name("source_layers", "KEY"), stored)]);
-    ConfigService::with_source("source_layers", Arc::new(Layered(store)))
+    ConfigService::with_source("source_layers", Arc::new(vault::Layered(store)))
         .get("KEY")
         .expect("one spelling answers")
 }
@@ -161,26 +185,6 @@ fn a_layered_source_lets_no_dotenv_file_outrank_the_store() {
     });
 }
 
-/// A store answering for its own namespace and the environment for the rest,
-/// as the docs' `Dispatch` is.
-struct Dispatch {
-    store: MapSource,
-    env: EnvSource,
-}
-
-impl ConfigSource for Dispatch {
-    fn get(&self, var: &str) -> Option<String> {
-        let from_store = ["source_routed"]
-            .into_iter()
-            .any(|namespace| var.starts_with(&var_name(namespace, "")));
-        if from_store {
-            self.store.get(var)
-        } else {
-            self.env.get(var)
-        }
-    }
-}
-
 /// The process names both keys: the routed namespace still answers from the
 /// store alone, and the other from the environment.
 #[test]
@@ -193,10 +197,8 @@ fn a_dispatching_source_answers_its_namespace_from_the_store_and_the_rest_from_t
         let routed = var_name("source_routed", "KEY");
         jail.set_env(&routed, "deployed");
         jail.set_env(var_name("source_elsewhere", "KEY"), "deployed");
-        let source: Arc<dyn ConfigSource> = Arc::new(Dispatch {
-            store: MapSource::from_iter([(routed, "stored")]),
-            env: EnvSource,
-        });
+        let source: Arc<dyn ConfigSource> =
+            Arc::new(vault::Dispatch(MapSource::from_iter([(routed, "stored")])));
         let read = |namespace: &str| {
             ConfigService::with_source(namespace, Arc::clone(&source))
                 .get("KEY")
@@ -204,6 +206,27 @@ fn a_dispatching_source_answers_its_namespace_from_the_store_and_the_rest_from_t
         };
         assert_eq!(read("source_routed").as_deref(), Some("stored"));
         assert_eq!(read("source_elsewhere").as_deref(), Some("deployed"));
+        Ok(())
+    });
+}
+
+/// A source answers the reader holding it alone: the load the boot runs for
+/// the same config reads the environment, whatever the source holds.
+#[test]
+#[expect(
+    clippy::result_large_err,
+    reason = "figment::Jail fixes the closure's error type"
+)]
+fn the_boots_load_reads_the_environment_beside_a_reader_holding_a_source() {
+    figment::Jail::expect_with(|jail| {
+        let max = var_name("source_tiers", "MAX_CONNECTIONS");
+        jail.set_env(&max, "7");
+        let source = MapSource::from_iter([(max, "5")]);
+        let env = ConfigService::with_source("source_tiers", Arc::new(source));
+        let by_hand = PoolConfig::from_env(&env, PoolConfig::default()).expect("reads the source");
+        assert_eq!(by_hand.max_connections, 5);
+        let by_the_boot = PoolConfig::load().expect("reads the environment");
+        assert_eq!(by_the_boot.max_connections, 7);
         Ok(())
     });
 }

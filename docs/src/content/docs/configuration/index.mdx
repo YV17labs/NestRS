@@ -326,6 +326,24 @@ naming both. There is no `<PREFIX>_DATABASE__URL`: the word names neither crate
 nor type. A feature of yours never takes a family's word, so the demo reads
 `sign_in`, not `oauth`.
 
+### Reading another namespace's variable
+
+A config reads its own namespace alone. A provider needing a value another config
+holds injects that config; code the container does not build borrows the variable
+by name:
+
+```rust title="crates/features/src/posts/config.rs"
+use nest_rs::config::{env_var, var_name};
+
+pub fn http_port() -> Option<String> {
+    env_var(&var_name("http", "PORT"))
+}
+```
+
+`var_name` spells it under the deployment's prefix, and `env_var` answers from the
+process, then from the `.env` files. It sees neither the `_FILE` twin nor a value
+pinned in code, which the injected config holds.
+
 ### Naming an instance's variables
 
 A resource opened twice reads one namespace per

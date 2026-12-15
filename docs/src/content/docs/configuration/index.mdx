@@ -293,7 +293,21 @@ environment:
 It is set on the process, never in a `.env` file, since it chooses which names
 those files are read under. It is a rename, not an alias: `NESTRS_HTTP__PORT` is
 then inert, while `RUST_LOG`, `OTEL_*` and `NESTRS_ENV_PREFIX` keep their names.
-`nestrs new acme --env-prefix ACME` scaffolds a workspace under it.
+
+`nestrs new acme --env-prefix ACME` scaffolds a workspace under it and sets the
+variable in the generated `Justfile`, which `nestrs run` goes through. Nothing else
+sets it: your image and your deployment do, and so does the shell of any other
+`nestrs` command:
+
+```bash
+export NESTRS_ENV_PREFIX=ACME
+nestrs g auth
+nestrs doctor
+```
+
+The CLI reads the prefix from its own environment. Without it, `nestrs g auth`
+writes `NESTRS_AUTHN__SECRET`, which an app under `ACME` never reads, and
+`nestrs doctor` checks the `NESTRS_` names.
 
 ### Reading a namespace off its path
 

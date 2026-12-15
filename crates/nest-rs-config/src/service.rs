@@ -234,8 +234,8 @@ impl ConfigService {
     ///
     /// Over a custom source it reads [`ConfigSource::get_from_deployment`] alone,
     /// the whole source unless it says otherwise, and reports nothing: a config
-    /// loaded by hand over a pinned base, `C::from_env(&reader, pinned)`, reads
-    /// through it.
+    /// loaded by hand over a pinned base, [`read(&reader, pinned)`](crate::read),
+    /// reads through it.
     pub fn over_pinned(mut self) -> Self {
         self.precedence = Precedence::OverPinned;
         self.pinned_by = PINNED_BY.with(|cell| cell.borrow().clone());

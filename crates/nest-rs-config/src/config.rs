@@ -39,6 +39,12 @@ pub trait Namespaced {
 /// ([`ConfigError::Retired`](crate::ConfigError)), and runs the
 /// unclaimed-variable report ([`crate::unclaimed`]) before a read error can end
 /// the boot.
+///
+/// A config `main` loads itself, through a reader over another
+/// [`ConfigSource`](crate::ConfigSource), takes it too, and seeds what it
+/// answers: [`Config::from_env`] called alone is the overlay without these
+/// refusals, so a retired key the source still holds would be dropped in
+/// silence.
 pub fn read<C: Config>(env: &ConfigService, base: C) -> Result<C> {
     crate::namespace::sole_declaration::<C>()?;
     let (value, claim) = crate::service::claiming::<C, _>(|| {
@@ -161,6 +167,9 @@ pub trait Config: Namespaced + Validate + Clone + Default + Send + Sync + Sized 
     ///
     /// A set-but-unparseable variable returns `Err` (naming it) and aborts
     /// boot — never a silent fallback.
+    ///
+    /// The overlay alone: a load reaches it through [`read`], which runs the
+    /// refusals that come before it.
     fn from_env(env: &ConfigService, base: Self) -> Result<Self>;
 
     /// The fields [`from_env`](Self::from_env) reads whole from one variable —

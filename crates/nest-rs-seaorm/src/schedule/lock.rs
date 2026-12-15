@@ -371,12 +371,12 @@ impl SeaOrmOccurrenceLock {
         let lent = match slot_wait {
             // The pool ends this wait itself, at its acquire timeout: a timer of the lock's on
             // the same budget would race it for the one refusal.
-            None => pool.acquire().await,
+            None => crate::pool::acquire(pool).await,
             // What a slot's wait left of the budget is the lock's own deadline, never the
             // pool's timeout: the pool's acquire timeouts count a wait of its whole budget.
             Some(slot) => {
                 let left = self.send_within.saturating_sub(slot);
-                match tokio::time::timeout(left, pool.acquire()).await {
+                match tokio::time::timeout(left, crate::pool::acquire(pool)).await {
                     Ok(lent) => lent,
                     Err(_) => return Err(GivenUp::SlotLate { slot }),
                 }
@@ -384,10 +384,7 @@ impl SeaOrmOccurrenceLock {
         };
         let connection = match lent {
             Ok(connection) => connection,
-            Err(sqlx::Error::PoolTimedOut) => {
-                crate::pool::count_acquire_timeout();
-                return Err(GivenUp::NoConnection);
-            }
+            Err(sqlx::Error::PoolTimedOut) => return Err(GivenUp::NoConnection),
             Err(err) => return Ok(Err(unacquired(err))),
         };
         let mut lent = Lent {

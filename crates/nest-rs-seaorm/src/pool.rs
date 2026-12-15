@@ -46,19 +46,28 @@ impl SeaOrmPool {
 /// Count `err` where it is a caller that gave up waiting for a connection.
 pub(crate) fn count_timeout(err: &DbErr) {
     if is_acquire_timeout(err) {
-        count_acquire_timeout();
+        ACQUIRE_TIMEOUTS.fetch_add(1, Ordering::Relaxed);
     }
-}
-
-/// Count one caller that gave up waiting for a connection.
-pub(crate) fn count_acquire_timeout() {
-    ACQUIRE_TIMEOUTS.fetch_add(1, Ordering::Relaxed);
 }
 
 /// Whether `err` is a caller that gave up waiting for the pool's connection:
 /// no statement left.
 pub(crate) fn is_acquire_timeout(err: &DbErr) -> bool {
     matches!(err, DbErr::ConnectionAcquire(ConnAcquireErr::Timeout))
+}
+
+/// A connection `pool` lends a caller acquiring from sqlx itself, which sea-orm's
+/// acquire, counted by [`count_timeout`], never sees: a wait the pool's acquire
+/// timeout ended is counted here, so such a caller holds no count of its own.
+#[cfg(feature = "schedule")]
+pub(crate) async fn acquire(
+    pool: &PgPool,
+) -> Result<sea_orm::sqlx::pool::PoolConnection<sea_orm::sqlx::Postgres>, sea_orm::sqlx::Error> {
+    let lent = pool.acquire().await;
+    if matches!(lent, Err(sea_orm::sqlx::Error::PoolTimedOut)) {
+        ACQUIRE_TIMEOUTS.fetch_add(1, Ordering::Relaxed);
+    }
+    lent
 }
 
 impl ConnectionPool for SeaOrmPool {
@@ -100,6 +109,28 @@ mod tests {
         assert_eq!(ACQUIRE_TIMEOUTS.load(Ordering::Relaxed), before);
 
         count_timeout(&DbErr::ConnectionAcquire(ConnAcquireErr::Timeout));
+        assert_eq!(ACQUIRE_TIMEOUTS.load(Ordering::Relaxed), before + 1);
+    }
+
+    /// A caller acquiring from sqlx itself is counted once where the pool's
+    /// timeout ended its wait, and is handed sqlx's own answer.
+    #[cfg(feature = "schedule")]
+    #[tokio::test(start_paused = true)]
+    async fn an_acquire_the_pools_timeout_ended_is_counted_once_and_answers_as_sqlx_does() {
+        let mut options = sea_orm::ConnectOptions::new("postgres://nestrs@127.0.0.1:1/nowhere");
+        options
+            .connect_lazy(true)
+            .acquire_timeout(std::time::Duration::from_millis(50));
+        let db = sea_orm::Database::connect(options)
+            .await
+            .expect("a lazy pool dials nothing");
+        let before = ACQUIRE_TIMEOUTS.load(Ordering::Relaxed);
+        let lent = acquire(db.get_postgres_connection_pool()).await;
+        assert!(
+            matches!(lent, Err(sea_orm::sqlx::Error::PoolTimedOut)),
+            "{:?}",
+            lent.as_ref().err()
+        );
         assert_eq!(ACQUIRE_TIMEOUTS.load(Ordering::Relaxed), before + 1);
     }
 }

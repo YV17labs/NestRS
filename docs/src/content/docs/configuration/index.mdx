@@ -548,6 +548,9 @@ A pin cuts its whole namespace off the `.env` files, the fields
 The boot names each key a file sets there and the import that pinned it
 ([variables nothing reads](#variables-nothing-reads)).
 
+A config [seeded](#seeding-a-config) on the builder stands outside the chain: it
+replaces the load itself, so no tier is read, the real environment included.
+
 So pin only what the code means. A port, an origin list or a certificate path
 varies by machine or by app: it belongs in a `.env` file, and the module is
 imported bare.

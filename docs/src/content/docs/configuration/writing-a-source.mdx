@@ -167,8 +167,15 @@ async fn main() -> Result<()> {
 ```
 
 `with_source` scopes the reader to one namespace, and `from_env` loads it over
-`Default`. The seed wins over the load the boot would queue, so nothing
-downstream changes. It still passes the config's bounds and its `validate()`.
+`Default`. The source is then the sole authority for that config: neither the
+process environment nor the `.env` files are read. An exported
+`<PREFIX>_SEAORM__MAX_CONNECTIONS` changes nothing, and no line
+[reports it](/configuration/#variables-nothing-reads).
+
+A source that asks `EnvSource` before its own snapshot keeps the deployment's
+variables on top. The seed wins over the load the boot would queue, and every
+provider injects it as before. It still passes the config's bounds and its
+`validate()`.
 
 ### Pinning a value under the source
 

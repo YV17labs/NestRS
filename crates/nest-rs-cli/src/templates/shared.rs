@@ -327,7 +327,7 @@ pub(crate) const ENV_EXAMPLE: &str = r#"# Copy to `.env.local` for machine-speci
 /// Booting the app *root* here was the trap: the moment a resource is wired the
 /// way `g resource` instructs, the root imports `SeaOrmDatabaseModule`, the
 /// connection opens during `build()`, and the suite that `test.just` and
-/// `/testing/integration-tests/` both define as the infrastructure-free one
+/// `/testing/` both define as the infrastructure-free one
 /// fails with a 30 s pool timeout. Booting the feature module keeps the promise
 /// no matter what the app grows into — and the emitted file says so, because
 /// the developer who later adds a database is the one who has to know why this

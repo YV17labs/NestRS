@@ -303,7 +303,8 @@ async fn transcode(&self, job: TranscodeCommand) -> Result<()> {
 ```
 
 Such a job owns its idempotency. A job has no caller either, so its `Repo`
-reads are unscoped ([job transactions](/database/job-transactions/)). The
+reads are unscoped ([one transaction per
+attempt](/database/#running-a-job-or-a-tick-in-one-transaction)). The
 transaction bounds what a retry repeats, never a redelivery
 ([at least once](#delivery-is-at-least-once)).
 
@@ -578,7 +579,7 @@ The budget is the port's, on every backend, and holds no permit while a job
 waits. It counts attempts that answered: a delivery whose process died spends
 none ([the stall limit](/redis-queue/#crashes-and-the-stall-limit)). A commit
 the database could not honour fails an attempt that returned `Ok`
-([job transactions](/database/job-transactions/)).
+([one transaction per attempt](/database/#running-a-job-or-a-tick-in-one-transaction)).
 
 ### Asking for a longer wait
 

@@ -89,7 +89,7 @@ and an app binding SeaORM beside a queue refuses to boot without the table:
 
 <Aside type="note">
 Generated entities default to wire-only `#[expose]` (no GraphQL tokens) — see
-[HTTP-only resources](/database/#http-only-resources). `nestrs g graphql` on a
+[Leaving GraphQL out](/seaorm/#leaving-graphql-out). `nestrs g graphql` on a
 resource port adds the `graphql` flag and the crate features that flag needs, so
 the entity becomes a GraphQL object at the moment something asks for one.
 </Aside>

@@ -97,7 +97,7 @@ App::builder()
 ```
 
 A seeded config wins over the factory that would read it, so the rest of the app sees the Vault-loaded value without changing any
-downstream code. The pattern matches [`Repo::scoped`](/database/repo-and-executor/):
+downstream code. The pattern matches [`Repo::scoped`](/seaorm/#querying-through-repo):
 build the seam where the source lives, hand the result to the framework.
 
 ## When `EnvSource` is fine

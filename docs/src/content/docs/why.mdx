@@ -184,9 +184,9 @@ error the framework prevents, not a bug a code reviewer has to catch.
 
 ### 3. Transactional by default
 
-A mutating HTTP request installs a transactional [executor](/database/repo-and-executor/)
+A mutating HTTP request installs a transactional [executor](/database/#units-of-work)
 before the handler runs. The service reaches the database only through
-[`Repo`](/database/repo-and-executor/), which picks up that executor
+[`Repo`](/seaorm/#querying-through-repo), which picks up that executor
 automatically — commit on `2xx`/`3xx`, rollback otherwise. A GraphQL mutation
 is one transaction whose root fields each roll back on their own answer, and
 worker contexts install a per-attempt transaction on the same code path.

@@ -151,7 +151,7 @@ asking for `user.org { name }` gets `null` for that field, not an
 error — the row does not pass the filter. A guarded GraphQL
 request always carries an `Ability` (the guard seeds it per operation);
 the ability-less unscoped path is the worker/queue side, not a request
-transport — see [Repo and executor](/database/repo-and-executor/).
+transport — see [Units of work](/database/#units-of-work).
 
 This is the killer property: turning a per-row leak into a wire-level
 omission needs no controller code and no manual `if` in the resolver.
@@ -254,5 +254,5 @@ time (not a cryptic `E0119`). See
 - [Field resolvers](/graphql/field-resolvers/) — the
   leave-it-unexposed escape hatch, and the single-`ComplexObject` rule
   in detail.
-- [Database](/database/) — the service contract every
+- [SeaORM](/seaorm/) — the service contract every
   loader (auto-emitted or hand-rolled) routes through.

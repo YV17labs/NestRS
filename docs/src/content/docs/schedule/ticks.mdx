@@ -100,7 +100,7 @@ so a tick that failed halfway leaves nothing behind for the next one. Add
 false)]`, and the same word on `#[cron]`, `#[after]` and `#[process]` — to
 run on the pool instead, which is right for a tick that brackets long work
 that is not the database's. See
-[Repo and the executor](/database/repo-and-executor/).
+[Units of work](/database/#units-of-work).
 
 The demo's purge is that shape. Its tick only calls the service, and the service
 reaches the rows through `Repo` as any request would:
@@ -136,5 +136,5 @@ Just importing `SeaOrmDatabaseModule` is enough — no manual connection plumbin
   runs it.
 - [Firing once across replicas](/schedule/once/) — one replica per occurrence,
   claimed through the occurrence lock.
-- [Repo and the executor](/database/repo-and-executor/) — the transaction a
+- [Units of work](/database/#units-of-work) — the transaction a
   tick's `Repo` calls run in.

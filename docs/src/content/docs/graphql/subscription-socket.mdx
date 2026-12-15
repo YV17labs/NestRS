@@ -121,7 +121,7 @@ which the server answers with a `pong`, or a WebSocket Ping, answered too.
 A query or a mutation sent over the socket is a unit of its own, as on
 `POST`: a mutation opens its transaction inside the socket's pool unit and
 settles it before its answer is sent, its root fields each in a savepoint
-([GraphQL: one unit per operation](/database/transactions/#graphql-one-unit-per-operation)).
+([GraphQL: one unit per operation](/database/#graphql-one-unit-per-operation)).
 
 The server ends a socket the protocol's way, at the ceiling and at the
 shutdown signal alike: each subscription still running gets a `complete`, a

@@ -92,14 +92,14 @@ deep on each.
 
 ## Data
 
-- **[Repo](/database/repo-and-executor/)** — the single audited DB
+- **[Repo](/seaorm/#querying-through-repo)** — the single audited DB
   gateway every service uses; runs every query against the ambient
   executor and folds the ambient ability's `condition_for` into reads
   and by-id writes.
 - **[CrudService](/seaorm/#generating-crud)** — the entity's API choke point
   (`list`/`page`/`access`/`create`/`update`/`delete`); controllers,
   resolvers, and gateways delegate, never touch `Repo` directly.
-- **[Executor](/database/repo-and-executor/)** — the data layer's trait
+- **[Executor](/database/#units-of-work)** — the data layer's trait
   for the handle a unit of work installs in the ambient context; SeaORM's is
   the pool on safe routes or a transaction on mutations. Every `Repo` call runs
   on it, and nothing hands it to a service.

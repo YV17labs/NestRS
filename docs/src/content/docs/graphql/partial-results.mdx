@@ -68,7 +68,7 @@ promises a value wherever its parent has one. The rule holds on `POST`, for each
 operation of a batch, and over the socket. On a mutation, where the `null` lands
 also decides which writes stand: a root field answering `null` rolls back its
 own, and a `null` reaching `data` the whole operation's
-([GraphQL: one unit per operation](/database/transactions/#graphql-one-unit-per-operation)).
+([GraphQL: one unit per operation](/database/#graphql-one-unit-per-operation)).
 
 One selection falls outside it, from async-graphql 7.2.1. A field selected on an
 interface type reports its error without a `path`, so its key stays absent, and
@@ -98,7 +98,7 @@ you sent, and answers as the specification does:
   `mutation { a: createPost(input: $p) { id } a: createPost(input: $p) { title } }`,
   or two fragments each selecting it, writes one post and answers its `id` and
   `title`, where async-graphql ran each copy's write
-  ([GraphQL: one unit per operation](/database/transactions/#graphql-one-unit-per-operation)).
+  ([GraphQL: one unit per operation](/database/#graphql-one-unit-per-operation)).
 - **A list of lists selected twice answers what each copy selects.** With
   `grid: [[Cell!]!]!`, `{ grid { a } grid { b } }`, or two fragments that each select
   `grid`, answers each cell's `a` and `b`, at that place or below two copies of its
@@ -145,6 +145,6 @@ gathering.
 ## Going further
 
 - [GraphQL errors](/graphql/errors/) — what a failed field's error says.
-- [GraphQL: one unit per operation](/database/transactions/#graphql-one-unit-per-operation)
+- [GraphQL: one unit per operation](/database/#graphql-one-unit-per-operation)
   — the writes a mutation field's `null` rolls back.
 - [Query limits](/graphql/query-limits/) — what the rewrite's copies are held to.

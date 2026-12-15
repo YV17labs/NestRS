@@ -218,7 +218,7 @@ mutation in one transaction. Its root fields resolve one after the other, each
 in a savepoint, so a field that answers `null` for an error rolls back what it
 wrote — and drops the events it emitted — while the other fields of the
 operation commit; a Non-Null one's `null` reaches `data`, and the whole
-operation rolls back with it ([GraphQL: one unit per operation](/database/transactions/#graphql-one-unit-per-operation)).
+operation rolls back with it ([GraphQL: one unit per operation](/database/#graphql-one-unit-per-operation)).
 
 ## Variables and directives
 

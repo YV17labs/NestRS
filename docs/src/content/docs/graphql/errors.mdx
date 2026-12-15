@@ -141,7 +141,7 @@ under `extensions.errors`
 ([When the database refuses](/seaorm/#when-the-database-refuses)), and a
 mutation field answering one rolls back its own writes — the whole operation's,
 when its `null` reaches `data`
-([GraphQL: one unit per operation](/database/transactions/#graphql-one-unit-per-operation)).
+([GraphQL: one unit per operation](/database/#graphql-one-unit-per-operation)).
 
 A body that mixes failures keeps `async_graphql::Result` and uses `?`:
 `ServiceError` converts into `async_graphql::Error` through the same
@@ -244,4 +244,4 @@ $ curl -s localhost:3000/graphql -H 'content-type: application/json' \
   `Result<T>` return shape at the top level.
 - [Security](/security/) — the guard chain that decides
   `UNAUTHENTICATED` / `FORBIDDEN` before a resolver runs.
-- [Database](/database/) — the service contract behind these errors.
+- [SeaORM](/seaorm/) — the service contract behind these errors.

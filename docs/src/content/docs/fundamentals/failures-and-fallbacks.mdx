@@ -153,7 +153,7 @@ unit cannot commit what the attempt wrote. Another statement of the unit, issued
 beside the method, waits until an attempt that sent a statement has settled; a
 method's future dropped mid-attempt, once the attempt's savepoint was answered,
 leaves what holds that savepoint unable to commit, as an
-[atomic block](/database/transactions/#atomic-blocks) dropped does: its unit or,
+[atomic block](/database/#atomic-blocks) dropped does: its unit or,
 for a method nested in another attempt's savepoint or in an atomic block, that
 savepoint or that block alone, which can only roll back while the unit commits
 what it wrote beside it. Dropped sooner, waiting for its unit's turn, a
@@ -296,5 +296,5 @@ a bulkhead of one with a wait, pages failing in turn are the import's one failur
   client is told.
 - [Circuit breaker](/fundamentals/circuit-breaker/) — what a counted failure
   opens, and how its probes close it.
-- [Transactions](/database/transactions/) — the unit's transaction an attempt's
+- [Database](/database/) — the unit's transaction an attempt's
   savepoint nests in.

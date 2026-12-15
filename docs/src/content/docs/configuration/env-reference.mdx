@@ -5,31 +5,19 @@ sidebar:
   order: 3
 ---
 
-Every framework module reads its config from a namespaced env prefix **and**
-from a pinned struct — the framework-wide **dual-path rule**
-([Pinning a config](/configuration/pinning/#the-dual-path-rule)). The variable name is
-`<PREFIX>_<NAMESPACE>__<KEY>` (double underscore between namespace and key).
-This page lists the variables; each maps one-to-one to a field on the module's
-config struct, so anything here is also settable in code. Exported into the real
-environment, one works even when the app pins its neighbours in `module.rs`,
-field by field; written in a `.env` file, it reaches no config whose namespace
-the app pins in code at all, and the boot names it as shadowed.
+Every variable the framework reads, with its default and its bounds. Each key below
+a namespace is a field of that module's config, so it is also settable in code:
+[the dual-path rule](/configuration/#the-dual-path-rule) says which one wins.
 
-`NESTRS` is the default prefix. An app that declared its own
-([Your own prefix](/configuration/variables/#your-own-prefix)) reads every name below
-with that prefix instead — `ACME_HTTP__PORT`, `ACME_LOG_FORMAT` — and the
-`NESTRS_` spellings resolve nothing.
+`NESTRS` is the default prefix. A deployment that
+[renames it](/configuration/#renaming-the-prefix) reads every `<PREFIX>_` name below
+under its own, `ACME_HTTP__PORT`, and the `NESTRS_` spelling resolves nothing.
 
-**Every namespaced variable can also be given as a file.**
-`<PREFIX>_<NAMESPACE>__<KEY>_FILE` names a file whose content is the value — the
-form a mounted secret takes, [read the same way for every key](/configuration/variables/#configservice-api).
-The tables below name the `_FILE` spelling only where a key is usually given
-that way.
-
-**Each part of a name is read, never chosen**: the namespace is the path of the
-crate that parses it, a named instance inserts its name after the vendor, and
-every TLS client reads the same three keys, `TLS_CA_CERT`, `TLS_CERT` and
-`TLS_KEY` ([namespaces, instances and TLS keys](/configuration/variables/#namespaces-instances-and-tls-keys)).
+Each namespaced key can also be
+[given as a file](/configuration/#giving-a-value-as-a-file), `<KEY>_FILE`, named below
+only where a key is usually given that way. A name is
+[read, never chosen](/configuration/#naming-a-variable): the namespace is the path of
+the config, and a named instance inserts its own after the vendor.
 
 ## The process — `NESTRS_ENV_PREFIX` and `<PREFIX>_ENV`
 
@@ -356,20 +344,3 @@ way their section is, so the page is named rather than left to a search:
 | `throttler` | [Rate limiting](/rate-limiting/) |
 | `ws` | [WebSockets](/websockets/) |
 | `sign_in` | the demo feature library — [the Publish workspace](/publish/) |
-
-## The `.env` cascade
-
-Values resolve highest-first: real env > pinned in `module.rs` (for its whole
-namespace) > the app's own `apps/<app>/.env*`, under `development` and `test`
-alone > `.env.<<PREFIX>_ENV>.local` > `.env.local` > `.env.<<PREFIX>_ENV>` >
-`.env`, and a process that leaves `<PREFIX>_ENV` unset runs as production. See
-[the env cascade](/configuration/env-cascade/#the-active-environment) for the files and
-[the dual-path rule](/configuration/pinning/#the-dual-path-rule) for where a pinned
-value sits.
-
-## Going further
-
-- [Configuration](/configuration/) — the typed `#[config]` derive and dual-path rule.
-- [The env cascade](/configuration/env-cascade/) — layering and precedence.
-- [Variables nothing reads](/configuration/unread-variables/) — what the boot
-  says of a variable under the prefix that no config reads.

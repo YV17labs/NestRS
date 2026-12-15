@@ -52,7 +52,8 @@ through `nest_rs::pipes::validator`.
 
 ## Wire it in
 
-A provider injects the config, and that injection is the whole wiring:
+A provider injects the config, and that injection is the whole wiring of any but
+[a generic one](#queueing-a-generic-config):
 
 ```rust title="crates/features/src/sign_in/service.rs (from the demo, abridged)"
 #[injectable]
@@ -822,6 +823,28 @@ let cache_ttl = TTL.read(env, base.cache_ttl)?;
 
 Every `env.*` reader refuses a key ending in `_SECS` or `_MS`, so no duration is
 read without a range.
+
+### Queueing a generic config
+
+Injecting a generic config queues no load, since the macro cannot name the type
+your app fills. The module owning the config queues it, in a `collect` written by
+hand:
+
+```rust title="nest_rs::oauth::server::OAuthServerModule (abridged)"
+impl<P: Clone + Send + Sync + 'static> Module for OAuthServerModule<P>
+where
+    OAuthServerConfig<P>: Config,
+{
+    fn collect(builder: ContainerBuilder, _: Collecting<Self>) -> ContainerBuilder {
+        ConfigModule::provide_feature::<Unnamed, OAuthServerConfig<P>>(builder)
+    }
+    // …
+}
+```
+
+The app imports `OAuthServerModule<ClientPayload>`, and its providers inject
+`Arc<OAuthServerConfig<ClientPayload>>`. Without a module that queues it, the boot
+refuses the injection as an unmet dependency.
 
 ### Refusing what only the product knows
 

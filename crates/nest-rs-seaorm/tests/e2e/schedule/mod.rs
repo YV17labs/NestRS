@@ -62,13 +62,13 @@ pub(crate) enum Relay {
 const MARKER_MAX: usize = 256;
 
 /// What a test set the double to.
-struct Set {
+struct DoubleState {
     relay: watch::Sender<Relay>,
     /// The bytes whose passing starts a hold, until they pass.
     held_from: std::sync::Mutex<Option<Vec<u8>>>,
 }
 
-impl Set {
+impl DoubleState {
     /// Relay as `relay` says and watch for no marker: one not yet met is
     /// forgotten, or the statement carrying it next would start a hold nothing
     /// ends.
@@ -102,7 +102,7 @@ impl Set {
 pub(crate) struct PostgresDouble {
     address: std::net::SocketAddr,
     authority: tempfile::NamedTempFile,
-    set: std::sync::Arc<Set>,
+    state: std::sync::Arc<DoubleState>,
 }
 
 impl PostgresDouble {
@@ -115,15 +115,15 @@ impl PostgresDouble {
         let address = listener.local_addr().expect("its address");
         let server: PgConnectOptions = database.url().parse().expect("the suite's Postgres URL");
         let postgres = nest_rs_testing::Upstream::postgres(server.get_host(), server.get_port());
-        let set = std::sync::Arc::new(Set {
+        let state = std::sync::Arc::new(DoubleState {
             relay: watch::channel(Relay::Through).0,
             held_from: std::sync::Mutex::new(None),
         });
-        let watching = set.relay.subscribe();
-        let shared = set.clone();
+        let watching = state.relay.subscribe();
+        let shared = state.clone();
         tokio::spawn(async move {
             while let Ok((client, _)) = listener.accept().await {
-                let (acceptor, postgres, watching, set) = (
+                let (acceptor, postgres, watching, state) = (
                     acceptor.clone(),
                     postgres.clone(),
                     watching.clone(),
@@ -133,14 +133,14 @@ impl PostgresDouble {
                     let Some((client, server)) = postgres.bridge(client, &acceptor).await else {
                         return;
                     };
-                    relaying(client, server, watching, set).await;
+                    relaying(client, server, watching, state).await;
                 });
             }
         });
         Self {
             address,
             authority: root,
-            set,
+            state,
         }
     }
 
@@ -157,7 +157,7 @@ impl PostgresDouble {
     /// Relay as `relay` says from now on, forgetting a marker
     /// [`hold_from`](Self::hold_from) watches for that the pool has not sent.
     pub(crate) fn set(&self, relay: Relay) {
-        self.set.replace(relay);
+        self.state.replace(relay);
     }
 
     /// Relay on until the pool sends `marker`, then hold as [`Relay::Holding`]
@@ -170,7 +170,8 @@ impl PostgresDouble {
             (1..=MARKER_MAX).contains(&marker.len()),
             "a marker of 1 to {MARKER_MAX} bytes"
         );
-        *self.set.held_from.lock().expect("no holder panicked") = Some(marker.as_bytes().to_vec());
+        *self.state.held_from.lock().expect("no holder panicked") =
+            Some(marker.as_bytes().to_vec());
     }
 }
 
@@ -178,7 +179,7 @@ async fn relaying<C, S>(
     client: C,
     server: S,
     relay: watch::Receiver<Relay>,
-    set: std::sync::Arc<Set>,
+    state: std::sync::Arc<DoubleState>,
 ) where
     C: AsyncRead + AsyncWrite + Unpin,
     S: AsyncRead + AsyncWrite + Unpin,
@@ -191,7 +192,7 @@ async fn relaying<C, S>(
         while let Ok(read @ 1..) = asked.read(&mut bytes).await {
             // Set before the bytes are forwarded, so the answer to them is the first one held.
             sent.extend_from_slice(&bytes[..read]);
-            set.hold_if_met(&sent, read);
+            state.hold_if_met(&sent, read);
             sent.drain(..sent.len().saturating_sub(MARKER_MAX));
             if asking.write_all(&bytes[..read]).await.is_err() || asking.flush().await.is_err() {
                 return;
@@ -261,22 +262,25 @@ pub(crate) async fn pool_pinged_never(
 /// earlier starts no hold.
 #[test]
 fn a_double_set_again_forgets_the_marker_it_watched_for() {
-    let set = Set {
+    let state = DoubleState {
         relay: watch::channel(Relay::Through).0,
         held_from: std::sync::Mutex::new(None),
     };
-    let arm = || *set.held_from.lock().expect("no holder panicked") = Some(b"holder".to_vec());
+    let arm = || *state.held_from.lock().expect("no holder panicked") = Some(b"holder".to_vec());
 
     arm();
-    set.hold_if_met(b"holder", 6);
-    assert!(*set.relay.borrow() == Relay::Holding, "a marker met holds");
-
-    set.replace(Relay::Through);
-    arm();
-    set.replace(Relay::Through);
-    set.hold_if_met(b"holder", 6);
+    state.hold_if_met(b"holder", 6);
     assert!(
-        *set.relay.borrow() == Relay::Through,
+        *state.relay.borrow() == Relay::Holding,
+        "a marker met holds"
+    );
+
+    state.replace(Relay::Through);
+    arm();
+    state.replace(Relay::Through);
+    state.hold_if_met(b"holder", 6);
+    assert!(
+        *state.relay.borrow() == Relay::Through,
         "a marker forgotten holds nothing"
     );
 }

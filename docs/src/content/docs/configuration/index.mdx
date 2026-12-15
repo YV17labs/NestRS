@@ -438,8 +438,13 @@ A file ending in `.local` is git-ignored, and everything else is committed. Ever
 layer is optional, so a container with no `.env` at all boots the same way.
 
 A file that exists but cannot be read, another user's or one not in UTF-8, is
-skipped, and one line on stderr names it. Its values fall to the layer below,
-where an unreadable [`_FILE`](#giving-a-value-as-a-file) fails the boot.
+skipped, and its values fall to the layer below. An unreadable
+[`_FILE`](#giving-a-value-as-a-file) fails the boot instead.
+
+Under `#[nest_rs::main]`, one line on stderr names each file skipped. The test
+harness and [`load_cascade`](#loading-the-files-in-a-binary-of-your-own) file a
+`warn` on `nest_rs::config`, which only a `tracing` subscriber already installed
+receives.
 
 ### An app's own files
 
@@ -559,9 +564,9 @@ RAW='a\nb'
 ```
 
 A line starting with `#` is a comment, a `#` after a value is part of the value,
-and an `export ` prefix is dropped. A line with no `=` or no key is skipped, and one line
-on stderr names the file and how many, never what they held. Double quotes fit a
-PEM key on one line.
+and an `export ` prefix is dropped. A line with no `=` or no key is skipped: the
+file and how many are said [as a skipped file is](#choosing-the-file-a-value-goes-in),
+never what they held. Double quotes fit a PEM key on one line.
 
 ## Pinning a config
 

@@ -1012,11 +1012,34 @@ emit is closed, so a suite needing one writes it:
     // …
 ```
 
-A written `Open` or `Closed` holds in every profile. The profile itself is the
-process's, so an assertion about a deployed one runs in a process that declares
-it, as the demo's
+A written `Open` or `Closed` holds in every profile.
+
+### Handing a provider another profile
+
+A provider injecting `Arc<Environment>` takes the profile the test hands over,
+whatever the process declares:
+
+```rust title="apps/api/tests/e2e/posts.rs"
+use api::ApiModule;
+use nest_rs::config::Environment;
+use nest_rs::testing::TestApp;
+
+#[tokio::test]
+async fn posts_run_as_production() {
+    let app = TestApp::builder()
+        .module::<ApiModule>()
+        .override_value(Environment::Production)
+        .build()
+        .await
+        .expect("the app boots");
+    // …
+}
+```
+
+A `Surface` and the `.env` files follow the process's own profile instead. Testing
+either under a deployed one takes a process that declares it, which the demo's
 [`assert_passes_under_profile`](https://github.com/YV17labs/NestRS/blob/HEAD/demo/crates/features/src/testing.rs)
-does.
+starts.
 
 ### Unit-testing the mapping
 

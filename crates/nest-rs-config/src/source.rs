@@ -92,8 +92,12 @@ pub trait ConfigSource: Send + Sync + 'static {
     /// `"<PREFIX>_SEAORM__URL"`). Empty strings should be treated as unset.
     fn get(&self, var: &str) -> Option<String>;
 
-    /// The subset of [`get`](Self::get) that comes from the **deployment** —
-    /// the tier that outranks a value pinned in code by `Module::for_root(cfg)`.
+    /// The subset of [`get`](Self::get) that comes from the **deployment** — the
+    /// tier that outranks a value pinned in code. A reader narrowed with
+    /// [`ConfigService::over_pinned`](crate::ConfigService::over_pinned) reads it
+    /// alone, as the boot narrows the one reading a `Module::for_root(cfg)`; a
+    /// reader not narrowed reads [`get`](Self::get) for every key the deployment
+    /// names under neither spelling.
     ///
     /// Defaults to [`get`](Self::get): a custom source is deployment-supplied
     /// unless it says otherwise, so a pinned struct never shadows it.

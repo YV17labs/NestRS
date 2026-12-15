@@ -214,7 +214,9 @@ impl ConfigService {
     }
 
     /// A reader backed by a custom [`ConfigSource`], the sole authority: the
-    /// `.env` cascade is not merged.
+    /// `.env` cascade is not merged. It reads over a config's defaults, every
+    /// tier of the source; [`over_pinned`](Self::over_pinned) narrows it for a
+    /// base pinned in code.
     pub fn with_source(namespace: &str, source: Arc<dyn ConfigSource>) -> Self {
         Self {
             namespace: namespace.to_owned(),
@@ -229,6 +231,11 @@ impl ConfigService {
     /// deployment still wins, the `.env` cascade defers to the pin — and each
     /// variable the cascade sets that the pin thereby shadows is reported,
     /// once, by name (`SHADOWED_CONFIG_VARIABLE`).
+    ///
+    /// Over a custom source it reads [`ConfigSource::get_from_deployment`] alone,
+    /// the whole source unless it says otherwise, and reports nothing: a config
+    /// loaded by hand over a pinned base, `C::from_env(&reader, pinned)`, reads
+    /// through it.
     pub fn over_pinned(mut self) -> Self {
         self.precedence = Precedence::OverPinned;
         self.pinned_by = PINNED_BY.with(|cell| cell.borrow().clone());

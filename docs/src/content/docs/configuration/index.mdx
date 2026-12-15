@@ -265,7 +265,8 @@ The constant is a
 for a field with bounds and a
 [`Field`](https://docs.rs/nest-rs-config/latest/nest_rs_config/struct.Field.html)
 for any other, so renaming the field moves every sentence. A constant of your
-own by that name does not compile.
+own by that name does not compile, except under `from_env = "manual"`: no constant
+is written there, and [you declare it](#writing-the-overlay-by-hand).
 
 ## Naming a variable
 
@@ -802,6 +803,11 @@ refusal names the client by its id, never its secret.
 other or a config generic over a type the app fills:
 
 ```rust title="nest_rs::oauth::server::OAuthServerConfig (abridged)"
+impl<P> OAuthServerConfig<P> {
+    // …
+    pub const CLIENTS: Field = Field::new("CLIENTS", "OAuthServerConfig::clients");
+}
+
 impl<P: DeserializeOwned + Clone + Send + Sync + 'static> Config for OAuthServerConfig<P> {
     fn from_env(env: &ConfigService, base: Self) -> nest_rs_config::Result<Self> {
         Ok(Self {
@@ -811,14 +817,34 @@ impl<P: DeserializeOwned + Clone + Send + Sync + 'static> Config for OAuthServer
 }
 ```
 
-`base` is the pin or the `Default`, and each field falls back to it. A duration is
-read through its bounds, bound once to its key:
+`base` is the pin or the `Default`, and each field falls back to it. The macro
+writes no field's constant here, so the config declares its own `Field`: the key,
+then the path a refusal names.
+
+A duration is read through its bounds, bound once to its key:
 
 ```rust title="crates/features/src/posts/config.rs"
+use std::time::Duration;
+
+use nest_rs::config::{BoundedSetting, Config, ConfigService, Field, Result, config};
+
+// … `CACHE_TTL`, the range
 const TTL: BoundedSetting<Option<Duration>> =
     BoundedSetting::new(CACHE_TTL, Field::new("CACHE_TTL", "PostsConfig::cache_ttl"));
 
-let cache_ttl = TTL.read(env, base.cache_ttl)?;
+#[config(namespace = "posts", from_env = "manual")]
+#[derive(Clone, Default)]
+pub struct PostsConfig {
+    pub cache_ttl: Option<Duration>,
+}
+
+impl Config for PostsConfig {
+    fn from_env(env: &ConfigService, base: Self) -> Result<Self> {
+        Ok(Self {
+            cache_ttl: TTL.read(env, base.cache_ttl)?,
+        })
+    }
+}
 ```
 
 Every `env.*` reader refuses a key ending in `_SECS` or `_MS`, so no duration is

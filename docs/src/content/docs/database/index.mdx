@@ -246,8 +246,8 @@ slice inherits, without writing any of them:
   entity asks of you, one line each.
 - [Repo and executor](/database/repo-and-executor/) — the ambient executor,
   the unit of work every edge runs through, the contextless-path escape hatch.
-- [Migrations](/database/migrations/) — write one, register it, run it with
-  `nestrs run db`.
+- [Migrate and seed the database](/database/migrations/) — write a migration,
+  register it, run it with `nestrs run db`, then load demo data.
 - [CRUD](/database/crud/) — `#[crud(...)]` on a controller or a resolver.
 - [Pagination](/database/pagination/) — the keyset `Page<M>` cursor, REST
   and GraphQL.
@@ -272,8 +272,6 @@ slice inherits, without writing any of them:
   attempt or tick, and the opt-out.
 - [Serialization conflicts](/database/conflicts/) — conflict observation and
   the `retry_on_conflict` primitive.
-- [Seeding](/database/seeding/) — idempotent demo data through the seed
-  crate.
 - [Database health](/database/health/) — the pool's indicator and the
   readiness probe.
 - [Database connection](/database/connection/) — the pool proved at boot,

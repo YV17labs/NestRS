@@ -178,7 +178,7 @@ it reads `dir`'s files alone, no app's own:
 `std::env::set_var` is unsound if it races a read on another thread, so it
 belongs before any runtime or thread exists — never in a task. A tool that only
 needs a database connection can skip it and use
-[`nest_rs::seaorm::connect_from_env()`](/database/migrations/#run-them), which
+[`nest_rs::seaorm::connect_from_env()`](/database/migrations/), which
 routes through `ConfigService` and writes nothing.
 </Aside>
 

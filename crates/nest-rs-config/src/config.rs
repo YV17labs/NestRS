@@ -151,7 +151,8 @@ fn resolve_under<C: Config>(namespace: Cow<'static, str>, pinned: Option<C>) -> 
 /// The one hard pin is seeding the value on the builder
 /// (`App::builder().provide(cfg)`), for hermetic tests. A seed pins the value,
 /// never the checks: it passes every bound and `validate()` before anything
-/// reads it.
+/// reads it. It replaces the load a `for_root` queues too, so the base pinned
+/// there is never read.
 pub trait Config: Namespaced + Validate + Clone + Default + Send + Sync + Sized + 'static {
     /// Field-by-field overlay of this namespace's environment over `base`: every
     /// field takes its `<PREFIX>_<NAMESPACE>__<KEY>` value when the variable is

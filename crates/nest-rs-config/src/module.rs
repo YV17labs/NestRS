@@ -405,6 +405,23 @@ mod tests {
             }
         }
 
+        /// The one hard pin: a seed makes the pinned factory skip, so the base a
+        /// `for_root` pinned is never read.
+        #[tokio::test]
+        async fn a_seed_replaces_the_base_a_for_root_pinned() {
+            let app = App::builder()
+                .module::<PinFirst>()
+                .provide(seeded())
+                .build()
+                .await
+                .expect("the seeded app boots");
+            let held = app
+                .container()
+                .get::<SeamConfig>()
+                .expect("the config is held");
+            assert_eq!(held.bucket, "seeded");
+        }
+
         #[tokio::test]
         async fn two_pinned_bases_for_one_config_fail_the_boot() {
             let err = match App::builder().module::<TwoPins>().build().await {

@@ -69,6 +69,15 @@ struct Set {
 }
 
 impl Set {
+    /// Relay as `relay` says and watch for no marker: one not yet met is
+    /// forgotten, or the statement carrying it next would start a hold nothing
+    /// ends.
+    fn replace(&self, relay: Relay) {
+        let mut held_from = self.held_from.lock().expect("no holder panicked");
+        *held_from = None;
+        self.relay.send_replace(relay);
+    }
+
     /// Start holding once the marker watched for ends in the last `read` bytes
     /// of `sent`, and watch no more: one that passed before the watch began is
     /// an earlier statement's.
@@ -145,14 +154,17 @@ impl PostgresDouble {
         )
     }
 
+    /// Relay as `relay` says from now on, forgetting a marker
+    /// [`hold_from`](Self::hold_from) watches for that the pool has not sent.
     pub(crate) fn set(&self, relay: Relay) {
-        self.set.relay.send_replace(relay);
+        self.set.replace(relay);
     }
 
     /// Relay on until the pool sends `marker`, then hold as [`Relay::Holding`]
-    /// from that message on: what is held back is the answer to the statement
-    /// carrying it, where `set(Relay::Holding)` holds whatever the pool had in
-    /// flight, its release ping as soon as a claim.
+    /// from that message on, unless [`set`](Self::set) is called first: what is
+    /// held back is the answer to the statement carrying it, where
+    /// `set(Relay::Holding)` holds whatever the pool had in flight, its release
+    /// ping as soon as a claim.
     pub(crate) fn hold_from(&self, marker: &str) {
         assert!(
             (1..=MARKER_MAX).contains(&marker.len()),
@@ -243,4 +255,28 @@ pub(crate) async fn pool_pinged_never(
     database: &EphemeralDatabase,
 ) -> DatabaseConnection {
     pool_pinged_never_bounded(double, database, Duration::from_secs(1)).await
+}
+
+/// A double set again watches for no marker: the statement carrying one armed
+/// earlier starts no hold.
+#[test]
+fn a_double_set_again_forgets_the_marker_it_watched_for() {
+    let set = Set {
+        relay: watch::channel(Relay::Through).0,
+        held_from: std::sync::Mutex::new(None),
+    };
+    let arm = || *set.held_from.lock().expect("no holder panicked") = Some(b"holder".to_vec());
+
+    arm();
+    set.hold_if_met(b"holder", 6);
+    assert!(*set.relay.borrow() == Relay::Holding, "a marker met holds");
+
+    set.replace(Relay::Through);
+    arm();
+    set.replace(Relay::Through);
+    set.hold_if_met(b"holder", 6);
+    assert!(
+        *set.relay.borrow() == Relay::Through,
+        "a marker forgotten holds nothing"
+    );
 }

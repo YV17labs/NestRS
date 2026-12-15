@@ -764,7 +764,8 @@ struct StalledModule;
 /// occurrence is claimed and fired on time. A claim the pool lent no connection
 /// first (its one connection out, as sqlx's release ping holds it under load)
 /// is skipped saying it was never sent, and Postgres holds no row for it: each
-/// skip is read by its sentence, never by its place.
+/// skip is read by its sentence, the lost answer's among those filed once the
+/// double watches for the claim.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_claim_whose_answer_is_lost_costs_that_occurrence_alone() {
     let logs = LogCapture::install_global();
@@ -805,11 +806,14 @@ async fn a_claim_whose_answer_is_lost_costs_that_occurrence_alone() {
         .expect("a claim the lock wrote")
         .try_get("", "claimed_by")
         .expect("who claims");
+    // The pool's one connection is out, so no claim is in flight: a skip filed by now is an
+    // earlier claim's, lost to a stalled runner, which Postgres may never have run.
+    let lost_before = skipped_saying(&logs, "StalledTasks", ANSWER_LOST).len();
     // Only a claim binds who claims: the answer held back is a claim's own.
     double.hold_from(&holder);
     drop(out);
     nest_rs_testing::wait_until(WITHIN, || {
-        !skipped_saying(&logs, "StalledTasks", ANSWER_LOST).is_empty()
+        skipped_saying(&logs, "StalledTasks", ANSWER_LOST).len() > lost_before
     })
     .await;
     double.set(Relay::Through);
@@ -830,8 +834,10 @@ async fn a_claim_whose_answer_is_lost_costs_that_occurrence_alone() {
         !ran(&db, "StalledTasks:sweep", unsent).await,
         "Postgres ran nothing for a claim never sent"
     );
-    let lost = occurrence_of(&skipped_saying(&logs, "StalledTasks", ANSWER_LOST).remove(0))
-        .expect("a claim whose answer was held past the budgets is skipped aloud");
+    let lost =
+        occurrence_of(&skipped_saying(&logs, "StalledTasks", ANSWER_LOST).remove(lost_before))
+            .expect("a claim whose answer was held past the budgets is skipped aloud");
+    nest_rs_testing::wait_for(WITHIN, || ran(&db, "StalledTasks:sweep", lost)).await;
     assert!(
         ran(&db, "StalledTasks:sweep", lost).await,
         "Postgres ran the claim whose answer was lost"

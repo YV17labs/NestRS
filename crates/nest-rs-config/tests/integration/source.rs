@@ -1,11 +1,15 @@
 //! A third party's `ConfigSource` read through the public surface: which of its
 //! tiers a pinned base holds against, under a reader narrowed with
-//! `over_pinned` and under one that is not.
+//! `over_pinned` and under one that is not, and what keeps the deployment's
+//! variables over a store.
 
 use std::collections::HashMap;
 use std::sync::Arc;
 
-use nest_rs_config::{Config, ConfigService, ConfigSource, MapSource, config, var_name};
+use nest_rs_config::{
+    Config, ConfigService, ConfigSource, EnvSource, Environment, MapSource, config, load_cascade,
+    var_name,
+};
 
 #[config(namespace = "source_tiers")]
 #[derive(Clone, Debug)]
@@ -88,4 +92,71 @@ fn a_source_at_the_default_tier_outranks_a_pinned_base_key_by_key() {
     let pool = PoolConfig::from_env(&env, pinned()).expect("reads from the source");
     assert_eq!(pool.max_connections, 5);
     assert_eq!(pool.min_connections, 2);
+}
+
+/// A store under the deployment's variables, as the docs' `Layered` is.
+struct Layered(MapSource);
+
+impl ConfigSource for Layered {
+    fn get(&self, var: &str) -> Option<String> {
+        self.get_from_deployment(var).or_else(|| self.0.get(var))
+    }
+
+    fn get_from_deployment(&self, var: &str) -> Option<String> {
+        EnvSource.get_from_deployment(var)
+    }
+
+    fn in_deployment(&self, var: &str) -> bool {
+        EnvSource.in_deployment(var)
+    }
+}
+
+/// What `KEY` reads through [`Layered`] over a store holding it as `stored`.
+fn layered(stored: &str) -> Option<String> {
+    let store = MapSource::from_iter([(var_name("source_layers", "KEY"), stored)]);
+    ConfigService::with_source("source_layers", Arc::new(Layered(store)))
+        .get("KEY")
+        .expect("one spelling answers")
+}
+
+#[test]
+#[expect(
+    clippy::result_large_err,
+    reason = "figment::Jail fixes the closure's error type"
+)]
+fn a_layered_source_lets_either_spelling_on_the_process_hide_the_store() {
+    let key = var_name("source_layers", "KEY");
+    figment::Jail::expect_with(|jail| {
+        assert_eq!(layered("stored").as_deref(), Some("stored"));
+
+        jail.create_file("mounted", "from the mounted file\n")?;
+        jail.set_env(var_name("source_layers", "KEY_FILE"), "mounted");
+        assert_eq!(layered("stored").as_deref(), Some("from the mounted file"));
+        Ok(())
+    });
+    figment::Jail::expect_with(|jail| {
+        jail.set_env(&key, "deployed");
+        assert_eq!(layered("stored").as_deref(), Some("deployed"));
+
+        jail.set_env(&key, "");
+        assert_eq!(layered("stored"), None, "a blank variable unsets the key");
+        Ok(())
+    });
+}
+
+/// The file is published to the process too, as `#[nest_rs::main]` does before
+/// `main`: its value is still no deployment's.
+#[test]
+#[expect(
+    clippy::result_large_err,
+    reason = "figment::Jail fixes the closure's error type"
+)]
+fn a_layered_source_lets_no_dotenv_file_outrank_the_store() {
+    figment::Jail::expect_with(|jail| {
+        let key = var_name("source_layers", "KEY");
+        jail.create_file(".env", &format!("{key}=committed\n"))?;
+        load_cascade(std::path::Path::new("."), Environment::Production);
+        assert_eq!(layered("stored").as_deref(), Some("stored"));
+        Ok(())
+    });
 }

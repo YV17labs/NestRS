@@ -89,8 +89,14 @@ pub trait ConfigSource: Send + Sync + 'static {
 
 `get_from_deployment` is the tier that outranks a value
 [pinned in code](/configuration/#the-dual-path-rule). It defaults to `get`, so a
-secret from your source is never shadowed by a struct literal. Override it only
-for values that should lose to a pin.
+secret from your source is never shadowed by a struct literal.
+
+Override it when your source also serves a lower tier, as `EnvSource` serves the
+`.env` files. Only a reader narrowed with
+[`over_pinned()`](https://docs.rs/nest-rs-config/latest/nest_rs_config/struct.ConfigService.html#method.over_pinned)
+puts that tier under a pin, as [the binding](#pinning-a-value-under-the-source)
+shows. The reader `with_source` returns reads `get` for every key the deployment
+does not name.
 
 ### Routing by namespace
 
@@ -164,6 +170,25 @@ async fn main() -> Result<()> {
 `Default`. The seed wins over the load the boot would queue, so nothing
 downstream changes. It still passes the config's bounds and its `validate()`.
 
+### Pinning a value under the source
+
+The seed replaces the load the module would queue, the one its `for_root` pins
+included, so a value pinned there is never read. Import the module bare, and hand
+the pinned value to `from_env` as its base:
+
+```rust title="apps/api/src/main.rs"
+    // …
+    let env = ConfigService::with_source("seaorm", vault).over_pinned();
+    let pinned = SeaOrmConfig { max_connections: 50, ..Default::default() };
+    let database = SeaOrmConfig::from_env(&env, pinned)?;
+    // …
+```
+
+`over_pinned()` narrows the reader to `get_from_deployment`, as the boot narrows
+the one reading a `for_root`. A `seaorm__max_connections` in Vault moves the
+field, and 50 stands where Vault holds none. A value your source serves below
+that tier then loses to the pin.
+
 ## Testing
 
 ### Reading a config through a source
@@ -200,7 +225,12 @@ prefix. Seeding and the other ways to test a config are on
   every value reads as unset.
 - **A `get` that waits on the network** stalls the boot once per key, since a
   config loads synchronously.
-- **A source left at the default tier** outranks every value a `for_root` pins.
+- **A `for_root` pin beside a seed of its config** is never read, since the seed
+  replaces the load that would read it. The pin is the base `from_env` takes.
+- **A lower tier a source serves through `get` alone** outranks the pinned base
+  under every reader, since `get_from_deployment` defaults to `get`.
+- **A pinned base read without `over_pinned()`** loses to that lower tier,
+  whatever `get_from_deployment` answers.
 - **A seeded config that breaks a bound or a rule** fails the boot with the
   `ConfigError` a read one would.
 - **An `EnvSource::get` called by hand** records nothing, so the boot reports that

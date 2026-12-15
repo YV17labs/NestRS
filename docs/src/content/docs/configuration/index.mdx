@@ -658,11 +658,27 @@ A resource opened more than once names its instance in the type where it is read
 and in the value where it is pinned:
 
 ```rust title="apps/worker/src/module.rs"
+use std::time::Duration;
+
+use nest_rs::core::{instance, module};
+use nest_rs::redis::{RedisConfig, RedisModule};
+
+#[instance]
+pub struct Cache;
+
+#[instance]
+pub struct Archive;
+
 #[module(
     imports = [
-        RedisModule,                                  // the default instance
-        RedisModule<Cache>,                           // the `cache` instance, from its variables
-        RedisModule::for_root((Archive, archive())),  // the `archive` instance, pinned
+        // The default instance, then `cache`, each from its variables.
+        RedisModule,
+        RedisModule<Cache>,
+        // `archive`, its variables over this base.
+        RedisModule::for_root((Archive, RedisConfig {
+            connect_timeout: Duration::from_secs(2),
+            ..Default::default()
+        })),
     ],
 )]
 pub struct WorkerModule;

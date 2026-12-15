@@ -92,7 +92,7 @@ its fixtures.
 The `<environment>` segment is the variant of `Environment`, read from
 the reserved `<PREFIX>_ENV` variable. It sits **outside** the
 `<PREFIX>_<DOMAIN>__<KEY>` scheme, as the kernel's
-[console settings](/configuration/telemetry-variables/#logging--rust_log-and-prefix_log_),
+[console settings](/configuration/env-reference/#logging--rust_log-and-prefix_log_),
 `<PREFIX>_LOG_FORMAT` and `<PREFIX>_LOG_SOURCE_LOCATION`, do — the three are
 read before any config exists. `<PREFIX>_ENV` selects which `.env`
 files to load, so it must come from the real process environment, not a

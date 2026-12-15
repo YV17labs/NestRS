@@ -414,8 +414,9 @@ under a field named `tls`, or the boot refuses it. OpenTelemetry reads
 ## The `.env` files
 
 `#[nest_rs::main]` loads a small cascade of `.env` files once, before your `main`
-runs. Every config then reads them under the real environment, and reading one
-never writes the process environment.
+runs, and sets on the process each variable it does not already hold. Every config
+reads them under the real environment, and so do `RUST_LOG`, `OTEL_*` and any
+`std::env::var` of yours. Reading a config never writes the process environment.
 
 ### Choosing the file a value goes in
 
@@ -734,7 +735,8 @@ impl AudioTasks {
 
 `writes()` is for code that rewrites a committed file, which parallel suites would
 fight over. The profile is read where the value is used, never in the overlay, so
-a written `Open` or `Closed` is never touched.
+a written `Open` or `Closed` is never touched, and pinning another field of the
+config leaves the surface to the profile.
 
 An address or a credential is never a default, in any profile. The profile's
 `.env` file names the development one, and a deployment names its own.

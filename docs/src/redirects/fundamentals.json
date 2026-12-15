@@ -1,3 +1,7 @@
 {
-  "/fundamentals/extending/": "/extending/"
+  "/fundamentals/extending/": "/extending/",
+  "/fundamentals/guard-context/": "/guards/",
+  "/fundamentals/guard-scopes/": "/guards/",
+  "/fundamentals/guards/": "/guards/",
+  "/fundamentals/guards-beyond-http/": "/guards/"
 }

@@ -150,8 +150,8 @@ Posture is a visible line. `#[use_guards]` names what runs, and
 `#[authorize(Action, Subject)]` or `#[public]` says what a unit opens — never a
 parameter type, a service method or a helper. A guard is written once and bound
 wherever a caller reaches a unit; it declares the units it checks, and binding
-it on a site whose units it does not declare does not compile — [Guards beyond
-HTTP](/fundamentals/guards-beyond-http/).
+it on a site whose units it does not declare does not compile — [On every
+edge](/guards/#on-every-edge).
 
 Authorization is one policy. You write one `AbilityFactory`, and the framework
 reads the ability it builds per request in three places: the query filter, the

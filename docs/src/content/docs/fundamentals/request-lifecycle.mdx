@@ -41,6 +41,16 @@ DEBUG nest_rs::layers: redundant layer declaration deduped
   hint="broadest site wins; `#[force_guards]` re-runs a guard"
 ```
 
+One guard listed at both sites, as the boot composes it:
+
+```mermaid
+flowchart TB
+  MAIN["BlogModule: GlobalGuards<(RequireApiKey,)>"]
+  PC["PostsController: #[use_guards(RequireApiKey, AuthnGuard, AuthzGuard)]"]
+  MAIN -. "dedup — runs once" .-> RUN[per-request chain]
+  PC -. "debug at boot, zero extra cost" .-> RUN
+```
+
 ## The stages
 
 Every unit runs the same stages, outermost first:
@@ -66,6 +76,20 @@ context](/fundamentals/execution-context/): which unit, which handler, what
 it declared, what it carries. The operation span is outside all of it, so
 every stage logs under one `trace_id` — see
 [Correlation](/fundamentals/correlation/).
+
+On one controller, `DELETE` adding a guard of its own, the guard stage reads:
+
+```mermaid
+flowchart TB
+  REQ[HTTP request] --> AG[AuthnGuard]
+  AG --> AZ[AuthzGuard]
+  AZ --> AD{AdminGuard?}
+  AD -->|delete only| ADG[AdminGuard]
+  AD -->|other routes| H[PostsController handler]
+  ADG --> H
+  AG -. "attach Claims" .-> H
+  AZ -. "attach Ability" .-> H
+```
 
 ## What each edge runs
 
@@ -173,6 +197,6 @@ point: forgetting to wire authz cannot ship.
 
 - [Execution context](/fundamentals/execution-context/) — what every layer
   reads about the unit it runs around.
-- [Guards](/fundamentals/guards/) — authoring a guard and reading its context.
+- [Guards](/guards/) — authoring a guard and reading its context.
 - [Interceptors](/fundamentals/interceptors/) — cross-cutting work and the pool.
 - [Error handling](/fundamentals/exception-filters/) — typed catches at the site.

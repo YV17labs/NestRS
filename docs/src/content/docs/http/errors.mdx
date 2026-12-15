@@ -249,7 +249,7 @@ attached and answers its `Denial` before the handler runs: `Denial::forbidden` w
 grant covers the action, `Denial::insufficient_scope` for a token too narrow,
 `Denial::unauthorized` for an anonymous caller off a `#[public]` route. It never
 travels the `?` path at all (see
-[Guards](/fundamentals/guards/)). Its document's `code` is the one the
+[Guards](/guards/)). Its document's `code` is the one the
 denial's class carries on every edge: `UNAUTHENTICATED` for a missing or
 rejected credential, `FORBIDDEN`, `INSUFFICIENT_SCOPE` for a token too
 narrow, `RATE_LIMITED`, `UNAVAILABLE`, `INTERNAL` — so a client branches on

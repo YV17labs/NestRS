@@ -132,7 +132,7 @@ impl Guard for RolesGuard {
 yields every one, the method's first, for a layer that merges them.
 `posture()` says what `#[public]` and `#[authorize]` compiled to — `Public`,
 `Gated`, `InBand` for `/graphql`, `System` for a unit no caller sends — and
-`is_public()` is its shortcut. [Guards](/fundamentals/guard-context/#attach-context-and-route-metadata)
+`is_public()` is its shortcut. [Guards](/guards/#passing-context-to-the-handler)
 shows the declaring side.
 
 ## What a unit carries
@@ -229,7 +229,7 @@ tenant is dropped inside a unit served for another.
 
 - [The request lifecycle](/fundamentals/request-lifecycle/) — the stages a
   unit runs, and where each layer sits.
-- [Guards](/fundamentals/guards/) — the two entries that read this context.
+- [Guards](/guards/) — the two entries that read this context.
 - [Interceptors](/fundamentals/interceptors/) — wrap a unit, on every edge.
 - [Coming from NestJS](/coming-from-nestjs/what-runs-differently/#the-execution-context) — the same
   context, name by name.

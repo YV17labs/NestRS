@@ -123,7 +123,7 @@ global list runs outside the controller's, which runs outside the handler's.
 Like every other [`Layer`](/fundamentals/request-lifecycle/), an `Interceptor`
 declared globally and redeclared on the controller or method runs **exactly
 once** per unit, at the broadest scope that declares it. See
-[Guards / Declare on the provider](/fundamentals/guard-scopes/#declare-on-the-provider)
+[Guards / Declare on the provider](/guards/#declaring-on-the-provider)
 for the worked example and the defense-in-depth argument.
 
 ## The app's list: `GlobalInterceptors`
@@ -254,7 +254,7 @@ installs them before any layer runs, see
 
 - [The request lifecycle](/fundamentals/request-lifecycle/) — where each stage
   runs.
-- [Guards](/fundamentals/guards/) — the stage the handler-stage interceptors
+- [Guards](/guards/) — the stage the handler-stage interceptors
   run after.
 - [Error handling](/fundamentals/exception-filters/) — answering a failure
   rather than wrapping a unit.

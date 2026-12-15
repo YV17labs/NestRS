@@ -66,7 +66,7 @@ that section's pages, and twelve groups at most (`STYLE.md` §H).
 Start here       the landing, what's new, why, benchmarks, coming-from-nestjs/,
                  getting started, publish/, semver, the upgrade guides
 Tutorial         tutorial/: a posts feature end to end
-Fundamentals     fundamentals/, architecture, configuration/, testing/
+Fundamentals     fundamentals/, guards/, pipes/, architecture, configuration/, testing/
 HTTP             http/, openapi/
 GraphQL          graphql/
 WebSockets       websockets/

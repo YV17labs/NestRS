@@ -316,6 +316,7 @@ export default defineConfig({
           label: 'Fundamentals',
           items: [
             { autogenerate: { directory: 'fundamentals' } },
+            { autogenerate: { directory: 'guards' } },
             { label: 'Architecture and naming', slug: 'architecture' },
             { autogenerate: { directory: 'configuration' } },
             { autogenerate: { directory: 'testing' } },

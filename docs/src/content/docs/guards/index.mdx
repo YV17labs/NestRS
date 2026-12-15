@@ -1,0 +1,789 @@
+---
+title: Guards
+description: "A guard decides whether a unit runs, on every edge: write one, bind it to a route, a controller or the app, and test what it refuses."
+sidebar:
+  order: 1
+---
+
+A guard decides who reaches a handler, before the handler runs. A controller
+names its guards, and they cover every route it serves:
+
+```rust title="crates/features/src/posts/http/controller.rs"
+#[controller(path = "/posts")]
+#[use_guards(AuthnGuard, AuthzGuard)]
+pub struct PostsController {
+    #[inject]
+    svc: Arc<PostsService>,
+}
+
+#[routes]
+impl PostsController {
+    #[get("/{id}")]
+    #[authorize(Read, bind = PostsService)]
+    async fn get(&self, post: Authorized<Read, PostEntity>) -> Json<Post> {
+        Json(Post::from(&*post))
+    }
+}
+```
+
+The framework resolves both guards from the container, runs them in the order
+listed, and answers a refusal as a problem document before any interceptor or
+exception filter sees it. The unit of work opens outside them, so a refused
+mutation opens no transaction.
+
+## Install
+
+```bash
+cargo add nest-rs --features guards
+```
+
+`http`, a default feature, turns it on. Name it yourself in a headless app built
+with `default-features = false`.
+
+## Wire it in
+
+A guard is a provider, so a module binding one imports the module that builds
+it. The HTTP adapter of `posts` imports the authorization module:
+
+```rust title="crates/features/src/posts/http/module.rs (from the demo, abridged)"
+#[module(
+    imports = [PostsModule, AuthzModule],
+    providers = [PostsController, PostAuditInterceptor],
+)]
+pub struct PostsHttpModule;
+```
+
+The boot checks that every controller, resolver and gateway reaches a module
+providing the guards it names ([the access
+graph](/fundamentals/providers/#the-access-graph--wiring-checked-at-boot)).
+`AuthnGuard` comes from the app's own authentication module:
+
+```rust title="crates/features/src/authn/module.rs (from the demo)"
+#[module(
+    imports = [nest_rs::authn::AuthnModule],
+    providers = [AuthnStrategy, AuthnGuard],
+)]
+pub struct AuthnModule;
+```
+
+`AuthzGuard` comes from the authorization module, which imports it:
+
+```rust title="crates/features/src/authz/module.rs (from the demo)"
+#[module(
+    imports = [AuthnModule],
+    providers = [AuthzAbility, AuthzGuard],
+)]
+pub struct AuthzModule;
+```
+
+It sits at the module's root, not under `authz/http/`, because it answers every
+edge: a resolver, a gateway and an MCP host bind the same type.
+
+## Writing a guard
+
+[`Guard`](https://docs.rs/nest-rs-guards/latest/nest_rs_guards/trait.Guard.html)
+asks for one method, `check`, and gives the rest a default:
+
+```rust title="nest_rs::guards::Guard"
+#[async_trait]
+pub trait Guard: Layer {
+    async fn check_http(&self, cx: &mut UnitContext<'_>) -> Result<(), Denial> { self.check(cx).await }
+    async fn check(&self, cx: &mut UnitContext<'_>) -> Result<(), Denial>;
+    fn phase(&self) -> GuardPhase { GuardPhase::Other }
+    fn produced_principal(&self) -> Option<PrincipalClaim> { None }
+    fn expected_principal(&self) -> Option<PrincipalClaim> { None }
+    fn denial_statuses(&self, public: bool) -> &'static [u16] { /* … */ }
+    fn denial_document(&self) -> DenialDocument { DenialDocument::PROBLEM }
+    fn target(&self) -> &'static str { "nest_rs::layers" }
+}
+```
+
+`check` runs on every unit, and on an HTTP request too unless the guard
+overrides `check_http`. Everything a guard reads comes from `cx`, the
+[execution context](/fundamentals/execution-context/).
+
+### Deciding whether a unit runs
+
+Return `Ok(())` to let the unit through, and a
+[`Denial`](https://docs.rs/nest-rs-guards/latest/nest_rs_guards/struct.Denial.html)
+to refuse it:
+
+```rust title="crates/features/src/posts/guard.rs"
+use nest_rs::core::{Layer, UnitContext, async_trait, injectable};
+use nest_rs::guards::{Denial, Guard, GuardFor};
+use nest_rs::http::HttpView;
+
+#[injectable]
+#[derive(Layer)]
+pub struct RateLimitGuard;
+
+#[async_trait]
+impl Guard for RateLimitGuard {
+    async fn check(&self, cx: &mut UnitContext<'_>) -> Result<(), Denial> {
+        if over_quota(HttpView::of(cx)?.request()) {
+            return Err(Denial::rate_limited(60, "rate limited").with_reason("over_quota"));
+        }
+        Ok(())
+    }
+}
+
+impl GuardFor<HttpView> for RateLimitGuard {}
+```
+
+`#[derive(Layer)]` writes the
+[`Layer`](https://docs.rs/nest-rs-core/latest/nest_rs_core/trait.Layer.html)
+impl, with `#[layer(priority = …)]` when a guard orders itself within its scope.
+The last line declares [the edges it checks](#declaring-the-edges-a-guard-checks).
+List the guard in a module's `providers`, unless [the app's
+pool](#binding-to-the-whole-app) alone names it, which registers it.
+
+A guard says what it does about the caller in
+[`phase()`](https://docs.rs/nest-rs-guards/latest/nest_rs_guards/enum.GuardPhase.html):
+`Authentication` establishes who it is, `Authorization` decides what it may do,
+and `Other`, the default, does neither. **Only the first two cover a route.**
+One under `RateLimitGuard` alone says `#[public]`, or the boot refuses it.
+
+### Reading an earlier guard's principal
+
+The principal `AuthnGuard` verified is a precondition, not a decision. A guard
+declares it in `expected_principal` and reads it with `cx.require`:
+
+```rust title="crates/features/src/posts/guard.rs (from the demo)"
+#[injectable]
+#[derive(Layer)]
+pub struct PostAuthorGuard;
+
+#[async_trait]
+impl Guard for PostAuthorGuard {
+    async fn check(&self, cx: &mut UnitContext<'_>) -> Result<(), Denial> {
+        let claims = cx.require::<Claims>()?;
+        match claims.sub.user_id() {
+            Some(_) => Ok(()),
+            None => Err(
+                Denial::forbidden("writing a post takes a token naming a user")
+                    .with_reason("not_a_user"),
+            ),
+        }
+    }
+
+    fn phase(&self) -> GuardPhase {
+        GuardPhase::Authorization
+    }
+
+    fn expected_principal(&self) -> Option<PrincipalClaim> {
+        Some(PrincipalClaim::of::<Claims>())
+    }
+
+    fn target(&self) -> &'static str {
+        crate::posts::TARGET
+    }
+}
+
+impl<V: UnitView> GuardFor<V> for PostAuthorGuard {}
+```
+
+Its absence answers by cause, the same on every edge:
+
+- **No guard in the chain attaches it** (`produced_principal` says which does):
+  the boot refuses the site, naming the guard and the type.
+- **The guard attaching it admitted a caller with none**, as `/graphql` and a
+  `#[public]` route do: the caller reads a `401`, with the `invalid_token` of a
+  credential the route set aside.
+
+Any other value's absence is a `500`, filed once at `error`. A guard that
+decides a visitor itself reads `cx.ambient::<T>()` and declares
+[`PrincipalClaim::of::<T>().or_visitor()`](https://docs.rs/nest-rs-guards/latest/nest_rs_guards/struct.PrincipalClaim.html).
+
+### Refusing with a status
+
+A denial is built by its class, and the class sets the status and the code a
+client branches on, on every edge:
+
+```rust title="nest_rs::guards::Denial"
+Denial::unauthorized("no credential");                                // 401 UNAUTHENTICATED
+Denial::invalid_credential("the token expired", "invalid_token");     // 401 UNAUTHENTICATED
+Denial::forbidden("not yours");                                       // 403 FORBIDDEN
+Denial::insufficient_scope(["posts:write"], "too narrow");            // 403 INSUFFICIENT_SCOPE
+Denial::rate_limited(30, "slow down");                                // 429 RATE_LIMITED
+Denial::unavailable(Some(7), "the store did not answer");             // 503 UNAVAILABLE
+Denial::internal("the store at 10.0.0.1 refused");                    // 500 INTERNAL
+```
+
+`unavailable` is for a dependency that did not answer: the caller did nothing
+wrong. The client reads a `5xx`'s class alone, never its sentence.
+
+On HTTP the denial is a problem document. A guard whose protocol fixes another
+answer writes it through `HttpView::respond` first, as
+`ClientAuthenticationGuard` does for a
+[token endpoint](/security/authentication/oauth2-token-endpoint/).
+
+### Declaring the statuses a guard answers
+
+A route's [OpenAPI document](/openapi/) lists what its whole chain can refuse it
+with. The default is `401` and `403`, and nothing on a `#[public]` route, so a
+guard answering anything else says so:
+
+```rust title="crates/features/src/posts/guard.rs"
+impl Guard for RateLimitGuard {
+    // …
+    fn denial_statuses(&self, _public: bool) -> &'static [u16] {
+        &[429]
+    }
+}
+```
+
+Read them off the guard's `Err` paths. A `500` is never declared, since every
+route lists it, and a status outside `400` to `599` fails the boot.
+
+A guard answering in another protocol's words declares that document too, so a
+token endpoint's route requires `basicAuth` and lists RFC 6749 §5.2's body:
+
+```rust title="nest_rs::oauth::server::ClientAuthenticationGuard"
+fn denial_document(&self) -> DenialDocument {
+    DenialDocument::answering(ChallengeScheme::Basic, |generator| {
+        generator.subschema_for::<TokenError>()
+    })
+}
+```
+
+A status the edge answers too, a body it cannot decode, keeps its problem
+document beside that one. Of the framework's guards, `AuthnGuard` declares a
+`503` on every route and a `401` off a `#[public]` one,
+`ClientAuthenticationGuard` a `400`, a `401` and a `503`, and `ThrottlerGuard` a
+`429`. The ability guard declares none: a masked route lists its own `403`.
+
+## Binding a guard
+
+A guard is written once and bound where it should run:
+
+| Scope | Binding |
+|-------|---------|
+| The app | `GlobalGuards<(RequireApiKey,)>` in the providers of the module the app boots |
+| A controller, resolver, gateway or MCP host | `#[use_guards(AuthnGuard, AuthzGuard)]` on the struct; a resolver binds `AuthzGuard` alone, [authenticated at the request](#declaring-the-edges-a-guard-checks) |
+| A method | `#[use_guards(AdminGuard)]` beside its verb, `#[query]`, `#[subscribe_message]` or `#[tool]` |
+
+[The stages](/fundamentals/request-lifecycle/#the-stages) give the order the
+scopes compose in, and [one pool per
+family](/fundamentals/request-lifecycle/#one-pool-per-family) how a guard bound
+twice runs once.
+
+### Binding to a controller or a route
+
+A guard on a method runs after its controller's, and replaces none of them:
+
+```rust title="crates/features/src/posts/http/controller.rs"
+#[routes]
+impl PostsController {
+    // …
+    #[delete("/{id}")]
+    #[use_guards(AdminGuard)]
+    async fn delete(&self, id: Path<Uuid>) -> Result<()> {
+        self.svc.delete(*id).await
+    }
+}
+```
+
+Guards in one attribute run in the order written. An authorization guard listed
+before the authentication guard it reads fails the boot, at any scope.
+
+### Binding to the whole app
+
+The module `main` boots lists the app's pool, and a suite booting that module
+runs the same one:
+
+```rust title="apps/blog/src/module.rs"
+use nest_rs::guards::GlobalGuards;
+use features::api_key::RequireApiKey;
+use nest_rs::core::module;
+
+#[module(
+    imports = [/* … */],
+    providers = [GlobalGuards<(RequireApiKey,)>],
+)]
+pub struct BlogModule;
+```
+
+[`GlobalGuards`](https://docs.rs/nest-rs-guards/latest/nest_rs_guards/struct.GlobalGuards.html)
+registers each guard it lists unless the app already does. One imported module
+declaring a pool fails the boot: a feature never chooses what covers every
+route. Across scopes, the broadest runs first:
+
+```mermaid
+flowchart TB
+  G[global guards] --> C[controller guards]
+  C --> H[handler guards]
+  H --> R[handler]
+```
+
+A pool is for what the deployment decides rather than a feature: an API key, an
+IP allow-list. It runs wherever a request meets a guard stage: every route, a
+gateway's upgrade, `/graphql` and a gated `/mcp`. That takes in `/health/*`, so
+a pooled guard turning anonymous callers away answers an orchestrator's probes
+too, unless it [reads the posture](#reading-the-routes-posture).
+
+### Declaring on the provider
+
+A feature's guards go on its provider, so the feature is covered in every app
+importing it:
+
+```rust title="crates/features/src/posts/http/controller.rs (from the demo, abridged)"
+#[controller(path = "/posts")]
+#[use_guards(AuthnGuard, AuthzGuard)]
+// …
+pub struct PostsController {
+    // …
+}
+```
+
+A pool listing the same guard costs nothing more, and an app without that pool
+still boots. The demo's roots list none. Interceptors and exception filters
+follow the same convention, with no boot refusal behind it.
+
+### Re-running a guard on purpose
+
+A guard already bound at a broader scope is dropped from the narrower one.
+`#[force_guards]` binds it on the method and runs it again:
+
+```rust title="crates/features/src/posts/http/controller.rs"
+#[post("/{id}/publish")]
+#[force_guards(FreshTokenGuard)]        // replay, even though the pool ran it
+#[authorize(Update, bind = PostsService)]
+async fn publish(&self, post: Authorized<Update, PostEntity>) -> Result<Json<Post>> { /* ... */ }
+```
+
+Use it where the answer can go stale before the handler: a token's freshness on
+a sensitive mutation, a quota counted per operation. It goes on a method alone,
+and a guard it names is not listed in `#[use_guards]` too; the compiler refuses
+both.
+
+## Passing context to the handler
+
+### Attaching a value
+
+A guard often establishes what the handler needs. Attach it on the way in, and
+read it with an `Ambient<T>` parameter:
+
+```rust title="the guard attaches, the handler reads"
+#[derive(Clone)]
+pub struct Tenant(pub String);
+
+impl AmbientValue for Tenant {}
+
+#[async_trait]
+impl Guard for TenantGuard {
+    fn phase(&self) -> GuardPhase {
+        GuardPhase::Authentication
+    }
+
+    async fn check(&self, cx: &mut UnitContext<'_>) -> Result<(), Denial> {
+        let tenant = HttpView::of(cx)?
+            .request()
+            .header("x-tenant")
+            .ok_or_else(|| Denial::unauthorized("a tenant is required"))?
+            .to_owned();
+        cx.attach(Tenant(tenant));
+        Ok(())
+    }
+}
+
+impl GuardFor<HttpView> for TenantGuard {}
+
+#[get("/me")]
+async fn me(&self, tenant: Ambient<Tenant>) -> Result<Json<Post>> {
+    Ok(Json(self.svc.find_by_tenant(&tenant.0).await?))
+}
+```
+
+The value is ambient for the rest of the unit once every guard of the stage
+passed: to a later guard (`cx.ambient::<T>()`), to the handler on any edge, and
+to the code it calls (`nest_rs::core::ambient::<T>()`), in every unit a request
+carries. `AuthzGuard` reads the
+`Claims` of `AuthnGuard` this way, hence their order.
+
+The type implements `AmbientValue`, which a claims type
+[derives](/security/authentication/jwt/#claims--your-shape-your-business-rules),
+and `Clone`: hold a large one in a newtype over an `Arc`. `HttpView::of(cx)`
+borrows the request, so own what you need before `cx.attach`.
+
+A value nothing attached refuses the unit with a `500`, its type filed at
+`error`. Write `Ambient<T>` out on a GraphQL operation, a WebSocket message and
+an MCP tool: they find it by its name, and refuse an alias at compile time.
+
+### Reading the route's posture
+
+`#[public]` strips no guard. It tells them a caller with no credential is
+admitted, and each decides what that means for it:
+
+```rust title="crates/features/src/posts/guard.rs"
+use nest_rs::core::{Posture, UnitContext, async_trait};
+use nest_rs::guards::{Denial, Guard};
+use nest_rs::guards::GuardPhase;
+
+#[async_trait]
+impl Guard for ApiKeyGuard {
+    fn phase(&self) -> GuardPhase {
+        GuardPhase::Authentication
+    }
+
+    async fn check_http(&self, cx: &mut UnitContext<'_>) -> Result<(), Denial> {
+        if matches!(cx.reflector().posture(), Posture::Public | Posture::InBand) {
+            return Ok(());
+        }
+        // ...standard policy...
+    }
+
+    // … and `check`, its decision on each operation the request carries
+}
+```
+
+`/graphql` is `Posture::InBand`, since each operation declares its own, so a
+guard letting anonymous callers through admits both. `AuthnGuard` authenticates
+a token that is there, and `AuthzGuard` builds the visitor's rules; what a
+`#[public]` unit may read is on
+[Public reads](/security/authorization/public-reads/).
+
+### Declaring a route's policy
+
+A policy per route, such as its roles, is a typed value `#[meta(...)]` declares
+on the method or on the controller:
+
+```rust title="crates/features/src/posts/http/controller.rs"
+#[controller(path = "/admin")]
+#[use_guards(AuthnGuard, RolesGuard)]
+#[meta(Roles(&["admin"]))]
+pub struct AdminController;
+
+#[routes]
+impl AdminController {
+    #[get("/audit")]
+    #[meta(Roles(&["admin", "auditor"]))]
+    async fn audit(&self) -> &'static str { "ok" }
+}
+```
+
+The method's value of a type wins over its controller's, and a controller's
+value of another type still reads through. One value of a type per level: the
+compiler refuses a second when each expression names its type, the boot when one
+hides it (`Roles::new(..)`), so two values of one shape take a newtype each.
+
+A guard reads it through `cx.reflector()`, as `ThrottlerGuard` reads the quota
+`#[meta(Throttle::per_minute(10))]` sets on the demo's `POST /login`:
+
+```rust title="nest_rs::throttler::ThrottlerGuard (abridged)"
+async fn check_http(&self, cx: &mut UnitContext<'_>) -> Result<(), Denial> {
+    let limit = cx
+        .reflector()
+        .get::<Throttle>()
+        .copied()
+        .unwrap_or(*self.default);
+    // …
+}
+```
+
+The value is built once and never cloned per request, and a pooled guard reads it
+too, since the pool runs after routing. Every edge declares it the same way:
+[reading what a site
+declared](/fundamentals/execution-context/#read-what-the-site-declared).
+
+### Reading the request body
+
+A webhook's signature is its credential, so its guard reads the body and sets it
+back for the handler. This one checks a
+[Standard Webhooks](https://www.standardwebhooks.com/) signature within a
+five-minute replay window:
+
+```rust title="crates/features/src/upstream/guard.rs"
+use std::sync::Arc;
+use std::time::{SystemTime, UNIX_EPOCH};
+
+use aws_lc_rs::hmac;
+use base64::{Engine, engine::general_purpose::STANDARD};
+use nest_rs::core::{Layer, UnitContext, async_trait, injectable};
+use nest_rs::guards::{Denial, Guard, GuardFor};
+use nest_rs::http::{HttpView, current_body_limit};
+
+use crate::upstream::UpstreamConfig;
+
+#[injectable]
+#[derive(Layer)]
+pub struct WebhookSignature {
+    #[inject]
+    config: Arc<UpstreamConfig>,
+}
+
+#[async_trait]
+impl Guard for WebhookSignature {
+    async fn check(&self, cx: &mut UnitContext<'_>) -> Result<(), Denial> {
+        if self.config.webhook_secret.is_empty() {
+            return Err(Denial::internal("no webhook secret is configured"));
+        }
+        let req = HttpView::of(cx)?.request_mut();
+        let (Some(id), Some(sent_at), Some(signatures)) = (
+            req.header("webhook-id"),
+            req.header("webhook-timestamp").and_then(|t| t.parse::<u64>().ok()),
+            req.header("webhook-signature"),
+        ) else {
+            return Err(Denial::unauthorized("an unsigned webhook"));
+        };
+        let now = SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_secs();
+        if now.abs_diff(sent_at) > 5 * 60 {
+            return Err(Denial::unauthorized("a webhook outside the replay window"));
+        }
+        let id = id.to_owned();
+        let tags: Vec<Vec<u8>> = signatures
+            .split(' ')
+            .filter_map(|s| s.strip_prefix("v1,"))
+            .filter_map(|s| STANDARD.decode(s).ok())
+            .collect();
+
+        let limit = current_body_limit();
+        let body = req
+            .take_body()
+            .into_bytes_limit(limit)
+            .await
+            .map_err(|error| {
+                Denial::unauthorized(format!("an unreadable webhook body: {error}"))
+            })?;
+        let key = hmac::Key::new(hmac::HMAC_SHA256, self.config.webhook_secret.as_bytes());
+        let signed = [id.as_bytes(), b".", sent_at.to_string().as_bytes(), b".", &body].concat();
+        if !tags.iter().any(|tag| hmac::verify(&key, &signed, tag).is_ok()) {
+            return Err(Denial::unauthorized("a webhook signature that does not verify"));
+        }
+        req.set_body(body);
+        Ok(())
+    }
+
+    fn denial_statuses(&self, _public: bool) -> &'static [u16] {
+        &[401]
+    }
+}
+
+impl GuardFor<HttpView> for WebhookSignature {}
+```
+
+`hmac::verify` compares in constant time, and the guard fails closed without a
+secret: anyone can sign with an empty key. The route is `#[public]` to the
+authentication guard, since the signature stands in for a token:
+
+```rust title="crates/features/src/upstream/http/controller.rs"
+#[post("/webhooks")]
+#[use_guards(WebhookSignature)]
+#[public]
+async fn receive(&self, body: RawBody) -> Result<()> {
+    self.svc.receive(&body).await
+}
+```
+
+Nothing read the body before the guards, so a refusal has taken none of it. One
+that reads it is held to [the body cap](/http/limits/#request-body-size-limit):
+past it the route answers `413`, and `408` or [the request budget's
+`503`](/http/limits/#request-timeout) when the body stops arriving, whatever the
+guard made of the failed read.
+
+## On every edge
+
+A guard has two entries, and the framework runs each at its own seam:
+
+| Entry | Runs | Bound by | Declares |
+|---|---|---|---|
+| `check_http`, `check` unless overridden | on the request, after routing: a route, a WebSocket upgrade, the `/graphql` and `/mcp` requests | `#[controller]` / `#[routes]`, the `#[gateway]` struct | `GuardFor<HttpView>` |
+| `check` | per GraphQL field, and in front of the federation root fields | `#[resolver]` / `#[operations]` | `GuardFor<GraphqlView>` |
+| `check` | once per inbound message, after the upgrade | beside a `#[subscribe_message]` | `GuardFor<WsView>` |
+| `check` | once per tool, prompt or resource operation | `#[mcp]` host / `#[tools]` operation | `GuardFor<McpView>` |
+
+A job, a tick and a listener call have no caller, so no guard runs there: guard
+where the work is produced. The guards that build the caller's ability at the
+`/graphql` and `/mcp` requests are declared by a module
+([endpoint guards](/security/authorization/endpoint-guards/)), and a gateway
+binds them on its struct ([WebSocket guards](/websockets/guards/)).
+
+### Declaring the edges a guard checks
+
+`GuardFor<V>`, `V` an edge's view, says which units `check` was written for. A
+decision that reads no view is declared once for every edge:
+
+```rust title="crates/features/src/posts/guard.rs (from the demo, abridged)"
+#[async_trait]
+impl Guard for PostAuthorGuard {
+    async fn check(&self, cx: &mut UnitContext<'_>) -> Result<(), Denial> {
+        let claims = cx.require::<Claims>()?;
+        match claims.sub.user_id() {
+            Some(_) => Ok(()),
+            None => Err(
+                Denial::forbidden("writing a post takes a token naming a user")
+                    .with_reason("not_a_user"),
+            ),
+        }
+    }
+
+    fn phase(&self) -> GuardPhase {
+        GuardPhase::Authorization
+    }
+
+    fn expected_principal(&self) -> Option<PrincipalClaim> {
+        Some(PrincipalClaim::of::<Claims>())
+    }
+    // …
+}
+
+impl<V: UnitView> GuardFor<V> for PostAuthorGuard {}
+```
+
+A guard for one edge names its view, `impl GuardFor<GraphqlView> for
+RequireAdmin {}`. Bound where it declares nothing, it does not compile:
+
+```console
+$ cargo check -p features
+error[E0277]: `nest_rs::authn::AuthnGuard<JwtStrategy<Claims>>` does not declare that it checks `GraphqlView` units
+   --> crates/features/src/users/graphql/resolver.rs:14:14
+    |
+ 14 | #[use_guards(AuthnGuard, AuthzGuard)]
+    |              ^^^^^^^^^^ bound at a site whose units are `GraphqlView`
+    |
+    = note: a guard's `check` decides the units it declares; bound where its units are another edge's, it would run a decision written for a view they do not have
+    = note: write the guard's decision for `GraphqlView` units in `Guard::check` (overriding `Guard::check_http` only where the HTTP request differs from the unit), then declare `impl GuardFor<GraphqlView> for nest_rs::authn::AuthnGuard<JwtStrategy<Claims>> {}`
+```
+
+`AuthnGuard` decides the HTTP request, so a resolver binds `AuthzGuard` alone and
+leaves authentication to the `/graphql` request. A guard in the pool needs no
+[`GuardFor`](https://docs.rs/nest-rs-guards/latest/nest_rs_guards/trait.GuardFor.html):
+it serves whichever edge it meets.
+
+### Deciding at the HTTP request alone
+
+Override `check_http` where the request differs from the unit: the guard answers
+in its protocol's words, or what it reads exists on the request alone. `check`
+then admits the units that request carries, in one visible line:
+
+```rust title="apps/api/src/guard.rs"
+use nest_rs::core::{Layer, UnitContext, async_trait, injectable};
+use nest_rs::guards::{Denial, Guard, GuardFor};
+use nest_rs::http::HttpView;
+use nest_rs::guards::GuardPhase;
+
+#[injectable]
+#[derive(Layer)]
+pub struct RequireApiKey;
+
+#[async_trait]
+impl Guard for RequireApiKey {
+    fn phase(&self) -> GuardPhase {
+        GuardPhase::Authentication
+    }
+
+    async fn check_http(&self, cx: &mut UnitContext<'_>) -> Result<(), Denial> {
+        HttpView::of(cx)?
+            .request()
+            .header("x-api-key")
+            .is_some()
+            .ok_or_else(|| Denial::unauthorized("missing key"))
+    }
+
+    async fn check(&self, _cx: &mut UnitContext<'_>) -> Result<(), Denial> {
+        Ok(())
+    }
+}
+
+impl GuardFor<HttpView> for RequireApiKey {}
+```
+
+The pool runs `check_http` once on the `/graphql` or `/mcp` request and `check`
+on each operation it carries, where there is no HTTP request to read. A pooled
+guard writing only `check` runs it at both: a `ThrottlerGuard` there limits the
+`/mcp` request and each tool call, and an `AuthnGuard` refuses with a `401` each
+gated operation no principal reached.
+
+`RequireApiKey` checks that a key is there; compare
+it in constant time before trusting it.
+
+## Testing
+
+### Asserting a denial in a test
+
+The app under test runs the guards it ships with, so a refusal is a request and
+a status:
+
+```rust title="apps/api/tests/e2e/http.rs (from the demo, abridged)"
+#[tokio::test]
+async fn protected_route_rejects_a_missing_or_bogus_bearer_token() {
+    let app = boot().await;
+
+    app.http()
+        .get("/orgs")
+        .send()
+        .await
+        .assert_status(StatusCode::UNAUTHORIZED);
+
+    app.http()
+        .get("/orgs")
+        .header(header::AUTHORIZATION, "Bearer not-a-real-jwt")
+        .send()
+        .await
+        .assert_status(StatusCode::UNAUTHORIZED);
+}
+```
+
+`boot()` is the suite's own helper over
+[`TestApp`](/testing/), booting the module `main` does.
+
+### Asserting the denial's line
+
+A guard logs no refusal: the edge that ran it files each one once, on the target
+the guard declares. Capture the lines and read the reason:
+
+```rust title="apps/api/tests/e2e/posts.rs (from the demo, abridged)"
+    let logs = nest_rs::testing::LogCapture::install();
+    let refused = app
+        .http()
+        .post(format!("/posts/{post}/publish"))
+        .header(header::AUTHORIZATION, &client)
+        .send()
+        .await;
+    refused.assert_status(StatusCode::FORBIDDEN);
+    // …
+    let route = logs.expect_one(features::posts::TARGET, "guard denied the request");
+    let field = logs.expect_one(features::posts::TARGET, "guard denied the operation");
+    for denied in [route, field] {
+        assert_eq!(denied.field("reason").as_deref(), Some("not_a_user"));
+    }
+```
+
+The line is at `warn`, at `error` for a `500`, on `nest_rs::layers` when the
+guard declares no `target`. It names the guard as you write it and the unit by
+the fields of its `mounted` line, with the `reason` of `with_reason` and, as
+`error`, the chain kept by `with_source`. The caller reads none of these.
+
+## Limits
+
+- **A guard in the pool is a singleton.** It is resolved once, at mount, so a
+  request-scoped or transient one fails the boot with `ScopedLayerError`.
+- **`priority` orders within one scope.** It never moves a guard ahead of a
+  broader scope's, and most guards leave it at `0`.
+- **The pool covers guard stages alone.** An API key there does not cover
+  [the static files](/http/static-files/#limits),
+  [the OpenAPI document and UI](/openapi/configuration/#fields), a
+  [self-mount declared `Posture::Public`](/extending/transport/#serving-http-from-a-package),
+  [a public `/mcp`](/mcp/#the-smallest-possible-tool), nor
+  [the router's own](/fundamentals/request-lifecycle/#what-each-edge-runs) `404`
+  and `405`.
+- **The boot reads the phase a guard declares, never what it checks.** A route
+  under a weaker guard of the right phase boots.
+
+## What fails if you get it wrong
+
+| What you wrote | What refuses it |
+|---|---|
+| A route or a gateway message with neither a guard identifying or authorizing a caller nor `#[public]` ([binding](#declaring-on-the-provider)) | the boot, naming every such site in one error with each remedy |
+| An MCP operation with neither, behind request guards identifying no one | the boot; with no guard at all and no `#[public]`, `/mcp` boots and [denies every call](/mcp/#the-smallest-possible-tool) |
+| A guard bound on an edge it does not declare ([the edges](#declaring-the-edges-a-guard-checks)) | the compiler, naming the view and the line to write |
+| `impl Guard` with no `check`, or with `check_http` alone | the compiler: no guard admits by default |
+| `GlobalGuards` in a module the app imports, or declared twice | the boot |
+
+## Going further
+
+- [The request lifecycle](/fundamentals/request-lifecycle/) — where guards run
+  among pipes, interceptors and exception filters.
+- [Authorization](/security/authorization/) — `AuthnGuard`, `AbilityGuard` and
+  the chain they compose into.
+- [Pipes](/fundamentals/pipes/) — what converts and validates the input once a
+  guard let it in.

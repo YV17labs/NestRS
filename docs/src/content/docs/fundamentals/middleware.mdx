@@ -11,7 +11,7 @@ NestRS doesn't have a middleware primitive. Some backend frameworks ship
 one for cross-cutting work; NestRS splits the responsibility so the
 shape of each layer is explicit:
 
-- **Gate-and-context work** lives in **[Guards](/fundamentals/guards/)** —
+- **Gate-and-context work** lives in **[Guards](/guards/)** —
   pre-handler, can short-circuit with a response, can attach typed
   context the handler reads back via `Ambient<T>`.
 - **Wrap-the-handler work** lives in **[Interceptors](/fundamentals/interceptors/)** —
@@ -153,7 +153,7 @@ impl GuardFor<HttpView> for AuthnGuard {}
 async fn me(&self, auth: Ambient<Claims>) -> Json<User> { /* ... */ }
 ```
 
-See [Guards / Attach context](/fundamentals/guard-context/#attach-context-and-route-metadata).
+See [Guards / Attach context](/guards/#passing-context-to-the-handler).
 
 ## What about raw HTTP middleware?
 
@@ -181,7 +181,7 @@ protocol-level concerns (CORS, TLS, limits) are configured on
 
 ## Going further
 
-- [Guards](/fundamentals/guards/) — gate and attach context.
+- [Guards](/guards/) — gate and attach context.
 - [Interceptors](/fundamentals/interceptors/) — wrap and observe.
 - [Pipes](/fundamentals/pipes/) — pure input transforms.
 - [HTTP / configuration](/http/configuration/) — CORS, TLS, the

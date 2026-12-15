@@ -287,7 +287,7 @@ The twelve groups, and what each gathers:
 |---|---|
 | Start here | the orientation: the landing, what's new, why, benchmarks, coming from NestJS, getting started, the Publish demo, semver, the upgrade guides |
 | Tutorial | the path that builds a `posts` feature end to end |
-| Fundamentals | the kernel's concepts, architecture and naming, configuration, testing |
+| Fundamentals | the kernel's concepts, guards and pipes, architecture and naming, configuration, testing |
 | HTTP | the HTTP edge and its OpenAPI document |
 | GraphQL | the GraphQL edge |
 | WebSockets | the WebSocket edge |

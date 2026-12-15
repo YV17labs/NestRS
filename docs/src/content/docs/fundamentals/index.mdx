@@ -90,7 +90,7 @@ from the container; `#[routes]` mounts the verb methods on the
 controller's path. `#[public]` is the route's **posture**: a route no guard
 covers either says `#[public]` or refuses the boot, which names it. This
 tagline is open on purpose, so it says so;
-[Guards](/fundamentals/guards/) covers the other half.
+[Guards](/guards/) covers the other half.
 
 ```rust title="crates/features/src/blog/module.rs"
 use nest_rs::core::module;
@@ -205,9 +205,9 @@ processors, MCP tools) are transport-specific and live in their own categories:
   the port + adapters layout.
 - [Providers](/fundamentals/providers/) — injectables and the boot-time
   access graph.
-- [Guards](/fundamentals/guards/) — pre-handler gates: write one, read an
+- [Guards](/guards/) — pre-handler gates: write one, read an
   earlier guard's principal, document what it refuses.
-- [Guard scopes](/fundamentals/guard-scopes/) — a controller, a route or the
+- [Binding a guard](/guards/#binding-a-guard) — a controller, a route or the
   app's pool, composed outermost first, declared on the provider.
 - [Pipes](/fundamentals/pipes/) — parse, normalize and validate at the
   request boundary.
@@ -236,9 +236,9 @@ processors, MCP tools) are transport-specific and live in their own categories:
   every unit runs, and one pool per layer family, run exactly once.
 - [Execution context](/fundamentals/execution-context/) — what every layer
   reads about the unit it runs around, on every edge.
-- [Guard context](/fundamentals/guard-context/) — what a guard attaches, the
+- [Passing context to the handler](/guards/#passing-context-to-the-handler) — what a guard attaches, the
   route metadata and posture it reads, the body it may read.
-- [Guards beyond HTTP](/fundamentals/guards-beyond-http/) — one guard on
+- [On every edge](/guards/#on-every-edge) — one guard on
   GraphQL fields, WebSocket messages and MCP operations.
 - [Pipes beyond HTTP](/fundamentals/pipes-beyond-http/) — the same pipes on
   every edge's wire value.

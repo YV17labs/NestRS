@@ -152,8 +152,8 @@ async fn main() -> Result<()> {
     let _otel = OpenTelemetry::init()?;
 
     let client = VaultClient::connect("https://vault.internal:8200").await?;
-    let vault = Arc::new(VaultSource::fetch(&client, "secret/api").await?);
-    let env = ConfigService::with_source("seaorm", vault);
+    let vault = VaultSource::fetch(&client, "secret/api").await?;
+    let env = ConfigService::with_source("seaorm", Arc::new(vault));
     let database = SeaOrmConfig::from_env(&env, SeaOrmConfig::default())?;
 
     App::builder()
@@ -172,8 +172,8 @@ process environment nor the `.env` files are read. An exported
 `<PREFIX>_SEAORM__MAX_CONNECTIONS` changes nothing, and no line
 [reports it](/configuration/#variables-nothing-reads).
 
-To keep the deployment's variables on top, hand `with_source` the store under
-`EnvSource`'s deployment tier, `Layered(vault)`:
+To keep the deployment's variables on top, put the store under `EnvSource`'s
+deployment tier:
 
 ```rust title="crates/vault/src/layered.rs"
 use nest_rs::config::{ConfigSource, EnvSource};
@@ -201,6 +201,15 @@ Either spelling on the process then hides both of the store's, and a blank one
 unsets the key. `get` never asks `EnvSource::get`, which answers the `.env` files
 too: a committed value would outrank the store.
 
+`main` wraps the store, then shares the wrapper:
+
+```rust title="apps/api/src/main.rs"
+use vault::{Layered, VaultClient, VaultSource};
+// …
+    let env = ConfigService::with_source("seaorm", Arc::new(Layered(vault)));
+    // …
+```
+
 The seed wins over the load the boot would queue, and every provider injects it
 as before. It still passes the config's bounds and its `validate()`.
 
@@ -212,7 +221,7 @@ the pinned value to `from_env` as its base:
 
 ```rust title="apps/api/src/main.rs"
     // …
-    let env = ConfigService::with_source("seaorm", vault).over_pinned();
+    let env = ConfigService::with_source("seaorm", Arc::new(vault)).over_pinned();
     let pinned = SeaOrmConfig { max_connections: 50, ..Default::default() };
     let database = SeaOrmConfig::from_env(&env, pinned)?;
     // …

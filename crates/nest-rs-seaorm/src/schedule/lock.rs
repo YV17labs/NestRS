@@ -660,23 +660,49 @@ mod tests {
         );
     }
 
-    /// A pool that closed, or could not connect, answers what sea-orm answers
-    /// for a statement of its own.
-    #[test]
-    fn a_pool_closed_or_failing_to_connect_answers_as_sea_orm_does() {
-        let closed = unacquired(sqlx::Error::PoolClosed);
-        assert!(
-            matches!(
-                closed,
-                DbErr::ConnectionAcquire(ConnAcquireErr::ConnectionClosed)
-            ),
-            "{closed:?}"
-        );
-        let crashed = unacquired(sqlx::Error::WorkerCrashed);
-        assert!(
-            matches!(&crashed, DbErr::Conn(RuntimeErr::SqlxError(err)) if matches!(**err, sqlx::Error::WorkerCrashed)),
-            "{crashed:?}"
-        );
+    /// A pool that closed, or whose connect fails for a reason sqlx does not
+    /// retry, answers each statement at once with that cause, as sea-orm does
+    /// for one of its own: never as a statement the pool lent no connection, and
+    /// no acquire timeout.
+    #[tokio::test]
+    async fn a_pool_closed_or_failing_to_connect_answers_as_sea_orm_does() {
+        let budget = Duration::from_secs(5);
+        let closed = pool(budget, None).await;
+        closed.get_postgres_connection_pool().close().await;
+        let no_socket = "postgres://nestrs@localhost/nowhere?host=/nonexistent";
+        let unconnected = pool_at(no_socket, budget, None).await;
+        for db in [closed, unconnected] {
+            let sea_orm = db.ping().await.expect_err("the pool lends no connection");
+            let cause = nest_rs_core::error_message(&RepoError::from(sea_orm));
+            let observed = crate::pool::SeaOrmPool::observed(&db).expect("a Postgres pool");
+            let before = observed.timeouts();
+            let lock = SeaOrmOccurrenceLock::new(db);
+
+            let claim = lock
+                .claim(&Occurrence::new(
+                    "probe:NoPool:sweep:1000",
+                    Duration::from_secs(90),
+                    "run-a",
+                ))
+                .await
+                .expect_err("no connection to claim on");
+            assert_eq!(nest_rs_core::error_message(&claim), cause);
+            let question = lock
+                .claimed("probe:NoPool:sweep:1000")
+                .await
+                .expect_err("no connection to ask on");
+            assert_eq!(nest_rs_core::error_message(&question), cause);
+            let proof = lock
+                .prove()
+                .await
+                .expect_err("no connection to prove the table on");
+            assert_eq!(
+                nest_rs_core::error_message(&proof),
+                format!("{proof}: {cause}")
+            );
+            assert!(matches!(proof, ClaimsTableError::Unread(_)), "{proof:?}");
+            assert_eq!(observed.timeouts(), before, "{cause}");
+        }
     }
 
     /// The pool's wait for a connection and the lock's may end in either order,
@@ -927,7 +953,16 @@ mod tests {
     /// A lazy pool on nothing that listens, waiting `acquire` for a connection
     /// and bounding its statements to `statement` when given.
     async fn pool(acquire: Duration, statement: Option<Duration>) -> DatabaseConnection {
-        let mut options = sea_orm::ConnectOptions::new("postgres://nestrs@127.0.0.1:1/nowhere");
+        pool_at("postgres://nestrs@127.0.0.1:1/nowhere", acquire, statement).await
+    }
+
+    /// [`pool`], on `url`.
+    async fn pool_at(
+        url: &str,
+        acquire: Duration,
+        statement: Option<Duration>,
+    ) -> DatabaseConnection {
+        let mut options = sea_orm::ConnectOptions::new(url);
         options.connect_lazy(true).acquire_timeout(acquire);
         if let Some(statement) = statement {
             options.statement_timeout(statement);

@@ -46,8 +46,13 @@ impl SeaOrmPool {
 /// Count `err` where it is a caller that gave up waiting for a connection.
 pub(crate) fn count_timeout(err: &DbErr) {
     if is_acquire_timeout(err) {
-        ACQUIRE_TIMEOUTS.fetch_add(1, Ordering::Relaxed);
+        count_acquire_timeout();
     }
+}
+
+/// Count one caller that gave up waiting for a connection.
+pub(crate) fn count_acquire_timeout() {
+    ACQUIRE_TIMEOUTS.fetch_add(1, Ordering::Relaxed);
 }
 
 /// Whether `err` is a caller that gave up waiting for the pool's connection:

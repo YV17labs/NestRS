@@ -418,6 +418,10 @@ real env  >  .env.<environment>.local  >  .env.local  >  .env.<environment>  >  
 A file ending in `.local` is git-ignored, and everything else is committed. Every
 layer is optional, so a container with no `.env` at all boots the same way.
 
+A file that exists but cannot be read, another user's or one not in UTF-8, is
+skipped, and one line on stderr names it. Its values fall to the layer below,
+where an unreadable [`_FILE`](#giving-a-value-as-a-file) fails the boot.
+
 ### An app's own files
 
 A workspace starts every binary from its root, so every app reads the files

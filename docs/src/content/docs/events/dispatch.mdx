@@ -1,6 +1,8 @@
 ---
 title: Event dispatch
 description: How the bus runs each listener — its own unit of work, deadline and layers, in what order, and what a failure or a transaction you opened yourself changes.
+sidebar:
+  order: 2
 ---
 
 Every listener call runs as a unit of work of its own, through the same port
@@ -19,7 +21,7 @@ async fn on_post_published(&self, event: PostPublishedEvent) -> anyhow::Result<(
   behind a slow one is not charged for the wait; past it the body is cut, its
   transaction rolls back and the call is reported at `error`. Ten minutes
   unless declared, at most `"24h"`, never off: the bound a
-  [job](/queue/retries-and-failure/) has. A commit is never cut.
+  [job](/queue/#retries-and-failure) has. A commit is never cut.
 - **`transactional = false`** — run on the pool instead, each statement
   committing on its own, for a listener that brackets long work that is not
   the database's.

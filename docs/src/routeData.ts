@@ -3,10 +3,12 @@ import { defineRouteMiddleware } from '@astrojs/starlight/route-data';
 import { DEFAULT_DESCRIPTION as defaultDescription, structuredData } from './brand.mjs';
 import { paginationUnder } from './base.mjs';
 import { BUILT, LINES, bannerOf, canonicalOf, canonicalize, isSiteHome } from './lines.mjs';
+import { menuOn } from './menu.mjs';
 
-/** Per-page Twitter tags, a frontmatter `prev`/`next` link under the base, a line's banner and canonical link; JSON-LD on the site's one home. */
+/** Each page's place in the menu (`menuOn`, menu.mjs); per-page Twitter tags, a frontmatter `prev`/`next` link under the base, a line's banner and canonical link; JSON-LD on the site's one home. */
 export const onRequest = defineRouteMiddleware((context) => {
-  const { head, entry, id, pagination } = context.locals.starlightRoute;
+  const { head, entry, id, pagination, sidebar } = context.locals.starlightRoute;
+  menuOn(sidebar, id, entry.filePath);
   paginationUnder(import.meta.env.BASE_URL, pagination, entry.data);
   if (LINES) {
     const banner = bannerOf(LINES, id, BUILT);

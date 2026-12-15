@@ -23,10 +23,11 @@ tree of that day every id was the one Astro's default gave.
   first segment that is one (`underLine`, `docs/src/lines.mjs`). The join
   refused it only once that tree was the latest release, after its CLI could
   ship.
-- **The redirect table is `docs/src/redirects.json`**, read by the site and
-  compiled into the CLI, which follows it as a browser does. `redirectsIn`
-  holds each side to a route's shape, and `astro.config.mjs` calls it at config
-  load.
+- **The redirect tables are `docs/src/redirects/`**, read by the site and
+  compiled into the CLI, which follows them as a browser does: the two read one
+  set of files (`section`, `crates/nest-rs-cli/src/docs.rs`; `tablesIn`,
+  `docs/src/redirects.mjs`). `redirectsIn` holds each side to a route's shape,
+  and `astro.config.mjs` calls it at config load.
 
 **Refused:**
 
@@ -56,3 +57,23 @@ destination is no page stops the build (`straysOf`, `docs/src/base.mjs`, held by
 its test). Each refusal above is `pageIds`' or `redirectsIn`'s, its sentence
 pinned by its module's test; `docs/src/build.test.mjs` builds a copy of the
 site to hold each call in place.
+
+## 2026-12-14 — one redirect table per section
+
+The table is a folder, `docs/src/redirects/`, and a route is filed in the table
+named for its first segment, which `redirectsIn` holds: sections rewritten side
+by side never meet in one file, and no two tables can name one route. Both
+configs read the folder from disk through one function, `tablesIn`, and
+`nestrs docs` compiles the same files in.
+
+**Refused:**
+
+- **One file kept**: the programme rewriting the docs section by section would
+  have ten changes appending to one object.
+- **A table for one-segment routes**: it would split a section's index from its
+  pages.
+- **`redirect_from` in a page's frontmatter**: the CLI would parse every page's
+  YAML to follow a link.
+- **`import.meta.glob`**: a second reading beside the config's.
+
+**Not held**: under `astro dev`, an edited table is read at the next start.

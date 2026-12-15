@@ -341,7 +341,7 @@ async fn a_user_created_as_the_rate_limiting_page_says_counts_and_denies() {
     let user = crate::acl_user(CONFINED_USER);
     let _forgetting_user = crate::forgetting_user(&user);
     let config = crate::documented_user(
-        "rate-limiting/index.mdx",
+        crate::RATE_LIMITING_PAGE,
         "rate limiter",
         &user,
         crate::DB_SHARED,

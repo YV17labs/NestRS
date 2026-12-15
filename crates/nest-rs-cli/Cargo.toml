@@ -42,8 +42,8 @@ rust-embed.workspace = true
 # `nestrs docs` reads a project's release line off `Cargo.lock`, and asks
 # Cargo's grammar whether the manifest's requirement still admits it.
 semver.workspace = true
-# The site's redirect table is JSON, the one format its Astro config and this
-# crate both read: `nestrs docs` follows it to the page a moved route leads to.
+# The site's redirect tables are JSON, the one format its Astro config and this
+# crate both read: `nestrs docs` follows them to the page a moved route leads to.
 serde_json.workspace = true
 thiserror.workspace = true
 toml_edit.workspace = true

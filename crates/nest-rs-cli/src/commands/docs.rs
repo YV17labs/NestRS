@@ -175,7 +175,7 @@ fn emit(mut out: impl Write, bytes: &[u8]) -> CliResult<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::docs::page_by;
+    use crate::docs::{page_by, redirects_of};
 
     /// A stdout refusing every write with `kind`.
     struct Refusing(ErrorKind);
@@ -304,7 +304,10 @@ mod tests {
             r#"{"/upgrading-old_route/": "/getting-started/", "/moved_guide/": "/upgrading/"}"#;
         let ask = |link: &'static str| {
             let slug = slug_of(link);
-            (slug, page_by(table, slug).unwrap())
+            (
+                slug,
+                page_by(|| redirects_of("fixture.json", table.as_bytes()), slug).unwrap(),
+            )
         };
 
         // A refusal asserted on a page this CLI no longer holds passes on `None`:

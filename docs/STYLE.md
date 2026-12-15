@@ -15,28 +15,28 @@ implementing the framework. Four operating rules:
 
 1. **Make them want it (SELL).** Reinforce the thesis — *you write business logic; the framework
    carries the rest* — with working code and verifiable evidence, not adjectives.
-2. **Simple first (PATH).** The 80% case in the first screen of every page. Complexity is allowed,
-   but always *behind* the simple case — progressive disclosure, advanced material marked as
-   advanced.
+2. **Simple first (PATH).** The common case comes first on the same page, the options after it,
+   never on a second list.
 3. **Never repeat — link (DRY).** Every concept has exactly ONE canonical page. Other pages get
    one sentence plus a link.
 4. **Intuitive structure.** Categories and ordering follow the reader's journey, not the crate
    layout.
 
+**The unit of every page is a short text, then an example, every time** (§ D.1).
+
 ## A. Controlled H2 vocabulary
 
-Structural section headings use **only** these names, in canonical order where present:
+Structural section headings use **only** these names, in this order where present:
 
-`Install` → `Wire it in` → `Run it` → *(page-specific content sections)* → `Configuration` →
-`Limits` → `What fails if you get it wrong` → `Reference` → `Going further`
+`Install` → `Wire it in` → `Run it` → *(the page's own sections)* → `Testing` →
+`Configuration` → `Limits` → `What fails if you get it wrong` → `Going further`
 
-Recorded because it was written the other way round and every page disagreed: the order used to
-put `Run it` above `Wire it in`, and not one of the pages carrying both followed it — you cannot
-run what is not yet mounted. The pages were right and the sentence was wrong, so the sentence
-moved. `Reference` sits above `Going further`, as an H2 — never a `### Reference` nested inside
-the closing block.
+`Testing` closes the own sections of every capability and driver page. Structural blocks use
+only the controlled names; the page's own headings are free, within two shapes:
 
-Page-specific *content* headings are free. Structural blocks use only the controlled names.
+- **An H2 names a family of tasks** — `Pushing jobs`, `Retries and failure`.
+- **An H3 names one task**, verb first in `-ing` — `Holding a job back` — or a noun only where the
+  noun is what the reader looks up (`Sentinel`). Never `Advanced`, never a question.
 
 **Banned heading variants** (normalize on sight):
 
@@ -44,37 +44,45 @@ Page-specific *content* headings are free. Structural blocks use only the contro
 |---|---|
 | Wiring it up, Wire it into the app, Mount it | Wire it in |
 | Where to go next, Next steps, See also, Going deeper | Going further |
+| Reference, API reference | a docs.rs link where the type is first named, a `/decorators/` link for a key, a repository link in the sentence that needs it |
+| Introduction | none: the opening paragraph takes no heading |
+| Basics, All options | the order inside the page (§ G) |
 
 Every page states a `description` of at most 160 characters: the one question the page answers.
 
-The normative closing block is **`## Going further`** (the majority convention). Utility and
-terminal pages close without one: `404`, `glossary`, `decorators`, the env-var reference, and the
-landing, whose every door is already a card.
+The normative closing block is **`## Going further`**. Utility and terminal pages close without
+one: `404`, `glossary`, `decorators`, the env-var reference, and the landing, whose every door is
+already a card.
 
 **It is 2–4 doors wide**: a closing block is where a reader leaves the page, not a second copy of
-what the page contained. A section index whose `Going further` had grown to nine links was
-listing its own pages under the wrong header — that list is `## In this section` (§ G), and a run
-of repository paths is `## Reference`. A bullet naming three sibling transports is one door; a
-step in `tutorial/` points at the next step only, so one door is right there.
+what the page contained. A section index's list of its own pages is `## In this section`
+(§ B, T-INDEX). A bullet naming three sibling transports is one door; a step in `tutorial/`
+points at the next step only, so one door is right there.
 
 ## B. One template per page type
 
-- **T-CONCEPT** (reference/concept page, the majority type): frontmatter (`title`, one-sentence
-  `description` stating the single question the page answers) → opening paragraph (what you'll
-  have at the end, ≤ 3 sentences) → first working snippet (≤ ~15 lines, **no Aside above it**) →
-  `Install` + `Wire it in` (if applicable) → the 80% case → variations → `### Advanced`-gated
-  material → `Limits` (one consolidated section) → `Going further` (2–4 links).
-- **T-INDEX** (section landing): opening paragraph → minimal end-to-end example → "In this
-  section" list (matching sidebar order) → `Going further`.
+- **T-CAPABILITY** (the main type): one page per capability, a capability being a feature a
+  developer types after `--features`, and the page's slug that feature (`/queue/`,
+  `/redis-queue/`, `/redis/`), so the install line, the path and the page say one word. Opening
+  (one to three sentences ending on a colon) → first working snippet → what the framework did
+  unasked → `Install` → `Wire it in` → `Run it` → the task families → `Testing` →
+  `Configuration` → `Limits` → `What fails if you get it wrong` → `Going further`.
+- **A second page exists only when another reader opens it for another reason**, never for
+  size: **T-DRIVER** for whoever writes a driver of a port (the trait skeleton first, then
+  `Install`, `The contract` with one H3 per call the port makes, `The binding`, `Testing` with
+  the port's `<subject>_kit!`, `What fails if you get it wrong`, `Going further`); an upgrade
+  guide for whoever moves a major; **T-RECIPE** for a task across capabilities.
+- **T-CONCEPT**: a kernel concept no feature names (`/fundamentals/modules/`), in the same
+  rhythm, `Testing` where the concept has its own.
+- **T-INDEX**: the landing of a group of concept pages — opening paragraph → minimal end-to-end
+  example → one `## In this section` list, in sidebar order → `Going further`.
 - **T-TUTORIAL** (tutorial step): goal sentence → numbered `<Steps>` each ending with expected
   output → one "what just happened" paragraph → link to the owning reference page → `Going
   further` pointing to the next step only.
 - **T-RECIPE** (how-to, add-login shape): problem statement → prerequisites (one line) → numbered
   steps with checkpoints → `What fails if you get it wrong` → `Going further`.
-- **T-SINGLE** (single-page section like server-timing): T-CONCEPT with `Install`/`Run it`
-  mandatory in the first screen.
 
-Skeletons live in `docs/templates/`.
+A one-page section is a capability page. Skeletons live in `docs/templates/`.
 
 ## C. Component conventions
 
@@ -121,13 +129,6 @@ Skeletons live in `docs/templates/`.
   `demo/` — the right title for a simplified variant, a tutorial step, or a shape the demo does
   not use.
 
-  Recorded because it was decided against the obvious alternative: the prefix used to *be* the
-  claim, so one string meant two things — the reader's layout and our provenance — and a page
-  showed the same file at two roots with nothing saying why (21 such conflicts, on 20 pages).
-  Promoting every illustration to the long prefix so the site read one way reported **135
-  violations across 47 pages**, which is the measurement that settled it: the prefix was carrying
-  the provenance, and only the provenance needed saying.
-
   GitHub URLs still use the real repo paths (`demo/crates/features/…`) — a URL has to resolve —
   written at `HEAD`: `tree/HEAD/<path>` for a folder, `blob/HEAD/<path>` for a file. The site
   opens each at its line's branch, and refuses another ref (`rehypeRepository`'s doc comment,
@@ -138,19 +139,26 @@ Skeletons live in `docs/templates/`.
 
 ## D. The anti-drowning charter (simplicity is a budget)
 
-1. **Page budgets.** A reference page: ≤ ~250–300 lines, answers **one question** (the one its
-   frontmatter description states). A tutorial page: ≤ ~250 lines, ends on a runnable checkpoint.
-   Per page: ≤ 3 Asides; the first screen is one working snippet (≤ ~15 lines) with **no Aside
-   above it**.
+1. **The example budget.** A page is written in one rhythm: one to three sentences, a sentence
+   ending in a colon, a fenced block, then one to three sentences on the consequence.
+   - **No H3 without a fenced block** before the next heading; any fence counts — code, a
+     command, a session, a payload, an output.
+   - **At most about 100 prose words per block**, over a page. Prose is every word outside a
+     fence, the frontmatter and the imports left out, tables and Asides counted.
+   - **A paragraph of more than three sentences** is cut, or becomes an example.
+   - **No length budget**: a page is as long as its capability, and is split by reader (§ B),
+     never by size.
+   - **The first screen is one working snippet** of about 15 lines, with no Aside above it.
+   - **Three Asides a page.**
+   - **A tutorial page ends on a runnable checkpoint.**
 
-   **A caution is placed by what it warns about, not by where the page ends.** One anchored to the
-   snippet above it stays there — that is the moment the reader can act on it, and moving it to a
-   list at the bottom is how a footgun becomes a footnote. `Limits` collects the constraints that
-   have **no single anchor**: what the feature will not do, when to leave it off, what a proxy in
-   front of it changes. The earlier wording said every scattered caution consolidates, and the
-   corpus disagreed with it in the right direction — fifty-one cautions, nearly all of them
-   correctly anchored — so the rule now says what the good pages do. What stays capped is the
-   *count*: three Asides is the budget, and a page needing more is a page to split.
+   **A caution is placed by what it warns about, not by where the page ends.** One anchored to
+   the snippet above it stays there — that is the moment the reader can act on it, and moving it
+   to a list at the bottom is how a footgun becomes a footnote. `Limits` collects the
+   constraints that have **no single anchor**: what the feature will not do, when to leave it
+   off, what a proxy in front of it changes.
+
+   Held by review.
 2. **Evidence placement.** Proof follows the promise it proves. Never a failure demo before the
    reader's first success. Boot/compile errors live under `What fails if you get it wrong` *after*
    the 80% case. Verbatim outputs are real (run it once, paste it), trimmed to ≤ ~8 lines. **Each
@@ -163,12 +171,20 @@ Skeletons live in `docs/templates/`.
    the audience we court.
 4. **Prose style charter.** Second person, present tense, active voice. Average sentence ≤ ~22
    words. **Banned words**: *blazing(ly), powerful, seamless(ly), simply, effortless(ly), easy,
-   magic(al)*. **No exclamation marks in prose.** The voice is a calm senior engineer showing you
-   something that works — never a brochure.
-5. **Table-vs-prose.** Tables only for parallel lookup facts (≥ 3 rows, comparable columns).
-   Decisions and narratives stay prose. No single-row tables.
+   magic(al)*, and the fillers *you may, feel free to, check out, out of the box, note that*.
+   **No exclamation marks in prose.** The voice is a calm senior engineer showing you something
+   that works — never a brochure. **No theory section on a capability page**: a reason is the
+   sentence after the example, and the long form lives on `/why/` and the concept pages.
+5. **Table-vs-prose.** Variables, drivers, capabilities, assertions and refusals are tables;
+   any other table holds parallel lookup facts (≥ 3 rows, comparable columns). Decisions and
+   narratives stay prose. No single-row tables. A `## Configuration` table is
+   `Variable | Default | What it sets`, one line each, every variable of the capability's
+   namespace, linking the env-var reference for bounds — never a struct's field-by-field
+   reference, which is docs.rs.
 6. **Link discipline.** Glossary link on first use per page only, never in headings or code
-   captions; ≤ ~2 inline links per paragraph outside `Going further` blocks.
+   captions; ≤ ~2 inline links per paragraph outside `Going further` blocks. A framework type
+   links its docs.rs page where the page first names it, written
+   `https://docs.rs/nest-rs-<crate>/latest/nest_rs_<crate>/<kind>.<Name>.html`.
 
 ## E. The example canon — one universe
 
@@ -197,6 +213,7 @@ shape an off-canon feature leaks in as.
 | GraphQL | `users` (+ `org` relation) |
 | WebSockets | `chat` / the `notifications` ws edge (`demo/crates/features`, served by `demo/apps/live`) |
 | Queue + Schedule | `audio` / `TranscodeCommand` (`demo/apps/worker`) |
+| Valkey, the queue on Valkey | the `worker` app's connection, `Cache` for a second instance |
 | Events | `PostPublishedEvent` (the `posts` feed listener) |
 | MCP | `posts` (`PostsTool`, its own `/mcp/posts`), beside `users` and `audio` on `/mcp` (`demo/apps/assistant`); `hello` for the first tool |
 | OpenAPI, Health, Rate limiting, OTel, Testing | the `api` app over `users`/`posts` |
@@ -221,8 +238,8 @@ wrong, each filed by a reader following a page verbatim — check them on sight:
 - **An install line that installs the wrong thing.** A pin is the workspace's `major.minor`; a
   `cargo add` line and the `[dependencies]` block beside it say the same thing; a capability's
   page and its crate README install the umbrella with the feature.
-- **A table claiming to be complete.** A `#[config]` key table lists every field, and names the
-  profile when a field is a `Surface`.
+- **A table claiming to be complete.** A `## Configuration` table lists every variable of its
+  namespace, and names the profile when a field is a `Surface`.
 - **A figure.** A count the landing or `/why/` states is one the repo still holds.
 - **A variable named for one deployment.** `NESTRS_ENV_PREFIX` renames every variable, so prose
   and a code comment write `<PREFIX>_SEAORM__URL`, inside backticks (bare, MDX reads a tag); a
@@ -232,37 +249,57 @@ wrong, each filed by a reader following a page verbatim — check them on sight:
   OpenTelemetry specification's `OTEL_*`, which belong to the ecosystem.
 
 Internal links and their anchors are the build's: `starlight-links-validator` fails it on one that
-does not resolve, and a route that moved gets a `src/redirects.json` entry. The Docs job fails when
-a page a released line serves is neither served nor redirected by the next line.
+does not resolve. A route that moved gets an entry in `src/redirects/<section>.json`, the table
+named for its old route's first segment; a table is a file of that folder itself so named, and
+`nestrs docs` reads the same files (`tablesIn`, `docs/src/redirects.mjs`). The Docs job fails
+when a page a released line serves is neither served nor redirected by the next line.
 
-## G. Section tiers — Basics above All options
+## G. The order inside a page
 
-A section presents **two** lists, not one. **Basics** holds what a reader needs to ship the
-section's common case. **All options** holds everything the section also supports:
-configuration and tuning, opt-in or specialized capabilities, failure and operational
-behaviour, extension seams (writing a driver, an alternative source), and reference tables.
-Basics is the shorter of the two — if it holds most of the section, nothing was tiered.
-
-A page that is both — 80% case on top, reference below — is placed by **why a reader opens
-it**, never by its content mix. `/http/extractors/` reads as a reference and is Basics: it is
-opened to write a handler. `/queue/retries-and-failure/` teaches a contract and is All options:
-it is opened once the jobs already run.
-
-**The split is a reading, not a menu level.** It is drawn by the section index's `## In this
-section` list, under a `### Basics` and an `### All options` heading (§B, T-INDEX), and nowhere
-else. **The sidebar is two deep and never three**: a group is a section, its items are that
-section's pages. Drawn in the menu as well, the split was the third of four levels, and it
-charged every reader on the site a level to tell one reader which half of one section a page
-sits in — the index is where that reader already is. Order stays in each page's
-`sidebar.order`; the index lists each group in that order.
-
-**Under five non-index pages a section stays undivided**: two headers over three links cost a
-reader more than they save. One section is exempt at any size — `tutorial/` is an ordered path,
-where a tier boundary mid-sequence would claim something false.
+What a reader needs to ship the common case comes first — `Install`, `Wire it in`, `Run it`, the
+first tasks — then the options, the operations and the extension seams, in that order, on the
+same page. No page and no index draws a Basics list and an All options list: the order is the
+tiering. A T-INDEX lists its pages once, in sidebar order.
 
 ## H. The menu — two levels, the reader's section open, no name said twice
 
 **The sidebar is one row per section, with the reader's own open** (`src/components/Sidebar.astro`).
+Three rules shape it:
+
+- **Two levels**: a row of the menu is a group, never a page, and its items are pages. An item is
+  one thing — a page named by `slug`, or a folder autogenerated — never both, and never a
+  `label` over a folder. A folder a group autogenerates holds pages and no folder of pages; a
+  subject that outgrows its folder takes a folder of its own, named in a group (`redis-queue/`
+  beside `queue/`).
+- **At most twelve groups**: a new folder gets an `autogenerate` item in an existing group,
+  never a group of its own.
+- **Every page linked once**, the error page `404` aside: in a folder a group autogenerates, or
+  named by `slug` in the group of what its reader does (the root pages and the four at the root
+  of `security/`). A page sets no `sidebar.hidden`.
+
+`docs/src/menu.mjs` holds the three, `menuIn` on the config as written and `menuOn` on the menu
+Starlight renders, on every page; their doc comments, and `pageIds`' (`docs/src/pages.mjs`), list
+what each refuses.
+
+The twelve groups, and what each gathers:
+
+| Group | Gathers |
+|---|---|
+| Start here | the orientation: the landing, what's new, why, benchmarks, coming from NestJS, getting started, the Publish demo, semver, the upgrade guides |
+| Tutorial | the path that builds a `posts` feature end to end |
+| Fundamentals | the kernel's concepts, architecture and naming, configuration, testing |
+| HTTP | the HTTP edge and its OpenAPI document |
+| GraphQL | the GraphQL edge |
+| WebSockets | the WebSocket edge |
+| MCP | the MCP edge |
+| Data | the database, the Valkey connection, file storage |
+| Security | the overview, its guides and threat model, authentication, authorization |
+| Background work | the queue, the queue on Valkey, the schedule, events |
+| Operations | OpenTelemetry, Server-Timing, health, rate limiting |
+| Reference | the CLI, the packages, the decorators, the glossary, extending |
+
+**The next page joins the group of what its reader does with it**: a capability's folder is
+autogenerated into that group, and a thirteenth group is refused by `menuIn`.
 
 **A label is read away from its header** — alone in the pagination under every page, at the end
 of the breadcrumb, in a search result. Two rules follow, and both are absolute.
@@ -287,7 +324,7 @@ menu had, one component further along. The `title` stays what the `<h1>` and the
 show.
 
 The group labels live in `astro.config.mjs` and the item labels in frontmatter; review checks
-them by reading the built menu and the built breadcrumbs — `dist/**` carries both.
+the labels by reading the built menu and the built breadcrumbs — `dist/**` carries both.
 
 ## I. Versions — a page documents its branch
 

@@ -1042,7 +1042,7 @@ lists what the boot, a log or the wire shows when one is missed.
     pushes in the service, inside the transaction. A push meeting a unique key
     another job holds answers `Ok` and is dropped at `info` after the commit,
     where it answered `UniqueKeyHeld`. See
-    [Producing jobs](/queue/producing-jobs/).
+    [Pushing jobs](/queue/#pushing-jobs).
 
 14. **Check what each consumer declares.** A `#[process]` method compiles as it
     did, and these read differently now:
@@ -1052,7 +1052,7 @@ lists what the boot, a log or the wire shows when one is missed.
       again at once. A `Problem` carrying `with_retry_after(n)` holds it back at
       least `n` seconds when that is longer, stretched by up to a fifth, what it
       asks counted up to an hour, where 6.x read no such wait.
-      See [Retries and failure](/queue/retries-and-failure/).
+      See [Retries and failure](/queue/#retries-and-failure).
     - **A job failing with a client's error dead-letters at once.** A
       `JobError::abort(…)`, or a `ServiceError` or a `Problem` with a `4xx`,
       dead-letters on its first attempt, where 6.x retried it until the budget
@@ -1063,7 +1063,7 @@ lists what the boot, a log or the wire shows when one is missed.
       attempt, as in 6.x. But a job whose deliveries end that way three times in
       a row is dead-lettered without running, where 6.x ran it again every
       time. See
-      [Crashes, and the stall limit](/queue/leases/#crashes-and-the-stall-limit).
+      [Crashes, and the stall limit](/redis-queue/#crashes-and-the-stall-limit).
     - **A job a newer release pushed is handed back, not failed.** During a
       rolling deploy, a 7.0 worker meeting a job sealed by a later wire format
       runs nothing, spends no attempt and puts it back as stored, due a minute
@@ -1078,7 +1078,7 @@ lists what the boot, a log or the wire shows when one is missed.
       dead-lettered rather than retried, since its writes may have landed.
     - `concurrency = N` is accepted again, per method and per replica, and so are
       `throttle(limit, window)` and a `Checkpoint<S>` parameter; see
-      [Concurrency and scaling](/queue/scaling/). A `#[process]` method may take
+      [Concurrency and throttling](/queue/#concurrency-and-throttling). A `#[process]` method may take
       an `Attempt` — the job's id and attempt — beside its job.
     - **The tenant travels with every job**, like the actor: a tenant id threaded
       by hand into every payload becomes `fn tenant_id(&self) -> Option<String>`
@@ -1089,7 +1089,7 @@ lists what the boot, a log or the wire shows when one is missed.
       job runs again only once a delivery's lease lapses — its worker crashed,
       froze, or was cut off past the lease — and what the first delivery writes
       after that lands nowhere. See
-      [At least once, and the fence](/queue/leases/#at-least-once-and-the-fence).
+      [At least once, and the fence](/redis-queue/#at-least-once-and-the-fence).
     - A queue name is checked: 1 to 128 of `[A-Za-z0-9_.-]`. A name holding `:`
       or whitespace no longer compiles, so that queue takes a new name, and its
       6.x jobs are drained in step 18 under the old one.
@@ -1332,11 +1332,11 @@ lists what the boot, a log or the wire shows when one is missed.
       naming the 6.x list reads zero forever. Keep `minReplicaCount: 1` on a queue
       that takes delayed pushes or retries — they wait off the stream, and only a
       running worker files them back; see
-      [On queue depth, with KEDA](/queue/scaling/#on-queue-depth-with-keda).
+      [Scaling on queue depth](/redis-queue/#scaling-on-queue-depth).
     - **An ACL** confined to the framework's prefix now runs every Redis binding,
       and each page gives its rule whole — the commands a binding sends, those
       inside its Lua scripts included, since Redis checks them against the
-      caller's ACL as well: [the queue](/queue/delivery/#where-a-queue-lives)
+      caller's ACL as well: [the queue](/redis-queue/#where-a-queue-lives)
       under `~nestrs:queue:*`, [the rate limiter](/rate-limiting/#redis-shipped)
       under `~nestrs:throttler:*` and [a schedule's claims](/schedule/once/#the-keys)
       under `~nestrs:schedule:*`; an app running several gives one user each rule.
@@ -1445,11 +1445,11 @@ lists what the boot, a log or the wire shows when one is missed.
     - **Valkey 9.1, on one server, Sentinel or Cluster** — Redis is no longer a
       supported server, and the scheme of `<PREFIX>_REDIS__URL` declares the
       topology: `rediss://`, `rediss-sentinel://` or `rediss-cluster://` (see
-      [Valkey topologies](/queue/topologies/)). Run `noeviction` on a server
+      [Valkey](/redis/)). Run `noeviction` on a server
       holding the rate limiter or the schedule, whose keys carry an expiry; a
       server holding the queue alone may run a `volatile-*` policy, never
       `allkeys-*`, which can evict a job — see
-      [Eviction](/queue/topologies/#eviction).
+      [Eviction](/redis/#eviction).
 
 18. **Drain each Redis queue's 6.x jobs.** 6.x kept a queue's jobs at the root of
     the keyspace; 7.0 keeps them on a stream under `nestrs:queue:{<queue>}` and
@@ -2285,7 +2285,7 @@ lists what the boot, a log or the wire shows when one is missed.
   boot: ``the Redis URL declares the … topology, but … serves the … one``, naming the
   three schemes and the variable. Name the Cluster's nodes with `rediss-cluster://`,
   and a Sentinel deployment's sentinels with `rediss-sentinel://` — see
-  [Valkey topologies](/queue/topologies/).
+  [Valkey](/redis/).
 - **A Postgres URL** with an unverified `sslmode`, an OAuth provider endpoint
   over plain `http`, a non-loopback `http` redirect, or a loopback one outside a
   development or test profile, fails the boot naming its variable and the RFC.
@@ -2818,6 +2818,6 @@ folder; what a 6.1 project most often meets:
 - [Execution context](/fundamentals/execution-context/) — what every layer
   reads, on every edge.
 - [Env-var reference](/configuration/env-reference/) — every variable 7.0 reads.
-- [Delivery on Redis](/queue/delivery/) — where a 7.0 queue keeps what, and what
+- [Queue on Valkey](/redis-queue/) — where a 7.0 queue keeps what, and what
   it guarantees.
 - [Semver policy](/semver/) — what every 7.x release keeps from here on.

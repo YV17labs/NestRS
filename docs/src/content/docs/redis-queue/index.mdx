@@ -1,0 +1,435 @@
+---
+title: Queue on Valkey
+description: "The queue's Valkey backend: where a queue's keys live, the ACL each role takes, leases and redelivery, dead letters, and scaling on queue depth."
+sidebar:
+  order: 1
+---
+
+import { Aside } from '@astrojs/starlight/components';
+
+The `redis-queue` feature runs the [queue](/queue/) on Valkey Streams: one
+stream per queue, read through one consumer group, and every transition a job
+makes is one Lua script. A queue named `audio`, after one job completed, one
+dead-lettered and one held back for an hour:
+
+```console
+$ valkey-cli --scan --pattern 'nestrs:queue:{audio}:*' | sort
+nestrs:queue:{audio}:dead
+nestrs:queue:{audio}:delayed
+nestrs:queue:{audio}:due
+nestrs:queue:{audio}:jobs
+```
+
+An attempt's retries, trace and drain are the port's on every backend; this
+page is what Valkey adds.
+
+## Install
+
+```bash
+cargo add nest-rs --features redis-queue
+```
+
+It compiles the queue port, the [Valkey connection](/redis/) and the binding
+between them.
+
+## Wire it in
+
+An app that pushes or runs jobs imports the binding, bare, or pinning its lease:
+
+```rust title="apps/worker/src/module.rs"
+use std::time::Duration;
+
+use nest_rs::core::module;
+use nest_rs::redis::{RedisQueueConfig, RedisQueueModule};
+
+use features::audio::AudioQueueModule;
+
+#[module(imports = [
+    RedisQueueModule::for_root(RedisQueueConfig { lease: Duration::from_secs(60) }),
+    AudioQueueModule,
+])]
+pub struct WorkerModule;
+```
+
+[`RedisQueueModule`](https://docs.rs/nest-rs-redis/latest/nest_rs_redis/struct.RedisQueueModule.html)
+binds the port's `Jobs` and its consumer over the connection `RedisModule`
+opens. A second backend beside it fails the boot, naming both.
+
+## Where a queue lives
+
+Every key of a queue is `nestrs:queue:{<queue>}:<structure>`. The braces are a
+hash tag, so a queue's keys share one hash slot, and a fact about one job is a
+field of a per-queue hash keyed by its id, never a key of its own:
+
+| Key | Type | Holds | Until |
+|---|---|---|---|
+| `…:jobs` | stream | each job ready or running, `job` and `record`, read by the group `workers` | the delivery ends |
+| `…:entries` | hash | each job's entry in `jobs`, for a cancel | the delivery ends |
+| `…:due` | sorted set | each delayed job, scored by when it is due | it is due |
+| `…:delayed` | hash | each delayed job's record | it is due |
+| `…:unique` | hash | the job holding each unique key | the job ends |
+| `…:claims` | hash | the unique key each job holds | the job ends |
+| `…:deferred` | hash | when a job a newer release sealed was first handed back | a delivery reads it |
+| `…:checkpoints` | hash | the progress each job saved | the job ends |
+| `…:throttle` | string | the starts counted in the throttle window | the window ends |
+| `…:dead` | stream | each dead letter, `job`, `record`, `reason` and its `unique` key | 7 days, or 10,000 entries |
+
+No record outlives its job: the script making a transition removes what the
+next state no longer needs, so no key needs an expiry.
+
+### Granting each role its rule
+
+A user whose ACL reaches `~nestrs:queue:*` and nothing else runs a queue.
+Valkey checks the commands inside a script against the caller's ACL too, so
+each rule lists them. A producer pushes and cancels:
+
+```text title="Redis ACL — producer"
+ACL SETUSER <user> reset on ><password> ~nestrs:queue:* +ping +select +evalsha +script|load +time +hget +hset +hdel +xadd +xdel +xpending +zadd +zrem
+```
+
+A worker runs jobs, and pushes or cancels as well:
+
+```text title="Redis ACL — worker"
+ACL SETUSER <user> reset on ><password> ~nestrs:queue:* +ping +select +evalsha +script|load +xreadgroup +xgroup|create +xgroup|delconsumer +xinfo|consumers +xpending +xclaim +xack +xdel +xadd +xtrim +time +hget +hset +hdel +zadd +zrem +zrange +zrangebyscore +get +set +pttl
+```
+
+A KEDA scaler reads a queue's length, after its client, go-redis, proves the
+connection, selects the trigger's `databaseIndex` and names itself:
+
+```text title="Redis ACL — KEDA"
+ACL SETUSER <user> reset on ><password> ~nestrs:queue:* +ping +select +client|setinfo +xlen
+```
+
+The suite creates users from these lines, and fails when a role sends a command
+its rule lacks or never sends one it allows. Under Sentinel and on a Cluster
+each rule takes what
+[its topology adds](/redis/#acl-on-sentinel-and-cluster), and an app that also
+rate-limits or fires jobs once adds [the rate limiter's](/rate-limiting/#redis-shipped)
+and [the schedule's](/schedule/once/#the-keys) rules.
+
+A record is as trusted as whoever writes these keys, since the worker restores
+its actor and tenant as filed: give the producer, worker and
+[operator](#filing-a-dead-letter-back) rules to nobody else.
+
+## What the backend supports
+
+The retry budget, one transaction per attempt and `concurrency` are the port's
+on every backend. Valkey declares every capability the port names, and keeps
+each this way:
+
+| Capability | What declares it | What Valkey keeps |
+|---|---|---|
+| `DelayedPush` | `PushOptions::with_delay` | the record in `…:delayed`, due on Valkey's clock, never a drifting host's; a retry waits the same way |
+| `UniquePush` | `PushOptions::with_unique` | the key claimed by the script that files the job, so racing pushes queue one job |
+| `Cancellation` | `cancel(&receipt)`, `cancel_unique(queue, key)` | a waiting job removed in one script with all it held |
+| `Throttle` | `#[process(throttle(..))]` | one fixed window per queue, counted before a read, the unused starts given back |
+| `Checkpoint` | a `Checkpoint<_>` parameter | one field per job, written only by the delivery holding it |
+
+## At least once, and the fence
+
+A worker reads with `XREADGROUP`, which hands an entry over, records its owner
+and starts its idle clock in one command, so no job is handed over without a
+**lease**. The port renews it every third of its length without counting a
+delivery:
+
+```bash title=".env"
+NESTRS_REDIS__QUEUE__LEASE_SECS=30
+```
+
+A lease no renewal reached for a whole lease has lapsed, and the next worker
+asking takes the entry over, counting a delivery. Workers look for lapsed
+leases once a second.
+
+Every write a delivery makes (its outcome, a renewal, a checkpoint) is
+**fenced**: the script writes nothing unless the entry's owner and delivery
+count are still what the worker received. Once another worker holds the job,
+the first one's writes land nowhere, and its attempt is cut and filed
+`cancelled`.
+
+An outcome deletes the entry in the script that writes it, so an ended job is
+never delivered again, and a push sent again after a lost answer files nothing
+twice.
+
+A failover follows the same rule. A renewal goes to the primary, so a failover
+longer than the lease cuts the attempts in flight, and Valkey replicates
+asynchronously, so an outcome never replicated may run its job once more. Size
+the lease above `down-after-milliseconds` or `cluster-node-timeout`, plus the
+election.
+
+## Crashes, and the stall limit
+
+A replica that crashes mid-attempt leaves its job leased to it, and the next
+replica asking takes it once the lease lapses. That delivery spends no retry:
+`retries` counts attempts that answered, and an unanswered delivery is counted
+by the entry's own delivery count, which every filing of the record starts over.
+
+A job whose deliveries end that way three times in a row (`STALL_LIMIT`) takes
+its workers down each time, an abort, an OOM kill or a hang, and is
+dead-lettered without running:
+
+```text frame="terminal"
+ERROR nest_rs::queue: job dead-lettered: its deliveries ended without an answer past the stall limit deliveries=4 stall_limit=3 trace_id=… span_id=…
+```
+
+## When Redis is slow or gone
+
+Every command answers or fails within the connection's budget, which the boot
+holds under the port's eighteen-second net:
+
+```bash title=".env"
+NESTRS_REDIS__CONNECT_TIMEOUT_SECS=10
+```
+
+A worker's blocking read waits a second on a connection of its own, plus that
+budget. A failed call does this to its job:
+
+| The call that failed | What happens to the job | The line, on `nest_rs::queue` |
+|---|---|---|
+| a read | what it took waits leased; the read is tried again on a backoff from 250 ms to 5 s, jittered | `queue receive failed; retrying`, `warn` |
+| renewing leases | the attempts run on; one unrenewed for a whole lease is cut and handed back | `job leases not renewed; retrying`, `warn` |
+| an outcome | tried again while the lease holds, then left to it: the job runs again unless the outcome landed | `job outcome not confirmed; …`, `error` |
+| filing due jobs | they wait for the next upkeep | `queue upkeep failed; retrying`, `warn` |
+
+A timeout says the answer did not arrive, never that the command did not run,
+hence *not confirmed*. A connection answering `READONLY` after a failover is
+opened again through the URL's name, said at `warn`.
+
+## Shutdown
+
+A shutdown stops reading at once and hands back what a read brought after it.
+Running attempts get the drain window, less a reserve, their leases renewed
+until each ends:
+
+```text frame="terminal"
+ WARN nest_rs::queue: queue jobs still running as the shutdown window closes; interrupting them to hand their jobs back shutdown_timeout_ms=20000 reserve_ms=10000
+ INFO nest_rs::queue: job handed back to the queue queue=audio job_id=01a0deaa-cf87-732d-9226-abd166aa514c attempt=1 reason="shutdown" trace_id=… span_id=…
+```
+
+What still runs as the window closes is interrupted and handed back to the
+stream inside the reserve, due at once for another replica, so an
+orchestrator's `SIGKILL` lands on no job the worker holds. The reserve is one
+Valkey call long: the connection's budget, five seconds at least, never more
+than half the window.
+
+The window is [the port's](/queue/#draining-on-shutdown), 20 seconds by
+default. A delivery still waiting on Valkey once the whole window passed is
+said at `error` and left to its lease.
+
+## Dead letters
+
+A job dead-lettered leaves an entry on `…:dead`: its `job` id, its `record` as
+stored, the `reason` its line rendered, which quotes no payload value, and the
+`unique` key it held:
+
+```console
+$ valkey-cli XLEN 'nestrs:queue:{audio}:dead'
+(integer) 1
+```
+
+The stream keeps a week and about the last 10,000. A record holds the payload,
+its `baggage`, and the actor and tenant it was pushed for, so a retention policy
+covers `…:dead`; `XDEL` removes one ([reading one](/queue/#reading-a-dead-letter)).
+
+### Filing a dead letter back
+
+Once its cause is fixed, one command files a dead letter back on the stream as
+stored, so the job runs once more as the attempt it died on and takes its
+unique key again:
+
+```bash
+valkey-cli EVAL "local e = redis.call('XRANGE', KEYS[1], ARGV[1], ARGV[1])[1] if not e then return false end local f = {} for i = 1, #e[2], 2 do f[e[2][i]] = e[2][i + 1] end if f.unique then local holder = redis.call('HGET', KEYS[4], f.unique) if holder and holder ~= f.job then return redis.error_reply('its unique key is held by job ' .. holder) end redis.call('HSET', KEYS[4], f.unique, f.job) redis.call('HSET', KEYS[5], f.job, f.unique) end local id = redis.call('XADD', KEYS[2], '*', 'job', f.job, 'record', f.record) redis.call('HSET', KEYS[3], f.job, id) redis.call('XDEL', KEYS[1], ARGV[1]) return id" 5 'nestrs:queue:{audio}:dead' 'nestrs:queue:{audio}:jobs' 'nestrs:queue:{audio}:entries' 'nestrs:queue:{audio}:unique' 'nestrs:queue:{audio}:claims' 1767225600000-0
+```
+
+When another job took the key meanwhile, it files nothing and names that job.
+An operator runs it as a user of their own, which this rule allows and nothing
+more:
+
+```text title="Redis ACL — operator"
+ACL SETUSER <user> reset on ><password> ~nestrs:queue:* +ping +select +eval +xrange +hget +hset +xadd +xdel
+```
+
+## Scaling on queue depth
+
+A worker waiting on I/O sits near 0% CPU however deep its backlog, so a CPU
+autoscaler never fires. `nestrs:queue:{<queue>}:jobs` is the stream a worker
+reads, and its length moves with the work:
+
+```console
+$ valkey-cli XLEN 'nestrs:queue:{audio}:jobs'
+(integer) 40
+```
+
+Its length counts waiting and running jobs, and falls as jobs finish. A pod
+scaled down drains, and what it cuts runs again elsewhere, from the start or its
+[checkpoint](/queue/#resuming-from-a-checkpoint).
+
+<Aside type="caution">
+**Scaling to zero strands work the trigger cannot see.** A delayed push or a
+retry waits in `nestrs:queue:{<queue>}:due`, off the stream, and only a running
+worker files it once due. Keep `minReplicaCount: 1` unless they can wait for the
+next push.
+</Aside>
+
+### Scaling with KEDA
+
+[KEDA](https://keda.sh)'s `redis-streams` scaler reads the stream's length:
+
+```yaml title="worker-scaledobject.yaml"
+apiVersion: keda.sh/v1alpha1
+kind: ScaledObject
+metadata:
+  name: worker
+spec:
+  scaleTargetRef:
+    name: worker
+  minReplicaCount: 1
+  maxReplicaCount: 10
+  triggers:
+    - type: redis-streams
+      metadata:
+        address: redis:6379
+        enableTLS: "true"
+        stream: "nestrs:queue:{audio}:jobs"
+        streamLength: "20"
+```
+
+`streamLength` is the backlog one replica is sized for: at `concurrency = 4`,
+20 is five jobs per slot, and 40 waiting ask for two replicas. Declare a
+trigger per queue the worker drains; KEDA follows the busiest. Its user takes
+[the KEDA rule](#granting-each-role-its-rule).
+
+KEDA dials `host:port`, a password, TLS and `databaseIndex` being its own
+metadata. Pair the trigger with a scale-down stabilization window as long as a
+job, and a grace period 9.5 seconds above the drain window.
+
+### Under Sentinel and on a Cluster
+
+KEDA has a scaler for each, taking every address the URL names:
+
+```yaml title="Sentinel"
+    - type: redis-sentinel-streams
+      metadata:
+        addresses: sentinel-a:26379,sentinel-b:26379,sentinel-c:26379
+        sentinelMaster: orders
+        enableTLS: "true"
+        stream: "nestrs:queue:{audio}:jobs"
+        streamLength: "20"
+```
+
+```yaml title="Cluster"
+    - type: redis-cluster-streams
+      metadata:
+        addresses: node-a:6379,node-b:6379,node-c:6379
+        enableTLS: "true"
+        stream: "nestrs:queue:{audio}:jobs"
+        streamLength: "20"
+```
+
+`sentinelMaster` is the URL's `sentinelServiceName`, and the sentinels'
+credentials go in `sentinelUsername` and `sentinelPassword`. KEDA's cluster
+client takes no database, so a queue it scales on a Cluster sits in database 0.
+
+## How a worker reads
+
+Each method of each replica asks for as many jobs as it has permits free, with
+a blocking `XREADGROUP` that waits at most a second, so a job pushed meanwhile
+wakes it at once. A delayed job or a retry waits in `…:due` until an upkeep
+files it:
+
+```console
+$ valkey-cli ZCARD 'nestrs:queue:{notifications}:due'
+(integer) 0
+```
+
+Each method of each replica runs the upkeep at least once a second, filing up
+to a hundred due jobs. Idle, a method costs a read, a look for lapsed leases
+and an upkeep a second per replica.
+
+## Testing
+
+### Giving a worker test its own database
+
+A worker takes every job on its queues from the database its URL names, so a
+test that starts one takes a database of its own, listed once:
+
+```rust title="crates/features/src/testing.rs (from the demo, abridged)"
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RedisDatabase {
+    WorkerRuns = 2,
+    AudioUpload = 3,
+    AudioMultipart = 4,
+    PostsNotify = 5,
+    AudioSchedule = 6,
+    PostsRollback = 7,
+}
+
+impl RedisDatabase {
+    pub const SUITES: u8 = 1;
+    const OWN: std::ops::RangeInclusive<u8> = 2..=7;
+    pub const TRANSCODES: u8 = 8;
+
+    pub fn config(self) -> RedisConfig {
+        // …
+    }
+    // …
+}
+```
+
+Two tests on one database are a compile error, and `config()` rewrites the
+suites' URL to that index, which a seeded `RedisConfig` puts above the
+environment. The suites' own default is a database nothing drains
+([the suites' URL](/redis/#testing)); booting the worker is on
+[the queue's page](/queue/#running-a-worker-in-a-test).
+
+## Configuration
+
+The binding reads `<PREFIX>_REDIS__QUEUE__LEASE_SECS`, 30 by default: how long a
+delivery holds its job without a renewal, so how long a crashed replica's job
+waits. It is above one and a half times the connection's budget, which a
+renewal sent a third in may wait out whole:
+
+```bash title=".env"
+NESTRS_REDIS__QUEUE__LEASE_SECS=60
+```
+
+A queue on a named instance reads `<PREFIX>_REDIS__<INSTANCE>__QUEUE__LEASE_SECS`.
+The port's variables are on [the queue's page](/queue/#configuration).
+
+## Limits
+
+- **Valkey, its latest release** — 9.1 at this release, the one the suite
+  runs on. The connection speaks the Redis protocol, hence `redis://`,
+  `rediss://` and `nest_rs::redis`; Redis itself is not a supported server.
+- **No eviction of a job.** At least once covers what Valkey kept. A server
+  holding the queue alone runs `noeviction`, or a `volatile-*` policy, which
+  evicts only the throttle window; an `allkeys-*` policy can evict a job
+  ([eviction](/redis/#eviction)).
+- **What Valkey persisted and replicated.** A job acknowledged and then lost, by
+  a restart without persistence or a failover to a replica that had not
+  received it, is gone: keep AOF on.
+- **A script that errors keeps what it wrote before the error.** Valkey rolls
+  nothing back; every key a script writes is the queue's own.
+- **Never delete or trim `…:jobs` by hand.** The queue still holds a job whose
+  entry went: its push files nothing and its key stays taken until `cancel` lets
+  it go, said at `warn` as `queue entries deleted while delivered; …`.
+- **Never delete a field of `…:delayed` by hand.** Its job never runs, and the
+  upkeep lets go of what it held, said at `warn` as
+  `held-back queue jobs found due without their record are gone; …`.
+
+## What fails if you get it wrong
+
+- A lease under a second or above an hour, or at most one and a half times
+  `<PREFIX>_REDIS__CONNECT_TIMEOUT_SECS`, fails the boot naming
+  `<PREFIX>_REDIS__QUEUE__LEASE_SECS`.
+- A user whose rule denies the connection's `PING` fails the boot at once, and
+  one without `+select` fails it naming the database index.
+- A trigger naming a stream the worker does not read, a key without its braces
+  or a 6.x list, reads zero forever and holds the deployment at
+  `minReplicaCount`, saying nothing.
+
+## Going further
+
+- [Queue](/queue/) — declaring, processing and pushing jobs.
+- [Valkey](/redis/) — the connection, its topologies and its TLS.
+- [Writing a queue driver](/queue/writing-a-driver/) — the contract this backend
+  implements, one fenced script per transition.

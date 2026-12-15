@@ -20,9 +20,6 @@ use tokio::sync::Mutex;
 
 use crate::{DB_CONFINED_TO_THE_PREFIX, Runs};
 
-/// The page prescribing the queue's rules.
-const PAGE: &str = "queue/delivery.mdx";
-
 #[derive(Debug, Clone, Serialize, Deserialize)]
 struct ConfinedCommand {
     run: u64,
@@ -219,10 +216,20 @@ async fn the_queue_pages_rules_are_exact_for_a_producer_and_a_worker() {
         crate::forgetting_user(&producer_user),
         crate::forgetting_user(&worker_user),
     );
-    let as_producer =
-        crate::documented_user(PAGE, "producer", &producer_user, DB_CONFINED_TO_THE_PREFIX).await;
-    let as_worker =
-        crate::documented_user(PAGE, "worker", &worker_user, DB_CONFINED_TO_THE_PREFIX).await;
+    let as_producer = crate::documented_user(
+        crate::QUEUE_PAGE,
+        "producer",
+        &producer_user,
+        DB_CONFINED_TO_THE_PREFIX,
+    )
+    .await;
+    let as_worker = crate::documented_user(
+        crate::QUEUE_PAGE,
+        "worker",
+        &worker_user,
+        DB_CONFINED_TO_THE_PREFIX,
+    )
+    .await;
     crate::assert_may_load_a_script(&as_producer).await;
     let run = crate::this_run();
 
@@ -305,8 +312,8 @@ async fn the_queue_pages_rules_are_exact_for_a_producer_and_a_worker() {
     let without_addition = |sent: &BTreeSet<String>| -> BTreeSet<String> {
         sent.difference(&addition).cloned().collect()
     };
-    let producer_rule = allowed(&crate::documented_acl(PAGE, "producer"));
-    let worker_rule = allowed(&crate::documented_acl(PAGE, "worker"));
+    let producer_rule = allowed(&crate::documented_acl(crate::QUEUE_PAGE, "producer"));
+    let worker_rule = allowed(&crate::documented_acl(crate::QUEUE_PAGE, "worker"));
     let producer_sent = without_addition(&producer_sent);
     let unsent: BTreeSet<_> = producer_rule.difference(&producer_sent).cloned().collect();
     assert!(
@@ -363,7 +370,7 @@ fn keda_sends_a_node(jobs: &str) -> Vec<redis::Cmd> {
     sent
 }
 
-/// The queue page's KEDA rule, with what the topologies page adds for KEDA,
+/// The queue page's KEDA rule, with what the connection's page adds for KEDA,
 /// lets KEDA's client send everything it sends — on every data node, and on
 /// the sentinels under Sentinel, subscribing to their failover channels
 /// included — and write nothing.
@@ -371,7 +378,7 @@ fn keda_sends_a_node(jobs: &str) -> Vec<redis::Cmd> {
 async fn the_queue_pages_keda_rule_takes_what_keda_sends_and_writes_nothing() {
     let user = crate::acl_user("nestrs-e2e-keda");
     let _forgetting_user = crate::forgetting_user(&user);
-    let mut rule = crate::documented_acl(PAGE, "KEDA");
+    let mut rule = crate::documented_acl(crate::QUEUE_PAGE, "KEDA");
     if crate::topology() == RedisTopology::Cluster {
         rule = format!(
             "{rule} {}",
@@ -490,12 +497,12 @@ async fn a_user_is_forgotten_however_its_test_ends() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn every_pages_rule_replaces_what_the_user_held_before() {
     for (page, role) in [
-        (PAGE, "producer"),
-        (PAGE, "worker"),
-        (PAGE, "KEDA"),
-        (PAGE, "operator"),
-        ("rate-limiting/index.mdx", "rate limiter"),
-        ("schedule/once.mdx", "schedule"),
+        (crate::QUEUE_PAGE, "producer"),
+        (crate::QUEUE_PAGE, "worker"),
+        (crate::QUEUE_PAGE, "KEDA"),
+        (crate::QUEUE_PAGE, "operator"),
+        (crate::RATE_LIMITING_PAGE, "rate limiter"),
+        (crate::SCHEDULE_PAGE, "schedule"),
     ] {
         let user = crate::acl_user("nestrs-e2e-replaced");
         let _forgetting_user = crate::forgetting_user(&user);

@@ -4,7 +4,8 @@
 //! clear (busy, loading, failing over) and then serves, one with a single
 //! client slot left, one that holds a command, one that vanishes behind a
 //! network still accepting the dial, and one that drops every connection the
-//! app holds.
+//! app holds. And the connection's page, which prescribes what each
+//! topology's rule adds.
 
 use std::sync::Arc;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
@@ -582,5 +583,25 @@ mod standalone {
             .query_async::<()>(&mut conn)
             .await
             .expect("the kept connection serves");
+    }
+}
+
+/// The connection's page prescribes what each topology adds, a block per
+/// rule. Those blocks are otherwise read under Sentinel or on a Cluster alone,
+/// by suites CI's one server never runs, so a page that moved or lost one
+/// would stay green: this reads them on every run, and connects to nothing.
+#[test]
+fn the_connection_s_page_prescribes_what_each_topology_adds() {
+    for role in [
+        "sentinels",
+        "Cluster",
+        "KEDA on a Cluster",
+        "KEDA's sentinels",
+    ] {
+        assert!(
+            !crate::documented_acl(crate::CONNECTION_PAGE, role).is_empty(),
+            "{} prescribes a rule for {role}",
+            crate::CONNECTION_PAGE
+        );
     }
 }

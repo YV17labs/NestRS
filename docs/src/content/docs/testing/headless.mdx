@@ -32,78 +32,18 @@ worker, which also imports `HealthModule` and a schedule, attaches `http` and
 
 ## A worker drains its whole Redis database
 
-A `QueueWorker` on Redis takes every job on the queues its module declares, from
-whoever filed it on the logical database its Redis URL names — your running
-`nestrs run dev`, another test's process, a job a previous run left behind.
-The queue names are your `#[queue]`s, so a test cannot rename them; what it
-can own is the database. Two settings keep a suite apart:
-
-- **The suites' default is not your app's.** A committed `.env.test`,
-  loaded only under the test profile, points every suite at a database
-  nothing drains, so what a test enqueues never reaches the app you are
-  running; the one `nestrs new` writes puts Redis on database 1, beside
-  `.env.development`'s 0. A named instance reads a URL of its own, so it
-  takes a line of its own, on another database — without one, the test
-  profile reads the URL your running app writes to. A store takes a bucket of
-  its own the same way, so what a test uploads never sits among the objects
-  your app lists:
-
-  ```bash title=".env.test"
-  NESTRS_REDIS__URL=rediss://valkey-standalone:6379/1
-  NESTRS_REDIS__TRANSCODES__URL=rediss://valkey-standalone:6379/8
-  NESTRS_STORAGE__URL=s3://nestrs-test
-  ```
-
-- **A test that starts a worker takes a database of its own**, and seeds it
-  into every app of the test that must meet — the one that enqueues and the
-  one that drains. A seeded `RedisConfig` outranks the environment, so both
-  land on it whatever the suite's URL says:
-
-  ```rust title="apps/worker/tests/e2e/module.rs (from the demo, abridged)"
-  let worker = HeadlessApp::builder()
-      .module::<WorkerModule>()
-      .ephemeral_database::<migrations::Migrator>()
-      .provide(RedisDatabase::WorkerRuns.config())
-      .build_headless()
-      .await
-      .expect("WorkerModule boots against the throwaway database and its own Redis database");
-  let queue = worker
-      .spawn_transport(QueueWorker::new())
-      .await
-      .expect("WorkerModule's QueueWorker configures against Redis");
-  ```
-
-  `RedisDatabase` is the demo's list, in `features::testing`: an enum with one
-  entry per such test, so two entries on one database is a compile error, and
-  `config()` rewrites the suite's URL to that index. The list is short — one
-  database per test that starts a worker, not one per test — and bounded by
-  the range the suites hold among the databases the server declares (Valkey's
-  `databases`, sixteen unless set; the dev container declares thirty-two).
+A `QueueWorker` on Valkey takes every job on its queues from the database its
+URL names, whoever filed it, so a test cannot keep a running app's jobs out by
+name. The suites take a database nothing drains
+([Valkey](/redis/#testing)), and a test that starts a worker takes one of its
+own ([Queue on Valkey](/redis-queue/#testing)).
 
 ## A job pushed inside a transaction waits for a relay
 
-A harness runs no transport you did not spawn, so the outbox relay a served app
-runs is absent. It does what that relay does at boot, though: `TestApp` and
-`HeadlessApp` arm the outbox of an app binding a store and a queue backend, so a
-push inside a unit waits in the throwaway database and is dropped with it, never
-filed on the suites' Redis database where nothing drains. A store whose table
-is missing refuses the boot, naming the migration, as the binary's does.
-
-A test proving that a job waits for its commit, or needing it run, spawns a
-relay beside the worker that drains — any relay files any app's records from
-the shared table:
-
-```rust title="apps/api/tests/e2e/posts.rs (from the demo, abridged)"
-let app = boot_on(RedisDatabase::PostsNotify).await;
-// …
-let relaying = worker
-    .spawn_transport(OutboxRelay::new())
-    .await
-    .expect("the worker's relay files what the api committed");
-```
-
-A request that answers `409` then rolls its job back with its writes, and the
-worker runs the job of the one that committed, once.
+A harness runs no transport you did not spawn, so a job pushed inside a unit
+waits in the throwaway database, never filed where nothing drains. A test
+needing it run spawns the outbox relay beside its worker
+([Queue](/queue/#testing)).
 
 ## Proving the way down
 

@@ -29,9 +29,9 @@ search index, and the `llms.txt` family). `npm run preview` serves it.
 |---|---|
 | `src/content/docs/` | every page — one directory per section |
 | `STYLE.md` | **the law** for docs prose and structure; read it before editing a page |
-| `templates/` | the five skeletons `STYLE.md` §B names — T-CONCEPT, T-INDEX, T-TUTORIAL, T-RECIPE, T-SINGLE |
+| `templates/` | the six skeletons `STYLE.md` §B names — T-CAPABILITY, T-DRIVER, T-CONCEPT, T-INDEX, T-TUTORIAL, T-RECIPE |
 | `src/components/Sidebar.astro` | the menu: two levels, one row per section, the reader's own section open |
-| `src/redirects.json` | one entry per route a release served and that moved, old route to live route, each written `/like/this/`; `nestrs docs` follows it offline, and no page stands at a redirected route |
+| `src/redirects/` | one table per section, named for the first segment of the routes it moves: one entry per route a release served and that moved, old route to live route, each written `/like/this/`; `nestrs docs` follows them offline, and no page stands at a redirected route |
 | `src/base.mjs` | a page's URLs under the build's base, and the build's check on them |
 | `src/lines.mjs` | the documented lines one build sees |
 | `src/faults.mjs` | the check that every page of a versioned build carries its line |
@@ -53,50 +53,36 @@ wrong first.
    path, is what makes it an excerpt, which the author keeps line for line.
    §F lists what to check, each class filed against a shipped release by a
    reader following a page verbatim.
-3. **A "Why this design" subsection on every non-trivial concept.** NestRS's
-   value is in the *decisions* — make them legible.
+3. **An example per idea.** A short text, then a fenced block, at about 100
+   prose words per block (§D.1); a reason is the sentence after the example,
+   and the long form lives on `/why/` and the concept pages.
 
 ## Sections
 
 **The menu is two deep and never three**: a group is a section, its items are
-that section's pages. Eighteen doors, read as a path — and the CLI and the
-tutorial follow the orientation because the fastest way into the framework is
-to build something.
+that section's pages, and twelve groups at most (`STYLE.md` §H).
 
 ```
-Start here      index, whats-new, why, why-not-axum, benchmarks,
-                coming-from-nestjs/, getting-started, publish, semver, upgrading
-CLI             cli/
-Tutorial        build a posts feature end to end
-Fundamentals    architecture, fundamentals/
-Configuration   configuration/
-HTTP            http/, openapi
-GraphQL         graphql/
-WebSockets      websockets/
-MCP             mcp/
-Data            database/, storage
-Security        overview, two guides, threat-model
-Authentication  security/authentication/
-Authorization   security/authorization/
-Background work queue/, schedule, events
-Testing         testing/
-Operations      opentelemetry/, server-timing, health/, rate-limiting
-Extending NestRS extending/
-Reference       packages, decorators, glossary
+Start here       the landing, what's new, why, benchmarks, coming-from-nestjs/,
+                 getting started, publish/, semver, the upgrade guides
+Tutorial         tutorial/: a posts feature end to end
+Fundamentals     fundamentals/, architecture, configuration/, testing/
+HTTP             http/, openapi/
+GraphQL          graphql/
+WebSockets       websockets/
+MCP              mcp/
+Data             database/, redis/, storage/
+Security         security's overview, guides and threat model, authentication/, authorization/
+Background work  queue/, redis-queue/, schedule/, events/
+Operations       opentelemetry/, server-timing/, health/, rate-limiting/
+Reference        cli/, packages/, decorators, glossary, extending/
 ```
 
-A group whose pages are one directory is `autogenerate`d from each page's
-frontmatter `sidebar.order`, so adding a page touches no config. A group
-gathering several directories lists them in reading order, and `Security` names
-its four pages by slug — autogenerating it would nest `authentication/` under it,
-which is the third level again.
-
-A section of **five or more non-index pages** presents two lists — **Basics**
-then **All options** — in its index's "In this section" list. That split is
-*not* a menu level: it is a reading of one section, offered where the reader of
-that section already is. `tutorial/` is exempt at any size: its pages are steps
-1..n, so a tier boundary mid-sequence would claim something false. `STYLE.md`
-§G is the norm.
+A folder is `autogenerate`d from each page's frontmatter `sidebar.order`, so
+adding a page to one touches no config; a page anywhere else is named by slug
+in the group of what its reader does. `Security` names its four root pages by
+slug — autogenerating `security/` would nest `authentication/` under it, which
+is the third level again.
 
 ## Deploying
 

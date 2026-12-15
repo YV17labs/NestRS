@@ -1,0 +1,69 @@
+# A docs page shows an example per idea
+
+The owner said yes on 2026-12-03 (`ROADMAP.md`, item 14) to rewriting nestrs.dev
+so a reader meets code before prose: every idea a page states comes with the
+example that shows it, and a capability is one page a reader reads top to
+bottom (`docs/STYLE.md`, goal rule 2 and § D.1).
+
+**The measure that decided it**, taken on 2026-12-14: 227 pages held 315,000
+words of prose in 1,067 code blocks, 295 words between two blocks, where the
+documentation we hold as the readability bar spends 81. A reader crossed three
+screens of prose for each example, and the queue alone was sixteen pages a
+reader had to join back together. The queue is rewritten first, as the
+example the other sections follow: one page per capability feature —
+`/queue/`, `/redis-queue/`, `/redis/` — and `/queue/writing-a-driver/` for the
+seam.
+
+## What it sets
+
+- **Page types**, each a skeleton in `docs/templates/`: a capability page
+  (T-CAPABILITY), a driver's (T-DRIVER), a concept (T-CONCEPT), a section index
+  (T-INDEX), a tutorial step and a recipe. A capability page is named for the
+  feature a developer types after `--features`, so the slug is read off the
+  manifest, never chosen (`docs-page-is-its-path.md`).
+- **Twelve menu groups**, read off what the reader is doing (Start here,
+  Tutorial, Fundamentals, HTTP, GraphQL, WebSockets, MCP, Data, Security,
+  Background work, Operations, Reference); a new page joins one, never a group
+  of its own. `menuIn` and `menuOn` hold the shape
+  (`docs-menu-is-read-as-rendered.md`).
+
+## What it retired
+
+- **The page budget** (STYLE § D.1: about 250–300 lines, one question, three
+  Asides): it measured length, not density, so a page kept under it by moving
+  its examples to a sibling page, and the queue split into sixteen. The
+  example budget replaces it; the Aside cap stays.
+- **The two tiers** (STYLE § G, *Basics* above *All options* in a section's
+  index): each index drew a boundary a reader had to learn, and a capability
+  on one page has no boundary to draw. § G now orders the inside of a page.
+- **Histories moved here from STYLE**, so the style guide states rules only:
+  - *Section order*: `Run it` sat above `Wire it in` and no page followed it —
+    you cannot run what is not mounted — so the order moved to what the pages
+    did.
+  - *Provenance*: a fence title's prefix once was the claim that it came from
+    the demo, so one string meant the reader's layout and our provenance;
+    promoting every illustration to the long prefix reported 135 violations on
+    47 pages, and the `(from the demo)` marker was kept for the claim alone.
+  - *Cautions*: a caution stays beside the snippet it warns about (fifty-one
+    of them, nearly all anchored so); `Limits` holds only what has no single
+    anchor.
+
+## Refused
+
+- **A "Digging deeper" group**: a label that refuses nothing fills forever
+  (`naming.md`, *Say what it refuses*).
+- **A "Communication" group** before any page exists to fill it.
+- **A "Testing" group** of one page: testing joins Fundamentals.
+- **GraphQL, WebSockets and MCP under one label**: a reader opens one edge, and
+  each is a group of its own.
+- **A committed counting script, or a build check on density**: words per block
+  is a reading of a page, not a fact the code owes. STYLE is held by review
+  (`AGENTS.md`, *How a rule is held*).
+
+## Left out
+
+- Only the queue's section is rewritten; every other section still reads at
+  the old density until its own change rewrites it, and eleven section
+  indexes still draw a *Basics* and an *All options* list until then.
+- No test reads a page against STYLE: the example budget, the heading shapes
+  and the page types are held by review alone.

@@ -1,0 +1,16 @@
+{
+  "/queue/binding-a-driver/": "/queue/writing-a-driver/",
+  "/queue/delivery/": "/redis-queue/",
+  "/queue/leases/": "/redis-queue/",
+  "/queue/long-running-jobs/": "/queue/",
+  "/queue/observability/": "/queue/",
+  "/queue/outbox/": "/queue/",
+  "/queue/processors/": "/queue/",
+  "/queue/producing-jobs/": "/queue/",
+  "/queue/push-options/": "/queue/",
+  "/queue/retries-and-failure/": "/queue/",
+  "/queue/scaling/": "/queue/",
+  "/queue/topologies/": "/redis/",
+  "/queue/wire-format/": "/queue/",
+  "/queue/wiring/": "/queue/"
+}

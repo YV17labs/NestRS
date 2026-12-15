@@ -189,7 +189,7 @@ witnesses, and by review.
 - **Each binding's docs page prescribes its ACL rule whole, per role** — its
   namespace, the connection's commands, every command it or a script it runs
   sends, and nothing else — plus what a topology's connection adds, written
-  once on the topologies page. Held by `nest-rs-redis`'s e2e on every
+  once on the connection's page. Held by `nest-rs-redis`'s e2e on every
   topology — CI's one server, the others by hand — which creates each user
   from the pages' lines verbatim on every node, reads every node's `ACL LOG`
   for any denial and, for the queue, every primary's `MONITOR` for a command

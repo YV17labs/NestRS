@@ -45,7 +45,7 @@ own reads its keys and words its refusals as these do, on the kit
 | `#[http_code]` | method | Overrides the default response status code | [Responses](/http/responses/) |
 | `#[response_header]` | method | Sets a response header, `set-cookie` appended (repeatable) | [Responses](/http/responses/) |
 | `#[redirect]` | method | Issues a redirect and discards the handler payload | [Responses](/http/responses/) |
-| `#[no_pipes]` | method | Runs no global pipe over the route's body, the app's pool included | [Global pipes](/fundamentals/global-pipes/) |
+| `#[no_pipes]` | method | Runs no global pipe over the route's body, the app's pool included | [Running a pipe on every route](/pipes/#running-a-pipe-on-every-route) |
 | `#[version]` | method | Narrows a route to one of the controller's declared versions | [Versioning](/http/versioning/) |
 
 ## Layers and posture
@@ -57,7 +57,7 @@ host or a worker's impl block, and a method one of its handlers.
 |---|---|---|---|
 | `#[use_guards]` | host or method | Binds container-resolved guards, first listed outermost | [Guards](/guards/) |
 | `#[force_guards]` | method | Binds a guard and re-runs it though a broader scope already ran it — the opt-out from dedup | [Guards](/guards/#re-running-a-guard-on-purpose) |
-| `#[use_pipes]` | host or method | Binds global pipes to an HTTP or WebSocket site, beside the app's pool | [Global pipes](/fundamentals/global-pipes/) |
+| `#[use_pipes]` | host or method | Binds global pipes to an HTTP or WebSocket site, beside the app's pool | [Running a pipe on every route](/pipes/#running-a-pipe-on-every-route) |
 | `#[use_interceptors]` | host or method | Binds interceptors at the handler stage, after the guards | [Interceptors](/fundamentals/interceptors/) |
 | `#[use_exception_filters]` | host or method | Binds exception filters — a typed catch, or every error with `dyn Error + Send + Sync`; the method's tried first | [Error handling](/fundamentals/exception-filters/#exception-filters) |
 | `#[interceptor(stage = unit)]` | struct | Makes a struct an interceptor its module's import brings around the guards of every unit; at the handler stage, an app-wide one is the root's `GlobalInterceptors<(…)>` | [Interceptors](/fundamentals/interceptors/#the-unit-stage-interceptorstage--unit) |

@@ -234,7 +234,7 @@ what no route answers: a `404` for a path nothing serves, a `405` for a
 method a path does not take, an API version the header or media-type
 strategy refuses, and a self-mount's own error, such as `/graphql` refusing
 an oversized batch. A pipe's refusal is one of them: its RFC 9457 `400`
-([validation at the edge](/fundamentals/pipes/#validation-at-the-edge)) answers in
+([validation at the edge](/pipes/#validating-input)) answers in
 your API's own envelope (`{ ok: false, error: { ... } }`) through one catch-all
 bound globally, and the error itself stays pure.
 

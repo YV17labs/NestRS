@@ -48,7 +48,7 @@ async fn rename(&self, id: Path<Uuid>, Json(body): Json<RenamePost>) -> Result<J
 
 Every extractor is held to the [validator](https://docs.rs/validator) rules
 of every value it carries, after the guards and before the handler, with
-nothing to wrap ([validation](/fundamentals/pipes/#validation-at-the-edge)).
+nothing to wrap ([validation](/pipes/#validating-input)).
 `Json<T>` is the usual carrier, and `Query<T>`, `Form<T>`, `Path<T>` and
 `Header<T>` answer the same way:
 
@@ -86,7 +86,7 @@ list — no manual checks in the handler. The rest is a create's own answer, a
 
 ## `Piped<P, E>` — transform at the edge
 
-`Piped<P, E>` applies any [transport-agnostic pipe](/fundamentals/pipes/) to
+`Piped<P, E>` applies any [transport-agnostic pipe](/pipes/) to
 the value extractor `E` produced, once that value passed its rules, and binds
 the pipe's output:
 
@@ -283,6 +283,6 @@ posture](/guards/#passing-context-to-the-handler).
 - [Guards](/guards/) — write a guard that attaches `Ambient<T>`.
 - [Provider scopes](/fundamentals/provider-scopes/) — request-scoped providers and
   the rules `Scoped<T>` reads.
-- [Pipes](/fundamentals/pipes/) — write a pipe and apply it through
+- [Pipes](/pipes/) — write a pipe and apply it through
   `Piped<P, E>`.
 - [Responses](/http/responses/) — turn the value back into a response.

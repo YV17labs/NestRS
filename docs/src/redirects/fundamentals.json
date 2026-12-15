@@ -1,7 +1,10 @@
 {
   "/fundamentals/extending/": "/extending/",
+  "/fundamentals/global-pipes/": "/pipes/",
   "/fundamentals/guard-context/": "/guards/",
   "/fundamentals/guard-scopes/": "/guards/",
+  "/fundamentals/guards-beyond-http/": "/guards/",
   "/fundamentals/guards/": "/guards/",
-  "/fundamentals/guards-beyond-http/": "/guards/"
+  "/fundamentals/pipes-beyond-http/": "/pipes/",
+  "/fundamentals/pipes/": "/pipes/"
 }

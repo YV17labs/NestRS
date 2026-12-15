@@ -1,0 +1,459 @@
+---
+title: Pipes
+description: "What runs between decoding an input and the handler: validation on every edge, the built-in pipes, your own, and one pipe over the whole app."
+sidebar:
+  order: 1
+---
+
+A pipe runs between decoding an argument and the handler: it converts the value,
+or refuses the request. Name it where the argument is written:
+
+```rust title="crates/features/src/users/http/controller.rs"
+use nest_rs::http::Path;
+use nest_rs::pipes::{ParseUuidV7, Piped};
+use nest_rs::http::Json;
+
+#[get("/{id}")]
+async fn get(&self, Piped(id): Piped<ParseUuidV7, Path<String>>) -> Result<Json<User>> {
+    Ok(Json(self.svc.find(id).await?))
+}
+```
+
+`Path<String>` extracts the raw segment, and the handler receives a `Uuid`. A
+string that is no UUID is a `400` reading `must be a valid UUID`, one of another
+version a `400` reading `must be a UUID v7`, and the handler never runs.
+
+## Install
+
+```bash
+cargo add nest-rs --features pipes
+```
+
+`http`, a default feature, turns it on. Name it yourself in a headless app built
+with `default-features = false`.
+
+## Validating input
+
+Validation needs no pipe and nothing to wrap: every edge checks each argument it
+decoded, after the guards and the class gate, before any per-argument pipe. A
+caller they refuse pays for none of it and never learns what a valid input looks
+like.
+
+### Validating a body
+
+`#[input]` carries the `Validate` derive, so the
+[validator](https://docs.rs/validator) rules on the DTO are the whole
+declaration:
+
+```rust title="crates/features/src/users/http/controller.rs"
+use nest_rs::http::{Created, Json, Result};
+use nest_rs::core::{Secret, input};
+
+#[input]
+pub struct CreateUser {
+    #[validate(email)]
+    email: String,
+    #[validate(length(min = 8))]
+    #[schemars(with = "String")]
+    password: Secret<String>,
+}
+
+#[post("/")]
+async fn create(&self, Json(input): Json<CreateUser>) -> Result<Created<Json<User>>> {
+    let user = self.svc.create(input).await?;
+    Ok(Created::at(user.id, Json(User::from(&user))))
+}
+```
+
+The check goes down to every value the argument carries: a
+`Json<HashMap<String, CreateUser>>` holds each user to `CreateUser`'s rules.
+Inside a struct `validator` decides, and a field reaches its own type's rules
+only through `#[validate(nested)]`. A rule of your own is a function
+`custom(function = "…")` names, returning the `ValidationError` of
+[`nest_rs::pipes::validator`](https://docs.rs/nest-rs-pipes/latest/nest_rs_pipes/validator/index.html).
+
+A password is a `Secret` once decoded: its rules judge the value, and whatever
+serializes the DTO writes `<redacted>`. A `Secret` has no schema of its own, so
+`#[schemars(with = "String")]` names what the wire carries.
+
+### Reading the refusal
+
+A malformed JSON body is a `400` before the rules run. A well-formed one that
+breaks them names each field and the rule it broke:
+
+```json
+{
+  "type": "about:blank",
+  "title": "Bad Request",
+  "status": 400,
+  "detail": "validation failed",
+  "code": "INVALID_ARGUMENT",
+  "errors": {
+    "email": [{ "code": "email" }],
+    "password": [{ "code": "length" }]
+  }
+}
+```
+
+A nested input's failures sit under its field, and a list's under each failing
+item's position (`"tags": { "2": { "name": [{ "code": "length" }] } }`). A list
+sent as the body itself answers by position alone. A field may take any name,
+`params`, `message` and `code` included
+([`validation_details`](https://docs.rs/nest-rs-pipes/latest/nest_rs_pipes/fn.validation_details.html)).
+
+The rule's parameters are never written, since they hold what was sent or what
+another field did. A rule that should tell its bound says so in its `message`.
+
+A service building an input itself, from a seed or a provider's profile, calls
+`validate()` on it and converts the failure with
+[`PipeError::from`](https://docs.rs/nest-rs-pipes/latest/nest_rs_pipes/struct.PipeError.html).
+
+## Transforming input
+
+The built-in pipes cover the common conversions:
+
+| Pipe | In → Out | Use it for |
+|------|----------|------------|
+| `Parse<T>` | `String → T` (any `FromStr`) | generic conversion: `ParseInt`, `ParseFloat`, `ParseBool` |
+| `ParseUuid` | `String → Uuid` | a UUID of any version |
+| `ParseUuidV3`, `V4`, `V5`, `V7` | `String → Uuid` | a UUID of that version |
+| `ParseArray<T>` | `String → Vec<T>` (any `FromStr`) | a comma-separated list; a refused item is named by its position (`item 2 must be a valid u64`), never quoted |
+| `Trim`, `Lowercase`, `Uppercase` | `String → String` | normalization |
+
+### Using a built-in pipe
+
+A social login's provider segment reads the same in any case:
+
+```rust title="crates/features/src/sign_in/http/controller.rs (from the demo, abridged)"
+    #[get("/social/{provider}/authorize")]
+    #[public]
+    // …
+    async fn social_authorize(
+        &self,
+        Piped(provider): Piped<Lowercase, Path<String>>,
+        query: Query<AuthorizeDto>,
+    ) -> Result<SocialRedirect> {
+        Ok(self.svc.authorize(&provider, query.0.resource.as_deref())?)
+    }
+```
+
+[`Piped(provider)`](https://docs.rs/nest-rs-pipes/latest/nest_rs_pipes/struct.Piped.html)
+binds the pipe's output, and the carrier also derefs to it.
+
+### Writing a pipe
+
+A pipe is one associated function, from the value the edge decoded to the one the
+handler reads:
+
+```rust title="nest_rs::pipes::Pipe"
+pub trait Pipe {
+    type In;
+    type Out;
+    fn transform(input: Self::In) -> Result<Self::Out, PipeError>;
+}
+```
+
+`PipeError::new` refuses with a sentence, and `PipeError::with_details` adds
+structured field errors:
+
+```rust title="crates/features/src/pipes/non_empty.rs"
+use nest_rs::pipes::{Pipe, PipeError};
+
+pub struct NonEmpty;
+
+impl Pipe for NonEmpty {
+    type In = String;
+    type Out = String;
+    fn transform(input: String) -> Result<String, PipeError> {
+        if input.trim().is_empty() {
+            Err(PipeError::new("must not be empty"))
+        } else {
+            Ok(input)
+        }
+    }
+}
+```
+
+There is no `&self` and no container: the same input always gives the same
+output, and the type's name is enough to pick the pipe. Logic that needs an
+injected provider is a service, an interceptor or
+[a global pipe](#running-a-pipe-on-every-route). A pipe two apps need belongs in
+the framework.
+
+### Choosing a pipe or a bound subject
+
+A pipe converts a primitive. A route declaring `#[authorize(A, bind = S)]` goes
+further: it parses the id, loads the row through the service and authorizes it:
+
+```rust title="crates/features/src/users/http/controller.rs"
+// Pipe — pure conversion, no DB
+#[get("/_validate/{id}")]
+async fn validate(&self, Piped(id): Piped<ParseUuidV7, Path<String>>) -> String {
+    format!("{id} is valid")
+}
+
+// Bound — convert + load + authorize
+#[get("/{id}")]
+#[authorize(Read, bind = UsersService)]
+async fn get(&self, user: Authorized<Read, UserEntity>) -> Json<User> {
+    Json(User::from(&*user))
+}
+```
+
+The row answers `404` outside the caller's scope and `403` when denied
+([by-id binding](/security/authorization/by-id-binding/)). It depends on the
+data layer, where the same `ParseUuidV7` binds on any edge.
+
+## Binding a pipe
+
+### Binding to one extractor
+
+On HTTP the carrier names the extractor the pipe reads:
+
+```rust title="crates/features/src/users/http/controller.rs"
+#[post("/")]
+async fn create(&self, Piped(name): Piped<NonEmpty, Json<String>>) -> &'static str {
+    "ok"
+}
+```
+
+`#[routes]` reads `Piped<P, E>` where it is written, holds what `E` extracted to
+its rules, then runs the pipe. `Piped` is no extractor, so the same carrier
+behind a type alias does not compile rather than skip those rules.
+
+### Running a pipe on every route
+
+A global pipe shapes every input of the app at once. It is a provider, reading
+the raw JSON before anything decodes it:
+
+```rust title="crates/features/src/pipes/trim_strings.rs"
+use nest_rs::core::{Layer, UnitContext, injectable};
+use nest_rs::pipes::{ArgumentKind, GlobalPipe, PipeError};
+use serde_json::Value;
+
+#[injectable]
+#[derive(Layer)]
+pub struct TrimStrings;
+
+impl GlobalPipe for TrimStrings {
+    fn transform(
+        &self,
+        _cx: &UnitContext<'_>,
+        argument: ArgumentKind,
+        input: &mut Value,
+    ) -> Result<(), PipeError> {
+        if argument != ArgumentKind::Body {
+            return Ok(());
+        }
+        if let Some(fields) = input.as_object_mut() {
+            for field in fields.values_mut() {
+                if let Value::String(text) = field {
+                    *text = text.trim().to_owned();
+                }
+            }
+        }
+        Ok(())
+    }
+}
+```
+
+The module the app boots lists it once, and the pool registers it unless the app
+already does:
+
+```rust title="apps/blog/src/module.rs"
+use nest_rs::pipes::GlobalPipes;
+use features::pipes::TrimStrings;
+use nest_rs::core::module;
+
+#[module(
+    imports = [/* … */],
+    providers = [GlobalPipes<(TrimStrings,)>],
+)]
+pub struct BlogModule;
+```
+
+`argument` says which input it is:
+
+| `ArgumentKind` | The input | Where it runs | A refusal answers |
+|---|---|---|---|
+| `Body` | an HTTP request's JSON body | every route, after its guards | a `400` problem |
+| `Variables` | a `/graphql` operation's variables | at the endpoint, before any resolver: a POST, or an operation over the graphql-ws socket, a subscription included | a GraphQL error; on the socket, the protocol's `error` for that operation, which never starts |
+| `Data` | a WebSocket message's `data` | after the message's guards and class gate, before its handler | an error frame for the event |
+
+`cx` is the unit's [execution context](/fundamentals/execution-context/): it
+says which site the input is for, reads its `#[meta]`, and
+`cx.switch_to::<HttpView>()` reaches the request, the one that opened the socket
+over graphql-ws.
+[`ArgumentKind`](https://docs.rs/nest-rs-pipes/latest/nest_rs_pipes/enum.ArgumentKind.html)
+may gain a variant in a minor release, so match it with a fallback arm.
+
+### Binding to one controller or route
+
+`#[use_pipes]` binds the same pipe to a controller, every route it serves
+included, or to one method:
+
+```rust title="crates/features/src/posts/http/controller.rs"
+#[controller(path = "/posts")]
+#[use_pipes(TrimStrings)]
+pub struct PostsController {
+    // …
+}
+```
+
+```rust title="crates/features/src/orgs/http/controller.rs"
+#[post("/")]
+#[use_pipes(TrimStrings)]
+async fn create(&self, Json(input): Json<CreateOrg>) -> Result<Json<Org>> { /* … */ }
+```
+
+The module listing the host lists the pipe in its `providers`. A pipe bound at
+several scopes runs once, the app's pool included
+([one pool per family](/fundamentals/request-lifecycle/#one-pool-per-family)).
+
+### Opting a route out
+
+`#[no_pipes]` hands a route its body as it came, the app's pool included:
+
+```rust title="crates/features/src/posts/http/controller.rs"
+#[post("/import")]
+#[no_pipes]
+async fn import(&self, Json(input): Json<CreatePost>) -> Result<Json<Post>> { /* … */ }
+```
+
+Its rules still run: the attribute drops the global pipes alone.
+
+## On every edge
+
+GraphQL, WebSockets, MCP and the queue decode the argument themselves, so the
+carrier is `Piped<P>` and the wire value is the pipe's `In`. The rules of every
+value it carries run first, as on HTTP, and a refusal reads in the edge's own
+form:
+
+| Edge | A refusal becomes |
+|-----------|--------------------|
+| HTTP | a problem document, `400`, with `detail` and `code: "INVALID_ARGUMENT"` |
+| GraphQL | an entry of `errors`, under `extensions.code: "INVALID_ARGUMENT"` |
+| WebSockets | an error frame, `{ event, data: { error, code: "INVALID_ARGUMENT", errors? } }` |
+| MCP | `invalid_params` (`-32602`), with `{ code: "INVALID_ARGUMENT", errors? }` in its `data` |
+| Queue | a job dead-lettered at once, since the same payload fails every attempt; its event carries `errors` |
+
+`errors` is the field map and nothing else, on every edge: an extension member on
+HTTP, `extensions.errors` on GraphQL. Fields read as serde names them, and
+[as the schema spells them](/graphql/error-codes/#field-errors-use-the-schemas-names)
+on GraphQL.
+
+A handler parsing a value itself returns its `PipeError`, bare or wrapped in its
+own error, and answers the same. A body answering the edge's error type renders
+it with that edge's `pipe_error`: `nest_rs::http::pipe_error`, the same under
+`graphql` and `mcp`, and `WsReply::pipe_error`.
+
+### Validating a GraphQL argument
+
+The first operation's SDL argument is a `String`, trimmed before the body; the
+second's is `NameInput`, held to its rules:
+
+```rust title="crates/features/src/users/graphql/resolver.rs"
+// GraphQL — the SDL argument is `String`; the body sees it trimmed.
+#[query]
+#[public]
+async fn trimmed(&self, Piped(raw): Piped<Trim>) -> async_graphql::Result<String> {
+    Ok(raw)
+}
+
+// GraphQL — the SDL argument is `NameInput`, held to its rules before the body.
+#[query]
+#[public]
+async fn named(&self, input: NameInput) -> async_graphql::Result<String> {
+    Ok(input.name)
+}
+```
+
+### Validating a WebSocket message
+
+The message's `data` is the pipe's input:
+
+```rust title="crates/features/src/users/ws/gateway.rs"
+// WebSockets — the message payload is a `String`, piped before the handler.
+#[subscribe_message("trim")]
+async fn trim_handler(&self, Piped(name): Piped<Trim>) -> String {
+    name
+}
+```
+
+### Validating an MCP tool's arguments
+
+The arguments deserialize into `Parameters<…>`, held to its rules before the
+body:
+
+```rust title="crates/features/src/posts/mcp/tool.rs"
+// MCP — the tool's schema is `SearchPostsDto`, held to its rules before the body.
+#[tool(description = "Search posts by title")]
+#[public(Read, post::Entity)]
+async fn search_posts(
+    &self,
+    Parameters(search): Parameters<SearchPostsDto>,
+) -> Result<String, McpError> {
+    /* ... */
+}
+```
+
+A carrier goes inside it, `Parameters<Piped<P>>`, since that is what the protocol
+deserializes the arguments into.
+
+### Validating a queue payload
+
+The job's payload is piped once it decodes:
+
+```rust title="crates/features/src/users/queue/processor.rs"
+// Queue — the job payload is a `String`, piped after deserialization.
+#[process(queue = SignupsQueue, retries = 0)]
+async fn handle(&self, Piped(name): Piped<Trim>) -> anyhow::Result<()> {
+    /* ... */
+}
+```
+
+## Testing
+
+### Asserting a refusal in a test
+
+A refused input is a request and a status, the app's own pipes running:
+
+```rust title="apps/api/tests/e2e/users.rs (from the demo, abridged)"
+    app.http()
+        .get("/users/not-a-uuid")
+        .header(header::AUTHORIZATION, &token_b)
+        .send()
+        .await
+        .assert_status(StatusCode::BAD_REQUEST);
+```
+
+A pipe of yours needs no app: call `NonEmpty::transform` on a value in a unit
+test.
+
+## Limits
+
+- **An HTTP body that is not JSON reaches no global pipe.**
+- **MCP arguments and queue payloads take no global pipe.** Bind one per
+  argument there; their rules run all the same.
+- **A WebSocket message no handler reads meets no pipe**: an event none serves,
+  or a frame no envelope holds.
+- **A set's or a map's failing item is numbered in the order it is walked**,
+  which is not the order the client sent.
+- **A global pipe reads a `serde_json::Value`.** Nothing is decoded yet, so there
+  is no type to hand it. The handler still receives its own type.
+
+## What fails if you get it wrong
+
+| What you wrote | What refuses it |
+|---|---|
+| `#[use_pipes]` on a GraphQL operation, an MCP tool, a WebSocket connection hook or a queue processor | the compiler, saying to bind a per-argument pipe; a hook has no payload |
+| A `Piped<P, E>` behind a type alias | the compiler: it is no extractor |
+| A global pipe whose dependency the root does not import | the boot, naming the pipe, whether or not the app serves HTTP |
+| `GlobalPipes` in a module the app imports, or declared twice | the boot |
+
+## Going further
+
+- [Extractors](/http/extractors/) — every extractor a pipe reads.
+- [Guards](/guards/) — gate the caller, before any pipe runs.
+- [By-id binding](/security/authorization/by-id-binding/) — load and authorize
+  the row an id names.

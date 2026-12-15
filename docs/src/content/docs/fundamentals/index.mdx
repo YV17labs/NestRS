@@ -209,7 +209,7 @@ processors, MCP tools) are transport-specific and live in their own categories:
   earlier guard's principal, document what it refuses.
 - [Binding a guard](/guards/#binding-a-guard) — a controller, a route or the
   app's pool, composed outermost first, declared on the provider.
-- [Pipes](/fundamentals/pipes/) — parse, normalize and validate at the
+- [Pipes](/pipes/) — parse, normalize and validate at the
   request boundary.
 - [Interceptors](/fundamentals/interceptors/) — wrap a unit on every edge,
   install ambient state, shape the reply.
@@ -240,9 +240,9 @@ processors, MCP tools) are transport-specific and live in their own categories:
   route metadata and posture it reads, the body it may read.
 - [On every edge](/guards/#on-every-edge) — one guard on
   GraphQL fields, WebSocket messages and MCP operations.
-- [Pipes beyond HTTP](/fundamentals/pipes-beyond-http/) — the same pipes on
+- [On every edge](/pipes/#on-every-edge) — the same pipes on
   every edge's wire value.
-- [Global pipes](/fundamentals/global-pipes/) — one pipe over every body,
+- [Running a pipe on every route](/pipes/#running-a-pipe-on-every-route) — one pipe over every body,
   set of variables and message.
 - [Interceptors beyond HTTP](/fundamentals/interceptors-beyond-http/) — an
   interceptor around a GraphQL root field, the three places that run less, and

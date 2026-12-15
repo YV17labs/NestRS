@@ -246,7 +246,7 @@ from 1. The other is a `Checkpoint<S>` ([resuming](#resuming-from-a-checkpoint))
 ### Validating the payload
 
 A job is held to the `validator` rules of every value it carries once it
-decodes. Its argument may also bind a [pipe](/fundamentals/pipes/), whose input
+decodes. Its argument may also bind a [pipe](/pipes/), whose input
 is the wire payload, a `String` here:
 
 ```rust title="crates/features/src/notifications/queue/processor.rs"

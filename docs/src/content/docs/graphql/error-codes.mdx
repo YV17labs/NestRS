@@ -110,7 +110,7 @@ whole struct, and one whose field `#[graphql(name = "…")]` renamed to another
 word, which the schema's names cannot tell. Where two inputs of one schema spell
 one word differently, a key that is one of those spellings stays, and any other
 takes the first by input name. A
-[variable pipe](/fundamentals/global-pipes/) runs before the schema does and
+[variable pipe](/pipes/#running-a-pipe-on-every-route) runs before the schema does and
 answers the map it wrote.
 
 ## Going further
@@ -119,5 +119,5 @@ answers the map it wrote.
   what the client is never owed.
 - [HTTP errors](/http/errors/) — the same `ToProblem`, answered as a problem
   document.
-- [Global pipes](/fundamentals/global-pipes/) — the variable pipe whose map a
+- [Running a pipe on every route](/pipes/#running-a-pipe-on-every-route) — the variable pipe whose map a
   field error keeps.

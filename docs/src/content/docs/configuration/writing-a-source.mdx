@@ -98,37 +98,6 @@ puts that tier under a pin, as [the binding](#pinning-a-value-under-the-source)
 shows. The reader `with_source` returns reads `get` for every key the deployment
 does not name.
 
-### Routing by namespace
-
-A source sees a flat name and no config type, so one shared between several
-configs routes on the name's prefix:
-
-```rust title="crates/vault/src/dispatch.rs"
-use nest_rs::config::{ConfigSource, EnvSource, var_name};
-
-use crate::VaultSource;
-
-pub struct Dispatch(pub VaultSource);
-
-impl ConfigSource for Dispatch {
-    fn get(&self, var: &str) -> Option<String> {
-        let from_vault = ["seaorm", "oauth"]
-            .into_iter()
-            .any(|namespace| var.starts_with(&var_name(namespace, "")));
-        if from_vault {
-            self.0.get(var)
-        } else {
-            EnvSource.get(var)
-        }
-    }
-}
-```
-
-`var_name` builds the prefix, so the route holds under a renamed one. The
-defaults count a `.env` value as the deployment's: forward the two other methods
-to `EnvSource` when it must keep its tiers. The route answers only the configs
-`main` [loads through the source](#sharing-a-source-between-configs).
-
 ## The binding
 
 `main` loads the config through the source and seeds it:
@@ -239,18 +208,18 @@ that tier then loses to the pin, as Vault's does under `Layered`.
 
 ### Sharing a source between configs
 
-A source answers the reader holding it alone, and a reader reads one namespace.
-`main` therefore shares the source, then loads and seeds each config it routes:
+A reader asks its source for the names of its own namespace alone, and the
+snapshot is keyed on the whole name. One store therefore answers every config
+`main` loads through it, each through a reader of its own:
 
 ```rust title="apps/api/src/main.rs"
 use nest_rs::config::{ConfigService, ConfigSource, read};
 use nest_rs::oauth::client::OAuthClientConfig;
-use vault::{Dispatch, VaultClient, VaultSource};
 // …
-    let source: Arc<dyn ConfigSource> = Arc::new(Dispatch(vault));
+    let source: Arc<dyn ConfigSource> = Arc::new(vault);
     let env = ConfigService::with_source("seaorm", Arc::clone(&source));
     let database = read(&env, SeaOrmConfig::default())?;
-    let env = ConfigService::with_source("oauth__client", source);
+    let env = ConfigService::with_source("oauth__client", Arc::clone(&source));
     let oauth = read(&env, OAuthClientConfig::default())?;
 
     App::builder()
@@ -262,7 +231,7 @@ use vault::{Dispatch, VaultClient, VaultSource};
 
 The annotation makes the `Arc` a `dyn ConfigSource`, the type a reader takes,
 before it is cloned. A config `main` does not load this way stays the boot's,
-read from the environment whatever the source routes. Here an `oauth__server`
+read from the environment whatever the store holds. Here an `oauth__server`
 config would read its variables, and Vault would never be asked for it.
 
 ## Testing
@@ -310,9 +279,9 @@ prefix. Seeding and the other ways to test a config are on
   under every reader, since `get_from_deployment` defaults to `get`.
 - **A pinned base read without `over_pinned()`** loses to that lower tier,
   whatever `get_from_deployment` answers.
-- **A namespace a source routes that `main` never loads through it** is loaded by
-  the boot from the environment, and the source is never asked. Each config takes
-  a reader and a seed of its own.
+- **A config `main` never loads through the source** is loaded by the boot from
+  the environment, and the source is never asked. Each config takes
+  [a reader and a seed of its own](#sharing-a-source-between-configs).
 - **A seeded config that breaks a bound or a rule** fails the boot with the
   `ConfigError` a read one would.
 - **An `EnvSource::get` called by hand** records nothing, so the boot reports that

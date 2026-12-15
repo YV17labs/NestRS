@@ -89,9 +89,9 @@ pub(crate) fn deployment_env_var(name: &str) -> Option<String> {
 /// passed to [`ConfigService::with_source`](crate::ConfigService::with_source).
 ///
 /// A source is asked by the readers holding it alone, each for the names of its
-/// one namespace: the boot reads every config through [`EnvSource`], so a config
-/// read through another is loaded by hand,
-/// [`read(&reader, base)`](crate::read), and seeded.
+/// one namespace, so one source serves any number of readers as it is. The boot
+/// reads every config through [`EnvSource`]: a config read through another is
+/// loaded by hand, [`read(&reader, base)`](crate::read), and seeded.
 pub trait ConfigSource: Send + Sync + 'static {
     /// Return the raw value for the fully-qualified variable name (e.g.
     /// `"<PREFIX>_SEAORM__URL"`). Empty strings should be treated as unset.

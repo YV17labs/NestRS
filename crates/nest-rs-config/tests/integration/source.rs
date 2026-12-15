@@ -1,8 +1,8 @@
 //! A third party's `ConfigSource` read through the public surface, each config
 //! loaded as `main` loads it, with `read`: which of its tiers a pinned base holds
 //! against, under a reader narrowed with `over_pinned` and under one that is not,
-//! what keeps the deployment's variables over a store, a source routing by
-//! namespace, and what the boot's own load reads beside a source.
+//! what keeps the deployment's variables over a store, one store shared between
+//! two readers, and what the boot's own load reads beside a source.
 
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -26,6 +26,12 @@ impl Default for PoolConfig {
             min_connections: 1,
         }
     }
+}
+
+#[config(namespace = "source_shared")]
+#[derive(Clone, Debug, Default)]
+struct LabelConfig {
+    label: String,
 }
 
 /// What `main` pins.
@@ -95,11 +101,10 @@ fn a_source_at_the_default_tier_outranks_a_pinned_base_key_by_key() {
     assert_eq!(pool.min_connections, 2);
 }
 
-/// The wrappers the docs' `vault` crate exports, built from outside their
-/// module as the docs' `main` builds them: a private field stops the suite
-/// compiling.
+/// The wrapper the docs' `vault` crate exports, built from outside its module
+/// as the docs' `main` builds it: a private field stops the suite compiling.
 mod vault {
-    use nest_rs_config::{ConfigSource, EnvSource, MapSource, var_name};
+    use nest_rs_config::{ConfigSource, EnvSource, MapSource};
 
     /// A store under the deployment's variables, as the docs' `Layered` is.
     pub(super) struct Layered(pub(super) MapSource);
@@ -115,23 +120,6 @@ mod vault {
 
         fn in_deployment(&self, var: &str) -> bool {
             EnvSource.in_deployment(var)
-        }
-    }
-
-    /// A store answering for its own namespace and the environment for the
-    /// rest, as the docs' `Dispatch` is.
-    pub(super) struct Dispatch(pub(super) MapSource);
-
-    impl ConfigSource for Dispatch {
-        fn get(&self, var: &str) -> Option<String> {
-            let from_store = ["source_routed"]
-                .into_iter()
-                .any(|namespace| var.starts_with(&var_name(namespace, "")));
-            if from_store {
-                self.0.get(var)
-            } else {
-                EnvSource.get(var)
-            }
         }
     }
 }
@@ -186,29 +174,21 @@ fn a_layered_source_lets_no_dotenv_file_outrank_the_store() {
     });
 }
 
-/// The process names both keys: the routed namespace still answers from the
-/// store alone, and the other from the environment.
+/// One store, shared as it is: each reader asks it for the names of its own
+/// namespace alone, so nothing routes between them.
 #[test]
-#[expect(
-    clippy::result_large_err,
-    reason = "figment::Jail fixes the closure's error type"
-)]
-fn a_dispatching_source_answers_its_namespace_from_the_store_and_the_rest_from_the_environment() {
-    figment::Jail::expect_with(|jail| {
-        let routed = var_name("source_routed", "KEY");
-        jail.set_env(&routed, "deployed");
-        jail.set_env(var_name("source_elsewhere", "KEY"), "deployed");
-        let source: Arc<dyn ConfigSource> =
-            Arc::new(vault::Dispatch(MapSource::from_iter([(routed, "stored")])));
-        let read = |namespace: &str| {
-            ConfigService::with_source(namespace, Arc::clone(&source))
-                .get("KEY")
-                .expect("one spelling answers")
-        };
-        assert_eq!(read("source_routed").as_deref(), Some("stored"));
-        assert_eq!(read("source_elsewhere").as_deref(), Some("deployed"));
-        Ok(())
-    });
+fn a_store_shared_between_readers_answers_each_config_from_its_own_namespace() {
+    let source: Arc<dyn ConfigSource> = Arc::new(MapSource::from_iter([
+        (var_name("source_tiers", "MAX_CONNECTIONS"), "5"),
+        (var_name("source_shared", "LABEL"), "stored"),
+    ]));
+    let env = ConfigService::with_source("source_tiers", Arc::clone(&source));
+    let pool = read(&env, PoolConfig::default()).expect("reads the store");
+    let env = ConfigService::with_source("source_shared", Arc::clone(&source));
+    let label = read(&env, LabelConfig::default()).expect("reads the store");
+    assert_eq!(pool.max_connections, 5);
+    assert_eq!(pool.min_connections, 1);
+    assert_eq!(label.label, "stored");
 }
 
 /// A source answers the reader holding it alone: the load the boot runs for

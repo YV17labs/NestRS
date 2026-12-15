@@ -309,7 +309,7 @@ failed. A blocking Redis read
 Every HTTP request the framework sends — the JWK Set fetch, the OAuth client's
 exchange and reads, object storage's — and every request your own reqwest client
 sends through `ReqwestMiddleware`
-([Calling another service](/fundamentals/calling-another-service/)) is the HTTP
+([Calling another service](/reqwest/)) is the HTTP
 conventions' client operation: a `client` span and a point in
 `http.client.request.duration`.
 
@@ -325,7 +325,7 @@ conventions' client operation: a `client` span and a point in
 
 The `traceparent` a request carries names its span, so the service it called
 hangs under it — even when the caller gave up on it, which records no status and
-no `error.type` ([Limits](/fundamentals/calling-another-service/#limits)). The
+no `error.type` ([Limits](/reqwest/#limits)). The
 OTLP export is the one client that records nothing: an export recorded would be
 exported in turn.
 

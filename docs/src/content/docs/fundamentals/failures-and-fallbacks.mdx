@@ -39,11 +39,11 @@ one there may be a token fetch's. A refusal unsent and a refused header are read
 | `408`, `429`, `500`, `502`, `503` or `504`, or what RFC 9110 has a client read as a server's error: a `5xx` no registry names — a proxy's `52x` — and a status past `599` | a failure | yes | answers |
 | any other status — a revoked key's `401`, a `501`, a `507` — the dependency's answer | neither | no | does not answer |
 | another policy's refusal unsent, made before that policy's run sent anything — the method's own client's included, but [one for its middlewares' order](/fundamentals/resilience-middleware/#what-it-sends-again) | neither | no | answers |
-| a header `http` refused, a name or a value it does not take: the request was never built, whoever converted the header — reqwest, your own `HeaderValue::from_str`, a middleware of the client ([`ReqwestError::is_unbuilt`](/fundamentals/calling-another-service/#the-error-of-a-call)) | neither | no | does not answer |
+| a header `http` refused, a name or a value it does not take: the request was never built, whoever converted the header — reqwest, your own `HeaderValue::from_str`, a middleware of the client ([`ReqwestError::is_unbuilt`](/reqwest/#the-error-of-a-call)) | neither | no | does not answer |
 | no class | a failure | yes | answers |
 
 `page` answers its `404` as `Err(ResilienceError::Failed(error))`, read with
-`error.status()` ([the call's error](/fundamentals/calling-another-service/#the-error-of-a-call)).
+`error.status()` ([the call's error](/reqwest/#the-error-of-a-call)).
 A refusal's client is still answered its `503` and `Retry-After`, and an inner `TimedOut`
 stays a failure. A retry waits at least the first `Retry-After` the `Err` asks, its own
 before an inner refusal's; one past `BACKOFF_CEILING_MS` ends the run.
@@ -241,7 +241,7 @@ a bulkhead of one with a wait, pages failing in turn are the import's one failur
   inner `Unsettled`. A refusal outside the chain, or only its `Problem`, is a `503`.
 - **`#[error(transparent)]` hides a status, a `Problem` or a refused header it wraps**, a refusal still
   read through it, and over `reqwest_middleware::Error` [its
-  boundary](/fundamentals/calling-another-service/#the-error-of-a-call): a token
+  boundary](/reqwest/#the-error-of-a-call): a token
   fetch's `401` reads as an answer. Hold the error as the `#[source]`, and answer
   `ReqwestError`: a raw reqwest-middleware error's own status goes unread.
 - **reqwest's `error_for_status()` drops the `Retry-After`** of a `429` or a

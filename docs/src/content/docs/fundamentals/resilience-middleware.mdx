@@ -9,7 +9,7 @@ import { Aside } from '@astrojs/starlight/components';
 
 `ResilienceMiddleware` runs every request your own reqwest client sends under a
 [resilience policy](/fundamentals/resilience/). That client is the one you build
-for [calling another service](/fundamentals/calling-another-service/), and a
+for [calling another service](/reqwest/), and a
 method calling through it takes no `#[resilient]` of its own.
 
 ```rust title="crates/features/src/posts/client.rs"
@@ -38,7 +38,7 @@ cargo add reqwest@0.13 reqwest-middleware@0.5
 ```
 
 The second line is there because the client is yours, as [calling another
-service](/fundamentals/calling-another-service/#install) says.
+service](/reqwest/#install) says.
 
 ## What it sends again
 
@@ -171,5 +171,5 @@ what was sent again and what each attempt carried.
 
 - [Resilience](/fundamentals/resilience/) — the policy and the settings the
   middleware runs every request under.
-- [Calling another service](/fundamentals/calling-another-service/) — the trace
+- [Calling another service](/reqwest/) — the trace
   and the client span every request of your client carries.

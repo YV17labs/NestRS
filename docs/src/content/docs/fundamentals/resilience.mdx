@@ -47,7 +47,7 @@ cargo add reqwest@0.13 uuid@1.29
 
 The `reqwest` feature brings the call's error, `ReqwestError`, and reads the
 status of a reqwest error. The second line is there because the client and the
-post's id are yours, as [calling another service](/fundamentals/calling-another-service/#install) says.
+post's id are yours, as [calling another service](/reqwest/#install) says.
 
 ## Wire it in
 
@@ -240,7 +240,7 @@ answers its `503` whichever policy made it. `ResilienceError<E>` is `Clone`
 where `E` is, so a [`#[dataloader]`](/database/dataloaders/#writing-a-custom-loader)
 method takes `#[resilient]` too.
 
-A call made with reqwest answers [`nest_rs::reqwest::ReqwestError`](/fundamentals/calling-another-service/#the-error-of-a-call),
+A call made with reqwest answers [`nest_rs::reqwest::ReqwestError`](/reqwest/#the-error-of-a-call),
 which hands its client a policy's refusal alone.
 
 A route, a resolver, a gateway's message or a tool then returns

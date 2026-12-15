@@ -599,7 +599,7 @@ async fn notify(&self, job: NotifyCommand) -> Result<()> {
 The wait is the longer of the two, the asked one counted up to an hour and
 stretched by up to a fifth: 30 to 36 seconds here. The line adds
 `retry_after_asked_ms=30000`. Beneath a reqwest client's middlewares,
-[only a policy's refusal asks](/fundamentals/calling-another-service/#the-error-of-a-call).
+[only a policy's refusal asks](/reqwest/#the-error-of-a-call).
 
 ### Dead-lettering at once
 

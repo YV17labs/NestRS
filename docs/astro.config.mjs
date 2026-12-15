@@ -370,6 +370,7 @@ export default defineConfig({
             { autogenerate: { directory: 'server-timing' } },
             { autogenerate: { directory: 'health' } },
             { autogenerate: { directory: 'rate-limiting' } },
+            { autogenerate: { directory: 'reqwest' } },
           ],
         },
         {

@@ -1,4 +1,5 @@
 {
+  "/fundamentals/calling-another-service/": "/reqwest/",
   "/fundamentals/extending/": "/extending/",
   "/fundamentals/global-pipes/": "/pipes/",
   "/fundamentals/guard-context/": "/guards/",

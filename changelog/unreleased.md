@@ -540,7 +540,7 @@ every reader of its chain. It is `Clone`, for a `#[dataloader]`. An error of the
 app's own holds it as its `#[source]` (`#[from]`): behind
 `#[error(transparent)]` no policy reads its status. A method answers it as
 `Result<String, ResilienceError<ReqwestError>>`. ([Calling another
-service](https://nestrs.dev/main/fundamentals/calling-another-service/#the-error-of-a-call))
+service](https://nestrs.dev/main/reqwest/#the-error-of-a-call))
 
 #### A tick answers an error of its own
 

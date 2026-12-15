@@ -138,7 +138,7 @@ push the job makes carries on unread.
 Your own reqwest client carries the trace once you add `ReqwestMiddleware`
 where you build it: every request it sends inside a unit names a span of its
 own under the unit, so the service you call continues your trace —
-[Calling another service](/fundamentals/calling-another-service/). A client
+[Calling another service](/reqwest/). A client
 that is not reqwest reads the same context itself:
 `nest_rs::core::current_traceparent()` and `current_tracestate()` are the
 headers to send.

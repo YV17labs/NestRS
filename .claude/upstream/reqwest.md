@@ -28,8 +28,8 @@
   default headers and nowhere past a send; the limit is named in
   `.claude/decisions/resilience-policy.md`
   (2026-11-27, *Limits*) and on
-  `docs/src/content/docs/fundamentals/calling-another-service.mdx`. On a
-  reqwest bump, `src/redirect.rs` and `RequestBuilder::header_sensitive` are
+  `docs/src/content/docs/reqwest/index.mdx`. On a reqwest bump,
+  `src/redirect.rs` and `RequestBuilder::header_sensitive` are
   read again.
 - **Canary** —
   `a_redirect_reqwest_will_not_follow_is_a_builder_error_and_no_request_unbuilt`

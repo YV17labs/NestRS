@@ -1,14 +1,19 @@
 //! Covers `src/for_instance.rs` — a module opened once per instance reads one
-//! namespace per instance, and pins each instance's config apart.
+//! namespace per instance, pins each instance's config apart, and cuts a pinned
+//! instance alone off the `.env` files.
 
 use std::marker::PhantomData;
 use std::sync::Arc;
 
+use nest_rs_config::unclaimed::SHADOWED_CONFIG_VARIABLE;
 use nest_rs_config::{ConfigModule, ConfigSetup, ForInstance, config, var_name};
 use nest_rs_core::{
     App, Collecting, ContainerBuilder, Instance, Instanced, Module, Registering, Unnamed, instance,
     module,
 };
+use nest_rs_testing::LogCapture;
+
+use crate::unclaimed::{assert_silent, report};
 
 #[config(namespace = "shelf")]
 #[derive(Clone, Debug, Default)]
@@ -40,6 +45,9 @@ impl ShelfModule {
 #[instance]
 struct Cache;
 
+#[instance]
+struct Archive;
+
 fn pinned(slots: u16) -> ShelfConfig {
     ShelfConfig { slots: Some(slots) }
 }
@@ -56,14 +64,30 @@ struct CachePinnedTwice;
 #[module(imports = [ShelfModule<Cache>])]
 struct CacheBare;
 
+/// `cache` read bare beside `archive` pinned with nothing set, as an app pins
+/// one field and leaves the others to `..Default::default()`.
+#[module(imports = [ShelfModule<Cache>, ShelfModule::for_root((Archive, ShelfConfig::default()))])]
+struct CacheBareArchivePinned;
+
 /// Boot `M` inside a jail holding `vars`, answering the app or its refusal.
+fn boot<M: Module + 'static>(vars: &[(String, &str)]) -> std::result::Result<App, String> {
+    boot_beside::<M>("", vars)
+}
+
+/// [`boot`], beside a `.env` file holding `dotenv` when it holds anything.
 #[expect(
     clippy::result_large_err,
     reason = "figment::Jail fixes the closure's error type"
 )]
-fn boot<M: Module + 'static>(vars: &[(String, &str)]) -> std::result::Result<App, String> {
+fn boot_beside<M: Module + 'static>(
+    dotenv: &str,
+    vars: &[(String, &str)],
+) -> std::result::Result<App, String> {
     let mut booted = None;
     figment::Jail::expect_with(|jail| {
+        if !dotenv.is_empty() {
+            jail.create_file(".env", dotenv)?;
+        }
         for (name, value) in vars {
             jail.set_env(name, value);
         }
@@ -76,6 +100,15 @@ fn boot<M: Module + 'static>(vars: &[(String, &str)]) -> std::result::Result<App
         Ok(())
     });
     booted.expect("the jailed boot ran")
+}
+
+/// A `.env` file setting both instances' slots.
+fn both_in_dotenv() -> String {
+    format!(
+        "{}=7\n{}=8\n",
+        var_name("shelf__cache", "SLOTS"),
+        var_name("shelf__archive", "SLOTS")
+    )
 }
 
 fn slots<T: std::borrow::Borrow<ShelfConfig>>(held: Option<Arc<T>>) -> Option<u16> {
@@ -149,6 +182,54 @@ fn two_pins_for_one_instance_contest() {
     assert!(
         refused.contains("contested declaration: `Instanced<Cache, ShelfConfig>`"),
         "the key names its instance: {refused}"
+    );
+}
+
+/// A pin cuts its own instance's namespace off the `.env` files, the field it
+/// left at its default included, and a bare instance beside it reads the file.
+#[test]
+fn a_dotenv_file_fills_a_bare_instance_and_no_field_of_a_pinned_one() {
+    let logs = LogCapture::install();
+    let app =
+        boot_beside::<CacheBareArchivePinned>(&both_in_dotenv(), &[]).expect("both instances boot");
+    let container = app.container();
+    assert_eq!(
+        slots(container.get::<Instanced<Cache, ShelfConfig>>()),
+        Some(7),
+        "the bare instance reads the file"
+    );
+    let archive = container.get::<Instanced<Archive, ShelfConfig>>();
+    assert!(archive.is_some(), "the pinned instance holds its config");
+    assert_eq!(
+        slots(archive),
+        None,
+        "the file fills no field of the pinned instance"
+    );
+
+    let archive = var_name("shelf__archive", "SLOTS");
+    let shadowed = report(&logs, SHADOWED_CONFIG_VARIABLE, &archive);
+    assert_eq!(
+        shadowed.field("namespace").as_deref(),
+        Some("shelf__archive")
+    );
+    assert_silent(&logs, &var_name("shelf__cache", "SLOTS"));
+}
+
+#[test]
+fn the_process_fills_the_field_a_pinned_instance_left_at_its_default() {
+    let app = boot_beside::<CacheBareArchivePinned>(
+        &both_in_dotenv(),
+        &[(var_name("shelf__archive", "SLOTS"), "9")],
+    )
+    .expect("both instances boot");
+    let container = app.container();
+    assert_eq!(
+        slots(container.get::<Instanced<Archive, ShelfConfig>>()),
+        Some(9)
+    );
+    assert_eq!(
+        slots(container.get::<Instanced<Cache, ShelfConfig>>()),
+        Some(7)
     );
 }
 

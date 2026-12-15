@@ -675,7 +675,7 @@ pub struct Archive;
         // The default instance, then `cache`, each from its variables.
         RedisModule,
         RedisModule<Cache>,
-        // `archive`, its variables over this base.
+        // `archive`: the process's variables over this base, no `.env` file.
         RedisModule::for_root((Archive, RedisConfig {
             connect_timeout: Duration::from_secs(2),
             ..Default::default()
@@ -685,9 +685,21 @@ pub struct Archive;
 pub struct WorkerModule;
 ```
 
-Each instance pins once and reads
-[its own variables](#naming-an-instances-variables), so two instances never
-contest.
+Each instance pins once, under
+[its own namespace](#naming-an-instances-variables), so two instances never
+contest. `cache`, imported bare, reads its line in `.env.development`.
+
+The pin cuts `redis__archive` off the `.env` files, like
+[any pin](#the-dual-path-rule), and no `Default` names an address. So `archive`
+takes its URL from the pin, or from the process:
+
+```bash
+NESTRS_REDIS__ARCHIVE__URL=rediss://valkey-standalone:6379/3 nestrs run dev worker
+```
+
+Left in `.env.development` beside `cache`'s, that line is never read: the boot
+[names it as shadowed](#variables-nothing-reads), then
+[refuses the unset URL](#what-fails-if-you-get-it-wrong).
 
 ## Opening a surface in development
 
@@ -1205,6 +1217,7 @@ Error: invalid value for NESTRS_POSTS__PAGE_SIZE: does not parse as u32
 | A malformed prefix | `must start with an uppercase ASCII letter, e.g. ACME` |
 | Two `#[config]` declaring one namespace | `ConfigError::SharedNamespace`, naming both types |
 | Two `for_root` of one config | `ContestedDeclarationError`, naming both imports |
+| An address left in a `.env` file under a pin of its module | `invalid value for <VAR>: must be set, inline or through <VAR>_FILE`, and that ``a config pinned in code reads it from the deployment, not `.env` `` |
 | A retired key whose loss would weaken a policy | `<VAR> is read by nothing since 7.0 — set <NEW>: <why>` |
 | A `ClientTls` under a field not named `tls` | `ConfigError::MisnamedField`, naming the field to use |
 | `Arc<Environment>` injected in an app loading no config | the unmet dependency, and `` `Environment` is registered by the first config the boot loads `` |

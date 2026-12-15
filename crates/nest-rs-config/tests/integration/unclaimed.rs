@@ -105,7 +105,7 @@ fn reports(logs: &LogCapture, message: &str, variable: &str) -> Vec<CapturedEven
 }
 
 /// The one event `message` filed for `variable`.
-fn report(logs: &LogCapture, message: &str, variable: &str) -> CapturedEvent {
+pub(crate) fn report(logs: &LogCapture, message: &str, variable: &str) -> CapturedEvent {
     match reports(logs, message, variable).as_slice() {
         [event] => event.clone(),
         other => panic!(
@@ -117,7 +117,7 @@ fn report(logs: &LogCapture, message: &str, variable: &str) -> CapturedEvent {
 }
 
 /// Neither event, for `variable`.
-fn assert_silent(logs: &LogCapture, variable: &str) {
+pub(crate) fn assert_silent(logs: &LogCapture, variable: &str) {
     for message in [
         UNREAD_CONFIG_VARIABLE,
         MISSPELLED_CONFIG_NAMESPACE,

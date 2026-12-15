@@ -689,6 +689,17 @@ chain to the store.
   binding shares, each topology and its TLS. Every earlier queue route
   redirects to the section that holds its text now, and `nestrs docs` follows
   the same redirects.
+- **Configuration's documentation is one page.**
+  [Configuration](https://nestrs.dev/main/configuration/) holds a config from
+  its declaration to its tests: its variables' names, the `.env` files, pinning,
+  surfaces and the variables nothing reads. The
+  [Env-var reference](https://nestrs.dev/main/configuration/env-reference/)
+  lists every variable, the process's, the console's and OpenTelemetry's
+  included, and
+  [Writing a config source](https://nestrs.dev/main/configuration/writing-a-source/)
+  keeps the seam. Every earlier configuration route redirects, and
+  `nestrs docs` follows the same redirects; a scaffold's `.env.example` names
+  the pages that stay.
 - **An upload takes a `Put`.** `Storage::put_bytes(key, bytes, &put)`,
   `put_stream(key, &put, stream)` and `presign_put(key, &put, expires)` take
   one `Put`, where the first two took a content type and the third a

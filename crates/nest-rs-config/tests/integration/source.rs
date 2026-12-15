@@ -1,7 +1,7 @@
 //! A third party's `ConfigSource` read through the public surface: which of its
 //! tiers a pinned base holds against, under a reader narrowed with
-//! `over_pinned` and under one that is not, and what keeps the deployment's
-//! variables over a store.
+//! `over_pinned` and under one that is not, what keeps the deployment's
+//! variables over a store, and a source routing by namespace.
 
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -157,6 +157,53 @@ fn a_layered_source_lets_no_dotenv_file_outrank_the_store() {
         jail.create_file(".env", &format!("{key}=committed\n"))?;
         load_cascade(std::path::Path::new("."), Environment::Production);
         assert_eq!(layered("stored").as_deref(), Some("stored"));
+        Ok(())
+    });
+}
+
+/// A store answering for its own namespace and the environment for the rest,
+/// as the docs' `Dispatch` is.
+struct Dispatch {
+    store: MapSource,
+    env: EnvSource,
+}
+
+impl ConfigSource for Dispatch {
+    fn get(&self, var: &str) -> Option<String> {
+        let from_store = ["source_routed"]
+            .into_iter()
+            .any(|namespace| var.starts_with(&var_name(namespace, "")));
+        if from_store {
+            self.store.get(var)
+        } else {
+            self.env.get(var)
+        }
+    }
+}
+
+/// The process names both keys: the routed namespace still answers from the
+/// store alone, and the other from the environment.
+#[test]
+#[expect(
+    clippy::result_large_err,
+    reason = "figment::Jail fixes the closure's error type"
+)]
+fn a_dispatching_source_answers_its_namespace_from_the_store_and_the_rest_from_the_environment() {
+    figment::Jail::expect_with(|jail| {
+        let routed = var_name("source_routed", "KEY");
+        jail.set_env(&routed, "deployed");
+        jail.set_env(var_name("source_elsewhere", "KEY"), "deployed");
+        let source: Arc<dyn ConfigSource> = Arc::new(Dispatch {
+            store: MapSource::from_iter([(routed, "stored")]),
+            env: EnvSource,
+        });
+        let read = |namespace: &str| {
+            ConfigService::with_source(namespace, Arc::clone(&source))
+                .get("KEY")
+                .expect("one spelling answers")
+        };
+        assert_eq!(read("source_routed").as_deref(), Some("stored"));
+        assert_eq!(read("source_elsewhere").as_deref(), Some("deployed"));
         Ok(())
     });
 }

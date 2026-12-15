@@ -476,7 +476,8 @@ convenience and says so once, at `info` on `nest_rs::config`. The value comes fr
 the process: a `.env` file writing it is a boot error, since it chooses which
 files are read.
 
-`nestrs run dev` declares `development`, and the test harness `test`. The
+`nestrs run dev` declares `development`, and the test harness `test`
+[where the process declares none](#keeping-a-test-run-hermetic). The
 console's variables are read before any config exists too
 ([logging](/configuration/env-reference/#logging--rust_log-and-prefix_log_)).
 
@@ -492,8 +493,13 @@ own directory:
 .env              ← loaded
 ```
 
-A developer's personal secrets never reach a test run. A machine-specific
+A developer's personal secrets stay out of a run under `test`. A machine-specific
 override, another Postgres port say, goes in `.env.test.local`.
+
+The harness declares `test` only where `<PREFIX>_ENV` is unset. Under a shell or an
+IDE exporting `development`, a suite reads `.env.local`, creates its databases on
+the server named there and rewrites the files an emit commits. Unset the variable
+before running one.
 
 ### Loading the files in a binary of your own
 
@@ -998,8 +1004,8 @@ field by field ([the dual-path rule](#the-dual-path-rule)). Seed the value with
 
 ### Opening a surface in a test
 
-The harness declares `test`, where a surface left to the profile is open and an
-emit is closed, so a suite needing one writes it:
+Under `test`, a surface left to the profile is open and an emit is closed, so a
+suite needing one writes it:
 
 ```rust title="apps/api/tests/e2e/schema.rs (from the demo, abridged)"
     // …

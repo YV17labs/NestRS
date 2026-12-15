@@ -327,10 +327,11 @@ impl SeaOrmOccurrenceLock {
 
     /// `sql`'s answer, its values bound by `bound`, or why it was given up once
     /// the lock's wait is past. Its wait to be sent, for one of `slots` then for
-    /// a connection, is the pool's connection budget. A connection wait a slot's
-    /// wait cut short is given up as the lock's own deadline, never as the
-    /// pool's timeout. A statement Postgres refused as a serialization failure
-    /// (`40001`: a default isolation above `READ COMMITTED` refuses a claim
+    /// a connection, is the pool's connection budget: the pool ends its own wait
+    /// for a connection, and the lock arms a timer on it only for what a slot it
+    /// queued for left of that budget, given up as the lock's own deadline, never
+    /// as the pool's timeout. A statement Postgres refused as a serialization
+    /// failure (`40001`: a default isolation above `READ COMMITTED` refuses a claim
     /// meeting a row committed or deleted after its snapshot) or a deadlock it
     /// broke (`40P01`) is sent again on the same connection while the wait
     /// lasts: each refusal rolled back, and means another transaction
@@ -366,22 +367,28 @@ impl SeaOrmOccurrenceLock {
             },
             None => None,
         };
-        let left = self
-            .send_within
-            .saturating_sub(slot_wait.unwrap_or_default());
         let pool = self.db.get_postgres_connection_pool();
-        let connection = match (tokio::time::timeout(left, pool.acquire()).await, slot_wait) {
-            (Ok(Ok(connection)), _) => connection,
-            // Cut short by a slot's wait, it is the lock's own deadline: the pool's acquire
-            // timeouts count a wait of the pool's whole budget, as for any other caller.
-            (Err(_), Some(slot)) => return Err(GivenUp::SlotLate { slot }),
-            // With the whole budget, the pool's wait and the lock's end together: either is
-            // this one refusal.
-            (Ok(Err(sqlx::Error::PoolTimedOut)), _) | (Err(_), None) => {
+        let lent = match slot_wait {
+            // The pool ends this wait itself, at its acquire timeout: a timer of the lock's on
+            // the same budget would race it for the one refusal.
+            None => pool.acquire().await,
+            // What a slot's wait left of the budget is the lock's own deadline, never the
+            // pool's timeout: the pool's acquire timeouts count a wait of its whole budget.
+            Some(slot) => {
+                let left = self.send_within.saturating_sub(slot);
+                match tokio::time::timeout(left, pool.acquire()).await {
+                    Ok(lent) => lent,
+                    Err(_) => return Err(GivenUp::SlotLate { slot }),
+                }
+            }
+        };
+        let connection = match lent {
+            Ok(connection) => connection,
+            Err(sqlx::Error::PoolTimedOut) => {
                 crate::pool::count_acquire_timeout();
                 return Err(GivenUp::NoConnection);
             }
-            (Ok(Err(err)), _) => return Ok(Err(unacquired(err))),
+            Err(err) => return Ok(Err(unacquired(err))),
         };
         let mut lent = Lent {
             connection,
@@ -709,61 +716,53 @@ mod tests {
         }
     }
 
-    /// The pool's wait for a connection and the lock's may end in either order,
-    /// and a claim given up reads the same and is counted once either way. The
-    /// lock is forged with a wait longer than its pool's, so the pool's own
-    /// ends first, then with a shorter one.
+    /// A statement that queued for no slot waits for a connection on the pool's
+    /// acquire timeout alone, and the wait it ended is said and counted once for
+    /// each statement the lock sends. The lock is forged with a wait shorter than
+    /// its pool's, which none built by `new` holds: a timer of the lock's own would
+    /// end each wait there.
     #[tokio::test(start_paused = true)]
-    async fn a_pool_lending_no_connection_is_said_and_counted_once_whichever_wait_ended_first() {
-        let (short, long) = (Duration::from_millis(50), Duration::from_secs(5));
-        for (acquire, send_within) in [(short, long), (long, short)] {
-            let db = pool(acquire, None).await;
-            let observed = crate::pool::SeaOrmPool::observed(&db).expect("a Postgres pool");
-            let before = observed.timeouts();
-            let lock = SeaOrmOccurrenceLock {
-                send_within,
-                ..SeaOrmOccurrenceLock::new(db)
-            };
-            let refused = tokio::time::timeout(
-                Duration::from_secs(2),
-                lock.claim(&Occurrence::new(
-                    "probe:NoConnection:sweep:1000",
-                    Duration::from_secs(90),
-                    "run-a",
-                )),
-            )
-            .await
-            .expect("the shorter of the two waits ends the claim")
-            .expect_err("nothing listens for the pool to connect to");
-            assert_eq!(refused.to_string(), no_connection(send_within).to_string());
-            assert_eq!(observed.timeouts(), before + 1, "{refused}");
-        }
-    }
+    async fn a_connection_wait_is_the_pools_alone_to_end_and_each_statement_is_said_and_counted_once()
+     {
+        let send_within = Duration::from_millis(50);
+        let db = pool(PAST_ANY_STALL, None).await;
+        let observed = crate::pool::SeaOrmPool::observed(&db).expect("a Postgres pool");
+        let before = observed.timeouts();
+        let lock = SeaOrmOccurrenceLock {
+            send_within,
+            ..SeaOrmOccurrenceLock::new(db)
+        };
 
-    /// A question whose slot is free at the ask gives the pool its whole budget:
-    /// a pool lending no connection refuses it, and is counted, as for a claim,
-    /// whichever wait ended first.
-    #[tokio::test(start_paused = true)]
-    async fn a_question_given_its_slot_at_once_is_refused_and_counted_as_a_claim_is() {
-        let (short, long) = (Duration::from_millis(50), Duration::from_secs(5));
-        for (acquire, send_within) in [(short, long), (long, short)] {
-            let db = pool(acquire, None).await;
-            let observed = crate::pool::SeaOrmPool::observed(&db).expect("a Postgres pool");
-            let before = observed.timeouts();
-            let lock = SeaOrmOccurrenceLock {
-                send_within,
-                ..SeaOrmOccurrenceLock::new(db)
-            };
-            let refused = tokio::time::timeout(
-                Duration::from_secs(2),
-                lock.claimed("probe:SlotFree:sweep:1000"),
-            )
+        let asked_at = tokio::time::Instant::now();
+        let claim = lock
+            .claim(&Occurrence::new(
+                "probe:NoConnection:sweep:1000",
+                Duration::from_secs(90),
+                "run-a",
+            ))
             .await
-            .expect("the shorter of the two waits ends the question")
             .expect_err("nothing listens for the pool to connect to");
-            assert_eq!(refused.to_string(), no_connection(send_within).to_string());
-            assert_eq!(observed.timeouts(), before + 1, "{refused}");
-        }
+        assert_eq!(asked_at.elapsed(), PAST_ANY_STALL, "{claim}");
+        assert_eq!(claim.to_string(), no_connection(send_within).to_string());
+        assert_eq!(observed.timeouts(), before + 1, "{claim}");
+
+        let asked_at = tokio::time::Instant::now();
+        let question = lock
+            .claimed("probe:NoConnection:sweep:1000")
+            .await
+            .expect_err("nothing listens for the pool to connect to");
+        assert_eq!(asked_at.elapsed(), PAST_ANY_STALL, "{question}");
+        assert_eq!(question.to_string(), no_connection(send_within).to_string());
+        assert_eq!(observed.timeouts(), before + 2, "{question}");
+
+        let asked_at = tokio::time::Instant::now();
+        let proof = lock.prove().await;
+        assert_eq!(asked_at.elapsed(), PAST_ANY_STALL, "{proof:?}");
+        assert!(
+            matches!(proof, Err(ClaimsTableError::Unsent { within }) if within == send_within),
+            "{proof:?}"
+        );
+        assert_eq!(observed.timeouts(), before + 3, "{proof:?}");
     }
 
     /// A statement never sent says so, and what it waited for that never came.
@@ -793,23 +792,9 @@ mod tests {
         );
     }
 
-    /// A proof the pool lent no connection was never asked of Postgres, and
-    /// says so rather than that the table could not be read.
-    #[tokio::test(start_paused = true)]
-    async fn a_proof_the_pool_lends_no_connection_is_refused_as_never_sent() {
-        let budget = Duration::from_millis(50);
-        let refused = SeaOrmOccurrenceLock::new(pool(budget, None).await)
-            .prove()
-            .await;
-        assert!(
-            matches!(refused, Err(ClaimsTableError::Unsent { within }) if within == budget),
-            "{refused:?}"
-        );
-    }
-
-    /// A wait the clock cannot add is handed to the timer whole: the claim
-    /// reaches the pool and fails as a pool lending no connection does, where
-    /// adding it to an instant would unwind.
+    /// A wait the clock cannot add is handed to each timer whole: a question that
+    /// queued for its slot reaches the pool and fails as a pool lending no
+    /// connection does, where adding the wait to an instant would unwind.
     #[tokio::test(start_paused = true)]
     async fn a_wait_the_clock_cannot_add_still_reaches_the_pool() {
         let db = pool(Duration::from_millis(50), None).await;
@@ -818,12 +803,9 @@ mod tests {
             answer_within: Duration::MAX,
             ..SeaOrmOccurrenceLock::new(db)
         };
+        every_slot_taken_for(&lock, Duration::from_millis(100)).await;
         let refused = lock
-            .claim(&Occurrence::new(
-                "probe:EndlessWait:sweep:1000",
-                Duration::from_secs(90),
-                "run-a",
-            ))
+            .claimed("probe:EndlessWait:sweep:1000")
             .await
             .expect_err("nothing listens for the pool to connect to");
         assert_eq!(

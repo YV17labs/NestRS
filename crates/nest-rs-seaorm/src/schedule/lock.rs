@@ -235,6 +235,17 @@ impl Drop for Lent {
 /// A claim and the boot's proof take no slot, so no question delays them.
 const IN_FLIGHT: usize = 4;
 
+/// The shortest wait for a slot counted against the connection budget. A shorter
+/// one would put the lock's deadline within one tick of tokio's timers, which keep
+/// whole milliseconds, of the pool's own acquire timeout, and the two would race
+/// for the one refusal: a slot given sooner is one free at the ask.
+const SHORTEST_SLOT_WAIT: Duration = Duration::from_millis(1);
+
+const _: () = assert!(
+    SHORTEST_SLOT_WAIT.as_millis() >= 1,
+    "a counted slot wait keeps the lock's deadline a whole timer tick ahead of the pool's"
+);
+
 /// Why the lock gave a statement up within its wait.
 #[derive(Debug)]
 enum GivenUp {
@@ -348,7 +359,8 @@ impl SeaOrmOccurrenceLock {
             ))));
         };
         let asked_at = tokio::time::Instant::now();
-        // `Some` only for a slot queued for: one free at the ask leaves the pool its whole budget.
+        // `Some` only for a slot queued for `SHORTEST_SLOT_WAIT` or longer: any other leaves the
+        // pool its whole budget.
         let mut slot_wait = None;
         let _slot = match slots {
             Some(slots) => match slots.try_acquire() {
@@ -357,7 +369,8 @@ impl SeaOrmOccurrenceLock {
                 Err(TryAcquireError::NoPermits) => {
                     match tokio::time::timeout(self.send_within, slots.acquire()).await {
                         Ok(Ok(slot)) => {
-                            slot_wait = Some(asked_at.elapsed());
+                            slot_wait = Some(asked_at.elapsed())
+                                .filter(|waited| *waited >= SHORTEST_SLOT_WAIT);
                             Some(slot)
                         }
                         Ok(Err(_)) => return Ok(Err(slots_closed())),
@@ -828,6 +841,26 @@ mod tests {
         });
     }
 
+    /// A question asked of `lock` with every slot taken, given one `wait` after the
+    /// ask on a clock moved by hand, so its slot's wait is `wait` to the nanosecond
+    /// (a paused `sleep` wakes on a whole millisecond); handed back as it waits for
+    /// its connection.
+    async fn asked_and_given_a_slot_after(
+        lock: &SeaOrmOccurrenceLock,
+        wait: Duration,
+    ) -> tokio::task::JoinHandle<Result<bool, OccurrenceLockError>> {
+        let taken = every_slot_taken(lock).await;
+        let asking = tokio::spawn({
+            let lock = lock.clone();
+            async move { lock.claimed("probe:SlotGiven:sweep:1000").await }
+        });
+        tokio::task::yield_now().await;
+        tokio::time::advance(wait).await;
+        drop(taken);
+        tokio::task::yield_now().await;
+        asking
+    }
+
     /// An overrun question waits for one of the lock's slots as long as the pool
     /// waits for a connection: with every slot taken it is given up then, saying
     /// it was never sent.
@@ -905,6 +938,56 @@ mod tests {
         );
         assert_eq!(refused.to_string(), no_connection(send_within).to_string());
         assert_eq!(observed.timeouts(), before + 1, "{refused}");
+    }
+
+    /// A slot given within a millisecond of the ask is one free at it: the lock
+    /// arms no timer of its own, and the pool's acquire timeout ends the wait, said
+    /// and counted as a claim's. The lock is forged with a wait shorter than its
+    /// pool's, where a timer of its own would end the wait as a slot given late.
+    #[tokio::test(start_paused = true)]
+    async fn a_question_given_its_slot_within_a_millisecond_is_refused_and_counted_as_a_claim_is() {
+        let send_within = Duration::from_secs(1);
+        let db = pool(PAST_ANY_STALL, None).await;
+        let observed = crate::pool::SeaOrmPool::observed(&db).expect("a Postgres pool");
+        let before = observed.timeouts();
+        let lock = SeaOrmOccurrenceLock {
+            send_within,
+            ..SeaOrmOccurrenceLock::new(db)
+        };
+        let asking =
+            asked_and_given_a_slot_after(&lock, SHORTEST_SLOT_WAIT - Duration::from_nanos(1)).await;
+        let refused = asking
+            .await
+            .expect("the question does not unwind")
+            .expect_err("nothing listens for the pool to connect to");
+        assert_eq!(refused.to_string(), no_connection(send_within).to_string());
+        assert_eq!(observed.timeouts(), before + 1, "{refused}");
+    }
+
+    /// A slot's wait of a whole millisecond is counted: the connection gets what it
+    /// left of the budget, the refusal says both waits, and the pool's acquire
+    /// timeouts leave it out.
+    #[tokio::test(start_paused = true)]
+    async fn a_question_given_its_slot_after_a_whole_millisecond_says_both_waits_and_is_no_pool_timeout()
+     {
+        let send_within = Duration::from_secs(1);
+        let db = pool(PAST_ANY_STALL, None).await;
+        let observed = crate::pool::SeaOrmPool::observed(&db).expect("a Postgres pool");
+        let before = observed.timeouts();
+        let lock = SeaOrmOccurrenceLock {
+            send_within,
+            ..SeaOrmOccurrenceLock::new(db)
+        };
+        let asking = asked_and_given_a_slot_after(&lock, SHORTEST_SLOT_WAIT).await;
+        let refused = asking
+            .await
+            .expect("the question does not unwind")
+            .expect_err("nothing listens for the pool to connect to");
+        assert_eq!(
+            refused.to_string(),
+            slot_late(send_within, SHORTEST_SLOT_WAIT).to_string()
+        );
+        assert_eq!(observed.timeouts(), before, "{refused}");
     }
 
     /// The cap is the overrun questions' alone: with every slot taken, a claim

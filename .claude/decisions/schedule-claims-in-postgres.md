@@ -42,12 +42,23 @@ lapsed claims under `FOR UPDATE SKIP LOCKED`.
   one retry is not enough (shown by the e2e prune race). A statement given up,
   or failing any other way, is never sent again.
 - **At most four overrun questions in flight per lock** (`IN_FLIGHT`), a wait
-  for a slot counted in the lock's budget: the scheduler asks up to a hundred
-  at once, each of which held a connection of the app's pool. The claim and the
-  boot's proof take no slot: the scheduler asks its overrun questions before
-  the claim, and a FIFO cap shared with them made the claim wait behind a
-  hundred questions. A question given up waiting for a slot or a connection
-  says it was never sent, never that it may have run.
+  for a slot counted in its wait for a connection: the scheduler asks up to a
+  hundred at once, each of which held a connection of the app's pool. The claim
+  and the boot's proof take no slot: the scheduler asks its overrun questions
+  before the claim, and a FIFO cap shared with them made the claim wait behind a
+  hundred questions. A question given up before it was sent says which wait it
+  gave up in; a slot that came late, then no connection in what was left, says
+  both waits and counts no pool timeout. A slot given within a millisecond of
+  the ask is one free at it (`SHORTEST_SLOT_WAIT`): the lock's deadline and
+  sqlx's acquire timeout would otherwise fall within one tick of tokio's
+  millisecond timers and race for the one refusal.
+- **A statement waits to be sent for the pool's connection budget, from the
+  ask** (2026-12-15, by correctness): a slot, then a connection, inside the
+  lock's budget. A connection wait given the pool's whole budget ends on the
+  pool's acquire timeout alone, `GivenUp::NoConnection`: said once as never
+  sent, counted once in `db.client.connection.timeouts`, and the proof refuses
+  it as `ClaimsTableError::Unsent`. The lock's own deadline ends only the wait
+  of a question that queued for a slot.
 - **`nest_rs::seaorm::ScheduleClaimsMigration` stays at the crate's root**,
   beside the binding, as the schedule's other public items are; the outbox's
   `nest_rs::seaorm::queue::OutboxMigration`, under a `queue` module, is the
@@ -74,6 +85,20 @@ lapsed claims under `FOR UPDATE SKIP LOCKED`.
   skip, and under `SERIALIZABLE` an occurrence can fire nowhere.
 - **One cap over every statement.** The claim queued behind the overrun
   questions the scheduler asks first, and a burst starved it.
+- **sea-orm's sentence for a wait the pool ended itself** (2026-12-15). Beside
+  the lock's own it made two sentences for one cause, a timer choosing between
+  them, the lock's uncounted.
+- **One never-sent sentence carrying the sum of the budgets.** False when the
+  pool's own wait ended it, at the connection budget.
+- **Asking the pool again past its own wait**, so that only the lock's timer
+  ends it: it overrides the operator's connection budget.
+- **Blaming the longer of a late slot's two waits.** A threshold nothing names:
+  the sentence states both durations instead.
+- **A timer of the lock's on every connection wait**, whatever the slot's. It
+  races the pool's for the one refusal.
+- **A second full connection budget after a late slot**, the lock arming no
+  timer at all. A question would wait up to twice the connection budget to be
+  sent, which can pass the sum the lock declares under the scheduler's net.
 - **Retrying past the budget.** The budget is what the scheduler's net holds
   the lock to; a refusal at its end skips that occurrence aloud, the port's
   promise.

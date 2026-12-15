@@ -13,8 +13,9 @@ use nest_rs_core::connection_pool::{self, ConnectionPool, PoolConnections};
 use sea_orm::sqlx::PgPool;
 use sea_orm::{ConnAcquireErr, DatabaseConnection, DatabaseConnectionType, DbErr};
 
-/// The callers that gave up waiting for a connection. `Repo` holds one pool
-/// per binary, so the process's count is its pool's.
+/// The callers refused once the pool's whole acquire timeout passed; one its own
+/// deadline cut short of it is not counted. `Repo` holds one pool per binary, so
+/// the process's count is its pool's.
 static ACQUIRE_TIMEOUTS: AtomicU64 = AtomicU64::new(0);
 
 /// One pool, named as the conventions name a pool that has none of its own.
@@ -43,22 +44,23 @@ impl SeaOrmPool {
     }
 }
 
-/// Count `err` where it is a caller that gave up waiting for a connection.
+/// Count `err` where it is a caller the pool's acquire timeout refused.
 pub(crate) fn count_timeout(err: &DbErr) {
     if is_acquire_timeout(err) {
         ACQUIRE_TIMEOUTS.fetch_add(1, Ordering::Relaxed);
     }
 }
 
-/// Whether `err` is a caller that gave up waiting for the pool's connection:
-/// no statement left.
+/// Whether `err` is a caller the pool's acquire timeout refused: no statement
+/// left.
 pub(crate) fn is_acquire_timeout(err: &DbErr) -> bool {
     matches!(err, DbErr::ConnectionAcquire(ConnAcquireErr::Timeout))
 }
 
 /// A connection `pool` lends a caller acquiring from sqlx itself, which sea-orm's
 /// acquire, counted by [`count_timeout`], never sees: a wait the pool's acquire
-/// timeout ended is counted here, so such a caller holds no count of its own.
+/// timeout ended is counted here and nowhere else, so such a caller holds no
+/// count of its own.
 #[cfg(feature = "schedule")]
 pub(crate) async fn acquire(
     pool: &PgPool,

@@ -251,10 +251,11 @@ const _: () = assert!(
 enum GivenUp {
     /// Before it was sent: none of the lock's question slots came free.
     NoSlot,
-    /// Before it was sent: a slot came free after `slot`, and the pool lent no
-    /// connection in what that left of the wait.
+    /// Before it was sent: a slot came free after `slot`, [`SHORTEST_SLOT_WAIT`]
+    /// or more, and the pool lent no connection in what that left of the wait.
     SlotLate { slot: Duration },
-    /// Before it was sent: the pool lent no connection.
+    /// Before it was sent: the pool's acquire timeout ended its wait for a
+    /// connection.
     NoConnection,
     /// Once sent: its answer did not come, so it may have run.
     Unanswered,
@@ -295,9 +296,22 @@ const _: () = assert!(
 /// statement past its bound, but an answer it sent that never arrives is the
 /// client's to give up, so a lost one costs its occurrence alone rather than
 /// the scheduler's net. A pool opened without a statement bound it can read is
-/// waited on as one holding the default. Statements draw on the app's pool, and
-/// at most four overrun questions are in flight per lock, a wait for a slot
-/// counted in the same budget.
+/// waited on as one holding the default.
+///
+/// Statements draw on the app's pool, at most four overrun questions in flight
+/// per lock. A claim or a question waits to be sent as long as the pool waits
+/// for a connection, counted from the ask; given up there, its error says it was
+/// never sent, so nothing ran, and which wait ended it:
+///
+/// - **the connection's**, the pool's whole acquire timeout: a claim, or a
+///   question whose slot was free at the ask or within a millisecond of it. It
+///   counts as one of the pool's acquire timeouts.
+/// - **the slot's**: none came free.
+/// - **both**: the slot came later, and the pool lent no connection in what it
+///   left. That end is the lock's own deadline, which the pool's acquire
+///   timeouts leave out, as they do the slot's.
+///
+/// An answer given up says the statement may have run.
 #[derive(Clone)]
 pub struct SeaOrmOccurrenceLock {
     db: DatabaseConnection,
@@ -340,13 +354,13 @@ impl SeaOrmOccurrenceLock {
     /// the lock's wait is past. Its wait to be sent, for one of `slots` then for
     /// a connection, is the pool's connection budget: the pool ends its own wait
     /// for a connection, and the lock arms a timer on it only for what a slot it
-    /// queued for left of that budget, given up as the lock's own deadline, never
-    /// as the pool's timeout. A statement Postgres refused as a serialization
-    /// failure (`40001`: a default isolation above `READ COMMITTED` refuses a claim
-    /// meeting a row committed or deleted after its snapshot) or a deadlock it
-    /// broke (`40P01`) is sent again on the same connection while the wait
-    /// lasts: each refusal rolled back, and means another transaction
-    /// committed, so a fresh snapshot gets further.
+    /// queued [`SHORTEST_SLOT_WAIT`] or longer for left of that budget, given up as
+    /// the lock's own deadline, never as the pool's timeout. A statement Postgres
+    /// refused as a serialization failure (`40001`: a default isolation above
+    /// `READ COMMITTED` refuses a claim meeting a row committed or deleted after its
+    /// snapshot) or a deadlock it broke (`40P01`) is sent again on the same
+    /// connection while the wait lasts: each refusal rolled back, and means another
+    /// transaction committed, so a fresh snapshot gets further.
     async fn answered(
         &self,
         sql: &'static str,

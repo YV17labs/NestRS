@@ -112,7 +112,10 @@ Refused:
   as the `DbErr` it returns. `RepoError::from`, where the data layer classifies
   every failure it hands out once, counts it; one binary holds one pool, so the
   count is the pool's. A timeout an app meets on the injected connection and
-  never converts is not counted.
+  never converts is not counted. The refusal is about sea-orm's acquires, which
+  the driver cannot see: an acquire the driver makes of sqlx itself, the
+  occurrence lock's, is counted where it is made (`pool::acquire`,
+  `crates/nest-rs-seaorm/src/pool.rs`).
 - **What sqlx does not tell**: `pending_requests` (no waiter count),
   `wait_time`, `create_time` and `use_time` (no acquire or connect timing),
   `idle.max` (sqlx bounds idle connections by `max_connections` alone). Each

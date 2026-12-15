@@ -1,0 +1,16 @@
+{
+  "/http/client-ip/": "/http/",
+  "/http/compression/": "/http/",
+  "/http/configuration/": "/http/",
+  "/http/controllers/": "/http/",
+  "/http/cors/": "/http/",
+  "/http/errors/": "/http/",
+  "/http/extractors/": "/http/",
+  "/http/file-uploads/": "/http/",
+  "/http/limits/": "/http/",
+  "/http/problem-details/": "/http/",
+  "/http/responses/": "/http/",
+  "/http/static-files/": "/static-files/",
+  "/http/streaming/": "/http/",
+  "/http/versioning/": "/http/"
+}

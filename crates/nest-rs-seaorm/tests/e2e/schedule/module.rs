@@ -597,18 +597,6 @@ async fn replica_through<M: nest_rs_core::Module + 'static>(
     .await
 }
 
-/// A replica of `M` on a pool of one connection reaching `database` through
-/// `double`, lent without a ping first — so the statement it sends next is the
-/// lock's own, and an answer held is a claim's — waiting a second at most for
-/// the connection and Postgres a second for a statement.
-async fn replica_pinged_never<M: nest_rs_core::Module + 'static>(
-    double: &PostgresDouble,
-    database: &EphemeralDatabase,
-) -> TransportHandle {
-    let pool = pool_pinged_never(double, database).await;
-    replica(HeadlessApp::builder().provide(pool).module::<M>()).await
-}
-
 /// The skips `host` filed for a claim its lock could not answer.
 fn unanswered(logs: &LogCapture, host: &str) -> Vec<CapturedEvent> {
     logs.find(
@@ -618,6 +606,41 @@ fn unanswered(logs: &LogCapture, host: &str) -> Vec<CapturedEvent> {
     .into_iter()
     .filter(|event| filed_by(event, &[host]))
     .collect()
+}
+
+/// What a skip says of a claim never sent, on the one-second connection budget
+/// of [`pool_pinged_never`].
+const NEVER_SENT: &str = "the statement was not sent within 1000ms, the pool's connection \
+                          budget: the pool lent no connection, so nothing ran";
+
+/// What a skip says of a claim whose answer was given up, past that pool's two
+/// budgets.
+const ANSWER_LOST: &str = "Postgres did not answer within 2000ms, the pool's connection and \
+                           statement budgets: the statement may have run";
+
+/// The skips `host` filed whose `error` holds `sentence`.
+fn skipped_saying(logs: &LogCapture, host: &str, sentence: &str) -> Vec<CapturedEvent> {
+    unanswered(logs, host)
+        .into_iter()
+        .filter(|skip| {
+            skip.field("error")
+                .is_some_and(|error| error.contains(sentence))
+        })
+        .collect()
+}
+
+/// Whether Postgres holds a claim on `host_method`'s occurrence at `instant`.
+async fn ran(db: &DatabaseConnection, host_method: &str, instant: u64) -> bool {
+    db.query_one_raw(Statement::from_sql_and_values(
+        DbBackend::Postgres,
+        "SELECT EXISTS (SELECT 1 FROM nestrs_schedule_claims WHERE token = $1) AS ran",
+        [format!("{}:{instant}", job(host_method)).into()],
+    ))
+    .await
+    .expect("read the claim")
+    .expect("one row")
+    .try_get("", "ran")
+    .expect("a boolean")
 }
 
 /// The occurrences `host`'s job fired, read off its tick lines.
@@ -738,22 +761,57 @@ struct StalledModule;
 /// past the pool's budgets — skips its occurrence, which nobody fires, and
 /// costs nothing more: the lock gives the answer up within those budgets, not
 /// the scheduler's fifty-second net, so once Postgres answers again the next
-/// occurrence is claimed and fired on time.
+/// occurrence is claimed and fired on time. A claim the pool lent no connection
+/// first (its one connection out, as sqlx's release ping holds it under load)
+/// is skipped saying it was never sent, and Postgres holds no row for it: each
+/// skip is read by its sentence, never by its place.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_claim_whose_answer_is_lost_costs_that_occurrence_alone() {
     let logs = LogCapture::install_global();
     let database = claims_database().await;
     let db = database.connection();
     let double = PostgresDouble::start(&database).await;
-    let scheduler = replica_pinged_never::<StalledModule>(&double, &database).await;
+    let pool = pool_pinged_never(&double, &database).await;
+    let scheduler = replica(
+        HeadlessApp::builder()
+            .provide(pool.clone())
+            .module::<StalledModule>(),
+    )
+    .await;
     nest_rs_testing::wait_until(WITHIN, || STALLED_RUNS.load(Ordering::SeqCst) >= 2).await;
     assert!(
         STALLED_RUNS.load(Ordering::SeqCst) >= 2,
         "the job fires through the double"
     );
 
-    double.set(Relay::Holding);
-    nest_rs_testing::wait_until(WITHIN, || !unanswered(&logs, "StalledTasks").is_empty()).await;
+    let mut out = None;
+    nest_rs_testing::wait_until(WITHIN, || {
+        out = pool.get_postgres_connection_pool().try_acquire();
+        out.is_some()
+    })
+    .await;
+    nest_rs_testing::wait_until(WITHIN, || {
+        !skipped_saying(&logs, "StalledTasks", NEVER_SENT).is_empty()
+    })
+    .await;
+
+    let holder: String = db
+        .query_one_raw(Statement::from_string(
+            DbBackend::Postgres,
+            "SELECT claimed_by FROM nestrs_schedule_claims LIMIT 1",
+        ))
+        .await
+        .expect("read who claims")
+        .expect("a claim the lock wrote")
+        .try_get("", "claimed_by")
+        .expect("who claims");
+    // Only a claim binds who claims: the answer held back is a claim's own.
+    double.hold_from(&holder);
+    drop(out);
+    nest_rs_testing::wait_until(WITHIN, || {
+        !skipped_saying(&logs, "StalledTasks", ANSWER_LOST).is_empty()
+    })
+    .await;
     double.set(Relay::Through);
     let runs_at_resume = STALLED_RUNS.load(Ordering::SeqCst);
     nest_rs_testing::wait_until(WITHIN, || {
@@ -766,31 +824,22 @@ async fn a_claim_whose_answer_is_lost_costs_that_occurrence_alone() {
     );
     scheduler.shutdown().await.expect("clean shutdown");
 
-    let skip = unanswered(&logs, "StalledTasks").remove(0);
+    let unsent = occurrence_of(&skipped_saying(&logs, "StalledTasks", NEVER_SENT).remove(0))
+        .expect("a claim never sent is skipped aloud");
     assert!(
-        skip.field("error").is_some_and(|error| error.contains(
-            "Postgres did not answer within 2000ms, the pool's connection and statement \
-             budgets: the statement may have run"
-        )),
-        "the skip says the answer was given up after the pool's two budgets: {skip:?}"
+        !ran(&db, "StalledTasks:sweep", unsent).await,
+        "Postgres ran nothing for a claim never sent"
     );
-    let lost = occurrence_of(&skip)
+    let lost = occurrence_of(&skipped_saying(&logs, "StalledTasks", ANSWER_LOST).remove(0))
         .expect("a claim whose answer was held past the budgets is skipped aloud");
-    let ran: bool = db
-        .query_one_raw(Statement::from_sql_and_values(
-            DbBackend::Postgres,
-            "SELECT EXISTS (SELECT 1 FROM nestrs_schedule_claims WHERE token = $1) AS ran",
-            [format!("{}:{lost}", job("StalledTasks:sweep")).into()],
-        ))
-        .await
-        .expect("read the claim")
-        .expect("one row")
-        .try_get("", "ran")
-        .expect("a boolean");
-    assert!(ran, "Postgres ran the claim whose answer was lost");
     assert!(
-        !fired(&logs, "StalledTasks").contains(&lost),
-        "and nobody fired that occurrence — at most once"
+        ran(&db, "StalledTasks:sweep", lost).await,
+        "Postgres ran the claim whose answer was lost"
+    );
+    let fired = fired(&logs, "StalledTasks");
+    assert!(
+        !fired.contains(&lost) && !fired.contains(&unsent),
+        "and nobody fired either occurrence: at most once"
     );
 }
 

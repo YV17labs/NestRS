@@ -57,6 +57,35 @@ pub(crate) enum Relay {
     Discarding,
 }
 
+/// The longest marker a double watches for; what it relayed last is kept up to
+/// it.
+const MARKER_MAX: usize = 256;
+
+/// What a test set the double to.
+struct Set {
+    relay: watch::Sender<Relay>,
+    /// The bytes whose passing starts a hold, until they pass.
+    held_from: std::sync::Mutex<Option<Vec<u8>>>,
+}
+
+impl Set {
+    /// Start holding once the marker watched for ends in the last `read` bytes
+    /// of `sent`, and watch no more: one that passed before the watch began is
+    /// an earlier statement's.
+    fn hold_if_met(&self, sent: &[u8], read: usize) {
+        let mut held_from = self.held_from.lock().expect("no holder panicked");
+        if held_from.as_ref().is_some_and(|marker| {
+            let from = sent.len().saturating_sub(read + marker.len() - 1);
+            sent[from..]
+                .windows(marker.len())
+                .any(|window| window == marker)
+        }) {
+            *held_from = None;
+            self.relay.send_replace(Relay::Holding);
+        }
+    }
+}
+
 /// A double between a replica's pool and the suite's Postgres, relaying what
 /// [`Relay`] says. It ends TLS on both sides — the test authority's
 /// certificate to the pool, the system's trust to Postgres — so what it cuts or
@@ -64,7 +93,7 @@ pub(crate) enum Relay {
 pub(crate) struct PostgresDouble {
     address: std::net::SocketAddr,
     authority: tempfile::NamedTempFile,
-    relay: watch::Sender<Relay>,
+    set: std::sync::Arc<Set>,
 }
 
 impl PostgresDouble {
@@ -77,24 +106,32 @@ impl PostgresDouble {
         let address = listener.local_addr().expect("its address");
         let server: PgConnectOptions = database.url().parse().expect("the suite's Postgres URL");
         let postgres = nest_rs_testing::Upstream::postgres(server.get_host(), server.get_port());
-        let relay = watch::channel(Relay::Through).0;
-        let watching = relay.subscribe();
+        let set = std::sync::Arc::new(Set {
+            relay: watch::channel(Relay::Through).0,
+            held_from: std::sync::Mutex::new(None),
+        });
+        let watching = set.relay.subscribe();
+        let shared = set.clone();
         tokio::spawn(async move {
             while let Ok((client, _)) = listener.accept().await {
-                let (acceptor, postgres, watching) =
-                    (acceptor.clone(), postgres.clone(), watching.clone());
+                let (acceptor, postgres, watching, set) = (
+                    acceptor.clone(),
+                    postgres.clone(),
+                    watching.clone(),
+                    shared.clone(),
+                );
                 tokio::spawn(async move {
                     let Some((client, server)) = postgres.bridge(client, &acceptor).await else {
                         return;
                     };
-                    relaying(client, server, watching).await;
+                    relaying(client, server, watching, set).await;
                 });
             }
         });
         Self {
             address,
             authority: root,
-            relay,
+            set,
         }
     }
 
@@ -109,12 +146,28 @@ impl PostgresDouble {
     }
 
     pub(crate) fn set(&self, relay: Relay) {
-        self.relay.send_replace(relay);
+        self.set.relay.send_replace(relay);
+    }
+
+    /// Relay on until the pool sends `marker`, then hold as [`Relay::Holding`]
+    /// from that message on: what is held back is the answer to the statement
+    /// carrying it, where `set(Relay::Holding)` holds whatever the pool had in
+    /// flight, its release ping as soon as a claim.
+    pub(crate) fn hold_from(&self, marker: &str) {
+        assert!(
+            (1..=MARKER_MAX).contains(&marker.len()),
+            "a marker of 1 to {MARKER_MAX} bytes"
+        );
+        *self.set.held_from.lock().expect("no holder panicked") = Some(marker.as_bytes().to_vec());
     }
 }
 
-async fn relaying<C, S>(client: C, server: S, relay: watch::Receiver<Relay>)
-where
+async fn relaying<C, S>(
+    client: C,
+    server: S,
+    relay: watch::Receiver<Relay>,
+    set: std::sync::Arc<Set>,
+) where
     C: AsyncRead + AsyncWrite + Unpin,
     S: AsyncRead + AsyncWrite + Unpin,
 {
@@ -122,7 +175,12 @@ where
     let (mut answered, mut asking) = tokio::io::split(server);
     let asks = async {
         let mut bytes = [0_u8; 8192];
+        let mut sent = Vec::new();
         while let Ok(read @ 1..) = asked.read(&mut bytes).await {
+            // Set before the bytes are forwarded, so the answer to them is the first one held.
+            sent.extend_from_slice(&bytes[..read]);
+            set.hold_if_met(&sent, read);
+            sent.drain(..sent.len().saturating_sub(MARKER_MAX));
             if asking.write_all(&bytes[..read]).await.is_err() || asking.flush().await.is_err() {
                 return;
             }

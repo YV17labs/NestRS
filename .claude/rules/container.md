@@ -279,8 +279,9 @@ arbitrates between variables or tiers.
   none (`ContainerError::SeedRefused`).
 - **Every load goes through `nest_rs_config::read`**, a hand-written one
   included: a discovery registry's, and `main`'s through a `ConfigSource` of its
-  own, which then seeds what it read. `from_env` called alone leaves the claim
-  registry and the retired-key refusal. Held by review.
+  own, which then seeds what it read, a named instance's as
+  `Instanced<Marker, C>`. `from_env` called alone leaves the claim registry and
+  the retired-key refusal. Held by review.
 - **A `#[config]`'s overlay is derived from its struct**, each key its
   field's name, each reader its type's (`ConfigField`), so no field is
   reachable from code alone (`.claude/decisions/config-overlay-derived.md`);

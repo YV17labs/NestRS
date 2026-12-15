@@ -234,6 +234,32 @@ before it is cloned. A config `main` does not load this way stays the boot's,
 read from the environment whatever the store holds. Here an `oauth__server`
 config would read its variables, and Vault would never be asked for it.
 
+### Seeding a named instance
+
+A [named instance](/configuration/#naming-an-instances-variables) reads its own
+namespace, and the container holds its config as
+[`Instanced<Marker, C>`](https://docs.rs/nest-rs-core/latest/nest_rs_core/struct.Instanced.html).
+Its reader takes that namespace, and its seed that type:
+
+```rust title="apps/api/src/main.rs"
+use nest_rs::core::{App, Instanced};
+use nest_rs::redis::RedisConfig;
+
+use api::{ApiModule, Cache};
+// …
+    let env = ConfigService::with_source("redis__cache", Arc::clone(&source));
+    let cache = read(&env, RedisConfig::default())?;
+
+    App::builder()
+        .module::<ApiModule>()
+        .provide(Instanced::<Cache, _>::from(cache))
+        // …
+```
+
+Seeded as a bare `RedisConfig`, the value would be the default instance's, and
+`cache` would still read `<PREFIX>_REDIS__CACHE__URL` from the environment.
+`Cache` is the marker of [a second Valkey](/redis/#a-second-valkey).
+
 ## Testing
 
 ### Reading a config through a source
@@ -282,6 +308,9 @@ prefix. Seeding and the other ways to test a config are on
 - **A config `main` never loads through the source** is loaded by the boot from
   the environment, and the source is never asked. Each config takes
   [a reader and a seed of its own](#sharing-a-source-between-configs).
+- **A named instance's config seeded as the bare config** becomes the default
+  instance's, and the named one still reads the environment.
+  [Seed it under its marker](#seeding-a-named-instance).
 - **A seeded config that breaks a bound or a rule** fails the boot with the
   `ConfigError` a read one would.
 - **An `EnvSource::get` called by hand** records nothing, so the boot reports that

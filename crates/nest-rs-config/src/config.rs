@@ -158,7 +158,9 @@ fn resolve_under<C: Config>(namespace: Cow<'static, str>, pinned: Option<C>) -> 
 /// (`App::builder().provide(cfg)`), for hermetic tests. A seed pins the value,
 /// never the checks: it passes every bound and `validate()` before anything
 /// reads it. It replaces the load a `for_root` queues too, so the base pinned
-/// there is never read.
+/// there is never read. A named instance's config is seeded as
+/// [`Instanced<Marker, C>`](nest_rs_core::Instanced), the type its module holds
+/// it under; a bare `C` seeds the default instance alone.
 pub trait Config: Namespaced + Validate + Clone + Default + Send + Sync + Sized + 'static {
     /// Field-by-field overlay of this namespace's environment over `base`: every
     /// field takes its `<PREFIX>_<NAMESPACE>__<KEY>` value when the variable is

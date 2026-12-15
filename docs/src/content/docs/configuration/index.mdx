@@ -1037,6 +1037,10 @@ A seed wins over the load the injection would queue, and still passes the
 config's bounds and its `validate()`. What this test takes from the files is the
 server its throwaway database is created on, and the key it signs with.
 
+A named instance's config is seeded
+[under its marker](/configuration/writing-a-source/#seeding-a-named-instance), as
+`Instanced<Cache, RedisConfig>`: seeded bare, it is the default instance's.
+
 ### Pinning what a suite boots
 
 A suite that composes a module of its own pins its config there, as an app does:

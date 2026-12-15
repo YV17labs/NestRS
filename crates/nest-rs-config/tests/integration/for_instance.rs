@@ -1,15 +1,17 @@
 //! Covers `src/for_instance.rs` — a module opened once per instance reads one
-//! namespace per instance, pins each instance's config apart, and cuts a pinned
-//! instance alone off the `.env` files.
+//! namespace per instance, pins each instance's config apart, cuts a pinned
+//! instance alone off the `.env` files, and takes a seed under its marker.
 
 use std::marker::PhantomData;
 use std::sync::Arc;
 
 use nest_rs_config::unclaimed::SHADOWED_CONFIG_VARIABLE;
-use nest_rs_config::{ConfigModule, ConfigSetup, ForInstance, config, var_name};
+use nest_rs_config::{
+    ConfigModule, ConfigService, ConfigSetup, ForInstance, MapSource, config, read, var_name,
+};
 use nest_rs_core::{
-    App, Collecting, ContainerBuilder, Instance, Instanced, Module, Registering, Unnamed, instance,
-    module,
+    App, AppBuilder, Collecting, ContainerBuilder, Instance, Instanced, Module, Registering,
+    Unnamed, instance, module,
 };
 use nest_rs_testing::LogCapture;
 
@@ -75,13 +77,23 @@ fn boot<M: Module + 'static>(vars: &[(String, &str)]) -> std::result::Result<App
 }
 
 /// [`boot`], beside a `.env` file holding `dotenv` when it holds anything.
+fn boot_beside<M: Module + 'static>(
+    dotenv: &str,
+    vars: &[(String, &str)],
+) -> std::result::Result<App, String> {
+    boot_with::<M>(dotenv, vars, |builder| builder)
+}
+
+/// [`boot`], beside a `.env` file holding `dotenv` when it holds anything, on
+/// the builder `seed` returns.
 #[expect(
     clippy::result_large_err,
     reason = "figment::Jail fixes the closure's error type"
 )]
-fn boot_beside<M: Module + 'static>(
+fn boot_with<M: Module + 'static>(
     dotenv: &str,
     vars: &[(String, &str)],
+    seed: impl FnOnce(AppBuilder) -> AppBuilder,
 ) -> std::result::Result<App, String> {
     let mut booted = None;
     figment::Jail::expect_with(|jail| {
@@ -94,7 +106,7 @@ fn boot_beside<M: Module + 'static>(
         let app = tokio::runtime::Builder::new_current_thread()
             .build()
             .expect("test runtime")
-            .block_on(async { App::builder().module::<M>().build().await })
+            .block_on(async { seed(App::builder().module::<M>()).build().await })
             .map_err(|error| format!("{error:#}"));
         booted = Some(app);
         Ok(())
@@ -109,6 +121,22 @@ fn both_in_dotenv() -> String {
         var_name("shelf__cache", "SLOTS"),
         var_name("shelf__archive", "SLOTS")
     )
+}
+
+/// What `main` loads for `cache` through a store of its own, as the docs' source
+/// page does.
+fn cache_from_a_store() -> ShelfConfig {
+    let store = MapSource::from_iter([(var_name("shelf__cache", "SLOTS"), "3")]);
+    let env = ConfigService::with_source("shelf__cache", Arc::new(store));
+    read(&env, ShelfConfig::default()).expect("reads the store")
+}
+
+/// The process setting both instances' slots.
+fn both_on_the_process() -> [(String, &'static str); 2] {
+    [
+        (var_name("shelf", "SLOTS"), "5"),
+        (var_name("shelf__cache", "SLOTS"), "7"),
+    ]
 }
 
 fn slots<T: std::borrow::Borrow<ShelfConfig>>(held: Option<Arc<T>>) -> Option<u16> {
@@ -227,6 +255,36 @@ fn the_process_fills_the_field_a_pinned_instance_left_at_its_default() {
         slots(container.get::<Instanced<Archive, ShelfConfig>>()),
         Some(9)
     );
+    assert_eq!(
+        slots(container.get::<Instanced<Cache, ShelfConfig>>()),
+        Some(7)
+    );
+}
+
+#[test]
+fn a_seed_under_its_marker_is_the_named_instance_s_config() {
+    let app = boot_with::<BothRead>("", &both_on_the_process(), |builder| {
+        builder.provide(Instanced::<Cache, _>::from(cache_from_a_store()))
+    })
+    .expect("both instances boot");
+    let container = app.container();
+    assert_eq!(
+        slots(container.get::<Instanced<Cache, ShelfConfig>>()),
+        Some(3)
+    );
+    assert_eq!(slots(container.get::<ShelfConfig>()), Some(5));
+}
+
+/// Seeded bare, what `main` read for `cache` lands on the default instance,
+/// and `cache` reads its variables as if nothing were seeded.
+#[test]
+fn a_bare_seed_is_the_default_instance_s_and_the_named_one_reads_its_variables() {
+    let app = boot_with::<BothRead>("", &both_on_the_process(), |builder| {
+        builder.provide(cache_from_a_store())
+    })
+    .expect("both instances boot");
+    let container = app.container();
+    assert_eq!(slots(container.get::<ShelfConfig>()), Some(3));
     assert_eq!(
         slots(container.get::<Instanced<Cache, ShelfConfig>>()),
         Some(7)

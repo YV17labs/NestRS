@@ -96,7 +96,7 @@ deep on each.
   gateway every service uses; runs every query against the ambient
   executor and folds the ambient ability's `condition_for` into reads
   and by-id writes.
-- **[CrudService](/database/crud/)** — the entity's API choke point
+- **[CrudService](/seaorm/#generating-crud)** — the entity's API choke point
   (`list`/`page`/`access`/`create`/`update`/`delete`); controllers,
   resolvers, and gateways delegate, never touch `Repo` directly.
 - **[Executor](/database/repo-and-executor/)** — the data layer's trait
@@ -117,7 +117,7 @@ deep on each.
 - **[`scope_for`](/security/authorization/row-level-filtering/)**
   — the explicit-condition counterpart to a bound subject; hands a hand-built
   query a SeaORM `Condition` derived from the ambient ability.
-- **[`#[expose]`](/database/entities/)** — the opt-in read-side
+- **[`#[expose]`](/seaorm/#declaring-an-entity)** — the opt-in read-side
   exposure attribute on an entity column or relation: a column crosses
   HTTP/GraphQL/WS only with `#[expose]`, silence = hidden — fail-secure
   on schema evolution. The struct-level form emits the wire DTO;

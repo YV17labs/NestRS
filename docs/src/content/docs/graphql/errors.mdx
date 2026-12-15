@@ -138,7 +138,7 @@ violation becomes `Conflict`, a write the caller's grants do not cover
 by its SQLSTATE, never by the server's message. A `#[crud]` operation answers the same classes, a create
 or an update a unique key refuses naming the input's fields that key holds
 under `extensions.errors`
-([When the database refuses](/database/errors/#when-the-database-refuses)), and a
+([When the database refuses](/seaorm/#when-the-database-refuses)), and a
 mutation field answering one rolls back its own writes — the whole operation's,
 when its `null` reaches `data`
 ([GraphQL: one unit per operation](/database/transactions/#graphql-one-unit-per-operation)).

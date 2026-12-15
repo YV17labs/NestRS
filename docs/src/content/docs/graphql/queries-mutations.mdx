@@ -48,7 +48,7 @@ The posture is **always** one of these visible attributes — a parameter
 type is never a posture. A bound mutation acts on a row named by id: it
 still carries `#[authorize(Action, Subject)]`, then loads the
 `Authorized<A, E>` subject in its body. See
-[Database / Bound mutations](/database/bound-mutations/).
+[Acting on one row by id](/seaorm/#acting-on-one-row-by-id).
 
 The toy examples on this page are `#[public]`; the service-backed ones on
 [Services and context](/graphql/services-and-context/) carry `#[authorize]`.

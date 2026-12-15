@@ -1,3 +1,3 @@
 {
-  "/graphql/dataloader/": "/database/dataloaders/"
+  "/graphql/dataloader/": "/seaorm/"
 }

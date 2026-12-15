@@ -183,7 +183,7 @@ does not reach the feature, an inline module in the moved file — refuses the
 run before anything is written, naming its file and line.
 
 The entity it writes names **no service**. `#[expose(service = …)]` points at the
-one [`CrudService`](/database/crud/) whose `Entity` is this entity, `g entity`
+one [`CrudService`](/seaorm/#generating-crud) whose `Entity` is this entity, `g entity`
 writes no service, and a plain `g feature` port's service is not one — so the
 link is yours to add, and the printed next steps spell the line. Reach for
 `g resource` instead when you want the entity, the service and the guarded

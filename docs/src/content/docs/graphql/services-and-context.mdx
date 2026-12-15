@@ -69,7 +69,7 @@ at the `/graphql` request, through the
 so binding it on a resolver is a compile error rather than a check that
 passes every operation. The feature's `UsersGraphqlModule`
 imports `AuthzGraphqlModule`, which provides `AuthzGuard` (omit it and
-boot fails naming the missing guard). See [Database / CRUD](/database/crud/)
+boot fails naming the missing guard). See [Generating CRUD](/seaorm/#generating-crud)
 for the service contract and [Security](/security/) for the guard wiring.
 
 ## Reading the request context
@@ -86,7 +86,7 @@ schema argument:
   [Provider scopes](/fundamentals/provider-scopes/).
 - **A batch loader** is `&DataLoader<L>`, and the boot refuses a field whose
   loader's owner the app does not import — see
-  [Dataloaders](/database/dataloaders/#reading-a-loader).
+  [Reading a loader](/seaorm/#reading-a-loader).
 
 The caller's `Ability` is none of them: the field's unit carries it, the one its
 class gate checked, and every read and wire row under it see that one.
@@ -151,4 +151,4 @@ refused `UNAUTHENTICATED`, filed as the denial of the guard that attaches the cl
   its arguments and its return.
 - [Endpoint guards](/security/authorization/endpoint-guards/) — what the
   `/graphql` request authenticates before any field runs.
-- [Dataloaders](/database/dataloaders/) — the batch loader a field reads.
+- [Reading a loader](/seaorm/#reading-a-loader) — the batch loader a field reads.

@@ -106,7 +106,7 @@ whose catch-all replaced it.
 |---|---|---|---|
 | `#[input]` | struct | Shorthand for a DTO an edge decodes: `Serialize` + `Deserialize` + `Validate` + `JsonSchema` + `deny_unknown_fields` | [Extractors](/http/extractors/) |
 | `#[output]` | struct, enum | Shorthand for a DTO an edge only sends: `Serialize` + `JsonSchema` | [Controllers](/http/controllers/) |
-| `#[wire_enum]` | enum | Carries the wire derives for an enum both decoded and sent, a column's or a claims role, and under `graphql` its `Enum` | [Entities](/database/entities/#enum-columns) |
+| `#[wire_enum]` | enum | Carries the wire derives for an enum both decoded and sent, a column's or a claims role, and under `graphql` its `Enum` | [Enum columns](/seaorm/#enum-columns) |
 
 One decorator per shape, one definition — an HTTP body, a GraphQL input, a queue
 payload, a WS message and a tool's arguments all take them, from one path:
@@ -123,7 +123,7 @@ payload, a WS message and a tool's arguments all take them, from one path:
 | `#[subscription]` | method | Root subscription over graphql-ws; same posture, gated at subscribe, each item judged for its subscriber | [Subscriptions](/graphql/subscriptions/) |
 | `#[entity]` | method | Federation entity resolver — the router resolves it by reference through `_entities`; same mandatory posture, and its arguments are the `@key` | [Federation](/graphql/federation/) |
 | `#[field_resolver]` | method | Custom field resolver on a wire type; takes no posture attribute | [Field resolvers](/graphql/field-resolvers/) |
-| `#[dataloader]` | impl block on service | Batches a method into a request-scoped DataLoader | [Dataloader](/database/dataloaders/) |
+| `#[dataloader]` | impl block on service | Batches a method into a request-scoped DataLoader | [Writing a custom loader](/seaorm/#writing-a-custom-loader) |
 
 ## WebSockets
 
@@ -196,7 +196,7 @@ payload, a WS message and a tool's arguments all take them, from one path:
 | Decorator | Goes on | Summary | Read more |
 |---|---|---|---|
 | `#[expose]` | struct + field | Exposes a SeaORM entity to GraphQL and OpenAPI from one declaration | [Database](/database/) |
-| `#[crud]` | impl block | Generates standard CRUD operations on a controller or resolver | [CRUD](/database/crud/) |
+| `#[crud]` | impl block | Generates standard CRUD operations on a controller or resolver | [Generating CRUD](/seaorm/#generating-crud) |
 
 ## OpenAPI
 

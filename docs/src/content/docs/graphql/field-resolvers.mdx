@@ -97,7 +97,8 @@ impl UsersResolver {
 
 If `avatar_for` does one DB call per parent, you have an N+1 — move
 the lookup behind a `#[dataloader]` and read it through a
-`&DataLoader<L>` parameter. See [Dataloaders](/database/dataloaders/).
+`&DataLoader<L>` parameter. See
+[Writing a custom loader](/seaorm/#writing-a-custom-loader).
 
 A `Scoped<T>` parameter reaches a request-scoped provider here as on a root
 field, and an `Ambient<T>` parameter what the request's guards attached, or its own
@@ -259,7 +260,7 @@ type User {
 - [Relations](/graphql/relations/) — auto-resolved fields for
   belongs-to / has-many; this is where the `ComplexObject` rule
   matters most.
-- [Dataloaders](/database/dataloaders/) — batch the per-parent DB
+- [Writing a custom loader](/seaorm/#writing-a-custom-loader) — batch the per-parent DB
   call a `#[field_resolver]` would otherwise do N times.
 - [Errors](/graphql/errors/) — how a `Result<T, ServiceError>` lands
   on the wire.

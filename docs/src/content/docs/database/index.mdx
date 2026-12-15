@@ -82,7 +82,7 @@ the macro emits the PK loader on it.
 
 Relations declared with `#[sea_orm(belongs_to, …)]` or `#[sea_orm(has_many)]`
 auto-resolve through dataloaders when the relation field carries `#[expose]`
-(and the entity has the `graphql` flag) — see [Dataloaders](/database/dataloaders/).
+(and the entity has the `graphql` flag) — see [Relations](/seaorm/#relations).
 
 ## HTTP-only resources
 
@@ -165,7 +165,7 @@ none of them; a write op wired without its trait is a build break, never a
 silent no-op. Every method routes through `Repo` and is filtered by the
 caller's [`Ability`](/security/); a create fills what the caller's `Create`
 grant pins, the tenant first, then checks the fresh row against it
-([Entity inputs](/database/inputs/#the-tenant-comes-from-the-grant)). Custom queries (here: `find_by_title`) sit
+([Filling the tenant from the grant](/seaorm/#filling-the-tenant-from-the-grant)). Custom queries (here: `find_by_title`) sit
 beside the inherited ones and stay ability-scoped by going through
 `Repo::<Posts>::scoped(Action::Read)` — an unscoped raw query is the
 documented exception, covered on [Repo and executor](/database/repo-and-executor/).
@@ -217,7 +217,7 @@ variable is named for the crate that parses it, exactly as the type is: from
 the variable.
 
 How the pool proves itself at boot, verifies TLS and closes with the app is
-on [Database connection](/database/connection/).
+on [The connection](/seaorm/#the-connection).
 
 ## What the data layer hands you for free
 
@@ -238,43 +238,43 @@ slice inherits, without writing any of them:
 
 ### Basics
 
-- [Entities](/database/entities/) — `#[expose]` on a SeaORM model, and the
+- [Declaring an entity](/seaorm/#declaring-an-entity) — `#[expose]` on a SeaORM model, and the
   DTO, inputs, schema and loaders it emits.
-- [Entity inputs](/database/inputs/) — the create and update bodies, their
+- [Taking input](/seaorm/#taking-input) — the create and update bodies, their
   validation, and what the server fills.
-- [Entity checklist](/database/entity-checklist/) — every decision one
+- [What fails if you get it wrong](/seaorm/#what-fails-if-you-get-it-wrong) — every decision one
   entity asks of you, one line each.
 - [Repo and executor](/database/repo-and-executor/) — the ambient executor,
   the unit of work every edge runs through, the contextless-path escape hatch.
 - [Migrate and seed the database](/database/migrations/) — write a migration,
   register it, run it with `nestrs run db`, then load demo data.
-- [CRUD](/database/crud/) — `#[crud(...)]` on a controller or a resolver.
-- [Pagination](/database/pagination/) — the keyset `Page<M>` cursor, REST
+- [Generating CRUD](/seaorm/#generating-crud) — `#[crud(...)]` on a controller or a resolver.
+- [Paginating](/seaorm/#paginating) — the keyset `Page<M>` cursor, REST
   and GraphQL.
 
 ### All options
 
-- [Lifecycle columns](/database/lifecycle/) — `timestamps`, `soft_delete`, and
+- [Soft-deleting rows](/seaorm/#soft-deleting-rows) — `timestamps`, `soft_delete`, and
   the four columns recommended on every entity.
-- [Relations and computed fields](/database/relations/) — exposed relations
+- [Relations](/seaorm/#relations) — exposed relations
   resolved by dataloaders, and values a resolver computes.
-- [Raw SQL in a filter](/database/raw-sql/) — what `Repo` refuses of a raw
+- [Writing raw SQL in a filter](/seaorm/#writing-raw-sql-in-a-filter) — what `Repo` refuses of a raw
   condition, and what clippy names.
-- [Bound mutations](/database/bound-mutations/) — a hand-written operation on
+- [Acting on one row by id](/seaorm/#acting-on-one-row-by-id) — a hand-written operation on
   one row the caller names by id.
-- [Database errors](/database/errors/) — what a refused statement answers, and
+- [When the database refuses](/seaorm/#when-the-database-refuses) — what a refused statement answers, and
   the `RepoError` a service matches.
-- [Dataloaders](/database/dataloaders/) — `#[dataloader]` batches, and the
+- [Relations](/seaorm/#relations) — `#[dataloader]` batches, and the
   PK and FK loaders `#[expose]` emits.
 - [Transactions](/database/transactions/) — auto-commit, what waits for the
   commit, atomic blocks.
 - [Job transactions](/database/job-transactions/) — one transaction per queue
   attempt or tick, and the opt-out.
-- [Serialization conflicts](/database/conflicts/) — conflict observation and
+- [Retrying a serialization conflict](/seaorm/#retrying-a-serialization-conflict) — conflict observation and
   the `retry_on_conflict` primitive.
-- [Database health](/database/health/) — the pool's indicator and the
+- [Gating readiness on the pool](/seaorm/#gating-readiness-on-the-pool) — the pool's indicator and the
   readiness probe.
-- [Database connection](/database/connection/) — the pool proved at boot,
+- [The connection](/seaorm/#the-connection) — the pool proved at boot,
   its TLS, and its close.
 - [Writing a database driver](/database/writing-a-driver/) — plugging a
   non-SeaORM store into the same seams, and the module an app imports for it.

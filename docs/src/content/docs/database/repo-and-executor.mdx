@@ -113,7 +113,7 @@ error naming the bindings that install one — a service called with no ambient
 executor is a wiring bug, not a silent miss.
 
 A condition written as raw SQL is held where it lands:
-[Raw SQL in a filter](/database/raw-sql/).
+[Writing raw SQL in a filter](/seaorm/#writing-raw-sql-in-a-filter).
 
 ## Under the hood: the ambient executor
 
@@ -210,7 +210,7 @@ or rolls back on the unit's outcome:
 
 A failed mutation never half-persists. See
 [Transactions](/database/transactions/) for where each boundary sits, and
-[Serialization conflicts](/database/conflicts/) for the conflict-retry knobs.
+[Retrying a serialization conflict](/seaorm/#retrying-a-serialization-conflict) for the conflict-retry knobs.
 
 <Aside type="caution">
 **Fail-closed on escape.** If a handler `tokio::spawn`s a task that captures
@@ -236,7 +236,7 @@ through its service like any handler. A truly contextless path has none: a
 one-shot command run between `init()` and `close()`
 ([running without serving](/fundamentals/app-state/#running-without-serving)),
 which calls a provider outside every unit. That and the programmatic transaction
-[`retry_on_conflict`](/database/conflicts/#the-working-retry-primitive) re-opens are the
+[`retry_on_conflict`](/seaorm/#retrying-a-serialization-conflict) re-opens are the
 documented `Repo` bypasses: inject an `Arc<DatabaseConnection>` and call SeaORM directly —
 unscoped, with no ability filter and no transaction. If you find yourself
 reaching for it in a request handler or a hook, something else is wrong.
@@ -245,7 +245,7 @@ reaching for it in a request handler or a hook, something else is wrong.
 
 - [Transactions](/database/transactions/) — auto-commit, what waits for the
   commit, atomic blocks.
-- [Serialization conflicts](/database/conflicts/) — conflict observation, the
+- [Retrying a serialization conflict](/seaorm/#retrying-a-serialization-conflict) — conflict observation, the
   retry primitive.
 - [Row-level filtering](/security/authorization/row-level-filtering/) —
   the ability condition `Repo::scoped` joins in.

@@ -237,7 +237,7 @@ which of a handler's dependencies refused:
 ``the circuit breaker of the instance `upstream` is open: 503 UNAVAILABLE``.
 The default instance's sentence names none, and no reply names one: a refusal
 answers its `503` whichever policy made it. `ResilienceError<E>` is `Clone`
-where `E` is, so a [`#[dataloader]`](/database/dataloaders/#writing-a-custom-loader)
+where `E` is, so a [`#[dataloader]`](/seaorm/#writing-a-custom-loader)
 method takes `#[resilient]` too.
 
 A call made with reqwest answers [`nest_rs::reqwest::ReqwestError`](/fundamentals/calling-another-service/#the-error-of-a-call),

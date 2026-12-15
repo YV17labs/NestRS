@@ -48,7 +48,7 @@ its `__private`, the in-unit swap the driver's carry path calls.
 - **The ability's condition applied when the select runs, not when it is
   built.** `build()` would then render SQL the database never receives.
 - **`paginate` on the select.** The framework's one pagination is the keyset
-  `Repo::page` (`/database/pagination/`); an offset page is `limit`,
+  `Repo::page` (`/seaorm/#paginating`); an offset page is `limit`,
   `offset` and `count` on the same select, and sea-orm's `Paginator` borrows a
   connection the select no longer hands out.
 - **Projections and joined fetches (`into_tuple`, `find_also_related`) on the

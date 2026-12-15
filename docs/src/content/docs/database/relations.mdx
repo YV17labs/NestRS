@@ -38,9 +38,9 @@ Drop `#[expose]` on a single relation to opt that one field out, and add
 `#[expose(via = "author_id")]` when the child reaches this parent through
 more than one foreign key.
 
-See [GraphQL relations](/graphql/relations/) and
+See [GraphQL relations](/graphql/#exposing-a-relation) and
 [Dataloaders](/database/dataloaders/) for the full mechanics, and
-[Field complexity](/graphql/field-complexity/) for the per-relation complexity
+[Field complexity](/graphql/#scoring-a-relation-by-its-page) for the per-relation complexity
 cost the macro attaches.
 
 ## Virtual and computed fields
@@ -81,4 +81,4 @@ the same entity — pick one source of `ComplexObject` fields per entity.
   a relation needs.
 - [Dataloaders](/database/dataloaders/) — the loaders a relation resolves
   through.
-- [GraphQL relations](/graphql/relations/) — the fields a client selects.
+- [GraphQL relations](/graphql/#exposing-a-relation) — the fields a client selects.

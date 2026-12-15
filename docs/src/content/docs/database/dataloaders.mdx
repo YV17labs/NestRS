@@ -185,7 +185,7 @@ a withheld one reading `None`, as a root field's rows do. A scalar a body derive
 The parameter is the whole wiring, and it declares the need. A loader is seeded
 only for an owner the app reaches, so the schema build reads the parameter and
 refuses a served field whose loader's owner the app does not import, as it does
-for an [exposed relation](/graphql/relations/), naming the line to add:
+for an [exposed relation](/graphql/#exposing-a-relation), naming the line to add:
 
 ```text frame="terminal"
 a served field reads a loader this app does not reach, so every query selecting it would fail: `Author.namesakes` (declared on `features::authors::Author`) reads a loader of `features::posts::PostsService`: import `PostsModule` into the module serving `Author`
@@ -236,7 +236,7 @@ request did not carry, its answer and its loader parameters read through
 loaders of the field's own, whose batches judge their rows under that ability —
 no other root field's keys join them. A subscription's opening reads the
 request's, since its operation holds no other root field: a second is refused
-before either opens ([Subscriptions](/graphql/subscriptions/#limits)). Its executor is the **pool**, never the
+before either opens ([Subscriptions](/graphql/#what-fails-if-you-get-it-wrong)). Its executor is the **pool**, never the
 request transaction — a batch runs beside the request, and a write inside a
 loader would race the commit. So a relation resolved in a mutation's own
 response reads the rows as they stood before the mutation's transaction: a

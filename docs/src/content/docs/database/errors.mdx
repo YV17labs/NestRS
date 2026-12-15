@@ -37,7 +37,7 @@ own — `ServiceError::invalid("an amount is never negative")`, a `422`.
 A create or an update a unique key refuses also names what the client can
 fix: the input's fields that key holds, under `errors` on HTTP and
 `extensions.errors` on GraphQL, each as that edge's client spells them
-([GraphQL names a field as its schema does](/graphql/error-codes/#field-errors-use-the-schemas-names)), in the
+([GraphQL names a field as its schema does](/graphql/#reading-the-field-errors)), in the
 shape a validation failure's fields take, and never the value, the index or the
 table:
 
@@ -103,5 +103,5 @@ prints it: a log line, a `{:?}`, an `anyhow` report, a `main` returning it.
 - [CRUD](/database/crud/) — the generated operations these answers come from.
 - [Transactions](/database/transactions/) — what a refused statement does to
   the unit of work around it.
-- [GraphQL errors](/graphql/errors/) — how a refused field reads in a GraphQL
+- [GraphQL errors](/graphql/#answering-errors) — how a refused field reads in a GraphQL
   response.

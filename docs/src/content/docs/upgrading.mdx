@@ -1929,7 +1929,7 @@ lists what the boot, a log or the wire shows when one is missed.
   `EndpointGuards<GraphqlView, _>` lists declares `GuardPhase::Authentication` or
   `Authorization` and reads the request in `check`, which now runs there. Move the decision
   to `check_http`, and write `Ok(())` in `check`
-  ([Federation](/graphql/federation/#what-guards-the-two-fields-a-router-calls)).
+  ([Federation](/graphql/#guarding-the-fields-a-router-calls)).
 - **A `#[public]` read answering nothing**, `200 []` on HTTP and an empty value in band,
   with `no ambient Ability outside a worker job — denying all rows` at `warn` on
   `nest_rs::orm`: the unit names no read. Write `#[public(Read, Entity)]`:

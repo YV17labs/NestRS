@@ -103,7 +103,7 @@ Real env always wins over the `.env` cascade, and a pinned struct over every
 See [Compression](/http/compression/) for what the flag negotiates and when to leave it off.
 
 **A long-lived connection's ceiling is set per edge.** An `#[sse]` stream, a
-[WebSocket](/websockets/) and a [GraphQL subscription](/graphql/subscriptions/)
+[WebSocket](/websockets/) and a [GraphQL subscription](/graphql/#bounding-a-socket)
 socket each authenticate once and keep those privileges until they end, and
 each edge runs its own loop, so each reads its own variable —
 `<PREFIX>_HTTP__SSE_MAX_CONNECTION_SECS`, `<PREFIX>_WS__MAX_CONNECTION_SECS`,

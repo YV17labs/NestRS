@@ -990,6 +990,29 @@ mod tests {
         assert_eq!(observed.timeouts(), before, "{refused}");
     }
 
+    /// A runtime stalled past both deadlines, the lock's and the pool's own, reads
+    /// the pool's answer first: the pool waited its whole budget, so the refusal is
+    /// its timeout, said and counted as a claim's, on a lock built as `new` builds
+    /// it.
+    #[tokio::test(start_paused = true)]
+    async fn a_question_polled_past_both_its_deadlines_is_refused_as_the_pools_timeout() {
+        let db = pool(PAST_ANY_STALL, None).await;
+        let observed = crate::pool::SeaOrmPool::observed(&db).expect("a Postgres pool");
+        let before = observed.timeouts();
+        let lock = SeaOrmOccurrenceLock::new(db);
+        let asking = asked_and_given_a_slot_after(&lock, Duration::from_millis(600)).await;
+        tokio::time::advance(PAST_ANY_STALL * 2).await;
+        let refused = asking
+            .await
+            .expect("the question does not unwind")
+            .expect_err("nothing listens for the pool to connect to");
+        assert_eq!(
+            refused.to_string(),
+            no_connection(PAST_ANY_STALL).to_string()
+        );
+        assert_eq!(observed.timeouts(), before + 1, "{refused}");
+    }
+
     /// The cap is the overrun questions' alone: with every slot taken, a claim
     /// still reaches the pool, and is refused as a pool lending no connection
     /// refuses, never for a slot.

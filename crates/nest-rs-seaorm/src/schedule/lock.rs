@@ -966,18 +966,16 @@ mod tests {
 
     /// A slot's wait of a whole millisecond is counted: the connection gets what it
     /// left of the budget, the refusal says both waits, and the pool's acquire
-    /// timeouts leave it out.
+    /// timeouts leave it out. On a lock built as `new` builds it, its deadline is one
+    /// timer tick ahead of the pool's own, the closest the two ever are, and it is
+    /// the one that ends the wait.
     #[tokio::test(start_paused = true)]
     async fn a_question_given_its_slot_after_a_whole_millisecond_says_both_waits_and_is_no_pool_timeout()
      {
-        let send_within = Duration::from_secs(1);
         let db = pool(PAST_ANY_STALL, None).await;
         let observed = crate::pool::SeaOrmPool::observed(&db).expect("a Postgres pool");
         let before = observed.timeouts();
-        let lock = SeaOrmOccurrenceLock {
-            send_within,
-            ..SeaOrmOccurrenceLock::new(db)
-        };
+        let lock = SeaOrmOccurrenceLock::new(db);
         let asking = asked_and_given_a_slot_after(&lock, SHORTEST_SLOT_WAIT).await;
         let refused = asking
             .await
@@ -985,7 +983,7 @@ mod tests {
             .expect_err("nothing listens for the pool to connect to");
         assert_eq!(
             refused.to_string(),
-            slot_late(send_within, SHORTEST_SLOT_WAIT).to_string()
+            slot_late(PAST_ANY_STALL, SHORTEST_SLOT_WAIT).to_string()
         );
         assert_eq!(observed.timeouts(), before, "{refused}");
     }

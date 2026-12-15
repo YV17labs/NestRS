@@ -220,7 +220,7 @@ app.close().await;
 composition as `App::run` does, so what your module discovers is gated in the
 test as in production. A test against live services shares them with every
 other suite: it takes a database, a Redis database and a bucket of its own as
-[end-to-end tests](/testing/e2e/) do, and what it files where nothing drains,
+[end-to-end tests](/testing/#booting-on-a-throwaway-database) do, and what it files where nothing drains,
 it names uniquely and deletes.
 
 Your providers live only where your module is imported. `nestrs-hooks-probe`,

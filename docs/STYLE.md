@@ -31,8 +31,12 @@ Structural section headings use **only** these names, in this order where presen
 `Install` → `Wire it in` → `Run it` → *(the page's own sections)* → `Testing` →
 `Configuration` → `Limits` → `What fails if you get it wrong` → `Going further`
 
-`Testing` closes the own sections of every capability and driver page. Structural blocks use
-only the controlled names; the page's own headings are free, within two shapes:
+`Testing` closes the own sections of every capability and driver page: it shows a test of that
+capability, and links `/testing/` for what the test boots and drives, where every
+`nest_rs::testing` item is documented once. `/testing/`, the harness's own page, closes its own
+sections on `Testing a capability` instead, the index of every page's `Testing`: a page gaining
+the section gains its row there. Structural blocks use only the controlled names; the page's own
+headings are free, within two shapes:
 
 - **An H2 names a family of tasks** — `Pushing jobs`, `Retries and failure`.
 - **An H3 names one task**, verb first in `-ing` — `Holding a job back` — or a noun only where the

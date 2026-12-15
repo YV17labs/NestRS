@@ -133,7 +133,7 @@ None of the three is yours to name: the unit of work installs the handle,
 `Repo` reads it, and nothing public hands one out or takes one in.
 A test runs a service in a unit of the app's own binding instead —
 `app.unit(ability, || svc.list())` as a request granted `ability`,
-`app.system_unit(|| svc.purge())` as a job ([E2E tests](/testing/e2e/#a-service-in-a-unit)).
+`app.system_unit(|| svc.purge())` as a job ([Testing](/testing/#running-a-service-in-a-unit)).
 
 Three scopes coexist:
 

@@ -1222,7 +1222,7 @@ Error: invalid value for NESTRS_POSTS__PAGE_SIZE: does not parse as u32
 | A malformed prefix | `must start with an uppercase ASCII letter, e.g. ACME` |
 | Two `#[config]` declaring one namespace | `ConfigError::SharedNamespace`, naming both types |
 | Two `for_root` of one config | `ContestedDeclarationError`, naming both imports |
-| An address left in a `.env` file under a pin of its module | `invalid value for <VAR>: must be set, inline or through <VAR>_FILE`, and that ``a config pinned in code reads it from the deployment, not `.env` `` |
+| A variable left in a `.env` file under a pin of its config | a `warn` naming it as [shadowed](#variables-nothing-reads), with the import that pinned it; the value is never read, so a required one the pin leaves empty is then refused as unset by the module that needs it |
 | A retired key whose loss would weaken a policy | `<VAR> is read by nothing since 7.0 — set <NEW>: <why>` |
 | A `ClientTls` under a field not named `tls` | `ConfigError::MisnamedField`, naming the field to use |
 | `Arc<Environment>` injected in an app loading no config | the unmet dependency, and `` `Environment` is registered by the first config the boot loads `` |

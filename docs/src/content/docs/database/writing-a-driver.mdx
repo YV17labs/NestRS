@@ -2,20 +2,31 @@
 title: Writing a database driver
 description: "Bind the database port to a store of your own: the executor and unit of work a driver implements, and what each edge asks of it, on SeaORM's code."
 sidebar:
-  order: 12
+  order: 3
 ---
 
-The [`nest-rs-database`](https://github.com/YV17labs/NestRS/tree/HEAD/crates/nest-rs-database)
-crate is a port: one `UnitOfWork` every edge runs its units of work through —
-an HTTP request, a WebSocket message, an MCP operation, a queue attempt, a
-scheduled tick, a lifecycle hook — and an object-safe `Executor`, the handle
-each unit's body reads from the ambient context. It names no store and no
-query API, so the same contract fits a SQL pool, a document store, a
-key-value session. This page and
-[Binding a database driver](/database/binding-a-driver/) walk
+[`nest-rs-database`](https://docs.rs/nest-rs-database/latest/nest_rs_database/)
+is a port naming no store: one `UnitOfWork` every edge runs its units through,
+and an object-safe `Executor`, the handle each unit's body reads from the
+ambient context. Every excerpt below comes from
 [`nest-rs-seaorm`](https://github.com/YV17labs/NestRS/tree/HEAD/crates/nest-rs-seaorm),
-the reference driver, in the order every driver page follows: each excerpt is
-its code, compiled and tested in its suite.
+the reference driver, or the port itself; yours starts here:
+
+```rust title="crates/nestrs-<storage>/src/database/unit.rs"
+impl UnitOfWork for StorageUnitOfWork {
+    fn open(&self, spec: &UnitSpec) -> Result<Box<dyn OpenUnit>, Unhonoured> { todo!() }
+    fn settle_net(&self) -> Duration { todo!() }
+}
+
+impl OpenUnit for StorageOpenUnit {
+    fn executor(&self) -> Arc<dyn Executor> { todo!() }
+    fn settle(self: Box<Self>, ok: bool) -> Pin<Box<dyn Future<Output = Settlement> + Send>> { todo!() }
+}
+```
+
+The port opens a unit, installs its executor around the body, and settles it on
+the edge's verdict. The contract fits a SQL pool, a document store or a
+key-value session alike, and you write nothing per edge.
 
 ## Install
 
@@ -24,32 +35,17 @@ cargo add nest-rs --no-default-features --features database,config
 cargo add nest-rs --dev --no-default-features --features database,config,http,testing
 ```
 
-A driver implements the port rather than consuming it, so it takes `database`
-without `seaorm` — the first-party integration is what you are replacing. It
-needs no edge feature: every edge, HTTP included, opens its units through the
-binding on its own — its tests take `http` to drive one. Your crate is
-`nestrs-<technology>`, depending on the umbrella alone beside what your store
-needs; the [naming rule](/semver/#naming-a-package) roots every name it owns
-at that crate, its span target included. The app picks a driver by importing
-its binding instead of `SeaOrmDatabaseModule`.
+`database` without `seaorm`: the first-party integration is what you replace.
+Your tests alone take an edge, `http`. Your crate is `nestrs-<technology>`,
+depending on the umbrella beside what your store needs, and the
+[naming rule](/semver/#naming-a-package) roots every name it owns there.
 
 ## The contract
 
 ### The executor
 
-The executor is what a unit's body reads: an enum of your store's handles, so
-one query helper returns one type whichever mode the unit is in. SeaORM's,
-`SeaOrmExecutor` in `crates/nest-rs-seaorm/src/executor.rs`, has a variant for
-the pool, a transaction opened on the unit's first statement, and an atomic
-block's savepoint. It is no part of that crate's API: an app has nothing to do
-with it, so nothing about it freezes with a release.
-
-What the port asks of a handle is what it holds: the pool, or a transaction.
-It reads every other decision off that answer — whether `after_commit` waits,
-the block `atomic` opens, the savepoint a resilience policy runs an attempt in,
-where a pushed job is kept — and each answer is a trait whose methods have no
-default, so a handle that leaves one out does not compile. SeaORM installs one
-crate-private type per answer:
+The port asks a handle one thing, what it holds: the pool, or a transaction.
+SeaORM installs one crate-private type per answer:
 
 ```rust title="from nest-rs-seaorm's executor"
 impl nest_rs_database::Executor for InstalledPool {
@@ -66,14 +62,16 @@ impl nest_rs_database::Executor for InstalledTransaction {
 }
 ```
 
-What it holds is private to your crate. `current_executor` is public, and
-`Holds::downcast_ref` hands out what a handle holds as any type its caller can
-name: a public type there is a connection a service could run a query on that
-your row filter never saw. A wrapper — SeaORM's atomic block — answers what it
-wraps, so your query API reaches through it; and SeaORM's `Repo` hands out no
-connection, so every statement that reaches the database is one `Repo` built,
-and its select hands out no statement to rewrite. A transaction keeps the work
-an emitted event holds for the commit:
+The port reads off it whether `after_commit` waits, the block `atomic` opens, the
+savepoint a resilience policy runs an attempt in, and where a pushed job is kept.
+Each answer is a trait with no default method, so a handle leaving one out does
+not compile.
+
+Keep what a handle holds private to your crate: `Holds::downcast_ref` hands out
+any type its caller can name, so a public one is a connection your row filter
+never saw. A wrapper answers what it wraps.
+
+A transaction keeps the work an emitted event holds for the commit:
 
 ```rust title="from nest-rs-seaorm's executor"
 impl HeldTransaction for InstalledTransaction {
@@ -87,20 +85,31 @@ impl HeldTransaction for InstalledTransaction {
 }
 ```
 
-On the pool the port runs the work at once; handed to a transaction, it is
-yours to run after the commit and drop on every other outcome. It runs where
-the unit settles, so take what it needs where it is registered: what the unit
-carries into its commit (`RequestContinuation::capture(Continuation::Commit)`)
-and the scope it ran under (`current_executor_scope()`), inside which your pool
-is installed when the work runs. Contain a panic in it: the commit already
-stood.
+Run it after the commit and drop it on every other outcome; on the pool the port
+runs it at once. Capture what it needs where it is registered,
+`RequestContinuation::capture(Continuation::Commit)` and
+`current_executor_scope()`, and install your pool inside. Contain a panic in it:
+the commit already stood.
 
 ### The unit of work
 
-An edge declares each unit as a `UnitSpec` — its operation-log unit, its
-scope, its `TransactionPolicy`, its deadline — and asks your binding to `open`
-it, runs the body with your executor installed, then calls `settle` with the
-edge's own verdict:
+An edge declares each unit as a `UnitSpec`:
+
+```rust title="from nest-rs-database's unit.rs, abridged"
+pub struct UnitSpec {
+    // …
+    pub unit: Unit,
+    // …
+    pub scope: ExecutorScope,
+    // …
+    pub policy: TransactionPolicy,
+    // …
+    pub deadline: Option<tokio::time::Instant>,
+    // …
+}
+```
+
+Your binding opens it, and refuses a policy it does not know:
 
 ```rust title="from nest-rs-seaorm's unit of work, abridged"
 impl UnitOfWork for SeaOrmUnitOfWork {
@@ -125,10 +134,9 @@ impl UnitOfWork for SeaOrmUnitOfWork {
 }
 ```
 
-Opening sends nothing: the transaction begins on the unit's first statement,
-so a unit a guard denies costs no round trip. The settle runs on a task the
-binding tracks, so an edge that drops its future — a client gone, an
-operation stopped — never cuts a `COMMIT`:
+Opening sends nothing: the transaction begins on the unit's first statement, so
+a unit a guard denies costs no round trip. The settle runs on a task the binding
+tracks, so an edge that drops its future never cuts a `COMMIT`:
 
 ```rust title="from nest-rs-seaorm's unit of work, abridged"
 let task = TaskContext::capture(Continuation::Commit).carry(async move {
@@ -149,46 +157,42 @@ Box::pin(told(ok, transport, net, deadline, answered, async move {
 
 What your binding owes:
 
-- **Settle on the outcome you are handed.** `ok` is the edge's verdict — a
-  2xx or 3xx, a reply that is not an error frame, a tool answer without
-  `isError`, a job's `Ok`. `Settlement::Unhonoured` turns a success you could
-  not keep into the edge's failure; a failure stands unless you answer it `Unhonoured::IN_DOUBT`.
-- **Answer within your settle net.** Past `settle_net` without your store's
-  answer to a commit, answer `Unhonoured::IN_DOUBT`: the commit may have
-  landed, so the unit is never retried. Wait for the held work until the
-  unit's deadline, then answer and let it run on: a slow listener never fails
-  a committed unit.
-- **Fail closed on an escaped handle.** `settle` is called once the body and
-  the executor it ran with are dropped, so a handle still alive was carried
-  off by a spawned task: answer `Unhonoured` on a success.
-- **Honour `TransactionPolicy::Pool`.** It is the developer's
-  `transactional = false`, and a safe HTTP method's. A pool unit may be
-  dropped unsettled: a streaming body or a DataLoader batch runs on one.
-- **Settle what `after_commit` held** once the commit landed; drop it when the
-  unit failed. A retry then announces only the attempt that stood.
+- **Settle on the outcome you are handed.** `Settlement::Unhonoured` turns a
+  success you could not keep into the edge's failure; a failure stands unless
+  you answer it `Unhonoured::IN_DOUBT`.
+- **Answer within `settle_net`.** Past it with no answer to a commit, answer
+  `Unhonoured::IN_DOUBT`: the commit may have landed, so the unit is never
+  retried.
+- **Wait for the held work until the unit's deadline**, then answer and let it
+  run on: a slow listener never fails a committed unit.
+- **Fail closed on an escaped handle.** `settle` is called once the body and its
+  executor are dropped, so a handle still alive was carried off by a spawned
+  task: answer `Unhonoured` on a success.
+- **Honour `TransactionPolicy::Pool`**, whose unit may be dropped unsettled: a
+  streaming body or a DataLoader batch runs on one.
 
-### What the edges ask of it
+Each edge resolves your binding once, as it mounts, and runs every unit through
+it, around its guards:
 
-You write nothing per edge: each resolves your binding once, when it mounts
-or boots, and runs every unit through it, around its guards — so a guard that
-denies has run before anything opens. Which policy each edge's units ask for,
-and which outcome commits, is the app's side of this contract, on
-[Transactions](/database/transactions/#how-the-auto-commit-works). The request
-timeout cuts the body, never the commit: the edge waits your `settle_net` past
-the unit's deadline before it answers `500` for a commit that never answered.
-What the router answers itself — a `404`, a `405` — opens no unit.
+| Edge | Unit it opens | Settles on |
+|---|---|---|
+| HTTP | `PerUnit`; `Pool` for a safe method, `/graphql` and `/mcp` | a 2xx or 3xx |
+| GraphQL | `PerUnit` per mutation, `Pool` per query | an answer reporting data |
+| WebSocket | `PerUnit` per message and connection hook | a reply that is no error frame, a hook run to its end |
+| MCP | `PerUnit` per operation | an answer without `isError` |
+| Queue, schedule, events | `PerUnit`, or `Pool` on `transactional = false` | the method's `Ok` |
+| Lifecycle | `PerUnit` per hook | the hook's `Ok` |
+
+A `404` or a `405` the router answers itself opens no unit. A request's timeout
+cuts the body, never the commit: the edge waits your `settle_net` past the
+deadline before it answers `500`.
 
 ### Atomic blocks
 
 `nest_rs::database::atomic(work)` opens a block off what the ambient handle
-holds: a savepoint of a transaction (`HeldTransaction::savepoint`), a
-transaction of its own on the pool (`HeldPool::transaction`); outside any unit
-it refuses with `AtomicError::Unsupported` without running the work. Every
-GraphQL mutation runs each root field in one, and a resilience policy runs each
-attempt of an idempotent call, or of a method naming a `fallback`, in the
-transaction's savepoint, so a failed attempt's writes never stay in the unit; on
-the pool an attempt runs as it would with no policy. SeaORM sends its savepoint
-on the connection of the transaction, or the block, it opens in:
+holds: a savepoint of a transaction, or a transaction of its own on the pool
+(`HeldPool::transaction`). SeaORM sends its savepoint on the connection of the
+transaction, or the block, it opens in:
 
 ```rust title="from nest-rs-seaorm's executor"
 fn savepoint(&self) -> Arc<dyn AtomicBlock> {
@@ -200,49 +204,343 @@ fn savepoint(&self) -> Arc<dyn AtomicBlock> {
 }
 ```
 
-A block owes, in order of how badly it goes wrong without it: the enclosing
-unit waits for it, so none of its statements lands inside the block's
-savepoint; a failure inside poisons the block, not the unit; a refused
-`RELEASE` or `ROLLBACK TO`, or a block dropped once its `SAVEPOINT` was
-answered and before it settled, leaves what holds it unable to commit — the
-unit, for a block sitting directly in it, and for a block nested in another
-block or attempt's savepoint that one alone, the unit going on to commit what it
-wrote beside it — while one dropped before that answer leaves what it sat in as
-it was; nothing is sent before the block's first statement;
-and a block of its own on a pool unit commits on your settle task, its pool
-unit answering `Unhonoured::IN_DOUBT` when the body was cut before it saw
-that commit's answer. `crates/nest-rs-seaorm/src/savepoint.rs` and `turn.rs`
-are the reference shape.
+A GraphQL mutation runs each root field in one, and a resilience policy each
+attempt of an idempotent call or of a method naming a `fallback`, so a failed
+attempt's writes never stay in the unit. Outside any unit `atomic` refuses with
+`AtomicError::Unsupported` without running the work.
+
+A block owes, worst first when it is missing:
+
+1. The enclosing unit waits for it, so none of its statements lands inside.
+2. A failure inside poisons the block, not the unit.
+3. A refused `RELEASE` or `ROLLBACK TO`, or a block dropped between its
+   `SAVEPOINT`'s answer and its settle, leaves what directly holds it unable to
+   commit: the unit, or the outer block or attempt alone. One dropped before that
+   answer leaves it as it was.
+4. Nothing is sent before the block's first statement.
+5. A block on a pool unit commits on your settle task, and the unit answers
+   `Unhonoured::IN_DOUBT` when its body was cut before that commit answered.
+
+`crates/nest-rs-seaorm/src/savepoint.rs` and `turn.rs` are the reference shape.
 
 ### The outbox
 
-A job pushed inside a unit is filed after its commit only where the driver
-keeps an outbox: the queue port writes the sealed jobs into the `Outbox` a
-transaction answers (`HeldTransaction::outbox`), and a cancel removes a record
-through it, or through the `OutboxKept` the pool answers (`HeldPool::outbox`).
-A handle answering `None` says it keeps none: its jobs are filed at once, and a
-rollback leaves them behind. To keep one, bind a
-`nest_rs::database::OutboxStore` over a table of your own beside your unit of
-work — `arm` proves the table, `written` wakes once a unit that wrote records
-committed, `claim` locks due records no other relay holds, oldest first — and
-import `nest_rs::queue::OutboxModule`, which attaches the relay that drains
-it. Then answer an outbox once the store is armed: `write` the records on the
-transaction, in its turn, and wake the relay after its commit; `remove` and
-`remove_unique` delete a record no relay has filed, and wait for one a relay
-holds rather than skip it. The records are opaque: write them as you receive
-them, and never log the sealed text, which carries the job's payload.
-`crates/nest-rs-seaorm/src/queue/outbox.rs` is the reference shape.
+A job pushed inside a unit is filed after its commit only where the driver keeps
+an outbox, which each handle answers for:
+
+```rust title="from nest-rs-database's executor.rs, abridged"
+pub trait HeldPool: Any + Send + Sync {
+    // …
+    fn outbox(&self) -> Option<&dyn OutboxKept>;
+}
+
+// …
+pub trait HeldTransaction: Any + Send + Sync {
+    // …
+    fn outbox(&self) -> Option<&dyn Outbox>;
+}
+```
+
+`None` says the handle keeps none: its jobs are filed at once, and a rollback
+leaves them behind. To keep one, bind a `nest_rs::database::OutboxStore` over a
+table of your own and import `nest_rs::queue::OutboxModule`, whose relay drains
+it; answer the outbox once the store is armed.
+
+| Call | What it owes |
+|---|---|
+| `OutboxStore::arm` | prove the table |
+| `OutboxStore::written` | wake once a unit that wrote records committed |
+| `OutboxStore::claim` | lock due records no other relay holds, oldest first |
+| `Outbox::write` | write the records on the transaction, in its turn, and wake the relay after its commit |
+| `remove`, `remove_unique` | delete a record no relay has filed, and wait for one a relay holds rather than skip it |
+
+Write the records as you receive them and never log their text, which carries the
+job's payload. `crates/nest-rs-seaorm/src/queue/outbox.rs` is the reference shape.
 
 ## The binding
 
-The module an app imports, and what it owes in production — its budgets, its
-failures, its TLS, its proof at boot, its health and its tests — continue on
-[Binding a database driver](/database/binding-a-driver/).
+The binding is the module an app imports in place of `SeaOrmDatabaseModule`. It
+hands `provide_unit_of_work` your unit of work, a **declaration** carrying the
+port's `BACKEND_REMEDY`:
+
+```rust title="from nest-rs-seaorm's database binding, abridged"
+impl Module for SeaOrmDatabaseModule {
+    fn collect(builder: ContainerBuilder, _: Collecting<Self>) -> ContainerBuilder {
+        let builder = budgets(BudgetReach::Ambient)
+            .into_iter()
+            .fold(builder, ContainerBuilder::provide_meta);
+        let builder = provide_unit_of_work::<UnitInputs, _, _>(builder, |container| async move {
+            let db = present::<DatabaseConnection>(&container)?;
+            let config = ConfigModule::resolved::<SeaOrmConfig>(&container)?;
+            let settles = present::<Settles>(&container)?;
+            let unit_of_work =
+                SeaOrmUnitOfWork::draining_into(Arc::clone(&db), &config, (*settles).clone());
+            // …
+            Ok(Arc::new(unit_of_work) as Arc<dyn UnitOfWork>)
+        })
+        // Installed after the pool, so its close drains every settle still
+        // running before the pool's closes.
+        .provide_factory_after::<Settles, (DatabaseConnection,), _, _>(|_| async {
+            Ok(Settles::default())
+        })
+        .provide_close::<Settles, _, _>(|settles| async move {
+            settles.drain().await;
+            Ok(())
+        });
+        // …
+        builder.import::<SeaOrmModule>()
+    }
+
+    fn register(builder: ContainerBuilder, _: Registering<Self>) -> ContainerBuilder {
+        // …
+        builder.import::<SeaOrmModule>()
+    }
+}
+```
+
+The same call binds the unit every lifecycle hook runs in: an
+`Arc<dyn UnitOfWork>` declared by hand leaves the hooks bare. `UnitInputs` names
+the pool and its config, so the boot builds the unit of work once both exist.
+`SeaOrmModule`, which opens the pool, is imported bare from both phases, and an
+app names it only to pin its config.
+
+What the substrate opens, it closes with `provide_close`
+([a resource it opens](/extending/package/#a-resource-it-opens)), the value
+installed last first: every unit's settle is drained before the pool closes. The
+pool's close then waits `SHUTDOWN_SETTLE_TIMEOUT`, half a second, for what the
+settled units hand back, and says what it leaves at `warn`.
+
+## Budget and net
+
+Two budgets bound what the pool waits: a connection, and a statement on the
+server. A unit reaches the pool through its context, never by injection, so both
+are declared **ambient**, and every net around developer code holds them:
+
+```rust title="from nest-rs-seaorm's substrate"
+pub(crate) fn budgets(reach: BudgetReach) -> [Budget; 2] {
+    let declare = |resource, timeout: &BoundedSetting<Duration>, read| {
+        let setting = timeout.var_or_field(NAMESPACE);
+        match reach {
+            BudgetReach::Injected => Budget::of::<DatabaseConnection>(resource, setting, read),
+            BudgetReach::Ambient => Budget::ambient::<DatabaseConnection>(resource, setting, read),
+        }
+    };
+    [
+        declare(
+            "the SeaORM pool",
+            &SeaOrmConfig::CONNECT_TIMEOUT,
+            acquire_budget,
+        ),
+        declare(
+            "the SeaORM statements",
+            &SeaOrmConfig::STATEMENT_TIMEOUT,
+            statement_bound,
+        ),
+    ]
+}
+```
+
+The port's own net is your `settle_net`. SeaORM's is its statement timeout plus a
+second, so it fires only on a database that stopped bounding a `COMMIT` itself.
+
+## When the backend fails
+
+Classify a failure from what the database said, never by a guess: a retry replays
+the whole job body, side effects included.
+
+| What failed | Answer |
+|---|---|
+| a serialization conflict, a deadlock | `Unhonoured::retryable` |
+| a connection lost inside an open transaction, where nothing is durable yet | `Unhonoured::retryable` |
+| a constraint violation | `Unhonoured::deterministic` |
+| a connection lost at the commit, which may have landed | `Unhonoured::deterministic` |
+
+SeaORM splits the two lost connections as `retry::is_transient_failure` against
+`retry::is_retryable_conflict`.
+
+**Say your errors without their values.** A server words its refusal around the
+input it refused, and every log line, dead letter and error frame reads the chain
+through `nest_rs::core::error_message`, which asks a type's `SafeLink` before its
+`Display`. Submit one per error type:
+
+```rust title="crates/acme/src/error.rs"
+nest_rs_core::inventory::submit! { nest_rs_core::SafeLink::of(&say) }
+
+/// What an `AcmeError` means, said without a value.
+fn say(error: &AcmeError) -> Option<String> {
+    Some(format!("acme error {}", error.code()))
+}
+```
+
+Your sayer downcasts nothing: the framework reads your type behind an `Arc`, a
+`Box` or an I/O error before it asks. A link it claims is said by its sentence
+alone, so keep identifiers and drop every message, as SeaORM says a unique
+violation:
+
+```text
+database error 23505 on constraint "users_email_key", table "users"
+```
+
+A `{:?}`, an `anyhow` report or a `main` returning the error print each link as
+it is, so a library error that always quotes a value is kept as your sentence,
+never as a source. The error you hand `AtomicError::Database` or
+`OutboxError::Database` stays there for your own `match`. Hold it in a test with a
+marked value: `nest_rs_testing::printed` is every reader at once.
+
+## TLS
+
+Your connections verify the server, with no way to turn it off but an explicit
+plaintext setting. Follow the store's own standard where it has one: SeaORM reads
+libpq's `sslmode` and `sslrootcert` off `<PREFIX>_SEAORM__URL`, and verifies by
+default:
+
+```rust title="from nest-rs-seaorm's config, abridged"
+match self.parsed()?.get_ssl_mode() {
+    PgSslMode::Prefer if !named => Ok(PgSslMode::VerifyFull),
+    mode @ (PgSslMode::Disable | PgSslMode::VerifyFull) => Ok(mode),
+    unverified if named => Err(Self::refuse_url(format!(
+        "asks Postgres for TLS without verifying its certificate (sslmode={}): write \
+         sslmode=verify-full, with sslrootcert naming the authority that signed the \
+         server's certificate, or sslmode=disable for a server without TLS",
+        // …
+    ))),
+    unverified => Err(ConfigError::parse(PGSSLMODE, /* … */)),
+}
+```
+
+Every mode that encrypts without verifying is refused. A store with no such
+standard reads `nest_rs::config::ClientTls` under its own namespace
+([the queue driver's](/queue/writing-a-driver/#tls)).
+
+## Proof at boot
+
+`nest_rs::core::prove` proves the pool before the app serves, one attempt after
+another within the connect budget, on the reconnect curve:
+
+```rust title="from nest-rs-seaorm's substrate, abridged"
+prove(
+    budget,
+    Backoff::RECONNECT,
+    process_seed(),
+    said(&endpoint, budget),
+    |_| {
+        // …
+        async move {
+            // …
+            PgConnection::connect_with(probe)
+                .await
+                .map_err(met)?
+                .close()
+                .await
+                .map_err(met)?;
+            Database::connect(options)
+                .await
+                .map_err(|error| classify(error, endpoint))
+        }
+    },
+)
+.await
+```
+
+`classify` sorts each failure: `Attempt::Refused`, credentials or a database the
+server refuses or TLS that fails, ends the boot at once, and `Attempt::Failed`, a
+refused connection or a server starting up, is followed by the next attempt.
+`said` reports each retry on your own target, naming the server by its host and
+port, never by a URL carrying a password.
+
+## Health
+
+The module that opens the connection attaches its readiness check, behind your
+crate's `health` feature, from the `register` of the module its `for_root`
+imports by type:
+
+```rust title="from nest-rs-seaorm's module.rs and health/indicator.rs"
+impl Module for SeaOrmModule {
+    // …
+
+    fn register(builder: ContainerBuilder, _: Registering<Self>) -> ContainerBuilder {
+        #[cfg(feature = "health")]
+        let builder = crate::health::register::<Self>(builder);
+        builder
+    }
+}
+
+pub(crate) fn register<M: Module>(builder: ContainerBuilder) -> ContainerBuilder {
+    builder
+        .provide_meta(IndicatorEntry::new::<M>(NAME, ProbeKind::Readiness, ping))
+        .provide_meta(IndicatorEntry::new::<M>(NAME, ProbeKind::Startup, ping))
+}
+```
+
+An app importing `HealthModule` checks it once, however many modules open the
+connection. Yours is keyed `nestrs_<technology>` and runs on
+readiness and startup, never liveness
+([an indicator a module attaches](/health/indicators/#an-indicator-a-module-attaches)).
+
+## Testing
+
+No behaviour kit ships for this port, so a driver proves its binding in its own
+suite, against a live server; SeaORM's proves a second binding is refused:
+
+```rust title="from nest-rs-seaorm's database/module.rs, abridged"
+#[tokio::test]
+async fn a_second_unit_of_work_binding_fails_the_boot_in_the_ports_words() {
+    for seaorm_first in [true, false] {
+        let app = if seaorm_first {
+            App::builder()
+                .module::<SeaOrmDatabaseModule>()
+                .module::<BareUnitOfWorkModule>()
+        } else {
+            App::builder()
+                .module::<BareUnitOfWorkModule>()
+                .module::<SeaOrmDatabaseModule>()
+        };
+        let Err(refused) = app.build().await else {
+            panic!("one binding would run every unit, the other none");
+        };
+        let contested = refused
+            .downcast_ref::<ContestedDeclarationError>()
+            .unwrap_or_else(|| panic!("not the contest: {refused:#}"));
+        assert_eq!(
+            contested.remedy, BACKEND_REMEDY,
+            "seaorm first: {seaorm_first}"
+        );
+    }
+}
+```
+
+`tests/e2e/unit.rs` holds the commit, the rollback, the escaped handle, the
+conflict and the held work, and `tests/integration/database/module.rs` the
+timeout that never cuts a commit. Write only in what your suite creates, such as
+a database per test, never in the one a deployment's URL names:
+`EphemeralDatabase` does it for SeaORM alone.
+
+## Limits
+
+- **The seam carries** a transaction per unit on every edge, the ambient executor,
+  the access graph and the module wiring.
+- **The SeaORM-typed primitives stay SeaORM's**: `Repo<E>`'s row filter, the
+  `#[expose]` wire row's judgement, the subject `bind = Service` loads and
+  `CrudService` read its `Column` and `EntityTrait`.
+- **You ship their equivalents in your store's terms**: Postgres RLS, an
+  ability-derived filter document, a per-collection helper.
+- **Your events go on your own target**, `nestrs_<technology>`.
+
+## What fails if you get it wrong
+
+| What you did | What happens |
+|---|---|
+| Two database drivers imported side by side | the boot fails naming both, its message ending in `BACKEND_REMEDY` |
+| A handle or a held type leaving out a method | your crate does not compile |
+| Two sayers claiming one error type | the boot fails with `ContestedSafeLinkError`, naming the type and both functions |
+| A `TransactionPolicy` your `open` does not know | the unit is refused with `Unhonoured` before its body runs |
+| A `settle` silent past your `settle_net` | the edge answers a commit in doubt, never retried |
+| A mode that encrypts without verifying | the boot refuses the URL, naming the mode and the one to write |
 
 ## Going further
 
-- [Transactions](/database/transactions/) — the boundary each unit settles,
-  seen from the app.
-- [Repo and executor](/database/repo-and-executor/) — the ambient executor
-  your driver installs.
-- [Database](/database/) — the module an app imports to pick a driver.
+- [Database](/database/) — the unit of work your driver opens, seen from the app.
+- [Extending NestRS](/extending/) — every contract a driver's crate may
+  implement.
+- [Writing a queue driver](/queue/writing-a-driver/) — the same seam for the
+  queue port.

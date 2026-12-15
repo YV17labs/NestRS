@@ -107,7 +107,7 @@ wherever it uploads, whose refusals of a spaced type change behaviour alone.
    reference, `nest_rs_core::inventory::submit! { nest_rs_core::SafeLink::of(&say) }`
    — one entry per type, with no downcast and no `link_as`, since the
    framework reads your type behind every pointer for you
-   ([Binding a database driver](/database/binding-a-driver/#when-the-backend-fails)).
+   ([Writing a database driver](/database/writing-a-driver/#when-the-backend-fails)).
    A type has one sayer: an app that submitted its own over `reqwest::Error`
    drops it, or claims an error type of its own holding reqwest's as its
    `#[source]`.

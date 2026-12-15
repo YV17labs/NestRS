@@ -1,0 +1,215 @@
+---
+title: Writing a config source
+description: "Read configuration from somewhere the environment cannot reach: implement ConfigSource, load a config through it, and seed what it read."
+sidebar:
+  order: 2
+---
+
+A config reads through a
+[`ConfigSource`](https://docs.rs/nest-rs-config/latest/nest_rs_config/trait.ConfigSource.html).
+The default, `EnvSource`, reads the process environment and then the `.env`
+files, and a mounted secret is already
+[a `_FILE` variable](/configuration/#giving-a-value-as-a-file). Write one only for a
+store that can do neither, such as a Vault answering over HTTP alone:
+
+```rust title="crates/vault/src/source.rs"
+use std::collections::HashMap;
+
+use nest_rs::config::ConfigSource;
+
+pub struct VaultSource {
+    snapshot: HashMap<String, String>,
+}
+
+impl ConfigSource for VaultSource {
+    fn get(&self, var: &str) -> Option<String> {
+        self.snapshot.get(var).cloned()
+    }
+}
+```
+
+## Install
+
+```bash
+cargo add nest-rs --features config
+```
+
+`config` is a default feature, and a source needs no other.
+
+## The contract
+
+### Answering a lookup
+
+`get` is synchronous, because a config loads synchronously at boot. A remote
+source therefore fetches its keys once and answers from memory:
+
+```rust title="crates/vault/src/source.rs"
+use nest_rs::core::EnvPrefix;
+
+use crate::VaultClient;
+
+impl VaultSource {
+    pub async fn fetch(client: &VaultClient, path: &str) -> anyhow::Result<Self> {
+        let response = client.read(path).await?;
+        let snapshot = response
+            .data
+            .into_iter()
+            .map(|(k, v)| (format!("{}_{}", EnvPrefix::current(), k.to_ascii_uppercase()), v))
+            .collect();
+        Ok(Self { snapshot })
+    }
+}
+```
+
+`var` is the whole name, uppercased: `<PREFIX>_SEAORM__URL`, so this Vault holds
+`seaorm__url`. `VaultClient` is your own client of its API.
+
+An empty string is unset, whatever the source returns. Every key is asked under
+two names, `<KEY>` and `<KEY>_FILE`, and a value for both is refused naming the
+two.
+
+### Saying what the deployment set
+
+Two more methods say which values the deployment itself supplied, each with a
+default:
+
+```rust title="nest_rs::config::ConfigSource"
+pub trait ConfigSource: Send + Sync + 'static {
+    fn get(&self, var: &str) -> Option<String>;
+
+    fn get_from_deployment(&self, var: &str) -> Option<String> {
+        self.get(var)
+    }
+
+    fn in_deployment(&self, var: &str) -> bool {
+        self.get_from_deployment(var).is_some()
+    }
+}
+```
+
+`get_from_deployment` is the tier that outranks a value
+[pinned in code](/configuration/#the-dual-path-rule). It defaults to `get`, so a
+secret from your source is never shadowed by a struct literal. Override it only
+for values that should lose to a pin.
+
+### Routing by namespace
+
+A source sees a flat name and no config type, so one answering for part of the
+app routes on the name's prefix:
+
+```rust title="crates/vault/src/dispatch.rs"
+use nest_rs::config::{ConfigSource, EnvSource, var_name};
+
+use crate::VaultSource;
+
+pub struct Dispatch {
+    vault: VaultSource,
+    env: EnvSource,
+}
+
+impl ConfigSource for Dispatch {
+    fn get(&self, var: &str) -> Option<String> {
+        let from_vault = ["seaorm", "oauth"]
+            .into_iter()
+            .any(|namespace| var.starts_with(&var_name(namespace, "")));
+        if from_vault {
+            self.vault.get(var)
+        } else {
+            self.env.get(var)
+        }
+    }
+}
+```
+
+`var_name` builds the prefix, so the route holds under a renamed one. The
+defaults count a `.env` value as the deployment's: forward the two other methods
+to `EnvSource` when it must keep its tiers.
+
+## The binding
+
+`main` loads the config through the source and seeds it:
+
+```rust title="apps/api/src/main.rs"
+use std::sync::Arc;
+
+use anyhow::Result;
+use nest_rs::config::{Config, ConfigService};
+use nest_rs::core::App;
+use nest_rs::opentelemetry::OpenTelemetry;
+use nest_rs::seaorm::SeaOrmConfig;
+use vault::{VaultClient, VaultSource};
+
+use api::ApiModule;
+
+#[nest_rs::main]
+async fn main() -> Result<()> {
+    let _otel = OpenTelemetry::init()?;
+
+    let client = VaultClient::connect("https://vault.internal:8200").await?;
+    let vault = Arc::new(VaultSource::fetch(&client, "secret/api").await?);
+    let env = ConfigService::with_source("seaorm", vault);
+    let database = SeaOrmConfig::from_env(&env, SeaOrmConfig::default())?;
+
+    App::builder()
+        .module::<ApiModule>()
+        .provide(database)
+        .build()
+        .await?
+        .run()
+        .await
+}
+```
+
+`with_source` scopes the reader to one namespace, and `from_env` loads it over
+`Default`. The seed wins over the load the boot would queue, so nothing
+downstream changes. It still passes the config's bounds and its `validate()`.
+
+## Testing
+
+### Reading a config through a source
+
+`MapSource` stands in for the store, so the test opens no connection:
+
+```rust title="crates/vault/tests/integration/source.rs"
+use std::sync::Arc;
+
+use nest_rs::config::{ConfigService, MapSource, var_name};
+
+#[test]
+fn a_namespace_reads_through_its_source() {
+    let env = ConfigService::with_source(
+        "seaorm",
+        Arc::new(MapSource::from_iter([(
+            var_name("seaorm", "MAX_CONNECTIONS"),
+            "5",
+        )])),
+    );
+
+    assert_eq!(env.parse::<u32>("MAX_CONNECTIONS").expect("parses"), Some(5));
+    assert_eq!(env.parse::<u32>("MIN_CONNECTIONS").expect("unset"), None);
+}
+```
+
+The name is built with `var_name`, never typed, so the test holds under a renamed
+prefix. Seeding and the other ways to test a config are on
+[Configuration](/configuration/#testing).
+
+## What fails if you get it wrong
+
+- **A source keyed on names it typed** answers nothing under a renamed prefix, and
+  every value reads as unset.
+- **A `get` that waits on the network** stalls the boot once per key, since a
+  config loads synchronously.
+- **A source left at the default tier** outranks every value a `for_root` pins.
+- **A seeded config that breaks a bound or a rule** fails the boot with the
+  `ConfigError` a read one would.
+- **An `EnvSource::get` called by hand** records nothing, so the boot reports that
+  variable as read by no config. `nest_rs::config::env_var` records it.
+
+## Going further
+
+- [Configuration](/configuration/) — the typed struct a source feeds.
+- [Env-var reference](/configuration/env-reference/) — every name a source is
+  asked for.
+- [Extending NestRS](/extending/) — the other contracts a crate of yours
+  implements.

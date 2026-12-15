@@ -1042,7 +1042,7 @@ bounds, and every namespace's keys, are on the
 ## Limits
 
 - **No TOML, YAML or remote loader is built in.** The environment and the `.env`
-  files are the two sources; [a source of your own](/configuration/sources/)
+  files are the two sources; [a source of your own](/configuration/writing-a-source/)
   reads Vault or a parameter store.
 - **A file is read once, at boot.** A renewed secret takes effect at the next
   start, so rotate it with a rolling restart. The HTTP server's certificate alone
@@ -1079,7 +1079,7 @@ Error: invalid value for NESTRS_POSTS__PAGE_SIZE: does not parse as u32
 
 - [Env-var reference](/configuration/env-reference/) — every variable the
   framework reads, its default and its bounds.
-- [Alternative sources](/configuration/sources/) — Vault, a ConfigMap or a
+- [Writing a config source](/configuration/writing-a-source/) — Vault, a ConfigMap or a
   parameter store behind `ConfigSource`.
 - [Modules](/fundamentals/modules/) — where `for_root` sits in a composition
   root.

@@ -304,8 +304,10 @@ const _: () = assert!(
 /// never sent, so nothing ran, and which wait ended it:
 ///
 /// - **the connection's**, the pool's whole acquire timeout: a claim, or a
-///   question whose slot was free at the ask or within a millisecond of it. It
-///   counts as one of the pool's acquire timeouts.
+///   question whose slot was free at the ask or within a millisecond of it; one
+///   given its slot later too, where the runtime stalled until that timeout had
+///   passed as well as the lock's own deadline. It counts as one of the pool's
+///   acquire timeouts.
 /// - **the slot's**: none came free.
 /// - **both**: the slot came later, and the pool lent no connection in what it
 ///   left. That end is the lock's own deadline, which the pool's acquire
@@ -399,8 +401,8 @@ impl SeaOrmOccurrenceLock {
             // The pool ends this wait itself, at its acquire timeout: a timer of the lock's on
             // the same budget would race it for the one refusal.
             None => crate::pool::acquire(pool).await,
-            // What a slot's wait left of the budget is the lock's own deadline, never the
-            // pool's timeout: the pool's acquire timeouts count a wait of its whole budget.
+            // What a slot's wait left of the budget is the lock's own deadline, which the pool's
+            // acquire timeouts leave out: they count a wait of the pool's whole budget.
             Some(slot) => {
                 let left = self.send_within.saturating_sub(slot);
                 match tokio::time::timeout(left, crate::pool::acquire(pool)).await {

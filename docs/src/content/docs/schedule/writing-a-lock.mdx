@@ -219,7 +219,9 @@ statement, within the lock's budget, and refuses the boot on what it reads:
   `to_regclass` alone would resolve a table of that name further along and
   claim where the other replicas never read — naming the schema and its grant;
 - **a privilege withheld**, naming each one and the grant;
-- **no answer** within the lock's budget.
+- **no connection** from the pool within its connection budget, so the
+  statement was never sent;
+- **no answer** within the lock's budget, once it was.
 
 The boot refuses before the proof too, when the lock's budget reaches the
 scheduler's net. A client your crate opens is proved through

@@ -48,10 +48,12 @@ lapsed claims under `FOR UPDATE SKIP LOCKED`.
   before the claim, and a FIFO cap shared with them made the claim wait behind a
   hundred questions. A question given up before it was sent says which wait it
   gave up in; a slot that came late, then no connection in what was left, says
-  both waits and counts no pool timeout. A slot given within a millisecond of
-  the ask is one free at it (`SHORTEST_SLOT_WAIT`): the lock's deadline and
-  sqlx's acquire timeout would otherwise fall within one tick of tokio's
-  millisecond timers and race for the one refusal.
+  both waits and counts no pool timeout, unless the runtime stalled until the
+  pool's own timeout had passed too: the pool then waited its whole budget, and
+  its answer is read first. A slot given within a millisecond of the ask is one
+  free at it (`SHORTEST_SLOT_WAIT`): the lock's deadline and sqlx's acquire
+  timeout would otherwise fall within one tick of tokio's millisecond timers and
+  race for the one refusal.
 - **A statement waits to be sent for the pool's connection budget, from the
   ask** (2026-12-15, by correctness): a slot, then a connection, inside the
   lock's budget. A connection wait given the pool's whole budget ends on the

@@ -15,9 +15,10 @@ export const meta = {
 }
 
 // A round that finds something is followed by another; past this many the
-// architect redesigns what the rounds keep hitting, once.
+// architect redesigns what the rounds keep hitting, once. Only a round that
+// finds something counts toward the cap, so a clean review always gets its close.
 const ROUNDS_BEFORE_REDESIGN = 3
-const ROUNDS_AT_MOST = 7
+const FINDING_ROUNDS_AT_MOST = 7
 
 const CONTAINER = 'nestrs-dev-1'
 const MOUNT = '/workspaces/nestrs'
@@ -223,7 +224,8 @@ const run = async ({ feature, plan }, from) => {
   const inContainer = `docker exec -w ${MOUNT}/${tree} ${CONTAINER} sh -c 'J=$(( $(nproc) / ${width} )); [ "$J" -ge 2 ] || J=2; export CARGO_TARGET_DIR="$PWD/target" CARGO_BUILD_JOBS="$J" NEXTEST_TEST_THREADS="$J" NEXTEST_STATUS_LEVEL=fail NEXTEST_FINAL_STATUS_LEVEL=fail NEXTEST_HIDE_PROGRESS_BAR=1; <command>'`
   const workshop = `Your worktree is ${tree}, on the branch ${branch}: work nowhere else, and leave the main checkout as it is. Every cargo and just command runs as
 ${inContainer}
-(under demo/, from ${MOUNT}/${tree}/demo, so its target stays its own). A command reaching Postgres, Valkey or S3 — an e2e suite, \`just test\`, \`just ci\` — is written \`flock ${LIVE_LOCK} <command>\`.`
+(under demo/, from ${MOUNT}/${tree}/demo, so its target stays its own). A command reaching Postgres, Valkey or S3 — an e2e suite, \`just test\`, \`just ci\` — is written \`flock ${LIVE_LOCK} <command>\`.
+Every commit is signed, since main refuses an unsigned one: after each commit, \`git cat-file commit HEAD\` holds a \`gpgsig\` header. One that does not stops your work, reported with the error, and is never retried unsigned.`
   let behaviour = plan.behaviour
   let docs = plan.docs
   const build = async (label, phaseName, brief) => {
@@ -258,7 +260,7 @@ Write no page under docs/, no changelog entry, no rule and no decision: they are
   let found = 0
   let redesigned = false
   while (true) {
-    if (outcome.rounds === ROUNDS_AT_MOST) return { ...outcome, status: 'not converged' }
+    if (found === FINDING_ROUNDS_AT_MOST) return { ...outcome, status: 'not converged' }
     outcome.rounds += 1
     const whole = closing && !closedOnce
     const scope = whole
@@ -288,7 +290,7 @@ ${behaviour}`,
     let defects = redesign ? [] : open.filter(f => f.class === 'defect')
     let lots = []
     if (blind.length) {
-      const addendum = await agent(`A review of the branch ${branch}, in the worktree ${tree}, found what its plan never designed. Design these points alone, on the branch as it stands (git diff ${from}...HEAD).${redesign ? ` ${found} rounds each found something: the fixes are not converging, so find what they keep hitting and design it once, structurally, rather than point by point.` : ''}
+      const addendum = await agent(`A review of the branch ${branch}, in the worktree ${tree}, found what its plan never designed. Design these points alone, on the branch as it stands (git diff ${from}...HEAD).${redesign ? ` ${found} rounds each found something: the fixes are not converging. Find what they keep hitting, and first ask whether it should exist: a check or a mechanism restating what a library, a tool or the framework already decides is deleted, and that decision's output is checked instead. Otherwise design it once, structurally, rather than point by point.` : ''}
 
 What the change must do so far:
 ${behaviour}

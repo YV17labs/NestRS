@@ -4,7 +4,8 @@
 //! Each test owns its process (nextest) for the once-per-process ledger, and
 //! reads the events for its own variables only: the first read also checks the
 //! ambient environment. A key a crate retired is judged by the namespace its
-//! config declares: a named instance's read refuses it under its own variables.
+//! config declares: a named instance's read refuses it, and says it, under its
+//! own variables.
 
 use nest_rs_config::__private::{RetiredKey, RetiredKeys};
 use nest_rs_config::unclaimed::{
@@ -974,6 +975,39 @@ fn a_retired_key_the_process_sets_under_a_named_instance_is_refused_and_is_no_li
             );
         }
         assert!(reports(&logs, RETIRED_VARIABLE, &variable).is_empty());
+        assert_silent(&logs, &variable);
+        Ok(())
+    });
+}
+
+/// Under a pin the cascade reaches nothing, the pin holding the policy: what a
+/// file sets is said retired under the instance's variable, never refused.
+#[test]
+#[expect(
+    clippy::result_large_err,
+    reason = "figment::Jail fixes the closure's error type"
+)]
+fn a_refused_key_the_cascade_sets_under_a_pinned_instance_is_said_retired() {
+    figment::Jail::expect_with(|jail| {
+        let variable = var_name("unclaimed_vendor__spare", "POOL_SIZE");
+        jail.create_file(".env", &format!("{variable}=9\n"))?;
+        let logs = LogCapture::install();
+
+        let env = ConfigService::for_namespace("unclaimed_vendor__spare").over_pinned();
+        read_for::<Spare, _>(&env, VendorConfig::default())
+            .map(drop)
+            .expect("the pin holds the policy, and the file reaches nothing");
+
+        let line = report(&logs, RETIRED_VARIABLE, &variable);
+        assert_eq!(line.level, "warn");
+        assert_eq!(
+            line.field("namespace").as_deref(),
+            Some("unclaimed_vendor__spare")
+        );
+        assert_eq!(
+            line.field("read_as"),
+            Some(var_name("unclaimed_vendor__spare", "MAX_CONNECTIONS"))
+        );
         assert_silent(&logs, &variable);
         Ok(())
     });

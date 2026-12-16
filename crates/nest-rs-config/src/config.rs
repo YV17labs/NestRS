@@ -95,7 +95,7 @@ fn read_under<C: Config>(env: &ConfigService, namespace: &str, base: C) -> Resul
         C::from_env(env, base)
     });
     if env.reads_environment() {
-        crate::unclaimed::after_read(env.namespace(), value.is_ok());
+        crate::unclaimed::after_read(env.namespace(), C::NAMESPACE, value.is_ok());
     }
     let value = value?;
     claim?;

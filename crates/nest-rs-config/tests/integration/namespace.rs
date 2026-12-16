@@ -186,24 +186,29 @@ fn shared_instance<M: Module + 'static>() -> (&'static str, String, Vec<&'static
     let Err(error) = booted else {
         panic!("an instance sharing its namespace must not boot");
     };
-    match error
+    let refused = error
         .chain()
         .find_map(|cause| cause.downcast_ref::<ConfigError>())
-    {
-        Some(
-            refused @ ConfigError::SharedInstance {
-                instance,
-                namespace,
-                claims,
-            },
-        ) => (
-            instance,
-            namespace.clone(),
-            claims.clone(),
-            refused.to_string(),
-        ),
-        _ => panic!("expected a shared-instance refusal, got {error:#}"),
-    }
+        .unwrap_or_else(|| panic!("expected a shared-instance refusal, got {error:#}"));
+    shared(refused)
+}
+
+/// What a shared-instance refusal names, then its sentence.
+fn shared(refused: &ConfigError) -> (&'static str, String, Vec<&'static str>, String) {
+    let ConfigError::SharedInstance {
+        instance,
+        namespace,
+        claims,
+    } = refused
+    else {
+        panic!("expected a shared-instance refusal, got {refused}");
+    };
+    (
+        instance,
+        namespace.clone(),
+        claims.clone(),
+        refused.to_string(),
+    )
 }
 
 /// A package binding `drawer` to its own lock port declares `drawer__lock`, a
@@ -228,6 +233,33 @@ fn two_markers_reading_one_name_are_refused_at_first_use() {
     assert_eq!(namespace, "drawer__twin");
     assert_eq!(claims.len(), 1, "{rendered}");
     assert!(claims[0].ends_with("right::Twin"), "{rendered}");
+}
+
+/// A read by hand makes no boot, so it holds the marker itself: whatever its
+/// reader's namespace, the marker's own refusal comes before the reader's.
+#[test]
+fn a_shared_instance_is_refused_at_a_read_by_hand_before_its_reader_is_judged() {
+    fn refused<I: Instance>(reader: &str) -> ConfigError {
+        read_for::<I, _>(
+            &ConfigService::with_vars(reader, [("LABEL", "kept")]),
+            DrawerConfig::default(),
+        )
+        .map(drop)
+        .expect_err("a shared instance is refused")
+    }
+
+    for reader in ["drawer__lock", "drawer"] {
+        let (instance, namespace, claims, rendered) = shared(&refused::<Lock>(reader));
+        assert!(instance.ends_with("::Lock"), "{rendered}");
+        assert_eq!(namespace, "drawer__lock");
+        assert!(claims[0].ends_with("::DrawerLockConfig"), "{rendered}");
+    }
+    for reader in ["drawer__twin", "drawer"] {
+        let (instance, namespace, claims, rendered) = shared(&refused::<left::Twin>(reader));
+        assert!(instance.ends_with("left::Twin"), "{rendered}");
+        assert_eq!(namespace, "drawer__twin");
+        assert!(claims[0].ends_with("right::Twin"), "{rendered}");
+    }
 }
 
 /// `C` over its default, read by hand through a reader of `namespace` holding

@@ -76,7 +76,7 @@ struct SingleConfig {
 }
 
 /// A config whose `Namespaced` is hand-written with capitals: the namespace a
-/// retired key moved to.
+/// retired key moved to, and one that retired a key of its own.
 #[derive(Clone, Default)]
 struct Arrival;
 
@@ -100,6 +100,13 @@ impl Config for Arrival {
 nest_rs_core::inventory::submit! {
     RetiredKeys::under("unclaimed_departure", &[
         RetiredKey::moved("DRAIN", Arrival::NAMESPACE),
+    ])
+}
+
+// A key that namespace retired, written in lowercase.
+nest_rs_core::inventory::submit! {
+    RetiredKeys::under("unclaimed_arrival", &[
+        RetiredKey::refused("SEAL", "LABEL", "a fixture's policy"),
     ])
 }
 
@@ -1067,6 +1074,60 @@ fn a_key_moved_to_a_namespace_declared_with_capitals_is_said_retired() {
         assert_eq!(
             line.field("read_as"),
             Some(var_name(Arrival::NAMESPACE, "DRAIN"))
+        );
+        assert_silent(&logs, &variable);
+        Ok(())
+    });
+}
+
+/// The namespace a config declares is matched to the one its key was retired
+/// from case aside: the key the process sets is refused, not dropped with the
+/// policy it wrote.
+#[test]
+#[expect(
+    clippy::result_large_err,
+    reason = "figment::Jail fixes the closure's error type"
+)]
+fn a_key_retired_from_a_namespace_declared_with_capitals_is_refused() {
+    figment::Jail::expect_with(|jail| {
+        let variable = var_name("unclaimed_arrival", "SEAL");
+        jail.set_env(&variable, "9");
+
+        let refused = Arrival::load().map(drop);
+        assert!(
+            matches!(&refused, Err(ConfigError::Retired { var, .. }) if *var == variable),
+            "{refused:?}",
+        );
+        Ok(())
+    });
+}
+
+/// The report matches them case aside too: under a pin, where the cascade's key
+/// is not refused, it is said retired.
+#[test]
+#[expect(
+    clippy::result_large_err,
+    reason = "figment::Jail fixes the closure's error type"
+)]
+fn a_key_retired_from_a_namespace_declared_with_capitals_is_said_under_a_pin() {
+    figment::Jail::expect_with(|jail| {
+        let variable = var_name("unclaimed_arrival", "SEAL");
+        jail.create_file(".env", &format!("{variable}=9\n"))?;
+        let logs = LogCapture::install();
+
+        let env = ConfigService::for_namespace(Arrival::NAMESPACE).over_pinned();
+        read(&env, Arrival)
+            .map(drop)
+            .expect("the pin holds the policy, and the file reaches nothing");
+
+        let line = report(&logs, RETIRED_VARIABLE, &variable);
+        assert_eq!(
+            line.field("namespace").as_deref(),
+            Some("unclaimed_arrival")
+        );
+        assert_eq!(
+            line.field("read_as"),
+            Some(var_name(Arrival::NAMESPACE, "LABEL"))
         );
         assert_silent(&logs, &variable);
         Ok(())

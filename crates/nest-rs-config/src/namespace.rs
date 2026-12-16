@@ -93,7 +93,7 @@ pub fn instance_namespace<I: Instance>(namespace: &'static str) -> Cow<'static, 
 }
 
 /// `namespace` with `name` inserted after its first segment.
-fn named(namespace: &str, name: &str) -> String {
+pub(crate) fn named(namespace: &str, name: &str) -> String {
     match namespace.split_once("__") {
         Some((vendor, port)) => format!("{vendor}__{name}__{port}"),
         None => format!("{namespace}__{name}"),
@@ -137,6 +137,12 @@ pub(crate) fn sole_instance<I: Instance>(namespace: &str) -> Result<(), ConfigEr
         namespace: namespace.to_owned(),
         claims,
     })
+}
+
+/// The name of every `#[instance]` marker linked, each of which could derive a
+/// namespace from one a config declares.
+pub(crate) fn markers() -> Vec<&'static str> {
+    InstanceDeclaration::names().collect()
 }
 
 /// Every namespace a `#[config]` in this binary declares, deduplicated.

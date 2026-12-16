@@ -222,9 +222,11 @@ impl ConfigModule {
 }
 
 /// What both primitives do before they queue `C`'s factory for the instance
-/// `I`: claim a named instance's namespace before any read, register the
-/// active environment once, and hold a seed of `C` to the checks its read runs.
+/// `I`: tell the unclaimed-variable report that a module registers, claim a
+/// named instance's namespace before any read, register the active environment
+/// once, and hold a seed of `C` to the checks its read runs.
 fn prepare<I: Instance, C: Config>(builder: ContainerBuilder) -> ContainerBuilder {
+    crate::unclaimed::registering();
     if !I::NAME.is_empty() {
         crate::unclaimed::claim(&crate::instance_namespace::<I>(C::NAMESPACE));
     }

@@ -34,8 +34,11 @@
 //! another binary links (`redis__queue` under `redis`), reported only as a near
 //! miss of a key read here. A named instance's namespace (`redis__cache`, for
 //! `RedisModule<Cache>`) is claimed when its module registers
-//! it, before any read, so a variable under it is never judged by the vendor's
-//! keys.
+//! it, before any read of the boot, so a variable under it is never judged by the
+//! vendor's keys. A read `main` makes before any module registered a config cannot
+//! know which instances the app opens: a variable under the namespace a linked
+//! marker would derive is left alone there, and judged at the first check after a
+//! module registered, when only a claimed one is an instance's.
 //!
 //! A name with no `__` after the prefix holds no namespace: it is reported only
 //! when it equals, separators and case aside, a name this process reads — the
@@ -191,8 +194,15 @@ struct Ledger {
     /// Namespaces a named instance registered for this boot ([`claim`]), each
     /// an owner before its read.
     claimed: BTreeSet<String>,
+    /// Whether a module has registered a config for a boot. Every named instance a
+    /// boot opens claims its namespace before the boot's first read, so until then a
+    /// read is `main`'s own and which instances the app opens is unknown.
+    registering: bool,
     /// Namespaces whose unread keys were looked for.
     keys_checked: BTreeSet<String>,
+    /// Namespaces whose keys were looked for before any module registered, looked
+    /// for again once one has.
+    unsettled: BTreeSet<String>,
     /// Variables the cascade sets that a pin shadowed, with their namespace
     /// and the import that pinned it ([`shadowed`]), until a check takes them.
     shadowed: BTreeMap<String, (String, Option<String>)>,
@@ -207,7 +217,9 @@ impl Ledger {
             read: BTreeSet::new(),
             complete: BTreeSet::new(),
             claimed: BTreeSet::new(),
+            registering: false,
             keys_checked: BTreeSet::new(),
+            unsettled: BTreeSet::new(),
             shadowed: BTreeMap::new(),
             reported: BTreeSet::new(),
         }
@@ -225,26 +237,48 @@ impl Ledger {
     /// What `names` holds that no config claims, in a binary linking `linked`,
     /// given the reads recorded so far.
     ///
-    /// Each namespace's keys are checked once, after a read that finished; its
-    /// misspellings at every check, against the keys known by then. A variable
-    /// two checks both see is still reported once.
+    /// Each namespace's keys are checked once, after a read that finished, and
+    /// once more when that came before any module registered; its misspellings at
+    /// every check, against the keys known by then. A variable two checks both see
+    /// is still reported once.
     fn check(&mut self, names: &BTreeSet<String>, linked: &[&str]) -> Vec<Unclaimed> {
-        self.check_declaring(names, linked, declared_retired())
+        self.check_declaring(
+            names,
+            linked,
+            &crate::namespace::markers(),
+            declared_retired(),
+        )
     }
 
-    /// [`check`](Self::check), with the keys retired as `declared` says.
+    /// [`check`](Self::check), in a binary linking the instance `markers` by
+    /// name, with the keys retired as `declared` says.
     fn check_declaring<'k>(
         &mut self,
         names: &BTreeSet<String>,
         linked: &[&str],
+        markers: &[&str],
         declared: impl IntoIterator<Item = (&'k str, &'k __private::RetiredKey)>,
     ) -> Vec<Unclaimed> {
         self.known.extend(framework_wide());
+        // Before any module registered, a variable a linked marker's instance
+        // could read is that instance's, whichever vendor the app opens it on.
+        let unopened = if self.registering { &[] } else { markers };
+        let possible: Vec<String> = linked
+            .iter()
+            .copied()
+            .chain(self.read.iter().map(String::as_str))
+            .flat_map(|ns| {
+                unopened
+                    .iter()
+                    .map(move |marker| crate::namespace::named(ns, marker))
+            })
+            .collect();
         let owners: BTreeSet<&str> = linked
             .iter()
             .copied()
             .chain(self.read.iter().map(String::as_str))
             .chain(self.claimed.iter().map(String::as_str))
+            .chain(possible.iter().map(String::as_str))
             .collect();
         let owners: Vec<&str> = owners.into_iter().collect();
         let read: Vec<&str> = self.read.iter().map(String::as_str).collect();
@@ -252,7 +286,10 @@ impl Ledger {
             .complete
             .iter()
             .map(String::as_str)
-            .filter(|ns| !self.keys_checked.contains(*ns))
+            .filter(|ns| {
+                !self.keys_checked.contains(*ns)
+                    || (self.registering && self.unsettled.contains(*ns))
+            })
             .collect();
 
         // First, so a variable a later check would guess at is said as what it
@@ -272,6 +309,11 @@ impl Ledger {
         ));
 
         let keys: Vec<String> = keys.iter().map(|ns| (*ns).to_owned()).collect();
+        if self.registering {
+            self.unsettled.clear();
+        } else {
+            self.unsettled.extend(keys.iter().cloned());
+        }
         self.keys_checked.extend(keys);
         out.retain(|found| self.reported.insert(found.variable().to_owned()));
         out
@@ -501,6 +543,15 @@ pub(crate) fn claim(namespace: &str) {
     if !ledger.claimed.contains(namespace) {
         ledger.claimed.insert(namespace.to_owned());
     }
+}
+
+/// Record that a module registers a config for a boot, so that a named instance
+/// owns its namespace from here on only where it [`claim`]s it.
+pub(crate) fn registering() {
+    LEDGER
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .registering = true;
 }
 
 /// Report what the environment sets that no config claims, now that the config
@@ -1193,7 +1244,7 @@ mod tests {
         let mut ledger = Ledger::new();
         ledger.record_read("fixture", true);
         let names = set(&[var_name("fixture", "EXPOSED")]);
-        let out = ledger.check_declaring(&names, &["fixture"], retired_in_fixture());
+        let out = ledger.check_declaring(&names, &["fixture"], &[], retired_in_fixture());
         assert_eq!(
             out,
             [Unclaimed::Retired {

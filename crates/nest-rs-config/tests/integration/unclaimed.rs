@@ -9,7 +9,7 @@ use nest_rs_config::unclaimed::{
     MISSPELLED_CONFIG_NAMESPACE, SHADOWED_CONFIG_VARIABLE, UNREAD_CONFIG_VARIABLE,
 };
 use nest_rs_config::{
-    Config, ConfigModule, ConfigService, ConfigSetup, Environment, config, var_name,
+    Config, ConfigModule, ConfigService, ConfigSetup, Environment, config, read, read_for, var_name,
 };
 use nest_rs_core::{App, Container, EnvPrefix, module};
 use nest_rs_testing::{CapturedEvent, LogCapture};
@@ -818,6 +818,63 @@ fn a_variable_under_a_vendor_no_instance_opens_is_reported_though_a_marker_match
             1,
             "{:#?}",
             logs.events()
+        );
+        Ok(())
+    });
+}
+
+/// Which instances an app opens is known once a module registers one: read by
+/// `main` before that, the vendor's config leaves a linked marker's variable to
+/// its instance, and still reports its own misspelled key.
+#[test]
+#[expect(
+    clippy::result_large_err,
+    reason = "figment::Jail fixes the closure's error type"
+)]
+fn a_named_instance_s_variable_is_left_by_a_read_made_before_its_module_registers() {
+    figment::Jail::expect_with(|jail| {
+        let spare = var_name("unclaimed_vendor__spare", "MAX_CONNECTIONS");
+        let typo = var_name("unclaimed_vendor", "MAX_CONECTIONS");
+        jail.set_env(&spare, "3");
+        jail.set_env(&typo, "9");
+        let logs = LogCapture::install();
+
+        let env = ConfigService::for_namespace("unclaimed_vendor").over_pinned();
+        read(&env, VendorConfig::default()).expect("the vendor's config reads");
+        assert_silent(&logs, &spare);
+        report(&logs, UNREAD_CONFIG_VARIABLE, &typo);
+
+        register_spare();
+        let env = ConfigService::for_namespace("unclaimed_vendor__spare");
+        let held = read_for::<Spare, _>(&env, VendorConfig::default()).expect("the instance reads");
+        assert_eq!(held.max_connections, 3);
+        assert_silent(&logs, &spare);
+        Ok(())
+    });
+}
+
+/// What a read before any registration left to an instance is judged again once
+/// a module registered: no module opened it, so nothing reads it.
+#[test]
+#[expect(
+    clippy::result_large_err,
+    reason = "figment::Jail fixes the closure's error type"
+)]
+fn a_variable_left_for_an_instance_no_module_registers_is_reported_once_one_has() {
+    figment::Jail::expect_with(|jail| {
+        let stray = var_name("unclaimed_single", "SPARE__MAX_CONNECTIONS");
+        jail.set_env(&stray, "3");
+        let logs = LogCapture::install();
+
+        SingleConfig::load().expect("the config loads before the boot");
+        assert_silent(&logs, &stray);
+
+        register_spare();
+        KeysConfig::load().expect("the config loads");
+        let event = report(&logs, UNREAD_CONFIG_VARIABLE, &stray);
+        assert_eq!(
+            event.field("namespace").as_deref(),
+            Some("unclaimed_single")
         );
         Ok(())
     });

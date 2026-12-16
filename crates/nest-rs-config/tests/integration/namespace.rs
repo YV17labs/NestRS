@@ -2,10 +2,16 @@
 
 use std::marker::PhantomData;
 
+use nest_rs_config::__private::{RetiredKey, RetiredKeys};
+use nest_rs_config::unclaimed::UNREAD_CONFIG_VARIABLE;
 use nest_rs_config::{
     Config, ConfigError, ConfigModule, ConfigService, Namespaced, Result, config, read_for,
+    var_name,
 };
 use nest_rs_core::{Collecting, ContainerBuilder, Instance, Instanced, Module, Registering};
+use nest_rs_testing::LogCapture;
+
+use crate::unclaimed::{assert_silent, report};
 
 #[config(namespace = "shared_namespace")]
 #[derive(Clone, Debug, Default)]
@@ -116,6 +122,17 @@ fn a_namespace_one_struct_declares_is_read() {
 #[derive(Clone, Debug, Default)]
 struct DrawerConfig {
     label: Option<String>,
+}
+
+/// Reads a key of the name [`DrawerConfig`]'s has, under its own namespace.
+#[config(namespace = "cabinet")]
+#[derive(Clone, Debug, Default)]
+struct CabinetConfig {
+    label: Option<String>,
+}
+
+nest_rs_core::inventory::submit! {
+    RetiredKeys::under("cabinet", &[RetiredKey::refused("SEAL", "LABEL", "a fixture's policy")])
 }
 
 /// What a package's binding of `drawer` to its own lock port would declare.
@@ -288,6 +305,50 @@ fn a_config_read_through_a_reader_of_another_namespace_is_refused_naming_both() 
         );
         assert!(!rendered.contains("kept"), "no value is said: {rendered}");
     }
+}
+
+/// The refusal runs before anything is read: a reader of the environment leaves
+/// nothing claimed or recorded under the foreign namespace, so the report run by
+/// the next read says nothing of it, and no retired key's refusal comes first.
+#[test]
+#[expect(
+    clippy::result_large_err,
+    reason = "figment::Jail fixes the closure's error type"
+)]
+fn a_foreign_reader_is_refused_before_anything_is_read_or_reported() {
+    figment::Jail::expect_with(|jail| {
+        let label = var_name("cabinet", "LABEL");
+        let stray = var_name("cabinet", "LABLE");
+        jail.set_env(&label, "kept");
+        jail.set_env(&stray, "kept");
+        let logs = LogCapture::install();
+
+        let error = nest_rs_config::read(
+            &ConfigService::for_namespace("cabinet"),
+            DrawerConfig::default(),
+        )
+        .expect_err("a reader of another namespace is refused");
+        foreign(error);
+        assert_silent(&logs, &stray);
+
+        DrawerConfig::load().expect("its own load reads");
+        assert_silent(&logs, &stray);
+
+        let cabinet = CabinetConfig::load().expect("the variable is claimed by no other config");
+        assert_eq!(cabinet.label.as_deref(), Some("kept"));
+        report(&logs, UNREAD_CONFIG_VARIABLE, &stray);
+        Ok(())
+    });
+
+    let retired = read_under::<CabinetConfig>("cabinet", "SEAL", "kept").map(drop);
+    assert!(
+        matches!(retired, Err(ConfigError::Retired { .. })),
+        "its own reader refuses the retired key: {retired:?}",
+    );
+    foreign(
+        read_under::<DrawerConfig>("cabinet", "SEAL", "kept")
+            .expect_err("a reader of another namespace is refused"),
+    );
 }
 
 /// The marker says which instance is filled: its name sits after the first

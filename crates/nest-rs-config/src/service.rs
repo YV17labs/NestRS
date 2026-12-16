@@ -465,10 +465,13 @@ impl ConfigService {
         })
     }
 
-    /// Record `var` for the config whose `from_env` is in flight and for the
-    /// unclaimed-variable report. `var_name` must not record: it only cites.
+    /// Record `var` for the config whose `from_env` is in flight and, when this
+    /// reader answers from the environment, for the unclaimed-variable report.
+    /// `var_name` must not record: it only cites.
     fn record(&self, var: &str) {
-        crate::unclaimed::witness(var);
+        if self.environment {
+            crate::unclaimed::witness(var);
+        }
         READING.with(|cell| {
             if let Some(read) = cell.borrow_mut().as_mut() {
                 read.insert(var.to_owned());

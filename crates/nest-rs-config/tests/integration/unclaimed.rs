@@ -550,6 +550,36 @@ fn a_run_together_name_is_answered_with_the_name_that_is_read() {
     });
 }
 
+/// A suggestion names a variable the environment is read for: a name asked for
+/// by a reader over a custom source, or by a seed's check, is none until the
+/// config is read from the environment.
+#[test]
+#[expect(
+    clippy::result_large_err,
+    reason = "figment::Jail fixes the closure's error type"
+)]
+fn a_name_only_a_custom_source_or_a_seed_s_check_asked_for_answers_no_run_together_spelling() {
+    figment::Jail::expect_with(|jail| {
+        let port = var_name("unclaimed_keys", "PORT");
+        let typo = port.replace("__", "_");
+        jail.set_env(&typo, "8080");
+        let logs = LogCapture::install();
+
+        let env = ConfigService::with_vars("unclaimed_keys", [("PORT", "9090")]);
+        read(&env, KeysConfig::default()).expect("the config reads from its fixture");
+        KeysConfig::default()
+            .check()
+            .expect("the seed is in bounds");
+        MemberConfig::load().expect("another config loads from the environment");
+        assert_silent(&logs, &typo);
+
+        KeysConfig::load().expect("the config loads from the environment");
+        let event = report(&logs, MISSPELLED_CONFIG_NAMESPACE, &typo);
+        assert_eq!(event.field("suggestion"), Some(port));
+        Ok(())
+    });
+}
+
 /// A config loaded ahead of any subscriber — in `main`, before the one an `App`
 /// installs — leaves what it found to the first read something hears, instead
 /// of marking it reported to nobody.
@@ -652,7 +682,7 @@ fn a_reader_on_a_custom_source_reports_nothing() {
         jail.set_env(&typo, "8080");
         let logs = LogCapture::install();
 
-        nest_rs_config::read(
+        read(
             &ConfigService::with_vars("unclaimed_keys", [("PORT", "9090")]),
             KeysConfig::default(),
         )

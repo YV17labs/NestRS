@@ -58,8 +58,10 @@
 //! what it read and reports nothing; the first read with a listener files what
 //! the earlier ones found. Only a reader backed by the environment
 //! ([`ConfigService::for_namespace`](crate::ConfigService::for_namespace))
-//! triggers either half. A namespace read without a `Config` behind it is
-//! known as far as it was read, and gets no report of its own.
+//! triggers either half or makes a name known: one a custom source or a seed's
+//! check asked for is read from no environment, so it is no suggestion. A
+//! namespace read without a `Config` behind it is known as far as it was read, and
+//! gets no report of its own.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::{Mutex, PoisonError};
@@ -183,8 +185,9 @@ impl Unclaimed {
 
 /// What this process has read, checked and reported.
 struct Ledger {
-    /// Every name a framework reader asked for, both spellings of each key,
-    /// and the framework-wide names read outside the funnel ([`framework_wide`]).
+    /// Every name a reader of the environment asked for, both spellings of each
+    /// key, and the framework-wide names read outside the funnel
+    /// ([`framework_wide`]).
     known: BTreeSet<String>,
     /// Namespaces a config was read in, whether or not the read finished —
     /// each owns the variables under it, linked or not.
@@ -514,7 +517,7 @@ pub(crate) mod __private {
     nest_rs_core::inventory::collect!(RetiredKeys);
 }
 
-/// Record that a framework reader asked for `name`.
+/// Record that a reader of the environment asked for `name`.
 pub(crate) fn witness(name: &str) {
     let mut ledger = LEDGER.lock().unwrap_or_else(PoisonError::into_inner);
     if !ledger.known.contains(name) {

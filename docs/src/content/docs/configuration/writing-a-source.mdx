@@ -146,43 +146,24 @@ environment nor the `.env` files are read. An exported
 `<PREFIX>_SEAORM__MAX_CONNECTIONS` changes nothing, and no line
 [reports it](/configuration/#variables-nothing-reads).
 
-To keep the deployment's variables on top, put the store under `EnvSource`'s
-deployment tier:
-
-```rust title="crates/vault/src/layered.rs"
-use nest_rs::config::{ConfigSource, EnvSource};
-
-use crate::VaultSource;
-
-pub struct Layered(pub VaultSource);
-
-impl ConfigSource for Layered {
-    fn get(&self, var: &str) -> Option<String> {
-        self.get_from_deployment(var).or_else(|| self.0.get(var))
-    }
-
-    fn get_from_deployment(&self, var: &str) -> Option<String> {
-        EnvSource.get_from_deployment(var)
-    }
-
-    fn in_deployment(&self, var: &str) -> bool {
-        EnvSource.in_deployment(var)
-    }
-}
-```
-
-Either spelling on the process then hides both of the store's, and a blank one
-unsets the key. `get` never asks `EnvSource::get`, which answers the `.env` files
-too: a committed value would outrank the store.
-
-`main` wraps the store, then shares the wrapper:
+To keep the deployment's variables on top, read the process over what the store
+answered:
 
 ```rust title="apps/api/src/main.rs"
-use vault::{Layered, VaultClient, VaultSource};
-// …
-    let env = ConfigService::with_source("seaorm", Arc::new(Layered(vault)));
+    // …
+    let env = ConfigService::with_source("seaorm", Arc::new(vault));
+    let stored = read(&env, SeaOrmConfig::default())?;
+    let env = ConfigService::for_namespace("seaorm").over_pinned();
+    let database = read(&env, stored)?;
     // …
 ```
+
+`for_namespace` builds the boot's own reader, and `over_pinned()` narrows it to
+the process, as over [a pin](/configuration/#the-dual-path-rule). A variable set
+there moves its field, under either spelling, and a blank one leaves the store's
+value. No `.env` file is read for the namespace, and the boot
+[names](/configuration/#variables-nothing-reads) what nothing reads there: a
+misspelled or retired variable, and each key a file sets.
 
 The seed wins over the load the boot would queue, and every provider injects it
 as before. It still passes the config's bounds and its `validate()`.
@@ -204,7 +185,7 @@ the pinned value to `read` as its base:
 `over_pinned()` narrows the reader to `get_from_deployment`, as the boot narrows
 the one reading a `for_root`. A `seaorm__max_connections` in Vault moves the
 field, and 50 stands where Vault holds none. A value your source serves below
-that tier then loses to the pin, as Vault's does under `Layered`.
+that tier then loses to the pin.
 
 ### Sharing a source between configs
 
@@ -307,7 +288,10 @@ prefix. Seeding and the other ways to test a config are on
 - **A lower tier a source serves through `get` alone** outranks the pinned base
   under every reader, since `get_from_deployment` defaults to `get`.
 - **A pinned base read without `over_pinned()`** loses to that lower tier,
-  whatever `get_from_deployment` answers.
+  whatever `get_from_deployment` answers, and what the store answered then loses
+  to a `.env` file.
+- **A value the overlay requires, set on the process alone**, is refused as unset
+  by the read of the store, as `RedisConfig`'s URL is.
 - **A config `main` never loads through the source** is loaded by the boot from
   the environment, and the source is never asked. Each config takes
   [a reader and a seed of its own](#sharing-a-source-between-configs).

@@ -999,6 +999,11 @@ only behind a branch, as the other CORS keys behind `CORS_ORIGINS`, is reported
 when the branch was not taken. The upgrade guide shows
 [what a boot prints](/upgrading/#what-fails-if-you-get-it-wrong).
 
+The check belongs to a read of the environment. A config
+[seeded](#seeding-a-config), or loaded through
+[a source of your own](/configuration/writing-a-source/#the-binding) alone, reads
+no variable, so nothing under its namespace is judged.
+
 ## Testing
 
 ### Seeding a config

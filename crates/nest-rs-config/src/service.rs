@@ -239,6 +239,10 @@ impl ConfigService {
     /// variable the cascade sets that the pin thereby shadows is reported,
     /// once, by name (`SHADOWED_CONFIG_VARIABLE`).
     ///
+    /// Over the environment it is also how `main` reads the process over what a
+    /// [`ConfigSource`] of its own answered, taken as the base. That read runs the
+    /// unclaimed-variable report, which the source's does not.
+    ///
     /// Over a custom source it reads [`ConfigSource::get_from_deployment`] alone,
     /// the whole source unless it says otherwise, and reports nothing: a config
     /// loaded by hand over a pinned base, [`read(&reader, pinned)`](crate::read),

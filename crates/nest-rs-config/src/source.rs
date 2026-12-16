@@ -93,6 +93,12 @@ pub(crate) fn deployment_env_var(name: &str) -> Option<String> {
 /// reads every config through [`EnvSource`]: a config read through another is
 /// loaded by hand, [`read(&reader, base)`](crate::read), and seeded, a named
 /// instance's under its marker ([`Config`](crate::Config)).
+///
+/// A reader over a custom source triggers no unclaimed-variable report: `main`
+/// keeps the deployment's variables on top, and gets that report, by a second
+/// read of the process over what the source answered, through
+/// [`ConfigService::for_namespace`](crate::ConfigService::for_namespace)
+/// narrowed with [`over_pinned`](crate::ConfigService::over_pinned).
 pub trait ConfigSource: Send + Sync + 'static {
     /// Return the raw value for the fully-qualified variable name (e.g.
     /// `"<PREFIX>_SEAORM__URL"`). Empty strings should be treated as unset.

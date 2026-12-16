@@ -1,8 +1,9 @@
-// What `astro build` does with a tree it must refuse. pages.test.mjs and redirects.test.mjs pin each refusal's
-// sentence by calling the function; a call dropped from content.config.ts or astro.config.mjs leaves them green,
-// so the tests here build a copy of this tree's shell (the config, public/ and src/, each page a stub) holding a
-// redirect table of their own: a copy at no fault builds, and one at fault is refused in the function's sentence
-// before it writes a site. The first test holds the copy itself, and starts no Astro.
+// What `astro build` does with a tree it must refuse. pages.test.mjs, redirects.test.mjs and menu.test.mjs pin each
+// refusal's sentence by calling the function; a call dropped from content.config.ts, astro.config.mjs or routeData.ts
+// leaves them green, so the tests here build a copy of this tree's shell (the config, public/ and src/, each page a
+// stub) holding pages and redirect tables of their own: a copy at no fault builds, and one at fault ends in the
+// function's sentence — before it writes a site where the function runs at config load (`refuses`), and with no claim on
+// what was written where it runs as a page renders (`stops`). The first test holds the copy itself, and starts no Astro.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
@@ -10,6 +11,8 @@ import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, 
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
+import { attributeOf, elementsOf, refreshes, wordsOf } from './base.mjs';
+import { menuIn, menuOn } from './menu.mjs';
 import { pageIds } from './pages.mjs';
 import { pagesIn } from './permalinks.mjs';
 import { redirectsIn } from './redirects.mjs';
@@ -17,6 +20,7 @@ import { REPOSITORY, checkoutOf, linksAtRef, rehypeRepository } from './reposito
 
 const DOCS = fileURLToPath(new URL('..', import.meta.url));
 const PAGES = join(DOCS, 'src', 'content', 'docs');
+const REDIRECTS = join(DOCS, 'src', 'redirects');
 const STUB = '---\ntitle: A page\n---\n\nA page.\n';
 
 // Under docs/, never the system's temporary folder: the copy finds `astro` in this tree's node_modules as the
@@ -26,15 +30,16 @@ const COPY = join(DOCS, '.build-test');
 const COPY_PAGES = join(COPY, 'src', 'content', 'docs');
 // The tree's config names pages of its own (the menu's slugs, the links its components write) and its checks read
 // files of public/: a copy builds only with a page at each path this tree holds one, so each is a stub there.
-// Beside them, one a redirect can name.
-const HELD = [...pagesIn(PAGES), 'old.mdx'];
+// Beside them, one a redirect can name, in a folder the menu autogenerates: `menuOn` refuses a page no item lists.
+const OLD = 'tutorial/old.mdx';
+const HELD = [...pagesIn(PAGES), OLD];
 
 /**
  * `use()` over a copy of this tree's shell at `COPY`, holding `pages`, each a path below the pages' folder and a stub
- * unless `sources` gives its text, and `redirects` as its redirects.json. The copy replaces whatever stood at `COPY`,
- * and is removed once `use` ends.
+ * unless `sources` gives its text, and `tables`, `{ <section>: table }`, as its redirect tables. The copy replaces
+ * whatever stood at `COPY`, and is removed once `use` ends.
  */
-function overCopy(pages, redirects, use, sources = {}) {
+function overCopy(pages, tables, use, sources = {}) {
   rmSync(COPY, { recursive: true, force: true });
   try {
     mkdirSync(COPY);
@@ -42,23 +47,32 @@ function overCopy(pages, redirects, use, sources = {}) {
     cpSync(join(DOCS, 'public'), join(COPY, 'public'), { recursive: true });
     cpSync(join(DOCS, 'src'), join(COPY, 'src'), {
       recursive: true,
-      filter: (from) => from !== PAGES && !from.endsWith('.test.mjs'),
+      filter: (from) => from !== PAGES && from !== REDIRECTS && !from.endsWith('.test.mjs'),
     });
     for (const page of pages) {
       const file = join(COPY_PAGES, page);
       mkdirSync(dirname(file), { recursive: true });
       writeFileSync(file, sources[page] ?? STUB);
     }
-    writeFileSync(join(COPY, 'src', 'redirects.json'), JSON.stringify(redirects));
+    mkdirSync(join(COPY, 'src', 'redirects'));
+    for (const [section, table] of Object.entries(tables)) {
+      writeFileSync(join(COPY, 'src', 'redirects', `${section}.json`), JSON.stringify(table));
+    }
     return use();
   } finally {
     rmSync(COPY, { recursive: true, force: true });
   }
 }
 
-/** `astro build` over a copy holding `HELD`, `sources` giving a page's text; `page` is the built `old/index.html`, when written. */
-function build(redirects, sources = {}) {
-  return overCopy(HELD, redirects, () => {
+/**
+ * `astro build` over a copy holding `pages`, `HELD` unless given, `sources` giving a page's text, and `config` rewriting
+ * the copy's astro.config.mjs; `page` is the built `tutorial/old/index.html` and `moved` the built
+ * `tutorial/moved/index.html`, each when written.
+ */
+function build(tables, sources = {}, pages = HELD, config = (text) => text) {
+  return overCopy(pages, tables, () => {
+    const file = join(COPY, 'astro.config.mjs');
+    writeFileSync(file, config(readFileSync(file, 'utf8')));
     // One tree alone at `/`, whatever line the caller builds; and a build failed on purpose sends Astro's telemetry nothing.
     const env = { ...process.env, ASTRO_TELEMETRY_DISABLED: '1' };
     for (const name of ['DOCS_LINE', 'DOCS_LINES', 'DOCS_BUILT', 'ASTRO_BASE', 'ASTRO_SITE']) delete env[name];
@@ -68,10 +82,19 @@ function build(redirects, sources = {}) {
       encoding: 'utf8',
       timeout: 120_000,
     });
-    // Read before the copy is removed: whether the build went as far as writing a site, and the page it built.
-    const page = join(COPY, 'dist', 'old', 'index.html');
-    return { ...run, site: existsSync(join(COPY, 'dist')), page: existsSync(page) ? readFileSync(page, 'utf8') : undefined };
+    // Read before the copy is removed: whether the build went as far as writing a site, and the pages it built.
+    const built = (route) => {
+      const file = join(COPY, 'dist', route, 'index.html');
+      return existsSync(file) ? readFileSync(file, 'utf8') : undefined;
+    };
+    return { ...run, site: existsSync(join(COPY, 'dist')), page: built('tutorial/old'), moved: built('tutorial/moved') };
   }, sources);
+}
+
+/** `text` with its one `from` written `to`. */
+function rewritten(text, from, to) {
+  assert.equal(text.split(from).length, 2, `astro.config.mjs holds \`${from}\` once`);
+  return text.replace(from, to);
 }
 
 /** The sentence `refusal` throws, which its own test pins: the build is held to the function's words. */
@@ -82,6 +105,32 @@ function sentenceOf(refusal) {
     return true;
   });
   return sentence;
+}
+
+/** The menu a built page renders: the sidebar's top-level list. */
+const menuOf = (page) =>
+  elementsOf(page).find((element) => element.tagName === 'ul' && wordsOf(attributeOf(element, 'class')).includes('top-level'));
+
+/** The label of each group of the menu a built page renders, in its order: a `<summary>` the menu's list holds. */
+function groupsOf(page) {
+  const child = (node, tagName) => node?.childNodes?.find((element) => element.tagName === tagName);
+  return menuOf(page).childNodes
+    .map((item) => child(child(item, 'details'), 'summary'))
+    .filter(Boolean)
+    .map((summary) => summary.childNodes.filter((node) => node.nodeName === '#text').map((node) => node.value).join('').trim());
+}
+
+/** The route each link of the menu a built page renders leads to. */
+function menuLinksOf(page) {
+  const links = [];
+  const walk = (node) => {
+    for (const child of node.childNodes ?? []) {
+      if (child.tagName === 'a') links.push(attributeOf(child, 'href'));
+      walk(child);
+    }
+  };
+  walk(menuOf(page));
+  return links;
 }
 
 function refuses({ status, stderr, site }, sentence) {
@@ -109,39 +158,120 @@ test('the copy replaces the one a killed run left, and is gone once used', () =>
   }
 });
 
-test('a copy holding a page and a redirect to it builds', () => {
-  const { status, stderr, site, page } = build(
-    { '/moved/': '/old/' },
+// A page added to each folder of pages, but the root of security/, whose pages the menu names by slug: `menuOn` refuses one added there (menu.test.mjs).
+const ADDED = [...new Set(HELD.filter((page) => page.includes('/')).map((page) => dirname(page)))]
+  .filter((folder) => folder !== 'security')
+  .map((folder) => `${folder}/added-to-the-folder.mdx`);
+
+test("a copy holding a page and a redirect to it builds, the redirect's page refreshing to it, its menu the config's twelve groups in their order, a page added to a folder in it", () => {
+  const { status, stderr, site, page, moved } = build(
+    { tutorial: { '/tutorial/moved/': '/tutorial/old/' } },
     {
-      'old.mdx':
+      [OLD]:
         `---\ntitle: A page\n---\n\n[a folder](${REPOSITORY}/tree/HEAD/demo) and [a file](${REPOSITORY}/blob/HEAD/README.md).\n\n` +
         `See ${REPOSITORY}/tree/HEAD/demo.\n\n\`\`\`bash\ngit clone ${REPOSITORY} && cd NestRS\n\`\`\`\n`,
     },
+    [...HELD, ...ADDED],
   );
   assert.equal(status, 0, stderr);
   assert.equal(site, true);
+  assert.ok(moved, 'the redirect table reached no page: astro.config.mjs dropped it from `redirects`');
+  assert.equal(attributeOf(elementsOf(moved).find(refreshes), 'content'), '0;url=/tutorial/old/', moved);
   assert.ok(page.includes(`${REPOSITORY}/tree/main/demo"`), page);
   assert.ok(page.includes(`${REPOSITORY}/blob/main/README.md"`), page);
   assert.ok(page.includes(`>${REPOSITORY}/tree/main/demo</a>`), page);
   assert.ok(page.includes(`data-code="git clone --branch main ${REPOSITORY} `), page);
   assert.ok(!page.includes('/HEAD'), page);
+  assert.deepEqual(groupsOf(page), [
+    'Start here',
+    'Tutorial',
+    'Fundamentals',
+    'HTTP',
+    'GraphQL',
+    'WebSockets',
+    'MCP',
+    'Data',
+    'Security',
+    'Background work',
+    'Operations',
+    'Reference',
+  ]);
+  const links = menuLinksOf(page);
+  const absent = ADDED.map((added) => `/${added.replace(/\.mdx$/, '')}/`).filter((route) => !links.includes(route));
+  assert.deepEqual(absent, [], 'a folder named by slug in the menu, where every folder is autogenerated');
 });
 
-test("a build holding a page at a redirected route is refused, in pageIds' sentence", () => {
-  const redirects = { '/old/': '/' };
-  const read = { entry: 'old.mdx', base: new URL('file:///nestrs-build/'), data: {} };
-  refuses(build(redirects), sentenceOf(() => pageIds(redirects)(read)));
+test("a build holding a page at a redirected route is refused, in pageIds' sentence, ahead of the menu, which lists the page nowhere", () => {
+  const tables = { changelog: { '/changelog/': '/' } };
+  const read = { entry: 'changelog.mdx', base: new URL('file:///nestrs-build/'), data: {} };
+  refuses(build(tables, {}, [...HELD, 'changelog.mdx']), sentenceOf(() => pageIds(redirectsIn(tables))(read)));
 });
 
 test("a build holding a redirect under a line's name is refused, in redirectsIn's sentence", () => {
-  const redirects = { '/main/old/': '/' };
-  refuses(build(redirects), sentenceOf(() => redirectsIn(redirects)));
+  const tables = { main: { '/main/old/': '/' } };
+  refuses(build(tables), sentenceOf(() => redirectsIn(tables)));
+});
+
+test("a build holding a redirect in another section's table is refused, in redirectsIn's sentence", () => {
+  const tables = { old: { '/moved/': '/old/' } };
+  refuses(build(tables), sentenceOf(() => redirectsIn(tables)));
+});
+
+test("a build holding a page in a folder below one the menu autogenerates is refused, in menuOn's sentence", () => {
+  const page = 'queue/drivers/sqs.mdx';
+  const menu = [
+    {
+      type: 'group',
+      label: 'Background work',
+      entries: [{ type: 'group', label: 'drivers', entries: [{ type: 'link', href: '/queue/drivers/sqs/', isCurrent: false }] }],
+    },
+  ];
+  stops(build({}, {}, [...HELD, page]), sentenceOf(() => menuOn(menu, 'queue/drivers/sqs', 'x')));
+});
+
+test("a build whose menu autogenerates a folder Starlight reads as another is refused, in menuOn's sentence", () => {
+  const pages = [...HELD.filter((page) => !page.startsWith('queue/')), 'queue/index.mdx'];
+  const run = build({}, {}, pages, (text) =>
+    rewritten(text, "{ autogenerate: { directory: 'queue' } }", "{ autogenerate: { directory: '//queue' } }"),
+  );
+  stops(run, sentenceOf(() => menuOn([], 'queue', 'src/content/docs/queue/index.mdx')));
+});
+
+test("a build whose menu names one page by two slugs is refused, in menuOn's sentence", () => {
+  const item = "{ label: 'Introduction', slug: 'index' },";
+  const run = build({}, {}, HELD, (text) => rewritten(text, item, `${item} { label: 'Home', slug: '' },`));
+  const root = { type: 'link', href: '/', isCurrent: false };
+  stops(run, sentenceOf(() => menuOn([{ type: 'group', label: 'Start here', entries: [root, root] }], '', 'x')));
+});
+
+// A canary of .claude/upstream/starlight.md: the day Starlight refuses this config itself, this test goes and `menuOn`'s refusal stays.
+test("a build whose menu writes a slug on a group is refused, in menuOn's sentence", () => {
+  const run = build({}, {}, HELD, (text) => rewritten(text, "{ label: 'Tutorial', items:", "{ label: 'Tutorial', slug: 'tutorial', items:"));
+  stops(run, sentenceOf(() => menuOn([{ type: 'link', label: 'Tutorial', href: '/tutorial/', isCurrent: false }], 'x', 'x')));
+});
+
+test("a build whose menu writes a folder beside an item's slug is refused, in menuIn's sentence", () => {
+  const item = "{ slug: 'queue', autogenerate: { directory: 'queue' } }";
+  const run = build({}, {}, HELD, (text) => rewritten(text, "{ autogenerate: { directory: 'queue' } }", item));
+  const menu = [{ label: 'Background work', items: [{ slug: 'queue', autogenerate: { directory: 'queue' } }] }];
+  refuses(run, sentenceOf(() => menuIn(menu)));
+});
+
+// A canary of .claude/upstream/starlight.md, on the config as Starlight alone reads it, `menuIn` taken off: the day Starlight refuses
+// it itself, this test goes.
+test("a build whose menu Starlight alone reads links the slug's page alone, where an item writes a folder beside its slug", () => {
+  const pages = [...HELD.filter((page) => !page.startsWith('queue/')), 'queue/index.mdx', 'queue/writing-a-driver.mdx'];
+  const item = "{ slug: 'queue', autogenerate: { directory: 'queue' } }";
+  const run = build({}, {}, pages, (text) =>
+    rewritten(rewritten(text, 'sidebar: menuIn([', 'sidebar: (['), "{ autogenerate: { directory: 'queue' } }", item),
+  );
+  stops(run, sentenceOf(() => menuOn([], 'queue/writing-a-driver', 'src/content/docs/queue/writing-a-driver.mdx')));
 });
 
 test("a build holding a page that links the repository at a ref of its own is refused, in rehypeRepository's sentence", () => {
   // A one-tree build's ref is `main`: the link is at the build's own ref, and is refused all the same.
   const link = `${REPOSITORY}/tree/main/demo`;
-  const run = build({}, { 'old.mdx': `---\ntitle: A page\n---\n\n[a folder](${link}).\n` });
+  const run = build({}, { [OLD]: `---\ntitle: A page\n---\n\n[a folder](${link}).\n` });
   const tree = { type: 'root', children: [{ type: 'element', tagName: 'a', properties: { href: link }, children: [] }] };
   stops(run, sentenceOf(() => rehypeRepository('main')(tree)));
 });
@@ -150,12 +280,12 @@ test("a build serving a link into the repository at another ref, or naming a pat
   // Expressions no rehype plugin reads: the links reach the built page as written.
   const other = `${REPOSITORY}/tree/v1/x`;
   const absent = `${REPOSITORY}/blob/main/demo`;
-  const run = build({}, { 'old.mdx': `---\ntitle: A page\n---\n\n<a href={'${other}'}>x</a> <a href={'${absent}'}>y</a>\n` });
+  const run = build({}, { [OLD]: `---\ntitle: A page\n---\n\n<a href={'${other}'}>x</a> <a href={'${absent}'}>y</a>\n` });
   const dir = mkdtempSync(join(tmpdir(), 'nestrs-build-'));
   let sentence;
   try {
-    mkdirSync(join(dir, 'old'));
-    writeFileSync(join(dir, 'old', 'index.html'), `<a href="${other}"><a href="${absent}">`);
+    mkdirSync(join(dir, 'tutorial', 'old'), { recursive: true });
+    writeFileSync(join(dir, 'tutorial', 'old', 'index.html'), `<a href="${other}"><a href="${absent}">`);
     const checkout = checkoutOf(DOCS);
     sentence = sentenceOf(() => linksAtRef('main', checkout).hooks['astro:build:done']({ dir: pathToFileURL(dir + '/') }));
   } finally {

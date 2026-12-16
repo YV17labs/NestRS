@@ -324,7 +324,8 @@ arbitrates between variables or tiers.
   none is ever read, which would be an alias. The key is judged by the namespace its
   config declares, never the reader's, so a named instance's is refused and said under
   that instance's own variables; one moved to another namespace sat in the default
-  instance's alone. Everything else is silent by design: the root's `.env` serves several
+  instance's alone, and the read of the one it moved to says it. Either match sets
+  case aside. Everything else is silent by design: the root's `.env` serves several
   binaries (what is one app's alone sits in its own layer), and a namespace
   this binary does not read is another binary's. The near-miss tests are narrow for that reason
   (the algorithm is `unclaimed.rs`'s `//!`); a diagnostic that fires on correct

@@ -465,7 +465,7 @@ pub(crate) mod __private {
             }
         }
 
-        /// `key`, read under the same name in `namespace`.
+        /// `key`, read under the same name in `namespace`, whatever its case.
         pub const fn moved(key: &'static str, namespace: &'static str) -> Self {
             Self {
                 key,
@@ -495,7 +495,9 @@ pub(crate) mod __private {
         /// config declares `config`, given the one its crate retired it from; `None`
         /// when that read does not judge it. A key read in place sat in every
         /// instance's namespace of its config; a moved one in the default instance's
-        /// alone, which the read of the namespace it moved to says.
+        /// alone, which the read of the namespace it moved to says. Both match case
+        /// aside: a reader holds its namespace in lowercase, a declaration its own
+        /// spelling.
         pub(super) fn sat_in<'n>(
             &self,
             namespace: &'n str,

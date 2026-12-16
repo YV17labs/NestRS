@@ -3,14 +3,18 @@
 //!
 //! Each test owns its process (nextest) for the once-per-process ledger, and
 //! reads the events for its own variables only: the first read also checks the
-//! ambient environment.
+//! ambient environment. A key a crate retired is judged by the namespace its
+//! config declares: a named instance's read refuses it under its own variables.
 
+use nest_rs_config::__private::{RetiredKey, RetiredKeys};
 use nest_rs_config::unclaimed::{
     MISSPELLED_CONFIG_NAMESPACE, SHADOWED_CONFIG_VARIABLE, UNREAD_CONFIG_VARIABLE,
 };
 use nest_rs_config::{
-    Config, ConfigModule, ConfigService, ConfigSetup, Environment, config, read, read_for, var_name,
+    Config, ConfigError, ConfigModule, ConfigService, ConfigSetup, Environment, config, read,
+    read_for, var_name,
 };
+use nest_rs_core::__private::RETIRED_VARIABLE;
 use nest_rs_core::{App, Container, EnvPrefix, module};
 use nest_rs_testing::{CapturedEvent, LogCapture};
 
@@ -55,6 +59,13 @@ struct VendorConfig {
 /// `unclaimed_vendor__spare`.
 #[nest_rs_core::instance]
 struct Spare;
+
+// A key `unclaimed_vendor` retired, refused: every instance of its config judges it.
+nest_rs_core::inventory::submit! {
+    RetiredKeys::under("unclaimed_vendor", &[
+        RetiredKey::refused("POOL_SIZE", "MAX_CONNECTIONS", "a fixture's policy"),
+    ])
+}
 
 /// Another vendor's config, which no module opens per instance.
 #[config(namespace = "unclaimed_single")]
@@ -906,6 +917,64 @@ fn a_variable_left_for_an_instance_no_module_registers_is_reported_once_one_has(
             event.field("namespace").as_deref(),
             Some("unclaimed_single")
         );
+        Ok(())
+    });
+}
+
+/// A named instance's reader is judged by the keys its config retired, under the
+/// instance's own variables, whichever spelling holds one.
+#[test]
+fn a_retired_key_is_refused_under_a_named_instance_s_namespace() {
+    for spelling in ["POOL_SIZE", "POOL_SIZE_FILE"] {
+        let refused = read_for::<Spare, _>(
+            &ConfigService::with_vars("unclaimed_vendor__spare", [(spelling, "kept")]),
+            VendorConfig::default(),
+        )
+        .map(drop)
+        .expect_err("a retired key is refused");
+        let rendered = refused.to_string();
+        let ConfigError::Retired { var, read_as, .. } = refused else {
+            panic!("expected a retired-key refusal, got {rendered}");
+        };
+        assert_eq!(var, var_name("unclaimed_vendor__spare", spelling));
+        assert_eq!(
+            read_as,
+            var_name("unclaimed_vendor__spare", "MAX_CONNECTIONS")
+        );
+        assert!(!rendered.contains("kept"), "no value is said: {rendered}");
+    }
+
+    let held = read_for::<Spare, _>(
+        &ConfigService::with_vars("unclaimed_vendor__spare", [("MAX_CONNECTIONS", "3")]),
+        VendorConfig::default(),
+    )
+    .expect("the key read now is read");
+    assert_eq!(held.max_connections, 3);
+}
+
+/// Over the environment too, with or without a pin under it: the refusal says
+/// the variable, so no line of the report says it again.
+#[test]
+#[expect(
+    clippy::result_large_err,
+    reason = "figment::Jail fixes the closure's error type"
+)]
+fn a_retired_key_the_process_sets_under_a_named_instance_is_refused_and_is_no_line() {
+    figment::Jail::expect_with(|jail| {
+        let variable = var_name("unclaimed_vendor__spare", "POOL_SIZE");
+        jail.set_env(&variable, "9");
+        let logs = LogCapture::install();
+
+        let env = || ConfigService::for_namespace("unclaimed_vendor__spare");
+        for env in [env(), env().over_pinned()] {
+            let refused = read_for::<Spare, _>(&env, VendorConfig::default()).map(drop);
+            assert!(
+                matches!(&refused, Err(ConfigError::Retired { var, .. }) if *var == variable),
+                "{refused:?}",
+            );
+        }
+        assert!(reports(&logs, RETIRED_VARIABLE, &variable).is_empty());
+        assert_silent(&logs, &variable);
         Ok(())
     });
 }

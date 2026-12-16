@@ -382,18 +382,20 @@ fn retired_variables<'k>(
     out
 }
 
-/// Refuse a key of `env`'s namespace that its crate declares refused, set in the
-/// tier that answers `env`: read by nothing, it would leave a policy weaker than
-/// the one it set, where an unread variable's `warn` is all a deployment would
-/// hear. What the cascade sets under a pin reaches nothing either way, the pin
-/// holding the policy, so it stays the report's to say. A detector of the old
-/// spelling, never an alias of it: it records no read, so nothing suggests it.
-pub(crate) fn refuse_retired(env: &ConfigService) -> Result<(), ConfigError> {
+/// Refuse a key its crate declares refused under `declared`, the namespace the
+/// config `env` fills declares, set in the tier that answers `env` under the
+/// namespace `env` reads, a named instance's its own: read by nothing, it would
+/// leave a policy weaker than the one it set, where an unread variable's `warn`
+/// is all a deployment would hear. What the cascade sets under a pin reaches
+/// nothing either way, the pin holding the policy, so it stays the report's to
+/// say. A detector of the old spelling, never an alias of it: it records no read,
+/// so nothing suggests it.
+pub(crate) fn refuse_retired(env: &ConfigService, declared: &str) -> Result<(), ConfigError> {
     for (namespace, retired) in declared_retired() {
         let __private::Successor::Refused { key, why } = retired.successor else {
             continue;
         };
-        if namespace != env.namespace() {
+        if !namespace.eq_ignore_ascii_case(declared) {
             continue;
         }
         if let Some(var) = env.spelling_set(retired.key) {

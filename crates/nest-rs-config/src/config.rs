@@ -91,7 +91,7 @@ fn read_under<C: Config>(env: &ConfigService, namespace: &str, base: C) -> Resul
     crate::namespace::sole_declaration::<C>()?;
     crate::namespace::own_namespace::<C>(env.namespace(), namespace)?;
     let (value, claim) = crate::service::claiming::<C, _>(|| {
-        crate::unclaimed::refuse_retired(env)?;
+        crate::unclaimed::refuse_retired(env, C::NAMESPACE)?;
         C::from_env(env, base)
     });
     if env.reads_environment() {

@@ -166,9 +166,12 @@ does inside that budget:
 - **It claims on a connection of its own**, acquired from the app's pool,
   outside every unit's transaction.
 - **At most four overrun questions are in flight per lock** — the scheduler
-  asks up to a hundred at once — a wait for a slot counted in the same budget.
-  A claim and the boot's proof take no slot, so no burst of questions delays
-  them, and a question given up before it was sent says so.
+  asks up to a hundred at once. A wait for a slot is counted in the wait for a
+  connection, the pool's connection budget. A claim and the boot's proof take no
+  slot, so no burst of questions delays them. A claim or a question given up
+  before it was sent [says so](/schedule/once/#at-most-once-not-exactly-once),
+  and that nothing ran, naming what it waited for: a slot, a connection, or a
+  slot that came late and the connection the budget no longer covered.
 - **A connection whose answer it gave up is closed**, never handed back: sqlx
   asks a connection dropped mid-statement whether it still answers before
   pooling it, with no bound, and a peer that fell silent would hold the pool's
@@ -216,7 +219,9 @@ statement, within the lock's budget, and refuses the boot on what it reads:
   `to_regclass` alone would resolve a table of that name further along and
   claim where the other replicas never read — naming the schema and its grant;
 - **a privilege withheld**, naming each one and the grant;
-- **no answer** within the lock's budget.
+- **no connection** from the pool within its connection budget, so the
+  statement was never sent;
+- **no answer** within the lock's budget, once it was.
 
 The boot refuses before the proof too, when the lock's budget reaches the
 scheduler's net. A client your crate opens is proved through

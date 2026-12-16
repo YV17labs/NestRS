@@ -321,7 +321,10 @@ arbitrates between variables or tiers.
   reading it was read; one whose loss would leave a policy weaker than the one set
   is refused at the read (`ConfigError::Retired`) when the tier answering that read
   sets it, and said when only the cascade does under a pin, which holds the policy;
-  none is ever read, which would be an alias. Everything else is silent by design: the root's `.env` serves several
+  none is ever read, which would be an alias. The key is judged by the namespace its
+  config declares, never the reader's, so a named instance's is refused and said under
+  that instance's own variables; one moved to another namespace sat in the default
+  instance's alone. Everything else is silent by design: the root's `.env` serves several
   binaries (what is one app's alone sits in its own layer), and a namespace
   this binary does not read is another binary's. The near-miss tests are narrow for that reason
   (the algorithm is `unclaimed.rs`'s `//!`); a diagnostic that fires on correct

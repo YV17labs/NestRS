@@ -75,9 +75,9 @@ pub enum ConfigError {
     #[error("{var} is read by nothing since 7.0 — set {read_as}: {why}")]
     Retired {
         /// The retired variable as the deployment set it — `<KEY>` or
-        /// `<KEY>_FILE`.
+        /// `<KEY>_FILE`, under the namespace read, a named instance's its own.
         var: String,
-        /// The variable that reads what it set now.
+        /// The variable that reads what it set now, under that same namespace.
         read_as: String,
         /// What setting it alone would lose — never quoting its value.
         why: &'static str,

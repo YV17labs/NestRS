@@ -58,7 +58,9 @@ pub fn read<C: Config>(env: &ConfigService, base: C) -> Result<C> {
 /// [`read`] for an instance: its reader is built for the namespace
 /// [`instance_namespace`](crate::instance_namespace) derives, any other refused,
 /// the default instance's included. A marker whose namespace another declaration
-/// holds is refused too ([`ConfigError::SharedInstance`](crate::ConfigError)).
+/// holds is refused too ([`ConfigError::SharedInstance`](crate::ConfigError)). The
+/// keys retired from the namespace `C` declares are refused under the instance's,
+/// naming its variables.
 ///
 /// ```
 /// use nest_rs_config::{ConfigService, config, read_for};

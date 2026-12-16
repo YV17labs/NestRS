@@ -319,3 +319,11 @@ first registration on, so a marker's name under a vendor that opens no instance 
 still reported. **Refused:** the marker read off the reader's namespace, which says
 what the caller wrote and not what it meant to fill; a second variant of
 `ConfigError` for the instance case, one fact in two words.
+
+**A retired key is judged by the namespace its config declares**, not the one its
+reader holds, which a named instance's differs from: the refusal and the report
+compared the reader's, so a key whose loss weakens a policy was dropped under
+`http__internal` where `http` refused it. Decided on Security. Both name the
+instance's own variables. A key moved to another namespace stays the default
+instance's, no config opened per instance having one. **Refused:** each marker's
+namespace declared beside the retired key, which the crate retiring it cannot know.

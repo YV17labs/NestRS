@@ -1057,6 +1057,14 @@ chain to the store.
   skipped the check on the keys 7.0 retired, so a `<PREFIX>_HTTP__HSTS` still set
   was dropped with the policy it wrote. A reader now holds its namespace in
   lowercase, and `ConfigService::namespace` answers it so.
+- **A named instance's read runs the retired-key refusal.** The keys 7.0 retired
+  were looked for under the namespace their config declares alone, so an app
+  reading `HttpConfig` for an instance `Internal` started with
+  `<PREFIX>_HTTP__INTERNAL__HSTS` set and the policy it wrote dropped. The read is
+  refused as `ConfigError::Retired`, naming the instance's variable and the one
+  that replaces it; under a config pinned in code, one only a `.env` file sets is
+  said retired at `warn`. No module of the framework opens a config with such a
+  key per instance.
 
 ### Fixed
 

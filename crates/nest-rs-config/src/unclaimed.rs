@@ -10,8 +10,10 @@
 //!   (`HSTS` for `SECURITY_HEADERS_HSTS`).
 //! - **A retired key** — `variable read by nothing since 7.0`, in the words every
 //!   retired variable is said with. A key the crate that retired it declares,
-//!   under either spelling, once the namespace that reads what it set was read;
-//!   the variable it became, when it became one, comes back as `read_as`. Said
+//!   under either spelling, once the namespace that reads what it set was read:
+//!   a key read in place under every namespace its config was read in, a named
+//!   instance's included, a moved one under the namespace it was retired from.
+//!   The variable it became, when it became one, comes back as `read_as`. Said
 //!   before anything could guess at it as a near miss. One whose loss would
 //!   leave a policy weaker than the one set is refused instead, at the read, as
 //!   `ConfigError::Retired`, when the tier that answers the read sets it: under a
@@ -520,15 +522,16 @@ pub(crate) mod __private {
         }
     }
 
-    /// The keys one crate retired from one namespace, submitted to the link-time
-    /// registry the report and the read judge by.
+    /// The keys one crate retired from one namespace, the one their config
+    /// declares, submitted to the link-time registry the report and the read judge
+    /// by: a named instance's read judges them under its own variables.
     pub struct RetiredKeys {
         pub(super) namespace: &'static str,
         pub(super) keys: &'static [RetiredKey],
     }
 
     impl RetiredKeys {
-        /// `keys`, each of `namespace`.
+        /// `keys`, each of `namespace`, as its `#[config]` declares it.
         pub const fn under(namespace: &'static str, keys: &'static [RetiredKey]) -> Self {
             Self { namespace, keys }
         }

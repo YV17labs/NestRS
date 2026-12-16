@@ -103,8 +103,9 @@ fn named(namespace: &str, name: &str) -> String {
 /// Refuse to fill `C` through a reader of `namespace` when it is neither `C`'s
 /// own nor one a linked marker derives from it.
 pub(crate) fn own_namespace<C: Namespaced>(namespace: &str) -> Result<(), ConfigError> {
-    if namespace == C::NAMESPACE
-        || InstanceDeclaration::names().any(|name| named(C::NAMESPACE, name) == namespace)
+    if namespace.eq_ignore_ascii_case(C::NAMESPACE)
+        || InstanceDeclaration::names()
+            .any(|name| named(C::NAMESPACE, name).eq_ignore_ascii_case(namespace))
     {
         return Ok(());
     }

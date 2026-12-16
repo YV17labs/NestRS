@@ -938,6 +938,19 @@ mod tests {
     }
 
     #[test]
+    fn a_retired_key_is_refused_through_a_reader_built_in_another_case() {
+        let refused = nest_rs_config::read(
+            &ConfigService::with_vars("HTTP", [("HSTS", "max-age=0")]),
+            HttpConfig::default(),
+        )
+        .expect_err("a retired key is refused");
+        assert!(
+            matches!(&refused, nest_rs_config::ConfigError::Retired { .. }),
+            "{refused:?}"
+        );
+    }
+
+    #[test]
     fn defaults_bind_all_interfaces_on_3000_with_no_tls_no_cors() {
         let d = HttpConfig::default();
         assert_eq!(d.host, "0.0.0.0");

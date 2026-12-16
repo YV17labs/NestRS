@@ -219,6 +219,41 @@ fn read_under<C: Config>(namespace: &str, key: &str, value: &str) -> Result<C> {
     )
 }
 
+/// A namespace is one whatever case a reader was built with: no name it asks for
+/// differs, so nothing that judges a namespace tells the case apart.
+#[test]
+fn a_reader_built_in_another_case_is_its_config_s_own() {
+    let env = ConfigService::with_vars("DRAWER", [("LABEL", "kept")]);
+    assert_eq!(env.namespace(), "drawer");
+    let drawer =
+        nest_rs_config::read(&env, DrawerConfig::default()).expect("the reader is its own");
+    assert_eq!(drawer.label.as_deref(), Some("kept"));
+}
+
+#[test]
+fn a_hand_written_namespace_with_capitals_still_loads() {
+    #[derive(Clone, Debug, Default)]
+    struct Capitals;
+
+    impl Namespaced for Capitals {
+        const NAMESPACE: &'static str = "HandWritten";
+    }
+
+    impl validator::Validate for Capitals {
+        fn validate(&self) -> std::result::Result<(), validator::ValidationErrors> {
+            Ok(())
+        }
+    }
+
+    impl Config for Capitals {
+        fn from_env(_env: &ConfigService, base: Self) -> Result<Self> {
+            Ok(base)
+        }
+    }
+
+    Capitals::load().expect("its own load reads it");
+}
+
 /// A deployment sets nothing under the names such a reader asks for: a
 /// misspelled namespace and another config's are refused alike.
 #[test]

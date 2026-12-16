@@ -891,6 +891,8 @@ fn a_named_instance_s_variable_is_left_by_a_read_made_before_its_module_register
         let held = read_for::<Spare, _>(&env, VendorConfig::default()).expect("the instance reads");
         assert_eq!(held.max_connections, 3);
         assert_silent(&logs, &spare);
+        // Judged again now a module registered, and said already.
+        report(&logs, UNREAD_CONFIG_VARIABLE, &typo);
         Ok(())
     });
 }

@@ -7,7 +7,7 @@ use std::sync::Arc;
 
 use nest_rs_config::unclaimed::SHADOWED_CONFIG_VARIABLE;
 use nest_rs_config::{
-    ConfigModule, ConfigService, ConfigSetup, ForInstance, MapSource, config, read, var_name,
+    ConfigModule, ConfigService, ConfigSetup, ForInstance, MapSource, config, read_for, var_name,
 };
 use nest_rs_core::{
     App, AppBuilder, Collecting, ContainerBuilder, Instance, Instanced, Module, Registering,
@@ -125,10 +125,10 @@ fn both_in_dotenv() -> String {
 
 /// What `main` loads for `cache` through a store of its own, as the docs' source
 /// page does.
-fn cache_from_a_store() -> ShelfConfig {
+fn cache_from_a_store() -> Instanced<Cache, ShelfConfig> {
     let store = MapSource::from_iter([(var_name("shelf__cache", "SLOTS"), "3")]);
     let env = ConfigService::with_source("shelf__cache", Arc::new(store));
-    read(&env, ShelfConfig::default()).expect("reads the store")
+    read_for::<Cache, _>(&env, ShelfConfig::default()).expect("reads the store")
 }
 
 /// The process setting both instances' slots.
@@ -264,7 +264,7 @@ fn the_process_fills_the_field_a_pinned_instance_left_at_its_default() {
 #[test]
 fn a_seed_under_its_marker_is_the_named_instance_s_config() {
     let app = boot_with::<BothRead>("", &both_on_the_process(), |builder| {
-        builder.provide(Instanced::<Cache, _>::from(cache_from_a_store()))
+        builder.provide(cache_from_a_store())
     })
     .expect("both instances boot");
     let container = app.container();
@@ -280,7 +280,7 @@ fn a_seed_under_its_marker_is_the_named_instance_s_config() {
 #[test]
 fn a_bare_seed_is_the_default_instance_s_and_the_named_one_reads_its_variables() {
     let app = boot_with::<BothRead>("", &both_on_the_process(), |builder| {
-        builder.provide(cache_from_a_store())
+        builder.provide(cache_from_a_store().into_inner())
     })
     .expect("both instances boot");
     let container = app.container();

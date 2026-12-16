@@ -7,7 +7,7 @@
 //! One type per namespace: [`sole_declaration`] refuses the read of either of
 //! two, whichever the binary reads first, [`sole_instance`] an instance whose
 //! namespace another declaration holds, and [`own_namespace`] the read of a
-//! config through a reader of a namespace it does not hold.
+//! config through a reader of another namespace than the one it is filled from.
 
 use std::borrow::Cow;
 
@@ -100,19 +100,17 @@ fn named(namespace: &str, name: &str) -> String {
     }
 }
 
-/// Refuse to fill `C` through a reader of `namespace` when it is neither `C`'s
-/// own nor one a linked marker derives from it.
-pub(crate) fn own_namespace<C: Namespaced>(namespace: &str) -> Result<(), ConfigError> {
-    if namespace.eq_ignore_ascii_case(C::NAMESPACE)
-        || InstanceDeclaration::names()
-            .any(|name| named(C::NAMESPACE, name).eq_ignore_ascii_case(namespace))
-    {
+/// Refuse to fill `C` through a reader of the namespace `reader` when the
+/// instance being filled reads `own`. Case aside: a reader holds its namespace in
+/// lowercase, and a hand-written [`Namespaced`] may declare capitals.
+pub(crate) fn own_namespace<C: Namespaced>(reader: &str, own: &str) -> Result<(), ConfigError> {
+    if reader.eq_ignore_ascii_case(own) {
         return Ok(());
     }
     Err(ConfigError::ForeignNamespace {
         config: declaration::<C>(),
-        namespace: namespace.to_owned(),
-        declared: C::NAMESPACE,
+        namespace: reader.to_owned(),
+        own: own.to_owned(),
     })
 }
 

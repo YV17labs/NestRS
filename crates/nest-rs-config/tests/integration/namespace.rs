@@ -3,9 +3,9 @@
 use std::marker::PhantomData;
 
 use nest_rs_config::{
-    Config, ConfigError, ConfigModule, ConfigService, Namespaced, Result, config,
+    Config, ConfigError, ConfigModule, ConfigService, Namespaced, Result, config, read_for,
 };
-use nest_rs_core::{Collecting, ContainerBuilder, Instance, Module, Registering};
+use nest_rs_core::{Collecting, ContainerBuilder, Instance, Instanced, Module, Registering};
 
 #[config(namespace = "shared_namespace")]
 #[derive(Clone, Debug, Default)]
@@ -127,6 +127,9 @@ struct DrawerLockConfig {
 
 #[nest_rs_core::instance]
 struct Lock;
+
+#[nest_rs_core::instance]
+struct Annex;
 
 mod left {
     #[nest_rs_core::instance]
@@ -254,25 +257,31 @@ fn a_hand_written_namespace_with_capitals_still_loads() {
     Capitals::load().expect("its own load reads it");
 }
 
-/// A deployment sets nothing under the names such a reader asks for: a
-/// misspelled namespace and another config's are refused alike.
+/// The config, the reader's namespace and the one it is filled from, as a
+/// foreign-namespace refusal names them.
+fn foreign(error: ConfigError) -> (&'static str, String, String) {
+    match error {
+        ConfigError::ForeignNamespace {
+            config,
+            namespace,
+            own,
+        } => (config, namespace, own),
+        other => panic!("expected a foreign-namespace refusal, got {other}"),
+    }
+}
+
+/// A misspelled namespace, another config's and a named instance's are refused
+/// alike, whatever their reader holds.
 #[test]
 fn a_config_read_through_a_reader_of_another_namespace_is_refused_naming_both() {
-    for reader in ["drawr", "shared_namespace"] {
+    for reader in ["drawr", "shared_namespace", "drawer__annex"] {
         let error = read_under::<DrawerConfig>(reader, "LABEL", "kept")
             .expect_err("a reader of another namespace is refused");
         let rendered = error.to_string();
-        let ConfigError::ForeignNamespace {
-            config,
-            namespace,
-            declared,
-        } = error
-        else {
-            panic!("expected a foreign-namespace refusal, got {rendered}");
-        };
+        let (config, namespace, own) = foreign(error);
         assert!(config.ends_with("::DrawerConfig"), "{rendered}");
         assert_eq!(namespace, reader);
-        assert_eq!(declared, "drawer");
+        assert_eq!(own, "drawer");
         assert!(
             rendered.contains(&format!("`{reader}`")) && rendered.contains("`drawer`"),
             "both namespaces are named: {rendered}",
@@ -281,23 +290,38 @@ fn a_config_read_through_a_reader_of_another_namespace_is_refused_naming_both() 
     }
 }
 
-/// The suite links a `Twin` marker and no `annex`; a name sits after the first
-/// segment, never after the last.
+/// The marker says which instance is filled: its name sits after the first
+/// segment, never after the last, and the default instance's reader is another's.
 #[test]
-fn a_linked_marker_s_namespace_reads_its_config_and_an_undeclared_name_is_refused() {
-    let drawer = read_under::<DrawerConfig>("drawer__twin", "LABEL", "t")
-        .expect("a linked marker's instance reads");
+fn a_named_instance_is_read_through_a_reader_of_its_own_namespace_alone() {
+    let drawer: Instanced<Annex, DrawerConfig> = read_for::<Annex, _>(
+        &ConfigService::with_vars("drawer__annex", [("LABEL", "t")]),
+        DrawerConfig::default(),
+    )
+    .expect("the instance's own reader reads");
     assert_eq!(drawer.label.as_deref(), Some("t"));
-    let lock = read_under::<DrawerLockConfig>("drawer__twin__lock", "LEASE", "4")
-        .expect("a linked marker's instance of a binding reads");
+    let lock: Instanced<Annex, DrawerLockConfig> = read_for::<Annex, _>(
+        &ConfigService::with_vars("drawer__annex__lock", [("LEASE", "4")]),
+        DrawerLockConfig::default(),
+    )
+    .expect("the instance's own reader of a binding reads");
     assert_eq!(lock.lease, Some(4));
 
-    let annex = read_under::<DrawerConfig>("drawer__annex", "LABEL", "t");
-    let trailing = read_under::<DrawerLockConfig>("drawer__lock__twin", "LEASE", "4");
-    for error in [annex.err(), trailing.err()] {
-        assert!(
-            matches!(error, Some(ConfigError::ForeignNamespace { .. })),
-            "expected a foreign-namespace refusal, got {error:?}",
-        );
+    let default = read_for::<Annex, _>(
+        &ConfigService::with_vars("drawer", [("LABEL", "t")]),
+        DrawerConfig::default(),
+    )
+    .map(drop);
+    let trailing = read_for::<Annex, _>(
+        &ConfigService::with_vars("drawer__lock__annex", [("LEASE", "4")]),
+        DrawerLockConfig::default(),
+    )
+    .map(drop);
+    for (refused, reader, instance_s) in [
+        (default, "drawer", "drawer__annex"),
+        (trailing, "drawer__lock__annex", "drawer__annex__lock"),
+    ] {
+        let (_, namespace, own) = foreign(refused.expect_err("another instance's reader"));
+        assert_eq!((namespace.as_str(), own.as_str()), (reader, instance_s));
     }
 }

@@ -207,9 +207,10 @@ pub struct ConfigService {
 impl ConfigService {
     /// A reader scoped to `namespace`, backed by the process/`.env` environment.
     ///
-    /// The namespace is the one its config declares, or a named instance's of it
-    /// ([`instance_namespace`](crate::instance_namespace)):
-    /// [`read`](crate::read) refuses any other.
+    /// The namespace, case aside, is the one its config declares, which
+    /// [`read`](crate::read) holds it to, or a named instance's of it
+    /// ([`instance_namespace`](crate::instance_namespace)), which
+    /// [`read_for`](crate::read_for) does.
     pub fn for_namespace(namespace: &str) -> Self {
         Self {
             environment: true,

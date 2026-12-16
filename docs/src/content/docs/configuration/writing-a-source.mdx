@@ -220,26 +220,29 @@ config would read its variables, and Vault would never be asked for it.
 A [named instance](/configuration/#naming-an-instances-variables) reads its own
 namespace, and the container holds its config as
 [`Instanced<Marker, C>`](https://docs.rs/nest-rs-core/latest/nest_rs_core/struct.Instanced.html).
-Its reader takes that namespace, and its seed that type:
+[`read_for`](https://docs.rs/nest-rs-config/latest/nest_rs_config/fn.read_for.html)
+takes the marker beside a reader of that namespace, and answers that type:
 
 ```rust title="apps/api/src/main.rs"
-use nest_rs::core::{App, Instanced};
+use nest_rs::config::{ConfigService, ConfigSource, read, read_for};
 use nest_rs::redis::RedisConfig;
 
 use api::{ApiModule, Cache};
 // …
     let env = ConfigService::with_source("redis__cache", Arc::clone(&source));
-    let cache = read(&env, RedisConfig::default())?;
+    let cache = read_for::<Cache, _>(&env, RedisConfig::default())?;
 
     App::builder()
         .module::<ApiModule>()
-        .provide(Instanced::<Cache, _>::from(cache))
+        .provide(cache)
         // …
 ```
 
-Seeded as a bare `RedisConfig`, the value would be the default instance's, and
-`cache` would still read `<PREFIX>_REDIS__CACHE__URL` from the environment.
-`Cache` is the marker of [a second Valkey](/redis/#a-second-valkey).
+`read` fills the default instance alone, so this reader handed to `read`, or a
+reader of `redis` handed to `read_for::<Cache, _>`, stops `main` naming both
+namespaces. A `RedisConfig` built in code and seeded bare is the default
+instance's, and `cache` would still read `<PREFIX>_REDIS__CACHE__URL` from the
+environment. `Cache` is the marker of [a second Valkey](/redis/#a-second-valkey).
 
 ## Testing
 
@@ -280,9 +283,9 @@ prefix. Seeding and the other ways to test a config are on
 - **A config loaded by calling `from_env` yourself** skips the refusals `read`
   runs before it: a retired key whose loss would weaken a policy, still in the
   store, is dropped in silence.
-- **A reader built for another namespace than its config's**, misspelled or left
-  from the last load, stops `main` at `read`: `ConfigError::ForeignNamespace`
-  names both.
+- **A reader built for another namespace than its config's**, misspelled, another
+  instance's or left from the last load, stops `main` at the read:
+  `ConfigError::ForeignNamespace` names both.
 - **A `for_root` pin beside a seed of its config** is never read, since the seed
   replaces the load that would read it. The pin is the base `read` takes.
 - **A lower tier a source serves through `get` alone** outranks the pinned base
@@ -297,7 +300,7 @@ prefix. Seeding and the other ways to test a config are on
   [a reader and a seed of its own](#sharing-a-source-between-configs).
 - **A named instance's config seeded as the bare config** becomes the default
   instance's, and the named one still reads the environment.
-  [Seed it under its marker](#seeding-a-named-instance).
+  [Seed what `read_for` answers](#seeding-a-named-instance).
 - **A seeded config that breaks a bound or a rule** fails the boot with the
   `ConfigError` a read one would.
 - **An `EnvSource::get` called by hand** records nothing, so the boot reports that

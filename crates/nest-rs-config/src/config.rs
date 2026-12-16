@@ -203,7 +203,7 @@ fn resolve_under<C: Config>(namespace: Cow<'static, str>, pinned: Option<C>) -> 
 /// reads it. It replaces the load a `for_root` queues too, so the base pinned
 /// there is never read. A named instance's config is seeded as
 /// [`Instanced<Marker, C>`](nest_rs_core::Instanced), the type its module holds
-/// it under; a bare `C` seeds the default instance alone.
+/// it under and [`read_for`] answers; a bare `C` seeds the default instance alone.
 pub trait Config: Namespaced + Validate + Clone + Default + Send + Sync + Sized + 'static {
     /// Field-by-field overlay of this namespace's environment over `base`: every
     /// field takes its `<PREFIX>_<NAMESPACE>__<KEY>` value when the variable is
@@ -213,8 +213,8 @@ pub trait Config: Namespaced + Validate + Clone + Default + Send + Sync + Sized 
     /// A set-but-unparseable variable returns `Err` (naming it) and aborts
     /// boot — never a silent fallback.
     ///
-    /// The overlay alone: a load reaches it through [`read`], which runs the
-    /// refusals that come before it.
+    /// The overlay alone: a load reaches it through [`read`] or [`read_for`],
+    /// which run the refusals that come before it.
     fn from_env(env: &ConfigService, base: Self) -> Result<Self>;
 
     /// The fields [`from_env`](Self::from_env) reads whole from one variable —

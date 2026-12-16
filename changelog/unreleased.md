@@ -929,16 +929,20 @@ chain to the store.
   included. Each crate's README and rustdoc link the site under the line the
   crate ships in, `nestrs --help` and `nestrs about` name the CLI reference
   there, and a scaffold's `.env.example` names its pages by `nestrs docs`.
-- **`nest_rs::config::read` refuses a reader built for another namespace than
-  its config's.** A `ConfigService` handed to `read` reads the namespace its
-  config declares, or the one a linked `#[instance]` marker derives from it.
-  Under any other, the deployment or a store held none of the names asked for,
-  so the config's defaults stood for what was set, and no line said so. It is
-  refused where `read` is called, as `ConfigError::ForeignNamespace`, naming the
-  config and both namespaces.
-  ([Writing a config source](https://nestrs.dev/main/configuration/writing-a-source/#what-fails-if-you-get-it-wrong))
-  **Breaking** for a `main` or a test loading a config through a reader of
-  another namespace: build the reader for the config's own (upgrading, step 18).
+- **`nest_rs::config::read` fills a config's default instance, through a reader
+  of the namespace the config declares**, case aside. A reader of another one
+  answered whatever was set there and, misspelled or left from another load,
+  nothing: the config's defaults then stood for what was set, and no line said
+  so. It is refused where `read` is called, as `ConfigError::ForeignNamespace`,
+  naming the config and both namespaces. A named instance's config is read with
+  **`nest_rs::config::read_for::<Marker, _>`**, through a reader of that
+  instance's namespace, and answered as `Instanced<Marker, C>`, the type its
+  module holds, so it is seeded as it is.
+  ([Writing a config source](https://nestrs.dev/main/configuration/writing-a-source/#seeding-a-named-instance))
+  **Breaking** for a `main` or a test calling `read` through a reader of another
+  namespace, one whose variables it did read included: build the reader for the
+  config's own, or declare the instance and read it with `read_for` (upgrading,
+  step 18).
 
 ### Security
 
@@ -1048,6 +1052,11 @@ chain to the store.
   `with_detail("…")`, a decode of its own text
   `Problem::from(DecodeError::from(e))`, and a `ResponseError` whose `Display`
   was the client's implements `ToProblem`.
+- **A config read through a reader built in another case runs the retired-key
+  refusal.** `ConfigService::for_namespace("HTTP")` read `http`'s variables and
+  skipped the check on the keys 7.0 retired, so a `<PREFIX>_HTTP__HSTS` still set
+  was dropped with the policy it wrote. A reader now holds its namespace in
+  lowercase, and `ConfigService::namespace` answers it so.
 
 ### Fixed
 
@@ -1116,3 +1125,10 @@ chain to the store.
   where they opened `main`; the build refuses a link naming a ref of its own or a
   path its line's branch does not hold. No API is touched.
   ([The demo apps](https://nestrs.dev/main/publish/))
+- A named instance's variable is no longer reported as `config variable read by no
+  config` when `main` reads the vendor's config before the boot: until a module
+  registers a config, a variable a linked `#[instance]` marker could read is left to
+  it, and judged once one has.
+- A run-together name (`<PREFIX>_HTTP_PORT`) is no longer answered with a variable
+  only a reader over a custom source, a test's `with_vars` included, or the check of
+  a seeded config asked for: setting that variable changed nothing.

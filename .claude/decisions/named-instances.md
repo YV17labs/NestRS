@@ -302,3 +302,20 @@ pins the refusal. Superseded: "Refusing it in a minor turns every app that
 followed the docs into a compile error, the break `semver.md` holds absolute
 for decorator grammar" — the grace period it gave is the one the 2026-11-25
 entry refuses beside a break.
+
+## 2026-12-16 — a config read by hand says its instance by the marker
+
+`nest_rs_config::read` fills the default instance and refuses a reader of any other
+namespace; `read_for::<Marker, _>` fills a named one through a reader of its
+namespace and answers `Instanced<Marker, C>`, the pair `resolved` and `resolved_for`
+already are. Decided on Correctness: a `read` taking any linked marker's namespace
+answered a bare `C`, which seeded the default instance, and let a reader left from
+another instance fill the wrong one. **The unclaimed report knows an instance's
+namespace from its registration** still, but a read `main` makes comes before any:
+until a module registers a config, every linked marker's name under a namespace linked
+or read is treated as an instance's, and each namespace judged then is judged again at
+the first check after. The crossing the 2026-10-17 entry refuses stays refused from the
+first registration on, so a marker's name under a vendor that opens no instance is
+still reported. **Refused:** the marker read off the reader's namespace, which says
+what the caller wrote and not what it meant to fill; a second variant of
+`ConfigError` for the instance case, one fact in two words.

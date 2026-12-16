@@ -18,7 +18,8 @@ status alone, and an HTTP response stating no `Cache-Control` is sent
 `no-store`. A soft delete takes the row as loaded and is the one write that
 stamps it, and a value the database refused is `RepoError::Rejected`. An
 upload takes a `Put`, which a presigned `PUT` signs whole. A config loaded by
-hand is read through a reader of its own namespace.
+hand is read through a reader of its own namespace, a named instance's with
+`read_for`.
 This page is the order to take the changes in; the
 [changelog](https://github.com/YV17labs/NestRS/blob/HEAD/changelog/unreleased.md) says
 why each was made. The release holding them is numbered when it is cut, and
@@ -296,20 +297,28 @@ changes behaviour alone.
     beyond ASCII, a blank or padded value — which `presign_put` already
     refused.
 
-18. **Build a hand reader for its config's namespace.**
-    `nest_rs::config::read` refuses a `ConfigService` built for a namespace
-    that is neither the config's own nor a linked `#[instance]` marker's
-    instance of it. The environment or a store held none of its names there, so
-    the config's defaults loaded in silence
-    ([Writing a config source](/configuration/writing-a-source/)):
+18. **Build a hand reader for the namespace it fills.**
+    `nest_rs::config::read` fills a config's default instance, and refuses a
+    `ConfigService` built for another namespace than the one the config
+    declares. `read_for::<Marker, _>` fills a named instance, through a reader
+    of that instance's namespace, and answers `Instanced<Marker, C>`
+    ([Writing a config source](/configuration/writing-a-source/#seeding-a-named-instance)):
 
     | Before | Now |
     |---|---|
-    | `read(&ConfigService::with_source("database", source), SeaOrmConfig::default())`, which loaded `Default` | `ConfigService::with_source("seaorm", source)`, the namespace `SeaOrmConfig` declares |
-    | `read(&ConfigService::with_vars("fixture", vars), RedisConfig::default())` in a test, which read `vars` under names no deployment sets | `ConfigService::with_vars("redis", vars)`, or `"redis__cache"` beside `#[instance] struct Cache` |
+    | `read(&ConfigService::with_source("database", source), SeaOrmConfig::default())`, which loaded what the source held under `database`, `Default` where it held nothing | `ConfigService::with_source("seaorm", source)`, the namespace `SeaOrmConfig` declares |
+    | `read(&ConfigService::with_vars("fixture", vars), RedisConfig::default())` in a test, which read `vars` under names no deployment sets | `ConfigService::with_vars("redis", vars)` |
+    | `read(&ConfigService::for_namespace("redis__cache"), RedisConfig::default())`, which read the instance's variables into a bare `RedisConfig` | `read_for::<Cache, _>(&ConfigService::for_namespace("redis__cache"), RedisConfig::default())`, its value seeded as it is, or taken out with `into_inner()` |
 
-    It changes behaviour alone: the boot or the test stops where `read` is
-    called. `Config::from_env` called directly is unchanged.
+    A second resource read under a namespace of your own, with no marker, read
+    its variables too and is refused now. For `redis__analytics`, declare
+    `#[instance] pub struct Analytics;` and read it as the last row does: its
+    variables keep their names. Where the namespace does not hold the marker's
+    name right after the vendor, rename its variables to the one
+    [an instance reads](/configuration/#naming-an-instances-variables).
+
+    It changes behaviour alone: the boot or the test stops where the config is
+    read. `Config::from_env` called directly is unchanged.
 
 </Steps>
 
@@ -332,8 +341,9 @@ changes behaviour alone.
   refuses the boot, naming the namespace and both types that declare it
   (`ConfigError::SharedNamespace`).
 - **A config read by hand through a reader of another namespace** stops where
-  `read` is called, naming the config, the namespace it declares and the
-  reader's (`ConfigError::ForeignNamespace`).
+  `read` or `read_for` is called, a named instance's handed to `read` included,
+  naming the config, the namespace it is filled from and the reader's
+  (`ConfigError::ForeignNamespace`).
 - **A client branching on `INVALID_ARGUMENT` for an upstream's unreadable
   answer** reads `INTERNAL`, and the operator's log gains its chain at `error`;
   **an MCP client reading `-32600`** for an argument refused reads `-32602`.

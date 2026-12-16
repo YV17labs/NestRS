@@ -277,14 +277,14 @@ arbitrates between variables or tiers.
   the seed makes its factory skip), on every boot that drains factories, and
   at `ContainerBuilder::build` for a container built by hand, which drains
   none (`ContainerError::SeedRefused`).
-- **Every load goes through `nest_rs_config::read`**, a hand-written one
-  included: a discovery registry's, and `main`'s through a `ConfigSource` of its
-  own, which then seeds what it read, a named instance's as
-  `Instanced<Marker, C>`. The deployment's variables stay over such a source
-  through a second read, the process over what the source answered
-  (`for_namespace(…).over_pinned()`), the one that runs the unclaimed-variable
-  report. `from_env` called alone leaves the claim registry and the retired-key
-  refusal. Held by review.
+- **Every load goes through `nest_rs_config::read`**, a named instance's through
+  `read_for::<Marker, _>`, a hand-written one included: a discovery registry's,
+  and `main`'s through a `ConfigSource` of its own, which then seeds what it
+  read, a named instance's as the `Instanced<Marker, C>` `read_for` answers. The
+  deployment's variables stay over such a source through a second read, the
+  process over what the source answered (`for_namespace(…).over_pinned()`), the
+  one that runs the unclaimed-variable report. `from_env` called alone leaves the
+  claim registry and the retired-key refusal. Held by review.
 - **A `#[config]`'s overlay is derived from its struct**, each key its
   field's name, each reader its type's (`ConfigField`), so no field is
   reachable from code alone (`.claude/decisions/config-overlay-derived.md`);
@@ -329,8 +329,10 @@ arbitrates between variables or tiers.
   type* (`architecture.md`) is refused at the read as
   `ConfigError::SharedNamespace`, a named instance whose namespace a linked
   config or another marker holds as `ConfigError::SharedInstance`, and a reader
-  built for a namespace its config does not hold as
-  `ConfigError::ForeignNamespace`.
+  built for another namespace than the one the instance being filled reads, case
+  aside, as `ConfigError::ForeignNamespace`. The report suggests only a name a
+  reader of the environment asked for, and until a module registers a config it
+  leaves a variable a linked marker's instance could read to that instance.
 - **`nestrs doctor` links no framework crate**, so its reading of a variable is a
   second implementation of the loader's, held to it by a differential test in
   `nest-rs-cli`'s suite; it does not run the unclaimed report.

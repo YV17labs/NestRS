@@ -92,7 +92,8 @@ pub(crate) fn deployment_env_var(name: &str) -> Option<String> {
 /// one namespace, so one source serves any number of readers as it is. The boot
 /// reads every config through [`EnvSource`]: a config read through another is
 /// loaded by hand, [`read(&reader, base)`](crate::read), and seeded, a named
-/// instance's under its marker ([`Config`](crate::Config)).
+/// instance's as [`read_for`](crate::read_for) answers it
+/// ([`Config`](crate::Config)).
 ///
 /// A reader over a custom source triggers no unclaimed-variable report: `main`
 /// keeps the deployment's variables on top, and gets that report, by a second

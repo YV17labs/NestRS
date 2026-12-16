@@ -159,6 +159,24 @@ pub enum ConfigError {
         /// marker reading the same name.
         claims: Vec<&'static str>,
     },
+    /// A config read through a reader built for another namespace than its own,
+    /// where every key would answer unset and its defaults stand for what was
+    /// set: a defect in the code calling [`read`](crate::read).
+    #[error(
+        "`{config}` declares the namespace `{declared}` and is read through a reader of \
+         `{namespace}`: each variable it reads would be looked up where it holds none, and its \
+         defaults would stand for what the deployment set. Build the reader for `{declared}`, \
+         or for a named instance of it — the name of a linked `#[instance]` marker after the \
+         first segment."
+    )]
+    ForeignNamespace {
+        /// The config type being filled, by its module path and ident.
+        config: &'static str,
+        /// The namespace the reader was built for.
+        namespace: String,
+        /// The namespace the config declares.
+        declared: &'static str,
+    },
     /// A `<KEY>_FILE` variable names a file that could not be read.
     ///
     /// The variable's value is never carried: it may be key material pasted

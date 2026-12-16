@@ -206,6 +206,10 @@ pub struct ConfigService {
 
 impl ConfigService {
     /// A reader scoped to `namespace`, backed by the process/`.env` environment.
+    ///
+    /// The namespace is the one its config declares, or a named instance's of it
+    /// ([`instance_namespace`](crate::instance_namespace)):
+    /// [`read`](crate::read) refuses any other.
     pub fn for_namespace(namespace: &str) -> Self {
         Self {
             environment: true,
@@ -217,6 +221,9 @@ impl ConfigService {
     /// `.env` cascade is not merged. It reads over a config's defaults, every
     /// tier of the source; [`over_pinned`](Self::over_pinned) narrows it for a
     /// base pinned in code.
+    ///
+    /// Its namespace is the config's own or a named instance's, as
+    /// [`for_namespace`](Self::for_namespace)'s is.
     pub fn with_source(namespace: &str, source: Arc<dyn ConfigSource>) -> Self {
         Self {
             namespace: namespace.to_owned(),

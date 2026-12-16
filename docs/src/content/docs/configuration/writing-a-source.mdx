@@ -133,7 +133,7 @@ async fn main() -> Result<()> {
 }
 ```
 
-`with_source` scopes the reader to one namespace, and
+`with_source` scopes the reader to the config's namespace, and
 [`read`](https://docs.rs/nest-rs-config/latest/nest_rs_config/fn.read.html) loads
 the config over `Default`. The boot's own load goes through it too, so a retired
 key whose loss would weaken a policy is
@@ -299,6 +299,9 @@ prefix. Seeding and the other ways to test a config are on
 - **A config loaded by calling `from_env` yourself** skips the refusals `read`
   runs before it: a retired key whose loss would weaken a policy, still in the
   store, is dropped in silence.
+- **A reader built for another namespace than its config's**, misspelled or left
+  from the last load, stops `main` at `read`: `ConfigError::ForeignNamespace`
+  names both.
 - **A `for_root` pin beside a seed of its config** is never read, since the seed
   replaces the load that would read it. The pin is the base `read` takes.
 - **A lower tier a source serves through `get` alone** outranks the pinned base

@@ -929,6 +929,16 @@ chain to the store.
   included. Each crate's README and rustdoc link the site under the line the
   crate ships in, `nestrs --help` and `nestrs about` name the CLI reference
   there, and a scaffold's `.env.example` names its pages by `nestrs docs`.
+- **`nest_rs::config::read` refuses a reader built for another namespace than
+  its config's.** A `ConfigService` handed to `read` reads the namespace its
+  config declares, or the one a linked `#[instance]` marker derives from it.
+  Under any other, the deployment or a store held none of the names asked for,
+  so the config's defaults stood for what was set, and no line said so. It is
+  refused where `read` is called, as `ConfigError::ForeignNamespace`, naming the
+  config and both namespaces.
+  ([Writing a config source](https://nestrs.dev/main/configuration/writing-a-source/#what-fails-if-you-get-it-wrong))
+  **Breaking** for a `main` or a test loading a config through a reader of
+  another namespace: build the reader for the config's own (upgrading, step 18).
 
 ### Security
 

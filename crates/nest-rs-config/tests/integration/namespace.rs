@@ -209,3 +209,60 @@ fn two_markers_reading_one_name_are_refused_at_first_use() {
     assert_eq!(claims.len(), 1, "{rendered}");
     assert!(claims[0].ends_with("right::Twin"), "{rendered}");
 }
+
+/// `C` over its default, read by hand through a reader of `namespace` holding
+/// `key` alone.
+fn read_under<C: Config>(namespace: &str, key: &str, value: &str) -> Result<C> {
+    nest_rs_config::read(
+        &ConfigService::with_vars(namespace, [(key, value)]),
+        C::default(),
+    )
+}
+
+/// A deployment sets nothing under the names such a reader asks for: a
+/// misspelled namespace and another config's are refused alike.
+#[test]
+fn a_config_read_through_a_reader_of_another_namespace_is_refused_naming_both() {
+    for reader in ["drawr", "shared_namespace"] {
+        let error = read_under::<DrawerConfig>(reader, "LABEL", "kept")
+            .expect_err("a reader of another namespace is refused");
+        let rendered = error.to_string();
+        let ConfigError::ForeignNamespace {
+            config,
+            namespace,
+            declared,
+        } = error
+        else {
+            panic!("expected a foreign-namespace refusal, got {rendered}");
+        };
+        assert!(config.ends_with("::DrawerConfig"), "{rendered}");
+        assert_eq!(namespace, reader);
+        assert_eq!(declared, "drawer");
+        assert!(
+            rendered.contains(&format!("`{reader}`")) && rendered.contains("`drawer`"),
+            "both namespaces are named: {rendered}",
+        );
+        assert!(!rendered.contains("kept"), "no value is said: {rendered}");
+    }
+}
+
+/// The suite links a `Twin` marker and no `annex`; a name sits after the first
+/// segment, never after the last.
+#[test]
+fn a_linked_marker_s_namespace_reads_its_config_and_an_undeclared_name_is_refused() {
+    let drawer = read_under::<DrawerConfig>("drawer__twin", "LABEL", "t")
+        .expect("a linked marker's instance reads");
+    assert_eq!(drawer.label.as_deref(), Some("t"));
+    let lock = read_under::<DrawerLockConfig>("drawer__twin__lock", "LEASE", "4")
+        .expect("a linked marker's instance of a binding reads");
+    assert_eq!(lock.lease, Some(4));
+
+    let annex = read_under::<DrawerConfig>("drawer__annex", "LABEL", "t");
+    let trailing = read_under::<DrawerLockConfig>("drawer__lock__twin", "LEASE", "4");
+    for error in [annex.err(), trailing.err()] {
+        assert!(
+            matches!(error, Some(ConfigError::ForeignNamespace { .. })),
+            "expected a foreign-namespace refusal, got {error:?}",
+        );
+    }
+}

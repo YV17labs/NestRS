@@ -324,8 +324,10 @@ arbitrates between variables or tiers.
   (the algorithm is `unclaimed.rs`'s `//!`); a diagnostic that fires on correct
   configuration teaches operators to filter its target out. *One namespace, one
   type* (`architecture.md`) is refused at the read as
-  `ConfigError::SharedNamespace`, and a named instance whose namespace a linked
-  config or another marker holds as `ConfigError::SharedInstance`.
+  `ConfigError::SharedNamespace`, a named instance whose namespace a linked
+  config or another marker holds as `ConfigError::SharedInstance`, and a reader
+  built for a namespace its config does not hold as
+  `ConfigError::ForeignNamespace`.
 - **`nestrs doctor` links no framework crate**, so its reading of a variable is a
   second implementation of the loader's, held to it by a differential test in
   `nest-rs-cli`'s suite; it does not run the unclaimed report.

@@ -5,8 +5,9 @@
 //! `Namespaced` impl it emits, so a binary knows every config namespace it
 //! links, read or not — the population [`crate::unclaimed`] checks against.
 //! One type per namespace: [`sole_declaration`] refuses the read of either of
-//! two, whichever the binary reads first, and [`sole_instance`] an instance
-//! whose namespace another declaration holds.
+//! two, whichever the binary reads first, [`sole_instance`] an instance whose
+//! namespace another declaration holds, and [`own_namespace`] the read of a
+//! config through a reader of a namespace it does not hold.
 
 use std::borrow::Cow;
 
@@ -37,6 +38,16 @@ impl ConfigNamespace {
 
 nest_rs_core::inventory::collect!(ConfigNamespace);
 
+/// The declaration of `C`: its module path and ident, or its type name when its
+/// `Namespaced` is hand-written.
+fn declaration<C: Namespaced>() -> &'static str {
+    if C::__DECLARATION.is_empty() {
+        std::any::type_name::<C>()
+    } else {
+        C::__DECLARATION
+    }
+}
+
 /// Refuse to read `C` when its namespace is declared by another type too.
 ///
 /// `C`'s own declaration is added when its `Namespaced` is hand-written, since
@@ -46,12 +57,7 @@ pub(crate) fn sole_declaration<C: Namespaced>() -> Result<(), ConfigError> {
         .filter(|entry| entry.namespace == C::NAMESPACE)
         .map(|entry| entry.declaration)
         .collect();
-    let own = if C::__DECLARATION.is_empty() {
-        std::any::type_name::<C>()
-    } else {
-        C::__DECLARATION
-    };
-    declarations.push(own);
+    declarations.push(declaration::<C>());
     declarations.sort_unstable();
     declarations.dedup();
     if declarations.len() > 1 {
@@ -83,9 +89,29 @@ pub fn instance_namespace<I: Instance>(namespace: &'static str) -> Cow<'static, 
     if I::NAME.is_empty() {
         return Cow::Borrowed(namespace);
     }
-    Cow::Owned(match namespace.split_once("__") {
-        Some((vendor, port)) => format!("{vendor}__{}__{port}", I::NAME),
-        None => format!("{namespace}__{}", I::NAME),
+    Cow::Owned(named(namespace, I::NAME))
+}
+
+/// `namespace` with `name` inserted after its first segment.
+fn named(namespace: &str, name: &str) -> String {
+    match namespace.split_once("__") {
+        Some((vendor, port)) => format!("{vendor}__{name}__{port}"),
+        None => format!("{namespace}__{name}"),
+    }
+}
+
+/// Refuse to fill `C` through a reader of `namespace` when it is neither `C`'s
+/// own nor one a linked marker derives from it.
+pub(crate) fn own_namespace<C: Namespaced>(namespace: &str) -> Result<(), ConfigError> {
+    if namespace == C::NAMESPACE
+        || InstanceDeclaration::names().any(|name| named(C::NAMESPACE, name) == namespace)
+    {
+        return Ok(());
+    }
+    Err(ConfigError::ForeignNamespace {
+        config: declaration::<C>(),
+        namespace: namespace.to_owned(),
+        declared: C::NAMESPACE,
     })
 }
 

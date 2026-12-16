@@ -1,6 +1,6 @@
 ---
 title: Upgrading to the unreleased changes
-description: "The order that moves a project onto the unreleased changes — manifest, GraphQL, errors, drivers, postures, reqwest, caching, data, storage — and what fails if missed."
+description: "The order onto the unreleased changes — manifest, GraphQL, errors, drivers, postures, reqwest, caching, data, storage, configuration — and what fails if missed."
 ---
 
 import { Steps } from '@astrojs/starlight/components';
@@ -17,7 +17,8 @@ its origin and answers no client its problem. `#[http_code]` takes a final
 status alone, and an HTTP response stating no `Cache-Control` is sent
 `no-store`. A soft delete takes the row as loaded and is the one write that
 stamps it, and a value the database refused is `RepoError::Rejected`. An
-upload takes a `Put`, which a presigned `PUT` signs whole.
+upload takes a `Put`, which a presigned `PUT` signs whole. A config loaded by
+hand is read through a reader of its own namespace.
 This page is the order to take the changes in; the
 [changelog](https://github.com/YV17labs/NestRS/blob/HEAD/changelog/unreleased.md) says
 why each was made. The release holding them is numbered when it is cut, and
@@ -37,7 +38,9 @@ alone; step 12 is a compile error where a route declares an interim status. An
 app on SeaORM takes step 14, mostly compile errors where an entity declares
 `soft_delete`, and reads step 15, which changes behaviour alone; an app on an
 `s3://` store reads step 16. An app on storage takes step 17, a compile error
-wherever it uploads, whose refusals of a spaced type change behaviour alone.
+wherever it uploads, whose refusals of a spaced type change behaviour alone. An
+app or a suite calling `nest_rs::config::read` itself reads step 18, which
+changes behaviour alone.
 
 <Steps>
 
@@ -293,6 +296,21 @@ wherever it uploads, whose refusals of a spaced type change behaviour alone.
     beyond ASCII, a blank or padded value — which `presign_put` already
     refused.
 
+18. **Build a hand reader for its config's namespace.**
+    `nest_rs::config::read` refuses a `ConfigService` built for a namespace
+    that is neither the config's own nor a linked `#[instance]` marker's
+    instance of it. The environment or a store held none of its names there, so
+    the config's defaults loaded in silence
+    ([Writing a config source](/configuration/writing-a-source/)):
+
+    | Before | Now |
+    |---|---|
+    | `read(&ConfigService::with_source("database", source), SeaOrmConfig::default())`, which loaded `Default` | `ConfigService::with_source("seaorm", source)`, the namespace `SeaOrmConfig` declares |
+    | `read(&ConfigService::with_vars("fixture", vars), RedisConfig::default())` in a test, which read `vars` under names no deployment sets | `ConfigService::with_vars("redis", vars)`, or `"redis__cache"` beside `#[instance] struct Cache` |
+
+    It changes behaviour alone: the boot or the test stops where `read` is
+    called. `Config::from_env` called directly is unchanged.
+
 </Steps>
 
 ## What fails if you get it wrong
@@ -313,6 +331,9 @@ wherever it uploads, whose refusals of a spaced type change behaviour alone.
 - **A `#[config]` of your own in the `resilience` namespace, on `full`**,
   refuses the boot, naming the namespace and both types that declare it
   (`ConfigError::SharedNamespace`).
+- **A config read by hand through a reader of another namespace** stops where
+  `read` is called, naming the config, the namespace it declares and the
+  reader's (`ConfigError::ForeignNamespace`).
 - **A client branching on `INVALID_ARGUMENT` for an upstream's unreadable
   answer** reads `INTERNAL`, and the operator's log gains its chain at `error`;
   **an MCP client reading `-32600`** for an argument refused reads `-32602`.

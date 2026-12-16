@@ -34,7 +34,9 @@ pub trait Namespaced {
 /// The seam every path into `from_env` takes, a discovery registry's included;
 /// a free function so a `Config` impl cannot override it and leave the claim
 /// registry. It refuses first a namespace another type declares too
-/// ([`ConfigError::SharedNamespace`](crate::ConfigError)) and a key a crate
+/// ([`ConfigError::SharedNamespace`](crate::ConfigError)), a reader built for a
+/// namespace that is neither `C`'s own nor a named instance's of it
+/// ([`ConfigError::ForeignNamespace`](crate::ConfigError)) and a key a crate
 /// retired whose loss would weaken a policy
 /// ([`ConfigError::Retired`](crate::ConfigError)), and runs the
 /// unclaimed-variable report ([`crate::unclaimed`]) before a read error can end
@@ -47,6 +49,7 @@ pub trait Namespaced {
 /// silence.
 pub fn read<C: Config>(env: &ConfigService, base: C) -> Result<C> {
     crate::namespace::sole_declaration::<C>()?;
+    crate::namespace::own_namespace::<C>(env.namespace())?;
     let (value, claim) = crate::service::claiming::<C, _>(|| {
         crate::unclaimed::refuse_retired(env)?;
         C::from_env(env, base)

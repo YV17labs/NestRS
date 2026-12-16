@@ -12,8 +12,8 @@ use nest_rs_config::unclaimed::{
     MISSPELLED_CONFIG_NAMESPACE, SHADOWED_CONFIG_VARIABLE, UNREAD_CONFIG_VARIABLE,
 };
 use nest_rs_config::{
-    Config, ConfigError, ConfigModule, ConfigService, ConfigSetup, Environment, config, read,
-    read_for, var_name,
+    Config, ConfigError, ConfigModule, ConfigService, ConfigSetup, Environment, Namespaced, config,
+    read, read_for, var_name,
 };
 use nest_rs_core::__private::RETIRED_VARIABLE;
 use nest_rs_core::{App, Container, EnvPrefix, module};
@@ -73,6 +73,34 @@ nest_rs_core::inventory::submit! {
 #[derive(Clone, Default)]
 struct SingleConfig {
     max_connections: u64,
+}
+
+/// A config whose `Namespaced` is hand-written with capitals: the namespace a
+/// retired key moved to.
+#[derive(Clone, Default)]
+struct Arrival;
+
+impl Namespaced for Arrival {
+    const NAMESPACE: &'static str = "Unclaimed_Arrival";
+}
+
+impl validator::Validate for Arrival {
+    fn validate(&self) -> Result<(), validator::ValidationErrors> {
+        Ok(())
+    }
+}
+
+impl Config for Arrival {
+    fn from_env(_env: &ConfigService, base: Self) -> nest_rs_config::Result<Self> {
+        Ok(base)
+    }
+}
+
+// A key `unclaimed_departure` held, moved to a namespace declared with capitals.
+nest_rs_core::inventory::submit! {
+    RetiredKeys::under("unclaimed_departure", &[
+        RetiredKey::moved("DRAIN", Arrival::NAMESPACE),
+    ])
 }
 
 /// The module owning [`KeysConfig`], whose `for_root` pins it.
@@ -1009,6 +1037,36 @@ fn a_refused_key_the_cascade_sets_under_a_pinned_instance_is_said_retired() {
         assert_eq!(
             line.field("read_as"),
             Some(var_name("unclaimed_vendor__spare", "MAX_CONNECTIONS"))
+        );
+        assert_silent(&logs, &variable);
+        Ok(())
+    });
+}
+
+/// A key moved to a namespace is said by the read of that namespace, which a
+/// reader holds in lowercase whatever case its declaration wrote.
+#[test]
+#[expect(
+    clippy::result_large_err,
+    reason = "figment::Jail fixes the closure's error type"
+)]
+fn a_key_moved_to_a_namespace_declared_with_capitals_is_said_retired() {
+    figment::Jail::expect_with(|jail| {
+        let variable = var_name("unclaimed_departure", "DRAIN");
+        jail.set_env(&variable, "9");
+        let logs = LogCapture::install();
+
+        Arrival::load().expect("its own load reads it");
+
+        let line = report(&logs, RETIRED_VARIABLE, &variable);
+        assert_eq!(line.level, "warn");
+        assert_eq!(
+            line.field("namespace").as_deref(),
+            Some("unclaimed_arrival")
+        );
+        assert_eq!(
+            line.field("read_as"),
+            Some(var_name(Arrival::NAMESPACE, "DRAIN"))
         );
         assert_silent(&logs, &variable);
         Ok(())

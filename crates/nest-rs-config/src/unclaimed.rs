@@ -503,7 +503,7 @@ pub(crate) mod __private {
             config: &str,
         ) -> Option<&'n str> {
             match self.successor {
-                Successor::Moved(moved) => (read == moved).then_some(namespace),
+                Successor::Moved(moved) => read.eq_ignore_ascii_case(moved).then_some(namespace),
                 Successor::Key(_) | Successor::Refused { .. } | Successor::Nothing => {
                     config.eq_ignore_ascii_case(namespace).then_some(read)
                 }
@@ -1302,6 +1302,31 @@ mod tests {
                     read_as: None,
                 },
             ],
+        );
+    }
+
+    /// A reader holds its namespace in lowercase, so a target declared with
+    /// capitals is the namespace read, case aside, and still no instance's.
+    #[test]
+    fn a_moved_key_s_target_is_matched_case_aside() {
+        let moved = __private::RetiredKey::moved("DRAIN", "Fixture__Port");
+        let names = set(&[var_name("fixture", "DRAIN")]);
+        let found = retired_variables(
+            &names,
+            &BTreeSet::new(),
+            &[
+                ("fixture__port", "Fixture__Port"),
+                ("fixture__spare__port", "Fixture__Port"),
+            ],
+            [("fixture", &moved)],
+        );
+        assert_eq!(
+            found,
+            [Unclaimed::Retired {
+                variable: var_name("fixture", "DRAIN"),
+                namespace: "fixture__port".to_owned(),
+                read_as: Some(var_name("fixture__port", "DRAIN")),
+            }],
         );
     }
 

@@ -751,6 +751,9 @@ mod tests {
 
     use super::*;
 
+    #[nest_rs_core::instance]
+    struct Internal;
+
     /// The transport's own long-lived streams take the defaults it exports
     /// for every edge riding on it.
     #[test]
@@ -935,6 +938,39 @@ mod tests {
             );
             assert!(!refused.contains(SECRET), "{refused}");
         }
+    }
+
+    #[test]
+    fn a_retired_key_is_refused_through_a_reader_built_in_another_case() {
+        let refused = nest_rs_config::read(
+            &ConfigService::with_vars("HTTP", [("HSTS", "max-age=0")]),
+            HttpConfig::default(),
+        )
+        .expect_err("a retired key is refused");
+        assert!(
+            matches!(&refused, nest_rs_config::ConfigError::Retired { .. }),
+            "{refused:?}"
+        );
+    }
+
+    #[test]
+    fn a_retired_key_is_refused_under_a_named_instance_s_namespace() {
+        let refused = nest_rs_config::read_for::<Internal, _>(
+            &ConfigService::with_vars("http__internal", [("HSTS", "max-age=0")]),
+            HttpConfig::default(),
+        )
+        .map(drop)
+        .expect_err("a retired key is refused");
+        assert!(
+            matches!(
+                &refused,
+                nest_rs_config::ConfigError::Retired { var, read_as, .. }
+                    if *var == nest_rs_config::var_name("http__internal", "HSTS")
+                        && *read_as
+                            == nest_rs_config::var_name("http__internal", "SECURITY_HEADERS_HSTS")
+            ),
+            "{refused:?}"
+        );
     }
 
     #[test]

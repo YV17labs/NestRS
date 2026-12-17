@@ -1351,7 +1351,7 @@ pub struct ApiModule;
 ### Opening the playground and introspection
 
 Each is a [`Surface`](https://docs.rs/nest-rs-config/latest/nest_rs_config/enum.Surface.html)
-[left to the profile](/configuration/surfaces/), and `Surface::Open` serves it
+[left to the profile](/configuration/#opening-a-surface-in-development), and `Surface::Open` serves it
 under every one:
 
 ```rust title="apps/api/src/module.rs"
@@ -1424,10 +1424,10 @@ impl PostsResolver {
 | Argument rules and pipes | run — the key arguments' rules, then a `Piped<P>` on any of them |
 | Wire rows | judged — the entity's row is judged for the caller's ability like any other row |
 
-The `@key` is read off the arguments of the method, a `fn` or an `async fn`. `Denied` and `Missing` answer
-alike: a field addressed by key never says which keys exist. No document names
-this resolver, so its posture is a compile error to forget, and the role combines
-with no other.
+The `@key` is read off the arguments of the method, a `fn` or an `async fn`.
+`Denied` and `Missing` answer alike: a field addressed by key never says which
+keys exist. No document names this resolver, so its posture is a compile error to
+forget, and the role combines with no other.
 
 ### Turning federation on
 

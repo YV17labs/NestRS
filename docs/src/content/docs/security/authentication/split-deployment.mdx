@@ -258,7 +258,7 @@ because each app requires an audience of its own — which takes a configuration
 of each app's own. Deployed, a per-process environment is one: the demo's chart
 sets `AUTHN__AUDIENCE` to each app's origin and hands the signing key to `auth`
 alone. Run locally, each app's own `apps/<app>/.env` is
-([an app's own files](/configuration/env-cascade/#an-apps-own-files)): the
+([an app's own files](/configuration/#an-apps-own-files)): the
 demo's api requires `http://localhost:3002`, the live app `:3004`, and the
 signing key sits in `auth`'s own `.env.development` and `.env.test` alone.
 

@@ -3,17 +3,18 @@ use std::path::Path;
 use features::audio::Transcodes;
 use features::testing::RedisDatabase;
 use nest_rs::config::{
-    Config, ConfigService, Environment, Namespaced, instance_namespace, load_cascade, read,
+    Config, ConfigService, Environment, Namespaced, instance_namespace, load_cascade, read_for,
 };
 use nest_rs::redis::RedisConfig;
 use nest_rs::testing::load_project_env;
 
 fn transcodes() -> RedisConfig {
-    read(
+    read_for::<Transcodes, _>(
         &ConfigService::for_namespace(&instance_namespace::<Transcodes>(RedisConfig::NAMESPACE)),
         RedisConfig::default(),
     )
     .expect("the Transcodes instance's Redis config parses")
+    .into_inner()
 }
 
 #[test]

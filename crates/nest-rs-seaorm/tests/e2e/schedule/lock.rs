@@ -759,9 +759,10 @@ async fn each_statement_the_lock_sends_is_recorded_once_as_a_client_operation() 
 }
 
 /// A claim the pool lends no connection sends nothing, so it records nothing:
-/// the wait for a connection is no statement's.
+/// the wait for a connection is no statement's, and its refusal says it was
+/// never sent: Postgres holds no row for it.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn a_claim_the_pool_lends_no_connection_records_no_operation() {
+async fn a_claim_the_pool_lends_no_connection_says_it_was_never_sent_and_records_no_operation() {
     let database = claims_database().await;
     let double = PostgresDouble::start(&database).await;
     let pool = pool_pinged_never(&double, &database).await;
@@ -772,16 +773,31 @@ async fn a_claim_the_pool_lends_no_connection_records_no_operation() {
         .await
         .expect("the pool's one connection");
     crate::statements::record_operations();
-    lock.claim(&occurrence(
-        "probe:UnlentProbe:sweep:1000",
-        Duration::from_secs(60),
-        "run",
-    ))
-    .await
-    .expect_err("a pool whose one connection is held lends the claim none");
+    let refused = lock
+        .claim(&occurrence(
+            "probe:UnlentProbe:sweep:1000",
+            Duration::from_secs(60),
+            "run",
+        ))
+        .await
+        .expect_err("a pool whose one connection is held lends the claim none");
     assert_eq!(
         crate::statements::recorded_outcomes(),
         Vec::<(Option<String>, Option<String>)>::new()
+    );
+    let printed = nest_rs_testing::printed(&refused);
+    assert!(
+        printed.contains(
+            "the statement was not sent within 1000ms, the pool's connection budget: the pool \
+             lent no connection, so nothing ran"
+        ),
+        "{printed}"
+    );
+    assert!(
+        row(&database.connection(), "probe:UnlentProbe:sweep:1000")
+            .await
+            .is_none(),
+        "Postgres ran nothing for a claim never sent"
     );
     drop(held);
 }

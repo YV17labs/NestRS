@@ -620,6 +620,22 @@ async fn list_returns_seeded_orgs_for_an_unrestricted_reader() {
 }
 ```
 
+`unit` stands in for a unit that names its read, so a visitor's ability reads
+there by its [`define_visitor` grants](/security/authorization/public-reads/).
+Build it as the guard does, with no scope granted:
+
+```rust title="crates/features/tests/e2e/posts/service.rs"
+let mut rules = AbilityBuilder::new().with_granted_scopes(Some(Arc::from([])));
+AuthzAbility.define_visitor(&mut rules);
+let visitor = Arc::new(rules.build_visitor()?);
+
+let posts = app.container().get::<PostsService>().expect("the app provides it");
+let published = app.unit(visitor, || posts.feed()).await?;
+```
+
+`feed` answers what a `#[public(Read, post::Entity)]` route reads for an
+anonymous caller.
+
 `system_unit` runs it as a job or a tick, which no ability scopes:
 
 ```rust title="crates/features/tests/e2e/notifications/service.rs (from the demo, abridged)"

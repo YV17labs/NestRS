@@ -340,7 +340,8 @@ the [CLI](/cli/) installed.
 
 | What you did | What happens |
 |---|---|
-| Wrote a migration by hand and registered it in `lib.rs` or `migrator.rs` alone | it silently never runs |
+| Wrote a migration by hand and registered it in `lib.rs` alone | the build passes, and the migration never runs |
+| Registered it in `migrator.rs` alone | the build fails, `E0432`: `lib.rs` declares no `mod` of that name |
 | Named a migration `nestrs_<anything else>`, or a table `nestrs_…` | `nestrs g migration`, `g resource` and `g entity` refuse it: the prefix is the framework's |
 | Bound a queue backend without `nestrs_outbox`, or imported `SeaOrmScheduleModule` without `nestrs_schedule_claims` | the app refuses to boot and says how to create the table |
 | Read `std::env::var("<PREFIX>_SEAORM__URL")` in a tool of your own | it misses the `.env` cascade `connect_from_env` reads |

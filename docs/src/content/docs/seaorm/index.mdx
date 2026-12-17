@@ -858,10 +858,18 @@ returning `Created<Json<T>>`
 
 ### Mounting the GraphQL twin
 
-The same attribute on a resolver derives its names from the resource:
+A resolver takes the GraphQL edge's own `#[crud]`, `nest_rs::graphql::crud`, in
+place of the controller's `nest_rs::http::crud`. It derives its names from the
+resource:
 
-```rust title="crates/features/src/users/graphql/resolver.rs (from the demo, abridged)"
-// …
+```rust title="crates/features/src/users/graphql/resolver.rs (from the demo)"
+use std::sync::Arc;
+
+use nest_rs::graphql::{crud, resolver};
+
+use crate::authz::AuthzGuard;
+use crate::users::UsersService;
+
 #[resolver]
 #[use_guards(AuthzGuard)]
 pub struct UsersResolver {

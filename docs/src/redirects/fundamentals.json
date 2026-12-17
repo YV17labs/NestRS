@@ -1,11 +1,17 @@
 {
+  "/fundamentals/bulkhead-and-rate-limit/": "/resilience/",
   "/fundamentals/calling-another-service/": "/reqwest/",
+  "/fundamentals/circuit-breaker/": "/resilience/",
   "/fundamentals/extending/": "/extending/",
+  "/fundamentals/failures-and-fallbacks/": "/resilience/",
   "/fundamentals/global-pipes/": "/pipes/",
   "/fundamentals/guard-context/": "/guards/",
   "/fundamentals/guard-scopes/": "/guards/",
   "/fundamentals/guards-beyond-http/": "/guards/",
   "/fundamentals/guards/": "/guards/",
   "/fundamentals/pipes-beyond-http/": "/pipes/",
-  "/fundamentals/pipes/": "/pipes/"
+  "/fundamentals/pipes/": "/pipes/",
+  "/fundamentals/resilience-events/": "/resilience/",
+  "/fundamentals/resilience-middleware/": "/resilience/",
+  "/fundamentals/resilience/": "/resilience/"
 }

@@ -254,19 +254,19 @@ processors, MCP tools) are transport-specific and live in their own categories:
 - [Calling another service](/reqwest/) — the
   trace carried onto your own reqwest client, each request a client span, and
   `ReqwestError`, the error a call fails with.
-- [Resilience](/fundamentals/resilience/) — a named policy around each call to
+- [Resilience](/resilience/) — a named policy around each call to
   a dependency: a timeout per attempt, retries when idempotent, and a `503`
   when it refuses.
-- [Failures and fallbacks](/fundamentals/failures-and-fallbacks/) — which
+- [What counts as a failure](/resilience/#what-counts-as-a-failure) — which
   answers count as the dependency failing, what answers in place of an error,
   and a unit's transaction.
-- [Circuit breaker](/fundamentals/circuit-breaker/) — when a policy stops
+- [The circuit breaker](/resilience/#the-circuit-breaker) — when a policy stops
   calling a failing dependency, its probes, and the switch by hand.
-- [Bulkhead and rate limit](/fundamentals/bulkhead-and-rate-limit/) — the calls
+- [The bulkhead and the rate limit](/resilience/#the-bulkhead-and-the-rate-limit) — the calls
   a policy runs at once, and the attempts it sends as a token bucket refills.
-- [Resilience middleware](/fundamentals/resilience-middleware/) — a policy on
+- [Guarding a reqwest client](/resilience/#guarding-a-reqwest-client) — a policy on
   every request your own reqwest client sends.
-- [Resilience events and reads](/fundamentals/resilience-events/) — what a
+- [Logs, events and counters](/resilience/#logs-events-and-counters) — what a
   policy tells: its events, its reads, its lines and its counters.
 
 ## Going further

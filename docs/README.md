@@ -74,7 +74,7 @@ MCP              mcp/
 Data             database/, redis/, storage/
 Security         security's overview, guides and threat model, authentication/, authorization/
 Background work  queue/, redis-queue/, schedule/, events/
-Operations       opentelemetry/, server-timing/, health/, rate-limiting/, reqwest/
+Operations       opentelemetry/, server-timing/, health/, rate-limiting/, reqwest/, resilience/
 Reference        cli/, packages/, decorators, glossary, extending/
 ```
 

@@ -122,7 +122,7 @@ const IDEMPOTENCY_KEY: HeaderName = HeaderName::from_static("idempotency-key");
 /// [`run`](ResiliencePolicy::run) of it, or a method `#[resilient]` with it —
 /// is a call that attempt makes, sharing what the attempt holds and counting
 /// in it, its body included, as [a call inside an attempt of its own
-/// policy][fundamentals/failures-and-fallbacks#a-call-inside-an-attempt-of-its-own-policy]
+/// policy][resilience#a-call-inside-an-attempt-of-its-own-policy]
 /// does.
 ///
 /// So a response is read or dropped, never kept: one held unread holds its
@@ -154,7 +154,7 @@ const IDEMPOTENCY_KEY: HeaderName = HeaderName::from_static("idempotency-key");
 /// }
 /// ```
 ///
-#[doc = concat!("[fundamentals/failures-and-fallbacks#a-call-inside-an-attempt-of-its-own-policy]: https://nestrs.dev/", env!("CARGO_PKG_VERSION_MAJOR"), ".x/fundamentals/failures-and-fallbacks/#a-call-inside-an-attempt-of-its-own-policy")]
+#[doc = concat!("[resilience#a-call-inside-an-attempt-of-its-own-policy]: https://nestrs.dev/", env!("CARGO_PKG_VERSION_MAJOR"), ".x/resilience/#a-call-inside-an-attempt-of-its-own-policy")]
 pub struct ResilienceMiddleware<I = Unnamed> {
     policy: Arc<ResiliencePolicy<I>>,
 }

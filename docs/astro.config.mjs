@@ -371,6 +371,7 @@ export default defineConfig({
             { autogenerate: { directory: 'health' } },
             { autogenerate: { directory: 'rate-limiting' } },
             { autogenerate: { directory: 'reqwest' } },
+            { autogenerate: { directory: 'resilience' } },
           ],
         },
         {

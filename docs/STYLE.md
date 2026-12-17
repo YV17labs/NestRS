@@ -295,7 +295,7 @@ The twelve groups, and what each gathers:
 | Data | the database, the Valkey connection, file storage |
 | Security | the overview, its guides and threat model, authentication, authorization |
 | Background work | the queue, the queue on Valkey, the schedule, events |
-| Operations | OpenTelemetry, Server-Timing, health, rate limiting, calls to another service |
+| Operations | OpenTelemetry, Server-Timing, health, rate limiting, calls to another service and their resilience |
 | Reference | the CLI, the packages, the decorators, the glossary, extending |
 
 **The next page joins the group of what its reader does with it**: a capability's folder is

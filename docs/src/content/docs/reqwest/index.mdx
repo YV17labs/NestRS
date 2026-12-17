@@ -103,7 +103,7 @@ impl MediaClient {
 Every edge answers it opaquely, as the server's own failure, the dependency's
 `404` included. One failure is handed on whole: a resilience policy's refusal,
 with its `503` and `Retry-After` ([what the client is
-told](/fundamentals/resilience/#what-the-client-is-told)). A queue job retries it
+told](/resilience/#what-the-client-is-told)). A queue job retries it
 like any error, on its queue's own backoff, unless you map it to a `Problem` or
 return [`JobError::abort`](/queue/#retries-and-failure).
 
@@ -135,13 +135,13 @@ pub async fn find(&self, url: &str) -> Result<Option<String>, ReqwestError> {
 
 Its `Display` says the status by its code, `the dependency answered 404`, and any
 other failure as `the request failed`, its cause told [as a line tells
-it](/fundamentals/resilience-events/#a-reqwest-error-on-a-line) and its URLs [cut
-to their origin](/fundamentals/resilience-events/#what-a-line-tells-of-a-url).
+it](/resilience/#a-reqwest-error-on-a-line) and its URLs [cut
+to their origin](/resilience/#what-a-line-tells-of-a-url).
 The error is `Clone`, so a dataloader's method answers it as well.
 
 A resilience policy waits what `retry_after()` says, and never counts an
 `is_unbuilt()` error as the dependency failing ([what counts as a
-failure](/fundamentals/failures-and-fallbacks/#what-counts-as-a-failure)). A
+failure](/resilience/#what-counts-as-a-failure)). A
 client's input reaching a header does that, so validate it first.
 
 ## Testing
@@ -194,7 +194,7 @@ production. `peer.requests()` keeps every request's head, and
 
 ## Going further
 
-- [Resilience middleware](/fundamentals/resilience-middleware/) — a timeout per
+- [Guarding a reqwest client](/resilience/#guarding-a-reqwest-client) — a timeout per
   attempt, retries, a breaker and a rate limit on the same client.
 - [Traces](/opentelemetry/traces/) and [Metrics](/opentelemetry/metrics/) — the
   client spans and durations a request records.

@@ -873,10 +873,10 @@ pub struct UsersResolver {
 impl UsersResolver {}
 ```
 
-`UsersResolver` serves `users`, `user`, `create_user`, `update_user` and
-`delete_user`, its lists paged by `first` and `after`. The override rule is the
-same, and an operation you write declares `#[authorize(Action, Entity)]` or
-`#[public]`, or does not compile.
+`UsersResolver` serves `users`, `user`, `createUser`, `updateUser` and
+`deleteUser`, its lists paged by `first` and `after`. The override rule is the
+same, matched on the Rust method, `create_user`. An operation you write declares
+`#[authorize(Action, Entity)]` or `#[public]`, or does not compile.
 
 ### Acting on one row by id
 

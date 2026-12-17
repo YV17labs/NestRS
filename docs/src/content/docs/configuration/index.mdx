@@ -357,7 +357,8 @@ NESTRS_REDIS__CACHE__QUEUE__LEASE_SECS=30
 
 The order is vendor, instance, port. `CACHE` is the marker
 `#[instance] struct Cache`, whose import is on
-[a second Valkey](/redis/#a-second-valkey).
+[a second Valkey](/redis/#a-second-valkey). An instance whose namespace another
+declaration already holds fails the boot naming both.
 
 ### Giving a value as a file
 
@@ -377,8 +378,8 @@ secrets:
 ```
 
 The file is a regular one of at most a mebibyte, in UTF-8, read once at boot with
-its trailing line breaks dropped. One that cannot be read fails the boot naming
-the variable.
+its trailing line breaks dropped; one holding nothing else is unset. One that
+cannot be read fails the boot naming the variable.
 
 `KEY` and `KEY_FILE` both set in one tier fail the boot naming both. Across tiers
 the deployment chooses: either spelling on the process shadows both in `.env`.
@@ -501,8 +502,8 @@ pub struct PostsService {
 
 A process that declares nothing runs as production, opens no development
 convenience and says so once, at `info` on `nest_rs::config`. The value comes from
-the process: a `.env` file writing it is a boot error, since it chooses which
-files are read.
+the process, since it chooses which files are read: a `.env` file writing it is a
+boot error, unless it restates what the process carries.
 
 `nestrs run dev` declares `development`, and the test harness `test`
 [where the process declares none](#keeping-a-test-run-hermetic). The
@@ -1227,9 +1228,10 @@ Error: invalid value for NESTRS_POSTS__PAGE_SIZE: does not parse as u32
 | A broken `#[validate]` rule | ``configuration validation failed for `<PREFIX>_SIGN_IN__*` ``, then a line per field, its variable and the rule's code |
 | A duration or a count outside its range | the bound and its reason: `must be at most 3600 seconds, or 0 to turn it off`; a pin names the field, `` `PostsConfig::cache_ttl` set in code `` |
 | `KEY` and `KEY_FILE` in one tier | `is set together with <KEY>_FILE — give the value once, inline or as a path` |
-| `<PREFIX>_ENV` or `NESTRS_ENV_PREFIX` written in a `.env` file | ``is set in the `.env` cascade``, and to set it on the process instead |
+| `<PREFIX>_ENV` or `NESTRS_ENV_PREFIX` written in a `.env` file, unless it restates the process's | ``is set in the `.env` cascade``, and to set it on the process instead |
 | A malformed prefix | `must start with an uppercase ASCII letter, e.g. ACME` |
 | Two `#[config]` declaring one namespace | `ConfigError::SharedNamespace`, naming both types |
+| An instance whose namespace another declaration holds | `ConfigError::SharedInstance`, naming both, and to rename the instance |
 | Two `for_root` of one config | `ContestedDeclarationError`, naming both imports |
 | A variable left in a `.env` file under a pin of its config | a `warn` naming it as [shadowed](#variables-nothing-reads), with the import that pinned it; the value is never read, so a required one the pin leaves empty is then refused as unset by the module that needs it |
 | A retired key whose loss would weaken a policy | `<VAR> is read by nothing since 7.0 — set <NEW>: <why>` |

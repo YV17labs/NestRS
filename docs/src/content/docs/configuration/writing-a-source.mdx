@@ -163,7 +163,8 @@ the process, as over [a pin](/configuration/#the-dual-path-rule). A variable set
 there moves its field, under either spelling, and a blank one leaves the store's
 value. No `.env` file is read for the namespace, and the boot
 [names](/configuration/#variables-nothing-reads) what nothing reads there: a
-misspelled or retired variable, and each key a file sets.
+misspelled or retired variable, and each key a file sets, as shadowed by a pin:
+the store's answer stands as one.
 
 The seed wins over the load the boot would queue, and every provider injects it
 as before. It still passes the config's bounds and its `validate()`.

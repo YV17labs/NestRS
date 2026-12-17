@@ -53,13 +53,15 @@ const IDEMPOTENCY_KEY: HeaderName = HeaderName::from_static("idempotency-key");
 /// token fetch's — a timeout, or a `408`, `429`, `500`, `502`, `503` or `504`
 /// or what RFC 9110 has a client read as a server's error, a `5xx` no registry
 /// names and a status past `599`, read off the answer's head, and each counts
-/// as a failure in the breaker; any other answer is the dependency's answer:
-/// the one table a `#[resilient]` method leaving its keys out reads an `Err`
-/// by. A refusal unsent of a policy below it — another `ResilienceMiddleware`,
-/// a call of another policy a middleware below makes — sent the dependency
-/// nothing, and counts in neither direction, even where that middleware sent
-/// the request before it called the policy that refused; so does a header
-/// refused below, a middleware below writing the client's own request.
+/// as a failure in the breaker. Those statuses are the one table a
+/// `#[resilient]` method leaving its keys out reads an `Err` by; any other
+/// answer is the dependency's, a success the breaker counts, where such a
+/// method's `Err` carrying it counts in neither direction. A refusal unsent
+/// of a policy below it — another `ResilienceMiddleware`, a call of another
+/// policy a middleware below makes — sent the dependency nothing, and counts in
+/// neither direction, even where that middleware sent the request before it
+/// called the policy that refused; so does a header refused below, a middleware
+/// below writing the client's own request.
 /// The line a retry files and the `warn` of the breaker such a failure opens
 /// say it as their `error`: a transport failure by reqwest's kind and what
 /// `nest-rs-reqwest` reads of the causes beneath it, never the URL it was sent

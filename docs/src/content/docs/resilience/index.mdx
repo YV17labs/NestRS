@@ -216,14 +216,15 @@ impl PostsService {
 }
 ```
 
-The error's own `ToProblem` is read first, then each link of its chain, the first
-that says a class deciding:
+Another policy's refusal unsent and a refused header are read first, whatever status
+the error says above them. Otherwise the error's own `ToProblem` is read, then each link
+of its chain, the first that says a class deciding:
 
 | The `Err` carries | In the breaker | Sent again when `idempotent` | A fallback left unfiltered |
 |---|---|---|---|
 | `408`, `429`, `500`, `502`, `503` or `504`, or what RFC 9110 has a client read as a server's error: a `5xx` no registry names, a proxy's `52x`, and a status past `599` | a failure | yes | answers |
 | any other status, the dependency's answer: a revoked key's `401`, a `501` | neither | no | does not answer |
-| another policy's refusal unsent | neither | no | answers |
+| another policy's refusal unsent, but one [for a client's middleware order](#adding-the-middleware), which says no class | neither | no | answers |
 | a header `http` refused, so the request was never built ([`is_unbuilt`](/reqwest/#the-error-of-a-call)) | neither | no | does not answer |
 | no class | a failure | yes | answers |
 
@@ -563,17 +564,24 @@ use nest_rs::resilience::{ResilienceMiddleware, ResiliencePolicy};
 use crate::posts::upstream::Upstream;
 
 pub fn upstream_client(
+    client: reqwest::Client,
     policy: Arc<ResiliencePolicy<Upstream>>,
 ) -> reqwest_middleware::ClientWithMiddleware {
-    reqwest_middleware::ClientBuilder::new(reqwest::Client::new())
+    reqwest_middleware::ClientBuilder::new(client)
         .with(ResilienceMiddleware::new(policy))
         .with(ReqwestMiddleware::new())
         .build()
 }
 ```
 
-Added after it, it refuses every request unsent, with an error saying so. Its lines
-and events name no method: give each client a policy of its own to tell them apart.
+Your app hands it `reqwest::Client::new()`, and a suite a client trusting [its
+double](#driving-the-middleware-in-a-test). The middleware's lines and events name no
+method: give each client a policy of its own to tell them apart.
+
+Added after `ReqwestMiddleware`, it refuses every request unsent, with an error saying
+so. A policy around the call counts that as a failure, so its breaker opens and its
+`warn` names the order. With no breaker, or before it opens, a fallback left unfiltered
+answers each such request, said at `debug` alone.
 
 ### What it sends again
 
@@ -581,7 +589,7 @@ A `GET` the upstream answers `503`, then `502`, then `200` is sent three times, 
 its caller reads the `200`:
 
 ```rust title="crates/features/tests/integration/posts/client.rs"
-let script = [PeerAnswer::status(503), PeerAnswer::status(502)];
+let script = [PeerAnswer::status(503), PeerAnswer::status(502), PeerAnswer::status(200)];
 let peer = HttpsPeer::answering(&certificate, script).await;
 
 let answered = http.get(peer.url("/previews/42")).send().await?;
@@ -592,9 +600,13 @@ assert_eq!(peer.requests().len(), 3);
 
 It sends again a request whose method is idempotent (`GET`, `HEAD`, `PUT`, `DELETE`,
 `OPTIONS`, `TRACE`, `QUERY`) or that carries an `Idempotency-Key`, and whose body can
-be sent twice. A status reads [by the same table](#what-counts-as-a-failure) as an
-`Err`. A failure of a middleware below fails whatever status it holds, which may be
-another request's.
+be sent twice. The statuses that fail are [the same table's](#what-counts-as-a-failure).
+Any other is a success here, where an `Err` carrying it counts in neither direction: a
+`404` pushes a failure out of a full window, and counts as a probe's success.
+
+A failure of a middleware below fails whatever status it holds, which may be another
+request's. A header refused below, or another policy's refusal unsent, counts nowhere
+and is not sent again.
 
 A `Retry-After` is waited whole, and one past `BACKOFF_CEILING_MS` ends the run with
 that answer. The spans number the attempts in `http.request.resend_count`: none, `1`,
@@ -864,24 +876,36 @@ Closed again, it sends the next one, which fails where nothing listens.
 ### Driving the middleware in a test
 
 An [`HttpsPeer`](/reqwest/#pointing-the-client-at-a-double) answers a script and keeps
-every request's head:
+every request's head. The policy is the one of the app booted above:
 
 ```rust title="crates/features/tests/integration/posts/client.rs"
+let authority = TestAuthority::new();
+let certificate = authority.server(&["127.0.0.1"]);
 let script = [PeerAnswer::status(503).header("retry-after", "1"), PeerAnswer::status(200)];
 let peer = HttpsPeer::answering(&certificate, script).await;
 
-upstream_client(policy).post(peer.url("/previews")).send().await?;
+let trusted = reqwest::Certificate::from_pem(authority.pem().as_bytes())?;
+let client = reqwest::Client::builder().tls_certs_only([trusted]).build()?;
+let policy = app.container().get::<ResiliencePolicy<Upstream>>().expect("built");
+let http = upstream_client(client, policy);
+
+http.post(peer.url("/previews")).send().await?;
 assert_eq!(peer.requests().len(), 1);
 ```
 
-A `POST` with no `Idempotency-Key` is sent once, its `503` returned as it came.
+The client trusts the double's authority, or no request would pass the handshake. A
+`POST` with no `Idempotency-Key` is sent once, its `503` returned as it came.
 
 ## Configuration
 
 Each variable is read under `<PREFIX>_RESILIENCE__`, and under
 `<PREFIX>_RESILIENCE__<INSTANCE>__` for a named instance. In code it is the
 [`ResilienceConfig`](https://docs.rs/nest-rs-resilience/latest/nest_rs_resilience/struct.ResilienceConfig.html)
-field of the same name, its unit left off, and a variable's `0` is the field's `None`.
+field of the same name, its unit left off.
+
+`0` turns off `RETRIES`, `BREAKER_WINDOW`, `BREAKER_AGE_SECS`, `RATE_LIMIT`,
+`RATE_WAIT_MS` and the three `CONCURRENCY` variables, whose field's off is `None`. Every
+other variable starts at `1`, and its `0` fails the boot.
 
 | Variable | Default | What it sets |
 |---|---|---|

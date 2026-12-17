@@ -39,8 +39,7 @@ pub async fn publish(&self, model: Model) -> Result<Post, PostError> {
 ```
 
 The update, the publication and the job's record commit together, and the event
-leaves after the commit. An `Err` anywhere rolls all of it back: no row, no job,
-no event.
+leaves after the commit. An `Err` anywhere leaves no row, no job and no event.
 
 ## Install
 
@@ -74,8 +73,7 @@ pub struct ApiModule;
 It binds
 [`UnitOfWork`](https://docs.rs/nest-rs-database/latest/nest_rs_database/trait.UnitOfWork.html)
 for every edge and opens the pool its [variables](/seaorm/#configuration)
-describe, so your modules list no data context. Leave it out and the boot
-refuses an app whose generated code runs `Repo`.
+describe, so your modules list no data context.
 
 ## Units of work
 
@@ -97,18 +95,16 @@ edge, and nothing public hands that unit's connection out.
 
 Every unit but a job's, a tick's, a lifecycle hook's and a listener's belongs to
 a caller. `Repo` then reads under the caller's [ability](/security/), and reads
-nothing without one; system work has no caller, and runs unscoped. An anonymous
-request is a request: it reads what its [public
-grant](/security/authorization/public-reads/) names.
+nothing without one. An anonymous request is a request: it reads what its
+[public grant](/security/authorization/public-reads/) names.
 
-An event listener takes its emitter's scope and ability. Fed by a request, it
-reads as that caller; fed by a job, a tick or a lifecycle hook, it runs unscoped
-and reads every row, across tenants.
+A job, a tick and a lifecycle hook are system work: they run unscoped and read
+every row, across tenants. An event listener takes its emitter's scope and
+ability, so one fed by any of those three runs unscoped too.
 
-A streaming body, a DataLoader batch and an event's listeners outlive the
-transaction, so they run on the pool or in a unit of their own, under the same
-ability. A task handed to `TaskContext` keeps the ability and no connection: a
-`Repo` call in it fails closed.
+A streaming body and a DataLoader batch outlive the transaction, so they run on
+the pool, under the same ability. A task handed to `TaskContext` keeps the
+ability and no connection: a `Repo` call in it fails closed.
 
 ### Committing an HTTP request
 
@@ -251,9 +247,8 @@ second, and past that the unit fails *in doubt*:
 ERROR nest_rs::orm: the unit's commit did not answer within its net; its writes may have landed transport="queue" outcome="in_doubt" net_ms=16000 trace_id=… span_id=…
 ```
 
-Its writes may have landed, so nothing replays it: the request answers `500`
-without `Retry-After`, the job is dead-lettered, and the tick is reported
-`retryable=false`.
+Nothing replays the unit: the request answers `500` without `Retry-After`, the
+job is dead-lettered, and the tick is reported `retryable=false`.
 
 ## What waits for the commit
 
@@ -290,9 +285,9 @@ assert_eq!(
 );
 ```
 
-Each listener is a [unit of its own](/events/dispatch/), under the caller's
-ability, and the response leaves once they ended or at the unit's deadline. A
-listener that runs past it never turns a committed write into a timeout.
+Each listener is a [unit of its own](/events/dispatch/), and the response leaves
+once they ended or at the unit's deadline. A listener that runs past it never
+turns a committed write into a timeout.
 
 ## Atomic blocks
 
@@ -416,8 +411,6 @@ unit](/testing/e2e/#a-service-in-a-unit)).
 
 ## Limits
 
-- **A job is delivered at least once.** The transaction bounds what one attempt
-  keeps, never how many attempts run.
 - **An abandoned body holds its locks** until Postgres ends the statement it was
   cut in.
 - **A transaction you open yourself is yours.** Nothing waits for its commit:

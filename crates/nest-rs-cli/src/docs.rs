@@ -478,7 +478,7 @@ mod tests {
         );
         assert_eq!(
             redirects.get("graphql/dataloader").map(String::as_str),
-            Some("database/dataloaders")
+            Some("seaorm")
         );
     }
 

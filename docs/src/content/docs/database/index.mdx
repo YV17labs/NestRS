@@ -1,293 +1,440 @@
 ---
 title: Database
-description: Entity + service + module — a CRUD-ready slice in under 60 lines, with row-level security and transactions transparent.
+description: "The unit of work every edge runs in: one transaction per request, operation, message, job and tick, committed on its outcome, with nothing to write."
 sidebar:
   order: 1
 ---
 
 import { Aside } from '@astrojs/starlight/components';
 
-A new entity becomes a fully wired CRUD slice — REST and GraphQL, paginated,
-scoped by the caller's ability, masked on the way out — in **under 60 lines
-across three files**. The data layer is built on
-[SeaORM](https://www.sea-ql.org/SeaORM/) (entities, queries, migrations) and
-[sea-query](https://www.sea-ql.org/SeaQuery/) (the conflict / filter
-DSL); NestRS wraps both so every access flows through a service and a
-request-scoped `Repo`, never the ORM directly.
+Every request, operation, message, job and tick is one **unit of work**: its
+writes commit together on success, or none of them lands. This service updates a
+row, queues a job, inserts another row and announces the fact, and names no
+transaction:
 
-This page walks the three files end to end. The deeper concepts — the ambient
-executor, dataloaders, pagination, transactions, health — live on their own
-pages, linked at the bottom.
+```rust title="crates/features/src/posts/service.rs (from the demo, abridged)"
+pub async fn publish(&self, model: Model) -> Result<Post, PostError> {
+    // …
+    let published = Repo::<Posts>::update(active)
+        .await
+        .map_err(ServiceError::from)?;
+    // …
+    let receipt = self.jobs.push(NotifyQueue, notification).await?;
+
+    self.publications
+        .create(publication::ActiveModel {
+            post_id: Set(post_id),
+            ..Default::default()
+        })
+        .await
+        .map_err(|err| match err {
+            RepoError::UniqueViolation(_) => PostError::AlreadyPublished { id: post_id },
+            other => PostError::Service(other.into()),
+        })?;
+    // …
+    let post = Post::from(&published);
+    self.bus.emit(PostPublishedEvent { post: published }).await;
+    Ok(post)
+}
+```
+
+The update, the publication and the job's record commit together, and the event
+leaves after the commit. An `Err` anywhere leaves no row, no job and no event.
 
 ## Install
 
 ```bash
-cargo add nest-rs --features seaorm,http
+cargo add nest-rs --features seaorm
 ```
 
-That is everything the entity below needs, in full. The database is
-PostgreSQL 18, the one engine the suites run, over verified TLS
-(`sslmode=verify-full`, unless `sslmode=disable` in the URL, or libpq's
-`PGSSLMODE=disable` beside a URL naming no mode, turns it off).
+`seaorm` implies `database`, the port this page describes. [SeaORM](/seaorm/),
+its driver's page, holds the entities, services and queries.
 
-`#[expose]` generates the wire model, the create/update inputs and the
-ActiveModel plumbing — and carries their derives, each pointed back at the
-framework's own copy. The ORM, `uuid` and `chrono` come through the same route:
-`nest_rs::seaorm::sea_orm` is the framework's own pin, so an entity file importing it, as
-the one below does, needs no manifest line of its own. `nestrs g resource` writes the
-file, and adds a `sea-orm` line to the features crate, which its `use sea_orm::…` reads.
+## Wire it in
 
-## The entity
+One import in each app that reaches the database:
 
-```rust title="crates/features/src/posts/entity.rs"
-use nest_rs::seaorm::{expose, sea_orm};
-use sea_orm::entity::prelude::*;
+```rust title="apps/api/src/module.rs (from the demo, abridged)"
+use nest_rs::core::{GlobalInterceptors, module};
+// …
+use nest_rs::seaorm::SeaOrmDatabaseModule;
+// …
 
-#[expose(name = "Post", service = super::service::PostsService)]
-#[sea_orm::model]
-#[derive(Clone, Debug, DeriveEntityModel)]
-#[sea_orm(table_name = "post")]
-pub struct Model {
-    #[sea_orm(primary_key, auto_increment = false)]
-    #[expose]
-    pub id: Uuid,
-
-    #[expose(input(create, update), validate(length(min = 1)))]
-    pub title: String,
-
-    #[expose(input(create, update), validate(length(min = 1)))]
-    pub body: String,
-}
-
-impl ActiveModelBehavior for ActiveModel {}
-```
-
-From this one declaration, `#[expose]` generates the wire DTO returned by
-handlers (`Post`), the `CreatePost` and `UpdatePost` inputs filtered by
-`input(create)` / `input(update)`, the OpenAPI schema, the `From<&Model>` /
-`IntoActiveModel` plumbing every handler needs, and the column defaults every insert
-through `Repo` fills, a v7 key first. The `graphql` flag adds the GraphQL
-`SimpleObject` and the PK dataloader (`PostsServiceById`) for relations. The
-entity-derived inputs are **bare** (`CreatePost`, not `CreatePostDto`) — one
-struct is at once the service's create type, the REST body, and the GraphQL
-input, so no boundary suffix fits.
-
-Exposure is **opt-in**: a column crosses the wire only when its field carries
-`#[expose]`. A bare `#[expose]` is read-only; `#[expose(input(...))]` adds write
-and implies read. A field with no `#[expose]` is hidden from every transport, so
-a column added by a later migration never reaches a client until you expose it.
-
-`service = …` is required as soon as the entity declares an exposed relation —
-the macro emits the PK loader on it.
-
-Relations declared with `#[sea_orm(belongs_to, …)]` or `#[sea_orm(has_many)]`
-auto-resolve through dataloaders when the relation field carries `#[expose]`
-(and the entity has the `graphql` flag) — see [Dataloaders](/database/dataloaders/).
-
-## HTTP-only resources
-
-REST/OpenAPI adopters can compile without pulling in GraphQL:
-
-```bash
-cargo add nest-rs --features http,seaorm,authz
-```
-
-```rust title="crates/features/src/posts/entity.rs"
-#[expose(name = "Post", service = super::service::PostsService)]
-// no `graphql` flag — wire DTO + CRUD inputs only
-pub struct Model {
-    #[expose]
-    pub org_id: Uuid, // scalar FK, not HasOne<Org>
-    // …
-}
-```
-
-GraphQL surface when you need it:
-
-```bash
-cargo add nest-rs --features seaorm,graphql
-```
-
-```rust title="crates/features/src/posts/entity.rs"
-#[expose(name = "Post", service = super::service::PostsService, graphql)]
-```
-
-<Aside type="note">
-An **exposed** SeaORM relation without the `graphql` flag is a **compile error**
-— use scalar FK columns on a REST-only resource, or leave relation fields
-unexposed (no `#[expose]`).
-</Aside>
-
-## The service
-
-```rust title="crates/features/src/posts/service.rs"
-use nest_rs::authz::Action;
-use nest_rs::core::injectable;
-use nest_rs::seaorm::{Creatable, CrudService, Deletable, Repo, ServiceError, Updatable};
-use nest_rs::seaorm::sea_orm::ColumnTrait;
-
-use super::entity::{self, CreatePost, Entity as Posts, Post, UpdatePost};
-
-#[injectable]
-pub struct PostsService;
-
-impl CrudService for PostsService {
-    type Entity = Posts;
-}
-
-impl Creatable for PostsService {
-    type Create = CreatePost;
-}
-
-impl Updatable for PostsService {
-    type Update = UpdatePost;
-}
-
-impl Deletable for PostsService {}
-
-impl PostsService {
-    pub async fn find_by_title(&self, title: &str) -> Result<Option<Post>, ServiceError> {
-        let row = Repo::<Posts>::scoped(Action::Read)
-            .filter(entity::Column::Title.eq(title.to_owned()))
-            .one()
-            .await?;
-        Ok(row.as_ref().map(Post::from))
-    }
-}
-```
-
-`CrudService` is the **read** half — `list`, `page`, `access` — and every
-resource implements it. The **write** half is opt-in: implement `Creatable`,
-`Updatable`, `Deletable` only for the operations the resource genuinely
-offers, and each names its bare entity-derived input (`type Create =
-CreatePost`). A read-only resource implements just `CrudService` and declares
-none of them; a write op wired without its trait is a build break, never a
-silent no-op. Every method routes through `Repo` and is filtered by the
-caller's [`Ability`](/security/); a create fills what the caller's `Create`
-grant pins, the tenant first, then checks the fresh row against it
-([Entity inputs](/database/inputs/#the-tenant-comes-from-the-grant)). Custom queries (here: `find_by_title`) sit
-beside the inherited ones and stay ability-scoped by going through
-`Repo::<Posts>::scoped(Action::Read)` — an unscoped raw query is the
-documented exception, covered on [Repo and executor](/database/repo-and-executor/).
-
-## The module
-
-```rust title="crates/features/src/posts/module.rs"
-use nest_rs::core::module;
-use super::service::PostsService;
-
-#[module(providers = [PostsService])]
-pub struct PostsModule;
-```
-
-The HTTP adapter sits in its own folder and imports the port; its controller
-brings the HTTP transport it serves on:
-
-```rust title="crates/features/src/posts/http/module.rs"
-#[module(imports = [PostsModule], providers = [PostsController])]
-pub struct PostsHttpModule;
-```
-
-The app root activates the database and lists the slice:
-
-```rust title="apps/api/src/module.rs"
 #[module(
     imports = [
         SeaOrmDatabaseModule,
-        PostsHttpModule,
+        // …
     ],
+    // …
 )]
 pub struct ApiModule;
 ```
 
-`SeaOrmDatabaseModule`, a bare import, binds the data layer over the one pool,
-and imports `SeaOrmModule`, which opens it: that one reads
-`<PREFIX>_SEAORM__URL` and the other `<PREFIX>_SEAORM__*` keys from the
-environment. Name it only to set those values in code,
-`SeaOrmModule::for_root(SeaOrmConfig { .. })` — still overridable per field by
-the real environment, though no longer by a `.env` file (see
-[the dual-path rule](/configuration/#the-dual-path-rule)). Leave the binding out and an app reaching a
-`#[crud]` host, a route, field or MCP resource that loads a bound subject, or the service a
-GraphQL-exposed entity names (`#[expose(service = S, graphql)]`) does not boot: the refusal names `SeaOrmDatabaseModule`,
-since every `Repo` call those make needs the unit of work it binds. An app that
-only injects the pool — a strategy reading a table of its own — imports
-`SeaOrmModule` alone. The
-variable is named for the crate that parses it, exactly as the type is: from
-`<PREFIX>_SEAORM__URL` you find `SeaOrmConfig`, and from `SeaOrmModule` you find
-the variable.
+It binds
+[`UnitOfWork`](https://docs.rs/nest-rs-database/latest/nest_rs_database/trait.UnitOfWork.html)
+for every edge and opens the pool its [variables](/seaorm/#configuration)
+describe, so your modules list no data context.
 
-How the pool proves itself at boot, verifies TLS and closes with the app is
-on [Database connection](/database/connection/).
+## Units of work
 
-## What the data layer hands you for free
+| Unit | Runs on | Commits when |
+|---|---|---|
+| `POST`, `PUT`, `PATCH`, `DELETE` | a transaction | the handler answered `2xx` or `3xx` |
+| `GET`, `HEAD`, `OPTIONS`, `TRACE` | the pool | nothing to commit |
+| GraphQL query or mutation | the pool, or a transaction | [its answer reports data](#graphql-one-unit-per-operation) |
+| WebSocket message | a transaction | the reply is no error frame |
+| WebSocket connection hook | a transaction | the hook ran to its end |
+| MCP operation | a transaction | it answered `Ok`, with no `isError: true` |
+| Queue attempt, scheduled tick, event listener | a transaction, or [the pool](#running-a-job-on-the-pool) | the method returned `Ok` |
+| [Lifecycle hook](/fundamentals/lifecycle/#a-hook-is-a-unit-of-work) | a transaction | the method returned `Ok` |
 
-Importing `SeaOrmDatabaseModule` activates four invariants every handler in the
-slice inherits, without writing any of them:
+A transaction is lazy: its `BEGIN` waits for the first query, a read included,
+so a unit that a guard denies, or that never queries, costs no round trip.
+`Repo` finds its unit on its own, so one service runs unchanged under every
+edge, and nothing public hands that unit's connection out.
 
-- **Row-level filtering.** Every `Repo` read runs with the caller's
-  `Ability::condition_for` ANDed in. A row outside scope is invisible.
-- **Transparent transactions.** Mutating routes run inside a transaction
-  committed on 2xx/3xx, rolled back otherwise; a GraphQL mutation is one
-  transaction whose root fields each roll back on their own answer.
-- **Same code path for requests and workers.** A job calls the same `Repo`, in one
-  transaction per attempt unless it says `transactional = false`, with no method change.
-- **Audited choke point.** Controllers, resolvers, dataloader code call
-  the service; the service touches the DB only through `Repo`.
+Every unit but a job's, a tick's, a lifecycle hook's and a listener's belongs to
+a caller. `Repo` then reads under the caller's [ability](/security/), and reads
+nothing without one. An anonymous request is a request: it reads what its
+[public grant](/security/authorization/public-reads/) names.
 
-## In this section
+A job, a tick and a lifecycle hook are system work: they run unscoped and read
+every row, across tenants. An event listener takes its emitter's scope and
+ability, so one fed by any of those three runs unscoped too.
 
-### Basics
+A streaming body and a DataLoader batch outlive the transaction, so they run on
+the pool, under the same ability. A task handed to `TaskContext` keeps the
+ability and no connection: a `Repo` call in it fails closed.
 
-- [Entities](/database/entities/) — `#[expose]` on a SeaORM model, and the
-  DTO, inputs, schema and loaders it emits.
-- [Entity inputs](/database/inputs/) — the create and update bodies, their
-  validation, and what the server fills.
-- [Entity checklist](/database/entity-checklist/) — every decision one
-  entity asks of you, one line each.
-- [Repo and executor](/database/repo-and-executor/) — the ambient executor,
-  the unit of work every edge runs through, the contextless-path escape hatch.
-- [Migrations](/database/migrations/) — write one, register it, run it with
-  `nestrs run db`.
-- [CRUD](/database/crud/) — `#[crud(...)]` on a controller or a resolver.
-- [Pagination](/database/pagination/) — the keyset `Page<M>` cursor, REST
-  and GraphQL.
+### Committing an HTTP request
 
-### All options
+The unit opens outside the guards, so a guard and its handler share it:
 
-- [Lifecycle columns](/database/lifecycle/) — `timestamps`, `soft_delete`, and
-  the four columns recommended on every entity.
-- [Relations and computed fields](/database/relations/) — exposed relations
-  resolved by dataloaders, and values a resolver computes.
-- [Raw SQL in a filter](/database/raw-sql/) — what `Repo` refuses of a raw
-  condition, and what clippy names.
-- [Bound mutations](/database/bound-mutations/) — a hand-written operation on
-  one row the caller names by id.
-- [Database errors](/database/errors/) — what a refused statement answers, and
-  the `RepoError` a service matches.
-- [Dataloaders](/database/dataloaders/) — `#[dataloader]` batches, and the
-  PK and FK loaders `#[expose]` emits.
-- [Transactions](/database/transactions/) — auto-commit, what waits for the
-  commit, atomic blocks.
-- [Job transactions](/database/job-transactions/) — one transaction per queue
-  attempt or tick, and the opt-out.
-- [Serialization conflicts](/database/conflicts/) — conflict observation and
-  the `retry_on_conflict` primitive.
-- [Seeding](/database/seeding/) — idempotent demo data through the seed
-  crate.
-- [Database health](/database/health/) — the pool's indicator and the
-  readiness probe.
-- [Database connection](/database/connection/) — the pool proved at boot,
-  its TLS, and its close.
-- [Writing a driver](/database/writing-a-driver/) — plugging a non-SeaORM
-  store into the same seams.
-- [Binding a database driver](/database/binding-a-driver/) — the module an
-  app imports, and what it owes in production.
+```text
+HTTP request
+  ↓
+unit of work          ──→ installs the pool (GET/HEAD/OPTIONS/TRACE)
+                      ──→ installs a lazy transaction (POST/PUT/PATCH/DELETE)
+  ↓
+guards (AuthnGuard, AbilityGuard, ...)
+  ↓
+interceptors, handler
+  ↓
+unit of work (outcome) ──→ commit on success, rollback on any failure
+```
+
+The method picks what is installed:
+
+```text
+GET / HEAD / OPTIONS / TRACE   → the pool, no transaction
+POST / PUT / PATCH / DELETE    → a lazy transaction, BEGIN on the first
+                                                     data-layer touch;
+                                                     commit on 2xx/3xx,
+                                                     rollback otherwise
+```
+
+`/graphql` and `/mcp` run on the pool whatever their method: each operation they
+carry is a unit of its own. The answer settles any other request:
+
+| The request | The unit |
+|---|---|
+| answered `2xx` or `3xx` | commits |
+| answered `4xx` or `5xx`, or its handler returned `Err` | rolls back, whatever a filter then answered |
+| ran past its timeout | rolls back: `503` with `Retry-After` |
+| failed to commit | rolls back: `500` |
+| got no answer to its `COMMIT` | `500` without `Retry-After`: its writes may have landed |
+
+A task you `tokio::spawn` must not take the unit's connection with it: a
+transaction another task still holds cannot commit, so the request answers `500`
+and rolls back. Work that follows the request is a [job](/queue/).
+
+### Running a job or a tick in one transaction
+
+A worker has no response to inspect, so the job's result settles its attempt:
+
+```text
+job
+  ↓
+SeaOrmUnitOfWork  ──→ installs a lazy transaction, settled on the job's Ok/Err
+  ↓
+processor body
+```
+
+A tick is the same unit, and its method says nothing of it:
+
+```rust title="crates/features/src/notifications/schedule/tasks.rs (from the demo, abridged)"
+#[scheduled]
+impl NotificationsTasks {
+    #[every("1h", replicas = "one")]
+    async fn purge_expired(&self) -> Result<()> {
+        self.svc.purge_expired().await?;
+        Ok(())
+    }
+}
+```
+
+An attempt that failed halfway left nothing for the next one to write again. It
+may still run twice, the worker dying between the commit and the
+acknowledgement, so [a handler is idempotent](/queue/#limits).
+
+A statement cut by a conflict, a deadlock or a lost connection is retried, since
+nothing landed. A constraint refused at the `COMMIT` fails the same way each
+time, and a connection lost there may have committed: both go straight to the
+[dead letters](/queue/#retries-and-failure). A tick has neither, so its failure
+is an `error` line and the next occurrence runs.
+
+A job acting for a principal wraps its body in `with_ability(ability, body)`,
+which [only narrows](/security/authorization/row-level-filtering/).
+
+### Running a job on the pool
+
+A job that transcodes for minutes between two queries would hold a connection
+throughout. `transactional = false` commits each statement on its own:
+
+```rust title="crates/features/src/audio/queue/processor.rs"
+#[process(queue = AudioQueue, retries = 3, transactional = false)]
+async fn transcode(&self, job: TranscodeCommand) -> anyhow::Result<()> { /* ... */ }
+```
+
+`#[every]`, `#[cron]`, `#[after]` and `#[on_event]` take the same key. Such a
+method owns its consistency, and an idempotency key makes a job's retry safe. One
+that only needs a narrower boundary takes an [atomic block](#atomic-blocks).
+
+## GraphQL: one unit per operation
+
+A GraphQL response answers `200` whatever happened, so each operation of the
+document is a unit of its own, and each root field of a mutation settles on its
+own answer. With `createPost` returning `Result<Option<Post>>`:
+
+```graphql title="the mutation a client sends"
+mutation {
+  a: createPost(input: { title: "first" }) { id }   # kept
+  b: createPost(input: { title: "" }) { id }        # null: rolled back alone
+  c: createPost(input: { title: "third" }) { id }   # kept
+}
+```
+
+| Operation | Runs on | A field that errs |
+|---|---|---|
+| query | the pool | answers `null` where it lands |
+| mutation, nullable root field | a savepoint of the operation's transaction | rolls back its own writes and events |
+| mutation, Non-Null root field | the same | rolls back the whole operation, and none after it runs |
+| subscription | the connection's pool | answers as a query's does |
+
+Root fields run one after the other. A `null` that stays below one leaves its
+work standing, so the database holds what the answer reports ([where it
+lands](/graphql/#answering-part-of-an-operation)). A root
+field selected twice writes once.
+
+Operations sent over graphql-ws follow the same rules. A batch of queries runs
+at once; one holding a mutation runs in order, never holding several
+connections. When the commit fails, the operation answers `data: null` and one
+opaque `INTERNAL` error: no answer reports a write that did not land.
+
+## A deadline cuts the body, never the commit
+
+A request's timeout, a message's, an MCP operation's or a job's rolls its body
+back and answers at once: `503`, an `UNAVAILABLE` error with
+`reason: "timeout"`, or a retryable `JobTimedOut`. In a request holding a
+mutation, an operation still running is cut in band as `UNAVAILABLE`, and one
+already committing is waited for.
+
+The `COMMIT` then runs to its answer on a task of the driver's, which a client
+gone or a shutdown does not cut. It waits for the statement budget plus one
+second, and past that the unit fails *in doubt*:
+
+```text frame="terminal"
+ERROR nest_rs::orm: the unit's commit did not answer within its net; its writes may have landed transport="queue" outcome="in_doubt" net_ms=16000 trace_id=… span_id=…
+```
+
+Nothing replays the unit: the request answers `500` without `Retry-After`, the
+job is dead-lettered, and the tick is reported `retryable=false`.
+
+## What waits for the commit
+
+| What you call | Inside a transaction | On the pool |
+|---|---|---|
+| `EventBus::emit` | its listeners run after the commit, or never | run at once |
+| `Jobs::push` | [a record](/queue/#pushing-inside-a-transaction) filed after the commit, or never | filed at once |
+| `nest_rs::database::after_commit` | runs after the commit, or never | runs at once |
+| a WebSocket broadcast, a storage write | happens where it is written | the same |
+
+A broadcast and a storage write answer their caller, so they cannot wait: do
+them in an event's listener when they must follow the commit. The demo publishes
+one post that conflicts and one that lands:
+
+```rust title="apps/api/tests/e2e/posts.rs (from the demo, abridged)"
+let publish = |id: &str| {
+    app.http()
+        .post(format!("/posts/{id}/publish"))
+        .header(header::AUTHORIZATION, &author_a)
+        .send()
+};
+publish(&refused).await.assert_status(StatusCode::CONFLICT);
+publish(&launched).await.assert_status_is_ok();
+// …
+assert_eq!(
+    notified(admin_a).await,
+    ["Post \"Launch\" was published"],
+    // …
+);
+assert_eq!(
+    notified(admin_b).await,
+    Vec::<String>::new(),
+    // …
+);
+```
+
+Each listener is a [unit of its own](/events/dispatch/), and the response leaves
+once they ended or at the unit's deadline. A listener that runs past it never
+turns a committed write into a timeout.
+
+## Atomic blocks
+
+A statement that fails aborts its whole transaction.
+[`atomic`](https://docs.rs/nest-rs-database/latest/nest_rs_database/fn.atomic.html)
+runs work that may fail, or that lands together or not at all, in a savepoint:
+
+```rust title="crates/features/src/users/service.rs (from the demo, abridged)"
+let provisioned: Result<entity::Model, ServiceError> = atomic(async {
+    let user = match Repo::<Users>::insert_unscoped_or_existing(
+        active,
+        [entity::Column::Email],
+    )
+    .await?
+    {
+        Insertion::New(user) => {
+            // …
+            user
+        }
+        Insertion::Existing(user) => user,
+    };
+    self.link_identity(user.id, identity).await?;
+    Ok(user)
+})
+.await;
+```
+
+`Ok` keeps the block's writes in the request's transaction. An `Err` or a panic
+rolls the block back alone, with the events it emitted, and the request carries
+on. A block answering `Ok` over a failed statement gets `AtomicError::Poisoned`,
+since nothing it wrote stands.
+
+On the pool, the block is a transaction of its own, committed on `Ok`. Nothing
+is sent before its first statement, and a nested block rolls back alone. The
+unit waits while a block is open, and its error type takes an `AtomicError`, as
+`ServiceError` does, so `?` works.
+
+[Inserting under a unique key](/seaorm/#inserting-under-a-unique-key) needs no
+block, and [retrying a serialization
+conflict](/seaorm/#retrying-a-serialization-conflict) takes the whole
+transaction again.
+
+<Aside type="caution">
+Put a timeout inside the block, around the work it bounds, where passing it is
+the block's `Err`. A block dropped by a timeout or a `select!` around it, once
+its `SAVEPOINT` was answered, leaves the savepoint open: the request cannot
+commit and answers `500`, or the enclosing block can only roll back.
+</Aside>
+
+## Testing
+
+### Proving a rollback
+
+Ask for a write the database refuses, then read what is there:
+
+```rust title="apps/api/tests/e2e/users.rs (from the demo, abridged)"
+#[tokio::test]
+async fn a_failed_mutation_persists_nothing() {
+    let app = boot().await;
+    // …
+    app.http()
+        .post("/users")
+        .header(header::AUTHORIZATION, &admin)
+        .body_json(&json!({ "name": "Grace", "email": "dup@hooli.test" }))
+        .send()
+        .await
+        .assert_status(StatusCode::CONFLICT);
+
+    assert_eq!(user_names(&app, &admin).await, vec!["Ada".to_string()]);
+}
+```
+
+The suite runs on a live PostgreSQL: a mocked one has no rollback to prove.
+
+### Running a service as a job
+
+A service called directly runs in a unit of the app's own binding, `app.unit` as
+a request granted an ability:
+
+```rust title="crates/features/tests/e2e/notifications/service.rs (from the demo, abridged)"
+#[tokio::test]
+async fn the_purge_deletes_nothing_for_a_request_granted_nothing() {
+    let app = data_app().await;
+    let conn = connection(app.container());
+    let expired = seed_notification(conn.as_ref(), TimeDelta::days(31)).await;
+
+    let nothing = Arc::new(
+        AbilityBuilder::new()
+            .build()
+            .expect("an empty ability builds"),
+    );
+    let purged = app
+        .unit(nothing, || NotificationsService.purge_expired())
+        .await
+        .expect("a denied purge is not an error");
+
+    assert_eq!(purged, 0);
+    assert!(exists(conn.as_ref(), expired).await);
+}
+```
+
+`app.system_unit` runs the same call as the tick does, unscoped:
+
+```rust title="crates/features/tests/e2e/notifications/service.rs (from the demo, abridged)"
+#[tokio::test]
+async fn the_purge_deletes_what_is_past_retention_and_keeps_the_rest() {
+    // …
+    let purged = app
+        .system_unit(|| NotificationsService.purge_expired())
+        .await
+        .expect("the purge runs as system work");
+
+    assert_eq!(purged, 1);
+    assert!(!exists(conn.as_ref(), expired).await);
+    assert!(exists(conn.as_ref(), kept).await);
+}
+```
+
+Both commit on the body's `Ok`, as an edge does ([a service in a
+unit](/testing/e2e/#a-service-in-a-unit)).
+
+## Limits
+
+- **An abandoned body holds its locks** until Postgres ends the statement it was
+  cut in.
+- **A transaction you open yourself is yours.** Nothing waits for its commit:
+  emit after it.
+- **A one-shot command runs outside every unit.** It injects
+  `Arc<DatabaseConnection>` and reads unscoped ([running without
+  serving](/fundamentals/app-state/#running-without-serving)).
+- **One database per binary.**
+
+## What fails if you get it wrong
+
+| What you did | What happens |
+|---|---|
+| Called `Repo` in a `TaskContext` task | the call fails closed, the task holding no connection; run that work in a unit of its own |
+| Called `Repo` in a listener of an app binding no database | the call fails closed, naming the bindings |
+| Took a `Checkpoint` on a transactional job | it does not compile, and names `transactional = false` |
+| Let a commit run past its net | the unit fails in doubt, never replayed |
+| Left the binding out under a `#[crud]` host, a bound subject or a GraphQL-exposed service | the boot refuses, naming `SeaOrmDatabaseModule` |
 
 ## Going further
 
-- [Authorization](/security/authorization/) — the ability every `Repo` read
-  is filtered by, and the judgement each wire row it answers carries.
-- [GraphQL](/graphql/) — the other consumer of the same entity, relations
-  and loaders.
-- [Testing](/testing/) — driving this layer against a live Postgres rather
-  than a mock.
+- [SeaORM](/seaorm/) — entities, services, pages and loaders over this unit.
+- [Migrate and seed the database](/database/migrations/) — the tables behind
+  them.
+- [Writing a database driver](/database/writing-a-driver/) — the contract
+  another store implements.
+- [Event dispatch](/events/dispatch/) — what a listener runs in.

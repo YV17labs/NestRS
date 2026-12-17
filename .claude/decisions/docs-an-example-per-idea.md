@@ -65,8 +65,45 @@ seam.
 
 ## Left out
 
-- Only the queue's section is rewritten; every other section still reads at
-  the old density until its own change rewrites it, and eleven section
-  indexes still draw a *Basics* and an *All options* list until then.
+- Each section is rewritten by a change of its own; one whose change has not
+  landed still reads at the old density, and its index may draw a *Basics* and
+  an *All options* list until then.
 - No test reads a page against STYLE: the example budget, the heading shapes
   and the page types are held by review alone.
+
+## 2026-12-15 — the database section
+
+Twenty-two pages became four, split by feature and by reader: `/seaorm/` the
+vendor a developer writes entities, services and CRUD on, `/database/` the port
+whose unit of work every edge shares, `/database/writing-a-driver/` for whoever
+writes a driver, as the queue's, and `/database/migrations/` a recipe, since
+migrating and seeding cross the CLI, the queue's outbox and the schedule's
+claims.
+
+**The gates it was written to**, in prose words per fenced block: 110 on
+`/seaorm/`, 120 on `/database/` and on the driver's page, 100 on the recipe, 110
+over the four. The two at 120 state a contract, where a table of rules stands
+for an example more often.
+
+**Refused:**
+
+- **One page for both features**: they are two features and two readers, since a
+  driver's author types `database` and an app's developer `seaorm`, and
+  `/database/` would then name its vendor on every line.
+- **Topic pages kept under `database/`** (errors, pagination, health): that
+  splits a capability by size, which STYLE § B refuses.
+- **`#[dataloader]` moved to `graphql/`**: its loaders run through `Repo`, under
+  the ability the entity's page explains.
+- **A JSON answer block for the partial GraphQL mutation**: the suite pins
+  `data` and the error's path, not a whole answer, and STYLE § D.2 refuses
+  invented evidence.
+- **`/database/` installing `database`**: the port ships no binding, so the
+  page's `Wire it in` would not compile on its own install line. It installs
+  `seaorm`, as `/queue/` installs `redis-queue`, and STYLE § B states the
+  case; the crate's README and `/database/writing-a-driver/` install `database`
+  without `seaorm`.
+
+**What comes after it**: the examples are still SeaORM's grammar. The ORM of our
+own (`ROADMAP.md`, item 11) rewrites them once and renames `/seaorm/`; it then
+edits the destinations of `docs/src/redirects/database.json` in place, so an old
+route still arrives in one hop.

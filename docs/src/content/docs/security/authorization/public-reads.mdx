@@ -162,7 +162,7 @@ opens the operations naming that entity in their `#[public(...)]` and no others.
 relation's loader runs off the operation that named the read, and no line on it
 names one, so a visitor's ability is withheld there and its read answers nothing,
 with a `warn` of its own saying so: a relation reads `null` or an empty page, even of
-the entity its root names. A [batch loader](/database/dataloaders/#reading-a-loader) reads
+the entity its root names. A [batch loader](/seaorm/#reading-a-loader) reads
 nothing for a visitor either, even from the root field naming the read: a batch
 carries the request's values, and the ability the field's own guards attached where
 its request carried none, never the license the field's posture gave its own reads,

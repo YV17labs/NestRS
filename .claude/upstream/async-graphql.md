@@ -90,8 +90,8 @@
   `nest_rs::graphql::async_graphql` reaches, can call it.
 - **Our side** — `#[dataloader]` builds `DataLoader::new`, which caches
   nothing, so nestrs never builds the cache; `deny.toml` ignores the advisory
-  with that reason, and the dataloaders page tells an app not to build it
-  (`docs/src/content/docs/database/dataloaders.mdx`).
+  with that reason, and the SeaORM page tells an app not to build it
+  (`docs/src/content/docs/seaorm/index.mdx`, *Reading a loader*).
 - **Canary** — `deny.toml`'s `unused-ignored-advisory = "deny"`: `just audit`
   fails once no lockfile holds an affected `lru`, and the ignore leaves.
 - **Upstream** — not filed.

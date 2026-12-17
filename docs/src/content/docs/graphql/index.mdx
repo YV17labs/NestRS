@@ -226,7 +226,7 @@ type Query {
 
 Names are read off the resolver's resource, `PostsResolver` without `Resolver`,
 made singular. Each generated operation declares `#[authorize(Action, Entity)]`.
-The keys are on [CRUD](/database/crud/).
+The keys are on [Generating CRUD](/seaorm/#generating-crud).
 
 ### Writing a query or a mutation
 
@@ -322,7 +322,7 @@ impl PostsResolver {
 
 The posture is always one of these attributes, never a parameter type. `bind`
 loads the row named by `id` into the `Authorized<A, E>` parameter
-([bound mutations](/database/bound-mutations/)). A `#[public]` operation reads
+([bound mutations](/seaorm/#acting-on-one-row-by-id)). A `#[public]` operation reads
 `ambient::<Claims>()` and decides; an `Ambient<Claims>` parameter there refuses
 an anonymous call `UNAUTHENTICATED`.
 
@@ -437,7 +437,7 @@ async fn visits(&self, counter: Scoped<crate::VisitCounter>) -> u32 {
 |---|---|---|
 | `Ambient<T>` | what a guard attached | the opaque internal error, the type filed at `error` |
 | `Scoped<T>` | a [request-scoped provider](/fundamentals/provider-scopes/) | refused at boot |
-| `&DataLoader<L>` | a [batch loader](/database/dataloaders/#reading-a-loader) | refused at boot when the loader's owner is not imported |
+| `&DataLoader<L>` | a [batch loader](/seaorm/#reading-a-loader) | refused at boot when the loader's owner is not imported |
 | `&T`, a provider, on a [`#[field_resolver]`](#adding-a-computed-field) alone | the container's `T` | refused at boot |
 | `ctx: &Context<'_>`, first after `&self` | what async-graphql offers: the selection, a header to set | the opaque internal error for a type read off it by hand, filed at `error` |
 
@@ -573,7 +573,7 @@ withholds reads `null` where the entity declares it `#[expose(nullable)]`
 
 A batch runs on its own task under the caller's ability, on the pool and never in
 the mutation's transaction. A relation in a mutation's own answer reads the rows
-[as they stood before it](/database/dataloaders/#batches-carry-the-request-with-them):
+[as they stood before it](/seaorm/#reading-a-loader):
 an `author` that mutation wrote reads `null`.
 
 ### Naming the column of a second foreign key
@@ -685,7 +685,7 @@ impl ProfilesResolver {
 ```
 
 - It runs once per parent row, so one database call per parent is an N+1: move
-  it behind a [loader](/database/dataloaders/).
+  it behind a [loader](/seaorm/#writing-a-custom-loader).
 - It runs its resolver's and its own guards, and only the interceptors and
   exception filters declared on it.
 - Its parent is the wire row judged for the caller, a withheld column reading
@@ -843,7 +843,7 @@ impl PostsResolver {
 A `RepoError` turned by `?` keeps its class: a unique violation is `Conflict`, a
 write the grants do not cover `Forbidden`, a row found gone `NotFound`, the rest
 `Db`, filed by its SQLSTATE and never by the server's message. A `#[crud]`
-operation [answers the same classes](/database/errors/#when-the-database-refuses),
+operation [answers the same classes](/seaorm/#when-the-database-refuses),
 a conflict naming the input's fields the key holds. A body mixing failures keeps
 `async_graphql::Result` and `?`.
 
@@ -923,7 +923,7 @@ does.
 ```
 
 A validation failure and a
-[`#[crud]` conflict](/database/errors/#when-the-database-refuses) read alike.
+[`#[crud]` conflict](/seaorm/#when-the-database-refuses) read alike.
 These keys answer otherwise:
 
 | The key | Answers |
@@ -1021,7 +1021,7 @@ operation of a batch, and over the socket.
 A query runs on the pool, a mutation in one transaction, its root fields one
 after the other, each in a savepoint. A field answering `null` rolls back its own
 writes and drops its events, and a `null` reaching `data` rolls back
-[the whole operation](/database/transactions/#graphql-one-unit-per-operation).
+[the whole operation](/database/#graphql-one-unit-per-operation).
 
 ### Selecting one field twice
 
@@ -1873,7 +1873,7 @@ At the request:
 
 - [Endpoint guards](/security/authorization/endpoint-guards/) — what the
   `/graphql` request runs before any field.
-- [CRUD](/database/crud/) — the service contract `#[crud]` generates from.
-- [Dataloaders](/database/dataloaders/) — a batch loader of your own.
+- [Generating CRUD](/seaorm/#generating-crud) — the service contract `#[crud]` generates from.
+- [Writing a custom loader](/seaorm/#writing-a-custom-loader) — a batch loader of your own.
 - [WebSockets](/websockets/) — the other realtime edge, for message-shaped
   protocols.

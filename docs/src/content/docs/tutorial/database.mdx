@@ -115,7 +115,7 @@ enum Post {
 The file name carries the day you ran `nestrs g resource`; yours differs from
 the one above. A later change to the table takes a migration of its own,
 named for what it does — `nestrs g migration add_status_to_posts` writes one
-for you to fill ([Migrations](/database/migrations/)) — since the database that
+for you to fill ([Migrate and seed the database](/database/migrations/)) — since the database that
 applied this one never runs it again.
 
 ## Run Postgres
@@ -247,4 +247,4 @@ Set `RUST_LOG=nest_rs::orm=trace` to watch `Repo`'s own events, such as
 ## Going further
 
 - [Validate inputs](/tutorial/validation/) — the next step: reject a bad body with a structured `400`.
-- [CRUD](/database/crud/) — the reference page for `Repo`, `CrudService`, and transactions.
+- [Writing the service](/seaorm/#writing-the-service) — the reference for `Repo` and `CrudService`; [Database](/database/) holds the transactions.

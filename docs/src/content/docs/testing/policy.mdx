@@ -11,7 +11,7 @@ import { Aside } from '@astrojs/starlight/components';
 [`Ability::condition_for`](/security/authorization/row-level-filtering/)
 are the policy code of a nestrs app — they decide which fields a caller
 sees and which rows the data layer accepts (through
-[`Repo`](/database/repo-and-executor/)). A regression there is a silent
+[`Repo`](/seaorm/#querying-through-repo)). A regression there is a silent
 data leak; a happy-path e2e does not catch it.
 
 These are ideal [unit-test](/testing/unit/) targets: pure functions on
@@ -138,7 +138,7 @@ Do not confuse "no *grant*" with "no *ambient* ability". At the ability
 layer a missing grant is `1 = 0` (fail-closed). The unscoped case is a
 `Repo` running with **no ambient ability at all** — system work like a
 `#[scheduled]` job — which reads every row by design. That is a `Repo`
-concern, covered on [Repo & the ambient executor](/database/repo-and-executor/),
+concern, covered on [Units of work](/database/#units-of-work),
 not a property of `condition_for`.
 </Aside>
 
@@ -159,4 +159,4 @@ rather than silently allowing unscoped reads.
 
 - [Row-level filtering](/security/authorization/row-level-filtering/)
 - [Response masking](/security/authorization/response-masking/)
-- [Repo & the ambient executor](/database/repo-and-executor/)
+- [Querying through Repo](/seaorm/#querying-through-repo)

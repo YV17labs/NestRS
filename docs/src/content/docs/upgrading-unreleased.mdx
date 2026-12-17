@@ -111,7 +111,7 @@ changes behaviour alone.
    reference, `nest_rs_core::inventory::submit! { nest_rs_core::SafeLink::of(&say) }`
    — one entry per type, with no downcast and no `link_as`, since the
    framework reads your type behind every pointer for you
-   ([Binding a database driver](/database/binding-a-driver/#when-the-backend-fails)).
+   ([Writing a database driver](/database/writing-a-driver/#when-the-backend-fails)).
    A type has one sayer: an app that submitted its own over `reqwest::Error`
    drops it, or claims an error type of its own holding reqwest's as its
    `#[source]`.
@@ -242,7 +242,7 @@ changes behaviour alone.
 
 14. **Hand a soft delete the row as loaded, and stamp a row with it alone.**
     On an entity declared `soft_delete`
-    ([Lifecycle columns](/database/lifecycle/#soft-delete-and-timestamps)):
+    ([Soft-deleting rows](/seaorm/#soft-deleting-rows)):
 
     | Before | Now |
     |---|---|
@@ -259,7 +259,7 @@ changes behaviour alone.
 15. **Match a refused value as `RepoError::Rejected`.** A data exception
     (SQLSTATE class `22`, a malformed UUID among them), a `NOT NULL` or a
     `CHECK` refusal is `RepoError::Rejected`, where it was `RepoError::Other`
-    ([Database errors](/database/errors/#when-the-database-refuses)). This step
+    ([When the database refuses](/seaorm/#when-the-database-refuses)). This step
     changes behaviour alone: every edge still answers it `500`.
 
 16. **Say what signs your store.** An `s3://` store signs as

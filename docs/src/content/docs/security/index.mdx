@@ -53,7 +53,7 @@ ability they attached — see [Endpoint guards](/security/authorization/endpoint
 ## What you get once both are mounted
 
 - **Every read is filtered.** The
-  [`Repo`](/database/repo-and-executor/) gateway every service uses
+  [`Repo`](/seaorm/#querying-through-repo) gateway every service uses
   joins the ambient ability's
   [`condition_for`](/security/authorization/row-level-filtering/) into
   the SQL — a member querying `Users::find()` gets

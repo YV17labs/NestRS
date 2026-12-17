@@ -83,8 +83,8 @@ with all of this, or it is not shipped:
    naming that attribute and a `__requires_<feature>` pair in the umbrella,
    one link of the chain that tells a build without it, in one error naming
    the attribute the developer wrote, every feature to add.
-2. `cargo add nest-rs --features <x>` in the crate README and the docs page's
-   `## Install`.
+2. `cargo add nest-rs --features <x>` in the crate README, and in its docs
+   page's `## Install` the line `docs/STYLE.md` § B gives that page.
 3. Every derive its decorators emit routed through the surface crate with its
    `crate = ` override, so the use site declares neither the crate nor a
    version.

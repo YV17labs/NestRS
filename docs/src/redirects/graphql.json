@@ -1,6 +1,6 @@
 {
   "/graphql/configuration/": "/graphql/",
-  "/graphql/dataloader/": "/database/dataloaders/",
+  "/graphql/dataloader/": "/seaorm/",
   "/graphql/error-codes/": "/graphql/",
   "/graphql/errors/": "/graphql/",
   "/graphql/federation/": "/graphql/",

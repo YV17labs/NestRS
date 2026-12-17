@@ -8,7 +8,7 @@
 use std::borrow::{Borrow, Cow};
 use std::sync::Arc;
 
-use nest_rs_core::{Container, Instance};
+use nest_rs_core::{Container, Instance, Unnamed};
 use validator::{Validate, ValidationErrors};
 
 use crate::service::ConfigService;
@@ -33,20 +33,71 @@ pub trait Namespaced {
 ///
 /// The seam every path into `from_env` takes, a discovery registry's included;
 /// a free function so a `Config` impl cannot override it and leave the claim
-/// registry. It refuses first a namespace another type declares too
-/// ([`ConfigError::SharedNamespace`](crate::ConfigError)) and a key a crate
+/// registry. It fills the default instance; [`read_for`] fills a named one. It
+/// refuses first a namespace another type declares too
+/// ([`ConfigError::SharedNamespace`](crate::ConfigError)), a reader built for
+/// another namespace than the one `C` declares, case aside
+/// ([`ConfigError::ForeignNamespace`](crate::ConfigError)), and a key a crate
 /// retired whose loss would weaken a policy
 /// ([`ConfigError::Retired`](crate::ConfigError)), and runs the
 /// unclaimed-variable report ([`crate::unclaimed`]) before a read error can end
 /// the boot.
+///
+/// A config `main` loads itself, through a reader over another
+/// [`ConfigSource`](crate::ConfigSource), takes it too, and seeds what it
+/// answers: [`Config::from_env`] called alone is the overlay without these
+/// refusals, so a retired key the source still holds would be dropped in
+/// silence.
 pub fn read<C: Config>(env: &ConfigService, base: C) -> Result<C> {
+    read_for::<Unnamed, C>(env, base)
+}
+
+/// Read `C` for the instance `I` over `base`, as the container holds that
+/// instance's `C`, so what it answers is seeded as it is.
+///
+/// [`read`] for an instance: its reader is built for the namespace
+/// [`instance_namespace`](crate::instance_namespace) derives, any other refused,
+/// the default instance's included. A marker whose namespace another declaration
+/// holds is refused too ([`ConfigError::SharedInstance`](crate::ConfigError)). The
+/// keys retired from the namespace `C` declares are refused under the instance's,
+/// naming its variables.
+///
+/// ```
+/// use nest_rs_config::{ConfigService, config, read_for};
+/// use nest_rs_core::{Instanced, instance};
+///
+/// #[config(namespace = "bucket")]
+/// #[derive(Clone, Debug, Default)]
+/// pub struct BucketConfig {
+///     pub name: String,
+/// }
+///
+/// #[instance]
+/// pub struct Backups;
+///
+/// let env = ConfigService::with_vars("bucket__backups", [("NAME", "backups")]);
+/// let bucket: Instanced<Backups, BucketConfig> =
+///     read_for::<Backups, _>(&env, BucketConfig::default())?;
+/// assert_eq!(bucket.name, "backups");
+/// # Ok::<(), nest_rs_config::ConfigError>(())
+/// ```
+pub fn read_for<I: Instance, C: Config>(env: &ConfigService, base: C) -> Result<I::Of<C>> {
+    let namespace = crate::namespace::instance_namespace::<I>(C::NAMESPACE);
+    crate::namespace::sole_instance::<I>(&namespace)?;
+    read_under(env, &namespace, base).map(Into::into)
+}
+
+/// The one funnel: `C` over `base` through `env`, held to a reader of
+/// `namespace`, the one the instance being filled reads.
+fn read_under<C: Config>(env: &ConfigService, namespace: &str, base: C) -> Result<C> {
     crate::namespace::sole_declaration::<C>()?;
+    crate::namespace::own_namespace::<C>(env.namespace(), namespace)?;
     let (value, claim) = crate::service::claiming::<C, _>(|| {
-        crate::unclaimed::refuse_retired(env)?;
+        crate::unclaimed::refuse_retired(env, C::NAMESPACE)?;
         C::from_env(env, base)
     });
     if env.reads_environment() {
-        crate::unclaimed::after_read(env.namespace(), value.is_ok());
+        crate::unclaimed::after_read(env.namespace(), C::NAMESPACE, value.is_ok());
     }
     let value = value?;
     claim?;
@@ -78,7 +129,7 @@ pub(crate) fn resolve_instance<C: Config, I: Instance>(
 /// the read keeps the value and holds it to its range — then `validate()`.
 fn check_under<C: Config>(namespace: &str, value: &C) -> Result<()> {
     let unset = ConfigService::with_source(namespace, Arc::new(MapSource::default()));
-    read(&unset, value.clone())?
+    read_under(&unset, namespace, value.clone())?
         .validate()
         .map_err(|errors| invalid::<C>(namespace.to_owned(), errors))
 }
@@ -115,7 +166,7 @@ fn resolve_under<C: Config>(namespace: Cow<'static, str>, pinned: Option<C>) -> 
         Some(pinned) => (env.over_pinned(), pinned),
         None => (env, C::default()),
     };
-    let config = read(&env, base)?;
+    let config = read_under(&env, &namespace, base)?;
     config
         .validate()
         .map_err(|errors| invalid::<C>(namespace, errors))?;
@@ -151,7 +202,10 @@ fn resolve_under<C: Config>(namespace: Cow<'static, str>, pinned: Option<C>) -> 
 /// The one hard pin is seeding the value on the builder
 /// (`App::builder().provide(cfg)`), for hermetic tests. A seed pins the value,
 /// never the checks: it passes every bound and `validate()` before anything
-/// reads it.
+/// reads it. It replaces the load a `for_root` queues too, so the base pinned
+/// there is never read. A named instance's config is seeded as
+/// [`Instanced<Marker, C>`](nest_rs_core::Instanced), the type its module holds
+/// it under and [`read_for`] answers; a bare `C` seeds the default instance alone.
 pub trait Config: Namespaced + Validate + Clone + Default + Send + Sync + Sized + 'static {
     /// Field-by-field overlay of this namespace's environment over `base`: every
     /// field takes its `<PREFIX>_<NAMESPACE>__<KEY>` value when the variable is
@@ -160,6 +214,9 @@ pub trait Config: Namespaced + Validate + Clone + Default + Send + Sync + Sized 
     ///
     /// A set-but-unparseable variable returns `Err` (naming it) and aborts
     /// boot — never a silent fallback.
+    ///
+    /// The overlay alone: a load reaches it through [`read`] or [`read_for`],
+    /// which run the refusals that come before it.
     fn from_env(env: &ConfigService, base: Self) -> Result<Self>;
 
     /// The fields [`from_env`](Self::from_env) reads whole from one variable —

@@ -913,8 +913,8 @@ mod tests {
     fn a_link_written_as_the_site_s_url_names_its_page() {
         let (site, _) = site_and_host(env!("CARGO_PKG_HOMEPAGE"));
         assert_eq!(
-            slug_of(&format!("{site}/configuration/env-cascade/")),
-            "configuration/env-cascade"
+            slug_of(&format!("{site}/configuration/env-reference/")),
+            "configuration/env-reference"
         );
         assert_eq!(slug_of(&format!("{site}/cli/#commands")), "cli");
         assert_eq!(slug_of(site), "index");

@@ -1,0 +1,11 @@
+{
+  "/configuration/advanced/": "/configuration/",
+  "/configuration/env-cascade/": "/configuration/",
+  "/configuration/pinning/": "/configuration/",
+  "/configuration/sources/": "/configuration/writing-a-source/",
+  "/configuration/surfaces/": "/configuration/",
+  "/configuration/telemetry-variables/": "/configuration/env-reference/",
+  "/configuration/testing/": "/configuration/",
+  "/configuration/unread-variables/": "/configuration/",
+  "/configuration/variables/": "/configuration/"
+}

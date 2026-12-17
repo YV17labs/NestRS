@@ -10,8 +10,10 @@
 //!   (`HSTS` for `SECURITY_HEADERS_HSTS`).
 //! - **A retired key** — `variable read by nothing since 7.0`, in the words every
 //!   retired variable is said with. A key the crate that retired it declares,
-//!   under either spelling, once the namespace that reads what it set was read;
-//!   the variable it became, when it became one, comes back as `read_as`. Said
+//!   under either spelling, once the namespace that reads what it set was read:
+//!   a key read in place under every namespace its config was read in, a named
+//!   instance's included, a moved one under the namespace it was retired from.
+//!   The variable it became, when it became one, comes back as `read_as`. Said
 //!   before anything could guess at it as a near miss. One whose loss would
 //!   leave a policy weaker than the one set is refused instead, at the read, as
 //!   `ConfigError::Retired`, when the tier that answers the read sets it: under a
@@ -34,8 +36,11 @@
 //! another binary links (`redis__queue` under `redis`), reported only as a near
 //! miss of a key read here. A named instance's namespace (`redis__cache`, for
 //! `RedisModule<Cache>`) is claimed when its module registers
-//! it, before any read, so a variable under it is never judged by the vendor's
-//! keys.
+//! it, before any read of the boot, so a variable under it is never judged by the
+//! vendor's keys. A read `main` makes before any module registered a config cannot
+//! know which instances the app opens: a variable under the namespace a linked
+//! marker would derive is left alone there, and judged at the first check after a
+//! module registered, when only a claimed one is an instance's.
 //!
 //! A name with no `__` after the prefix holds no namespace: it is reported only
 //! when it equals, separators and case aside, a name this process reads — the
@@ -55,8 +60,10 @@
 //! what it read and reports nothing; the first read with a listener files what
 //! the earlier ones found. Only a reader backed by the environment
 //! ([`ConfigService::for_namespace`](crate::ConfigService::for_namespace))
-//! triggers either half. A namespace read without a `Config` behind it is
-//! known as far as it was read, and gets no report of its own.
+//! triggers either half or makes a name known: one a custom source or a seed's
+//! check asked for is read from no environment, so it is no suggestion. A
+//! namespace read without a `Config` behind it is known as far as it was read, and
+//! gets no report of its own.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::{Mutex, PoisonError};
@@ -180,19 +187,28 @@ impl Unclaimed {
 
 /// What this process has read, checked and reported.
 struct Ledger {
-    /// Every name a framework reader asked for, both spellings of each key,
-    /// and the framework-wide names read outside the funnel ([`framework_wide`]).
+    /// Every name a reader of the environment asked for, both spellings of each
+    /// key, and the framework-wide names read outside the funnel
+    /// ([`framework_wide`]).
     known: BTreeSet<String>,
-    /// Namespaces a config was read in, whether or not the read finished —
-    /// each owns the variables under it, linked or not.
-    read: BTreeSet<String>,
+    /// Namespaces a config was read in, whether or not the read finished, each
+    /// with the namespace its config declares, which a named instance's differs
+    /// from: each owns the variables under it, linked or not.
+    read: BTreeMap<String, String>,
     /// Namespaces in which a `from_env` returned, so every key it reads is known.
     complete: BTreeSet<String>,
     /// Namespaces a named instance registered for this boot ([`claim`]), each
     /// an owner before its read.
     claimed: BTreeSet<String>,
+    /// Whether a module has registered a config for a boot. Every named instance a
+    /// boot opens claims its namespace before the boot's first read, so until then a
+    /// read is `main`'s own and which instances the app opens is unknown.
+    registering: bool,
     /// Namespaces whose unread keys were looked for.
     keys_checked: BTreeSet<String>,
+    /// Namespaces whose keys were looked for before any module registered, looked
+    /// for again once one has.
+    unsettled: BTreeSet<String>,
     /// Variables the cascade sets that a pin shadowed, with their namespace
     /// and the import that pinned it ([`shadowed`]), until a check takes them.
     shadowed: BTreeMap<String, (String, Option<String>)>,
@@ -204,19 +220,21 @@ impl Ledger {
     const fn new() -> Self {
         Self {
             known: BTreeSet::new(),
-            read: BTreeSet::new(),
+            read: BTreeMap::new(),
             complete: BTreeSet::new(),
             claimed: BTreeSet::new(),
+            registering: false,
             keys_checked: BTreeSet::new(),
+            unsettled: BTreeSet::new(),
             shadowed: BTreeMap::new(),
             reported: BTreeSet::new(),
         }
     }
 
-    /// Note that a config in `namespace` was read, `complete` when its
-    /// `from_env` returned.
-    fn record_read(&mut self, namespace: &str, complete: bool) {
-        self.read.insert(namespace.to_owned());
+    /// Note that a config declaring `declared` was read in `namespace`, `complete`
+    /// when its `from_env` returned.
+    fn record_read(&mut self, namespace: &str, declared: &str, complete: bool) {
+        self.read.insert(namespace.to_owned(), declared.to_owned());
         if complete {
             self.complete.insert(namespace.to_owned());
         }
@@ -225,39 +243,69 @@ impl Ledger {
     /// What `names` holds that no config claims, in a binary linking `linked`,
     /// given the reads recorded so far.
     ///
-    /// Each namespace's keys are checked once, after a read that finished; its
-    /// misspellings at every check, against the keys known by then. A variable
-    /// two checks both see is still reported once.
+    /// Each namespace's keys are checked once, after a read that finished, and
+    /// once more when that came before any module registered; its misspellings at
+    /// every check, against the keys known by then. A variable two checks both see
+    /// is still reported once.
     fn check(&mut self, names: &BTreeSet<String>, linked: &[&str]) -> Vec<Unclaimed> {
-        self.check_declaring(names, linked, declared_retired())
+        self.check_declaring(
+            names,
+            linked,
+            &crate::namespace::markers(),
+            declared_retired(),
+        )
     }
 
-    /// [`check`](Self::check), with the keys retired as `declared` says.
+    /// [`check`](Self::check), in a binary linking the instance `markers` by
+    /// name, with the keys retired as `declared` says.
     fn check_declaring<'k>(
         &mut self,
         names: &BTreeSet<String>,
         linked: &[&str],
+        markers: &[&str],
         declared: impl IntoIterator<Item = (&'k str, &'k __private::RetiredKey)>,
     ) -> Vec<Unclaimed> {
         self.known.extend(framework_wide());
+        // Before any module registered, a variable a linked marker's instance
+        // could read is that instance's, whichever vendor the app opens it on.
+        let unopened = if self.registering { &[] } else { markers };
+        let possible: Vec<String> = linked
+            .iter()
+            .copied()
+            .chain(self.read.keys().map(String::as_str))
+            .flat_map(|ns| {
+                unopened
+                    .iter()
+                    .map(move |marker| crate::namespace::named(ns, marker))
+            })
+            .collect();
         let owners: BTreeSet<&str> = linked
             .iter()
             .copied()
-            .chain(self.read.iter().map(String::as_str))
+            .chain(self.read.keys().map(String::as_str))
             .chain(self.claimed.iter().map(String::as_str))
+            .chain(possible.iter().map(String::as_str))
             .collect();
         let owners: Vec<&str> = owners.into_iter().collect();
-        let read: Vec<&str> = self.read.iter().map(String::as_str).collect();
+        let read: Vec<&str> = self.read.keys().map(String::as_str).collect();
+        let reads: Vec<(&str, &str)> = self
+            .read
+            .iter()
+            .map(|(namespace, declared)| (namespace.as_str(), declared.as_str()))
+            .collect();
         let keys: Vec<&str> = self
             .complete
             .iter()
             .map(String::as_str)
-            .filter(|ns| !self.keys_checked.contains(*ns))
+            .filter(|ns| {
+                !self.keys_checked.contains(*ns)
+                    || (self.registering && self.unsettled.contains(*ns))
+            })
             .collect();
 
         // First, so a variable a later check would guess at is said as what it
         // is: what is reported once is what is found first.
-        let mut out = retired_variables(names, &self.known, &read, declared);
+        let mut out = retired_variables(names, &self.known, &reads, declared);
         out.extend(misspelled_namespaces(names, &self.known, &owners, &read));
         for namespace in &keys {
             out.extend(unread_keys(namespace, names, &self.known, &owners));
@@ -272,6 +320,11 @@ impl Ledger {
         ));
 
         let keys: Vec<String> = keys.iter().map(|ns| (*ns).to_owned()).collect();
+        if self.registering {
+            self.unsettled.clear();
+        } else {
+            self.unsettled.extend(keys.iter().cloned());
+        }
         self.keys_checked.extend(keys);
         out.retain(|found| self.reported.insert(found.variable().to_owned()));
         out
@@ -304,51 +357,55 @@ fn declared_retired() -> impl Iterator<Item = (&'static str, &'static __private:
         .flat_map(|retired| retired.keys.iter().map(|key| (retired.namespace, key)))
 }
 
-/// The variables under a key `declared` retires, once a read judged it: the
-/// namespace that reads what it set now was read, so it is this binary's to say,
-/// and neither its spelling nor any other reader claims it.
+/// The variables under a key `declared` retires, once a read judged it: each read
+/// of the config declaring the namespace it sat in, under the namespace that read
+/// spells, a named instance's its own, or, for a key moved to another namespace,
+/// the read of that one. Neither its spelling nor any other reader claims it.
 fn retired_variables<'k>(
     names: &BTreeSet<String>,
     known: &BTreeSet<String>,
-    read: &[&str],
+    reads: &[(&str, &str)],
     declared: impl IntoIterator<Item = (&'k str, &'k __private::RetiredKey)>,
 ) -> Vec<Unclaimed> {
     let mut out = Vec::new();
     for (namespace, retired) in declared {
-        let reader = retired.reader(namespace);
-        if !read.contains(&reader) {
-            continue;
+        for &(read, config) in reads {
+            let Some(sat) = retired.sat_in(namespace, read, config) else {
+                continue;
+            };
+            let spelled = [
+                var_name(sat, retired.key),
+                var_name(sat, &file_key(retired.key)),
+            ];
+            out.extend(
+                spelled
+                    .into_iter()
+                    .filter(|variable| names.contains(variable) && !known.contains(variable))
+                    .map(|variable| Unclaimed::Retired {
+                        variable,
+                        namespace: read.to_owned(),
+                        read_as: retired.read_as(sat),
+                    }),
+            );
         }
-        let spelled = [
-            var_name(namespace, retired.key),
-            var_name(namespace, &file_key(retired.key)),
-        ];
-        out.extend(
-            spelled
-                .into_iter()
-                .filter(|variable| names.contains(variable) && !known.contains(variable))
-                .map(|variable| Unclaimed::Retired {
-                    variable,
-                    namespace: reader.to_owned(),
-                    read_as: retired.read_as(namespace),
-                }),
-        );
     }
     out
 }
 
-/// Refuse a key of `env`'s namespace that its crate declares refused, set in the
-/// tier that answers `env`: read by nothing, it would leave a policy weaker than
-/// the one it set, where an unread variable's `warn` is all a deployment would
-/// hear. What the cascade sets under a pin reaches nothing either way, the pin
-/// holding the policy, so it stays the report's to say. A detector of the old
-/// spelling, never an alias of it: it records no read, so nothing suggests it.
-pub(crate) fn refuse_retired(env: &ConfigService) -> Result<(), ConfigError> {
+/// Refuse a key its crate declares refused under `declared`, the namespace the
+/// config `env` fills declares, set in the tier that answers `env` under the
+/// namespace `env` reads, a named instance's its own: read by nothing, it would
+/// leave a policy weaker than the one it set, where an unread variable's `warn`
+/// is all a deployment would hear. What the cascade sets under a pin reaches
+/// nothing either way, the pin holding the policy, so it stays the report's to
+/// say. A detector of the old spelling, never an alias of it: it records no read,
+/// so nothing suggests it.
+pub(crate) fn refuse_retired(env: &ConfigService, declared: &str) -> Result<(), ConfigError> {
     for (namespace, retired) in declared_retired() {
         let __private::Successor::Refused { key, why } = retired.successor else {
             continue;
         };
-        if namespace != env.namespace() {
+        if !namespace.eq_ignore_ascii_case(declared) {
             continue;
         }
         if let Some(var) = env.spelling_set(retired.key) {
@@ -408,7 +465,7 @@ pub(crate) mod __private {
             }
         }
 
-        /// `key`, read under the same name in `namespace`.
+        /// `key`, read under the same name in `namespace`, whatever its case.
         pub const fn moved(key: &'static str, namespace: &'static str) -> Self {
             Self {
                 key,
@@ -434,12 +491,24 @@ pub(crate) mod __private {
             }
         }
 
-        /// The namespace whose read makes this key the binary's to say, given
-        /// the one it sat in.
-        pub(super) fn reader<'n>(&self, namespace: &'n str) -> &'n str {
+        /// The namespace this key sat in as the read of `read` spells it, whose
+        /// config declares `config`, given the one its crate retired it from; `None`
+        /// when that read does not judge it. A key read in place sat in every
+        /// instance's namespace of its config; a moved one in the default instance's
+        /// alone, which the read of the namespace it moved to says. Both match case
+        /// aside: a reader holds its namespace in lowercase, a declaration its own
+        /// spelling.
+        pub(super) fn sat_in<'n>(
+            &self,
+            namespace: &'n str,
+            read: &'n str,
+            config: &str,
+        ) -> Option<&'n str> {
             match self.successor {
-                Successor::Moved(namespace) => namespace,
-                Successor::Key(_) | Successor::Refused { .. } | Successor::Nothing => namespace,
+                Successor::Moved(moved) => read.eq_ignore_ascii_case(moved).then_some(namespace),
+                Successor::Key(_) | Successor::Refused { .. } | Successor::Nothing => {
+                    config.eq_ignore_ascii_case(namespace).then_some(read)
+                }
             }
         }
 
@@ -455,15 +524,16 @@ pub(crate) mod __private {
         }
     }
 
-    /// The keys one crate retired from one namespace, submitted to the link-time
-    /// registry the report and the read judge by.
+    /// The keys one crate retired from one namespace, the one their config
+    /// declares, submitted to the link-time registry the report and the read judge
+    /// by: a named instance's read judges them under its own variables.
     pub struct RetiredKeys {
         pub(super) namespace: &'static str,
         pub(super) keys: &'static [RetiredKey],
     }
 
     impl RetiredKeys {
-        /// `keys`, each of `namespace`.
+        /// `keys`, each of `namespace`, as its `#[config]` declares it.
         pub const fn under(namespace: &'static str, keys: &'static [RetiredKey]) -> Self {
             Self { namespace, keys }
         }
@@ -472,7 +542,7 @@ pub(crate) mod __private {
     nest_rs_core::inventory::collect!(RetiredKeys);
 }
 
-/// Record that a framework reader asked for `name`.
+/// Record that a reader of the environment asked for `name`.
 pub(crate) fn witness(name: &str) {
     let mut ledger = LEDGER.lock().unwrap_or_else(PoisonError::into_inner);
     if !ledger.known.contains(name) {
@@ -503,15 +573,24 @@ pub(crate) fn claim(namespace: &str) {
     }
 }
 
-/// Report what the environment sets that no config claims, now that the config
-/// in `namespace` has been read. `complete` is whether its `from_env` returned —
-/// a partial read knows only part of its keys, so it reports misspelled
-/// namespaces and leaves its keys for a read that finishes.
-pub(crate) fn after_read(namespace: &str, complete: bool) {
+/// Record that a module registers a config for a boot, so that a named instance
+/// owns its namespace from here on only where it [`claim`]s it.
+pub(crate) fn registering() {
     LEDGER
         .lock()
         .unwrap_or_else(PoisonError::into_inner)
-        .record_read(namespace, complete);
+        .registering = true;
+}
+
+/// Report what the environment sets that no config claims, now that the config
+/// in `namespace`, which declares `declared`, has been read. `complete` is whether
+/// its `from_env` returned — a partial read knows only part of its keys, so it
+/// reports misspelled namespaces and leaves its keys for a read that finishes.
+pub(crate) fn after_read(namespace: &str, declared: &str, complete: bool) {
+    LEDGER
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .record_read(namespace, declared, complete);
     // Nothing would hear the report: the read stays recorded, and the first
     // read that has a listener files what this one found.
     if !tracing::enabled!(target: crate::TARGET, tracing::Level::WARN) {
@@ -1120,7 +1199,7 @@ mod tests {
         let found = retired_variables(
             &names,
             &BTreeSet::new(),
-            &["fixture", "fixture__port"],
+            &[("fixture", "fixture"), ("fixture__port", "fixture__port")],
             retired_in_fixture(),
         );
         assert_eq!(
@@ -1152,7 +1231,7 @@ mod tests {
         let another_binarys = retired_variables(
             &names,
             &BTreeSet::new(),
-            &["unrelated"],
+            &[("unrelated", "unrelated")],
             retired_in_fixture(),
         );
         assert_eq!(
@@ -1164,7 +1243,7 @@ mod tests {
         let moved_only = retired_variables(
             &names,
             &BTreeSet::new(),
-            &["fixture__port"],
+            &[("fixture__port", "fixture__port")],
             retired_in_fixture(),
         );
         assert_eq!(
@@ -1182,8 +1261,75 @@ mod tests {
     fn a_variable_something_reads_is_never_said_retired() {
         let names = set(&[var_name("fixture", "EXPOSED")]);
         let known = set(&[var_name("fixture", "EXPOSED")]);
-        let found = retired_variables(&names, &known, &["fixture"], retired_in_fixture());
+        let found = retired_variables(
+            &names,
+            &known,
+            &[("fixture", "fixture")],
+            retired_in_fixture(),
+        );
         assert_eq!(found, []);
+    }
+
+    /// A key read in place is said under the namespace each instance of its config
+    /// reads, never under the one it was retired from when nothing read that; a
+    /// moved one sat in no instance's.
+    #[test]
+    fn a_retired_key_is_said_under_a_named_instance_s_namespace() {
+        let names = set(&[
+            var_name("fixture__spare", "EXPOSED"),
+            var_name("fixture__spare", "GONE_FILE"),
+            var_name("fixture__spare", "DRAIN"),
+            var_name("fixture", "EXPOSED"),
+        ]);
+        let found = retired_variables(
+            &names,
+            &BTreeSet::new(),
+            &[
+                ("fixture__spare", "fixture"),
+                ("fixture__spare__port", "fixture__port"),
+            ],
+            retired_in_fixture(),
+        );
+        assert_eq!(
+            found,
+            [
+                Unclaimed::Retired {
+                    variable: var_name("fixture__spare", "EXPOSED"),
+                    namespace: "fixture__spare".to_owned(),
+                    read_as: Some(var_name("fixture__spare", "EXPOSED_HEADERS")),
+                },
+                Unclaimed::Retired {
+                    variable: var_name("fixture__spare", "GONE_FILE"),
+                    namespace: "fixture__spare".to_owned(),
+                    read_as: None,
+                },
+            ],
+        );
+    }
+
+    /// A reader holds its namespace in lowercase, so a target declared with
+    /// capitals is the namespace read, case aside, and still no instance's.
+    #[test]
+    fn a_moved_key_s_target_is_matched_case_aside() {
+        let moved = __private::RetiredKey::moved("DRAIN", "Fixture__Port");
+        let names = set(&[var_name("fixture", "DRAIN")]);
+        let found = retired_variables(
+            &names,
+            &BTreeSet::new(),
+            &[
+                ("fixture__port", "Fixture__Port"),
+                ("fixture__spare__port", "Fixture__Port"),
+            ],
+            [("fixture", &moved)],
+        );
+        assert_eq!(
+            found,
+            [Unclaimed::Retired {
+                variable: var_name("fixture", "DRAIN"),
+                namespace: "fixture__port".to_owned(),
+                read_as: Some(var_name("fixture__port", "DRAIN")),
+            }],
+        );
     }
 
     /// One said retired is reported as retired alone, though `check`'s other
@@ -1191,9 +1337,9 @@ mod tests {
     #[test]
     fn a_retired_key_is_said_once_ahead_of_a_near_miss() {
         let mut ledger = Ledger::new();
-        ledger.record_read("fixture", true);
+        ledger.record_read("fixture", "fixture", true);
         let names = set(&[var_name("fixture", "EXPOSED")]);
-        let out = ledger.check_declaring(&names, &["fixture"], retired_in_fixture());
+        let out = ledger.check_declaring(&names, &["fixture"], &[], retired_in_fixture());
         assert_eq!(
             out,
             [Unclaimed::Retired {
@@ -1413,9 +1559,9 @@ mod tests {
         ledger.known.insert(var_name("fixture", "MEMBER_URL"));
         let names = set(&[var_name("fixture__member", "URL")]);
 
-        ledger.record_read("fixture", true);
+        ledger.record_read("fixture", "fixture", true);
         let first = ledger.check(&names, &[]);
-        ledger.record_read("fixture__member", true);
+        ledger.record_read("fixture__member", "fixture__member", true);
         let second = ledger.check(&names, &[]);
 
         assert_eq!(first.len(), 1, "{first:?}");
@@ -1429,10 +1575,10 @@ mod tests {
         let mut ledger = Ledger::new();
         let names = set(&[var_name("fixture", "PROT")]);
 
-        ledger.record_read("fixture", false);
+        ledger.record_read("fixture", "fixture", false);
         assert!(ledger.check(&names, &[]).is_empty());
         ledger.known.insert(var_name("fixture", "PORT"));
-        ledger.record_read("fixture", true);
+        ledger.record_read("fixture", "fixture", true);
         let found = ledger.check(&names, &[]);
 
         assert_eq!(
@@ -1455,8 +1601,8 @@ mod tests {
             .extend([var_name("fixture", "PORT"), var_name("other", "URL")]);
         let names = set(&[var_name("fixture", "PROT"), var_name("other", "URLL")]);
 
-        ledger.record_read("fixture", true);
-        ledger.record_read("other", true);
+        ledger.record_read("fixture", "fixture", true);
+        ledger.record_read("other", "other", true);
         let found = ledger.check(&names, &[]);
 
         let reported: Vec<&str> = found.iter().map(Unclaimed::variable).collect();
@@ -1510,7 +1656,7 @@ mod tests {
         ledger
             .known
             .extend([var_name("log", "FORMAT"), var_name("log", "LEVEL")]);
-        ledger.record_read("log", true);
+        ledger.record_read("log", "log", true);
         let kernel = EnvPrefix::var(nest_rs_core::logging::var::FORMAT);
         let control = var_name("log", "LEVEL").replace("__", "_");
 

@@ -222,9 +222,11 @@ impl ConfigModule {
 }
 
 /// What both primitives do before they queue `C`'s factory for the instance
-/// `I`: claim a named instance's namespace before any read, register the
-/// active environment once, and hold a seed of `C` to the checks its read runs.
+/// `I`: tell the unclaimed-variable report that a module registers, claim a
+/// named instance's namespace before any read, register the active environment
+/// once, and hold a seed of `C` to the checks its read runs.
 fn prepare<I: Instance, C: Config>(builder: ContainerBuilder) -> ContainerBuilder {
+    crate::unclaimed::registering();
     if !I::NAME.is_empty() {
         crate::unclaimed::claim(&crate::instance_namespace::<I>(C::NAMESPACE));
     }
@@ -403,6 +405,23 @@ mod tests {
                     "{label}: import order decided the value"
                 );
             }
+        }
+
+        /// The one hard pin: a seed makes the pinned factory skip, so the base a
+        /// `for_root` pinned is never read.
+        #[tokio::test]
+        async fn a_seed_replaces_the_base_a_for_root_pinned() {
+            let app = App::builder()
+                .module::<PinFirst>()
+                .provide(seeded())
+                .build()
+                .await
+                .expect("the seeded app boots");
+            let held = app
+                .container()
+                .get::<SeamConfig>()
+                .expect("the config is held");
+            assert_eq!(held.bucket, "seeded");
         }
 
         #[tokio::test]

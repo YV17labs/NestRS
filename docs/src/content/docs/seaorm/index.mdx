@@ -91,7 +91,7 @@ binds the [unit of work](/database/) over the one pool, and imports
 `SeaOrmModule`, which opens it. Name that one only to set its values in code,
 `SeaOrmModule::for_root(SeaOrmConfig { .. })`: the real environment still
 overlays it per field, a `.env` file no longer does ([the dual-path
-rule](/configuration/pinning/#the-dual-path-rule)). An app that only injects the
+rule](/configuration/#the-dual-path-rule)). An app that only injects the
 pool, a strategy reading a table of its own, imports `SeaOrmModule` alone.
 
 A worker importing `PostsModule` with no HTTP module gets the same service and

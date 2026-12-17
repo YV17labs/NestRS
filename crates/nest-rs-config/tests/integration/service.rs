@@ -1,7 +1,11 @@
 //! What `ConfigService` claims on behalf of the type it is reading for. Each
 //! test owns its process (nextest): the claim registry is process-global.
 
-use nest_rs_config::{Config, ConfigError, ConfigService, Result, config, var_name};
+use std::sync::Arc;
+
+use nest_rs_config::{
+    Config, ConfigError, ConfigService, MapSource, Result, config, read, var_name,
+};
 
 #[config(namespace = "claims")]
 #[derive(Clone, Debug, Default)]
@@ -58,6 +62,23 @@ fn two_types_may_not_read_one_variable() {
     assert!(
         claimant.ends_with("Contender"),
         "and so is the second: {claimant}",
+    );
+}
+
+/// A variable belongs to one type whatever source answered it: a config `main`
+/// reads from a store claims its names as one read from the environment does.
+#[test]
+fn a_config_read_through_a_custom_source_claims_its_variables() {
+    let store = MapSource::from_iter([(var_name("claims", "TOKEN"), "stored")]);
+    let env = ConfigService::with_source("claims", Arc::new(store));
+    let first = read(&env, First::default()).expect("the first claims its key");
+    assert_eq!(first.token.as_deref(), Some("stored"));
+
+    let err = Contender::load().expect_err("the second reads a claimed variable");
+    assert!(
+        matches!(&err, ConfigError::ContestedVariable { var, .. }
+            if *var == var_name("claims", "TOKEN")),
+        "got {err}",
     );
 }
 

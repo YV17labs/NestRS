@@ -690,7 +690,7 @@ chain to the store.
   binding shares, each topology and its TLS. Every earlier queue route
   redirects to the section that holds its text now, and `nestrs docs` follows
   the same redirects.
-- **Configuration's documentation is one page.**
+- **Configuration's documentation is three pages, an example per idea.**
   [Configuration](https://nestrs.dev/main/configuration/) holds a config from
   its declaration to its tests: its variables' names, the `.env` files, pinning,
   surfaces and the variables nothing reads. The

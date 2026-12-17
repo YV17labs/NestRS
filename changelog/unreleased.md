@@ -35,16 +35,16 @@ beside an object and read back by `head`.
   wrote the first time, overwriting the columns its caller set, and answers
   `Upsertion::New` or `Upsertion::Updated`. Same bar as `insert_unscoped`; it
   needs PostgreSQL 18.
-  ([Transactions](https://nestrs.dev/main/database/transactions/#a-unique-key-someone-else-may-hold))
+  ([Inserting under a unique key](https://nestrs.dev/main/seaorm/#inserting-under-a-unique-key))
 - **`Repo::update_many(patch, condition)`** sets a patch on every row a
   condition matches under the `Update` scope and its `.fields`, in one
   `UPDATE`, and answers how many rows it touched.
-  ([Repo and executor](https://nestrs.dev/main/database/repo-and-executor/#repos-surface))
+  ([Querying through Repo](https://nestrs.dev/main/seaorm/#querying-through-repo))
 - **`RepoError::Rejected`** names a value the server refused — a data
   exception (SQLSTATE class `22`), a `NOT NULL` (`23502`) or a `CHECK`
   (`23514`) — which `RepoError::Other` carried, so a service matches it on its
   constraint and answers a `422` of its own; every edge still answers it `500`.
-  ([Database errors](https://nestrs.dev/main/database/errors/))
+  ([When the database refuses](https://nestrs.dev/main/seaorm/#when-the-database-refuses))
   **Breaking** for a `match` reading such a failure as `Other`: match
   `Rejected` (upgrading, step 15).
 
@@ -690,6 +690,17 @@ chain to the store.
   binding shares, each topology and its TLS. Every earlier queue route
   redirects to the section that holds its text now, and `nestrs docs` follows
   the same redirects.
+- **The database's documentation is one page per capability.**
+  [SeaORM](https://nestrs.dev/main/seaorm/) holds what an app writes: entities,
+  their inputs, the service and `Repo`, generated CRUD, pagination, relations
+  and loaders, what a refused statement answers, and the connection.
+  [Database](https://nestrs.dev/main/database/) holds the unit of work every
+  edge runs in, [Migrate and seed the
+  database](https://nestrs.dev/main/database/migrations/) the recipe from a
+  migration to development data, and [Writing a database
+  driver](https://nestrs.dev/main/database/writing-a-driver/) the port's
+  contract and its binding. Every earlier database route redirects, and
+  `nestrs docs` follows the same redirects.
 - **Configuration's documentation is three pages, an example per idea.**
   [Configuration](https://nestrs.dev/main/configuration/) holds a config from
   its declaration to its tests: its variables' names, the `.env` files, pinning,
@@ -718,7 +729,7 @@ chain to the store.
   `Delete` scope. `before_save` sees the row as loaded, before the stamp, and a
   tombstone is left as it stands, with no `after_save`; `Deletable::delete`
   files `row soft-deleted` only when it stamped.
-  ([Lifecycle columns](https://nestrs.dev/main/database/lifecycle/#soft-delete-and-timestamps))
+  ([Soft-deleting rows](https://nestrs.dev/main/seaorm/#soft-deleting-rows))
   **Breaking:** `Repo::soft_delete(model, column)`, or one handed an active
   model, no longer compiles — pass the loaded `Model`; an entity not declared
   `soft_delete` has none. A `before_save` telling a delete by `deleted_at` reads
@@ -830,7 +841,7 @@ chain to the store.
   `&dyn Error` does not compile (`E0277`).
   An app that submitted its own `SafeLink` over `reqwest::Error` drops it, or
   claims an error type of its own holding reqwest's as its `#[source]`.
-  ([Binding a database driver](https://nestrs.dev/main/database/binding-a-driver/))
+  ([Writing a database driver](https://nestrs.dev/main/database/writing-a-driver/#when-the-backend-fails))
 - **An attribute on a GraphQL operation applies to the method you wrote**, as on
   a route's handler, no longer to the field `#[operations]` generates. The macro
   takes off a method only what it consumes — its role, its posture, its layers,

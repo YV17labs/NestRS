@@ -206,6 +206,11 @@ pub struct ConfigService {
 
 impl ConfigService {
     /// A reader scoped to `namespace`, backed by the process/`.env` environment.
+    ///
+    /// The namespace, case aside, is the one its config declares, which
+    /// [`read`](crate::read) holds it to, or a named instance's of it
+    /// ([`instance_namespace`](crate::instance_namespace)), which
+    /// [`read_for`](crate::read_for) does.
     pub fn for_namespace(namespace: &str) -> Self {
         Self {
             environment: true,
@@ -214,10 +219,15 @@ impl ConfigService {
     }
 
     /// A reader backed by a custom [`ConfigSource`], the sole authority: the
-    /// `.env` cascade is not merged.
+    /// `.env` cascade is not merged. It reads over a config's defaults, every
+    /// tier of the source; [`over_pinned`](Self::over_pinned) narrows it for a
+    /// base pinned in code.
+    ///
+    /// Its namespace is the config's own or a named instance's, as
+    /// [`for_namespace`](Self::for_namespace)'s is.
     pub fn with_source(namespace: &str, source: Arc<dyn ConfigSource>) -> Self {
         Self {
-            namespace: namespace.to_owned(),
+            namespace: namespace.to_ascii_lowercase(),
             source,
             precedence: Precedence::OverDefaults,
             environment: false,
@@ -229,6 +239,15 @@ impl ConfigService {
     /// deployment still wins, the `.env` cascade defers to the pin — and each
     /// variable the cascade sets that the pin thereby shadows is reported,
     /// once, by name (`SHADOWED_CONFIG_VARIABLE`).
+    ///
+    /// Over the environment it is also how `main` reads the process over what a
+    /// [`ConfigSource`] of its own answered, taken as the base. That read runs the
+    /// unclaimed-variable report, which the source's does not.
+    ///
+    /// Over a custom source it reads [`ConfigSource::get_from_deployment`] alone,
+    /// the whole source unless it says otherwise, and reports nothing: a config
+    /// loaded by hand over a pinned base, [`read(&reader, pinned)`](crate::read),
+    /// reads through it.
     pub fn over_pinned(mut self) -> Self {
         self.precedence = Precedence::OverPinned;
         self.pinned_by = PINNED_BY.with(|cell| cell.borrow().clone());
@@ -262,9 +281,10 @@ impl ConfigService {
         var_name(&self.namespace, key)
     }
 
-    /// The namespace this reader resolves keys in, as it was given — a named
-    /// instance's own (`redis__cache`) when it reads one, so a sentence a
-    /// `from_env` builds names the variables it read.
+    /// The namespace this reader resolves keys in, in lowercase as `#[config]`
+    /// declares one, whatever case the reader was built with — a named instance's
+    /// own (`redis__cache`) when it reads one, so a sentence a `from_env` builds
+    /// names the variables it read.
     pub fn namespace(&self) -> &str {
         &self.namespace
     }
@@ -446,10 +466,13 @@ impl ConfigService {
         })
     }
 
-    /// Record `var` for the config whose `from_env` is in flight and for the
-    /// unclaimed-variable report. `var_name` must not record: it only cites.
+    /// Record `var` for the config whose `from_env` is in flight and, when this
+    /// reader answers from the environment, for the unclaimed-variable report.
+    /// `var_name` must not record: it only cites.
     fn record(&self, var: &str) {
-        crate::unclaimed::witness(var);
+        if self.environment {
+            crate::unclaimed::witness(var);
+        }
         READING.with(|cell| {
             if let Some(read) = cell.borrow_mut().as_mut() {
                 read.insert(var.to_owned());

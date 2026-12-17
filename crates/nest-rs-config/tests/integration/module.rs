@@ -1,8 +1,9 @@
 //! An app reading any config registers the active environment, with no
 //! import of its own, and says once when the process declared none; a test's
 //! override or seed of the environment stands in for it; the default
-//! instance's config resolves through its `Config::resolve`; a config that
-//! fails to read fails the boot with its own refusal, however it is loaded.
+//! instance's config resolves through its `Config::resolve`; a generic config
+//! loads where a module queues it; a config that fails to read fails the boot
+//! with its own refusal, however it is loaded.
 
 use std::sync::Arc;
 
@@ -10,8 +11,8 @@ use nest_rs_config::{
     Config, ConfigError, ConfigModule, ConfigService, Environment, Result, config, var_name,
 };
 use nest_rs_core::{
-    App, AppBuilder, Collecting, ContainerBuilder, FactoryFailedError, Module, Registering,
-    Unnamed, injectable, module,
+    App, AppBuilder, Collecting, ContainerBuilder, FactoryFailedError, MissingDependencyError,
+    Module, Registering, Unnamed, injectable, module,
 };
 use nest_rs_testing::LogCapture;
 
@@ -188,6 +189,65 @@ struct KilnDoor {
 
 #[module(providers = [KilnDoor])]
 struct KilnDoorInjected;
+
+/// Generic over what the app fills, so `#[config]` files no load for it.
+#[config(namespace = "kiln_batch", from_env = "manual")]
+#[derive(Clone, Debug, Default)]
+struct KilnBatchConfig<P> {
+    pieces: Vec<P>,
+}
+
+impl<P: Clone + Default + Send + Sync + 'static> Config for KilnBatchConfig<P> {
+    fn from_env(_env: &ConfigService, base: Self) -> Result<Self> {
+        Ok(base)
+    }
+}
+
+/// The module owning the batch's config, queueing it as a generic one must be.
+struct KilnBatchModule;
+
+impl Module for KilnBatchModule {
+    fn register(builder: ContainerBuilder, _: Registering<Self>) -> ContainerBuilder {
+        builder
+    }
+    fn collect(builder: ContainerBuilder, _: Collecting<Self>) -> ContainerBuilder {
+        ConfigModule::provide_feature::<Unnamed, KilnBatchConfig<u8>>(builder)
+    }
+}
+
+#[injectable]
+struct KilnBatch {
+    #[inject]
+    config: Arc<KilnBatchConfig<u8>>,
+}
+
+#[module(providers = [KilnBatch])]
+struct KilnBatchInjected;
+
+#[module(imports = [KilnBatchModule], providers = [KilnBatch])]
+struct KilnBatchQueued;
+
+#[tokio::test]
+async fn a_generic_config_loads_where_a_module_queues_it_and_never_from_an_injection_alone() {
+    let app = App::builder()
+        .module::<KilnBatchQueued>()
+        .build()
+        .await
+        .expect("the module queues the config its provider injects");
+    let batch = app
+        .container()
+        .get::<KilnBatch>()
+        .expect("the provider is held");
+    assert!(batch.config.pieces.is_empty());
+
+    let Err(refused) = App::builder().module::<KilnBatchInjected>().build().await else {
+        panic!("nothing queued the generic config");
+    };
+    let unmet = refused
+        .downcast_ref::<MissingDependencyError>()
+        .unwrap_or_else(|| panic!("not the unmet dependency: {refused:#}"));
+    assert!(unmet.dependency.contains("KilnBatchConfig"), "{unmet:?}");
+}
 
 /// The refusal `M`'s boot fails with while the door's width does not parse.
 #[expect(

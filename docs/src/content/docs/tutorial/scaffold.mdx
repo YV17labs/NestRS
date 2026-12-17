@@ -152,7 +152,7 @@ authenticate, from [Expose over HTTP](/tutorial/http/): every token names both,
 and the app does not start without them. The workspace's own `.env*` files are
 shared by every app; `apps/blog/.env` is read over them under the
 `development` and `test` profiles, so a value that is `blog`'s alone lives
-there ([an app's own files](/configuration/env-cascade/#an-apps-own-files)).
+there ([an app's own files](/configuration/#an-apps-own-files)).
 
 `BlogModule` has no `providers = [...]` list. A root module composes
 feature modules and lets each own its providers; what a root provides itself

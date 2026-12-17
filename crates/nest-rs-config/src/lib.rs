@@ -51,7 +51,7 @@ pub use authorities::system_authorities;
 pub use bounds::{
     Bound, BoundedField, BoundedSetting, CountBounds, DurationBounds, DurationUnit, Floor,
 };
-pub use config::{Config, Namespaced, read};
+pub use config::{Config, Namespaced, read, read_for};
 pub use dotenv::load_cascade;
 pub use endpoint::endpoint_shown;
 pub use environment::Environment;

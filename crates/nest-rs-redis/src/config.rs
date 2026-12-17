@@ -33,7 +33,10 @@ const CONNECT_TIMEOUT: DurationBounds = DurationBounds::secs(
 ///
 /// No profile names a Redis: the boot refuses an unset `<PREFIX>_REDIS__URL`
 /// by name in every one, and the deployment — or the profile's `.env` file,
-/// as `nestrs new` writes it — names the server to dial.
+/// as `nestrs new` writes it — names the server to dial. A base pinned through
+/// `for_root` reads no `.env` file, as any pinned config
+/// ([`Config`](nest_rs_config::Config)): its URL is the pin's or the
+/// deployment's, and one a file alone sets is refused as unset.
 #[config(namespace = "redis")]
 #[derive(Clone, Debug)]
 pub struct RedisConfig {

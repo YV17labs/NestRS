@@ -1,0 +1,1635 @@
+---
+title: SeaORM
+description: "Entities, services and generated CRUD on Postgres: one entity declares the row, its inputs and its wire shape, and Repo scopes every query to its caller."
+sidebar:
+  order: 1
+---
+
+import { Aside } from '@astrojs/starlight/components';
+
+One [SeaORM](https://www.sea-ql.org/SeaORM/) entity under
+[`#[expose]`](https://docs.rs/nest-rs-seaorm/latest/nest_rs_seaorm/attr.expose.html)
+becomes a CRUD slice on REST and GraphQL, paginated and scoped by the caller's
+ability, in under 60 lines across three files. A resource's whole controller is
+one attribute:
+
+```rust title="crates/features/src/orgs/http/controller.rs (from the demo)"
+use std::sync::Arc;
+
+use nest_rs::http::{controller, crud};
+
+use crate::authn::AuthnGuard;
+use crate::authz::AuthzGuard;
+use crate::orgs::OrgsService;
+
+#[controller(path = "/orgs")]
+#[use_guards(AuthnGuard, AuthzGuard)]
+pub struct OrgsController {
+    #[inject]
+    svc: Arc<OrgsService>,
+}
+
+#[crud(service = OrgsService)]
+impl OrgsController {}
+```
+
+The framework wrote five routes, checks the caller on each, filters every row by
+its [ability](/security/), judges each reply, and runs each mutation in a
+transaction committed on its success. A worker calls the same service with no
+method changed. Controllers and resolvers call the service, and the service
+reaches the database through `Repo` alone.
+
+## Install
+
+```bash
+cargo add nest-rs --features seaorm
+```
+
+`seaorm` implies `database`, the port, `authz` and `pipes`; `http` is on by
+default, and `graphql` adds the [GraphQL twin](#mounting-the-graphql-twin). An
+entity reads the ORM, `uuid` and `chrono` through `nest_rs::seaorm::sea_orm`,
+the framework's own pin, so no manifest line is yours to write; `nestrs g
+resource` adds a `sea-orm` one for its `use sea_orm::…`.
+
+The database is PostgreSQL 18, the one engine the suites run, over [verified
+TLS](#verifying-the-servers-certificate).
+
+## Wire it in
+
+The feature's port lists the service:
+
+```rust title="crates/features/src/posts/module.rs"
+use nest_rs::core::module;
+use super::service::PostsService;
+
+#[module(providers = [PostsService])]
+pub struct PostsModule;
+```
+
+The HTTP adapter sits in its own folder, and imports the module providing the
+guards its controller binds:
+
+```rust title="crates/features/src/posts/http/module.rs"
+#[module(imports = [PostsModule, AuthzModule], providers = [PostsController])]
+pub struct PostsHttpModule;
+```
+
+`AuthzModule` is your app's own, `crates/features/src/authz/module.rs` as
+`nestrs g auth` writes it: it provides `AuthzGuard`, and imports the
+`AuthnModule` providing `AuthnGuard`. A GraphQL or MCP adapter imports its
+edge's instead ([the modules](/security/authorization/endpoint-guards/#the-modules)),
+and the controller brings the transport it serves on.
+
+The app root activates the database and lists the slice:
+
+```rust title="apps/api/src/module.rs"
+#[module(
+    imports = [
+        SeaOrmDatabaseModule,
+        PostsHttpModule,
+    ],
+)]
+pub struct ApiModule;
+```
+
+[`SeaOrmDatabaseModule`](https://docs.rs/nest-rs-seaorm/latest/nest_rs_seaorm/struct.SeaOrmDatabaseModule.html)
+binds the [unit of work](/database/) over the one pool, and imports
+`SeaOrmModule`, which opens it. Name that one only to set its values in code,
+`SeaOrmModule::for_root(SeaOrmConfig { .. })`: the real environment still
+overlays it per field, a `.env` file no longer does ([the dual-path
+rule](/configuration/#the-dual-path-rule)). An app that only injects the
+pool, a strategy reading a table of its own, imports `SeaOrmModule` alone.
+
+A worker importing `PostsModule` with no HTTP module gets the same service and
+no endpoint.
+
+## Run it
+
+```bash
+nestrs run db up
+nestrs run dev api
+```
+
+```text frame="terminal"
+INFO nest_rs::orm: connecting to database endpoint=postgres:5432 max_connections=10
+```
+
+The line names Postgres by host and port, never by its URL, which carries the
+password. The table itself comes from a [migration](/database/migrations/):
+`#[expose]` creates none.
+
+## Declaring an entity
+
+An entity is a SeaORM model under `#[expose]`. You declare its columns, its
+relations and what crosses the wire once, and it *is* the wire contract:
+
+```rust title="crates/features/src/posts/entity.rs"
+use nest_rs::seaorm::{expose, sea_orm};
+use sea_orm::entity::prelude::*;
+
+#[expose(name = "Post", service = super::service::PostsService)]
+#[sea_orm::model]
+#[derive(Clone, Debug, DeriveEntityModel)]
+#[sea_orm(table_name = "post")]
+pub struct Model {
+    #[sea_orm(primary_key, auto_increment = false)]
+    #[expose]
+    pub id: Uuid,
+
+    #[expose(input(create, update), validate(length(min = 1)))]
+    pub title: String,
+
+    #[expose(input(create, update), validate(length(min = 1)))]
+    pub body: String,
+}
+
+impl ActiveModelBehavior for ActiveModel {}
+```
+
+This one builds on the Install line alone: `use nest_rs::seaorm::sea_orm;`
+resolves every `sea_orm::` path, those SeaORM's derives emit included. A block
+of this page opening on `use sea_orm::…` takes that import, or the `sea-orm`
+manifest line `nestrs g resource` writes.
+
+The entity of a whole resource adds its relations, the lifecycle flags and
+`graphql`, a flag taking the `graphql` feature ([leaving GraphQL
+out](#leaving-graphql-out)):
+
+```rust title="crates/features/src/posts/entity.rs"
+use nest_rs::seaorm::expose;
+use sea_orm::entity::prelude::*;
+
+#[expose(
+    name = "Post",
+    service = super::service::PostsService,
+    graphql,
+    soft_delete,
+    timestamps
+)]
+#[sea_orm::model]
+#[derive(Clone, Debug, DeriveEntityModel)]
+#[sea_orm(table_name = "post")]
+pub struct Model {
+    #[sea_orm(primary_key, auto_increment = false)]
+    #[expose]
+    pub id: Uuid,
+    #[expose]
+    pub org_id: Uuid,
+    #[expose]
+    pub author_id: Uuid,
+    #[expose(input(create, update), validate(length(min = 1)))]
+    pub title: String,
+    #[expose(input(create, update), validate(length(min = 1)))]
+    pub body: String,
+    #[expose]
+    pub created_at: DateTimeWithTimeZone,
+    #[expose]
+    pub updated_at: DateTimeWithTimeZone,
+    pub deleted_at: Option<DateTimeWithTimeZone>,
+    #[sea_orm(belongs_to, from = "org_id", to = "id")]
+    #[expose]
+    pub org: HasOne<crate::orgs::Entity>,
+    #[sea_orm(belongs_to, from = "author_id", to = "id")]
+    #[expose]
+    pub author: HasOne<crate::users::Entity>,
+}
+```
+
+`#[sea_orm::model]` builds SeaORM's `Entity`, `Column` and `ActiveModel`, and
+`#[expose]` reads its attributes to write the wire type (`Post`), the inputs,
+the `validator` wiring, the JSON schema, the GraphQL object and its loaders. For
+columns, types and relations, the [SeaORM 2
+documentation](https://www.sea-ql.org/SeaORM/docs/index/) is the source of
+truth. The demo's reference entity is
+`crates/features/src/posts/entities/post.rs`, in a folder because the feature
+holds a second one: copy it.
+
+The `Model` itself crosses no wire. A `Serialize`, a `Deserialize`, a
+`JsonSchema` or, under `graphql`, a `SimpleObject` on it is refused, derived or
+written by hand. A route, a message, a field, a tool or a resource answering any
+`Model`, one no `#[expose]` decorates included, inside a `Vec`, an `Option` or a
+stream, fails to compile at its type: ``a row crosses no wire``.
+
+What stays yours is a body serializing a row by hand:
+`serde_json::to_value(&row)`, a push, a DTO holding the row in a field.
+
+The header takes one required value, one near-required path and bare flags:
+
+| Key | What it does |
+|---|---|
+| `name = "Post"` | **Required.** Names the wire type, the GraphQL object and the OpenAPI schema; `<Entity as Exposed>::Wire` is what a `#[crud]` operation answers |
+| `service = …` | The service owning the entity, where its loaders are emitted. Required once the entity exposes a relation, or another feature needs its loader; left out of a read-only exposure with none |
+| `graphql` | Emits the GraphQL object and inputs, and resolves exposed relations through dataloaders |
+| `timestamps` | Stamps `created_at` on insert, and `updated_at` on every save when the entity has one: an append-only entity has none |
+| `soft_delete` | A delete sets `deleted_at`, and `Repo`'s reads [hide the row](#soft-deleting-rows). Takes a `deleted_at: Option<DateTimeWithTimeZone>` column and no other type |
+| `complex` | Forces `#[graphql(complex)]` on the wire type; set for you when a relation is exposed |
+
+Each field declares what it opens:
+
+| Attribute | Where | What it does |
+|---|---|---|
+| `#[expose]` | any column | read-only on the wire; with none, hidden from every transport |
+| `#[expose(input(create, update))]` | a scalar column | in the inputs named, and on the wire: a writable field is always readable |
+| `#[expose(validate(…))]` | an input column | a [`validator`](https://docs.rs/validator) rule on the input's field |
+| `#[expose(default = …)]` | a column no create input carries | the value an insert leaving it unset stores |
+| `#[expose(nullable)]` | a column of a type with no null | a grant on `Read` may withhold it: the field is nullable in every schema |
+| `#[expose(complexity = …)]` | a field or a relation | its [GraphQL cost](/graphql/#scoring-a-field-yourself) |
+| `#[expose(via = "…")]` | a `HasMany` | which of the child's foreign keys it follows, when two reach this parent |
+
+### Exposing a column
+
+Silence means hidden: a `password_hash`, an internal flag or a column a later
+migration adds stays off every wire until someone exposes it. A secret also
+prints through `Debug`, so its column takes `nest_rs::core::Secret`:
+
+```rust title="crates/features/src/users/entities/user.rs (from the demo, abridged)"
+use nest_rs::core::Secret;
+// …
+#[derive(Clone, Debug, DeriveEntityModel)]
+// …
+pub struct Model {
+    // …
+    pub password_hash: Option<Secret<String>>,
+    // …
+}
+```
+
+Its `Debug` and its serialization say `<redacted>`, the service verifying the
+hash reads it with `expose_secret()`, and `#[expose]` refuses it at compile
+time.
+
+A wire row is judged on its whole row where `From<&Model>` builds it, hidden
+columns included. A column a grant may withhold is an `Option` or declares
+`#[expose(nullable)]`, and reads `null` for that caller ([response
+masking](/security/authorization/response-masking/#what-a-grant-may-withhold--exposenullable)).
+
+An exposed column reads in one type on every edge:
+
+| Rust type | JSON | GraphQL |
+|---|---|---|
+| `Uuid` | `"01920000-0000-7000-8000-0000000001a1"`, `format: uuid` | `ID` |
+| `DateTimeWithTimeZone`, `DateTimeUtc`, `DateTimeLocal` | `"2026-10-08T12:30:00.250Z"`, `format: date-time` | `DateTime` |
+| `Date`, `Time`, `DateTime` (naive) | `"2026-10-08"`, `format: date`; `"12:30:00.250"`, `format: partial-time`; `"2026-10-08T12:30:00.250"`, `format: partial-date-time` | `NaiveDate`, `NaiveTime`, `NaiveDateTime` |
+
+An instant is one RFC 3339 string everywhere, `Z` at UTC, its fraction to the
+precision the column holds. An input takes a UUID of any version, a client's
+`crypto.randomUUID()` included, where a `#[crud]` id argument takes the v7 the
+framework minted.
+
+In Rust, `Uuid::from(row.id)` and `row.created_at.as_ref()` read a wire row
+back, and `id.into()` builds an input's id. `#[expose]` knows these types by
+their names: a column spelled through an alias of your own keeps async-graphql's
+mapping, `UUID` and `+00:00`.
+
+### Enum columns
+
+An exposed column of your own enum passes through to the wire **verbatim**, so
+the enum carries the wire traits. `#[wire_enum]` emits them:
+
+```rust title="crates/features/src/posts/entities/post.rs"
+use nest_rs::core::wire_enum;
+use nest_rs::seaorm::expose;
+use sea_orm::entity::prelude::*;
+
+#[wire_enum(graphql)]
+#[derive(EnumIter, DeriveActiveEnum)]
+#[sea_orm(rs_type = "String", db_type = "String(StringLen::None)")]
+#[serde(rename_all = "lowercase")]
+pub enum PostStatus {
+    #[sea_orm(string_value = "draft")]
+    Draft,
+    #[sea_orm(string_value = "published")]
+    Published,
+}
+```
+
+It derives `Serialize`, `Deserialize` and `JsonSchema`, and
+`async_graphql::Enum` under its `graphql` key, through the framework's own
+copies, so your manifest names neither `schemars` nor `async-graphql`. The key
+needs the `graphql` feature, and a build without it says so: drop it for an enum
+that only crosses HTTP.
+
+It derives `Clone`, `Copy`, `Debug`, `PartialEq` and `Eq` too. Drop any of these
+an enum already derives when you add it: a second one is `E0119`.
+
+How the column is *stored* is yours: SeaORM's derives, your
+`#[serde(rename_all)]` and your `Default` sit beside it untouched. An enum a
+**hidden** column holds crosses no wire and takes no `#[wire_enum]`, as the
+demo's `UserRole` shows.
+
+### Stamping timestamps
+
+Four columns are recommended on every entity, and `nestrs g resource` scaffolds
+them with their migration:
+
+```rust title="crates/features/src/posts/entity.rs"
+#[sea_orm(primary_key, auto_increment = false)]
+#[expose]
+pub id: Uuid,
+// …
+#[expose]
+pub created_at: DateTimeWithTimeZone,
+#[expose]
+pub updated_at: DateTimeWithTimeZone,
+pub deleted_at: Option<DateTimeWithTimeZone>,   // no #[expose] — hidden
+```
+
+Every insert through `Repo`, `Creatable::create` and `Repo::insert_unscoped`
+alike, fills an unset `id` with `Uuid::now_v7()`, time-ordered and
+index-friendly. `timestamps` stamps one instant, so a fresh row's two times are
+equal. The client reads the first three and writes none; `deleted_at` is
+server-side state, never a field.
+
+<Aside type="caution">
+SeaORM takes exactly **one** `ActiveModelBehavior` per entity, which
+`timestamps` emits. Write your own beside it and the impls collide; without the
+flag, supply it, empty or with your hooks. A table no transport exposes writes
+its own too, and its migration defaults the key to `uuidv7()`.
+</Aside>
+
+### Soft-deleting rows
+
+The flag is opt-in, since a join table or a lookup is better hard-deleted:
+
+```rust title="crates/features/src/posts/entity.rs"
+#[expose(
+    name = "Post",
+    service = super::service::PostsService,
+    soft_delete,
+    timestamps,
+)]
+pub struct Model {
+    // …
+    #[expose]
+    pub created_at: DateTimeWithTimeZone,
+    #[expose]
+    pub updated_at: DateTimeWithTimeZone,
+    // No #[expose] => hidden on every transport.
+    pub deleted_at: Option<DateTimeWithTimeZone>,
+}
+```
+
+The service writes nothing for it, and keeps the impls a hard delete takes:
+
+```rust title="crates/features/src/posts/service.rs"
+impl CrudService for PostsService {
+    type Entity = Posts;
+}
+
+impl Creatable for PostsService { type Create = CreatePost; }
+impl Updatable for PostsService { type Update = UpdatePost; }
+impl Deletable for PostsService {}
+```
+
+| What you call | What it does |
+|---|---|
+| every `Repo` read and update, a relation's batch, `Repo::unscoped` | ANDs `deleted_at IS NULL` after the ability: a deleted row reads as absent |
+| `Repo::scoped` and `Repo::can` under `Action::Delete` or `Action::Create` | leave that condition off, so a purge reaches a deleted row: add `DeletedAt.is_null()` to count live ones alone |
+| `delete` through `Deletable`, `Repo::soft_delete` | stamps a live row, and leaves a tombstone as it stands |
+| setting `deleted_at` any other way | refused: `input(update)` at compile time, a write before anything is sent. A create may insert a row already deleted |
+| `Repo::<E>::with_tombstones(action)` | keeps deleted rows under every action, for an administrator's view or a retention job |
+| `Repo::delete` | the hard purge, which reaches a tombstone |
+
+A soft delete runs `before_save` on the row as loaded and writes what the hook
+set beside the stamp, nothing else of the row, `updated_at` taking the same
+instant. On a tombstone it writes nothing, and `after_save` does not run.
+`SoftDeletable` is sealed: only the flag implements it.
+
+### Migrating the lifecycle columns
+
+`created_at`, `updated_at` and `deleted_at` take a migration of their own, in
+SQL:
+
+```sql title="the migration, in SQL"
+ALTER TABLE post
+  ADD COLUMN created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  ADD COLUMN updated_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  ADD COLUMN deleted_at TIMESTAMPTZ NULL;
+```
+
+or in the migration creating the table, with their database-side defaults:
+
+```rust title="crates/migrations/src/m20260101_000001_create_post.rs"
+.col(ColumnDef::new(Post::CreatedAt)
+    .timestamp_with_time_zone().not_null()
+    .default(Expr::current_timestamp()))
+.col(ColumnDef::new(Post::UpdatedAt)
+    .timestamp_with_time_zone().not_null()
+    .default(Expr::current_timestamp()))
+.col(ColumnDef::new(Post::DeletedAt)
+    .timestamp_with_time_zone().null())
+```
+
+### Keeping a value unique among live rows
+
+An email or a name is unique among the **live** rows, so give it a partial
+index:
+
+```sql title="the migration, in SQL"
+CREATE UNIQUE INDEX user_email_live ON "user" (email)
+  WHERE deleted_at IS NULL;
+```
+
+Under a full index, a deleted user's email reads as free everywhere and still
+refuses the next signup with a `409`.
+
+### Leaving GraphQL out
+
+A REST-only resource compiles with no GraphQL dependency:
+
+```bash
+cargo add nest-rs --features http,seaorm,authz
+```
+
+Leave the `graphql` flag off the header, and the macro writes the wire type and
+the inputs alone:
+
+```rust title="crates/features/src/posts/entity.rs"
+#[expose(name = "Post", service = super::service::PostsService)]
+// no `graphql` flag — wire DTO + CRUD inputs only
+pub struct Model {
+    #[expose]
+    pub org_id: Uuid, // scalar FK, not HasOne<Org>
+    // …
+}
+```
+
+An **exposed** relation without the flag is a compile error: expose the foreign
+key's column, or leave the relation unexposed. When the schema is wanted, the
+feature comes back:
+
+```bash
+cargo add nest-rs --features seaorm,graphql
+```
+
+and the flag with it:
+
+```rust title="crates/features/src/posts/entity.rs"
+#[expose(name = "Post", service = super::service::PostsService, graphql)]
+```
+
+## Taking input
+
+`input(create)` and `input(update)` place a field in the generated
+`Create<Name>` and `Update<Name>`, and `validate(...)` copies its rule there:
+
+```rust title="crates/features/src/posts/entity.rs"
+#[expose(input(create, update), validate(length(min = 1)))]
+pub title: String,
+
+#[expose(input(create, update), validate(email))]
+pub email: String,
+```
+
+One struct is the service's create type, the REST body and the GraphQL input, so
+it takes no `Dto` suffix. It is validated at whichever edge decodes it, so a
+service never sees an invalid one, by the rules of the
+[`validator`](https://docs.rs/validator) crate: `length`, `email`, `range`,
+`url`. A relation is no input: take its foreign-key column, `org_id`.
+
+### Validating with a rule of your own
+
+A rule of yours is a function, named by `custom(function = "…")`:
+
+```rust title="crates/features/src/posts/entity.rs"
+use nest_rs::pipes::validator::ValidationError;
+
+fn not_a_placeholder_title(title: &str) -> Result<(), ValidationError> {
+    if title.eq_ignore_ascii_case("todo") {
+        return Err(ValidationError::new("placeholder_title"));
+    }
+    Ok(())
+}
+```
+
+`nest_rs::pipes::validator` re-exports the release the framework derives with,
+so your manifest gains no line.
+
+### Defaulting a column
+
+A constant the server decides takes `default`:
+
+```rust title="crates/features/src/posts/entities/post.rs (from the demo, abridged)"
+#[expose(default = PostStatus::Draft)]
+pub status: PostStatus,
+```
+
+Every insert through `Repo` leaving the column unset stores it. On a column the
+create input carries, on the primary key or on one `timestamps` stamps, it is a
+compile error.
+
+### Filling the tenant from the grant
+
+`users` is tenant-scoped, and its controller is still one `#[crud]` line:
+
+```rust title="crates/features/src/users/http/controller.rs (from the demo, abridged)"
+#[crud(
+    service = UsersService,
+    api(
+        get(
+            summary = "Get a user in the caller's org by id",
+            description = "A user outside the caller's org answers 403, an absent one 404."
+        ),
+        // … create(…)
+    ),
+)]
+impl UsersController {}
+```
+
+`CreateUser` carries no `org_id`: the caller's `Create` grant pins it, and
+`Creatable::create` fills every column those grants pin by equality, then
+re-checks the fresh row against them in SQL. A grant naming the author pins
+both:
+
+```rust title="crates/features/src/authz/ability.rs (from the demo, abridged)"
+if let Some(author) = actor.sub.user_id() {
+    ab.can(Action::Create, post::Entity)
+        .when(|p| {
+            p.all([
+                p.eq(post::Column::OrgId, actor.org_id),
+                p.eq(post::Column::AuthorId, author),
+            ])
+        })
+        .requires_scope(constants::POSTS_WRITE);
+    // …
+}
+```
+
+The fill never guesses. Two grants pinning a column apart, or one constraining
+it with `is_in`, a comparison or `any`, leave it unset, and the re-check refuses
+the row. A value the input carries is never overwritten: the re-check judges it.
+
+## Writing the service
+
+A service implements
+[`CrudService`](https://docs.rs/nest-rs-seaorm/latest/nest_rs_seaorm/trait.CrudService.html),
+the **read** half, and opts into the writes the resource offers:
+
+```rust title="crates/features/src/posts/service.rs"
+use nest_rs::authz::Action;
+use nest_rs::core::injectable;
+use nest_rs::seaorm::{Creatable, CrudService, Deletable, Repo, ServiceError, Updatable};
+use nest_rs::seaorm::sea_orm::ColumnTrait;
+
+use super::entity::{self, CreatePost, Entity as Posts, Post, UpdatePost};
+
+#[injectable]
+pub struct PostsService;
+
+impl CrudService for PostsService {
+    type Entity = Posts;
+}
+
+impl Creatable for PostsService {
+    type Create = CreatePost;
+}
+
+impl Updatable for PostsService {
+    type Update = UpdatePost;
+}
+
+impl Deletable for PostsService {}
+
+impl PostsService {
+    pub async fn find_by_title(&self, title: &str) -> Result<Option<Post>, ServiceError> {
+        let row = Repo::<Posts>::scoped(Action::Read)
+            .filter(entity::Column::Title.eq(title.to_owned()))
+            .one()
+            .await?;
+        Ok(row.as_ref().map(Post::from))
+    }
+}
+```
+
+`CrudService` gives `list`, `page` and `access`; `Creatable`, `Updatable` and
+`Deletable` each name their entity-derived input. A read-only resource
+implements none of them, and a write wired without its trait does not compile. A
+query of your own, `find_by_title` here, sits beside the inherited ones.
+
+### Querying through Repo
+
+[`Repo`](https://docs.rs/nest-rs-seaorm/latest/nest_rs_seaorm/struct.Repo.html)
+runs every call on the unit of work the framework opened, the pool or a
+transaction, under the caller's ability:
+
+```rust title="nest_rs::seaorm::Repo"
+Repo::<Posts>::all().await?;               // every readable row
+Repo::<Posts>::find_by_id(id).await?;      // None if absent OR out of scope
+Repo::<Posts>::scoped(Action::Read);       // RepoSelect<E> pre-filtered, chain freely
+Repo::<Posts>::with_tombstones(Action::Read);  // the same, deleted rows kept
+Repo::<Posts>::update(active).await?;      // RepoError::NotFound if out of scope or deleted;
+                                           // RepoError::Forbidden naming a column `.fields` withholds
+Repo::<Posts>::update_many(patch, Column::OrgId.eq(org)).await?;  // rows touched, under the same scope
+Repo::<Posts>::delete(model).await?;       // 0 rows if out of scope; purges a deleted row too
+Repo::<Posts>::can(Action::Update, &model).await?;  // the instance check, in SQL
+Repo::<Posts>::page(first, after, Condition::all()).await?;  // keyset page — see Pagination
+```
+
+A write by id ANDs the caller's condition with the primary key, so a leaked id
+mutates nothing outside its scope; an update setting nothing reads its row back
+under it. A grant's `.fields` limits what the write sets, in the same statement
+([what a write may
+set](/security/authorization/field-grants/#what-a-write-may-set)).
+
+`update_many` sets one patch on every row a condition matches, in one `UPDATE`.
+No row is loaded, so no hook runs, and a `timestamps` entity's `updated_at` is
+stamped in the statement. A patch setting a primary key, the soft-delete stamp
+or no column is refused before anything is sent.
+
+`can` asks whether a write would pass, in one query that decides a relational
+rule the model alone cannot show, and `CrudService::access(action, id)` tells a
+denied row from a missing one. Outside a unit of work, every `Repo` call returns
+an error naming the bindings that install one: it is a wiring bug, never a
+silent miss.
+
+### Writing a custom query
+
+`scoped` returns a
+[`RepoSelect`](https://docs.rs/nest-rs-seaorm/latest/nest_rs_seaorm/struct.RepoSelect.html)
+the ability already filters, narrowed in SeaORM's vocabulary with no trait to
+import:
+
+```rust title="crates/features/src/posts/service.rs"
+let row = Repo::<Posts>::scoped(Action::Read)
+    .filter(Column::Title.eq(name))
+    .one()
+    .await?;
+```
+
+It takes `filter`, `order_by` and its variants, `limit`, `offset` and
+`apply_if`, and runs through `all`, `one`, `count` or `exists`.
+
+It implements none of SeaORM's builder traits, so `.join()`, `.select_only()` or
+`.into_query()` answers `E0599`: each hands out the statement, which could then
+run past the filter or move a hidden column into an exposed one's slot. An order
+key is a column of the entity for the same reason. A related row comes through
+its own service's [loader](#reading-a-loader), under its own filter.
+
+`Repo` hands out no connection. What sets part of the filter aside is a method
+named for it: `unscoped`, `unscoped_by_id`, `insert_unscoped`,
+`insert_unscoped_or_existing` and `upsert_unscoped` drop the ability,
+`with_tombstones` keeps the deleted rows. Each one's rustdoc states the bar its
+caller must clear, and auditing them is one search per name.
+
+### Writing raw SQL in a filter
+
+`Repo` puts your condition in the statement as one parenthesized operand beside
+the ability's, and refuses a fragment that could leave it:
+
+```sql title="what reaches Postgres"
+-- .filter(Column::Title.eq(name))
+WHERE "org_id" = $1 AND ("posts"."title" = $2)
+
+-- .filter(Expr::cust("1 = 1) OR (1 = 1"))
+-- nothing: the query is refused
+```
+
+Text holding an `OR` stays inside its parentheses. The refused query runs
+nothing and answers an opaque `500`, and one `warn` on `nest_rs::orm` names the
+entity and the reason (`reason="unbalanced_parenthesis"`), never the text. A
+page's extra condition, an order by field and an enum value's type name go
+through the same check.
+
+A function call, a full-text search or a string holding a parenthesis keeps
+working. Three spellings Postgres reads are refused: a comment (`--`, `/* … */`),
+dollar quoting (`$$…$$`), and a backslash in a plain `'…'` string, which escapes
+wherever a server sets `standard_conforming_strings` off. Leave the comment in
+Rust, and for a string write `E'…'`, or better, bind the value.
+
+Clippy names raw text where you write it: the `clippy.toml` `nestrs new` writes
+lists `Expr::cust` and every other call writing text unescaped, and
+`nestrs run lint` denies it. Prefer sea-query's typed builders (`Func::lower`,
+`PgFunc::to_tsquery`), whose values are bound; where only raw text can say it,
+the opening is one line a review finds:
+
+```rust title="crates/features/src/posts/service.rs"
+#[expect(
+    clippy::disallowed_methods,
+    reason = "full-text search over a generated column; the query is a bound value"
+)]
+let matching = Expr::cust_with_values("search @@ plainto_tsquery($1)", [q]);
+```
+
+A value goes through `cust_with_values`, never into the text. `PgFunc`'s
+`json_value`, `json_query`, `json_exists` and `json_table` write their path as
+text, so they are on the list. A derive expanding to a listed call, as
+`select_as` does, takes its opening at the top of the module:
+
+```rust title="crates/features/src/tags/entity.rs"
+#![expect(
+    clippy::disallowed_methods,
+    reason = "`select_as` and `save_as` expand to `cast_as`, on a constant type name"
+)]
+```
+
+A `DeriveActiveEnum` on a native enum with no `rs_type` takes
+`clippy::disallowed_types` beside it. Clippy reads calls and types, so a
+`sea_query::Enum` through its full path or a hand-written `impl Iden` passes it;
+`Repo`'s check holds those. A migration writes raw DDL freely, under an empty
+`clippy.toml` of its own, and a project with no such file copies it from a new
+scaffold.
+
+### Inserting under a unique key
+
+A statement that fails aborts its whole transaction, and the commonest failure
+is a key a concurrent request has just taken. `insert_unscoped_or_existing`
+sends `ON CONFLICT (key) DO NOTHING`, then reads the live row holding the key,
+so nothing fails and the transaction carries on:
+
+```rust title="crates/features/src/users/service.rs (from the demo, abridged)"
+let linked = Repo::<UserIdentities>::insert_unscoped_or_existing(
+    new_identity_active(user_id, identity),
+    [
+        user_identity::Column::Provider,
+        user_identity::Column::Subject,
+    ],
+)
+.await?;
+if let Insertion::New(_) = linked {
+    // …
+}
+```
+
+`Insertion::New` holds the row inserted, `Insertion::Existing` the one that held
+the key. The key needs a unique index over exactly its columns; on a
+`soft_delete` entity one over its live rows alone serves too, and a tombstone is
+never returned.
+
+It is `insert_unscoped`'s escape, under the same bar: provisioning before a
+principal exists, or work no principal does.
+
+A row a redelivered job or a re-imported file writes again takes
+`upsert_unscoped`, which lands the second write on the row the first one made:
+
+```rust title="a ledger line imported twice"
+match Repo::<Balances>::upsert_unscoped(line, [balance::Column::Account]).await? {
+    Upsertion::New(row) => { /* … */ }
+    Upsertion::Updated(row) => { /* … */ }
+}
+```
+
+It overwrites the columns the caller set, never a column default, a key, the
+soft-delete stamp or `created_at`, stamps `updated_at`, and never lands on a
+tombstone. PostgreSQL 18's `RETURNING old` tells an insert from an update. Same
+index, same bar.
+
+## Generating CRUD
+
+The controller opening this page is the whole declaration: its empty impl block
+mounts five operations, every type read off the service it names.
+
+| Verb and path | Authorization | Body | Answers |
+|---|---|---|---|
+| `GET /orgs` | `Read` on `Org` | none | `200` `Vec<Org>`, and the [next page](#following-the-next-link) |
+| `GET /orgs/{id}` | `Read` | none | `200` `Org`, or `403`, `404` |
+| `POST /orgs` | `Create` | `CreateOrg` | `201` `Org` and its `Location` |
+| `PUT /orgs/{id}` | `Update` | `UpdateOrg` | `200` `Org`, or `403`, `404` |
+| `DELETE /orgs/{id}` | `Delete` | none | `204`, or `403`, `404` |
+
+The entity, the service and its traits each state a fact once, and the
+controller none again. The `Location` (RFC 9110 §15.3.2) is built on the path
+the caller posted to, a global prefix or a `/v1` included, and names no host,
+which would mean trusting the `Host` header. Every route is in the [OpenAPI
+document](/openapi/).
+
+The tenant-scoped exemplar is the demo's `crates/features/src/users/`: every
+operation generated, the create's org [taken from the
+grant](#filling-the-tenant-from-the-grant).
+
+### Choosing the operations
+
+Every key but `service` is optional:
+
+```rust title="crates/features/src/orgs/http/controller.rs"
+#[crud(
+    service = OrgsService, // the service the struct injects as Arc<OrgsService>
+    paginate = cursor,    // optional — cursor is already the default; `none` opts out
+    ops = [list, get, create, update, delete],  // optional — omit for all five
+    api(get(summary = "Get an org by id")),     // optional — one operation's OpenAPI text
+)]
+impl OrgsController {}
+```
+
+| Key | What it sets |
+|---|---|
+| `service` | the service's **type**, reached through the `#[inject]` field holding it |
+| `ops` | the operations the resource has, all five when left out; one whose trait the service lacks fails the build: "implement `Creatable` for it, or drop `create` from `#[crud(ops = …)]`" |
+| `paginate` | `cursor`, or `none` for the whole collection, capped; refused beside an `ops` with no `list` |
+| `api(<op>(…))` | a generated route's summary and description, `Fetch Org by id` by default; a resolver refuses it, a GraphQL field's text being its doc comment |
+
+A service the struct does not inject fails the build, saying what to add:
+
+```text
+error[E0277]: `OrgsController` injects no `OrgsService`
+  = note: `#[crud(service = …)]` names the type of an `#[inject]` field of its
+          host: add `#[inject] svc: Arc<OrgsService>` to `OrgsController`
+```
+
+A second field of the same type fails the build too, since the container holds
+one. A generated by-id route reads the one parameter its path names, so a
+controller whose path names one of its own (`/orgs/{org}/users`) fails the
+build: mount the resource elsewhere, or write those operations.
+
+### Replacing a row with PUT
+
+An update replaces the row's writable fields, so its verb is `PUT` (RFC 9110
+§9.3.4), and a `PATCH` answers `405`. A column that is no `Option` is
+**required**:
+
+```console
+$ curl -X PUT …/posts/$ID -H 'content-type: application/json' -d '{"title":"Updated"}'
+{"type":"about:blank","title":"Bad Request","status":400,"detail":"JSON body at `body`: missing","code":"INVALID_ARGUMENT"}
+```
+
+Make a column `Option<T>` when callers must be able to omit it, which makes the
+field nullable on the wire too.
+
+### Overriding one operation
+
+`#[crud]` generates only what you did **not** write:
+
+```rust title="crates/features/src/posts/http/controller.rs"
+#[crud(service = PostsService)]
+impl PostsController {
+    #[get("/")]
+    #[authorize(Read, PostEntity)]
+    async fn list(&self) -> Result<Json<Vec<Post>>> {
+        Ok(Json(self.svc.published().await?))
+    }
+}
+```
+
+Your `list` takes over its counterpart, matched by name, and the other four are
+still generated. A key only the operation you wrote reads (`api(list(…))`,
+`paginate`) then fails the build. A `create` of your own keeps the `201` by
+returning `Created<Json<T>>`
+([responses](/http/responses/#a-create-names-what-it-created)).
+
+### Mounting the GraphQL twin
+
+A resolver takes the GraphQL edge's own `#[crud]`, `nest_rs::graphql::crud`, in
+place of the controller's `nest_rs::http::crud`. It derives its names from the
+resource:
+
+```rust title="crates/features/src/users/graphql/resolver.rs (from the demo)"
+use std::sync::Arc;
+
+use nest_rs::graphql::{crud, resolver};
+
+use crate::authz::AuthzGuard;
+use crate::users::UsersService;
+
+#[resolver]
+#[use_guards(AuthzGuard)]
+pub struct UsersResolver {
+    #[inject]
+    svc: Arc<UsersService>,
+}
+
+#[crud(service = UsersService)]
+impl UsersResolver {}
+```
+
+`UsersResolver` serves `users`, `user`, `createUser`, `updateUser` and
+`deleteUser`, its lists paged by `first` and `after`. The override rule is the
+same, matched on the Rust method, `create_user`. An operation you write declares
+`#[authorize(Action, Entity)]` or `#[public]`, or does not compile.
+
+### Acting on one row by id
+
+A hand-written operation on a row the caller names, `publish` or `archive`,
+declares its posture and the row it loads in one attribute:
+
+```rust title="crates/features/src/posts/http/controller.rs (from the demo, abridged)"
+    #[post("/{id}/publish")]
+    #[authorize(Update, bind = PostsService)]
+    #[use_guards(PostAuthorGuard)]
+    // …
+    async fn publish(&self, post: Authorized<Update, PostEntity>) -> Result<Json<Post>, PostError> {
+        Ok(Json(self.svc.publish(post.into_inner()).await?))
+    }
+```
+
+On GraphQL the attribute synthesises the `id: ID!` argument, which `id_arg = …`
+renames:
+
+```rust title="crates/features/src/posts/graphql/resolver.rs (from the demo, abridged)"
+    #[mutation]
+    #[authorize(Update, bind = PostsService)]
+    #[use_guards(PostAuthorGuard)]
+    async fn publish_post(&self, post: Authorized<Update, PostEntity>) -> Result<Post, PostError> {
+        self.svc.publish(post.into_inner()).await
+    }
+```
+
+`#[authorize(Update, bind = PostsService)]` gates the class, parses the id,
+checks the row in SQL by the condition a list joins, and loads it.
+`Authorized<Update, PostEntity>` is the row, and proof of it: only the binding
+builds one, and one built for `Read` does not compile in its place. Written
+without `bind`, it does not compile either.
+
+| `CrudService::access` answers | The row | HTTP |
+|---|---|---|
+| `Access::Found(m)` | exists, and the action is allowed | proceeds |
+| `Access::Missing` | does not exist | `404` |
+| `Access::Denied` | exists, and a rule denies the action | `403` |
+
+<Aside type="caution">
+**A `403` confirms the row exists.** It spares a legitimate caller hunting for a
+typo; where an id's existence is itself sensitive, fold it into a `404` ([denied
+or missing](/security/authorization/by-id-binding/)).
+</Aside>
+
+`PostAuthorGuard` refuses a token naming no user. The service takes no parameter
+saying who publishes: its audit row goes through `Creatable`, whose grant pins
+the actor, and `PostError` answers its own `409` through `ToProblem`.
+
+An id that is no UUID v7 is a `400` before any query. A host whose module does
+not import the service's own fails the boot. On HTTP the route's whole path
+names the id alone; on GraphQL, an `id` parameter of your own is `E0415`,
+reported against the impl block's attribute: drop the parameter.
+
+## Paginating
+
+Every generated list is a **keyset** page, a cursor over the primary key, read
+in constant time off its index and stable under concurrent inserts:
+
+```rust title="crates/features/src/posts/http/controller.rs"
+#[crud(service = PostsService)]
+impl PostsController {}
+```
+
+`paginate = none` answers the whole collection the caller may read, up to
+`LIST_CAP`, 1,000 rows, with a `warn` when it truncates: keep it for small,
+finite collections.
+
+### Following the next link
+
+The body is a plain array, and the next page an RFC 8288 `Link`:
+
+```console
+$ curl -si '/posts?first=20'
+HTTP/1.1 200 OK
+link: </posts?first=20&after=0193f1b2-...>; rel="next"
+
+[ { "id": "...", "title": "..." }, ... ]
+
+$ curl -si '/posts?first=20&after=0193f1b2-...'
+```
+
+Following it is the whole protocol: it keeps the page size, carries the cursor,
+and the last page has none. `first` defaults to 20 and is clamped to `1..=100`.
+A cursor no page issued is refused, never read as the first page, so a sync loop
+never restarts in silence:
+
+```console
+$ curl -si '/posts?first=20&after=0193f1b2'
+HTTP/1.1 400 Bad Request
+content-type: application/problem+json
+
+{"type":"about:blank","title":"Bad Request","status":400,"detail":"query parameter `after`: not a cursor this endpoint issued","code":"INVALID_ARGUMENT"}
+```
+
+The refusal names the parameter, never the value it was sent. The link is in the
+OpenAPI document and, under CORS, exposed to a browser on another origin without
+being listed.
+
+### Paging a GraphQL list
+
+The generated query takes the same two arguments and answers a plain list:
+
+```graphql title="the query a client sends"
+query {
+  posts(first: 20) {
+    id
+    title
+  }
+}
+# next page: posts(first: 20, after: "<last id of the previous page>")
+```
+
+The cursor is the previous page's last `id`, as its text, and an empty page is
+the end. An `after` no page issued is a field error naming the argument, under
+`INVALID_ARGUMENT`.
+
+### Paginating a custom query
+
+`CrudService::page(first, after)` answers a
+[`Page`](https://docs.rs/nest-rs-seaorm/latest/nest_rs_seaorm/struct.Page.html):
+
+```rust title="nest_rs::seaorm::Page"
+#[non_exhaustive]
+pub struct Page<M> {
+    pub items: Vec<M>,
+    pub next_cursor: Option<PageCursor>,
+    pub has_more: bool,
+}
+```
+
+The query fetches one row past the page, whose presence sets `has_more` and
+`next_cursor`, the last visible row's key. `PageCursor` writes that key's text
+and reads any spelling of a UUID back. A later minor may add a field, so read a
+page field by field and build one through
+`Page::new(items, next_cursor, has_more)`.
+
+A list the generated one does not cover passes its filter to `Repo::page`:
+
+```rust title="crates/features/src/posts/service.rs"
+impl PostsService {
+    pub async fn page_by_author(
+        &self,
+        author_id: Uuid,
+        first: u64,
+        after: Option<PageCursor>,
+    ) -> Result<Page<entity::Model>, ServiceError> {
+        let by_author = Condition::all().add(entity::Column::AuthorId.eq(author_id));
+        Ok(Repo::<Posts>::page(first, after, by_author).await?)
+    }
+}
+```
+
+The condition is ANDed onto the ability's, and the clamp and the over-fetch stay
+the framework's. A request with no ability reads no row. The route reads
+`PageParams` and answers `Paginated`, which writes and documents the `Link`:
+
+```rust title="crates/features/src/posts/http/controller.rs"
+#[get("/by-author/{author_id}")]
+#[authorize(Read, PostEntity)]
+async fn by_author(
+    &self,
+    author_id: Path<Uuid>,
+    params: Query<PageParams>,
+) -> Result<Paginated<Json<Vec<Post>>>> {
+    let after = params.cursor().map_err(|refused| pipe_error(&refused))?;
+    let page = self.svc.page_by_author(author_id.0, params.limit(), after).await?;
+    let posts: Vec<Post> = page.items.iter().map(Post::from).collect();
+    Ok(Paginated::new(Json(posts), params.limit(), page.next_cursor))
+}
+```
+
+`params.cursor()` parses `after`, an empty one being the first page, and its
+refusal is the `400` every list answers.
+
+## Relations
+
+A `belongs_to` or a `has_many` field marked `#[expose]` becomes a GraphQL field
+a dataloader resolves:
+
+```rust title="crates/features/src/users/entity.rs"
+#[sea_orm(belongs_to, from = "org_id", to = "id")]
+#[expose]
+pub org: HasOne<crate::orgs::Entity>,
+
+#[sea_orm(has_many)]
+#[expose]
+pub posts: HasMany<crate::posts::Entity>,
+```
+
+It needs `graphql` **and** `service` on the header. A `has_many` is paged by
+`first` and `after`, one page **per parent**, and every batch runs under the
+caller's ability. Leave one relation unexposed to opt it out ([GraphQL
+relations](/graphql/#exposing-a-relation)).
+
+`#[expose]` surfaces real columns and relations alone. A value computed at query
+time, a derived total or a filtered subset, is a [field
+resolver](/graphql/#adding-a-computed-field) of yours. SeaORM's `#[sea_orm(ignore)]`
+field and its `DerivePartialModel` expression reach the wire through one too,
+costed with `#[graphql(complexity = …)]`.
+
+### Loading a relation in one query
+
+A resolver looping over parents runs one query each; a dataloader collapses the
+`N` to `1`:
+
+```text
+POST /graphql { orgs { name users { name } } }
+  └─ select * from org                                       # 1
+  └─ select * from "user" where org_id = ?   (per org)       # N   ← naïve
+  └─ select * from "user" where org_id in ($1, … $n)         # 1   ← dataloader
+```
+
+The relation is a field naming its two columns, with no `enum Relation` to
+write:
+
+```rust title="crates/features/src/posts/entities/post.rs (from the demo, abridged)"
+#[expose(
+    name = "Post",
+    service = super::super::service::PostsService,
+    graphql,
+    // …
+)]
+#[sea_orm::model]
+#[derive(Clone, Debug, DeriveEntityModel)]
+#[sea_orm(table_name = "post")]
+pub struct Model {
+    #[sea_orm(primary_key, auto_increment = false)]
+    #[expose]
+    pub id: Uuid,
+    #[expose]
+    pub org_id: Uuid,
+    // …
+    #[expose(input(create, update), validate(length(min = 1)))]
+    pub title: String,
+    // …
+    #[sea_orm(belongs_to, from = "org_id", to = "id")]
+    #[expose]
+    pub org: HasOne<crate::orgs::Entity>,
+    // …
+}
+```
+
+From it, `#[expose]` emits on the owning service:
+
+| Emitted | What it serves |
+|---|---|
+| `<Service>ById` | the loader by primary key, for every entity with `graphql` and `service` |
+| `<Service>By<FkCol>` | one per `belongs_to`, keyed on the parent's id **and the page window** |
+| `PkLoadable`, `RelatedTo<Parent, Via>` | how the inverse side reaches the loader without naming the other service |
+| a `#[ComplexObject]` resolver | the field itself, on the wire type |
+
+A relation of another shape, an extra filter, is left unexposed and takes a
+`#[field_resolver]` of yours.
+
+### Writing a custom loader
+
+A key that is no relation, `by_name` or `by_tag`, takes a
+[`#[dataloader]`](https://docs.rs/nest-rs-graphql/latest/nest_rs_graphql/attr.dataloader.html)
+method on the entity's service:
+
+```rust title="crates/features/src/posts/service.rs"
+use std::collections::HashMap;
+use nest_rs::authz::Action;
+use nest_rs::graphql::dataloader;
+use nest_rs::seaorm::{Repo, ServiceError};
+
+#[dataloader]
+impl PostsService {
+    async fn by_name(
+        &self,
+        names: &[String],
+    ) -> Result<HashMap<String, Vec<Post>>, ServiceError> {
+        if names.is_empty() {
+            return Ok(HashMap::new());
+        }
+        let rows = Repo::<Posts>::scoped(Action::Read)
+            .filter(entity::Column::Title.is_in(names.iter().cloned()))
+            .all()
+            .await?;
+        Ok(group_by_name(names, rows))
+    }
+}
+```
+
+Three properties make it correct:
+
+- **No keys, no query.** The empty frame returns the empty map.
+- **An `Err`, never an empty map.** A database error mapped to one is a silent
+  miss.
+- **`Repo::scoped`, so the ability filters.** A batch run for one caller never
+  returns another tenant's rows.
+
+The error is `pub`, since the loader emitted is and names it, and `Send`,
+`Clone` and `'static`, since each key of the batch gets a copy. Under a
+[resilience policy](/resilience/) it is `ResilienceError<E>`.
+
+A loader for an entity lives on that entity's service, never on its consumer's.
+A `NotificationsService` returning the post it announces injects
+`Arc<PostsService>`, and a field answering a `Post` reads `PostsServiceById`.
+
+### Reading a loader
+
+A `#[field_resolver]` takes the loader as a parameter and calls `.load_one(key)`
+per parent:
+
+```rust title="crates/features/src/authors/graphql/resolver.rs"
+#[field_resolver]
+async fn namesakes(
+    &self,
+    author: &Author,
+    posts: &DataLoader<PostsServiceByName>,
+) -> Result<Vec<Post>, ServiceError> {
+    Ok(posts.load_one(author.name.clone()).await?.unwrap_or_default())
+}
+```
+
+A root field takes it the same way, and it is no argument of the schema:
+
+```rust title="crates/features/src/posts/graphql/resolver.rs"
+#[query]
+#[authorize(Read, posts::Entity)]
+async fn posts_named(
+    &self,
+    name: String,
+    posts: &DataLoader<PostsServiceByName>,
+) -> Result<Vec<Post>, ServiceError> {
+    Ok(posts.load_one(name).await?.unwrap_or_default())
+}
+```
+
+A loader is seeded only for an owner the app reaches, so a served field whose
+loader's owner is not imported is refused as the schema builds, naming the line
+to add:
+
+```text frame="terminal"
+a served field reads a loader this app does not reach, so every query selecting it would fail: `Author.namesakes` (declared on `features::authors::Author`) reads a loader of `features::posts::PostsService`: import `PostsModule` into the module serving `Author`
+```
+
+A root field is named there by its role, `query posts_named`. The parameter
+takes only a loader `#[dataloader]` generated: a hand-written `Loader` there is
+a compile error.
+
+A batch belongs to the **request**: it runs on the pool, under the request's
+ability and trace, shared by every field that asks. It never reads the mutation
+that set it off, whose transaction is not its own: a row just written is not
+there yet. One that panics is said once, at `error` on `nest_rs::graphql`, and
+the fields waiting on it fail.
+
+A root field's own guards are the exception: where they attached the ability,
+its answer reads through loaders of its own, which no other field's keys join. A
+[visitor's read](/security/authorization/public-reads/) reads nothing through a
+loader, `Repo` denying every row with a `warn` on `nest_rs::orm`, so read those
+rows in the field's body. The grants decide the rows' columns as in any reply
+([response
+masking](/security/authorization/response-masking/#every-shape-holds-only-what-the-row-holds)).
+
+<Aside type="caution">
+Keep each loader as the framework builds it, caching no record. Never build
+async-graphql's `dataloader::LruCache`, which `nest_rs::graphql::async_graphql`
+reaches: it stores into `lru` 0.16, whose `LruCache::pop` frees a node it still
+links when a key's `Drop` panics
+([RUSTSEC-2026-0253](https://rustsec.org/advisories/RUSTSEC-2026-0253.html)). No
+async-graphql release fixes it yet, 8.0's release candidates included.
+</Aside>
+
+## When the database refuses
+
+A statement Postgres refuses reaches the client as a class it can branch on,
+never as the server's message, which quotes the row:
+
+| What the database met | HTTP | GraphQL code |
+|---|---|---|
+| a unique key already held | `409` | `CONFLICT` |
+| a row gone before the write | `404` | `NOT_FOUND` |
+| a create the caller's scope refuses, or a column [its `.fields` withholds](/security/authorization/field-grants/#what-a-write-may-set) | `403` | `FORBIDDEN` |
+| a statement cancelled at its bound (`57014`) | `503`, `Retry-After` | `UNAVAILABLE`, `retryAfterSeconds` |
+| anything else, a `CHECK` or a `NOT NULL` included | `500` | `INTERNAL` |
+
+A `500` is filed once, at `error` on `nest_rs::orm`, by its SQLSTATE and the
+constraint, table and column the server named; the cancelled statement's `503`
+at `warn`, its wait the statement bound. A create or an update a unique key
+refuses also names the input's fields that key holds:
+
+```json
+{
+  "type": "about:blank",
+  "title": "Conflict",
+  "status": 409,
+  "code": "CONFLICT",
+  "errors": { "email": [{ "code": "unique" }] }
+}
+```
+
+The keys of every `#[expose]` entity's table and partitions, partial indexes
+included, are read from Postgres's catalog once, at boot, so this costs the
+request nothing. A column the input does not carry, a tenant a grant pins, is
+not named, nor is one the index only `INCLUDE`s. A key over an expression
+(`lower(email)`), or one added since the boot, answers the bare `409`.
+
+A field reads as its edge spells it, `org_id` on HTTP and `orgId` under
+GraphQL's `extensions.errors`; an input you write by hand names its own through
+`CreateModel::field_for` and `UpdateModel::field_for`.
+
+A refused statement in a GraphQL mutation rolls back its root field alone,
+unless that field is Non-Null, whose `null` takes the whole operation with it
+([one unit per
+operation](/database/#graphql-one-unit-per-operation)).
+
+### Matching a RepoError
+
+Every `Repo`, `RepoSelect` and `CrudService` method answers a
+[`RepoError`](https://docs.rs/nest-rs-seaorm/latest/nest_rs_seaorm/enum.RepoError.html),
+which `?` turns into the `ServiceError` every edge answers. A service that knows
+better matches it first:
+
+```rust title="a service reading which key refused the row"
+match self.create_from_active(active).await {
+    Err(RepoError::UniqueViolation(key)) if key.constraint() == Some("users_email_key") => {
+        Err(ServiceError::conflict("that address is registered"))
+    }
+    created => Ok(User::from(&created?)),
+}
+```
+
+A row gone, a write the grants do not cover, a foreign key, a serialization
+failure and a cancelled statement are variants too. Through a bare `?`, a unique
+conflict is a `409` naming no field, on every edge, since the conversion never
+sees the input.
+
+A `CHECK` or a malformed value is `RepoError::Rejected`, which the framework
+cannot trace to an input: left alone it is a `500`, and a queue attempt failing
+on it is retried. Match it on its constraint the same way, and answer a `422`
+through `ServiceError::invalid("an amount is never negative")`.
+
+Whoever prints a `RepoError`, a log line, a `{:?}` or an `anyhow` report, reads
+`database error 23505 on constraint "users_email_key", table "users"`, never the
+value.
+
+### Retrying a serialization conflict
+
+A serialization failure or a deadlock aborts its transaction. A request cannot
+replay itself, its body read and its side effects done, so the unit reports the
+conflict and answers `500`. One variable tags it:
+
+```bash
+NESTRS_SEAORM__OBSERVE_SERIALIZATION_CONFLICTS=true
+```
+
+or the pinned config:
+
+```rust title="apps/api/src/module.rs"
+SeaOrmModule::for_root(SeaOrmConfig {
+    observe_serialization_conflicts: true,
+    ..Default::default()
+})
+```
+
+The conflict met at the commit is then a `warn` on `nest_rs::orm`, told apart
+from any other commit error. The flag never retries: that is the service's
+decision, at a boundary it knows is replayable:
+
+```rust title="crates/features/src/posts/service.rs"
+use std::sync::Arc;
+use std::time::Duration;
+use nest_rs::seaorm::retry::{
+    retry_on_conflict, DEFAULT_RETRY_ATTEMPTS, DEFAULT_INITIAL_BACKOFF,
+};
+use sea_orm::{DatabaseConnection, TransactionTrait};
+use nest_rs::seaorm::ServiceError;
+use uuid::Uuid;
+
+impl PostsService {
+    pub async fn publish(&self, id: Uuid) -> Result<post::Model, ServiceError> {
+        let db = self.db.clone();
+        retry_on_conflict(DEFAULT_RETRY_ATTEMPTS, DEFAULT_INITIAL_BACKOFF, || {
+            let db = db.clone();
+            async move {
+                let txn = db.begin().await?;
+                let published = read_update_insert(&txn, id).await?;
+                txn.commit().await?;
+                Ok::<_, sea_orm::DbErr>(published)
+            }
+        })
+        .await
+        .map_err(ServiceError::from)
+    }
+}
+```
+
+[`retry_on_conflict`](https://docs.rs/nest-rs-seaorm/latest/nest_rs_seaorm/retry/fn.retry_on_conflict.html)
+runs the closure again from scratch, on a transaction of its own over a
+connection the service injects. Three attempts wait 5 ms, then 10 ms, scaled by
+a jitter between 0.8 and 1.2 so that two transactions in conflict come back
+apart, each said at `warn`. No call makes more than 32 attempts
+(`MAX_RETRY_ATTEMPTS`), and no wait passes 30 s before jitter.
+
+| SQLSTATE | Backend | What it means |
+|---|---|---|
+| `40001` | Postgres, MySQL | serialization failure |
+| `40P01` | Postgres | deadlock detected |
+| `1213` | MySQL | deadlock found |
+| `1205` | SQL Server | deadlock victim |
+
+Anything else returns at once, read off the typed code and never off the
+message: a unique violation or a missing row fails the same way however often it
+runs. Validate before the retry, and emit an event after it returned `Ok`: its
+transaction commits out of the framework's sight, so nothing waits for it.
+
+A conflict met inside a handler, on the request's own transaction, reaches the
+service as `RepoError::SerializationFailure`. That transaction is already
+aborted, so the primitive cannot replay it: it needs one the closure opens.
+
+## The connection
+
+`SeaOrmModule` opens one pool on `<PREFIX>_SEAORM__URL`, which every unit of
+work in the binary runs on:
+
+```bash title=".env.development (from the demo)"
+NESTRS_SEAORM__URL=postgres://nestrs:nestrs@postgres:5432/nestrs
+```
+
+The boot proves the pool before anything is served. A server not listening yet,
+still starting or full is tried again within
+`<PREFIX>_SEAORM__CONNECT_TIMEOUT_SECS`, each attempt a `warn` on
+`nest_rs::orm`.
+
+The pool closes after every shutdown hook, each connection saying Postgres's
+goodbye. One on its way back is waited for half a second at most; one a cut
+request left running a statement falls with the process, and a `warn` counts it
+([the way down](/fundamentals/shutdown/#the-way-down)).
+
+### Verifying the server's certificate
+
+A URL naming no `sslmode` asks for `verify-full`, against the system's
+authorities. `sslrootcert` names a private one in their place, and
+`sslrootcert=system` the system's:
+
+```bash title=".env"
+NESTRS_SEAORM__URL=postgres://app:s3cret@postgres:5432/app?sslmode=verify-full&sslrootcert=/run/secrets/postgres-ca.pem
+```
+
+`sslmode=disable`, or libpq's `PGSSLMODE=disable` beside a URL naming no mode,
+is plaintext; a mode that encrypts without verifying fails the boot. `sslcert`
+and `sslkey` present a client certificate, and beside a URL naming none, libpq's
+`PGSSLROOTCERT`, `PGSSLCERT` and `PGSSLKEY` name the same files.
+
+The URL is read once, its password with it. The files are read each time the
+pool opens a connection, so a renewed certificate reaches every later one, and
+those already open keep theirs. sqlx keeps the public authorities it compiles in
+beside any of them.
+
+A server the authority does not vouch for fails the boot, the refusal naming
+where that authority is set.
+
+### Gating readiness on the pool
+
+Import `HealthModule` beside the data layer:
+
+```rust title="apps/api/src/module.rs"
+use nest_rs::core::module;
+use nest_rs::health::HealthModule;
+use nest_rs::seaorm::SeaOrmDatabaseModule;
+
+#[module(
+    imports = [
+        SeaOrmDatabaseModule,
+        HealthModule,
+    ],
+)]
+pub struct ApiModule;
+```
+
+`SeaOrmModule` attaches the pool's indicator, `seaorm`, a `ping` run on both
+probes, with nothing else to import and once however many modules open the pool.
+A second indicator claiming the name fails the boot. Each endpoint
+answers for the pool in its own way:
+
+| Endpoint | When it answers `503` |
+|---|---|
+| `GET /health/ready` | while a ping fails |
+| `GET /health/startup` | until the first ping succeeds |
+| `GET /health/live` | never for the database: a brief outage should not kill the pod |
+
+One key on both probes, since the route says which probe asked:
+
+```console
+$ curl -s http://localhost:3000/health/ready
+{"status":"up","info":{"seaorm":{"name":"seaorm","status":"up"}},"error":{},
+ "details":{"seaorm":{"name":"seaorm","status":"up"}}}
+```
+
+A failed ping answers `503` with the fixed reason `"check failed"`, never a DSN
+or a hostname, and its error goes to the log, `warn` on `nest_rs::health`
+([indicators](/health/indicators/)).
+
+## Testing
+
+### Proving a row is hidden from its caller
+
+A service test runs its body in a unit granted the ability under test, on a real
+Postgres:
+
+```rust title="crates/features/tests/e2e/orgs/service.rs (from the demo, abridged)"
+#[tokio::test]
+async fn access_hides_out_of_scope_orgs() {
+    let app = data_app().await;
+    let conn = connection(app.container());
+    let allowed = seed_org(&conn, "Allowed").await;
+    let blocked = seed_org(&conn, "Blocked").await;
+
+    let ability = Arc::new({
+        let mut b = AbilityBuilder::new();
+        b.can(Action::Read, Entity)
+            .when(move |p| p.eq(Column::Id, allowed));
+        b.build().expect("valid test ability")
+    });
+
+    let (found, denied) = app
+        .unit(ability, move || async move {
+            let service = OrgsService;
+            Ok::<_, nest_rs::seaorm::RepoError>((
+                service.access(Action::Read, allowed).await?,
+                service.access(Action::Read, blocked).await?,
+            ))
+        })
+        .await
+        .expect("both reads run");
+    assert!(matches!(found, Access::Found(_)));
+    assert!(matches!(denied, Access::Denied));
+}
+```
+
+`app.unit(ability, …)` is a request granted `ability`, so the service runs
+exactly as behind a controller, and `access` tells the denied row from a missing
+one. The suite's database is a throwaway ([end-to-end tests](/testing/e2e/)).
+
+### Walking a paginated list
+
+Follow the link until it stops, then compare what you saw with what you created:
+
+```rust title="apps/api/tests/e2e/users.rs (from the demo, abridged)"
+#[tokio::test]
+async fn crud_cursor_pagination_walks_the_collection_in_order() {
+    let app = boot().await;
+    let admin = sign(&app, ORG_ID, Role::Admin);
+
+    let mut created = Vec::new();
+    for i in 0..5 {
+        created.push(
+            create_org(&app, &admin, &format!("Page{i}"))
+                .await
+                .to_string(),
+        );
+    }
+
+    let mut seen: Vec<String> = Vec::new();
+    let mut next = Some("/orgs?first=2".to_owned());
+    while let Some(path) = next.take() {
+        let resp = app
+            .http()
+            .get(&path)
+            .header(header::AUTHORIZATION, &admin)
+            .send()
+            .await;
+        resp.assert_status_is_ok();
+        next = resp
+            .0
+            .headers()
+            .get(header::LINK)
+            // …
+        seen.extend(page);
+    }
+    // …
+    assert_eq!(
+        seen, created,
+        "keyset pages preserve ascending-id (chronological) order",
+    );
+}
+```
+
+Two rows a page over five prove the cursor neither skips nor repeats one. UUID
+v7 keys are time-ordered, so pages come back in creation order.
+
+## Configuration
+
+A bare import reads these, and `SeaOrmModule::for_root(SeaOrmConfig { .. })`
+pins a base they overlay. Bounds are on the [environment
+reference](/configuration/env-reference/#seaorm--prefix_seaorm__):
+
+| Variable | Default | What it sets |
+|---|---|---|
+| `<PREFIX>_SEAORM__URL` | none, required | the server, its credentials and its TLS, `postgres://` or `postgresql://`; `_FILE` reads it from a path |
+| `<PREFIX>_SEAORM__MAX_CONNECTIONS` | `10` | the most connections the pool holds |
+| `<PREFIX>_SEAORM__MIN_CONNECTIONS` | `0` | the idle connections it keeps |
+| `<PREFIX>_SEAORM__CONNECT_TIMEOUT_SECS` | `10` | the wait for a connection, and the boot's budget to open the pool |
+| `<PREFIX>_SEAORM__STATEMENT_TIMEOUT_SECS` | `15` | how long one statement runs before Postgres cancels it |
+| `<PREFIX>_SEAORM__SQLX_LOGGING` | `false` | whether every statement is logged |
+| `<PREFIX>_SEAORM__OBSERVE_SERIALIZATION_CONFLICTS` | `false` | whether a conflict at the commit is [tagged](#retrying-a-serialization-conflict) |
+
+## Limits
+
+- **Postgres alone**, and one database per binary.
+- **A keyset page has no total and no jump to a page.** An admin table needing
+  both writes its own, `Repo::scoped(Action::Read)` with `.offset()`, `.limit()`
+  and `.count()`, where `OFFSET n` scans `n` rows.
+- **No scoped bulk delete.** A purge selects through
+  `Repo::scoped(Action::Delete)`, deleted rows included, and deletes row by row.
+- **No `Repo` write brings a deleted row back.** `Repo::restore` is planned for
+  a minor.
+- **One `#[ComplexObject]` per wire type**, async-graphql's rule: an
+  auto-resolved relation takes it, so a `#[field_resolver]` of yours cannot sit
+  beside one on the same entity.
+
+## What fails if you get it wrong
+
+| What you did | What happens |
+|---|---|
+| Left `SeaOrmDatabaseModule` out under a `#[crud]` host, a bound subject or a GraphQL-exposed service | the boot refuses, naming the module |
+| Left `AuthzModule` out of an adapter whose controller binds `AuthzGuard` | the boot refuses, naming the guard ([what fails at boot](/fundamentals/request-lifecycle/#what-fails-at-boot)) |
+| Wrote the `graphql` flag in a build without the `graphql` feature | the build fails, naming the feature and the manifest line adding it |
+| Gave credentials, a database or TLS Postgres refuses | the boot fails at once, naming `<PREFIX>_SEAORM__URL` and the SQLSTATE |
+| Named a certificate file this process cannot read | the boot fails at once, naming where it is set |
+| Reached no server within the connect budget | the boot fails as unreachable, naming what the last attempt met |
+| Withheld, by a grant on `Read`, a column no `null` answers | the ability's build fails, naming the column: a unit test building each role's ability catches it |
+| Indexed a unique column in full on a `soft_delete` table | nothing at boot: a value every read calls free answers `409` ([index the live rows](#keeping-a-value-unique-among-live-rows)) |
+| Pushed a wire row its publisher built to a subscription | it answers no subscriber: carry the `Model`, and build the row [in the stream](/security/authorization/response-masking/#a-row-answers-the-caller-who-judged-it) |
+| Wrote `#[expose]` by habit on a column that should not travel | nothing: every caller reads it, so review each one |
+
+## Going further
+
+- [Database](/database/) — the unit of work these queries run in, and what it
+  commits.
+- [Migrate and seed the database](/database/migrations/) — the tables behind the
+  entities.
+- [Row-level filtering](/security/authorization/row-level-filtering/) — the
+  ability's condition `Repo` adds.
+- [GraphQL relations](/graphql/#exposing-a-relation) — the fields a client selects.

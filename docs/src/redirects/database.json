@@ -1,0 +1,21 @@
+{
+  "/database/binding-a-driver/": "/database/writing-a-driver/",
+  "/database/bound-mutations/": "/seaorm/",
+  "/database/conflicts/": "/seaorm/",
+  "/database/connection/": "/seaorm/",
+  "/database/crud/": "/seaorm/",
+  "/database/dataloaders/": "/seaorm/",
+  "/database/entities/": "/seaorm/",
+  "/database/entity-checklist/": "/seaorm/",
+  "/database/errors/": "/seaorm/",
+  "/database/health/": "/seaorm/",
+  "/database/inputs/": "/seaorm/",
+  "/database/job-transactions/": "/database/",
+  "/database/lifecycle/": "/seaorm/",
+  "/database/pagination/": "/seaorm/",
+  "/database/raw-sql/": "/seaorm/",
+  "/database/relations/": "/seaorm/",
+  "/database/repo-and-executor/": "/seaorm/",
+  "/database/seeding/": "/database/migrations/",
+  "/database/transactions/": "/database/"
+}

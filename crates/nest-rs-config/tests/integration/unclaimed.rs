@@ -3,14 +3,19 @@
 //!
 //! Each test owns its process (nextest) for the once-per-process ledger, and
 //! reads the events for its own variables only: the first read also checks the
-//! ambient environment.
+//! ambient environment. A key a crate retired is judged by the namespace its
+//! config declares: a named instance's read refuses it, and says it, under its
+//! own variables.
 
+use nest_rs_config::__private::{RetiredKey, RetiredKeys};
 use nest_rs_config::unclaimed::{
     MISSPELLED_CONFIG_NAMESPACE, SHADOWED_CONFIG_VARIABLE, UNREAD_CONFIG_VARIABLE,
 };
 use nest_rs_config::{
-    Config, ConfigModule, ConfigService, ConfigSetup, Environment, config, var_name,
+    Config, ConfigError, ConfigModule, ConfigService, ConfigSetup, Environment, Namespaced, config,
+    read, read_for, var_name,
 };
+use nest_rs_core::__private::RETIRED_VARIABLE;
 use nest_rs_core::{App, Container, EnvPrefix, module};
 use nest_rs_testing::{CapturedEvent, LogCapture};
 
@@ -56,11 +61,53 @@ struct VendorConfig {
 #[nest_rs_core::instance]
 struct Spare;
 
+// A key `unclaimed_vendor` retired, refused: every instance of its config judges it.
+nest_rs_core::inventory::submit! {
+    RetiredKeys::under("unclaimed_vendor", &[
+        RetiredKey::refused("POOL_SIZE", "MAX_CONNECTIONS", "a fixture's policy"),
+    ])
+}
+
 /// Another vendor's config, which no module opens per instance.
 #[config(namespace = "unclaimed_single")]
 #[derive(Clone, Default)]
 struct SingleConfig {
     max_connections: u64,
+}
+
+/// A config whose `Namespaced` is hand-written with capitals: the namespace a
+/// retired key moved to, and one that retired a key of its own.
+#[derive(Clone, Default)]
+struct Arrival;
+
+impl Namespaced for Arrival {
+    const NAMESPACE: &'static str = "Unclaimed_Arrival";
+}
+
+impl validator::Validate for Arrival {
+    fn validate(&self) -> Result<(), validator::ValidationErrors> {
+        Ok(())
+    }
+}
+
+impl Config for Arrival {
+    fn from_env(_env: &ConfigService, base: Self) -> nest_rs_config::Result<Self> {
+        Ok(base)
+    }
+}
+
+// A key `unclaimed_departure` held, moved to a namespace declared with capitals.
+nest_rs_core::inventory::submit! {
+    RetiredKeys::under("unclaimed_departure", &[
+        RetiredKey::moved("DRAIN", Arrival::NAMESPACE),
+    ])
+}
+
+// A key that namespace retired, written in lowercase.
+nest_rs_core::inventory::submit! {
+    RetiredKeys::under("unclaimed_arrival", &[
+        RetiredKey::refused("SEAL", "LABEL", "a fixture's policy"),
+    ])
 }
 
 /// The module owning [`KeysConfig`], whose `for_root` pins it.
@@ -105,7 +152,7 @@ fn reports(logs: &LogCapture, message: &str, variable: &str) -> Vec<CapturedEven
 }
 
 /// The one event `message` filed for `variable`.
-fn report(logs: &LogCapture, message: &str, variable: &str) -> CapturedEvent {
+pub(crate) fn report(logs: &LogCapture, message: &str, variable: &str) -> CapturedEvent {
     match reports(logs, message, variable).as_slice() {
         [event] => event.clone(),
         other => panic!(
@@ -117,7 +164,7 @@ fn report(logs: &LogCapture, message: &str, variable: &str) -> CapturedEvent {
 }
 
 /// Neither event, for `variable`.
-fn assert_silent(logs: &LogCapture, variable: &str) {
+pub(crate) fn assert_silent(logs: &LogCapture, variable: &str) {
     for message in [
         UNREAD_CONFIG_VARIABLE,
         MISSPELLED_CONFIG_NAMESPACE,
@@ -550,6 +597,36 @@ fn a_run_together_name_is_answered_with_the_name_that_is_read() {
     });
 }
 
+/// A suggestion names a variable the environment is read for: a name asked for
+/// by a reader over a custom source, or by a seed's check, is none until the
+/// config is read from the environment.
+#[test]
+#[expect(
+    clippy::result_large_err,
+    reason = "figment::Jail fixes the closure's error type"
+)]
+fn a_name_only_a_custom_source_or_a_seed_s_check_asked_for_answers_no_run_together_spelling() {
+    figment::Jail::expect_with(|jail| {
+        let port = var_name("unclaimed_keys", "PORT");
+        let typo = port.replace("__", "_");
+        jail.set_env(&typo, "8080");
+        let logs = LogCapture::install();
+
+        let env = ConfigService::with_vars("unclaimed_keys", [("PORT", "9090")]);
+        read(&env, KeysConfig::default()).expect("the config reads from its fixture");
+        KeysConfig::default()
+            .check()
+            .expect("the seed is in bounds");
+        MemberConfig::load().expect("another config loads from the environment");
+        assert_silent(&logs, &typo);
+
+        KeysConfig::load().expect("the config loads from the environment");
+        let event = report(&logs, MISSPELLED_CONFIG_NAMESPACE, &typo);
+        assert_eq!(event.field("suggestion"), Some(port));
+        Ok(())
+    });
+}
+
 /// A config loaded ahead of any subscriber — in `main`, before the one an `App`
 /// installs — leaves what it found to the first read something hears, instead
 /// of marking it reported to nobody.
@@ -652,7 +729,7 @@ fn a_reader_on_a_custom_source_reports_nothing() {
         jail.set_env(&typo, "8080");
         let logs = LogCapture::install();
 
-        nest_rs_config::read(
+        read(
             &ConfigService::with_vars("unclaimed_keys", [("PORT", "9090")]),
             KeysConfig::default(),
         )
@@ -819,6 +896,240 @@ fn a_variable_under_a_vendor_no_instance_opens_is_reported_though_a_marker_match
             "{:#?}",
             logs.events()
         );
+        Ok(())
+    });
+}
+
+/// Which instances an app opens is known once a module registers one: read by
+/// `main` before that, the vendor's config leaves a linked marker's variable to
+/// its instance, and still reports its own misspelled key.
+#[test]
+#[expect(
+    clippy::result_large_err,
+    reason = "figment::Jail fixes the closure's error type"
+)]
+fn a_named_instance_s_variable_is_left_by_a_read_made_before_its_module_registers() {
+    figment::Jail::expect_with(|jail| {
+        let spare = var_name("unclaimed_vendor__spare", "MAX_CONNECTIONS");
+        let typo = var_name("unclaimed_vendor", "MAX_CONECTIONS");
+        jail.set_env(&spare, "3");
+        jail.set_env(&typo, "9");
+        let logs = LogCapture::install();
+
+        let env = ConfigService::for_namespace("unclaimed_vendor").over_pinned();
+        read(&env, VendorConfig::default()).expect("the vendor's config reads");
+        assert_silent(&logs, &spare);
+        report(&logs, UNREAD_CONFIG_VARIABLE, &typo);
+
+        register_spare();
+        let env = ConfigService::for_namespace("unclaimed_vendor__spare");
+        let held = read_for::<Spare, _>(&env, VendorConfig::default()).expect("the instance reads");
+        assert_eq!(held.max_connections, 3);
+        assert_silent(&logs, &spare);
+        // Judged again now a module registered, and said already.
+        report(&logs, UNREAD_CONFIG_VARIABLE, &typo);
+        Ok(())
+    });
+}
+
+/// What a read before any registration left to an instance is judged again once
+/// a module registered: no module opened it, so nothing reads it.
+#[test]
+#[expect(
+    clippy::result_large_err,
+    reason = "figment::Jail fixes the closure's error type"
+)]
+fn a_variable_left_for_an_instance_no_module_registers_is_reported_once_one_has() {
+    figment::Jail::expect_with(|jail| {
+        let stray = var_name("unclaimed_single", "SPARE__MAX_CONNECTIONS");
+        jail.set_env(&stray, "3");
+        let logs = LogCapture::install();
+
+        SingleConfig::load().expect("the config loads before the boot");
+        assert_silent(&logs, &stray);
+
+        register_spare();
+        KeysConfig::load().expect("the config loads");
+        let event = report(&logs, UNREAD_CONFIG_VARIABLE, &stray);
+        assert_eq!(
+            event.field("namespace").as_deref(),
+            Some("unclaimed_single")
+        );
+        Ok(())
+    });
+}
+
+/// A named instance's reader is judged by the keys its config retired, under the
+/// instance's own variables, whichever spelling holds one.
+#[test]
+fn a_retired_key_is_refused_under_a_named_instance_s_namespace() {
+    for spelling in ["POOL_SIZE", "POOL_SIZE_FILE"] {
+        let refused = read_for::<Spare, _>(
+            &ConfigService::with_vars("unclaimed_vendor__spare", [(spelling, "kept")]),
+            VendorConfig::default(),
+        )
+        .map(drop)
+        .expect_err("a retired key is refused");
+        let rendered = refused.to_string();
+        let ConfigError::Retired { var, read_as, .. } = refused else {
+            panic!("expected a retired-key refusal, got {rendered}");
+        };
+        assert_eq!(var, var_name("unclaimed_vendor__spare", spelling));
+        assert_eq!(
+            read_as,
+            var_name("unclaimed_vendor__spare", "MAX_CONNECTIONS")
+        );
+        assert!(!rendered.contains("kept"), "no value is said: {rendered}");
+    }
+
+    let held = read_for::<Spare, _>(
+        &ConfigService::with_vars("unclaimed_vendor__spare", [("MAX_CONNECTIONS", "3")]),
+        VendorConfig::default(),
+    )
+    .expect("the key read now is read");
+    assert_eq!(held.max_connections, 3);
+}
+
+/// Over the environment too, with or without a pin under it: the refusal says
+/// the variable, so no line of the report says it again.
+#[test]
+#[expect(
+    clippy::result_large_err,
+    reason = "figment::Jail fixes the closure's error type"
+)]
+fn a_retired_key_the_process_sets_under_a_named_instance_is_refused_and_is_no_line() {
+    figment::Jail::expect_with(|jail| {
+        let variable = var_name("unclaimed_vendor__spare", "POOL_SIZE");
+        jail.set_env(&variable, "9");
+        let logs = LogCapture::install();
+
+        let env = || ConfigService::for_namespace("unclaimed_vendor__spare");
+        for env in [env(), env().over_pinned()] {
+            let refused = read_for::<Spare, _>(&env, VendorConfig::default()).map(drop);
+            assert!(
+                matches!(&refused, Err(ConfigError::Retired { var, .. }) if *var == variable),
+                "{refused:?}",
+            );
+        }
+        assert!(reports(&logs, RETIRED_VARIABLE, &variable).is_empty());
+        assert_silent(&logs, &variable);
+        Ok(())
+    });
+}
+
+/// Under a pin the cascade reaches nothing, the pin holding the policy: what a
+/// file sets is said retired under the instance's variable, never refused.
+#[test]
+#[expect(
+    clippy::result_large_err,
+    reason = "figment::Jail fixes the closure's error type"
+)]
+fn a_refused_key_the_cascade_sets_under_a_pinned_instance_is_said_retired() {
+    figment::Jail::expect_with(|jail| {
+        let variable = var_name("unclaimed_vendor__spare", "POOL_SIZE");
+        jail.create_file(".env", &format!("{variable}=9\n"))?;
+        let logs = LogCapture::install();
+
+        let env = ConfigService::for_namespace("unclaimed_vendor__spare").over_pinned();
+        read_for::<Spare, _>(&env, VendorConfig::default())
+            .map(drop)
+            .expect("the pin holds the policy, and the file reaches nothing");
+
+        let line = report(&logs, RETIRED_VARIABLE, &variable);
+        assert_eq!(line.level, "warn");
+        assert_eq!(
+            line.field("namespace").as_deref(),
+            Some("unclaimed_vendor__spare")
+        );
+        assert_eq!(
+            line.field("read_as"),
+            Some(var_name("unclaimed_vendor__spare", "MAX_CONNECTIONS"))
+        );
+        assert_silent(&logs, &variable);
+        Ok(())
+    });
+}
+
+/// A key moved to a namespace is said by the read of that namespace, which a
+/// reader holds in lowercase whatever case its declaration wrote.
+#[test]
+#[expect(
+    clippy::result_large_err,
+    reason = "figment::Jail fixes the closure's error type"
+)]
+fn a_key_moved_to_a_namespace_declared_with_capitals_is_said_retired() {
+    figment::Jail::expect_with(|jail| {
+        let variable = var_name("unclaimed_departure", "DRAIN");
+        jail.set_env(&variable, "9");
+        let logs = LogCapture::install();
+
+        Arrival::load().expect("its own load reads it");
+
+        let line = report(&logs, RETIRED_VARIABLE, &variable);
+        assert_eq!(line.level, "warn");
+        assert_eq!(
+            line.field("namespace").as_deref(),
+            Some("unclaimed_arrival")
+        );
+        assert_eq!(
+            line.field("read_as"),
+            Some(var_name(Arrival::NAMESPACE, "DRAIN"))
+        );
+        assert_silent(&logs, &variable);
+        Ok(())
+    });
+}
+
+/// The namespace a config declares is matched to the one its key was retired
+/// from case aside: the key the process sets is refused, not dropped with the
+/// policy it wrote.
+#[test]
+#[expect(
+    clippy::result_large_err,
+    reason = "figment::Jail fixes the closure's error type"
+)]
+fn a_key_retired_from_a_namespace_declared_with_capitals_is_refused() {
+    figment::Jail::expect_with(|jail| {
+        let variable = var_name("unclaimed_arrival", "SEAL");
+        jail.set_env(&variable, "9");
+
+        let refused = Arrival::load().map(drop);
+        assert!(
+            matches!(&refused, Err(ConfigError::Retired { var, .. }) if *var == variable),
+            "{refused:?}",
+        );
+        Ok(())
+    });
+}
+
+/// The report matches them case aside too: under a pin, where the cascade's key
+/// is not refused, it is said retired.
+#[test]
+#[expect(
+    clippy::result_large_err,
+    reason = "figment::Jail fixes the closure's error type"
+)]
+fn a_key_retired_from_a_namespace_declared_with_capitals_is_said_under_a_pin() {
+    figment::Jail::expect_with(|jail| {
+        let variable = var_name("unclaimed_arrival", "SEAL");
+        jail.create_file(".env", &format!("{variable}=9\n"))?;
+        let logs = LogCapture::install();
+
+        let env = ConfigService::for_namespace(Arrival::NAMESPACE).over_pinned();
+        read(&env, Arrival)
+            .map(drop)
+            .expect("the pin holds the policy, and the file reaches nothing");
+
+        let line = report(&logs, RETIRED_VARIABLE, &variable);
+        assert_eq!(
+            line.field("namespace").as_deref(),
+            Some("unclaimed_arrival")
+        );
+        assert_eq!(
+            line.field("read_as"),
+            Some(var_name(Arrival::NAMESPACE, "LABEL"))
+        );
+        assert_silent(&logs, &variable);
         Ok(())
     });
 }

@@ -193,7 +193,7 @@ of your own holds this one as its `#[source]` and hands its `to_problem()` on.
 A queue job refused by an open breaker or a reached rate limit waits at least the
 refusal's `Retry-After`, up to an hour ([how a job honours
 it](/queue/#retries-and-failure)). `ResilienceError<E>` is `Clone` where `E` is, so
-a [`#[dataloader]`](/database/dataloaders/#writing-a-custom-loader) method takes
+a [`#[dataloader]`](/seaorm/#writing-a-custom-loader) method takes
 the decorator too.
 
 ## What counts as a failure

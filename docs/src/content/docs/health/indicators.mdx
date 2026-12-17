@@ -170,7 +170,7 @@ test that overrides `Storage` opens no store, and probes none.
   bills the orchestrator's probes too. A `memory:///` store has nothing to reach
   and reads up.
 
-See [Database health](/database/health/) for the pool end to end.
+See [Gating readiness on the pool](/seaorm/#gating-readiness-on-the-pool) for the pool end to end.
 
 ## A check under a policy
 
@@ -257,7 +257,7 @@ the type of the module that attached the entry.
 
 - [Discovery](/health/discovery/) — what `#[indicators]` registers, and how
   module-gating decides which indicators fire.
-- [Database / Health](/database/health/) — the pool's indicator end
+- [Gating readiness on the pool](/seaorm/#gating-readiness-on-the-pool) — the pool's indicator end
   to end.
 - [Providers](/fundamentals/providers/) — `#[injectable]`, the access
   graph, and what makes a provider reachable.

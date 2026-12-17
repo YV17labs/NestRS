@@ -11,4 +11,4 @@ cargo add nest-rs --features seaorm,health   # the pool's readiness indicator
 
 Reached through the [`nest-rs`](https://crates.io/crates/nest-rs) umbrella: one dependency, one feature per capability. Adding this crate directly is supported but not the documented path — a decorator's expansion roots itself at `nest_rs::…`.
 
-[Documentation](https://nestrs.dev/7.x/database/) · [GitHub](https://github.com/YV17labs/NestRS)
+[Documentation](https://nestrs.dev/7.x/seaorm/) · [GitHub](https://github.com/YV17labs/NestRS)

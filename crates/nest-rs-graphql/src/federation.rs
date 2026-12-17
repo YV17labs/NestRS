@@ -1,5 +1,6 @@
 //! What runs the two federation root fields — each its own site on the
-//! pipeline — and the ceiling on how many references one call may carry.
+//! pipeline — and the ceiling on how many references one operation may
+//! carry.
 //!
 //! `_service` and `_entities` are resolved by async-graphql's own `QueryRoot`,
 //! *above* [`DiscoveredQuery`](crate::resolver::DiscoveredQuery), so no

@@ -44,7 +44,7 @@ and a subgraph's `_service` and `_entities` being `query`; the federation fields
 none after a root field whose `null` reached `data`, and none at all when it
 selects one key twice with different arguments, so those file no line; one
 selecting a root field twice alike resolves it once, one line
-([GraphQL: one unit per operation](/database/transactions/#graphql-one-unit-per-operation)).
+([GraphQL: one unit per operation](/database/#graphql-one-unit-per-operation)).
 The operation's name is the document's, which
 the client writes, so it rides the operation's span as `graphql.operation.name`
 and never the line; the root fields' lines say what ran, by the names your

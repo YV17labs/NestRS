@@ -115,12 +115,14 @@ as the conventions name a pool that has none of its own,
 | `db.client.connection.count` | connections open, by `db.client.connection.state`: `idle`, `used` |
 | `db.client.connection.max` | the most the pool opens, its `max_connections` |
 | `db.client.connection.idle.min` | the fewest it keeps open, its `min_connections` |
-| `db.client.connection.timeouts` | callers that gave up waiting for a connection |
+| `db.client.connection.timeouts` | callers that waited the pool's whole acquire timeout for a connection |
 
-A saturated pool reads as `used` at `max` while `timeouts` climbs. sqlx counts
-no caller still waiting and times no acquire, so `pending_requests`,
-`wait_time`, `create_time`, `use_time` and `idle.max` are not exported; a
-unit's `BEGIN`, which waits for its connection, carries that wait in
+A saturated pool reads as `used` at `max` while `timeouts` climbs. A caller its
+own deadline cut short of that wait — a unit cut at its deadline, a schedule's
+overrun question whose slot came late — is not counted. sqlx counts no caller
+still waiting and times no acquire, so `pending_requests`, `wait_time`,
+`create_time`, `use_time` and `idle.max` are not exported; a unit's `BEGIN`,
+which waits for its connection, carries that wait in
 `db.client.operation.duration`. The names, the two attributes included, are in
 development in the conventions' 1.42 schema, the one the export declares. A
 Redis connection is one multiplexed socket, not a pool, and reports none.

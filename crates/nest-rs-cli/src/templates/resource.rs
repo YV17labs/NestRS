@@ -25,9 +25,9 @@ use sea_orm::entity::prelude::*;
 
 // `soft_delete` + `timestamps` match the three columns this table's migration
 // creates, and the `users/` exemplar. `soft_delete` makes DELETE stamp
-// `deleted_at` and hides a stamped row from every read; drop it for a resource
-// that should really erase rows. `timestamps` emits the `ActiveModelBehavior`,
-// so the resource must not also write an empty one.
+// `deleted_at` and hides a stamped row from `Repo`'s reads; drop it for a
+// resource that should really erase rows. `timestamps` emits the
+// `ActiveModelBehavior`, so the resource must not also write an empty one.
 #[expose(
     name = "{{entity}}",
     service = super::service::{{service}},

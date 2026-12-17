@@ -75,9 +75,9 @@ pub enum ConfigError {
     #[error("{var} is read by nothing since 7.0 — set {read_as}: {why}")]
     Retired {
         /// The retired variable as the deployment set it — `<KEY>` or
-        /// `<KEY>_FILE`.
+        /// `<KEY>_FILE`, under the namespace read, a named instance's its own.
         var: String,
-        /// The variable that reads what it set now.
+        /// The variable that reads what it set now, under that same namespace.
         read_as: String,
         /// What setting it alone would lose — never quoting its value.
         why: &'static str,
@@ -158,6 +158,24 @@ pub enum ConfigError {
         /// Every other declaration holding it, sorted: a `#[config]` type, or a
         /// marker reading the same name.
         claims: Vec<&'static str>,
+    },
+    /// A config read through a reader built for another namespace than the one it
+    /// is filled from: a defect in the code calling [`read`](crate::read) or
+    /// [`read_for`](crate::read_for).
+    #[error(
+        "`{config}` is filled from `{own}` and was given a reader of `{namespace}`: build the \
+         reader for `{own}`. `read` fills the default instance, whose namespace is the one its \
+         config declares, and `read_for::<Marker, _>` a named one, whose namespace holds the \
+         marker's name after the first segment."
+    )]
+    ForeignNamespace {
+        /// The config type being filled, by its module path and ident.
+        config: &'static str,
+        /// The namespace the reader was built for.
+        namespace: String,
+        /// The namespace that instance of the config is filled from: the one it
+        /// declares, or its named instance's of it.
+        own: String,
     },
     /// A `<KEY>_FILE` variable names a file that could not be read.
     ///

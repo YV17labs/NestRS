@@ -296,6 +296,57 @@ mod published_before_main {
     }
 }
 
+/// `load_cascade` called by hand writes nothing to stderr: what it skips goes to
+/// the subscriber its caller installed (`refusals_are_reported`). A child
+/// process, since a test cannot read its own stderr.
+mod loaded_by_the_caller {
+    use nest_rs_config::{Environment, load_cascade};
+
+    const CHILD_TEST: &str = "dotenv::loaded_by_the_caller::loading_child_process";
+
+    #[test]
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "what `load_cascade` wrote into `std::env` proves the child ran it"
+    )]
+    fn loading_child_process() {
+        if crate::is_child() {
+            load_cascade(std::path::Path::new("."), Environment::Development);
+            let probe = std::env::var("CASCADE_PROBE").unwrap_or_default();
+            println!("\nCASCADE_PROBE={probe}");
+        }
+    }
+
+    #[test]
+    #[expect(
+        clippy::result_large_err,
+        reason = "figment::Jail fixes the closure's error type"
+    )]
+    fn what_load_cascade_skips_is_never_written_to_stderr() {
+        figment::Jail::expect_with(|jail| {
+            jail.create_file(".env", "CASCADE_PROBE=1\nno-equals-here\n")?;
+            std::fs::write(".env.development", [b'A', b'=', 0xff, 0xfe, b'\n'])
+                .expect("write invalid UTF-8");
+
+            let child = crate::child(CHILD_TEST)
+                .current_dir(jail.directory())
+                .env_remove("CASCADE_PROBE")
+                .output()
+                .expect("the child runs");
+
+            let stdout = String::from_utf8_lossy(&child.stdout);
+            let stderr = String::from_utf8_lossy(&child.stderr);
+            assert!(child.status.success(), "{stdout}{stderr}");
+            assert!(
+                stdout.lines().any(|line| line == "CASCADE_PROBE=1"),
+                "{stdout}"
+            );
+            assert!(!stderr.contains(".env"), "{stderr}");
+            Ok(())
+        });
+    }
+}
+
 /// A process that declares no environment runs as production from its first
 /// line: the cascade it publishes is production's, never development's.
 mod an_undeclared_process {

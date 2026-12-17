@@ -1146,6 +1146,29 @@ async fn a_reference_list_over_the_ceiling_is_refused_naming_it() {
     );
 }
 
+/// The ceiling is an operation's: each one of an HTTP batch carries its own count.
+#[tokio::test]
+async fn each_operation_of_a_batch_may_carry_the_ceiling() {
+    let app = TestApp::for_module::<CappedModule>()
+        .await
+        .expect("a subgraph with a pinned ceiling boots");
+    let references: Vec<_> = (0..3).map(representation).collect();
+    let operation = serde_json::json!({
+        "query": REFERENCE,
+        "variables": { "reps": references },
+    });
+
+    let answers = post_graphql(&app, serde_json::json!([operation, operation])).await;
+
+    for at in 0..2 {
+        assert_eq!(
+            answers[at]["data"]["_entities"].as_array().map(Vec::len),
+            Some(3),
+            "each operation is at the ceiling, the request past it: {answers}",
+        );
+    }
+}
+
 /// `None` pinned in code is unlimited, as `0` is from the environment.
 #[tokio::test]
 async fn a_ceiling_of_none_is_unlimited() {

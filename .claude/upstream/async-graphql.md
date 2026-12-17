@@ -121,8 +121,8 @@
   builds.
 - **Effect** — a stream may borrow from its resolver, but the items it yields
   cannot: a `#[subscription]` yields owned items, a `String` cloned per item.
-- **Our side** — a documented limit: `docs/src/content/docs/graphql/subscriptions.mdx`
-  (*A stream's item borrows nothing of the method*), and
+- **Our side** — a documented limit: `docs/src/content/docs/graphql/index.mdx`
+  (*What fails if you get it wrong*), and
   `.claude/decisions/resilience-policy.md`, 2026-11-22, *Limits, named*.
 - **Canary** — `nest-rs-macro-hygiene`'s snapshot
   `graphql/subscription_item_borrowed_through_self`: its fixture compiles the

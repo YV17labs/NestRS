@@ -56,6 +56,9 @@ seam.
 - **A "Testing" group** of one page: testing joins Fundamentals.
 - **GraphQL, WebSockets and MCP under one label**: a reader opens one edge, and
   each is a group of its own.
+- **A page of its own for federation, for the subscription socket or for the query
+  limits**: each is read by the resolver's author, on the one feature `graphql`,
+  and a page is split by reader, never by size (STYLE § B).
 - **A committed counting script, or a build check on density**: words per block
   is a reading of a page, not a fact the code owes. STYLE is held by review
   (`AGENTS.md`, *How a rule is held*).

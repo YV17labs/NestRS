@@ -88,7 +88,11 @@ A signal during the boot stops it at its next await, naming the step it waited o
 `build()`, `init()` or `run()` returns `BootInterruptedError`, so `main` exits 1
 after the telemetry flush. Before any app begins its boot, the process exits at once
 with 130 for `SIGINT` or 143 for `SIGTERM`, after one `error` line, on stderr while no
-subscriber can take it.
+subscriber can take it:
+
+```text frame="terminal"
+nestrs: shutdown signal received before the app started: exiting at once signal="SIGTERM" exit_code=143 step="main"
+```
 
 ### Forcing the exit
 
@@ -98,9 +102,12 @@ A second signal exits at once, with the same 130 or 143, naming what it abandons
 ERROR nest_rs::app: shutdown signal received on the way down: exiting at once, abandoning what still runs signal="SIGINT" exit_code=130 step="shutdown hooks" phase="on_module_destroy" host="CacheService" method="flush" origin="api::cache"
 ```
 
-So does one received while a boot step blocks its thread, which no timer can drop, or
-after a failing transport began the way down. Nothing runs after that line but the console writing
-what it queues: no later hook, no telemetry flush.
+`step` is `boot`, `transports`, `shutdown hooks`, `resource closes` or `exit`, beside
+what it waited on. Nothing runs after that line but the console writing what it
+queues: no later hook, no telemetry flush.
+
+A boot step that blocks its thread cannot be dropped, so a second signal is the way
+out. Once a failing transport began the way down, one signal exits.
 
 ## Leaving the load balancer first
 

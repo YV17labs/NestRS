@@ -312,7 +312,7 @@ closes or a second signal exits it.
 
 ### Running hooks in a test
 
-A harness that has booted has run the init phases, and its `close()` runs the
+`TestApp` and `WsApp` run the init phases as they boot, and `close()` runs the
 shutdown ones:
 
 ```rust title="crates/features/tests/integration/blog/service.rs"
@@ -332,8 +332,9 @@ async fn the_shutdown_hooks_run_when_the_app_closes() {
 ```
 
 Read what the hooks wrote after `close()` to prove they ran, and in which order.
-`HeadlessApp` and `WsApp` have the same `close()`, which stops the transports they
-spawned first.
+A `HeadlessApp` boots without the init phases: [call its
+`init()`](/fundamentals/shutdown/#closing-an-app-in-a-test), or its `close()` runs no
+hook. Its `close()` and `WsApp`'s first stop the transports they spawned.
 
 ## Going further
 

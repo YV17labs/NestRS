@@ -268,9 +268,14 @@ or `Limited`, unsent: [Bulkhead and rate limit](/fundamentals/bulkhead-and-rate-
 ## Test it
 
 A test's root pins the policy to open on its first failure, or the test [opens the
-breaker by hand](/fundamentals/circuit-breaker/#test-it). A scripted HTTPS peer
-[stands in for the upstream](/fundamentals/resilience-middleware/#test-it), and the
-policy's [events and reads](/fundamentals/resilience-events/) say what it did.
+breaker by hand](/fundamentals/circuit-breaker/#test-it). The policy's
+[events and reads](/fundamentals/resilience-events/) say what it did.
+
+A scripted HTTPS peer
+[stands in for the upstream](/fundamentals/resilience-middleware/#test-it) of a
+method calling through a client the test hands it. `reqwest::get`, as `preview`
+calls it above, builds a client of its own, which no test can hand the peer's
+authority: its handshake with the peer fails.
 
 ## Configuration
 

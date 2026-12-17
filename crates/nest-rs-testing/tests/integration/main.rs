@@ -27,6 +27,7 @@ mod guard_markers;
 mod guards;
 mod harness_parity;
 mod http;
+mod https_peer;
 mod interceptors;
 mod layer_pool;
 mod lifecycle_hooks;

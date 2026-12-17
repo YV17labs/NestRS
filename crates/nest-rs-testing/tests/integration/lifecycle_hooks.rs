@@ -413,6 +413,50 @@ async fn a_failed_bootstrap_hook_runs_every_hosts_destroy_hook_in_reverse() {
     );
 }
 
+static UNSTARTED: Mutex<Vec<&'static str>> = Mutex::new(Vec::new());
+
+fn unstarted() -> std::sync::MutexGuard<'static, Vec<&'static str>> {
+    UNSTARTED.lock().expect("log mutex is not poisoned")
+}
+
+#[injectable]
+struct Registered;
+
+#[hooks]
+impl Registered {
+    #[on_module_init]
+    async fn register(&self) {
+        unstarted().push("registered");
+    }
+
+    #[on_application_shutdown]
+    async fn deregister(&self) {
+        unstarted().push("deregistered");
+    }
+}
+
+#[module(providers = [Registered])]
+struct RegisteredModule;
+
+#[tokio::test]
+async fn a_headless_app_runs_its_init_and_shutdown_hooks_only_where_the_test_calls_init() {
+    for (inits, ran) in [(false, &[][..]), (true, &["registered", "deregistered"])] {
+        let app = HeadlessApp::builder()
+            .module::<RegisteredModule>()
+            .build_headless()
+            .await
+            .expect("boots");
+        assert!(unstarted().is_empty(), "the build runs no hook");
+        if inits {
+            app.init().await.expect("the init phases run");
+        }
+
+        app.close().await;
+
+        assert_eq!(*unstarted(), ran, "init called: {inits}");
+    }
+}
+
 static HEADLESS: Mutex<Vec<&'static str>> = Mutex::new(Vec::new());
 
 fn headless(entry: &'static str) {

@@ -366,10 +366,26 @@ scheduler
     .expect("the scheduler stops cleanly");
 ```
 
-The four phases and the access-graph check still run. `spawn_transport` runs a
-transport as `App::run` does: once it returns, what the transport listens on
-accepts. `attached_transports()` names what the composition attaches and starts
-none of it.
+The four phases and the access-graph check still run. `spawn_transport`
+configures a transport and serves it: once it returns, what the transport
+listens on accepts. `attached_transports()` names what the composition attaches
+and starts none of it.
+
+`build_headless()` runs no init hook. Where a hook prepares what a job reads,
+call `init()` before spawning, as the binary runs its hooks before any transport
+listens:
+
+```rust title="apps/worker/tests/e2e/module.rs"
+let worker = HeadlessApp::builder()
+    .module::<WorkerModule>()
+    .ephemeral_database::<migrations::Migrator>()
+    .build_headless()
+    .await?;
+worker.init().await?;
+let queue = worker.spawn_transport(QueueWorker::new()).await?;
+```
+
+Skip it, and the jobs run on what no hook prepared.
 
 ### Serving the app on a real port
 
@@ -428,6 +444,10 @@ on `TestApp`, `HeadlessApp` and `WsApp` tears down as
 [`App::close`](/fundamentals/app-state/) does. A `HeadlessApp` first stops the
 transports it spawned, within the longest of their stop bounds and a short
 settle.
+
+The shutdown hooks run only where the init hooks ran. `build()` and `build_ws()`
+run those; a `HeadlessApp` runs them
+[when the test calls `init()`](#booting-an-app-with-no-http-edge).
 
 ## Driving the app
 

@@ -77,7 +77,7 @@ async fn a_plain_get_without_the_playground_is_405_naming_post() {
     }
 }
 
-/// What the configuration page teaches: one field pinned, the rest `Default`.
+/// What the GraphQL page teaches: one field pinned, the rest `Default`.
 #[module(
     imports = [GraphqlModule::for_root(GraphqlConfig {
         max_depth: Some(12),
@@ -122,8 +122,8 @@ async fn serves_both_surfaces<M: nest_rs_core::Module + 'static>() {
     );
 }
 
-/// async-graphql 7.2.1 has neither, and `configuration.mdx` says so: a client
-/// asking for an incremental answer reads a refusal, never a whole one.
+/// async-graphql 7.2.1 has neither, and the GraphQL page's Limits say so: a
+/// client asking for an incremental answer reads a refusal, never a whole one.
 #[tokio::test]
 async fn a_document_using_defer_or_stream_is_refused_as_an_unknown_directive() {
     let app = TestApp::for_module::<BareModule>().await.expect("boots");

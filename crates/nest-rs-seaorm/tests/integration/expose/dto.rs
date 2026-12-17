@@ -208,6 +208,31 @@ mod hearing {
     ];
 }
 
+/// Every naive date and time type a column holds.
+mod sitting {
+    use super::*;
+
+    #[expose(name = "Sitting")]
+    #[derive(Clone, Debug, PartialEq, DeriveEntityModel)]
+    #[sea_orm(table_name = "sittings")]
+    pub(super) struct Model {
+        #[sea_orm(primary_key, auto_increment = false)]
+        #[expose]
+        pub id: Uuid,
+        #[expose]
+        pub held_on: Date,
+        #[expose]
+        pub opens_at: Time,
+        #[expose]
+        pub adjourned_to: DateTime,
+    }
+
+    #[derive(Copy, Clone, Debug, EnumIter, DeriveRelation)]
+    pub(super) enum Relation {}
+
+    impl ActiveModelBehavior for ActiveModel {}
+}
+
 /// `f` run under an ability `build` grants.
 async fn under<T>(build: impl FnOnce(&mut AbilityBuilder), f: impl FnOnce() -> T) -> T {
     let mut ab = AbilityBuilder::new();
@@ -521,6 +546,21 @@ fn typed(fields: &serde_json::Value) -> std::collections::HashMap<&str, (&str, b
             (field["name"].as_str().expect("a field's name"), typed)
         })
         .collect()
+}
+
+/// A date or a time naming no zone is no `date-time`: a client generator maps each
+/// by the format its schema says.
+#[test]
+fn a_naive_column_says_its_own_format() {
+    let schema = nest_rs_seaorm::__private::schemars::schema_for!(sitting::Sitting);
+    let json = serde_json::to_value(&schema).expect("the schema serializes");
+    for (key, format) in [
+        ("held_on", "date"),
+        ("opens_at", "partial-time"),
+        ("adjourned_to", "partial-date-time"),
+    ] {
+        assert_eq!(json["properties"][key]["format"], format, "{key}: {json}");
+    }
 }
 
 /// An instant is one GraphQL scalar, `DateTime`, whether its column is an `Option`,

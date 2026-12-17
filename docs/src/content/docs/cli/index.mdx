@@ -139,7 +139,7 @@ inert — point `LLVM_COV` and `LLVM_PROFDATA` at your own binaries instead.
 **`clippy.toml`** names raw SQL (`Expr::cust` and every other call writing text
 unescaped) in `nestrs run lint`, where it is written: no type tells it from a
 condition, and `Repo` refuses a fragment that would read past the ability's filter only
-when the query runs ([Raw SQL in a filter](/database/raw-sql/)).
+when the query runs ([Writing raw SQL in a filter](/seaorm/#writing-raw-sql-in-a-filter)).
 `crates/migrations` holds an empty one of its own, which lets a migration write raw DDL.
 
 ### One starter, no template flag
@@ -179,7 +179,7 @@ it mints and verifies once it authenticates — `JwtService` does not start
 without them ([JWT](/security/authentication/jwt/)) — and the lines sit unread
 until then. An app's own files are read over the root's under the
 `development` and `test` profiles
-([an app's own files](/configuration/env-cascade/#an-apps-own-files)); a
+([an app's own files](/configuration/#an-apps-own-files)); a
 deployment sets all three on the process.
 
 Optional: **`--check`** runs `cargo check` after generation.

@@ -342,7 +342,7 @@ let app = TestApp::builder()
 
 The seed stands in for the config the module would load, whose factory never
 runs. It passes the ranges and the validation a read config passes, before any
-factory reads it ([Overriding in tests](/configuration/testing/)).
+factory reads it ([the other ways to test a config](/configuration/#testing)).
 
 ### Booting an app with no HTTP edge
 
@@ -977,7 +977,7 @@ pinned through `condition_for`, since `can` sees the model alone.
 <Aside type="caution">
 A missing grant is not a missing ability. A `Repo` running system work, such as a
 `#[scheduled]` job, holds no ability at all and reads every row by design
-([Repo and the ambient executor](/database/repo-and-executor/)).
+([Units of work](/database/#units-of-work)).
 </Aside>
 
 That the policy is wired in is the other half:
@@ -991,7 +991,7 @@ from:
 
 | Capability | Its tests | They start from |
 |---|---|---|
-| Configuration | [Overriding in tests](/configuration/testing/) | [Seeding a config](#seeding-a-config) |
+| Configuration | [Configuration](/configuration/#testing) | [Seeding a config](#seeding-a-config) |
 | Resilience | [Resilience](/fundamentals/resilience/) | [Booting an app with no HTTP edge](#booting-an-app-with-no-http-edge) |
 | HTTP | [HTTP](/http/) | [Sending a request](#sending-a-request) |
 | OpenAPI | [OpenAPI](/openapi/) | [Reading a JSON reply](#reading-a-json-reply) |
@@ -1046,7 +1046,7 @@ from:
 
 - [Test it end to end](/tutorial/testing/) — the suite of the tutorial's `blog`
   app, written step by step.
-- [Overriding in tests](/configuration/testing/) — hermetic configuration, in
+- [Configuration](/configuration/#testing) — hermetic configuration, in
   unit tests and in suites.
 - [CLI](/cli/) — `nestrs run test` and the recipes it drives.
 - [The Publish workspace](/publish/) — the apps the suites on this page ship

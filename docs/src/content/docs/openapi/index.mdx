@@ -75,7 +75,7 @@ port, same CORS, no second server. The bare import reads
   `Json<T>` payload types via [`schemars`](https://docs.rs/schemars). An entity
   declared with `#[expose]` already produces its JSON Schema — the same type
   feeds the handler, the GraphQL schema, and this document, so the three stay in
-  sync by construction. See [Database](/database/).
+  sync by construction. See [Declaring an entity](/seaorm/#declaring-an-entity).
 
 <Aside type="note">
   Because the document is composed from what the binary actually mounts, a worker

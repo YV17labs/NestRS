@@ -80,9 +80,9 @@ entry, a route registered by hand — and the [OpenAPI document](/openapi/) read
 the status, the `Location` and the body off the return type, alias included:
 no `#[http_code(201)]`, no `#[api(response = …)]`, no `&Request` taken for its
 path. The
-[`#[crud]` create](/database/crud/) answers the same type. A list that pages
+[`#[crud]` create](/seaorm/#generating-crud) answers the same type. A list that pages
 answers `Paginated<T>` alike, its `Link` to the next page
-([Pagination](/database/pagination/)).
+([Paginating](/seaorm/#paginating)).
 
 ## Shape a response declaratively
 

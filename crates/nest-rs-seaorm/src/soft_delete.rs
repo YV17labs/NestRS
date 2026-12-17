@@ -7,7 +7,8 @@ use sea_orm::{ColumnTrait, EntityTrait, IdenStatic, Iterable};
 
 /// An entity with a nullable `deleted_at` tombstone column, emitted by
 /// `#[expose(..., soft_delete)]`, which also registers the entity so that
-/// every [`Repo`](crate::Repo) read and update hides its tombstoned rows.
+/// [`Repo`](crate::Repo)'s reads and updates hide its tombstoned rows
+/// ([`scope_for`](crate::scope_for)).
 ///
 /// Sealed: only the decorator implements it, since an impl without the
 /// registration would leave `Repo` showing tombstones and `Deletable::delete`
@@ -63,9 +64,9 @@ pub trait SoftDeleteStamp {
 impl SoftDeleteStamp for Option<sea_orm::prelude::DateTimeWithTimeZone> {}
 
 /// `deleted_at IS NULL` for a [`SoftDeletable`] entity, table-qualified: the
-/// condition every [`Repo`](crate::Repo) read of it already carries, for a
-/// query built on [`Repo::with_tombstones`](crate::Repo::with_tombstones) or
-/// outside `Repo`.
+/// condition [`scope_for`](crate::scope_for) adds, for a query built without it:
+/// on [`Repo::with_tombstones`](crate::Repo::with_tombstones), under a delete's
+/// scope or outside `Repo`.
 pub fn live_condition<E: SoftDeletable>() -> Condition {
     Condition::all().add(E::deleted_at_column().is_null())
 }

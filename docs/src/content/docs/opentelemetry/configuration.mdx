@@ -175,7 +175,7 @@ let _otel = OpenTelemetry::init_with(OpenTelemetryConfig {
 naming the field.
 
 Every variable here is read from the process environment, which
-`#[nest_rs::main]` fills with the [`.env` cascade](/configuration/env-cascade/)
+`#[nest_rs::main]` fills with the [`.env` cascade](/configuration/#the-env-files)
 before `main` runs. Telemetry starts before any module, so a config pinned
 through `init_with` does not take its fields off the cascade as a module's
 `for_root` pin does: a `.env` file's value overrides it, as the deployment's

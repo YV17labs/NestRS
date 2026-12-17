@@ -45,7 +45,7 @@ A pin takes the whole `<PREFIX>_HTTP__*` namespace off the `.env` cascade —
 every field, the ones `..Default::default()` filled included. The real
 environment still overrides any field, but a key in a `.env` file no longer
 reaches this config, and the boot names each such key at `warn`
-([the dual-path rule](/configuration/pinning/#the-dual-path-rule)). So the `.env`
+([the dual-path rule](/configuration/#the-dual-path-rule)). So the `.env`
 examples on this page reach an app that pins nothing — the scaffold's —
 and a pinning app reads them from the real environment alone.
 
@@ -103,7 +103,7 @@ Real env always wins over the `.env` cascade, and a pinned struct over every
 See [Compression](/http/compression/) for what the flag negotiates and when to leave it off.
 
 **A long-lived connection's ceiling is set per edge.** An `#[sse]` stream, a
-[WebSocket](/websockets/) and a [GraphQL subscription](/graphql/subscriptions/)
+[WebSocket](/websockets/) and a [GraphQL subscription](/graphql/#bounding-a-socket)
 socket each authenticate once and keep those privileges until they end, and
 each edge runs its own loop, so each reads its own variable —
 `<PREFIX>_HTTP__SSE_MAX_CONNECTION_SECS`, `<PREFIX>_WS__MAX_CONNECTION_SECS`,
@@ -124,7 +124,7 @@ the boot — a half-configured TLS is a deployment mistake, not a silent
 fall back to plaintext. Setting both spellings of one half — `TLS_CERT` and
 `TLS_CERT_FILE` — in the same tier fails the boot too, naming both, since
 nothing says which was meant. Across tiers the process environment chooses,
-[as it does for every variable](/configuration/variables/#configservice-api).
+[as it does for every variable](/configuration/#giving-a-value-as-a-file).
 
 ```bash
 # Inline (suits k8s secrets, systemd EnvironmentFile, …)

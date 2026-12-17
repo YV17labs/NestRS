@@ -20,6 +20,7 @@ mod for_instance;
 mod module;
 mod namespace;
 mod service;
+mod source;
 mod unclaimed;
 
 /// The variable a child reads its role from.

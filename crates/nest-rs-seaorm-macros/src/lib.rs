@@ -21,10 +21,11 @@ mod relations;
 /// umbrella, `nest-rs`) for GraphQL types and auto-resolved relations. Add
 /// `soft_delete` and/or `timestamps` for lifecycle columns: `soft_delete`
 /// registers the entity, so a delete stamps `deleted_at` and every `Repo` read
-/// hides a stamped row (see `nest-rs-seaorm`'s `SoftDeletable`); `timestamps`
-/// emits the entity's `ActiveModelBehavior`, which stamps `created_at` on
-/// insert and, when the entity has one, `updated_at` on every save. Without
-/// `timestamps` the entity writes its own, empty when it needs no hook.
+/// but one scoped to a delete or a create hides a stamped row (see
+/// `nest-rs-seaorm`'s `scope_for`); `timestamps` emits the entity's
+/// `ActiveModelBehavior`, which stamps `created_at` on insert and, when the
+/// entity has one, `updated_at` on every save. Without `timestamps` the entity
+/// writes its own, empty when it needs no hook.
 ///
 /// **An insert through `Repo` fills the entity's column defaults** the row
 /// left unset: a `Uuid` primary key with a v7 UUID, and a column's

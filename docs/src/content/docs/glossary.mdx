@@ -92,14 +92,14 @@ deep on each.
 
 ## Data
 
-- **[Repo](/database/repo-and-executor/)** — the single audited DB
+- **[Repo](/seaorm/#querying-through-repo)** — the single audited DB
   gateway every service uses; runs every query against the ambient
   executor and folds the ambient ability's `condition_for` into reads
   and by-id writes.
-- **[CrudService](/database/crud/)** — the entity's API choke point
+- **[CrudService](/seaorm/#writing-the-service)** — the entity's API choke point
   (`list`/`page`/`access`/`create`/`update`/`delete`); controllers,
   resolvers, and gateways delegate, never touch `Repo` directly.
-- **[Executor](/database/repo-and-executor/)** — the data layer's trait
+- **[Executor](/database/#units-of-work)** — the data layer's trait
   for the handle a unit of work installs in the ambient context; SeaORM's is
   the pool on safe routes or a transaction on mutations. Every `Repo` call runs
   on it, and nothing hands it to a service.
@@ -117,7 +117,7 @@ deep on each.
 - **[`scope_for`](/security/authorization/row-level-filtering/)**
   — the explicit-condition counterpart to a bound subject; hands a hand-built
   query a SeaORM `Condition` derived from the ambient ability.
-- **[`#[expose]`](/database/entities/)** — the opt-in read-side
+- **[`#[expose]`](/seaorm/#declaring-an-entity)** — the opt-in read-side
   exposure attribute on an entity column or relation: a column crosses
   HTTP/GraphQL/WS only with `#[expose]`, silence = hidden — fail-secure
   on schema evolution. The struct-level form emits the wire DTO;
@@ -185,7 +185,7 @@ deep on each.
 - **[Controller (HTTP)](/http/controllers/)** — a struct marked with
   `#[controller(path = "...")]` that owns route methods declared in a
   `#[routes] impl` block.
-- **[Resolver (GraphQL)](/graphql/queries-mutations/)** — a struct
+- **[Resolver (GraphQL)](/graphql/#writing-operations)** — a struct
   marked with `#[resolver]` whose `#[operations]` impl block holds the
   `#[query]` / `#[mutation]` / `#[field_resolver]` methods that compose
   into the schema at boot; every

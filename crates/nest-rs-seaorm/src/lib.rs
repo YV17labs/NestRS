@@ -26,7 +26,8 @@
 //! Services query through [`Repo`]: every call runs on the ambient executor,
 //! every read is filtered by the caller's [`Ability`](nest_rs_authz::Ability),
 //! and an entity declared `#[expose(..., soft_delete)]` keeps its deleted rows
-//! out of every read but [`Repo::with_tombstones`].
+//! out of every read but [`Repo::with_tombstones`] and one scoped to a delete
+//! or a create ([`scope_for`]).
 //! [`nest_rs_database::atomic`] runs a block inside a savepoint of that
 //! executor's transaction, or a transaction of its own on the pool.
 //! An entity crosses the wire through [`macro@expose`], and a column's enum

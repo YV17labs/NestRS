@@ -60,23 +60,10 @@ wrong first.
 ## Sections
 
 **The menu is two deep and never three**: a group is a section, its items are
-that section's pages, and twelve groups at most (`STYLE.md` §H).
-
-```
-Start here       the landing, what's new, why, benchmarks, coming-from-nestjs/,
-                 getting started, publish/, semver, the upgrade guides
-Tutorial         tutorial/: a posts feature end to end
-Fundamentals     fundamentals/, architecture, configuration/, testing/
-HTTP             http/, openapi/
-GraphQL          graphql/
-WebSockets       websockets/
-MCP              mcp/
-Data             database/, redis/, storage/
-Security         security's overview, guides and threat model, authentication/, authorization/
-Background work  queue/, redis-queue/, schedule/, events/
-Operations       opentelemetry/, server-timing/, health/, rate-limiting/
-Reference        cli/, packages/, decorators, glossary, extending/
-```
+that section's pages, and twelve groups at most. Which folders and pages a
+group lists, in the menu's order, is `astro.config.mjs`'s `sidebar`; what each
+group gathers, and where the next page goes, is `STYLE.md` §H. Neither is
+restated here.
 
 A folder is `autogenerate`d from each page's frontmatter `sidebar.order`, so
 adding a page to one touches no config; a page anywhere else is named by slug

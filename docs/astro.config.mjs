@@ -334,6 +334,7 @@ export default defineConfig({
         {
           label: 'Data',
           items: [
+            { autogenerate: { directory: 'seaorm' } },
             { autogenerate: { directory: 'database' } },
             { autogenerate: { directory: 'redis' } },
             { autogenerate: { directory: 'storage' } },

@@ -35,16 +35,16 @@ beside an object and read back by `head`.
   wrote the first time, overwriting the columns its caller set, and answers
   `Upsertion::New` or `Upsertion::Updated`. Same bar as `insert_unscoped`; it
   needs PostgreSQL 18.
-  ([Transactions](https://nestrs.dev/main/database/transactions/#a-unique-key-someone-else-may-hold))
+  ([Inserting under a unique key](https://nestrs.dev/main/seaorm/#inserting-under-a-unique-key))
 - **`Repo::update_many(patch, condition)`** sets a patch on every row a
   condition matches under the `Update` scope and its `.fields`, in one
   `UPDATE`, and answers how many rows it touched.
-  ([Repo and executor](https://nestrs.dev/main/database/repo-and-executor/#repos-surface))
+  ([Querying through Repo](https://nestrs.dev/main/seaorm/#querying-through-repo))
 - **`RepoError::Rejected`** names a value the server refused — a data
   exception (SQLSTATE class `22`), a `NOT NULL` (`23502`) or a `CHECK`
   (`23514`) — which `RepoError::Other` carried, so a service matches it on its
   constraint and answers a `422` of its own; every edge still answers it `500`.
-  ([Database errors](https://nestrs.dev/main/database/errors/))
+  ([When the database refuses](https://nestrs.dev/main/seaorm/#when-the-database-refuses))
   **Breaking** for a `match` reading such a failure as `Other`: match
   `Rejected` (upgrading, step 15).
 
@@ -618,10 +618,11 @@ given up past that sum, its connection closed rather than pooled, costing that
 occurrence alone rather than the scheduler's fifty-second net. A statement
 Postgres refuses as a serialization failure (`40001`, a race lost under
 `REPEATABLE READ` or `SERIALIZABLE`) or a deadlock it broke (`40P01`) is asked
-again while the budget lasts, so a lost race is answered as lost, and at most
-four overrun questions are in flight per lock on the app's pool. It contests
-`RedisScheduleModule` as one lock binding, the port's remedy naming both, and
-the umbrella's `full` takes the feature.
+again while the budget lasts, so a lost race is answered as lost. At most four
+overrun questions are in flight per lock on the app's pool, and a statement the
+pool lends no connection within its connection budget says it was never sent. It
+contests `RedisScheduleModule` as one lock binding, the port's remedy naming
+both, and the umbrella's `full` takes the feature.
 ([Firing once across replicas](https://nestrs.dev/main/schedule/once/#postgres),
 [Writing an occurrence lock](https://nestrs.dev/main/schedule/writing-a-lock/))
 
@@ -689,6 +690,33 @@ chain to the store.
   binding shares, each topology and its TLS. Every earlier queue route
   redirects to the section that holds its text now, and `nestrs docs` follows
   the same redirects.
+- **The database's documentation is one page per capability.**
+  [SeaORM](https://nestrs.dev/main/seaorm/) holds what an app writes: entities,
+  their inputs, the service and `Repo`, generated CRUD, pagination, relations
+  and loaders, what a refused statement answers, and the connection.
+  [Database](https://nestrs.dev/main/database/) holds the unit of work every
+  edge runs in, [Migrate and seed the
+  database](https://nestrs.dev/main/database/migrations/) the recipe from a
+  migration to development data, and [Writing a database
+  driver](https://nestrs.dev/main/database/writing-a-driver/) the port's
+  contract and its binding. Every earlier database route redirects, and
+  `nestrs docs` follows the same redirects.
+- **Configuration's documentation is three pages, an example per idea.**
+  [Configuration](https://nestrs.dev/main/configuration/) holds a config from
+  its declaration to its tests: its variables' names, the `.env` files, pinning,
+  surfaces and the variables nothing reads. The
+  [Env-var reference](https://nestrs.dev/main/configuration/env-reference/)
+  lists every variable, the process's, the console's and OpenTelemetry's
+  included, and
+  [Writing a config source](https://nestrs.dev/main/configuration/writing-a-source/)
+  keeps the seam. Every earlier configuration route redirects, and
+  `nestrs docs` follows the same redirects; a scaffold's `.env.example` names
+  the pages that stay.
+- **The GraphQL documentation is one page, an example per idea.**
+  [GraphQL](https://nestrs.dev/main/graphql/) holds the edge from the first
+  resolver to its tests: operations, relations, errors, subscriptions, query
+  limits and federation are each a section. Every earlier GraphQL route redirects
+  to it, and `nestrs docs` follows the same redirects.
 - **An upload takes a `Put`.** `Storage::put_bytes(key, bytes, &put)`,
   `put_stream(key, &put, stream)` and `presign_put(key, &put, expires)` take
   one `Put`, where the first two took a content type and the third a
@@ -706,7 +734,7 @@ chain to the store.
   `Delete` scope. `before_save` sees the row as loaded, before the stamp, and a
   tombstone is left as it stands, with no `after_save`; `Deletable::delete`
   files `row soft-deleted` only when it stamped.
-  ([Lifecycle columns](https://nestrs.dev/main/database/lifecycle/#soft-delete-and-timestamps))
+  ([Soft-deleting rows](https://nestrs.dev/main/seaorm/#soft-deleting-rows))
   **Breaking:** `Repo::soft_delete(model, column)`, or one handed an active
   model, no longer compiles — pass the loaded `Model`; an entity not declared
   `soft_delete` has none. A `before_save` telling a delete by `deleted_at` reads
@@ -818,7 +846,7 @@ chain to the store.
   `&dyn Error` does not compile (`E0277`).
   An app that submitted its own `SafeLink` over `reqwest::Error` drops it, or
   claims an error type of its own holding reqwest's as its `#[source]`.
-  ([Binding a database driver](https://nestrs.dev/main/database/binding-a-driver/))
+  ([Writing a database driver](https://nestrs.dev/main/database/writing-a-driver/#when-the-backend-fails))
 - **An attribute on a GraphQL operation applies to the method you wrote**, as on
   a route's handler, no longer to the field `#[operations]` generates. The macro
   takes off a method only what it consumes — its role, its posture, its layers,
@@ -839,7 +867,7 @@ chain to the store.
   operation is refused: write `#[graphql(deprecation = "…")]`, which the schema
   and its introspection show. A `#[graphql(…)]` inside a `#[cfg_attr]`, which no
   macro read, is refused: write it plain, and put the condition on the method as a
-  `#[cfg]`. ([Queries and mutations](https://nestrs.dev/main/graphql/queries-mutations/))
+  `#[cfg]`. ([Keeping your own attributes on an operation](https://nestrs.dev/main/graphql/#keeping-your-own-attributes-on-an-operation))
 - **A `nest_rs::database::atomic` block dropped before its `SAVEPOINT` was
   answered leaves its unit as it was.** Cancelled (a timeout, a `select!`)
   while its unit waited for a connection, for its `BEGIN` or for the block's
@@ -918,6 +946,20 @@ chain to the store.
   included. Each crate's README and rustdoc link the site under the line the
   crate ships in, `nestrs --help` and `nestrs about` name the CLI reference
   there, and a scaffold's `.env.example` names its pages by `nestrs docs`.
+- **`nest_rs::config::read` fills a config's default instance, through a reader
+  of the namespace the config declares**, case aside. A reader of another one
+  answered whatever was set there and, misspelled or left from another load,
+  nothing: the config's defaults then stood for what was set, and no line said
+  so. It is refused where `read` is called, as `ConfigError::ForeignNamespace`,
+  naming the config and both namespaces. A named instance's config is read with
+  **`nest_rs::config::read_for::<Marker, _>`**, through a reader of that
+  instance's namespace, and answered as `Instanced<Marker, C>`, the type its
+  module holds, so it is seeded as it is.
+  ([Writing a config source](https://nestrs.dev/main/configuration/writing-a-source/#seeding-a-named-instance))
+  **Breaking** for a `main` or a test calling `read` through a reader of another
+  namespace, one whose variables it did read included: build the reader for the
+  config's own, or declare the instance and read it with `read_for` (upgrading,
+  step 18).
 
 ### Security
 
@@ -1027,6 +1069,19 @@ chain to the store.
   `with_detail("…")`, a decode of its own text
   `Problem::from(DecodeError::from(e))`, and a `ResponseError` whose `Display`
   was the client's implements `ToProblem`.
+- **A config read through a reader built in another case runs the retired-key
+  refusal.** `ConfigService::for_namespace("HTTP")` read `http`'s variables and
+  skipped the check on the keys 7.0 retired, so a `<PREFIX>_HTTP__HSTS` still set
+  was dropped with the policy it wrote. A reader now holds its namespace in
+  lowercase, and `ConfigService::namespace` answers it so.
+- **A named instance's read runs the retired-key refusal.** The keys 7.0 retired
+  were looked for under the namespace their config declares alone, so an app
+  reading `HttpConfig` for an instance `Internal` started with
+  `<PREFIX>_HTTP__INTERNAL__HSTS` set and the policy it wrote dropped. The read is
+  refused as `ConfigError::Retired`, naming the instance's variable and the one
+  that replaces it; under a config pinned in code, one only a `.env` file sets is
+  said retired at `warn`. No module of the framework opens a config with such a
+  key per instance.
 
 ### Fixed
 
@@ -1095,3 +1150,10 @@ chain to the store.
   where they opened `main`; the build refuses a link naming a ref of its own or a
   path its line's branch does not hold. No API is touched.
   ([The demo apps](https://nestrs.dev/main/publish/))
+- A named instance's variable is no longer reported as `config variable read by no
+  config` when `main` reads the vendor's config before the boot: until a module
+  registers a config, a variable a linked `#[instance]` marker could read is left to
+  it, and judged once one has.
+- A run-together name (`<PREFIX>_HTTP_PORT`) is no longer answered with a variable
+  only a reader over a custom source, a test's `with_vars` included, or the check of
+  a seeded config asked for: setting that variable changed nothing.

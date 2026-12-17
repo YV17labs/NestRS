@@ -67,10 +67,14 @@ points at the next step only, so one door is right there.
 
 - **T-CAPABILITY** (the main type): one page per capability, a capability being a feature a
   developer types after `--features`, and the page's slug that feature (`/queue/`,
-  `/redis-queue/`, `/redis/`), so the install line, the path and the page say one word. Opening
-  (one to three sentences ending on a colon) → first working snippet → what the framework did
-  unasked → `Install` → `Wire it in` → `Run it` → the task families → `Testing` →
-  `Configuration` → `Limits` → `What fails if you get it wrong` → `Going further`.
+  `/redis-queue/`, `/redis/`), so the path and the page say one word. The install line says it
+  too, except on the page of a port that ships no implementation of its own, which installs the
+  first-party driver whose feature implies the port's (`/queue/` installs `redis-queue`,
+  `/database/` `seaorm`): its snippets run on a binding, and the sentence under the line names
+  the port's feature as implied. Opening (one to three sentences ending on a colon) → first
+  working snippet → what the framework did unasked → `Install` → `Wire it in` → `Run it` → the
+  task families → `Testing` → `Configuration` → `Limits` → `What fails if you get it wrong` →
+  `Going further`.
 - **A second page exists only when another reader opens it for another reason**, never for
   size: **T-DRIVER** for whoever writes a driver of a port (the trait skeleton first, then
   `Install`, `The contract` with one H3 per call the port makes, `The binding`, `Testing` with
@@ -241,7 +245,8 @@ wrong, each filed by a reader following a page verbatim — check them on sight:
   not elided with `// …` is in it, in order.
 - **An install line that installs the wrong thing.** A pin is the workspace's `major.minor`; a
   `cargo add` line and the `[dependencies]` block beside it say the same thing; a capability's
-  page and its crate README install the umbrella with the feature.
+  crate README installs the umbrella with the feature, and its page with the one § B gives its
+  install line.
 - **A table claiming to be complete.** A `## Configuration` table lists every variable of its
   namespace, and names the profile when a field is a `Surface`.
 - **A figure.** A count the landing or `/why/` states is one the repo still holds.
@@ -296,7 +301,7 @@ The twelve groups, and what each gathers:
 | GraphQL | the GraphQL edge |
 | WebSockets | the WebSocket edge |
 | MCP | the MCP edge |
-| Data | the database, the Valkey connection, file storage |
+| Data | SeaORM, the database, the Valkey connection, file storage |
 | Security | the overview, its guides and threat model, authentication, authorization |
 | Background work | the queue, the queue on Valkey, the schedule, events |
 | Operations | OpenTelemetry, Server-Timing, health, rate limiting |

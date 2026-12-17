@@ -69,7 +69,7 @@ Under a unit of work (`SeaOrmDatabaseModule`) the timeout cuts the handler
 alone: its writes roll back, so the `503` is honest. A handler that answered in
 time answers its own status however long its commit takes, and `500` without
 `Retry-After` when the commit never answered, since its writes may have landed
-([Transactions](/database/transactions/#a-deadline-cuts-the-body-never-the-commit)).
+([A deadline cuts the body, never the commit](/database/#a-deadline-cuts-the-body-never-the-commit)).
 
 A budget longer than the window, or none at all, files one `warn` on
 `nest_rs::http` at boot — `the request timeout outlasts the shutdown window`,
@@ -230,7 +230,7 @@ What the window does depends on what the connection is doing:
   head's `status`, the `bytes` written before the cut and `outcome="cancelled"`.
 - **A WebSocket** — a [gateway's socket](/websockets/) is closed **at the
   signal** with RFC 6455's `1001 Going Away`, after the message it is
-  answering; a [graphql-ws socket](/graphql/subscriptions/) first completes
+  answering; a [graphql-ws socket](/graphql/#bounding-a-socket) first completes
   each subscription still running and answers what is still answering, then
   closes the same way. A message or a
   subscription still running when the window closes is dropped with its socket,
@@ -283,5 +283,5 @@ waiting.
   variable and its pinned form.
 - [Shutdown](/fundamentals/shutdown/) — every bounded step from the signal to
   the exit.
-- [Transactions](/database/transactions/#a-deadline-cuts-the-body-never-the-commit)
+- [A deadline cuts the body, never the commit](/database/#a-deadline-cuts-the-body-never-the-commit)
   — what a request's deadline does to its unit of work.

@@ -35,7 +35,7 @@ covers — logging, request id, rate limiting, auth, opening a transaction
 | Authenticating the bearer token | **Guard** (`AuthnGuard`) | Short-circuit on 401, attach `Claims` for the handler |
 | Rate-limiting | **Guard** | Short-circuit on 429 before any work runs |
 | Parsing/normalizing the body | **Pipe** at the boundary | Pure transform, no DI |
-| Opening a database transaction | **Nothing to write** | Importing the database binding runs every request as a [unit of work](/database/transactions/), committed on its outcome |
+| Opening a database transaction | **Nothing to write** | Importing the database binding runs every request as a [unit of work](/database/), committed on its outcome |
 | Stamping a request / correlation id | **Nothing to write** | Every unit of work already runs under a [W3C trace](/fundamentals/correlation/) |
 | CORS, security headers | The transport, configured on `HttpConfig` | Lower-level than a Guard/Interceptor |
 

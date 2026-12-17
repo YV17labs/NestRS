@@ -1,6 +1,6 @@
 //! The lifecycle `#[expose]` emits (`src/lifecycle.rs` in the macro crate): an
 //! entity declared `soft_delete` registers its tombstone column, with or
-//! without a service, so every `Repo` read hides its deleted rows; every
+//! without a service, so `Repo`'s reads hide its deleted rows; every
 //! exposed entity registers its column defaults — the v7 key, a column's
 //! `default` — for `Repo`'s inserts to fill where a row left them unset; and
 //! `timestamps` writes the entity's `before_save`, which an entity without it

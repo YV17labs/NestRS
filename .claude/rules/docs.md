@@ -45,9 +45,10 @@ that prefix, and the page a cut renames for its number keeps it. A guide at
 another path (`queue/upgrading`) is refused there like any page, though
 `upgrading` links to it.
 
-- **A capability's `## Install` and its crate README spell
-  `cargo add nest-rs --features <x>`**; every unit of work, span target and
-  capability is named on some page.
+- **A capability's crate README spells `cargo add nest-rs --features <x>`, and
+  its page's `## Install` the line `STYLE.md` § B gives it**, which on a port's
+  page may be its driver's (`/database/` installs `seaorm`); every unit of
+  work, span target and capability is named on some page.
 - **A `nest_rs::…` or `nest_rs_<crate>::…` path a page or a crate README names
   resolves to a public item**; a sentence about a private module names its
   file (`crates/<crate>/src/<module>.rs`) instead.

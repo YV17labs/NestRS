@@ -204,7 +204,7 @@ impl AmbientValue for QueryBudget {
 The framework's own values follow the same contract: the executor steps down
 to the pool wherever the unit outlives its transaction, and the ability
 crosses everywhere but an envelope, an answer included — see
-[transactions](/database/transactions/).
+[Units of work](/database/#units-of-work).
 
 Work a unit captured usually continues where no other unit runs: a spawned
 task, a body polled after the handler. Re-entered inside another unit, each

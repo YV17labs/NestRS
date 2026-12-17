@@ -1,52 +1,16 @@
 ---
 title: Fundamentals
-description: Modules, providers, guards, pipes, interceptors, filters — the vocabulary every NestRS app is built from.
+description: "What every NestRS app is built from: modules, providers and the layers around a handler, shown first in one app small enough to read whole."
 sidebar:
   label: Overview
   order: 1
 ---
 
-A NestRS app is a tree of **modules**. Each module groups **providers**
-(injectable structs) and optionally imports other modules. The
-dependency-injection graph is built at compile time and verified at boot —
-a missing wire fails startup with a clear error, never with a deep
-`Cannot resolve` at first request.
+import { CardGrid, LinkCard } from '@astrojs/starlight/components';
 
-This category walks **`blog`** through the [**Publish**](/publish/) story
-— from the shape `nestrs new` writes (**step ①**: `BlogService` /
-`BlogController` in a feature's adapter, a root importing it, no database) to a
-composed API with a `posts/` feature, the stage the [tutorial](/tutorial/) builds
-in the repo — and the primitives every binary leans on:
-
-- **Modules** — the composition unit. `#[module]` declares what a module
-  owns and what it depends on.
-- **Providers** — the things modules own. Anything `#[injectable]`
-  (services, controllers, …) is built once and shared as `Arc<T>`.
-- **Lifecycle** — the moments an app comes alive and winds down.
-  `#[hooks]` tags async methods for the init and shutdown phases the
-  framework drains in order. See [Lifecycle](/fundamentals/lifecycle/).
-- **Guards** — decide *who* gets through. A guard writes its decision once,
-  `Guard::check`, which runs on every unit and on an HTTP request through
-  `Guard::check_http`; it returns `Err(Denial)` to short-circuit the chain, or
-  attaches context the handler reads back via `Ambient<T>`.
-- **Pipes** — convert input at the request boundary. Stateless transforms
-  (`Parse<T>`, `ParseUuid`, `Trim`, …) bound on any edge through `Piped`;
-  an argument is held there to the rules of every value it carries, with no pipe.
-- **Interceptors** — wrap handler execution, after the guards: time it,
-  decorate the reply, or answer in its place.
-- **Error handling** — map errors to responses. `ToProblem` on the
-  error type for the default, on every edge; `#[use_exception_filters(...)]` for a typed
-  catch or one envelope for every error. See
-  [Error handling](/fundamentals/exception-filters/).
-- **Middleware** — NestRS doesn't have a middleware primitive. See [the
-  page](/fundamentals/request-lifecycle/#where-a-middleware-lands) for the Guards/Interceptors split if
-  you're looking for one.
-
-## A minimal app, end to end
-
-Step ① of the `blog` story. The domain lives in `crates/features/`, where
-every app can reach it; the app crate under `apps/` only wires modules
-together, which is why no `service.rs` or `controller.rs` appears there.
+A NestRS app is a tree of **modules**, each grouping **providers**: structs the container
+builds once and hands to whoever injects them. A missing wire fails the boot, never a
+request. The smallest provider is a service:
 
 ```rust title="crates/features/src/blog/service.rs"
 use nest_rs::core::injectable;
@@ -61,8 +25,15 @@ impl BlogService {
 }
 ```
 
-A service is an injectable struct. Anything decorated with `#[injectable]`
-is registered with the container and shared as `Arc<T>`.
+`#[injectable]` registers it, and everything that injects it shares one
+`Arc<BlogService>`.
+
+## A minimal app, end to end
+
+This is `blog`, the app `nestrs new` writes. Its domain lives in `crates/features/`, where
+every app can reach it, and the crate under `apps/` only wires modules together.
+
+A controller is a provider too, and its `#[inject]` fields are resolved by type:
 
 ```rust title="crates/features/src/blog/http/controller.rs"
 use std::sync::Arc;
@@ -85,12 +56,11 @@ impl BlogController {
 }
 ```
 
-A controller is also a provider. `#[inject]` fields are resolved by type
-from the container; `#[routes]` mounts the verb methods on the
-controller's path. `#[public]` is the route's **posture**: a route no guard
-covers either says `#[public]` or refuses the boot, which names it. This
-tagline is open on purpose, so it says so;
-[Guards](/guards/) covers the other half.
+`#[routes]` generates the route table the HTTP transport mounts. `#[public]` is the
+route's posture: one that no [guard](/guards/) covers says `#[public]`, or the boot
+refuses it by name.
+
+The feature's port owns the service:
 
 ```rust title="crates/features/src/blog/module.rs"
 use nest_rs::core::module;
@@ -100,6 +70,8 @@ use super::service::BlogService;
 #[module(providers = [BlogService])]
 pub struct BlogModule;
 ```
+
+Its HTTP adapter owns the controller, and imports the port:
 
 ```rust title="crates/features/src/blog/http/module.rs"
 use nest_rs::core::module;
@@ -111,8 +83,8 @@ use crate::blog::BlogModule;
 pub struct BlogHttpModule;
 ```
 
-The port owns the service, the adapter owns the handler and imports the port, and
-the app's root imports the adapter:
+That import is what lets `BlogController` reach `BlogService`. The app's root imports the
+adapter:
 
 ```rust title="apps/blog/src/module.rs"
 use nest_rs::core::module;
@@ -122,6 +94,9 @@ use features::blog::BlogHttpModule;
 #[module(imports = [BlogHttpModule])]
 pub struct BlogModule;
 ```
+
+Every provider below the root is collected, and none outside it. `main` names the root and
+runs it:
 
 ```rust title="apps/blog/src/main.rs"
 use blog::BlogModule;
@@ -138,142 +113,55 @@ async fn main() -> anyhow::Result<()> {
 }
 ```
 
-`nestrs new` writes the same `main` with one more line, `let _otel =
-OpenTelemetry::init()?;`, the [telemetry](/opentelemetry/) a project starts with.
+`build()` checks that every `#[inject]` reaches its provider, then constructs each one.
+`nestrs new` adds a line to it, `let _otel = OpenTelemetry::init()?;`, for
+[telemetry](/opentelemetry/).
+
+Start it with `nestrs run dev blog`, then call it:
 
 ```console
 $ curl http://localhost:3000/
 A minimal blog API
 ```
 
-Later pages give the domain a feature of its own, `posts/` (`PostsService`,
-`PostsController`, `PostsModule`, …), and grow the app's `BlogModule` into a
-composed root — see [Modules](/fundamentals/modules/). The
-[tutorial](/tutorial/) is where you implement that composed root in the
-repo.
+The [tutorial](/tutorial/) grows this root with a `posts/` feature of its own.
 
-## What the framework did
+### Breaking the wiring
 
-1. **Collected** every provider in the import tree — `BlogService`,
-   `BlogController` — into a link-time registry.
-2. **Built** the access graph from the app's `BlogModule`. `BlogController`
-   declares it injects `BlogService`; `BlogHttpModule` imports the port that owns
-   it; reachable. ✓
-3. **Constructed** each provider once. `BlogService` became
-   one `Arc<BlogService>`, injected into `BlogController::svc`.
-4. **Mounted** `BlogController` on the HTTP transport from the route
-   table `#[routes]` generated.
-
-## Try breaking it
-
-Empty the port's `providers`, the line that lists `BlogService`, then build:
+Empty the port's `providers`, the line listing `BlogService`, then build:
 
 ```text frame="terminal" "BlogService"
 Error: unmet dependency: `BlogController` (in module `BlogHttpModule`) depends on `BlogService`, but no module provides it and it is not global infrastructure (a seed or factory output). Import the module that opens it, add a provider for `BlogService` to a module reachable from the root, or seed it at `App::builder()`.
 ```
 
-The error names the consumer (`BlogController`), the missing dependency
-(`BlogService`), and the ways to fix it. Boot fails inside
-`build().await`, before the HTTP transport starts — never at the first
-request.
-
-## Five ideas to remember
-
-- **Module** — a struct decorated with `#[module]`, listing `providers`
-  it owns and `imports` it depends on. [Modules](/fundamentals/modules/)
-  walks `blog` from here to a composed root.
-- **Provider** — any injectable struct (`#[injectable]`, `#[controller]`,
-  …). Built once, shared as `Arc<T>`. [Providers](/fundamentals/providers/)
-  follows the same `posts/` split.
-- **`#[inject]` field** — declares "I need this type from the container."
-- **Access graph** — boot-time check that proves every `#[inject]`
-  resolves to a provider the module can reach.
-- **Discoverable** — every decorated provider registers itself; transports
-  consume the registry filtered by reachability.
-
-Each primitive below gets its own page — concept, signature, where to bind it,
-and a tested example. Handler types (controllers, resolvers, gateways,
-processors, MCP tools) are transport-specific and live in their own categories:
-[HTTP](/http/), [GraphQL](/graphql/), [WebSockets](/websockets/),
-[Queue](/queue/), [MCP](/mcp/).
+The refusal names the consumer, what it misses and the ways to fix it, before any
+transport starts. [A dependency nothing
+provides](/fundamentals/providers/#a-dependency-nothing-provides) has each remedy.
 
 ## In this section
 
-### Basics
+<CardGrid>
+  <LinkCard title="Modules" href="/fundamentals/modules/" description="The composition unit: a struct listing the providers it owns and the imports it depends on." />
+  <LinkCard title="Providers" href="/fundamentals/providers/" description="What the container builds once and shares as Arc<T>, and the graph proving at boot that every #[inject] resolves." />
+  <LinkCard title="Lifecycle" href="/fundamentals/lifecycle/" description="The moments an app comes alive and winds down, and the methods #[hooks] runs at each." />
+  <LinkCard title="Shutdown" href="/fundamentals/shutdown/" description="Every bounded step from the signal to the exit, and what each says in the log." />
+  <LinkCard title="Correlation" href="/fundamentals/correlation/" description="The W3C trace every unit of work runs under, readable anywhere." />
+  <LinkCard title="The request lifecycle" href="/fundamentals/request-lifecycle/" description="The stages every unit runs, the one pool each layer family has, and where a middleware lands." />
+  <LinkCard title="Execution context" href="/fundamentals/execution-context/" description="What every layer reads about the unit it runs around, and the values that unit carries." />
+  <LinkCard title="Interceptors" href="/fundamentals/interceptors/" description="Wrap a unit on every edge: time it, shape its reply, or answer in its place." />
+  <LinkCard title="Error handling" href="/fundamentals/exception-filters/" description="A default answer on the error's type, and a filter where one route or the whole app answers otherwise." />
+  <LinkCard title="Guards" href="/guards/" description="Decide whether a unit runs, on every edge, and attach what the handler reads." />
+  <LinkCard title="Pipes" href="/pipes/" description="Parse, normalize and validate an input before the handler reads it." />
+</CardGrid>
 
-- [Modules](/fundamentals/modules/) — the composition unit, `imports`, and
-  the port + adapters layout.
-- [Providers](/fundamentals/providers/) — injectables and the boot-time
-  access graph.
-- [Guards](/guards/) — pre-handler gates: write one, read an
-  earlier guard's principal, document what it refuses.
-- [Binding a guard](/guards/#binding-a-guard) — a controller, a route or the
-  app's pool, composed outermost first, declared on the provider.
-- [Pipes](/pipes/) — parse, normalize and validate at the
-  request boundary.
-- [Interceptors](/fundamentals/interceptors/) — wrap a unit on every edge,
-  install ambient state, shape the reply.
-- [Error handling](/fundamentals/exception-filters/) — typed catches,
-  unconditional mapping, and the defaults underneath.
-
-### All options
-
-- [Module boot](/fundamentals/modules/#booting) — the phases a boot runs over the
-  import tree, what is global, and a module imported twice.
-- [Scopes](/fundamentals/providers/#scopes) — singleton, request or
-  transient, and how a handler reaches a scoped provider.
-- [Providers behind a trait](/fundamentals/providers/#hiding-the-implementation-behind-a-trait) — bind
-  `Impl as dyn Trait`, so another feature injects the port alone.
-- [Instances](/fundamentals/providers/#instances) — one resource opened twice, each
-  instance a type of its own.
-- [Lifecycle](/fundamentals/lifecycle/) — `#[hooks]` on the init and
-  shutdown phases the framework drains in order.
-- [Following the app's state](/fundamentals/lifecycle/#following-the-apps-state) — the sequence `App::run` walks, and
-  where the app stands on it.
-- [Shutdown](/fundamentals/shutdown/) — every bounded step from the signal
-  to the exit.
-- [The request lifecycle](/fundamentals/request-lifecycle/) — the stages
-  every unit runs, and one pool per layer family, run exactly once.
-- [Execution context](/fundamentals/execution-context/) — what every layer
-  reads about the unit it runs around, on every edge.
-- [Passing context to the handler](/guards/#passing-context-to-the-handler) — what a guard attaches, the
-  route metadata and posture it reads, the body it may read.
-- [On every edge](/guards/#on-every-edge) — one guard on
-  GraphQL fields, WebSocket messages and MCP operations.
-- [On every edge](/pipes/#on-every-edge) — the same pipes on
-  every edge's wire value.
-- [Running a pipe on every route](/pipes/#running-a-pipe-on-every-route) — one pipe over every body,
-  set of variables and message.
-- [Interceptors beyond HTTP](/fundamentals/interceptors/#around-a-graphql-field) — an
-  interceptor around a GraphQL root field, the three places that run less, and
-  the table linking every other edge.
-- [Middleware](/fundamentals/request-lifecycle/#where-a-middleware-lands) — why there is no middleware
-  primitive, and which of the layers you actually want.
-- [Correlation](/fundamentals/correlation/) — the W3C trace every unit of
-  work runs under, readable anywhere.
-- [Calling another service](/reqwest/) — the
-  trace carried onto your own reqwest client, each request a client span, and
-  `ReqwestError`, the error a call fails with.
-- [Resilience](/resilience/) — a named policy around each call to
-  a dependency: a timeout per attempt, retries when idempotent, and a `503`
-  when it refuses.
-- [What counts as a failure](/resilience/#what-counts-as-a-failure) — which
-  answers count as the dependency failing, what answers in place of an error,
-  and a unit's transaction.
-- [The circuit breaker](/resilience/#the-circuit-breaker) — when a policy stops
-  calling a failing dependency, its probes, and the switch by hand.
-- [The bulkhead and the rate limit](/resilience/#the-bulkhead-and-the-rate-limit) — the calls
-  a policy runs at once, and the attempts it sends as a token bucket refills.
-- [Guarding a reqwest client](/resilience/#guarding-a-reqwest-client) — a policy on
-  every request your own reqwest client sends.
-- [Logs, events and counters](/resilience/#logs-events-and-counters) — what a
-  policy tells: its events, its reads, its lines and its counters.
+Controllers, resolvers, gateways, processors and tools belong to their edge:
+[HTTP](/http/), [GraphQL](/graphql/), [WebSockets](/websockets/), [Queue](/queue/) and
+[MCP](/mcp/).
 
 ## Going further
 
-- [Architecture and naming](/architecture/) — the role tables, the five
-  naming levels, and the reserved vocabulary.
 - [Tutorial](/tutorial/) — build the composed `posts/` root end to end.
-- [HTTP](/http/) — the first transport to mount on this vocabulary.
-- [Extending NestRS](/extending/) — a package, a transport, a decorator or a
-  driver of your own, on the same vocabulary.
+- [Architecture and naming](/architecture/) — the role tables, the naming levels and the
+  reserved vocabulary.
+- [Configuration](/configuration/) — what a module reads from the environment.
+- [Testing](/testing/) — booting these modules in a test.

@@ -37,8 +37,8 @@ runs around it, once the guards passed.
 cargo add nest-rs
 ```
 
-The trait, `#[interceptor]` and the app's list are in `nest_rs::core`, which every build
-has.
+[`Interceptor`](https://docs.rs/nest-rs-core/latest/nest_rs_core/trait.Interceptor.html),
+`#[interceptor]` and the app's list are in `nest_rs::core`, which every build has.
 
 ## Writing an interceptor
 
@@ -63,7 +63,8 @@ pub trait Interceptor: Layer {
 }
 ```
 
-Only running the rest of the unit or answering it mints an `Outcome`: an interceptor
+Only running the rest of the unit or answering it mints an
+[`Outcome`](https://docs.rs/nest-rs-core/latest/nest_rs_core/type.Outcome.html): an interceptor
 doing neither does not compile. `next.run(cx)` consumes `next`, so the rest runs once.
 
 `#[derive(Layer)]` writes the supertrait, and `#[layer(priority = -10)]` beside it runs

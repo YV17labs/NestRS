@@ -1,16 +1,12 @@
 ---
 title: Correlation
-description: "Every unit of work runs under a W3C trace the framework starts for you — read it anywhere, and follow one request across a stream, a socket and a queue."
+description: "Every unit of work runs under a W3C trace the framework starts for you: read it anywhere, and follow one request across a stream, a socket and a queue."
 sidebar:
-  order: 11
+  order: 6
 ---
 
-import { Aside } from '@astrojs/starlight/components';
-
-Every request, message, job and scheduled tick runs under a **W3C Trace Context**
-the framework starts or continues for you. You read it from any code the
-framework carries — a handler, a service under it, the data layer — and it is
-already on every event you log.
+Every request, message, job and tick runs under a **W3C Trace Context** the framework
+starts or continues, and every event you log carries it:
 
 ```rust title="crates/features/src/posts/service.rs"
 impl PostsService {
@@ -24,12 +20,10 @@ impl PostsService {
 }
 ```
 
-Nothing to install and nothing to wire in: this is `nest-rs-core`, which every
-app already links. It needs no collector, no exporter and no authentication — a
-primitive that some deployments have and others do not is one nobody can build
-on.
+Nothing to install or wire in: it needs no collector, no exporter and no
+authentication.
 
-## What each value names
+## Reading the identifiers
 
 | Value | Names | Present |
 |---|---|---|
@@ -37,19 +31,25 @@ on.
 | `span_id` | **this** unit of work inside it — `current_span_id()` | always |
 | `actor_id` | who it is being served for | once a guard resolved a principal |
 
-The split between the first two is what lets a request that enqueues a job be
-**one trace and two spans**: the job's parent is the request's span, so "show me
-everything this request caused" answers across the process boundary.
+A request that enqueues a job is **one trace and two spans**: the job's parent is the
+request's span, so one `trace_id` finds everything the request caused, across processes.
 
-**Every log line carries them**, read from the ambient context when the event is
-emitted — so you never write one by hand, and restating one is a duplicate:
+The actor is an audit identity. Your principal declares it once, a guard publishes it as
+it [resolves one](/security/authentication/), and the exported span carries it as
+[`enduser.id`](/opentelemetry/traces/#the-request-span). What the caller may do is the
+ambient `Ability`, decided in a guard.
+
+### Reading them on a log line
+
+Every event carries them, so restating one is a duplicate:
 
 ```text frame="terminal"
 DEBUG features::posts: creating post title="hello" trace_id=01a01569ae687353bc034a9ee8bd8774 span_id=a3f7cc8bac648278 actor_id=01a0112ce24e75509be691162cbbab1f
 ```
 
-Read them from code when you need the **value** — a `created_by` column, an
-outbound header, an audit row:
+### Reading them in code
+
+Read one when you need its value, for a `created_by` column, a header or an audit row:
 
 ```rust title="crates/features/src/users/service.rs"
 let trace_id = nest_rs::core::current_trace_id();
@@ -58,61 +58,12 @@ let span_id = nest_rs::core::current_span_id();
 let actor_id = nest_rs::core::current_actor_id();
 ```
 
-## Where a trace comes from
+An anonymous caller is `None`, never a sentinel: `"anonymous"` would read as an actor of
+that name.
 
-Whoever **accepts** the work decides, and there are two answers: continue one
-that arrived with the work, or start one.
+## Following a trace
 
-An inbound `traceparent` is continued **only from a peer in
-`<PREFIX>_HTTP__TRUSTED_PROXIES`** — the same list `X-Forwarded-For` is weighed
-against. From anyone else the trace is *restarted*, which is what the
-specification defines a front gate to do. Without that gate a public client could
-file its requests into a trace of its choosing and set the `sampled` flag on
-traffic it generates.
-
-So a deployment behind a proxy that already traces sets that variable, or its
-inbound traces stop at your edge. Nothing is lost either way: the caller's
-claimed `traceparent`, once it parses, is recorded on the span as
-`http.request.header.traceparent`, so you can still join against it. One that
-does not parse is the caller's free text, and is not recorded.
-
-What the caller reads back is the trace this service **actually used**:
-
-```text frame="terminal"
-traceresponse: 00-01a011c406fb7433abbf3a3ddf952fa5-7f15c145ffbe7ed8-03
-```
-
-<Aside type="note" title="Why not `X-Request-Id`">
-It is a de-facto convention, never a standard, and OpenTelemetry's semantic
-conventions treat it as a *captured header* rather than an identity. Behind a
-trusted peer it is recorded as `http.request.header.x-request-id` when it has
-the shape a proxy mints — a UUID, or 16 to 64 hex digits, as nginx's
-`$request_id` is — so you can join your logs to nginx's. Any other value is a
-word a client could have written through the proxy, and is not recorded. It
-never decides what a request is called.
-</Aside>
-
-## `actor_id` is an audit identity
-
-You declare it once, on your principal, and the authentication guard publishes it
-the moment it resolves one — see [Authentication](/security/authentication/).
-From then on `current_actor_id()` answers anywhere the framework carries work. A
-unit's exported span carries it as `enduser.id`, the OpenTelemetry conventions'
-key ([Traces](/opentelemetry/traces/#the-request-span)).
-
-It answers **who**, for a log line, an audit row, a `created_by` column. It does
-not answer what they may do: that is the ambient `Ability`, decided in a guard.
-Branching on this value in a service is the check the framework exists to keep
-out of services.
-
-No sentinel is returned for an anonymous visitor — `""` or `"anonymous"` would be
-indistinguishable from an actor genuinely named that, and a query counting
-anonymous traffic would silently count both.
-
-## It follows the work
-
-A unit of work ends when its **answer** ends, not when its handler returns. That
-matters at every edge, and the one that surprises people is the first:
+A unit ends when its answer ends, not when its handler returns:
 
 | Where | What you get |
 |---|---|
@@ -127,40 +78,42 @@ matters at every edge, and the one that surprises people is the first:
 | a scheduled tick | a fresh trace of its own — nothing upstream to continue |
 | an `#[on_event]` listener | its own span, `events.dispatch`, a **child** of whatever emitted the event — same trace, same actor |
 
-A queue crosses a *process*, so the context travels in the job envelope rather
-than in the ambient context a unit carries in process. A payload that carries none — a legacy producer, a foreign
-system — starts a trace instead of being refused. The envelope carries the
-actor beside the trace, and any W3C `baggage` the job came with, which every
-push the job makes carries on unread.
+A job's envelope carries the trace, the actor and any W3C `baggage` into [another
+process](/queue/#following-one-job); one carrying none starts its own. Your reqwest
+client continues the trace [through `ReqwestMiddleware`](/reqwest/#carrying-the-trace),
+and any other client sends `nest_rs::core::current_traceparent()` and
+`current_tracestate()`.
 
-## Onto the services you call
+### Continuing a caller's trace
 
-Your own reqwest client carries the trace once you add `ReqwestMiddleware`
-where you build it: every request it sends inside a unit names a span of its
-own under the unit, so the service you call continues your trace —
-[Calling another service](/reqwest/). A client
-that is not reqwest reads the same context itself:
-`nest_rs::core::current_traceparent()` and `current_tracestate()` are the
-headers to send.
+Only a peer in `<PREFIX>_HTTP__TRUSTED_PROXIES` has its trace continued. The reply says
+which trace this service used:
+
+```text frame="terminal"
+traceresponse: 00-01a011c406fb7433abbf3a3ddf952fa5-7f15c145ffbe7ed8-03
+```
+
+| Inbound header | From a trusted peer | From anyone else |
+|---|---|---|
+| `traceparent` | continued | the trace restarts, as the specification has a front gate do; the claimed one is recorded on the span as `http.request.header.traceparent` when it parses |
+| `X-Request-Id` | recorded as `http.request.header.x-request-id` when it is a UUID or 16 to 64 hex digits, as nginx's `$request_id` is; a convention and no standard, it never names the request | not recorded |
+
+Without that gate, a public client would choose the trace its requests join, and set
+their `sampled` flag.
 
 ## Limits
 
-- **`None` off a unit of work.** A task you spawn yourself leaves the ambient
-  context behind. Capture it first and re-install it around the work.
-- **A socket inherits identity, never resources.** A connection that outlives its
-  upgrade takes the trace and the actor, and opens its own request scope per
-  message — it does not hold the upgrade's.
-- **The sampling flag is only as good as your sampler.** With no observability
-  stack installed the framework records everything, and says so downstream. Mount
-  [OpenTelemetry](/opentelemetry/) and the flag reports what your sampler decided.
-- **A restarted trace is a deliberate break.** At a front gate that is the point;
-  if you meant to continue, the peer belongs in `TRUSTED_PROXIES`.
+- **`None` off a unit of work.** A task you spawn leaves the ambient context behind,
+  unless `TaskContext::carry` runs it.
+- **A socket inherits identity, never resources.** It takes the upgrade's trace and actor,
+  and each message opens a request scope of its own.
+- **The sampling flag is your sampler's.** Without [OpenTelemetry](/opentelemetry/) the
+  framework records everything, and says so downstream.
+- **A proxy that already traces needs the variable.** Left out of `TRUSTED_PROXIES`, its
+  traces stop at your edge.
 
 ## Going further
 
-- [OpenTelemetry](/opentelemetry/) — exporting these traces, sampling, and
-  joining other systems' telemetry.
-- [Logs](/opentelemetry/logs/) — the structured-field rules; the access log is on
-  [the operation log](/opentelemetry/operation-log/#access-log).
-- [Authentication](/security/authentication/) — declaring the `actor_id` your
-  principal reports.
+- [OpenTelemetry](/opentelemetry/) — exporting these traces, and sampling.
+- [Logs](/opentelemetry/logs/) — the rules of a structured field, and [the access
+  log](/opentelemetry/operation-log/#access-log).

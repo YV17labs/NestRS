@@ -1393,8 +1393,11 @@ it answers:
 | a fragment no operation spreads | refused unread |
 | what a rewrite copies ([above](#selecting-one-field-twice)) | its fields to `max_complexity`, its arguments' text to twice the request |
 
-A document spreading each fragment once adds nothing, and a root field's arguments
-are read once and never counted.
+Spreading each fragment once adds no selection.
+
+`max_list_argument_bytes` leaves out a root field's arguments, and those of a field
+only objects stand above: each is read once. The other rows count them as they do
+any field's.
 
 ## Serving the endpoint
 

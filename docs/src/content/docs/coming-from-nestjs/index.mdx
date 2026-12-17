@@ -70,7 +70,7 @@ resolver — carries across intact.
 | `ServeStaticModule.forRoot({ rootPath })` | `StaticFilesModule::for_root(StaticFilesConfig { root, .. })` — or `for_root(Embedded::of::<WebAssets>())` for a folder embedded in the binary |
 | `@nestjs/resilience` | `#[resilient(field)]` under a [resilience policy](/resilience/) per dependency, and [`ResilienceMiddleware`](/resilience/#guarding-a-reqwest-client) on your reqwest client; every capability is mapped [below](#resilience-capability-by-capability) |
 | `Test.createTestingModule(...)` | `TestApp` booting the real `ApiModule` |
-| `NestFactory.createApplicationContext(...)`, then `app.close()` | `App::builder()…build()`, `init()`, then `close()` ([running without serving](/fundamentals/app-state/#running-without-serving)) |
+| `NestFactory.createApplicationContext(...)`, then `app.close()` | `App::builder()…build()`, `init()`, then `close()` ([running without serving](/fundamentals/lifecycle/#running-without-serving)) |
 | `nest g resource users` | `nestrs g resource users` |
 | `@nestjs/skills` | the `AGENTS.md` `nestrs new` writes, which sends a coding agent to [`nestrs docs`](/cli/diagnostics/#docs): the docs of the release the app builds, offline |
 | Runtime DI resolution | access graph checked at boot, with a named error |

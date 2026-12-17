@@ -118,6 +118,38 @@ An entity is a SeaORM model under `#[expose]`. You declare its columns, its
 relations and what crosses the wire once, and it *is* the wire contract:
 
 ```rust title="crates/features/src/posts/entity.rs"
+use nest_rs::seaorm::{expose, sea_orm};
+use sea_orm::entity::prelude::*;
+
+#[expose(name = "Post", service = super::service::PostsService)]
+#[sea_orm::model]
+#[derive(Clone, Debug, DeriveEntityModel)]
+#[sea_orm(table_name = "post")]
+pub struct Model {
+    #[sea_orm(primary_key, auto_increment = false)]
+    #[expose]
+    pub id: Uuid,
+
+    #[expose(input(create, update), validate(length(min = 1)))]
+    pub title: String,
+
+    #[expose(input(create, update), validate(length(min = 1)))]
+    pub body: String,
+}
+
+impl ActiveModelBehavior for ActiveModel {}
+```
+
+This one builds on the Install line alone: `use nest_rs::seaorm::sea_orm;`
+resolves every `sea_orm::` path, those SeaORM's derives emit included. A block
+of this page opening on `use sea_orm::…` takes that import, or the `sea-orm`
+manifest line `nestrs g resource` writes.
+
+The entity of a whole resource adds its relations, the lifecycle flags and
+`graphql`, a flag taking the `graphql` feature ([leaving GraphQL
+out](#leaving-graphql-out)):
+
+```rust title="crates/features/src/posts/entity.rs"
 use nest_rs::seaorm::expose;
 use sea_orm::entity::prelude::*;
 
@@ -1553,6 +1585,7 @@ reference](/configuration/env-reference/#seaorm--prefix_seaorm__):
 | What you did | What happens |
 |---|---|
 | Left `SeaOrmDatabaseModule` out under a `#[crud]` host, a bound subject or a GraphQL-exposed service | the boot refuses, naming the module |
+| Wrote the `graphql` flag in a build without the `graphql` feature | the build fails, naming the feature and the manifest line adding it |
 | Gave credentials, a database or TLS Postgres refuses | the boot fails at once, naming `<PREFIX>_SEAORM__URL` and the SQLSTATE |
 | Named a certificate file this process cannot read | the boot fails at once, naming where it is set |
 | Reached no server within the connect budget | the boot fails as unreachable, naming what the last attempt met |

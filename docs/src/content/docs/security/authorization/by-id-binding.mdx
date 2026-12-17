@@ -115,8 +115,9 @@ async fn access(&self, action: Action, id: Uuid)
 }
 ```
 
-A soft-deleted row is `Missing` for every action: both lookups hide it, as
-every `Repo` read does. Two things to notice:
+A soft-deleted row is `Missing` for every action: both lookups are
+`unscoped_by_id`, which [hides it](/seaorm/#soft-deleting-rows). Two things to
+notice:
 
 1. **The authorization is decided in SQL.** The scoped lookup filters the
    primary key by the ability's `condition_for(action)` — the exact condition the list

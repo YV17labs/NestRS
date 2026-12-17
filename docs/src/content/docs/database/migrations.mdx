@@ -308,12 +308,16 @@ the [CLI](/cli/) installed.
    prints zero:
 
    ```bash
-   nestrs run db seed     # load demo data (idempotent)
-   nestrs run db reset    # fresh migrate, then seed
+   nestrs run db seed
+   nestrs run db seed
    ```
 
-   `nestrs run db reset` gives a clean slate. The `seed` binary connects as
-   `migrate` does and runs `seed::run`.
+   The `seed` binary connects as `migrate` does and runs `seed::run`. For a clean
+   slate, one command migrates afresh, then seeds:
+
+   ```bash
+   nestrs run db reset
+   ```
 
    `run` is a plain function, so a test calls it on a throwaway database and holds
    the second pass to zero:

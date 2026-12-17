@@ -678,7 +678,8 @@ impl<E: EntityTrait> Repo<E> {
     /// scope that an update would hold to `Update`'s. On an entity declared
     /// `timestamps`, `updated_at` takes the stamp's instant, over the hook's.
     /// `after_save(.., false)` then runs on the row stamped, which is
-    /// hidden from every read but [`with_tombstones`](Self::with_tombstones).
+    /// hidden from every read but [`with_tombstones`](Self::with_tombstones) and
+    /// one scoped to a delete or a create ([`scope_for`]).
     ///
     /// On a row already a tombstone the call answers `Ok` and writes nothing — no
     /// new stamp, no column the hook set — and `after_save` does not run;

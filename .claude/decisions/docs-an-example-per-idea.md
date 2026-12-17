@@ -84,8 +84,9 @@ for an example more often.
 
 **Refused:**
 
-- **One page for both features**: they are two install words, and `/database/`
-  would then name its vendor on every line.
+- **One page for both features**: they are two features and two readers, since a
+  driver's author types `database` and an app's developer `seaorm`, and
+  `/database/` would then name its vendor on every line.
 - **Topic pages kept under `database/`** (errors, pagination, health): that
   splits a capability by size, which STYLE § B refuses.
 - **`#[dataloader]` moved to `graphql/`**: its loaders run through `Repo`, under
@@ -96,7 +97,8 @@ for an example more often.
 - **`/database/` installing `database`**: the port ships no binding, so the
   page's `Wire it in` would not compile on its own install line. It installs
   `seaorm`, as `/queue/` installs `redis-queue`, and STYLE § B states the
-  case; the crate's README and the driver's page install `database` alone.
+  case; the crate's README and `/database/writing-a-driver/` install `database`
+  without `seaorm`.
 
 **What comes after it**: the examples are still SeaORM's grammar. The ORM of our
 own (`ROADMAP.md`, item 11) rewrites them once and renames `/seaorm/`; it then

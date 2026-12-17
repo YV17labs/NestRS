@@ -906,7 +906,7 @@ lists what the boot, a log or the wire shows when one is missed.
     | a service catching a unique violation on the request's transaction and querying on | an insert that may meet the row holding its key: `Repo::<E>::insert_unscoped_or_existing(active, [key])`, which answers `Insertion::New` or `Insertion::Existing` and aborts nothing; any other statement: run it in `nest_rs::database::atomic` and match `RepoError::UniqueViolation(_)` |
     | `matches!(err.sql_err(), Some(SqlErr::UniqueConstraintViolation(_)))` to tell a taken key | `matches!(err, RepoError::UniqueViolation(key) if key.constraint() == Some("users_email_key"))` |
     | `fn soft_delete_column() -> Option<Column> { Some(Column::DeletedAt) }` on a `CrudService` | delete it: `#[expose(..., soft_delete)]` alone stamps and hides |
-    | `.filter(live_condition::<E>())` after a `Repo` read, `CrudService::live_read_filter()`, `audit_soft_delete_bindings()` | delete them: every `Repo` read carries the condition; `live_condition::<E>()` stays for a query outside `Repo` |
+    | `.filter(live_condition::<E>())` after a `Repo` read, `CrudService::live_read_filter()`, `audit_soft_delete_bindings()` | delete them: every `Repo` read carries the condition but one scoped to `Delete` or `Create`, which keeps its filter; `live_condition::<E>()` stays for a query outside `Repo` |
     | a `Repo` read meant to see deleted rows (admin, retention) | `Repo::<E>::with_tombstones(action)` |
     | a restore through `Repo::update` (clearing `deleted_at`) | not offered in 7.0: `update` hides the row |
     | `impl SoftDeletable for Entity` by hand | `#[expose(..., soft_delete)]` on the entity |

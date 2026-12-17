@@ -395,11 +395,10 @@ set beside the stamp, nothing else of the row, `updated_at` taking the same
 instant. On a tombstone it writes nothing, and `after_save` does not run.
 `SoftDeletable` is sealed: only the flag implements it.
 
-### Keeping a value unique among live rows
+### Migrating the lifecycle columns
 
-An email or a name is unique among the **live** rows, so give it a partial
-index, `CREATE UNIQUE INDEX … WHERE deleted_at IS NULL`. The lifecycle columns
-are a migration of their own, in SQL:
+`created_at`, `updated_at` and `deleted_at` take a migration of their own, in
+SQL:
 
 ```sql title="the migration, in SQL"
 ALTER TABLE post
@@ -419,6 +418,16 @@ or in the migration creating the table, with their database-side defaults:
     .default(Expr::current_timestamp()))
 .col(ColumnDef::new(Post::DeletedAt)
     .timestamp_with_time_zone().null())
+```
+
+### Keeping a value unique among live rows
+
+An email or a name is unique among the **live** rows, so give it a partial
+index:
+
+```sql title="the migration, in SQL"
+CREATE UNIQUE INDEX user_email_live ON "user" (email)
+  WHERE deleted_at IS NULL;
 ```
 
 Under a full index, a deleted user's email reads as free everywhere and still
@@ -1461,7 +1470,8 @@ pub struct ApiModule;
 
 `SeaOrmModule` attaches the pool's indicator, `seaorm`, a `ping` run on both
 probes, with nothing else to import and once however many modules open the pool.
-A second indicator claiming the name fails the boot:
+A second indicator claiming the name fails the boot. Each endpoint
+answers for the pool in its own way:
 
 | Endpoint | When it answers `503` |
 |---|---|

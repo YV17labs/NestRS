@@ -424,7 +424,7 @@ unit](/testing/e2e/#a-service-in-a-unit)).
 
 | What you did | What happens |
 |---|---|
-| Called `Repo` in a `TaskContext` task | the call fails closed: the task opens a unit of its own |
+| Called `Repo` in a `TaskContext` task | the call fails closed, the task holding no connection; run that work in a unit of its own |
 | Called `Repo` in a listener of an app binding no database | the call fails closed, naming the bindings |
 | Took a `Checkpoint` on a transactional job | it does not compile, and names `transactional = false` |
 | Let a commit run past its net | the unit fails in doubt, never replayed |

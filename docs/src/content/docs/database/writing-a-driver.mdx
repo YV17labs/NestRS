@@ -36,7 +36,7 @@ cargo add nest-rs --dev --no-default-features --features database,config,http,te
 ```
 
 `database` without `seaorm`: the first-party integration is what you replace.
-Your tests alone take an edge, `http`. Your crate is `nestrs-<technology>`,
+Your tests alone take an edge, `http`. Your crate is `nestrs-<storage>`,
 depending on the umbrella beside what your store needs, and the
 [naming rule](/semver/#naming-a-package) roots every name it owns there.
 
@@ -363,12 +363,12 @@ input it refused, and every log line, dead letter and error frame reads the chai
 through `nest_rs::core::error_message`, which asks a type's `SafeLink` before its
 `Display`. Submit one per error type:
 
-```rust title="crates/acme/src/error.rs"
+```rust title="crates/nestrs-<storage>/src/error.rs"
 nest_rs_core::inventory::submit! { nest_rs_core::SafeLink::of(&say) }
 
-/// What an `AcmeError` means, said without a value.
-fn say(error: &AcmeError) -> Option<String> {
-    Some(format!("acme error {}", error.code()))
+/// What a `StorageError` means, said without a value.
+fn say(error: &StorageError) -> Option<String> {
+    Some(format!("storage error {}", error.code()))
 }
 ```
 
@@ -473,8 +473,8 @@ pub(crate) fn register<M: Module>(builder: ContainerBuilder) -> ContainerBuilder
 ```
 
 An app importing `HealthModule` checks it once, however many modules open the
-connection. Yours is keyed `nestrs_<technology>` and runs on
-readiness and startup, never liveness
+connection. Yours is keyed `nestrs_<storage>` and runs on readiness and startup,
+never liveness
 ([an indicator a module attaches](/health/indicators/#an-indicator-a-module-attaches)).
 
 ## Testing
@@ -524,7 +524,7 @@ a database per test, never in the one a deployment's URL names:
   `CrudService` read its `Column` and `EntityTrait`.
 - **You ship their equivalents in your store's terms**: Postgres RLS, an
   ability-derived filter document, a per-collection helper.
-- **Your events go on your own target**, `nestrs_<technology>`.
+- **Your events go on your own target**, `nestrs_<storage>`.
 
 ## What fails if you get it wrong
 

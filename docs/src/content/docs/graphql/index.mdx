@@ -1044,6 +1044,11 @@ mutation ($user: CreateUser!) {
 | copies of one key naming different fields or arguments | one `INVALID_ARGUMENT`: `the operation selects "a" more than once at one place with different fields or arguments`, or validation's own refusal where no type condition parts them |
 | copies answering two shapes | one `INVALID_ARGUMENT`: `the operation selects "x" more than once at one place with different response shapes` |
 
+Two copies answer one shape when their types share nullability and list wrapping,
+and name one scalar or enum, or objects, interfaces or unions whose own copies do.
+So `{ search { ... on User { x: name } ... on Org { x: title } } }` is refused where
+`name` is a `String!` and `title` a `String`.
+
 Give each copy its own alias. Depth and complexity count the document that runs,
 merged copies once.
 

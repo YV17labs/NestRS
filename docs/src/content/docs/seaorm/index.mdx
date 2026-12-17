@@ -42,14 +42,14 @@ reaches the database through `Repo` alone.
 ## Install
 
 ```bash
-cargo add nest-rs --features seaorm,http
+cargo add nest-rs --features seaorm
 ```
 
-`seaorm` implies `database`, the port, `authz` and `pipes`; `graphql` adds the
-[GraphQL twin](#mounting-the-graphql-twin). An entity reads the ORM, `uuid` and
-`chrono` through `nest_rs::seaorm::sea_orm`, the framework's own pin, so no
-manifest line is yours to write; `nestrs g resource` adds a `sea-orm` one for
-its `use sea_orm::…`.
+`seaorm` implies `database`, the port, `authz` and `pipes`; `http` is on by
+default, and `graphql` adds the [GraphQL twin](#mounting-the-graphql-twin). An
+entity reads the ORM, `uuid` and `chrono` through `nest_rs::seaorm::sea_orm`,
+the framework's own pin, so no manifest line is yours to write; `nestrs g
+resource` adds a `sea-orm` one for its `use sea_orm::…`.
 
 The database is PostgreSQL 18, the one engine the suites run, over [verified
 TLS](#verifying-the-servers-certificate).

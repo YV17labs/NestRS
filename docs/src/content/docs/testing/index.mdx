@@ -379,13 +379,17 @@ listens:
 let worker = HeadlessApp::builder()
     .module::<WorkerModule>()
     .ephemeral_database::<migrations::Migrator>()
+    .provide(RedisDatabase::WorkerHooks.config())
     .build_headless()
     .await?;
 worker.init().await?;
 let queue = worker.spawn_transport(QueueWorker::new()).await?;
 ```
 
-Skip it, and the jobs run on what no hook prepared.
+Skip it, and the jobs run on what no hook prepared. `WorkerHooks` is a Valkey
+database this test alone uses: a worker takes every job on its queues, so on a
+shared one it takes another test's
+([listing a database per worker test](/redis-queue/#testing)).
 
 ### Serving the app on a real port
 

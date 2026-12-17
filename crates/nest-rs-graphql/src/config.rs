@@ -32,7 +32,7 @@ const CONNECTION_INIT_TIMEOUT: DurationBounds = DurationBounds::secs(
 /// A hundred operations at once on one socket.
 const DEFAULT_MAX_SOCKET_OPERATIONS: usize = 100;
 
-/// A hundred entity references per `_entities` call — a page of parents.
+/// A hundred entity references per operation — a page of parents.
 const DEFAULT_MAX_REPRESENTATIONS: usize = 100;
 
 const MAX_DEPTH: CountBounds = CountBounds::new(

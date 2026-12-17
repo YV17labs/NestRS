@@ -230,8 +230,8 @@ async fn a_document_no_limit_refuses_files_the_line_a_limit_files() {
     }
 }
 
-/// The operation line is a query's or a mutation's: a subscription a limit refuses
-/// on the same socket files none, so no count of lines says one was refused.
+/// On a socket the operation line is a query's or a mutation's: a subscription a
+/// limit refuses there files none, so no count of lines says one was refused.
 #[tokio::test]
 async fn a_subscription_past_a_limit_files_no_operation_line() {
     let logs = LogCapture::install();
@@ -251,8 +251,9 @@ async fn a_subscription_past_a_limit_files_no_operation_line() {
     }
 }
 
-/// What a client is answered is the one reading a subscription shares with a
-/// query, the first filing no line: each limit refuses both in its own sentence.
+/// What a client is answered is the one reading a socket's subscription shares
+/// with its query, the first filing no line: each limit refuses both in its own
+/// sentence.
 #[tokio::test]
 async fn a_limit_refuses_a_subscription_in_the_sentence_it_refuses_a_query_in() {
     let refused = [

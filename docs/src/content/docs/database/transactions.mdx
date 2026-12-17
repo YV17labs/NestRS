@@ -117,7 +117,7 @@ mutation {
   `a: createPost(input: $q)`, by validation's own conflict error, which names
   both; under different type conditions, a fragment's included, by one
   `INVALID_ARGUMENT` error at the copy that differs
-  ([where a failed field's `null` lands](/graphql/#selecting-one-field-twice)).
+  ([selecting one field twice](/graphql/#selecting-one-field-twice)).
   A copy `@skip` or `@include` leaves out runs nothing, so it repeats nothing.
 - **A field that never touches the database sends nothing**: its savepoint is
   as lazy as the transaction around it.

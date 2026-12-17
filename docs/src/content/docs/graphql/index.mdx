@@ -1476,10 +1476,10 @@ nestrs run dev api
 git diff apps/api/schema.graphql
 ```
 
-It is sorted, so two builds of one schema are byte-identical; a test profile never
-writes it. A relative `emit_path` is resolved against the crate
-`#[nest_rs::main]` expanded in, an absolute one written as given. A write failure
-is a `warn` on `nest_rs::graphql`, never fatal, and `emit` opened outside
+It is sorted, so two builds of one schema are byte-identical; a test profile
+writes it only where `emit` is opened. A relative `emit_path` is resolved against
+the crate `#[nest_rs::main]` expanded in, an absolute one written as given. A write
+failure is a `warn` on `nest_rs::graphql`, never fatal, and `emit` opened outside
 development or test is said at `warn`.
 
 ## Serving a subgraph

@@ -163,6 +163,83 @@ async fn a_field_resolver_takes_the_context_after_its_parent() {
     assert_eq!(body["data"]["parcel"]["tag"], "parcel-3", "{body}");
 }
 
+#[injectable]
+struct Tariff;
+
+impl Tariff {
+    fn of(&self, express: bool) -> i32 {
+        if express { 9 } else { 4 }
+    }
+}
+
+#[derive(nest_rs_graphql::async_graphql::SimpleObject)]
+#[graphql(complex)]
+struct Shipment {
+    id: i32,
+}
+
+#[resolver]
+struct ShipmentResolver;
+
+#[operations]
+impl ShipmentResolver {
+    #[query]
+    #[public]
+    async fn shipment(&self) -> Shipment {
+        Shipment { id: 1 }
+    }
+
+    #[field_resolver]
+    async fn postage(&self, _parent: &Shipment, tariff: &Tariff, express: bool) -> i32 {
+        tariff.of(express)
+    }
+}
+
+#[module(imports = [GraphqlModule], providers = [ShipmentResolver, Tariff])]
+struct ShipmentModule;
+
+#[module(imports = [GraphqlModule], providers = [ShipmentResolver])]
+struct UnsuppliedShipmentModule;
+
+#[tokio::test]
+async fn a_field_resolvers_reference_no_module_provides_refuses_the_boot() {
+    let refused = TestApp::for_module::<UnsuppliedShipmentModule>()
+        .await
+        .err()
+        .expect("no module provides `Tariff`");
+    let said = format!("{refused:#}");
+    assert!(said.contains("depends on `Tariff`"), "{said}");
+}
+
+/// A reference past the parent is a provider the container hands over, never an
+/// input a client supplies.
+#[tokio::test]
+async fn a_field_resolvers_reference_is_injected_and_no_argument_of_its_field() {
+    let app = TestApp::for_module::<ShipmentModule>()
+        .await
+        .expect("the schema boots");
+
+    let answer = crate::graphql_answer(
+        &app,
+        r#"{
+            shipment { postage(express: true) }
+            __type(name: "Shipment") { fields { name args { name } } }
+        }"#,
+    )
+    .await;
+
+    assert_eq!(answer["data"]["shipment"]["postage"], 9, "{answer}");
+    let postage = answer["data"]["__type"]["fields"]
+        .as_array()
+        .and_then(|fields| fields.iter().find(|field| field["name"] == "postage"))
+        .unwrap_or_else(|| panic!("the schema lists `postage`: {answer}"));
+    assert_eq!(
+        postage["args"],
+        serde_json::json!([{ "name": "express" }]),
+        "{answer}",
+    );
+}
+
 // Method syntax resolves on the receiver before it derefs: a root holds its
 // resolver in an `Arc`, a field resolver builds it by value.
 

@@ -1100,9 +1100,8 @@ impl PostsResolver {
 }
 ```
 
-Its posture is as mandatory as a query's. The
-[graphql-ws](https://github.com/enisdenjo/graphql-ws) socket mounts on the `POST`
-path once one is discovered; a schema with none carries no `Subscription` type.
+Its posture is as mandatory as a query's. A schema with none carries no
+`Subscription` type, and still [serves the socket](#opening-the-socket).
 The method is `fn` or `async fn`, returning `impl Stream<Item = T>` or a named
 stream (`BoxStream<'static, T>`), alone or inside a `Result<…>` spelled so.
 
@@ -1134,7 +1133,8 @@ event carries the published row, never its id nor its wire type, which was
 
 ### Opening the socket
 
-The client upgrades the URL it posts to:
+The client upgrades the URL it posts to, which speaks
+[graphql-ws](https://github.com/enisdenjo/graphql-ws):
 
 ```console
 $ curl -i --http1.1 -H 'Connection: Upgrade' -H 'Upgrade: websocket' \
@@ -1154,8 +1154,12 @@ A browser cannot set headers on a WebSocket handshake, and a bearer token in the
 proxy that adds the header, or place the socket behind an authenticated origin.
 </Aside>
 
+- **Mount.** Every schema serves it, one with no `#[subscription]` included, whose
+  queries and mutations run there. No setting turns it off: size its
+  [bounds](#bounding-a-socket), or refuse the upgrade at the proxy.
 - **Subprotocol.** The first one offered that async-graphql speaks is chosen,
-  `graphql-transport-ws` or the legacy `graphql-ws`; neither is a `400`.
+  `graphql-transport-ws` or the legacy `graphql-ws`; neither is a `400`. A
+  `Sec-WebSocket-Version` other than `13` is a `426` under `UPGRADE_REQUIRED`.
 - **Caller.** The upgrade carries the `Authorization` header a query does, and is
   refused [as a gateway's is](/websockets/socket-lifecycle/#when-the-server-refuses-a-handshake),
   a `HEAD` carrying one included.
@@ -1374,9 +1378,9 @@ pub struct ApiModule;
 | Request | Answer |
 |---|---|
 | `POST <path>` | one JSON request, an array of up to `max_batch_size` (a longer one is `413`), or a [multipart request](https://github.com/jaydenseric/graphql-multipart-request-spec), each upload held to the body cap |
-| `GET <path>` asking to upgrade | the subscription socket |
-| a plain `GET <path>` | the playground when open, else `405` with `Allow: POST` |
-| any other method | `405` with `Allow: POST, GET, HEAD` |
+| `GET <path>` asking to upgrade | the [graphql-ws socket](#opening-the-socket), whether or not the schema holds a subscription |
+| a plain `GET <path>` | the playground when open, else `405` under `METHOD_NOT_ALLOWED`, with `Allow: POST` |
+| any other method | the same `405`, with `Allow: POST, GET, HEAD` |
 
 - The path is one literal: template syntax (`{` `}`) or a parameter's (`:` `*`
   `<`) fails the boot.
@@ -1806,10 +1810,16 @@ At boot:
 
 At the request:
 
-- A subscription selecting a second root field, the same one twice, or its field
-  through a fragment or under `@skip` or `@include` answers one `INVALID_ARGUMENT`,
-  `the subscription selects "b" beside "a" at its root`, then `complete`. Two
-  streams are two operations on one socket.
+- A subscription selecting other than one root field, by name and once, answers one
+  `INVALID_ARGUMENT`, then `complete`. Two streams are two operations on one socket:
+
+  | The root selects | The message says |
+  |---|---|
+  | a second field | `the subscription selects "b" beside "a" at its root` |
+  | one field twice | `the subscription selects "a" more than once at its root` |
+  | its field through a fragment | `the subscription selects its root field through a fragment` |
+  | its field under `@skip` or `@include` | `the subscription selects "a" under "@skip" at its root`, or `"@include"` |
+
 - With no guard attaching an ability, `Repo` denies every row, saying so at `warn`
   on `nest_rs::orm`.
 

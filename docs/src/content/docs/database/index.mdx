@@ -95,11 +95,15 @@ so a unit that a guard denies, or that never queries, costs no round trip.
 `Repo` finds its unit on its own, so one service runs unchanged under every
 edge, and nothing public hands that unit's connection out.
 
-Every unit but a job's, a tick's and a lifecycle hook's belongs to a caller.
-`Repo` then reads under the caller's [ability](/security/), and reads nothing
-without one; system work has no caller, and runs unscoped. An anonymous request
-is a request: it reads what its [public
+Every unit but a job's, a tick's, a lifecycle hook's and a listener's belongs to
+a caller. `Repo` then reads under the caller's [ability](/security/), and reads
+nothing without one; system work has no caller, and runs unscoped. An anonymous
+request is a request: it reads what its [public
 grant](/security/authorization/public-reads/) names.
+
+An event listener takes its emitter's scope and ability. Fed by a request, it
+reads as that caller; fed by a job, a tick or a lifecycle hook, it runs unscoped
+and reads every row, across tenants.
 
 A streaming body, a DataLoader batch and an event's listeners outlive the
 transaction, so they run on the pool or in a unit of their own, under the same

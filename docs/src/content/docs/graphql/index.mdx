@@ -436,7 +436,7 @@ async fn visits(&self, counter: Scoped<crate::VisitCounter>) -> u32 {
 | Parameter | Reads | When it is absent |
 |---|---|---|
 | `Ambient<T>` | what a guard attached | the opaque internal error, the type filed at `error` |
-| `Scoped<T>` | a [request-scoped provider](/fundamentals/provider-scopes/) | refused at boot |
+| `Scoped<T>` | a [request-scoped provider](/fundamentals/providers/#scopes) | refused at boot |
 | `&DataLoader<L>` | a [batch loader](/seaorm/#reading-a-loader) | refused at boot when the loader's owner is not imported |
 | `&T`, a provider, on a [`#[field_resolver]`](#adding-a-computed-field) alone | the container's `T` | refused at boot |
 | `ctx: &Context<'_>`, first after `&self` | what async-graphql offers: the selection, a header to set | the opaque internal error for a type read off it by hand, filed at `error` |

@@ -55,7 +55,7 @@ pub struct PostsHttpModule;
 
 The boot checks that every controller, resolver and gateway reaches a module
 providing the guards it names ([the access
-graph](/fundamentals/providers/#the-access-graph--wiring-checked-at-boot)).
+graph](/fundamentals/providers/#the-access-graph)).
 `AuthnGuard` comes from the app's own authentication module:
 
 ```rust title="crates/features/src/authn/module.rs (from the demo)"

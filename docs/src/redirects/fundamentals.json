@@ -9,8 +9,12 @@
   "/fundamentals/guard-scopes/": "/guards/",
   "/fundamentals/guards-beyond-http/": "/guards/",
   "/fundamentals/guards/": "/guards/",
+  "/fundamentals/instances/": "/fundamentals/providers/",
+  "/fundamentals/module-boot/": "/fundamentals/modules/",
   "/fundamentals/pipes-beyond-http/": "/pipes/",
   "/fundamentals/pipes/": "/pipes/",
+  "/fundamentals/provider-scopes/": "/fundamentals/providers/",
+  "/fundamentals/provider-traits/": "/fundamentals/providers/",
   "/fundamentals/resilience-events/": "/resilience/",
   "/fundamentals/resilience-middleware/": "/resilience/",
   "/fundamentals/resilience/": "/resilience/"

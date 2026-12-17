@@ -218,13 +218,13 @@ processors, MCP tools) are transport-specific and live in their own categories:
 
 ### All options
 
-- [Module boot](/fundamentals/module-boot/) — the phases a boot runs over the
+- [Module boot](/fundamentals/modules/#booting) — the phases a boot runs over the
   import tree, what is global, and a module imported twice.
-- [Provider scopes](/fundamentals/provider-scopes/) — singleton, request or
+- [Scopes](/fundamentals/providers/#scopes) — singleton, request or
   transient, and how a handler reaches a scoped provider.
-- [Providers behind a trait](/fundamentals/provider-traits/) — bind
+- [Providers behind a trait](/fundamentals/providers/#hiding-the-implementation-behind-a-trait) — bind
   `Impl as dyn Trait`, so another feature injects the port alone.
-- [Instances](/fundamentals/instances/) — one resource opened twice, each
+- [Instances](/fundamentals/providers/#instances) — one resource opened twice, each
   instance a type of its own.
 - [Lifecycle](/fundamentals/lifecycle/) — `#[hooks]` on the init and
   shutdown phases the framework drains in order.

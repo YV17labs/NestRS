@@ -1,29 +1,12 @@
 ---
 title: Providers
-description: "What the container builds — #[injectable], #[inject], and the boot-time access graph that checks the wiring."
+description: "What the container builds: #[injectable] and #[inject], the boot-time graph that checks the wiring, scopes, and one resource opened twice."
 sidebar:
   order: 3
 ---
 
-import { Aside } from '@astrojs/starlight/components';
-
-This page continues **`blog`** from
-[Modules](/fundamentals/modules/) — step ② onward, before the
-[tutorial](/tutorial/) `posts/` layout. Once handlers live in `posts/`, the
-container still does the same job: build each provider once (or per
-scope), wire `#[inject]` fields, fail at boot if something is unreachable.
-
-```mermaid
-flowchart LR
-  A["PostsModule<br/>registers PostsService"] --> B["PostsHttpModule<br/>registers PostsController"]
-  B --> C["PostsController<br/>#[inject] PostsService"]
-```
-
-## A provider in one glance
-
-A provider is any struct the container can build. Mark it
-`#[injectable]`, list it in a module's `providers = [...]`, declare
-dependencies as `#[inject]` fields.
+A provider is a struct the container builds. Mark it `#[injectable]`, list it in a
+module's `providers`, and declare what it depends on as `#[inject]` fields:
 
 ```rust title="crates/features/src/posts/service.rs"
 use std::sync::Arc;
@@ -40,18 +23,38 @@ impl PostsService {
 }
 ```
 
-`#[injectable]` registers `PostsService` by `TypeId`. The
-`#[inject] config` field says: resolve `Arc<PostsConfig>` from the container when
-you build me — a `#[config]` a provider injects loads itself. The database is no
-field: a service reaches it through `Repo`.
+The container finds each provider by its type, builds it once at boot, and
+refuses to start when one is out of reach. A `#[config]` a provider injects loads
+itself, and the database is no field: a service reaches it through
+[`Repo`](/seaorm/#querying-through-repo).
 
-Controllers, resolvers, and gateways are providers too — they just also
-mount on a transport:
+```mermaid
+flowchart LR
+  A["PostsModule<br/>registers PostsService"] --> B["PostsHttpModule<br/>registers PostsController"]
+  B --> C["PostsController<br/>#[inject] PostsService"]
+```
+
+## Declaring a provider
+
+A struct carrying a framework decorator is a provider, built by the container
+and listed in `providers`:
+
+| Decorator | What it declares |
+|-----------|----------------|
+| `#[injectable]` | a service, a guard, a pipe, a queue processor, a scheduled host |
+| `#[controller]`, `#[resolver]`, `#[gateway]`, `#[mcp]` | a host served on its edge |
+| `#[interceptor(stage = unit)]` | what a module wraps around every unit |
+
+An edge's host is mounted only where [the import tree reaches
+it](/fundamentals/modules/#composing-the-root-module).
+
+### Injecting a dependency
+
+A controller injects the service the same way:
 
 ```rust title="crates/features/src/posts/http/controller.rs"
 use std::sync::Arc;
-use nest_rs::http::{controller, routes};
-use nest_rs::http::Json;
+use nest_rs::http::{Json, controller, routes};
 
 #[controller(path = "/posts")]
 pub struct PostsController {
@@ -68,10 +71,14 @@ impl PostsController {
 }
 ```
 
+The port owns the service:
+
 ```rust title="crates/features/src/posts/module.rs"
 #[module(providers = [PostsService])]
 pub struct PostsModule;
 ```
+
+The adapter owns the controller, and imports the port to inject from it:
 
 ```rust title="crates/features/src/posts/http/module.rs"
 #[module(
@@ -81,10 +88,6 @@ pub struct PostsModule;
 pub struct PostsHttpModule;
 ```
 
-`PostsModule` owns the service. `PostsHttpModule` owns the controller and
-imports the port so `PostsController` can inject `PostsService`. The controller
-brings `HttpModule`, the server it is served on.
-
 ```mermaid
 flowchart TB
   PM[PostsModule] --> PS[PostsService]
@@ -93,44 +96,86 @@ flowchart TB
   PC -. "#[inject]" .-> PS
 ```
 
-## What counts as a provider
+### Making a dependency optional
 
-Anything with a framework struct-level decorator is a provider — built by
-the container and listed in `providers = [...]`:
+An `Option<Arc<T>>` field is a dependency the provider runs without when this
+binary lacks the capability:
 
-| Decorator | Role in `blog` |
-|-----------|----------------|
-| `#[injectable]` | `PostsService` — data layer |
-| `#[controller]` | `PostsController` — HTTP routes |
-| `#[interceptor(stage = unit)]` | What a module brings around every unit's guards (timing, a challenge, …) |
+```rust title="crates/features/src/posts/service.rs"
+#[injectable]
+pub struct PostsService {
+    #[inject]
+    config: Arc<PostsConfig>,
+    #[inject]
+    notifications: Option<Arc<NotificationsService>>,
+}
+```
 
-Other transports use the same idea (`#[resolver]`, `#[gateway]`, `#[mcp]`) when
-you add them; a queue processor is an `#[injectable]` with a `#[processor]` impl.
-See their categories when you need them — not required to compose a minimal HTTP app.
+It is `None` when no module the app imports provides it. When one does, the
+[access graph](#the-access-graph) holds the field like any other: `PostsService`'s
+module imports that module too, or the boot fails, so the answer never depends on
+the order of `imports`. One a hand-written module registers after the provider
+was built fails the boot (`LateOptionalDependencyError`) rather than read as
+absent.
 
-Every provider implements `Discoverable`; transports mount only what the
-import tree reaches ([Modules](/fundamentals/modules/#compose-the-root-module)).
+### Hiding the implementation behind a trait
 
-## Scopes
+When another feature calls into `posts/` without naming the struct, expose a
+trait and keep the implementation private to the crate:
 
-A provider is a singleton unless it declares otherwise:
-`#[injectable(scope = request)]` builds one per request, `scope = transient` one
-per resolution, and a handler reaches either through a `Scoped<T>` parameter.
-[Provider scopes](/fundamentals/provider-scopes/) is when each is built and what
-shares it.
+```rust title="crates/features/src/posts/service.rs"
+use std::sync::Arc;
 
-## The access graph — wiring checked at boot
+use nest_rs::core::{async_trait, injectable};
 
-The container is flat at runtime — every registered `TypeId` is
-globally resolvable — but `#[module]` makes wiring **declarative**. At
-boot the access graph checks: every `#[inject]` on a provider must be
-reachable from that provider's module through `imports`, or be global
-infrastructure — what a seed or a factory makes, such as a config or the
-database connection ([what is global](/fundamentals/module-boot/#what-is-global)).
-What a hand-written module installs in its `register` is outside the check
-and reached only once that module has registered: import it.
+#[async_trait]
+pub trait PostsService: Send + Sync {
+    async fn list(&self) -> Result<Vec<Post>, Error>;
+}
 
-Typical mistake — controller registered without importing the port:
+#[injectable]
+pub(crate) struct PostsServiceImpl {
+    #[inject]
+    config: Arc<PostsConfig>,
+}
+
+#[async_trait]
+impl PostsService for PostsServiceImpl { /* ... */ }
+```
+
+`#[async_trait]` goes on both, since an async method of a `dyn` trait needs its
+future boxed. The module binds one to the other:
+
+```rust title="crates/features/src/posts/module.rs"
+#[module(providers = [PostsServiceImpl as dyn PostsService])]
+pub struct PostsModule;
+```
+
+Consumers inject `Arc<dyn PostsService>`, never `PostsServiceImpl`. There is no
+`exports` list: Rust's visibility and this binding are the encapsulation.
+
+The binding builds one instance and holds it under its own type and under each
+trait it is listed with. Its `#[hooks]`, `#[scheduled]` and `#[listeners]` methods
+run on the instance every consumer holds, and a test [overrides
+it](/testing/overrides/) through either key. Listing the struct bare beside its
+binding is a compile error.
+
+### Reading the container at run time
+
+`Container::get` and `get_dyn` resolve by hand:
+
+```rust title="apps/api/src/main.rs"
+let svc: Arc<PostsService> = container.get::<PostsService>().unwrap();
+```
+
+They **bypass the access graph**, which suits a test and rare bootstrap glue. In
+application code, `#[inject]` keeps a refactor checked at boot.
+
+## The access graph
+
+Every `#[inject]` must be reachable from its provider's module through `imports`,
+or be [global](/fundamentals/modules/#what-is-global). A controller registered
+without importing the port is the typical mistake:
 
 ```rust title="crates/features/src/posts/http/module.rs"
 // ✗ PostsModule not in imports — PostsService unreachable here
@@ -147,14 +192,10 @@ Error: module access violation: `PostsController` (in module
   `PostsHttpModule` already imports.
 ```
 
-The message names the consumer, the missing type, the owning module, and
-both fixes — import the owner, or route through a module already imported.
-Boot fails before HTTP listens — not on the first request.
-
-The same check applies to layers bound with
-`#[use_guards(...)]` / `#[use_exception_filters(...)]` /
-`#[use_interceptors(...)]`: if a controller lists a guard, its module
-must import a module that provides that guard.
+The boot fails before the server listens, never at the first request. A layer
+bound with `#[use_guards]`, `#[use_interceptors]` or `#[use_exception_filters]`
+is checked the same way, and so are the service an `#[authorize(A, bind = S)]`
+loads through and the unit of work that load runs in.
 
 ```mermaid
 flowchart TB
@@ -171,96 +212,201 @@ flowchart TB
 ### A dependency nothing provides
 
 A dependency no module of the app provides fails the boot with a
-`MissingDependencyError` naming it.
-
-When the crate owning a missing dependency's type knows the line to add, the
-refusal says it in place of the generic one. A service injecting
-`Arc<Jobs>` in an app that binds no queue backend reads:
+`MissingDependencyError`. Where the crate owning the type knows the line to add,
+the refusal says it:
 
 ```text frame="terminal"
 unmet dependency: `PostsService` (in module `PostsModule`) depends on `Jobs`, which no module this app imports provides. Import exactly one queue backend's binding — `nest_rs::redis::RedisQueueModule` binds the queue port over Redis.
 ```
 
-A crate of your own names one for a type it owns with
-`nest_rs::core::DependencyRemedy`, keyed by the type the container holds. The
-same line closes the refusal when only a module your app does not reach lists the
-type; a module it reaches is named instead, since importing it is the fix.
-
-A type whose key your app chooses — a resource opened [per instance](/fundamentals/instances/),
-`RedisConnection<Cache>` — carries its line itself, and the boot reads it where
-you inject it, an `#[inject]` field or a `Scoped<T>` parameter alike:
+A resource opened [per instance](#instances) names the import for the one you
+asked:
 
 ```text frame="terminal"
 unmet dependency: `CacheService` (in module `CatalogModule`) depends on `RedisConnection<Cache>`, which no module this app imports provides. Import `nest_rs::redis::RedisModule<Cache>`, which opens the Redis connection every binding of the `cache` instance shares.
 ```
 
-A resource of your own that an app opens per instance implements
-`nest_rs::core::CarriesRemedy` the same way, its sentence naming the instance's
-import.
+A crate of your own writes that line for a type it owns with
+[`DependencyRemedy`](https://docs.rs/nest-rs-core/latest/nest_rs_core/struct.DependencyRemedy.html),
+and a resource opened per instance with
+[`CarriesRemedy`](https://docs.rs/nest-rs-core/latest/nest_rs_core/trait.CarriesRemedy.html).
+Where a module your app reaches lists the type, the refusal names that module
+instead, since importing it is the fix.
 
-### Optional dependencies
+## Scopes
 
-An `Option<Arc<T>>` field is a dependency the provider runs without when this
-binary lacks the capability:
+### Choosing a scope
 
-```rust title="crates/features/src/posts/service.rs"
-#[injectable]
-pub struct PostsService {
-    #[inject]
-    config: Arc<PostsConfig>,
-    #[inject]
-    notifications: Option<Arc<NotificationsService>>,
+A provider is a singleton unless it says otherwise:
+
+```rust title="three providers, three scopes"
+#[injectable]                    // singleton — default
+pub struct PostsService { /* ... */ }
+
+#[injectable(scope = request)]   // one instance per request
+pub struct RequestLogger { /* ... */ }
+
+#[injectable(scope = transient)] // fresh instance every resolution
+pub struct IdGenerator { /* ... */ }
+```
+
+| Scope | Built | Shared as |
+|-------|-------|-----------|
+| `singleton` (default) | once at boot | `Arc<T>` everywhere |
+| `request` | once per request | cached for that request |
+| `transient` | on every resolution | never cached |
+
+Most services are singletons. A request-scoped or transient provider injects
+singletons, and a singleton injects neither, optionally or not: it exists before
+any request does.
+
+A type has one provider, whatever its scope. Listing it in two modules, or once
+as a singleton and once request-scoped, fails the boot with a
+`DuplicateProviderError` naming both registrations.
+
+### Reading a request-scoped provider
+
+A handler takes it as a `Scoped<T>` parameter:
+
+```rust title="crates/features/src/posts/http/controller.rs"
+use nest_rs::core::Scoped;
+
+#[get("/trace")]
+async fn trace(&self, log: Scoped<RequestLogger>) -> String {
+    log.line("listed posts");
+    "ok".into()
 }
 ```
 
-It is `None` when no module the app imports provides `NotificationsService`.
-Otherwise the same access graph holds it: when the app imports the module
-providing it, `PostsService`'s module imports that module too, or the boot
-fails with the access violation above — so whether the capability is present
-never depends on the order of `imports`. A singleton cannot hold a
-request-scoped or transient provider this way either. And a provider built
-before a hand-written module registers what it optionally injects fails the
-boot (`LateOptionalDependencyError`) rather than run as if it were absent.
+A resolver, a WebSocket message and an MCP operation take the same parameter. The
+access graph holds it as it does an `#[inject]` field, so a provider out of reach
+fails the boot, never the first request.
 
-## Hiding the impl — `pub trait` + `as dyn Trait`
+What shares one instance is the edge's unit:
 
-When another feature must call into `posts/` without naming the concrete
-struct, bind it behind a trait — `PostsServiceImpl as dyn PostsService` — and
-consumers inject `Arc<dyn PostsService>`. [Providers behind a
-trait](/fundamentals/provider-traits/) shows the binding and the one instance it
-holds.
+| Edge | One scope for |
+|---|---|
+| HTTP | a request |
+| GraphQL | every operation one `POST` carries; on a graphql-ws socket, one operation, a subscription's for as long as it streams |
+| WebSockets | a message |
+| MCP | every operation one `/mcp` request carries |
 
-## The runtime escape hatch
+A request-scoped provider may inject another, both sharing the scope. Providers
+waiting on each other, or a transient one on itself, fail the boot naming the chain
+(`ProviderCycleError`).
 
-```rust title="apps/api/src/main.rs"
-let svc: Arc<PostsService> = container.get::<PostsService>().unwrap();
+### Building a provider per injection
+
+A transient provider is rebuilt every time one is resolved, for throw-away state
+such as a one-shot builder:
+
+```rust title="a transient provider, resolved twice"
+#[injectable(scope = transient)]
+pub struct Ticket {
+    #[inject]
+    counter: Arc<Counter>,
+}
+
+let first = container.get::<Ticket>().expect("ticket resolves");
+let second = container.get::<Ticket>().expect("ticket resolves");
+assert!(!Arc::ptr_eq(&first, &second));
+assert!(Arc::ptr_eq(&first.counter, &second.counter));
 ```
 
-`Container::get` / `get_dyn` resolve imperatively and **bypass the access
-graph**. Fine for tests and rare bootstrap glue; in application code,
-prefer `#[inject]` so refactors stay checked at boot.
+Two tickets share the singleton they inject, and within a request the
+request-scoped provider too. A correlation id is not a case for one: the framework
+[already carries it](/fundamentals/correlation/).
 
-<Aside type="note" title="What to remember">
-- **Provider** — `#[injectable]` (or transport decorator) + listed in
-  `providers = [...]`.
-- **`#[inject]`** — declares a dependency; the access graph proves it is
-  reachable through `imports`.
-- **Port owns the service, adapter owns the controller** — `PostsModule` +
-  `PostsHttpModule`, same as on the Modules page.
-</Aside>
+## Instances
 
-## Instances — one resource opened twice
+One type is one value, so two of one resource are two types, told apart by a
+marker.
 
-A provider is found by its type, so one type is one value. Two of one resource —
-a queue's Valkey beside a cache's — are two types: a marker declared with
-`#[instance]`, which [Instances](/fundamentals/instances/) walks through.
+### Opening a resource twice
+
+A queue's Valkey must never evict, and a cache's lives by evicting. Name the
+second with `#[instance]`:
+
+```rust title="crates/features/src/catalog/cache.rs"
+use nest_rs::core::instance;
+
+#[instance]
+pub struct Cache;
+```
+
+The module takes the marker where it is imported, and the provider where it
+injects:
+
+```rust title="crates/features/src/catalog/module.rs"
+#[injectable]
+pub struct CacheService {
+    #[inject]
+    cache: Arc<RedisConnection<Cache>>,
+}
+
+#[module(imports = [RedisModule<Cache>], providers = [CacheService])]
+pub struct CatalogModule;
+```
+
+The marker's ident in snake case goes after the vendor in the variables,
+`<PREFIX>_REDIS__CACHE__*`
+([naming them](/configuration/#naming-an-instances-variables)), and a root pins it
+with `RedisModule::for_root((Cache, cfg))`. Each instance pins its configuration
+once, and two never contest. The default instance, `Unnamed`, is the one a bare
+`RedisModule` opens; [a second Valkey](/redis/#a-second-valkey) is the whole
+example.
+
+The import is written as a type: `RedisModule::<Cache>` is refused at its `::`
+with the spelling to write. A module of your own generic over the instance is
+written by hand, since `#[module]` is not generic:
+[`ForInstance`](https://docs.rs/nest-rs-config/latest/nest_rs_config/struct.ForInstance.html)
+shows one whole.
+
+### Naming a value your app builds
+
+Two clients of one library are two newtypes, each naming what it reaches. Where
+the value must keep its own type, seed it under a marker:
+
+```rust title="apps/api/src/main.rs"
+let app = App::builder()
+    .provide(Instanced::<Upstream, _>::from(Client("upstream")))
+    .provide(Instanced::<Downstream, _>::from(Client("downstream")))
+    .module::<ApiModule>()
+    .build()
+    .await?;
+```
+
+A provider injects each by its type, since `#[inject]` takes no key:
+
+```rust title="crates/features/src/posts/relay.rs"
+#[injectable]
+pub struct Relay {
+    #[inject]
+    upstream: Arc<Instanced<Upstream, Client>>,
+    #[inject]
+    downstream: Arc<Instanced<Downstream, Client>>,
+}
+```
+
+## Limits
+
+- **Only a singleton binds behind a trait.** Every consumer shares the instance
+  built at boot, so binding an edge's host, a request-scoped or a transient
+  provider is a compile error.
+- **A `#[dataloader]` batch reaches no request-scoped provider.** It runs off the
+  request's task and serves every field, and carries the request's ambient values
+  instead: its trace, the caller's ability, the pool.
+- **An instance is a resource, never a database.** `Repo` holds one connection per
+  binary, and a second database is a second project.
+- **A set discovered at run time is no list of instances.** A plugin registry's
+  members each carry real code, and register through `inventory`, as [social
+  login](/security/authentication/social-login/)'s providers do.
 
 ## Going further
 
-- [Modules](/fundamentals/modules/) — where providers are listed and
-  imports compose.
-- [Provider scopes](/fundamentals/provider-scopes/) — singleton, request or
-  transient, and the `Scoped<T>` parameter.
-- [Guards](/guards/) — providers bound at the request edge.
-- [Querying through Repo](/seaorm/#querying-through-repo) — the choke point every service reaches
-  the DB through.
+- [Modules](/fundamentals/modules/) — where providers are listed, and how imports
+  compose.
+- [Extractors](/http/extractors/) — `Scoped<T>` beside the other parameters a
+  route takes.
+- [Lifecycle](/fundamentals/lifecycle/) — the hooks a singleton runs as the app
+  comes alive and winds down.

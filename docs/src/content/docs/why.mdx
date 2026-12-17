@@ -55,7 +55,7 @@ deployed*. NestRS is built on that separation.
 **Write.** Your domain — entities, services, policy — lives once, in
 `crates/features/`, cut into modules whose boundaries the framework holds: a
 module reaches only what it imports, or the
-[access graph](/fundamentals/providers/#the-access-graph--wiring-checked-at-boot)
+[access graph](/fundamentals/providers/#the-access-graph)
 fails the boot. A call from one module to another is a Rust method call, with
 no endpoint and no serialization.
 
@@ -234,7 +234,7 @@ injects something its module cannot reach.
 
 A misconfigured import is a startup error naming the missing dependency, not
 a `Cannot resolve` at first request. See
-[Providers — The access graph](/fundamentals/providers/#the-access-graph--wiring-checked-at-boot).
+[Providers — The access graph](/fundamentals/providers/#the-access-graph).
 
 ### 6. Lean per-binary
 

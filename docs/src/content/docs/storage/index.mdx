@@ -316,7 +316,7 @@ boot says at `warn` once it opens the store, naming the endpoint.
   reaches AWS's own.
 - **One store per app.** Named stores, `Storage<I>` beside the default, wait
   for a seam that keeps a generic module's providers in the access graph
-  ([instances](/fundamentals/instances/)); the default store's spelling
+  ([instances](/fundamentals/providers/#instances)); the default store's spelling
   stays when they arrive.
 - **An upload is bound by its type and user metadata, not its size.**
   `object_store` signs no `Content-Length`, so a presigned `PUT` takes any size

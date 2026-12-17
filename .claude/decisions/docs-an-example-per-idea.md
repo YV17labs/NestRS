@@ -111,9 +111,9 @@ route still arrives in one hop.
 ## 2026-12-15 — the testing page holds the harness, and indexes each page's Testing
 
 Nine pages became one. `/testing/` is the capability page of the `testing`
-feature: every `nest_rs::testing` item a developer reaches for is documented
-there once, and a capability page's `Testing` shows the test of that capability
-and links it. `/testing/` closes its own sections on `Testing a capability`, one
+feature: it documents the harness once, an item's one home being the rule of
+`docs/STYLE.md` § A, and a capability page's `Testing` shows the test of that
+capability and links it. `/testing/` closes its own sections on `Testing a capability`, one
 row per capability page, the fragment `#testing` on a row once the page holds the
 section. Every removed `/testing/` route redirects to `/testing/`.
 

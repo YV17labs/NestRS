@@ -32,8 +32,10 @@ Structural section headings use **only** these names, in this order where presen
 `Configuration` → `Limits` → `What fails if you get it wrong` → `Going further`
 
 `Testing` closes the own sections of every capability and driver page: it shows a test of that
-capability, and links `/testing/` for what the test boots and drives, where every
-`nest_rs::testing` item is documented once. `/testing/`, the harness's own page, closes its own
+capability, and links `/testing/` for what the test boots and drives. A `nest_rs::testing` item
+has one home: `/testing/` when the tests of several capabilities use it, the page of the one
+capability it serves otherwise (`queue_kit!` on `/queue/writing-a-driver/`), and docs.rs alone
+until a page shows a test using it. `/testing/`, the harness's own page, closes its own
 sections on `Testing a capability` instead, the index of every page's `Testing`: a page gaining
 the section gains its row there. Structural blocks use only the controlled names; the page's own
 headings are free, within two shapes:

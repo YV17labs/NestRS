@@ -146,11 +146,11 @@ attempt of its own policy](/fundamentals/failures-and-fallbacks/#a-call-inside-a
 
 ## Test it
 
-`nest_rs::testing::HttpsPeer` stands in for the upstream: an HTTPS peer on
-loopback presenting a `TestAuthority` certificate. It answers each request from
-a script, `PeerAnswer::status(503).header("retry-after", "1")` then
-`PeerAnswer::status(200)`, and keeps every request's head. A test then asserts
-what was sent again and what each attempt carried.
+`nest_rs::testing::HttpsPeer`, a
+[scripted HTTPS peer](/testing/#standing-in-for-a-service-the-app-calls), stands
+in for the upstream. Scripted `PeerAnswer::status(503).header("retry-after", "1")`
+then `PeerAnswer::status(200)`, it lets a test assert what was sent again and
+what each attempt carried.
 
 ## Limits
 

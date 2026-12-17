@@ -62,7 +62,7 @@ harness rides the feature your app already enables:
 | `graphql_socket` | `graphql` |
 | `build_ws` | `ws` |
 | `queue_kit!` | `queue` |
-| `TestAuthority`, `HttpsPeer` | none, on with `testing` |
+| [`TestAuthority`](https://docs.rs/nest-rs-testing/latest/nest_rs_testing/struct.TestAuthority.html), [`HttpsPeer`](https://docs.rs/nest-rs-testing/latest/nest_rs_testing/struct.HttpsPeer.html) | none, on with `testing` |
 
 A crate that serves no HTTP, a worker or a queue driver, leaves the default
 features off:
@@ -712,6 +712,51 @@ async fn creating_a_user_verifies_the_address_upstream() {
 The test and the container share one instance. `override_arc` shares a concrete
 type the same way, while `override_value` consumes its argument.
 
+### Standing in for a service the app calls
+
+A double behind a trait sends nothing. To test the client itself, what it sends
+and what it makes of an answer, keep the client and stand in for the service.
+[`PeerAnswer`](https://docs.rs/nest-rs-testing/latest/nest_rs_testing/enum.PeerAnswer.html)
+scripts what an `HttpsPeer` answers:
+
+```rust title="crates/features/tests/integration/posts/client.rs"
+use nest_rs::testing::{HttpsPeer, PeerAnswer, TestAuthority};
+
+#[tokio::test]
+async fn the_peer_answers_its_script_and_keeps_what_it_was_asked() -> anyhow::Result<()> {
+    let authority = TestAuthority::new();
+    let peer = HttpsPeer::answering(
+        &authority.server(&["127.0.0.1"]),
+        [
+            PeerAnswer::status(503).header("retry-after", "1"),
+            PeerAnswer::body(200, "a preview"),
+        ],
+    )
+    .await;
+    let trusted = reqwest::Certificate::from_pem(authority.pem().as_bytes())?;
+    let client = reqwest::Client::builder().tls_certs_only([trusted]).build()?;
+
+    let refused = client.get(peer.url("/previews/42")).send().await?;
+    let answered = client.get(peer.url("/previews/42")).send().await?;
+
+    assert_eq!(refused.status(), 503);
+    assert_eq!(answered.text().await?, "a preview");
+    assert_eq!(peer.requests()[1].line, "GET /previews/42 HTTP/1.1");
+    Ok(())
+}
+```
+
+The peer listens on loopback over TLS, presenting a certificate `TestAuthority`
+issued in process. It answers one request per connection from its script in
+turn, then its last answer again, and keeps the head of every request.
+
+No trust store holds that authority, so a client reaches the peer only once
+built to trust `authority.pem()`: the code under test takes its client from the
+test. A client the framework opens trusts it through its config,
+`tls: authority.client_tls()`, as `TLS_CA_CERT` naming that certificate would.
+What a policy around the client sent again is tested on
+[Resilience middleware](/fundamentals/resilience-middleware/).
+
 ## Testing what must be refused
 
 The bugs that ship live in the request that should have been refused and the
@@ -993,7 +1038,8 @@ tests start from:
 |---|---|---|
 | Configuration | [Configuration](/configuration/#testing) | [Seeding a config](#seeding-a-config) |
 | Configuration sources | [Writing a config source](/configuration/writing-a-source/#testing) | [Laying out a suite](#laying-out-a-suite) |
-| Resilience | [Resilience](/fundamentals/resilience/) | [Booting an app with no HTTP edge](#booting-an-app-with-no-http-edge) |
+| Calling another service | [Calling another service](/fundamentals/calling-another-service/) | [Standing in for a service the app calls](#standing-in-for-a-service-the-app-calls) |
+| Resilience | [Resilience](/fundamentals/resilience/) | [Booting an app with no HTTP edge](#booting-an-app-with-no-http-edge), [Standing in for a service the app calls](#standing-in-for-a-service-the-app-calls) |
 | HTTP | [HTTP](/http/) | [Sending a request](#sending-a-request) |
 | OpenAPI | [OpenAPI](/openapi/) | [Reading a JSON reply](#reading-a-json-reply) |
 | GraphQL | [GraphQL](/graphql/#testing) | [Sending a request](#sending-a-request), [Serving the app on a real port](#serving-the-app-on-a-real-port), [Driving a GraphQL subscription](#driving-a-graphql-subscription) |

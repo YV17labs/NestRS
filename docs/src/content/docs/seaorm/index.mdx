@@ -309,6 +309,9 @@ copies, so your manifest names neither `schemars` nor `async-graphql`. The key
 needs the `graphql` feature, and a build without it says so: drop it for an enum
 that only crosses HTTP.
 
+It derives `Clone`, `Copy`, `Debug`, `PartialEq` and `Eq` too. Drop any of these
+an enum already derives when you add it: a second one is `E0119`.
+
 How the column is *stored* is yours: SeaORM's derives, your
 `#[serde(rename_all)]` and your `Default` sit beside it untouched. An enum a
 **hidden** column holds crosses no wire and takes no `#[wire_enum]`, as the

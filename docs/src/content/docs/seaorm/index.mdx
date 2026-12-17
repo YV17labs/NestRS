@@ -679,9 +679,10 @@ page's extra condition, an order by field and an enum value's type name go
 through the same check.
 
 A function call, a full-text search or a string holding a parenthesis keeps
-working. Two spellings Postgres reads are refused: dollar quoting (`$$…$$`), and
-a backslash in a plain `'…'` string, which escapes wherever a server sets
-`standard_conforming_strings` off. Write `E'…'`, or better, bind the value.
+working. Three spellings Postgres reads are refused: a comment (`--`, `/* … */`),
+dollar quoting (`$$…$$`), and a backslash in a plain `'…'` string, which escapes
+wherever a server sets `standard_conforming_strings` off. Leave the comment in
+Rust, and for a string write `E'…'`, or better, bind the value.
 
 Clippy names raw text where you write it: the `clippy.toml` `nestrs new` writes
 lists `Expr::cust` and every other call writing text unescaped, and

@@ -87,8 +87,8 @@ refuses an app whose generated code runs `Repo`.
 | WebSocket message | a transaction | the reply is no error frame |
 | WebSocket connection hook | a transaction | the hook ran to its end |
 | MCP operation | a transaction | it answered `Ok`, with no `isError: true` |
-| Queue attempt, scheduled tick | a transaction, or [the pool](#running-a-job-on-the-pool) | the method returned `Ok` |
-| Event listener, [lifecycle hook](/fundamentals/lifecycle/#a-hook-is-a-unit-of-work) | a transaction | the method returned `Ok` |
+| Queue attempt, scheduled tick, event listener | a transaction, or [the pool](#running-a-job-on-the-pool) | the method returned `Ok` |
+| [Lifecycle hook](/fundamentals/lifecycle/#a-hook-is-a-unit-of-work) | a transaction | the method returned `Ok` |
 
 A transaction is lazy: its `BEGIN` waits for the first query, a read included,
 so a unit that a guard denies, or that never queries, costs no round trip.
@@ -200,9 +200,9 @@ throughout. `transactional = false` commits each statement on its own:
 async fn transcode(&self, job: TranscodeCommand) -> anyhow::Result<()> { /* ... */ }
 ```
 
-`#[process]`, `#[every]`, `#[cron]` and `#[after]` take the same key. Such a job
-owns its consistency, and an idempotency key makes its retry safe. One that only
-needs a narrower boundary takes an [atomic block](#atomic-blocks).
+`#[every]`, `#[cron]`, `#[after]` and `#[on_event]` take the same key. Such a
+method owns its consistency, and an idempotency key makes a job's retry safe. One
+that only needs a narrower boundary takes an [atomic block](#atomic-blocks).
 
 ## GraphQL: one unit per operation
 

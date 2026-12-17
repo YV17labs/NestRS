@@ -93,6 +93,10 @@ for an example more often.
 - **A JSON answer block for the partial GraphQL mutation**: the suite pins
   `data` and the error's path, not a whole answer, and STYLE § D.2 refuses
   invented evidence.
+- **`/database/` installing `database`**: the port ships no binding, so the
+  page's `Wire it in` would not compile on its own install line. It installs
+  `seaorm`, as `/queue/` installs `redis-queue`, and STYLE § B states the
+  case; the crate's README and the driver's page install `database` alone.
 
 **What comes after it**: the examples are still SeaORM's grammar. The ORM of our
 own (`ROADMAP.md`, item 11) rewrites them once and renames `/seaorm/`; it then

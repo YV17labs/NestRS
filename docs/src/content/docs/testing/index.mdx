@@ -985,20 +985,23 @@ That the policy is wired in is the other half:
 
 ## Testing a capability
 
-Each capability's page closes its own sections on `Testing`, the test of that
-capability. This table names the page, and the headings above its tests start
-from:
+A capability's own test is on that capability's page. This table opens the page
+at its `Testing` where it holds that section, and names the headings above its
+tests start from:
 
 | Capability | Its tests | They start from |
 |---|---|---|
 | Configuration | [Configuration](/configuration/#testing) | [Seeding a config](#seeding-a-config) |
+| Configuration sources | [Writing a config source](/configuration/writing-a-source/#testing) | [Laying out a suite](#laying-out-a-suite) |
 | Resilience | [Resilience](/fundamentals/resilience/) | [Booting an app with no HTTP edge](#booting-an-app-with-no-http-edge) |
 | HTTP | [HTTP](/http/) | [Sending a request](#sending-a-request) |
 | OpenAPI | [OpenAPI](/openapi/) | [Reading a JSON reply](#reading-a-json-reply) |
-| GraphQL | [GraphQL](/graphql/) | [Sending a request](#sending-a-request), [Driving a GraphQL subscription](#driving-a-graphql-subscription) |
+| GraphQL | [GraphQL](/graphql/#testing) | [Sending a request](#sending-a-request), [Serving the app on a real port](#serving-the-app-on-a-real-port), [Driving a GraphQL subscription](#driving-a-graphql-subscription) |
 | WebSockets | [WebSockets](/websockets/) | [Serving the app on a real port](#serving-the-app-on-a-real-port) |
 | MCP | [MCP](/mcp/) | [Sending a request](#sending-a-request) |
-| Database | [Database](/database/) | [Booting on a throwaway database](#booting-on-a-throwaway-database), [Running a service in a unit](#running-a-service-in-a-unit) |
+| SeaORM | [SeaORM](/seaorm/#testing) | [Running a service in a unit](#running-a-service-in-a-unit), [Sending a request](#sending-a-request) |
+| Database | [Database](/database/#testing) | [Booting on a throwaway database](#booting-on-a-throwaway-database), [Running a service in a unit](#running-a-service-in-a-unit) |
+| Database drivers | [Writing a database driver](/database/writing-a-driver/#testing) | [Laying out a suite](#laying-out-a-suite) |
 | Valkey | [Valkey](/redis/#testing) | [Seeding a config](#seeding-a-config) |
 | Storage | [Storage](/storage/) | [Sending a request](#sending-a-request) |
 | Authentication | [Authentication](/security/authentication/) | [Signing a bearer the app verifies](#signing-a-bearer-the-app-verifies), [Refusing a missing or forged bearer](#refusing-a-missing-or-forged-bearer) |

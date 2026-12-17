@@ -1282,14 +1282,32 @@ NESTRS_GRAPHQL__MAX_COMPLEXITY=5000
 ```
 
 In production, depth usually sits between 10 and 20, real queries rarely nesting
-past 6, and complexity between 1000 and 5000. A refused document files one
-[`graphql.operation` line](/opentelemetry/operation-log/) with `outcome="error"` and
-no `graphql.field` line; its `message` reaches the client alone.
+past 6, and complexity between 1000 and 5000. A query or a mutation a ceiling
+refuses files one [`graphql.operation` line](/opentelemetry/operation-log/) with
+`outcome="error"` and no `graphql.field` line. So do these two, which no ceiling
+refuses:
+
+```graphql title="two documents no ceiling refuses"
+# a field the schema lacks
+{ users { nickname } }
+
+# sent without its $id
+query ($id: ID!) { user(id: $id) { id } }
+```
+
+Nothing on the server says which refused. The line names the operation's `kind`
+alone, and the `message` reaches the client alone: a limit's reads
+`Query is nested too deep.` or `Query is too complex.`,
+[a document's own count](#bounding-what-fragments-and-variables-multiply) included.
+Any other sentence, validation's or a missing variable's among them, moves with no
+ceiling.
 
 <Steps>
 
-1. Run at 5000 for a few weeks, and read what is refused.
-2. Once only abuse is refused, tighten to the lowest value legitimate traffic passes.
+1. Run at 5000 for a few weeks, and collect the `message` your clients are refused
+   with. Counted alone, the line bounds a limit's refusals from above.
+2. Once those two sentences answer abuse alone, tighten to the lowest value
+   legitimate traffic passes.
 3. [Score a field yourself](#scoring-a-field-yourself) only where its cost is not its
    page size.
 

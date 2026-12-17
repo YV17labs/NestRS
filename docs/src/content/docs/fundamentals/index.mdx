@@ -39,7 +39,7 @@ in the repo — and the primitives every binary leans on:
   catch or one envelope for every error. See
   [Error handling](/fundamentals/exception-filters/).
 - **Middleware** — NestRS doesn't have a middleware primitive. See [the
-  page](/fundamentals/middleware/) for the Guards/Interceptors split if
+  page](/fundamentals/request-lifecycle/#where-a-middleware-lands) for the Guards/Interceptors split if
   you're looking for one.
 
 ## A minimal app, end to end
@@ -244,10 +244,10 @@ processors, MCP tools) are transport-specific and live in their own categories:
   every edge's wire value.
 - [Running a pipe on every route](/pipes/#running-a-pipe-on-every-route) — one pipe over every body,
   set of variables and message.
-- [Interceptors beyond HTTP](/fundamentals/interceptors-beyond-http/) — an
+- [Interceptors beyond HTTP](/fundamentals/interceptors/#around-a-graphql-field) — an
   interceptor around a GraphQL root field, the three places that run less, and
   the table linking every other edge.
-- [Middleware](/fundamentals/middleware/) — why there is no middleware
+- [Middleware](/fundamentals/request-lifecycle/#where-a-middleware-lands) — why there is no middleware
   primitive, and which of the layers you actually want.
 - [Correlation](/fundamentals/correlation/) — the W3C trace every unit of
   work runs under, readable anywhere.

@@ -483,7 +483,7 @@ async fn check_http(&self, cx: &mut UnitContext<'_>) -> Result<(), Denial> {
 The value is built once and never cloned per request, and a pooled guard reads it
 too, since the pool runs after routing. Every edge declares it the same way:
 [reading what a site
-declared](/fundamentals/execution-context/#read-what-the-site-declared).
+declared](/fundamentals/execution-context/#reading-what-the-site-declared).
 
 ### Reading the request body
 

@@ -1,64 +1,12 @@
 ---
 title: Interceptors
-description: Wrap a unit of work — observe it, decorate its reply, or answer in its place — in a single intercept(cx, next) call.
+description: "Wrap a unit of work on any edge: observe it, decorate its reply, or answer in its place, from a single intercept(cx, next) call."
 sidebar:
-  order: 8
+  order: 9
 ---
 
-import { Aside } from '@astrojs/starlight/components';
-
-An interceptor wraps a unit: an HTTP request a route serves, a GraphQL
-field, a WebSocket message, an MCP tool call, a job's attempt, a tick, a
-listener call. It sees the unit before the handler runs, holds the outcome
-after, and in between calls `next.run(cx)` to run whatever sits inside it —
-another interceptor, and eventually the handler. One call, both sides of the
-boundary.
-
-`Interceptor` is a [`Layer`](/fundamentals/request-lifecycle/) sub-trait in
-`nest_rs::core`, edge-neutral: it reads the unit through its
-[execution context](/fundamentals/execution-context/), the same `UnitContext`
-a guard reads, and reaches an edge's own view — the HTTP request and reply
-through `HttpView::of(cx)` — when it needs one.
-
-```rust title="nest_rs::core::Interceptor"
-#[async_trait]
-pub trait Interceptor: Layer {
-    async fn intercept(&self, cx: &mut UnitContext<'_>, next: Next<'_>) -> Outcome;
-}
-```
-
-`Outcome` says whether the unit ran or was answered, and only running the rest
-of the unit or answering it mints one: an interceptor that does neither does
-not compile. `next.run(cx)` consumes `next`, so the rest of the unit runs once.
-
-<Aside type="caution">
-**Every edge runs them: HTTP routes, [GraphQL fields](/fundamentals/interceptors-beyond-http/#around-a-graphql-field),
-[WebSocket messages](/websockets/messages/#interceptors-filters-and-pipes),
-[MCP operations](/mcp/#layers-around-an-operation),
-[jobs](/queue/#binding-layers-around-an-attempt),
-[ticks](/schedule/ticks/#layers-around-a-tick) and
-[listener calls](/events/dispatch/#layers-around-a-listener-call).** A
-WebSocket `#[on_connect]` / `#[on_disconnect]` hook runs none yet:
-`#[use_interceptors]` on one is a compile error, and the app's global
-interceptors do not reach it.
-</Aside>
-
-Same vocabulary as a guard, different shape:
-
-- A **guard** runs *before* the handler and admits or refuses.
-- An **interceptor** runs *around* it — it can time the call, add response
-  headers, read what was answered, or answer in the handler's place.
-
-## Install
-
-```bash
-cargo add nest-rs
-```
-
-The trait, `#[interceptor]` and the specs live in `nest_rs::core`, which every
-build has: no feature turns them on.
-
-## A minimal interceptor
+An interceptor wraps a unit. It sees it before the handler runs, holds the outcome
+after, and calls `next.run(cx)` in between:
 
 ```rust title="apps/api/src/interceptor.rs"
 use nest_rs::core::{Interceptor, Layer, Next, Outcome, UnitContext, async_trait, injectable};
@@ -80,59 +28,114 @@ impl Interceptor for Tracer {
 }
 ```
 
-A plain `#[injectable]` provider that implements `Interceptor`, bound for the
-whole app, per controller or per handler: a module's `providers = [...]` lists it,
-unless [the app's list](#the-apps-list-globalinterceptors) alone names it and
-registers it. `#[derive(Layer)]` writes the `Layer` impl every interceptor
-extends; `#[layer(priority = -10)]` beside it orders the interceptor ahead of
-its stage's others within one scope.
+A [guard](/guards/) runs before the handler and admits or refuses it; an interceptor
+runs around it, once the guards passed.
 
-`async_trait` comes from `nest_rs::core`, as it does for guards: the trait is
-declared under `#[async_trait]`, and an `async fn` written without the same
-macro no longer matches it (`E0195`).
+## Install
 
-## The three scopes
+```bash
+cargo add nest-rs
+```
 
-| Scope | Binding | Runs |
-|-------|---------|------|
-| **Global** | `GlobalInterceptors<(Tracer,)>` in the providers of the module the app boots | around every unit's handler — a route, a field, a message, a tool call, a job, a tick, a listener call — after its guards |
-| **Host** | `#[use_interceptors(Tracer)]` on the controller, resolver, gateway, MCP host or worker block | around each of its handlers |
-| **Per-handler** | `#[use_interceptors(Tracer)]` beside a verb | around that handler |
+The trait, `#[interceptor]` and the app's list are in `nest_rs::core`, which every build
+has.
 
-```rust title="crates/features/src/api/http/controller.rs"
-#[controller(path = "/api")]
-#[use_interceptors(Tracer)]
-pub struct ApiController {
-    #[inject] svc: Arc<ApiService>,
-}
+## Writing an interceptor
 
-#[routes]
-impl ApiController {
-    #[get("/cache")]
-    #[use_interceptors(CacheControl)]
-    async fn cached(&self) -> Json<Snapshot> { /* ... */ }
+| To | Write |
+|---|---|
+| decorate the reply, with a header for one | `HttpView::of(cx)?.response_mut()`, once `next.run(cx)` returned; the request is still beside it, all but its body |
+| time the unit | an `Instant` taken before `next.run(cx)`, read after |
+| answer instead, from a cache for one | `HttpView::of(cx)?.respond(..)`, returning its `Settled` without running the rest |
+| audit the unit | the outcome `next.run(cx)` returned, as [the demo's posts controller](https://github.com/YV17labs/NestRS/blob/HEAD/demo/crates/features/src/posts/http/interceptor.rs) does |
+
+Correlation and request scope are not on that list: the edge installs them before any
+layer runs ([Correlation](/fundamentals/correlation/)).
+
+### Wrapping the handler
+
+An interceptor is a provider implementing one method, the same on every edge:
+
+```rust title="nest_rs::core::Interceptor"
+#[async_trait]
+pub trait Interceptor: Layer {
+    async fn intercept(&self, cx: &mut UnitContext<'_>, next: Next<'_>) -> Outcome;
 }
 ```
 
-Several interceptors in one attribute run outermost-first: the first listed
-sees the unit before the second, and its outcome wraps the second's. The app's
-global list runs outside the controller's, which runs outside the handler's.
+Only running the rest of the unit or answering it mints an `Outcome`: an interceptor
+doing neither does not compile. `next.run(cx)` consumes `next`, so the rest runs once.
 
-## TypeId dedup — redeclaration is free
+`#[derive(Layer)]` writes the supertrait, and `#[layer(priority = -10)]` beside it runs
+the interceptor ahead of its stage's others in one scope. Import `async_trait` from
+`nest_rs::core`: an `async fn` written without it does not match the trait (`E0195`).
 
-Like every other [`Layer`](/fundamentals/request-lifecycle/), an `Interceptor`
-declared globally and redeclared on the controller or method runs **exactly
-once** per unit, at the broadest scope that declares it. See
-[Guards / Declare on the provider](/guards/#declaring-on-the-provider)
-for the worked example and the defense-in-depth argument.
+### Adding a response header
 
-## The app's list: `GlobalInterceptors`
+Reach the reply through the HTTP view, once the rest of the unit ran:
 
-An interceptor around every handler is the app's to choose, so the module the
-app boots is the one place that says so: `GlobalInterceptors<(…)>` in its
-`providers`, the first listed outermost. The pool registers what it lists unless
-the app already does, so an interceptor is written once, and the module it sits
-in may list it or not. The demo's API audits every write it admits that way:
+```rust title="apps/api/src/interceptor.rs"
+#[injectable]
+#[derive(Layer)]
+pub struct NoIndex;
+
+#[async_trait]
+impl Interceptor for NoIndex {
+    async fn intercept(&self, cx: &mut UnitContext<'_>, next: Next<'_>) -> Outcome {
+        let outcome = next.run(cx).await;
+        if let Some(resp) = HttpView::of(cx).ok().and_then(HttpView::response_mut) {
+            resp.headers_mut()
+                .insert("x-robots-tag", HeaderValue::from_static("noindex"));
+        }
+        outcome
+    }
+}
+```
+
+It runs after the guards, so a refused request never reaches it. One that must see every
+answer, refusals and `404`s included, [runs at the unit
+stage](#running-at-the-unit-stage).
+
+## Binding an interceptor
+
+A module's `providers` lists the interceptor, and one of three scopes binds it:
+
+| Scope | Binding | Runs around |
+|---|---|---|
+| **App** | `GlobalInterceptors<(Tracer,)>` in the providers of the module the app boots | every unit's handler, on every edge |
+| **Host** | `#[use_interceptors(Tracer)]` on the controller, resolver, gateway, MCP host or worker block | each of its handlers |
+| **Handler** | `#[use_interceptors(Tracer)]` beside a verb | that handler |
+
+### Binding to a controller or a route
+
+```rust title="crates/features/src/posts/http/controller.rs"
+#[controller(path = "/posts")]
+#[use_interceptors(Tracer)]
+pub struct PostsController {
+    #[inject]
+    svc: Arc<PostsService>,
+}
+
+#[routes]
+impl PostsController {
+    #[get("/")]
+    #[public]
+    async fn list(&self) -> Result<Json<Vec<Post>>> { /* ... */ }
+
+    #[get("/latest")]
+    #[public]
+    #[use_interceptors(NoIndex)]
+    async fn latest(&self) -> Result<Json<Vec<Post>>> { /* ... */ }
+}
+```
+
+The first listed is the outermost. The app's list runs outside the controller's, and the
+controller's outside the handler's; one declared at several scopes [runs
+once](/fundamentals/request-lifecycle/#one-pool-per-family).
+
+### Binding to the whole app
+
+The demo's API audits every write it admits. The interceptor says which units it serves:
 
 ```rust title="crates/features/src/audit/http/interceptor.rs (from the demo, abridged)"
 #[injectable]
@@ -154,6 +157,8 @@ impl Interceptor for AuditInterceptor {
 }
 ```
 
+The module the app boots lists it, the first listed outermost:
+
 ```rust title="apps/api/src/module.rs (from the demo, abridged)"
 #[module(
     imports = [
@@ -166,25 +171,19 @@ impl Interceptor for AuditInterceptor {
 pub struct ApiModule;
 ```
 
-`serves` is read once, as the app-wide list is composed for a site: a unit of
-another edge never runs it. What the interceptor injects is held to the imports
-of the module the app boots, and one the pool cannot build, or that is not a
-singleton, fails the boot naming it, as does a pool a module the app imports
-declares, or a second one. A singleton provider of yours injecting the interceptor
-needs it listed in a module's `providers`: a pool registers what it alone lists once
-every module is built, and the boot says so.
+`serves` is read once, as the list is composed for a site: another edge's unit never
+runs it. The list registers what it names, so the interceptor's own module may list it or
+not.
 
-A bare `#[interceptor]` does not compile, and its refusal names this list:
-importing a feature's module never adds a layer around every handler of your app.
+The boot fails, naming the interceptor, when the list cannot build it from the app
+module's imports or it is not a singleton. It fails too on a second list, or one that an
+imported module declares. A singleton of yours injecting the interceptor needs it in a
+module's `providers`.
 
-## The unit stage: `#[interceptor(stage = unit)]`
+### Running at the unit stage
 
-Every interceptor above runs **after** the guards and the posture's class
-gate: a caching interceptor can never answer a caller the route refuses. The
-one opening is an interceptor its module declares at the unit stage, around
-the guards, which importing that module brings to every unit, with no line in
-the module the app boots — it is how a capability such as `Server-Timing` needs
-nothing but its import:
+An interceptor its module declares at the unit stage runs around the guards, and
+importing that module is all it takes:
 
 ```rust title="crates/features/src/timing/interceptor.rs"
 use nest_rs::core::{Interceptor, Layer, Next, Outcome, UnitContext, async_trait, interceptor};
@@ -201,62 +200,99 @@ impl Interceptor for Timing {
 }
 ```
 
-It runs on every HTTP unit — a route, a self-mount's request (`/graphql`,
-`/mcp`, a gateway's upgrade, the OpenAPI document) and what the router answers
-itself (a `404`, a `405`) — on every WebSocket message, one no handler reads
-among them, once around every operation an `/mcp` request carries, and around every job's attempt, tick and
-listener call; it observes what the guards refused. It is the
-place for what must see every answer: `Server-Timing` and the RFC 9728
-challenge `nest-rs-oauth-resource` adds to a `401` sit there. Writing
-`stage = unit` is the visible line that opens it; an app-listed global
-interceptor never runs before the access decision.
+It observes what the guards refused and what the router answers itself, a `404` or a
+`405`. It runs on:
 
-## Around a GraphQL field
+- every HTTP unit: a route, the OpenAPI document, a `/graphql` or `/mcp` request, a
+  gateway's upgrade;
+- every WebSocket message, one no handler reads included;
+- every MCP operation, job attempt, tick and listener call.
 
-Each root field of a GraphQL operation is a unit of its own, `graphql.field`,
-and the app's, the resolver's and the field's own interceptors run around it as
-around a route: [Interceptors beyond HTTP](/fundamentals/interceptors-beyond-http/#around-a-graphql-field).
+`Server-Timing` and the challenge an OAuth resource adds to a `401` sit there. Writing
+`stage = unit` is the line that opens it: a bare `#[interceptor]` does not compile, and a
+global interceptor never runs before the access decision.
 
-## What an interceptor cannot change
+### Around a GraphQL field
 
-The data unit of work wraps the whole pipeline, guards included, and commits
-on the unit's own outcome. An interceptor changes what the client reads,
-never whether the unit failed: once the rest of the unit failed, an `Ok` an
-interceptor returns stays a failure — answered with its reply, the original
-error kept, one `warn` naming the interceptor — so a failed request still
-rolls its writes back.
+Each root field of an operation is a unit of its own, `graphql.field`: a `#[query]`, a
+`#[mutation]`, an `#[entity]`, or the federation's `_service` and `_entities`.
+`GraphqlView` says which:
 
-## Common things an interceptor does
+```rust title="apps/api/src/interceptor.rs"
+use nest_rs::core::{Interceptor, Layer, Next, Outcome, UnitContext, async_trait, injectable};
+use nest_rs::graphql::{GraphqlView, unit};
 
-- **Decorate the reply** — headers (`Server-Timing`, `X-Cache-Status`), read
-  through `HttpView::of(cx)?.response_mut()` once `next.run(cx)` returned. The
-  request is still there beside it, its head and extensions whole: only its
-  body is gone once the handler read it.
-- **Time the call** — measure latency by route, emit a metric.
-- **Answer instead** — a cache answers through `HttpView::of(cx)?.respond(..)`
-  and returns its `Settled` without running the rest of the unit. A GraphQL
-  field has no reply an interceptor writes: its value is typed, so it fails
-  the field or runs it. An MCP operation has no reply an interceptor writes
-  either.
-- **Audit** — record what the unit answered, as the demo's posts controller
-  does.
+#[injectable]
+#[derive(Layer)]
+pub struct FieldTiming;
 
-The trace, the `actor_id` and the request scope are not on that list: the edge
-installs them before any layer runs, see
-[Correlation](/fundamentals/correlation/).
+#[async_trait]
+impl Interceptor for FieldTiming {
+    async fn intercept(&self, cx: &mut UnitContext<'_>, next: Next<'_>) -> Outcome {
+        let started = std::time::Instant::now();
+        let outcome = next.run(cx).await;
+        if cx.unit() == unit::FIELD
+            && let Some(view) = cx.switch_to::<GraphqlView>()
+        {
+            tracing::info!(field = view.field(), elapsed = ?started.elapsed(), "field timed");
+        }
+        outcome
+    }
+}
+```
 
-## Reference
+A resolver binds it as a controller does:
 
-- [`posts/http/interceptor.rs`](https://github.com/YV17labs/NestRS/blob/HEAD/demo/crates/features/src/posts/http/interceptor.rs)
-  in the demo — an audit interceptor on the posts controller.
+```rust title="crates/features/src/users/graphql/resolver.rs"
+#[resolver]
+#[use_interceptors(FieldTiming)]
+pub struct UsersResolver {
+    #[inject]
+    svc: Arc<UsersService>,
+}
+```
+
+Three places run less, each because of what it is:
+
+- **The `/graphql` request** runs the unit stage alone: its fields are where the work is.
+- **A `#[field_resolver]`** is no unit, and runs once per parent row: only the
+  interceptors declared on it run.
+- **A `#[subscription]`'s** interceptors wrap its opening, never an item it yields.
+
+## Testing
+
+### Asserting an interceptor ran
+
+Boot the module, call a route that binds `NoIndex` and one that does not:
+
+```rust title="crates/features/tests/e2e/posts.rs"
+let app = TestApp::for_module::<PostsHttpModule>().await?;
+
+let latest = app.http().get("/posts/latest").send().await;
+latest.assert_status_is_ok();
+latest.assert_header("x-robots-tag", "noindex");
+
+let list = app.http().get("/posts").send().await;
+list.assert_status_is_ok();
+list.assert_header_is_not_exist("x-robots-tag");
+```
+
+On a route a guard refuses, the absent header proves the guard answered first.
+
+## Limits
+
+- **An interceptor never changes whether the unit failed.** The data unit of work wraps
+  the whole pipeline: an `Ok` returned over a failure is still rolled back, its reply
+  sent, the error kept and one `warn` naming the interceptor.
+- **A GraphQL field and an MCP operation have no reply to write.** An interceptor runs
+  them or fails them.
+- **A WebSocket `#[on_connect]` or `#[on_disconnect]` hook runs none yet.** Binding one
+  there is a compile error, and the app's list does not reach it.
 
 ## Going further
 
-- [The request lifecycle](/fundamentals/request-lifecycle/) — where each stage
-  runs.
-- [Guards](/guards/) — the stage the handler-stage interceptors
-  run after.
-- [Error handling](/fundamentals/exception-filters/) — answering a failure
-  rather than wrapping a unit.
-- [Database](/database/) — the unit of work around
-  every stage.
+- [The request lifecycle](/fundamentals/request-lifecycle/#what-each-edge-runs) — what
+  each edge's unit runs.
+- [Error handling](/fundamentals/exception-filters/) — answering a failure rather than
+  wrapping a unit.
+- [Database](/database/) — the unit of work around every stage.

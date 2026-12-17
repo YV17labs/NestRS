@@ -11,6 +11,8 @@
   "/fundamentals/guards-beyond-http/": "/guards/",
   "/fundamentals/guards/": "/guards/",
   "/fundamentals/instances/": "/fundamentals/providers/",
+  "/fundamentals/interceptors-beyond-http/": "/fundamentals/interceptors/",
+  "/fundamentals/middleware/": "/fundamentals/request-lifecycle/",
   "/fundamentals/module-boot/": "/fundamentals/modules/",
   "/fundamentals/pipes-beyond-http/": "/pipes/",
   "/fundamentals/pipes/": "/pipes/",

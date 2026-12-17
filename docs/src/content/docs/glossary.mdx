@@ -75,7 +75,7 @@ deep on each.
 - **[Unit context](/fundamentals/execution-context/)** — the `UnitContext`
   every layer is handed: which unit, which handler, what it declared, what it
   carries, and the edge's view of it.
-- **[View](/fundamentals/execution-context/#switch-to-the-edges-view)** — an
+- **[View](/fundamentals/execution-context/#switching-to-the-edges-view)** — an
   edge's own reading of its unit (`HttpView`, `GraphqlView`, `WsView`,
   `McpView`, `QueueView`, `ScheduleView`, `EventsView`), reached through
   `cx.switch_to::<V>()`; a layer answers or settles the unit through it.

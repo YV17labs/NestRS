@@ -308,7 +308,8 @@ pub struct GraphqlConfig {
     /// those alone. Where a guard identifies the caller it decides, whatever this
     /// says.
     pub federation_sdl: Surface,
-    /// Maximum number of entity references one `_entities` call may carry —
+    /// Maximum number of entity references one operation may carry, across its
+    /// `_entities` fields, each operation of a batch counting its own —
     /// a count neither `max_depth`, `max_complexity` nor `max_batch_size` sees,
     /// though each reference is a full resolution run concurrently. Over the
     /// ceiling is a GraphQL error naming it, never a truncation.

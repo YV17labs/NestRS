@@ -1585,7 +1585,9 @@ impl GuardFor<HttpView> for RequireApiKey {}
   admitting an anonymous request reads `Posture::Gated` in `check` to refuse both
   fields.
 - A pooled guard runs once per `_entities` operation, never per representation,
-  and `max_representations` bounds one request to 100.
+  and `max_representations` bounds one operation to 100 references, across its
+  `_entities` fields. Each operation of an HTTP batch counts its own, so a request
+  resolves up to `max_batch_size` times as many.
 
 ### Keying a type more than once
 
@@ -1755,7 +1757,7 @@ code, where a pinned `Some(0)` fails the boot:
 | `<PREFIX>_GRAPHQL__MAX_SOCKET_OPERATIONS` | `100` | operations at once on one socket, `1` to `10000`, `0` off |
 | `<PREFIX>_GRAPHQL__FEDERATION` | `false` | whether the schema is a subgraph |
 | `<PREFIX>_GRAPHQL__FEDERATION_SDL` | closed in every profile | whether a subgraph boots with no guard identifying its caller |
-| `<PREFIX>_GRAPHQL__MAX_REPRESENTATIONS` | `100` | references in one `_entities` request, `1` to `100000`, `0` off |
+| `<PREFIX>_GRAPHQL__MAX_REPRESENTATIONS` | `100` | references across one operation's `_entities` fields, `1` to `100000`, `0` off |
 | `<PREFIX>_GRAPHQL__STRICT_RESOLVER_MEMBERSHIP` | `false` | whether a resolver no imported module owns fails the boot |
 
 Every namespace is on the [environment reference](/configuration/env-reference/).

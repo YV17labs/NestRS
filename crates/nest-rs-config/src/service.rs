@@ -217,7 +217,7 @@ impl ConfigService {
     /// `.env` cascade is not merged.
     pub fn with_source(namespace: &str, source: Arc<dyn ConfigSource>) -> Self {
         Self {
-            namespace: namespace.to_owned(),
+            namespace: namespace.to_ascii_lowercase(),
             source,
             precedence: Precedence::OverDefaults,
             environment: false,
@@ -262,9 +262,10 @@ impl ConfigService {
         var_name(&self.namespace, key)
     }
 
-    /// The namespace this reader resolves keys in, as it was given — a named
-    /// instance's own (`redis__cache`) when it reads one, so a sentence a
-    /// `from_env` builds names the variables it read.
+    /// The namespace this reader resolves keys in, in lowercase as `#[config]`
+    /// declares one, whatever case the reader was built with — a named instance's
+    /// own (`redis__cache`) when it reads one, so a sentence a `from_env` builds
+    /// names the variables it read.
     pub fn namespace(&self) -> &str {
         &self.namespace
     }

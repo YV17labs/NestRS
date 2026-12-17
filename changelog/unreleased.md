@@ -712,6 +712,11 @@ chain to the store.
   keeps the seam. Every earlier configuration route redirects, and
   `nestrs docs` follows the same redirects; a scaffold's `.env.example` names
   the pages that stay.
+- **The GraphQL documentation is one page, an example per idea.**
+  [GraphQL](https://nestrs.dev/main/graphql/) holds the edge from the first
+  resolver to its tests: operations, relations, errors, subscriptions, query
+  limits and federation are each a section. Every earlier GraphQL route redirects
+  to it, and `nestrs docs` follows the same redirects.
 - **An upload takes a `Put`.** `Storage::put_bytes(key, bytes, &put)`,
   `put_stream(key, &put, stream)` and `presign_put(key, &put, expires)` take
   one `Put`, where the first two took a content type and the third a
@@ -862,7 +867,7 @@ chain to the store.
   operation is refused: write `#[graphql(deprecation = "…")]`, which the schema
   and its introspection show. A `#[graphql(…)]` inside a `#[cfg_attr]`, which no
   macro read, is refused: write it plain, and put the condition on the method as a
-  `#[cfg]`. ([Queries and mutations](https://nestrs.dev/main/graphql/queries-mutations/))
+  `#[cfg]`. ([Keeping your own attributes on an operation](https://nestrs.dev/main/graphql/#keeping-your-own-attributes-on-an-operation))
 - **A `nest_rs::database::atomic` block dropped before its `SAVEPOINT` was
   answered leaves its unit as it was.** Cancelled (a timeout, a `select!`)
   while its unit waited for a connection, for its `BEGIN` or for the block's

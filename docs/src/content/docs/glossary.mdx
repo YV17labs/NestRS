@@ -185,7 +185,7 @@ deep on each.
 - **[Controller (HTTP)](/http/controllers/)** — a struct marked with
   `#[controller(path = "...")]` that owns route methods declared in a
   `#[routes] impl` block.
-- **[Resolver (GraphQL)](/graphql/queries-mutations/)** — a struct
+- **[Resolver (GraphQL)](/graphql/#writing-operations)** — a struct
   marked with `#[resolver]` whose `#[operations]` impl block holds the
   `#[query]` / `#[mutation]` / `#[field_resolver]` methods that compose
   into the schema at boot; every

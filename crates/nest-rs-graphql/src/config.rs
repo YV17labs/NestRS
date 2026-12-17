@@ -32,7 +32,7 @@ const CONNECTION_INIT_TIMEOUT: DurationBounds = DurationBounds::secs(
 /// A hundred operations at once on one socket.
 const DEFAULT_MAX_SOCKET_OPERATIONS: usize = 100;
 
-/// A hundred entity references per `_entities` call — a page of parents.
+/// A hundred entity references per operation — a page of parents.
 const DEFAULT_MAX_REPRESENTATIONS: usize = 100;
 
 const MAX_DEPTH: CountBounds = CountBounds::new(
@@ -205,10 +205,12 @@ pub struct GraphqlConfig {
     /// each reference. Defaults to `Some(4096)`, from 1 to a gibibyte; `None`
     /// disables the check, as `0` does from `<PREFIX>_GRAPHQL__MAX_LIST_ARGUMENT_BYTES`.
     ///
-    /// A root field, or one only objects stand above, reads its arguments once, so
-    /// a mutation's large input is never counted here. A document past it is refused
-    /// before anything runs, `Query is too complex.`, the sentence of the other
-    /// limits on a document.
+    /// A root field's arguments, and those of a field only objects stand above, are
+    /// never counted here, since no list reads them again at each of its rows: a
+    /// mutation's large input passes. A subscription's stream is no list, so such a
+    /// field below its root field reads them again at each item sent, uncounted too.
+    /// A document past the bound is refused before anything runs,
+    /// `Query is too complex.`, the sentence of the other limits on a document.
     #[config(bounds = MAX_LIST_ARGUMENT_BYTES)]
     pub max_list_argument_bytes: Option<usize>,
     /// Answer introspection queries. The schema is the API's documentation, so
@@ -308,7 +310,8 @@ pub struct GraphqlConfig {
     /// those alone. Where a guard identifies the caller it decides, whatever this
     /// says.
     pub federation_sdl: Surface,
-    /// Maximum number of entity references one `_entities` call may carry —
+    /// Maximum number of entity references one operation may carry, across its
+    /// `_entities` fields, each operation of a batch counting its own —
     /// a count neither `max_depth`, `max_complexity` nor `max_batch_size` sees,
     /// though each reference is a full resolution run concurrently. Over the
     /// ceiling is a GraphQL error naming it, never a truncation.

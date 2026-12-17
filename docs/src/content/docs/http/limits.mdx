@@ -230,7 +230,7 @@ What the window does depends on what the connection is doing:
   head's `status`, the `bytes` written before the cut and `outcome="cancelled"`.
 - **A WebSocket** — a [gateway's socket](/websockets/) is closed **at the
   signal** with RFC 6455's `1001 Going Away`, after the message it is
-  answering; a [graphql-ws socket](/graphql/subscriptions/) first completes
+  answering; a [graphql-ws socket](/graphql/#bounding-a-socket) first completes
   each subscription still running and answers what is still answering, then
   closes the same way. A message or a
   subscription still running when the window closes is dropped with its socket,

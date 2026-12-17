@@ -1,3 +1,16 @@
 {
-  "/graphql/dataloader/": "/seaorm/"
+  "/graphql/configuration/": "/graphql/",
+  "/graphql/dataloader/": "/seaorm/",
+  "/graphql/error-codes/": "/graphql/",
+  "/graphql/errors/": "/graphql/",
+  "/graphql/federation/": "/graphql/",
+  "/graphql/field-complexity/": "/graphql/",
+  "/graphql/field-resolvers/": "/graphql/",
+  "/graphql/partial-results/": "/graphql/",
+  "/graphql/queries-mutations/": "/graphql/",
+  "/graphql/query-limits/": "/graphql/",
+  "/graphql/relations/": "/graphql/",
+  "/graphql/services-and-context/": "/graphql/",
+  "/graphql/subscription-socket/": "/graphql/",
+  "/graphql/subscriptions/": "/graphql/"
 }

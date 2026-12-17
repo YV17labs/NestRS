@@ -233,7 +233,7 @@ Each field declares what it opens:
 | `#[expose(validate(…))]` | an input column | a [`validator`](https://docs.rs/validator) rule on the input's field |
 | `#[expose(default = …)]` | a column no create input carries | the value an insert leaving it unset stores |
 | `#[expose(nullable)]` | a column of a type with no null | a grant on `Read` may withhold it: the field is nullable in every schema |
-| `#[expose(complexity = …)]` | a field or a relation | its [GraphQL cost](/graphql/field-complexity/) |
+| `#[expose(complexity = …)]` | a field or a relation | its [GraphQL cost](/graphql/#scoring-a-field-yourself) |
 | `#[expose(via = "…")]` | a `HasMany` | which of the child's foreign keys it follows, when two reach this parent |
 
 ### Exposing a column
@@ -1088,11 +1088,11 @@ pub posts: HasMany<crate::posts::Entity>,
 It needs `graphql` **and** `service` on the header. A `has_many` is paged by
 `first` and `after`, one page **per parent**, and every batch runs under the
 caller's ability. Leave one relation unexposed to opt it out ([GraphQL
-relations](/graphql/relations/)).
+relations](/graphql/#exposing-a-relation)).
 
 `#[expose]` surfaces real columns and relations alone. A value computed at query
 time, a derived total or a filtered subset, is a [field
-resolver](/graphql/field-resolvers/) of yours. SeaORM's `#[sea_orm(ignore)]`
+resolver](/graphql/#adding-a-computed-field) of yours. SeaORM's `#[sea_orm(ignore)]`
 field and its `DerivePartialModel` expression reach the wire through one too,
 costed with `#[graphql(complexity = …)]`.
 
@@ -1632,4 +1632,4 @@ reference](/configuration/env-reference/#seaorm--prefix_seaorm__):
   entities.
 - [Row-level filtering](/security/authorization/row-level-filtering/) — the
   ability's condition `Repo` adds.
-- [GraphQL relations](/graphql/relations/) — the fields a client selects.
+- [GraphQL relations](/graphql/#exposing-a-relation) — the fields a client selects.

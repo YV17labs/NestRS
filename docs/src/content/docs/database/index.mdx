@@ -223,7 +223,7 @@ mutation {
 
 Root fields run one after the other. A `null` that stays below one leaves its
 work standing, so the database holds what the answer reports ([where it
-lands](/graphql/partial-results/#where-a-failed-fields-null-lands)). A root
+lands](/graphql/#answering-part-of-an-operation)). A root
 field selected twice writes once.
 
 Operations sent over graphql-ws follow the same rules. A batch of queries runs

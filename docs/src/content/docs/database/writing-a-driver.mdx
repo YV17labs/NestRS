@@ -134,9 +134,9 @@ impl UnitOfWork for SeaOrmUnitOfWork {
 }
 ```
 
-Opening sends nothing: the transaction begins on the unit's first statement, so
-a unit a guard denies costs no round trip. The settle runs on a task the binding
-tracks, so an edge that drops its future never cuts a `COMMIT`:
+Opening sends nothing: the transaction begins on the unit's first statement. The
+settle runs on a task the binding tracks, so an edge that drops its future never
+cuts a `COMMIT`:
 
 ```rust title="from nest-rs-seaorm's unit of work, abridged"
 let task = TaskContext::capture(Continuation::Commit).carry(async move {
@@ -408,9 +408,8 @@ match self.parsed()?.get_ssl_mode() {
 }
 ```
 
-Every mode that encrypts without verifying is refused. A store with no such
-standard reads `nest_rs::config::ClientTls` under its own namespace
-([the queue driver's](/queue/writing-a-driver/#tls)).
+A store with no such standard reads `nest_rs::config::ClientTls` under its own
+namespace ([the queue driver's](/queue/writing-a-driver/#tls)).
 
 ## Proof at boot
 

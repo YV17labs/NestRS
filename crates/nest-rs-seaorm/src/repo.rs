@@ -251,8 +251,8 @@ impl<E: EntityTrait> Repo<E> {
     }
 
     /// The rows the caller may `action` **with their soft-deleted rows**, which
-    /// every other read hides: the one way to read a tombstone. In a job it
-    /// reads every row, as [`scoped`](Self::scoped) does.
+    /// every other read hides but one [`scoped`](Self::scoped) to a delete or a
+    /// create ([`scope_for`]). In a job it reads every row, as `scoped` does.
     ///
     /// Bar: the deleted row is what the caller is after — an administrator's
     /// view of deleted records, a retention job — never a read that means to

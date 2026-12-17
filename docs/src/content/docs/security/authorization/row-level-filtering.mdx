@@ -165,7 +165,8 @@ lookup, `CrudService::access`'s existence probe) stay inside `Repo`
 through `Repo::unscoped()` / `unscoped_by_id()` — an explicit, greppable
 opt-out of the row scope, never a raw `find()` around the choke point. They
 drop the ability only: a soft-deleted row stays hidden there too, and
-`Repo::with_tombstones` is the one read that keeps it.
+`Repo::with_tombstones` is the read that keeps it
+([soft-deleting rows](/seaorm/#soft-deleting-rows)).
 No webhook ingress exists, and `Repo::unscoped` is not for one: its rustdoc names what
 a signature-authenticated route must clear first — raw-body HMAC-SHA256 verification in
 a `Guard`, a constant-time compare, a replay window, fail-closed secret handling and a

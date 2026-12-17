@@ -221,7 +221,7 @@ The header takes one required value, one near-required path and bare flags:
 | `service = …` | The service owning the entity, where its loaders are emitted. Required once the entity exposes a relation, or another feature needs its loader; left out of a read-only exposure with none |
 | `graphql` | Emits the GraphQL object and inputs, and resolves exposed relations through dataloaders |
 | `timestamps` | Stamps `created_at` on insert, and `updated_at` on every save when the entity has one: an append-only entity has none |
-| `soft_delete` | A delete sets `deleted_at`, and every `Repo` read hides the row. Takes a `deleted_at: Option<DateTimeWithTimeZone>` column and no other type |
+| `soft_delete` | A delete sets `deleted_at`, and `Repo`'s reads [hide the row](#soft-deleting-rows). Takes a `deleted_at: Option<DateTimeWithTimeZone>` column and no other type |
 | `complex` | Forces `#[graphql(complex)]` on the wire type; set for you when a relation is exposed |
 
 Each field declares what it opens:
@@ -381,9 +381,10 @@ impl Deletable for PostsService {}
 | What you call | What it does |
 |---|---|
 | every `Repo` read and update, a relation's batch, `Repo::unscoped` | ANDs `deleted_at IS NULL` after the ability: a deleted row reads as absent |
+| `Repo::scoped` and `Repo::can` under `Action::Delete` or `Action::Create` | leave that condition off, so a purge reaches a deleted row: add `DeletedAt.is_null()` to count live ones alone |
 | `delete` through `Deletable`, `Repo::soft_delete` | stamps a live row, and leaves a tombstone as it stands |
 | setting `deleted_at` any other way | refused: `input(update)` at compile time, a write before anything is sent. A create may insert a row already deleted |
-| `Repo::<E>::with_tombstones(action)` | the one read keeping deleted rows, for an administrator's view or a retention job |
+| `Repo::<E>::with_tombstones(action)` | keeps deleted rows under every action, for an administrator's view or a retention job |
 | `Repo::delete` | the hard purge, which reaches a tombstone |
 
 A soft delete runs `before_save` on the row as loaded and writes what the hook
@@ -1579,7 +1580,7 @@ reference](/configuration/env-reference/#seaorm--prefix_seaorm__):
   both writes its own, `Repo::scoped(Action::Read)` with `.offset()`, `.limit()`
   and `.count()`, where `OFFSET n` scans `n` rows.
 - **No scoped bulk delete.** A purge selects through
-  `Repo::scoped(Action::Delete)` and deletes row by row.
+  `Repo::scoped(Action::Delete)`, deleted rows included, and deletes row by row.
 - **No `Repo` write brings a deleted row back.** `Repo::restore` is planned for
   a minor.
 - **One `#[ComplexObject]` per wire type**, async-graphql's rule: an

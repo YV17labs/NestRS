@@ -1074,6 +1074,39 @@ async fn an_upgrade_listing_websocket_among_others_is_origin_checked_and_served(
     app.shutdown().await.expect("the transport stops cleanly");
 }
 
+#[resolver]
+struct ClockResolver;
+
+#[operations]
+impl ClockResolver {
+    #[query]
+    #[public]
+    async fn hour(&self) -> i32 {
+        9
+    }
+}
+
+#[module(imports = [GraphqlModule], providers = [ClockResolver])]
+struct QueryOnlyModule;
+
+/// The socket is the path's, whatever the schema holds: one with no
+/// `#[subscription]` upgrades, and answers its queries there.
+#[tokio::test]
+async fn a_schema_with_no_subscription_serves_its_queries_over_the_socket() {
+    let app = TestApp::builder()
+        .module::<QueryOnlyModule>()
+        .build_ws()
+        .await
+        .expect("a schema with no subscription boots on a real port");
+    let mut socket = graphql_ws(&app).connect().await;
+
+    subscribe(&mut socket, "{ hour }").await;
+    let answer = next_message(&mut socket).await;
+    assert_eq!(answer["payload"]["data"]["hour"], 9, "{answer}");
+
+    app.shutdown().await.expect("the transport stops cleanly");
+}
+
 /// A `HEAD` carrying the graphql-ws handshake, which the route table serves
 /// through the `GET` entry: the handshake refuses it, and nothing switches.
 #[tokio::test]

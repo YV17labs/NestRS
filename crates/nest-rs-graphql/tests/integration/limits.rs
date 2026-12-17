@@ -3,9 +3,10 @@
 //! rejected during async-graphql's validation pass, before any resolver runs.
 
 use async_graphql::SimpleObject;
+use async_graphql::futures_util::stream::{self, Stream};
 use nest_rs_core::{Module, module};
 use nest_rs_graphql::{GraphqlConfig, GraphqlModule, operations, resolver};
-use nest_rs_testing::TestApp;
+use nest_rs_testing::{CapturedEvent, LogCapture, TestApp};
 
 #[derive(SimpleObject)]
 struct NestedNode {
@@ -43,6 +44,14 @@ impl LimitsResolver {
     #[public]
     async fn chain(&self) -> Chain {
         Chain
+    }
+
+    #[subscription]
+    #[public]
+    fn roots(&self) -> impl Stream<Item = NestedNode> {
+        stream::iter([NestedNode {
+            label: "root".into(),
+        }])
     }
 }
 
@@ -95,8 +104,7 @@ async fn boot<M: Module + 'static>(context: &str) -> TestApp {
         .unwrap_or_else(|e| panic!("schema boots ({context}): {e:?}"))
 }
 
-/// POST `query` and return the body. The tests pin `data: null` rather than
-/// async-graphql's error wording, which is not a stable contract.
+/// POST `query` and return the body.
 async fn submit(app: &TestApp, query: &str) -> serde_json::Value {
     let resp = app
         .http()
@@ -113,6 +121,11 @@ fn errors(body: &serde_json::Value) -> &[serde_json::Value] {
         .and_then(|v| v.as_array())
         .map(|a| a.as_slice())
         .unwrap_or(&[])
+}
+
+/// Every line filed so far for `unit`.
+fn filed(logs: &LogCapture, unit: nest_rs_core::operation_log::Unit) -> Vec<CapturedEvent> {
+    logs.find(nest_rs_core::operation_log::TARGET, unit.name())
 }
 
 #[tokio::test]
@@ -143,6 +156,131 @@ async fn complexity_limit_rejects_too_complex_query() {
         body.get("data").is_some_and(serde_json::Value::is_null),
         "data must be null when validation rejects",
     );
+}
+
+#[tokio::test]
+async fn a_document_past_a_limit_files_a_failed_operation_and_no_field() {
+    let logs = LogCapture::install();
+    let app = boot::<AppComplexityLimited>("max_complexity = 1").await;
+    submit(&app, "{ root { label } }").await;
+
+    let operations = filed(&logs, nest_rs_graphql::unit::OPERATION);
+    assert_eq!(operations.len(), 1);
+    assert_eq!(operations[0].field("outcome").as_deref(), Some("error"));
+    assert!(filed(&logs, nest_rs_graphql::unit::FIELD).is_empty());
+}
+
+/// The line cannot say what refused: a document validation refuses, and one sent
+/// without a variable it requires, file it by the names a limit's refusal files it
+/// by, and no line quotes what any of the three was answered.
+#[tokio::test]
+async fn a_document_no_limit_refuses_files_the_line_a_limit_files() {
+    let logs = LogCapture::install();
+    let app = boot::<AppGenerousLimits>("max_depth = 10").await;
+    let too_deep = nested(11);
+    let unknown_field = "{ root { nickname } }";
+    let variable_left_out = "query ($on: Boolean!) { root @include(if: $on) { label } }";
+
+    let mut said = Vec::new();
+    for document in [too_deep.as_str(), unknown_field, variable_left_out] {
+        let body = submit(&app, document).await;
+        assert!(
+            body.get("data").is_some_and(serde_json::Value::is_null),
+            "`{document}` is refused before anything runs: {body}",
+        );
+        let message = errors(&body)
+            .first()
+            .and_then(|error| error["message"].as_str())
+            .unwrap_or_else(|| panic!("`{document}` answers an error: {body}"));
+        said.push(message.to_owned());
+    }
+    assert!(
+        said[1].starts_with("Unknown field"),
+        "validation refused it, no limit: {said:?}",
+    );
+    assert_eq!(
+        said[2],
+        r#"Variable "$on" of required type "Boolean!" was not provided."#,
+    );
+
+    let named: Vec<_> = filed(&logs, nest_rs_graphql::unit::OPERATION)
+        .into_iter()
+        .map(|line| {
+            let mut fields = line.fields;
+            fields.remove(nest_rs_core::operation_log::DURATION_MS);
+            fields
+        })
+        .collect();
+    assert_eq!(named.len(), 3, "one line a document: {named:#?}");
+    assert_eq!(named[0].get("outcome").map(String::as_str), Some("error"));
+    assert_eq!(
+        named[1], named[0],
+        "validation's refusal files the limit's line"
+    );
+    assert_eq!(
+        named[2], named[0],
+        "a variable's refusal files the limit's line"
+    );
+    assert!(filed(&logs, nest_rs_graphql::unit::FIELD).is_empty());
+    for message in &said {
+        assert!(
+            !logs.quotes(message),
+            "the reason reaches the client alone: {message}",
+        );
+    }
+}
+
+/// On a socket the operation line is a query's or a mutation's: a subscription a
+/// limit refuses there files none, so no count of lines says one was refused.
+#[tokio::test]
+async fn a_subscription_past_a_limit_files_no_operation_line() {
+    let logs = LogCapture::install();
+    let app = boot::<AppComplexityLimited>("max_complexity = 1").await;
+    let mut socket = app.graphql_socket().open();
+    socket.connect().await;
+
+    for (id, document, lines) in [
+        ("1", "subscription { roots { label } }", 0),
+        ("2", "{ root { label } }", 1),
+    ] {
+        socket.subscribe(id, document);
+        let answer = socket.next_item(id).await.expect("the refusal is answered");
+        assert!(!errors(&answer).is_empty(), "`{document}`: {answer}");
+        let operations = filed(&logs, nest_rs_graphql::unit::OPERATION);
+        assert_eq!(operations.len(), lines, "`{document}`: {operations:#?}");
+    }
+}
+
+/// What a client is answered is the one reading a socket's subscription shares
+/// with its query, the first filing no line: each limit refuses both in its own
+/// sentence.
+#[tokio::test]
+async fn a_limit_refuses_a_subscription_in_the_sentence_it_refuses_a_query_in() {
+    let refused = [
+        (
+            "Query is nested too deep.",
+            boot::<AppDepthLimited>("max_depth = 1").await,
+        ),
+        (
+            "Query is too complex.",
+            boot::<AppComplexityLimited>("max_complexity = 1").await,
+        ),
+    ];
+    for (sentence, app) in refused {
+        let mut socket = app.graphql_socket().open();
+        socket.connect().await;
+        for (id, document) in [
+            ("1", "subscription { roots { label } }"),
+            ("2", "{ root { label } }"),
+        ] {
+            socket.subscribe(id, document);
+            let answer = socket.next_item(id).await.expect("the refusal is answered");
+            assert_eq!(
+                answer["errors"][0]["message"], sentence,
+                "`{document}`: {answer}",
+            );
+        }
+    }
 }
 
 #[tokio::test]

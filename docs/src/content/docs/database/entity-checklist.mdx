@@ -27,7 +27,7 @@ from [Entities](/database/entities/).
 | `graphql` | Does it appear in the schema, or is it HTTP-only? | [GraphQL](/graphql/) |
 | `timestamps` | Should `created_at` / `updated_at` be maintained for you? | [Lifecycle columns](/database/lifecycle/) |
 | `soft_delete` | Does `DELETE` tombstone the row instead of erasing it? | [Lifecycle columns](/database/lifecycle/#soft-delete-and-timestamps) |
-| `complex` | Does the wire type need a hand-written `#[ComplexObject]` field resolver? | [Field resolvers](/graphql/field-resolvers/) |
+| `complex` | Does the wire type need a hand-written `#[ComplexObject]` field resolver? | [Field resolvers](/graphql/#adding-a-computed-field) |
 
 ## On each field
 
@@ -38,7 +38,7 @@ from [Entities](/database/entities/).
 | `validate(…)` | What makes a value of it invalid at the edge? | [Pipes](/fundamentals/pipes/) |
 | `default = …` | Is it a constant the server decides, stored when an insert leaves it unset? | [Entity inputs](/database/inputs/#write-side--inputs-and-validation) |
 | `via = "…"` | On a `has_many`, which of the child's foreign keys does it follow? | [Entities](/database/entities/) |
-| `complexity = …` | Does resolving it cost more than a column read? | [Field complexity](/graphql/field-complexity/) |
+| `complexity = …` | Does resolving it cost more than a column read? | [Field complexity](/graphql/#scoring-a-field-yourself) |
 
 An enum column takes [`#[wire_enum]`](/database/entities/#enum-columns) — it
 carries the wire derives, so the field can be `#[expose]`d like any scalar.

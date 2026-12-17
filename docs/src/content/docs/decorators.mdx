@@ -118,11 +118,11 @@ payload, a WS message and a tool's arguments all take them, from one path:
 |---|---|---|---|
 | `#[resolver]` | struct | Marks a resolver provider and declares its resolver-scope guards, interceptors and exception filters | [GraphQL](/graphql/) |
 | `#[operations]` | impl block | Orchestrates the block's `#[query]` / `#[mutation]` / `#[subscription]` / `#[entity]` / `#[field_resolver]` methods | [GraphQL](/graphql/) |
-| `#[query]` | method | Root query operation; requires an access posture (`#[authorize(…)]`, `#[public(…)]` or `#[public]`) | [Queries and mutations](/graphql/queries-mutations/) |
-| `#[mutation]` | method | Root mutation operation; requires an access posture (`#[authorize(…)]`, `#[public(…)]` or `#[public]`) | [Queries and mutations](/graphql/queries-mutations/) |
-| `#[subscription]` | method | Root subscription over graphql-ws; same posture, gated at subscribe, each item judged for its subscriber | [Subscriptions](/graphql/subscriptions/) |
-| `#[entity]` | method | Federation entity resolver — the router resolves it by reference through `_entities`; same mandatory posture, and its arguments are the `@key` | [Federation](/graphql/federation/) |
-| `#[field_resolver]` | method | Custom field resolver on a wire type; takes no posture attribute | [Field resolvers](/graphql/field-resolvers/) |
+| `#[query]` | method | Root query operation; requires an access posture (`#[authorize(…)]`, `#[public(…)]` or `#[public]`) | [Queries and mutations](/graphql/#writing-a-query-or-a-mutation) |
+| `#[mutation]` | method | Root mutation operation; requires an access posture (`#[authorize(…)]`, `#[public(…)]` or `#[public]`) | [Queries and mutations](/graphql/#writing-a-query-or-a-mutation) |
+| `#[subscription]` | method | Root subscription over graphql-ws; same posture, gated at subscribe, each item judged for its subscriber | [Subscriptions](/graphql/#streaming-with-subscriptions) |
+| `#[entity]` | method | Federation entity resolver — the router resolves it by reference through `_entities`; same mandatory posture, and its arguments are the `@key` | [Federation](/graphql/#serving-a-subgraph) |
+| `#[field_resolver]` | method | Custom field resolver on a wire type; takes no posture attribute | [Field resolvers](/graphql/#adding-a-computed-field) |
 | `#[dataloader]` | impl block on service | Batches a method into a request-scoped DataLoader | [Dataloader](/database/dataloaders/) |
 
 ## WebSockets

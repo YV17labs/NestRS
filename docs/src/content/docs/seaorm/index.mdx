@@ -66,13 +66,19 @@ use super::service::PostsService;
 pub struct PostsModule;
 ```
 
-The HTTP adapter sits in its own folder, and its controller brings the transport
-it serves on:
+The HTTP adapter sits in its own folder, and imports the module providing the
+guards its controller binds:
 
 ```rust title="crates/features/src/posts/http/module.rs"
-#[module(imports = [PostsModule], providers = [PostsController])]
+#[module(imports = [PostsModule, AuthzModule], providers = [PostsController])]
 pub struct PostsHttpModule;
 ```
+
+`AuthzModule` is your app's own, `crates/features/src/authz/module.rs` as
+`nestrs g auth` writes it: it provides `AuthzGuard`, and imports the
+`AuthnModule` providing `AuthnGuard`. A GraphQL or MCP adapter imports its
+edge's instead ([the modules](/security/authorization/endpoint-guards/#the-modules)),
+and the controller brings the transport it serves on.
 
 The app root activates the database and lists the slice:
 
@@ -1585,6 +1591,7 @@ reference](/configuration/env-reference/#seaorm--prefix_seaorm__):
 | What you did | What happens |
 |---|---|
 | Left `SeaOrmDatabaseModule` out under a `#[crud]` host, a bound subject or a GraphQL-exposed service | the boot refuses, naming the module |
+| Left `AuthzModule` out of an adapter whose controller binds `AuthzGuard` | the boot refuses, naming the guard ([what fails at boot](/fundamentals/request-lifecycle/#what-fails-at-boot)) |
 | Wrote the `graphql` flag in a build without the `graphql` feature | the build fails, naming the feature and the manifest line adding it |
 | Gave credentials, a database or TLS Postgres refuses | the boot fails at once, naming `<PREFIX>_SEAORM__URL` and the SQLSTATE |
 | Named a certificate file this process cannot read | the boot fails at once, naming where it is set |

@@ -5,7 +5,7 @@
 use async_graphql::SimpleObject;
 use nest_rs_core::{Module, module};
 use nest_rs_graphql::{GraphqlConfig, GraphqlModule, operations, resolver};
-use nest_rs_testing::TestApp;
+use nest_rs_testing::{LogCapture, TestApp};
 
 #[derive(SimpleObject)]
 struct NestedNode {
@@ -143,6 +143,21 @@ async fn complexity_limit_rejects_too_complex_query() {
         body.get("data").is_some_and(serde_json::Value::is_null),
         "data must be null when validation rejects",
     );
+}
+
+/// What an operator calibrating a ceiling reads: the refused document's own line,
+/// with no root field's beside it.
+#[tokio::test]
+async fn a_document_past_a_limit_files_a_failed_operation_and_no_field() {
+    let logs = LogCapture::install();
+    let app = boot::<AppComplexityLimited>("max_complexity = 1").await;
+    submit(&app, "{ root { label } }").await;
+
+    let filed = |unit: &str| logs.find(nest_rs_core::operation_log::TARGET, unit);
+    let operations = filed(nest_rs_graphql::unit::OPERATION.name());
+    assert_eq!(operations.len(), 1);
+    assert_eq!(operations[0].field("outcome").as_deref(), Some("error"));
+    assert!(filed(nest_rs_graphql::unit::FIELD.name()).is_empty());
 }
 
 #[tokio::test]

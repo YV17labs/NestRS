@@ -6,7 +6,7 @@ sidebar:
   order: 1
 ---
 
-import { Aside } from '@astrojs/starlight/components';
+import { Aside, Steps } from '@astrojs/starlight/components';
 
 A resolver is a struct tagged `#[resolver]`, and its operations are the methods
 of one impl block. An app importing its module serves them on `POST /graphql`:
@@ -1272,6 +1272,29 @@ NESTRS_GRAPHQL__MAX_COMPLEXITY=1000
 - Introspection has a cost: the full `IntrospectionQuery` nests seven levels and
   can score past 1000 on a real schema.
 
+### Choosing a ceiling
+
+A public schema starts generous, then tightens on what the deployment refuses:
+
+```bash title=".env.production"
+NESTRS_GRAPHQL__MAX_DEPTH=15
+NESTRS_GRAPHQL__MAX_COMPLEXITY=5000
+```
+
+In production, depth usually sits between 10 and 20, real queries rarely nesting
+past 6, and complexity between 1000 and 5000. A refused document files one
+[`graphql.operation` line](/opentelemetry/operation-log/) with `outcome="error"` and
+no `graphql.field` line; its `message` reaches the client alone.
+
+<Steps>
+
+1. Run at 5000 for a few weeks, and read what is refused.
+2. Once only abuse is refused, tighten to the lowest value legitimate traffic passes.
+3. [Score a field yourself](#scoring-a-field-yourself) only where its cost is not its
+   page size.
+
+</Steps>
+
 ### Scoring a relation by its page
 
 `#[expose]` scores a `HasMany` by the page the client asked for:
@@ -1348,8 +1371,8 @@ it answers:
 |---|---|
 | a fragment spread again | `max_complexity`, or ten million with `None` |
 | a reference to a variable | twice `max_body_bytes` on a `POST`, twice `max_message_bytes` on the socket |
+| a response key repeated | its arguments, squared, to twice `max_body_bytes` on a `POST`, twice `max_message_bytes` on the socket |
 | the arguments of a field below a list | `max_list_argument_bytes`: 4 KiB, from `1` to a gibibyte, `None` or `0` off |
-| a response key repeated | its arguments, squared, to that same limit |
 | a fragment no operation spreads | refused unread |
 | what a rewrite copies ([above](#selecting-one-field-twice)) | its fields to `max_complexity`, its arguments' text to twice the request |
 

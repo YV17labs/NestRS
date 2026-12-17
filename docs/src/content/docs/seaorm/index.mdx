@@ -269,7 +269,7 @@ An exposed column reads in one type on every edge:
 |---|---|---|
 | `Uuid` | `"01920000-0000-7000-8000-0000000001a1"`, `format: uuid` | `ID` |
 | `DateTimeWithTimeZone`, `DateTimeUtc`, `DateTimeLocal` | `"2026-10-08T12:30:00.250Z"`, `format: date-time` | `DateTime` |
-| `Date`, `Time`, `DateTime` (naive) | `"2026-10-08"`, `"12:30:00.250"`, `"2026-10-08T12:30:00.250"` | `NaiveDate`, `NaiveTime`, `NaiveDateTime` |
+| `Date`, `Time`, `DateTime` (naive) | `"2026-10-08"`, `format: date`; `"12:30:00.250"`, `format: partial-time`; `"2026-10-08T12:30:00.250"`, `format: partial-date-time` | `NaiveDate`, `NaiveTime`, `NaiveDateTime` |
 
 An instant is one RFC 3339 string everywhere, `Z` at UTC, its fraction to the
 precision the column holds. An input takes a UUID of any version, a client's

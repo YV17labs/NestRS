@@ -205,10 +205,12 @@ pub struct GraphqlConfig {
     /// each reference. Defaults to `Some(4096)`, from 1 to a gibibyte; `None`
     /// disables the check, as `0` does from `<PREFIX>_GRAPHQL__MAX_LIST_ARGUMENT_BYTES`.
     ///
-    /// A root field, or one only objects stand above, reads its arguments once, so
-    /// a mutation's large input is never counted here. A document past it is refused
-    /// before anything runs, `Query is too complex.`, the sentence of the other
-    /// limits on a document.
+    /// A root field's arguments, and those of a field only objects stand above, are
+    /// never counted here, since no list reads them again at each of its rows: a
+    /// mutation's large input passes. A subscription's stream is no list, so such a
+    /// field below its root field reads them again at each item sent, uncounted too.
+    /// A document past the bound is refused before anything runs,
+    /// `Query is too complex.`, the sentence of the other limits on a document.
     #[config(bounds = MAX_LIST_ARGUMENT_BYTES)]
     pub max_list_argument_bytes: Option<usize>,
     /// Answer introspection queries. The schema is the API's documentation, so

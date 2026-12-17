@@ -1396,8 +1396,9 @@ it answers:
 Spreading each fragment once adds no selection.
 
 `max_list_argument_bytes` leaves out a root field's arguments, and those of a field
-only objects stand above: each is read once. The other rows count them as they do
-any field's.
+only objects stand above: no list reads them again. A subscription's stream is no
+list: below its root field, such a field reads them again at each item sent, and
+stays left out. The other rows count them as they do any field's.
 
 ## Serving the endpoint
 

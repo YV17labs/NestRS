@@ -435,7 +435,7 @@ prove(
                 .map_err(met)?;
             Database::connect(options)
                 .await
-                .map_err(|error| classify(error, endpoint))
+                .map_err(|error| classify(error, endpoint, root))
         }
     },
 )
@@ -445,6 +445,7 @@ prove(
 `classify` sorts each failure: `Attempt::Refused`, credentials or a database the
 server refuses or TLS that fails, ends the boot at once, and `Attempt::Failed`, a
 refused connection or a server starting up, is followed by the next attempt.
+`root` says where the TLS authority was read, so a refusal names that place.
 `said` reports each retry on your own target, naming the server by its host and
 port, never by a URL carrying a password.
 

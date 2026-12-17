@@ -422,7 +422,7 @@ An `#[expose]`d entity already is such a type
 What the request carries beyond the document is a parameter, as on a route, and
 never a schema argument:
 
-```rust title="crates/features/src/profile/graphql/resolver.rs"
+```rust title="crates/features/src/users/graphql/resolver.rs"
 use nest_rs::core::Scoped;
 use nest_rs::graphql::{operations, resolver};
 
@@ -931,13 +931,13 @@ An [exception filter](/fundamentals/exception-filters/#exception-filters) bound
 on the `#[resolver]` struct, beside a root field or on the app reads a failure
 first:
 
-```rust title="crates/features/src/orders/graphql/exception_filter.rs"
+```rust title="crates/features/src/posts/graphql/exception_filter.rs"
 #[async_trait]
-impl ExceptionFilter for LedgerConflict {
-    type Exception = LedgerRefused;
+impl ExceptionFilter for IndexConflict {
+    type Exception = IndexRefused;
 
-    async fn catch(&self, _: &LedgerRefused, _: &mut UnitContext<'_>) -> Caught {
-        Caught::Problem(Problem::new(409, code::CONFLICT).with_detail("the ledger is busy"))
+    async fn catch(&self, _: &IndexRefused, _: &mut UnitContext<'_>) -> Caught {
+        Caught::Problem(Problem::new(409, code::CONFLICT).with_detail("the search index is busy"))
     }
 }
 ```
@@ -1054,12 +1054,16 @@ the same as `POST`.
 A `#[subscription]` sits in the same block and returns a stream:
 
 ```rust title="crates/features/src/posts/graphql/resolver.rs (from the demo, abridged)"
-#[subscription]
-#[authorize(Read, PostEntity)]
-async fn post_published(&self) -> impl Stream<Item = Post> {
-    self.bus
-        .stream::<PostPublishedEvent>()
-        .map(|event| Post::from(&event.post))
+#[crud(service = PostsService, ops = [list, get])]
+impl PostsResolver {
+    // …
+    #[subscription]
+    #[authorize(Read, PostEntity)]
+    async fn post_published(&self) -> impl Stream<Item = Post> {
+        self.bus
+            .stream::<PostPublishedEvent>()
+            .map(|event| Post::from(&event.post))
+    }
 }
 ```
 
@@ -1162,15 +1166,17 @@ NESTRS_GRAPHQL__PING_TIMEOUT_SECS=10
 - **The server ends a socket** the same way at the ceiling and at shutdown: each
   subscription gets a `complete`, a query still running is answered, then the
   socket closes `1001 Going Away` with a reason saying what to do.
-- **A silent peer** is dropped with one `warn` on `nest_rs::graphql`, naming
-  `host` and `path`. Any frame from it counts as an answer, and its own `ping` is
-  answered `pong`. With the Pings off, it holds its socket to the ceiling.
+- **A silent peer** is dropped within 40 s of its last frame by default, with one
+  `warn` on `nest_rs::graphql` naming `host` and `path`. Any frame from it counts
+  as an answer, and its own `ping` is answered `pong`. With the Pings off, it holds
+  its socket to the ceiling.
 - **A client taking nothing** for `<PREFIX>_HTTP__SEND_TIMEOUT_SECS` (60 s) is
   dropped without a close, with one `warn`.
 - **A `subscribe` reusing a running id** closes `4409 Subscriber already exists`.
 - **The `graphql.subscription` line** files `cancelled` when the server ended the
-  socket, `ok` when its client closed it, `error` on a protocol refusal. A stream
-  that panics closes `1011 Internal Error` and files `panic`.
+  socket or its peer fell silent, `ok` when its client closed it, `error` on a
+  protocol refusal. A stream that panics closes `1011 Internal Error` and files
+  `panic`.
 
 A [gateway's socket](/websockets/socket-lifecycle/#what-bounds-a-socket) holds the
 same bounds.
@@ -1191,7 +1197,7 @@ Every bound is on by default, and answers before a resolver runs:
 
 Pin them in code, or set them per deployment:
 
-```rust title="apps/api/src/module.rs — production pin"
+```rust title="apps/api/src/module.rs"
 use nest_rs::core::module;
 use nest_rs::graphql::{GraphqlConfig, GraphqlModule};
 
@@ -1220,7 +1226,8 @@ NESTRS_GRAPHQL__MAX_COMPLEXITY=1000
 - The defaults are `15` and `2000`. Depth ranges from `1` to `33`, complexity from
   `1` to ten million, and the boot refuses a value outside.
 - `None` disables a check in code and `0` from the environment; a pinned `Some(0)`
-  fails the boot.
+  fails the boot. With no depth limit, async-graphql's own bound still refuses a
+  document nested past 33.
 - The check is a strict `>`: a query scoring exactly the ceiling passes. A field
   scores `1 + child_complexity`.
 - A refusal is a `200` with `errors`, after the request's guards and before any
@@ -1390,9 +1397,9 @@ git diff apps/api/schema.graphql
 
 It is sorted, so two builds of one schema are byte-identical; a test profile never
 writes it. A relative `emit_path` is resolved against the crate
-`#[nest_rs::main]` expanded in. A write failure is a `warn` on
-`nest_rs::graphql`, never fatal, and `emit` opened outside development or test is
-said at `warn`.
+`#[nest_rs::main]` expanded in, an absolute one written as given. A write failure
+is a `warn` on `nest_rs::graphql`, never fatal, and `emit` opened outside
+development or test is said at `warn`.
 
 ## Serving a subgraph
 

@@ -107,3 +107,36 @@ for an example more often.
 own (`ROADMAP.md`, item 11) rewrites them once and renames `/seaorm/`; it then
 edits the destinations of `docs/src/redirects/database.json` in place, so an old
 route still arrives in one hop.
+
+## 2026-12-15 — the fundamentals section
+
+Thirty-one pages became fourteen: ten under `/fundamentals/`, the kernel's
+concepts, and four capability pages.
+
+- **`/guards/`, `/pipes/`, `/reqwest/` and `/resilience/` left `/fundamentals/`**:
+  each is a feature a developer types after `--features`, and a capability's page
+  is named for it (`rules/docs.md`). Interceptors and exception filters stayed,
+  since no feature names them.
+- **Shutdown stays apart from the lifecycle** for its other reader, the operator
+  sizing a grace period.
+- **Guards and pipes sit under Fundamentals**, beside the other layers;
+  `/reqwest/` and `/resilience/` under Operations, where a service is run against
+  the ones it calls.
+
+**The gates it was written to**: at most 100 words of prose per fenced block on
+each page, tables apart, and under 110 over the section, tables counted. The
+section went from 283 words per block to 104, over 140 blocks and then 189; the
+densest page is `/fundamentals/execution-context/`, at 99.8.
+
+**Refused:**
+
+- **Six resilience pages kept**: one capability read by one developer, which
+  STYLE § B splits by reader, never by size.
+- **A `/fundamentals/guards/` slug for a feature**: a section's word before a
+  feature's name is a second place to look for it.
+- **Guards under Security**: authn and authz are that group's, a guard is the
+  kernel's layer and gates anything.
+- **A `Run it` section on a capability the demo does not run**: its output would
+  be invented evidence.
+- **A fence with no test behind its calls, to reach the density**: a page over
+  the gate is cut, never padded.

@@ -715,6 +715,13 @@ chain to the store.
   resolver to its tests: operations, relations, errors, subscriptions, query
   limits and federation are each a section. Every earlier GraphQL route redirects
   to it, and `nestrs docs` follows the same redirects.
+- **The fundamentals' documentation holds an example per idea.** The kernel's
+  concepts are ten pages, from [Fundamentals](https://nestrs.dev/main/fundamentals/)
+  on, and four capabilities are one page each, named for their feature:
+  [Guards](https://nestrs.dev/main/guards/), [Pipes](https://nestrs.dev/main/pipes/),
+  [Calling another service](https://nestrs.dev/main/reqwest/) and
+  [Resilience](https://nestrs.dev/main/resilience/). Every earlier fundamentals
+  route redirects, and `nestrs docs` follows the same redirects.
 - **An upload takes a `Put`.** `Storage::put_bytes(key, bytes, &put)`,
   `put_stream(key, &put, stream)` and `presign_put(key, &put, expires)` take
   one `Put`, where the first two took a content type and the third a

@@ -104,8 +104,7 @@ async fn boot<M: Module + 'static>(context: &str) -> TestApp {
         .unwrap_or_else(|e| panic!("schema boots ({context}): {e:?}"))
 }
 
-/// POST `query` and return the body. The tests pin `data: null` rather than
-/// async-graphql's error wording, which is not a stable contract.
+/// POST `query` and return the body.
 async fn submit(app: &TestApp, query: &str) -> serde_json::Value {
     let resp = app
         .http()
@@ -159,8 +158,6 @@ async fn complexity_limit_rejects_too_complex_query() {
     );
 }
 
-/// What an operator calibrating a ceiling reads: the refused document's own line,
-/// with no root field's beside it.
 #[tokio::test]
 async fn a_document_past_a_limit_files_a_failed_operation_and_no_field() {
     let logs = LogCapture::install();
@@ -173,9 +170,9 @@ async fn a_document_past_a_limit_files_a_failed_operation_and_no_field() {
     assert!(filed(&logs, nest_rs_graphql::unit::FIELD).is_empty());
 }
 
-/// Why that line's count bounds a limit's refusals from above: a document
-/// validation refuses, and one sent without a variable it requires, file it by the
-/// same names, and no line says what any of the three was refused for.
+/// The line cannot say what refused: a document validation refuses, and one sent
+/// without a variable it requires, file it by the names a limit's refusal files it
+/// by, and no line quotes what any of the three was answered.
 #[tokio::test]
 async fn a_document_no_limit_refuses_files_the_line_a_limit_files() {
     let logs = LogCapture::install();
@@ -251,6 +248,37 @@ async fn a_subscription_past_a_limit_files_no_operation_line() {
         assert!(!errors(&answer).is_empty(), "`{document}`: {answer}");
         let operations = filed(&logs, nest_rs_graphql::unit::OPERATION);
         assert_eq!(operations.len(), lines, "`{document}`: {operations:#?}");
+    }
+}
+
+/// What a client is answered is the one reading a subscription shares with a
+/// query, the first filing no line: each limit refuses both in its own sentence.
+#[tokio::test]
+async fn a_limit_refuses_a_subscription_in_the_sentence_it_refuses_a_query_in() {
+    let refused = [
+        (
+            "Query is nested too deep.",
+            boot::<AppDepthLimited>("max_depth = 1").await,
+        ),
+        (
+            "Query is too complex.",
+            boot::<AppComplexityLimited>("max_complexity = 1").await,
+        ),
+    ];
+    for (sentence, app) in refused {
+        let mut socket = app.graphql_socket().open();
+        socket.connect().await;
+        for (id, document) in [
+            ("1", "subscription { roots { label } }"),
+            ("2", "{ root { label } }"),
+        ] {
+            socket.subscribe(id, document);
+            let answer = socket.next_item(id).await.expect("the refusal is answered");
+            assert_eq!(
+                answer["errors"][0]["message"], sentence,
+                "`{document}`: {answer}",
+            );
+        }
     }
 }
 

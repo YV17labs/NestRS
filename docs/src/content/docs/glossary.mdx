@@ -96,7 +96,7 @@ deep on each.
   gateway every service uses; runs every query against the ambient
   executor and folds the ambient ability's `condition_for` into reads
   and by-id writes.
-- **[CrudService](/seaorm/#generating-crud)** — the entity's API choke point
+- **[CrudService](/seaorm/#writing-the-service)** — the entity's API choke point
   (`list`/`page`/`access`/`create`/`update`/`delete`); controllers,
   resolvers, and gateways delegate, never touch `Repo` directly.
 - **[Executor](/database/#units-of-work)** — the data layer's trait

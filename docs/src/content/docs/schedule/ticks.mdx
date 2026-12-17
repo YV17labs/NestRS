@@ -100,7 +100,7 @@ so a tick that failed halfway leaves nothing behind for the next one. Add
 false)]`, and the same word on `#[cron]`, `#[after]` and `#[process]` — to
 run on the pool instead, which is right for a tick that brackets long work
 that is not the database's. See
-[Units of work](/database/#units-of-work).
+[Running a job on the pool](/database/#running-a-job-on-the-pool).
 
 The demo's purge is that shape. Its tick only calls the service, and the service
 reaches the rows through `Repo` as any request would:

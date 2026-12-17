@@ -292,7 +292,7 @@ The twelve groups, and what each gathers:
 | GraphQL | the GraphQL edge |
 | WebSockets | the WebSocket edge |
 | MCP | the MCP edge |
-| Data | the database, the Valkey connection, file storage |
+| Data | SeaORM, the database, the Valkey connection, file storage |
 | Security | the overview, its guides and threat model, authentication, authorization |
 | Background work | the queue, the queue on Valkey, the schedule, events |
 | Operations | OpenTelemetry, Server-Timing, health, rate limiting |

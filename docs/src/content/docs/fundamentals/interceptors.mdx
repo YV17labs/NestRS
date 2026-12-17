@@ -29,7 +29,8 @@ impl Interceptor for Tracer {
 ```
 
 A [guard](/guards/) runs before the handler and admits or refuses it; an interceptor
-runs around it, once the guards passed.
+runs around it, once the guards passed, unless it is declared [at the unit
+stage](#running-at-the-unit-stage).
 
 ## Install
 

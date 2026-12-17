@@ -27,9 +27,10 @@ impl PostsController {
 ```
 
 The framework resolves both guards from the container, runs them in the order
-listed, and answers a refusal as a problem document before any interceptor or
-exception filter sees it. The unit of work opens outside them, so a refused
-mutation opens no transaction.
+listed, and answers a refusal as a problem document before any of the route's
+interceptors or exception filters run. Only an interceptor [at the unit
+stage](/fundamentals/interceptors/#running-at-the-unit-stage) sees it. The unit of
+work opens outside them, so a refused mutation opens no transaction.
 
 ## Install
 
@@ -688,10 +689,13 @@ impl GuardFor<HttpView> for RequireApiKey {}
 ```
 
 The pool runs `check_http` once on the `/graphql` or `/mcp` request and `check`
-on each operation it carries, where there is no HTTP request to read. A pooled
-guard writing only `check` runs it at both: a `ThrottlerGuard` there limits the
-`/mcp` request and each tool call, and an `AuthnGuard` refuses with a `401` each
-gated operation no principal reached.
+on each operation it carries, where there is no HTTP request to read. A pooled guard
+writing only `check` runs it at both, so one deciding on what the request found, a
+principal for one, admits the request itself in `check_http`.
+
+The framework's own write both entries. `ThrottlerGuard` counts the `/mcp` request
+by its client, then each tool call by its own caller. `AuthnGuard` authenticates the
+request, then refuses with a `401` each gated operation no principal reached.
 
 `RequireApiKey` checks that a key is there; compare
 it in constant time before trusting it.

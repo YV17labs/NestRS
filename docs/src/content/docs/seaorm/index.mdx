@@ -1275,8 +1275,8 @@ refuses also names the input's fields that key holds:
 The keys of every `#[expose]` entity's table and partitions, partial indexes
 included, are read from Postgres's catalog once, at boot, so this costs the
 request nothing. A column the input does not carry, a tenant a grant pins, is
-not named. A key over an expression (`lower(email)`), or one added since the
-boot, answers the bare `409`.
+not named, nor is one the index only `INCLUDE`s. A key over an expression
+(`lower(email)`), or one added since the boot, answers the bare `409`.
 
 A field reads as its edge spells it, `org_id` on HTTP and `orgId` under
 GraphQL's `extensions.errors`; an input you write by hand names its own through

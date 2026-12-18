@@ -300,10 +300,13 @@ async fn main() -> anyhow::Result<()> {
 }
 ```
 
-`init()` runs the init phases once, as `run()` would. `close()` turns the app
-`Draining` with `StopCause::Closed`, runs the shutdown phases when the init ran,
-closes the resources and drops the container. What fails on the way down is logged,
-never returned, and an app dropped without `close()` runs none of it.
+[`init()`](https://docs.rs/nest-rs-core/latest/nest_rs_core/struct.App.html#method.init)
+runs the init phases once, as `run()` would: whichever comes second skips them, and
+after an init that failed both return `InitFailedError` without running a hook
+again. `close()` turns the app `Draining` with `StopCause::Closed`, runs the
+shutdown phases when the init ran, closes the resources and drops the container.
+What fails on the way down is logged, never returned, and an app dropped without
+`close()` runs none of it.
 
 Such an app keeps running at the first signal, its `stopping()` cancelled, until it
 closes or a second signal exits it.

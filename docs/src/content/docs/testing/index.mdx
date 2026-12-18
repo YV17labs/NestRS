@@ -449,6 +449,11 @@ on `TestApp`, `HeadlessApp` and `WsApp` tears down as
 transports it spawned, within the longest of their stop bounds and a short
 settle.
 
+What closes is what the app's modules opened. A double or a seed the test handed
+the app, the connection `ephemeral_database` seeds included, is the test's: its
+module's close never runs on it, so a test proving a close boots the real
+provider.
+
 The shutdown hooks run only where the init hooks ran. `build()` and `build_ws()`
 run those; a `HeadlessApp` runs them
 [when the test calls `init()`](#booting-an-app-with-no-http-edge).
@@ -705,6 +710,7 @@ The double stands in for the whole provider:
 | Of the provider | With a double |
 |---|---|
 | Its constructor or factory | never runs, and its own dependencies need not exist |
+| Its module's close | never runs on the double ([Proving a teardown](#proving-a-teardown)) |
 | A config's ranges and validation | still hold the double, as they hold a seed |
 | Its module | is kept: a consumer outside its imports fails the boot, as in production |
 | A `Foo as dyn Trait` binding | is overridden whole, through either key |

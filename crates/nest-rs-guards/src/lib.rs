@@ -87,9 +87,9 @@
 //! `check_http` and admits in `check`, with `Ok(())`, the units that request
 //! carries — and with them the units of an endpoint declared public, whose
 //! request runs no guard; one deciding on a unit admits the request in
-//! `check_http` — and with it what the edge answers itself inside that
-//! request, where no `check` runs. The decorators bind on [`GuardFor`], so
-//! declare the edges anyway.
+//! `check_http` — and with it whatever in that request runs no `check`: what
+//! the edge answers itself, and the app's code where no unit is declared. The
+//! decorators bind on [`GuardFor`], so declare the edges anyway.
 //!
 //! ## Where guards run
 //!

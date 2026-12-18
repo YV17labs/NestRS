@@ -224,7 +224,7 @@ An app with no transport at all runs its init hooks, says
 1. **Seeds**: the values `main` gives with `.provide(value)`. A seed wins over a
    factory of the same type, and one of a type a module lists is a duplicate the
    boot refuses. A test replaces a provider with an
-   [override](/testing/overrides/) instead.
+   [override](/testing/#replacing-a-provider) instead.
 2. **Collect**: every imported module queues the async factories it declares,
    such as a connection pool.
 3. **Factories**: the queue is awaited, and what each makes is global.

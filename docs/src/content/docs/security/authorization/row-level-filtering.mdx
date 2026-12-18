@@ -149,7 +149,7 @@ scope (`current_executor_scope()`):
   emitted naming the entity and action. A missing authz module shows
   up as an empty (and noisy) endpoint in the first manual test, never
   as a cross-tenant leak. Match every new controller with its authz
-  module, and write a [negative-path test](/testing/negative-path/)
+  module, and write a [negative-path test](/testing/#testing-what-must-be-refused)
   that pins the behavior.
 
 A unit naming its read with `#[public(Read, Entity)]` runs `AbilityGuard`

@@ -1,40 +1,47 @@
 ---
 title: Testing
-description: Boot the real DI graph in-process, drive every transport in cargo test, override providers with first-class support.
+description: "Boot the module your binary boots inside cargo test, drive each of its edges, and find each capability's own tests."
 sidebar:
   order: 1
 ---
 
-`nest-rs-testing` boots the **real** `AppBuilder` (its four phases, seeds → collect →
-factories → register, then the access-graph check) in-process, configures an
-`HttpTransport` without a socket, and hands you `TestClient`, its own
-in-process client over the stack the server runs — the edge, the router, the
-guards and your handlers. GraphQL, OpenAPI, and MCP ride the same client
-because they self-mount as HTTP endpoints.
+import { Aside } from '@astrojs/starlight/components';
 
-The principle: **a test is the truth of what production does.** No mocked
-DI graph, no separate test wiring.
+[`TestApp`](https://docs.rs/nest-rs-testing/latest/nest_rs_testing/struct.TestApp.html)
+boots the module your `main` boots, in process. The test then holds a client over
+the stack the server runs:
 
-Three categories, Rust's standard model plus the app e2e:
+```rust title="apps/api/tests/e2e/users.rs"
+use api::ApiModule;
+use features::Role;
+use features::testing::{ORG_ID, claims, client};
+use nest_rs::http::header;
+use nest_rs::testing::TestApp;
 
-- **[Unit tests](/testing/unit/)** — `#[cfg(test)] mod tests` inside
-  `src/`. Pure logic next to the code under test, with private-item
-  access and no DI boot.
-- **[Integration tests](/testing/integration/)** — `tests/integration/main.rs`,
-  a directory and never a flat `tests/<x>.rs`. The crate's public API,
-  exercised as an external consumer would. Shared fixtures sit in the suite's
-  `main.rs`, beside its `mod` list.
-- **[End-to-end tests](/testing/e2e/)** — `TestApp` boots the real
-  `ApiModule` on a throwaway database and a signing key of the test's own.
-  The route table, the DI graph, the access-graph check, authn/authz, and the
-  data path all run.
+#[tokio::test]
+async fn users_list_returns_a_page() {
+    let app = TestApp::builder()
+        .module::<ApiModule>()
+        .ephemeral_database::<migrations::Migrator>()
+        .ephemeral_signing_key()
+        .build()
+        .await
+        .unwrap();
+    let bearer = app.bearer(&claims(ORG_ID, Role::Admin, client()));
 
-| Where | What it tests | Boots? |
-|---|---|---|
-| `crates/<crate>/src/**.rs` (`#[cfg(test)]`) | In-file logic, private items | no |
-| `crates/<crate>/tests/integration/main.rs` | Crate's public API | no |
-| `crates/<crate>/tests/e2e/main.rs` | Crate's public API against live infra | tailored |
-| `apps/<app>/tests/e2e/main.rs` | The app's real top-level module | ✓ real |
+    app.http()
+        .get("/users")
+        .header(header::AUTHORIZATION, &bearer)
+        .send()
+        .await
+        .assert_status_is_ok();
+}
+```
+
+The boot ran its four phases and its access-graph check, so a wiring regression
+fails here. The harness created and migrated a database, drops it after the app,
+and had the app verify tokens with a key the test holds. The request crossed the
+edge, the router, the guards and the handler with no socket bound.
 
 ## Install
 
@@ -42,39 +49,35 @@ Three categories, Rust's standard model plus the app e2e:
 cargo add --dev nest-rs --features testing
 ```
 
-A dev-dependency — the harness only compiles under `cargo test`, never into
-your release binary. `TestApp`, the HTTP half, rides the `http` feature your
-app already enables. A crate built without `http` — a worker, a queue driver —
-keeps its suite headless too: it boots through `HeadlessApp::builder()`, and
-its dev-dependency leaves the default features off:
+It is a dev-dependency, compiled under `cargo test` only. Each part of the
+harness rides the feature your app already enables:
+
+| Harness part | Rides the feature |
+|---|---|
+| `TestApp`, [`TestClient`](https://docs.rs/nest-rs-testing/latest/nest_rs_testing/struct.TestClient.html) | `http` |
+| `ephemeral_database`, [`EphemeralDatabase`](https://docs.rs/nest-rs-testing/latest/nest_rs_testing/struct.EphemeralDatabase.html) | `seaorm` |
+| `system_unit` | `database` |
+| `unit` | `authz` |
+| `ephemeral_signing_key`, `bearer` | `authn` |
+| `graphql_socket` | `graphql` |
+| `build_ws` | `ws` |
+| `queue_kit!` | `queue` |
+| [`TestAuthority`](https://docs.rs/nest-rs-testing/latest/nest_rs_testing/struct.TestAuthority.html), [`HttpsPeer`](https://docs.rs/nest-rs-testing/latest/nest_rs_testing/struct.HttpsPeer.html) | none, on with `testing` |
+
+A crate that serves no HTTP, a worker or a queue driver, leaves the default
+features off:
 
 ```bash
 cargo add --dev nest-rs --no-default-features --features queue,testing
 ```
 
-## Picking the right tool
-
-The three categories are the *where*. The *which* depends on the risk
-you carry. nestrs ships techniques for each — pick what matches, skip
-what doesn't:
-
-| Risk you carry | Technique it earns |
-|---|---|
-| Wiring (DI graph, routes mounted, guards bound) | E2E — `TestApp` boots the real module tree |
-| Security policy regressions (`condition_for`, `permitted_fields`, `can`) | [Policy tests](/testing/policy/) — pure unit tests on the policy types |
-| Failure modes (401 / 403 / 400 / rollback) | [Negative-path tests](/testing/negative-path/) in the app's e2e |
-| Pure logic — calculations, conversions, validators | [Unit tests](/testing/unit/) next to the code |
-| Edge cases in parsers and validators | Property-based testing with [`proptest`](https://crates.io/crates/proptest) |
-| API contract drift (OpenAPI, GraphQL SDL) | Snapshot tests on `/api-json` and `schema.graphql` |
-| A framework crate's public API | [Integration tests](/testing/integration/) in the crate's `tests/` |
-| A call to a service you depend on (your own reqwest client, a policy around it) | `HttpsPeer` — an HTTPS peer on loopback answering a script, presenting a `TestAuthority` certificate ([Calling another service](/reqwest/#testing)) — and a policy pinned to open on one failure, or its breaker opened by hand ([Resilience](/resilience/#testing)); what the policy did is read from its `events()` and `breaker_state()` |
-
-A small CRUD feature with no calculation and no custom policy can ship
-with zero unit tests, zero integration tests, and full coverage through
-its app's e2e. That is a valid outcome — write what the risk earns, skip
-what it doesn't.
+Its suite boots through
+[`HeadlessApp::builder()`](https://docs.rs/nest-rs-testing/latest/nest_rs_testing/struct.HeadlessApp.html)
+and links no HTTP stack.
 
 ## Run it
+
+One recipe runs each kind of test, named for the suite:
 
 ```console
 $ nestrs run test integration            # in process, no database
@@ -93,71 +96,1017 @@ test result: ok. 14 passed in 4.31s
 nestrs run test cov               # full suite with coverage (llvm-cov)
 ```
 
-`cov` shells out to the LLVM tools. The CLI's first-run bootstrap installs
-`cargo-llvm-cov`, and rustup installs the `llvm-cov` / `llvm-profdata` it drives
-on the first run, from the `llvm-tools-preview` component the scaffold's
-`rust-toolchain.toml` pins. A toolchain without rustup (Homebrew, a distro
-package) ignores that file: point `LLVM_COV` / `LLVM_PROFDATA` at its own copies
-instead.
+`unit` runs the `#[cfg(test)]` modules, `integration` the in-process suites,
+`e2e` the suites over live Postgres and Valkey, and `doc` the examples in doc
+comments. Bare `nestrs run test` runs every kind, and `nestrs run ci` lints
+first. `cov` drives `cargo-llvm-cov`, which the CLI installs on its first run; a
+toolchain without rustup sets `LLVM_COV` and `LLVM_PROFDATA` to its own copies.
 
-One recipe per kind, named for the suite it runs: `unit` the `#[cfg(test)]`
-modules, `integration` the `tests/integration` suites — in process, no
-database — `e2e` the `tests/e2e` suites against Postgres and Redis, and `doc`
-the examples in doc comments. Bare `nestrs run test` runs every kind, and
-`nestrs run ci` runs the lint before it.
+## Writing a test at each level
 
-## What "done" requires
+Write a test at the cheapest level that can prove the behaviour. A wiring bug
+shows only where the app boots, so every app ships one `e2e` suite:
 
-> A wiring bug does not surface in a unit test.
+| Where | What it proves | Boots |
+|---|---|---|
+| `crates/features/src/**`, in `#[cfg(test)]` | logic in the file, private items | nothing |
+| `crates/features/tests/integration/main.rs` | the crate's public API | a feature's module, in process |
+| `crates/features/tests/e2e/main.rs` | the same, against live services | a feature's module, on a throwaway database |
+| `apps/<app>/tests/e2e/main.rs` | the app's wiring | the module `main` boots |
 
-- **Every app ships a `tests/e2e/main.rs`** booting its real top-level module —
-  it proves the route table, the DI graph, the access-graph check, the
-  authn/authz layers, and the data path are all wired.
-- **HTTP/GraphQL changes** are confirmed against a running binary:
-  `nestrs run dev <app>` plus a `curl` on the affected endpoint. The e2e suite
-  proves the wiring; the curl proves the wire shape.
-- **No DB mocking in e2e tests** — a real database per test via
-  `ephemeral_database`, created on the server `<PREFIX>_SEAORM__URL` points at
-  and dropped after the app. Unit tests of *pure* logic need no DB.
+### Testing pure logic beside the code
 
-## Reference
+A calculation, a parser or a conversion is tested in the file that defines it:
 
-- `crates/nest-rs-testing/` — `TestApp`, `TestAppBuilder`,
-  `EphemeralDatabase`, the in-process HTTP client.
-- `apps/api/tests/e2e/main.rs` and `apps/auth/tests/e2e/main.rs` —
-  the live baseline tests.
-- [The Rust Book, ch. 11.3](https://doc.rust-lang.org/book/ch11-03-test-organization.html)
-  and [the Cargo Book on integration tests](https://doc.rust-lang.org/cargo/guide/tests.html)
-  — the underlying conventions.
+```rust title="crates/features/src/posts/service.rs"
+use nest_rs::core::injectable;
 
-## In this section
+#[injectable]
+pub struct PostsService {}
 
-### Basics
+impl PostsService {
+    pub fn excerpt(body: &str, max_chars: usize) -> String {
+        if body.chars().count() <= max_chars {
+            return body.to_owned();
+        }
+        body.chars().take(max_chars).collect::<String>() + "…"
+    }
+}
 
-- [Unit tests](/testing/unit/) — pure logic next to the code, no DI boot.
-- [Integration tests](/testing/integration/) — a crate's public API in
-  process, no database and no network.
-- [End-to-end tests](/testing/e2e/) — the real `ApiModule` against live
-  Postgres, Redis and S3.
+#[cfg(test)]
+mod tests {
+    use super::*;
 
-### All options
+    #[test]
+    fn a_short_body_is_returned_whole() {
+        assert_eq!(PostsService::excerpt("hello", 32), "hello");
+    }
 
-- [Driving the app](/testing/driving/) — a bearer the app verifies, the HTTP
-  client, a GraphQL subscription with no socket.
-- [Provider overrides](/testing/overrides/) — a double in place of a provider,
-  before anything is built from it.
-- [Headless apps](/testing/headless/) — a worker on a Redis database of its
-  own, the outbox relay, the way down.
-- [Negative-path tests](/testing/negative-path/) — auth refused,
-  cross-tenant denied, validation failed, rollback verified.
-- [Policy tests](/testing/policy/) — asserting on `Ability::permitted_fields` and
-  `condition_for` directly, because a regression there is a leak.
+    #[test]
+    fn the_cut_counts_characters_not_bytes() {
+        assert_eq!(PostsService::excerpt("héllo wörld", 5), "héllo…");
+    }
+}
+```
+
+`use super::*` reaches the file's private items. `excerpt` reads no injected
+field, so the test calls it as an associated function; a method that loads or
+persists is tested through the app.
+
+A parser or a validator with many edge cases earns property tests, with
+[`proptest`](https://crates.io/crates/proptest).
+
+### Laying out a suite
+
+A test binary is always a directory, `tests/<suite>/main.rs`, and `<suite>` is
+`integration` or `e2e`:
+
+```text frame="none"
+apps/api/
+└── tests/
+    └── e2e/                ← one binary named `e2e`
+        ├── main.rs         ← the suite root: mod users; …, boot(), sign(), fixtures
+        ├── users.rs
+        ├── orgs.rs
+        ├── posts.rs
+        └── graphql.rs
+crates/features/
+└── tests/
+    ├── integration/
+    │   └── main.rs         ← in process, no database
+    └── e2e/
+        ├── main.rs         ← against live services
+        └── orgs/           ← tests src/orgs/
+```
+
+The root's `mod` list is the suite's index:
+
+```rust title="apps/api/tests/e2e/main.rs (from the demo, abridged)"
+mod audio;
+mod audit;
+mod graphql;
+mod health;
+mod http;
+mod module;
+mod openapi;
+mod orgs;
+mod posts;
+mod schema;
+mod scopes;
+mod subscription;
+mod users;
+```
+
+One directory is one binary and one link step, where Cargo compiles each flat
+`tests/<x>.rs` as a binary of its own. A suite mirrors `src/`, and its `main.rs`
+holds the `mod` list and the fixtures, never a `#[test]`. A crate's tests needing
+a live service sit in its `tests/e2e/`, never behind `#[ignore]`.
+
+<Aside type="caution">
+Never split a suite with a top-level `tests/e2e.rs` plus `mod users;`. That `mod`
+resolves to a sibling `tests/users.rs`, which Cargo compiles as a second test
+binary: it escapes the `binary(e2e)` filter and runs with the in-process suites.
+</Aside>
+
+### Sharing fixtures across a suite
+
+The suite root boots the app for every module beside it:
+
+```rust title="apps/api/tests/e2e/main.rs (from the demo, abridged)"
+pub(crate) async fn boot() -> TestApp {
+    boot_with(TestApp::builder()).await
+}
+
+pub(crate) async fn boot_on(redis: RedisDatabase) -> TestApp {
+    boot_with(TestApp::builder().provide(redis.config())).await
+}
+
+async fn boot_with(builder: TestAppBuilder) -> TestApp {
+    builder
+        .module::<ApiModule>()
+        .ephemeral_database::<migrations::Migrator>()
+        .ephemeral_signing_key()
+        .build()
+        .await
+        .expect("ApiModule boots against a throwaway database")
+}
+```
+
+Each module reaches them with one line:
+
+```rust title="apps/api/tests/e2e/users.rs (from the demo, abridged)"
+use crate::*;
+
+#[tokio::test]
+async fn users_are_scoped_to_their_org_and_bound_by_id() {
+    let app = boot().await;
+
+    let bootstrap = sign(&app, ORG_ID, Role::Admin);
+    let org_a = create_org(&app, &bootstrap, "Acme").await;
+    let org_b = create_org(&app, &bootstrap, "Globex").await;
+    let token_a = sign(&app, org_a, Role::Admin);
+    let token_b = sign(&app, org_b, Role::Admin);
+    // …
+}
+```
+
+The boot is written once, and the root's `pub(crate)` items are the `crate::`
+items every module reaches. Each test still boots an app and a database of its
+own.
+
+### Checking the wire on the running binary
+
+A green suite proves the wiring; the running binary proves the wire a client
+reads:
+
+```bash
+nestrs run dev api &
+curl -H "Authorization: Bearer $TOKEN" http://localhost:3002/users
+kill %1
+```
+
+Stop the server when you are done, or the port stays bound for the next run.
+
+## Booting the app
+
+`TestApp::builder().module::<M>()` runs the boot `main` runs. A suite boots the
+module `main` boots, so every route runs behind the guards and pools the binary
+puts in front of it. The boot also arms the app's outbox, so a job pushed inside
+a unit waits in the throwaway database
+([relaying it](/queue/#relaying-the-outbox-in-a-test)).
+
+### Booting on a throwaway database
+
+`ephemeral_database::<Migrator>()` gives each boot a Postgres database of its
+own:
+
+```rust title="crates/features/tests/e2e/main.rs (from the demo, abridged)"
+#[module(imports = [SeaOrmDatabaseModule])]
+struct DataModule;
+
+pub(crate) async fn data_app() -> TestApp {
+    TestApp::builder()
+        .module::<DataModule>()
+        .ephemeral_database::<migrations::Migrator>()
+        .build()
+        .await
+        .expect("the data layer boots on a throwaway database")
+}
+```
+
+The harness creates it under a unique name on the server `<PREFIX>_SEAORM__URL`
+names, over the app pool's own TLS options. It is migrated, seeded in place of the
+pool `SeaOrmModule` would open, and dropped after the app, even on a panic. A
+crashed run's databases are reaped by the next boot once they are five minutes
+old.
+
+A test that seeds rows reads the connection back from the booted app's container:
+
+```rust title="crates/features/src/testing.rs (from the demo, abridged)"
+pub fn connection(container: &Container) -> Arc<DatabaseConnection> {
+    container
+        .get::<DatabaseConnection>()
+        .expect("the app's pool is its throwaway database")
+}
+// …
+pub async fn seed_org(conn: &DatabaseConnection, name: &str) -> Uuid {
+    OrgActive {
+        id: Set(Uuid::now_v7()),
+        name: Set(name.into()),
+        ..Default::default()
+    }
+    .insert(conn)
+    .await
+    .expect("seed org")
+    .id
+}
+```
+
+`EphemeralDatabase::create::<Migrator>()` is the same database for a test that
+boots no app.
+
+### Seeding a config
+
+A suite needing another value than the app's seeds the whole config:
+
+```rust title="apps/api/tests/e2e/http.rs"
+let app = TestApp::builder()
+    .module::<ApiModule>()
+    .provide(HttpConfig {
+        compression: true,
+        ..Default::default()
+    })
+    .build()
+    .await?;
+```
+
+The seed stands in for the config the module would load, whose factory never
+runs. It passes the ranges and the validation a read config passes, before any
+factory reads it ([the other ways to test a config](/configuration/#testing)).
+
+### Booting an app with no HTTP edge
+
+A worker or a scheduler boots headless, and the test spawns the transport it
+needs:
+
+```rust title="apps/worker/tests/e2e/module.rs (from the demo, abridged)"
+let worker = HeadlessApp::builder()
+    .module::<WorkerModule>()
+    .ephemeral_database::<migrations::Migrator>()
+    .build_headless()
+    .await
+    .expect("WorkerModule boots against the throwaway database and Redis");
+let scheduler = worker
+    .spawn_transport(Scheduler::new())
+    .await
+    .expect("the scheduler configures: the purge declared replicas = \"one\" has a lock");
+scheduler
+    .shutdown()
+    .await
+    .expect("the scheduler stops cleanly");
+```
+
+The four phases and the access-graph check still run. `spawn_transport`
+configures a transport and serves it: once it returns, what the transport
+listens on accepts. `attached_transports()` names what the composition attaches
+and starts none of it.
+
+`build_headless()` runs no init hook. Where a hook prepares what a job reads,
+call `init()` before spawning, as the binary runs its hooks before any transport
+listens:
+
+```rust title="apps/worker/tests/e2e/module.rs"
+let worker = HeadlessApp::builder()
+    .module::<WorkerModule>()
+    .ephemeral_database::<migrations::Migrator>()
+    .provide(RedisDatabase::WorkerHooks.config())
+    .build_headless()
+    .await?;
+worker.init().await?;
+let queue = worker.spawn_transport(QueueWorker::new()).await?;
+```
+
+Skip it, and the jobs run on what no hook prepared. `WorkerHooks` is a Valkey
+database this test alone uses: a worker takes every job on its queues, so on a
+shared one it takes another test's
+([listing a database per worker test](/redis-queue/#testing)).
+
+### Serving the app on a real port
+
+A WebSocket upgrade needs a connection to switch, and an in-process request has
+none. `build_ws()` serves the app on a real port instead:
+
+```rust title="apps/api/tests/e2e/subscription.rs (from the demo)"
+async fn serve() -> WsApp {
+    TestApp::builder()
+        .module::<ApiModule>()
+        .ephemeral_database::<migrations::Migrator>()
+        .ephemeral_signing_key()
+        .build_ws()
+        .await
+        .expect("ApiModule serves on a real port against a throwaway database")
+}
+```
+
+The app's own HTTP transport listens on a free local address. `WsApp::url`
+addresses a path on it and `WsApp::bearer` signs for it. `build_ws` rides the
+`ws` feature. A test of a subscription refused at the upgrade runs on it
+([driving a subscription over a real socket](/graphql/#driving-a-subscription-over-a-real-socket)).
+
+### Proving a teardown
+
+A test that proves a hook deregisters, or a pool says goodbye, ends the app with
+`close()`:
+
+```rust title="apps/api/tests/e2e/lifecycle.rs"
+let app = TestApp::builder().module::<ApiModule>().build().await?;
+let lifecycle = app.lifecycle().clone();
+
+app.close().await;
+
+assert_eq!(lifecycle.cause(), Some(StopCause::Closed));
+```
+
+A harness app that is dropped runs no shutdown hook and closes nothing. `close()`
+on `TestApp`, `HeadlessApp` and `WsApp` tears down as
+[`App::close`](/fundamentals/shutdown/#the-way-down) does. A `HeadlessApp` first stops the
+transports it spawned, within the longest of their stop bounds and a short
+settle.
+
+The shutdown hooks run only where the init hooks ran. `build()` and `build_ws()`
+run those; a `HeadlessApp` runs them
+[when the test calls `init()`](#booting-an-app-with-no-http-edge).
+
+`close()` closes the resources the app's modules opened. A module's close never
+runs on what the test handed the app: a double, a seed, or the connection
+[`ephemeral_database`](#booting-on-a-throwaway-database) seeds
+([the close a module attaches](/extending/package/#a-resource-it-opens)). To prove
+a close, boot the provider its module opens.
+
+## Driving the app
+
+### Signing a bearer the app verifies
+
+`ephemeral_signing_key()` has the app verify the tokens of a key pair issued in
+process for that boot, in place of its configured key material. `bearer(&claims)`
+signs for the app's audience and as its issuer, with `iat` and `jti` stamped and
+`exp` at the app's lifetime unless the claims carry one:
+
+```rust title="apps/api/tests/e2e/main.rs (from the demo, abridged)"
+pub(crate) fn sign(app: &TestApp, org_id: Uuid, role: Role) -> String {
+    app.bearer(&claims(org_id, role, client()))
+}
+
+pub(crate) fn sign_as(app: &TestApp, org_id: Uuid, role: Role, sub: Uuid) -> String {
+    app.bearer(&claims(org_id, role, Subject::User(sub)))
+}
+```
+
+A claim the claims carry is kept, which is how a test proves a refusal. Here the
+`aud` names another resource:
+
+```rust title="apps/assistant/tests/e2e/authorization.rs (from the demo, abridged)"
+#[tokio::test]
+async fn a_token_minted_for_another_resource_opens_no_session() {
+    let app = boot().await;
+    let for_another = app.bearer(&with_claim(admin_claims(), "aud", API));
+
+    let refused = post_message(
+        app.http(),
+        SHARED_ENDPOINT,
+        None,
+        Some(&for_another),
+        &initialize_request(),
+    )
+    .await;
+
+    refused.assert_status(StatusCode::UNAUTHORIZED);
+    // …
+}
+```
+
+The boot refuses the key on an app that provides no `JwtService`. Both calls ride
+the `authn` feature.
+
+The app itself signs with that pair only where its configured key material
+signs. A configuration naming no key boots verify-only, so a login route that
+mints a token fails on a `SignError`: a suite driving one names a signing key in
+its `.env.test`, which the pair then replaces.
+
+### Sending a request
+
+`app.http()` is a `TestClient`, and a request runs through everything a socket's
+would:
+
+```rust title="apps/api/tests/e2e/users.rs (from the demo, abridged)"
+let created = app
+    .http()
+    .post("/users")
+    .header(header::AUTHORIZATION, &token_a)
+    .body_json(&json!({ "name": "Ada", "email": "ada@acme.test" }))
+    .send()
+    .await;
+created.assert_status(StatusCode::CREATED);
+```
+
+GraphQL, the OpenAPI document and MCP ride the same client, since each mounts as
+an HTTP endpoint. It drives the transport your `HttpModule::for_root(cfg)`
+describes: its prefix, its versioning, its body cap.
+
+The reply is a [`TestResponse`](https://docs.rs/nest-rs-testing/latest/nest_rs_testing/struct.TestResponse.html),
+which asserts on itself:
+
+| Assertion | Holds when |
+|---|---|
+| `assert_status(status)` | the status is `status` |
+| `assert_status_is_ok()` | the status is `200 OK` |
+| `assert_header(name, value)` | the header `name` is set, its first value `value` |
+| `assert_header_all(name, values)` | the header `name` holds exactly `values`, in any order |
+| `assert_header_exist(name)` | the header `name` is set |
+| `assert_header_is_not_exist(name)` | the header `name` is not set |
+| `assert_content_type(value)` | the `Content-Type` is `value` |
+| `assert_text(text)` | the body is the UTF-8 text `text` |
+| `assert_bytes(bytes)` | the body is exactly `bytes` |
+| `assert_json(value)` | the body is JSON equal to `value`'s |
+
+A failed assertion names what differed: the status, the header or the body. A
+read of a JSON reply names the path it stood at.
+
+### Reading a JSON reply
+
+`json()` reads the body, and `value()` walks it or hands it to serde:
+
+```rust title="apps/api/tests/e2e/openapi.rs (from the demo, abridged)"
+pub(crate) async fn served_document(app: &TestApp) -> Value {
+    let served = app.http().get("/api-json").send().await;
+    served.assert_status_is_ok();
+    served.json().await.value().deserialize()
+}
+
+#[tokio::test]
+async fn openapi_document_describes_the_routes() {
+    let app = boot().await;
+    let doc = served_document(&app).await;
+    // …
+}
+```
+
+A body that is not JSON fails the test. `value().object().get("id").string()`
+reads one typed path, and a step that finds something else fails naming it, as
+`$.data.items[2]`.
+
+### Naming the peer address
+
+In process a request has no peer, so `ClientIp` reads `0.0.0.0` until the request
+names one:
+
+```rust title="apps/api/tests/e2e/http.rs"
+app.http()
+    .get("/who")
+    .peer_addr("10.0.0.9:5000".parse().unwrap())
+    .header("x-forwarded-for", "203.0.113.7")
+    .send()
+    .await
+    .assert_text("203.0.113.7 forwarded=true")
+    .await;
+```
+
+This is how a suite proves what a proxy listed in
+`<PREFIX>_HTTP__TRUSTED_PROXIES` may forward.
+
+### Driving a GraphQL subscription
+
+`graphql_socket` speaks graphql-transport-ws to the app's composed schema, with no
+socket bound:
+
+```rust title="crates/features/tests/integration/posts/graphql/resolver.rs"
+let mut socket = app.graphql_socket().ability(ability).open();
+socket.connect().await;
+socket.subscribe("1", "subscription { postPublished { id title } }");
+
+let item = socket.next_item("1").await.expect("an item");
+assert_eq!(item["data"]["postPublished"]["title"], "Launch");
+```
+
+`ability(..)` takes the caller's `Arc<Ability>`, as the guard at a real upgrade
+attaches it. `attach(..)` takes any other value a guard would attach, and
+`data(..)` a value for the connection's context alone. The upgrade itself is not
+exercised: a test of it starts from
+[Serving the app on a real port](#serving-the-app-on-a-real-port).
+
+### Running a service in a unit
+
+A service reads the executor and the ability its unit of work installs, so a test
+calling one directly runs it in a unit of the app's own binding. `unit` runs it as
+a request granted an ability:
+
+```rust title="crates/features/tests/e2e/orgs/service.rs (from the demo, abridged)"
+#[tokio::test]
+async fn list_returns_seeded_orgs_for_an_unrestricted_reader() {
+    let app = data_app().await;
+    let org_id = seed_org(&connection(app.container()), "Acme").await;
+
+    let rows = app
+        .unit(read_all_ability(), || OrgsService.list())
+        .await
+        .expect("list succeeds");
+    // …
+}
+```
+
+`unit` stands in for a unit that names its read, so a visitor's ability reads
+there by its [`define_visitor` grants](/security/authorization/public-reads/).
+Build it as the guard does, with no scope granted:
+
+```rust title="crates/features/tests/e2e/posts/service.rs"
+let mut rules = AbilityBuilder::new().with_granted_scopes(Some(Arc::from([])));
+AuthzAbility.define_visitor(&mut rules);
+let visitor = Arc::new(rules.build_visitor()?);
+
+let posts = app.container().get::<PostsService>().expect("the app provides it");
+let published = app.unit(visitor, || posts.feed()).await?;
+```
+
+`feed` answers what a `#[public(Read, post::Entity)]` route reads for an
+anonymous caller.
+
+`system_unit` runs it as a job or a tick, which no ability scopes:
+
+```rust title="crates/features/tests/e2e/notifications/service.rs (from the demo)"
+#[tokio::test]
+async fn the_purge_deletes_what_is_past_retention_and_keeps_the_rest() {
+    let app = data_app().await;
+    let conn = connection(app.container());
+    let expired = seed_notification(conn.as_ref(), TimeDelta::days(31)).await;
+    let kept = seed_notification(conn.as_ref(), TimeDelta::days(29)).await;
+
+    let purged = app
+        .system_unit(|| NotificationsService.purge_expired())
+        .await
+        .expect("the purge runs as system work");
+
+    assert_eq!(purged, 1);
+    assert!(!exists(conn.as_ref(), expired).await);
+    assert!(exists(conn.as_ref(), kept).await);
+}
+```
+
+The unit commits on the body's `Ok` and rolls back on its `Err`, as an edge's
+does. `unit` rides the `authz` feature, and `system_unit` `database`.
+
+## Replacing a provider
+
+Three builders swap a provider for a double. The double is in place before
+anything is built, so every consumer injects it, a singleton built at boot
+included.
+
+| Builder | Takes | Use when |
+|---|---|---|
+| `override_value::<T>(value)` | `T`, owned | the container may own the double |
+| `override_dyn::<T>(Arc<T>)` | `Arc<dyn Trait>` | the provider is registered behind a `pub trait` |
+| `override_arc::<T>(Arc<T>)` | `Arc<T>`, concrete | the test still reads the double's state |
+
+### Overriding a provider behind a trait
+
+A client to an outside service is the right target. Implement its trait and hand
+the double over under the key its consumers inject:
+
+```rust title="apps/api/tests/e2e/upstream.rs"
+use nest_rs::core::async_trait;
+
+struct StubUpstream;
+
+#[async_trait]
+impl Upstream for StubUpstream {
+    async fn verify(&self, _email: &str) -> Result<Verdict> {
+        Ok(Verdict::Deliverable)
+    }
+}
+
+let app = TestApp::builder()
+    .module::<ApiModule>()
+    .override_dyn::<dyn Upstream>(Arc::new(StubUpstream))
+    .build()
+    .await?;
+```
+
+The double stands in for the whole provider:
+
+| Of the provider | With a double |
+|---|---|
+| Its constructor or factory | never runs, and its own dependencies need not exist |
+| Its module's close | never runs on the double ([Proving a teardown](#proving-a-teardown)) |
+| A config's ranges and validation | still hold the double, as they hold a seed |
+| Its module | is kept: a consumer outside its imports fails the boot, as in production |
+| A `Foo as dyn Trait` binding | is overridden whole, through either key |
+| Its hooks and ticks | run on a double of its own type; one given as a trait object runs none |
+| A request-scoped or transient scope | becomes one double serving every request |
+| A seed of the same type | is replaced, whichever call comes first |
+| A duplicate registration | stays a duplicate, and fails the boot |
+
+### Reading back what a double recorded
+
+To assert on what the app asked, keep a handle on the double and give a clone to
+the container:
+
+```rust title="apps/api/tests/e2e/users.rs"
+use std::sync::Arc;
+
+use nest_rs::core::async_trait;
+use parking_lot::Mutex;
+
+#[derive(Default)]
+struct RecordingUpstream {
+    asked: Mutex<Vec<String>>,
+}
+
+impl RecordingUpstream {
+    fn asked(&self) -> Vec<String> {
+        self.asked.lock().clone()
+    }
+}
+
+#[async_trait]
+impl Upstream for RecordingUpstream {
+    async fn verify(&self, email: &str) -> Result<Verdict> {
+        self.asked.lock().push(email.to_owned());
+        Ok(Verdict::Deliverable)
+    }
+}
+
+#[tokio::test]
+async fn creating_a_user_verifies_the_address_upstream() {
+    let upstream = Arc::new(RecordingUpstream::default());
+    let app = boot_with(TestApp::builder().override_dyn::<dyn Upstream>(upstream.clone())).await;
+
+    let org = create_org(&app, &sign(&app, ORG_ID, Role::Admin), "Acme").await;
+    create_user(&app, &sign(&app, org, Role::Admin), "Ada", "ada@acme.test").await;
+
+    assert_eq!(upstream.asked(), ["ada@acme.test"]);
+}
+```
+
+The test and the container share one instance. `override_arc` shares a concrete
+type the same way, while `override_value` consumes its argument.
+
+### Standing in for a service the app calls
+
+A double behind a trait sends nothing. To test the client itself, what it sends
+and what it makes of an answer, keep the client and stand in for the service.
+[`PeerAnswer`](https://docs.rs/nest-rs-testing/latest/nest_rs_testing/enum.PeerAnswer.html)
+scripts what an `HttpsPeer` answers:
+
+```rust title="crates/features/tests/integration/posts/client.rs"
+use nest_rs::testing::{HttpsPeer, PeerAnswer, TestAuthority};
+
+#[tokio::test]
+async fn the_peer_answers_its_script_and_keeps_what_it_was_asked() -> anyhow::Result<()> {
+    let authority = TestAuthority::new();
+    let peer = HttpsPeer::answering(
+        &authority.server(&["127.0.0.1"]),
+        [
+            PeerAnswer::status(503).header("retry-after", "1"),
+            PeerAnswer::body(200, "a preview"),
+        ],
+    )
+    .await;
+    let trusted = reqwest::Certificate::from_pem(authority.pem().as_bytes())?;
+    let client = reqwest::Client::builder().tls_certs_only([trusted]).build()?;
+
+    let refused = client.get(peer.url("/previews/42")).send().await?;
+    let answered = client.get(peer.url("/previews/42")).send().await?;
+
+    assert_eq!(refused.status(), 503);
+    assert_eq!(answered.text().await?, "a preview");
+    assert_eq!(peer.requests()[1].line, "GET /previews/42 HTTP/1.1");
+    Ok(())
+}
+```
+
+The peer listens on loopback over TLS, presenting a certificate `TestAuthority`
+issued in process. It answers one request per connection from its script in
+turn, then its last answer again, and keeps the head of every request.
+
+No trust store holds that authority, so a client reaches the peer only once
+built to trust `authority.pem()`: the code under test takes its client from the
+test. A client the framework opens trusts it through its config,
+`tls: authority.client_tls()`, as `TLS_CA_CERT` naming that certificate would.
+What a policy around the client sent again is tested on
+[Resilience](/resilience/#testing).
+
+## Testing what must be refused
+
+The bugs that ship live in the request that should have been refused and the
+write that should have rolled back. For every endpoint that mutates or returns
+scoped data, four refusals are worth asserting beside its happy path:
+
+| Refusal | Status | What it catches |
+|---|---|---|
+| No bearer, or a forged one | `401` | a route opened by mistake, a guard that checks presence alone |
+| Another tenant's row | `403` | a policy that grants too much |
+| Malformed input | `400` | a pipe that does not run, an error body that drifted |
+| A failed write | `4xx` or `5xx` | a transaction that kept half the work |
+
+### Refusing a missing or forged bearer
+
+One test asserts both refusals:
+
+```rust title="apps/api/tests/e2e/http.rs (from the demo, abridged)"
+#[tokio::test]
+async fn protected_route_rejects_a_missing_or_bogus_bearer_token() {
+    let app = boot().await;
+
+    app.http()
+        .get("/orgs")
+        .send()
+        .await
+        .assert_status(StatusCode::UNAUTHORIZED);
+
+    app.http()
+        .get("/orgs")
+        .header(header::AUTHORIZATION, "Bearer not-a-real-jwt")
+        .send()
+        .await
+        .assert_status(StatusCode::UNAUTHORIZED);
+}
+```
+
+Both are the same `401` to the caller. Asserting them together catches a guard
+that only checks that the header is present.
+
+### Refusing a row of another tenant
+
+Create a row in one org, then ask for it from another:
+
+```rust title="apps/api/tests/e2e/users.rs (from the demo, abridged)"
+#[tokio::test]
+async fn users_are_scoped_to_their_org_and_bound_by_id() {
+    let app = boot().await;
+
+    let bootstrap = sign(&app, ORG_ID, Role::Admin);
+    let org_a = create_org(&app, &bootstrap, "Acme").await;
+    let org_b = create_org(&app, &bootstrap, "Globex").await;
+    let token_a = sign(&app, org_a, Role::Admin);
+    let token_b = sign(&app, org_b, Role::Admin);
+    // …
+
+    app.http()
+        .get(format!("/users/{user_a}"))
+        .header(header::AUTHORIZATION, &token_b)
+        .send()
+        .await
+        .assert_status(StatusCode::FORBIDDEN);
+    app.http()
+        .get("/users/018f0000-0000-7000-8000-0000000000ff")
+        .header(header::AUTHORIZATION, &token_b)
+        .send()
+        .await
+        .assert_status(StatusCode::NOT_FOUND);
+    app.http()
+        .get("/users/not-a-uuid")
+        .header(header::AUTHORIZATION, &token_b)
+        .send()
+        .await
+        .assert_status(StatusCode::BAD_REQUEST);
+    // …
+}
+```
+
+A row that exists and is off-limits answers `403`, one that does not exist `404`,
+and an id that does not parse `400`. A `500` would be a wiring defect: no ability
+reached the route. Answering `404` to hide that a row exists is a choice you make
+per route ([binding a row by id](/security/authorization/by-id-binding/)).
+
+### Refusing malformed input
+
+Send a field its type's rules refuse, and read the error body a client parses:
+
+```rust title="apps/api/tests/e2e/users.rs"
+#[tokio::test]
+async fn create_with_invalid_email_returns_400_with_field_errors() {
+    let app = boot().await;
+    let bearer = sign(&app, ORG_ID, Role::Admin);
+
+    let resp = app
+        .http()
+        .post("/users")
+        .header(header::AUTHORIZATION, &bearer)
+        .body_json(&json!({ "name": "Ada", "email": "not-an-email" }))
+        .send()
+        .await;
+    resp.assert_status(StatusCode::BAD_REQUEST);
+
+    let body = resp.json().await;
+    let value = body.value();
+    assert_eq!(value.object().get("detail").string(), "validation failed");
+    let first = value.object().get("errors").object().get("email").array().get(0);
+    assert_eq!(first.object().get("code").string(), "email");
+}
+```
+
+Assert on `errors.<field>[0].code`, never on the message: the code is the rule's
+identity and survives a reworded sentence. The body is
+[RFC 9457's problem document](/http/errors/).
+
+### Rolling back a failed write
+
+The request's unit of work rolls back on an error status, `4xx` or `5xx`. Make a
+write fail, then read what the database kept: the test refusing a duplicate email
+with `409` is on [proving a rollback](/database/#proving-a-rollback).
+
+## Testing a policy
+
+[`Ability`](https://docs.rs/nest-rs-authz/latest/nest_rs_authz/struct.Ability.html)
+decides which rows the data layer accepts and which fields a caller reads, so a
+regression there is a silent leak. Its answers are pure functions: assert on them
+in a unit test, with no app and no database.
+
+### Building an ability from claims
+
+Build it as the guard does, from the scopes the token grants and your policy's
+`define`:
+
+```rust title="crates/features/src/authz/ability.rs (from the demo, abridged)"
+use nest_rs::authz::{Ability, AbilityBuilder, FieldSet};
+use sea_orm::{DatabaseBackend, EntityTrait, IdenStatic, QueryFilter, QueryTrait};
+// …
+
+fn ability_for(roles: Vec<Role>, org_id: Uuid) -> Ability {
+    ability_scoped(roles, org_id, constants::all())
+}
+
+fn ability_scoped(roles: Vec<Role>, org_id: Uuid, scopes: Vec<String>) -> Ability {
+    ability_of(roles, org_id, scopes, Subject::User(Uuid::nil()))
+}
+
+fn ability_of(roles: Vec<Role>, org_id: Uuid, scopes: Vec<String>, sub: Subject) -> Ability {
+    let claims = Claims {
+        sub,
+        client_id: "publish-web".into(),
+        org_id,
+        roles,
+        scopes: scopes.clone(),
+    };
+    let mut b = AbilityBuilder::new().with_granted_scopes(Some(scopes.into()));
+    AuthzAbility.define(&claims, &mut b);
+    b.build().expect("valid test ability")
+}
+
+fn admin(org_id: Uuid) -> Ability {
+    ability_for(vec![Role::Admin], org_id)
+}
+
+fn member(org_id: Uuid) -> Ability {
+    ability_for(vec![Role::User], org_id)
+}
+```
+
+`build` returns a `Result`: it refuses a malformed rule rather than building it.
+The role-shaped helpers keep each assertion to one line.
+
+### Asserting the fields a grant leaves
+
+`permitted_fields::<E>(action, &model)` answers the columns a grant leaves a row.
+Assert the ones that survive and the ones that must not:
+
+```rust title="crates/features/src/authz/ability.rs (from the demo, abridged)"
+#[test]
+fn member_read_users_scopes_to_own_org_and_strips_email() {
+    let org = Uuid::now_v7();
+    // …
+    let fields = member(org)
+        .permitted_fields::<user::Entity>(Action::Read, &user_model(Uuid::now_v7(), org));
+    match fields {
+        FieldSet::Only(cols) => {
+            assert!(cols.contains("id"));
+            assert!(cols.contains("name"));
+            assert!(!cols.contains("email"), "email is admin-only");
+        }
+        _ => panic!("members must have a restricted field set"),
+    }
+}
+```
+
+A wire row built under that ability holds the same set, its withheld fields
+`null` ([response masking](/security/authorization/response-masking/)). A grant on
+`Read` withholding a column that cannot be `null` fails `build()`.
+
+### Asserting the rows a grant reaches
+
+`condition_for::<E>(action)` returns the filter `Repo` puts on every read and
+by-id write. Render it and assert on the SQL:
+
+```rust title="crates/features/src/authz/ability.rs (from the demo, abridged)"
+#[test]
+fn member_read_users_scopes_to_own_org_and_strips_email() {
+    let org = Uuid::now_v7();
+    let sql = user::Entity::find()
+        .filter(member(org).condition_for::<user::Entity>(Action::Read))
+        .build(DatabaseBackend::Postgres)
+        .to_string();
+    assert!(sql.contains("org_id"), "member must scope by org_id: {sql}");
+    // …
+}
+
+#[test]
+fn member_cannot_delete_users() {
+    let org = Uuid::now_v7();
+    assert!(!member(org).can::<user::Entity>(Action::Delete, &user_model(Uuid::now_v7(), org)));
+    let sql = user::Entity::find()
+        .filter(member(org).condition_for::<user::Entity>(Action::Delete))
+        .build(DatabaseBackend::Postgres)
+        .to_string();
+    assert!(
+        sql.contains("1 = 0"),
+        "no Delete grant for members ⇒ pre-filter matches nothing: {sql}",
+    );
+}
+```
+
+A missing grant filters to `1 = 0`: zero rows, never every row. `can::<E>` and
+`can_class` answer the per-row and per-class decisions. A rule on a relation is
+pinned through `condition_for`, since `can` sees the model alone.
+
+<Aside type="caution">
+A missing grant is not a missing ability. A `Repo` running system work, such as a
+`#[scheduled]` job, holds no ability at all and reads every row by design
+([Units of work](/database/#units-of-work)).
+</Aside>
+
+That the policy is wired in is the other half:
+[Refusing a row of another tenant](#refusing-a-row-of-another-tenant).
+
+## Testing a capability
+
+A capability's own test is on that capability's page. This table opens the page
+at its `Testing` where it holds that section, and names the headings above its
+tests start from:
+
+| Capability | Its tests | They start from |
+|---|---|---|
+| Configuration | [Configuration](/configuration/#testing) | [Seeding a config](#seeding-a-config) |
+| Configuration sources | [Writing a config source](/configuration/writing-a-source/#testing) | [Laying out a suite](#laying-out-a-suite) |
+| Guards | [Guards](/guards/#testing) | [Sending a request](#sending-a-request) |
+| Pipes | [Pipes](/pipes/#testing) | [Sending a request](#sending-a-request) |
+| Calling another service | [Calling another service](/reqwest/#testing) | [Standing in for a service the app calls](#standing-in-for-a-service-the-app-calls) |
+| Resilience | [Resilience](/resilience/#testing) | [Booting an app with no HTTP edge](#booting-an-app-with-no-http-edge), [Standing in for a service the app calls](#standing-in-for-a-service-the-app-calls) |
+| HTTP | [HTTP](/http/) | [Sending a request](#sending-a-request) |
+| OpenAPI | [OpenAPI](/openapi/) | [Reading a JSON reply](#reading-a-json-reply) |
+| GraphQL | [GraphQL](/graphql/#testing) | [Sending a request](#sending-a-request), [Serving the app on a real port](#serving-the-app-on-a-real-port), [Driving a GraphQL subscription](#driving-a-graphql-subscription) |
+| WebSockets | [WebSockets](/websockets/) | [Serving the app on a real port](#serving-the-app-on-a-real-port) |
+| MCP | [MCP](/mcp/) | [Sending a request](#sending-a-request) |
+| SeaORM | [SeaORM](/seaorm/#testing) | [Running a service in a unit](#running-a-service-in-a-unit), [Sending a request](#sending-a-request) |
+| Database | [Database](/database/#testing) | [Booting on a throwaway database](#booting-on-a-throwaway-database), [Running a service in a unit](#running-a-service-in-a-unit) |
+| Database drivers | [Writing a database driver](/database/writing-a-driver/#testing) | [Laying out a suite](#laying-out-a-suite) |
+| Valkey | [Valkey](/redis/#testing) | [Seeding a config](#seeding-a-config) |
+| Storage | [Storage](/storage/) | [Sending a request](#sending-a-request) |
+| Authentication | [Authentication](/security/authentication/) | [Signing a bearer the app verifies](#signing-a-bearer-the-app-verifies), [Refusing a missing or forged bearer](#refusing-a-missing-or-forged-bearer) |
+| Authorization | [Authorization](/security/authorization/) | [Testing a policy](#testing-a-policy), [Refusing a row of another tenant](#refusing-a-row-of-another-tenant) |
+| Queue | [Queue](/queue/#testing) | [Booting an app with no HTTP edge](#booting-an-app-with-no-http-edge) |
+| Queue on Valkey | [Queue on Valkey](/redis-queue/#testing) | [Seeding a config](#seeding-a-config) |
+| Queue drivers | [Writing a queue driver](/queue/writing-a-driver/#testing) | [Booting an app with no HTTP edge](#booting-an-app-with-no-http-edge) |
+| Schedule | [Schedule](/schedule/) | [Booting an app with no HTTP edge](#booting-an-app-with-no-http-edge) |
+| Events | [Events](/events/) | [Booting the app](#booting-the-app) |
+| OpenTelemetry | [OpenTelemetry](/opentelemetry/) | [Booting the app](#booting-the-app) |
+| Server-Timing | [Server-Timing](/server-timing/) | [Sending a request](#sending-a-request) |
+| Health | [Health](/health/) | [Sending a request](#sending-a-request) |
+| Rate limiting | [Rate limiting](/rate-limiting/) | [Sending a request](#sending-a-request) |
+
+## Limits
+
+- **The database is never doubled.** A test that fakes `Repo` asserts on a
+  fiction: boot on `ephemeral_database`.
+- **A harness runs no transport the test did not spawn.** A job pushed inside a
+  unit waits until a relay is spawned ([Queue](/queue/#testing)).
+- **`graphql_socket` exercises no upgrade.** Its guards, its lifetime ceiling and
+  `max_connection` need a real port.
+- **A suite never runs `main`**, so it exports no telemetry
+  ([OpenTelemetry](/opentelemetry/)).
+
+## What fails if you get it wrong
+
+- An override nothing in the app's graph provides fails the boot with
+  `UnclaimedOverrideError`. So does one of an edge host such as a
+  `#[controller]`, which registers routes rather than a value.
+- Overriding one key of a `Foo as dyn Trait` binding leaves the other absent: a
+  consumer injecting that one fails the boot with `OverriddenDependencyError`,
+  which says to override the key it injects.
+- A type two modules register fails the boot with `DuplicateProviderError`,
+  overridden or not.
+- A config seeded or overridden outside its range fails the boot naming the
+  field, as `HttpConfig::shutdown_timeout`. On a container built by hand, the
+  seed is refused as `ContainerError::SeedRefused`.
+- `ephemeral_signing_key()` fails the boot of an app with no `JwtService`, and of
+  one whose `JwtService` refuses a token of the pair.
+- An `sslmode` that encrypts without verifying is refused by the throwaway
+  database, as by the app's pool.
 
 ## Going further
 
-- [The Publish workspace](/publish/) — the exemplar apps these suites ship
-  against.
-- [CLI](/cli/) — `nestrs run test`, and the nextest gate that keeps e2e
-  out of the fast loop.
-- [Configuration in tests](/configuration/#testing) — hermetic configuration
-  in both suites.
+- [Test it end to end](/tutorial/testing/) — the suite of the tutorial's `blog`
+  app, written step by step.
+- [Configuration](/configuration/#testing) — hermetic configuration, in
+  unit tests and in suites.
+- [CLI](/cli/) — `nestrs run test` and the recipes it drives.
+- [The Publish workspace](/publish/) — the apps the suites on this page ship
+  with.

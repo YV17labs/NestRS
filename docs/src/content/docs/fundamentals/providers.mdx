@@ -157,7 +157,7 @@ Consumers inject `Arc<dyn PostsService>`, never `PostsServiceImpl`. There is no
 The binding builds one instance and holds it under its own type and under each
 trait it is listed with. Its `#[hooks]`, `#[scheduled]` and `#[listeners]` methods
 run on the instance every consumer holds, and a test [overrides
-it](/testing/overrides/) through either key. Listing the struct bare beside its
+it](/testing/#replacing-a-provider) through either key. Listing the struct bare beside its
 binding is a compile error.
 
 ### Reading the container at run time

@@ -688,6 +688,12 @@ chain to the store.
   binding shares, each topology and its TLS. Every earlier queue route
   redirects to the section that holds its text now, and `nestrs docs` follows
   the same redirects.
+- **The testing documentation is one page.**
+  [Testing](https://nestrs.dev/main/testing/) holds the harness, from the first
+  boot to a policy's tests, and
+  [indexes each capability's own tests](https://nestrs.dev/main/testing/#testing-a-capability).
+  Every earlier testing route redirects to it, and `nestrs docs` follows the same
+  redirects.
 - **The database's documentation is one page per capability.**
   [SeaORM](https://nestrs.dev/main/seaorm/) holds what an app writes: entities,
   their inputs, the service and `Repo`, generated CRUD, pagination, relations

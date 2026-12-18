@@ -1673,24 +1673,15 @@ pub(crate) async fn graphql(
 
 `TestApp`'s client drives the stack production runs, with no socket. The status is
 `200` whatever `errors` hold, so a test asserts on `errors`
-([end-to-end tests](/testing/e2e/)).
+([Sending a request](/testing/#sending-a-request)).
 
 ### Driving a subscription over a real socket
 
-`build_ws` serves on a real port:
+`serve()` boots the app on a real port with
+[`build_ws`](/testing/#serving-the-app-on-a-real-port):
 
 ```rust title="apps/api/tests/e2e/subscription.rs (from the demo, abridged)"
 // …
-async fn serve() -> WsApp {
-    TestApp::builder()
-        .module::<ApiModule>()
-        .ephemeral_database::<migrations::Migrator>()
-        .ephemeral_signing_key()
-        .build_ws()
-        .await
-        .expect("ApiModule serves on a real port against a throwaway database")
-}
-
 #[tokio::test]
 async fn an_anonymous_subscriber_is_refused_at_subscribe() {
     let app = serve().await;
@@ -1710,7 +1701,7 @@ async fn an_anonymous_subscriber_is_refused_at_subscribe() {
 ```
 
 The upgrade, its guards and its ceiling run. `app.graphql_socket()` drives the
-schema [with no socket](/testing/driving/#subscriptions), attaching what the
+schema [with no socket](/testing/#driving-a-graphql-subscription), attaching what the
 guards would.
 
 ### Holding the committed schema to what the app serves

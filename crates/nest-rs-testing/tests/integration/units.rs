@@ -1,6 +1,6 @@
 //! `TestApp::unit` and `system_unit`: a body runs in one unit the app's bound
-//! `UnitOfWork` opens — as a request granted the ability given, or as system
-//! work — and the unit settles on the body's own outcome.
+//! `UnitOfWork` opens — as a request granted the ability given, a visitor's
+//! too, or as system work — and the unit settles on the body's own outcome.
 
 use std::future::Future;
 use std::pin::Pin;
@@ -116,6 +116,20 @@ async fn a_body_runs_in_one_unit_of_the_binding_as_a_request_or_as_system_work()
         "the body reads the ability it was granted",
     );
 
+    let visitor = Arc::new(
+        AbilityBuilder::new()
+            .build_visitor()
+            .expect("an empty ability builds"),
+    );
+    let (_, ability) = app
+        .unit(Arc::clone(&visitor), ambient)
+        .await
+        .expect("the body answers");
+    assert!(
+        ability.is_some_and(|ability| Arc::ptr_eq(&ability, &visitor)),
+        "a visitor's ability is read, as in a unit naming its read",
+    );
+
     let (scope, ability) = app.system_unit(ambient).await.expect("the body answers");
     assert_eq!(scope, Some(ExecutorScope::Job));
     assert!(ability.is_none(), "system work carries no ability");
@@ -136,6 +150,11 @@ async fn a_body_runs_in_one_unit_of_the_binding_as_a_request_or_as_system_work()
             ),
             (
                 "testing.unit",
+                ExecutorScope::Request,
+                TransactionPolicy::PerUnit
+            ),
+            (
+                "testing.unit",
                 ExecutorScope::Job,
                 TransactionPolicy::PerUnit
             ),
@@ -149,7 +168,7 @@ async fn a_body_runs_in_one_unit_of_the_binding_as_a_request_or_as_system_work()
     );
     assert_eq!(
         seen.settled,
-        [true, true, false],
+        [true, true, true, false],
         "a unit commits on its body's `Ok` and rolls back on its `Err`",
     );
 }

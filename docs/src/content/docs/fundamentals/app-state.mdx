@@ -190,10 +190,9 @@ signal exits it.
 
 <Aside type="tip">
 The test harness takes the same path: `TestApp::builder().build()` has run
-the init phases, and `TestApp`, `HeadlessApp` and `WsApp` each have a
-`close()` that tears the app down as `App::close` does — a `HeadlessApp`
-stops the transports it spawned first, within their stop bound — so a test
-can prove its shutdown hooks.
+the init phases, a `HeadlessApp` runs them when the test calls `init()`, and
+each has a `close()` that tears the app down as `App::close` does, so a test can
+[prove its shutdown hooks](/testing/#proving-a-teardown).
 </Aside>
 
 ## Going further

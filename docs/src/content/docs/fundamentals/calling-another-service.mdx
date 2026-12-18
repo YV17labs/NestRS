@@ -15,10 +15,17 @@ once telemetry exports each request is a client span and a duration.
 ```rust title="crates/features/src/media/client.rs"
 use nest_rs::reqwest::ReqwestMiddleware;
 
-let http = reqwest_middleware::ClientBuilder::new(reqwest::Client::new())
-    .with(ReqwestMiddleware::new())
-    .build();
+pub fn media_client(client: reqwest::Client) -> reqwest_middleware::ClientWithMiddleware {
+    reqwest_middleware::ClientBuilder::new(client)
+        .with(ReqwestMiddleware::new())
+        .build()
+}
 ```
+
+`media_client` takes the reqwest client and builds none. Your app hands it
+`reqwest::Client::new()` or the one it configured, and
+[a test](/testing/#standing-in-for-a-service-the-app-calls) hands it one trusting
+an authority of its own.
 
 ## Install
 

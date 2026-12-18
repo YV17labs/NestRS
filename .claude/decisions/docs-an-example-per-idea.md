@@ -107,3 +107,37 @@ for an example more often.
 own (`ROADMAP.md`, item 11) rewrites them once and renames `/seaorm/`; it then
 edits the destinations of `docs/src/redirects/database.json` in place, so an old
 route still arrives in one hop.
+
+## 2026-12-15 — the testing page holds the harness, and indexes each page's Testing
+
+Nine pages became one. `/testing/` is the capability page of the `testing`
+feature: it documents the harness once, an item's one home being the rule of
+`docs/STYLE.md` § A, and a capability page's `Testing` shows the test of that
+capability and links it. `/testing/` closes its own sections on `Testing a capability`, one
+row per capability page, the fragment `#testing` on a row once the page holds the
+section. Every removed `/testing/` route redirects to `/testing/`.
+
+**Refused:**
+
+- **The index under the controlled heading `Testing`**: on the page titled
+  Testing the heading says nothing (`/testing/#testing`).
+- **A harness method documented on the capability that uses it**
+  (`ephemeral_database` on the database's page, `bearer` on authentication's):
+  several capabilities use each, so the method would have several homes.
+- **A redirect from a removed testing route to another section's page**:
+  `redirectsIn` refuses a chain the day that section moves the page.
+- **A fragment in a link into a section still being rewritten**: the links
+  validator follows a redirect for a page, never for a heading.
+- **A T-INDEX page of cards**: the `testing` feature is a capability a developer
+  installs, with tasks of its own.
+- **The policy tests moved into security's pages by this change**: that section
+  is rewritten whole by a change of its own.
+
+**Left out, each with what closes it:**
+
+- The policy tests and the four refusals stay on `/testing/` until
+  authorization's page holds its `Testing`.
+- A row without `#testing` gains it in the change giving its page the section.
+- No page shows a test using `LogCapture`, `printed`, `wait_until`, `wait_for`,
+  `url_on`, `url_as`, `url_at`, `TestForm`, `nest_rs::testing::mcp` or `WsSocket`:
+  docs.rs holds them until a capability page's test needs one.

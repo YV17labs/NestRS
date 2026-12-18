@@ -21,14 +21,19 @@ use nest_rs::resilience::{ResilienceMiddleware, ResiliencePolicy};
 use crate::posts::upstream::Upstream;
 
 pub fn upstream_client(
+    client: reqwest::Client,
     policy: Arc<ResiliencePolicy<Upstream>>,
 ) -> reqwest_middleware::ClientWithMiddleware {
-    reqwest_middleware::ClientBuilder::new(reqwest::Client::new())
+    reqwest_middleware::ClientBuilder::new(client)
         .with(ResilienceMiddleware::new(policy))
         .with(ReqwestMiddleware::new())
         .build()
 }
 ```
+
+`upstream_client` takes the reqwest client and builds none. Your app hands it
+`reqwest::Client::new()` or the one it configured, and [a test](#test-it) hands
+it one trusting an authority of its own.
 
 ## Install
 
@@ -146,11 +151,54 @@ attempt of its own policy](/fundamentals/failures-and-fallbacks/#a-call-inside-a
 
 ## Test it
 
-`nest_rs::testing::HttpsPeer` stands in for the upstream: an HTTPS peer on
-loopback presenting a `TestAuthority` certificate. It answers each request from
-a script, `PeerAnswer::status(503).header("retry-after", "1")` then
-`PeerAnswer::status(200)`, and keeps every request's head. A test then asserts
-what was sent again and what each attempt carried.
+`nest_rs::testing::HttpsPeer`, a
+[scripted HTTPS peer](/testing/#standing-in-for-a-service-the-app-calls), stands
+in for the upstream. The test hands `upstream_client` a reqwest client trusting
+the peer's authority, and its root pins a retry's wait to a millisecond or two:
+
+```rust title="crates/features/tests/integration/posts/client.rs"
+use std::time::Duration;
+
+use features::posts::{Upstream, upstream_client};
+use nest_rs::core::module;
+use nest_rs::resilience::{ResilienceConfig, ResilienceModule, ResiliencePolicy};
+use nest_rs::testing::{HeadlessApp, HttpsPeer, PeerAnswer, TestAuthority};
+
+#[module(imports = [
+    ResilienceModule::for_root((Upstream, ResilienceConfig {
+        backoff_first: Duration::from_millis(1),
+        backoff_ceiling: Duration::from_millis(2),
+        ..ResilienceConfig::default()
+    })),
+])]
+struct RetryingWithinMilliseconds;
+
+#[tokio::test]
+async fn a_preview_answered_503_is_asked_for_again() -> anyhow::Result<()> {
+    let authority = TestAuthority::new();
+    let peer = HttpsPeer::answering(
+        &authority.server(&["127.0.0.1"]),
+        [PeerAnswer::status(503), PeerAnswer::body(200, "a preview")],
+    )
+    .await;
+    let app = HeadlessApp::builder()
+        .module::<RetryingWithinMilliseconds>()
+        .build_headless()
+        .await?;
+    let policy = app.container().get::<ResiliencePolicy<Upstream>>().expect("built");
+    let trusted = reqwest::Certificate::from_pem(authority.pem().as_bytes())?;
+    let client = reqwest::Client::builder().tls_certs_only([trusted]).build()?;
+
+    let answered = upstream_client(client, policy).get(peer.url("/previews/42")).send().await?;
+
+    assert_eq!(answered.text().await?, "a preview");
+    assert_eq!(peer.requests().len(), 2);
+    Ok(())
+}
+```
+
+The peer was asked twice and the caller read the `200` alone: the request
+answered `503` was sent again, after the wait the root pinned.
 
 ## Limits
 

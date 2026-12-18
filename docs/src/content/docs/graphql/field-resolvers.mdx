@@ -24,6 +24,7 @@ use async_graphql::{ID, SimpleObject};
 use nest_rs::graphql::{operations, resolver};
 
 #[derive(SimpleObject, Clone)]
+#[graphql(complex)]
 pub struct User {
     id: ID,
     name: String,
@@ -55,7 +56,8 @@ $ curl -sX POST http://localhost:3000/graphql -d \
 
 The macro picks up `&User` as the parent type and grafts `displayName`
 onto the `User` GraphQL object. No `MergedObject`, no `ComplexObject`
-written by hand.
+written by hand: `#[graphql(complex)]` on the type is what opens it to the
+field, and without it the schema does not serve `displayName`.
 
 ## Reading the context, calling a service
 
@@ -69,6 +71,7 @@ use async_graphql::{Context, ID, Result, SimpleObject};
 use nest_rs::graphql::{operations, resolver};
 
 #[derive(SimpleObject, Clone)]
+#[graphql(complex)]
 pub struct User {
     id: ID,
     name: String,

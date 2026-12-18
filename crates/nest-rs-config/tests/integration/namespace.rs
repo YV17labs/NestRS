@@ -209,3 +209,12 @@ fn two_markers_reading_one_name_are_refused_at_first_use() {
     assert_eq!(claims.len(), 1, "{rendered}");
     assert!(claims[0].ends_with("right::Twin"), "{rendered}");
 }
+
+/// A namespace is one whatever case a reader was built with: no name it asks for
+/// differs, so nothing that judges a namespace tells the case apart.
+#[test]
+fn a_reader_built_in_another_case_holds_the_declared_namespace() {
+    let env = ConfigService::with_vars("DRAWER", [("LABEL", "kept")]);
+    assert_eq!(env.namespace(), "drawer");
+    assert_eq!(env.get("LABEL").expect("it reads").as_deref(), Some("kept"));
+}

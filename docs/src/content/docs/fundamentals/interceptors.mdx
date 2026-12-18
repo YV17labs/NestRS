@@ -110,6 +110,9 @@ A module's `providers` lists the interceptor, and one of three scopes binds it:
 
 ### Binding to a controller or a route
 
+On the controller's struct, `#[use_interceptors(..)]` binds around each of its routes;
+beside a verb, around that route alone:
+
 ```rust title="crates/features/src/posts/http/controller.rs"
 #[controller(path = "/posts")]
 #[use_interceptors(Tracer)]
@@ -219,9 +222,9 @@ global interceptor never runs before the access decision.
 A root field of an operation is a unit of its own, `graphql.field`: a `#[query]`, a
 `#[mutation]`, an `#[entity]`, or the federation's `_service` and `_entities`.
 The introspection fields, `__schema`, `__type` and `__typename`, are the
-exception: async-graphql answers them itself, so a field's layers never run
-there, [no guard](/guards/#binding-to-the-whole-app), interceptor or exception
-filter. `GraphqlView` says which:
+exception: async-graphql answers them itself, so no [guard](/guards/#binding-to-the-whole-app),
+interceptor or exception filter runs there. At a root field, `GraphqlView` says
+which one runs:
 
 ```rust title="apps/api/src/interceptor.rs"
 use nest_rs::core::{Interceptor, Layer, Next, Outcome, UnitContext, async_trait, injectable};

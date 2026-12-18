@@ -198,8 +198,7 @@ async fn a_preview_answered_503_is_asked_for_again() -> anyhow::Result<()> {
 ```
 
 The peer was asked twice and the caller read the `200` alone: the request
-answered `503` was sent again, after the wait the root pinned. An assertion on
-what an attempt carried reads the same `peer.requests()`.
+answered `503` was sent again, after the wait the root pinned.
 
 ## Limits
 

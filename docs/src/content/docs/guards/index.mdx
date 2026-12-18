@@ -337,7 +337,7 @@ code answers, `initialize` for one. [The `introspection`
 setting](/graphql/#opening-the-playground-and-introspection) is what closes
 `__schema` and `__type`.
 
-Your code where no unit is declared runs none either: a gateway's
+Your code that has no guard stage of its own runs none either: a gateway's
 [`#[on_connect]` and `#[on_disconnect]` hooks](/websockets/messages/#interceptors-filters-and-pipes),
 and whatever an MCP host [writing rmcp's handler by
 hand](/mcp/resources-and-prompts/#what-stays-hand-written) serves, its tools

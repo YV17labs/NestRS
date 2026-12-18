@@ -46,7 +46,7 @@ pub fn guard<G: Guard + 'static>() -> GuardSpec {
 /// an in-band edge answers itself runs no `check` — GraphQL's `__schema`,
 /// `__type` and `__typename`, a WebSocket frame no handler reads, an MCP
 /// request no code of the app answers, `initialize` for one — and neither
-/// does the app's code where no unit is declared — a gateway's
+/// does the app's code that has no guard stage of its own — a gateway's
 /// `#[on_connect]` and `#[on_disconnect]` hooks, whatever an MCP host writing
 /// rmcp's `ServerHandler` by hand serves, its tools included — so no guard
 /// decides at either but the ones the request carrying it ran; a

@@ -318,7 +318,9 @@ flowchart TB
 
 A pool is for what the deployment decides rather than a feature: an API key, an
 IP allow-list. It runs `check_http` wherever a request meets a guard stage: every
-route, a gateway's upgrade, `/graphql` and a gated `/mcp`. That takes in
+route and the request of every
+[self-mount](/extending/transport/#serving-http-from-a-package) not declared
+public, a gateway's upgrade, `/graphql` and a gated `/mcp` among them. That takes in
 `/health/*`, so a pooled guard turning anonymous callers away answers an
 orchestrator's probes too, unless it [reads the posture](#reading-the-routes-posture).
 

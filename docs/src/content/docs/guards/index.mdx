@@ -688,10 +688,11 @@ impl Guard for RequireApiKey {
 impl GuardFor<HttpView> for RequireApiKey {}
 ```
 
-The pool runs `check_http` once on the `/graphql` or `/mcp` request and `check`
-on each operation it carries, where there is no HTTP request to read. A pooled guard
-writing only `check` runs it at both, so one deciding on what the request found, a
-principal for one, admits the request itself in `check_http`.
+The pool runs `check_http` on every HTTP request, a route's as the `/graphql` or
+`/mcp` one, and `check` on each operation the last two carry. A pooled guard
+writing only `check` runs it at both. One deciding on a principal decides in
+`check_http` too, and admits there by posture alone, as `ApiKeyGuard` does above: a
+route never runs `check`, and `Posture::InBand` leaves the decision to each operation.
 
 The framework's own write both entries. `ThrottlerGuard` counts the `/mcp` request
 by its client, then each tool call by its own caller. `AuthnGuard` authenticates the

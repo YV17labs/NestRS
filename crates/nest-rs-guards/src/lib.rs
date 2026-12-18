@@ -6,8 +6,8 @@
 //! request too — a route, a WebSocket upgrade, the request of an in-band
 //! endpoint — through [`check_http`](Guard::check_http), which a guard
 //! overrides only where the request differs from the unit. Declared once, by
-//! the module the app boots ([`GlobalGuards`]), the pool runs at every site of
-//! every edge, and the edge files every denial once, on the guard's
+//! the module the app boots, the pool runs at the sites [`GlobalGuards`] names,
+//! and the edge files every denial once, on the guard's
 //! [`target`](Guard::target), with the [`reason`](Denial::reason) it names.
 //!
 //! The contract names a unit's context, never an edge's types: this crate
@@ -81,13 +81,14 @@
 //! every request answering `500`.
 //!
 //! The pool holds `Arc<dyn Guard>` and runs whichever entry a site calls,
-//! declared or not: `check_http` at every route and request stage — the
-//! `/graphql` and `/mcp` requests, a WebSocket upgrade — and `check` at every
-//! GraphQL field, WebSocket message and MCP operation, which has no HTTP view.
-//! So a pooled guard deciding on the HTTP request writes it in `check_http`
-//! and admits in `check`, with `Ok(())`, the units the request it checked
-//! carries; one deciding on a unit admits the request in `check_http`. The
-//! decorators bind on [`GuardFor`], so declare the edges anyway.
+//! declared or not, at the sites [`GlobalGuards`] names: `check_http` at a
+//! request, and `check` at a unit an in-band edge carries, which has no HTTP
+//! view. So a pooled guard deciding on the HTTP request writes it in
+//! `check_http` and admits in `check`, with `Ok(())`, the units that request
+//! carries — and with them the units of an endpoint declared public, whose
+//! request runs no guard; one deciding on a unit admits the request in
+//! `check_http`. The decorators bind on [`GuardFor`], so declare the edges
+//! anyway.
 //!
 //! ## Where guards run
 //!

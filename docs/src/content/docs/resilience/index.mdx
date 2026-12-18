@@ -585,8 +585,9 @@ answers each such request, said at `debug` alone.
 
 ### What it sends again
 
-A `GET` the upstream answers `503`, then `502`, then `200` is sent three times, and
-its caller reads the `200`:
+Under a policy retrying twice, a `GET` the upstream answers `503`, then `502`, then
+`200` is sent three times, and its caller reads the `200`. `http` and `certificate`
+are [the test's](#driving-the-middleware-in-a-test):
 
 ```rust title="crates/features/tests/integration/posts/client.rs"
 let script = [PeerAnswer::status(503), PeerAnswer::status(502), PeerAnswer::status(200)];
@@ -876,12 +877,22 @@ Closed again, it sends the next one, which fails where nothing listens.
 ### Driving the middleware in a test
 
 An [`HttpsPeer`](/reqwest/#pointing-the-client-at-a-double) answers a script and keeps
-every request's head. The policy is the one of the app booted above:
+every request's head. The policy retries twice, a millisecond or two apart, so a test
+of what it sends again runs at once:
 
 ```rust title="crates/features/tests/integration/posts/client.rs"
+#[module(imports = [ResilienceModule::for_root((Upstream, ResilienceConfig {
+    retries: Some(2),
+    backoff_first: Duration::from_millis(1),
+    backoff_ceiling: Duration::from_millis(2),
+    ..ResilienceConfig::default()
+}))])]
+struct RetryingTwice;
+
+let app = HeadlessApp::builder().module::<RetryingTwice>().build_headless().await?;
 let authority = TestAuthority::new();
 let certificate = authority.server(&["127.0.0.1"]);
-let script = [PeerAnswer::status(503).header("retry-after", "1"), PeerAnswer::status(200)];
+let script = [PeerAnswer::status(503), PeerAnswer::status(200)];
 let peer = HttpsPeer::answering(&certificate, script).await;
 
 let trusted = reqwest::Certificate::from_pem(authority.pem().as_bytes())?;

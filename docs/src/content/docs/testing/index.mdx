@@ -429,7 +429,7 @@ assert_eq!(lifecycle.cause(), Some(StopCause::Closed));
 
 A harness app that is dropped runs no shutdown hook and closes nothing. `close()`
 on `TestApp`, `HeadlessApp` and `WsApp` tears down as
-[`App::close`](/fundamentals/app-state/) does. A `HeadlessApp` first stops the
+[`App::close`](/fundamentals/shutdown/#the-way-down) does. A `HeadlessApp` first stops the
 transports it spawned, within the longest of their stop bounds and a short
 settle.
 
@@ -792,7 +792,7 @@ built to trust `authority.pem()`: the code under test takes its client from the
 test. A client the framework opens trusts it through its config,
 `tls: authority.client_tls()`, as `TLS_CA_CERT` naming that certificate would.
 What a policy around the client sent again is tested on
-[Resilience middleware](/fundamentals/resilience-middleware/).
+[Resilience](/resilience/#testing).
 
 ## Testing what must be refused
 
@@ -1046,8 +1046,10 @@ tests start from:
 |---|---|---|
 | Configuration | [Configuration](/configuration/#testing) | [Seeding a config](#seeding-a-config) |
 | Configuration sources | [Writing a config source](/configuration/writing-a-source/#testing) | [Laying out a suite](#laying-out-a-suite) |
-| Calling another service | [Calling another service](/fundamentals/calling-another-service/) | [Standing in for a service the app calls](#standing-in-for-a-service-the-app-calls) |
-| Resilience | [Resilience](/fundamentals/resilience/) | [Booting an app with no HTTP edge](#booting-an-app-with-no-http-edge), [Standing in for a service the app calls](#standing-in-for-a-service-the-app-calls) |
+| Guards | [Guards](/guards/#testing) | [Sending a request](#sending-a-request) |
+| Pipes | [Pipes](/pipes/#testing) | [Sending a request](#sending-a-request) |
+| Calling another service | [Calling another service](/reqwest/#testing) | [Standing in for a service the app calls](#standing-in-for-a-service-the-app-calls) |
+| Resilience | [Resilience](/resilience/#testing) | [Booting an app with no HTTP edge](#booting-an-app-with-no-http-edge), [Standing in for a service the app calls](#standing-in-for-a-service-the-app-calls) |
 | HTTP | [HTTP](/http/) | [Sending a request](#sending-a-request) |
 | OpenAPI | [OpenAPI](/openapi/) | [Reading a JSON reply](#reading-a-json-reply) |
 | GraphQL | [GraphQL](/graphql/#testing) | [Sending a request](#sending-a-request), [Serving the app on a real port](#serving-the-app-on-a-real-port), [Driving a GraphQL subscription](#driving-a-graphql-subscription) |

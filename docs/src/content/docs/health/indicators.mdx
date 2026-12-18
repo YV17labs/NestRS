@@ -174,13 +174,13 @@ See [Gating readiness on the pool](/seaorm/#gating-readiness-on-the-pool) for th
 
 ## A check under a policy
 
-An indicator under [`#[resilient]`](/fundamentals/resilience/) reports `down`
+An indicator under [`#[resilient]`](/resilience/) reports `down`
 on its own probe while its policy refuses it — an open breaker, a full
 bulkhead, a reached rate — the other probes up, so decorate `#[readiness]`
 checks only: a refused `#[liveness]` one fails the liveness probe, and the
 orchestrator restarts the process for a dependency's outage; a refused
 `#[startup]` one holds the boot unfinished
-([the limit](/fundamentals/failures-and-fallbacks/#limits)).
+([the limit](/resilience/#limits)).
 
 Each check runs under the deadline its probe cuts it at, the sooner of
 `INDICATOR_TIMEOUT_MS` and `PROBE_DEADLINE_MS`, or its request's when that is

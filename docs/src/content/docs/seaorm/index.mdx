@@ -1190,7 +1190,7 @@ Three properties make it correct:
 
 The error is `pub`, since the loader emitted is and names it, and `Send`,
 `Clone` and `'static`, since each key of the batch gets a copy. Under a
-[resilience policy](/fundamentals/resilience/) it is `ResilienceError<E>`.
+[resilience policy](/resilience/) it is `ResilienceError<E>`.
 
 A loader for an entity lives on that entity's service, never on its consumer's.
 A `NotificationsService` returning the post it announces injects
@@ -1615,7 +1615,7 @@ reference](/configuration/env-reference/#seaorm--prefix_seaorm__):
 | What you did | What happens |
 |---|---|
 | Left `SeaOrmDatabaseModule` out under a `#[crud]` host, a bound subject or a GraphQL-exposed service | the boot refuses, naming the module |
-| Left `AuthzModule` out of an adapter whose controller binds `AuthzGuard` | the boot refuses, naming the guard ([what fails at boot](/fundamentals/request-lifecycle/#what-fails-at-boot)) |
+| Left `AuthzModule` out of an adapter whose controller binds `AuthzGuard` | the boot refuses, naming the guard ([what fails if you get it wrong](/fundamentals/request-lifecycle/#what-fails-if-you-get-it-wrong)) |
 | Wrote the `graphql` flag in a build without the `graphql` feature | the build fails, naming the feature and the manifest line adding it |
 | Gave credentials, a database or TLS Postgres refuses | the boot fails at once, naming `<PREFIX>_SEAORM__URL` and the SQLSTATE |
 | Named a certificate file this process cannot read | the boot fails at once, naming where it is set |

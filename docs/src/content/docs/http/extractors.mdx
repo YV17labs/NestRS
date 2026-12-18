@@ -16,8 +16,8 @@ guard-attached context reader `Ambient<T>`. A handler that needs
 the request itself — its URI, a header no DTO names — takes `req: &Request`.
 
 This page is the reference: one extractor, one example, one rule. The
-[Guards](/fundamentals/guards/) for `Ambient<T>` and
-[Provider scopes](/fundamentals/provider-scopes/) for `Scoped<T>` — tell the story.
+[Guards](/guards/) for `Ambient<T>` and
+[Scopes](/fundamentals/providers/#scopes) for `Scoped<T>` — tell the story.
 
 ## `Json<T>` — typed JSON in and out
 
@@ -48,7 +48,7 @@ async fn rename(&self, id: Path<Uuid>, Json(body): Json<RenamePost>) -> Result<J
 
 Every extractor is held to the [validator](https://docs.rs/validator) rules
 of every value it carries, after the guards and before the handler, with
-nothing to wrap ([validation](/fundamentals/pipes/#validation-at-the-edge)).
+nothing to wrap ([validation](/pipes/#validating-input)).
 `Json<T>` is the usual carrier, and `Query<T>`, `Form<T>`, `Path<T>` and
 `Header<T>` answer the same way:
 
@@ -86,7 +86,7 @@ list — no manual checks in the handler. The rest is a create's own answer, a
 
 ## `Piped<P, E>` — transform at the edge
 
-`Piped<P, E>` applies any [transport-agnostic pipe](/fundamentals/pipes/) to
+`Piped<P, E>` applies any [transport-agnostic pipe](/pipes/) to
 the value extractor `E` produced, once that value passed its rules, and binds
 the pipe's output:
 
@@ -163,7 +163,7 @@ async fn replace_source(&self, id: Path<Uuid>, body: RawBody) -> Result<()> {
 
 A webhook's signature is a credential, so it is verified in a guard that reads
 the same bytes and hands them on, never in the handler — see
-[Read the body in a guard](/fundamentals/guard-context/#read-the-body-in-a-guard).
+[Read the body in a guard](/guards/#reading-the-request-body).
 
 For a tighter cap on a specific route, take the body and read it under
 your own:
@@ -223,7 +223,7 @@ Two contracts hold:
   an opaque `500`, and the type goes to an `error` line on
   `nest_rs::http`, never to the client.
 
-See [Provider scopes](/fundamentals/provider-scopes/) for the scope rules — a
+See [Scopes](/fundamentals/providers/#scopes) for the scope rules — a
 request-scoped provider may inject singletons and other request-scoped providers,
 one instance each per request; a singleton injects neither.
 
@@ -267,7 +267,7 @@ challenge, and the route's document lists that `401`. A handler that serves a
 visitor too reads the principal with `nest_rs::core::ambient::<Claims>()`, an
 `Option`.
 
-See [Guards](/fundamentals/guards/) for how to attach a value, and for
+See [Guards](/guards/) for how to attach a value, and for
 the design rule (guards gate and attach; handlers read).
 
 ## `#[meta(EXPR)]` and `#[public]` — what a guard reads
@@ -276,13 +276,13 @@ Neither is an extractor. `#[meta(EXPR)]` declares a typed value on a route or it
 controller — a rate-limit quota, the roles a route needs — and `#[public]` its
 posture; a guard reads both through `cx.reflector()` at decision time, and the
 handler never does: [route metadata and the
-posture](/fundamentals/guard-context/#attach-context-and-route-metadata).
+posture](/guards/#passing-context-to-the-handler).
 
 ## Going further
 
-- [Guards](/fundamentals/guards/) — write a guard that attaches `Ambient<T>`.
-- [Provider scopes](/fundamentals/provider-scopes/) — request-scoped providers and
+- [Guards](/guards/) — write a guard that attaches `Ambient<T>`.
+- [Scopes](/fundamentals/providers/#scopes) — request-scoped providers and
   the rules `Scoped<T>` reads.
-- [Pipes](/fundamentals/pipes/) — write a pipe and apply it through
+- [Pipes](/pipes/) — write a pipe and apply it through
   `Piped<P, E>`.
 - [Responses](/http/responses/) — turn the value back into a response.

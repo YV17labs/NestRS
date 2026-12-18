@@ -355,7 +355,7 @@ Primitives map to their scalars: `i32` is `Int`, `String` is `String`, `bool` is
 ### Validating an input
 
 An argument is held to the `validator` rules of
-[every value it carries](/fundamentals/pipes/#validation-at-the-edge):
+[every value it carries](/pipes/#validating-input):
 
 ```rust title="crates/features/src/users/graphql/resolver.rs"
 use async_graphql::InputObject;
@@ -375,7 +375,7 @@ async fn named(&self, input: NameInput) -> nest_rs::graphql::async_graphql::Resu
 }
 ```
 
-A transform binds a [pipe](/fundamentals/pipes/) per parameter, `Piped<P>`, whose
+A transform binds a [pipe](/pipes/) per parameter, `Piped<P>`, whose
 input the SDL shows. A rejection answers `INVALID_ARGUMENT`, the body never run
 ([its field errors](#reading-the-field-errors)).
 
@@ -436,7 +436,7 @@ async fn visits(&self, counter: Scoped<crate::VisitCounter>) -> u32 {
 | Parameter | Reads | When it is absent |
 |---|---|---|
 | `Ambient<T>` | what a guard attached | the opaque internal error, the type filed at `error` |
-| `Scoped<T>` | a [request-scoped provider](/fundamentals/provider-scopes/) | refused at boot |
+| `Scoped<T>` | a [request-scoped provider](/fundamentals/providers/#scopes) | refused at boot |
 | `&DataLoader<L>` | a [batch loader](/seaorm/#reading-a-loader) | refused at boot when the loader's owner is not imported |
 | `&T`, a provider, on a [`#[field_resolver]`](#adding-a-computed-field) alone | the container's `T` | refused at boot |
 | `ctx: &Context<'_>`, first after `&self` | what async-graphql offers: the selection, a header to set | the opaque internal error for a type read off it by hand, filed at `error` |
@@ -463,7 +463,7 @@ A required variable refuses the whole operation with `data: null` and one
 | sends `null` where its type says `!`, to an argument that would take it | `Variable "$id" of non-null type "ID!" must not be null.` |
 | sends a list holding one | `Variable "$ids" of type "[ID!]" must not hold null at "ids[1]".` |
 
-A [variable pipe](/fundamentals/global-pipes/) runs first, and is never handed a
+A [variable pipe](/pipes/#running-a-pipe-on-every-route) runs first, and is never handed a
 default.
 
 ### Keeping your own attributes on an operation
@@ -753,7 +753,7 @@ The error's type decides which envelope a client reads:
 |---|---|
 | an `async_graphql::Error` it built | that error, as built |
 | an error implementing `ToProblem` | its sentence and `extensions.code`, with `type`, `title` and `errors` when it has them |
-| a `Problem` in the chain, a pipe's for one | that problem's form, except beneath [a reqwest middleware's failure](/fundamentals/calling-another-service/#the-error-of-a-call) |
+| a `Problem` in the chain, a pipe's for one | that problem's form, except beneath [a reqwest middleware's failure](/reqwest/#the-error-of-a-call) |
 | anything else | `"internal error"` under `INTERNAL`, its chain filed once at `error` on `nest_rs::graphql` |
 
 A return is fallible when spelled `Result<T, E>` or `FieldResult<T>`; any other
@@ -931,7 +931,7 @@ These keys answer otherwise:
 | of an input declaring `rename_fields = "snake_case"` | in that spelling |
 | no input serves, `__all__`, or of a field `#[graphql(name = "…")]` renamed | as it was said |
 | two inputs spell differently | in its own spelling when it is one of theirs, else the first by input name |
-| in a [variable pipe](/fundamentals/global-pipes/)'s map | as the pipe wrote it |
+| in a [variable pipe](/pipes/#running-a-pipe-on-every-route)'s map | as the pipe wrote it |
 
 ### Hiding an error the client is not owed
 

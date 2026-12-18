@@ -1,0 +1,200 @@
+---
+title: Calling another service
+description: "Call another service with your own reqwest client, each request traced and each failure a ReqwestError."
+sidebar:
+  order: 1
+---
+
+You call another service with a reqwest client of your own: the framework wraps
+none, so every option reqwest has stays yours. One middleware, added where the
+client is built, ties each request to the unit of work sending it:
+
+```rust title="crates/features/src/media/client.rs"
+use nest_rs::reqwest::ReqwestMiddleware;
+
+let http = reqwest_middleware::ClientBuilder::new(reqwest::Client::new())
+    .with(ReqwestMiddleware::new())
+    .build();
+```
+
+A request then carries the unit's [trace](/fundamentals/correlation/), so the
+service you call continues it. Once telemetry exports, it is a client span and a
+duration. With telemetry off, the middleware sets the headers and reads no clock.
+
+## Install
+
+```bash
+cargo add nest-rs --features reqwest
+cargo add reqwest@0.13 reqwest-middleware@0.5
+```
+
+The second line is there because the client is yours: your code names both
+crates, at the versions NestRS holds for the whole of a major
+([semver policy](/semver/#third-party-libraries)).
+
+## Sending a request
+
+### Carrying the trace
+
+A request sent inside a unit of work names a span of its own, in the unit's
+trace:
+
+```http
+GET /parcels/42 HTTP/1.1
+host: upstream.example
+traceparent: 00-01a0deaacf87732d9226abd2af0d5896-0da7f0208abbae0b-03
+```
+
+The unit's `tracestate` is forwarded untouched, and `baggage` never leaves:
+what a queue job carries is for your own services. Outside every unit, a request
+carries no trace context. A client that is not reqwest sends
+`nest_rs::core::current_traceparent()` and `current_tracestate()` itself.
+
+### Reading what a request records
+
+Once traces or metrics export, a request is the HTTP conventions' client
+operation, a span named for its method and a point in
+`http.client.request.duration`:
+
+```text
+POST  http.client.request.duration
+  http.request.method        POST
+  url.scheme                 https
+  server.address             127.0.0.1
+  server.port                8443
+  http.response.status_code  200
+  network.protocol.version   1.1
+```
+
+A request answered from `400` up adds `error.type`, its status, and one that
+timed out `timeout` ([every
+attribute](/opentelemetry/traces/#outbound-http-requests)). The clients the
+framework opens itself, the JWK Set fetch, the OAuth client and object storage,
+carry the trace and record their requests the same way.
+
+## The error of a call
+
+A call fails as
+[`ReqwestError`](https://docs.rs/nest-rs-reqwest/latest/nest_rs_reqwest/struct.ReqwestError.html),
+which says what a caller decides on and never a word the dependency wrote:
+
+| Method | Answers |
+|---|---|
+| `status()` | the status answered; `None` when there was none, or when the error is reqwest-middleware's, whose status may be another request's, a token fetch's |
+| `retry_after()` | the wait a `429` or a `503` asked, which `for_status` keeps and reqwest's `error_for_status()` drops |
+| `is_unbuilt()` | whether a header was refused, its name or its value, so nothing was sent; a URL or a body reqwest refuses says `false` |
+
+### Propagating a failure
+
+`?` builds it from reqwest's error and from reqwest-middleware's, and
+`for_status` from an answer whose status is `400` or above:
+
+```rust title="crates/features/src/media/client.rs"
+use nest_rs::reqwest::ReqwestError;
+
+impl MediaClient {
+    pub async fn page(&self, url: &str) -> Result<String, ReqwestError> {
+        let answered = ReqwestError::for_status(self.http.get(url).send().await?)?;
+        Ok(answered.text().await?)
+    }
+}
+```
+
+Every edge answers it opaquely, as the server's own failure, the dependency's
+`404` included. One failure is handed on whole: a resilience policy's refusal,
+with its `503` and `Retry-After` ([what the client is
+told](/resilience/#what-the-client-is-told)). A queue job retries it
+like any error, on its queue's own backoff, unless you map it to a `Problem` or
+return [`JobError::abort`](/queue/#retries-and-failure).
+
+An error of your own holds it as its `#[source]`, which `#[from]` does:
+
+```rust title="crates/features/src/media/error.rs"
+#[derive(Debug, thiserror::Error)]
+pub enum MediaError {
+    #[error("the media page could not be fetched")]
+    Fetch(#[from] ReqwestError),
+}
+```
+
+`#[error(transparent)]` would hide it from every reader: no policy then reads its
+status.
+
+### Reading the status and the wait
+
+Match what the caller can act on, and let the rest propagate:
+
+```rust title="crates/features/src/media/service.rs"
+pub async fn find(&self, url: &str) -> Result<Option<String>, ReqwestError> {
+    match self.client.page(url).await {
+        Err(error) if error.status() == Some(reqwest::StatusCode::NOT_FOUND) => Ok(None),
+        answered => answered.map(Some),
+    }
+}
+```
+
+Its `Display` says the status by its code, `the dependency answered 404`, and any
+other failure as `the request failed`, its cause told [as a line tells
+it](/resilience/#a-reqwest-error-on-a-line) and its URLs [cut
+to their origin](/resilience/#what-a-line-tells-of-a-url).
+The error is `Clone`, so a dataloader's method answers it as well.
+
+A resilience policy waits what `retry_after()` says, and never counts an
+`is_unbuilt()` error as the dependency failing ([what counts as a
+failure](/resilience/#what-counts-as-a-failure)). A
+client's input reaching a header does that, so validate it first.
+
+## Testing
+
+### Pointing the client at a double
+
+[`HttpsPeer`](https://docs.rs/nest-rs-testing/latest/nest_rs_testing/struct.HttpsPeer.html)
+is an HTTPS server on loopback answering a script, with a certificate a
+`TestAuthority` issued in the process:
+
+```rust title="crates/features/tests/integration/media.rs"
+use nest_rs::reqwest::ReqwestMiddleware;
+use nest_rs::testing::{HttpsPeer, PeerAnswer, TestAuthority};
+
+let authority = TestAuthority::new();
+let certificate = authority.server(&["127.0.0.1"]);
+let peer = HttpsPeer::answering(&certificate, [PeerAnswer::status(200)]).await;
+
+let trusted = reqwest::Certificate::from_pem(authority.pem().as_bytes())?;
+let client = reqwest::Client::builder().tls_certs_only([trusted]).build()?;
+let http = reqwest_middleware::ClientBuilder::new(client)
+    .with(ReqwestMiddleware::new())
+    .build();
+
+http.get(peer.url("/parcels/42")).send().await?;
+assert_eq!(peer.requests().len(), 1);
+```
+
+The client trusts the double's authority alone, so the suite runs over TLS like
+production. `peer.requests()` keeps every request's head, and
+`requests()[0].header("traceparent")` reads what one carried.
+
+## Limits
+
+- **Neither the path nor the query is recorded.** The conventions ask for
+  `url.full`, but a webhook's token sits in its path, and no one audits a span
+  backend for it.
+- **One series per server.** `server.address` keys the duration, so a client
+  calling hosts your users choose, a webhook's delivery, keys one series per
+  host.
+- **A request you give up on is not a failure.** One cut by your own timeout, a
+  `select!` or the unit's deadline records no status and no `error.type`. Its
+  span still exists, so the service you called keeps its parent.
+- **The duration ends at the answer's head.** Reading a streamed body is your
+  code's time.
+- **Beneath reqwest-middleware's error, a policy's refusal alone is answered.** A
+  token fetch's `401` inside a middleware is the server's own failure. The
+  `reqwest` feature declares that boundary; without it the chain is read as any
+  other.
+
+## Going further
+
+- [Guarding a reqwest client](/resilience/#guarding-a-reqwest-client) — a timeout per
+  attempt, retries, a breaker and a rate limit on the same client.
+- [Traces](/opentelemetry/traces/) and [Metrics](/opentelemetry/metrics/) — the
+  client spans and durations a request records.

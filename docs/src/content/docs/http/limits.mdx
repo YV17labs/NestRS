@@ -15,7 +15,7 @@ boot naming the variable.
 ## Request-body size limit
 
 Whatever reads a request body — an extractor such as `Json<T>` or `RawBody`, a
-[guard](/fundamentals/guard-context/#read-the-body-in-a-guard), a global pipe — reads at
+[guard](/guards/#reading-the-request-body), a global pipe — reads at
 most `max_body_bytes`: `2 MiB` by default, so a runaway upload can't exhaust
 memory. The transport itself reads no body. It is read by whoever needs it,
 after routing and the guards, so a refused request is answered before a byte of

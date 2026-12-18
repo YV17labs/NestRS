@@ -1,3 +1,24 @@
 {
-  "/fundamentals/extending/": "/extending/"
+  "/fundamentals/app-state/": "/fundamentals/lifecycle/",
+  "/fundamentals/bulkhead-and-rate-limit/": "/resilience/",
+  "/fundamentals/calling-another-service/": "/reqwest/",
+  "/fundamentals/circuit-breaker/": "/resilience/",
+  "/fundamentals/extending/": "/extending/",
+  "/fundamentals/failures-and-fallbacks/": "/resilience/",
+  "/fundamentals/global-pipes/": "/pipes/",
+  "/fundamentals/guard-context/": "/guards/",
+  "/fundamentals/guard-scopes/": "/guards/",
+  "/fundamentals/guards-beyond-http/": "/guards/",
+  "/fundamentals/guards/": "/guards/",
+  "/fundamentals/instances/": "/fundamentals/providers/",
+  "/fundamentals/interceptors-beyond-http/": "/fundamentals/interceptors/",
+  "/fundamentals/middleware/": "/fundamentals/request-lifecycle/",
+  "/fundamentals/module-boot/": "/fundamentals/modules/",
+  "/fundamentals/pipes-beyond-http/": "/pipes/",
+  "/fundamentals/pipes/": "/pipes/",
+  "/fundamentals/provider-scopes/": "/fundamentals/providers/",
+  "/fundamentals/provider-traits/": "/fundamentals/providers/",
+  "/fundamentals/resilience-events/": "/resilience/",
+  "/fundamentals/resilience-middleware/": "/resilience/",
+  "/fundamentals/resilience/": "/resilience/"
 }

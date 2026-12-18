@@ -8,7 +8,7 @@ sidebar:
 [`Server-Timing`](https://www.w3.org/TR/server-timing/) is a W3C header
 browsers render in their Network panel (DevTools → Network → Timing
 tab) — a per-request breakdown of where the time went. It rides on the
-[HTTP transport](/http/) as a [unit-stage interceptor](/fundamentals/interceptors/#the-unit-stage-interceptorstage--unit):
+[HTTP transport](/http/) as a [unit-stage interceptor](/fundamentals/interceptors/#running-at-the-unit-stage):
 importing `ServerTimingModule` brings one that appends a final
 `total;dur=<ms>` to every answer but a refusal — a route's, a self-mount's
 and what the router answers itself; handlers add their own sub-steps by recording into

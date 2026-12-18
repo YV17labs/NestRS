@@ -63,7 +63,7 @@ field whose resolver or loader the app does not reach. A `#[crud]` host, and a
 route, field or MCP resource loading a bound subject, stop the boot too when
 nothing binds the unit of work their `Repo` calls need. Each refusal names
 what is missing and the line that fixes it. The
-[access graph](/fundamentals/providers/#the-access-graph--wiring-checked-at-boot)
+[access graph](/fundamentals/providers/#the-access-graph)
 is that check.
 
 Configuration is read the same way. A duration outside its range fails the
@@ -150,8 +150,8 @@ Posture is a visible line. `#[use_guards]` names what runs, and
 `#[authorize(Action, Subject)]` or `#[public]` says what a unit opens — never a
 parameter type, a service method or a helper. A guard is written once and bound
 wherever a caller reaches a unit; it declares the units it checks, and binding
-it on a site whose units it does not declare does not compile — [Guards beyond
-HTTP](/fundamentals/guards-beyond-http/).
+it on a site whose units it does not declare does not compile — [On every
+edge](/guards/#on-every-edge).
 
 Authorization is one policy. You write one `AbilityFactory`, and the framework
 reads the ability it builds per request in three places: the query filter, the

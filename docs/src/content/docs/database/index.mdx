@@ -412,7 +412,7 @@ Both commit on the body's `Ok`, as an edge does.
   emit after it.
 - **A one-shot command runs outside every unit.** It injects
   `Arc<DatabaseConnection>` and reads unscoped ([running without
-  serving](/fundamentals/app-state/#running-without-serving)).
+  serving](/fundamentals/lifecycle/#running-without-serving)).
 - **One database per binary.**
 
 ## What fails if you get it wrong

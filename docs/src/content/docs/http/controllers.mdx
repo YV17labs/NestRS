@@ -161,7 +161,7 @@ error: #[get] `/{*rest}/meta`: `{*rest}` comes last — a catch-all takes the re
 
 A parameter carries no pattern because its type already is one: `Path<u64>`
 answers `400` for `/users/abc` before the handler runs, and a
-[pipe](/fundamentals/pipes/) says why in a sentence of its own. Two spellings of
+[pipe](/pipes/) says why in a sentence of its own. Two spellings of
 one address — `/{id}` on one handler and `/{key}` on another — are one route
 with two names for its parameter, refused at compile time inside a controller
 and at boot across two, naming both handlers.

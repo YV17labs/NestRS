@@ -56,9 +56,7 @@ marker and built by `ResilienceModule<I>`, which the module whose provider
 injects it imports bare (`<PREFIX>_RESILIENCE__<INSTANCE>__*`, or
 `ResilienceModule::for_root((Marker, ResilienceConfig { .. }))` to pin a base).
 Every module importing one instance shares its one policy, so one breaker counts
-the failures of every caller. ([Resilience](https://nestrs.dev/main/fundamentals/resilience/),
-[Failures and fallbacks](https://nestrs.dev/main/fundamentals/failures-and-fallbacks/),
-[Resilience events and reads](https://nestrs.dev/main/fundamentals/resilience-events/))
+the failures of every caller. ([Resilience](https://nestrs.dev/main/resilience/))
 
 - **`#[resilient]` runs the method making the call under its policy**, with no
   closure to write: `#[resilient(carrier)]` sends the call once,
@@ -159,7 +157,7 @@ the failures of every caller. ([Resilience](https://nestrs.dev/main/fundamentals
   refused sent the dependency nothing and count nowhere either, so a client's
   input reaching a header opens no breaker; an `Err` saying no class stays a
   failure, and nothing is read on a call that answers. The rule whole:
-  [what counts as a failure](https://nestrs.dev/main/fundamentals/failures-and-fallbacks/#what-counts-as-a-failure).
+  [what counts as a failure](https://nestrs.dev/main/resilience/#what-counts-as-a-failure).
 - **Classifying an answer, key by key.** A key written decides its axis alone,
   whatever the class. `retry_if = F` (`Fn(&E) -> bool`) says which `Err` is sent again, an
   `Err` it refuses ending the run, and `retry_ok_if = F` (`Fn(&T) -> bool`)
@@ -174,7 +172,7 @@ the failures of every caller. ([Resilience](https://nestrs.dev/main/fundamentals
   until an `Ok` or a counted `Err`. A timeout and a
   panic are failures no predicate reads, and a timeout is sent again by an
   `idempotent` method as its retries allow, but for [a call inside an attempt
-  of its own policy](https://nestrs.dev/main/fundamentals/failures-and-fallbacks/#a-call-inside-an-attempt-of-its-own-policy) that may still be sent again. A predicate is a function's path or a closure,
+  of its own policy](https://nestrs.dev/main/resilience/#a-call-inside-an-attempt-of-its-own-policy) that may still be sent again. A predicate is a function's path or a closure,
   reading `self` and the arguments by reference. A `retry_if`, `retry_ok_if`
   or `record_if` that panics fails its attempt as a panic in the body does, and
   so does the error's own `ToProblem` read for a class or a wait; a
@@ -202,7 +200,7 @@ the failures of every caller. ([Resilience](https://nestrs.dev/main/fundamentals
 - **An inner policy's refusal unsent is no failure of the policy around it.**
   One (`Open`, `Full`, `Limited`) of a run that sent its call nothing, carried
   by the `Err` of an enclosing decorated method, sent that method's dependency
-  nothing ([what counts as a failure](https://nestrs.dev/main/fundamentals/failures-and-fallbacks/#what-counts-as-a-failure)):
+  nothing ([what counts as a failure](https://nestrs.dev/main/resilience/#what-counts-as-a-failure)):
   with its keys left out it is
   counted in neither direction and sent once, whatever `Retry-After` it holds,
   its fallback still answering and its client still answered its `503` and its
@@ -212,14 +210,14 @@ the failures of every caller. ([Resilience](https://nestrs.dev/main/fundamentals
   nowhere too — a probe passing on the `Open` a call it made met beside it hands
   its turn on — but a nested call whose failure was sent again, then refused
   or answered by an `Err` that sent nothing, still fails its attempt
-  ([a call inside an attempt of its own policy](https://nestrs.dev/main/fundamentals/failures-and-fallbacks/#a-call-inside-an-attempt-of-its-own-policy)).
+  ([a call inside an attempt of its own policy](https://nestrs.dev/main/resilience/#a-call-inside-an-attempt-of-its-own-policy)).
   An attempt the enclosing policy's timeout cuts counts
   as a timeout in its own breaker, which so times its dependency out at its tightest
   caller's bound. A call made inside an attempt of its own policy — a decorated
   method calling another of its policy, directly or through a call under another,
   or a request a client under that policy's `ResilienceMiddleware` sends there —
   is a call that attempt makes, sharing its slot, its turn of the breaker and its
-  token and counting in it as [its section](https://nestrs.dev/main/fundamentals/failures-and-fallbacks/#a-call-inside-an-attempt-of-its-own-policy) states, so
+  token and counting in it as [its section](https://nestrs.dev/main/resilience/#a-call-inside-an-attempt-of-its-own-policy) states, so
   `CONCURRENCY` and `RATE_LIMIT` bound the calls an attempt fans out as they bound
   calls made alone and the attempt counts once. The method's error
   owns what it says (`'static`), one borrowing an argument being rustc's lifetime
@@ -230,7 +228,7 @@ the failures of every caller. ([Resilience](https://nestrs.dev/main/fundamentals
   (`ResilienceError<E>`), and answering what the method answers. The policy's
   refusals — a timeout, an open breaker, a full bulkhead, a reached rate limit —
   and the call's own error from its last attempt reach it, the latter as its
-  [class says](https://nestrs.dev/main/fundamentals/failures-and-fallbacks/#what-counts-as-a-failure);
+  [class says](https://nestrs.dev/main/resilience/#what-counts-as-a-failure);
   `fallback_if = F`
   (`Fn(&ResilienceError<E>) -> bool`) written decides
   which reach it alone. An error kept from it is the method's answer, as is an
@@ -445,7 +443,7 @@ the failures of every caller. ([Resilience](https://nestrs.dev/main/fundamentals
   after it files and of the `warn` filed when it opens the
   breaker, every URL in it told by its scheme, host and numeric port and by no byte of a
   userinfo, a path, a query or a fragment
-  ([what a line tells of a URL](https://nestrs.dev/main/fundamentals/resilience-events/#what-a-line-tells-of-a-url)),
+  ([what a line tells of a URL](https://nestrs.dev/main/resilience/#what-a-line-tells-of-a-url)),
   and a status reqwest's own
   sentence says by its code, never the reason phrase after it; under
   `ResilienceMiddleware` a status is said by its code alone, never a header or a body.
@@ -540,7 +538,7 @@ every reader of its chain. It is `Clone`, for a `#[dataloader]`. An error of the
 app's own holds it as its `#[source]` (`#[from]`): behind
 `#[error(transparent)]` no policy reads its status. A method answers it as
 `Result<String, ResilienceError<ReqwestError>>`. ([Calling another
-service](https://nestrs.dev/main/fundamentals/calling-another-service/#the-error-of-a-call))
+service](https://nestrs.dev/main/reqwest/#the-error-of-a-call))
 
 #### A tick answers an error of its own
 
@@ -723,6 +721,13 @@ chain to the store.
   resolver to its tests: operations, relations, errors, subscriptions, query
   limits and federation are each a section. Every earlier GraphQL route redirects
   to it, and `nestrs docs` follows the same redirects.
+- **The fundamentals' documentation holds an example per idea.** The kernel's
+  concepts are ten pages, from [Fundamentals](https://nestrs.dev/main/fundamentals/)
+  on, and four capabilities are one page each, named for their feature:
+  [Guards](https://nestrs.dev/main/guards/), [Pipes](https://nestrs.dev/main/pipes/),
+  [Calling another service](https://nestrs.dev/main/reqwest/) and
+  [Resilience](https://nestrs.dev/main/resilience/). Every earlier fundamentals
+  route redirects, and `nestrs docs` follows the same redirects.
 - **An upload takes a `Put`.** `Storage::put_bytes(key, bytes, &put)`,
   `put_stream(key, &put, stream)` and `presign_put(key, &put, expires)` take
   one `Put`, where the first two took a content type and the third a

@@ -147,7 +147,10 @@ Such a host declares no operation for a layer to run on, so
 nothing. Its endpoint is guarded where every MCP request is — the app's
 global guards, or [`EndpointGuards<McpView, G>`](/security/authorization/endpoint-guards/)
 from a module, as `AuthzMcpModule` declares them — and every row it reads
-still comes through the ambient ability, a visitor's reading nothing. It writes no
+still comes through the ambient ability, a visitor's reading nothing. Those
+guards run `check_http` at the request, and [no `check`
+runs](/guards/#binding-to-the-whole-app) on what the host serves, the pool's
+included. It writes no
 posture; a wire row it answers is judged for the caller where it builds it, as
 everywhere. Give it a path of its own, or share
 one with the hosts that declare their operations: the endpoint offers a

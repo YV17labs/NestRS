@@ -15,7 +15,7 @@ dependency. Telemetry itself needs no import — `main`'s `OpenTelemetry::init()
 installs the meter the module hands out — so an app recording no metric of its
 own imports the module nowhere. The module installs `Metrics` in its own
 `register`, as `EventsModule` installs `EventBus`, so the access graph gates
-neither way ([What is global](/fundamentals/module-boot/#what-is-global)): an app
+neither way ([What is global](/fundamentals/modules/#what-is-global)): an app
 in which nothing imports it fails the boot naming `OpenTelemetryModule`, and a
 provider whose module skips the import reaches `Metrics` only when a module
 importing it registered first — registered before, it fails the boot. The
@@ -129,7 +129,7 @@ Redis connection is one multiplexed socket, not a pool, and reports none.
 
 ## Resilience policies
 
-A [resilience policy](/fundamentals/resilience/) counts what it does on four
+A [resilience policy](/resilience/) counts what it does on four
 counters, each by `nestrs.resilience.instance` — the policy's instance, which
 the default instance's series carry none of:
 
@@ -143,7 +143,7 @@ the default instance's series carry none of:
 A transition to `open` marked `nestrs.resilience.breaker.manual` is an
 operator's switch. Unmarked, it is failures opening the breaker, a probe
 failing, or a probe its caller dropped once sent, unanswered and before that drop
-counts [as a timeout](/fundamentals/circuit-breaker/#how-it-opens-and-closes), no
+counts [as a timeout](/resilience/#how-it-opens-and-closes), no
 probe of its series having succeeded; the next call then probes. `refusals` counts the runs the policy ended on its own refusal,
 whether its caller is answered `503` or the method's fallback answers in its
 place, which `fallbacks` then counts too. A run's last attempt given up at its

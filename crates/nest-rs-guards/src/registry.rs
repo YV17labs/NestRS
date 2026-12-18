@@ -26,16 +26,33 @@ pub fn guard<G: Guard + 'static>() -> GuardSpec {
     })
 }
 
-/// The guards every unit of every edge runs first, in the order listed —
-/// authentication before authorization — declared once, in the providers of
-/// the module the app boots, so the binary and its test suites run the same
-/// pool. A module the app imports listing it fails the boot, as does a second
-/// declaration or a pool out of phase order. Each entry is a provider,
-/// registered here unless the app already registers it, so what it injects is
-/// held to the root's imports.
+/// The app's guard pool: the guards a guard stage runs at its broadest scope,
+/// in the order listed — authentication before authorization — declared once,
+/// in the providers of the module the app boots, so the binary and its test
+/// suites run the same pool. A module the app imports listing it fails the
+/// boot, as does a second declaration or a pool out of phase order. Each entry
+/// is a provider, registered here unless the app already registers it, so what
+/// it injects is held to the root's imports.
 ///
-/// The pool takes no capability bound: it runs whichever entry a site calls,
-/// `check_http` at a route or a request stage and `check` at an in-band unit.
+/// The pool takes no capability bound: it runs whichever entry a site calls.
+/// That is `check_http` at every route and at the request of every self-mount
+/// not declared public — a gateway's upgrade, `/graphql`, a gated `/mcp` — and
+/// `check` at every root field a GraphQL `#[query]`, `#[mutation]` or
+/// `#[subscription]` declares, at the federation's `_service` and `_entities`,
+/// at every WebSocket message a `#[subscribe_message]` handler reads and at
+/// every MCP operation `#[tools]` declares, whatever ran at the request
+/// carrying it. It runs nowhere else: the request of a self-mount declared
+/// public, static files and what the router answers itself run no guard; what
+/// an in-band edge answers itself runs no `check` — GraphQL's `__schema`,
+/// `__type` and `__typename`, a WebSocket frame no handler reads, an MCP
+/// request no code of the app answers, `initialize` for one — and neither
+/// does the app's code that has no guard stage of its own — a gateway's
+/// `#[on_connect]` and `#[on_disconnect]` hooks, whatever an MCP host writing
+/// rmcp's `ServerHandler` by hand serves, its tools included — so no guard
+/// decides at either but the ones the request carrying it ran; a
+/// `#[field_resolver]` runs its resolver's guards and its own under the root
+/// field that ran the pool; and a job, a tick and a listener call have no
+/// caller.
 ///
 /// ```
 /// # use nest_rs_core::{App, Layer, UnitContext, async_trait, injectable, module};

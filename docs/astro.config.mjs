@@ -316,6 +316,8 @@ export default defineConfig({
           label: 'Fundamentals',
           items: [
             { autogenerate: { directory: 'fundamentals' } },
+            { autogenerate: { directory: 'guards' } },
+            { autogenerate: { directory: 'pipes' } },
             { label: 'Architecture and naming', slug: 'architecture' },
             { autogenerate: { directory: 'configuration' } },
             { autogenerate: { directory: 'testing' } },
@@ -369,6 +371,8 @@ export default defineConfig({
             { autogenerate: { directory: 'server-timing' } },
             { autogenerate: { directory: 'health' } },
             { autogenerate: { directory: 'rate-limiting' } },
+            { autogenerate: { directory: 'reqwest' } },
+            { autogenerate: { directory: 'resilience' } },
           ],
         },
         {

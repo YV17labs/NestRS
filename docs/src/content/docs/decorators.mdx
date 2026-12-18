@@ -24,9 +24,9 @@ own reads its keys and words its refusals as these do, on the kit
 |---|---|---|---|
 | `#[module]` | struct | Composes a binary: lists `providers` it owns and `imports` it depends on | [Modules](/fundamentals/modules/) |
 | `#[nest_rs::main]` | `main` function | Installs the panic hook, publishes the `.env` cascade and captures the binary's name, version and description (`AppIdentity`, which OpenAPI's `info`, MCP's `serverInfo` and OpenTelemetry's `service.name` default to) before `main`, builds the runtime, and ends the process within the shutdown budget; written in full, never a bare `#[main]`, which `use tokio::main;` would make tokio's | [Shutdown](/fundamentals/shutdown/) |
-| `#[injectable]` | struct | Marks a provider built from the container, with optional `scope = request \| transient` | [Providers](/fundamentals/providers/), [Provider scopes](/fundamentals/provider-scopes/) |
+| `#[injectable]` | struct | Marks a provider built from the container, with optional `scope = request \| transient` | [Providers](/fundamentals/providers/), [Scopes](/fundamentals/providers/#scopes) |
 | `#[inject]` | field | Resolves the field from the container by its type, at construction; takes no argument | [Providers](/fundamentals/providers/) |
-| `#[instance]` | unit struct | Declares a marker naming one instance of a resource the app opens more than once; its name is the ident in snake case | [Instances](/fundamentals/instances/) |
+| `#[instance]` | unit struct | Declares a marker naming one instance of a resource the app opens more than once; its name is the ident in snake case | [Instances](/fundamentals/providers/#instances) |
 | `#[hooks]` | impl block | Orchestrates lifecycle methods on a provider | [Lifecycle](/fundamentals/lifecycle/) |
 | `#[on_module_init]` | method | Runs once after wiring, before serving | [Lifecycle](/fundamentals/lifecycle/) |
 | `#[on_application_bootstrap]` | method | Runs once after every module init, before serving | [Lifecycle](/fundamentals/lifecycle/) |
@@ -45,7 +45,7 @@ own reads its keys and words its refusals as these do, on the kit
 | `#[http_code]` | method | Overrides the default response status code | [Responses](/http/responses/) |
 | `#[response_header]` | method | Sets a response header, `set-cookie` appended (repeatable) | [Responses](/http/responses/) |
 | `#[redirect]` | method | Issues a redirect and discards the handler payload | [Responses](/http/responses/) |
-| `#[no_pipes]` | method | Runs no global pipe over the route's body, the app's pool included | [Global pipes](/fundamentals/global-pipes/) |
+| `#[no_pipes]` | method | Runs no global pipe over the route's body, the app's pool included | [Opting a route out](/pipes/#opting-a-route-out) |
 | `#[version]` | method | Narrows a route to one of the controller's declared versions | [Versioning](/http/versioning/) |
 
 ## Layers and posture
@@ -55,15 +55,15 @@ host or a worker's impl block, and a method one of its handlers.
 
 | Decorator | Goes on | Summary | Read more |
 |---|---|---|---|
-| `#[use_guards]` | host or method | Binds container-resolved guards, first listed outermost | [Guards](/fundamentals/guards/) |
-| `#[force_guards]` | method | Binds a guard and re-runs it though a broader scope already ran it — the opt-out from dedup | [Guards](/fundamentals/guard-scopes/#re-running-one-on-purpose-force_guards) |
-| `#[use_pipes]` | host or method | Binds global pipes to an HTTP or WebSocket site, beside the app's pool | [Global pipes](/fundamentals/global-pipes/) |
+| `#[use_guards]` | host or method | Binds container-resolved guards, first listed outermost | [Guards](/guards/) |
+| `#[force_guards]` | method | Binds a guard and re-runs it though a broader scope already ran it — the opt-out from dedup | [Guards](/guards/#re-running-a-guard-on-purpose) |
+| `#[use_pipes]` | host or method | Binds global pipes to an HTTP or WebSocket site, beside the app's pool | [Binding to one controller or route](/pipes/#binding-to-one-controller-or-route) |
 | `#[use_interceptors]` | host or method | Binds interceptors at the handler stage, after the guards | [Interceptors](/fundamentals/interceptors/) |
 | `#[use_exception_filters]` | host or method | Binds exception filters — a typed catch, or every error with `dyn Error + Send + Sync`; the method's tried first | [Error handling](/fundamentals/exception-filters/#exception-filters) |
-| `#[interceptor(stage = unit)]` | struct | Makes a struct an interceptor its module's import brings around the guards of every unit; at the handler stage, an app-wide one is the root's `GlobalInterceptors<(…)>` | [Interceptors](/fundamentals/interceptors/#the-unit-stage-interceptorstage--unit) |
-| `#[derive(Layer)]` | struct | Implements `Layer` for a guard, an interceptor, an exception filter or a global pipe, so the type writes only its family's trait | [Guards](/fundamentals/guards/) |
+| `#[interceptor(stage = unit)]` | struct | Makes a struct an interceptor its module's import brings around the guards of every unit; at the handler stage, an app-wide one is the root's `GlobalInterceptors<(…)>` | [Interceptors](/fundamentals/interceptors/#running-at-the-unit-stage) |
+| `#[derive(Layer)]` | struct | Implements `Layer` for a guard, an interceptor, an exception filter or a global pipe, so the type writes only its family's trait | [Guards](/guards/) |
 | `#[layer]` | struct, beside `#[derive(Layer)]` | `priority = …` orders the layer within one site of its stage, lower first | [Interceptors](/fundamentals/interceptors/) |
-| `#[meta]` | host or method | Declares typed metadata, the method's over its host's (repeatable); read back by a layer through `cx.reflector()` | [Execution context](/fundamentals/execution-context/#read-what-the-site-declared) |
+| `#[meta]` | host or method | Declares typed metadata, the method's over its host's (repeatable); read back by a layer through `cx.reflector()` | [Execution context](/fundamentals/execution-context/#reading-what-the-site-declared) |
 | `#[public]` | method | Access posture: the unit admits a caller with no credential — guards relax; bare it reads nothing a grant guards, and `#[public(Action, Subject)]` gates and reads on that caller's ability, as `#[authorize]` does; refused at boot where the request's guards would turn one away | [Public reads](/security/authorization/public-reads/) |
 | `#[authorize]` | method | Access posture: gates the unit by ability (`Action`, `Subject`) and, on an entity, opens its reads under the caller's ability, each wire row judged for that caller; `bind = Service` also loads the row an id names into an `Authorized<Action, E>` parameter, on a route, a GraphQL operation or an MCP `#[resource]` | [Authorization](/security/authorization/), [Route model binding](/security/authorization/by-id-binding/) |
 | `#[subject]` | unit struct | Declares a capability no table holds as an authorization subject: a rule grants it whole, a posture naming it gates on every edge and opens the unit's reads to the caller's ability | [Policies](/security/authorization/policies/#subjects-no-table-holds) |
@@ -183,7 +183,7 @@ payload, a WS message and a tool's arguments all take them, from one path:
 
 | Decorator | Goes on | Summary | Read more |
 |---|---|---|---|
-| `#[resilient]` | method | Runs an `async fn`'s body under the policy a field holds: once, or `idempotent` again after a timeout or an `Err` that `retry_if` takes, or with no `retry_if` one whose class is the dependency failing or that says none. Keys: `timeout`, and beside `idempotent` `retries`, `retry_if` and `retry_ok_if`, in place of the policy's or to say which answer is sent again; `record_if` for which `Err` is a failure in the breaker, in place of its class; `fallback` and `fallback_if` for the method answering in place of the error a run ends on; `cancel` for the attempt's `CancellationToken` in the body | [Resilience](/fundamentals/resilience/), [Failures and fallbacks](/fundamentals/failures-and-fallbacks/) |
+| `#[resilient]` | method | Runs an `async fn`'s body under the policy a field holds: once, or `idempotent` again after a timeout or an `Err` that `retry_if` takes, or with no `retry_if` one whose class is the dependency failing or that says none. Keys: `timeout`, and beside `idempotent` `retries`, `retry_if` and `retry_ok_if`, in place of the policy's or to say which answer is sent again; `record_if` for which `Err` is a failure in the breaker, in place of its class; `fallback` and `fallback_if` for the method answering in place of the error a run ends on; `cancel` for the attempt's `CancellationToken` in the body | [Resilience](/resilience/), [What counts as a failure](/resilience/#what-counts-as-a-failure) |
 
 ## Config
 

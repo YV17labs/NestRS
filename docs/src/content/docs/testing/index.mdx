@@ -371,6 +371,11 @@ configures a transport and serves it: once it returns, what the transport
 listens on accepts. `attached_transports()` names what the composition attaches
 and starts none of it.
 
+A spawned transport whose `serve` fails or panics stops serving without failing
+the test: the harness logs `a transport the harness spawned failed` or
+`panicked` at `error`, with its cause, and the handle's `shutdown()` returns
+that error. A test that drops the handle reads it in the log alone.
+
 `build_headless()` runs no init hook. Where a hook prepares what a job reads,
 call `init()` before spawning, as the binary runs its hooks before any transport
 listens:
@@ -447,12 +452,18 @@ A harness app that is dropped runs no shutdown hook and closes nothing. `close()
 on `TestApp`, `HeadlessApp` and `WsApp` tears down as
 [`App::close`](/fundamentals/app-state/) does. A `HeadlessApp` first stops the
 transports it spawned, within the longest of their stop bounds and a short
-settle.
+settle. One still serving then is named at `error`, `transport did not stop
+within its declared bound: abandoned`, and aborted, and `close()` returns as if
+it had stopped. A `HeadlessApp`'s `init()` that fails does the same before it
+tears the app down.
 
 What closes is what the app's modules opened. A double or a seed the test handed
 the app, the connection `ephemeral_database` seeds included, is the test's: its
 module's close never runs on it, so a test proving a close boots the real
 provider.
+
+A boot that fails inside `build()` or `build_ws()`, at a transport's
+configuration or an init hook, is torn down before the error returns.
 
 The shutdown hooks run only where the init hooks ran. `build()` and `build_ws()`
 run those; a `HeadlessApp` runs them

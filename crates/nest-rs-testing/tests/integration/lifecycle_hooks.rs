@@ -1076,3 +1076,36 @@ async fn a_harness_whose_init_fails_tears_every_host_down_before_it_returns() {
         ],
     );
 }
+
+mod the_socket_harness_init_fails {
+    use std::sync::Mutex;
+
+    failed_boot_hosts!(SOCKET_HARNESS_FAILED_INIT, "Repo::init");
+}
+
+#[tokio::test]
+async fn a_socket_harness_whose_init_fails_tears_every_host_down_before_it_returns() {
+    let Err(error) = TestApp::builder()
+        .module::<the_socket_harness_init_fails::BootModule>()
+        .build_ws()
+        .await
+    else {
+        panic!("the init hook fails the socket harness's boot");
+    };
+
+    assert!(
+        format!("{error:#}").contains("Repo::init refused"),
+        "{error:#}"
+    );
+    assert_eq!(
+        the_socket_harness_init_fails::log(),
+        [
+            "Db::init",
+            "Repo::init",
+            "Api::destroy",
+            "Svc::destroy",
+            "Repo::destroy",
+            "Db::destroy",
+        ],
+    );
+}

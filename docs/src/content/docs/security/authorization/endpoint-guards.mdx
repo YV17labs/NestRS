@@ -254,9 +254,10 @@ never attaches, so it fails the boot, and the refusal names what lifts it:
 
 What the endpoint runs is `check_http` — it holds a request, not an operation.
 A pooled guard's `check` runs in the **per-operation chain**, which folds the
-pool too, so a global guard's `check` gates each operation `#[tools]` declares
-even when the endpoint's guards already authenticated the caller who sent it,
-and [nothing else the request carries](/guards/#binding-to-the-whole-app).
+pool too, so a global guard's `check` gates each operation `#[tools]` declares,
+and [nothing else the request carries](/guards/#binding-to-the-whole-app). It
+does so even when the endpoint's guards already authenticated the caller who sent
+the request.
 
 ## Public handlers — one line per unit
 

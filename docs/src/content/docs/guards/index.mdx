@@ -341,9 +341,11 @@ Your code that has no guard stage of its own runs none either: a gateway's
 [`#[on_connect]` and `#[on_disconnect]` hooks](/websockets/messages/#interceptors-filters-and-pipes),
 and whatever an MCP host [writing rmcp's handler by
 hand](/mcp/resources-and-prompts/#what-stays-hand-written) serves, its tools
-included. No guard decides at either but the ones the request carrying it ran.
-A pooled guard that admits in `check_http` to decide in `check` decides nothing
-there.
+included.
+
+At what an edge answers itself and at that code alike, only the guards the
+request carrying it ran decide. A pooled guard that admits in `check_http` to
+decide in `check` decides nothing there.
 
 ### Declaring on the provider
 
@@ -713,8 +715,8 @@ impl GuardFor<HttpView> for RequireApiKey {}
 
 [The pool](#binding-to-the-whole-app) calls both entries, each at its own stages.
 A pooled guard writing only `check` decides wherever either is called, and
-`RequireApiKey` where `check_http` is: at a request [no guard stage
-meets](#limits), a public `/mcp`'s for one, nothing reads the key.
+`RequireApiKey` where `check_http` is: nothing reads the key at a request [no
+guard stage meets](#limits), such as one to a public `/mcp`.
 One deciding on a principal decides in
 `check_http` too, and admits there by posture alone, as `ApiKeyGuard` does above: a
 route never runs `check`, and `Posture::InBand` leaves the decision to each operation.

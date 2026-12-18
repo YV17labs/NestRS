@@ -41,7 +41,7 @@ pub fn guard<G: Guard + 'static>() -> GuardSpec {
 /// `#[subscription]` declares, at the federation's `_service` and `_entities`,
 /// at every WebSocket message a `#[subscribe_message]` handler reads and at
 /// every MCP operation `#[tools]` declares, whatever ran at the request
-/// carrying it. It runs nowhere else: the request of a surface declared
+/// carrying it. It runs nowhere else: the request of a self-mount declared
 /// public, static files and what the router answers itself run no guard; what
 /// an in-band edge answers itself runs no `check` — GraphQL's `__schema`,
 /// `__type` and `__typename`, a WebSocket frame no handler reads, an MCP

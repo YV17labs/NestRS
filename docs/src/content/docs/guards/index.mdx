@@ -322,10 +322,19 @@ route, a gateway's upgrade, `/graphql` and a gated `/mcp`. That takes in
 `/health/*`, so a pooled guard turning anonymous callers away answers an
 orchestrator's probes too, unless it [reads the posture](#reading-the-routes-posture).
 
-It runs `check` at each GraphQL root field, each WebSocket message and each MCP
+It runs `check` at each root field a GraphQL `#[query]`, `#[mutation]` or
+`#[subscription]` declares, at the federation's `_service` and `_entities`, at
+each WebSocket message a `#[subscribe_message]` handler reads and at each MCP
 operation `#[tools]` declares, whatever ran at the request carrying it: [the two
 entries](#on-every-edge). [Limits](#limits) names the requests that meet no guard
 stage.
+
+What an edge answers itself runs no `check`: GraphQL's `__schema`, `__type` and
+`__typename`, a WebSocket frame no handler reads, an MCP request naming no
+operation `#[tools]` declares, `initialize` for one. No guard decides there but
+the ones the request carrying it ran, and [the `introspection`
+setting](/graphql/#opening-the-playground-and-introspection) is what closes
+`__schema` and `__type`.
 
 ### Declaring on the provider
 

@@ -216,9 +216,12 @@ global interceptor never runs before the access decision.
 
 ### Around a GraphQL field
 
-Each root field of an operation is a unit of its own, `graphql.field`: a `#[query]`, a
+A root field of an operation is a unit of its own, `graphql.field`: a `#[query]`, a
 `#[mutation]`, an `#[entity]`, or the federation's `_service` and `_entities`.
-`GraphqlView` says which:
+The introspection fields, `__schema`, `__type` and `__typename`, are the
+exception: async-graphql answers them itself, so a field's layers never run
+there, [no guard](/guards/#binding-to-the-whole-app), interceptor or exception
+filter. `GraphqlView` says which:
 
 ```rust title="apps/api/src/interceptor.rs"
 use nest_rs::core::{Interceptor, Layer, Next, Outcome, UnitContext, async_trait, injectable};

@@ -37,8 +37,10 @@ has one home: `/testing/` when the tests of several capabilities use it, the pag
 capability it serves otherwise (`queue_kit!` on `/queue/writing-a-driver/`), and docs.rs alone
 until a page shows a test using it. `/testing/`, the harness's own page, closes its own
 sections on `Testing a capability` instead, the index of every page's `Testing`: a page gaining
-the section gains its row there. Structural blocks use only the controlled names; the page's own
-headings are free, within two shapes:
+the section gains its row there, in the same commit, the row's link naming `#testing`, and a row
+leads page-level while its page holds none. No build checks the table against the pages: each
+template's `Testing` says it, and review holds it. Structural blocks use only the controlled
+names; the page's own headings are free, within two shapes:
 
 - **An H2 names a family of tasks** — `Pushing jobs`, `Retries and failure`.
 - **An H3 names one task**, verb first in `-ing` — `Holding a job back` — or a noun only where the

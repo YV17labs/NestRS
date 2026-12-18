@@ -1,8 +1,9 @@
 //! Covers `src/module.rs`: the pool declares its budget, so the boot holds it
 //! under the net of a guard whose strategy injects the pool; what Postgres
 //! refuses on every attempt refuses the boot at once; libpq's `PGSSLROOTCERT`
-//! is the root its TLS verifies to; and the pool closes once every unit
-//! settled, whatever a connection still checked out waits on.
+//! is the root its TLS verifies to; the pool closes once every unit settled,
+//! whatever a connection still checked out waits on; and a pool the test
+//! harness seeded is left open, never the module's to close.
 
 use std::sync::Arc;
 use std::time::Duration;
@@ -12,7 +13,7 @@ use nest_rs_authn::{AUTHENTICATE_TIMEOUT, AuthError, AuthnGuard, Strategy};
 use nest_rs_core::{App, BudgetPastNetError, hooks, injectable, module};
 use nest_rs_http::Request;
 use nest_rs_seaorm::{SeaOrmConfig, SeaOrmModule};
-use nest_rs_testing::EphemeralDatabase;
+use nest_rs_testing::{EphemeralDatabase, HeadlessApp};
 use sea_orm::{ConnectionTrait, DatabaseConnection};
 
 use crate::harness::NoMigrations;
@@ -433,6 +434,29 @@ async fn closing_the_app_closes_every_connection_its_pool_opened() {
         sessions_cut(&database).await,
         0,
         "a connection was dropped rather than told goodbye",
+    );
+}
+
+/// The connection `ephemeral_database` seeds is the harness's: the module's
+/// close is skipped on it, and the harness drops its database instead.
+#[tokio::test]
+async fn closing_an_app_on_a_throwaway_database_leaves_the_pool_it_was_handed_open() {
+    let app = HeadlessApp::builder()
+        .module::<PoolModule>()
+        .ephemeral_database::<NoMigrations>()
+        .build_headless()
+        .await
+        .expect("boots on a throwaway database");
+    let db = app
+        .container()
+        .get::<DatabaseConnection>()
+        .expect("the seeded pool");
+
+    app.close().await;
+
+    assert!(
+        !db.get_postgres_connection_pool().is_closed(),
+        "the module closed a pool the harness had seeded",
     );
 }
 

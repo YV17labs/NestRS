@@ -1677,20 +1677,11 @@ pub(crate) async fn graphql(
 
 ### Driving a subscription over a real socket
 
-`build_ws` serves on a real port:
+`serve()` boots the app on a real port with
+[`build_ws`](/testing/#serving-the-app-on-a-real-port):
 
 ```rust title="apps/api/tests/e2e/subscription.rs (from the demo, abridged)"
 // …
-async fn serve() -> WsApp {
-    TestApp::builder()
-        .module::<ApiModule>()
-        .ephemeral_database::<migrations::Migrator>()
-        .ephemeral_signing_key()
-        .build_ws()
-        .await
-        .expect("ApiModule serves on a real port against a throwaway database")
-}
-
 #[tokio::test]
 async fn an_anonymous_subscriber_is_refused_at_subscribe() {
     let app = serve().await;

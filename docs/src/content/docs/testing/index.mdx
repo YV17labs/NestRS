@@ -396,7 +396,7 @@ shared one it takes another test's
 A WebSocket upgrade needs a connection to switch, and an in-process request has
 none. `build_ws()` serves the app on a real port instead:
 
-```rust title="apps/api/tests/e2e/subscription.rs (from the demo, abridged)"
+```rust title="apps/api/tests/e2e/subscription.rs (from the demo)"
 async fn serve() -> WsApp {
     TestApp::builder()
         .module::<ApiModule>()
@@ -406,28 +406,12 @@ async fn serve() -> WsApp {
         .await
         .expect("ApiModule serves on a real port against a throwaway database")
 }
-
-#[tokio::test]
-async fn an_anonymous_subscriber_is_refused_at_subscribe() {
-    let app = serve().await;
-
-    let mut socket = subscribe(&app, None, "anonymous").await;
-
-    let refused = next_item(&mut socket, Duration::from_secs(5))
-        .await
-        .expect("the refusal is delivered");
-    assert_eq!(
-        refused["errors"][0]["extensions"]["code"], "UNAUTHENTICATED",
-        "{refused}",
-    );
-
-    app.close().await;
-}
 ```
 
 The app's own HTTP transport listens on a free local address. `WsApp::url`
 addresses a path on it and `WsApp::bearer` signs for it. `build_ws` rides the
-`ws` feature.
+`ws` feature. A test of a subscription refused at the upgrade runs on it
+([driving a subscription over a real socket](/graphql/#driving-a-subscription-over-a-real-socket)).
 
 ### Proving a teardown
 
@@ -455,8 +439,9 @@ run those; a `HeadlessApp` runs them
 
 `close()` closes the resources the app's modules opened. A module's close never
 runs on what the test handed the app: a double, a seed, or the connection
-[`ephemeral_database`](#booting-on-a-throwaway-database) seeds. To prove a
-close, boot the provider its module opens.
+[`ephemeral_database`](#booting-on-a-throwaway-database) seeds
+([the close a module attaches](/extending/package/#a-resource-it-opens)). To prove
+a close, boot the provider its module opens.
 
 ## Driving the app
 
@@ -647,13 +632,13 @@ anonymous caller.
 
 `system_unit` runs it as a job or a tick, which no ability scopes:
 
-```rust title="crates/features/tests/e2e/notifications/service.rs (from the demo, abridged)"
+```rust title="crates/features/tests/e2e/notifications/service.rs (from the demo)"
 #[tokio::test]
 async fn the_purge_deletes_what_is_past_retention_and_keeps_the_rest() {
     let app = data_app().await;
     let conn = connection(app.container());
     let expired = seed_notification(conn.as_ref(), TimeDelta::days(31)).await;
-    // …
+    let kept = seed_notification(conn.as_ref(), TimeDelta::days(29)).await;
 
     let purged = app
         .system_unit(|| NotificationsService.purge_expired())
@@ -662,7 +647,7 @@ async fn the_purge_deletes_what_is_past_retention_and_keeps_the_rest() {
 
     assert_eq!(purged, 1);
     assert!(!exists(conn.as_ref(), expired).await);
-    // …
+    assert!(exists(conn.as_ref(), kept).await);
 }
 ```
 
@@ -925,38 +910,9 @@ identity and survives a reworded sentence. The body is
 
 ### Rolling back a failed write
 
-Make a write fail, then read what the database kept:
-
-```rust title="apps/api/tests/e2e/users.rs (from the demo)"
-#[tokio::test]
-async fn a_failed_mutation_persists_nothing() {
-    let app = boot().await;
-    let bootstrap = sign(&app, ORG_ID, Role::Admin);
-    let org = create_org(&app, &bootstrap, "Hooli").await;
-    let admin = sign(&app, org, Role::Admin);
-
-    app.http()
-        .post("/users")
-        .header(header::AUTHORIZATION, &admin)
-        .body_json(&json!({ "name": "Ada", "email": "dup@hooli.test" }))
-        .send()
-        .await
-        .assert_status(StatusCode::CREATED);
-
-    app.http()
-        .post("/users")
-        .header(header::AUTHORIZATION, &admin)
-        .body_json(&json!({ "name": "Grace", "email": "dup@hooli.test" }))
-        .send()
-        .await
-        .assert_status(StatusCode::CONFLICT);
-
-    assert_eq!(user_names(&app, &admin).await, vec!["Ada".to_string()]);
-}
-```
-
-The request's unit of work rolls back on an error status, `4xx` or `5xx`, so the
-refused create leaves one row.
+The request's unit of work rolls back on an error status, `4xx` or `5xx`. Make a
+write fail, then read what the database kept: the test refusing a duplicate email
+with `409` is on [proving a rollback](/database/#proving-a-rollback).
 
 ## Testing a policy
 

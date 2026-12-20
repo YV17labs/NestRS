@@ -513,8 +513,8 @@ const PUSHED: &str = "row";
 /// A room no socket joined: a typed push refuses before it looks for one.
 const ROOM: &str = "lobby";
 
-/// Pushes member 1's row, built under its caller's ability, to other connections:
-/// typed, and as a value the body serialized by hand.
+/// Pushes member 1's row, built under its caller's ability: to other connections,
+/// typed and as a value the body serialized by hand, and to its caller's own socket.
 #[gateway(path = "/ws/pushes")]
 struct PushesGateway {
     #[inject]
@@ -542,6 +542,14 @@ impl PushesGateway {
         let built = serde_json::to_value(Member::from(&member::row(1, 1)))
             .expect("a row serializes for the caller it was judged for");
         client.registry().broadcast_value(PUSHED, built)
+    }
+
+    #[subscribe_message("own")]
+    #[authorize(Read, member::Entity)]
+    async fn own(&self, client: &WsClient) -> bool {
+        client
+            .emit(PUSHED, &Member::from(&member::row(1, 1)))
+            .expect("a row serializes for the caller it was judged for")
     }
 }
 
@@ -635,6 +643,126 @@ async fn a_row_serialized_by_hand_is_pushed_as_built() {
         )
         .is_empty(),
         "no refusal reads a value"
+    );
+}
+
+/// A row a job built holds every exposed column for no caller, and a push takes it: a
+/// peer reads the email its own grant withholds, and nothing is filed
+/// (`.claude/decisions/mask-provenance.md`, 2026-11-08).
+#[tokio::test]
+async fn a_jobs_row_is_pushed_whole_to_every_recipient() {
+    let ws = TestApp::builder()
+        .module::<PushesWsModule>()
+        .build_ws()
+        .await
+        .expect("the gateway boots");
+    let server = ws
+        .container()
+        .get::<nest_rs_ws::WsServer>()
+        .expect("WsModule provides the registry");
+    let logs = nest_rs_testing::LogCapture::install();
+    let mut peer = ws
+        .socket("/ws/pushes")
+        .header(crate::ws::ROLE, "peer")
+        .connect()
+        .await;
+    nest_rs_testing::wait_until(std::time::Duration::from_secs(5), || {
+        server.connection_count() == 1
+    })
+    .await;
+    let reached = nest_rs_database::__private::with_job_executor(Arc::new(NoDatabase), async {
+        server.broadcast(PUSHED, &Member::from(&member::row(1, 1)))
+    })
+    .await
+    .expect("a job's row is pushed");
+    let pushed = peer.next_envelope().await;
+    drop(peer);
+    ws.shutdown().await.expect("the transport stops cleanly");
+    assert_eq!(reached, 1, "the peer's socket");
+    assert_eq!(pushed["event"], PUSHED, "{pushed}");
+    assert_eq!(
+        pushed["data"]["email"],
+        member::row(1, 1).email.as_str(),
+        "built by a job, read by a peer whose grant withholds it: {pushed}"
+    );
+    for message in [
+        "a wire row answered a caller it was not judged for",
+        "a reply's row is withheld from its caller",
+    ] {
+        assert!(
+            logs.find(nest_rs_authz::TARGET, message).is_empty(),
+            "{message}"
+        );
+    }
+}
+
+/// A row built where no ability is installed, outside a job, was judged by nothing:
+/// a push refuses it and files its line with the event.
+#[tokio::test]
+async fn a_row_nothing_judged_refuses_a_push_naming_its_event() {
+    let ws = TestApp::builder()
+        .module::<PushesWsModule>()
+        .build_ws()
+        .await
+        .expect("the gateway boots");
+    let server = ws
+        .container()
+        .get::<nest_rs_ws::WsServer>()
+        .expect("WsModule provides the registry");
+    let logs = nest_rs_testing::LogCapture::install();
+    let row = Member::from(&member::row(1, 1));
+    let refused = server.broadcast(PUSHED, &row).is_err();
+    ws.shutdown().await.expect("the transport stops cleanly");
+    assert!(refused, "a row nothing judged answers no one");
+    let filed = logs.find(
+        nest_rs_authz::TARGET,
+        "a wire row answered a caller it was not judged for",
+    );
+    assert_eq!(filed.len(), 1, "{filed:#?}");
+    for (field, named) in [
+        ("entity", "members"),
+        ("reason", "judged_by_nothing"),
+        ("event", PUSHED),
+    ] {
+        assert_eq!(filed[0].field(field).as_deref(), Some(named), "{field}");
+    }
+}
+
+/// `client.emit` writes to the caller's own socket, so the row judged for that caller
+/// answers there as a reply does: the email the peer's grant withholds is `null`.
+#[tokio::test]
+async fn client_emit_sends_its_caller_the_row_judged_for_it() {
+    let ws = TestApp::builder()
+        .module::<PushesWsModule>()
+        .build_ws()
+        .await
+        .expect("the gateway boots");
+    let logs = nest_rs_testing::LogCapture::install();
+    let mut peer = ws
+        .socket("/ws/pushes")
+        .header(crate::ws::ROLE, "peer")
+        .connect()
+        .await;
+    peer.send("own", serde_json::Value::Null).await;
+    let pushed = peer.next_envelope().await;
+    drop(peer);
+    ws.shutdown().await.expect("the transport stops cleanly");
+    assert_eq!(
+        pushed["event"], PUSHED,
+        "the push precedes the reply: {pushed}"
+    );
+    assert_eq!(pushed["data"]["name"], "member 1", "{pushed}");
+    assert!(
+        pushed["data"]["email"].is_null(),
+        "withheld from the peer: {pushed}"
+    );
+    assert!(
+        logs.find(
+            nest_rs_authz::TARGET,
+            "a wire row answered a caller it was not judged for",
+        )
+        .is_empty(),
+        "the caller's own row answers it"
     );
 }
 

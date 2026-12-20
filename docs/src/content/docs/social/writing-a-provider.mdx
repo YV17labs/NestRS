@@ -245,8 +245,9 @@ as [Social login's suite](/social/#testing) does.
 - **A redirect left unchecked.** The shared client refuses it under
   `<PREFIX>_OAUTH__CLIENT__*`, names the deployment never set; refuse it under your
   own variable with `refuse_plaintext_redirect`.
-- **No module import.** The registry entry is never linked, and the provider's key
-  answers `404`.
+- **No module import.** The registry skips the linked entry with a `debug` line on
+  `nest_rs::social`, `linked social provider's module is not imported; skipped`, and
+  the provider's key answers `404`.
 
 ## Going further
 

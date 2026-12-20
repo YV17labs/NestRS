@@ -10,11 +10,8 @@ import { Aside } from '@astrojs/starlight/components';
 If you sell one deployment to many tenants, one leaked row is a breach.
 This page states what the framework isolates for you, names the exact
 places that bypass it, and gives you a checklist to audit before you
-trust it. The guarantees are strong; the escape hatches are real and
-deliberate — you should know both.
-
-Isolation starts where every request enters: bind the two guards on the
-controller, and the caller's org scope flows through every layer below.
+trust it. Isolation starts where every request enters, with the two guards
+bound on the controller:
 
 ```rust title="crates/features/src/users/http/controller.rs (from the demo)"
 #[controller(path = "/users")]
@@ -24,6 +21,8 @@ pub struct UsersController {
     svc: Arc<UsersService>,
 }
 ```
+
+The caller's org scope flows from those two guards through every layer below.
 
 ## The guarantee
 
@@ -205,8 +204,12 @@ read:
    `current_tenant_id()`, or the id a tick puts in the payload — into the
    service's query. A load-by-id with no `org_id` predicate is the bug.
 6. **Confirm every controller carries `#[use_guards(AuthnGuard,
-   AuthzGuard)]`.** A missing binding fails closed to empty results, but
-   a [negative-path test](/testing/#testing-what-must-be-refused) pins it.
+   AuthzGuard)]`.** A unit naming what it reads with no ability guard in
+   its chain refuses the boot
+   ([One class gate on every edge](/authz/#one-class-gate-on-every-edge)),
+   and a unit naming nothing reads nothing a grant guards. A
+   [negative-path test](/testing/#testing-what-must-be-refused) pins the
+   binding.
 
 <Aside type="caution">
 The most probable failure is not a missing guard — the framework makes
@@ -219,7 +222,7 @@ is covered by microsecond unit tests.
 
 ## Limits
 
-**No database-side backstop exists in 7.0.** The framework sets no
+**No database-side backstop exists.** The framework sets no
 database session or transaction setting, so a Postgres Row-Level Security
 policy keyed on one has nothing to read. Setting one yourself per connection
 leaks: a pooled connection keeps its session setting after the request and

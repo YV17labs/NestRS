@@ -1036,8 +1036,14 @@ forbids one, so rmcp refuses it there, and the operation answers an
 
 Such a host declares no operation for a layer to
 run on, so `#[use_guards]`, `#[use_interceptors]`, `#[use_exception_filters]` and
-`#[meta]` beside its `#[mcp]` do not compile; its endpoint is guarded where every
-MCP request is, and every row it reads still comes through the ambient ability.
+`#[meta]` beside its `#[mcp]` do not compile; every row it reads still comes
+through the ambient ability.
+
+Its endpoint's guards, the global pool's included, run `check_http` at the
+request, and [no `check` runs](/guards/#binding-to-the-whole-app) on what the
+host serves: a guard deciding per unit in `check` never decides for it. The host
+takes a path of its own, or shares one with hosts that declare their operations,
+and the endpoint offers a completion to each.
 
 ## Logs and traces
 

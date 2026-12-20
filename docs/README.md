@@ -67,9 +67,7 @@ restated here.
 
 A folder is `autogenerate`d from each page's frontmatter `sidebar.order`, so
 adding a page to one touches no config; a page anywhere else is named by slug
-in the group of what its reader does. `Security` names its four root pages by
-slug — autogenerating `security/` would nest `authentication/` under it, which
-is the third level again.
+in the group of what its reader does.
 
 ## Deploying
 

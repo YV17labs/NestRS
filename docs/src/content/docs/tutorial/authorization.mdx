@@ -211,7 +211,7 @@ path segment, loads the row through the service, runs the ability check
 row exists — the standard REST trade-off, chosen here so a client can
 tell "not yours" from "not there". Collapse the `403` into a `404` when
 existence itself is confidential: see [by-id
-binding](/security/authorization/by-id-binding/). A `500` would mean the ambient ability
+binding](/authz/#binding-a-route-to-a-row). A `500` would mean the ambient ability
 didn't install; that's a wiring bug.
 
 **Every row judged where it is built.** `User::from(&row)` judges the whole

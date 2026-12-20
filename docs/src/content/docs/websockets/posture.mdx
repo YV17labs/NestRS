@@ -93,7 +93,7 @@ impl FeedGateway {
 ```
 
 The guard beside it builds the rules
-[`define_visitor`](/security/authorization/public-reads/) writes, since no ability
+[`define_visitor`](/authz/#opening-a-read-to-visitors) writes, since no ability
 reached a message under an upgrade no guard ran at: those rules answer every caller
 of such a socket.
 
@@ -124,6 +124,6 @@ see [Server-side push](/websockets/server-push/#a-push-carries-no-callers-row).
 
 - [WebSocket guards](/websockets/guards/) — the upgrade gate and the envelope
   gate a posture stands behind.
-- [Public reads](/security/authorization/public-reads/) — the rules a visitor
+- [Opening a read to visitors](/authz/#opening-a-read-to-visitors) — the rules a visitor
   reads under.
 - [Replies and error frames](/websockets/replies/) — what a refusal answers.

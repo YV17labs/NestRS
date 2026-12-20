@@ -1,6 +1,8 @@
 ---
 title: Multi-tenant SaaS in production
 description: The tenant isolation the framework guarantees, the explicit escape hatches, and the review checklist that pins them.
+sidebar:
+  order: 5
 ---
 
 import { Aside } from '@astrojs/starlight/components';
@@ -8,11 +10,8 @@ import { Aside } from '@astrojs/starlight/components';
 If you sell one deployment to many tenants, one leaked row is a breach.
 This page states what the framework isolates for you, names the exact
 places that bypass it, and gives you a checklist to audit before you
-trust it. The guarantees are strong; the escape hatches are real and
-deliberate — you should know both.
-
-Isolation starts where every request enters: bind the two guards on the
-controller, and the caller's org scope flows through every layer below.
+trust it. Isolation starts where every request enters, with the two guards
+bound on the controller:
 
 ```rust title="crates/features/src/users/http/controller.rs (from the demo)"
 #[controller(path = "/users")]
@@ -22,6 +21,8 @@ pub struct UsersController {
     svc: Arc<UsersService>,
 }
 ```
+
+The caller's org scope flows from those two guards through every layer below.
 
 ## The guarantee
 
@@ -45,7 +46,7 @@ grant guards:
 One predicate AST is interpreted twice — as SQL and in memory — so the
 rows a query returns and the rows a reply may answer cannot diverge. The
 mechanics live on one canonical page:
-[Row-level filtering](/security/authorization/row-level-filtering/).
+[Filtering rows](/authz/#filtering-rows).
 This page does not re-derive them; it covers what happens at the edges
 of that guarantee.
 
@@ -55,7 +56,7 @@ The framework does not pretend the choke point is inescapable. Two
 paths reach the database around the ambient scope. Each exists for a
 reason, and each is a place a reviewer must look.
 
-### 1. The named `Repo` escapes and injected `Arc<DatabaseConnection>`
+### Reaching the database outside Repo
 
 `Repo` hands out no connection, so a service cannot run a query of its own on
 the unit's executor. A step around the scope goes through a method named
@@ -90,7 +91,7 @@ Both are deliberate seams for system-level work, not the default path.
 Feature code that reaches for either owes a comment saying why the scope
 does not apply, and a reviewer who confirms it.
 
-### 2. Worker and queue jobs run for a tenant, never under an ability
+### Running a job for a tenant
 
 A `#[processor]` runs with **no ambient ability** — and, by default, in one
 transaction per attempt. A job is system work with no caller to scope, so the
@@ -109,7 +110,9 @@ pub struct Claims {
 }
 ```
 
-The authentication guard makes that tenant ambient for the request. Every job
+The authentication guard makes that tenant ambient for the request.
+
+Every job
 the request pushes seals it into its envelope beside the actor, and the worker
 restores it, so `nest_rs::core::current_tenant_id()` answers in a processor
 what it answered in the request that pushed the job. The ambient tenant comes
@@ -186,11 +189,11 @@ read:
    filtered, and raw SQL in a filter is the one way past it: each `#[expect]` opens
    it, and its text must hold no value; the other two are what clippy cannot name
    ([Writing raw SQL in a filter](/seaorm/#writing-raw-sql-in-a-filter)).
-   `with_ability` needs no
-   such read: it only narrows the ability the unit runs under, and nothing
-   public widens one — no function installs an executor of its own, and a
-   unit opened or work re-entered inside a request runs as that request. A
-   test runs a service through `TestApp::unit`.
+
+   `with_ability` needs no such read: it only narrows the ability the unit runs
+   under, and nothing public widens one — no function installs an executor of
+   its own, and a unit opened or work re-entered inside a request runs as that
+   request. A test runs a service through `TestApp::unit`.
 3. **Grep for `ExecutorScope::Job`** in feature code. A job unit is an
    edge's — a queue attempt, a tick — and one a feature opens on a task of its
    own reads unscoped.
@@ -201,8 +204,12 @@ read:
    `current_tenant_id()`, or the id a tick puts in the payload — into the
    service's query. A load-by-id with no `org_id` predicate is the bug.
 6. **Confirm every controller carries `#[use_guards(AuthnGuard,
-   AuthzGuard)]`.** A missing binding fails closed to empty results, but
-   a [negative-path test](/testing/#testing-what-must-be-refused) pins it.
+   AuthzGuard)]`.** A unit naming what it reads with no ability guard in
+   its chain refuses the boot
+   ([One class gate on every edge](/authz/#one-class-gate-on-every-edge)),
+   and a unit naming nothing reads nothing a grant guards. A
+   [negative-path test](/testing/#testing-what-must-be-refused) pins the
+   binding.
 
 <Aside type="caution">
 The most probable failure is not a missing guard — the framework makes
@@ -215,11 +222,13 @@ is covered by microsecond unit tests.
 
 ## Limits
 
-**No database-side backstop exists in 7.0.** The framework sets no
+**No database-side backstop exists.** The framework sets no
 database session or transaction setting, so a Postgres Row-Level Security
 policy keyed on one has nothing to read. Setting one yourself per connection
 leaks: a pooled connection keeps its session setting after the request and
-serves the next tenant that checks it out. Closing the gap takes the framework
+serves the next tenant that checks it out.
+
+Closing the gap takes the framework
 setting the tenant inside every transaction it opens — local to that
 transaction — on every path that reads, the pool's included. Until it does,
 the application-layer filter above is the only control, and the checklist is
@@ -232,14 +241,16 @@ the service filters on that.
 
 Isolation of rows and fields is the framework's job. Everything a
 production tenant boundary also depends on remains yours: key management,
-token revocation, TLS, and DDoS defense at the edge. The
+token revocation, TLS, and DDoS defense at the edge.
+
+The
 [Threat model](/security/threat-model/) lists what each layer catches
 and where the responsibility falls back on your deployment. Read it
 before you go live.
 
 ## Going further
 
-- [Row-level filtering](/security/authorization/row-level-filtering/) —
+- [Filtering rows](/authz/#filtering-rows) —
   how the ambient ability joins into every read.
 - [Threat model](/security/threat-model/) — what the layers cover and
   what stays your responsibility.

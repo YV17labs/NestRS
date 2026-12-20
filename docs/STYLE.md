@@ -266,7 +266,10 @@ Internal links and their anchors are the build's: `starlight-links-validator` fa
 does not resolve. A route that moved gets an entry in `src/redirects/<section>.json`, the table
 named for its old route's first segment; a table is a file of that folder itself so named, and
 `nestrs docs` reads the same files (`tablesIn`, `docs/src/redirects.mjs`). The Docs job fails
-when a page a released line serves is neither served nor redirected by the next line.
+when a page a released line serves is neither served nor redirected by the next line. An entry
+answers a bookmark and decides no link: a page linking a moved route is re-pointed to the page
+holding all its text names, a card's name and description read together, and a table's cell to
+what the column over it names, whatever the cell's old text said.
 
 ## G. The order inside a page
 
@@ -288,8 +291,8 @@ Three rules shape it:
 - **At most twelve groups**: a new folder gets an `autogenerate` item in an existing group,
   never a group of its own.
 - **Every page linked once**, the error page `404` aside: in a folder a group autogenerates, or
-  named by `slug` in the group of what its reader does (the root pages and the four at the root
-  of `security/`). A page sets no `sidebar.hidden`.
+  named by `slug` in the group of what its reader does (the root pages). A page sets no
+  `sidebar.hidden`.
 
 `docs/src/menu.mjs` holds the three, `menuIn` on the config as written and `menuOn` on the menu
 Starlight renders, on every page; their doc comments, and `pageIds`' (`docs/src/pages.mjs`), list
@@ -307,7 +310,7 @@ The twelve groups, and what each gathers:
 | WebSockets | the WebSocket edge |
 | MCP | the MCP edge |
 | Data | SeaORM, the database, the Valkey connection, file storage |
-| Security | the overview, its guides and threat model, authentication, authorization |
+| Security | the overview, its recipes and threat model, authentication, authorization, the three OAuth 2.0 roles, social login |
 | Background work | the queue, the queue on Valkey, the schedule, events |
 | Operations | OpenTelemetry, Server-Timing, health, rate limiting, calls to another service and their resilience |
 | Reference | the CLI, the packages, the decorators, the glossary, extending |

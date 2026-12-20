@@ -2,7 +2,7 @@
 title: External identity provider
 description: Verify the access tokens an identity provider you do not run issues — better-auth worked end to end — against the JWK Set it publishes.
 sidebar:
-  order: 7
+  order: 4
 ---
 
 import { Steps, Aside } from '@astrojs/starlight/components';
@@ -18,7 +18,7 @@ TypeScript or in its Rust port; any provider exposing a `jwks_uri` takes the
 same three variables.
 
 You need a better-auth server reachable over `https`, and the API's
-`AuthnModule` and `JwtStrategy` wired as on [JWT](/security/authentication/jwt/#the-three-line-setup).
+`AuthnModule` and `JwtStrategy` wired as on [Binding the JWT strategy](/authn/#binding-the-jwt-strategy).
 
 <Steps>
 
@@ -115,7 +115,8 @@ You need a better-auth server reachable over `https`, and the API's
    issues them — to an MCP client, say. Its guide asks the API that receives
    access tokens to publish OAuth Protected Resource metadata, the RFC 9728
    document `OAuthResourceModule` serves; see
-   [Protected resource metadata](/security/authentication/protected-resource-metadata/).
+   [OAuth 2.0 resource server](/oauth-resource/).
+
    The provider signs with the same `/jwks` keys and puts the `resource` a
    client asked for in the token's `aud`, which the module requires:
    `RESOURCE` is the audience, so step 2's `AUDIENCE` goes. Its tokens carry an
@@ -183,13 +184,13 @@ An unreachable provider is not a `401`: the request answers `503` with
 `Retry-After`, the line is a `warn` naming the endpoint in its `error` chain, and a `#[public]`
 route answers the same rather than serving the caller as anonymous. The last
 set fetched keeps verifying for an hour past its freshness while the provider
-is down; see [the bounds](/security/authentication/jwt/#verifying-another-issuers-tokens).
+is down; see [the bounds](/authn/#verifying-another-issuers-tokens).
 
 ## Going further
 
-- [JWT](/security/authentication/jwt/#verifying-another-issuers-tokens) — what
+- [Authentication](/authn/#verifying-another-issuers-tokens) — what
   a JWK Set is checked for, and every bound on its fetch.
-- [Split deployment](/security/authentication/split-deployment/) — the same
+- [Split deployment](/security/split-deployment/) — the same
   resource server when the issuer is a nestrs app of your own.
 - [Threat model](/security/threat-model/) — what token verification catches,
   and what it leaves to you.

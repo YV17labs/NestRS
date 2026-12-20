@@ -106,7 +106,7 @@ impl PostsController {}
 ## Every read is filtered by its caller, starting here
 
 From this line on, no row crosses the data layer without someone to answer for
-it. `Repo` ANDs the caller's ambient [`Ability`](/security/authorization/) into
+it. `Repo` ANDs the caller's ambient [`Ability`](/authz/) into
 every read and every by-id write; nothing but `AuthzGuard` installs one, so a
 request with no ability reads **nothing** rather than everything: row-level
 filtering you never write a `WHERE` for. There is no "skip auth for now"

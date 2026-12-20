@@ -1,0 +1,229 @@
+---
+title: Writing a strategy
+description: A Strategy of your own for a credential the framework does not read — an API key, a session cookie — and the contract every strategy keeps.
+sidebar:
+  order: 2
+---
+
+When the credential is not a JWT — an API key, a session cookie, something
+app-specific — a strategy implements one async method. It returns the principal
+on success (`Ok`), or an `AuthError` saying why it could not (`Err`), and never
+issues a transport response itself:
+
+```rust title="crates/features/src/authn/strategies/api_key.rs"
+use std::sync::Arc;
+
+use nest_rs::authn::{AuthError, PrincipalIdentity, Strategy};
+use nest_rs::core::{async_trait, injectable};
+use nest_rs::http::Request;
+use uuid::Uuid;
+
+#[derive(Clone, PrincipalIdentity)]
+pub struct ApiKey {
+    #[principal(actor)]
+    pub owner_id: Uuid,
+}
+
+#[injectable]
+pub struct ApiKeyStrategy {
+    #[inject]
+    svc: Arc<KeysService>,
+}
+
+#[async_trait]
+impl Strategy for ApiKeyStrategy {
+    type Principal = ApiKey;
+
+    async fn authenticate(&self, req: &mut Request) -> Result<ApiKey, AuthError> {
+        match req.header("x-api-key").and_then(|k| self.svc.lookup(k)) {
+            Some(api_key) => Ok(api_key),
+            None => Err(AuthError::MissingCredentials),
+        }
+    }
+}
+```
+
+`#[derive(PrincipalIdentity)]` makes `ApiKey` a principal: the guard attaches it
+for the rest of the request, and records the field marked `#[principal(actor)]`
+as `enduser.id` on the request span and `actor_id` on its lines, so every denial
+is attributable.
+
+## Install
+
+```bash
+cargo add nest-rs --features authn
+```
+
+## The contract
+
+### Returning a principal or an error
+
+The trait is one call:
+
+```rust title="nest_rs::authn::Strategy"
+async fn authenticate(&self, req: &mut Request) -> Result<Self::Principal, AuthError>;
+```
+
+The request is the one the edge holds, body included, so a strategy verifying a
+signed webhook reads the body and sets it back (`req.take_body()`, then
+`req.set_body(bytes)`) for the handler to read. **Bearer protocols** return
+`Ok(principal)` on a valid token and `Err(AuthError)` on a missing or invalid
+one, which the guard turns into a `401` with `WWW-Authenticate: Bearer`.
+**Redirect protocols** (OAuth) keep the redirect *out* of the strategy: the
+`/authorize` endpoint is a plain handler that returns a `302`, and only once the
+browser comes back to the callback does a strategy verify what it carries.
+
+The same trait serves both shapes because authentication is always a pure
+request → principal mapping; the guard runs `authenticate` and reacts to the
+`Result`. Which `AuthError` to build, `Failed` or `Unavailable`, and what it keeps
+for the operator, is on
+[Refusing from a strategy of your own](/authn/#refusing-from-a-strategy-of-your-own).
+
+### Reading the credential
+
+`nest-rs-authn` exposes two header extractors, so a `Strategy` does not re-parse
+them:
+
+```rust title="nest_rs::authn::bearer_token"
+pub fn bearer_token(headers: &HeaderMap) -> Option<&str>
+pub fn basic_credentials(headers: &HeaderMap) -> Option<(String, String)>
+```
+
+`bearer_token` pulls the token out of `Authorization: Bearer <token>` after
+trimming; `basic_credentials` decodes `Authorization: Basic <base64>` into
+`(client_id, client_secret)`, splitting on the first colon (RFC 7617). Both return
+`None` rather than erroring on a missing or malformed header: the strategy decides
+whether a missing credential is an `AuthError` or an anonymous request the guard
+lets through on a `#[public]` route.
+
+## The binding
+
+A custom strategy binds exactly like the shipped one: `AuthnGuard<ApiKeyStrategy>`
+behind a type alias, listed in `providers`, bound with `#[use_guards(...)]`:
+
+```rust title="crates/features/src/authn/strategy.rs"
+use super::strategies::api_key::ApiKeyStrategy;
+
+pub type AuthnGuard = nest_rs::authn::AuthnGuard<ApiKeyStrategy>;
+```
+
+The module listing the two is the [JWT strategy's](/authn/#binding-the-jwt-strategy),
+`ApiKeyStrategy` in place of `AuthnStrategy`.
+
+## How long the guard waits
+
+The guard waits for `authenticate` for at most
+`nest_rs::authn::AUTHENTICATE_TIMEOUT` — 18 seconds — and then denies the request.
+That is a net, not a budget: a strategy that calls a backend bounds each call
+itself, the way the [OAuth 2.0 client](/oauth-client/#bounding-every-call) does,
+so an outage reaches the caller as your strategy's own failure, with its cause,
+long before the net.
+
+The net sits above every login the framework ships (a social login spends at most
+15 s on its provider) and below the HTTP edge's 20-second request timeout. So a
+strategy that hangs is refused by the guard, on every edge — a route, the GraphQL
+POST, the MCP POST, the WebSocket upgrade — with the `503` an unreachable identity
+store gets, `#[public]` routes included. The call is dropped where it stands when
+the net fires, so keep no state in a strategy that a half-finished call would have
+had to undo.
+
+## The actor and the tenant
+
+You declare `actor_id` once, here. Reading it back is
+`nest_rs::core::current_actor_id()`, anywhere the framework carries work — a
+service, the data layer, a queue job in another process — and it answers `None`
+for an anonymous caller. It is an **audit** identity and never an authorization
+input: what a caller may *do* is the ambient `Ability`, decided in a guard
+([Correlation](/fundamentals/correlation/)).
+
+Mark the credential's subject as the actor. RFC 9068 §2.2 requires `sub` in a JWT
+access token, the client's own id when it acts on its own behalf, so a conformant
+credential always names one; a principal whose `actor_id` is `None` can still be
+authorized, but nothing can be bound to it alone, and an
+[MCP session](/mcp/configuration/#a-session-belongs-to-the-principal-that-opened-it)
+never opens for one. A principal bound to a tenant marks it beside, on the field
+read off the verified credential — a claim its issuer signed, never a header the
+caller sends beside it:
+
+```rust title="crates/features/src/authn/claims.rs (from the demo, abridged)"
+#[derive(Debug, Clone, Serialize, Deserialize, PrincipalIdentity)]
+pub struct Claims {
+    #[principal(actor)]
+    pub sub: Subject,
+    // …
+    #[principal(tenant)]
+    pub org_id: Uuid,
+    // …
+}
+```
+
+The tenant is the opposite of the actor: an **authorization** input. The guard
+makes it ambient for the request and seals it into every job the request pushes,
+and `nest_rs::core::current_tenant_id()` reads it back in a service or a processor
+([Multi-tenant SaaS](/security/multi-tenant-saas/)).
+
+## Testing
+
+### Proving the strategy behind its guard
+
+A strategy double behind `AuthnGuard::new` proves both answers in process, as
+[`nest-rs-authn`'s guard suite](https://github.com/YV17labs/NestRS/blob/HEAD/crates/nest-rs-authn/tests/integration/guard.rs)
+does:
+
+```rust title="from nest-rs-authn's guard.rs, abridged"
+struct AuthenticateAs(&'static str);
+
+#[async_trait]
+impl Strategy for AuthenticateAs {
+    type Principal = Who;
+
+    async fn authenticate(&self, _req: &mut Request) -> Result<Self::Principal, AuthError> {
+        Ok(Who(self.0))
+    }
+}
+// …
+
+#[tokio::test]
+async fn attaches_principal_on_success() {
+    let guard = AuthnGuard::new(Arc::new(AuthenticateAs("alice")));
+    let mut req = bare();
+
+    check(&guard, &GATED, &mut req).await.expect("guard passes");
+    assert_eq!(attached::<Who>(&req).as_deref(), Some(&Who("alice")));
+}
+
+#[tokio::test]
+async fn strategy_error_denies_as_unauthorized() {
+    let guard = AuthnGuard::new(Arc::new(FailWith));
+    let mut req = bare();
+
+    let denial = check(&guard, &GATED, &mut req)
+        .await
+        .expect_err("auth failed");
+    assert_eq!(denial.http_status(), 401);
+    assert!(attached::<Nobody>(&req).is_none());
+}
+```
+
+An app proves its own strategy end to end, a request with and without the
+credential against the booted app ([Sending a request](/testing/#sending-a-request)).
+
+## What fails if you get it wrong
+
+- **A strategy outliving `AUTHENTICATE_TIMEOUT`** is denied with the `503`; the
+  edge files the refusal once on `nest_rs::authn` — `guard denied the request`, at
+  `warn`, `reason = "strategy_timeout"` — its `error` chain naming your strategy's
+  type and how long it was waited on.
+- **A strategy that panics** decided nothing either, and is denied the same way,
+  `reason = "strategy_panicked"`, with the panic's own line at `error`, `strategy
+  panicked; denying (fail-closed)`, carrying the `panic`: answer your store's
+  failure as `AuthError::Unavailable` rather than an `unwrap`.
+
+## Going further
+
+- [Authentication](/authn/) — the guard that runs a strategy, and the errors it
+  answers.
+- [Authorization](/authz/) — the ability built from the principal a strategy
+  returns.
+- [Correlation](/fundamentals/correlation/) — the actor id on every line the
+  request writes.

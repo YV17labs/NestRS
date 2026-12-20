@@ -615,7 +615,7 @@ async fn list_returns_seeded_orgs_for_an_unrestricted_reader() {
 ```
 
 `unit` stands in for a unit that names its read, so a visitor's ability reads
-there by its [`define_visitor` grants](/security/authorization/public-reads/).
+there by its [`define_visitor` grants](/authz/#opening-a-read-to-visitors).
 Build it as the guard does, with no scope granted:
 
 ```rust title="crates/features/tests/e2e/posts/service.rs"
@@ -875,7 +875,7 @@ async fn users_are_scoped_to_their_org_and_bound_by_id() {
 A row that exists and is off-limits answers `403`, one that does not exist `404`,
 and an id that does not parse `400`. A `500` would be a wiring defect: no ability
 reached the route. Answering `404` to hide that a row exists is a choice you make
-per route ([binding a row by id](/security/authorization/by-id-binding/)).
+per route ([hiding existence behind a `404`](/authz/#hiding-existence-behind-a-404)).
 
 ### Refusing malformed input
 
@@ -988,7 +988,7 @@ fn member_read_users_scopes_to_own_org_and_strips_email() {
 ```
 
 A wire row built under that ability holds the same set, its withheld fields
-`null` ([response masking](/security/authorization/response-masking/)). A grant on
+`null` ([response masking](/authz/#masking-a-reply)). A grant on
 `Read` withholding a column that cannot be `null` fails `build()`.
 
 ### Asserting the rows a grant reaches
@@ -1060,8 +1060,14 @@ tests start from:
 | Database drivers | [Writing a database driver](/database/writing-a-driver/#testing) | [Laying out a suite](#laying-out-a-suite) |
 | Valkey | [Valkey](/redis/#testing) | [Seeding a config](#seeding-a-config) |
 | Storage | [Storage](/storage/) | [Sending a request](#sending-a-request) |
-| Authentication | [Authentication](/security/authentication/) | [Signing a bearer the app verifies](#signing-a-bearer-the-app-verifies), [Refusing a missing or forged bearer](#refusing-a-missing-or-forged-bearer) |
-| Authorization | [Authorization](/security/authorization/) | [Testing a policy](#testing-a-policy), [Refusing a row of another tenant](#refusing-a-row-of-another-tenant) |
+| Authentication | [Authentication](/authn/#testing) | [Sending a request](#sending-a-request), [Signing a bearer the app verifies](#signing-a-bearer-the-app-verifies), [Refusing a missing or forged bearer](#refusing-a-missing-or-forged-bearer) |
+| Authentication strategies | [Writing a strategy](/authn/writing-a-strategy/#testing) | [Laying out a suite](#laying-out-a-suite), [Sending a request](#sending-a-request) |
+| Authorization | [Authorization](/authz/#testing) | [Testing a policy](#testing-a-policy), [Refusing a row of another tenant](#refusing-a-row-of-another-tenant) |
+| OAuth 2.0 client | [OAuth 2.0 client](/oauth-client/#testing) | [Sending a request](#sending-a-request) |
+| OAuth 2.0 authorization server | [OAuth 2.0 authorization server](/oauth-server/#testing) | [Seeding a config](#seeding-a-config), [Sending a request](#sending-a-request) |
+| OAuth 2.0 resource server | [OAuth 2.0 resource server](/oauth-resource/#testing) | [Sending a request](#sending-a-request), [Signing a bearer the app verifies](#signing-a-bearer-the-app-verifies) |
+| Social login | [Social login](/social/#testing) | [Sending a request](#sending-a-request), [Seeding a config](#seeding-a-config) |
+| Social providers | [Writing a social provider](/social/writing-a-provider/#testing) | [Laying out a suite](#laying-out-a-suite) |
 | Queue | [Queue](/queue/#testing) | [Booting an app with no HTTP edge](#booting-an-app-with-no-http-edge) |
 | Queue on Valkey | [Queue on Valkey](/redis-queue/#testing) | [Seeding a config](#seeding-a-config) |
 | Queue drivers | [Writing a queue driver](/queue/writing-a-driver/#testing) | [Booting an app with no HTTP edge](#booting-an-app-with-no-http-edge) |

@@ -3,39 +3,19 @@ title: Security
 description: Two concerns, two layers — authentication answers who is calling, authorization answers what they may do, and the framework wires both transparently.
 sidebar:
   order: 1
+  label: Overview
 ---
 
-import { Aside, FileTree } from '@astrojs/starlight/components';
+import { Aside, CardGrid, LinkCard } from '@astrojs/starlight/components';
 
-Security in nestrs splits into two concerns wired by two composable
-layers. Authentication establishes *who* the caller is. Authorization
-declares *what* they may do, then enforces it on every read, every
-by-id write, and every response body a unit's posture names before it
-leaves the process. Bind the two guards on the controller, write the one
-line that says what each unit reads, and the framework does the rest: a
-unit naming nothing reads nothing a grant guards, so nothing fails open.
-
-**Here for the first auth task?**
-[Add login and protect a route](/security/add-login/) walks the whole
-happy path — issue a JWT on `POST /login`, bind the two guards, curl the
-round-trip — before any of the reference below.
-
-The authn layer leans on [`jsonwebtoken`](https://docs.rs/jsonwebtoken),
-[`argon2`](https://docs.rs/argon2), and the
-[`oauth2`](https://docs.rs/oauth2) crate. The authz layer is the
-framework's own ability-based engine, with row-level filtering bridged into
-[SeaORM](https://docs.rs/sea-orm).
-
-## Two concerns, two layers
-
-| Concern | Layer | Who answers it |
-|---------|-------|----------------|
-| Who is calling? | Authentication | A [`Strategy`](/security/authentication/) turns the request into a principal, or says why it could not; the guard answers the 401 |
-| What may they do? | Authorization | An [`Ability`](/security/authorization/) declares allowed actions; the framework applies it to queries, by-id loads, and response bodies |
-
-Each layer ships its own guard. Bind them in order — the authn guard
-runs first and attaches the principal; the authz guard reads it and
-installs the ambient `Ability`.
+Security in nestrs splits into two concerns wired by two composable layers:
+authentication establishes *who* the caller is, and authorization declares *what*
+they may do, then enforces it on every read, every by-id write, and every response
+body a unit's posture names before it leaves the process. Bind the two guards on the
+controller, write the one line that says what each unit reads, and the framework
+does the rest: a unit naming nothing reads nothing a grant guards, so nothing fails
+open. The authn guard runs first and attaches the principal, and the authz guard
+reads it and installs the ambient `Ability`:
 
 ```rust title="crates/features/src/users/http/controller.rs (from the demo)"
 #[controller(path = "/users")]
@@ -46,87 +26,47 @@ pub struct UsersController {
 }
 ```
 
-That's the whole opt-in surface for HTTP. GraphQL, WebSockets and MCP run the
-same two guards at their own request, and every operation it carries reads the
-ability they attached — see [Endpoint guards](/security/authorization/endpoint-guards/).
+| Concern | Layer | Who answers it |
+|---------|-------|----------------|
+| Who is calling? | [Authentication](/authn/) | A `Strategy` turns the request into a principal, or says why it could not; the guard answers the 401 |
+| What may they do? | [Authorization](/authz/) | An `Ability` declares allowed actions; the framework applies it to queries, by-id loads, and response bodies |
 
-## What you get once both are mounted
-
-- **Every read is filtered.** The
-  [`Repo`](/seaorm/#querying-through-repo) gateway every service uses
-  joins the ambient ability's
-  [`condition_for`](/security/authorization/row-level-filtering/) into
-  the SQL — a member querying `Users::find()` gets
-  `WHERE org_id = $caller_org_id` appended.
-- **Every by-id write checks access.** `#[authorize(A, bind = S)]` calls
-  `Service::access(action, id)`; missing rows return `404`, denied rows return
-  `403` — see [By-id binding](/security/authorization/by-id-binding/).
-- **Every wire row is judged.** The exposed type a service builds from a
-  row, `User::from(&row)`,
-  [judges it for the caller](/security/authorization/response-masking/)
-  whose ability is installed there: a column their grant withholds reads
-  `null`, a row their grants refuse answers nobody, and only the columns
-  `#[expose]` lists exist on the wire, so an unrestricted grant cannot leak
-  an unexposed column. A value your body copies a column into is its own
-  visible line.
-
-The wiring sketch for an app that serves all three transports:
-
-```rust title="apps/api/src/module.rs"
-#[module(
-    imports = [
-        SeaOrmDatabaseModule,
-        UsersHttpModule,
-        UsersGraphqlModule,
-        UsersWsModule,
-    ],
-)]
-pub struct ApiModule;
-```
-
-Each adapter imports what its guards need — `UsersHttpModule` and
-`UsersWsModule` import `AuthzModule`, `UsersGraphqlModule` the
-`AuthzGraphqlModule` that declares `/graphql`'s guards — so the root lists the
-edges it serves, and the access graph checks each import where it is used.
+That is the whole opt-in surface for HTTP, and GraphQL, WebSockets and MCP run the
+same two guards at their own request
+([Authorizing the other edges](/authz/#authorizing-the-other-edges)). The authn
+layer leans on [`jsonwebtoken`](https://docs.rs/jsonwebtoken),
+[`argon2`](https://docs.rs/argon2) and the [`oauth2`](https://docs.rs/oauth2)
+crate; the authz layer is the framework's own ability-based engine, with row-level
+filtering bridged into [SeaORM](https://docs.rs/sea-orm).
 
 <Aside type="note">
-An adapter opts **out** by not importing its edge's authz module —
-public endpoints do exactly that and lose every layer transitively.
-Visitor-rule policy then lives in your `AbilityFactory`, not in
-`AuthnGuard`.
+An adapter opts **out** by not importing its edge's authz module — public endpoints
+do exactly that and lose every layer transitively. Visitor-rule policy then lives in
+your `AbilityFactory`, not in `AuthnGuard`.
 </Aside>
 
-## Where each piece lives
+## In this section
 
-<FileTree>
-- security/
-  - **authentication/**
-    - [index.mdx](/security/authentication/) — `Strategy`, `AuthnGuard<S>`, reading the principal back with `Ambient<P>`
-    - [jwt.mdx](/security/authentication/jwt/) — `JwtStrategy`, `JwtService`, claims
-    - [jwt-configuration.mdx](/security/authentication/jwt-configuration/) — HS, EdDSA or JWK Set keys, issuer and audience
-    - [external-identity-provider.mdx](/security/authentication/external-identity-provider/) — another issuer's tokens, against its JWK Set (better-auth end to end)
-    - [oauth2.mdx](/security/authentication/oauth2/) — authorization-code flow with PKCE
-    - [social-login.mdx](/security/authentication/social-login/) — the provider contract, GitHub and Google
-    - [password.mdx](/security/authentication/password/) — Argon2id hashing and `burn_verify`
-    - [split-deployment.mdx](/security/authentication/split-deployment/) — the split-deploy pattern
-  - **authorization/**
-    - [index.mdx](/security/authorization/) — `Ability`, `AuthzAbility`, where it runs
-    - [policies.mdx](/security/authorization/policies/) — `Subject`, `Action`, `RuleSpec`
-    - [predicates.mdx](/security/authorization/predicates/) — the predicate AST, relational scoping
-    - [field-grants.mdx](/security/authorization/field-grants/) — the fields a reply shows and a write may set
-    - [row-level-filtering.mdx](/security/authorization/row-level-filtering/) — `condition_for`, `Repo::scoped`
-    - [by-id-binding.mdx](/security/authorization/by-id-binding/) — `#[authorize(A, bind = S)]`, the `Access` outcome
-    - [response-masking.mdx](/security/authorization/response-masking/) — the judged wire row, `#[expose(nullable)]`
-    - [endpoint-guards.mdx](/security/authorization/endpoint-guards/) — HTTP / GraphQL / WS / MCP
-  - [threat-model.mdx](/security/threat-model/) — the boundary each layer enforces (read before production, not needed for your first feature)
-</FileTree>
+<CardGrid>
+  <LinkCard title="Add login and protect a route" href="/security/add-login/" description="The whole happy path: issue a JWT on POST /login, bind the two guards, curl the round trip." />
+  <LinkCard title="Split deployment" href="/security/split-deployment/" description="One app issues tokens, the others verify them against its public key." />
+  <LinkCard title="External identity provider" href="/security/external-identity-provider/" description="Another issuer's tokens, verified against its JWK Set." />
+  <LinkCard title="Multi-tenant SaaS" href="/security/multi-tenant-saas/" description="The two layers under a production tenancy model, and their escape hatches." />
+  <LinkCard title="Threat model" href="/security/threat-model/" description="What each layer enforces, and what it leaves to you." />
+  <LinkCard title="Authentication" href="/authn/" description="Strategies, the JWT strategy, signing, keys and passwords." />
+  <LinkCard title="Writing a strategy" href="/authn/writing-a-strategy/" description="A Strategy of your own behind AuthnGuard." />
+  <LinkCard title="Authorization" href="/authz/" description="The policy, the row filter, the by-id binding, masking and scopes, on every edge." />
+  <LinkCard title="OAuth 2.0 client" href="/oauth-client/" description="The authorization-code flow with PKCE against another server." />
+  <LinkCard title="OAuth 2.0 authorization server" href="/oauth-server/" description="The token endpoint, its clients and its refusals." />
+  <LinkCard title="OAuth 2.0 resource server" href="/oauth-resource/" description="The RFC 9728 document, and the tokens checked against it." />
+  <LinkCard title="Social login" href="/social/" description="GitHub, Google and any provider through one open contract." />
+  <LinkCard title="Writing a social provider" href="/social/writing-a-provider/" description="A SocialProvider of your own, opened by an import." />
+</CardGrid>
 
 ## Going further
 
-- [Threat model](/security/threat-model/) — what these layers cover and
-  what they don't (explanation — read before going to production, not
-  needed for your first feature).
-- [Guards](/guards/) — the primitive every security layer
-  builds on.
-- [Throttler](/rate-limiting/) — rate limiting as a guard, composes with
+- [Guards](/guards/) — the primitive every security layer builds on.
+- [Throttler](/rate-limiting/) — rate limiting as a guard, composing with
   `AuthnGuard`.
+- [Tutorial: authorization](/tutorial/authorization/) — the two guards added to the
+  blog, step by step.

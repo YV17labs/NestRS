@@ -572,7 +572,8 @@ async fn post(&self, post: Authorized<Read, PostEntity>) -> Result<Json<Post>, S
 A client reads `post://0192…`: the framework finds the template, runs the guards
 and the class gate, loads the row through `PostsService` under the caller's
 ability, and answers the post judged for that caller. `resources/templates/list`
-advertises every template with its name, description and media type.
+advertises every template with the `name` its `#[resource]` states, the method's
+by default, its `title`, its `description` and its media type.
 
 A template stays RFC 6570 level 1: a variable is `{name}`, named like the
 parameter taking it, and its value is what simple expansion writes, so
@@ -582,7 +583,7 @@ the literal after it, and is percent-decoded, then parsed with `FromStr`.
 An operator or a modifier (`{+path}`, `{id:3}`) does not compile, nor do two
 variables side by side (`{id}{slug}`) or one named twice. A variable no
 parameter takes, but for the one `bind` reads, and a parameter no variable names
-do not compile either.
+do not compile either, nor does one template written twice in a host.
 
 A URI no template writes, a variable that does not parse, a row the caller may
 not have and a `None` are one answer, MCP's *Resource not found*, under
@@ -1264,6 +1265,11 @@ pins a base they overlay. Bounds are on the
 - Two hosts on one path serving one tool or prompt name, or reading one template,
   fail the boot:
   `` duplicate MCP tool name on "/mcp": search (AudioTool and UsersTool) — a tool is addressed by bare name within an endpoint, so rename one of them, or give each host its own path ``.
+- One host serving one tool or prompt name twice, reading one template twice, or
+  declaring two `#[resources]`, does not compile:
+  `` `#[tools]` declares `#[resource(template = "post://{id}")]` on `post` and again on `again`: a host reads the URIs one template writes through one method, so one of the two would never run — give one a distinct `template` ``.
+- A resource's answer borrowing through `&'a self`, such as `Json<&'a str>`, is
+  rustc's `E0261`: the answer's type is read outside the method.
 - A tool with neither a `description` nor a doc comment does not compile.
 - `version`, `instructions` or another server field on a host, and a layer beside
   a hand-written host, do not compile.

@@ -475,6 +475,52 @@ impl MembersTool {
 #[module(providers = [RoleGuard, GlobalGuards<(RoleGuard,)>, MembersTool])]
 struct MembersMcpModule;
 
+/// A host writing rmcp's handler by hand: it declares no operation, so no posture
+/// names what it reads.
+mod by_hand {
+    use nest_rs_core::module;
+    use nest_rs_guards::GlobalGuards;
+    use nest_rs_mcp::model::{CallToolResult, ContentBlock};
+    use nest_rs_mcp::rmcp::{self, tool, tool_handler, tool_router};
+    use nest_rs_mcp::{McpAccess, McpError, McpModule, ServerHandler, mcp};
+
+    use super::{Member, RoleGuard, member};
+
+    #[mcp(path = "/mcp/hand")]
+    #[derive(Clone)]
+    pub(super) struct ByHandTool;
+
+    #[tool_router]
+    impl ByHandTool {
+        #[tool(description = "Say whether an ability reads here, and what member 1's row answers.")]
+        async fn probe(&self) -> Result<CallToolResult, McpError> {
+            let ability = nest_rs_authz::current_ability().is_some();
+            let row = match serde_json::to_value(Member::from(&member::row(1, 1))) {
+                Ok(row) => format!(
+                    "{}/{}",
+                    row["name"].as_str().unwrap_or("withheld"),
+                    row["email"].as_str().unwrap_or("withheld"),
+                ),
+                Err(_) => "refused".to_owned(),
+            };
+            Ok(CallToolResult::success(vec![ContentBlock::text(format!(
+                "ability={ability} row={row}"
+            ))]))
+        }
+    }
+
+    #[tool_handler]
+    impl ServerHandler for ByHandTool {}
+
+    /// Its endpoint guarded: the pool attaches the caller's ability at the request.
+    #[module(providers = [RoleGuard, GlobalGuards<(RoleGuard,)>, ByHandTool])]
+    pub(super) struct GuardedMcpModule;
+
+    /// Its endpoint opened: no guard runs at its request.
+    #[module(imports = [McpModule::for_root(McpAccess::Public)], providers = [ByHandTool])]
+    pub(super) struct OpenedMcpModule;
+}
+
 /// A message's reply the caller may not read is refused as a route's is, its line
 /// naming the message as its `mounted` line does.
 #[tokio::test]
@@ -800,6 +846,43 @@ async fn a_tool_answer_the_caller_may_not_read_is_refused_naming_its_tool() {
     ] {
         assert_eq!(filed[0].field(field).as_deref(), Some(named), "{field}");
     }
+}
+
+/// A host writing rmcp's handler by hand writes no posture. Under its endpoint's
+/// guards it reads by the principal's ability, its row judged for that caller; on an
+/// endpoint the app opened no guard attaches one, so it reads nothing and its row
+/// answers no one, whatever the request claims.
+#[tokio::test]
+async fn a_hand_written_host_reads_by_a_principals_ability_and_nothing_on_an_opened_endpoint() {
+    let guarded = TestApp::for_module::<by_hand::GuardedMcpModule>()
+        .await
+        .expect("boots");
+    let answer = nest_rs_testing::mcp::call_tool_statelessly(
+        guarded.http(),
+        "/mcp/hand",
+        "probe",
+        None,
+        &[("x-role", "peer")],
+        serde_json::json!({}),
+    )
+    .await;
+    assert!(
+        answer.contains("ability=true row=member 1/withheld"),
+        "{answer}"
+    );
+    let opened = TestApp::for_module::<by_hand::OpenedMcpModule>()
+        .await
+        .expect("boots");
+    let answer = nest_rs_testing::mcp::call_tool_statelessly(
+        opened.http(),
+        "/mcp/hand",
+        "probe",
+        None,
+        &[("x-role", "admin")],
+        serde_json::json!({}),
+    )
+    .await;
+    assert!(answer.contains("ability=false row=refused"), "{answer}");
 }
 
 /// What a body builds around a wire row holds only what the row holds.

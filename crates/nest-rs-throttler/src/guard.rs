@@ -122,14 +122,14 @@ mod reason {
 ///   under this boot's id, so no replica and no restart shares its bucket, nor
 ///   does a connection opened once another closed, its registry handing a number
 ///   out once. A reconnect is a new connection and a new bucket, so the limit
-///   bounds one socket: what meters the upgrade is on
-///   [Rate-limit buckets][rate-limiting/buckets]. The guard
-///   draws that id from the system's random source, and a source giving no
-///   bytes fails the boot.
+///   bounds one socket: what meters the upgrade is under [Metering the request
+///   that carries an operation][throttler#metering-the-request-that-carries-an-operation].
+///   The guard draws that id from the system's random source, and a source
+///   giving no bytes fails the boot.
 ///
 /// An in-band unit with no connection and no actor counts in its unit's one
-/// anonymous bucket, which no actor shares:
-/// [Rate-limit buckets][rate-limiting/buckets].
+/// anonymous bucket, which no actor shares: [Metering the request that carries
+/// an operation][throttler#metering-the-request-that-carries-an-operation].
 ///
 /// A site's `#[meta(Throttle::...)]` overrides the module default on every
 /// edge; a site that pins none counts against
@@ -139,7 +139,7 @@ mod reason {
 /// [`InMemoryThrottler`](crate::InMemoryThrottler) by default, or a shared
 /// store when its module is imported instead.
 ///
-#[doc = concat!("[rate-limiting/buckets]: https://nestrs.dev/", env!("CARGO_PKG_VERSION_MAJOR"), ".x/rate-limiting/buckets/")]
+#[doc = concat!("[throttler#metering-the-request-that-carries-an-operation]: https://nestrs.dev/", env!("CARGO_PKG_VERSION_MAJOR"), ".x/throttler/#metering-the-request-that-carries-an-operation")]
 #[injectable]
 #[derive(Layer)]
 pub struct ThrottlerGuard {

@@ -225,7 +225,7 @@ instance, the boot refuses it naming `RedisModule<Cache>`.
 A binding runs on the default instance unless its import names another:
 `RedisScheduleModule<Locks>` claims on `locks`, reading
 `<PREFIX>_REDIS__LOCKS__*`. Each instance's lines carry `instance`, and its
-readiness answers as `redis:cache` ([indicators](/health/indicators/#framework-shipped-indicators)).
+readiness answers as `redis:cache` ([checks the framework ships](/health/#checks-the-framework-ships)).
 
 ## Eviction
 

@@ -288,6 +288,10 @@ async fn rename(&self, id: Path<Uuid>, Json(body): Json<RenamePost>) -> Result<J
 }
 ```
 
+`Form<T>` reads an HTML form into `T` the same way: an
+`application/x-www-form-urlencoded` body, or the query string on a `GET`, which
+has no body.
+
 A body that does not decode answers `400`, its `detail` saying where in `T`'s
 names, what kind of value it found and what was expected — ``JSON body at
 `author.name`: invalid type: an integer, expected a string`` — never the value,

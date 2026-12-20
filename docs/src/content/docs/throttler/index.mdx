@@ -124,21 +124,10 @@ impl PostsController {
 ```
 
 `create` is capped at ten a minute and `list` keeps the default; the guard reads
-the limit back at request time. `create` answers its eleventh call of a minute:
-
-```console
-$ for i in {1..11}; do
->     curl -s -o /dev/null -w "%{http_code} retry=%{header.retry-after}s\n" \
->       -X POST http://localhost:3002/posts -H "Authorization: Bearer $TOKEN" -d '{...}'
->   done
-200 retry=s
-200 retry=s
-… (8 more 200s)
-429 retry=47s
-```
-
-`Retry-After` is the time until the window resets, so a client respecting it
-resumes on the next window. A limit takes one of three forms:
+the limit back at request time. `create` answers its eleventh call of a minute
+`429 Too Many Requests` with `Retry-After`, the time until the window resets,
+so a client respecting it resumes on the next window. A limit takes one of
+three forms:
 
 | Form | Meaning |
 |---|---|

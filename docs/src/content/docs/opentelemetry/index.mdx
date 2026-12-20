@@ -108,8 +108,12 @@ async fn read(&self, id: Path<Uuid>) -> Result<Json<User>> {
 A line filed inside it, at a level the console's filter admits, is exported
 with the span as one of its events, the framework's own lines included. Its
 fields are the event's attributes, but for
-[the two tracing-opentelemetry rewrites](#a-failed-span-says-why). Prefer
+[an error field](#a-failed-span-says-why) and a field named under `log.`. Prefer
 `field = %value` to `format!`: a field stays filterable in the backend.
+
+The prefix `log.` is one tracing-opentelemetry keeps for the metadata of a
+record filed through the `log` crate. A field of yours whose name starts with it
+is on no event unless it holds an error value.
 
 A span keeps as many events as
 [`OTEL_SPAN_EVENT_COUNT_LIMIT`](/configuration/env-reference/#opentelemetry--the-specifications-otel_)

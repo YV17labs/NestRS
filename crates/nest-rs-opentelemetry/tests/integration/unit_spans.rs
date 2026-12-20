@@ -320,6 +320,48 @@ fn a_field_holding_an_error_value_leaves_exception_attributes_on_its_event_and_i
     }
 }
 
+/// Fails the day tracing-opentelemetry keeps `log.` for the records of the
+/// `log` crate alone: it exports no field of a line named under it, whatever
+/// the value's kind, an error value aside.
+#[test]
+fn upstream_tracing_opentelemetry_still_exports_no_field_named_under_log() {
+    let failed = std::io::Error::other(REFUSED_BECAUSE);
+    let span = probe_unit_filing(&[], || {
+        tracing::warn!(
+            target: "probe",
+            shard = "eu-west",
+            log.record.uid = "01ARZ3NDEKTSV4RRFFQ69G5FAV",
+            log.attempt = 3_i64,
+            log.share = 0.5_f64,
+            log.retried = true,
+            log.rows = 3_u64,
+            log.cause = &failed as &(dyn std::error::Error + 'static),
+            "probe read",
+        );
+    });
+
+    let event = span
+        .events
+        .iter()
+        .find(|event| event.name == "probe read")
+        .unwrap_or_else(|| panic!("the line's event: {:?}", span.events));
+    assert_eq!(string_under(&event.attributes, "shard"), Some("eu-west"));
+    let mut under_log: Vec<&str> = event
+        .attributes
+        .iter()
+        .map(|attribute| attribute.key.as_str())
+        .filter(|key| key.starts_with("log."))
+        .collect();
+    under_log.sort_unstable();
+    assert_eq!(
+        under_log,
+        ["log.cause", "log.cause.chain"],
+        "tracing-opentelemetry now exports a field named under `log.`: drop the paragraph \
+         of docs/src/content/docs/opentelemetry/index.mdx (Tracing your own code) and \
+         close .claude/upstream/tracing-opentelemetry.md's entry",
+    );
+}
+
 /// An app's `info` span, and a library's, under a console filter that quiets
 /// everything to `warn` but names the app's target, as the traces page says to
 /// write it, returned with what the collector read of the traces.

@@ -812,7 +812,10 @@ guard.
 
 `to` and `broadcast` refuse a wire row judged for the caller pushing it, since
 no recipient's ability judged it. The push is that `Err`, no socket reads the
-frame, and one `error` line on `nest_rs::authz` names the event.
+frame, and one `error` line on `nest_rs::authz` names the event. `emit` writes
+to the caller's own socket, so it sends that row as a reply does, a column the
+caller's grant withholds reading `null`
+([Reading rows under the caller's ability](#reading-rows-under-the-callers-ability)).
 
 `client.registry()` is the gateway's registry, type-erased as
 [`Registry`](https://docs.rs/nest-rs-ws/latest/nest_rs_ws/trait.Registry.html):
@@ -884,11 +887,22 @@ the sockets of this process: a scheduled task, a queue processor or a route
 injects it the same way, and reaches the sockets of the process it runs in.
 
 `broadcast`, `emit_to` and `emit` refuse a caller's wire row as `client.to`
-does, so push what every recipient may read, a notice or an id the client then
-fetches through a gated message
-([A row answers the caller who judged it](/authz/#a-row-answers-the-caller-who-judged-it)).
-A value built by hand from that row is sent as built
-([the caution above](#pushing-from-a-handler)).
+does. What a push to other connections does with a value follows who judged it
+where it was built
+([A row answers the caller who judged it](/authz/#a-row-answers-the-caller-who-judged-it)):
+
+| The value pushed | The push |
+|---|---|
+| A wire row an ability judged: built in a handler or a route, under the ability its guards attached | `Err`, no frame, one `error` line with `reason="pushed_to_others"` |
+| A wire row system work built: in the unit of work of a job, a tick, or an app's init or shutdown hook, holding no ability | Sent whole: every exposed column, to every recipient, with no line |
+| A wire row nothing judged: built anywhere else with no ability installed | `Err`, no frame, one `error` line with `reason="judged_by_nothing"` |
+| Any other value: a DTO, a row serialized by hand | Sent as built ([the caution above](#pushing-from-a-handler)) |
+
+A job's row passes because no caller's grant narrowed it, and no recipient's
+does either: a peer reads the columns its own grant withholds. From a job, push
+a row only where every recipient may read every exposed column. Anywhere else
+push a notice or an id, which each client fetches through a gated message its
+own ability judges.
 
 ### Isolating a gateway's connections
 
@@ -1094,7 +1108,7 @@ Each message is a unit of its own, filed on the targets an operator filters:
 | `nest_rs::ws` | `websocket message failed`, an opaque failure's chain | `error` |
 | the guard's target, `nest_rs::layers` when it declares none | `guard denied the message` | `warn`, `error` for a `500` |
 | `nest_rs::authz` | a gate's denial, a row withheld from its caller | `warn` |
-| `nest_rs::authz` | a row judged for someone else, or pushed to other connections | `error` |
+| `nest_rs::authz` | a row judged for someone else, pushed to other connections, or judged by nothing | `error` |
 
 ### Following one socket
 
@@ -1288,9 +1302,9 @@ they overlay. This page is the namespace's home on the
 - **One gateway per path and version.**
 - **A connection hook runs no layer.** It takes no guard, interceptor, filter,
   pipe, `#[meta]` or posture.
-- **A push builds no row per recipient.** It refuses a wire row judged for its
-  caller and sends any other value as built, one a body made from that row
-  included ([Pushing from a handler](#pushing-from-a-handler)).
+- **A push builds no row per recipient.** Every recipient reads the one value
+  the push was handed: a caller's wire row refuses, a job's goes whole, and any
+  other value goes as built ([Pushing from a service](#pushing-from-a-service)).
 - **Header versioning never selects a gateway.** A versioned gateway stays at
   `/v1/ws` under every strategy.
 

@@ -76,8 +76,9 @@
 //! was built: a column its grant withholds reads `null`, and a row it may not read
 //! refuses the message with a `FORBIDDEN` frame. A typed push to other connections
 //! (`broadcast`, `emit_to`, `to`, `WsServer::emit`) refuses a row judged for the
-//! caller pushing it, since no recipient's ability judged it; a value a body built
-//! from that row is sent as built ([`Registry`]).
+//! caller pushing it, since no recipient's ability judged it, and a row nothing
+//! judged. It sends a row a job built whole, every exposed column to every
+//! recipient, and a value a body built from a row as built ([`Registry`]).
 //!
 //! # Return-type contract
 //!

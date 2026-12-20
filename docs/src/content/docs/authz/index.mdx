@@ -1047,7 +1047,8 @@ async fn post_published(&self) -> impl Stream<Item = Post> {
   a row judged for the caller pushing it — no recipient's ability judged it — and
   takes a row a job built, which holds every exposed column for no caller and
   answers nowhere else outside a job: kept in a cache and answered by a route, it
-  fails as another caller's.
+  fails as another caller's. [Pushing from a service](/ws/#pushing-from-a-service)
+  lists what each push sends.
 
 A subscription's item is a push no read filtered, so a rule only a read could
 decide grants nothing there, and an item a refusal makes leaves the stream — a row,

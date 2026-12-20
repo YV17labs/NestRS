@@ -175,8 +175,8 @@ test('a page is added to each folder of pages, but a folder holding a folder of 
     'security/added-to-the-folder.mdx',
     'authn/added-to-the-folder.mdx',
   ]);
-  assert.deepEqual(addedTo(['guides/index.mdx', 'guides/recipes/one.mdx', 'queue/index.mdx']), [
-    'guides/recipes/added-to-the-folder.mdx',
+  assert.deepEqual(addedTo(['security/index.mdx', 'security/authentication/jwt.mdx', 'queue/index.mdx']), [
+    'security/authentication/added-to-the-folder.mdx',
     'queue/added-to-the-folder.mdx',
   ]);
 });

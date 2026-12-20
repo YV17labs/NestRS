@@ -928,7 +928,7 @@ Every queue event targets `nest_rs::queue`, and each attempt runs in one span:
 | `features::<feature>` | what your service logs inside the method | yours |
 
 The span is `queue.job`, of kind `consumer`, exported as `process <queue>` with
-the messaging attributes ([every name a span exports](/opentelemetry/traces/#every-name-a-span-exports)):
+the messaging attributes ([every name a span exports](/opentelemetry/#every-name-a-span-exports)):
 `messaging.message.id` is the job's id, `backend_id` the backend's record,
 `attempt` the number, and `enduser.id` who the push was served for.
 

@@ -34,7 +34,7 @@ or `resource`. A request, a field or an operation's other names
 keep their protocol's word on the span: `http.request.method`, `mcp.method.name`,
 `graphql.operation.type`. A unit's name and its line's names are NestRS's own,
 and a span's are marked on
-[Every name a span exports](/opentelemetry/traces/#every-name-a-span-exports).
+[Every name a span exports](/opentelemetry/#every-name-a-span-exports).
 
 A GraphQL document files one `graphql.operation` line per query or mutation
 it runs — `error` when its response carries an error — and one `graphql.field`
@@ -82,7 +82,7 @@ beside the unit, `duration:` a `DurationHistogram` naming the instrument, the
 bucket boundaries its conventions advise and the span fields it is keyed by — `MetricAttribute::bounded` for a value the package
 bounds, `MetricAttribute::known` for one a client sent, read through the set it
 may take — and every unit is recorded in it, as an edge's are
-([Metrics](/opentelemetry/metrics/#what-every-unit-records-on-its-own)). There used to be
+([Metrics](/opentelemetry/#what-the-framework-records-on-its-own)). There used to be
 two vocabularies for these units — the spans said `http.request` while
 the lines said `request served` — so an operator learned the set twice and a
 query could pick the wrong one.
@@ -237,7 +237,7 @@ rest of RFC 9110's) or one a route registers, spelled exactly, and `_OTHER`
 for any other token a client sent. There is no `user_agent`: it is free text
 the client writes, and a log pipeline keeps whatever a line hands it. The request's span still records the
 user agent, as the conventions recommend — see
-[Traces](/opentelemetry/traces/#the-request-span) for that one stated exception.
+[Traces](/opentelemetry/#the-request-span) for that one stated exception.
 
 `actor_id` joins the line once an authn guard resolved a principal, and is
 absent above because nobody was authenticated — which is why that request is a
@@ -254,6 +254,6 @@ into the response body, because everything else is filed under it.
 
 - [Logs](/opentelemetry/logs/) — the ids every line carries, and the
   console's format.
-- [Traces](/opentelemetry/traces/) — the spans the same ids name.
+- [Traces](/opentelemetry/#traces) — the spans the same ids name.
 - [Correlation](/fundamentals/correlation/) — the trace context underneath,
   which waits on no crate.

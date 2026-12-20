@@ -1,0 +1,5 @@
+{
+  "/opentelemetry/configuration/": "/opentelemetry/",
+  "/opentelemetry/metrics/": "/opentelemetry/",
+  "/opentelemetry/traces/": "/opentelemetry/"
+}

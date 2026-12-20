@@ -36,7 +36,7 @@ request's span, so one `trace_id` finds everything the request caused, across pr
 
 The actor is an audit identity. Your principal declares it once, a guard publishes it as
 it [resolves one](/authn/), and the exported span carries it as
-[`enduser.id`](/opentelemetry/traces/#the-request-span). What the caller may do is the
+[`enduser.id`](/opentelemetry/#the-request-span). What the caller may do is the
 ambient `Ability`, decided in a guard.
 
 ### Reading them on a log line

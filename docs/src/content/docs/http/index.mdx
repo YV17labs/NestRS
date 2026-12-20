@@ -13,21 +13,12 @@ is typed before the handler runs, and what fails answers
 `application/problem+json`:
 
 ```rust title="crates/features/src/audio/http/controller.rs (from the demo, abridged)"
-use std::sync::Arc;
 // …
-use nest_rs::authz::Manage;
 use nest_rs::http::{
     Body, Header, HeaderValue, HttpError, Json, Opaque, Query, Response, Result, SseEvent,
     SseStream, StatusCode, controller, routes,
 };
-use nest_rs::throttler::{Throttle, ThrottlerGuard};
 // …
-use crate::audio::{
-    AudioService, DirectUploadDto, PresignedUrlDto, StreamResumeDto, TranscodeDto, TranscodeState,
-    Transcoding,
-};
-use crate::authn::AuthnGuard;
-use crate::authz::AuthzGuard;
 
 #[controller(path = "/audio")]
 #[use_guards(AuthnGuard, AuthzGuard, ThrottlerGuard)]
@@ -211,12 +202,13 @@ async fn raw(&self) -> &'static str { "a literal brace" }
 
 Neither form matches an empty value, so a root `/{*path}` leaves `/` to a route of
 its own. Each value is percent-decoded once, and one that is not UTF-8 answers
-`400` naming the parameter, never its value. A controller's own `path` takes
-parameters too (`/orgs/{org}/members`) but never a catch-all, since its routes
-follow it: `{*rest}` is declared on a route. Every other spelling is refused at
-compile time with the one to write ([What fails](#what-fails-if-you-get-it-wrong)),
-and two names for one address, `/{id}` and `/{key}`, are refused inside a
-controller at compile time and across two at boot.
+`400` naming the parameter, never its value.
+
+A controller's own `path` takes parameters too (`/orgs/{org}/members`) but never a
+catch-all, since its routes follow it: `{*rest}` is declared on a route. Every other
+spelling is refused at compile time with the one to write ([What
+fails](#what-fails-if-you-get-it-wrong)), and two names for one address, `/{id}` and
+`/{key}`, are refused inside a controller at compile time and across two at boot.
 
 ### Mounting under a prefix
 
@@ -848,9 +840,10 @@ The layer speaks `zstd`, `br`, `gzip` and `deflate`:
 | a `304` | the `Vary: Accept-Encoding` its `200` would carry, its tag sent weak when a coding was negotiated |
 | a request body in one of the four codings | decoded before the route reads it, under the body cap |
 | a preflight, an event stream, a `204`, a `206`, an answer already encoded | sent as written |
+| a format already compressed, the demo's streamed `audio/mpeg` download included | encoded again |
 
 It is off by default: a proxy in front usually compresses, and doing it twice only
-burns CPU.
+burns CPU, as does encoding media already compressed.
 
 ## Errors
 
@@ -1014,13 +1007,18 @@ sign the export", err)` answers that `500` whatever `err` holds.
 ### Returning a framework error
 
 A framework error carries its own mapping, so `?` on a service call needs no
-conversion:
+conversion; `grant_password` returns a `TokenError`:
 
-```rust title="crates/features/src/audio/http/controller.rs (from the demo, abridged)"
-    async fn result(&self, Query(query): Query<TranscodeDto>) -> Result<Json<PresignedUrlDto>> {
-        // …
-            None => Err(HttpError::from_status(StatusCode::NOT_FOUND)),
-        // …
+```rust title="crates/features/src/sign_in/http/controller.rs (from the demo, abridged)"
+    async fn login(&self, Json(input): Json<LoginDto>) -> Result<AccessTokenResponse> {
+        Ok(self
+            .svc
+            .grant_password(
+                &input.email,
+                input.password.expose_secret(),
+                input.resource.as_deref(),
+            )
+            .await?)
     }
 ```
 
@@ -1036,9 +1034,11 @@ is one `application/problem+json` body, a `5xx` with no `detail`. An `anyhow` ch
 a panic or an unknown error answers the opaque `500` and is filed once at `error`,
 unless its chain carries a `nest_rs::core::Problem`, which answers itself as on
 every edge: its status, `type`, `title`, `code` and `Retry-After`, and on a `4xx`
-its `detail` and field map. A panicking handler's connection serves the next
-request, and its line says `outcome="panic"`. An ability denial is no handler error
-but a guard's `Denial`, answered before the handler runs ([Guards](/guards/)).
+its `detail` and field map.
+
+A panicking handler's connection serves the next request, and its line says
+`outcome="panic"`. An ability denial is no handler error but a guard's `Denial`,
+answered before the handler runs ([Guards](/guards/)).
 
 ## Versioning
 
@@ -1247,11 +1247,13 @@ The policy answers outermost, so a preflight (an `OPTIONS` naming
 under it carries `Vary: Origin`. An origin is written as a browser sends it,
 `scheme://host[:port]`, an internationalized host in its `xn--` form, and compared
 as origins (RFC 6454) on the special schemes; the answer echoes the page's own
-`Origin`. With no `methods`, the routes' methods and `GET`, `HEAD`, `POST` are
-admitted. With no `headers`, every header a preflight asks for is admitted, and
-its answer echoes them. Once `headers` lists any, the answer names those listed,
-the browser holds the request to them, and the policy refuses a preflight only
-when it asks for headers and none of them is listed.
+`Origin`.
+
+With no `methods`, the routes' methods and `GET`, `HEAD`, `POST` are admitted. With
+no `headers`, every header a preflight asks for is admitted, and its answer echoes
+them. Once `headers` lists any, the answer names those listed, the browser holds the
+request to them, and the policy refuses a preflight only when it asks for headers
+and none of them is listed.
 
 | The policy | The boot |
 |---|---|
@@ -1262,14 +1264,17 @@ when it asks for headers and none of them is listed.
 
 A `*` in `origins` opens the API to every origin, and in `methods` admits every
 method: that line is the opening. In `headers` it admits every header, as an
-empty list already does. A request the policy
-refuses answers `403` and files one `warn` on `nest_rs::http`, `cross-origin
-request refused by the CORS policy`, whose `reason`
-names the failed check, `origin_not_allowed`, `method_not_allowed` or
-`headers_not_allowed`, and nothing the request sent. Once the origins are set, only
-those listed pass, on every route, the server's own included only when listed, which
-keeps a DNS-rebinding page from passing for it. With no `cors`, a controller's route
-sends no CORS header, so a browser keeps its answer from another origin's page.
+empty list already does.
+
+A request the policy refuses answers `403` and files one `warn` on `nest_rs::http`,
+`cross-origin request refused by the CORS policy`, whose `reason` names the failed
+check, `origin_not_allowed`, `method_not_allowed` or `headers_not_allowed`, and
+nothing the request sent.
+
+Once the origins are set, only those listed pass, on every route, the server's own
+included only when listed, which keeps a DNS-rebinding page from passing for it.
+With no `cors`, a controller's route sends no CORS header, so a browser keeps its
+answer from another origin's page.
 
 A browser consults CORS neither before a WebSocket upgrade nor before a request
 needing no preflight, so a WebSocket gateway, the GraphQL socket and `/mcp` check
@@ -1280,7 +1285,7 @@ refused` at `warn` on the mount's target, never with the `Origin` or `Host`:
 
 | Field | Holds |
 |---|---|
-| `reason` | the first check failed: `origin_repeated`, `origin_not_visible_ascii`, `origin_not_serialized` or `origin_null` on the field, then `scheme_differs`, `host_differs`, `port_differs` or `host_missing` against the request's own origin (RFC 6454) |
+| `reason` | the first check failed: `origin_repeated`, `origin_not_visible_ascii`, `origin_not_serialized` or `origin_null` on the field, then `host_missing`, `scheme_differs`, `host_differs` or `port_differs` against the request's own origin (RFC 6454) |
 | `scheme` | the sent origin's, `http`, `https` or `other`; absent on a field check |
 | `trusted_proxy` | whether the request came through a listed proxy |
 | `hint` | the settings that would admit it, `<PREFIX>_HTTP__CORS_ORIGINS` and, while the peer is no listed proxy, `<PREFIX>_HTTP__TRUSTED_PROXIES`; `*` in the first for `origin_null`; absent on the three checks before it |
@@ -1788,8 +1793,7 @@ pins: its bare `HttpModule` reads the same variables, and the app runs one serve
   and a `boundary` missing, repeated or outside RFC 2046's 1 to 70 characters `400`,
   saying which and never the value.
 - **Server-sent events are one-way and HTTP only.** Two-way traffic is a
-  [WebSocket](/websockets/), and compression still encodes a stream's sibling
-  bodies, so leave it off for media already compressed.
+  [WebSocket](/websockets/).
 - **A head the server cannot read carries no default header.** hyper answers a
   malformed head's `400` and a `431` before any request exists.
 - **Compression and integrity checks do not mix.** A weak tag never matches

@@ -14,11 +14,13 @@ per app, which compiles the caller's principal into an
 the per-request capability set; each unit's `#[authorize]` or
 `#[public(Action, Subject)]` names what it reads, and a unit naming nothing has the
 ability withheld from its reads, so what it did not declare fails closed. A
-minimal policy is one statement, "members read their org's users":
+policy is a list of statements, and the demo's first for a member reads their org's
+users, their `id` and `name` alone:
 
-```rust title="crates/features/src/authz/ability.rs (from the demo)"
+```rust title="crates/features/src/authz/ability.rs (from the demo, abridged)"
 use nest_rs::authz::{AbilityBuilder, AbilityFactory, Action};
 use nest_rs::core::injectable;
+// …
 
 #[injectable]
 pub struct AuthzAbility;
@@ -27,13 +29,20 @@ impl AbilityFactory for AuthzAbility {
     type Actor = Claims;
 
     fn define(&self, actor: &Claims, ab: &mut AbilityBuilder) {
-        ab.can(Action::Read, user::Entity)
-            .when(|p| p.eq(user::Column::OrgId, actor.org_id));
+        if actor.is_admin() {
+            // …
+        } else {
+            ab.can(Action::Read, user::Entity)
+                .when(|p| p.eq(user::Column::OrgId, actor.org_id))
+                .fields([user::Column::Id, user::Column::Name]);
+            // …
+        }
+        // …
     }
 }
 ```
 
-That one line lands the class-level gate, the SQL pre-filter (`WHERE org_id =
+That one statement lands the class-level gate, the SQL pre-filter (`WHERE org_id =
 $caller_org_id`) and the response-side check on every loaded row, all read off one
 shared `Predicate` AST, so the SQL filter and the in-memory check never disagree
 row by row:
@@ -1601,6 +1610,7 @@ the scope on the rule, never in a guard — and the route declares it:
 ```rust title="crates/features/src/audio/http/controller.rs (from the demo, abridged)"
 #[post("/transcode")]
 #[authorize(Manage, Transcoding)]
+// …
 #[http_code(202)]
 async fn transcode(&self, Json(body): Json<TranscodeDto>) -> Result<()> {
     self.svc.enqueue_transcode(body.file).await.opaque()?;

@@ -121,8 +121,7 @@ A handler's `#[api]` takes them, and a `#[crud]` operation takes them through
 impl UsersController {}
 ```
 
-`#[api]` takes eight keys and refuses any other at compile time
-([Decorators](/decorators/)):
+`#[api]` takes eight keys and refuses any other at compile time:
 
 | Key | Declares |
 |---|---|
@@ -497,4 +496,5 @@ profile`. Writing the document there is said at `warn` too
 - [Typed TypeScript clients](/openapi/clients/) — a frontend's client and query
   hooks, generated from this document.
 - [HTTP](/http/) — the routes the document reads.
-- [Decorators](/decorators/) — every key `#[api]` and `#[crud]` take.
+- [Generating CRUD](/seaorm/#generating-crud) — the routes `#[crud]` mounts and the
+  keys it takes.

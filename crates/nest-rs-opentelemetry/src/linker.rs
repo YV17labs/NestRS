@@ -393,6 +393,20 @@ mod tests {
         );
     }
 
+    /// The mapping `init` leaves on, as the library ships it: an event with no
+    /// message and an `error` field fails the span it is filed in at any
+    /// level, and describes it with that field's value.
+    #[test]
+    fn an_event_with_no_message_and_an_error_field_fails_and_describes_its_span() {
+        use opentelemetry::trace::Status;
+
+        let status = exported_status(|span| {
+            span.in_scope(|| tracing::warn!(target: "probe", error = %"refused"));
+            nestrs_unit_probe::settle(span, std::time::Instant::now());
+        });
+        assert_eq!(status, Status::error("refused"));
+    }
+
     #[test]
     fn a_restarted_trace_has_no_parent_to_link() {
         assert_eq!(Correlation::minted(None).parent_id(), None);

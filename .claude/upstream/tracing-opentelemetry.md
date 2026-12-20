@@ -37,12 +37,8 @@
   on every such event (`src/layer.rs`, around lines 1446 and 1463). No setting
   turns it off: `with_error_events_to_status` governs only an unnamed event's
   `error` field.
-- **Effect** — a unit whose own line files `ok` exports `Error` when a framework
-  `error` line was filed inside its span: a request whose handler rendered a
-  `5xx` by hand (`HttpError::into_response` files its chain at once) and then
-  answered `2xx`; a graphql-ws socket one of whose subscription items failed; an
-  MCP operation whose tool handled a failure, whose chain is filed all the same.
-  The span itself records no error and no description; the export says `Error`.
+- **Effect** — a span that exports an `error` line, the app's or the
+  framework's, as one of its events exports `Error` whatever its unit answered.
 - **Our side** — none: a documented limit, in
   `.claude/decisions/client-error-is-its-line.md` (2026-11-14, *The limits*) and
   `docs/src/content/docs/opentelemetry/index.mdx` (*A failed span says why*).

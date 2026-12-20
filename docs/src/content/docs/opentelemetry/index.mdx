@@ -192,24 +192,34 @@ sentence its failure line carries in `error`, its panic line in `panic`, or a
 dead letter's reason, on every edge. It is described and never quoted, and
 where a convention asks for a finer class the span carries it:
 
-| The unit | Its span records |
+| The unit | The framework records on its span |
 |---|---|
 | a failure of the server's: an HTTP `5xx`, a panic, a job, a tick or a listener call that failed | status `Error`, the description, and `error.type` or the finer class: an HTTP `5xx` its status code, an MCP tool call answered in band `tool_error`, a JSON-RPC error its code (`-32603`), also in `rpc.response.status_code` |
 | a failure the caller earned: an HTTP `4xx`, a JSON-RPC code the MCP conventions name the caller's (`-32700`, `-32600`, `-32601`, `-32602`, `-32002`) | that code alone, no status |
 | a WebSocket message, a GraphQL operation or root field the caller's own failure ended (a `4xx` problem, a denial, an undecodable payload, an unknown event, a refused document) | nothing |
-| a unit cut at its deadline or stopped by its client | its class in `error.type` alone |
-| a unit that succeeded after a framework `error` line was filed in its span: a `5xx` rendered by hand then answered `2xx`, a graphql-ws socket whose subscription item failed, an MCP operation whose tool handled a failure | status `Error`, no description: tracing-opentelemetry sets it for the line |
+| a unit cut at its deadline or stopped by its client | status `Error` and its class in `error.type`, no description |
 | a job, a tick or a listener call a layer settled: a job an exception filter acknowledged, a tick it skipped | status `Error` and the description all the same: the unit has no caller, so it fails whatever a layer answered |
 | a WebSocket message an exception filter answered in a frame of its own | what the failure under it records: a filter's reply changes what the client reads, never who failed |
 | a failure an interceptor raised in place of the handler's | that failure's class, since it is the one the filter answered: a `409` swapped for an error of the server's records, the reverse does not; a problem the filter answers decides by its status |
 
 A unit meeting several failures describes the last, and a failure of the
 server's answered in your own words needs a `5xx`
-[`Problem`](/http/#mapping-a-feature-error) to record. No `exception` event is
-recorded: the failure line already carries it.
+[`Problem`](/http/#mapping-a-feature-error) to record. The framework records no
+`exception` event: the failure line already carries it.
 
 The span reads what the unit decided, as its [operation line](/logging/#reading-an-outcome)
 does, so a unit whose work rolls back never says `ok`.
+
+One status is tracing-opentelemetry's: a span that exports an `error` line as
+one of its [events](#tracing-your-own-code) is `Error` whatever its unit
+answered, with no description but the one the table gives. The line is yours or
+[the framework's](/logging/#setting-a-level-per-target).
+
+So a handler that opens no span of its own, logs a failure at `error` and
+answers `201` exports its request as `Error`. One that answers `404` exports
+that code and `Error`. An exported line with no message and an `error = %e`
+field does it at any level, and its value is the description where the
+framework gave none.
 
 ## Statements and commands
 

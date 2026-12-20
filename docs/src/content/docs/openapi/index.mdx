@@ -88,15 +88,15 @@ $ curl -s http://localhost:3000/api-json | jq '.openapi, .info.title, (.paths | 
 | `GET /api-json/v{n}` | one version's document, under `<PREFIX>_HTTP__VERSIONING=header` or `media_type` alone ([Versioning](/http/#selecting-the-version-by-header-or-media-type)) |
 
 <Aside type="note">
-  Because the document is composed from what the binary actually mounts, a worker
-  that serves no HTTP routes produces no spec — and an app only documents the
-  controllers it imports. Discovery is module-gated, like every other transport.
+  The document is composed from what the binary mounts, so a worker serving no
+  HTTP route produces none, and an app documents only the controllers it imports:
+  discovery is module-gated, as on every transport.
 </Aside>
 
 ## Describing an operation
 
-The signature carries most of an operation; each piece below is written once on
-the handler and read by the document, the route and a generated client alike.
+Each piece below is written once on the handler, and read by the document, the
+route and a generated client.
 
 ### Adding a summary and a description
 
@@ -148,7 +148,7 @@ A handler building its own `Response` names no body, so `response = Type` says i
 async fn archive(&self) -> Result<Response> { /* ... */ }
 ```
 
-Everywhere else the payload is read off the return type, by its type: a `Json<T>`
+Everywhere else the payload is read off the return type: a `Json<T>`
 bare, in a `Created`, a `Paginated` or a `Result`, an alias included, documents
 `T`, and a `Created<T>` its `201` and `Location`. `response` wins over the return
 type, so it never restates a typed answer.
@@ -303,9 +303,8 @@ A column a grant may withhold is nullable in the schema, and says so:
 },
 ```
 
-Every key stays required. The sentence sits on the row's own schema, so every route
-answering the row carries it, and GraphQL's SDL and an MCP tool's output schema say
-the same.
+Every key stays required. The sentence sits on the row's schema, so every route
+answering the row carries it, as do GraphQL's SDL and an MCP tool's output schema.
 
 ## What the document derives
 

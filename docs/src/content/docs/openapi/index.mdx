@@ -427,8 +427,7 @@ profile (`Surface::ByProfile`):
 | `<PREFIX>_OPENAPI__EMIT` | open under a declared development profile | whether the boot writes the document `/api-json` serves |
 | `<PREFIX>_OPENAPI__EMIT_PATH` | `openapi.json` | where it writes, a relative path being the app crate's |
 
-`EMIT` is off under test, so parallel suites never rewrite the file. Bounds are on
-the [environment reference](/configuration/env-reference/).
+`EMIT` is off under test, so parallel suites never rewrite the file.
 
 ### Pinning the info block in code
 

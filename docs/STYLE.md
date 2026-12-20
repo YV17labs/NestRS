@@ -60,8 +60,8 @@ names; the page's own headings are free, within two shapes:
 Every page states a `description` of at most 160 characters: the one question the page answers.
 
 The normative closing block is **`## Going further`**. Utility and terminal pages close without
-one: `404`, `glossary`, `decorators`, the env-var reference, and the landing, whose every door is
-already a card.
+one: `404`, `glossary`, `decorators`, the env-var reference, and the landing, whose doors stand
+in its hero and its bands (§ F).
 
 **It is 2–4 doors wide**: a closing block is where a reader leaves the page, not a second copy of
 what the page contained. A section index's list of its own pages is `## In this section`
@@ -255,12 +255,15 @@ wrong, each filed by a reader following a page verbatim — check them on sight:
 - **A table claiming to be complete.** A `## Configuration` table lists every variable of its
   namespace, and names the profile when a field is a `Surface`.
 - **A figure.** A count the landing or `/why/` states is one the repo still holds.
-- **A landing card.** A card is an `rs-cap` link of the landing, in `index.mdx` or a component it
-  imports, and its `href` is read first. Ending on a heading, the card names only what stands
-  under that heading (`TLS everywhere`). Ending on none, a card bearing the title of the page it
-  opens names only what that route holds, the page and those under it (`HTTP`), and one bearing
-  no page's title names several pages and opens the first (`Queue & Schedule`). The build reads
-  no words: a change moving text to another route or heading rereads each card naming it.
+- **A door of the landing.** A door is a link to a page of this site in the landing's hero or
+  bands, written in `index.mdx`, body or frontmatter, or in a component drawing either
+  (`Hero.astro`, `Capabilities.astro`). Its words are its own text and, where it ends a
+  paragraph, that paragraph, and its `href` is read first. Ending on a heading, the words name
+  only what stands under that heading (`TLS everywhere`, `The architecture`). Ending on none,
+  they name only what that route holds, the page and those under it (`HTTP`, `Packages`), but
+  for a card, an `rs-cap` link, whose name is no page's title: it names several pages and opens
+  the first (`Queue & Schedule`). The build reads no words: a change moving text to another
+  route or heading rereads each door naming it.
 - **A variable named for one deployment.** `NESTRS_ENV_PREFIX` renames every variable, so prose
   and a code comment write `<PREFIX>_SEAORM__URL`, inside backticks (bare, MDX reads a tag); a
   shell or `.env` block a reader copies, and output a binary prints, keep the default `NESTRS_`;

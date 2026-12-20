@@ -164,9 +164,11 @@ attributes:
 | `user_agent.original` | the client's user agent |
 
 Once a guard identified the caller, the span carries `enduser.id`, the identity
-your lines carry as `actor_id`, which leaves on every unit served for that
-caller. No `client.address` is recorded, since an address is personal data a
-collector keeps.
+your lines carry as `actor_id`. The conventions flag it as personal data, and it
+leaves on the span of every unit served for that caller, a job it enqueued
+included, to every collector the export reaches; a principal naming no actor
+sends none. No `client.address` is recorded, since an address is personal data
+a collector keeps.
 
 The span keeps the values the client chose that the conventions ask for,
 `url.path`, `user_agent.original` and `http.request.method_original`, a stated

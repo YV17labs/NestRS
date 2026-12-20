@@ -172,7 +172,7 @@ another number of parameters than its route declares answers `500` and files
 ### Writing a route template
 
 A path is written in OpenAPI's path templating, so the attribute, the document,
-the span's `http.route` and the [rate limiter's](/rate-limiting/) bucket all read
+the span's `http.route` and the [rate limiter's](/throttler/) bucket all read
 `/posts/{id}`:
 
 ```rust title="crates/features/src/posts/http/controller.rs"
@@ -1414,7 +1414,7 @@ on no line and no span, and a line of yours holding it holds personal data. The 
 it is only as trustworthy as the proxy that wrote it — list an ingress here only
 if it strips and rewrites the client's own forwarding headers.
 
-The [throttler](/rate-limiting/) resolves the client through this same
+The [throttler](/throttler/) resolves the client through this same
 mechanism, from this same list, so a request is never rate-limited as one
 address and handed to a handler as another.
 </Aside>
@@ -1828,5 +1828,5 @@ error: #[get] `/{*rest}/meta`: `{*rest}` comes last — a catch-all takes the re
 - [OpenAPI](/openapi/) — the document these routes compose, and how an operation
   says more.
 - [Static files](/static-files/) — a front end served beside the routes.
-- [Rate limiting](/rate-limiting/) — the throttler keyed on the client address.
+- [Rate limiting](/throttler/) — the throttler keyed on the client address.
 - [Testing](/testing/) — what a suite boots, drives and replaces.

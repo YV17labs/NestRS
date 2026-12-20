@@ -821,7 +821,7 @@ counts as a start. Reach for a throttle when a provider imposes a rate, and for
 `concurrency` for what a job holds while it runs.
 
 On Valkey the window is fixed and opens with its first start, as the
-[HTTP rate limiter's](/rate-limiting/) does, counted on the server's clock in
+[HTTP rate limiter's](/throttler/) does, counted on the server's clock in
 milliseconds. Starts on either side of its end can reach twice the limit in a
 short span. A backend lacking `Capability::Throttle` fails the worker's boot.
 

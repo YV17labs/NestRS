@@ -18,7 +18,7 @@ lint:
     cargo deny check bans licenses sources
     cargo metadata --no-deps --format-version 1 | jq -r '.packages[] | select(.publish != []) | .manifest_path' | while read -r manifest; do test -f "${manifest%/Cargo.toml}/LICENSE" || { echo "${manifest%/Cargo.toml} carries no LICENSE"; exit 1; }; done
     just _site-links crates/*/README.md
-    listed=$(cargo package -p nest-rs-cli --list --allow-dirty); for file in docs/getting-started.mdx docs-redirects/throttler.json; do printf '%s\n' "$listed" | grep -qx "$file" || { echo "nest-rs-cli's package holds no $file: crates/nest-rs-cli/docs links docs/src/content/docs, and docs-redirects links docs/src/redirects"; exit 1; }; done
+    listed=$(cargo package -p nest-rs-cli --list --allow-dirty); for file in docs/getting-started.mdx docs-redirects/rate-limiting.json; do printf '%s\n' "$listed" | grep -qx "$file" || { echo "nest-rs-cli's package holds no $file: crates/nest-rs-cli/docs links docs/src/content/docs, and docs-redirects links docs/src/redirects"; exit 1; }; done
     actionlint
     zizmor --offline --quiet .github
     cargo clippy --workspace --all-targets --all-features --keep-going -- -D warnings

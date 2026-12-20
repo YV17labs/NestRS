@@ -1,0 +1,5 @@
+{
+  "/rate-limiting/": "/throttler/",
+  "/rate-limiting/buckets/": "/throttler/",
+  "/rate-limiting/writing-a-store/": "/throttler/writing-a-store/"
+}

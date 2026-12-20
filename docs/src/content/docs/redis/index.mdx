@@ -238,7 +238,7 @@ maxmemory-policy noeviction
 
 | Binding | Keys with an expiry | What an eviction costs |
 |---|---|---|
-| [The rate limiter](/rate-limiting/#redis-shipped) | every window | a full window gone, so the client it denied is let through: the limit fails open |
+| [The rate limiter](/redis-throttler/#limits) | every window | a full window gone, so the client it denied is let through: the limit fails open |
 | [The schedule](/schedule/once/#the-keys) | every claim | a claim gone before its hold ends, so another replica fires the occurrence twice |
 | [The queue](/redis-queue/#limits) | its throttle window alone | a window that starts early; an `allkeys-*` policy evicts jobs |
 
@@ -250,7 +250,7 @@ it is the deployment's to set.
 
 A Valkey user is kept per server, so each binding's rule
 ([the queue's](/redis-queue/#granting-each-role-its-rule),
-[the rate limiter's](/rate-limiting/#redis-shipped),
+[the rate limiter's](/redis-throttler/#granting-the-rate-limiter-its-rule),
 [the schedule's](/schedule/once/)) is created on every node, with what its
 topology adds. Under Sentinel, the connection asks sentinels holding users one
 question:
@@ -345,6 +345,6 @@ TLS material beside a `redis://` URL fails the boot, since it would go unused.
 ## Going further
 
 - [Queue on Valkey](/redis-queue/) — the queue's keys, leases and dead letters.
-- [Rate limiting](/rate-limiting/) — the throttler's store on this connection.
+- [Rate limiting](/throttler/) — the throttler's store on this connection.
 - [Environment variables](/configuration/env-reference/) — every
   `<PREFIX>_REDIS__*`, with its bounds.

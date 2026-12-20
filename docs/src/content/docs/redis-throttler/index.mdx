@@ -1,0 +1,179 @@
+---
+title: Rate limiting on Valkey
+description: "The rate limiter's Valkey store: one budget across replicas, counted under a pseudonym in one script, the ACL it takes, and why it fails closed."
+sidebar:
+  order: 1
+---
+
+The `redis-throttler` feature counts the [rate limiter](/throttler/)'s buckets
+in Valkey, so every replica of an app spends one budget per client. The binding
+goes at the root, one line:
+
+```rust title="apps/api/src/module.rs"
+use nest_rs::core::module;
+use nest_rs::redis::RedisThrottlerModule;
+
+use features::posts::PostsHttpModule;
+
+#[module(imports = [
+    PostsHttpModule,
+    RedisThrottlerModule,
+])]
+pub struct ApiModule;
+```
+
+It supersedes the in-process store wherever it falls in the imports, imports the
+`RedisModule` opening its connection and shares it with any other binding, and
+counts each bucket under a pseudonym, in one script. The adapters keep their
+`ThrottlerModule` import, which still owns the policy and the guard.
+
+## Install
+
+```bash
+cargo add nest-rs --features redis-throttler
+```
+
+It compiles the throttler port, the [Valkey connection](/redis/) and the binding
+between them.
+
+## Wire it in
+
+### Setting the pseudonym key
+
+A bucket's subject, the route and the client's address or the field and the
+actor, is personal data, and Valkey keeps what it counts where a replica, a
+backup or a `SCAN` reads it. So the store counts under an HMAC of the subject,
+keyed by a secret every replica shares:
+
+```bash
+NESTRS_THROTTLER__PSEUDONYM_KEY_FILE=/run/secrets/throttler-pseudonym-key   # openssl rand -base64 32
+```
+
+The key is the same 32 bytes or more on every replica: replicas keyed apart
+would each count their own buckets in the shared store. A bucket is then the
+first 128 bits of HMAC-SHA256 of its subject, in hex.
+
+### Counting on a named instance
+
+The binding counts on the default instance unless its import names another:
+
+```rust title="apps/api/src/module.rs"
+use nest_rs::core::{instance, module};
+use nest_rs::redis::RedisThrottlerModule;
+
+#[instance]
+pub struct Cache;
+
+#[module(imports = [RedisThrottlerModule<Cache>])]
+pub struct ApiModule;
+```
+
+It imports `RedisModule<Cache>`, which reads `<PREFIX>_REDIS__CACHE__*`
+([a second Valkey](/redis/#a-second-valkey)). The policy stays
+`<PREFIX>_THROTTLER__*` ([its variables](/throttler/#configuration)) and the
+connection `<PREFIX>_REDIS__*` ([its variables](/redis/#configuration)): this
+page owns no namespace.
+
+## Where a counter lives
+
+Every bucket is one key, counting its current window, under the rate limiter's
+prefix:
+
+```text
+nestrs:throttler:buckets:<32 hex digits>
+```
+
+The hex digits are the pseudonym, so no client's address or identity is a key,
+and a `:` never reaches the tail.
+
+### Granting the rate limiter its rule
+
+The script is sent as `EVALSHA`, with a `SCRIPT LOAD` the first time Valkey has
+not cached it, and Valkey checks the commands inside it against the caller's ACL
+too. With the connection's `PING` and the `SELECT` of its URL's database, a user
+for the rate limiter is this rule and nothing more:
+
+```text title="Redis ACL — rate limiter"
+ACL SETUSER <user> reset on ><password> ~nestrs:throttler:* +ping +select +evalsha +script|load +incr +pttl +pexpire
+```
+
+The suite creates a user from this line and counts with it. Under Sentinel and
+on a Cluster the rule is created on every node, with what
+[its topology adds](/redis/#acl-on-sentinel-and-cluster), and an app that also
+queues or fires jobs once gives the same user
+[the queue's](/redis-queue/#granting-each-role-its-rule) and
+[the schedule's](/schedule/once/#the-keys) rules.
+
+## How a hit is counted
+
+One Lua script takes a hit, so the count is atomic across replicas with no
+check-then-act race:
+
+```lua title="from nest-rs-redis's throttler store, abridged"
+local ttl = redis.call('PTTL', KEYS[1])
+if ttl == 0 then
+  redis.call('PEXPIRE', KEYS[1], 0)
+  ttl = -2
+end
+local count = redis.call('INCR', KEYS[1])
+if ttl < 0 then
+  redis.call('PEXPIRE', KEYS[1], ARGV[1])
+  ttl = tonumber(ARGV[1])
+end
+return {count, ttl}
+```
+
+`INCR` counts, and `PEXPIRE` arms the window on the first hit. A window in its
+last millisecond, whose TTL Valkey answers `0`, has ended: the script deletes
+it, so that hit opens the next window, as it would in process.
+
+## When Valkey is slow or gone
+
+A backend failure denies: a rate limiter that fails open is not a rate limiter,
+so the store answers Valkey's error and the guard refuses the caller for the
+window. Each command is bounded by `<PREFIX>_REDIS__CONNECT_TIMEOUT_SECS`, 10 s
+by default, well inside the guard's own net, and the boot refuses a budget at or
+past it, so an outage reaches the guard's line as Valkey's own error. The
+refusal's reasons are on [Writing a rate-limit store](/throttler/writing-a-store/#when-the-backend-fails).
+
+## Testing
+
+### Giving the suite a pseudonym key
+
+A suite booting the app's module needs the key too, as a fixture of the test
+profile:
+
+```bash title="apps/api/.env.test"
+NESTRS_THROTTLER__PSEUDONYM_KEY=api-test-throttler-pseudonym-key-0001
+```
+
+The suite then boots the module `main` boots and counts on its own Valkey
+database ([pointing the suites at their own database](/redis/#testing)). Without
+the line, its boot fails as a deployment's would.
+
+## Limits
+
+- **The server runs `maxmemory-policy noeviction`.** A window carries an expiry,
+  so a `volatile-*` or `allkeys-*` policy may evict a full one, and the client it
+  denied gets through; the boot cannot read the policy
+  ([eviction](/redis/#eviction)).
+- **Changing the key starts every bucket afresh**, which costs a window at most.
+
+## What fails if you get it wrong
+
+- No `<PREFIX>_THROTTLER__PSEUDONYM_KEY` fails the boot, naming the store and
+  the variable.
+- A key under 32 bytes is refused, without being repeated: HMAC-SHA256's key is
+  as strong as its length up to the hash's size (RFC 2104 §3).
+- A second vendor binding beside it fails the boot, naming both.
+- A `<PREFIX>_REDIS__CONNECT_TIMEOUT_SECS` at or past the guard's net, 18
+  seconds, fails the boot.
+- An ACL user missing a command of the rule refuses every caller, and Valkey
+  files the denial in `ACL LOG`.
+
+## Going further
+
+- [Rate limiting](/throttler/) — the guard, its limits and its buckets.
+- [Valkey](/redis/) — the connection, its topologies and its TLS.
+- [Queue on Valkey](/redis-queue/) — the other binding on the same connection.
+- [Writing a rate-limit store](/throttler/writing-a-store/) — another backend.

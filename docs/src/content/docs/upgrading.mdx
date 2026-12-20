@@ -1337,7 +1337,7 @@ lists what the boot, a log or the wire shows when one is missed.
       and each page gives its rule whole — the commands a binding sends, those
       inside its Lua scripts included, since Redis checks them against the
       caller's ACL as well: [the queue](/redis-queue/#where-a-queue-lives)
-      under `~nestrs:queue:*`, [the rate limiter](/rate-limiting/#redis-shipped)
+      under `~nestrs:queue:*`, [the rate limiter](/redis-throttler/#granting-the-rate-limiter-its-rule)
       under `~nestrs:throttler:*` and [a schedule's claims](/schedule/once/#the-keys)
       under `~nestrs:schedule:*`; an app running several gives one user each rule.
       A dashboard or an ACL written for the rate limiter's 6.x keys
@@ -1346,7 +1346,7 @@ lists what the boot, a log or the wire shows when one is missed.
       `<PREFIX>_THROTTLER__PSEUDONYM_KEY`: set it, the same 32 bytes or more on
       every replica, or the boot refuses. 6.x's buckets, named by the client's
       address, expire with their window; see
-      [Redis, shipped](/rate-limiting/#redis-shipped).
+      [Rate limiting on Valkey](/redis-throttler/).
     - **TLS**: `rediss://` is verified against the URL's host, and a Valkey whose
       certificate chains to an authority only Mozilla's roots held needs it in
       the system's store or in `<PREFIX>_REDIS__TLS_CA_CERT`;

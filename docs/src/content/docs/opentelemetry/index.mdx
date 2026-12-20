@@ -176,9 +176,10 @@ one that parsed: a `traceparent` the transport did not continue as its four hex
 fields, and a trusted proxy's `X-Request-Id` only as a UUID or 16 to 64 hex
 digits, which is all the span can check.
 
-It is named `{method} {route}` through `otel.name`; a request the fallback
-answers takes its mount's catch-all, `GET /{*path}`, one nothing claims its
-method alone, and a method outside the known set reads `HTTP`. Size and duration
+It is named `{method} {route}` through `otel.name`, a request dropped before it
+answered included, so a backend groups it with the answered ones; a request the
+fallback answers takes its mount's catch-all, `GET /{*path}`, one nothing claims
+its method alone, and a method outside the known set reads `HTTP`. Size and duration
 are measured at end of body, so a half-streamed answer still makes one complete
 span, and `<PREFIX>_HTTP__ACCESS_LOG=false` changes nothing here.
 
@@ -196,12 +197,18 @@ where a convention asks for a finer class the span carries it:
 | a WebSocket message, a GraphQL operation or root field the caller's own failure ended (a `4xx` problem, a denial, an undecodable payload, an unknown event, a refused document) | nothing |
 | a unit cut at its deadline or stopped by its client | its class in `error.type` alone |
 | a unit answering `2xx` after an `error` line was filed in its span | status `Error`, no description: tracing-opentelemetry sets it for the line |
+| a job, a tick or a listener call a layer settled: a job an exception filter acknowledged, a tick it skipped | status `Error` and the description all the same: the unit has no caller, so it fails whatever a layer answered |
+| a WebSocket message an exception filter answered in a frame of its own | what the failure under it records: a filter's reply changes what the client reads, never who failed |
+| a failure an interceptor raised in place of the handler's | that failure's class, since it is the one the filter answered: a `409` swapped for an error of the server's records, the reverse does not; a problem the filter answers decides by its status |
 
 A unit meeting several failures describes the last. One that rendered a `5xx`
 by hand then answered `2xx`, or a subscription whose item failed while its socket
 stayed open, describes nothing; a failure of the server's answered in your own
 words needs a `5xx` [`Problem`](/http/#mapping-a-feature-error) to record. No
 `exception` event is recorded: the failure line already carries it.
+
+The span reads what the unit decided, as its [operation line](/logging/#reading-an-outcome)
+does, so a unit whose work rolls back never says `ok`.
 
 ## Statements and commands
 

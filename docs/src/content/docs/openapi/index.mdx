@@ -287,8 +287,8 @@ deprecation: @1791417600
 The operation is `deprecated: true`, a generated client marks it `@deprecated`,
 and every answer, a guard's refusal included, carries the RFC 9745 header; a
 handler's `Err` is rendered past the route and carries none. A version string is a
-compile error, and so is Rust's own `#[deprecated]` on a handler, naming
-`deprecated = "…"`.
+compile error, and so is Rust's own `#[deprecated]` on a handler or a controller,
+naming `#[api(deprecated = "…")]` on the handler.
 
 ### Reading a field a grant may withhold
 

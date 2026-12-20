@@ -267,8 +267,9 @@ does not resolve. A route that moved gets an entry in `src/redirects/<section>.j
 named for its old route's first segment; a table is a file of that folder itself so named, and
 `nestrs docs` reads the same files (`tablesIn`, `docs/src/redirects.mjs`). The Docs job fails
 when a page a released line serves is neither served nor redirected by the next line. An entry
-answers a bookmark and decides no link: a page linking a moved route is re-pointed by what the
-link's text, or the column over its cell, names.
+answers a bookmark and decides no link: a page linking a moved route is re-pointed to the page
+holding all its text names, a card's name and description read together, and a table's cell to
+what the column over it names, whatever the cell's old text said.
 
 ## G. The order inside a page
 

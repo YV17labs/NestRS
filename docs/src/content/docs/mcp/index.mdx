@@ -878,6 +878,12 @@ or it goes unused for `<PREFIX>_MCP__SESSION_IDLE_TIMEOUT_SECS`, after which its
 next request answers `404`. A `2026-07-28` request opens no session, so the cap
 never refuses it.
 
+Two `initialize`s racing for the last place both pass the check in front of
+rmcp, and the session manager refuses the second with the same `503` and `warn`.
+A new session waits 60 seconds for its `initialize`, a wait set in code that no
+variable moves. A `DELETE` of a session the endpoint does not hold, closed or
+never opened, is answered `404`.
+
 ### Binding a session to its principal
 
 A session belongs to the subject and the tenant its `initialize` was served for,

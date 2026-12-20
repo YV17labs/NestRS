@@ -748,6 +748,20 @@ chain to the store.
   [Calling another service](https://nestrs.dev/main/reqwest/) and
   [Resilience](https://nestrs.dev/main/resilience/). Every earlier fundamentals
   route redirects, and `nestrs docs` follows the same redirects.
+- **The operations documentation is one page per capability.**
+  [Logging](https://nestrs.dev/main/logging/) holds what the console writes and
+  the operation line every unit files;
+  [OpenTelemetry](https://nestrs.dev/main/opentelemetry/) the export, its
+  traces, metrics and configuration;
+  [Server-Timing](https://nestrs.dev/main/server-timing/) and
+  [Health](https://nestrs.dev/main/health/) one capability each, health's
+  indicators and their gating on it. Rate limiting is served at
+  [/throttler/](https://nestrs.dev/main/throttler/), named for its feature,
+  with [Writing a rate-limit store](https://nestrs.dev/main/throttler/writing-a-store/)
+  for the seam, and [Rate limiting on Valkey](https://nestrs.dev/main/redis-throttler/)
+  holds the Valkey store. Every earlier `/rate-limiting/…`, `/health/…` and
+  `/opentelemetry/…` route redirects to the page that holds its text now, and
+  `nestrs docs` follows the same redirects.
 - **An upload takes a `Put`.** `Storage::put_bytes(key, bytes, &put)`,
   `put_stream(key, &put, stream)` and `presign_put(key, &put, expires)` take
   one `Put`, where the first two took a content type and the third a

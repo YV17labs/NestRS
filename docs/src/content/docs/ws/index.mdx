@@ -953,6 +953,11 @@ singletons: a broadcast on one never reaches the other's sockets, and `ChatGatew
 beside it stays untouched. One `WsModule` import covers both registries. Reach
 for a room, not a namespace, when two paths broadcast to the same audience.
 
+A connection's id is `client.id()`, which `WsServer::emit`, `join` and `leave`
+take. Each registry numbers its connections from its own counter, so one id
+names two connections in two registries: push to an id through the registry of
+the gateway that issued it.
+
 ## The socket's bounds
 
 ### Pinning the bounds

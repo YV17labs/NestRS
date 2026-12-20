@@ -16,7 +16,8 @@ use tokio::sync::mpsc::Sender;
 use crate::envelope::WsEnvelope;
 
 /// Identifies one live connection within a [`WsServer`]. Allocated on connect;
-/// never reused within a process run.
+/// never reused within a process run. Each `WsServer<N>` counts its own, so an
+/// id names a connection only in the registry that issued it.
 pub type ConnId = u64;
 
 /// Bounded per-connection outbox capacity: a slow consumer sheds further pushes

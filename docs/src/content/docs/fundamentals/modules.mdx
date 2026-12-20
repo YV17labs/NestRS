@@ -1,35 +1,14 @@
 ---
 title: Modules
-description: "The composition unit of every NestRS app — what #[module] declares, how imports wire up, and how a root module grows."
+description: "The composition unit of every NestRS app: what #[module] declares, how imports wire up, how a root grows, and what the boot does with it."
 sidebar:
   order: 2
 ---
 
-import { Aside, FileTree } from '@astrojs/starlight/components';
+import { FileTree } from '@astrojs/starlight/components';
 
-Every NestRS binary is a tree of modules. This page walks **`blog`**
-through four steps, from what `nestrs new` writes to the composed root the
-[tutorial](/tutorial/) implements:
-
-1. **A feature adapter and a root** — the handler in the adapter, the root
-   importing it.
-2. **A feature of its own** — a domain gets its port and one adapter per edge.
-3. **Wire imports** — static vs dynamic framework modules.
-4. **Compose** — the root lists imports only; adapters own the handlers.
-
-The snippets are illustrative. Step ① matches the
-[Fundamentals](/fundamentals/) tour — the same `BlogModule` grows on the
-rest of this page.
-
-## Start with a feature adapter and a root
-
-A module is a struct decorated with `#[module(...)]`. It declares two
-things: the **providers it owns** (built and registered into the
-container) and the **modules it imports** (whose providers it can
-inject).
-
-`nestrs new blog` writes the shape every app keeps. The handler lives in a feature's
-adapter, beside the port it serves:
+Every NestRS binary is a tree of modules. A module is a struct listing the
+providers it builds and the modules it imports:
 
 ```rust title="crates/features/src/blog/http/module.rs"
 use nest_rs::core::module;
@@ -41,7 +20,21 @@ use crate::blog::BlogModule;
 pub struct BlogHttpModule;
 ```
 
-and the app's root imports the adapter, the edge it serves:
+The container builds `BlogController` and hands it what it injects from
+`BlogModule`. The controller brings `HttpModule`, which starts the server: its
+decorator already says the edge.
+
+## Declaring a module
+
+| List | Holds | Purpose |
+|------|-------|---------|
+| `providers = [...]` | structs this module builds: services, controllers, guards | registered into the flat container, each by one module |
+| `imports = [...]` | other modules, by type or by `Module::for_root(x)` | their providers become injectable here |
+
+### Starting with an adapter and a root
+
+`nestrs new blog` writes the shape every app keeps. The handler lives in the
+feature's adapter above, and the app's root imports that adapter:
 
 ```rust title="apps/blog/src/module.rs"
 use nest_rs::core::module;
@@ -52,9 +45,8 @@ use features::blog::BlogHttpModule;
 pub struct BlogModule;
 ```
 
-The controller brings `HttpModule`, which starts the server: the decorator already
-says the edge. Two modules are named `BlogModule`, the feature's port and the app's
-root, and the path says which; the app only ever names the adapter.
+Two modules are named `BlogModule`, the feature's port and the app's root, and
+the path says which. The app only ever names the adapter:
 
 ```mermaid
 flowchart TB
@@ -66,68 +58,50 @@ flowchart TB
   BC -. "brings" .-> HM[HttpModule]
 ```
 
-## Two lists, one purpose
+### A feature of its own
 
-| List | Holds | Purpose |
-|------|-------|---------|
-| `providers = [...]` | Injectable structs this module builds — services, controllers, … | Registered into the flat container |
-| `imports = [...]` | Other modules — by type or by `Module::for_root(opts)` | Their providers become injectable here |
+A domain gets a folder and a name prefix of its own under `crates/features/src/`.
+Its **port** holds the service and the data layer, and no controller, resolver or
+gateway:
 
-A provider listed by another module cannot be redeclared — the container
-is flat. The access graph (see [Providers](/fundamentals/providers/))
-ensures every `#[inject]` resolves through `imports`.
+```rust title="crates/features/src/posts/module.rs (from the demo, abridged)"
+// …
+#[module(
+    imports = [EventsModule],
+    providers = [PostsService, PublicationStore, PostAuthorGuard],
+)]
+pub struct PostsModule;
+```
 
-List order does not decide what registers, and a module's providers build in
-dependency order. It does order the hooks the graph leaves free, and what a
-hand-written module installs reaches only what registers after it
-([what is global](/fundamentals/module-boot/#what-is-global)). We still list imports in a
-readable order: **infrastructure → the transports it pins → feature
-adapters**. The app root imports **`PostsHttpModule`**, not
-`PostsModule` — the port rides along inside the adapter's own `imports`.
-Business modules sit at the bottom of the list.
+Each edge is an **adapter** in a folder of its own, importing the port and
+listing what that edge serves:
 
-## A feature of its own
+```rust title="crates/features/src/posts/http/module.rs (from the demo, abridged)"
+// …
+#[module(
+    imports = [PostsModule, AuthzModule],
+    providers = [PostsController, PostAuditInterceptor],
+)]
+pub struct PostsHttpModule;
+```
 
-A real domain gets a feature of its own under `crates/features/src/`, with its
-**own name prefix**: `PostsService` and `PostsController` under `PostsModule`,
-where `Blog*` was the greeting the scaffold starts from.
+A `module.rs` defines exactly one `#[module]`, so several modules are several
+folders, never a `*_module.rs`:
 
 <FileTree>
 - crates/features/src/posts/
-  - module.rs (PostsModule — the port)
+  - module.rs (PostsModule, the port)
   - service.rs (PostsService)
   - entity.rs
-  - dto.rs
   - error.rs
   - http/
-    - module.rs (PostsHttpModule — imports PostsModule)
+    - module.rs (PostsHttpModule, importing PostsModule)
     - controller.rs (PostsController)
 </FileTree>
 
-One feature, several modules — never one umbrella import. The port
-(`PostsModule`) holds the data layer — `PostsService`, entity, repo wiring.
-It registers **no** controller, resolver, or gateway. Each transport
-adapter (`PostsHttpModule`, …) imports the port and mounts **its** edge only,
-and the decorator on its provider brings the transport that edge runs on.
-
-### Why not put the controller in `PostsModule`?
-
-If `PostsController` lived in `PostsModule`, every binary that imported
-`PostsModule` would mount HTTP routes — a worker that only enqueues jobs,
-another feature that injects `PostsService`, a headless test harness.
-Importing the port would always drag the transport with it.
-
-Splitting keeps transport **opt-in per binary**:
-
-| Root imports | What activates |
-|--------------|----------------|
-| `PostsModule` only | Data layer — `PostsService` injectable, **no HTTP routes** |
-| `PostsHttpModule` | HTTP adapter — imports `PostsModule`, mounts `PostsController`, which brings `HttpModule`, and serves it |
-
-`BlogModule` lists `PostsHttpModule`, not `PostsModule`. The adapter
-already imports the port; listing both would be redundant. A
-`worker` binary would import `PostsModule` (or a queue adapter)
-without ever pulling in HTTP.
+The controller stays out of the port so that importing the port mounts no route.
+A worker that only injects `PostsService` imports `PostsModule`; the API imports
+`PostsHttpModule`, and the port rides along:
 
 ```mermaid
 flowchart TB
@@ -138,61 +112,16 @@ flowchart TB
   PC -. "brings" .-> HM[HttpModule]
 ```
 
-<Aside type="note">
-**One `#[module]` per folder.** A `module.rs` defines exactly one
-`#[module]` struct. Multiple modules per feature ⇒ multiple folders. No
-`*_module.rs` — the file is always `module.rs`.
-</Aside>
+## Importing a module
 
-## Static and dynamic imports
+### Importing it bare
 
-Framework and feature modules appear in `imports` two ways.
-
-**Dynamic** — a call expression returning a `DynamicModule`, usually
-with configuration at the import site:
+A module is imported as a type, and reads its configuration from the
+environment:
 
 ```rust title="apps/blog/src/module.rs"
-HttpModule::for_root(HttpConfig {
-    compression: true,
-    ..Default::default()
-})
-```
-
-**Static** — a type, bare or with a type argument naming an instance
-(`RedisModule<Cache>`, below). Feature adapters like `PostsHttpModule`
-import this way, and so does every module reading its config from the
-environment alone (`SeaOrmModule`):
-
-```rust title="apps/blog/src/module.rs"
-PostsHttpModule
-```
-
-Static modules dedupe automatically: if two branches of the import tree
-both reach `SeaOrmDatabaseModule` (a bare binding, which imports the
-`SeaOrmModule` opening its pool), its providers are built once. A dynamic import carries its own config, so each
-call is read — but what it wires once per app lives in the module it
-imports by type, so it is wired once (see [Safe to import twice](/fundamentals/module-boot/#safe-to-import-twice)).
-
-A dynamic import is the module it configures, as a NestJS `DynamicModule`
-names its `module`: importing `StorageModule::for_root(cfg)` reaches what
-`StorageModule` provides, exactly as importing `StorageModule` does.
-
-A module an app can open once per [instance](/fundamentals/instances/)
-names it as a type argument in a bare import, `BucketModule<Cache>` beside
-the default's bare `BucketModule`, and in the value of a pin,
-`BucketModule::for_root((Cache, cfg))` beside the default's `for_root(cfg)`.
-
-<Aside type="tip">
-Env vars (`<PREFIX>_<NAMESPACE>__<KEY>`) fill a module's config at boot. A
-bare import reads it from the environment alone; `for_root` pins a config,
-defaults in code that the real environment can
-still override **per field** — never a lock — while the `.env` files no longer
-reach that namespace at all, see
-[the dual-path rule](/configuration/pinning/#the-dual-path-rule). For the imports above:
-
-```rust title="apps/blog/src/module.rs"
-SeaOrmModule
-HttpModule
+#[module(imports = [SeaOrmDatabaseModule, PostsHttpModule])]
+pub struct BlogModule;
 ```
 
 ```bash title=".env"
@@ -201,16 +130,40 @@ NESTRS_HTTP__HOST=0.0.0.0
 NESTRS_HTTP__PORT=4000
 ```
 
-Pin values in code when the repo should ship a default; read secrets
-and deployment-specific host/port from env. See
-[Configuration](/configuration/).
-</Aside>
+A binding imports the resource it runs on, so `SeaOrmDatabaseModule` brings the
+`SeaOrmModule` opening its pool. A module an app opens more than once takes its
+[instance](/fundamentals/providers/#instances) as a type argument,
+`RedisModule<Cache>`.
 
-## Compose the root module
+### Pinning its configuration
 
-Once `blog` needs persistence, the scaffold's greeting gives way to `posts/`, and
-the root picks up the backend it chooses. It still lists no provider — it only
-composes imports:
+A module owning a configuration takes one at the import site through `for_root`:
+
+```rust title="apps/blog/src/module.rs"
+#[module(imports = [
+    HttpModule::for_root(HttpConfig {
+        compression: true,
+        ..Default::default()
+    }),
+    PostsHttpModule,
+])]
+pub struct BlogModule;
+```
+
+The value is a default in code, never a lock: the process's variables still
+override it field by field, while the `.env` files no longer reach that namespace
+([the dual-path rule](/configuration/#the-dual-path-rule)). Pin what the
+repository should ship, and leave secrets and a deployment's host and port to the
+environment.
+
+Importing `StorageModule::for_root(cfg)` reaches what `StorageModule` provides,
+exactly as its bare import does. A named instance is pinned in the value,
+`RedisModule::for_root((Cache, cfg))`.
+
+### Composing the root module
+
+The root lists no provider. It picks the backends, then the adapters this binary
+serves:
 
 ```rust title="apps/blog/src/module.rs"
 #[module(
@@ -222,39 +175,10 @@ composes imports:
 pub struct BlogModule;
 ```
 
-`PostsHttpModule` imports `PostsModule`, the port, and registers
-`PostsController`, which brings `HttpModule`, which starts the transport. The
-root lists the adapter and nothing it brings: it never lists the port when it
-only wants this transport, never a transport it does not serve, and names
-`HttpModule` only to pin its config (`HttpModule::for_root(HttpConfig { .. })`) — same pattern
-for every edge.
-
-Each import contributes its providers. HTTP mounts only what the import
-tree reaches. Linking a crate without importing its module keeps its
-providers **inert** — compiled in, not activated. The boot seals what the
-tree reaches into the container; a container built by hand with
-`Container::builder()` carries no such set, so a transport asked to discover
-from it refuses with `UngatedDiscoveryError`, naming what it discovers, rather
-than activating everything linked.
-
-A module listing a controller, a gateway, a resolver, an `#[mcp]`, `#[process]`
-or `#[scheduled]` host imports what that edge runs on, bare, because the
-decorator on the host says so; a module the app does not reach brings nothing, so
-the root's import of the adapter is still the one line opening the edge. A
-module listing no host, such as an adapter holding only an interceptor, imports
-its transport itself. So does a hand-written module registering a host, or a host
-you seed: no `#[module]` lists it, so it brings nothing, and the run names it at
-`warn` (`host not served: its edge's transport is not attached`) when nothing
-imports what its edge runs on. HTTP, WebSockets and MCP build their own instance
-from what the registration attaches, so a seed serves nothing there even beside
-the transport, and the run says that instead (`host not served: its edge does not
-mount an instance`): list the host in a `#[module]`'s `providers`.
-
-An app run with no transport at all says `app serves nothing: no transport is
-attached`, runs its init hooks and stops.
-
-That is the usual shape of a root module: compose features and
-framework modules; let adapters own the handlers.
+It never lists a port beside its adapter, nor a transport but to pin its
+configuration. What it does not import stays **inert**: a crate linked into the
+binary activates nothing until a module of it is reached. Solid arrows from
+`BlogModule` are its direct imports, and everything else comes through them:
 
 ```mermaid
 flowchart TB
@@ -268,29 +192,120 @@ flowchart TB
   PHM --> PC[PostsController]
 ```
 
-Solid arrows from `BlogModule` are **direct** imports. `PostsModule` and
-`HttpModule` are reachable only through `PostsHttpModule` — that is the point.
+The order of `imports` decides neither what registers nor what builds first,
+since providers build in dependency order. It orders the
+[hooks](/fundamentals/lifecycle/#ordering-and-failure) the graph leaves free, and
+what [a hand-written module installs](#what-is-global). By convention,
+infrastructure comes first and the adapters last.
 
-<Aside type="note" title="What to remember">
-- **`#[module]` = two lists** — `providers` you build, `imports` you depend on.
-- **Port vs adapter** — data in `PostsModule`, routes in `PostsHttpModule`, whose controller brings the transport it serves on; import the adapter at the root when you want that edge.
-- **Opt-in per binary** — import only the modules your deploy serves; everything else stays inert.
-</Aside>
+### Serving a host no module lists
 
-## Boot sequence
+A controller, a gateway, a resolver, an `#[mcp]`, `#[process]` or `#[scheduled]`
+host listed in a module brings the edge it runs on. One you seed, or register
+from a hand-written module, brings nothing, and the run says so:
 
-The boot runs four phases over the import tree — seeds, collect, factories,
-register — and reaches what a seed or a factory makes from anywhere, what a module
-lists only through an import. [Module boot](/fundamentals/module-boot/) walks
-each phase, [what is global](/fundamentals/module-boot/#what-is-global), and why a
-module imported twice builds once.
+```text frame="terminal"
+ WARN nest_rs::app: host not served: its edge's transport is not attached host="PostsController" import="HttpModule"
+```
+
+List the host in a `#[module]`. HTTP, WebSockets and MCP build their own instance
+from that listing, so importing the transport beside a seed still serves nothing
+there (`host not served: its edge does not mount an instance`). A module listing
+no host, such as an adapter holding only an interceptor, imports its transport
+itself.
+
+An app with no transport at all runs its init hooks, says
+`app serves nothing: no transport is attached`, and stops.
+
+## Booting
+
+`App::builder().build().await` runs four phases, in order:
+
+1. **Seeds**: the values `main` gives with `.provide(value)`. A seed wins over a
+   factory of the same type, and one of a type a module lists is a duplicate the
+   boot refuses. A test replaces a provider with an
+   [override](/testing/#replacing-a-provider) instead.
+2. **Collect**: every imported module queues the async factories it declares,
+   such as a connection pool.
+3. **Factories**: the queue is awaited, and what each makes is global.
+4. **Register**: every imported module builds its providers in dependency order,
+   its imports first.
+
+A provider whose dependency nothing had registered yet, across an import cycle or
+a type a hand-written module registers later, fails the boot naming it and why
+(`UnbuiltProviderError`). A container built by hand with `Container::builder()`
+went through no boot, so a transport asked to discover from it refuses with
+[`UngatedDiscoveryError`](https://docs.rs/nest-rs-core/latest/nest_rs_core/struct.UngatedDiscoveryError.html)
+rather than activate everything linked.
+
+### Importing a module twice
+
+Two branches reaching one module, a **diamond**, build it once:
+
+```rust title="a diamond in the import graph"
+#[module(imports = [Common])]
+pub struct B;
+
+#[module(imports = [Common])]
+pub struct C;
+
+#[module(imports = [B, C])]
+pub struct A;
+```
+
+```mermaid
+flowchart TB
+  A --> B
+  A --> C
+  B --> Common
+  C --> Common
+```
+
+The same holds for a module you configure. Every controller brings a bare
+`HttpModule`, and an app pinning it still runs one server; every resolver brings
+`GraphqlModule`, and `/graphql` is mounted once.
+
+What two imports cannot both have is a value each one chose. Two pins of one
+configuration, or two MCP server identities, fail the boot before anything is
+built:
+
+```text title="two pins of one config"
+contested declaration: `HttpConfig` is declared twice — by `HttpModule::for_root(..)`
+at `imports[0]` of `BlogModule`, and by `HttpModule::for_root(..)` at `imports[0]`
+of `PostsHttpModule`. A config has one seam — pin it once, on the `for_root` of
+the module that owns it, and let every other import of that module stay bare.
+```
+
+## What is global
+
+What a seed or a factory makes is **global**: any provider injects it, whichever
+module queued it. What a module lists in `providers` is **import-gated**: only
+that module and those importing it, at any depth, reach it.
+
+| Global in every app | Made by |
+|---|---|
+| every `#[config]` a module reads | the module reading it |
+| the connections: `DatabaseConnection`, and `RedisConnection` once per [instance](/fundamentals/providers/#instances) | the resource's module |
+| the backend bound to a port: `dyn UnitOfWork`, the queue's `Jobs`, `dyn ThrottlerStore`, `dyn OccurrenceLock`; the `ThrottlerGuard` over its store | the binding |
+| `JwtService` and `OAuthClient` | their modules |
+| `AppLifecycle`, `ReachableProviders`, `ProviderOrder` and `Composition` | the kernel |
+| a value given to `App::builder().provide(value)` | you |
+
+Global is no licence for data access: a connection is still reached through a
+service and `Repo`.
+
+What a hand-written module installs in its own `register`, as `EventsModule` does
+its `EventBus` and `OpenTelemetryModule` its `Metrics`, is neither: the access
+graph does not see it. A provider registered after it reaches it, and one
+registered before fails the boot, so import the module installing it. In a module
+of your own, open app-wide infrastructure in a factory, and list what you gate in
+`providers`.
 
 ## Going further
 
-- [Fundamentals](/fundamentals/) — minimal `BlogModule`, boot-time access
-  graph, breaking wiring on purpose.
-- [Providers](/fundamentals/providers/) — injectable types, scopes, the
-  access graph in detail.
-- [Configuration](/configuration/) — env vars and dynamic modules.
-- [HTTP transport](/http/configuration/) — `HttpModule::for_root(...)`
-  end to end.
+- [Providers](/fundamentals/providers/) — the types a module builds, and the
+  access graph that checks each `#[inject]` against the imports.
+- [Configuration](/configuration/) — the variables an import reads, and the base
+  a pin sets.
+- [Lifecycle](/fundamentals/lifecycle/) — what the app does once its container is
+  built.

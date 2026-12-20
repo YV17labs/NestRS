@@ -149,7 +149,7 @@ scope (`current_executor_scope()`):
   emitted naming the entity and action. A missing authz module shows
   up as an empty (and noisy) endpoint in the first manual test, never
   as a cross-tenant leak. Match every new controller with its authz
-  module, and write a [negative-path test](/testing/negative-path/)
+  module, and write a [negative-path test](/testing/#testing-what-must-be-refused)
   that pins the behavior.
 
 A unit naming its read with `#[public(Read, Entity)]` runs `AbilityGuard`
@@ -165,7 +165,8 @@ lookup, `CrudService::access`'s existence probe) stay inside `Repo`
 through `Repo::unscoped()` / `unscoped_by_id()` — an explicit, greppable
 opt-out of the row scope, never a raw `find()` around the choke point. They
 drop the ability only: a soft-deleted row stays hidden there too, and
-`Repo::with_tombstones` is the one read that keeps it.
+`Repo::with_tombstones` is the read that keeps it
+([soft-deleting rows](/seaorm/#soft-deleting-rows)).
 No webhook ingress exists, and `Repo::unscoped` is not for one: its rustdoc names what
 a signature-authenticated route must clear first — raw-body HMAC-SHA256 verification in
 a `Guard`, a constant-time compare, a replay window, fail-closed secret handling and a
@@ -226,7 +227,7 @@ another entity — a subquery over `orgs` — takes that entity's own filter fro
 filtered. The select hands out no statement, so `.query()` and `.select_only()`
 do not compile on it, and a raw `Expr::cust` in its filter stays one operand beside
 the ability's, refused when its text would leave it
-([Raw SQL in a filter](/database/raw-sql/)).
+([Writing raw SQL in a filter](/seaorm/#writing-raw-sql-in-a-filter)).
 
 ## Going further
 

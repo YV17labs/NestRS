@@ -1,0 +1,316 @@
+---
+title: Writing a config source
+description: "Read configuration from somewhere the environment cannot reach: implement ConfigSource, load a config through it, and seed what it read."
+sidebar:
+  order: 2
+---
+
+A config reads through a
+[`ConfigSource`](https://docs.rs/nest-rs-config/latest/nest_rs_config/trait.ConfigSource.html).
+The default, `EnvSource`, reads the process environment and then the `.env`
+files, and a mounted secret is already
+[a `_FILE` variable](/configuration/#giving-a-value-as-a-file). Write one only for a
+store that can do neither, such as a Vault answering over HTTP alone:
+
+```rust title="crates/vault/src/source.rs"
+use std::collections::HashMap;
+
+use nest_rs::config::ConfigSource;
+
+pub struct VaultSource {
+    snapshot: HashMap<String, String>,
+}
+
+impl ConfigSource for VaultSource {
+    fn get(&self, var: &str) -> Option<String> {
+        self.snapshot.get(var).cloned()
+    }
+}
+```
+
+## Install
+
+```bash
+cargo add nest-rs --features config
+```
+
+`config` is a default feature, and a source needs no other.
+
+## The contract
+
+### Answering a lookup
+
+`get` is synchronous, because a config loads synchronously at boot. A remote
+source therefore fetches its keys once and answers from memory:
+
+```rust title="crates/vault/src/source.rs"
+use nest_rs::core::EnvPrefix;
+
+use crate::VaultClient;
+
+impl VaultSource {
+    pub async fn fetch(client: &VaultClient, path: &str) -> anyhow::Result<Self> {
+        let response = client.read(path).await?;
+        let snapshot = response
+            .data
+            .into_iter()
+            .map(|(k, v)| (format!("{}_{}", EnvPrefix::current(), k.to_ascii_uppercase()), v))
+            .collect();
+        Ok(Self { snapshot })
+    }
+}
+```
+
+`var` is the whole name, uppercased: `<PREFIX>_SEAORM__URL`, so this Vault holds
+`seaorm__url`. `VaultClient` is your own client of its API.
+
+An empty string is unset, whatever the source returns. Every key is asked under
+two names, `<KEY>` and `<KEY>_FILE`, and a value for both is refused naming the
+two.
+
+### Saying what the deployment set
+
+Two more methods say which values the deployment itself supplied, each with a
+default:
+
+```rust title="nest_rs::config::ConfigSource"
+pub trait ConfigSource: Send + Sync + 'static {
+    fn get(&self, var: &str) -> Option<String>;
+
+    fn get_from_deployment(&self, var: &str) -> Option<String> {
+        self.get(var)
+    }
+
+    fn in_deployment(&self, var: &str) -> bool {
+        self.get_from_deployment(var).is_some()
+    }
+}
+```
+
+`get_from_deployment` is the tier that outranks a value
+[pinned in code](/configuration/#the-dual-path-rule). It defaults to `get`, so a
+secret from your source is never shadowed by a struct literal.
+
+Override it when your source also serves a lower tier, as `EnvSource` serves the
+`.env` files. Only a reader narrowed with
+[`over_pinned()`](https://docs.rs/nest-rs-config/latest/nest_rs_config/struct.ConfigService.html#method.over_pinned)
+puts that tier under a pin, as [the binding](#pinning-a-value-under-the-source)
+shows. The reader `with_source` returns reads `get` for every key the deployment
+does not name.
+
+## The binding
+
+`main` loads the config through the source and seeds it:
+
+```rust title="apps/api/src/main.rs"
+use std::sync::Arc;
+
+use anyhow::Result;
+use nest_rs::config::{ConfigService, read};
+use nest_rs::core::App;
+use nest_rs::opentelemetry::OpenTelemetry;
+use nest_rs::seaorm::SeaOrmConfig;
+use vault::{VaultClient, VaultSource};
+
+use api::ApiModule;
+
+#[nest_rs::main]
+async fn main() -> Result<()> {
+    let _otel = OpenTelemetry::init()?;
+
+    let client = VaultClient::connect("https://vault.internal:8200").await?;
+    let vault = VaultSource::fetch(&client, "secret/api").await?;
+    let env = ConfigService::with_source("seaorm", Arc::new(vault));
+    let database = read(&env, SeaOrmConfig::default())?;
+
+    App::builder()
+        .module::<ApiModule>()
+        .provide(database)
+        .build()
+        .await?
+        .run()
+        .await
+}
+```
+
+`with_source` scopes the reader to the config's namespace, and
+[`read`](https://docs.rs/nest-rs-config/latest/nest_rs_config/fn.read.html) loads
+the config over `Default`. The boot's own load goes through it too, so a retired
+key whose loss would weaken a policy is
+[refused](/configuration/#what-fails-if-you-get-it-wrong) in the store as it is
+on the process. Any other key the store holds that nothing reads is said by no
+line.
+
+The source is then the sole authority for that config: neither the process
+environment nor the `.env` files are read. An exported
+`<PREFIX>_SEAORM__MAX_CONNECTIONS` changes nothing, and no line
+[reports it](/configuration/#variables-nothing-reads).
+
+To keep the deployment's variables on top, read the process over what the store
+answered:
+
+```rust title="apps/api/src/main.rs"
+    // …
+    let env = ConfigService::with_source("seaorm", Arc::new(vault));
+    let stored = read(&env, SeaOrmConfig::default())?;
+    let env = ConfigService::for_namespace("seaorm").over_pinned();
+    let database = read(&env, stored)?;
+    // …
+```
+
+`for_namespace` builds the boot's own reader, and `over_pinned()` narrows it to
+the process, as over [a pin](/configuration/#the-dual-path-rule). A variable set
+there moves its field, under either spelling, and a blank one leaves the store's
+value. No `.env` file is read for the namespace, and the boot
+[names](/configuration/#variables-nothing-reads) what nothing reads there: a
+misspelled or retired variable, and each key a file sets, as shadowed by a pin:
+the store's answer stands as one.
+
+The seed wins over the load the boot would queue, and every provider injects it
+as before. It still passes the config's bounds and its `validate()`.
+
+### Pinning a value under the source
+
+The seed replaces the load the module would queue, the one its `for_root` pins
+included, so a value pinned there is never read. Import the module bare, and hand
+the pinned value to `read` as its base:
+
+```rust title="apps/api/src/main.rs"
+    // …
+    let env = ConfigService::with_source("seaorm", Arc::new(vault)).over_pinned();
+    let pinned = SeaOrmConfig { max_connections: 50, ..Default::default() };
+    let database = read(&env, pinned)?;
+    // …
+```
+
+`over_pinned()` narrows the reader to `get_from_deployment`, as the boot narrows
+the one reading a `for_root`. A `seaorm__max_connections` in Vault moves the
+field, and 50 stands where Vault holds none. A value your source serves below
+that tier then loses to the pin.
+
+### Sharing a source between configs
+
+A reader asks its source for the names of its own namespace alone, and the
+snapshot is keyed on the whole name. One store therefore answers every config
+`main` loads through it, each through a reader of its own:
+
+```rust title="apps/api/src/main.rs"
+use nest_rs::config::{ConfigService, ConfigSource, read};
+use nest_rs::oauth::client::OAuthClientConfig;
+// …
+    let source: Arc<dyn ConfigSource> = Arc::new(vault);
+    let env = ConfigService::with_source("seaorm", Arc::clone(&source));
+    let database = read(&env, SeaOrmConfig::default())?;
+    let env = ConfigService::with_source("oauth__client", Arc::clone(&source));
+    let oauth = read(&env, OAuthClientConfig::default())?;
+
+    App::builder()
+        .module::<ApiModule>()
+        .provide(database)
+        .provide(oauth)
+        // …
+```
+
+The annotation makes the `Arc` a `dyn ConfigSource`, the type a reader takes,
+before it is cloned. A config `main` does not load this way stays the boot's,
+read from the environment whatever the store holds. Here an `oauth__server`
+config would read its variables, and Vault would never be asked for it.
+
+### Seeding a named instance
+
+A [named instance](/configuration/#naming-an-instances-variables) reads its own
+namespace, and the container holds its config as
+[`Instanced<Marker, C>`](https://docs.rs/nest-rs-core/latest/nest_rs_core/struct.Instanced.html).
+[`read_for`](https://docs.rs/nest-rs-config/latest/nest_rs_config/fn.read_for.html)
+takes the marker beside a reader of that namespace, and answers that type:
+
+```rust title="apps/api/src/main.rs"
+use nest_rs::config::{ConfigService, ConfigSource, read, read_for};
+use nest_rs::redis::RedisConfig;
+
+use api::{ApiModule, Cache};
+// …
+    let env = ConfigService::with_source("redis__cache", Arc::clone(&source));
+    let cache = read_for::<Cache, _>(&env, RedisConfig::default())?;
+
+    App::builder()
+        .module::<ApiModule>()
+        .provide(cache)
+        // …
+```
+
+`read` fills the default instance alone, so this reader handed to `read`, or a
+reader of `redis` handed to `read_for::<Cache, _>`, stops `main` naming both
+namespaces. A `RedisConfig` built in code and seeded bare is the default
+instance's, and `cache` would still read `<PREFIX>_REDIS__CACHE__URL` from the
+environment. `Cache` is the marker of [a second Valkey](/redis/#a-second-valkey).
+
+## Testing
+
+### Reading a config through a source
+
+`MapSource` stands in for the store, so the test opens no connection:
+
+```rust title="crates/vault/tests/integration/source.rs"
+use std::sync::Arc;
+
+use nest_rs::config::{ConfigService, MapSource, var_name};
+
+#[test]
+fn a_namespace_reads_through_its_source() {
+    let env = ConfigService::with_source(
+        "seaorm",
+        Arc::new(MapSource::from_iter([(
+            var_name("seaorm", "MAX_CONNECTIONS"),
+            "5",
+        )])),
+    );
+
+    assert_eq!(env.parse::<u32>("MAX_CONNECTIONS").expect("parses"), Some(5));
+    assert_eq!(env.parse::<u32>("MIN_CONNECTIONS").expect("unset"), None);
+}
+```
+
+The name is built with `var_name`, never typed, so the test holds under a renamed
+prefix. Seeding and the other ways to test a config are on
+[Configuration](/configuration/#testing).
+
+## What fails if you get it wrong
+
+- **A source keyed on names it typed** answers nothing under a renamed prefix, and
+  every value reads as unset.
+- **A `get` that waits on the network** stalls the boot once per key, since a
+  config loads synchronously.
+- **A config loaded by calling `from_env` yourself** skips the refusals `read`
+  runs before it: a retired key whose loss would weaken a policy, still in the
+  store, is dropped in silence.
+- **A reader built for another namespace than its config's**, misspelled, another
+  instance's or left from the last load, stops `main` at the read:
+  `ConfigError::ForeignNamespace` names both.
+- **A `for_root` pin beside a seed of its config** is never read, since the seed
+  replaces the load that would read it. The pin is the base `read` takes.
+- **A lower tier a source serves through `get` alone** outranks the pinned base
+  under every reader, since `get_from_deployment` defaults to `get`.
+- **A pinned base read without `over_pinned()`** loses to that lower tier,
+  whatever `get_from_deployment` answers, and what the store answered then loses
+  to a `.env` file.
+- **A value the overlay requires, set on the process alone**, is refused as unset
+  by the read of the store, as `RedisConfig`'s URL is.
+- **A config `main` never loads through the source** is loaded by the boot from
+  the environment, and the source is never asked. Each config takes
+  [a reader and a seed of its own](#sharing-a-source-between-configs).
+- **A named instance's config seeded as the bare config** becomes the default
+  instance's, and the named one still reads the environment.
+  [Seed what `read_for` answers](#seeding-a-named-instance).
+- **A seeded config that breaks a bound or a rule** fails the boot with the
+  `ConfigError` a read one would.
+- **An `EnvSource::get` called by hand** records nothing, so the boot reports that
+  variable as read by no config. `nest_rs::config::env_var` records it.
+
+## Going further
+
+- [Configuration](/configuration/) — the typed struct a source feeds.
+- [Env-var reference](/configuration/env-reference/) — every name a source is
+  asked for.
+- [Extending NestRS](/extending/) — the other contracts a crate of yours
+  implements.

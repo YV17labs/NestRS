@@ -31,8 +31,8 @@ unit of work around it, and its listeners get the same unit from the app's
 binding, under a request's scope: they read by the ability the task carried,
 and read no row without one. Only an app with no database binding imported has
 nothing to open one with: its listeners run bare, with no executor, so a `Repo`
-call in them fails closed. [Transactions](/database/transactions/) has the unit's commit
-rules.
+call in them fails closed. [Units of work](/database/#units-of-work) has the
+unit's commit rules.
 
 ## Each call files one line
 
@@ -117,7 +117,7 @@ closed.
 ## Going further
 
 - [Events](/events/) — declare, emit and wire a listener.
-- [Transactions](/database/transactions/) — what waits for the commit, at
+- [What waits for the commit](/database/#what-waits-for-the-commit) — the rule at
   every boundary.
 - [Queue](/queue/) — work that must survive a crash, retried on another
   binary.

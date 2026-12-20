@@ -1,6 +1,6 @@
 //! Namespaced config end-to-end: a config a provider injects loads with no
-//! import, a seed winning over the factory and held to the checks a read
-//! passes, and a config pinned in code overridden per field.
+//! import, a seed winning over the factory and held, as an override is, to the
+//! checks a read passes, and a config pinned in code overridden per field.
 
 use nest_rs_config::var_name;
 use std::any::TypeId;
@@ -14,7 +14,7 @@ use nest_rs_core::{
     module,
 };
 use nest_rs_http::HttpConfig;
-use nest_rs_testing::HeadlessApp;
+use nest_rs_testing::{HeadlessApp, TestAppBuilder};
 
 #[config(namespace = "demoapp")]
 #[derive(Clone, Debug)]
@@ -282,26 +282,35 @@ fn probe() -> ProbeSetup {
 struct ProbeModule;
 
 #[tokio::test]
-async fn a_seed_past_a_bound_fails_the_boot_before_any_factory_reads_it() {
-    let Err(refused) = HeadlessApp::builder()
-        .module::<ProbeModule>()
-        .provide(HttpConfig {
+async fn a_seed_or_an_override_past_a_bound_fails_the_boot_before_any_factory_reads_it() {
+    let hands: [fn(TestAppBuilder, HttpConfig) -> TestAppBuilder; 3] = [
+        |app, config| app.provide(config),
+        |app, config| app.override_value(config),
+        |app, config| app.override_arc(Arc::new(config)),
+    ];
+    for hand in hands {
+        let past_its_bound = HttpConfig {
             shutdown_timeout: Duration::MAX,
             ..HttpConfig::default()
-        })
+        };
+        let Err(refused) = hand(
+            HeadlessApp::builder().module::<ProbeModule>(),
+            past_its_bound,
+        )
         .build_headless()
         .await
-    else {
-        panic!("a seed past its bound boots");
-    };
-    assert!(
-        refused.to_string().contains("HttpConfig::shutdown_timeout"),
-        "{refused:#}"
-    );
-    assert!(
-        !PROBE_BUILT.load(Ordering::SeqCst),
-        "the factory reading the seed never ran"
-    );
+        else {
+            panic!("a config past its bound boots");
+        };
+        assert!(
+            refused.to_string().contains("HttpConfig::shutdown_timeout"),
+            "{refused:#}"
+        );
+        assert!(
+            !PROBE_BUILT.load(Ordering::SeqCst),
+            "the factory reading the config never ran"
+        );
+    }
 }
 
 #[test]

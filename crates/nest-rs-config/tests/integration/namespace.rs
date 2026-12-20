@@ -2,10 +2,16 @@
 
 use std::marker::PhantomData;
 
+use nest_rs_config::__private::{RetiredKey, RetiredKeys};
+use nest_rs_config::unclaimed::UNREAD_CONFIG_VARIABLE;
 use nest_rs_config::{
-    Config, ConfigError, ConfigModule, ConfigService, Namespaced, Result, config,
+    Config, ConfigError, ConfigModule, ConfigService, Namespaced, Result, config, read_for,
+    var_name,
 };
-use nest_rs_core::{Collecting, ContainerBuilder, Instance, Module, Registering};
+use nest_rs_core::{Collecting, ContainerBuilder, Instance, Instanced, Module, Registering};
+use nest_rs_testing::LogCapture;
+
+use crate::unclaimed::{assert_silent, report};
 
 #[config(namespace = "shared_namespace")]
 #[derive(Clone, Debug, Default)]
@@ -118,6 +124,17 @@ struct DrawerConfig {
     label: Option<String>,
 }
 
+/// Reads a key of the name [`DrawerConfig`]'s has, under its own namespace.
+#[config(namespace = "cabinet")]
+#[derive(Clone, Debug, Default)]
+struct CabinetConfig {
+    label: Option<String>,
+}
+
+nest_rs_core::inventory::submit! {
+    RetiredKeys::under("cabinet", &[RetiredKey::refused("SEAL", "LABEL", "a fixture's policy")])
+}
+
 /// What a package's binding of `drawer` to its own lock port would declare.
 #[config(namespace = "drawer__lock")]
 #[derive(Clone, Debug, Default)]
@@ -127,6 +144,9 @@ struct DrawerLockConfig {
 
 #[nest_rs_core::instance]
 struct Lock;
+
+#[nest_rs_core::instance]
+struct Annex;
 
 mod left {
     #[nest_rs_core::instance]
@@ -166,24 +186,29 @@ fn shared_instance<M: Module + 'static>() -> (&'static str, String, Vec<&'static
     let Err(error) = booted else {
         panic!("an instance sharing its namespace must not boot");
     };
-    match error
+    let refused = error
         .chain()
         .find_map(|cause| cause.downcast_ref::<ConfigError>())
-    {
-        Some(
-            refused @ ConfigError::SharedInstance {
-                instance,
-                namespace,
-                claims,
-            },
-        ) => (
-            instance,
-            namespace.clone(),
-            claims.clone(),
-            refused.to_string(),
-        ),
-        _ => panic!("expected a shared-instance refusal, got {error:#}"),
-    }
+        .unwrap_or_else(|| panic!("expected a shared-instance refusal, got {error:#}"));
+    shared(refused)
+}
+
+/// What a shared-instance refusal names, then its sentence.
+fn shared(refused: &ConfigError) -> (&'static str, String, Vec<&'static str>, String) {
+    let ConfigError::SharedInstance {
+        instance,
+        namespace,
+        claims,
+    } = refused
+    else {
+        panic!("expected a shared-instance refusal, got {refused}");
+    };
+    (
+        instance,
+        namespace.clone(),
+        claims.clone(),
+        refused.to_string(),
+    )
 }
 
 /// A package binding `drawer` to its own lock port declares `drawer__lock`, a
@@ -208,4 +233,188 @@ fn two_markers_reading_one_name_are_refused_at_first_use() {
     assert_eq!(namespace, "drawer__twin");
     assert_eq!(claims.len(), 1, "{rendered}");
     assert!(claims[0].ends_with("right::Twin"), "{rendered}");
+}
+
+/// A read by hand makes no boot, so it holds the marker itself: whatever its
+/// reader's namespace, the marker's own refusal comes before the reader's.
+#[test]
+fn a_shared_instance_is_refused_at_a_read_by_hand_before_its_reader_is_judged() {
+    fn refused<I: Instance>(reader: &str) -> ConfigError {
+        read_for::<I, _>(
+            &ConfigService::with_vars(reader, [("LABEL", "kept")]),
+            DrawerConfig::default(),
+        )
+        .map(drop)
+        .expect_err("a shared instance is refused")
+    }
+
+    for reader in ["drawer__lock", "drawer"] {
+        let (instance, namespace, claims, rendered) = shared(&refused::<Lock>(reader));
+        assert!(instance.ends_with("::Lock"), "{rendered}");
+        assert_eq!(namespace, "drawer__lock");
+        assert!(claims[0].ends_with("::DrawerLockConfig"), "{rendered}");
+    }
+    for reader in ["drawer__twin", "drawer"] {
+        let (instance, namespace, claims, rendered) = shared(&refused::<left::Twin>(reader));
+        assert!(instance.ends_with("left::Twin"), "{rendered}");
+        assert_eq!(namespace, "drawer__twin");
+        assert!(claims[0].ends_with("right::Twin"), "{rendered}");
+    }
+}
+
+/// `C` over its default, read by hand through a reader of `namespace` holding
+/// `key` alone.
+fn read_under<C: Config>(namespace: &str, key: &str, value: &str) -> Result<C> {
+    nest_rs_config::read(
+        &ConfigService::with_vars(namespace, [(key, value)]),
+        C::default(),
+    )
+}
+
+/// A namespace is one whatever case a reader was built with: no name it asks for
+/// differs, so nothing that judges a namespace tells the case apart.
+#[test]
+fn a_reader_built_in_another_case_is_its_config_s_own() {
+    let env = ConfigService::with_vars("DRAWER", [("LABEL", "kept")]);
+    assert_eq!(env.namespace(), "drawer");
+    let drawer =
+        nest_rs_config::read(&env, DrawerConfig::default()).expect("the reader is its own");
+    assert_eq!(drawer.label.as_deref(), Some("kept"));
+}
+
+#[test]
+fn a_hand_written_namespace_with_capitals_still_loads() {
+    #[derive(Clone, Debug, Default)]
+    struct Capitals;
+
+    impl Namespaced for Capitals {
+        const NAMESPACE: &'static str = "HandWritten";
+    }
+
+    impl validator::Validate for Capitals {
+        fn validate(&self) -> std::result::Result<(), validator::ValidationErrors> {
+            Ok(())
+        }
+    }
+
+    impl Config for Capitals {
+        fn from_env(_env: &ConfigService, base: Self) -> Result<Self> {
+            Ok(base)
+        }
+    }
+
+    Capitals::load().expect("its own load reads it");
+}
+
+/// The config, the reader's namespace and the one it is filled from, as a
+/// foreign-namespace refusal names them.
+fn foreign(error: ConfigError) -> (&'static str, String, String) {
+    match error {
+        ConfigError::ForeignNamespace {
+            config,
+            namespace,
+            own,
+        } => (config, namespace, own),
+        other => panic!("expected a foreign-namespace refusal, got {other}"),
+    }
+}
+
+/// A misspelled namespace, another config's and a named instance's are refused
+/// alike, whatever their reader holds.
+#[test]
+fn a_config_read_through_a_reader_of_another_namespace_is_refused_naming_both() {
+    for reader in ["drawr", "shared_namespace", "drawer__annex"] {
+        let error = read_under::<DrawerConfig>(reader, "LABEL", "kept")
+            .expect_err("a reader of another namespace is refused");
+        let rendered = error.to_string();
+        let (config, namespace, own) = foreign(error);
+        assert!(config.ends_with("::DrawerConfig"), "{rendered}");
+        assert_eq!(namespace, reader);
+        assert_eq!(own, "drawer");
+        assert!(
+            rendered.contains(&format!("`{reader}`")) && rendered.contains("`drawer`"),
+            "both namespaces are named: {rendered}",
+        );
+        assert!(!rendered.contains("kept"), "no value is said: {rendered}");
+    }
+}
+
+/// The refusal runs before anything is read: a reader of the environment leaves
+/// nothing claimed or recorded under the foreign namespace, so the report run by
+/// the next read says nothing of it, and no retired key's refusal comes first.
+#[test]
+#[expect(
+    clippy::result_large_err,
+    reason = "figment::Jail fixes the closure's error type"
+)]
+fn a_foreign_reader_is_refused_before_anything_is_read_or_reported() {
+    figment::Jail::expect_with(|jail| {
+        let label = var_name("cabinet", "LABEL");
+        let stray = var_name("cabinet", "LABLE");
+        jail.set_env(&label, "kept");
+        jail.set_env(&stray, "kept");
+        let logs = LogCapture::install();
+
+        let error = nest_rs_config::read(
+            &ConfigService::for_namespace("cabinet"),
+            DrawerConfig::default(),
+        )
+        .expect_err("a reader of another namespace is refused");
+        foreign(error);
+        assert_silent(&logs, &stray);
+
+        DrawerConfig::load().expect("its own load reads");
+        assert_silent(&logs, &stray);
+
+        let cabinet = CabinetConfig::load().expect("the variable is claimed by no other config");
+        assert_eq!(cabinet.label.as_deref(), Some("kept"));
+        report(&logs, UNREAD_CONFIG_VARIABLE, &stray);
+        Ok(())
+    });
+
+    let retired = read_under::<CabinetConfig>("cabinet", "SEAL", "kept").map(drop);
+    assert!(
+        matches!(retired, Err(ConfigError::Retired { .. })),
+        "its own reader refuses the retired key: {retired:?}",
+    );
+    foreign(
+        read_under::<DrawerConfig>("cabinet", "SEAL", "kept")
+            .expect_err("a reader of another namespace is refused"),
+    );
+}
+
+/// The marker says which instance is filled: its name sits after the first
+/// segment, never after the last, and the default instance's reader is another's.
+#[test]
+fn a_named_instance_is_read_through_a_reader_of_its_own_namespace_alone() {
+    let drawer: Instanced<Annex, DrawerConfig> = read_for::<Annex, _>(
+        &ConfigService::with_vars("drawer__annex", [("LABEL", "t")]),
+        DrawerConfig::default(),
+    )
+    .expect("the instance's own reader reads");
+    assert_eq!(drawer.label.as_deref(), Some("t"));
+    let lock: Instanced<Annex, DrawerLockConfig> = read_for::<Annex, _>(
+        &ConfigService::with_vars("drawer__annex__lock", [("LEASE", "4")]),
+        DrawerLockConfig::default(),
+    )
+    .expect("the instance's own reader of a binding reads");
+    assert_eq!(lock.lease, Some(4));
+
+    let default = read_for::<Annex, _>(
+        &ConfigService::with_vars("drawer", [("LABEL", "t")]),
+        DrawerConfig::default(),
+    )
+    .map(drop);
+    let trailing = read_for::<Annex, _>(
+        &ConfigService::with_vars("drawer__lock__annex", [("LEASE", "4")]),
+        DrawerLockConfig::default(),
+    )
+    .map(drop);
+    for (refused, reader, instance_s) in [
+        (default, "drawer", "drawer__annex"),
+        (trailing, "drawer__lock__annex", "drawer__annex__lock"),
+    ] {
+        let (_, namespace, own) = foreign(refused.expect_err("another instance's reader"));
+        assert_eq!((namespace.as_str(), own.as_str()), (reader, instance_s));
+    }
 }

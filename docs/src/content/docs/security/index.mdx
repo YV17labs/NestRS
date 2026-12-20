@@ -53,7 +53,7 @@ ability they attached — see [Endpoint guards](/security/authorization/endpoint
 ## What you get once both are mounted
 
 - **Every read is filtered.** The
-  [`Repo`](/database/repo-and-executor/) gateway every service uses
+  [`Repo`](/seaorm/#querying-through-repo) gateway every service uses
   joins the ambient ability's
   [`condition_for`](/security/authorization/row-level-filtering/) into
   the SQL — a member querying `Users::find()` gets
@@ -126,7 +126,7 @@ Visitor-rule policy then lives in your `AbilityFactory`, not in
 - [Threat model](/security/threat-model/) — what these layers cover and
   what they don't (explanation — read before going to production, not
   needed for your first feature).
-- [Guards](/fundamentals/guards/) — the primitive every security layer
+- [Guards](/guards/) — the primitive every security layer
   builds on.
 - [Throttler](/rate-limiting/) — rate limiting as a guard, composes with
   `AuthnGuard`.

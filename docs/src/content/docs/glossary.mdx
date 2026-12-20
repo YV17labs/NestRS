@@ -30,14 +30,14 @@ deep on each.
 - **[Dynamic module](/fundamentals/modules/)** — a module produced by a
   call like `OpenApiModule::for_root(opts)`; the same `#[module]` shape
   but parameterised at the import site.
-- **[Instance](/fundamentals/instances/)**
+- **[Instance](/fundamentals/providers/#instances)**
   — one of several copies of a resource an app opens, told apart by a marker
   type declared with `#[instance]`; the default one, `Unnamed`, needs no
   marker, and a named one's variables carry its name after the vendor.
 
 ## Request layers
 
-- **[Guard](/fundamentals/guards/)** — a pre-handler gate; returns
+- **[Guard](/guards/)** — a pre-handler gate; returns
   `Ok(())` to let the request through or a typed `Denial` mapped to
   401/403/429, and may attach context a handler on any edge reads
   through `Ambient<T>`.
@@ -45,7 +45,7 @@ deep on each.
   `EndpointGuards<V, (G1, …)>`, the guards a module adds to the request of
   `/graphql` or `/mcp`, beside the global pool; what they attach is ambient
   for every operation the request carries.
-- **[Pipe](/fundamentals/pipes/)** — a stateless edge transform that
+- **[Pipe](/pipes/)** — a stateless edge transform that
   parses a single input, never a DI provider; bound to a handler argument
   through `Piped<P, E>` on HTTP and `Piped<P>` on every other edge. Validation
   needs none: each edge validates what it decoded, down to every value inside it.
@@ -61,7 +61,7 @@ deep on each.
   macro emits when a unit declares `#[authorize(A, S)]` or `#[public(A, S)]`:
   run with the unit's guards, it refuses a caller whose ability lacks `A` on
   `S` and opens the unit's reads under that ability. Only the decorator
-  declares it, never a parameter's type. [Layer order](/fundamentals/guard-scopes/#where-guards-run-in-the-chain).
+  declares it, never a parameter's type. [Layer order](/fundamentals/request-lifecycle/#the-stages).
 - **Unit** — one piece of work the framework dispatches and files one
   operation line for: an HTTP request, a GraphQL field, a WebSocket message,
   an MCP operation, a job's attempt, a tick, a listener call. Every layer
@@ -75,7 +75,7 @@ deep on each.
 - **[Unit context](/fundamentals/execution-context/)** — the `UnitContext`
   every layer is handed: which unit, which handler, what it declared, what it
   carries, and the edge's view of it.
-- **[View](/fundamentals/execution-context/#switch-to-the-edges-view)** — an
+- **[View](/fundamentals/execution-context/#switching-to-the-edges-view)** — an
   edge's own reading of its unit (`HttpView`, `GraphqlView`, `WsView`,
   `McpView`, `QueueView`, `ScheduleView`, `EventsView`), reached through
   `cx.switch_to::<V>()`; a layer answers or settles the unit through it.
@@ -92,14 +92,14 @@ deep on each.
 
 ## Data
 
-- **[Repo](/database/repo-and-executor/)** — the single audited DB
+- **[Repo](/seaorm/#querying-through-repo)** — the single audited DB
   gateway every service uses; runs every query against the ambient
   executor and folds the ambient ability's `condition_for` into reads
   and by-id writes.
-- **[CrudService](/database/crud/)** — the entity's API choke point
+- **[CrudService](/seaorm/#writing-the-service)** — the entity's API choke point
   (`list`/`page`/`access`/`create`/`update`/`delete`); controllers,
   resolvers, and gateways delegate, never touch `Repo` directly.
-- **[Executor](/database/repo-and-executor/)** — the data layer's trait
+- **[Executor](/database/#units-of-work)** — the data layer's trait
   for the handle a unit of work installs in the ambient context; SeaORM's is
   the pool on safe routes or a transaction on mutations. Every `Repo` call runs
   on it, and nothing hands it to a service.
@@ -117,7 +117,7 @@ deep on each.
 - **[`scope_for`](/security/authorization/row-level-filtering/)**
   — the explicit-condition counterpart to a bound subject; hands a hand-built
   query a SeaORM `Condition` derived from the ambient ability.
-- **[`#[expose]`](/database/entities/)** — the opt-in read-side
+- **[`#[expose]`](/seaorm/#declaring-an-entity)** — the opt-in read-side
   exposure attribute on an entity column or relation: a column crosses
   HTTP/GraphQL/WS only with `#[expose]`, silence = hidden — fail-secure
   on schema evolution. The struct-level form emits the wire DTO;
@@ -185,7 +185,7 @@ deep on each.
 - **[Controller (HTTP)](/http/controllers/)** — a struct marked with
   `#[controller(path = "...")]` that owns route methods declared in a
   `#[routes] impl` block.
-- **[Resolver (GraphQL)](/graphql/queries-mutations/)** — a struct
+- **[Resolver (GraphQL)](/graphql/#writing-operations)** — a struct
   marked with `#[resolver]` whose `#[operations]` impl block holds the
   `#[query]` / `#[mutation]` / `#[field_resolver]` methods that compose
   into the schema at boot; every

@@ -1,21 +1,44 @@
 ---
 title: Configuration
-description: Typed, namespaced configuration loaded from environment variables — each field read under its own name, validated on the way in.
+description: "Typed configuration: a #[config] struct whose fields each read their own variable, from the deployment, a .env file or a pin in code, checked at boot."
 sidebar:
   order: 1
 ---
 
-Configuration in nestrs is a typed struct, one file per concern, each field
-read from the `<PREFIX>_<NAMESPACE>__<FIELD>` environment variable its name
-spells. `#[config]` writes that mapping from the struct, the framework loads
-it once at boot, validates it, and registers `Arc<MyConfig>` into the
-container the moment a provider asks for it. Consumers inject it like any
-other provider.
+import { Aside } from '@astrojs/starlight/components';
 
-The whole pipeline reads from environment variables and a small `.env`
-cascade the framework merges before any config is read. No TOML loader,
-no YAML, no remote source baked in — but a [`ConfigSource`](/configuration/sources/)
-trait lets you ship one when you need Vault, K8s, or AWS Parameter Store.
+Configuration is a typed struct, one per concern, each field read from the
+environment variable its name spells. `#[config]` writes that mapping, and
+`Default` holds what an unset variable keeps:
+
+```rust title="crates/features/src/sign_in/config.rs (from the demo, abridged)"
+use nest_rs::config::config;
+// …
+#[config(namespace = "sign_in")]
+#[derive(Clone)]
+pub struct SignInConfig {
+    #[validate(length(min = 1, code = "at_least_one_resource"))]
+    pub resources: Vec<String>,
+    pub default_org_id: Uuid,
+    #[validate(length(min = 1, code = "required"))]
+    pub client_id: String,
+}
+
+impl Default for SignInConfig {
+    fn default() -> Self {
+        Self {
+            resources: Vec::new(),
+            default_org_id: DEFAULT_ORG,
+            client_id: FIRST_PARTY_CLIENT.into(),
+        }
+    }
+}
+```
+
+Each field reads `<PREFIX>_SIGN_IN__<FIELD>` by its type, over `Default`: a
+comma-separated list, a UUID, a string. The `#[validate]` rules run after the
+load. A value that does not read, or a broken rule, stops the boot naming the
+variable, never the value.
 
 ## Install
 
@@ -23,14 +46,88 @@ trait lets you ship one when you need Vault, K8s, or AWS Parameter Store.
 cargo add nest-rs --features config
 ```
 
-`#[config]` carries the `Validate` derive itself, so a config struct needs no
-`validator` entry and no version to keep aligned with the framework's; a custom
-rule names its error through `nest_rs::pipes::validator`.
+`config` is a default feature. `#[config]` carries the `Validate` derive itself,
+so a config needs no `validator` entry, and a custom rule names its error
+through `nest_rs::pipes::validator`.
 
-## A typed config — by example
+## Wire it in
 
-The common case is three short blocks: a range for what is bounded, the
-`#[config]` struct and its `Default`.
+A provider injects the config, and that injection is the whole wiring of any but
+[a generic one](#queueing-a-generic-config):
+
+```rust title="crates/features/src/sign_in/service.rs (from the demo, abridged)"
+#[injectable]
+pub struct SignInService {
+    // …
+    #[inject]
+    config: Arc<SignInConfig>,
+    // …
+}
+```
+
+The boot queues a load for each `#[config]` a provider of an imported module
+injects, unless a `for_root` pinned it already. A config only an unimported
+module asks for is never read. The first config loaded registers
+`Arc<Environment>`, [the active profile](#declaring-the-active-profile).
+
+## Run it
+
+A value goes on the process or in a `.env` file, here the app's own:
+
+```bash title="apps/auth/.env.development"
+NESTRS_SIGN_IN__RESOURCES=http://localhost:3002,http://localhost:3003,http://localhost:3004
+```
+
+```bash
+nestrs run dev auth
+```
+
+```text frame="terminal"
+ INFO nest_rs::routes: mounted host="SignInController" method="token" verb="POST" path="/token"
+```
+
+The boot read `resources` from that file. Without the line the list is empty,
+and the boot stops on `at_least_one_resource`
+([what fails](#what-fails-if-you-get-it-wrong)).
+
+## Declaring a config
+
+The struct is the whole contract: which variables exist, of which type, and what
+each keeps when unset.
+
+### Choosing a field's type
+
+The type of a field picks its reader, so declaring the field is enough:
+
+```rust title="crates/features/src/posts/config.rs"
+use nest_rs::config::config;
+
+#[config(namespace = "posts")]
+#[derive(Clone, Default)]
+pub struct PostsConfig {
+    pub feed_title: String,
+    pub drafts_visible: bool,
+    pub featured_tags: Vec<String>,
+    pub digest_sender: Option<String>,
+}
+```
+
+| Type | Reads |
+|---|---|
+| a number, a string, a path, an address, a UUID | as itself |
+| `bool` | `1`, `true`, `yes`, `on` and their negatives, in any case |
+| `Option<T>` | as `T`; unset keeps the base |
+| `Vec<T>` | a comma-separated list |
+| [`Secret<T>`](https://docs.rs/nest-rs-core/latest/nest_rs_core/struct.Secret.html) | as `T`, kept out of every log |
+| [`Surface`](https://docs.rs/nest-rs-config/latest/nest_rs_config/enum.Surface.html) | a boolean, as [open or closed](#opening-a-surface-in-development) |
+| a type of your own | through its [`FromSetting`](https://docs.rs/nest-rs-config/latest/nest_rs_config/trait.FromSetting.html) |
+
+A value that does not read fails the boot naming the variable, never quoting it.
+
+### Bounding a duration or a count
+
+A duration or a count declares its range once, a floor and a ceiling each with
+the reason a refusal gives, and the field names it:
 
 ```rust title="crates/features/src/posts/config.rs"
 use std::time::Duration;
@@ -52,8 +149,6 @@ const PAGE_SIZE: CountBounds = CountBounds::new(
 pub struct PostsConfig {
     #[config(bounds = PAGE_SIZE)]
     pub page_size: u32,
-    #[validate(length(max = 20))]
-    pub featured_tags: Vec<String>,
     #[config(bounds = CACHE_TTL)]
     pub cache_ttl: Option<Duration>,
 }
@@ -62,232 +157,1095 @@ impl Default for PostsConfig {
     fn default() -> Self {
         Self {
             page_size: 50,
-            featured_tags: Vec::new(),
             cache_ttl: Some(Duration::from_secs(60)),
         }
     }
 }
 ```
 
-Three pieces do the heavy lifting:
+The variable is the field's name with the unit its bounds chose, here
+`<PREFIX>_POSTS__CACHE_TTL_SECS`. A value outside the range is refused at boot,
+read or pinned alike, never clamped. A `Duration` with no bounds does not
+compile.
 
-- **`#[config(namespace = "posts")]`** binds the struct to the
-  `<PREFIX>_POSTS__*` scheme, and writes the mapping: `page_size` reads
-  `<PREFIX>_POSTS__PAGE_SIZE`, `featured_tags` the comma-separated
-  `<PREFIX>_POSTS__FEATURED_TAGS`, each field its own name in SCREAMING_SNAKE.
-  The struct is the whole contract — a reviewer reading this file knows which
-  variables exist and of which type — and no field can be reachable from code
-  alone. A namespace belongs to one struct: a second `#[config]` declaring it
-  fails the boot naming both, so a variable always names the one type that
-  reads it.
-- **`impl Default`** is what a field keeps when its variable is unset and
-  nothing is pinned at the call site. Defaults live here and nowhere else.
-- **`#[validate(...)]`** attributes run after the load — `#[config]`
-  carries the `Validate` derive itself. A failure aborts boot naming the
-  field. A rule the derive cannot express is the one case for a hand-written
-  `impl Validate` — see [Advanced configuration](/configuration/advanced/).
+`None` is off and nothing else. On an `Option`, `0` from the environment reads as
+`None` and a pinned zero is refused; on a plain field, `0` is held to the floor.
 
-**The field's type chooses its reader.** A number, a string, a path, an
-address or a UUID parses as itself, a `bool` accepts the usual spellings
-(`1`/`true`/`yes`/`on` and their negatives), an `Option` keeps its base when
-the variable is unset, a `Vec` reads a comma-separated list, a
-`nest_rs::core::Secret` holds what it reads out of every log, and a
-`nest_rs::config::Surface`, [what a development run opens](/configuration/surfaces/),
-reads a boolean as open or closed. A value that does not read fails the boot
-naming the variable, never quoting it — no silent fallback. A type of your own implements `nest_rs::config::FromSetting`,
-three lines saying what a refused value was expected to be.
+### Decoding a structured value
 
-**A field says what its type cannot**, with its own `#[config(…)]`:
+A list of records or a map is written as JSON, and the field says so:
 
-| Key | Reads |
-|---|---|
-| `bounds = RANGE` | A `Duration`, or an `Option<Duration>` whose `None` turns it off, held to the `DurationBounds` named — its variable the field's name with the unit after it (`CACHE_TTL_SECS`) — or a `usize`, a `u32` or an `Option<usize>` whose `None` is no limit, held to a `CountBounds`; bound to the field as `PostsConfig::CACHE_TTL`, the one place a sentence or a check reads its key and path |
-| `json` | A structured value — a list of records, a map — written as JSON |
-| `with = path` | Through a function of yours, `fn(&ConfigService, Field, T) -> Result<T>`, handed the field — its key and the path code pins it through, bound to the struct the way a range is — and its base |
+```rust title="crates/features/src/posts/config.rs"
+use nest_rs::config::config;
+use serde::Deserialize;
 
-**Every field is bound to the struct**, as the associated constant named for it:
-a `BoundedSetting` for a bounded one (`PostsConfig::CACHE_TTL`), a
-`nest_rs::config::Field` for any other (`PostsConfig::FEATURED_TAGS`), its `key()`
-and its `path()`, and `var(namespace)` for the variable whole. A sentence naming a
-field reads them, so no sentence types a key or a path, and renaming the field moves
-them all. A constant of your own by that name is a compile error: rename it.
-
-**A duration is a `Duration`; `None` is off and nothing else.** A field never
-names its unit — the key does, through its bounds — and its default sits in
-`Default`, never behind a `None` the code would read as "the default". A
-field named `ttl_secs`, or a `Duration` with no bounds, is a compile error
-saying so. Whether `0` turns it off is the field's type alone: an
-`Option<Duration>` reads `0` as `None` and refuses a pinned zero, a `Duration`
-holds `0` to the floor, so one range serves both. A count follows the same
-rule, on a `CountBounds`: a plain number with its default in `Default`, or an
-`Option<usize>` whose `None` is no limit, `0` from the environment and a pinned
-`Some(0)` refused.
-
-## The dual-path rule
-
-Every field a module's config exposes is reachable two ways — pinned in code
-through `Module::for_root(cfg)`, and from the `<PREFIX>_<NS>__<FIELD>` variable
-its name spells — and the two compose per field, the real environment
-overlaying a pin. [Pinning a config](/configuration/pinning/) is the precedence
-chain and the one seam each module offers.
-
-## Inject it
-
-A consumer injects `Arc<PostsConfig>` like any provider — the type is the
-token, and the injection is the whole wiring: the boot sees a provider of an
-imported module asking for a `#[config]` and loads it, environment over
-`Default`, before anything is built.
-
-```rust title="crates/features/src/posts/service.rs"
-use std::sync::Arc;
-
-use nest_rs::core::injectable;
-use nest_rs::seaorm::ServiceError;
-
-use super::config::PostsConfig;
-use super::entity::Post;
-
-#[injectable]
-pub struct PostsService {
-    #[inject]
-    config: Arc<PostsConfig>,
+#[derive(Clone, Deserialize)]
+pub struct Feed {
+    pub name: String,
+    pub url: String,
 }
 
-impl PostsService {
-    pub async fn list(&self) -> Result<Vec<Post>, ServiceError> {
-        let page = self.config.page_size;
-        // ...
+#[config(namespace = "posts")]
+#[derive(Clone, Default)]
+pub struct PostsConfig {
+    #[config(json)]
+    pub syndication: Vec<Feed>,
+}
+```
+
+```bash title=".env.development"
+NESTRS_POSTS__SYNDICATION=[{"name":"rss","url":"https://example.com/feed"}]
+```
+
+A value that does not decode fails the boot saying where in it, the kind of value
+found and the type expected. The value itself is never shown, since such a list
+is where a deployment writes credentials.
+
+### Holding a credential
+
+A password, a key or a URL carrying one is a `Secret`, read where it is used:
+
+```rust title="crates/features/src/posts/config.rs"
+use nest_rs::config::config;
+use nest_rs::core::Secret;
+
+#[config(namespace = "posts")]
+#[derive(Clone, Debug, Default)]
+pub struct PostsConfig {
+    pub webhook_key: Secret<String>,
+}
+
+impl PostsConfig {
+    pub fn signs_webhooks(&self) -> bool {
+        !self.webhook_key.expose_secret().is_empty()
     }
 }
 ```
 
-```rust title="crates/features/src/posts/module.rs"
-use nest_rs::core::module;
-use super::service::PostsService;
+It prints and serializes as `<redacted>`, so the config derives `Debug` and a
+`{:?}` in a log line leaks nothing. The framework's own configs hold their
+credentials the same way.
 
-#[module(providers = [PostsService])]
-pub struct PostsModule;
+### Validating after the load
+
+A rule on a field is a `#[validate]` line:
+
+```rust title="crates/features/src/posts/config.rs"
+use nest_rs::config::config;
+
+#[config(namespace = "posts")]
+#[derive(Clone, Default)]
+pub struct PostsConfig {
+    #[validate(length(max = 20))]
+    pub featured_tags: Vec<String>,
+}
 ```
+
+The rules run once every field is read, whether its value came from a variable
+or a pin. A failure aborts the boot naming each field beside the variable that
+sets it. A rule spanning several fields is
+[written by hand](#validating-across-fields).
+
+### Naming a field in a sentence
+
+Every field is bound to the struct as the constant named for it, so a message
+naming a variable reads its key there:
+
+```rust title="crates/features/src/posts/config.rs"
+#[test]
+fn each_field_names_its_own_key() {
+    assert_eq!(PostsConfig::CACHE_TTL.key(), "CACHE_TTL_SECS");
+    assert_eq!(PostsConfig::FEATURED_TAGS.key(), "FEATURED_TAGS");
+    assert_eq!(PostsConfig::FEATURED_TAGS.path(), "PostsConfig::featured_tags");
+}
+```
+
+The constant is a
+[`BoundedSetting`](https://docs.rs/nest-rs-config/latest/nest_rs_config/struct.BoundedSetting.html)
+for a field with bounds and a
+[`Field`](https://docs.rs/nest-rs-config/latest/nest_rs_config/struct.Field.html)
+for any other, so renaming the field moves every sentence. A constant of your
+own by that name does not compile, except under `from_env = "manual"`: no constant
+is written there, and [you declare it](#writing-the-overlay-by-hand).
+
+## Naming a variable
+
+Every variable a config reads is spelled in three parts:
+
+```text
+<PREFIX>_<NAMESPACE>__<KEY>
+```
+
+The prefix is the deployment's, the namespace the config's path, the key the
+field's name. `__` separates the namespace from the key, and `_` joins the words
+inside either.
+
+### Renaming the prefix
+
+`NESTRS` is a default, and one variable on the process replaces it everywhere:
+
+```yaml title="compose.yml"
+environment:
+  NESTRS_ENV_PREFIX: ACME
+  ACME_SEAORM__URL: postgres://…
+```
+
+It is set on the process, never in a `.env` file, since it chooses which names
+those files are read under. It is a rename, not an alias: `NESTRS_HTTP__PORT` is
+then inert, while `RUST_LOG`, `OTEL_*` and `NESTRS_ENV_PREFIX` keep their names.
+
+`nestrs new acme --env-prefix ACME` scaffolds a workspace under it and sets the
+variable in the generated `Justfile`, which `nestrs run` goes through. Nothing else
+sets it: your image and your deployment do, and so does the shell of any other
+`nestrs` command:
+
+```bash
+export NESTRS_ENV_PREFIX=ACME
+nestrs g auth
+nestrs doctor
+```
+
+The CLI reads the prefix from its own environment. Without it, `nestrs g auth`
+writes `NESTRS_AUTHN__SECRET`, which an app under `ACME` never reads, and
+`nestrs doctor` checks the `NESTRS_` names.
+
+### Reading a namespace off its path
+
+A namespace is the path of the file that declares the config, so a variable
+names the type that reads it, and a type its variables:
+
+```text
+crates/nest-rs-http/src/config.rs          HttpConfig         <PREFIX>_HTTP__*
+crates/nest-rs-redis/src/queue/config.rs   RedisQueueConfig   <PREFIX>_REDIS__QUEUE__*
+crates/nest-rs-oauth-client/src/config.rs  OAuthClientConfig  <PREFIX>_OAUTH__CLIENT__*
+crates/features/src/sign_in/config.rs      SignInConfig       <PREFIX>_SIGN_IN__*
+```
+
+A namespace belongs to one struct, and a second one declaring it fails the boot
+naming both. There is no `<PREFIX>_DATABASE__URL`: the word names neither crate
+nor type. A feature of yours never takes a family's word, so the demo reads
+`sign_in`, not `oauth`.
+
+### Reading another namespace's variable
+
+A config reads its own namespace alone. A provider needing a value another config
+holds injects that config; code the container does not build borrows the variable
+by name:
+
+```rust title="crates/features/src/posts/config.rs"
+use nest_rs::config::{env_var, var_name};
+
+pub fn http_port() -> Option<String> {
+    env_var(&var_name("http", "PORT"))
+}
+```
+
+`var_name` spells it under the deployment's prefix, and `env_var` answers from the
+process, then from the `.env` files. It sees neither the `_FILE` twin nor a value
+pinned in code, which the injected config holds.
+
+### Naming an instance's variables
+
+A resource opened twice reads one namespace per
+[instance](/fundamentals/providers/#instances), the instance's name after the vendor:
+
+```bash title=".env.development"
+NESTRS_REDIS__URL=rediss://valkey-standalone:6379/0
+NESTRS_REDIS__CACHE__URL=rediss://valkey-standalone:6379/2
+NESTRS_REDIS__CACHE__QUEUE__LEASE_SECS=30
+```
+
+The order is vendor, instance, port. `CACHE` is the marker
+`#[instance] struct Cache`, whose import is on
+[a second Valkey](/redis/#a-second-valkey). An instance whose namespace another
+declaration already holds fails the boot naming both.
+
+### Giving a value as a file
+
+Every namespaced variable takes a `_FILE` twin naming a file that holds the
+value, the form a mounted secret takes:
+
+```yaml title="compose.yml"
+services:
+  api:
+    environment:
+      NESTRS_SEAORM__URL_FILE: /run/secrets/database_url
+    secrets: [database_url]
+
+secrets:
+  database_url:
+    file: ./secrets/database_url
+```
+
+The file is a regular one of at most a mebibyte, in UTF-8, read once at boot with
+its trailing line breaks dropped; one holding nothing else is unset. One that
+cannot be read fails the boot naming the variable.
+
+`KEY` and `KEY_FILE` both set in one tier fail the boot naming both. Across tiers
+the deployment chooses: either spelling on the process shadows both in `.env`.
+
+### Unsetting a value
+
+An empty variable is an unset one, and it hides every layer below it:
+
+```bash title=".env.local"
+NESTRS_POSTS__PAGE_SIZE=
+```
+
+The in-code default lands, whatever `.env.development` and `.env` say. Delete the
+line to defer to the next layer instead.
+
+### The TLS keys of every client
+
+Each namespace whose module opens a TLS connection reads the same three keys:
+
+```bash title=".env.development"
+NESTRS_REDIS__TLS_CA_CERT_FILE=/etc/ssl/internal-ca.pem
+NESTRS_REDIS__TLS_CERT_FILE=/run/secrets/redis-client.pem
+NESTRS_REDIS__TLS_KEY_FILE=/run/secrets/redis-client.key
+```
+
+`redis`, `storage`, `authn` and `oauth__client` read them, and the certificate is
+verified whatever is set; `storage`, whose client presents none, refuses the last
+two. A config of your own holds its
+[`ClientTls`](https://docs.rs/nest-rs-config/latest/nest_rs_config/struct.ClientTls.html)
+under a field named `tls`, or the boot refuses it. OpenTelemetry reads
+[the specification's own](/configuration/env-reference/#opentelemetry--the-specifications-otel_).
+
+## The `.env` files
+
+`#[nest_rs::main]` loads a small cascade of `.env` files once, before your `main`
+runs, and sets on the process each variable it does not already hold. Every config
+reads them under the real environment, and so do `RUST_LOG`, `OTEL_*` and any
+`std::env::var` of yours. Reading a config never writes the process environment.
+
+### Choosing the file a value goes in
+
+The most specific file wins, and the real environment wins over every file:
+
+```text
+real env  >  .env.<environment>.local  >  .env.local  >  .env.<environment>  >  .env
+```
+
+| Layer | Committed | Holds |
+|---|---|---|
+| the real environment | no | what the deployment sets, and the secrets its orchestrator injects |
+| `.env.<environment>.local` | no | one machine's secrets for one profile |
+| `.env.local` | no | one machine's secrets for every profile |
+| `.env.<environment>` | yes | defaults for one profile, no secret |
+| `.env` | yes | defaults for every profile, no secret |
+
+A file ending in `.local` is git-ignored, and everything else is committed. Every
+layer is optional, so a container with no `.env` at all boots the same way.
+
+A file that exists but cannot be read, another user's or one not in UTF-8, is
+skipped, and its values fall to the layer below. An unreadable
+[`_FILE`](#giving-a-value-as-a-file) fails the boot instead.
+
+Under `#[nest_rs::main]`, one line on stderr names each file skipped. The test
+harness and [`load_cascade`](#loading-the-files-in-a-binary-of-your-own) file a
+`warn` on `nest_rs::config`, which only a `tracing` subscriber already installed
+receives.
+
+### An app's own files
+
+A workspace starts every binary from its root, so every app reads the files
+above. What tells one app apart goes beside its `Cargo.toml`, read over the
+root's under a `development` or `test` profile:
+
+```text
+real env  >  apps/<app>/.env.<environment>.local  >  apps/<app>/.env.local
+          >  apps/<app>/.env.<environment>  >  apps/<app>/.env
+          >  .env.<environment>.local  >  .env.local  >  .env.<environment>  >  .env
+```
+
+Its port and the audience it requires are the usual two:
+
+```bash title="apps/api/.env"
+NESTRS_HTTP__PORT=3002
+NESTRS_AUTHN__AUDIENCE=http://localhost:3002
+```
+
+An app's committed `.env` outranks the root's `.env.local`, so change one app's
+key on your machine in that app's own `.env.local`. `nestrs doctor -p apps/<app>`
+reports what the app reads ([diagnostics](/cli/diagnostics/)).
+
+A deployed profile reads the root's files alone, the root being the directory the
+process starts in. A process started in `apps/auth/` therefore reads that
+directory's `.env` in production: a committed credential sits in
+`.env.development` and `.env.test`, which no deployed profile reads.
+
+### Declaring the active profile
+
+The profile is `<PREFIX>_ENV`, and a provider that branches on it injects
+[`Environment`](https://docs.rs/nest-rs-config/latest/nest_rs_config/enum.Environment.html):
+
+```rust title="crates/features/src/posts/service.rs"
+use std::sync::Arc;
+
+use nest_rs::config::Environment;
+use nest_rs::core::injectable;
+
+#[injectable]
+pub struct PostsService {
+    #[inject]
+    environment: Arc<Environment>,
+}
+```
+
+| `<PREFIX>_ENV` | Variant |
+|---|---|
+| `development` or `dev` | `Development` |
+| `test` | `Test` |
+| `staging` or `stage` | `Staging` |
+| `production` or `prod`, unset, anything unrecognized | `Production` |
+
+A process that declares nothing runs as production, opens no development
+convenience and says so once, at `info` on `nest_rs::config`. The value comes from
+the process, since it chooses which files are read: a `.env` file writing it is a
+boot error, unless it restates what the process carries.
+
+`nestrs run dev` declares `development`, and the test harness `test`
+[where the process declares none](#keeping-a-test-run-hermetic). The
+console's variables are read before any config exists too
+([logging](/configuration/env-reference/#logging--rust_log-and-prefix_log_)).
+
+### Keeping a test run hermetic
+
+Under `test`, the cascade leaves `.env.local` out, at the root and in the app's
+own directory:
+
+```text
+.env.test.local   ← loaded (this machine's test overrides)
+.env.local        ← skipped under test
+.env.test         ← loaded
+.env              ← loaded
+```
+
+A developer's personal secrets stay out of a run under `test`. A machine-specific
+override, another Postgres port say, goes in `.env.test.local`.
+
+The harness declares `test` only where `<PREFIX>_ENV` is unset. Under a shell or an
+IDE exporting `development`, a suite reads `.env.local`, creates its databases on
+the server named there and rewrites the files an emit commits. Unset the variable
+before running one.
+
+### Loading the files in a binary of your own
+
+A binary that does not run on `#[nest_rs::main]` loads the files itself, as its
+first line:
+
+```rust title="nest_rs::config::load_cascade"
+use nest_rs::config::{Environment, load_cascade};
+
+fn main() {
+    load_cascade(std::path::Path::new("."), Environment::from_env());
+    // Only now start a runtime, or any other thread.
+}
+```
+
+It writes each variable the process does not already hold, so it runs before any
+runtime or thread. It reads that directory's files alone, no app's own. A tool
+needing only a database connection calls `nest_rs::seaorm::connect_from_env()`
+and writes nothing ([migrations](/database/migrations/)).
+
+### Quoting a value
+
+A value is read as written, and quotes choose whether escapes expand:
+
+```bash title=".env"
+# Unquoted: as written
+URL=postgres://localhost/app
+
+# Double-quoted: expands \n \t \r \\ \"
+JWT_PUBLIC_KEY="-----BEGIN-----\nMIIB...\n-----END-----"
+
+# Single-quoted: four characters, a, backslash, n, b
+RAW='a\nb'
+```
+
+A line starting with `#` is a comment, a `#` after a value is part of the value,
+and an `export ` prefix is dropped. A line with no `=` or no key is skipped: the
+file and how many are said [as a skipped file is](#choosing-the-file-a-value-goes-in),
+never what they held. Double quotes fit a PEM key on one line.
+
+## Pinning a config
+
+A framework module reads its config from the environment the moment your app
+imports it. Pinning is the other path: a value written in code, which the
+deployment's variables still overlay.
+
+### The dual-path rule
+
+Every field of a module's config is reachable two ways, by its variable and in
+code through `Module::for_root(cfg)`, and the two compose field by field:
+
+```rust title="apps/api/src/module.rs"
+HttpModule::for_root(HttpConfig { compression: true, ..Default::default() }),
+```
+
+This turns compression on, and `<PREFIX>_HTTP__PORT=3555` on the process still
+moves the port. The whole chain, highest first:
+
+| Tier | Wins over | Why |
+|---|---|---|
+| the real environment | everything | the deployment is the last word, the one tier the code cannot see |
+| a pin, `for_root` | the `.env` files for its whole namespace, and the defaults | a deliberate choice by the app's author |
+| the `.env` files | the defaults | committed beside the code, so they defer to a pin; an app's own sit over the root's |
+| `Default` | nothing | the one base every config has; what a development run opens is a [`Surface`](#opening-a-surface-in-development) in it |
+
+A pin cuts its whole namespace off the `.env` files, the fields
+`..Default::default()` filled included: Rust cannot tell one from a field you set.
+The boot names each key a file sets there and the import that pinned it
+([variables nothing reads](#variables-nothing-reads)).
+
+A config [seeded](#seeding-a-config) on the builder stands outside the chain: it
+replaces the load itself, so no tier is read, the real environment included.
+
+So pin only what the code means. A port, an origin list or a certificate path
+varies by machine or by app: it belongs in a `.env` file, and the module is
+imported bare.
+
+### Pinning a framework module
+
+A module takes one value, and everything the app pins about it is in there:
 
 ```rust title="apps/api/src/module.rs"
 use nest_rs::core::module;
+use nest_rs::graphql::{GraphqlConfig, GraphqlModule};
 
-use features::posts::PostsHttpModule;
+use features::users::UsersGraphqlModule;
 
 #[module(
     imports = [
-        PostsHttpModule,
+        GraphqlModule::for_root(GraphqlConfig { max_depth: Some(12), ..Default::default() }),
+        UsersGraphqlModule,
     ],
 )]
 pub struct ApiModule;
 ```
 
-- **The injection loads the config.** Once every module has collected, the
-  boot queues a factory for each `#[config]` a provider of an imported module
-  requires, unless a `for_root` pinned it already. The factory reads every
-  field over `C::default()`, then validates; on failure the boot aborts with
-  the variable named. A config only an unimported module asks for is never
-  read, and a test that seeds the config (`App::builder().provide(cfg)`)
-  wins over the factory.
-- **The first config the boot loads registers `Arc<Environment>`** — the
-  active profile, read from `<PREFIX>_ENV` — so a provider can inject it and
-  branch, with no import of its own, and a test overrides it like any
-  provider (`App::builder().override_value(Environment::Test)`); a process
-  that declares none says so once, at `info`. It writes nothing to the process
-  environment. What puts the
-  `.env` cascade in the process environment is `#[nest_rs::main]`, before your
-  `main` runs; see
-  [alternative sources](/configuration/sources/#what-fails-if-you-get-it-wrong--hermeticity-and-the-cascade).
+There is no builder chain, no second constructor and no `None` to pass: nothing
+pinned is the bare import. A pin supersedes a bare import of the same module
+wherever both fall in `imports`, and two pins of one config fail the boot.
 
-## Run it
+A module owning no config has no `for_root`, as `SocialModule`, whose providers
+each carry their own. Your own feature writes none either: you own the struct, so
+its `impl Default` is the in-code path. A package other apps import does offer
+one ([writing a package](/extending/package/)).
 
-A bad value fails the boot before any port opens, and the first line names
-the variable you set:
+### Pinning beside a declaration
+
+Some modules also take a declaration no variable can hold, such as the identity
+of an MCP server:
+
+```rust title="apps/assistant/src/module.rs (from the demo, abridged)"
+#[module(
+    imports = [
+        // …
+        McpModule::for_root(McpIdentity {
+            title: Some(SERVER_TITLE.into()),
+            instructions: Some(INSTRUCTIONS.into()),
+            ..Default::default()
+        }),
+        OAuthResourceModule::for_root(constants::ALL),
+        // …
+    ],
+)]
+pub struct AssistantModule;
+```
+
+A declaration alone pins nothing, so the `.env` files keep feeding the module's
+config. To pin that config too, pass both as a tuple, the declaration first:
+`McpModule::for_root((identity, config))`.
+
+### Pinning a named instance
+
+A resource opened more than once names its instance in the type where it is read,
+and in the value where it is pinned:
+
+```rust title="apps/worker/src/module.rs"
+use std::time::Duration;
+
+use nest_rs::core::{instance, module};
+use nest_rs::redis::{RedisConfig, RedisModule};
+
+#[instance]
+pub struct Cache;
+
+#[instance]
+pub struct Archive;
+
+#[module(
+    imports = [
+        // The default instance, then `cache`, each from its variables.
+        RedisModule,
+        RedisModule<Cache>,
+        // `archive`: the process's variables over this base, no `.env` file.
+        RedisModule::for_root((Archive, RedisConfig {
+            connect_timeout: Duration::from_secs(2),
+            ..Default::default()
+        })),
+    ],
+)]
+pub struct WorkerModule;
+```
+
+Each instance pins once, under
+[its own namespace](#naming-an-instances-variables), so two instances never
+contest. `cache`, imported bare, reads its line in `.env.development`.
+
+The pin cuts `redis__archive` off the `.env` files, like
+[any pin](#the-dual-path-rule), and no `Default` names an address. So `archive`
+takes its URL from the pin, or from the process:
+
+```bash
+NESTRS_REDIS__ARCHIVE__URL=rediss://valkey-standalone:6379/3 nestrs run dev worker
+```
+
+Left in `.env.development` beside `cache`'s, that line is never read: the boot
+[names it as shadowed](#variables-nothing-reads), then
+[refuses the unset URL](#what-fails-if-you-get-it-wrong).
+
+## Opening a surface in development
+
+Plain HTTP, public documentation, a seed: what a development run opens and a
+deployment does not is a `Surface` field. `Default` leaves it to the profile, and
+the code asks where it uses it:
+
+```rust title="crates/features/src/audio/config.rs (from the demo, abridged)"
+#[config(namespace = "audio")]
+#[derive(Clone, Default)]
+pub struct AudioConfig {
+    pub synthetic_seed: Surface,
+}
+
+impl AudioConfig {
+    pub fn seeds(&self) -> bool {
+        // …
+        self.synthetic_seed.is_open()
+    }
+}
+```
+
+The tick that seeds asks first:
+
+```rust title="crates/features/src/audio/schedule/tasks.rs (from the demo, abridged)"
+#[scheduled]
+impl AudioTasks {
+    #[every("5s", replicas = "one")]
+    async fn enqueue_transcode(&self) -> Result<()> {
+        if !self.config.seeds() {
+            return Ok(());
+        }
+        // …
+    }
+    // …
+}
+```
+
+| The field holds | `development` | `test` | `staging`, `production`, undeclared |
+|---|---|---|---|
+| `ByProfile`, read with `is_open()` | open | open | closed |
+| `ByProfile`, read with `writes()` | open | closed | closed |
+| `Open`, or `true` from the variable | open | open | open |
+| `Closed`, or `false` from the variable | closed | closed | closed |
+
+`writes()` is for code that rewrites a committed file, which parallel suites would
+fight over. The profile is read where the value is used, never in the overlay, so
+a written `Open` or `Closed` is never touched, and pinning another field of the
+config leaves the surface to the profile.
+
+An address or a credential is never a default, in any profile. The profile's
+`.env` file names the development one, and a deployment names its own.
+
+### Saying an opening a deployment made
+
+A deployment that opens a surface is honoured, and says so once:
+
+```rust title="crates/features/src/audio/config.rs (from the demo, abridged)"
+pub const SEED_OPEN: &str = "synthetic audio seed is open outside a dev profile";
+
+static SEED_OPEN_SAID: Once = Once::new();
+// …
+impl AudioConfig {
+    pub fn seeds(&self) -> bool {
+        if let Some(environment) = self.synthetic_seed.opened_in_deployment() {
+            SEED_OPEN_SAID.call_once(|| {
+                tracing::warn!(
+                    target: TARGET,
+                    environment = environment.as_str(),
+                    "{SEED_OPEN}",
+                );
+            });
+        }
+        self.synthetic_seed.is_open()
+    }
+}
+```
+
+`opened_in_deployment()` answers the deployed profile the surface is open in, and
+nothing under `development` or `test`. The framework's storage, OpenAPI, GraphQL
+and Server-Timing configs ask the same question and answer it at `warn`.
+
+## Reading what a type cannot
+
+Three configs go past a field's type: one whose value only you can judge, one
+whose rules span the struct, and one whose fields depend on each other.
+
+### Writing a reader of your own
+
+`with = path` hands a field to a function of yours, as the throttler does for a key
+it refuses when short:
+
+```rust title="nest_rs::throttler::ThrottlerConfig (abridged)"
+#[config(namespace = "throttler")]
+#[derive(Clone, Debug)]
+pub struct ThrottlerConfig {
+    // …
+    #[config(with = pseudonym_key)]
+    pub pseudonym_key: Option<Secret<String>>,
+}
+// …
+fn pseudonym_key(
+    env: &ConfigService,
+    field: Field,
+    base: Option<Secret<String>>,
+) -> Result<Option<Secret<String>>> {
+    match env.setting(field.key())? {
+        Some(setting) if setting.value.len() < MIN_KEY_BYTES => Err(setting.refuse(SHORT_KEY)),
+        Some(setting) => Ok(Some(Secret::new(setting.value))),
+        None => match base {
+            Some(pinned) if pinned.expose_secret().len() < MIN_KEY_BYTES => {
+                Err(ConfigError::parse(
+                    env.var_name(field.key()),
+                    format!("`{}` set in code {SHORT_KEY}", field.path()),
+                ))
+            }
+            pinned => Ok(pinned),
+        },
+    }
+}
+```
+
+`env.setting(field.key())` keeps which spelling was set, the variable or its
+`_FILE`, and `setting.refuse(reason)` names that one and never the value. A value
+set in code is refused naming `field.path()`.
+[`ConfigService`](https://docs.rs/nest-rs-config/latest/nest_rs_config/struct.ConfigService.html)
+lists every other reader.
+
+Your reason says what was expected, never what was given. A URL is shown through
+`nest_rs::config::endpoint_shown`, which drops the userinfo, the query and the
+fragment.
+
+### Validating across fields
+
+`validate = "manual"` leaves the `Validate` derive to you. The registry of OAuth
+clients uses it for "at least one" and "no id twice":
+
+```rust title="nest_rs::oauth::server::OAuthServerConfig (abridged)"
+#[config(namespace = "oauth__server", validate = "manual", from_env = "manual")]
+// …
+impl<P> Validate for OAuthServerConfig<P> {
+    fn validate(&self) -> Result<(), ValidationErrors> {
+        let mut errors = ValidationErrors::new();
+        if self.clients.is_empty() {
+            errors.add("clients", ValidationError::new("at_least_one_client"));
+        }
+        let mut seen = HashSet::new();
+        for client in &self.clients {
+            let mut refuse = |field: &str, code: &'static str| {
+                errors.errors_mut().insert(
+                    format!("clients[{}].{field}", client.client_id).into(),
+                    ValidationErrorsKind::Field(vec![ValidationError::new(code)]),
+                );
+            };
+            if client.client_id.is_empty() {
+                refuse("client_id", "required");
+            } else if !seen.insert(client.client_id.as_str()) {
+                refuse("client_id", "duplicate");
+            }
+            // …
+        }
+        errors.is_empty().ok_or(errors)
+    }
+}
+```
+
+The rules run after the load and abort the boot as a derived one does. Each
+refusal names the client by its id, never its secret.
+
+### Writing the overlay by hand
+
+`from_env = "manual"` leaves `impl Config` to you, for fields that depend on each
+other or a config generic over a type the app fills:
+
+```rust title="nest_rs::oauth::server::OAuthServerConfig (abridged)"
+impl<P> OAuthServerConfig<P> {
+    // …
+    pub const CLIENTS: Field = Field::new("CLIENTS", "OAuthServerConfig::clients");
+}
+
+impl<P: DeserializeOwned + Clone + Send + Sync + 'static> Config for OAuthServerConfig<P> {
+    fn from_env(env: &ConfigService, base: Self) -> nest_rs_config::Result<Self> {
+        Ok(Self {
+            clients: env.json(Self::CLIENTS.key())?.unwrap_or(base.clients),
+        })
+    }
+}
+```
+
+`base` is the pin or the `Default`, and each field falls back to it. The macro
+writes no field's constant here, so the config declares its own `Field`: the key,
+then the path a refusal names.
+
+A duration is read through its bounds, bound once to its key:
+
+```rust title="crates/features/src/posts/config.rs"
+use std::time::Duration;
+
+use nest_rs::config::{BoundedSetting, Config, ConfigService, Field, Result, config};
+
+// … `CACHE_TTL`, the range
+const TTL: BoundedSetting<Option<Duration>> =
+    BoundedSetting::new(CACHE_TTL, Field::new("CACHE_TTL", "PostsConfig::cache_ttl"));
+
+#[config(namespace = "posts", from_env = "manual")]
+#[derive(Clone, Default)]
+pub struct PostsConfig {
+    pub cache_ttl: Option<Duration>,
+}
+
+impl Config for PostsConfig {
+    fn from_env(env: &ConfigService, base: Self) -> Result<Self> {
+        Ok(Self {
+            cache_ttl: TTL.read(env, base.cache_ttl)?,
+        })
+    }
+}
+```
+
+Every `env.*` reader refuses a key ending in `_SECS` or `_MS`, so no duration is
+read without a range.
+
+### Queueing a generic config
+
+Injecting a generic config queues no load, since the macro cannot name the type
+your app fills. The module owning the config queues it, in a `collect` written by
+hand:
+
+```rust title="nest_rs::oauth::server::OAuthServerModule (abridged)"
+impl<P: Clone + Send + Sync + 'static> Module for OAuthServerModule<P>
+where
+    OAuthServerConfig<P>: Config,
+{
+    fn collect(builder: ContainerBuilder, _: Collecting<Self>) -> ContainerBuilder {
+        ConfigModule::provide_feature::<Unnamed, OAuthServerConfig<P>>(builder)
+    }
+    // …
+}
+```
+
+The app imports `OAuthServerModule<ClientPayload>`, and its providers inject
+`Arc<OAuthServerConfig<ClientPayload>>`. Without a module that queues it, the boot
+refuses the injection as an unmet dependency.
+
+### Refusing what only the product knows
+
+A rule that needs more than the config, such as the scopes your policy gates on,
+runs in a module-init hook of the service holding both:
+
+```rust title="crates/features/src/sign_in/service.rs (from the demo, abridged)"
+#[hooks]
+impl SignInService {
+    #[on_module_init]
+    async fn refuse_clients_outside_the_policy(&self) -> nest_rs::core::anyhow::Result<()> {
+        registered_within_policy(&self.clients, &self.config).map_err(|errors| {
+            ConfigError::validation(OAuthServerConfig::<ClientPayload>::NAMESPACE, errors).into()
+        })
+    }
+}
+```
+
+The boot stops in a config's own words, naming the client and the rule's code,
+`clients[web].scopes (<PREFIX>_OAUTH__SERVER__CLIENTS): unknown_scope`.
+
+## Variables nothing reads
+
+A variable under the prefix that no config reads is a misspelled key or a name a
+release renamed, and its value lands nowhere. The boot says so once per variable,
+at `warn` on `nest_rs::config`, by name and never by value:
+
+| Message | When | Fields |
+|---|---|---|
+| `config variable read by no config` | a config of this binary read the variable's namespace, and none read its key | `variable`, `namespace`, and `suggestion` — the nearest key that was read, when one is close enough, or the one key it names once renamed (`HSTS` for `SECURITY_HEADERS_HSTS`) |
+| `variable read by nothing since 7.0` | the key is one 7.0 retired, every row of [the upgrading guide's table](/upgrading/), which the crate that retired it declares and the namespace that reads it now was read (`<PREFIX>_HTTP__CORS_EXPOSED`, `<PREFIX>_OAUTH_RESOURCE__RESOURCE`, `<PREFIX>_REDIS__WORKER__SHUTDOWN_TIMEOUT_SECS`) — the words OpenTelemetry's retired namespace and the console's `<PREFIX>_LOG` are said in too | `variable`, `namespace` — the one reading it now — and `read_as`, the variable it became, when it became one |
+| `config variable from the .env cascade shadowed by a config pinned in code; export it into the real environment, or set it in the pin` | a `.env` file sets a key a config reads, but the app pinned that config in code (`Module::for_root(cfg)`), which cuts its whole namespace off the cascade | `variable`, `namespace`, and `pinned_by` — the import that pinned it, `` `HttpModule::for_root(..)` at `imports[4]` of `ApiModule` `` |
+| `config variable under a misspelled namespace` | the variable's namespace is a near miss of one this binary read — other separators (`<PREFIX>_REDIS_QUEUE__LEASE_SECS` for `redis__queue`, `<PREFIX>_SEAORM_URL` for `seaorm`), another case, the prefix's included, since the loader folds none (`<PREFIX>_Seaorm__URL`, `nestrs_seaorm__url`), or one misspelled segment of six letters or more, a family member's included (`<PREFIX>_SEAROM__URL`, `<PREFIX>_OAUTH__RESOURSE__RESOURCE`) — **and its key is one that namespace reads**, or one edit from one | `variable`, `namespace` (the linked spelling), and `suggestion` — the name that is read |
+
+Everything else stays silent: one `.env` serves several binaries, so a namespace
+this one does not read is another's. A near miss counts only when its key is one
+the near namespace reads. [The full rule](https://docs.rs/nest-rs-config/latest/nest_rs_config/unclaimed/index.html)
+says what is near.
+
+A retired key whose loss would leave a policy weaker than the one set is refused
+instead, as a security header's flat key (`<PREFIX>_HTTP__HSTS`) or
+`<PREFIX>_GRAPHQL__DISABLE_INTROSPECTION`. Under a pin, which holds the policy,
+such a key in a `.env` file is said like any other, and one the deployment sets is
+still refused.
+
+The check runs where each config is read, against the keys it asked for, so a
+renamed required variable is named before the error its absence causes. A key read
+only behind a branch, as the other CORS keys behind `CORS_ORIGINS`, is reported
+when the branch was not taken. The upgrade guide shows
+[what a boot prints](/upgrading/#what-fails-if-you-get-it-wrong).
+
+The check belongs to a read of the environment. A config
+[seeded](#seeding-a-config), or loaded through
+[a source of your own](/configuration/writing-a-source/#the-binding) alone, reads
+no variable, so nothing under its namespace is judged.
+
+## Testing
+
+### Seeding a config
+
+A suite seeds the configs its app reads, and no variable is set:
+
+```rust title="apps/auth/tests/e2e/harness.rs (from the demo, abridged)"
+pub(crate) async fn boot() -> TestApp {
+    TestApp::builder()
+        .module::<AuthModule>()
+        .ephemeral_database::<migrations::Migrator>()
+        .provide(OAuthServerConfig {
+            clients: vec![
+                RegisteredClient::new(
+                    CLIENT_ID,
+                    CLIENT_SECRET,
+                    constants::all(),
+                    [API, ASSISTANT],
+                    payload(Role::Admin),
+                ),
+                // …
+            ],
+        })
+        .provide(SignInConfig {
+            resources: vec![API.into(), ASSISTANT.into()],
+            default_org_id: ORG_ID,
+            ..SignInConfig::default()
+        })
+        .build()
+        .await
+        .expect("the auth app boots signing with the key its own file names")
+}
+```
+
+A seed wins over the load the injection would queue, and still passes the
+config's bounds and its `validate()`. What this test takes from the files is the
+server its throwaway database is created on, and the key it signs with.
+
+A named instance's config is seeded
+[under its marker](/configuration/writing-a-source/#seeding-a-named-instance), as
+`Instanced<Cache, RedisConfig>`: seeded bare, it is the default instance's.
+
+### Pinning what a suite boots
+
+A suite that composes a module of its own pins its config there, as an app does:
+
+```rust title="crates/features/tests/e2e/posts/http.rs (from the demo, abridged)"
+#[module(
+    imports = [
+        SeaOrmDatabaseModule,
+        RedisQueueModule,
+        HttpModule::for_root(HttpConfig { port: 3005, ..Default::default() }),
+        PostsHttpModule,
+    ],
+)]
+struct PostsHttpTestModule;
+```
+
+<Aside type="caution">
+`for_root` is not hermetic: a variable in the ambient environment still wins,
+field by field ([the dual-path rule](#the-dual-path-rule)). Seed the value with
+`.provide()` when the test must not read one.
+</Aside>
+
+### Opening a surface in a test
+
+Under `test`, a surface left to the profile is open and an emit is closed, so a
+suite needing one writes it:
+
+```rust title="apps/api/tests/e2e/schema.rs (from the demo, abridged)"
+    // …
+    let _app = crate::boot_with(TestApp::builder().provide(GraphqlConfig {
+        emit: Surface::Open,
+        emit_path: emitted.clone(),
+        ..Default::default()
+    }))
+    .await;
+    // …
+```
+
+A written `Open` or `Closed` holds in every profile.
+
+### Handing a provider another profile
+
+A provider injecting `Arc<Environment>` takes the profile the test hands over,
+whatever the process declares:
+
+```rust title="apps/api/tests/e2e/posts.rs"
+use api::ApiModule;
+use nest_rs::config::Environment;
+use nest_rs::testing::TestApp;
+
+#[tokio::test]
+async fn posts_run_as_production() {
+    let app = TestApp::builder()
+        .module::<ApiModule>()
+        .override_value(Environment::Production)
+        .build()
+        .await
+        .expect("the app boots");
+    // …
+}
+```
+
+A `Surface` and the `.env` files follow the process's own profile instead. Testing
+either under a deployed one takes a process that declares it, which the demo's
+[`assert_passes_under_profile`](https://github.com/YV17labs/NestRS/blob/HEAD/demo/crates/features/src/testing.rs)
+starts.
+
+### Unit-testing the mapping
+
+`ConfigService::with_vars` answers one namespace from the pairs it is given, so
+the mapping is tested with no environment:
+
+```rust title="crates/features/src/sign_in/config.rs (from the demo, abridged)"
+#[cfg(test)]
+mod tests {
+    // …
+    #[test]
+    fn the_resources_and_the_default_org_are_read_from_their_variables() {
+        let org = Uuid::now_v7();
+        let env = ConfigService::with_vars(
+            "sign_in",
+            [
+                (
+                    "RESOURCES",
+                    "https://api.example.com,https://mcp.example.com",
+                ),
+                ("DEFAULT_ORG_ID", &org.to_string()),
+                ("CLIENT_ID", "publish-ios"),
+            ],
+        );
+
+        let cfg = SignInConfig::from_env(&env, SignInConfig::default()).expect("parses");
+
+        assert_eq!(cfg.resources, [RESOURCE, "https://mcp.example.com"]);
+        assert_eq!(cfg.default_org_id, org);
+        assert_eq!(cfg.client_id, "publish-ios");
+        cfg.validate().expect("valid");
+    }
+
+    #[test]
+    fn a_sign_in_naming_no_resource_fails_validation() {
+        let errors = SignInConfig::default().validate().unwrap_err();
+        let fields = errors.field_errors();
+        assert_eq!(fields["resources"][0].code, "at_least_one_resource");
+    }
+    // …
+}
+```
+
+It reads neither `std::env` nor the `.env` files, so these tests run in parallel.
+Validation is a call of its own, since the load runs it after the mapping.
+
+### Reading from a map
+
+[`MapSource`](https://docs.rs/nest-rs-config/latest/nest_rs_config/struct.MapSource.html)
+answers whole variable names, for a config a test loads itself:
+
+```rust title="nest_rs::config::MapSource"
+use std::sync::Arc;
+use nest_rs::config::{ConfigService, MapSource, var_name};
+
+// Built, never spelled: a fixture keyed on a literal reads nothing under a
+// deployment that renamed the prefix, and reads it as "unset".
+let port = var_name("app", "PORT");
+let source = MapSource::from_iter([(port.as_str(), "8080")]);
+let cfg = ConfigService::with_source("app", Arc::new(source));
+assert_eq!(cfg.get("PORT")?.as_deref(), Some("8080"));
+assert_eq!(cfg.get("MISSING")?, None); // absent ⇒ falls back to in-code defaults
+```
+
+When a test must not see a committed `.env`, load the config from such a source
+and seed the result with `.provide()`.
+
+`TestApp::builder()` publishes the project's `.env` files to the process before
+any config exists, each variable only where none is set. A test asserting on a
+variable a committed file defines therefore reads that file.
+
+<Aside type="caution">
+The files are parsed once per process, which freezes the working directory and the
+profile they were chosen by. A test changing either afterwards still reads the
+first parse. Prefer `ConfigService::with_vars`, which caches nothing.
+</Aside>
+
+## Configuration
+
+Two variables belong to this capability, both read from the process alone. Their
+bounds, and every namespace's keys, are on the
+[environment reference](/configuration/env-reference/#the-process--nestrs_env_prefix-and-prefix_env):
+
+| Variable | Default | What it sets |
+|---|---|---|
+| `NESTRS_ENV_PREFIX` | `NESTRS` | the prefix of every framework variable |
+| `<PREFIX>_ENV` | `production` | the active profile, which selects the `.env` files and resolves each surface |
+
+## Limits
+
+- **No TOML, YAML or remote loader is built in.** The environment and the `.env`
+  files are the two sources; [a source of your own](/configuration/writing-a-source/)
+  reads Vault or a parameter store.
+- **A file is read once, at boot.** A renewed secret takes effect at the next
+  start, so rotate it with a rolling restart. The HTTP server's certificate alone
+  renews in place ([HTTP configuration](/http/configuration/)).
+- **The `.env` files are a development convenience**, never a production secret
+  store: inject variables, or mount a secret and name it with `_FILE`.
+- **No `Default` names an address or a credential**, in any profile.
+
+## What fails if you get it wrong
+
+A bad value stops the boot before any port opens:
 
 ```console
 $ NESTRS_POSTS__PAGE_SIZE=lots nestrs run dev api
 Error: invalid value for NESTRS_POSTS__PAGE_SIZE: does not parse as u32
 ```
 
-A violated `#[validate]` rule aborts the same way after the load, naming
-each field with the variable that sets it — the value may come from a
-`for_root` pin as well, so both are there.
-
-## Why the struct is the contract
-
-A line per variable written by hand looks explicit, but it is a second copy of
-the struct: a forgotten line leaves a field settable from code alone, and a key
-retyped apart from its field renames the variable without a word. Reading each
-key off its field keeps the contract where the fields are:
-
-- The full env contract of a feature is one struct, in one file — the field's
-  name is the variable, its type the reader.
-- A missing variable falls back to the base — the pinned value, or the
-  config's own `Default` — for every field alike.
-- An unreadable value fails loudly, naming the variable, never quoting it.
-- What a type cannot say is said on the field, in one of three keys, and a
-  config whose fields depend on each other, or a generic config, whose bounds
-  the derive does not write, writes its overlay itself —
-  [Advanced configuration](/configuration/advanced/).
-
-It is no serde deserializer over the environment either: that would read
-neither a `<KEY>_FILE` secret, nor the tiers a pin narrows, and its errors
-quote the value they refuse.
-
-## Variables and your own prefix
-
-`NESTRS` is a default: `NESTRS_ENV_PREFIX=ACME`, set on the process, renames every
-framework variable — `ACME_HTTP__PORT`, `ACME_SEAORM__URL`. Each value may come
-from a file (`<PREFIX>_<NS>__KEY_FILE`), and is refused without being quoted:
-[Variables](/configuration/variables/) is how a name is built and a value read.
-
-## Advanced
-
-A reader of your own (`with = path`), a rule spanning the whole struct and a
-hand-written overlay (`from_env = "manual"`) are covered on
-[Advanced configuration](/configuration/advanced/), with the real
-`OAuthServerConfig` as the worked example; what a development run opens, a
-`Surface`, on [Development surfaces](/configuration/surfaces/).
-
-## In this section
-
-### Basics
-
-- [Pinning a config](/configuration/pinning/) — the dual-path rule, the
-  precedence chain, and `for_root`, the one seam a module offers.
-- [Variables](/configuration/variables/) — your own prefix, how a namespace is
-  named, and how `ConfigService` reads a value.
-- [The .env cascade](/configuration/env-cascade/) — which files load, in
-  what order, and how the active `Environment` selects them.
-
-### All options
-
-- [Alternative sources](/configuration/sources/) — Vault, a K8s ConfigMap
-  or AWS Parameter Store behind `ConfigSource`.
-- [Overriding in tests](/configuration/testing/) — seed pinned values,
-  isolate the environment, keep both suites hermetic.
-- [Advanced configuration](/configuration/advanced/) — a reader of your own,
-  whole-struct validation, a hand-written overlay.
-- [Development surfaces](/configuration/surfaces/) — what a development run
-  opens and a deployment never does.
-- [Env-var reference](/configuration/env-reference/) — every `<PREFIX>_*`
-  variable the framework reads, by namespace.
-- [Logging and telemetry variables](/configuration/telemetry-variables/) —
-  `RUST_LOG`, `<PREFIX>_LOG_*` and the specification's `OTEL_*`.
-- [Variables nothing reads](/configuration/unread-variables/) — what the boot
-  says of a misspelled, retired or shadowed variable.
-
-## Reference
-
-- `crates/features/src/sign_in/config.rs` — a product config whose overlay is derived
-  and whose validation is written by hand.
-- `crates/nest-rs-config/` — `#[config]`, `Config`, `ConfigService`,
-  `ConfigModule`, the `.env` cascade.
+| The mistake | What the build or the boot says |
+|---|---|
+| A value that does not read | `invalid value for <VAR>:` and the type expected, never the value |
+| A broken `#[validate]` rule | ``configuration validation failed for `<PREFIX>_SIGN_IN__*` ``, then a line per field, its variable and the rule's code |
+| A duration or a count outside its range | the bound and its reason: `must be at most 3600 seconds, or 0 to turn it off`; a pin names the field, `` `PostsConfig::cache_ttl` set in code `` |
+| `KEY` and `KEY_FILE` in one tier | `is set together with <KEY>_FILE — give the value once, inline or as a path` |
+| `<PREFIX>_ENV` or `NESTRS_ENV_PREFIX` written in a `.env` file, unless it restates the process's | ``is set in the `.env` cascade``, and to set it on the process instead |
+| A malformed prefix | `must start with an uppercase ASCII letter, e.g. ACME` |
+| Two `#[config]` declaring one namespace | `ConfigError::SharedNamespace`, naming both types |
+| An instance whose namespace another declaration holds | `ConfigError::SharedInstance`, naming both, and to rename the instance |
+| Two `for_root` of one config | `ContestedDeclarationError`, naming both imports |
+| A variable left in a `.env` file under a pin of its config | a `warn` naming it as [shadowed](#variables-nothing-reads), with the import that pinned it; the value is never read, so a required one the pin leaves empty is then refused as unset by the module that needs it |
+| A retired key whose loss would weaken a policy | `<VAR> is read by nothing since 7.0 — set <NEW>: <why>` |
+| A `ClientTls` under a field not named `tls` | `ConfigError::MisnamedField`, naming the field to use |
+| `Arc<Environment>` injected in an app loading no config | the unmet dependency, and `` `Environment` is registered by the first config the boot loads `` |
+| A field named for its unit, `cache_ttl_secs` | a compile error: ``field `cache_ttl_secs` names a unit: a duration is a `Duration` named for what it bounds, `cache_ttl` `` |
 
 ## Going further
 
-- [Modules](/fundamentals/modules/) — where `for_root(...)` sits in a
-  composition root.
-- [HTTP configuration](/http/configuration/) — the largest config struct the
-  framework ships, dual-path like every other.
-- [CLI](/cli/) — `nestrs run` loads the cascade before it starts an app.
+- [Env-var reference](/configuration/env-reference/) — every variable the
+  framework reads, its default and its bounds.
+- [Writing a config source](/configuration/writing-a-source/) — Vault or a
+  parameter store behind `ConfigSource`.
+- [Modules](/fundamentals/modules/) — where `for_root` sits in a composition
+  root.
+- [Writing a package](/extending/package/) — a `for_root` of your own, for the
+  apps that import your crate.

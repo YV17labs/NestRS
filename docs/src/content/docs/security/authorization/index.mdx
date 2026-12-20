@@ -184,7 +184,7 @@ executor renders `1 = 0` — zero rows, plus a `warn` naming the entity and
 action. The access graph catches the missing import at boot, and a route
 that no guard identifying a caller covers and is not `#[public]` refuses the boot. Match every new
 controller with the transport's authz module, and write a
-[negative-path test](/testing/negative-path/) that pins the 403.
+[negative-path test](/testing/#testing-what-must-be-refused) that pins the 403.
 </Aside>
 
 ## Where each piece lives
@@ -244,7 +244,7 @@ controller with the transport's authz module, and write a
 
 - [Authentication](/security/authentication/) — how the principal an
   ability reads gets attached.
-- [Database](/database/) — the `Repo` layer the query pre-filter joins
-  into.
+- [Querying through Repo](/seaorm/#querying-through-repo) — the layer the query
+  pre-filter joins into.
 - [Multi-tenant SaaS](/security/multi-tenant-saas/) — the two layers under
   a production tenancy model.

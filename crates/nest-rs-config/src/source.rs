@@ -87,13 +87,30 @@ pub(crate) fn deployment_env_var(name: &str) -> Option<String> {
 /// Where a [`ConfigService`](crate::ConfigService) reads raw values from. The
 /// default is [`EnvSource`] (process env + `.env` cascade); an alternative is
 /// passed to [`ConfigService::with_source`](crate::ConfigService::with_source).
+///
+/// A source is asked by the readers holding it alone, each for the names of its
+/// one namespace, so one source serves any number of readers as it is. The boot
+/// reads every config through [`EnvSource`]: a config read through another is
+/// loaded by hand, [`read(&reader, base)`](crate::read), and seeded, a named
+/// instance's as [`read_for`](crate::read_for) answers it
+/// ([`Config`](crate::Config)).
+///
+/// A reader over a custom source triggers no unclaimed-variable report: `main`
+/// keeps the deployment's variables on top, and gets that report, by a second
+/// read of the process over what the source answered, through
+/// [`ConfigService::for_namespace`](crate::ConfigService::for_namespace)
+/// narrowed with [`over_pinned`](crate::ConfigService::over_pinned).
 pub trait ConfigSource: Send + Sync + 'static {
     /// Return the raw value for the fully-qualified variable name (e.g.
     /// `"<PREFIX>_SEAORM__URL"`). Empty strings should be treated as unset.
     fn get(&self, var: &str) -> Option<String>;
 
-    /// The subset of [`get`](Self::get) that comes from the **deployment** —
-    /// the tier that outranks a value pinned in code by `Module::for_root(cfg)`.
+    /// The subset of [`get`](Self::get) that comes from the **deployment** — the
+    /// tier that outranks a value pinned in code. A reader narrowed with
+    /// [`ConfigService::over_pinned`](crate::ConfigService::over_pinned) reads it
+    /// alone, as the boot narrows the one reading a `Module::for_root(cfg)`; a
+    /// reader not narrowed reads [`get`](Self::get) for every key the deployment
+    /// names under neither spelling.
     ///
     /// Defaults to [`get`](Self::get): a custom source is deployment-supplied
     /// unless it says otherwise, so a pinned struct never shadows it.

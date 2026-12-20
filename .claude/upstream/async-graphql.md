@@ -90,8 +90,8 @@
   `nest_rs::graphql::async_graphql` reaches, can call it.
 - **Our side** — `#[dataloader]` builds `DataLoader::new`, which caches
   nothing, so nestrs never builds the cache; `deny.toml` ignores the advisory
-  with that reason, and the dataloaders page tells an app not to build it
-  (`docs/src/content/docs/database/dataloaders.mdx`).
+  with that reason, and the SeaORM page tells an app not to build it
+  (`docs/src/content/docs/seaorm/index.mdx`, *Reading a loader*).
 - **Canary** — `deny.toml`'s `unused-ignored-advisory = "deny"`: `just audit`
   fails once no lockfile holds an affected `lru`, and the ignore leaves.
 - **Upstream** — not filed.
@@ -121,8 +121,8 @@
   builds.
 - **Effect** — a stream may borrow from its resolver, but the items it yields
   cannot: a `#[subscription]` yields owned items, a `String` cloned per item.
-- **Our side** — a documented limit: `docs/src/content/docs/graphql/subscriptions.mdx`
-  (*A stream's item borrows nothing of the method*), and
+- **Our side** — a documented limit: `docs/src/content/docs/graphql/index.mdx`
+  (*What fails if you get it wrong*), and
   `.claude/decisions/resilience-policy.md`, 2026-11-22, *Limits, named*.
 - **Canary** — `nest-rs-macro-hygiene`'s snapshot
   `graphql/subscription_item_borrowed_through_self`: its fixture compiles the

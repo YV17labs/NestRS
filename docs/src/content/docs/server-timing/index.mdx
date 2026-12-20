@@ -8,7 +8,7 @@ sidebar:
 [`Server-Timing`](https://www.w3.org/TR/server-timing/) is a W3C header
 browsers render in their Network panel (DevTools → Network → Timing
 tab) — a per-request breakdown of where the time went. It rides on the
-[HTTP transport](/http/) as a [unit-stage interceptor](/fundamentals/interceptors/#the-unit-stage-interceptorstage--unit):
+[HTTP transport](/http/) as a [unit-stage interceptor](/fundamentals/interceptors/#running-at-the-unit-stage):
 importing `ServerTimingModule` brings one that appends a final
 `total;dur=<ms>` to every answer but a refusal — a route's, a self-mount's
 and what the router answers itself; handlers add their own sub-steps by recording into
@@ -128,7 +128,7 @@ handler runs in every profile.
 The header hands every client the time each backend took, so outside the
 development and test profiles the module stamps nothing until the deployment
 says so — the posture the [OpenAPI documentation](/openapi/configuration/) has.
-The profile is `<PREFIX>_ENV` ([the env cascade](/configuration/env-cascade/)),
+The profile is `<PREFIX>_ENV` ([the env cascade](/configuration/#declaring-the-active-profile)),
 production when the process declares none, and one variable opens the header:
 
 ```bash

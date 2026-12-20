@@ -15,7 +15,7 @@ dependency. Telemetry itself needs no import — `main`'s `OpenTelemetry::init()
 installs the meter the module hands out — so an app recording no metric of its
 own imports the module nowhere. The module installs `Metrics` in its own
 `register`, as `EventsModule` installs `EventBus`, so the access graph gates
-neither way ([What is global](/fundamentals/module-boot/#what-is-global)): an app
+neither way ([What is global](/fundamentals/modules/#what-is-global)): an app
 in which nothing imports it fails the boot naming `OpenTelemetryModule`, and a
 provider whose module skips the import reaches `Metrics` only when a module
 importing it registered first — registered before, it fails the boot. The
@@ -115,19 +115,21 @@ as the conventions name a pool that has none of its own,
 | `db.client.connection.count` | connections open, by `db.client.connection.state`: `idle`, `used` |
 | `db.client.connection.max` | the most the pool opens, its `max_connections` |
 | `db.client.connection.idle.min` | the fewest it keeps open, its `min_connections` |
-| `db.client.connection.timeouts` | callers that gave up waiting for a connection |
+| `db.client.connection.timeouts` | callers that waited the pool's whole acquire timeout for a connection |
 
-A saturated pool reads as `used` at `max` while `timeouts` climbs. sqlx counts
-no caller still waiting and times no acquire, so `pending_requests`,
-`wait_time`, `create_time`, `use_time` and `idle.max` are not exported; a
-unit's `BEGIN`, which waits for its connection, carries that wait in
+A saturated pool reads as `used` at `max` while `timeouts` climbs. A caller its
+own deadline cut short of that wait — a unit cut at its deadline, a schedule's
+overrun question whose slot came late — is not counted. sqlx counts no caller
+still waiting and times no acquire, so `pending_requests`, `wait_time`,
+`create_time`, `use_time` and `idle.max` are not exported; a unit's `BEGIN`,
+which waits for its connection, carries that wait in
 `db.client.operation.duration`. The names, the two attributes included, are in
 development in the conventions' 1.42 schema, the one the export declares. A
 Redis connection is one multiplexed socket, not a pool, and reports none.
 
 ## Resilience policies
 
-A [resilience policy](/fundamentals/resilience/) counts what it does on four
+A [resilience policy](/resilience/) counts what it does on four
 counters, each by `nestrs.resilience.instance` — the policy's instance, which
 the default instance's series carry none of:
 
@@ -141,7 +143,7 @@ the default instance's series carry none of:
 A transition to `open` marked `nestrs.resilience.breaker.manual` is an
 operator's switch. Unmarked, it is failures opening the breaker, a probe
 failing, or a probe its caller dropped once sent, unanswered and before that drop
-counts [as a timeout](/fundamentals/circuit-breaker/#how-it-opens-and-closes), no
+counts [as a timeout](/resilience/#how-it-opens-and-closes), no
 probe of its series having succeeded; the next call then probes. `refusals` counts the runs the policy ended on its own refusal,
 whether its caller is answered `503` or the method's fallback answers in its
 place, which `fallbacks` then counts too. A run's last attempt given up at its

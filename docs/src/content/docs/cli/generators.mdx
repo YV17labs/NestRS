@@ -89,7 +89,7 @@ and an app binding SeaORM beside a queue refuses to boot without the table:
 
 <Aside type="note">
 Generated entities default to wire-only `#[expose]` (no GraphQL tokens) — see
-[HTTP-only resources](/database/#http-only-resources). `nestrs g graphql` on a
+[Leaving GraphQL out](/seaorm/#leaving-graphql-out). `nestrs g graphql` on a
 resource port adds the `graphql` flag and the crate features that flag needs, so
 the entity becomes a GraphQL object at the moment something asks for one.
 </Aside>
@@ -183,7 +183,7 @@ does not reach the feature, an inline module in the moved file — refuses the
 run before anything is written, naming its file and line.
 
 The entity it writes names **no service**. `#[expose(service = …)]` points at the
-one [`CrudService`](/database/crud/) whose `Entity` is this entity, `g entity`
+one [`CrudService`](/seaorm/#writing-the-service) whose `Entity` is this entity, `g entity`
 writes no service, and a plain `g feature` port's service is not one — so the
 link is yours to add, and the printed next steps spell the line. Reach for
 `g resource` instead when you want the entity, the service and the guarded

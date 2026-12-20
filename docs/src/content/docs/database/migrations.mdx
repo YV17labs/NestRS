@@ -1,217 +1,358 @@
 ---
-title: Migrations
-description: SeaORM migrations in the migrations crate — write one, register it, run it with nestrs run db.
+title: Migrate and seed the database
+description: "Write a migration, register it, apply it with nestrs run db, then load development data with a factory and the seed runner."
 sidebar:
-  order: 5
+  order: 2
 ---
 
-Schema changes live in the **`migrations`** crate — a product crate under
-`crates/`, scaffolded by `nestrs new` alongside `seed`. Migrations are
-[SeaORM](https://www.sea-ql.org/SeaORM/)'s, so a migration is a struct
-implementing `MigrationTrait` with an `up` and a `down`. Neither the API nor
-the worker run migrations on startup; you run them explicitly with `nestrs run db`.
+import { Steps } from '@astrojs/starlight/components';
 
-## Write a migration
+Schema changes live in the `migrations` crate and development data in `seed`,
+two product crates `nestrs new` writes under `crates/`. Neither runs when an app
+starts: you run both with `nestrs run db`, on the database
+`<PREFIX>_SEAORM__URL` names. You need the [database](/database/#wire-it-in) wired in and
+the [CLI](/cli/) installed.
 
-A table's first migration comes with its resource: `nestrs g resource` writes
-it from the same column list as the entity
-([CLI](/cli/generators/#the-columns-g-resource-takes)). Any other comes from
-`g migration`:
+<Steps>
 
-```bash
-nestrs g migration create_org
-```
+1. **Generate a migration.** A table's first one comes with its resource, from
+   `nestrs g resource`
+   ([the columns it takes](/cli/generators/#the-columns-g-resource-takes)); any
+   other comes from `g migration`:
 
-One file per migration, named `m<utc-date>_<seq>_<what>.rs`.
-`DeriveMigrationName` takes the version from the file name; a `DeriveIden`
-enum names the table and its columns so there are no stringly-typed
-identifiers. `create_<table>` over a table an entity declares creates the
-columns its `Model` does, each in the builder and in the enum, and the default
-its key takes: an identity for an integer key SeaORM auto-increments,
-`uuidv7()` for the `Uuid` key of a table no `#[expose]` seeds, and a key over
-several columns declared on the table. A field whose type the builder cannot
-read off it — an enum of yours, a `unique` — is named in the run's next steps,
-for you to add. Any other name writes the create-table skeleton, its columns
-yours to fill. A name registered already is refused, and so is a
-`create_<table>` whose table a registered one creates, however it is spelled
-(`create_post` after `create_posts`): its create-table, under
-`if_not_exists()`, would find the table and change nothing. The next change to
-a table takes a name of its own, `add_status_to_posts`.
-The demo's `org` table, filled in:
+   ```bash
+   nestrs g migration create_org
+   ```
 
-```rust title="crates/migrations/src/m20260526_000000_create_org.rs (from the demo, abridged)"
-use sea_orm_migration::prelude::*;
+   A migration is a [SeaORM](https://www.sea-ql.org/SeaORM/) struct with an `up`
+   and a `down`, in a file named `m<utc-date>_<seq>_<what>.rs`, which
+   `DeriveMigrationName` reads its version from. The demo's `org` table, filled
+   in:
 
-#[derive(DeriveMigrationName)]
-pub struct Migration;
+   ```rust title="crates/migrations/src/m20260526_000000_create_org.rs (from the demo, abridged)"
+   use sea_orm_migration::prelude::*;
 
-#[async_trait::async_trait]
-impl MigrationTrait for Migration {
-    async fn up(&self, manager: &SchemaManager) -> Result<(), DbErr> {
-        manager
-            .create_table(
-                Table::create()
-                    .table(Org::Table)
-                    .if_not_exists()
-                    .col(ColumnDef::new(Org::Id).uuid().not_null().primary_key())
-                    .col(ColumnDef::new(Org::Name).string().not_null().unique_key())
-                    // …
-                    .to_owned(),
-            )
-            .await
-    }
+   #[derive(DeriveMigrationName)]
+   pub struct Migration;
 
-    async fn down(&self, manager: &SchemaManager) -> Result<(), DbErr> {
-        manager
-            .drop_table(Table::drop().table(Org::Table).to_owned())
-            .await
-    }
-}
+   #[async_trait::async_trait]
+   impl MigrationTrait for Migration {
+       async fn up(&self, manager: &SchemaManager) -> Result<(), DbErr> {
+           manager
+               .create_table(
+                   Table::create()
+                       .table(Org::Table)
+                       .if_not_exists()
+                       .col(ColumnDef::new(Org::Id).uuid().not_null().primary_key())
+                       .col(ColumnDef::new(Org::Name).string().not_null().unique_key())
+                       // …
+                       .to_owned(),
+               )
+               .await
+       }
 
-#[derive(DeriveIden)]
-enum Org {
-    Table,
-    Id,
-    Name,
-    // …
-}
-```
+       async fn down(&self, manager: &SchemaManager) -> Result<(), DbErr> {
+           manager
+               .drop_table(Table::drop().table(Org::Table).to_owned())
+               .await
+       }
+   }
 
-`down` is the inverse of `up`: it's what `nestrs run db down` replays to roll back
-cleanly. `nestrs run db fresh` reads no `down`: it drops every table, then applies every `up`.
+   #[derive(DeriveIden)]
+   enum Org {
+       Table,
+       Id,
+       Name,
+       // …
+   }
+   ```
 
-### Foreign keys
+   The `DeriveIden` enum names the table and its columns, so no identifier is a
+   string. `down` is the inverse of `up`, which a rollback replays.
 
-A later migration references an earlier table by adding a foreign key — the
-`user` table hangs off `org`:
+   Where an entity declares the table, `create_<table>` writes its `Model`'s
+   columns, in the builder and in the enum, and its key's default: an identity for
+   an integer key SeaORM auto-increments, `uuidv7()` for the `Uuid` key of a table
+   no `#[expose]` seeds. A key over several columns is declared on the table.
 
-```rust title="crates/migrations/src/m20260526_000001_create_user.rs (from the demo, abridged)"
-.col(ColumnDef::new(User::OrgId).uuid().not_null())
-// …
-.foreign_key(
-    ForeignKey::create()
-        .name("fk_user_org_id")
-        .from(User::Table, User::OrgId)
-        .to(Org::Table, Org::Id)
-        .on_delete(ForeignKeyAction::Restrict)
-        .on_update(ForeignKeyAction::Cascade),
-)
-```
+   A column whose type the builder cannot read, an enum of yours or a `unique`, is
+   named in the run's next steps for you to add. Any other name writes the
+   create-table skeleton, its columns yours to fill.
 
-## Register it
+   A name registered already is refused, and so is a second `create_<table>` for
+   one table, however it is spelled (`create_post` after `create_posts`): under
+   `if_not_exists()` it would find the table and change nothing. The next change takes a name of its
+   own, `add_status_to_posts`.
 
-Two registrations, both written by `g migration`: the `mod` line in `lib.rs`,
-and the ordered vec in `migrator.rs`. Migrations run top to bottom, so a table
-must appear after anything it references.
+2. **Reference another table.** A later migration adds a foreign key to an
+   earlier table; the `user` table hangs off `org`:
 
-```rust title="crates/migrations/src/lib.rs (from the demo, abridged)"
-mod m20260526_000000_create_org;
-mod m20260526_000001_create_user;
-// …
-mod migrator;
+   ```rust title="crates/migrations/src/m20260526_000001_create_user.rs (from the demo, abridged)"
+   .col(ColumnDef::new(User::OrgId).uuid().not_null())
+   // …
+   .foreign_key(
+       ForeignKey::create()
+           .name("fk_user_org_id")
+           .from(User::Table, User::OrgId)
+           .to(Org::Table, Org::Id)
+           .on_delete(ForeignKeyAction::Restrict)
+           .on_update(ForeignKeyAction::Cascade),
+   )
+   ```
 
-pub use migrator::{Migrator, migrate};
-```
+   Migrations run top to bottom, so a table comes after anything it references.
 
-`migrator.rs` is **regenerated** from that `mod` list on every
-`g migration`, so the vec can never fall behind the files:
+3. **Check the registration.** `g migration` writes both lines it takes, the
+   `mod` in `lib.rs` first:
 
-```rust title="crates/migrations/src/migrator.rs (from the demo, abridged)"
-use sea_orm_migration::prelude::*;
+   ```rust title="crates/migrations/src/lib.rs (from the demo, abridged)"
+   mod m20260526_000000_create_org;
+   mod m20260526_000001_create_user;
+   // …
+   mod migrator;
 
-use super::{
-    m20260526_000000_create_org, m20260526_000001_create_user, m20260609_000000_create_post,
-    // …
-};
+   pub use migrator::{Migrator, migrate};
+   ```
 
-pub struct Migrator;
+   `migrator.rs` is **regenerated** from that `mod` list on every `g migration`,
+   so the ordered vec never falls behind the files:
 
-#[async_trait::async_trait]
-impl MigratorTrait for Migrator {
-    fn migrations() -> Vec<Box<dyn MigrationTrait>> {
-        vec![
-            Box::new(m20260526_000000_create_org::Migration),
-            Box::new(m20260526_000001_create_user::Migration),
-            Box::new(m20260609_000000_create_post::Migration),
-            // …
-        ]
-    }
-}
-```
+   ```rust title="crates/migrations/src/migrator.rs (from the demo, abridged)"
+   use sea_orm_migration::prelude::*;
 
-Writing a migration by hand means writing both — the one you forget is the one
-that silently never runs.
+   use super::{
+       m20260526_000000_create_org, m20260526_000001_create_user, m20260609_000000_create_post,
+       // …
+   };
 
-### The framework's own
+   pub struct Migrator;
 
-With the `queue` feature beside `seaorm`, the framework keeps a table of its
-own, `nestrs_outbox`, where a job pushed inside a transaction waits for its
-commit. Its migration ships with the framework,
-`nest_rs::seaorm::queue::OutboxMigration`, so it has no file in your crate:
+   #[async_trait::async_trait]
+   impl MigratorTrait for Migrator {
+       fn migrations() -> Vec<Box<dyn MigrationTrait>> {
+           vec![
+               Box::new(m20260526_000000_create_org::Migration),
+               Box::new(m20260526_000001_create_user::Migration),
+               Box::new(m20260609_000000_create_post::Migration),
+               // …
+           ]
+       }
+   }
+   ```
 
-```bash
-nestrs g migration nestrs_outbox
-```
+   Your migration stands in both files, and so does every one before it.
 
-writes one entry in `migrations()`, at its date's place, and turns on the
-`nest-rs` features that compile it; `nestrs g queue` writes the same entry when
-it adds a queue. Every later `g migration` keeps the entry when it
-regenerates `migrator.rs`. The `nestrs_` prefix is the framework's: a migration
-of yours named `nestrs_<anything else>`, or creating a `nestrs_` table, is
-refused, and so is a `g resource` or `g entity` whose table would take it. An
-app binding a queue backend refuses to boot without the table, and says how to
-create it.
+4. **Register the framework's tables.** With `queue` beside `seaorm`, a job
+   pushed inside a transaction waits for its commit in the framework's own table,
+   `nestrs_outbox`:
 
-With `seaorm-schedule`, the occurrence lock a job declared `replicas = "one"`
-claims through keeps its claims in `nestrs_schedule_claims`, created by
-`nest_rs::seaorm::ScheduleClaimsMigration` and registered the same way —
-`nestrs g migration nestrs_schedule_claims`. An app importing
-`SeaOrmScheduleModule` refuses to boot without it, and says how to create it
-([Firing once across replicas](/schedule/once/#postgres)).
+   ```bash
+   nestrs g migration nestrs_outbox
+   ```
 
-## Run them
+   The migration ships with the framework,
+   `nest_rs::seaorm::queue::OutboxMigration`, so you get no file: one entry in
+   `migrations()`, at its date's place and kept by every later run, and the
+   `nest-rs` features that compile it. `nestrs g queue` writes the same entry when it adds a queue.
 
-```bash
-nestrs run db up       # apply every pending migration
-nestrs run db down     # roll back the last applied migration
-nestrs run db status   # show applied vs. pending
-nestrs run db fresh    # drop every table, then re-apply from scratch
-```
+   With `seaorm-schedule`, a job declared `replicas = "one"` keeps its claims in
+   `nestrs_schedule_claims`, which `nest_rs::seaorm::ScheduleClaimsMigration`
+   creates, registered the same way by
+   `nestrs g migration nestrs_schedule_claims` ([firing once across replicas](/schedule/once/#postgres)).
 
-Each verb shells out to the crate's `migrate` binary at
-`crates/migrations/src/bin/migrate.rs`. It connects through
-**`nest_rs::seaorm::connect_from_env()`** — the single connector for tools
-outside the DI container, which resolves `<PREFIX>_SEAORM__*` through the same
-`.env` cascade the apps use. Reaching for `std::env::var("<PREFIX>_SEAORM__URL")`
-in a tool of your own works only when the variable is really in the process
-environment; `connect_from_env` works either way.
+5. **Apply it.** Each verb runs the crate's `migrate` binary:
 
-The binary runs no `App`, so it installs the console an app would have — the
-same filter, format and source location, from `RUST_LOG`,
-`<PREFIX>_LOG_FORMAT` and `<PREFIX>_LOG_SOURCE_LOCATION` — with one line at the
-top of `main`, and says what a migration met as a `RepoError`: by its SQLSTATE
-and the names the server gave, never by the value its message quotes, which a
-data migration's refusal holds. A tool of your own does the same:
+   ```bash
+   nestrs run db up       # apply every pending migration
+   nestrs run db down     # roll back the last applied migration
+   nestrs run db status   # show applied vs. pending
+   nestrs run db fresh    # drop every table, then re-apply from scratch
+   ```
 
-```rust title="crates/migrations/src/bin/migrate.rs (from the demo, abridged)"
-use nest_rs::core::logging::{LogSettings, install_console};
-use nest_rs::seaorm::RepoError;
+   `nestrs run db status` now lists your migration as applied. `fresh` reads no
+   `down`: it drops every table, then applies every `up`.
 
-#[nest_rs::main]
-async fn main() -> Result<()> {
-    install_console(&LogSettings::from_env()?);
+   The binary, `crates/migrations/src/bin/migrate.rs`, connects through
+   **`nest_rs::seaorm::connect_from_env()`**, the one connector for a tool outside
+   the DI container, which resolves `<PREFIX>_SEAORM__*` through the `.env` cascade
+   the apps use. A tool of your own starts the same way:
 
-    let conn = nest_rs::seaorm::connect_from_env().await?;
-    let migrated = match std::env::args().nth(1).as_deref() {
-        Some("up") => Migrator::up(&conn, None).await,
-        // …
-    };
-    migrated.map_err(RepoError::from)?;
-    Ok(())
-}
-```
+   ```rust title="crates/migrations/src/bin/migrate.rs (from the demo, abridged)"
+   use nest_rs::core::logging::{LogSettings, install_console};
+   use nest_rs::seaorm::RepoError;
+
+   #[nest_rs::main]
+   async fn main() -> Result<()> {
+       install_console(&LogSettings::from_env()?);
+
+       let conn = nest_rs::seaorm::connect_from_env().await?;
+       let migrated = match std::env::args().nth(1).as_deref() {
+           Some("up") => Migrator::up(&conn, None).await,
+           // …
+       };
+       migrated.map_err(RepoError::from)?;
+       Ok(())
+   }
+   ```
+
+   `install_console` gives a binary running no `App` the console an app has: the
+   same filter, format and source location, from `RUST_LOG`,
+   `<PREFIX>_LOG_FORMAT` and `<PREFIX>_LOG_SOURCE_LOCATION`. A refusal is said as
+   a `RepoError`, by its SQLSTATE and the names the server gave, never by the
+   value its message quotes, which a data migration's holds.
+
+6. **Write a factory.** `crates/seed/src/main.rs` starts connected and empty, and
+   grows a `factories/` folder and a `runner.rs` once more than one table needs
+   rows. Give each table a `seed(db)` function that inserts its rows and returns
+   how many landed:
+
+   ```rust title="crates/seed/src/factories/org.rs (from the demo, abridged)"
+   // …
+   pub const ACME: Uuid = Uuid::from_u128(0x0000_0000_0000_7000_8000_0000_0000_ac3e);
+   pub const GLOBEX: Uuid = Uuid::from_u128(0x0000_0000_0000_7000_8000_0000_0000_61b3);
+
+   const DEMO_ORGS: [(Uuid, &str); 2] = [(ACME, "Acme"), (GLOBEX, "Globex")];
+
+   // …
+   pub async fn seed(db: &DatabaseConnection) -> Result<u64, RepoError> {
+       let mut inserted = 0;
+       for (id, name) in DEMO_ORGS {
+           let stmt = Query::insert()
+               .into_table(Org::Table)
+               .columns([Org::Id, Org::Name])
+               .values_panic([id.into(), name.to_owned().into()])
+               .on_conflict(OnConflict::column(Org::Id).do_nothing().to_owned())
+               .to_owned();
+           inserted += db.execute(&stmt).await?.rows_affected();
+       }
+       Ok(inserted)
+   }
+   ```
+
+   `ON CONFLICT DO NOTHING` makes it **idempotent**: a second run only fills gaps.
+   Fixed ids let other factories and tests name a row by constant, and they are
+   UUID **v7** (version nibble `7`, variant `8`), since a `bind = Service` or
+   `#[crud]` by-id route rejects any other.
+
+   A table that depends on another reaches for its constants. Demo users, an admin
+   plus members per org, are `(id, org, name, email, role, password_hash)`:
+
+   ```rust title="crates/seed/src/factories/user.rs (from the demo, abridged)"
+   pub const ACME_AUTHOR: Uuid = Uuid::from_u128(0x0000_0000_0000_7000_8000_0000_0000_ac01);
+   // …
+
+   type DemoUser = (
+       Uuid,
+       Uuid,
+       &'static str,
+       &'static str,
+       &'static str,
+       Option<&'static str>,
+   );
+
+   const DEMO: [DemoUser; 7] = [
+       // …
+       (
+           ACME_AUTHOR,
+           org::ACME,
+           "Acme Author",
+           "acme-user-1@example.test",
+           "user",
+           Some(DEMO_PASSWORD_HASH),
+       ),
+       // …
+   ];
+   ```
+
+   `ACME_AUTHOR` writes the Acme posts. Users conflict on `(email) WHERE deleted_at IS NULL`, the predicate of the
+   partial index the column is unique under. The password hash is a
+   **pre-computed** argon2id constant: a fresh one takes a new salt each run and
+   breaks idempotency.
+
+   Posts hang off both, and `post::WELCOME` is a stable id for the first article:
+
+   ```rust title="crates/seed/src/factories/post.rs (from the demo, abridged)"
+   pub const WELCOME: Uuid = Uuid::from_u128(0x0000_0000_0000_7000_8000_0000_0000_b001);
+   // …
+
+   const DEMO: [(Uuid, Uuid, Uuid, &str, &str); 3] = [
+       (
+           WELCOME,
+           org::ACME,
+           user::ACME_AUTHOR,
+           "Welcome to Publish",
+           "Getting started with nestrs and the Publish demo app.",
+       ),
+       // …
+   ];
+   ```
+
+7. **Register it in the runner.** `seed::run` calls each factory in dependency
+   order, parents before children, so foreign keys resolve, and sums the inserts:
+
+   ```rust title="crates/seed/src/runner.rs (from the demo, abridged)"
+   // …
+   pub async fn run(db: &DatabaseConnection) -> Result<u64, RepoError> {
+       let mut inserted = 0;
+       inserted += factories::org::seed(db).await?;
+       inserted += factories::user::seed(db).await?;
+       inserted += factories::post::seed(db).await?;
+       Ok(inserted)
+   }
+   ```
+
+   Each answers a `RepoError`, so a row the server refuses is said by its SQLSTATE
+   and its constraint, never by a value.
+
+8. **Seed, twice.** The first run prints how many rows it inserted, the second
+   prints zero:
+
+   ```bash
+   nestrs run db seed
+   nestrs run db seed
+   ```
+
+   The `seed` binary connects as `migrate` does and runs `seed::run`. For a clean
+   slate, one command migrates afresh, then seeds:
+
+   ```bash
+   nestrs run db reset
+   ```
+
+   `run` is a plain function, so a test calls it on a throwaway database and holds
+   the second pass to zero:
+
+   ```rust title="crates/seed/tests/e2e/runner.rs (from the demo)"
+   #[tokio::test]
+   async fn migrate_then_seed_populates_and_is_idempotent() {
+       let database = EphemeralDatabase::create::<Migrator>()
+           .await
+           .expect("create + migrate a throwaway database");
+       let conn = database.connection();
+
+       let inserted = seed::run(conn.as_ref()).await.expect("seed runs");
+       assert!(inserted > 0, "the first seed inserts demo rows");
+
+       let again = seed::run(conn.as_ref()).await.expect("seed re-runs");
+       assert_eq!(again, 0, "a second seed is idempotent");
+   }
+   ```
+
+</Steps>
+
+## What fails if you get it wrong
+
+| What you did | What happens |
+|---|---|
+| Wrote a migration by hand and registered it in `lib.rs` alone | the build passes, and the migration never runs |
+| Registered it in `migrator.rs` alone | the build fails, `E0432`: `lib.rs` declares no `mod` of that name |
+| Named a migration `nestrs_<anything else>`, or a table `nestrs_…` | `nestrs g migration`, `g resource` and `g entity` refuse it: the prefix is the framework's |
+| Bound a queue backend without `nestrs_outbox`, or imported `SeaOrmScheduleModule` without `nestrs_schedule_claims` | the app refuses to boot and says how to create the table |
+| Read `std::env::var("<PREFIX>_SEAORM__URL")` in a tool of your own | it misses the `.env` cascade `connect_from_env` reads |
 
 ## Going further
 
-- [Seeding](/database/seeding/) — load demo data once the schema is in place.
-- [Database](/database/) — the data layer the schema backs.
+- [Database](/database/) — what a unit of work commits on this schema.
+- [SeaORM](/seaorm/) — the entities, services and pages over it.
+- [CLI](/cli/) — every `nestrs run db` verb.
+- [Testing](/testing/#booting-on-a-throwaway-database) — a suite on a throwaway database.

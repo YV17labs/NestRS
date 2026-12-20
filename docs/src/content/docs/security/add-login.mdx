@@ -73,7 +73,7 @@ async fn login(&self, Json(input): Json<LoginDto>) -> Result<AccessTokenResponse
 ```
 
 `LoginDto` holds the password in a `Secret` from the moment it is decoded, as
-[validation at the edge](/fundamentals/pipes/#validation-at-the-edge) shows, so
+[validation at the edge](/pipes/#validating-input) shows, so
 nothing that serializes or prints the body can write it. The one read is that
 `expose_secret()`.
 

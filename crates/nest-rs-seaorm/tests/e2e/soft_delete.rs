@@ -1,4 +1,4 @@
-//! A soft-deleted row is hidden from every `Repo` read and update, and from
+//! A soft-deleted row is hidden from `Repo`'s reads and updates, and from
 //! `CrudService::access`; `Repo::with_tombstones` reads it, `Repo::delete`
 //! purges it, and a create may insert one. The entity names no service: the
 //! declaration alone registers it.

@@ -1,209 +1,1870 @@
 ---
 title: GraphQL
-description: A self-composing schema, resolvers as structs, queries and mutations on one impl block.
+description: "A schema composed from resolver structs: queries, mutations, subscriptions and relations, each gated by a declared posture and bounded by default."
 sidebar:
   label: Overview
   order: 1
 ---
 
-Write a resolver as a struct and decorate it with `#[resolver]`; its
-operations register themselves into the schema at boot — there is no
-central `queries = [...]` list to keep in sync. Root resolvers
-(`#[query]`, `#[mutation]`) and entity-field resolvers
-(`#[field_resolver]`) live on the same impl block. The schema composes
-itself from a link-time registry, the playground self-mounts in dev,
-and the SDL is committed.
+import { Aside, Steps } from '@astrojs/starlight/components';
 
-`nest-rs-graphql` builds on [async-graphql](https://docs.rs/async-graphql)
-— the framework wraps it so resolvers register themselves and inject
-providers like any other struct, and serves it over its own HTTP transport.
+A resolver is a struct tagged `#[resolver]`, and its operations are the methods
+of one impl block. An app importing its module serves them on `POST /graphql`:
+
+```rust title="crates/features/src/users/graphql/resolver.rs (from the demo)"
+use std::sync::Arc;
+
+use nest_rs::graphql::{crud, resolver};
+
+use crate::authz::AuthzGuard;
+use crate::users::UsersService;
+
+#[resolver]
+#[use_guards(AuthzGuard)]
+pub struct UsersResolver {
+    #[inject]
+    svc: Arc<UsersService>,
+}
+
+#[crud(service = UsersService)]
+impl UsersResolver {}
+```
+
+`#[crud]` wrote `users`, `user`, `createUser`, `updateUser` and `deleteUser`,
+each gated by `#[authorize]` on the service's entity, each row judged for the
+caller, each list paged. The schema composes from every resolver the app
+reaches, with no central list. Its model is
+[async-graphql](https://docs.rs/async-graphql)'s, which documents it.
 
 ## Install
 
 ```bash
-cargo add nest-rs --features graphql,seaorm,authz
+cargo add nest-rs --features graphql
 ```
 
-One line in the feature crate's manifest. `graphql` alone runs a resolver over a
-hand-written service and compiles no database; add `seaorm` when the resolver
-binds an entity, `authz` when an operation carries `#[authorize]` — features you
-enable because *your* code says so, and that the decorator names when one is
-missing.
+`graphql` brings `http`. Add `seaorm` when a resolver binds an entity (it brings
+`authz`), or `authz` alone when an operation carries `#[authorize]` with no
+database. A decorator names the feature that is missing.
 
-`#[operations]` builds on async-graphql's own `#[Object]`, and a third-party
-macro expands against *your* prelude — so the decorator pins that expansion to
-the framework's re-export (`crate = "::nest_rs::graphql::async_graphql"`).
-Reach async-graphql's types the same way and the line above stays the only one:
+### Reaching async-graphql's types
+
+The framework re-exports async-graphql, and its decorators pin their expansion
+to that re-export:
 
 ```rust title="crates/features/src/greeting/graphql/resolver.rs"
 use nest_rs::graphql::async_graphql::{Context, Result};
 ```
 
-Declare `async-graphql = "7.2"` yourself only when you write **its derives** by
-hand (`#[derive(SimpleObject)]` on a type of your own) — a derive you wrote
-expands against your prelude, exactly like `serde`'s. A build without `seaorm`
-declares it too, with `features = ["uuid", "chrono"]`, when a `Uuid` or a chrono
-`DateTime` crosses the schema. Those scalars are async-graphql's own, and
-`seaorm` turns them on for its entities.
+Declare `async-graphql = "7.2"` yourself only for its derives written by hand,
+such as `#[derive(SimpleObject)]`. A build without `seaorm` adds
+`features = ["uuid", "chrono"]` when a `Uuid` or a chrono `DateTime` crosses the
+schema.
 
-## The minimal resolver
+## Wire it in
 
-```rust title="crates/features/src/greeting/graphql/resolver.rs"
-use nest_rs::graphql::{operations, resolver};
+### The feature's adapter
 
-#[resolver]
-pub struct GreetingResolver;
+The adapter module lists the resolver:
 
-#[operations]
-impl GreetingResolver {
-    #[query]
-    #[public]
-    async fn greeting(&self, name: Option<String>) -> String {
-        format!("Hello, {}!", name.as_deref().unwrap_or("World"))
-    }
-}
-```
-
-- **`#[resolver]`** on the struct registers it with the schema discovery
-  registry.
-- **`#[operations]`** on the impl block orchestrates the operations within —
-  one decorator per item shape, exactly like `#[controller]` / `#[routes]`.
-- **`#[query]`** declares a top-level query. The method name becomes the
-  field name (camelCased on the wire: `greeting`).
-- **`#[public]`** declares the operation's **access posture** — a caller with no
-  credential is admitted, and it reads nothing a grant guards. Every `#[query]` /
-  `#[mutation]` carries a posture: that, `#[authorize(Action, Subject)]` (ability
-  gate, and reads under the caller's ability) or
-  [`#[public(Action, Subject)]`](/security/authorization/public-reads/); a method
-  with none does not compile.
-- Arguments are mapped to GraphQL input arguments by serde. `Option<T>`
-  becomes nullable.
-
-`#[query]`, `#[mutation]`, `#[field_resolver]`, `#[public]`,
-`#[authorize]` and `#[inject]` are **inner attributes** the two macros
-consume in place — there is nothing to import for them. Only `resolver`
-and `operations` (and `crud` / `dataloader` on the pages that use them)
-come from `nest_rs::graphql`.
-
-The resolver's adapter module lists it, and the app imports the adapter:
-
-```rust title="crates/features/src/greeting/graphql/module.rs"
+```rust title="crates/features/src/users/graphql/module.rs (from the demo)"
 use nest_rs::core::module;
 
-use super::resolver::GreetingResolver;
+use super::resolver::UsersResolver;
+use crate::authz::graphql::AuthzGraphqlModule;
+use crate::orgs::OrgsModule;
+use crate::posts::PostsModule;
+use crate::users::UsersModule;
 
-#[module(providers = [GreetingResolver])]
-pub struct GreetingGraphqlModule;
+#[module(
+    imports = [UsersModule, OrgsModule, PostsModule, AuthzGraphqlModule],
+    providers = [UsersResolver],
+)]
+pub struct UsersGraphqlModule;
 ```
 
-```rust title="apps/api/src/module.rs"
+It imports its port, the ports whose services host its relations' loaders, and
+`AuthzGraphqlModule`. The resolver brings
+[`GraphqlModule`](https://docs.rs/nest-rs-graphql/latest/nest_rs_graphql/struct.GraphqlModule.html),
+which mounts `POST /graphql` once, however many resolvers bring it, on the HTTP
+server it imports.
+
+### The app
+
+The root imports the adapters and the database binding:
+
+```rust title="apps/api/src/module.rs (from the demo, abridged)"
+use nest_rs::core::{GlobalInterceptors, module};
+// …
+use nest_rs::seaorm::SeaOrmDatabaseModule;
+// …
+use features::orgs::{OrgsGraphqlModule, OrgsHttpModule};
+use features::posts::{PostsGraphqlModule, PostsHttpModule};
+use features::users::{UsersGraphqlModule, UsersHttpModule};
+
+#[module(
+    imports = [
+        SeaOrmDatabaseModule,
+        // …
+        OrgsGraphqlModule,
+        // …
+        UsersGraphqlModule,
+        // …
+        PostsGraphqlModule,
+        // …
+    ],
+    // …
+)]
+pub struct ApiModule;
+```
+
+It names `GraphqlModule` only to pin its [configuration](#configuration).
+
+### Guarding the endpoint
+
+The `/graphql` request authenticates before any field runs, through the
+[endpoint guards](/security/authorization/endpoint-guards/) one module declares:
+
+```rust title="crates/features/src/authz/graphql/module.rs (from the demo)"
 use nest_rs::core::module;
-use features::greeting::GreetingGraphqlModule;
+use nest_rs::graphql::GraphqlView;
+use nest_rs::http::EndpointGuards;
 
-#[module(imports = [GreetingGraphqlModule])]
-pub struct GreetingsAppModule;
+use crate::authn::AuthnGuard;
+use crate::authz::{AuthzGuard, AuthzModule};
+
+#[module(
+    imports = [AuthzModule],
+    providers = [EndpointGuards<GraphqlView, (AuthnGuard, AuthzGuard)>],
+)]
+pub struct AuthzGraphqlModule;
 ```
 
-The resolver brings `GraphqlModule`, which mounts `POST /graphql` (the endpoint)
-and, when the playground is on, `GET /graphql` for the interactive client, on the
-HTTP server it imports: importing the adapter is all the app does. However many
-resolvers bring it, the endpoint mounts once; the app writes
-`GraphqlModule::for_root(cfg)` only to pin a [`GraphqlConfig`](/graphql/configuration/).
+[`EndpointGuards`](https://docs.rs/nest-rs-http/latest/nest_rs_http/struct.EndpointGuards.html)
+runs them on each request, and
+[`GraphqlView`](https://docs.rs/nest-rs-graphql/latest/nest_rs_graphql/struct.GraphqlView.html)
+names the edge. `AuthnGuard` checks HTTP requests only, so binding it on a
+resolver is a compile error. The resolver binds `AuthzGuard`, which scopes each
+operation to the caller's ability.
 
 ## Run it
 
-```console
-$ curl -sX POST http://localhost:3000/graphql \
->     -H 'Content-Type: application/json' \
->     -d '{"query":"{ greeting(name: \"Ada\") }"}'
-{"data":{"greeting":"Hello, Ada!"}}
+```bash
+nestrs run dev api
 ```
 
-Under a declared development profile — `nestrs run dev` declares it — open
-[`http://localhost:3000/graphql`](http://localhost:3000/graphql) for the
-playground.
+```text frame="terminal"
+ INFO nest_rs::routes: mounted host="UsersResolver" method="users" kind="query" field="users"
+ INFO nest_rs::routes: mounted host="UsersResolver" method="user" kind="query" field="user"
+ INFO nest_rs::routes: mounted host="UsersResolver" method="create_user" kind="mutation" field="createUser"
+ INFO nest_rs::routes: mounted host="PostsResolver" method="publish_post" kind="mutation" field="publishPost"
+ INFO nest_rs::routes: mounted host="PostsResolver" method="post_published" kind="subscription" field="postPublished"
+ INFO nest_rs::graphql: wrote GraphQL SDL path=/…/apps/api/schema.graphql bytes=3753
+```
 
-## Injecting a service
+With `nestrs run dev auth` beside it to issue a token:
 
-A resolver injects providers like any other struct:
+```console
+$ TOKEN=$(curl -sX POST http://localhost:3001/login \
+>     -H 'Content-Type: application/json' \
+>     -d '{"email":"admin@acme.test","password":"publish-demo"}' \
+>     | jq -r .access_token)
+$ curl -sX POST http://localhost:3002/graphql -H "Authorization: Bearer $TOKEN" \
+>     -H 'Content-Type: application/json' \
+>     -d '{"query":"{ users { name org { name } } }"}'
+{"data":{"users":[{"name":"Acme Admin","org":{"name":"Acme"}},{"name":"Acme Author","org":{"name":"Acme"}},{"name":"Acme Member","org":{"name":"Acme"}},{"name":"Acme Reader","org":{"name":"Acme"}}]}}
+```
 
-```rust title="crates/features/src/greeting/graphql/resolver.rs"
+The relation came through a batched loader. Under a declared development
+profile, `GET` on the same path serves the playground
+([how to open it](#opening-the-playground-and-introspection)).
+
+## Writing operations
+
+Each method of an `#[operations]` block declares one role. The role, the posture
+and `#[inject]` are consumed in place, so only `resolver`, `operations` and
+`crud` are imported ([their keys](/decorators/)):
+
+| Role | Root | Reached as |
+|---|---|---|
+| `#[query]` | `Query` | a field |
+| `#[mutation]` | `Mutation` | a field |
+| `#[subscription]` | `Subscription` | a stream ([below](#streaming-with-subscriptions)) |
+| `#[field_resolver]` | none | a field of a wire type ([below](#adding-a-computed-field)) |
+| `#[entity]` | `Query` | `_entities` ([below](#serving-a-subgraph)) |
+
+### Generating the CRUD operations
+
+`#[crud]` writes the list, the read and the writes of a service's entity, and
+`ops` narrows them. Hand-written operations share the block:
+
+```rust title="crates/features/src/posts/graphql/resolver.rs (from the demo, abridged)"
+#[resolver]
+#[use_guards(AuthzGuard)]
+pub struct PostsResolver {
+    #[inject]
+    svc: Arc<PostsService>,
+    #[inject]
+    bus: Arc<EventBus>,
+}
+
+#[crud(service = PostsService, ops = [list, get])]
+impl PostsResolver {
+    // …
+}
+```
+
+```graphql title="apps/api/schema.graphql (from the demo, abridged)"
+type Query {
+	org(id: ID!): Org
+	orgs(after: String, first: Int): [Org!]!
+	post(id: ID!): Post
+	posts(after: String, first: Int): [Post!]!
+	user(id: ID!): User
+	users(after: String, first: Int): [User!]!
+}
+```
+
+Names are read off the resolver's resource, `PostsResolver` without `Resolver`,
+made singular. Each generated operation declares `#[authorize(Action, Entity)]`.
+The keys are on [Generating CRUD](/seaorm/#generating-crud).
+
+### Writing a query or a mutation
+
+An operation is an async method: its parameters are the arguments, its return
+the field's type:
+
+```rust title="crates/features/src/users/graphql/resolver.rs"
 use std::sync::Arc;
+use nest_rs::graphql::async_graphql::Result;
+use nest_rs::authz::{Create, Read};
 use nest_rs::graphql::{operations, resolver};
-use crate::greeting::service::GreetingService;
+use nest_rs::seaorm::{Authorized, Creatable, ServiceError};
+
+use crate::authz::AuthzGuard;
+use crate::users::{CreateUser, Entity as UserEntity, User, UsersService};
 
 #[resolver]
-pub struct GreetingResolver {
+#[use_guards(AuthzGuard)]
+pub struct UsersResolver {
     #[inject]
-    svc: Arc<GreetingService>,
+    svc: Arc<UsersService>,
 }
 
 #[operations]
-impl GreetingResolver {
+impl UsersResolver {
     #[query]
-    #[public]
-    async fn greeting(&self, name: Option<String>) -> String {
-        self.svc.greet(name.as_deref().unwrap_or("World"))
+    #[authorize(Read, bind = UsersService)]
+    async fn user(&self, user: Authorized<Read, UserEntity>) -> User {
+        User::from(&*user)
+    }
+
+    #[mutation]
+    #[authorize(Create, UserEntity)]
+    async fn create_user(&self, input: CreateUser) -> Result<User> {
+        let user = self
+            .svc
+            .create(input)
+            .await
+            .map_err(ServiceError::from)?;
+        Ok(User::from(&user))
     }
 }
 ```
 
-The container resolves `GreetingService` from the import tree. No
-container handle to thread, no factory to call.
+The field is the method's name camelCased by async-graphql's rule: a new word
+starts after each `_` and after a digit, so `get_2fa` is `get2Fa`, and `userID`
+stays `userID`. `#[graphql(name = "…")]` overrides it. Two methods read as one
+field (`a1_b` and `a_1b`, both `a1B`) are a compile error.
 
-## In this section
+The resolver translates, and the service stays the one gateway to the database.
+`CreateUser`'s rules run before the body. The create takes the caller's org from
+the `Create` grant that pins it.
 
-### Basics
+### Declaring the posture
 
-- [Queries and mutations](/graphql/queries-mutations/) — `#[query]`,
-  `#[mutation]`, inputs, outputs, returning typed entities.
-- [Services and context](/graphql/services-and-context/) — the service an
-  operation injects, and the caller, scope and loaders it reads.
-- [Field resolvers](/graphql/field-resolvers/) — custom computed
-  fields with `#[field_resolver]`, and the one `ComplexObject`
-  caveat to watch for.
-- [Relations resolve themselves](/graphql/relations/) — declare a
-  SeaORM relation, get a typed GraphQL field with a batched loader and
-  cursor pagination for free.
-- [Errors](/graphql/errors/) — `async_graphql::Error`, `ToProblem`,
-  and mapping `ServiceError` to a GraphQL envelope.
+Every operation declares who may call it, and a method with no posture does not
+compile:
 
-### All options
+```rust title="crates/features/src/posts/graphql/resolver.rs"
+use nest_rs::authz::Update;
+use nest_rs::core::ambient;
+use nest_rs::graphql::operations;
+use nest_rs::seaorm::Authorized;
 
-- [Configuration](/graphql/configuration/) — `GraphqlConfig`, SDL
-  emission, playground toggle, mount path.
-- [Subscriptions](/graphql/subscriptions/) — `#[subscription]` over
-  graphql-ws, gated at subscribe and filtered per item pushed.
-- [The subscription socket](/graphql/subscription-socket/) — the handshake,
-  what the upgrade lends the socket, and the bounds it holds.
-- [Error codes](/graphql/error-codes/) — `extensions.code`, a problem's type,
-  and the field map keyed by the schema's names.
-- [Partial results](/graphql/partial-results/) — where a failed field's `null`
-  lands, and every error of one response.
-- [Query limits](/graphql/query-limits/) — depth and complexity
-  ceilings, and what a rejected query looks like.
-- [Field complexity](/graphql/field-complexity/) — the page factor a relation
-  scores, and the override any field takes.
-- [Federation](/graphql/federation/) — serve the schema as an Apollo
-  Federation subgraph.
+use crate::Claims;
+use crate::posts::{Entity as PostEntity, Post, PostAuthorGuard, PostError, PostsService};
 
-## Reference
+#[operations]
+impl PostsResolver {
+    #[mutation]
+    #[authorize(Update, bind = PostsService)]
+    #[use_guards(PostAuthorGuard)]
+    async fn publish_post(&self, post: Authorized<Update, PostEntity>) -> Result<Post, PostError> {
+        self.svc.publish(post.into_inner()).await
+    }
 
-- `crates/features/src/users/graphql/resolver.rs` — a production-grade
-  resolver with relations, dataloaders and authorization.
-- [`posts/graphql/resolver.rs`](https://github.com/YV17labs/NestRS/blob/HEAD/demo/crates/features/src/posts/graphql/resolver.rs)
-  in the demo — the `publishPost` mutation and draft/published status.
-- `crates/nest-rs-graphql/` — `#[resolver]`, `#[query]`, `#[mutation]`,
-  `#[field_resolver]`, schema composition.
-- `crates/nest-rs-seaorm/` — `#[expose]` for an entity that becomes a
-  GraphQL type *and* an OpenAPI schema from one declaration.
+    #[query]
+    #[public]
+    async fn greeting(&self) -> String {
+        match ambient::<Claims>() {
+            Some(claims) => format!("hello, {:?}", claims.sub),
+            None => "hello, visitor".to_owned(),
+        }
+    }
+}
+```
+
+| Posture | Admits | Reads |
+|---|---|---|
+| `#[authorize(Action, Subject)]` | a caller a principal backs, whose ability allows it | under the caller's ability, each row judged |
+| `#[public(Action, Subject)]` | the same gate, on the ability [a visitor has](/security/authorization/public-reads/) | the same |
+| `#[public]` | any caller | nothing a grant guards |
+
+The posture is always one of these attributes, never a parameter type. `bind`
+loads the row named by `id` into the `Authorized<A, E>` parameter
+([bound mutations](/seaorm/#acting-on-one-row-by-id)). A `#[public]` operation reads
+`ambient::<Claims>()` and decides; an `Ambient<Claims>` parameter there refuses
+an anonymous call `UNAUTHENTICATED`.
+
+### Taking arguments
+
+A typed parameter is a required argument, and `Option<T>` a nullable one:
+
+```rust title="crates/features/src/users/graphql/resolver.rs"
+#[operations]
+impl UsersResolver {
+    #[query]
+    #[public]
+    async fn label(&self, id: ID, locale: Option<String>) -> String {
+        let locale = locale.as_deref().unwrap_or("en");
+        format!("user {} in {locale}", id.as_str())
+    }
+}
+```
+
+```console
+$ curl -sX POST http://localhost:3000/graphql -d \
+>     '{"query":"{ label(id: \"42\", locale: \"fr\") }"}'
+{"data":{"label":"user 42 in fr"}}
+```
+
+A missing argument or a wrong scalar is refused before any resolver runs.
+Primitives map to their scalars: `i32` is `Int`, `String` is `String`, `bool` is
+`Boolean`.
+
+### Validating an input
+
+An argument is held to the `validator` rules of
+[every value it carries](/pipes/#validating-input):
+
+```rust title="crates/features/src/users/graphql/resolver.rs"
+use async_graphql::InputObject;
+use nest_rs::core::input;
+
+#[derive(InputObject)]
+#[input]
+pub struct NameInput {
+    #[validate(length(min = 1))]
+    name: String,
+}
+
+#[query]
+#[public]
+async fn named(&self, input: NameInput) -> nest_rs::graphql::async_graphql::Result<String> {
+    Ok(input.name)
+}
+```
+
+A transform binds a [pipe](/pipes/) per parameter, `Piped<P>`, whose
+input the SDL shows. A rejection answers `INVALID_ARGUMENT`, the body never run
+([its field errors](#reading-the-field-errors)).
+
+### Returning a type of your own
+
+`SimpleObject` makes a struct an output and `InputObject` an input, both
+async-graphql's derives:
+
+```rust title="crates/features/src/users/graphql/resolver.rs"
+use async_graphql::{ID, SimpleObject};
+use nest_rs::graphql::{operations, resolver};
+
+#[derive(SimpleObject)]
+pub struct User {
+    id: ID,
+    name: String,
+    email: String,
+}
+
+#[resolver]
+pub struct UsersResolver;
+
+#[operations]
+impl UsersResolver {
+    #[query]
+    #[public]
+    async fn user(&self, id: ID) -> User {
+        User { id, name: "Ada".into(), email: "ada@example.com".into() }
+    }
+}
+```
+
+```console
+$ curl -sX POST http://localhost:3000/graphql -d \
+>     '{"query":"{ user(id:\"1\") { name email } }"}'
+{"data":{"user":{"name":"Ada","email":"ada@example.com"}}}
+```
+
+An `#[expose]`d entity already is such a type
+([exposing a relation](#exposing-a-relation)).
+
+### Reading the caller and the request
+
+What the request carries beyond the document is a parameter, as on a route, and
+never a schema argument:
+
+```rust title="crates/features/src/users/graphql/resolver.rs"
+use nest_rs::core::Scoped;
+use nest_rs::graphql::{operations, resolver};
+
+#[query]
+#[public]
+async fn visits(&self, counter: Scoped<crate::VisitCounter>) -> u32 {
+    counter.bump()
+}
+```
+
+| Parameter | Reads | When it is absent |
+|---|---|---|
+| `Ambient<T>` | what a guard attached | the opaque internal error, the type filed at `error` |
+| `Scoped<T>` | a [request-scoped provider](/fundamentals/providers/#scopes) | refused at boot |
+| `&DataLoader<L>` | a [batch loader](/seaorm/#reading-a-loader) | refused at boot when the loader's owner is not imported |
+| `&T`, a provider, on a [`#[field_resolver]`](#adding-a-computed-field) alone | the container's `T` | refused at boot |
+| `ctx: &Context<'_>`, first after `&self` | what async-graphql offers: the selection, a header to set | the opaque internal error for a type read off it by hand, filed at `error` |
+
+The caller's `Ability` is none of them: the field's unit carries it.
+
+### Sending variables and directives
+
+A variable reads what the request sent, or its default, in `@skip` and
+`@include` as in an argument. With none sent, this selects `body`:
+
+```graphql title="the query a client sends"
+query Post($full: Boolean = true) {
+  post { title body @include(if: $full) }
+}
+```
+
+A required variable refuses the whole operation with `data: null` and one
+`INVALID_ARGUMENT` error, in one of three sentences:
+
+| The request | The message says |
+|---|---|
+| leaves it out | `Variable "$id" of required type "ID!" was not provided.` |
+| sends `null` where its type says `!`, to an argument that would take it | `Variable "$id" of non-null type "ID!" must not be null.` |
+| sends a list holding one | `Variable "$ids" of type "[ID!]" must not hold null at "ids[1]".` |
+
+A [variable pipe](/pipes/#running-a-pipe-on-every-route) runs first, and is never handed a
+default.
+
+### Keeping your own attributes on an operation
+
+Every attribute `#[operations]` does not consume stays on the method:
+
+```rust title="crates/features/src/users/graphql/resolver.rs"
+#[query]
+#[authorize(Read, bind = UsersService)]
+#[graphql(deprecation = "ask `users`")]
+#[tracing::instrument(skip_all)]
+async fn member(&self, user: Authorized<Read, UserEntity>) -> User {
+    User::from(&*user)
+}
+```
+
+`#[graphql(…)]` describes the field, and the schema shows its deprecation. The
+instrument spans the body alone, after the guards, the gate and the pipes, which
+the `graphql.field` span covers; `#[resilient]` goes above it. Rust's
+`#[deprecated]` is refused, and so is a `#[graphql(…)]` inside a `#[cfg_attr]`:
+put the condition on the method as a `#[cfg]`.
+
+## Resolving fields and relations
+
+### Exposing a relation
+
+`service = …` on the entity and `#[expose]` on the relation field are the whole
+declaration:
+
+```rust title="crates/features/src/users/entities/user.rs (from the demo, abridged)"
+#[expose(
+    name = "User",
+    service = super::super::service::UsersService,
+    graphql,
+    // …
+)]
+#[sea_orm::model]
+#[derive(Clone, Debug, DeriveEntityModel)]
+#[sea_orm(table_name = "user")]
+pub struct Model {
+    #[sea_orm(primary_key, auto_increment = false)]
+    #[expose]
+    pub id: Uuid,
+    #[expose(nullable)]
+    pub org_id: Uuid,
+    // …
+    #[sea_orm(belongs_to, from = "org_id", to = "id")]
+    #[expose]
+    pub org: HasOne<crate::orgs::Entity>,
+    #[sea_orm(has_many)]
+    #[expose]
+    pub posts: HasMany<crate::posts::Entity>,
+}
+```
+
+```graphql title="apps/api/schema.graphql (from the demo, abridged)"
+type User {
+	# …
+	"""
+	Field-level authorization applies: reads `null` where the caller's ability withholds it.
+	"""
+	org: Org
+	# …
+	posts(after: String, first: Int): PostConnection!
+	# …
+}
+```
+
+The macro emits the by-id loader on the target's service (`OrgsServiceById`)
+and, for a `belongs_to`, the foreign-key loader on the service owning the column
+(`UsersServiceByOrgId`). A resolver injects only its own service, and its adapter
+imports the target's port.
+
+### Paging a has-many
+
+A `has_many` field is a Relay connection keyed on the child's primary key:
+
+```console
+$ curl -sX POST http://localhost:3000/graphql -d \
+>     '{"query":"{ users { id posts(first: 1) { edges { cursor node { id } } pageInfo { hasNextPage endCursor } } } }"}'
+{"data":{"users":[
+  {"id":"…ac00","posts":{"edges":[{"cursor":"019ff…","node":{"id":"019ff…"}}],
+                          "pageInfo":{"hasNextPage":false,"endCursor":"019ff…"}}},
+  {"id":"…ac01","posts":{"edges":[{"cursor":"…b001","node":{"id":"…b001"}}],
+                          "pageInfo":{"hasNextPage":true,"endCursor":"…b001"}}}]}}
+```
+
+`first` defaults to 20 and is clamped to `1..=100`; `endCursor` goes back as
+`after`. An `after` no page issued is an `INVALID_ARGUMENT` error naming `after`.
+Every parent gets its own page, in one round trip.
+
+### Reading what the caller's grants allow
+
+Every batch reads under the caller's ability, with nothing to bind:
+
+```graphql title="the query a member sends"
+{ posts { author { email } } }
+```
+
+```json
+{"data":{"posts":[{"author":{"email":null}}]}}
+```
+
+A row the caller may not read is `null`, with no error. A column its grant
+withholds reads `null` where the entity declares it `#[expose(nullable)]`
+([response masking](/security/authorization/response-masking/#every-shape-holds-only-what-the-row-holds)).
+
+A batch runs on its own task under the caller's ability, on the pool and never in
+the mutation's transaction. A relation in a mutation's own answer reads the rows
+[as they stood before it](/seaorm/#reading-a-loader):
+an `author` that mutation wrote reads `null`.
+
+### Naming the column of a second foreign key
+
+A child pointing at one parent twice says which column each relation follows:
+
+```rust title="crates/features/src/users/entities/user.rs"
+#[sea_orm(has_many, relation_enum = "Authored", via_rel = "Author")]
+#[expose(via = "author_id")]
+pub authored: HasMany<crate::posts::Entity>,
+
+#[sea_orm(has_many, relation_enum = "Reviewed", via_rel = "Reviewer")]
+#[expose(via = "reviewer_id")]
+pub reviewed: HasMany<crate::posts::Entity>,
+```
+
+`via` names the child's column; `relation_enum` and `via_rel` are SeaORM's. An
+ambiguous relation without it does not compile, nor does `via` on the child's
+side, where `from` already names the column.
+
+### Adding a computed field
+
+A `#[field_resolver]` adds a field to a wire type:
+
+```rust title="crates/features/src/users/graphql/resolver.rs"
+use async_graphql::SimpleObject;
+use nest_rs::graphql::{operations, resolver};
+
+#[derive(SimpleObject)]
+#[graphql(complex)]
+pub struct Profile {
+    name: String,
+}
+
+#[resolver]
+pub struct ProfilesResolver;
+
+#[operations]
+impl ProfilesResolver {
+    #[field_resolver]
+    async fn display_name(&self, parent: &Profile, upper: bool) -> String {
+        if upper { parent.name.to_uppercase() } else { parent.name.clone() }
+    }
+}
+```
+
+```graphql title="the SDL it produces"
+type Profile {
+    displayName(upper: Boolean!): String!
+    name: String!
+}
+```
+
+The parent is the first argument after the receiver, by reference, and an optional
+`ctx` comes after it. A plain argument is a GraphQL argument, and a reference never
+is:
+
+```rust title="crates/features/src/users/graphql/resolver.rs"
+#[field_resolver]
+async fn initials(
+    &self,
+    parent: &Profile,
+    profiles: &crate::profiles::ProfilesService,
+    separator: String,
+) -> String {
+    profiles.initials(&parent.name, &separator)
+}
+```
+
+```graphql title="the SDL it produces"
+type Profile {
+    initials(separator: String!): String!
+}
+```
+
+`ProfilesService` comes from the container, as an `#[inject]` field does, and a
+`&DataLoader<L>` from the request. `Scoped<T>` and `Ambient<T>` read
+[as on a root field](#reading-the-caller-and-the-request).
+
+The field is grafted through async-graphql's `ComplexObject`: a hand-derived
+parent declares `#[graphql(complex)]`, an exposed entity `complex` on its
+`#[expose]`. A type holds one, so a `#[field_resolver]` on an entity whose
+relations are exposed does not compile (`E0119`). Leave the relation unexposed,
+or put the field on a sibling type.
+
+### Reading the parent a field is handed
+
+A field resolver injects services like any operation:
+
+```rust title="crates/features/src/users/graphql/resolver.rs"
+use std::sync::Arc;
+
+use nest_rs::graphql::{operations, resolver};
+use nest_rs::seaorm::ServiceError;
+
+#[resolver]
+pub struct ProfilesResolver {
+    #[inject]
+    profiles: Arc<crate::profiles::ProfilesService>,
+}
+
+#[operations]
+impl ProfilesResolver {
+    #[field_resolver]
+    async fn avatar_url(&self, parent: &Profile) -> Result<Option<String>, ServiceError> {
+        self.profiles.avatar_for(&parent.name).await
+    }
+}
+```
+
+- It runs once per parent row, so one database call per parent is an N+1: move
+  it behind a [loader](/seaorm/#writing-a-custom-loader).
+- It runs its resolver's and its own guards, and only the interceptors and
+  exception filters declared on it.
+- Its parent is the wire row judged for the caller, a withheld column reading
+  `None`. A row it answers is
+  [judged where it is built](/security/authorization/response-masking/#every-shape-holds-only-what-the-row-holds);
+  a column read off a whole `Model` is
+  [the body's own line](/security/authorization/response-masking/#what-stays-the-bodys-own-line).
+- A parent judged for someone else refuses the field `INTERNAL`, one the caller
+  may not read `FORBIDDEN`.
+- A visitor reads [nothing a grant guards](/security/authorization/public-reads/#limits)
+  there.
+
+### Owning a relation yourself
+
+A relation left unexposed keeps auto-emission off for that field alone:
+
+```rust title="crates/features/src/orgs/entity.rs"
+#[expose(name = "Org", service = …, graphql, complex)]
+#[sea_orm::model]
+pub struct Model {
+    #[expose]
+    pub id: Uuid,
+    #[expose]
+    pub name: String,
+
+    // No #[expose] => not auto-resolved; own it with a #[field_resolver].
+    #[sea_orm(has_many)]
+    pub users: HasMany<crate::users::Entity>,
+}
+```
+
+```rust title="crates/features/src/orgs/graphql/resolver.rs"
+use std::sync::Arc;
+
+use nest_rs::graphql::async_graphql::Result;
+use nest_rs::graphql::{operations, resolver};
+
+use crate::orgs::Org;
+use crate::users::{User, UsersService};
+
+#[resolver]
+pub struct OrgsResolver {
+    #[inject]
+    svc: Arc<UsersService>,
+}
+
+#[operations]
+impl OrgsResolver {
+    #[field_resolver]
+    async fn admins(&self, parent: &Org) -> Result<Vec<User>> {
+        Ok(self.svc.admins_in_org(parent.id).await?)
+    }
+}
+```
+
+With no exposed relation left on the type, `complex` is what serves its field
+resolvers. One other exposed relation on it still occupies the one
+`ComplexObject`.
+
+## Answering errors
+
+The error's type decides which envelope a client reads:
+
+| A field returns | The client reads |
+|---|---|
+| an `async_graphql::Error` it built | that error, as built |
+| an error implementing `ToProblem` | its sentence and `extensions.code`, with `type`, `title` and `errors` when it has them |
+| a `Problem` in the chain, a pipe's for one | that problem's form, except beneath [a reqwest middleware's failure](/reqwest/#the-error-of-a-call) |
+| anything else | `"internal error"` under `INTERNAL`, its chain filed once at `error` on `nest_rs::graphql` |
+
+A return is fallible when spelled `Result<T, E>` or `FieldResult<T>`; any other
+type is a value. Guards and gates write their own refusals, under the code a
+client branches on:
+
+| Code | A guard or the gate answers it when |
+|---|---|
+| `UNAUTHENTICATED` | no principal backs the caller |
+| `FORBIDDEN` | the caller's ability refuses |
+| `INSUFFICIENT_SCOPE` | the token lacks a scope, listed in `requiredScopes` |
+| `RATE_LIMITED` | a limit is spent, `retryAfterSeconds` saying for how long |
+| `UNAVAILABLE` | a dependency is down: `"service unavailable"`, `retryAfterSeconds` when known |
+| `INTERNAL` | the guard failed: `"internal error"` |
+| `INVALID_ARGUMENT` | a `bind` id is no UUID v7: `"id must be a UUID v7"` |
+
+### Returning an error the client reads
+
+`Error::new` writes the sentence on purpose:
+
+```rust title="crates/features/src/posts/graphql/resolver.rs"
+use nest_rs::graphql::async_graphql::{Error, ID, Result};
+use nest_rs::graphql::{operations, resolver};
+
+#[resolver]
+pub struct PostsResolver;
+
+#[operations]
+impl PostsResolver {
+    #[query]
+    #[public]
+    async fn post(&self, id: ID) -> Result<String> {
+        if id.is_empty() {
+            return Err(Error::new("id must not be empty"));
+        }
+        Ok(format!("post {}", id.as_str()))
+    }
+}
+```
+
+```json
+{
+    "data": null,
+    "errors": [
+        {
+            "message": "id must not be empty",
+            "path": ["post"],
+            "locations": [{ "line": 1, "column": 3 }]
+        }
+    ]
+}
+```
+
+A `?` turning a foreign error into an `async_graphql::Error` does not compile.
+Return the error itself, `Result<T, MyError>`, and its type decides.
+
+### Returning a service's error
+
+[`ServiceError`](https://docs.rs/nest-rs-seaorm/latest/nest_rs_seaorm/enum.ServiceError.html)
+implements `ToProblem`, so a resolver returns its service's result as it is:
+
+```rust title="crates/features/src/posts/graphql/resolver.rs"
+use nest_rs::authz::Read;
+use nest_rs::graphql::async_graphql::ID;
+use nest_rs::graphql::{operations, resolver};
+use nest_rs::seaorm::ServiceError;
+
+#[operations]
+impl PostsResolver {
+    #[query]
+    #[authorize(Read, posts::Entity)]
+    async fn post(&self, id: ID) -> Result<Post, ServiceError> {
+        self.svc.find_by_id(&id).await
+    }
+}
+```
+
+| `ServiceError` | Answers |
+|---|---|
+| `NotFound` | `NOT_FOUND` |
+| `Conflict` | `CONFLICT` |
+| `Forbidden` | `FORBIDDEN` |
+| `Invalid`, `Validation` | `INVALID_ARGUMENT`, a validation's fields under `extensions.errors` |
+| `Db`, `Internal` | `"internal error"`, the cause at `error` |
+| a `Db` Postgres cancelled at its bound | `UNAVAILABLE`, `retryAfterSeconds` when the bound gives one, the cause at `warn` |
+
+A `RepoError` turned by `?` keeps its class: a unique violation is `Conflict`, a
+write the grants do not cover `Forbidden`, a row found gone `NotFound`, the rest
+`Db`, filed by its SQLSTATE and never by the server's message. A `#[crud]`
+operation [answers the same classes](/seaorm/#when-the-database-refuses),
+a conflict naming the input's fields the key holds. A body mixing failures keeps
+`async_graphql::Result` and `?`.
+
+### Naming a class of your own
+
+A feature's error says its class once, for
+[every edge](/http/errors/#map-a-feature-error-with-toproblem):
+
+```rust title="crates/features/src/posts/error.rs"
+use nest_rs::core::{Code, Problem, ToProblem, code};
+
+pub const SLUG_TAKEN: Code = Code::new("SLUG_TAKEN");
+
+#[derive(Debug, thiserror::Error)]
+pub enum PublishError {
+    #[error("the slug is taken")]
+    SlugTaken,
+    #[error("the post is not a draft")]
+    NotADraft,
+    #[error("the search index refused the post")]
+    Index(#[source] std::io::Error),
+}
+
+impl ToProblem for PublishError {
+    fn to_problem(&self) -> Option<Problem> {
+        match self {
+            Self::SlugTaken => Some(Problem::new(409, SLUG_TAKEN).with_detail("the slug is taken")),
+            Self::NotADraft => Some(Problem::new(409, code::CONFLICT)),
+            Self::Index(_) => None,
+        }
+    }
+}
+```
+
+```rust title="crates/features/src/posts/graphql/resolver.rs"
+#[mutation]
+#[authorize(Update, posts::Entity)]
+async fn publish(&self, id: ID) -> Result<Post, PublishError> {
+    self.svc.publish(&id).await
+}
+```
+
+```json
+{
+    "errors": [
+        {
+            "message": "the slug is taken",
+            "extensions": { "code": "SLUG_TAKEN" },
+            "path": ["publish"]
+        }
+    ]
+}
+```
+
+The framework's codes are
+[`nest_rs::core::code` constants](/http/problem-details/#constructors-and-codes).
+`with_type` adds `type` and `title`, `with_errors` the field map, and a problem
+with no detail says its code in words (`NOT_A_DRAFT` reads `not a draft`).
+
+A `5xx` never carries a detail. A `503` answers `"service unavailable"`, its
+chain at `warn`; any other `"internal error"`, its chain at `error`, as `None`
+does.
+
+### Reading the field errors
+
+`extensions.errors` names a field as the schema spells it, at every depth, so
+`display_name` reads `displayName`:
+
+```json
+{
+    "message": "validation failed",
+    "extensions": {
+        "code": "INVALID_ARGUMENT",
+        "errors": { "displayName": [{ "code": "length" }] }
+    }
+}
+```
+
+A validation failure and a
+[`#[crud]` conflict](/seaorm/#when-the-database-refuses) read alike.
+These keys answer otherwise:
+
+| The key | Answers |
+|---|---|
+| of an input declaring `rename_fields = "snake_case"` | in that spelling |
+| no input serves, `__all__`, or of a field `#[graphql(name = "…")]` renamed | as it was said |
+| two inputs spell differently | in its own spelling when it is one of theirs, else the first by input name |
+| in a [variable pipe](/pipes/#running-a-pipe-on-every-route)'s map | as the pipe wrote it |
+
+### Hiding an error the client is not owed
+
+[`Opaque`](https://docs.rs/nest-rs-graphql/latest/nest_rs_graphql/trait.Opaque.html)
+hides a failure the client could otherwise read:
+
+```rust title="crates/features/src/posts/graphql/resolver.rs"
+use nest_rs::graphql::Opaque;
+use nest_rs::graphql::async_graphql::ID;
+
+#[query]
+#[authorize(Read, posts::Entity)]
+async fn post(&self, id: ID) -> nest_rs::graphql::async_graphql::Result<Post> {
+    Ok(self.svc.find_by_id(&id).await.opaque()?)
+}
+```
+
+The client reads a constant message under `INTERNAL`. The error is filed at
+`error` on `nest_rs::graphql` once the answer is final, naming the root field by
+`kind` and `field`. An exception filter answering it `4xx` leaves no line.
+
+### Answering from an exception filter
+
+An [exception filter](/fundamentals/exception-filters/#exception-filters) bound
+on the `#[resolver]` struct, beside a root field or on the app reads a failure
+first:
+
+```rust title="crates/features/src/posts/graphql/exception_filter.rs"
+#[async_trait]
+impl ExceptionFilter for IndexConflict {
+    type Exception = IndexRefused;
+
+    async fn catch(&self, _: &IndexRefused, _: &mut UnitContext<'_>) -> Caught {
+        Caught::Problem(Problem::new(409, code::CONFLICT).with_detail("the search index is busy"))
+    }
+}
+```
+
+The field answers that `Problem` in this page's form, while the other fields
+resolve. A `#[field_resolver]` runs only the filters declared on it. A failed
+field stays failed, so a mutation field's savepoint rolls back whatever the
+filter answered.
+
+### Choosing Option or an error
+
+`None` is an absent value, `null` with no `errors`; an `Err` is a `null` and an
+error:
+
+```rust title="crates/features/src/users/graphql/resolver.rs"
+#[query]
+#[authorize(Read, UserEntity)]
+async fn user(&self, id: ID) -> Result<Option<User>> {
+    let id = parse_v7(&id)?;
+    match self.svc.access(Action::Read, id).await.opaque()? {
+        Access::Found(user) => Ok(Some(User::from(&user))),
+        Access::Denied => Err(forbidden()),
+        Access::Missing => Ok(None),
+    }
+}
+```
+
+`#[crud]`'s `user` does the same: an absent row is `null`, a denied one an
+error. A subject bound with `bind` is a precondition, so a missing row answers
+`NOT_FOUND`.
+
+### Answering part of an operation
+
+A failed field answers `null`, and its siblings keep their answers:
+
+```graphql title="the query a client sends"
+{ users { id } bad: user(id: "not-a-uuid") { id } }
+```
+
+```json
+{
+    "data": { "users": [{ "id": "0192…" }], "bad": null },
+    "errors": [{ "message": "id must be a UUID v7", "path": ["bad"],
+                 "extensions": { "code": "INVALID_ARGUMENT" } }]
+}
+```
+
+Every error of the response is listed, each with its `path`. `Result<T>` is `T!`
+and hands its `null` to the nearest nullable parent, up to `data`, where
+`Result<Option<T>>` keeps the siblings. The rule holds on `POST`, for each
+operation of a batch, and over the socket.
+
+A query runs on the pool, a mutation in one transaction, its root fields one
+after the other, each in a savepoint. A field answering `null` rolls back its own
+writes and drops its events, and a `null` reaching `data` rolls back
+[the whole operation](/database/#graphql-one-unit-per-operation).
+
+### Selecting one field twice
+
+A response key selected twice is one field, as GraphQL collects it:
+
+```graphql title="the mutation a client sends"
+mutation ($user: CreateUser!) {
+  a: createUser(input: $user) { id }
+  a: createUser(input: $user) { name }
+}
+```
+
+| The document | Answers |
+|---|---|
+| a mutation's root field selected twice | it runs once and answers what each copy selects |
+| an object selected twice at one place | what each copy selects |
+| a list of lists selected twice | each cell's fields from both |
+| an object whose every field is skipped | `{}` |
+| a condition on a union below another type | it applies wherever a member resolves |
+| copies of one key naming different fields or arguments | one `INVALID_ARGUMENT`: `the operation selects "a" more than once at one place with different fields or arguments`, or validation's own refusal where no type condition parts them |
+| copies answering two shapes | one `INVALID_ARGUMENT`: `the operation selects "x" more than once at one place with different response shapes` |
+
+Two copies answer one shape when their types share nullability and list wrapping,
+and name one scalar or enum, or objects, interfaces or unions whose own copies do.
+So `{ search { ... on User { x: name } ... on Org { x: title } } }` is refused where
+`name` is a `String!` and `title` a `String`.
+
+Give each copy its own alias. Depth and complexity count the document that runs,
+merged copies once.
+
+### Refusing a request without quoting it
+
+A body that is no GraphQL request is refused `400` before anything executes, with
+one `errors` entry and no `data`:
+
+```console
+$ curl -s localhost:3000/graphql -H 'content-type: application/json' \
+>     -d '{"query":"{ tag }","variables":"sk_live_secret"}'
+{"errors":[{"message":"the body is not a GraphQL request: the JSON body at `variables`: invalid type: a string, expected a map","extensions":{"code":"INVALID_ARGUMENT"}}]}
+```
+
+No message quotes a value the request carried:
+
+| The request sent | The message says |
+|---|---|
+| a value `Json<T>` cannot coerce | `invalid type: a string, expected u64 at line 1 column 24`, under `INVALID_ARGUMENT` |
+| an unknown enum value | `enumeration type "Role" does not contain the value sent` |
+| an unknown input field | `an unknown field of type "PostFilter"` |
+| a wrong scalar | `Invalid value for argument "first", expected type "Int"`, or by kind, `Expected input type "Code", found an object.` |
+| a value a scalar refuses | `Failed to parse "UUID": a value its type does not accept` |
+| an `operationName` the document lacks | `Unknown operation named by operationName` |
+| a document that does not parse | `Syntax error at line 1 column 46: expected name` |
+
+A name the document spells stays in the message. A resolver decoding its client's
+own text answers `Problem::from(DecodeError::from(e))`, under `INVALID_ARGUMENT`;
+any other `serde_json` error it returns is `"internal error"`. The socket says
+the same as `POST`.
+
+## Streaming with subscriptions
+
+### Declaring a subscription
+
+A `#[subscription]` sits in the same block and returns a stream:
+
+```rust title="crates/features/src/posts/graphql/resolver.rs (from the demo, abridged)"
+#[crud(service = PostsService, ops = [list, get])]
+impl PostsResolver {
+    // …
+    #[subscription]
+    #[authorize(Read, PostEntity)]
+    async fn post_published(&self) -> impl Stream<Item = Post> {
+        self.bus
+            .stream::<PostPublishedEvent>()
+            .map(|event| Post::from(&event.post))
+    }
+}
+```
+
+Its posture is as mandatory as a query's. A schema with none carries no
+`Subscription` type, and still [serves the socket](#opening-the-socket).
+The method is `fn` or `async fn`, returning `impl Stream<Item = T>` or a named
+stream (`BoxStream<'static, T>`), alone or inside a `Result<…>` spelled so.
+
+The gate runs once, at subscribe. Each item is then judged for its subscriber as
+the socket polls it, and one the subscriber may not read is dropped, never
+delivered with its fields nulled.
+
+### Feeding it from the event bus
+
+A domain event is a source already, read off the bus the resolver injects:
+
+```rust title="crates/features/src/posts/graphql/resolver.rs (from the demo, abridged)"
+#[resolver]
+#[use_guards(AuthzGuard)]
+pub struct PostsResolver {
+    #[inject]
+    svc: Arc<PostsService>,
+    #[inject]
+    bus: Arc<EventBus>,
+}
+```
+
+`PostsService` emits `PostPublishedEvent`, and an item reaches a subscriber once
+the mutation's transaction committed, never for one that rolled back. The stream
+reaches this process, and a reader far behind
+[loses the oldest events](/events/streams/); any `impl Stream` is a source. The
+event carries the published row, never its id nor its wire type, which was
+[judged for the publisher](/security/authorization/response-masking/#a-row-answers-the-caller-who-judged-it).
+
+### Opening the socket
+
+The client upgrades the URL it posts to, which speaks
+[graphql-ws](https://github.com/enisdenjo/graphql-ws):
+
+```console
+$ curl -i --http1.1 -H 'Connection: Upgrade' -H 'Upgrade: websocket' \
+>     -H 'Sec-WebSocket-Version: 13' -H 'Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==' \
+>     -H 'Sec-WebSocket-Protocol: graphql-transport-ws' \
+>     http://localhost:3002/graphql
+HTTP/1.1 101 Switching Protocols
+connection: upgrade
+upgrade: websocket
+sec-websocket-accept: s3pPLMBiTxaQ9kYGzzhZRbK+xOo=
+sec-websocket-protocol: graphql-transport-ws
+```
+
+<Aside type="caution">
+A browser cannot set headers on a WebSocket handshake, and a bearer token in the
+`connectionParams` payload is not read. Terminate a browser's upgrade behind a
+proxy that adds the header, or place the socket behind an authenticated origin.
+</Aside>
+
+- **Mount.** Every schema serves it, one with no `#[subscription]` included, whose
+  queries and mutations run there. No setting turns it off: size its
+  [bounds](#bounding-a-socket), or refuse the upgrade at the proxy.
+- **Subprotocol.** The first one offered that async-graphql speaks is chosen,
+  `graphql-transport-ws` or the legacy `graphql-ws`; neither is a `400`. A
+  `Sec-WebSocket-Version` other than `13` is a `426` under `UPGRADE_REQUIRED`.
+- **Caller.** The upgrade carries the `Authorization` header a query does, and is
+  refused [as a gateway's is](/websockets/socket-lifecycle/#when-the-server-refuses-a-handshake),
+  a `HEAD` carrying one included.
+- **Origin.** It is checked before the guards. With no CORS policy a page of
+  another origin gets `403`, and a `warn` on `nest_rs::graphql` says why by kind,
+  naming the settings that would admit it, never the origin sent.
+  Once `<PREFIX>_HTTP__CORS_ORIGINS` is set, only
+  [the origins it lists](/http/cors/#cors) pass, the server's own included, the
+  `403` said at `warn` on `nest_rs::http`; a client sending no `Origin` is not
+  concerned.
+
+| From the upgrade | On the socket |
+|---|---|
+| The principal and its `Ability` | Carried, for the connection's life |
+| The trace and the `actor_id` | Carried — the socket opens one `graphql.subscription` span under the upgrade's trace |
+| A database handle | **Not** carried — the socket opens a pool unit of the app's binding |
+| `RequestScope` (`Scoped<T>`) | **Not** carried — each operation opens its own |
+
+A query or a mutation sent over the socket is a unit of its own, as on `POST`. A
+subscription's guards, gate, filters and interceptors run at its opening, never
+per item. Its items run in [the connection's span](/fundamentals/correlation/).
+
+### Bounding a socket
+
+Every bound is on by default, and a deployment tightens it from the environment:
+
+```bash title=".env.production"
+NESTRS_GRAPHQL__MAX_CONNECTION_SECS=3600
+NESTRS_GRAPHQL__PING_TIMEOUT_SECS=10
+```
+
+| Bound | Variable | Default | Past it |
+|---|---|---|---|
+| A socket's life | `<PREFIX>_GRAPHQL__MAX_CONNECTION_SECS` | 4 h, `0` ⇒ none | the server ends it, so the peer re-upgrades, which re-runs the guards and re-checks `exp` |
+| A message's size | `<PREFIX>_GRAPHQL__MAX_MESSAGE_BYTES` | 64 KiB, from 1 to a gibibyte | the frame is refused before it is buffered, and the socket closes `1009 Message Too Big`, said at `warn` naming the mount, the cap and the code, never the frame |
+| The wait for `connection_init` | `<PREFIX>_GRAPHQL__CONNECTION_INIT_TIMEOUT_SECS` | 3 s, from 1 to 60 | the socket closes `4408 Connection initialisation timeout` |
+| A peer's silence | `<PREFIX>_GRAPHQL__PING_INTERVAL_SECS` | 20 s, from 1 to 3600, `0` ⇒ none | the server sends it a Ping |
+| The wait for an answer to that Ping | `<PREFIX>_GRAPHQL__PING_TIMEOUT_SECS` | 20 s, from 1 to 3600, never off | the socket is dropped without a close, as its peer's |
+| Operations running at once | `<PREFIX>_GRAPHQL__MAX_SOCKET_OPERATIONS` | 100, from 1 to 10 000, `0` ⇒ unlimited | the `subscribe` is answered an `error` message for its id, and the socket stays |
+
+- **The server ends a socket** the same way at the ceiling and at shutdown: each
+  subscription gets a `complete`, a query still running is answered, then the
+  socket closes `1001 Going Away` with a reason saying what to do.
+- **A silent peer** is dropped within 40 s of its last frame by default, with one
+  `warn` on `nest_rs::graphql` naming `host` and `path`. Any frame from it counts
+  as an answer, and its own `ping` is answered `pong`. With the Pings off, it holds
+  its socket to the ceiling.
+- **A client taking nothing** for `<PREFIX>_HTTP__SEND_TIMEOUT_SECS` (60 s) is
+  dropped without a close, with one `warn`.
+- **A `subscribe` reusing a running id** closes `4409 Subscriber already exists`.
+- **The `graphql.subscription` line** files `cancelled` when the server ended the
+  socket or its peer fell silent, `ok` when its client closed it, `error` on a
+  protocol refusal. A stream that panics closes `1011 Internal Error` and files
+  `panic`.
+
+A [gateway's socket](/websockets/socket-lifecycle/#what-bounds-a-socket) holds the
+same bounds.
+
+## Limiting queries
+
+Every bound is on by default, and answers before a resolver runs:
+
+| A query that | Is held by |
+|---|---|
+| nests without end | `max_depth` |
+| selects wide, or fans out through relations | `max_complexity`, and each field's score |
+| repeats its fragments | `max_complexity`, counted before anything walks them |
+| makes each row of a list read its arguments again | `max_list_argument_bytes` |
+| refers to one variable many times | twice what the request may carry |
+
+### Setting the depth and complexity ceilings
+
+Pin them in code, or set them per deployment:
+
+```rust title="apps/api/src/module.rs"
+use nest_rs::core::module;
+use nest_rs::graphql::{GraphqlConfig, GraphqlModule};
+
+#[module(imports = [
+    GraphqlModule::for_root(GraphqlConfig {
+        max_depth: Some(15),
+        max_complexity: Some(1000),
+        ..Default::default()
+    }),
+])]
+pub struct ApiModule;
+```
+
+```bash title=".env.production"
+NESTRS_GRAPHQL__MAX_DEPTH=15
+NESTRS_GRAPHQL__MAX_COMPLEXITY=1000
+```
+
+```json
+{
+  "errors": [{ "message": "Query is nested too deep." }],
+  "data": null
+}
+```
+
+- The defaults are `15` and `2000`. Depth ranges from `1` to `33`, complexity from
+  `1` to ten million, and the boot refuses a value outside.
+- `None` disables a check in code and `0` from the environment; a pinned `Some(0)`
+  fails the boot. With no depth limit, async-graphql's own bound still refuses a
+  document nested past 33.
+- The check is a strict `>`: a query scoring exactly the ceiling passes. A field
+  scores `1 + child_complexity`.
+- A refusal is a `200` with `errors`, after the request's guards and before any
+  field's guard, pipe or resolver.
+- Introspection has a cost: the full `IntrospectionQuery` nests seven levels and
+  can score past 1000 on a real schema.
+
+### Choosing a ceiling
+
+A public schema starts generous, then tightens on what the deployment refuses:
+
+```bash title=".env.production"
+NESTRS_GRAPHQL__MAX_DEPTH=15
+NESTRS_GRAPHQL__MAX_COMPLEXITY=5000
+```
+
+In production, depth usually sits between 10 and 20, real queries rarely nesting
+past 6, and complexity between 1000 and 5000. A query or a mutation either ceiling
+refuses files one [`graphql.operation` line](/opentelemetry/operation-log/) with
+`outcome="error"` and no `graphql.field` line. So do these two, which neither
+refuses:
+
+```graphql title="two documents no ceiling refuses"
+# a field the schema lacks
+{ users { nickname } }
+
+# sent without its $id
+query ($id: ID!) { user(id: $id) { id } }
+```
+
+Nothing on the server says which refused: the line names the operation's `kind`
+alone, and the `message` reaches the client alone. `Query is nested too deep.` is
+`max_depth` refusing, and `Query is too complex.` is `max_complexity` or
+[a document's own count](#bounding-what-fragments-and-variables-multiply). Either
+ceiling refuses a subscription in the same sentence.
+
+<Steps>
+
+1. Run at 5000 for a few weeks, and collect the `message` your clients are refused
+   with.
+2. Once those two sentences answer abuse alone, tighten to the lowest value
+   legitimate traffic passes.
+3. [Score a field yourself](#scoring-a-field-yourself) only where its cost is not its
+   page size.
+
+</Steps>
+
+### Scoring a relation by its page
+
+`#[expose]` scores a `HasMany` by the page the client asked for:
+
+```rust title="from the macro expansion"
+#[graphql(complexity = "first.unwrap_or(20).clamp(1, 100) as usize * child_complexity")]
+async fn users(&self, …, first: Option<u64>, after: Option<String>)
+    -> Connection<String, User> { … }
+```
+
+`users(first: 5)` scores a twentieth of `users(first: 100)`, and three levels at
+the default page score `20³`. A `BelongsTo` keeps `1 + child_complexity`. The `20`
+is `nest_rs_seaorm::DEFAULT_PAGE_SIZE`.
+
+### Scoring a field yourself
+
+`complexity` overrides the score of any exposed field, scalar or relation:
+
+```rust title="crates/features/src/orgs/entity.rs"
+#[expose(name = "Org", service = …, graphql)]
+#[sea_orm::model]
+pub struct Model {
+    #[expose]
+    pub id: Uuid,
+    #[expose]
+    pub name: String,
+
+    #[sea_orm(has_many)]
+    #[expose(complexity = "20 * child_complexity")]
+    pub users: HasMany<crate::users::Entity>,
+}
+```
+
+A literal, `complexity = 5`, pins a score. An expression reads `child_complexity`
+and the field's own arguments, an unknown name failing the expansion. Keep the
+clamp on `first`, which arrives as any `u64`.
+
+`#[expose(complexity = …)]` exposes its field, so a hand-written resolver takes
+`#[graphql(complexity = …)]` on its method:
+
+```rust title="the entity, then the resolver"
+// No #[expose] => no auto-emission; own it on the resolver.
+#[sea_orm(has_many)]
+pub posts: HasMany<crate::posts::Entity>,
+
+// in the resolver file:
+#[operations]
+impl UsersResolver {
+    #[field_resolver]
+    #[graphql(complexity = "limit as usize * child_complexity")]
+    async fn recent_posts(&self, parent: &User, limit: u32) -> Result<Vec<Post>> { … }
+}
+```
+
+### Bounding what fragments and variables multiply
+
+A short document can select far more than it weighs:
+
+```graphql title="a document that repeats itself"
+query { ...A }
+fragment A on Query { ...B ...B }
+fragment B on Query { ...C ...C }
+fragment C on Query { users { id } }
+```
+
+What it adds to its own text is counted before anything walks it, and past a limit
+it answers:
+
+```json
+{ "errors": [{ "message": "Query is too complex." }], "data": null }
+```
+
+| What multiplies | Held to |
+|---|---|
+| a fragment spread again | `max_complexity`, or ten million with `None` |
+| a reference to a variable | twice `max_body_bytes` on a `POST`, twice `max_message_bytes` on the socket |
+| a response key repeated | its arguments, squared, to twice `max_body_bytes` on a `POST`, twice `max_message_bytes` on the socket |
+| the arguments of a field below a list | `max_list_argument_bytes`: 4 KiB, from `1` to a gibibyte, `None` or `0` off |
+| a fragment no operation spreads | refused unread |
+| what a rewrite copies ([above](#selecting-one-field-twice)) | its fields to `max_complexity`, its arguments' text to twice the request |
+
+Spreading each fragment once adds no selection.
+
+`max_list_argument_bytes` leaves out a root field's arguments, and those of a field
+only objects stand above: no list reads them again. A subscription's stream is no
+list: below its root field, such a field reads them again at each item sent, and
+stays left out. The other rows count them as they do any field's.
+
+## Serving the endpoint
+
+### Pinning the mount path
+
+`path` is where the endpoint mounts, `/graphql` unless pinned:
+
+```rust title="apps/api/src/module.rs"
+use nest_rs::core::module;
+use nest_rs::graphql::{GraphqlConfig, GraphqlModule};
+
+#[module(imports = [
+    GraphqlModule::for_root(GraphqlConfig {
+        path: "/api/graphql".into(),
+        ..Default::default()
+    }),
+])]
+pub struct ApiModule;
+```
+
+| Request | Answer |
+|---|---|
+| `POST <path>` | one JSON request, an array of up to `max_batch_size` (a longer one is `413`), or a [multipart request](https://github.com/jaydenseric/graphql-multipart-request-spec), each upload held to the body cap |
+| `GET <path>` asking to upgrade | the [graphql-ws socket](#opening-the-socket), whether or not the schema holds a subscription |
+| a plain `GET <path>` | the playground when open, else `405` under `METHOD_NOT_ALLOWED`, with `Allow: POST` |
+| any other method | the same `405`, with `Allow: POST, GET, HEAD` |
+
+- The path is one literal: template syntax (`{` `}`) or a parameter's (`:` `*`
+  `<`) fails the boot.
+- An answer is `application/json`, `200` whatever its `errors`. It carries the
+  schema's cache hints as `Cache-Control` when every operation succeeded,
+  [`no-store`](/http/cors/#default-security-headers) otherwise, and each header
+  set with `ctx.insert_http_header` or `ctx.append_http_header`.
+- A pin takes its namespace off the `.env` cascade, the boot naming an unread
+  line at `warn`. It closes nothing it does not name.
+- Host, port, TLS and the body cap are [the transport's](/http/configuration/).
+
+### Opening the playground and introspection
+
+Each is a [`Surface`](https://docs.rs/nest-rs-config/latest/nest_rs_config/enum.Surface.html)
+[left to the profile](/configuration/#opening-a-surface-in-development), and `Surface::Open` serves it
+under every one:
+
+```rust title="apps/api/src/module.rs"
+GraphqlModule::for_root(GraphqlConfig {
+    playground: Surface::Open,
+    introspection: Surface::Open,
+    ..GraphqlConfig::default()
+})
+```
+
+<Aside type="caution">
+The playground and introspection are the API's documentation, public to anyone
+reaching `/graphql` (OWASP API9:2023). A deployment opening either is honoured,
+and its boot says so once at `warn` on `nest_rs::graphql`, naming the
+`environment`.
+</Aside>
+
+A declared development or test profile opens both; a process declaring no
+`<PREFIX>_ENV` runs as production and opens neither.
+`<PREFIX>_GRAPHQL__PLAYGROUND=true` and `<PREFIX>_GRAPHQL__INTROSPECTION=true` are
+the environment's spelling.
+
+The page loads its script and styles from `cdn.jsdelivr.net` and its fonts from
+Google Fonts (`fonts.googleapis.com`, `fonts.gstatic.com`). A
+`Content-Security-Policy` must admit them and its inline script and styles. Its
+requests go to the same path.
+
+### Committing the schema
+
+A development run rewrites the committed SDL once at boot:
+
+```bash title="dev workflow"
+nestrs run dev api
+git diff apps/api/schema.graphql
+```
+
+It is sorted, so two builds of one schema are byte-identical; a test profile
+writes it only where `emit` is opened. A relative `emit_path` is resolved against
+the crate `#[nest_rs::main]` expanded in, an absolute one written as given. A write
+failure is a `warn` on `nest_rs::graphql`, never fatal, and `emit` opened outside
+development or test is said at `warn`.
+
+## Serving a subgraph
+
+A subgraph answers its router two fields: `_service`, its SDL, and `_entities`,
+its objects by key. One flag and one role serve both.
+
+### Resolving an entity by reference
+
+`#[entity]` resolves an object by the keys the router sends:
+
+```rust title="crates/features/src/posts/graphql/resolver.rs"
+#[operations]
+impl PostsResolver {
+    #[entity]
+    #[authorize(Read, PostEntity)]
+    async fn find_post_by_id(&self, id: Uuid) -> Result<Option<Post>> {
+        match self.svc.access(Action::Read, id).await.opaque()? {
+            Access::Found(post) => Ok(Some(Post::from(&post))),
+            Access::Denied | Access::Missing => Ok(None),
+        }
+    }
+}
+```
+
+| Layer | On an `#[entity]` |
+|---|---|
+| Guard chain | runs — resolver-scope and method-scope, each declaring `GuardFor<GraphqlView>` |
+| Access posture | **mandatory** — `#[authorize(Action, Entity)]` or `#[public]`, no posture ⇒ compile error |
+| Argument rules and pipes | run — the key arguments' rules, then a `Piped<P>` on any of them |
+| Wire rows | judged — the entity's row is judged for the caller's ability like any other row |
+
+The `@key` is read off the arguments of the method, a `fn` or an `async fn`.
+`Denied` and `Missing` answer alike: a field addressed by key never says which
+keys exist. No document names this resolver, so its posture is a compile error to
+forget, and the role combines with no other.
+
+### Turning federation on
+
+One flag makes the schema a subgraph:
+
+```rust title="apps/api/src/module.rs"
+GraphqlModule::for_root(GraphqlConfig {
+    federation: true,
+    ..GraphqlConfig::default()
+})
+```
+
+- `<PREFIX>_GRAPHQL__FEDERATION=true` is its twin. It is off by default.
+- A keyed schema with the flag off fails the boot, naming the resolver.
+- The committed SDL takes the subgraph form: `@key` on each federated type,
+  `_service` and `_entities` stripped. The directives are declared before the
+  first entity.
+- A subgraph whose request runs no guard of `GuardPhase::Authentication` or
+  `Authorization`, in `GlobalGuards` or an `EndpointGuards<GraphqlView, …>`, fails
+  the boot, naming the guard to add.
+
+### Opening the SDL to a private router
+
+A subgraph only its router reaches opens its SDL in one line:
+
+```rust title="apps/api/src/module.rs"
+GraphqlModule::for_root(GraphqlConfig {
+    federation: true,
+    federation_sdl: Surface::Open,
+    ..GraphqlConfig::default()
+})
+```
+
+<Aside type="caution" title="A subgraph sits behind a router">
+`_service` is not covered by `<PREFIX>_GRAPHQL__INTROSPECTION`, which gates
+`__schema`: once opened, it publishes the SDL to anyone who can reach it. Serve a
+subgraph where the router is, and let clients reach the router.
+</Aside>
+
+`<PREFIX>_GRAPHQL__FEDERATION_SDL=true` is its twin, said at `warn` at each boot
+outside development or test; `Surface::ByProfile` opens it under those alone.
+Where a guard identifies the caller, it decides whatever this says.
+
+### Guarding the fields a router calls
+
+Guards run in front of each field, once: `_entities` behind the app-wide pool,
+`_service` behind that pool and each `EndpointGuards` guard that identifies or
+authorizes. Each is a `graphql.field` unit of role `federation`. A router's API
+key is a guard deciding in `check_http`:
+
+```rust title="crates/features/src/api_key/guard.rs"
+use nest_rs::core::{Layer, UnitContext, async_trait, injectable};
+use nest_rs::guards::{Denial, Guard, GuardFor, GuardPhase};
+use nest_rs::http::HttpView;
+
+#[injectable]
+#[derive(Layer)]
+pub struct RequireApiKey;
+
+#[async_trait]
+impl Guard for RequireApiKey {
+    fn phase(&self) -> GuardPhase {
+        GuardPhase::Authentication
+    }
+
+    async fn check_http(&self, cx: &mut UnitContext<'_>) -> Result<(), Denial> {
+        match HttpView::of(cx)?.request().header("x-api-key") {
+            Some(key) if known(key) => Ok(()),
+            _ => Err(Denial::unauthorized("an unknown API key")),
+        }
+    }
+
+    async fn check(&self, _cx: &mut UnitContext<'_>) -> Result<(), Denial> {
+        Ok(())
+    }
+}
+
+impl GuardFor<HttpView> for RequireApiKey {}
+```
+
+- The pool is the whole chain on `_entities`: a pooled `AuthnGuard` refuses an
+  anonymous caller `UNAUTHENTICATED`, and an `AuthzGuard` alone refuses it too.
+  Each `#[entity]`'s own guards and posture run in its body, per reference.
+- `EndpointGuards` alone leave `_entities` to each entity's posture; `_service`
+  has none, and refuses.
+- A guard reading the request decides in `check_http`: its `check` on `_service`
+  holds no request, and one reading it answers `INTERNAL` to every caller. One
+  admitting an anonymous request reads `Posture::Gated` in `check` to refuse both
+  fields.
+- A pooled guard runs once per `_entities` operation, never per representation,
+  and `max_representations` bounds one operation to 100 references, across its
+  `_entities` fields. Each operation of an HTTP batch counts its own, so a request
+  resolves up to `max_batch_size` times as many.
+
+### Keying a type more than once
+
+One type may carry several keys, as long as no reference matches two:
+
+```rust title="two resolvers keying one type"
+#[operations]
+impl PostsResolver {
+    #[entity]
+    #[authorize(Read, PostEntity)]
+    async fn find_post_by_id(&self, id: Uuid) -> Result<Option<Post>> {
+        // …
+    }
+}
+
+#[operations]
+impl PostSlugsResolver {
+    #[entity]
+    #[authorize(Read, PostEntity)]
+    async fn find_post_by_slug(&self, slug: String) -> Result<Option<Post>> {
+        // …
+    }
+}
+```
+
+| Key shapes | At boot |
+|---|---|
+| `id` and `slug` | both serve |
+| `id` and `id tenant` | fails, naming both claimants and both shapes |
+| the same fields in another order | fails |
+| one shape claimed twice, in one resolver or two | fails, naming both |
+| `id organization { id }` | serves beside `slug`, fails beside `id` |
+| an `#[entity]` whose type carries no `@key` | fails, naming the method and the type |
+
+This is narrower than Apollo on purpose: which resolver answers decides which
+`#[authorize]` runs.
+
+## Testing
+
+### Driving an operation in a test
+
+A suite posts to `/graphql` as a client does:
+
+```rust title="apps/api/tests/e2e/graphql.rs (from the demo, abridged)"
+// …
+pub(crate) async fn graphql(
+    app: &nest_rs::testing::TestApp,
+    bearer: &str,
+    query: &str,
+) -> serde_json::Value {
+    let resp = app
+        .http()
+        .post("/graphql")
+        .header(header::AUTHORIZATION, bearer)
+        .body_json(&json!({ "query": query }))
+        .send()
+        .await;
+    resp.assert_status_is_ok();
+    serde_json::to_value(resp.json().await).expect("a GraphQL response is JSON")
+}
+```
+
+`TestApp`'s client drives the stack production runs, with no socket. The status is
+`200` whatever `errors` hold, so a test asserts on `errors`
+([Sending a request](/testing/#sending-a-request)).
+
+### Driving a subscription over a real socket
+
+`serve()` boots the app on a real port with
+[`build_ws`](/testing/#serving-the-app-on-a-real-port):
+
+```rust title="apps/api/tests/e2e/subscription.rs (from the demo, abridged)"
+// …
+#[tokio::test]
+async fn an_anonymous_subscriber_is_refused_at_subscribe() {
+    let app = serve().await;
+
+    let mut socket = subscribe(&app, None, "anonymous").await;
+
+    let refused = next_item(&mut socket, Duration::from_secs(5))
+        .await
+        .expect("the refusal is delivered");
+    assert_eq!(
+        refused["errors"][0]["extensions"]["code"], "UNAUTHENTICATED",
+        "{refused}",
+    );
+
+    app.close().await;
+}
+```
+
+The upgrade, its guards and its ceiling run. `app.graphql_socket()` drives the
+schema [with no socket](/testing/#driving-a-graphql-subscription), attaching what the
+guards would.
+
+### Holding the committed schema to what the app serves
+
+The boot writes the schema it serves to a path of the test's own, compared with
+the committed file:
+
+```rust title="apps/api/tests/e2e/schema.rs (from the demo)"
+use nest_rs::config::{Environment, Surface};
+use nest_rs::graphql::GraphqlConfig;
+use nest_rs::testing::TestApp;
+use uuid::Uuid;
+
+#[tokio::test]
+async fn the_committed_schema_is_the_one_the_app_serves() {
+    let emitted =
+        std::env::temp_dir().join(format!("nestrs-api-schema-{}.graphql", Uuid::now_v7()));
+    let _app = crate::boot_with(TestApp::builder().provide(GraphqlConfig {
+        emit: Surface::Open,
+        emit_path: emitted.clone(),
+        ..Default::default()
+    }))
+    .await;
+    let served = std::fs::read_to_string(&emitted).expect("the boot wrote the schema it serves");
+    std::fs::remove_file(&emitted).expect("the emitted schema is deleted");
+
+    let path = concat!(env!("CARGO_MANIFEST_DIR"), "/schema.graphql");
+    let committed = std::fs::read_to_string(path).expect("apps/api/schema.graphql is committed");
+
+    assert!(
+        served == committed,
+        "apps/api/schema.graphql is not what the api serves: run the api once under \
+         {}=development, which rewrites it, and commit the diff",
+        Environment::var_name(),
+    );
+}
+```
+
+A failure says to run the app once under development and commit the diff.
+
+## Configuration
+
+A bare import reads these, and `GraphqlModule::for_root(GraphqlConfig { .. })`
+pins a base they overlay
+([`GraphqlConfig`](https://docs.rs/nest-rs-graphql/latest/nest_rs_graphql/struct.GraphqlConfig.html)).
+A surface follows the declared profile unless set. A row's `0` off is `None` in
+code, where a pinned `Some(0)` fails the boot:
+
+| Variable | Default | What it sets |
+|---|---|---|
+| `<PREFIX>_GRAPHQL__PATH` | `/graphql` | the mount path, one literal |
+| `<PREFIX>_GRAPHQL__PLAYGROUND` | open in development and test | whether a plain `GET` serves the playground |
+| `<PREFIX>_GRAPHQL__INTROSPECTION` | open in development and test | whether `__schema` and `__type` answer |
+| `<PREFIX>_GRAPHQL__EMIT` | open in development | whether the boot writes the SDL |
+| `<PREFIX>_GRAPHQL__EMIT_PATH` | `schema.graphql` | where, relative to the app's crate |
+| `<PREFIX>_GRAPHQL__MAX_DEPTH` | `15` | nesting, `1` to `33`, `0` off |
+| `<PREFIX>_GRAPHQL__MAX_COMPLEXITY` | `2000` | the score and the fragments' repeats, `1` to `10000000`, `0` leaving the repeats at ten million |
+| `<PREFIX>_GRAPHQL__MAX_LIST_ARGUMENT_BYTES` | `4096` | arguments read below a list, `1` to `1073741824`, `0` off |
+| `<PREFIX>_GRAPHQL__MAX_BATCH_SIZE` | `10` | operations in one HTTP batch, `1` to `1024`, never off |
+| `<PREFIX>_GRAPHQL__MAX_CONNECTION_SECS` | `14400` | a socket's life, `1` to `86400`, `0` off |
+| `<PREFIX>_GRAPHQL__MAX_MESSAGE_BYTES` | `65536` | one socket message, `1` to `1073741824`, never off |
+| `<PREFIX>_GRAPHQL__CONNECTION_INIT_TIMEOUT_SECS` | `3` | the wait for `connection_init`, `1` to `60`, never off |
+| `<PREFIX>_GRAPHQL__PING_INTERVAL_SECS` | `20` | a peer's silence before a Ping, `1` to `3600`, `0` off |
+| `<PREFIX>_GRAPHQL__PING_TIMEOUT_SECS` | `20` | the wait for its answer, `1` to `3600`, never off |
+| `<PREFIX>_GRAPHQL__MAX_SOCKET_OPERATIONS` | `100` | operations at once on one socket, `1` to `10000`, `0` off |
+| `<PREFIX>_GRAPHQL__FEDERATION` | `false` | whether the schema is a subgraph |
+| `<PREFIX>_GRAPHQL__FEDERATION_SDL` | closed in every profile | whether a subgraph boots with no guard identifying its caller |
+| `<PREFIX>_GRAPHQL__MAX_REPRESENTATIONS` | `100` | references across one operation's `_entities` fields, `1` to `100000`, `0` off |
+| `<PREFIX>_GRAPHQL__STRICT_RESOLVER_MEMBERSHIP` | `false` | whether a resolver no imported module owns fails the boot |
+
+Every namespace is on the [environment reference](/configuration/env-reference/).
+
+## Limits
+
+- **No `@defer` and no `@stream`.** Validation refuses either as an unknown
+  directive.
+- **Composition is the router's.** Merging subgraphs into a supergraph is Apollo's
+  `rover`.
+- **Federation reaches queries, never subscriptions.** An `#[entity]` on the
+  `Subscription` root is a compile error.
+- **A refused item has no error channel.** It is dropped and said on
+  `nest_rs::authz`, at `debug` for a grant's refusal, at `error` for a row judged
+  for another caller.
+- **A relational rule decides no pushed item.** The subscriber sees nothing, and
+  one `warn` per entity and action says `reason = "undecidable_on_push"`.
+- **A subscription binds once.** `bind` names one subject at subscribe, and a
+  request-scoped provider lives as long as the subscription.
+- **A stream's own reads** run under the ability its socket carried, or the one the
+  field's guards attached at its opening. A visitor's read nothing.
+- **An error under an interface has no `path`.** Its root field's writes stand;
+  select the field inside `... on <ConcreteType>`.
+- **A count is no score.** A document repeating cheap fields can be refused for its
+  repeats, and a rewrite counts its copies: raise `max_complexity`, or select the
+  field once per type.
+- **One unused fragment is reported at a time.**
+- **A list is bounded by what one row copies**, not by how many rows it answers:
+  page it, and score it by its rows.
+- **A value is counted as text**, and weighs more in memory: lower
+  `max_body_bytes` to lower both.
+
+## What fails if you get it wrong
+
+At compile time:
+
+- An operation with no posture:
+
+  ```text frame="terminal"
+  error: every `#[query]`/`#[mutation]`/`#[subscription]`/`#[entity]` declares its access posture: `#[authorize(Action, Subject)]` (class-level gate, and the reads it opens — e.g. `#[authorize(Read, users::Entity)]`) for a caller a principal backs, `#[public(Action, Subject)]` for the same on what any caller may read, or a bare `#[public]` (a caller with no credential is admitted, and the operation reads nothing a grant guards — `#[use_guards]` guards still run)
+  ```
+
+- A `?` on a foreign error (`E0277`), or `AuthnGuard` bound on a resolver.
+- `#[deprecated]` on an operation, or two roles on one method.
+- An `#[entity]` with no argument, with `bind`, with `key = "…"` or with a
+  `#[graphql(…)]` of its own, and `#[graphql(entity)]` beside another role.
+- A subscription's `Result` under another name (`GqlResult<impl Stream<…>>`), and
+  an item or an entity's answer borrowed through `&'a self` (`E0261`).
+- A composite primary key on an exposed relation.
+- `Code::new("conflict")` in a `const`, or a `Problem` whose status is no `4xx` nor
+  `5xx`.
+
+At boot:
+
+- `SeaOrmDatabaseModule` left out:
+
+  ```text frame="terminal"
+  unmet dependency: `UsersService` (in module `UsersModule`) depends on `dyn UnitOfWork`, which no module this app imports provides. Import exactly one unit-of-work binding: `nest_rs::seaorm::SeaOrmDatabaseModule` runs every edge's units of work over SeaORM's executor.
+  ```
+
+- A served relation whose target's module is left out: `` `User.org` (declared on
+  `features::users::entities::user::Entity`) reads a loader of
+  `features::orgs::service::OrgsService`: import `OrgsModule` into the module
+  serving `User` ``. One the schema does not serve is only counted, at `warn`
+  (`dataloaders linked but unreachable`).
+- A served field whose resolver the app does not reach:
+
+  ```text frame="terminal"
+  a served field's resolver is one this app does not reach, so it would run outside every module the app imports: `User.avatarUrl` is resolved by `features::profiles::graphql::ProfilesResolver`: import `ProfilesGraphqlModule` into the module serving `User`
+  ```
+
+- The event bus or `AuthzGraphqlModule` left out, the boot naming it.
+- A resolver no imported module owns is skipped with a `warn`, and fails the boot
+  under `<PREFIX>_GRAPHQL__STRICT_RESOLVER_MEMBERSHIP=true`.
+
+At the request:
+
+- A subscription selecting other than one root field, by name and once, answers one
+  `INVALID_ARGUMENT`, then `complete`. Two streams are two operations on one socket:
+
+  | The root selects | The message says |
+  |---|---|
+  | a second field | `the subscription selects "b" beside "a" at its root` |
+  | one field twice | `the subscription selects "a" more than once at its root` |
+  | its field through a fragment | `the subscription selects its root field through a fragment` |
+  | its field under `@skip` or `@include` | `the subscription selects "a" under "@skip" at its root`, or `"@include"` |
+
+- With no guard attaching an ability, `Repo` denies every row, saying so at `warn`
+  on `nest_rs::orm`.
 
 ## Going further
 
-- [Security](/security/) — bind the ability guard so resolvers run with an
-  authenticated principal and an ambient `Ability`.
-- [Database](/database/) — the data layer the relation pages build on.
-- [Dataloaders](/database/dataloaders/) — `#[dataloader]` on a service
-  method, for batched fetches beyond what relations give you.
-- [WebSockets](/websockets/) — the other realtime surface, for protocols
-  that are message-shaped rather than schema-shaped.
+- [Endpoint guards](/security/authorization/endpoint-guards/) — what the
+  `/graphql` request runs before any field.
+- [Generating CRUD](/seaorm/#generating-crud) — the service contract `#[crud]` generates from.
+- [Writing a custom loader](/seaorm/#writing-a-custom-loader) — a batch loader of your own.
+- [WebSockets](/websockets/) — the other realtime edge, for message-shaped
+  protocols.

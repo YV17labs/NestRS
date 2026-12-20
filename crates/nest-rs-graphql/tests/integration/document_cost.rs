@@ -22,7 +22,8 @@ struct Leaf {
     label: String,
 }
 
-/// A row of a list, each of which reads its field's argument again.
+/// A row of a list or an item of a stream, each of which reads its field's argument
+/// again.
 struct Row;
 
 #[Object]
@@ -44,6 +45,9 @@ impl Row {
 
 /// How many rows `rows` answers.
 const ROWS: usize = 3;
+
+/// How many items `feed` sends.
+const ITEMS: usize = 2;
 
 #[resolver]
 struct ExpansionResolver;
@@ -92,6 +96,12 @@ impl ExpansionResolver {
     #[public]
     async fn ticks(&self) -> impl Stream<Item = i32> {
         stream::iter([1])
+    }
+
+    #[subscription]
+    #[public]
+    async fn feed(&self) -> impl Stream<Item = Row> {
+        stream::iter(Vec::from_fn(ITEMS, |_| Row))
     }
 }
 
@@ -524,8 +534,42 @@ async fn over_graphql_ws_what_the_rows_of_a_list_copy_is_held_to_the_bound() {
     assert_eq!(item, refused);
 }
 
-/// A field no list stands above reads its arguments once, so what it reads is the
-/// request's own size, which its body cap and the copies already hold.
+/// A subscription's stream is no list: below its root field, a field only objects
+/// stand above reads its argument again at each item sent, and the bound counts none
+/// of them, where a list below that root field is held as under any root.
+#[tokio::test]
+async fn over_graphql_ws_a_streams_items_read_what_the_bound_leaves_out() {
+    let app = boot::<AppDefaults>().await;
+    let refused = answer_past_the_limit(&app).await;
+    let mut socket = app.graphql_socket().open();
+    socket.connect().await;
+    let past = "x".repeat(PAST_THE_BOUND);
+
+    let below_objects = format!(r#"subscription {{ feed {{ read(x: "{past}") }} }}"#);
+    socket.subscribe("items", &below_objects);
+    for sent in 0..ITEMS {
+        let item = socket
+            .next_item("items")
+            .await
+            .expect("the stream sends an item");
+        assert_eq!(
+            item["data"]["feed"]["read"], PAST_THE_BOUND,
+            "item {sent}: {item:.300}"
+        );
+    }
+
+    let below_a_list = format!(r#"subscription {{ feed {{ more {{ read(x: "{past}") }} }} }}"#);
+    socket.subscribe("listed", &below_a_list);
+    let item = socket
+        .next_item("listed")
+        .await
+        .expect("the operation answers");
+    assert_eq!(item, refused);
+}
+
+/// In a query or a mutation, a field no list stands above reads its arguments once,
+/// so what it reads is the request's own size, which its body cap and the copies
+/// already hold.
 #[tokio::test]
 async fn an_argument_no_list_stands_above_is_read_once_whatever_it_weighs() {
     let app = boot::<AppDefaults>().await;

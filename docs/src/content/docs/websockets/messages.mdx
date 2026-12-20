@@ -114,7 +114,7 @@ answers — [Message posture](/websockets/posture/).
 ## The payload
 
 Whatever you put in `data` arrives in your handler typed, and held to the
-rules of every value it carries ([validation](/fundamentals/pipes/#validation-at-the-edge)). The macro decodes it through the edge's own reader under the
+rules of every value it carries ([validation](/pipes/#validating-input)). The macro decodes it through the edge's own reader under the
 hood:
 
 ```rust title="crates/features/src/chat/ws/gateway.rs"
@@ -140,7 +140,7 @@ the payload failed and never its value —
 ``invalid payload for `message` at `text`: missing``. A
 payload is held to the `validator` rules of every value it carries as it
 decodes, and a
-custom transform binds a [pipe](/fundamentals/pipes/) on the payload argument,
+custom transform binds a [pipe](/pipes/) on the payload argument,
 `Piped<P>` — either rejection is an error frame, and the handler body never
 runs.
 
@@ -220,7 +220,7 @@ connection, its event, its `data` — and the reply once the rest of the message
 ran; one may answer the message itself with `WsView::respond` and skip the
 rest.
 
-The [global pipes](/fundamentals/global-pipes/) the app lists fold over every
+The [global pipes](/pipes/#running-a-pipe-on-every-route) the app lists fold over every
 message's `data`, after its guards and its gate; `#[use_pipes]` adds pipes for
 one gateway or one message, each once. A rejection is an error frame, as a
 payload's own pipe's is.

@@ -60,7 +60,7 @@ names the transport only to pin it. HTTP-shaped surfaces
 | Crate | Cargo feature | What it is | Docs |
 |---|---|---|---|
 | [`nest-rs-database`](https://github.com/YV17labs/NestRS/tree/HEAD/crates/nest-rs-database) | `database` | The unit-of-work port every edge runs through — `UnitOfWork`, `run_unit` and the ambient executor any driver implements | [Database](/database/) · [Writing a driver](/database/writing-a-driver/) |
-| [`nest-rs-seaorm`](https://github.com/YV17labs/NestRS/tree/HEAD/crates/nest-rs-seaorm) | `seaorm`, `seaorm-schedule` | First-class SeaORM integration — `SeaOrmDatabaseModule`, `Repo`, transactions, dataloaders, and `#[expose]`: one entity declaration for GraphQL + OpenAPI + CRUD; under `seaorm-schedule`, the schedule's occurrence lock in Postgres | [Database](/database/) · [CRUD](/database/crud/) · [Relations](/graphql/relations/) |
+| [`nest-rs-seaorm`](https://github.com/YV17labs/NestRS/tree/HEAD/crates/nest-rs-seaorm) | `seaorm`, `seaorm-schedule` | First-class SeaORM integration — `SeaOrmDatabaseModule`, `Repo`, transactions, dataloaders, and `#[expose]`: one entity declaration for GraphQL + OpenAPI + CRUD; under `seaorm-schedule`, the schedule's occurrence lock in Postgres | [SeaORM](/seaorm/) · [Generating CRUD](/seaorm/#generating-crud) · [Relations](/graphql/#exposing-a-relation) |
 | [`nest-rs-storage`](https://github.com/YV17labs/NestRS/tree/HEAD/crates/nest-rs-storage) | `storage` | Object storage whose URL picks the backend, `s3://` or `memory:///` — injectable `Storage`, presigned URLs, via `object_store` | [Storage](/storage/) |
 
 ## Security
@@ -92,8 +92,8 @@ the argument.
 
 | Crate | Cargo feature | What it is | Docs |
 |---|---|---|---|
-| [`nest-rs-guards`](https://github.com/YV17labs/NestRS/tree/HEAD/crates/nest-rs-guards) | `guards` | The `Guard` trait — gates access before the handler runs | [Guards](/fundamentals/guards/) |
-| [`nest-rs-pipes`](https://github.com/YV17labs/NestRS/tree/HEAD/crates/nest-rs-pipes) | `pipes` | Stateless input validation and transformation at the edge | [Pipes](/fundamentals/pipes/) |
+| [`nest-rs-guards`](https://github.com/YV17labs/NestRS/tree/HEAD/crates/nest-rs-guards) | `guards` | The `Guard` trait — gates access before the handler runs | [Guards](/guards/) |
+| [`nest-rs-pipes`](https://github.com/YV17labs/NestRS/tree/HEAD/crates/nest-rs-pipes) | `pipes` | Stateless input validation and transformation at the edge | [Pipes](/pipes/) |
 
 Interceptors and exception filters take no feature: `Interceptor`,
 `ExceptionFilter` and `#[interceptor]` live in `nest_rs::core`, beside the
@@ -119,8 +119,8 @@ event as around a request. See [Interceptors](/fundamentals/interceptors/) and
 | [`nest-rs-throttler`](https://github.com/YV17labs/NestRS/tree/HEAD/crates/nest-rs-throttler) | `throttler` | Per-route rate limiting via `ThrottlerGuard` | [Throttler](/rate-limiting/) |
 | [`nest-rs-opentelemetry`](https://github.com/YV17labs/NestRS/tree/HEAD/crates/nest-rs-opentelemetry) | `opentelemetry` | Logs, traces, metrics, W3C propagation, OTLP export | [OpenTelemetry](/opentelemetry/) |
 | [`nest-rs-server-timing`](https://github.com/YV17labs/NestRS/tree/HEAD/crates/nest-rs-server-timing) | `server-timing` | W3C `Server-Timing` response header (independent of OTel) | [Server-Timing](/server-timing/) |
-| [`nest-rs-reqwest`](https://github.com/YV17labs/NestRS/tree/HEAD/crates/nest-rs-reqwest) | `reqwest` | The unit's trace and client telemetry on the reqwest client your app builds, and `ReqwestError`, the error a call made with it fails with | [Calling another service](/fundamentals/calling-another-service/) |
-| [`nest-rs-resilience`](https://github.com/YV17labs/NestRS/tree/HEAD/crates/nest-rs-resilience) | `resilience` | `#[resilient]`, a method calling a dependency run under a named policy — a timeout per attempt, retries when idempotent, which answers count and which are sent again, a fallback, a circuit breaker read and switched by hand, a bulkhead, an outbound token-bucket rate limit, each attempt of an idempotent call or one with a fallback in a savepoint of its unit's transaction — its events and reads in code, and `ResilienceMiddleware` beside `reqwest` | [Resilience](/fundamentals/resilience/) |
+| [`nest-rs-reqwest`](https://github.com/YV17labs/NestRS/tree/HEAD/crates/nest-rs-reqwest) | `reqwest` | The unit's trace and client telemetry on the reqwest client your app builds, and `ReqwestError`, the error a call made with it fails with | [Calling another service](/reqwest/) |
+| [`nest-rs-resilience`](https://github.com/YV17labs/NestRS/tree/HEAD/crates/nest-rs-resilience) | `resilience` | `#[resilient]`, a method calling a dependency run under a named policy — a timeout per attempt, retries when idempotent, which answers count and which are sent again, a fallback, a circuit breaker read and switched by hand, a bulkhead, an outbound token-bucket rate limit, each attempt of an idempotent call or one with a fallback in a savepoint of its unit's transaction — its events and reads in code, and `ResilienceMiddleware` beside `reqwest` | [Resilience](/resilience/) |
 
 ## Developer tools
 

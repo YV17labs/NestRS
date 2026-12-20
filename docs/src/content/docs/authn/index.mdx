@@ -96,12 +96,13 @@ Visitor-rule policy belongs in the authorization layer, not in `AuthnGuard`:
 async fn health(&self) -> &'static str { "ok" }
 ```
 
-A controller that binds no guard is reported at boot: with no global guard pool
-active, every route neither guarded nor `#[public]` is named in a `warn` on
-`nest_rs::layers`, and a guard whose module is unreachable fails the boot
-outright. A [negative-path test](/testing/#refusing-a-missing-or-forged-bearer)
-asserting `401` pins the posture, so the decision is covered at boot, in a test
-and in review.
+A controller that binds no guard refuses the boot: with no global guard pool,
+every route neither guarded nor `#[public]` is named in
+[one refusal](/fundamentals/request-lifecycle/#what-fails-if-you-get-it-wrong),
+and a guard whose module is unreachable fails the boot too. A
+[negative-path test](/testing/#refusing-a-missing-or-forged-bearer) asserting
+`401` pins the posture, so the decision is covered at boot, in a test and in
+review.
 
 ## Run it
 

@@ -42,8 +42,9 @@ algorithms are nestrs's own `Algorithm`, spelled as RFC 7518 spells `alg` —
 cargo add nest-rs --features authn
 ```
 
-The [OAuth 2.0 client](/oauth-client/) and the Argon2id password helpers below
-ship beside the JWT strategy; any other credential is a `Strategy` you write
+The Argon2id password helpers below ship with the JWT strategy. The
+[OAuth 2.0 client](/oauth-client/) is a feature of its own, `oauth-client`, and
+any other credential is a `Strategy` you write
 ([Writing a strategy](/authn/writing-a-strategy/)).
 
 ## Wire it in

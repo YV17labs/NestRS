@@ -109,9 +109,8 @@ naming the paths its probes answer on: point the manifest at those.
 
 ## Run it
 
-```bash
-nestrs run dev api
-```
+An app importing `HealthModule` and opening no resource answers each probe on
+the default port:
 
 ```console
 $ curl -s http://localhost:3000/health/live
@@ -123,7 +122,9 @@ $ curl -s http://localhost:3000/health/startup
 ```
 
 With no indicator and no resource every probe reports `up` with empty buckets:
-there is nothing yet to be unhealthy.
+there is nothing yet to be unhealthy. The demo's `api`, on port `3002`, opens
+four resources, each a key its readiness reads
+([checks the framework ships](#checks-the-framework-ships)).
 
 ## The three probes
 

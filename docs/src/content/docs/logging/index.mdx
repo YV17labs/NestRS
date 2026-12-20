@@ -34,11 +34,7 @@ profile, and exports it as written once [OpenTelemetry](/opentelemetry/) is on.
 nestrs run dev api
 ```
 
-```text frame="terminal"
-DEBUG features::posts: creating post title="hello" trace_id=01a01569ae687353bc034a9ee8bd8774 span_id=a3f7cc8bac648278 actor_id=01a0112ce24e75509be691162cbbab1f
-```
-
-Beside your lines, each unit of work files one line of its own:
+Beside the lines your code writes, each unit of work files one line of its own:
 
 ```text frame="terminal"
 INFO nest_rs::operation: http.request verb=GET path="/users" status=401 bytes=127 duration_ms=0.103 trace_id=01a015a9433c7c2393647b0a40e5b658 span_id=6c6f2ed837da7b3b
@@ -112,7 +108,13 @@ caller may do is decided in a [guard](/guards/), never by branching on it.
 ### Joining lines by their ids
 
 Two lines belong to the same work when their ids match, in both formats. A
-line written as JSON:
+line written as text:
+
+```text frame="terminal"
+DEBUG features::posts: creating post title="hello" trace_id=01a01569ae687353bc034a9ee8bd8774 span_id=a3f7cc8bac648278 actor_id=01a0112ce24e75509be691162cbbab1f
+```
+
+Another, written as JSON:
 
 ```json
 {"timestamp":"2026-08-18T15:07:22.601081Z","level":"DEBUG","fields":{"message":"creating post","title":"hello"},"target":"features::posts","trace_id":"01a01569ae697a718f7e41c79e0eefe6","span_id":"39d4f26e5d048754","trace_flags":"01","actor_id":"01a0112ce24e75509be691162cbbab1f"}

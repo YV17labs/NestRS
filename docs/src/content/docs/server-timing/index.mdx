@@ -99,13 +99,7 @@ $ curl -i http://localhost:3002/posts -H "Authorization: Bearer $TOKEN" | grep -
 server-timing: total;dur=12.34
 ```
 
-A route recording nothing carries the total alone. The route above carries
-its two steps before it:
-
-```console
-$ curl -i http://localhost:3002/posts -H "Authorization: Bearer $TOKEN" | grep -i server-timing
-server-timing: db;dur=7.82, covers;dur=0.41;desc="object-store lookup", total;dur=8.96
-```
+The demo's `GET /posts` records nothing, so it carries the total alone.
 
 ## Recording timings
 
@@ -128,6 +122,13 @@ order they were recorded.
 
 ```rust title="crates/features/src/posts/http/controller.rs"
 timings.record_with_desc("covers", "object-store lookup", started.elapsed());
+```
+
+The list at the top of this page then answers both steps before the total:
+
+```console
+$ curl -i http://localhost:3002/posts -H "Authorization: Bearer $TOKEN" | grep -i server-timing
+server-timing: db;dur=7.82, covers;dur=0.41;desc="object-store lookup", total;dur=8.96
 ```
 
 DevTools shows `desc` as a tooltip. Any string is accepted: the formatter

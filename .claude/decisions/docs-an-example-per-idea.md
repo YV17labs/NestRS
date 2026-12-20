@@ -189,11 +189,14 @@ feature names: the overview, four recipes and the threat model.
 - **A heading another section links by fragment is kept verbatim** on the page
   its redirect lands on, so a link rewritten to the new page keeps its
   fragment.
-- **Three links open another page than their redirect's** (STYLE § F): the
-  landing's Authentication card opens `/security/`, whose list opens every
-  capability its words name, and /extending/'s `Strategy` and
-  `SocialProvider` rows open the `Writing a ...` pages, where the redirects
-  land on `/authn/` and `/social/`.
+- **Of the links pages outside the section held on main, five open another
+  page than their redirect's** (STYLE § F): the landing's Authentication card
+  opens `/security/`, whose list opens every capability its words name;
+  /extending/'s `Strategy` and `SocialProvider` rows open the `Writing a ...`
+  pages, where the redirects land on `/authn/` and `/social/`; and
+  /packages/'s `nest-rs-oauth-server` and `nest-rs-oauth-resource` rows open
+  `/oauth-server/` and `/oauth-resource/`, the pages of the crates they name,
+  where the redirect lands on `/security/split-deployment/`.
 
 **Refused:**
 

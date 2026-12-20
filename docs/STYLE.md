@@ -255,8 +255,10 @@ wrong, each filed by a reader following a page verbatim — check them on sight:
 - **A table claiming to be complete.** A `## Configuration` table lists every variable of its
   namespace, and names the profile when a field is a `Surface`.
 - **A figure.** A count the landing or `/why/` states is one the repo still holds.
-- **A landing card.** A card says in words what the page it opens holds, and the build reads no
-  words: a change moving text to another route rereads the card opening the page it left.
+- **A landing card.** A card bearing the title of the page it opens names only what that route
+  holds, the page and those under it; one bearing no page's title (`Queue & Schedule`) names
+  several pages and opens the first. The build reads no words: a change moving text to another
+  route rereads each card naming it.
 - **A variable named for one deployment.** `NESTRS_ENV_PREFIX` renames every variable, so prose
   and a code comment write `<PREFIX>_SEAORM__URL`, inside backticks (bare, MDX reads a tag); a
   shell or `.env` block a reader copies, and output a binary prints, keep the default `NESTRS_`;

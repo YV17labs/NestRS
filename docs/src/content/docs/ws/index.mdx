@@ -6,6 +6,8 @@ sidebar:
   order: 1
 ---
 
+import { Aside } from '@astrojs/starlight/components';
+
 A gateway is a `#[gateway]` struct whose `#[messages]` block binds a method per
 event. An app importing its module serves it on the HTTP port:
 
@@ -808,10 +810,22 @@ shed with one `warn`, so the loop never waits on a slow client. `to` does not
 require the sender to be in the room, which is why authorization belongs in a
 guard.
 
+`to` and `broadcast` refuse a wire row judged for the caller pushing it, since
+no recipient's ability judged it. The push is that `Err`, no socket reads the
+frame, and one `error` line on `nest_rs::authz` names the event.
+
 `client.registry()` is the gateway's registry, type-erased as
 [`Registry`](https://docs.rs/nest-rs-ws/latest/nest_rs_ws/trait.Registry.html):
 its `broadcast_value`, `emit_to_value` and `emit_value` push a
 `serde_json::Value` already built, and `join` and `leave` take a connection id.
+
+<Aside type="caution">
+That refusal reads a wire row as it serializes, and nothing else. A row passed
+through `serde_json::to_value` inside the message, or a column copied into a
+DTO, is a value like any other. Every push on this page, typed or `_value`,
+sends it to each recipient as built, the caller's columns included
+([What stays the body's own line](/authz/#what-stays-the-bodys-own-line)).
+</Aside>
 
 ### Pushing from a service
 
@@ -868,9 +882,13 @@ pub struct ChatModule;
 `WsModule` provides the registry and attaches no transport. The registry holds
 the sockets of this process: a scheduled task, a queue processor or a route
 injects it the same way, and reaches the sockets of the process it runs in.
-A push carries no caller's row, so push what every recipient may read, a notice
-or an id the client then fetches through a gated message
+
+`broadcast`, `emit_to` and `emit` refuse a caller's wire row as `client.to`
+does, so push what every recipient may read, a notice or an id the client then
+fetches through a gated message
 ([A row answers the caller who judged it](/authz/#a-row-answers-the-caller-who-judged-it)).
+A value built by hand from that row is sent as built
+([the caution above](#pushing-from-a-handler)).
 
 ### Isolating a gateway's connections
 
@@ -1070,7 +1088,8 @@ Each message is a unit of its own, filed on the targets an operator filters:
 | `nest_rs::ws` | a shed frame, a timeout, a silent peer, a close past the cap, `websocket message unavailable` behind a `503` | `warn` |
 | `nest_rs::ws` | `websocket message failed`, an opaque failure's chain | `error` |
 | the guard's target, `nest_rs::layers` when it declares none | `guard denied the message` | `warn`, `error` for a `500` |
-| `nest_rs::authz` | a gate's denial, a row refused to its caller | `warn` |
+| `nest_rs::authz` | a gate's denial, a row withheld from its caller | `warn` |
+| `nest_rs::authz` | a row judged for someone else, or pushed to other connections | `error` |
 
 ### Following one socket
 
@@ -1264,7 +1283,9 @@ they overlay. This page is the namespace's home on the
 - **One gateway per path and version.**
 - **A connection hook runs no layer.** It takes no guard, interceptor, filter,
   pipe, `#[meta]` or posture.
-- **A push carries no caller's row.** The framework builds no row per recipient.
+- **A push builds no row per recipient.** It refuses a wire row judged for its
+  caller and sends any other value as built, one a body made from that row
+  included ([Pushing from a handler](#pushing-from-a-handler)).
 - **Header versioning never selects a gateway.** A versioned gateway stays at
   `/v1/ws` under every strategy.
 

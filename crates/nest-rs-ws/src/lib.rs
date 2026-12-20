@@ -74,9 +74,10 @@
 //!
 //! Each wire row a reply carries was judged for the connection's caller where it
 //! was built: a column its grant withholds reads `null`, and a row it may not read
-//! refuses the message with a `FORBIDDEN` frame. A push to other connections
-//! (`broadcast`, `emit_to`, `WsServer::emit`) carries no row judged for the caller
-//! pushing it: no recipient's ability judged it, so it refuses.
+//! refuses the message with a `FORBIDDEN` frame. A typed push to other connections
+//! (`broadcast`, `emit_to`, `to`, `WsServer::emit`) refuses a row judged for the
+//! caller pushing it, since no recipient's ability judged it; a value a body built
+//! from that row is sent as built ([`Registry`]).
 //!
 //! # Return-type contract
 //!

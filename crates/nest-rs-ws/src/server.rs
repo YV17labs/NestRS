@@ -129,6 +129,11 @@ impl<N: 'static> WsServer<N> {
 /// Object-safe face of a [`WsServer`] — the push/room surface a [`WsClient`]
 /// needs without naming the namespace. Payloads cross it pre-encoded as
 /// [`serde_json::Value`] so the trait stays object-safe.
+///
+/// A `*_value` push sends its value as built. The refusal of a wire row judged
+/// for the caller pushing it is the typed pushes' ([`WsServer::broadcast`],
+/// [`WsClient::to`]), which read the row as they serialize it: a value a body
+/// built from such a row reaches every recipient with the caller's columns.
 pub trait Registry: Send + Sync + 'static {
     /// Add a connection to a room (idempotent; no-op if the id is gone).
     fn join(&self, id: ConnId, room: &str);

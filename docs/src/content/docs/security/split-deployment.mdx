@@ -248,7 +248,7 @@ issuer writes the revocation row, the resource server reads it via
 the same `Repo`. No HTTP between the two.
 
 <Aside type="note">
-Sharing a database between deployables is itself a coupling. The
+Sharing a database between deployables is itself a coupling, and the
 right size of the split — one issuer + one API, or one issuer + many
 APIs — depends on whether the data layer is a bottleneck. The
 framework's only opinion is: **share code through crates, never

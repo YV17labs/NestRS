@@ -540,7 +540,7 @@ outside the caller's scope, as any other: `RepoError::NotFound`, a `404`.
 
 <Aside type="caution">
 A write's reply still shows that write's own grant: `.fields([Title])` on `Update`
-answers `{ "title": … }`. List `Id` to read the key back. `Read`'s list does not
+answers `{ "title": … }`, so list `Id` to read the key back. `Read`'s list does not
 narrow it, so a write with no list of its own answers every exposed column. On GraphQL
 a selection naming a column the grant withholds is refused, so the field's savepoint
 rolls the write back.
@@ -1493,7 +1493,7 @@ you may mint, never a pattern the framework expands.
 
 <Aside type="caution" title="It narrows, it never widens">
 A scope cannot grant what the role denies. `requires_scope` adds a
-condition to an existing grant; it never creates one. If a member may not
+condition to an existing grant and never creates one: if a member may not
 manage users, no scope makes them able to. A denial takes no scope at
 all — `cannot(..).requires_scope(..)` does not compile — so a token
 asking for fewer scopes never escapes one.

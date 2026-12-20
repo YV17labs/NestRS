@@ -14,7 +14,7 @@
   `COMMIT` and `ROLLBACK`, an atomic block's `RELEASE` and `ROLLBACK TO`, the
   executor's `execute_unprepared` and the outbox relay's statements, through
   `Statements::sent` (`crates/nest-rs-seaorm/src/statements.rs`). The limit is
-  on `opentelemetry/traces.mdx`, *Statements and commands*.
+  on `opentelemetry/index.mdx`, *Statements and commands*.
 - **Canary** — `nest-rs-seaorm`'s e2e
   `statements::upstream_sea_orm_still_leaves_transaction_control_and_unprepared_text_untimed`.
 - **Upstream** — not filed.
@@ -43,7 +43,7 @@
   `db.response.status_code`.
 - **Our side** — the statements the driver times record the SQLSTATE
   (`Refusal::of`, `statements.rs`); the others record `_OTHER`, said on
-  `opentelemetry/traces.mdx`.
+  `opentelemetry/index.mdx`, *Statements and commands*.
 - **Canary** — none: the field's absence is a compile-time fact, read when the
   version moves.
 - **Upstream** — not filed.
@@ -67,7 +67,7 @@
   slowest ones, never reaches the durations or the trace.
 - **Our side** — the statements the driver times record a dropped one with no
   failure (`PendingClientOperation`); the limit is on
-  `opentelemetry/traces.mdx`.
+  `opentelemetry/index.mdx`, *Statements and commands*.
 - **Canary** — none.
 - **Upstream** — not filed.
 - **When fixed** — `Statements::record` maps the cancellation to no failure.
@@ -90,7 +90,8 @@
 - **Effect** — a stream an app reads itself records as succeeded, and its client
   span starts where the polling time, not the wall time, puts it. `Repo` never
   streams.
-- **Our side** — the documented limit, on `opentelemetry/traces.mdx`.
+- **Our side** — the documented limit, on `opentelemetry/index.mdx`,
+  *Statements and commands*.
 - **Canary** — none.
 - **Upstream** — not filed.
 - **When fixed** — nothing: `Statements::record` already reads `failed` and
@@ -112,8 +113,8 @@
 - **Effect** — a unit's `BEGIN` duration counts the pool's wait, and
   `db.client.connection.wait_time` is not exported (see also `sqlx.md`).
 - **Our side** — the driver's `BEGIN` is timed as the caller observes it, the
-  wait included, said on `opentelemetry/traces.mdx`; an acquire timeout records
-  `timeout`.
+  wait included, said on `opentelemetry/index.mdx`, *Statements and commands*;
+  an acquire timeout records `timeout`.
 - **Canary** — none.
 - **Upstream** — not filed.
 - **When fixed** — time the acquire as `db.client.connection.wait_time` and the

@@ -9,7 +9,7 @@
   (`src/connection.rs:1443-1467`). `ClusterClientBuilder` offers no setting for
   it. 2.0.0-rc.3 builds a node's settings the same way.
 - **Effect** — an ACL user confined to the commands a binding sends, as the
-  queue, rate-limiting and schedule pages write each binding's ACL, is refused
+  queue, rate-limiter and schedule pages write each binding's ACL, is refused
   `CLIENT SETINFO` on every connection to every node: the connection opens, and
   each refusal lands in the server's `ACL LOG`, where an operator audits
   denials.

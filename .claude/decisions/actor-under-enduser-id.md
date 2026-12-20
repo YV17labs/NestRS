@@ -20,7 +20,8 @@ a mapping written in each backend. `@nestjs/observe` exports `enduser.id`.
 - **It is personal data, and says so.** The conventions flag `enduser.id`, and
   nestrs refused `client.address` on that ground; the actor already left on
   every span under its old name, so the choice was the name, and
-  `opentelemetry/traces.mdx` now says what leaves and where.
+  `opentelemetry/index.mdx` (*The request span*) now says what leaves and
+  where.
 
 Seen red before the change: an authenticated request's exported span named its
 actor under `actor_id`, not `enduser.id`. Nothing in the framework read the

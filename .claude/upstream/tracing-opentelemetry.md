@@ -45,7 +45,7 @@
   The span itself records no error and no description; the export says `Error`.
 - **Our side** — none: a documented limit, in
   `.claude/decisions/client-error-is-its-line.md` (2026-11-14, *The limits*) and
-  `docs/src/content/docs/opentelemetry/traces.mdx` (*A failed span says why*).
+  `docs/src/content/docs/opentelemetry/index.mdx` (*A failed span says why*).
   Keeping the framework's `error` lines off the trace layer would drop every
   span event it writes, which is no fix of this.
 - **Canary** — `nest-rs-opentelemetry`'s unit test

@@ -250,6 +250,47 @@ fn a_span_whose_event_limit_dropped_its_error_line_still_exports_error() {
     assert_eq!(span.dropped_events_count, 1);
 }
 
+/// The description a line with no message and an `error` field gives its span
+/// is written as the line is filed too, so it stands where the limit dropped
+/// the line.
+#[test]
+fn a_span_whose_event_limit_dropped_its_error_field_line_is_still_described_by_it() {
+    let span = probe_unit_filing(&[("OTEL_SPAN_EVENT_COUNT_LIMIT", "0")], || {
+        tracing::warn!(target: "probe", error = %REFUSED_BECAUSE);
+    });
+
+    let status = span.status.as_ref().expect("a status");
+    assert_eq!(status.code(), StatusCode::Error, "{span:?}");
+    assert_eq!(status.message, REFUSED_BECAUSE);
+    assert!(span.events.is_empty(), "{:?}", span.events);
+    assert_eq!(span.dropped_events_count, 1);
+}
+
+/// So are the `exception.*` attributes a field holding an error value writes
+/// on its span.
+#[test]
+fn a_span_whose_event_limit_dropped_its_error_value_line_still_holds_its_exception_attributes() {
+    let failed = std::io::Error::other(REFUSED_BECAUSE);
+    let span = probe_unit_filing(&[("OTEL_SPAN_EVENT_COUNT_LIMIT", "0")], || {
+        tracing::warn!(
+            target: "probe",
+            error = &failed as &(dyn std::error::Error + 'static),
+            "probe write failed",
+        );
+    });
+
+    assert_eq!(
+        string_under(&span.attributes, "exception.message"),
+        Some(REFUSED_BECAUSE)
+    );
+    assert!(
+        holds_key(&span.attributes, "exception.stacktrace"),
+        "{span:?}"
+    );
+    assert!(span.events.is_empty(), "{:?}", span.events);
+    assert_eq!(span.dropped_events_count, 1);
+}
+
 /// `init` keeps tracing-opentelemetry's mapping of a line with no message and
 /// an `error` field: its span is `Error`, described by the value, and the line
 /// leaves as an `exception` event, the value under `exception.message` alone.

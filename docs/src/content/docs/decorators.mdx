@@ -38,15 +38,15 @@ own reads its keys and words its refusals as these do, on the kit
 
 | Decorator | Goes on | Summary | Read more |
 |---|---|---|---|
-| `#[controller]` | struct | Mounts the struct as a controller with a base path and optional `version` | [Controllers](/http/controllers/) |
-| `#[routes]` | impl block | Wires methods to HTTP routes and emits the route table | [Controllers](/http/controllers/) |
-| `#[get]` `#[post]` `#[put]` `#[patch]` `#[delete]` | method | Binds the method to an HTTP verb at the given path | [Controllers](/http/controllers/) |
-| `#[sse]` | method | Binds a `GET` that answers a `text/event-stream`, with the keep-alive and the connection ceiling | [Streaming](/http/streaming/) |
-| `#[http_code]` | method | Overrides the default response status code | [Responses](/http/responses/) |
-| `#[response_header]` | method | Sets a response header, `set-cookie` appended (repeatable) | [Responses](/http/responses/) |
-| `#[redirect]` | method | Issues a redirect and discards the handler payload | [Responses](/http/responses/) |
+| `#[controller]` | struct | Mounts the struct as a controller with a base path and optional `version` | [Declaring a route](/http/#declaring-a-route) |
+| `#[routes]` | impl block | Wires methods to HTTP routes and emits the route table | [Declaring a route](/http/#declaring-a-route) |
+| `#[get]` `#[post]` `#[put]` `#[patch]` `#[delete]` | method | Binds the method to an HTTP verb at the given path | [Declaring a route](/http/#declaring-a-route) |
+| `#[sse]` | method | Binds a `GET` that answers a `text/event-stream`, with the keep-alive and the connection ceiling | [Sending server-sent events](/http/#sending-server-sent-events) |
+| `#[http_code]` | method | Overrides the default response status code | [Fixing the status on the route](/http/#fixing-the-status-on-the-route) |
+| `#[response_header]` | method | Sets a response header, `set-cookie` appended (repeatable) | [Setting a response header](/http/#setting-a-response-header) |
+| `#[redirect]` | method | Issues a redirect and discards the handler payload | [Redirecting](/http/#redirecting) |
 | `#[no_pipes]` | method | Runs no global pipe over the route's body, the app's pool included | [Opting a route out](/pipes/#opting-a-route-out) |
-| `#[version]` | method | Narrows a route to one of the controller's declared versions | [Versioning](/http/versioning/) |
+| `#[version]` | method | Narrows a route to one of the controller's declared versions | [Versioning](/http/#versioning) |
 
 ## Layers and posture
 
@@ -104,8 +104,8 @@ whose catch-all replaced it.
 
 | Decorator | Goes on | Summary | Read more |
 |---|---|---|---|
-| `#[input]` | struct | Shorthand for a DTO an edge decodes: `Serialize` + `Deserialize` + `Validate` + `JsonSchema` + `deny_unknown_fields` | [Extractors](/http/extractors/) |
-| `#[output]` | struct, enum | Shorthand for a DTO an edge only sends: `Serialize` + `JsonSchema` | [Controllers](/http/controllers/) |
+| `#[input]` | struct | Shorthand for a DTO an edge decodes: `Serialize` + `Deserialize` + `Validate` + `JsonSchema` + `deny_unknown_fields` | [Accepting a JSON body](/http/#accepting-a-json-body) |
+| `#[output]` | struct, enum | Shorthand for a DTO an edge only sends: `Serialize` + `JsonSchema` | [Returning JSON](/http/#returning-json) |
 | `#[wire_enum]` | enum | Carries the wire derives for an enum both decoded and sent, a column's or a claims role, and under `graphql` its `Enum` | [Enum columns](/seaorm/#enum-columns) |
 
 One decorator per shape, one definition — an HTTP body, a GraphQL input, a queue

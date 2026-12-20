@@ -328,6 +328,7 @@ export default defineConfig({
           items: [
             { autogenerate: { directory: 'http' } },
             { autogenerate: { directory: 'openapi' } },
+            { autogenerate: { directory: 'static-files' } },
           ],
         },
         { label: 'GraphQL', items: [{ autogenerate: { directory: 'graphql' } }] },

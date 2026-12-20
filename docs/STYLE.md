@@ -60,8 +60,8 @@ names; the page's own headings are free, within two shapes:
 Every page states a `description` of at most 160 characters: the one question the page answers.
 
 The normative closing block is **`## Going further`**. Utility and terminal pages close without
-one: `404`, `glossary`, `decorators`, the env-var reference, and the landing, whose every door is
-already a card.
+one: `404`, `glossary`, `decorators`, the env-var reference, and the landing, whose doors stand
+in its hero and its bands (§ F).
 
 **It is 2–4 doors wide**: a closing block is where a reader leaves the page, not a second copy of
 what the page contained. A section index's list of its own pages is `## In this section`
@@ -255,6 +255,15 @@ wrong, each filed by a reader following a page verbatim — check them on sight:
 - **A table claiming to be complete.** A `## Configuration` table lists every variable of its
   namespace, and names the profile when a field is a `Surface`.
 - **A figure.** A count the landing or `/why/` states is one the repo still holds.
+- **A door of the landing.** A door is a link to a page of this site in the landing's hero or
+  bands, written in `index.mdx`, body or frontmatter, or in a component drawing either
+  (`Hero.astro`, `Capabilities.astro`). Its words are its own text and, where it ends a
+  paragraph, that paragraph, and its `href` is read first. Ending on a heading, the words name
+  only what stands under that heading (`TLS everywhere`, `The architecture`). Ending on none,
+  they name only what that route holds, the page and those under it (`HTTP`, `Packages`), but
+  a card (an `rs-cap` link) whose name is no page's title names several pages and opens the
+  first (`Queue & Schedule`). The build reads no words: a change moving text to another route or
+  heading rereads each door naming it.
 - **A variable named for one deployment.** `NESTRS_ENV_PREFIX` renames every variable, so prose
   and a code comment write `<PREFIX>_SEAORM__URL`, inside backticks (bare, MDX reads a tag); a
   shell or `.env` block a reader copies, and output a binary prints, keep the default `NESTRS_`;
@@ -305,7 +314,7 @@ The twelve groups, and what each gathers:
 | Start here | the orientation: the landing, what's new, why, benchmarks, coming from NestJS, getting started, the Publish demo, semver, the upgrade guides |
 | Tutorial | the path that builds a `posts` feature end to end |
 | Fundamentals | the kernel's concepts, guards and pipes, architecture and naming, configuration, testing |
-| HTTP | the HTTP edge and its OpenAPI document |
+| HTTP | the HTTP edge, its OpenAPI document and typed clients, static files |
 | GraphQL | the GraphQL edge |
 | WebSockets | the WebSocket edge |
 | MCP | the MCP edge |
@@ -328,10 +337,10 @@ of the breadcrumb, in a search result. Two rules follow, and both are absolute.
   index keeps its own name, because there it carries information the header does not:
   `Data › Database`, `Background work › Queue`, `Operations › OpenTelemetry`.
 - **No two items share a label.** A short label is legible only under its header, and the
-  pagination prints it without one. `Configuration` under HTTP, GraphQL and MCP — with a
-  top-level `Configuration` group in the same menu — is three pages and a section wearing one
-  word. The page's own qualified `title` is the fix: `HTTP configuration`, `GraphQL errors`,
-  `WebSocket guards`. A short `sidebar.label` is for a name nothing else in the menu claims.
+  pagination prints it without one. `Configuration` under MCP — with the `Configuration` page
+  of Fundamentals in the same menu — is two pages wearing one word. The page's own qualified
+  `title` is the fix: `MCP configuration`, `MCP errors`, `WebSocket guards`. A short
+  `sidebar.label` is for a name nothing else in the menu claims.
 
 **A page has one navigation name, and the breadcrumb uses it too.** The trail is read out of the
 hydrated sidebar, so its last segment is the page's menu label rather than its `title`. Those
@@ -352,8 +361,8 @@ the bare URL (`/getting-started/`), an older major under its name (`/7.x/getting
 - A page states no version of its own, but in its title where the page is about a release
   (`whats-new`, `upgrading`).
 - No "since" or "new in" note in prose: the line a reader picked already says it.
-- A link is root-absolute and names no line (`/http/controllers/`, never
-  `/main/http/controllers/`), and no page links another line: the banner, the select and the
+- A link is root-absolute and names no line (`/queue/`, never
+  `/main/queue/`), and no page links another line: the banner, the select and the
   canonical link are the site's.
 
 The mechanics are in `.claude/rules/docs.md`, *A page's version is its branch*.

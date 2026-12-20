@@ -601,9 +601,9 @@ async fn receive(&self, body: RawBody) -> Result<()> {
 ```
 
 Nothing read the body before the guards, so a refusal has taken none of it. One
-that reads it is held to [the body cap](/http/limits/#request-body-size-limit):
+that reads it is held to [the body cap](/http/#capping-the-request-body):
 past it the route answers `413`, and `408` or [the request budget's
-`503`](/http/limits/#request-timeout) when the body stops arriving, whatever the
+`503`](/http/#bounding-a-request) when the body stops arriving, whatever the
 guard made of the failed read.
 
 ## On every edge
@@ -794,8 +794,8 @@ the fields of its `mounted` line, with the `reason` of `with_reason` and, as
 - **`priority` orders within one scope.** It never moves a guard ahead of a
   broader scope's, and most guards leave it at `0`.
 - **The pool covers guard stages alone.** An API key there does not cover
-  [the static files](/http/static-files/#limits),
-  [the OpenAPI document and UI](/openapi/configuration/#fields), a
+  [the static files](/static-files/#limits),
+  [the OpenAPI document and UI](/openapi/#configuration), a
   [self-mount declared `Posture::Public`](/extending/transport/#serving-http-from-a-package),
   [a public `/mcp`](/mcp/#the-smallest-possible-tool), nor
   [the router's own](/fundamentals/request-lifecycle/#what-each-edge-runs) `404`

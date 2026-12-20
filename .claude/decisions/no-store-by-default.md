@@ -2,7 +2,7 @@
 
 2026-12-09. `HttpSecurityHeaders::cache_control` defaults to `no-store`, written
 like every default header on an answer stating none (`HttpSecurityHeaders`'
-rustdoc, `/http/cors/`). `<PREFIX>_HTTP__SECURITY_HEADERS_CACHE_CONTROL` sets
+rustdoc, `/http/#setting-the-security-headers`). `<PREFIX>_HTTP__SECURITY_HEADERS_CACHE_CONTROL` sets
 another value or `off`.
 
 **Why.** Security, by the standards. OWASP's REST Security Cheat Sheet asks

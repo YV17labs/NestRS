@@ -97,7 +97,7 @@ impl ToProblem for PostError {
 
 `ToProblem` names no edge, so a worker built without `http` links no HTTP stack. The
 `Problem` is written once and answered by HTTP, GraphQL, WebSockets and MCP, each in
-its own form ([HTTP errors](/http/errors/), [GraphQL errors](/graphql/#answering-errors)).
+its own form ([HTTP errors](/http/#errors), [GraphQL errors](/graphql/#answering-errors)).
 A handler returning the error is read by its type.
 
 A body answering the edge's own error converts it: with `?` on HTTP, with
@@ -269,7 +269,7 @@ async fn every_modelled_failure_returns_rfc9457_problem_json() {
 
 ## Going further
 
-- [HTTP errors](/http/errors/#map-a-feature-error-with-toproblem) — mapping a feature's
+- [HTTP errors](/http/#mapping-a-feature-error) — mapping a feature's
   error, step by step.
 - [Interceptors](/fundamentals/interceptors/) — wrapping a unit rather than answering its
   failure.

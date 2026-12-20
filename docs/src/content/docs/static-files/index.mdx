@@ -1,0 +1,262 @@
+---
+title: Static files
+description: Serve a built single-page app and public files from the API's own binary, from a directory or embedded, safely by default.
+sidebar:
+  order: 1
+---
+
+import { Aside } from '@astrojs/starlight/components';
+
+A front end's `dist/` and the public files ship with the API: one binary, one
+port, no second server. `StaticFilesModule` serves them as the HTTP router's
+fallback, so every route answers first:
+
+```rust title="apps/api/src/module.rs"
+use nest_rs::core::module;
+use nest_rs::static_files::{StaticFilesConfig, StaticFilesModule};
+
+#[module(imports = [StaticFilesModule::for_root(StaticFilesConfig {
+    root: Some("web/dist".into()),
+    spa_fallback: true,
+    ..Default::default()
+})])]
+pub struct ApiModule;
+```
+
+What it serves is held to the rules a public folder needs, none of them a switch:
+no hidden name, no way out of the root, no listing. Conditional requests are read
+with [headers](https://docs.rs/headers), hyper's typed headers, and a folder
+compiled into the binary is [rust-embed](https://docs.rs/rust-embed)'s.
+
+## Install
+
+```bash
+cargo add nest-rs --features static-files
+```
+
+## Wire it in
+
+### Serving a directory
+
+`root` names a directory read at runtime, relative to the working directory and
+resolved at boot. Left out of the pin, or with
+[`StaticFilesModule`](https://docs.rs/nest-rs-static-files/latest/nest_rs_static_files/struct.StaticFilesModule.html)
+imported bare, the deployment sets it:
+
+```bash
+NESTRS_STATIC_FILES__ROOT=web/dist nestrs run dev api
+```
+
+A file changed under it is served as it now is. A root unset, missing or no
+directory fails the boot.
+
+### Embedding the files in the binary
+
+`#[derive(Embed)]` compiles a folder in, relative to the crate's manifest, and its
+`crate_path` routes the derive through `nest-rs`, so the manifest gains no line:
+
+```rust title="apps/api/src/assets.rs"
+use nest_rs::static_files::Embed;
+
+#[derive(Embed)]
+#[folder = "../../web/dist"]
+#[crate_path = "nest_rs::static_files::rust_embed"]
+pub struct WebAssets;
+```
+
+[`Embedded`](https://docs.rs/nest-rs-static-files/latest/nest_rs_static_files/struct.Embedded.html)
+hands the folder to the module:
+
+```rust title="apps/api/src/module.rs"
+use nest_rs::core::module;
+use nest_rs::static_files::{Embedded, StaticFilesModule};
+
+use crate::assets::WebAssets;
+
+#[module(imports = [StaticFilesModule::for_root(Embedded::of::<WebAssets>())])]
+pub struct ApiModule;
+```
+
+The embedded folder is code: no variable names it, and a `ROOT` set beside it fails
+the boot. A debug build embeds it too, so what `nestrs run test` serves is what the
+release serves; serve the directory while the front end is rebuilt often.
+
+## Serving a front end
+
+### Choosing where the files answer
+
+The files answer under `PATH`, `/` by default, and only what nothing else claims:
+
+```bash title=".env" frame="terminal"
+NESTRS_STATIC_FILES__PATH=/app
+```
+
+A route wins on its own path, and a controller's prefix, a self-mount's path
+(`/graphql`, OpenAPI's `/api`) and the [global
+prefix](/http/#mounting-under-a-prefix) are their owners': a typo under one is that
+owner's `404`, never a file. The files sit outside the global prefix, so `/api`
+keeps the API at `/api/…` and the app at `/`. A `PATH` under another owner's fails
+the boot, since nothing would answer there.
+
+<Aside type="caution">
+A route serving `GET` at the files' own path keeps the index from it — the
+starter's `GET /` beside an app mounted at `/` answers "Hello World". The boot
+says so at `warn`; drop the route, or mount the files elsewhere.
+</Aside>
+
+### Answering the navigation of a single-page app
+
+`SPA_FALLBACK` answers a client-side route no file matches with the root's
+`index.html`:
+
+```bash title=".env" frame="terminal"
+NESTRS_STATIC_FILES__SPA_FALLBACK=true
+```
+
+| The request | The answer |
+|---|---|
+| a navigation, `GET` or `HEAD` whose `Accept` lists `text/html` or whose `Sec-Fetch-Mode` is `navigate` | `index.html`, the app's router taking over |
+| any other miss | the framework's `404` [problem document](/http/#errors), so an API client never parses HTML |
+| a miss whose last segment names a file, `/assets/missing.js` | `404`, for everyone |
+
+The fallback answers with `Vary: Accept, Sec-Fetch-Mode`, so a cache keeps the two
+apart.
+
+### Caching files and answering ranges
+
+Every file carries a strong `ETag`, and `MAX_AGE_SECS` lets a browser keep the
+fingerprinted ones; a config beside an embedded folder follows it as a tuple:
+
+```rust title="apps/api/src/module.rs"
+use std::time::Duration;
+
+use nest_rs::core::module;
+use nest_rs::static_files::{Embedded, StaticFilesConfig, StaticFilesModule};
+
+use crate::assets::WebAssets;
+
+#[module(imports = [StaticFilesModule::for_root((
+    Embedded::of::<WebAssets>(),
+    StaticFilesConfig {
+        spa_fallback: true,
+        max_age: Some(Duration::from_secs(365 * 24 * 60 * 60)),
+        ..Default::default()
+    },
+))])]
+pub struct ApiModule;
+```
+
+The tag is a file's length and modification time on disk, the digest of its bytes
+when embedded, beside `Last-Modified` when known. `If-None-Match` and
+`If-Modified-Since` answer `304`, `If-Match` and `If-Unmodified-Since` `412`, a
+single `Range` `206` or `416`, and `If-Range` sends a changed file whole. An HTML
+document is always `Cache-Control: no-cache`, and every other file too until
+`max_age` is set, which is right only when names change with content.
+
+## What is never served
+
+| Request | Answer |
+|---|---|
+| any method but `GET` and `HEAD` | `405` with `Allow: GET, HEAD` on a file, `404` on a path holding nothing |
+| a hidden segment, `/.env`, `/.git/config` | `404`, but for a leading `/.well-known/` (RFC 8615), so `security.txt` (RFC 9116) is served |
+| `..`, an encoded `/` or `\`, a control character | `404`, the path percent-decoded once and strictly |
+| a `%` that is no escape, bytes that are not UTF-8 | `400` |
+| a link leading out of the root or onto a hidden name | `404`, each file resolved through its links |
+| a directory | its `index.html`, or `404`; never a listing |
+| a path resolving to neither a regular file nor a directory: a FIFO, a socket, a device | never its bytes; a FIFO is `404` like a name that is not there, opened without waiting for a writer |
+| an unlisted extension | `application/octet-stream`, which the edge's `nosniff` makes the browser believe |
+
+A refused climb out of the root and a link leaving it are logged at `warn` on
+`nest_rs::static_files` with a `reason` field and never the path, which the
+request's span already carries; a hidden name asked for is a scanner's noise, at
+`debug`. Every request the files answer is named for the mount's catch-all,
+`GET /{*path}` at the root, on its span and its access line.
+
+## Testing
+
+### Serving a directory in a test
+
+A test boots a module pinning a fixture directory and asks for a file and a
+navigation:
+
+```rust title="apps/api/tests/e2e/static_files.rs"
+use nest_rs::core::module;
+use nest_rs::http::header;
+use nest_rs::static_files::{StaticFilesConfig, StaticFilesModule};
+use nest_rs::testing::TestApp;
+
+#[module(imports = [StaticFilesModule::for_root(StaticFilesConfig {
+    root: Some("tests/fixtures/site".into()),
+    spa_fallback: true,
+    ..Default::default()
+})])]
+struct SiteModule;
+
+#[tokio::test]
+async fn the_front_end_is_served_beside_the_routes() {
+    let app = TestApp::for_module::<SiteModule>().await.unwrap();
+
+    app.http().get("/assets/app.js").send().await.assert_status_is_ok();
+    app.http()
+        .get("/settings")
+        .header(header::ACCEPT, "text/html")
+        .send()
+        .await
+        .assert_status_is_ok();
+}
+```
+
+The fallback answers in process as it does on a socket, so the request needs no
+port ([Sending a request](/testing/#sending-a-request)).
+
+## Configuration
+
+A bare import reads these, and `StaticFilesModule::for_root(cfg)` pins a base
+[`StaticFilesConfig`](https://docs.rs/nest-rs-static-files/latest/nest_rs_static_files/struct.StaticFilesConfig.html)
+they overlay field by field:
+
+| Variable | Default | What it sets |
+|---|---|---|
+| `<PREFIX>_STATIC_FILES__ROOT` | none | the directory served |
+| `<PREFIX>_STATIC_FILES__PATH` | `/` | where the files answer, a literal path the router matches as written |
+| `<PREFIX>_STATIC_FILES__SPA_FALLBACK` | `false` | whether a navigation no file matches gets the root's `index.html` |
+| `<PREFIX>_STATIC_FILES__MAX_AGE_SECS` | none: revalidate | `public, max-age` on every file but HTML |
+
+Bounds are on the
+[environment reference](/configuration/env-reference/#static_files--prefix_static_files__).
+
+## Limits
+
+- **The files are public whatever the global guards.** Importing the module is the
+  opening: keep anything private out of the folder.
+- **Link a page's assets from the root.** A directory's index answers with or
+  without its trailing slash, since the edge trims it, so `/assets/app.js` holds
+  and a relative link does not.
+- **One module serves one folder at one path.**
+- **An encoded `/`, `\` or control character is refused even as a client-side
+  route.**
+- **Compression weakens the tag.** With the transport's
+  [`compression`](/http/#compressing-responses) on, a whole file's `ETag` is sent
+  weak, which still revalidates; a ranged `206` is sent as written, and an
+  `If-Range` naming a weak tag gets the whole file.
+
+## What fails if you get it wrong
+
+Each refusal names every way to set the directory, never its value:
+
+```text
+NESTRS_STATIC_FILES__ROOT (or NESTRS_STATIC_FILES__ROOT_FILE), or `StaticFilesConfig::root` in code, names a directory that does not resolve: No such file or directory (os error 2)
+```
+
+```text
+NESTRS_STATIC_FILES__ROOT (or NESTRS_STATIC_FILES__ROOT_FILE), or `StaticFilesConfig::root` in code, is set, and StaticFilesModule serves api::assets::WebAssets, a folder embedded in the binary: a source is one or the other — unset the directory, or drop the embedded source to serve it
+```
+
+## Going further
+
+- [HTTP](/http/) — the global prefix the files sit outside, and the security
+  headers every answer carries.
+- [Typed TypeScript clients](/openapi/clients/) — the front end's calls to the API
+  beside it.
+- [Storage](/storage/) — files the app writes, kept in object storage rather than
+  the binary.

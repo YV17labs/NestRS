@@ -148,7 +148,7 @@ changes behaviour alone.
    HTTP reply's `detail`: `HttpError::new(e, status)` answers `status`'s
    problem with no `detail`, whatever the status, and so does a
    `ResponseError` that writes no `as_response`. `ProblemDetails::from_error`
-   is gone ([HTTP errors](/http/errors/)):
+   is gone ([HTTP errors](/http/#errors)):
 
    | Before | Now |
    |---|---|
@@ -229,7 +229,7 @@ changes behaviour alone.
     `200..=999`: a `1xx` is an interim status (RFC 9110 §15.2), never an
     answer a route ends on, and it is refused at compile time where the
     published release took `100..=999`. Write the status the route answers in
-    its place ([Responses](/http/responses/#http_coden)).
+    its place ([Fixing the status on the route](/http/#fixing-the-status-on-the-route)).
 
 13. **State the `Cache-Control` of a route meant to be cached.** Every HTTP
     response stating no `Cache-Control` is now sent `no-store`, where the
@@ -238,7 +238,7 @@ changes behaviour alone.
     `#[response_header("cache-control", "public, max-age=60")]`, or set
     `<PREFIX>_HTTP__SECURITY_HEADERS_CACHE_CONTROL=off` (`cache_control: None`
     pinned) to keep the published behaviour for every response
-    ([Default security headers](/http/cors/#default-security-headers)).
+    ([Setting the security headers](/http/#setting-the-security-headers)).
 
 14. **Hand a soft delete the row as loaded, and stamp a row with it alone.**
     On an entity declared `soft_delete`

@@ -101,7 +101,7 @@ reaches](/guards/#binding-to-the-whole-app). [`#[public]` and
 their own, and every edge's layers [read them the same
 way](/fundamentals/execution-context/#reading-what-the-site-declared). Nothing reads an
 HTTP body before the guards, and whatever reads it first is held to [the body
-cap](/http/limits/#request-body-size-limit).
+cap](/http/#capping-the-request-body).
 
 ## One pool per family
 
@@ -141,7 +141,7 @@ and each has its name:
 | Parse or normalize the input | a [pipe](/pipes/) |
 | Open a database transaction | nothing to write: importing the binding runs every request as a [unit of work](/database/) |
 | Stamp a correlation id | nothing to write: every unit runs under a [W3C trace](/fundamentals/correlation/), and a hand-stamped id correlates with nothing the logs hold |
-| CORS, TLS, body limits, security headers | the transport, on [`HttpConfig`](/http/configuration/) |
+| CORS, TLS, body limits, security headers | the transport, on [`HttpConfig`](/http/#configuration) |
 
 `nest-rs-http` serves requests itself, on hyper, with no lower-level middleware trait.
 One written for another HTTP library ports to an interceptor in a few lines, and gains

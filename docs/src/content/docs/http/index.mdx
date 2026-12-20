@@ -1,27 +1,54 @@
 ---
 title: HTTP
-description: The HTTP transport — controllers, routes, configuration, TLS, CORS.
+description: "The HTTP edge: a controller's routes, typed extractors, RFC 9457 errors, versioning, streaming, TLS, CORS and the bounds every request runs under."
 sidebar:
   label: Overview
   order: 1
 ---
 
-NestRS's HTTP layer accepts connections and routes requests itself, on
-[hyper](https://docs.rs/hyper); a handler reads its
-request through nestrs's own [extractors](/http/extractors/) and answers with
-nestrs's response types. A controller is a struct, routes come from
-`#[routes]`, and the transport activates with the module listing the controller
-— the feature's HTTP adapter — since `#[routes]` brings
-[`HttpModule`](/http/configuration/), with `HttpModule::for_root(cfg)` at the
-app's root only to pin its config: `main` never holds a transport.
+import { Aside } from '@astrojs/starlight/components';
 
-Other HTTP-shaped surfaces — GraphQL, OpenAPI, MCP, WebSocket gateways —
-all mount on the same `HttpTransport` via `HttpEndpointMeta`, so a single
-binding (`0.0.0.0:3002`) serves them all. None of them runs its own port.
+A controller is a struct and a route is a method on it. What a request carries
+is typed before the handler runs, and what fails answers
+`application/problem+json`:
 
-This category covers HTTP only — controllers, routes, response shaping,
-transport configuration. Authentication, authorization, and database
-queries each have their own category.
+```rust title="crates/features/src/audio/http/controller.rs (from the demo, abridged)"
+// …
+use nest_rs::http::{
+    Body, Header, HeaderValue, HttpError, Json, Opaque, Query, Response, Result, SseEvent,
+    SseStream, StatusCode, controller, routes,
+};
+// …
+
+#[controller(path = "/audio")]
+#[use_guards(AuthnGuard, AuthzGuard, ThrottlerGuard)]
+pub struct AudioController {
+    #[inject]
+    svc: Arc<AudioService>,
+}
+
+#[routes]
+impl AudioController {
+    // …
+    #[get("/results")]
+    #[authorize(Manage, Transcoding)]
+    #[meta(Throttle::per_minute(60))]
+    // … #[api(summary = "Fetch a presigned GET URL for a transcoded object", …)]
+    async fn result(&self, Query(query): Query<TranscodeDto>) -> Result<Json<PresignedUrlDto>> {
+        let file = query.file;
+        match self.svc.presign_result(file).await.opaque()? {
+            Some(ticket) => Ok(Json(ticket)),
+            None => Err(HttpError::from_status(StatusCode::NOT_FOUND)),
+        }
+    }
+    // …
+}
+```
+
+The framework authenticated the caller, checked the grant, counted the rate
+limit and parsed `file` as a UUID before `result` ran. The service's own failure
+answers an opaque `500`, its cause filed for the operator, and the route lands in
+the [OpenAPI document](/openapi/) with every status it can answer.
 
 ## Install
 
@@ -29,52 +56,1777 @@ queries each have their own category.
 cargo add nest-rs --features http
 ```
 
-That is the whole manifest for a controller. The `http` feature carries the
-per-route guard chain, the pipe fold and the interceptor and exception-filter
-sites that `#[controller]` and `#[routes]` expand to — none of which is a crate
-you name.
+That is the whole manifest for a controller: the guard chain, the pipe fold and
+the interceptor and exception-filter sites that `#[controller]` and `#[routes]`
+expand to are carried by the feature, never a crate you name.
 
-## In this section
+## Wire it in
 
-### Basics
+A feature's `<Module>HttpModule` lists its controller:
 
-- [Controllers & routes](/http/controllers/) — `#[controller]`,
-  `#[routes]`, path/query/JSON extractors, typed returns.
-- [Responses](/http/responses/) — `Json<T>`, status + body tuples,
-  `#[http_code]`, `#[response_header]`, `#[redirect]`.
-- [Errors](/http/errors/) — `ToProblem` on a feature error enum,
-  RFC 9457 `ProblemDetails` for one-off problem responses.
-- [Extractors](/http/extractors/) — the full extractor surface:
-  `Header<T>`, `RawBody`, `ClientIp`, `Scoped<T>` and `Ambient<T>`.
+```rust title="crates/features/src/audio/http/module.rs (from the demo)"
+use nest_rs::core::module;
+use nest_rs::throttler::ThrottlerModule;
 
-### All options
+use super::controller::AudioController;
+use crate::audio::AudioModule;
+use crate::authz::AuthzModule;
 
-- [Configuration](/http/configuration/) — `HttpConfig`, env vars vs
-  pinned struct, TLS, the mount prefix, the framework `Server:` header.
-- [CORS and security headers](/http/cors/) — the origins a browser page may
-  call from, and the headers every response carries.
-- [Limits and deadlines](/http/limits/) — the body cap, the request budget,
-  the connection cap and deadlines, the shutdown window.
-- [Problem details](/http/problem-details/) — an RFC 9457 document built
-  inline, and the `code` each status carries.
-- [Client IP](/http/client-ip/) — the peer, or the client a trusted proxy
-  names, and what to list behind each proxy.
-- [Versioning](/http/versioning/) — `#[controller(version = "1")]` and
-  multi-version controllers.
-- [Compression](/http/compression/) — zstd, brotli, gzip or deflate negotiated from
-  `Accept-Encoding`, behind one `HttpConfig` flag.
-- [Streaming responses](/http/streaming/) — a chunked body or a
-  Server-Sent Events stream returned from a handler.
-- [File uploads](/http/file-uploads/) — a `multipart/form-data` part
-  streamed straight into object storage.
-- [Static files](/http/static-files/) — a built single-page app and public
-  files, served from a directory or embedded in the binary.
+#[module(
+    imports = [AudioModule, AuthzModule, ThrottlerModule],
+    providers = [AudioController],
+)]
+pub struct AudioHttpModule;
+```
+
+The app imports the adapters it serves:
+
+```rust title="apps/api/src/module.rs (from the demo, abridged)"
+use nest_rs::core::{GlobalInterceptors, module};
+// …
+use features::audio::{AudioHttpModule, AudioScheduleModule};
+// …
+use features::posts::{PostsGraphqlModule, PostsHttpModule};
+// …
+
+#[module(
+    imports = [
+        // …
+        PostsHttpModule,
+        // …
+        AudioHttpModule,
+        // …
+    ],
+    // …
+)]
+pub struct ApiModule;
+```
+
+`#[routes]` brings [`HttpModule`](https://docs.rs/nest-rs-http/latest/nest_rs_http/struct.HttpModule.html)
+bare, which reads `<PREFIX>_HTTP__*`, so the transport attaches once however
+many adapters bring it. GraphQL, OpenAPI, MCP and the WebSocket gateways mount on
+that same transport: one port serves them all, and `main` holds none.
+
+## Run it
+
+```bash
+nestrs run dev api
+```
+
+Each route the transport mounted is one `mounted` line on `nest_rs::routes`:
+`host` the controller, `method` the handler, `verb` the HTTP method and `path`
+the full path, prefix and version folded in. When a route seems missing, compare
+the URL against that `path`.
+
+## Routing
+
+### Declaring a route
+
+`#[controller(path)]` mounts a struct, `#[routes]` reads its `impl`, and one
+verb attribute binds each method:
+
+```rust title="crates/features/src/audio/http/controller.rs (from the demo, abridged)"
+#[post("/transcode")]
+#[authorize(Manage, Transcoding)]
+#[meta(Throttle::per_minute(20))]
+// … #[api(summary = "Enqueue a transcode job for the worker to process", …)]
+#[http_code(202)]
+async fn transcode(&self, Json(body): Json<TranscodeDto>) -> Result<()> {
+    self.svc.enqueue_transcode(body.file).await.opaque()?;
+    Ok(())
+}
+```
+
+The verbs are `#[get]`, `#[post]`, `#[put]`, `#[delete]` and `#[patch]`, and
+[`#[sse]`](#sending-server-sent-events) a `GET` answering an event stream. A route
+states its posture: `#[authorize]` or `#[public]`, and a route with neither a
+guard nor `#[public]` fails the boot, which names every such route
+([Security](/security/)).
+
+A controller is built as an `#[injectable]` provider is: its `#[inject]` fields
+resolve from the container, and a struct whose fields are all plain falls back to
+its own `Default`. The edge trims a trailing slash before routing, so
+`/audio/results/` runs what `/audio/results` runs; `/audio//results` is another
+path.
+
+### Binding a path parameter
+
+`Path<T>` reads a segment as its type:
+
+```rust title="crates/features/src/posts/http/controller.rs"
+use nest_rs::http::Path;
+
+#[get("/{slug}")]
+#[public]
+async fn by_slug(&self, Path(slug): Path<String>) -> String {
+    format!("post {slug}")
+}
+```
+
+A segment that does not parse answers `400` before the handler runs. A pattern
+may destructure as long as it binds one name; `Path((a, b))` is a compile error
+saying to bind the whole extractor and destructure in the body. A handler reading
+another number of parameters than its route declares answers `500` and files
+`a handler reads path parameters its route cannot bind`, counting both.
+
+### Writing a route template
+
+A path is written in OpenAPI's path templating, so the attribute, the document,
+the span's `http.route` and the [rate limiter's](/rate-limiting/) bucket all read
+`/posts/{id}`:
+
+```rust title="crates/features/src/posts/http/controller.rs"
+#[get("/{id}")] // /posts/42
+#[public]
+async fn by_id(&self, Path(id): Path<u64>) -> String { format!("post {id}") }
+
+#[get("/@{handle}")] // /posts/@ada
+#[public]
+async fn by_author(&self, Path(handle): Path<String>) -> String { format!("by {handle}") }
+
+#[get("/files/{*path}")] // /posts/files/a/b.txt
+#[public]
+async fn file(&self, Path(path): Path<String>) -> String { format!("file {path}") }
+
+#[get("/{{raw}}")] // /posts/{raw}
+#[public]
+async fn raw(&self) -> &'static str { "a literal brace" }
+```
+
+| Template | Matches |
+|---|---|
+| `{id}` | one segment, up to the next `/` |
+| `@{handle}` | a parameter after literal text in its segment |
+| `{*path}` | the rest of the path, so it comes last |
+| `{{raw}}` | a literal brace |
+
+Neither form matches an empty value, so a root `/{*path}` leaves `/` to a route of
+its own. Each value is percent-decoded once, and one that is not UTF-8 answers
+`400` naming the parameter, never its value.
+
+A controller's own `path` takes parameters too (`/orgs/{org}/members`) but never a
+catch-all, since its routes follow it: `{*rest}` is declared on a route. Every other
+spelling is refused at compile time with the one to write ([What
+fails](#what-fails-if-you-get-it-wrong)), and two names for one address, `/{id}` and
+`/{key}`, are refused inside a controller at compile time and across two at boot.
+
+### Mounting under a prefix
+
+Behind a proxy that hands off a sub-path, one prefix mounts every controller:
+
+```bash title=".env.production" frame="terminal"
+NESTRS_HTTP__GLOBAL_PREFIX=/api
+```
+
+```rust title="apps/api/src/module.rs"
+use nest_rs::core::module;
+use nest_rs::http::{HttpConfig, HttpModule};
+
+#[module(imports = [
+    HttpModule::for_root(HttpConfig {
+        global_prefix: Some("/api".into()),
+        ..Default::default()
+    }),
+])]
+pub struct ApiModule;
+```
+
+`"api"`, `"/api"` and `"/api/"` all read `/api`, and every route and self-mount
+moves under it: `/api/users`, `/api/graphql`. A handler's `uri()`, the span and
+the boot log see the prefix; the OpenAPI document keeps its `paths` without it and
+states it once as `servers`. It is one literal path: braces, `:`, `*` or `<` fail
+the boot naming the variable.
+
+## Reading the request
+
+### Reading query parameters
+
+`Query<T>` decodes the query string into an `#[input]` type, as `result` does
+above with this one:
+
+```rust title="crates/features/src/audio/dtos/transcode_dto.rs (from the demo)"
+use nest_rs::core::input;
+use uuid::Uuid;
+
+#[input]
+#[derive(Debug, Clone)]
+pub struct TranscodeDto {
+    pub file: Uuid,
+}
+```
+
+`?file=track-1.mp3` answers `400` with ``query parameter `file`: a value its type
+does not accept, expected a formatted UUID string``: the parameter and what was
+expected, never the value.
+
+### Accepting a JSON body
+
+`Json<T>` parses the body into `T`:
+
+```rust title="crates/features/src/posts/http/controller.rs"
+use nest_rs::core::{input, output};
+use nest_rs::http::{Json, Path, Result};
+use uuid::Uuid;
+
+#[input]
+struct RenamePost { title: String }
+
+#[output]
+struct Post { id: Uuid, title: String }
+
+#[put("/posts/{id}/title")]
+async fn rename(&self, id: Path<Uuid>, Json(body): Json<RenamePost>) -> Result<Json<Post>> {
+    Ok(Json(self.svc.rename(*id, body.title).await?))
+}
+```
+
+`Form<T>` reads an HTML form into `T` the same way: an
+`application/x-www-form-urlencoded` body, or the query string on a `GET`, which
+has no body.
+
+A body that does not decode answers `400`, its `detail` saying where in `T`'s
+names, what kind of value it found and what was expected — ``JSON body at
+`author.name`: invalid type: an integer, expected a string`` — never the value,
+nor a key the client sent; a map's entry reads `limits[…]`. A body under another
+media type answers `415`, naming the type expected and never the one sent, and
+`Form<T>`, `Query<T>`, `Path<T>` and `Header<T>` refuse alike.
+
+`#[input]` derives `Serialize`, `Deserialize`, `Validate` and `JsonSchema` and
+denies unknown fields, so `{"title":"…","is_admin":true}` is a `400`. Adding one
+of those derives beside it is a conflicting impl (`E0119`); `#[output]` derives
+`Serialize` and `JsonSchema` for a type the route only sends. A handler decoding
+its client's text itself says so with `Problem::from(DecodeError::from(err))`;
+any other decode failure is the server's opaque `500`.
+
+### Validating what arrives
+
+Every extractor holds its value to the [validator](https://docs.rs/validator)
+rules the type declares:
+
+```rust title="crates/features/src/users/http/controller.rs"
+use nest_rs::http::{Created, Json, Result};
+use nest_rs::core::input;
+
+#[input]
+struct CreateUser {
+    #[validate(length(min = 1))]
+    name: String,
+    #[validate(email)]
+    email: String,
+}
+```
+
+```rust title="crates/features/src/users/http/controller.rs"
+#[post("/users")]
+async fn create(&self, Json(body): Json<CreateUser>) -> Result<Created<Json<User>>> {
+    let user = self.svc.create(body).await?;
+    Ok(Created::at(user.id, Json(User::from(&user))))
+}
+```
+
+The rules run after the guards and before the handler, with nothing to wrap, and
+a failure answers `400` with the field-level list
+([Pipes](/pipes/#validating-input)).
+
+### Transforming a value with a pipe
+
+`Piped<P, E>` runs a [pipe](/pipes/) on what extractor `E` produced, once its
+rules passed:
+
+```rust title="crates/features/src/posts/http/controller.rs"
+use nest_rs::http::Path;
+use nest_rs::pipes::{ParseUuid, Piped};
+use nest_rs::http::Json;
+
+#[get("/posts/{id}")]
+async fn show(&self, Piped(id): Piped<ParseUuid, Path<String>>) -> Json<Post> {
+    Json(self.svc.find(id))
+}
+```
+
+`#[routes]` reads `Piped` where the signature spells it, so a type alias of it is
+a compile error naming `FromRequest` rather than a parameter skipping its rules.
+
+### Reading headers
+
+`Header<T>` is the header-map twin of `Query<T>`, a field per header:
+
+```rust title="crates/features/src/notifications/http/controller.rs"
+use nest_rs::http::{Header, SseStream};
+use serde::Deserialize;
+use schemars::JsonSchema;
+
+#[derive(Deserialize, JsonSchema)]
+struct StreamResume {
+    #[serde(rename = "Last-Event-ID")]
+    last_event_id: Option<u32>,
+}
+
+#[sse("/events")]
+async fn events(&self, resume: Header<StreamResume>) -> SseStream {
+    self.svc.stream_from(resume.into_inner().last_event_id)
+}
+```
+
+Lookup ignores case and the value parses into the field's type; an `Option` makes
+the header optional. A missing or unparsable header answers `400` naming it,
+**never quoting its value**, since a header is where credentials travel. Each field
+is an `in: header` parameter in the OpenAPI document.
+
+A handler that needs the request itself, its URI or a header no DTO names, takes
+`req: &Request`:
+
+```rust title="crates/features/src/posts/http/controller.rs"
+use nest_rs::http::Request;
+
+#[get("/search")]
+#[public]
+async fn search(&self, req: &Request) -> String {
+    req.uri().query().unwrap_or("none").to_owned()
+}
+```
+
+### Reading the raw body
+
+`RawBody` reads the exact bytes, up to the transport's body cap:
+
+```rust title="crates/features/src/posts/http/controller.rs"
+use nest_rs::http::{Path, RawBody, Result};
+use uuid::Uuid;
+
+#[put("/{id}/source")]
+async fn replace_source(&self, id: Path<Uuid>, body: RawBody) -> Result<()> {
+    self.svc.replace_source(*id, body.into_inner()).await
+}
+```
+
+Past the cap the request answers `413`, never truncated, never buffered unbounded,
+and like every extractor it reads after the guards. A webhook's signature is a
+credential, so a guard verifies it ([reading the body in a
+guard](/guards/#reading-the-request-body)). A tighter cap on one route reads the
+body under its own:
+
+```rust title="crates/features/src/posts/http/controller.rs"
+use nest_rs::http::{Body, Path, Result};
+use uuid::Uuid;
+
+#[put("/{id}/summary")]
+async fn replace_summary(&self, id: Path<Uuid>, body: Body) -> Result<()> {
+    let summary = body.into_bytes_limit(16 * 1024).await?;
+    self.svc.replace_summary(*id, summary).await
+}
+```
+
+### Accepting a file upload
+
+The demo reads a `multipart/form-data` form in an extractor of its own, so the
+handler delegates:
+
+```rust title="crates/features/src/audio/http/controller.rs (from the demo, abridged)" {3, 6}
+#[post("/uploads/direct")]
+// … #[meta(…)], #[api(…, multipart = DirectUploadDto, …)]
+async fn upload_direct(&self, upload: UploadedAudio) -> Result<Json<PresignedUrlDto>> {
+    Ok(Json(
+        self.svc
+            .store_upload(upload.part.into_byte_stream())
+            .await
+            .opaque()?,
+    ))
+}
+```
+
+`UploadedAudio` walks the form to its `file` part:
+
+```rust title="crates/features/src/audio/http/uploaded_audio.rs (from the demo)"
+pub struct UploadedAudio {
+    pub part: Field,
+}
+
+impl<'a> FromRequest<'a> for UploadedAudio {
+    async fn from_request(req: &'a Request, body: &mut RequestBody) -> Result<Self> {
+        let mut form = Multipart::from_request(req, body).await?;
+        while let Some(part) = form.next_field().await? {
+            if part.name() == Some("file") {
+                return Ok(Self { part });
+            }
+        }
+        Err(HttpError::from(
+            ProblemDetails::bad_request().with_detail("multipart body has no `file` part"),
+        ))
+    }
+}
+```
+
+The part's filename is the client's, so it never becomes an object key, a log
+field or a reply: the service mints the key, a UUID, and every later call parses
+it as one. A direct upload is one round trip through the server; a presigned one
+sends the bytes straight to storage ([Uploads and
+downloads](/storage/transfers/)).
+
+### Streaming the part into storage
+
+`into_byte_stream()` hands the part on as it arrives, in the shape `put_stream`
+consumes:
+
+```rust title="crates/features/src/audio/service.rs (from the demo, abridged)"
+pub async fn store_upload(
+    &self,
+    part: impl Stream<Item = std::io::Result<Bytes>> + Send,
+) -> Result<PresignedUrlDto, AudioError> {
+    let key = Uuid::now_v7().to_string();
+    self.storage
+        .put_stream(&key, &Put::new(AUDIO_CONTENT_TYPE), part)
+        .await?;
+    // …
+}
+```
+
+Peak memory is one multipart chunk and one object-store part, whatever the file's
+size, where `field.bytes()` would hold the whole part. The form's parts are
+declared for the document by a type of their own:
+
+```rust title="crates/features/src/audio/dtos/direct_upload_dto.rs (from the demo)"
+use schemars::JsonSchema;
+
+#[derive(Debug, Clone, JsonSchema)]
+pub struct DirectUploadDto {
+    #[schemars(extend("format" = "binary"))]
+    pub file: String,
+}
+```
+
+`#[api(multipart = DirectUploadDto)]` files it under `multipart/form-data`, and
+`format: binary` gives Swagger UI a file picker
+([OpenAPI](/openapi/#describing-a-body-that-is-not-json)).
+
+### Reading the client address
+
+`ClientIp` is the transport peer, or the client a proxy you listed names:
+
+```rust title="crates/features/src/users/http/controller.rs"
+use nest_rs::http::ClientIp;
+
+#[get("/whoami")]
+async fn whoami(&self, ip: ClientIp) -> String {
+    format!("you look like {} (forwarded={})", ip.ip, ip.forwarded)
+}
+```
+
+It is a best guess for geolocation hints and sampling keys, never an
+authentication or authorization input, and it never fails:
+
+| The peer | `ClientIp` answers |
+|---|---|
+| no address (a unix socket) | `0.0.0.0`, `forwarded = false` |
+| not in `<PREFIX>_HTTP__TRUSTED_PROXIES` | the peer, `forwarded = false`, no header read |
+| a trusted proxy | the rightmost hop no trusted proxy holds, from `Forwarded` (RFC 7239), `X-Forwarded-For`, then `X-Real-IP`; `forwarded = true` |
+| a trusted proxy, every hop trusted | the outermost hop |
+| a trusted proxy, two headers naming different clients, or none usable | the proxy, `forwarded = false` |
+
+A header is read whole or not at all: an unclosed quote, a pair with no `=` or a
+hop that is no address names no client, and one `warn` on `nest_rs::http` names
+the header, never what it held. `unknown` or an obfuscated `_id` names no address.
+Beside a chain, `X-Real-IP` names that chain's client or neither is believed.
+
+### Reading what a guard attached
+
+`Ambient<T>` reads the value a guard attached for the request:
+
+```rust title="crates/features/src/posts/http/controller.rs"
+#[get("/mine")]
+async fn mine(&self, caller: Ambient<Claims>) -> Result<Json<Vec<Post>>, PostError> {
+    Ok(Json(self.svc.written_by(&caller.sub).await?))
+}
+```
+
+A value no guard attached answers `500`, a wiring bug; `T` is cloned out, so a
+large one is a newtype over an `Arc`. On a `#[public]` route, reading
+`Ambient<Claims>` refuses a caller the guard did not identify with its `401`, and
+`nest_rs::core::ambient::<Claims>()` reads an `Option` for a route serving visitors
+too. `#[meta(EXPR)]` and `#[public]` are read by guards, never by the handler
+([Guards](/guards/#passing-context-to-the-handler)).
+
+A route reads `Ambient<T>` by its type, so an alias of it reads as the name does.
+GraphQL, WebSocket and MCP find it by name before any type is known, so there an
+alias of `Ambient<T>` or `Scoped<T>` is a compile error saying to write it out.
+
+### Resolving a request-scoped provider
+
+`Scoped<T>` reads a provider built once per request:
+
+```rust title="crates/features/src/posts/http/controller.rs"
+use nest_rs::core::injectable;
+use nest_rs::core::Scoped;
+use nest_rs::http::Json;
+
+#[injectable(scope = request)]
+pub struct PerRequestAudit { /* ... */ }
+
+#[get("/posts")]
+async fn list(&self, audit: Scoped<PerRequestAudit>) -> Json<Vec<Post>> {
+    audit.note("list_posts");
+    Json(self.svc.list())
+}
+```
+
+With no scoped factory for `T` it falls back to the singleton, which plain
+`#[inject]` reaches better. A provider the request cannot reach answers an opaque
+`500`, and its type goes to an `error` line on `nest_rs::http`, never to the client
+([Scopes](/fundamentals/providers/#scopes)).
+
+## Answering
+
+### Returning JSON
+
+`Json<T>` serializes `T` and sets `Content-Type: application/json; charset=utf-8`:
+
+```rust title="crates/features/src/users/http/controller.rs"
+use nest_rs::core::output;
+use nest_rs::http::Json;
+
+#[output]
+struct GreetReply {
+    greeting: String,
+}
+
+#[get("/me")]
+async fn me(&self) -> Json<GreetReply> {
+    Json(GreetReply { greeting: self.svc.greeting() })
+}
+```
+
+One type drives the wire format, the body and the OpenAPI schema, so none can drift
+from the others. Any `IntoResponse` is a return: `String`, `StatusCode`,
+`(StatusCode, Body)`, a built `Response`, or a `Result` of one.
+
+### Choosing the status in the handler
+
+A `(StatusCode, T)` pair answers `T` under the status the call computes:
+
+```rust title="crates/features/src/posts/http/controller.rs"
+use nest_rs::http::StatusCode;
+
+#[post("/queue")]
+async fn enqueue(&self) -> (StatusCode, &'static str) {
+    (StatusCode::ACCEPTED, "queued")
+}
+```
+
+The document cannot name a computed status, so it lists the
+[`2XX` range](/openapi/#documenting-a-status-the-handler-computes).
+
+### Fixing the status on the route
+
+A status that never varies is the route's:
+
+```rust title="crates/features/src/posts/http/controller.rs"
+use nest_rs::http::{Json, Result, http_code};
+
+#[post("/posts/import")]
+#[http_code(202)]
+async fn import(&self, Json(input): Json<ImportPosts>) -> Result<Json<ImportTicket>> {
+    Ok(Json(self.svc.import(input).await?))
+}
+```
+
+`N` is a final status, `200..=999`, checked at compile time; an interim `1xx` built
+by hand answers the opaque `500`. It rewrites the success alone: an `Err` keeps its
+own status, and a `Result` is known by its type, an alias included. It cannot
+stack with `#[redirect]`.
+
+### Answering a create
+
+A `201` names what it created (RFC 9110 §15.3.2), and `Created<T>` says both:
+
+```rust title="crates/features/src/posts/http/controller.rs"
+use nest_rs::http::{Created, Json, Result};
+
+#[post("/posts")]
+async fn create(&self, Json(input): Json<CreatePost>) -> Result<Created<Json<Post>>> {
+    let post = self.svc.create(input).await?;
+    Ok(Created::at(post.id, Json(post)))
+}
+```
+
+`Location` is the path the caller addressed, prefix and version included, then the
+id as one percent-encoded segment; the client's `Host` is never named. The document
+reads the `201`, the header and the body off the type, as it does for a
+[`#[crud]` create](/seaorm/#generating-crud) and a `Paginated<T>`'s `Link`.
+
+### Setting a response header
+
+`#[response_header]` sets a header over any value the handler set:
+
+```rust title="crates/features/src/posts/http/controller.rs"
+use nest_rs::http::{Json, Result, response_header};
+
+#[post("/posts/import")]
+#[response_header("x-cache-status", "miss")]
+async fn import(&self, Json(input): Json<ImportPosts>) -> Result<Json<ImportTicket>> {
+    Ok(Json(self.svc.import(input).await?))
+}
+```
+
+It repeats, and `set-cookie` alone is appended. A name outside `a`-`z`, `0`-`9`,
+`-` and `_` (`Cache-Control`, `x.trace`), or a value outside printable ASCII or a
+tab (`café`, a stray newline), fails `cargo build`. A header the route sets wins
+over the transport's [default](#setting-the-security-headers) for it.
+
+### Redirecting
+
+`#[redirect]` answers `Location` without running the handler's body:
+
+```rust title="crates/features/src/posts/http/controller.rs"
+use nest_rs::http::redirect;
+
+#[get("/old-path")]
+#[redirect("/new-path", 301)]
+async fn moved(&self) {}
+```
+
+The status defaults to `307` and stays in `300..=399`. The extractors still run, and
+a non-empty body is a compile error, since its work would vanish. Shapers stack,
+each on its own facet:
+
+```rust title="crates/features/src/posts/http/controller.rs"
+#[post("/posts")]
+#[response_header("x-cache-status", "miss")]
+#[response_header("link", "</posts>; rel=collection")]
+async fn create(&self, Json(input): Json<CreatePost>) -> Result<Created<Json<Post>>> {
+    let post = self.svc.create(input).await?;
+    Ok(Created::at(post.id, Json(post)))
+}
+```
+
+On `Err` every shaper stands aside, so the error's status and body reach the
+client unchanged.
+
+### Building the response yourself
+
+A status or a header that depends on the call is the handler's to build:
+
+```rust title="crates/features/src/posts/http/controller.rs"
+use nest_rs::http::{Created, IntoResponse, Json, Response, Result};
+
+#[post("/posts")]
+async fn upsert(&self, Json(input): Json<CreatePost>) -> Result<Response> {
+    let (post, created) = self.svc.upsert(input).await?;
+    Ok(match created {
+        true => Created::at(post.id, Json(post)).into_response(),
+        false => Json(post).into_response(),
+    })
+}
+```
+
+A `Created` turned into a `Response` keeps its `Location`. A `Response` states no
+status the document can read, so the route documents the `2XX` range and no
+`Location`.
+
+### Streaming a body
+
+`Body::from_stream` turns any `Stream<Item = Result<Bytes, E>>` into a body that
+never sits whole in memory:
+
+```rust title="crates/features/src/audio/http/controller.rs (from the demo, abridged)" {6-8}
+#[get("/download")]
+// … #[http_code(200)], #[meta(…)], #[api(…)]
+async fn download(&self, Query(query): Query<TranscodeDto>) -> Result<Response> {
+    let file = query.file;
+    match self.svc.open_result(file).await.opaque()? {
+        Some(stream) => Ok(Response::builder()
+            .content_type(HeaderValue::from_static("audio/mpeg"))
+            .body(Body::from_stream(stream))),
+        None => Err(HttpError::from_status(StatusCode::NOT_FOUND)),
+    }
+}
+```
+
+The stream is polled after the handler returned, under its trace, its actor and
+every ambient value. A service it calls reads on the pool, never on the route's
+settled transaction, and a route whose posture names no subject withholds the
+ability, so a scoped read there fails closed.
+
+### Sending server-sent events
+
+`#[sse]` is a `GET` answering `text/event-stream`, its handler returning an
+`SseStream` of `SseEvent`s:
+
+```rust title="crates/features/src/audio/http/controller.rs (from the demo, abridged)"
+#[sse("/events")]
+// … #[meta(…)], #[api(…)]
+async fn events(
+    &self,
+    Query(query): Query<TranscodeDto>,
+    resume: Header<StreamResumeDto>,
+) -> SseStream {
+    let file = query.file;
+    let seen = resume.into_inner().last_event_id;
+    let events = self
+        .svc
+        .clone()
+        .transcode_events(file)
+        // … drop the progress ticks `seen` says the browser already showed
+        .map(|payload| {
+            SseEvent::json(&payload)
+                .event_type("transcode")
+                .id(payload.attempt.to_string())
+        });
+    SseStream::new(events)
+}
+```
+
+A payload that does not serialize sends nothing in its place: its failure is filed
+at `error` and the stream ends. Each line of the data goes on a `data:` line of its
+own and a break in an `id` or event type is dropped, so no payload opens a field
+([WHATWG HTML §9.2](https://html.spec.whatwg.org/multipage/server-sent-events.html));
+the `id` comes back as `Last-Event-ID` on a reconnect. `#[authorize]` on a
+`#[sse]` route gates a capability, and naming an entity there is a compile error.
+
+`SseEvent::message` carries text as it is, and `.retry(Duration)` sets how long the
+browser waits before it reconnects; an event with no data sets its `id` or retry
+without dispatching anything:
+
+```rust title="crates/features/src/chat/http/controller.rs"
+use std::time::Duration;
+
+use nest_rs::http::SseEvent;
+
+let tick = SseEvent::message("tick").retry(Duration::from_secs(10));
+let resume_point = SseEvent::message("").id("42");
+```
+
+The stream authenticates once, so its lifetime is a security control:
+`SSE_MAX_CONNECTION_SECS` ends it, and the reconnect re-runs the guards. A peer
+that stops reading is cut at the send deadline, and a shutdown ends the stream at
+the signal. A handler streaming events another way marks its body so:
+
+```rust title="crates/features/src/chat/http/controller.rs"
+use nest_rs::http::{IntoResponse, OpenEndedBody, Response};
+
+let mut response: Response = events.into_response();
+response.extensions_mut().insert(OpenEndedBody);
+```
+
+Its two variables, the ceiling and the keep-alive, are under
+[Configuration](#configuration).
+
+### Compressing responses
+
+One flag negotiates the encoding from `Accept-Encoding`; the demo's api sets it
+beside its port:
+
+```bash title="apps/api/.env" frame="terminal"
+NESTRS_HTTP__COMPRESSION=true
+```
+
+```console
+$ curl -sS -H 'Accept-Encoding: gzip' -D - -o /dev/null localhost:3002/api-json
+HTTP/1.1 200 OK
+content-type: application/json
+content-encoding: gzip
+
+$ curl -sS -D - -o /dev/null localhost:3002/api-json
+HTTP/1.1 200 OK
+content-type: application/json
+```
+
+The layer speaks `zstd`, `br`, `gzip` and `deflate`:
+
+| The request or the answer | What it gets |
+|---|---|
+| codings weighed as RFC 9110 §12.5.3 reads them | the highest wins, `zstd` first among equals; `gzip;q=0` refuses gzip, and `identity` above all or no `Accept-Encoding` is unencoded |
+| an answer the layer could encode | `Vary: Accept-Encoding` |
+| a strong `ETag` on an encoded body | sent weak (`W/"…"`), which still revalidates |
+| a `304` | the `Vary: Accept-Encoding` its `200` would carry, its tag sent weak when a coding was negotiated |
+| a request body in one of the four codings | decoded before the route reads it, under the body cap |
+| a preflight, an event stream, a `204`, a `206`, an answer already encoded | sent as written |
+| a format already compressed, the demo's streamed `audio/mpeg` download included | encoded again |
+
+It is off by default: a proxy in front usually compresses, and doing it twice only
+burns CPU, as does encoding media already compressed.
+
+## Errors
+
+### Mapping a feature error
+
+A feature's error type says what the client reads of each variant through
+[`ToProblem`](https://docs.rs/nest-rs-core/latest/nest_rs_core/trait.ToProblem.html),
+the one mapping every edge answers it by:
+
+```rust title="crates/features/src/posts/error.rs (from the demo, abridged)"
+use nest_rs::core::{Problem, ToProblem, code};
+use nest_rs::queue::QueueError;
+use nest_rs::seaorm::ServiceError;
+use uuid::Uuid;
+
+const ALREADY_PUBLISHED: Problem = Problem::new(409, code::CONFLICT).with_type(
+    "https://publish.example/problems/post-already-published",
+    "Post already published",
+);
+
+#[derive(Debug, thiserror::Error)]
+pub enum PostError {
+    #[error("post {id} is already published")]
+    AlreadyPublished { id: Uuid },
+    #[error(transparent)]
+    Service(#[from] ServiceError),
+    #[error("the post's notification could not be queued")]
+    Queue(#[from] QueueError),
+}
+
+impl ToProblem for PostError {
+    fn to_problem(&self) -> Option<Problem> {
+        match self {
+            PostError::AlreadyPublished { .. } => {
+                Some(ALREADY_PUBLISHED.with_detail(self.to_string()))
+            }
+            PostError::Service(svc) => svc.to_problem(),
+            PostError::Queue(_) => None,
+        }
+    }
+}
+```
+
+The client reads the status, the `code` it branches on, and the `type` and `title`
+`with_type` names (RFC 9457 §3.1), checked when the `const` compiles; without one
+the type is `about:blank`. A `detail` and a field map leave on a `4xx` alone, and
+`None` answers the opaque `500`. A route returning `PostError` answers it, and `?`
+converts it inside a body answering
+[`HttpError`](https://docs.rs/nest-rs-http/latest/nest_rs_http/struct.HttpError.html).
+
+An error's `Display` is the operator's: `HttpError::new(e, status)` answers no
+`detail`, keeping `e` as its cause. An answer that is no problem document
+implements `ResponseError` instead, and writing one for a `ToProblem` type does not
+compile. A `5xx`'s chain is filed once the answer is final, on `nest_rs::http`, at
+`error` (`warn` behind a `503`) by `verb` and `path`; a `4xx`, or a failure an
+[exception filter](/fundamentals/exception-filters/) answers with one, files
+nothing.
+
+### Answering a problem inline
+
+A route with no error type of its own builds an RFC 9457 document with
+[`ProblemDetails`](https://docs.rs/nest-rs-http/latest/nest_rs_http/struct.ProblemDetails.html):
+
+```rust title="crates/features/src/posts/http/controller.rs"
+use nest_rs::http::{Json, Opaque, Path, ProblemDetails, Result};
+use uuid::Uuid;
+
+#[get("/posts/{id}")]
+async fn show(&self, Path(id): Path<Uuid>) -> Result<Json<Post>> {
+    let post = self.svc.find(id).await.opaque()?.ok_or_else(|| {
+        ProblemDetails::not_found()
+            .with_detail(format!("post {id} does not exist"))
+            .with_instance(format!("/posts/{id}"))
+    })?;
+    Ok(Json(post))
+}
+```
+
+```json
+{
+  "type": "about:blank",
+  "title": "Not Found",
+  "status": 404,
+  "detail": "post 9c3d… does not exist",
+  "instance": "/posts/9c3d…",
+  "code": "NOT_FOUND"
+}
+```
+
+`bad_request`, `unauthorized`, `forbidden`, `not_found`, `conflict`,
+`unprocessable` and `internal` build the well-known statuses and `from_status` any
+other, each `about:blank` under its reason phrase, with the `code` of its class on
+every edge:
+
+| Status | `code` |
+|---|---|
+| `400`, `422` | `INVALID_ARGUMENT` |
+| `401` | `UNAUTHENTICATED` |
+| `403` | `FORBIDDEN` |
+| `404` | `NOT_FOUND` |
+| `405` | `METHOD_NOT_ALLOWED` |
+| `406` | `NOT_ACCEPTABLE` |
+| `408` | `REQUEST_TIMEOUT` |
+| `409` | `CONFLICT` |
+| `410` | `GONE` |
+| `412` | `PRECONDITION_FAILED` |
+| `413` | `CONTENT_TOO_LARGE` |
+| `415` | `UNSUPPORTED_MEDIA_TYPE` |
+| `416` | `RANGE_NOT_SATISFIABLE` |
+| `426` | `UPGRADE_REQUIRED` |
+| `429` | `RATE_LIMITED` |
+| `503` | `UNAVAILABLE` |
+| any other `5xx` | `INTERNAL` |
+
+A `code` is its status's name where one status names the class, gRPC's canonical
+name where several share it or the phrase misnames it, and RFC 6585's for `429`; a
+status the framework never writes carries none.
+
+| Builder | Field |
+|---|---|
+| `.with_detail("…")` | a human-readable description, omitted when absent |
+| `.with_instance("/posts/17")` | the URI of this occurrence, omitted when absent |
+| `.with_type("urn:problem:post-invalid")` | the type URI |
+| `.with_title("Post invalid")` | the title |
+
+An error two routes share belongs on the feature's own type; `ProblemDetails` is
+for the leftovers. A framework error needs neither.
+
+### Keeping a failure from the client
+
+`.opaque()` answers a failure that is none of the caller's business:
+
+```rust title="crates/features/src/reports/http/controller.rs"
+use nest_rs::http::Opaque;
+use nest_rs::http::Json;
+use nest_rs::http::Path;
+use uuid::Uuid;
+
+#[get("/reports/{id}")]
+#[authorize(Read, reports::Entity)]
+async fn report(&self, Path(id): Path<Uuid>) -> Result<Json<Report>> {
+    Ok(Json(self.svc.render(id).await.opaque()?))
+}
+```
+
+```json
+{
+  "type": "about:blank",
+  "title": "Internal Server Error",
+  "status": 500,
+  "code": "INTERNAL"
+}
+```
+
+The real error is filed at `error` on `nest_rs::http` once that answer leaves. A
+`Display` wrapping a driver error carries SQL, columns and row values, and a
+feature's own type is held to nothing: `ServiceError` is, its log line naming the
+SQLSTATE, never the server's message. `ServiceError::internal_because("could not
+sign the export", err)` answers that `500` whatever `err` holds.
+
+### Returning a framework error
+
+A framework error carries its own mapping, so `?` on a service call needs no
+conversion; `grant_password` returns a `TokenError`:
+
+```rust title="crates/features/src/sign_in/http/controller.rs (from the demo, abridged)"
+    async fn login(&self, Json(input): Json<LoginDto>) -> Result<AccessTokenResponse> {
+        Ok(self
+            .svc
+            .grant_password(
+                &input.email,
+                input.password.expose_secret(),
+                input.resource.as_deref(),
+            )
+            .await?)
+    }
+```
+
+| Error | Renders as |
+|---|---|
+| `nest_rs::seaorm::ServiceError` | `ToProblem`: `400` validation, `422` invalid, `409` conflict, `403` forbidden, `404` not found, `503` a statement Postgres cancelled at its bound with its `Retry-After`, `500` else |
+| `nest_rs::oauth::server::TokenError` | `ResponseError`, `application/json` per RFC 6749 §5.2, never a problem document: `400`, `401` `invalid_client` with a `Basic` challenge, `500` signing, `503` a dependency silent |
+| `nest_rs::authn::AuthError` | `ResponseError`: the `401` challenge, `503` with its `Retry-After` when the identity store is unavailable |
+| `nest_rs::authn::SignError` | `ToProblem` saying none: the opaque `500` |
+
+Every error the transport answers, an unmounted route's `404` and a `413` included,
+is one `application/problem+json` body, a `5xx` with no `detail`. An `anyhow` chain,
+a panic or an unknown error answers the opaque `500` and is filed once at `error`,
+unless its chain carries a `nest_rs::core::Problem`, which answers itself as on
+every edge: its status, `type`, `title`, `code` and `Retry-After`, and on a `4xx`
+its `detail` and field map.
+
+A panicking handler's connection serves the next request, and its line says
+`outcome="panic"`. An ability denial is no handler error but a guard's `Denial`,
+answered before the handler runs ([Guards](/guards/)).
+
+## Versioning
+
+A version is addressing, so an edge carries one only where a client picks an
+address; elsewhere `version` is a compile error naming that edge's own answer:
+
+| Edge | `version = "…"` |
+|---|---|
+| `#[controller]` | three strategies, several versions, per route |
+| [WebSocket](/websockets/) `#[gateway]` | the socket URL, `/v1/ws` |
+| [GraphQL](/graphql/) `#[resolver]` | refused: one schema evolves its fields |
+| [MCP](/mcp/) `#[mcp]` | refused: write the path, `#[mcp(path = "/mcp/v1")]` |
+| [Queue](/queue/) `#[processor]` | refused: a queue is addressed by its name |
+| [Schedule](/schedule/) `#[scheduled]`, [Events](/events/) `#[listeners]` | refused: no caller, no wire |
+
+### Mounting a controller under a version
+
+`version` on the controller mounts it under `/v<N>`:
+
+```rust title="crates/features/src/posts/http/controller.rs"
+use nest_rs::http::{controller, routes};
+use std::sync::Arc;
+use nest_rs::http::Json;
+
+#[controller(path = "/posts", version = "1")]
+pub struct PostsV1Controller {
+    #[inject]
+    svc: Arc<PostsService>,
+}
+
+#[routes]
+impl PostsV1Controller {
+    #[get("/")]
+    #[authorize(Read, posts::Entity)]
+    async fn list(&self) -> Result<Json<Vec<Post>>> {
+        Ok(Json(self.svc.feed().await?))
+    }
+}
+```
+
+```console
+$ nestrs run dev api
+INFO nest_rs::routes: mounted host="PostsV1Controller" method="list" verb="GET" path="/v1/posts" version="1"
+```
+
+The boot log, the document and the served path build `/v1/posts` the same way.
+The version is opaque, `"1"` or `"beta"`, held to alphanumerics, `.` and `-` and
+32 bytes at compile time, since it is spliced into a path.
+
+### Serving one controller under several versions
+
+Most of a v2 is v1, so a controller mounts under both and a route says where it
+differs:
+
+```rust title="crates/features/src/posts/http/controller.rs"
+#[controller(path = "/posts", version = ["1", "2"])]
+pub struct PostsController {
+    #[inject]
+    svc: Arc<PostsService>,
+}
+
+#[routes]
+impl PostsController {
+    #[get("/{id}")]
+    #[authorize(Read, posts::Entity)]
+    async fn get(&self, Path(id): Path<Uuid>) -> Result<Json<Post>> {
+        Ok(Json(self.svc.find(id).await?))
+    }
+
+    #[delete("/{id}")]
+    #[version("2")]
+    #[http_code(204)]
+    #[authorize(Delete, posts::Entity)]
+    async fn delete(&self, Path(id): Path<Uuid>) -> Result<()> {
+        Ok(self.svc.delete(id).await?)
+    }
+}
+```
+
+`DELETE /v1/posts/{id}` answers `405`, the path existing in v1 without that verb,
+and a path no v1 route serves answers `404`. A `#[version]` the controller never
+declared does not compile, since it would mount nowhere.
+
+### Running two versions side by side
+
+Two versions sharing nothing but a URL are a controller each, in one module:
+
+```rust title="crates/features/src/posts/http/module.rs"
+use nest_rs::core::module;
+
+use super::controller::{PostsV1Controller, PostsV2Controller};
+use crate::authz::AuthzModule;
+use crate::posts::PostsModule;
+
+#[module(
+    imports = [PostsModule, AuthzModule],
+    providers = [PostsV1Controller, PostsV2Controller],
+)]
+pub struct PostsHttpModule;
+```
+
+```rust title="crates/features/src/posts/http/controller.rs"
+#[controller(path = "/posts", version = "1")]
+pub struct PostsV1Controller { /* … */ }
+
+#[controller(path = "/posts", version = "2")]
+pub struct PostsV2Controller { /* … */ }
+```
+
+Both live in the feature's `http/controller.rs`: a version is a wire concern, not a
+second feature. They take two tags, `posts_v1` and `posts_v2`, and the version is
+decided at boot, never per request; the service stays one.
+
+### Selecting the version by header or media type
+
+`<PREFIX>_HTTP__VERSIONING` changes how a caller selects a version, and nothing in
+the controllers:
+
+```bash
+NESTRS_HTTP__VERSIONING=header \
+NESTRS_HTTP__VERSION_HEADER=X-API-Version \
+NESTRS_HTTP__DEFAULT_VERSION=1 \
+nestrs run dev api
+```
+
+| `VERSIONING` | The caller writes |
+|---|---|
+| `uri` (default) | `GET /v2/posts` |
+| `header` | `GET /posts` + `X-API-Version: 2` |
+| `media_type` | `GET /posts` + `Accept: application/json; version=2` |
+
+The version is resolved per request in front of routing and folded into the path
+the controller mounts at, which the boot log names:
+
+```console
+$ NESTRS_HTTP__VERSIONING=header nestrs run dev api
+INFO nest_rs::routes: mounted host="PostsV1Controller" method="list" verb="GET" path="/v1/posts" version="1"
+```
+
+| The request | The answer |
+|---|---|
+| at an address no versioned route serves | served, whatever version it states |
+| stating a version where an unversioned route shares the address | the versioned route |
+| stating none, with `DEFAULT_VERSION` set | the default among versions; self-mounts and unversioned routes as written |
+| an unknown version on a versioned path | `404`, never a fallback |
+| `/v2/posts` under `header` or `media_type` | `404`: one way to ask |
+| a malformed version, past 32 bytes or out of its set | `400`, in front of routing |
+
+The document follows the caller: it names `/posts`, each versioned operation gains
+the version as an `in: header` parameter, `required` unless a default answers, and
+one document is served per version:
+
+```console
+$ curl -s localhost:3000/api-json/v2 | jq '.paths."/posts".get.parameters[0]'
+{
+  "name": "x-api-version",
+  "in": "header",
+  "required": true,
+  "description": "Selects the API version this operation is served under.",
+  "schema": { "type": "string", "enum": ["2"] }
+}
+```
+
+`GET /api-json` serves the default version, every version when none is set. URL
+versioning is cacheable and greppable in a log, a header keeps one URL per resource,
+and the choice is a deployment's.
+
+## CORS and security headers
+
+### Allowing a browser origin
+
+CORS turns on once `cors.origins` lists an origin; set it in a file or in code:
+
+```bash title=".env.production" frame="terminal"
+NESTRS_HTTP__CORS_ORIGINS=https://app.example.com,https://admin.example.com
+NESTRS_HTTP__CORS_METHODS=GET,POST,PUT,DELETE
+NESTRS_HTTP__CORS_HEADERS=Content-Type,Authorization
+NESTRS_HTTP__CORS_CREDENTIALS=true
+NESTRS_HTTP__CORS_MAX_AGE_SECS=3600
+```
+
+```rust title="apps/api/src/module.rs"
+use std::time::Duration;
+
+use nest_rs::core::module;
+use nest_rs::http::{HttpCors, HttpConfig, HttpModule};
+
+#[module(imports = [
+    HttpModule::for_root(HttpConfig {
+        cors: Some(HttpCors {
+            origins: vec!["https://app.example.com".into()],
+            methods: vec!["GET".into(), "POST".into()],
+            headers: vec!["Content-Type".into(), "Authorization".into()],
+            credentials: true,
+            max_age: Some(Duration::from_secs(3600)),
+            ..Default::default()
+        }),
+        ..Default::default()
+    }),
+])]
+pub struct ApiModule;
+```
+
+The policy answers outermost, so a preflight (an `OPTIONS` naming
+`Access-Control-Request-Method`) is answered before any guard, and every answer
+under it carries `Vary: Origin`. An origin is written as a browser sends it,
+`scheme://host[:port]`, an internationalized host in its `xn--` form, and compared
+as origins (RFC 6454) on the special schemes; the answer echoes the page's own
+`Origin`.
+
+With no `methods`, the routes' methods and `GET`, `HEAD`, `POST` are admitted. With
+no `headers`, every header a preflight asks for is admitted, and its answer echoes
+them. Once `headers` lists any, the answer names those listed, the browser holds the
+request to them, and the policy refuses a preflight only when it asks for headers
+and none of them is listed.
+
+| The policy | The boot |
+|---|---|
+| `*` in any list beside `credentials` | refused: a browser reads it as a literal |
+| `null` among the origins | refused: every sandboxed iframe sends it |
+| `CONNECT`, `TRACE` or `TRACK` among the methods | refused |
+| an entry a list cannot take | refused, naming the list and the entry's place, never the entry |
+
+A `*` in `origins` opens the API to every origin, and in `methods` admits every
+method: that line is the opening. In `headers` it admits every header, as an
+empty list already does.
+
+A request the policy refuses answers `403` and files one `warn` on `nest_rs::http`,
+`cross-origin request refused by the CORS policy`, whose `reason` names the failed
+check, `origin_not_allowed`, `method_not_allowed` or `headers_not_allowed`, and
+nothing the request sent.
+
+Once the origins are set, only those listed pass, on every route, the server's own
+included only when listed, which keeps a DNS-rebinding page from passing for it.
+With no `cors`, a controller's route sends no CORS header, so a browser keeps its
+answer from another origin's page.
+
+A browser consults CORS neither before a WebSocket upgrade nor before a request
+needing no preflight, so a WebSocket gateway, the GraphQL socket and `/mcp` check
+`Origin` themselves against the same origins, CORS on or off; a client sending none,
+anything but a browser, passes. With no `cors`, these mounts admit a page on the
+server's own origin and answer any other `403`. Each refusal files `browser origin
+refused` at `warn` on the mount's target, never with the `Origin` or `Host`:
+
+| Field | Holds |
+|---|---|
+| `reason` | the first check failed: `origin_repeated`, `origin_not_visible_ascii`, `origin_not_serialized` or `origin_null` on the field, then `host_missing`, `scheme_differs`, `host_differs` or `port_differs` against the request's own origin (RFC 6454) |
+| `scheme` | the sent origin's, `http`, `https` or `other`; absent on a field check |
+| `trusted_proxy` | whether the request came through a listed proxy |
+| `hint` | the settings that would admit it, `<PREFIX>_HTTP__CORS_ORIGINS` and, while the peer is no listed proxy, `<PREFIX>_HTTP__TRUSTED_PROXIES`; `*` in the first for `origin_null`; absent on the three checks before it |
+
+Behind a proxy that rewrites `Host` or ends TLS, list it in
+[`trusted_proxies`](#trusting-a-proxy).
+
+### Setting the security headers
+
+Every answer carries safe headers by default, each written only where the answer
+sets none:
+
+| Header | Default | What it keeps |
+|---|---|---|
+| `X-Content-Type-Options` | `nosniff` | the browser from sniffing a type |
+| `X-Frame-Options` | `DENY` | any framing |
+| `Referrer-Policy` | `strict-origin-when-cross-origin` | the path and query from another origin |
+| `Cross-Origin-Opener-Policy` | `same-origin` | a cross-origin opener's `window` reference |
+| `Cross-Origin-Resource-Policy` | `same-origin` | a no-cors cross-origin load; CORS requests untouched |
+| `Cache-Control` | `no-store` | a copy in any browser, proxy or CDN (RFC 9111 §4.2.2, §3.5) |
+| `Strict-Transport-Security` | `max-age=31536000; includeSubDomains`, under TLS alone | a downgrade to plaintext |
+| `Content-Security-Policy` | off: its sources are the app's | — |
+| `Cross-Origin-Embedder-Policy` | off: `require-corp` breaks subresources | — |
+| `Permissions-Policy` | off: a guess disables the app's own features | — |
+
+Each variable is its field's name under `SECURITY_HEADERS_`: `off` drops one, a
+blank value fails the boot, and `SECURITY_HEADERS_ENABLED` is the switch:
+
+```bash title=".env" frame="terminal"
+NESTRS_HTTP__SECURITY_HEADERS_ENABLED=false
+NESTRS_HTTP__SECURITY_HEADERS_FRAME_OPTIONS=SAMEORIGIN
+NESTRS_HTTP__SECURITY_HEADERS_HSTS=off
+NESTRS_HTTP__SECURITY_HEADERS_CONTENT_SECURITY_POLICY="default-src 'self'"
+```
+
+```rust title="apps/api/src/module.rs"
+use nest_rs::http::{HttpConfig, HttpModule, HttpSecurityHeaders};
+
+HttpModule::for_root(HttpConfig {
+    security_headers: HttpSecurityHeaders {
+        frame_options: Some("SAMEORIGIN".into()),
+        ..Default::default()
+    },
+    ..Default::default()
+});
+```
+
+A route's own value wins, `#[response_header("cache-control", "public,
+max-age=60")]` among them, and one weaker than the deployment's is the opening, in
+the route a reviewer reads. Every answer takes them, a guard's denial, the edge's
+own refusals, a `304` and the CORS layer's included, so a `304` states the
+`Cache-Control` its `200` states (RFC 9110 §15.4.5). The Swagger UI keeps its own,
+stricter policy.
+
+## HTTPS and proxies
+
+### Serving HTTPS
+
+A certificate and its key turn the transport to [rustls](https://docs.rs/rustls),
+offering HTTP/2 then HTTP/1.1:
+
+```bash
+# Inline (suits k8s secrets, systemd EnvironmentFile, …)
+NESTRS_HTTP__TLS_CERT="$(cat fullchain.pem)" \
+NESTRS_HTTP__TLS_KEY="$(cat privkey.pem)" \
+nestrs run dev api
+
+# Or by path — the transport reads the pair and keeps watching it
+NESTRS_HTTP__TLS_CERT_FILE=/etc/letsencrypt/.../fullchain.pem \
+NESTRS_HTTP__TLS_KEY_FILE=/etc/letsencrypt/.../privkey.pem \
+nestrs run dev api
+```
+
+One half of the pair fails the boot rather than falling back to plaintext, and so
+do both spellings of one half in the same tier. In code, `HttpTls::new(cert, key)`
+takes inline PEM, loaded once, and `HttpTls::from_files(cert, key)?` reads files it
+watches.
+
+### Renewing a certificate without a restart
+
+A pair read from files is re-read every `TLS_RELOAD_SECS` and swapped into the
+running listener:
+
+```bash title=".env.production" frame="terminal"
+NESTRS_HTTP__TLS_RELOAD_SECS=300
+```
+
+The port stays bound, connections finish, and certbot's `--deploy-hook` needs no
+restart; `0` stops the watch. A pair it cannot read leaves the current certificate
+serving with a `warn` on `nest_rs::http`, and a pair is installed only once it reads
+back identical twice. A hook writing the two files more than one interval apart
+installs a mismatched pair, so it writes them together or the interval outlasts
+the gap; certbot and cert-manager swap atomically.
+
+### Trusting a proxy
+
+A forwarding header counts only when the peer is a proxy you listed:
+
+```bash
+# The deployment's ingress, named once. Read by ClientIp *and* the throttler.
+NESTRS_HTTP__TRUSTED_PROXIES=10.0.0.1,10.42.0.0/16
+```
+
+An entry is an address or a CIDR range; in code `trusted_proxy!("10.42.0.0/16")`
+checks a literal as it compiles. A `/0`, ranges covering every address of a family,
+and a range with bits set past its prefix (`10.0.0.1/8`) fail the boot. An IPv4 peer
+on `[::]`, `::ffff:10.0.0.1`, is `10.0.0.1` to the list.
+
+| In front of the app | What to list |
+|---|---|
+| nginx, `$proxy_add_x_forwarded_for` | nginx's address |
+| Envoy, `use_remote_address: true` | every Envoy hop, the mesh's range |
+| HAProxy, `option forwardfor` or `option forwarded` | HAProxy's address |
+| AWS Application Load Balancer, `append` mode | the subnets its nodes take |
+| Google Cloud external Application Load Balancer | its front ends (`35.191.0.0/16`, `130.211.0.0/22`) **and the forwarding rule's address** |
+
+The client is the rightmost hop your infrastructure wrote, since a caller can only
+prepend; a chain over several lines is one list. Behind Google Cloud, leaving the
+forwarding rule off answers its address for every caller, and behind HAProxy's
+`option forwarded` alone, have it delete the `X-Forwarded-For` it does not write.
+
+<Aside type="caution">
+Treat the result as **observational** (geolocation hints, sampling keys),
+never as an authn or authz input — and as personal data: the framework writes it
+on no line and no span, and a line of yours holding it holds personal data. The peer is trustworthy; the hop behind
+it is only as trustworthy as the proxy that wrote it — list an ingress here only
+if it strips and rewrites the client's own forwarding headers.
+
+The [throttler](/rate-limiting/) resolves the client through this same
+mechanism, from this same list, so a request is never rate-limited as one
+address and handed to a handler as another.
+</Aside>
+
+## Bounds and shutdown
+
+Every wait the transport owns is bounded, and a value outside its range fails the
+boot naming the variable, set in the environment or pinned.
+
+### Capping the request body
+
+Whatever reads a body reads at most `MAX_BODY_BYTES`, 2 MiB by default:
+
+```bash title=".env.production" frame="terminal"
+NESTRS_HTTP__MAX_BODY_BYTES=4194304   # 4 MiB
+```
+
+A body is read after routing and the guards, so a refused request is answered
+before a byte is taken and an `Expect: 100-continue` client is never told to go on.
+A declared `Content-Length` past the cap is refused unread, and a read past it
+answers `413` whatever the reader made of it; a route needing less reads its body
+[under its own cap](#reading-the-raw-body).
+
+### Bounding a request
+
+`REQUEST_TIMEOUT_SECS` bounds one request from its arrival, 20 seconds by default,
+`0` for none:
+
+```bash title=".env.production" frame="terminal"
+NESTRS_HTTP__REQUEST_TIMEOUT_SECS=15
+NESTRS_HTTP__REQUEST_TIMEOUT_SECS=0    # no timeout at all
+```
+
+An overrun answers `503` with a `Retry-After`, never `504`: this transport is the
+origin (RFC 9110 §15.6.4), and a `504` sends a retry to a node that overruns again.
+Under a unit of work the writes roll back, and a commit that never answered is a
+`500` ([A deadline cuts the body, never the
+commit](/database/#a-deadline-cuts-the-body-never-the-commit)). A budget past the
+shutdown window, or none, files one `warn` at boot, `the request timeout outlasts
+the shutdown window`.
+
+The default equals the window, so a request admitted before a stop is answered
+inside it, and the framework's own waits under a request stop at 18 seconds. A
+WebSocket message and an MCP operation take their own
+([WebSocket](/websockets/socket-lifecycle/#what-bounds-a-socket),
+[MCP](/mcp/configuration/#the-operation-timeout)).
+
+### Capping connections
+
+The transport serves at most `MAX_CONCURRENT_CONNECTIONS` at once, 10 000 by
+default:
+
+```bash title=".env.production" frame="terminal"
+NESTRS_HTTP__MAX_CONCURRENT_CONNECTIONS=50000
+```
+
+Past it a new connection waits in the listen backlog, seeing latency, then the
+kernel's refusal, never a reset; an upgraded socket counts until it closes. One
+`warn` on `nest_rs::http` names the variable while connections wait and one `info`
+follows. Raise `ulimit -n` with it, and behind a proxy capping its upstream
+connections keep this one at or above the proxy's.
+
+| On one connection | The bound |
+|---|---|
+| HTTP/2 streams at once | `200` (RFC 9113 §5.1.2); a client resetting faster is sent `GOAWAY` ([CVE-2023-44487](https://nvd.nist.gov/vuln/detail/CVE-2023-44487)) |
+| an HTTP/1 head | `64 KiB` and `100` fields, else `431` (RFC 6585 §5); a long target on a reused connection `414` |
+| an HTTP/2 header list | `16 KiB`, else `431` on that stream alone |
+
+A long target counts in the head, so hyper answers it `431` where RFC 9112 §3
+names `414`, since it cannot tell the two apart
+([hyperium/hyper#3874](https://github.com/hyperium/hyper/issues/3874)). A client
+speaking HTTP/2 from its first byte is served in plaintext too, and every
+socket is written with `TCP_NODELAY`.
+
+### Setting the connection deadlines
+
+Each phase has a deadline in whole seconds, so a client holding a connection idle
+gives its place back; `0` turns none of them off:
+
+```bash title=".env.production" frame="terminal"
+NESTRS_HTTP__HEADER_READ_TIMEOUT_SECS=10
+NESTRS_HTTP__BODY_READ_TIMEOUT_SECS=15
+NESTRS_HTTP__IDLE_TIMEOUT_SECS=620
+NESTRS_HTTP__SEND_TIMEOUT_SECS=120
+```
+
+| Phase | Deadline | At the deadline |
+|---|---|---|
+| the first request head | `HEADER_READ_TIMEOUT_SECS`, 30 s from accept, TLS included | closed |
+| idle, nothing in flight | `IDLE_TIMEOUT_SECS`, 75 s from the last answer | HTTP/1 closed, HTTP/2 `GOAWAY` |
+| a later HTTP/1 head | `HEADER_READ_TIMEOUT_SECS` from its first byte | closed |
+| a body that stops arriving | `BODY_READ_TIMEOUT_SECS`, 10 s from its last frame | `408` (RFC 9110 §15.5.9), HTTP/1 closed |
+| a write the peer takes nothing of | `SEND_TIMEOUT_SECS`, 60 s while it waits | dropped; on HTTP/2 that stream reset |
+
+A body stopping within the request budget's last gap answers the budget's `503`
+first, which one boot `warn` says when the gap reaches the budget. The send cut
+files `the peer took nothing within the send deadline; it is cut off` on its edge's
+target, and a slow reader that keeps taking bytes is never cut. Behind a load
+balancer keep `IDLE_TIMEOUT_SECS` above the balancer's own, `620` behind Google
+Cloud's 600, or it answers `502`.
+
+### Shutting down
+
+On `SIGTERM` or `SIGINT` the transport stops accepting and gives what still answers
+`SHUTDOWN_TIMEOUT_SECS`, 20 seconds by default:
+
+```bash title=".env.production" frame="terminal"
+NESTRS_HTTP__SHUTDOWN_TIMEOUT_SECS=55    # beside a 5 s preStop sleep and terminationGracePeriodSeconds: 70
+```
+
+The window, half a second to unwind, five for the hooks, three for the telemetry
+flush and one for the console make 29.5 seconds, under a pod's 30
+([the way down](/fundamentals/shutdown/)). It takes whole seconds from `1` to
+`3600`; `0` is refused, since an unbounded wait is what the window prevents.
+
+| At the signal | What happens |
+|---|---|
+| an idle connection | closed |
+| a request still running | answered, then closed; dropped when the window closes first, its line `outcome="cancelled"` |
+| an `#[sse]` or MCP `GET` stream | ended at once, cleanly, so `EventSource` reconnects elsewhere |
+| a download | given the window, then cut, `outcome="cancelled"` |
+| a gateway's WebSocket | closed `1001 Going Away` after the message it answers |
+| a graphql-ws socket | its subscriptions completed, then closed alike |
+| an MCP operation | given the window, then stopped, one `warn` counting them |
+| a socket a hand-built self-mount upgraded | the developer's: neither waited for nor closed |
+
+When the window closes on open connections, one `warn` counts `cut` and
+`upgraded_open`, and what still runs half a second later is named. A client that
+resets is seen and files `outcome="cancelled"`; one closing its socket ordinarily is
+a legal half-close, so its handler runs to its end.
+
+## Testing
+
+### Driving a route in a test
+
+The suite boots the module `main` boots, and every module of it reaches the fixture
+([Sharing fixtures across a suite](/testing/#sharing-fixtures-across-a-suite)):
+
+```rust title="apps/api/tests/e2e/http.rs (from the demo, abridged)"
+#[tokio::test]
+async fn an_undecodable_value_is_refused_without_quoting_it() {
+    let app = boot().await;
+    let bearer = sign(&app, ORG_ID, Role::Admin);
+    let secret = "sk_live_51UndecodableMarker";
+    let resp = app
+        .http()
+        .post("/orgs")
+        .header(header::AUTHORIZATION, &bearer)
+        .body_json(&json!({ "name": [secret] }))
+        .send()
+        .await;
+    resp.assert_status(StatusCode::BAD_REQUEST);
+    let body = resp.0.into_body().into_string().await.expect("a body");
+    assert!(!body.contains(secret), "{body}");
+    assert!(body.contains("expected a string"), "{body}");
+    // …
+}
+```
+
+`app.http()` runs the request through the app's guards and routes in process, with
+no socket ([Sending a request](/testing/#sending-a-request)).
+
+### Asserting a problem document
+
+A modelled failure asserts its status, its media type and its body:
+
+```rust title="apps/api/tests/e2e/http.rs (from the demo, abridged)"
+#[tokio::test]
+async fn every_modelled_failure_returns_rfc9457_problem_json() {
+    let app = boot().await;
+    let bearer = sign(&app, ORG_ID, Role::Admin);
+    // …
+    let bad_request = app
+        .http()
+        .get("/users/not-a-uuid")
+        .header(header::AUTHORIZATION, &bearer)
+        .send()
+        .await;
+    bad_request.assert_status(StatusCode::BAD_REQUEST);
+    bad_request.assert_header(header::CONTENT_TYPE, "application/problem+json");
+    // …
+    create_org(&app, &bearer, "Conflict Co").await;
+    let conflict = app
+        .http()
+        .post("/orgs")
+        .header(header::AUTHORIZATION, &bearer)
+        .body_json(&json!({ "name": "Conflict Co" }))
+        .send()
+        .await;
+    conflict.assert_status(StatusCode::CONFLICT);
+    conflict.assert_header(header::CONTENT_TYPE, "application/problem+json");
+    let conflict_body = conflict.json().await;
+    let conflict_problem = conflict_body.value().object();
+    assert_eq!(conflict_problem.get("status").i64(), 409);
+    assert_eq!(conflict_problem.get("title").string(), "Conflict");
+    // …
+}
+```
+
+`json()` reads the body and `value()` walks it, a step finding something else
+failing by its path ([Reading a JSON reply](/testing/#reading-a-json-reply)).
+
+### Asserting a negotiated encoding
+
+The same route answers encoded or plain by what the request accepts:
+
+```rust title="apps/api/tests/e2e/http.rs (from the demo)"
+#[tokio::test]
+async fn responses_are_gzip_compressed_when_the_client_accepts_it() {
+    let app = boot().await;
+    let bearer = sign(&app, ORG_ID, Role::Admin);
+
+    let compressed = app
+        .http()
+        .get("/users")
+        .header(header::AUTHORIZATION, &bearer)
+        .header(header::ACCEPT_ENCODING, "gzip")
+        .send()
+        .await;
+    compressed.assert_status_is_ok();
+    compressed.assert_header(header::CONTENT_ENCODING, "gzip");
+
+    let plain = app
+        .http()
+        .get("/users")
+        .header(header::AUTHORIZATION, &bearer)
+        .send()
+        .await;
+    plain.assert_status_is_ok();
+    plain.assert_header_is_not_exist(header::CONTENT_ENCODING);
+}
+```
+
+The demo's api compresses from its `.env`, which the test profile reads.
+
+### Serving TLS in a test
+
+A handshake needs a real socket, so the test serves the transport on a free port
+over a pair issued in process:
+
+```rust title="apps/api/tests/e2e/tls.rs"
+use nest_rs::core::{App, Transport, module};
+use nest_rs::http::{HttpConfig, HttpTls, HttpTransport, Result, controller, routes};
+use nest_rs::testing::TestAuthority;
+use tokio_util::sync::CancellationToken;
+
+#[controller(path = "/")]
+struct PingController;
+
+#[routes]
+impl PingController {
+    #[get("/ping")]
+    #[public]
+    async fn ping(&self) -> Result<&'static str> {
+        Ok("pong")
+    }
+}
+
+#[module(providers = [PingController])]
+struct PingModule;
+
+#[tokio::test]
+async fn the_transport_answers_over_tls() -> anyhow::Result<()> {
+    let authority = TestAuthority::new();
+    let leaf = authority.server(&["127.0.0.1"]);
+    let app = App::builder().module::<PingModule>().build().await?;
+    let mut transport = HttpTransport::from_config(&HttpConfig {
+        host: "127.0.0.1".into(),
+        port: 0,
+        tls: Some(HttpTls::new(leaf.cert, leaf.key)),
+        ..Default::default()
+    })?;
+    transport.configure(app.container()).await?;
+    let addr = transport.listen().await?.addresses[0];
+    let cancel = CancellationToken::new();
+    let stop = cancel.clone();
+    tokio::spawn(async move {
+        let _ = Box::new(transport).serve(stop).await;
+    });
+
+    let trusted = reqwest::Certificate::from_pem(authority.pem().as_bytes())?;
+    let client = reqwest::Client::builder().tls_certs_only([trusted]).build()?;
+    let answer = client.get(format!("https://{addr}/ping")).send().await?;
+    assert_eq!(answer.text().await?, "pong");
+    cancel.cancel();
+    Ok(())
+}
+```
+
+No certificate is committed: `TestAuthority` issues the pair for the run, and the
+client trusts that authority alone
+([Standing in for a service the app calls](/testing/#standing-in-for-a-service-the-app-calls)).
+
+## Configuration
+
+A bare import reads these, and `HttpModule::for_root(cfg)` pins a base they overlay
+field by field, each in
+[`HttpConfig`](https://docs.rs/nest-rs-http/latest/nest_rs_http/struct.HttpConfig.html):
+
+| Variable | Default | What it sets |
+|---|---|---|
+| `<PREFIX>_HTTP__HOST` | `0.0.0.0` | the listen address |
+| `<PREFIX>_HTTP__PORT` | `3000` | the listen port |
+| `<PREFIX>_HTTP__GLOBAL_PREFIX` | none | [a prefix for every route](#mounting-under-a-prefix) |
+| `<PREFIX>_HTTP__TLS_CERT` · `<PREFIX>_HTTP__TLS_KEY` | none: plain HTTP | [the PEM pair, inline](#serving-https) |
+| `<PREFIX>_HTTP__TLS_CERT_FILE` · `<PREFIX>_HTTP__TLS_KEY_FILE` | none | the PEM pair, read from files and watched |
+| `<PREFIX>_HTTP__TLS_RELOAD_SECS` | `60` | [how often a file pair is re-read](#renewing-a-certificate-without-a-restart), `0` never |
+| `<PREFIX>_HTTP__CORS_ORIGINS` | none: CORS off | [the origins a page may call from](#allowing-a-browser-origin) |
+| `<PREFIX>_HTTP__CORS_METHODS` | the routes' methods | the methods a page may send |
+| `<PREFIX>_HTTP__CORS_HEADERS` | none: every header a preflight asks for | the request headers a page may send |
+| `<PREFIX>_HTTP__CORS_EXPOSED_HEADERS` | none | headers a page may read, beside `Link`, `Location` and `Retry-After` |
+| `<PREFIX>_HTTP__CORS_CREDENTIALS` | `false` | whether a credentialed request is admitted |
+| `<PREFIX>_HTTP__CORS_MAX_AGE_SECS` | none | how long a preflight is cached |
+| `<PREFIX>_HTTP__VERSIONING` | `uri` | [how a caller selects a version](#selecting-the-version-by-header-or-media-type) |
+| `<PREFIX>_HTTP__VERSION_HEADER` | `X-API-Version` | the header `header` reads |
+| `<PREFIX>_HTTP__DEFAULT_VERSION` | none | the version for a caller stating none |
+| `<PREFIX>_HTTP__MAX_BODY_BYTES` | `2097152` | [the body cap](#capping-the-request-body) |
+| `<PREFIX>_HTTP__REQUEST_TIMEOUT_SECS` | `20` | [one request's budget](#bounding-a-request), `0` none |
+| `<PREFIX>_HTTP__MAX_CONCURRENT_CONNECTIONS` | `10000` | [the connection cap](#capping-connections) |
+| `<PREFIX>_HTTP__HEADER_READ_TIMEOUT_SECS` | `30` | [the head deadline](#setting-the-connection-deadlines) |
+| `<PREFIX>_HTTP__BODY_READ_TIMEOUT_SECS` | `10` | the stalled-body deadline |
+| `<PREFIX>_HTTP__IDLE_TIMEOUT_SECS` | `75` | the idle deadline |
+| `<PREFIX>_HTTP__SEND_TIMEOUT_SECS` | `60` | the stalled-write deadline |
+| `<PREFIX>_HTTP__SHUTDOWN_TIMEOUT_SECS` | `20` | [the shutdown window](#shutting-down) |
+| `<PREFIX>_HTTP__SSE_MAX_CONNECTION_SECS` | `14400` | [an event stream's lifetime](#sending-server-sent-events), `0` unlimited |
+| `<PREFIX>_HTTP__SSE_KEEP_ALIVE_SECS` | `15` | an event stream's keep-alive comment, `0` none |
+| `<PREFIX>_HTTP__SECURITY_HEADERS_ENABLED` | `true` | [the default headers](#setting-the-security-headers), all at once |
+| `<PREFIX>_HTTP__SECURITY_HEADERS_CONTENT_TYPE_OPTIONS` | `true` | `X-Content-Type-Options: nosniff`, a boolean: `false` drops it |
+| `<PREFIX>_HTTP__SECURITY_HEADERS_FRAME_OPTIONS` | `DENY` | `X-Frame-Options` |
+| `<PREFIX>_HTTP__SECURITY_HEADERS_HSTS` | `max-age=31536000; includeSubDomains` | `Strict-Transport-Security`, under TLS |
+| `<PREFIX>_HTTP__SECURITY_HEADERS_REFERRER_POLICY` | `strict-origin-when-cross-origin` | `Referrer-Policy` |
+| `<PREFIX>_HTTP__SECURITY_HEADERS_CROSS_ORIGIN_OPENER_POLICY` | `same-origin` | `Cross-Origin-Opener-Policy` |
+| `<PREFIX>_HTTP__SECURITY_HEADERS_CROSS_ORIGIN_RESOURCE_POLICY` | `same-origin` | `Cross-Origin-Resource-Policy` |
+| `<PREFIX>_HTTP__SECURITY_HEADERS_CACHE_CONTROL` | `no-store` | `Cache-Control` |
+| `<PREFIX>_HTTP__SECURITY_HEADERS_CROSS_ORIGIN_EMBEDDER_POLICY` | off | `Cross-Origin-Embedder-Policy` |
+| `<PREFIX>_HTTP__SECURITY_HEADERS_PERMISSIONS_POLICY` | off | `Permissions-Policy` |
+| `<PREFIX>_HTTP__SECURITY_HEADERS_CONTENT_SECURITY_POLICY` | off | `Content-Security-Policy` |
+| `<PREFIX>_HTTP__SERVER_HEADER` | `false` | `Server: nestrs/<version>`, the framework crate's; off leaves no fingerprint |
+| `<PREFIX>_HTTP__COMPRESSION` | `false` | [response compression](#compressing-responses) |
+| `<PREFIX>_HTTP__ACCESS_LOG` | `true` | the `http.request` line on `nest_rs::operation` ([The operation log](/opentelemetry/operation-log/)) |
+| `<PREFIX>_HTTP__TRUSTED_PROXIES` | none | [the proxies whose headers are believed](#trusting-a-proxy) |
+
+Bounds are on the
+[environment reference](/configuration/env-reference/#http--prefix_http__).
+
+### Pinning the configuration in code
+
+The root pins what the code means whatever the machine:
+
+```rust title="apps/api/src/module.rs"
+use nest_rs::core::module;
+use nest_rs::http::{HttpConfig, HttpModule};
+
+#[module(imports = [
+    HttpModule::for_root(HttpConfig { compression: true, ..Default::default() }),
+])]
+pub struct ApiModule;
+```
+
+A pin takes the whole `<PREFIX>_HTTP__*` namespace off the `.env` cascade: the real
+environment still overrides any field, but a `.env` key no longer reaches it, and
+the boot names each such key at `warn`
+([the dual-path rule](/configuration/#the-dual-path-rule)). A feature crate never
+pins: its bare `HttpModule` reads the same variables, and the app runs one server.
+
+## Limits
+
+- **A computed status or a streamed body documents less.** A `Response` or a
+  `(StatusCode, B)` pair documents the `2XX` range, and a streamed body a media type
+  with no schema.
+- **Streaming bounds memory, not the request.** An upload is still read under
+  `MAX_BODY_BYTES` and the request budget, so a large file over a slow link raises
+  both or turns the budget off; no route has a budget of its own yet, and a presigned
+  upload avoids the server at all.
+- **A multipart request's type is read strictly.** Another media type answers `415`,
+  and a `boundary` missing, repeated or outside RFC 2046's 1 to 70 characters `400`,
+  saying which and never the value.
+- **Server-sent events are one-way and HTTP only.** Two-way traffic is a
+  [WebSocket](/websockets/).
+- **A head the server cannot read carries no default header.** hyper answers a
+  malformed head's `400` and a `431` before any request exists.
+- **Compression and integrity checks do not mix.** A weak tag never matches
+  `If-Match` or `If-Range`, so a write guarded by an encoded read's tag is refused:
+  read that tag without `Accept-Encoding`.
+
+## What fails if you get it wrong
+
+A route template another router taught is refused where it is written:
+
+```text frame="terminal"
+error: #[get] `/users/:id`: `:id` is the 6.x parameter syntax — write `/users/{id}`
+error: #[get] `/files/*rest`: `*rest` is the 6.x catch-all syntax — write `/files/{*rest}`
+error: #[get] `/{id:\d+}`: a route parameter carries no pattern — parse it with its type (`Path<u64>`) or a pipe
+error: #[get] `/{id}.json`: `{id}` ends its segment — a parameter reads up to the next `/`
+error: #[get] `/{*rest}/meta`: `{*rest}` comes last — a catch-all takes the rest of the path
+```
+
+| Symptom | Cause | Fix |
+|---|---|---|
+| the build stops on a handler argument | a pattern binding two names, `Path((a, b))` | bind the extractor whole and destructure in the body |
+| a route answers `500`, filing `a handler reads path parameters its route cannot bind` | the handler reads more or fewer parameters than the route declares | bind every parameter, or read them through a struct |
+| the boot fails naming `<PREFIX>_HTTP__DEFAULT_VERSION` | the default names a version no controller declares | declare it with `#[controller(version = …)]`, or unset it |
+| the build stops on `#[version]` | a version the controller never declared | add it to the controller's list |
+| the boot fails with `invalid CORS config` | `*` in a list beside `credentials` | list the values, or turn `credentials` off |
+| the boot fails naming the other half of the TLS pair | one half of the pair set, or both spellings of one half | set the cert and the key, one spelling each |
+| the boot fails naming `<PREFIX>_HTTP__TRUSTED_PROXIES` | an entry that is no address or range, a `/0`, or bits past the prefix | list each proxy by its address or its range |
+| the boot fails naming a bound's variable | a value outside its range, set or pinned | the [environment reference](/configuration/env-reference/#http--prefix_http__) gives each range |
 
 ## Going further
 
-- [OpenAPI](/openapi/) — a self-composing OpenAPI 3.1 document and Swagger
-  UI, read off the routes above.
-- [Security](/security/) — bind an `AuthnGuard` and an `AbilityGuard` to
-  attach the principal and gate actions per row.
-- [GraphQL](/graphql/), [WebSockets](/websockets/), [MCP](/mcp/) — each
-  mounts on the same `HttpTransport` you configured here.
+- [OpenAPI](/openapi/) — the document these routes compose, and how an operation
+  says more.
+- [Static files](/static-files/) — a front end served beside the routes.
+- [Rate limiting](/rate-limiting/) — the throttler keyed on the client address.
+- [Testing](/testing/) — what a suite boots, drives and replaces.

@@ -7,16 +7,32 @@ sidebar:
 
 import { Aside } from '@astrojs/starlight/components';
 
-Import one module and your REST API documents itself. `OpenApiModule` serves an
-**OpenAPI 3.1** document at `GET /api-json` and a bundled, offline **Swagger UI**
-at `GET /api` — composed from the route table and your `Json<T>` types. There is
-no spec to hand-write, and it **cannot drift** from the code: change a handler,
-the document changes with it.
+Import one module and the REST API documents itself: an **OpenAPI 3.1** document
+at `GET /api-json` and a bundled Swagger UI at `GET /api`, composed from the route
+table and the `Json<T>` types, so it cannot drift from the code. `#[api]` adds
+what a signature cannot say:
 
-`nest-rs-openapi` builds on [schemars](https://docs.rs/schemars) for the JSON
-Schema derivation and bundles [Swagger UI](https://swagger.io/tools/swagger-ui/)
-as the offline browser asset — the framework wires both behind the route table
-so the spec composes itself.
+```rust title="crates/features/src/posts/http/controller.rs (from the demo)"
+#[post("/{id}/publish")]
+#[authorize(Update, bind = PostsService)]
+#[use_guards(PostAuthorGuard)]
+#[api(
+    summary = "Publish a draft post",
+    description = "Transitions a draft to published and writes a publication audit row in the \
+                   same transaction. The id loads the `Update`-authorized post through the \
+                   service. Re-publishing an already published post returns RFC 9457 \
+                   `application/problem+json` (409)."
+)]
+async fn publish(&self, post: Authorized<Update, PostEntity>) -> Result<Json<Post>, PostError> {
+    Ok(Json(self.svc.publish(post.into_inner()).await?))
+}
+```
+
+The path, the verb, the id parameter, the `200` with the `Post` schema, the
+`bearerAuth` requirement and every error status the route can answer are read off
+the signature and its guards. [schemars](https://docs.rs/schemars) derives the
+schemas, and the [Swagger UI](https://swagger.io/tools/swagger-ui/) ships in the
+binary.
 
 ## Install
 
@@ -26,8 +42,8 @@ cargo add nest-rs --features openapi
 
 ## Wire it in
 
-Add `OpenApiModule` to the app root, alongside the controllers it
-should document:
+Add [`OpenApiModule`](https://docs.rs/nest-rs-openapi/latest/nest_rs_openapi/struct.OpenApiModule.html)
+to the app root, beside the controllers it documents:
 
 ```rust title="apps/api/src/module.rs (from the demo, abridged)"
 use nest_rs::core::{GlobalInterceptors, module};
@@ -48,40 +64,10 @@ use nest_rs::openapi::OpenApiModule;
 pub struct ApiModule;
 ```
 
-That's the whole opt-in. The module self-mounts both endpoints on the
-`HttpTransport` it imports — the one the app's HTTP adapters serve on: same
-port, same CORS, no second server. The bare import reads
-`<PREFIX>_OPENAPI__*` from the [`.env` cascade](/configuration/); pass an
-`OpenApiConfig` to `OpenApiModule::for_root` to pin it in code instead.
-
-## What you get
-
-- **`GET /api-json`** — the OpenAPI 3.1 document, **composed from the route
-  table** your app serves. Every `#[controller]` your app mounts contributes its
-  operations; nothing is listed by hand.
-- **`GET /api`** — a **bundled** Swagger UI. The assets ship inside the binary,
-  so it works with no internet access and no CDN, and the page loads nothing
-  from elsewhere: it carries its own `Content-Security-Policy` (scripts and
-  requests from its own origin only, never framed), which a policy the
-  deployment sets for every response does not replace, and Swagger UI's online
-  validator, which would send the document's URL to swagger.io, is off.
-- **`GET /api-json/v{n}`** — one document per API version, and only under
-  `<PREFIX>_HTTP__VERSIONING=header` or `media_type`. OpenAPI 3.1 keys operations
-  by path, so two versions selected by a header cannot both be described at
-  `/posts`. Under the default `uri` strategy the version is already in the path
-  and `/api-json` describes every version at once. See
-  [Versioning](/http/versioning/).
-- **Schemas for free.** Request and response bodies are derived from your
-  `Json<T>` payload types via [`schemars`](https://docs.rs/schemars). An entity
-  declared with `#[expose]` already produces its JSON Schema — the same type
-  feeds the handler, the GraphQL schema, and this document, so the three stay in
-  sync by construction. See [Declaring an entity](/seaorm/#declaring-an-entity).
-
-<Aside type="note">
-  Because the document is composed from what the binary actually mounts, a worker
-  that serves no HTTP routes produces no spec — and an app only documents the
-  controllers it imports. Discovery is module-gated, like every other transport.
-</Aside>
+The module mounts both endpoints on the app's own HTTP transport: same port, same
+CORS, no second server. The bare import reads `<PREFIX>_OPENAPI__*`, and
+`OpenApiModule::for_root` pins an
+[`OpenApiConfig`](https://docs.rs/nest-rs-openapi/latest/nest_rs_openapi/struct.OpenApiConfig.html).
 
 ## Run it
 
@@ -95,156 +81,419 @@ $ curl -s http://localhost:3000/api-json | jq '.openapi, .info.title, (.paths | 
 ]
 ```
 
-Open [`http://localhost:3000/api`](http://localhost:3000/api) for the interactive
-Swagger UI — try a request straight from the browser.
+| Endpoint | Serves |
+|---|---|
+| `GET /api-json` | the document, composed from the routes the app mounts |
+| `GET /api` | Swagger UI, its assets in the binary, under its own `Content-Security-Policy` (its own origin alone, never framed) and with the online validator off |
+| `GET /api-json/v{n}` | one version's document, under `<PREFIX>_HTTP__VERSIONING=header` or `media_type` alone ([Versioning](/http/#selecting-the-version-by-header-or-media-type)) |
 
-## Describe an operation
+<Aside type="note">
+  The document is composed from what the binary mounts, so a worker serving no
+  HTTP route produces none, and an app documents only the controllers it imports:
+  discovery is module-gated, as on every transport.
+</Aside>
 
-The document is complete without annotations. `#[api(...)]` adds what the
-signature cannot say — a summary, a description, the group it sits in:
+## Describing an operation
 
-```rust title="crates/features/src/posts/http/controller.rs (from the demo)"
-#[post("/{id}/publish")]
-#[authorize(Update, bind = PostsService)]
-#[use_guards(PostAuthorGuard)]
-#[api(
-    summary = "Publish a draft post",
-    description = "Transitions a draft to published and writes a publication audit row in the \
-                   same transaction. The id loads the `Update`-authorized post through the \
-                   service. Re-publishing an already published post returns RFC 9457 \
-                   `application/problem+json` (409)."
+Each piece below is written once on the handler, and read by the document, the
+route and a generated client.
+
+### Adding a summary and a description
+
+A handler's `#[api]` takes them, and a `#[crud]` operation takes them through
+`api(<operation>(…))`:
+
+```rust title="crates/features/src/users/http/controller.rs (from the demo, abridged)"
+#[crud(
+    service = UsersService,
+    api(
+        get(
+            summary = "Get a user in the caller's org by id",
+            description = "A user outside the caller's org answers 403, an absent one 404."
+        ),
+        create(
+            summary = "Create a user in the caller's org",
+            description = "Requires a bearer JWT (obtain one from `POST /login` on the auth app). \
+                           The user's org is taken from the caller's token, never the body."
+        ),
+    ),
 )]
-async fn publish(&self, post: Authorized<Update, PostEntity>) -> Result<Json<Post>, PostError> {
-    Ok(Json(self.svc.publish(post.into_inner()).await?))
+impl UsersController {}
+```
+
+`#[api]` takes eight keys and refuses any other at compile time:
+
+| Key | Declares |
+|---|---|
+| `summary` | the operation's one line |
+| `description` | its long form |
+| `tags(...)` | [its group](#grouping-operations-with-tags) |
+| `response = Type` | [the payload a built `Response` sends](#declaring-the-payload-a-handler-builds) |
+| `multipart = Type` | [the parts of an upload form](#describing-a-body-that-is-not-json) |
+| `response_content_type = "type/subtype"` | [the media type of a streamed answer](#describing-a-body-that-is-not-json) |
+| `error(status = Type)` | [an error body of your own](#declaring-an-error-body-of-your-own) |
+| `deprecated = "YYYY-MM-DD"` | [the date the route was deprecated](#deprecating-a-route) |
+
+### Declaring the payload a handler builds
+
+A handler building its own `Response` names no body, so `response = Type` says it:
+
+```rust title="crates/features/src/posts/http/controller.rs"
+#[get("/archive")]
+#[authorize(Read, PostEntity)]
+#[api(
+    summary = "Every post at once",
+    response = Vec<Post>,
+)]
+async fn archive(&self) -> Result<Response> { /* ... */ }
+```
+
+Everywhere else the payload is read off the return type: a `Json<T>`
+bare, in a `Created`, a `Paginated` or a `Result`, an alias included, documents
+`T`, and a `Created<T>` its `201` and `Location`. `response` wins over the return
+type, so it never restates a typed answer.
+
+### Documenting a status the handler computes
+
+What only the handler knows is documented under `2XX`, OpenAPI's range for a
+status the document cannot name:
+
+```rust title="crates/features/src/posts/http/controller.rs"
+#[post("/{id}/publish")]
+async fn publish(&self, Path(id): Path<Uuid>) -> Result<(StatusCode, Json<Post>)> {
+    let (post, already) = self.svc.publish(id).await?;
+    let status = if already { StatusCode::OK } else { StatusCode::ACCEPTED };
+    Ok((status, Json(post)))
 }
 ```
 
-An operation `#[crud]` generates takes its `summary` and `description` the
-same way, through `api(create(…))` on the `#[crud]` line: `users`' generated
-create is documented so.
+A generated client reads `2XX` as success. A status that never varies is a
+[`#[http_code(N)]`](/http/#fixing-the-status-on-the-route), which the document
+names; a bare `ProblemDetails` return lists no success, only `4XX` and `5XX`.
 
-`#[api]` takes eight keys — `summary`, `description`, `tags(...)`,
-`response = Type`, `multipart = Type`, `response_content_type = "type/subtype"`,
-`error(status = Type)` and `deprecated = "YYYY-MM-DD"` — and refuses any other
-at compile time. Path, method, parameters, request schema and success status
-come from the handler signature. [OpenAPI operations](/openapi/operations/)
-covers each of them.
+### Describing a body that is not JSON
 
-## Schemas from `#[expose]`
+Text or bytes need nothing: the media type is read off the return type, and two
+keys describe what no type states:
 
-An entity decorated with `#[expose]` produces a wire DTO whose `JsonSchema`
-ends up in `components.schemas` the moment a handler returns `Json<User>`.
-The schema generator is **shared across every route**: payloads referenced from
-multiple handlers de-duplicate, and a `User` returned from `GET /users/{id}` is
-the same `$ref` as the one returned from the `List` endpoint.
+```rust title="crates/features/src/audio/http/controller.rs"
+#[post("/uploads/direct")]
+#[api(
+    summary = "Upload an audio file directly as multipart/form-data",
+    multipart = DirectUploadDto,
+)]
+async fn upload_direct(&self, upload: UploadedAudio) -> Result<Json<PresignedUrlDto>> { /* ... */ }
 
-The same type powers the GraphQL output type, the wire DTO the handler returns,
-and the JSON Schema in `/api-json` — change one column on the entity, all three
-move together. No hand-written schema, no annotation, nothing to drift.
+#[get("/download")]
+#[http_code(200)]
+#[api(
+    summary = "Stream a transcoded object back through the server",
+    response_content_type = "audio/mpeg",
+)]
+async fn download(&self, Query(query): Query<TranscodeDto>) -> Result<Response> { /* ... */ }
+```
+
+| The handler | The document says |
+|---|---|
+| returns a `String` or `&'static str` | `text/plain` |
+| returns `Bytes` or `Vec<u8>` | `application/octet-stream` |
+| returns a `Body` | `*/*` |
+| sets `#[response_header("content-type", "…")]` | that type |
+| takes `RawBody` or `Body` | an optional binary `*/*` request |
+| takes `Multipart` and declares nothing | `multipart/form-data`, a free-form object |
+| takes `Form<T>` on a `#[get]` | `T`'s fields as `in: query` |
+
+The type `multipart` names documents the form and reads no request: the extractor
+taking the parts is written apart, so a part renamed in one is renamed in the
+other. An [`#[sse]`](/http/#sending-server-sent-events) route needs no key, and
+`response_content_type` there is a compile error.
+
+### Documenting header parameters
+
+`Header<T>` binds headers as a DTO, each property an `in: header` parameter:
+
+```rust title="crates/features/src/notifications/http/controller.rs"
+#[input]
+pub struct StreamResumeDto {
+    #[serde(rename = "Last-Event-ID")]
+    pub last_event_id: Option<u32>,
+}
+
+#[sse("/events")]
+async fn events(&self, resume: Header<StreamResumeDto>) -> SseStream { /* ... */ }
+```
+
+An `Option` field is optional. A refused header answers the `400`
+[Reading headers](/http/#reading-headers) describes, and any parameter, an optional
+one and a path's included, makes the operation list that `400`.
+
+### Declaring an error body of your own
+
+A status answered with a body of its own is declared with `error(status = Type)`,
+`4xx` or `5xx` alone, as the health probes do:
+
+```rust title="nest_rs::health (the probes' routes)"
+#[get("/ready")]
+#[public]
+#[api(
+    summary = "Readiness probe: whether the process can take traffic",
+    error(503 = ProbeReport),
+)]
+async fn ready(&self) -> ProbeReport { /* ... */ }
+```
+
+The body is documented as `application/json`, beside the problem document where
+the framework can answer that status too, so a generated client types both. A
+`(StatusCode, B)` or a `Response` answering a `404` of its own is documented the
+same way.
+
+### Grouping operations with tags
+
+A tag groups operations in Swagger UI and names the class a generator emits them
+into:
+
+```rust title="crates/features/src/sign_in/http/controller.rs (from the demo, abridged)"
+#[post("/login")]
+// …
+#[api(summary = "Sign in with email and password", tags("Auth"))]
+async fn login(&self, Json(input): Json<LoginDto>) -> Result<AccessTokenResponse> {
+    // …
+}
+```
+
+A controller's routes default to its token, `PostsController` reading `posts`, so
+a `#[crud]` controller and the routes beside it share one group; `tags(...)`
+replaces it on one operation.
+
+### Deprecating a route
+
+`deprecated = "YYYY-MM-DD"` deprecates a route from the date it took effect:
+
+```rust title="crates/features/src/posts/http/controller.rs"
+#[get("/archive")]
+#[api(
+    description = "Use `GET /posts?first=100`.",
+    deprecated = "2026-10-08",
+)]
+async fn archive(&self) -> Result<Response> { /* ... */ }
+```
+
+```http
+HTTP/1.1 200 OK
+deprecation: @1791417600
+```
+
+The operation is `deprecated: true`, a generated client marks it `@deprecated`,
+and every answer, a guard's refusal included, carries the RFC 9745 header; a
+handler's `Err` is rendered past the route and carries none. A version string is a
+compile error, and so is Rust's own `#[deprecated]` on a handler or a controller,
+naming `#[api(deprecated = "…")]` on the handler.
+
+### Reading a field a grant may withhold
+
+A column a grant may withhold is nullable in the schema, and says so:
+
+```json title="apps/api/openapi.json (from the demo, abridged)"
+"email": {
+  "description": "Field-level authorization applies: reads `null` where the caller's ability withholds it.",
+  "type": [
+    "string",
+    "null"
+  ]
+},
+```
+
+Every key stays required. The sentence sits on the row's schema, so every route
+answering the row carries it, as do GraphQL's SDL and an MCP tool's output schema.
+
+## What the document derives
+
+| Part | Read off |
+|---|---|
+| `paths`, verbs, parameters | the route table: path, query and header parameters, an id as `format: uuid` |
+| request body | the extractor, and the media type it arrives as |
+| success status and payload | a `#[http_code]`, a `#[redirect]` or the return type, else `2XX` |
+| `components.schemas` | every type an operation reaches, an `#[expose]`d entity shared by `$ref` ([Declaring an entity](/seaorm/#declaring-an-entity)) |
+| security | `bearerAuth`, and any scheme a guard challenges with, on a route whose guards can answer `401`; `security: []` on a `#[public]` one none challenges |
+| response headers | `Location`, `Link`, `Deprecation` and every `#[response_header]` |
+| `tags` | the controller's token, or `tags(...)` |
+| `info`, `servers` | the configuration, and the transport's `global_prefix` |
+
+| Status | Listed when |
+|---|---|
+| `400` | a parameter or a body can be refused, or a header or media-type strategy versions a route |
+| `401`, `429`, `503` | a guard of the route or the app's pool declares it, with its challenge or `Retry-After` |
+| `403` | a posture's ability can refuse the row, or a CORS policy lists origins |
+| `404` | a path parameter or a version selects |
+| `408` | a body can stall under the [body-read deadline](/http/#setting-the-connection-deadlines) |
+| `409` | a write can conflict |
+| `413`, `500` | always |
+| `415` | a body can be refused |
+| `503` | a [request timeout](/http/#bounding-a-request) is on, with its `Retry-After` |
+
+Each is an RFC 9457 `ProblemDetails`, or the body a guard answers in its own
+protocol, beside any body `error(...)` declares. Each operation carries an id:
+
+```json title="apps/api/openapi.json (from the demo, abridged)"
+"/audio/download": {
+  "get": {
+    "description": "Given the source object `key` (query param `file`, a UUID), streams the derived object's bytes chunk by chunk as the response body — the large file never sits whole in server memory — or `404` while the worker has not produced it yet. The presigned `GET /audio/results` URL is the zero-proxy alternative; this endpoint is the streamed proxy. Requires a bearer JWT granted the `audio:transcode` scope and the admin capability.",
+    "operationId": "audio_download",
+```
+
+`operationId` is `<controller>_<handler>`, mapped onto what an identifier can
+carry, `r#type` reading `…_r_type`, and a versioned one adds its version
+(`posts_list_v2`). The controller qualifies it because `#[crud]` names every
+resource's handlers alike, and a generator meeting two `list`s drops one.
+
+## Testing
+
+### Pinning the committed document
+
+A test compares what the app serves to the file committed beside it:
+
+```rust title="apps/api/tests/e2e/openapi.rs (from the demo, abridged)"
+#[tokio::test]
+async fn the_committed_document_is_the_one_the_app_serves() {
+    let app = boot().await;
+    let served = served_document(&app).await;
+
+    let path = concat!(env!("CARGO_MANIFEST_DIR"), "/openapi.json");
+    // …
+    assert!(
+        served == committed,
+        // …
+    );
+}
+```
+
+A development run rewrites the file, a pull request shows each change to the API
+contract as its diff, and the suite fails the day someone forgets to rerun.
+`served_document` reads `/api-json` ([Reading a JSON
+reply](/testing/#reading-a-json-reply)).
+
+### Asserting what the document lists
+
+A test reads the served document and asserts the parts a client relies on:
+
+```rust title="apps/api/tests/e2e/openapi.rs (from the demo, abridged)"
+#[tokio::test]
+async fn openapi_document_describes_the_routes() {
+    let app = boot().await;
+    let doc = served_document(&app).await;
+
+    let paths = doc["paths"].as_object().expect("paths object");
+    assert!(paths.contains_key("/orgs"), "paths include /orgs");
+    assert!(paths.contains_key("/users"), "paths include /users");
+
+    assert_eq!(
+        doc["components"]["securitySchemes"]["bearerAuth"]["scheme"], "bearer",
+        "bearerAuth security scheme is declared",
+    );
+    assert_eq!(
+        doc["paths"]["/orgs"]["get"]["security"][0]["bearerAuth"],
+        json!([]),
+        "the guarded list route requires bearerAuth",
+    );
+    // …
+}
+```
+
+The document is the app's own, booted by the suite's `boot()`, so a guard dropped
+from a route fails the security assertion.
+
+## Configuration
+
+A bare import reads these, and `OpenApiModule::for_root(cfg)` pins a base they
+overlay field by field. `ENABLED` and `EMIT` are a `Surface`, left by default to the
+profile (`Surface::ByProfile`):
+
+| Variable | Default | What it sets |
+|---|---|---|
+| `<PREFIX>_OPENAPI__ENABLED` | open under a declared development or test profile | whether `/api` and `/api-json` are served |
+| `<PREFIX>_OPENAPI__TITLE` | the binary's package name | `info.title` |
+| `<PREFIX>_OPENAPI__VERSION` | the binary's package version | `info.version`, the API's own |
+| `<PREFIX>_OPENAPI__SUMMARY` | none | `info.summary` |
+| `<PREFIX>_OPENAPI__DESCRIPTION` | the package description | `info.description` |
+| `<PREFIX>_OPENAPI__TERMS_OF_SERVICE` | none | `info.termsOfService`, a URL |
+| `<PREFIX>_OPENAPI__CONTACT_NAME` | none | `info.contact.name`; any contact key makes the object |
+| `<PREFIX>_OPENAPI__CONTACT_URL` | none | `info.contact.url` |
+| `<PREFIX>_OPENAPI__CONTACT_EMAIL` | none | `info.contact.email` |
+| `<PREFIX>_OPENAPI__LICENSE_NAME` | none | `info.license.name` |
+| `<PREFIX>_OPENAPI__LICENSE_IDENTIFIER` | none | an SPDX identifier, exclusive of the URL |
+| `<PREFIX>_OPENAPI__LICENSE_URL` | none | the license's URL, exclusive of the identifier |
+| `<PREFIX>_OPENAPI__EMIT` | open under a declared development profile | whether the boot writes the document `/api-json` serves |
+| `<PREFIX>_OPENAPI__EMIT_PATH` | `openapi.json` | where it writes, a relative path being the app crate's |
+
+`EMIT` is off under test, so parallel suites never rewrite the file.
+
+### Pinning the info block in code
+
+The import site pins the `info` block instead of reading it:
+
+```rust title="apps/api/src/module.rs"
+use nest_rs::openapi::{OpenApiConfig, OpenApiLicense, OpenApiModule};
+
+OpenApiModule::for_root(OpenApiConfig {
+    title: "Publish API".into(),
+    version: "2.1.0".into(),
+    license: Some(OpenApiLicense::new("Apache 2.0").with_identifier("Apache-2.0")),
+    ..Default::default()
+})
+```
+
+The pin is the base the variables overlay, so a deployment overrides any field, one
+contact or license key included ([the dual-path
+rule](/configuration/#the-dual-path-rule)). With nothing set the block names the
+binary, so a release bumps the document's version with the crate's.
+
+### Opening the document outside development
+
+A deployment opens the documentation with one variable:
+
+```bash title=".env.production" frame="terminal"
+NESTRS_OPENAPI__ENABLED=true
+```
+
+The document and the UI are public and unauthenticated, so a process declaring no
+development or test profile, `<PREFIX>_ENV` unset included, serves neither until
+this line or `enabled: Surface::Open` opens them, and the boot then says so at
+`warn`, `OpenAPI documentation endpoints are enabled and public outside a dev
+profile`. Writing the document there is said at `warn` too
+([Surfaces](/configuration/#opening-a-surface-in-development)).
 
 ## Limits
 
-The document composes from the route table, so everything in it is derived:
+- **No operation lists what the connection answers before a request exists.** A head
+  the server cannot parse (`400`), one past 64 KiB or an HTTP/2 list past 16 KiB
+  (`431`) is answered by the HTTP layer with no problem document, and OpenAPI's
+  responses are an operation's.
+- **The document is 3.1.2, not 3.2.** The TypeScript generators read 3.2 as 3.1 and
+  drop what only 3.2 says, so an `#[sse]` route's events are typed `string`.
+- **With no default version, `/api-json` aggregates every version.** A contested path
+  resolves to the highest, the loser named in a boot `warn`: point a client at
+  `/api-json/v{n}`.
+- **Never hand-patch the document.** It is composed once at boot from the route
+  table, so an edit is lost at the next start and breaks the no-drift guarantee.
+- **Examples are yours.** `#[schemars(example = …)]` puts one in a schema; the
+  document invents none, and holds no `externalDocs`.
+- **A header a handler writes itself is not listed.** The document knows what the
+  framework and `#[response_header]` send, not what a body writes on a `Response`.
 
-- the whole `info` block and `servers` — the transport's `global_prefix`, or
-  `/` at the origin root;
-- every operation under `paths`, with its path, query and header parameters;
-- its request body, and the media type that body arrives as;
-- a shared `components.schemas` holding every type an operation reaches and
-  nothing else, an id keeping `format: uuid` and a timestamp `format: date-time`;
-- a `bearerAuth` entry in `components.securitySchemes`, beside the scheme of any
-  other a guard challenges with (a token endpoint's `basicAuth`), per-operation
-  `security` naming it on a route whose guards can answer `401`, one requirement
-  naming each scheme where a chain challenges two, since a chain runs every guard,
-  and `security: []` on a `#[public]` one no guard still challenges — a `#[public]`
-  route whose handler reads as an `Ambient<P>` the principal a guard of its chain
-  attaches, or whose later guard requires it, still challenges: its `401` answers a
-  caller that guard did not identify;
-- the success status — a `#[http_code]`'s or a `#[redirect]`'s, or the one the
-  return type states — or
-  [the `2XX` range](/openapi/operations/#a-status-the-handler-computes) where
-  only the handler knows it — and its body, by the schema the return type names or
-  [the media type it writes](/openapi/operations/#bodies-that-are-not-json);
-- the error statuses an operation can actually produce, read off what it takes
-  and the transport it runs on — `400` where a parameter or a body can be refused,
-  or a [header or media type strategy](/http/versioning/) refuses a malformed
-  version on every route once one is versioned,
-  `404` where a path parameter or a version selects, `408` where a body can stall
-  under the [body-read deadline](/http/limits/#connection-deadlines),
-  `409` where a write can conflict, `413` everywhere, since the transport refuses a
-  declared length past its cap before routing, and `415` where a body can be refused,
-  `500` everywhere, `503` with its `Retry-After` under a
-  [request timeout](/http/limits/#request-timeout), `403` where a posture's
-  ability can refuse the row or a CORS policy lists its origins — and every status the
-  route's guards [declare](/guards/#declaring-the-statuses-a-guard-answers), the
-  app's pool included: `401` with its `WWW-Authenticate` challenge, `429` and `503`
-  with their `Retry-After` — as RFC 9457 `ProblemDetails`, or the body a guard or
-  a request answers in its protocol's own words, each beside the other where both
-  can answer one status, and beside any body `#[api(error(...))]` declares;
-- the response headers the framework sends: the `Location` of a `Created`
-  answer or a `#[redirect]`, the `Link` of a `Paginated` answer's next page,
-  `Deprecation` on a deprecated route,
-  and every `#[response_header]` with its value;
-- `deprecated: true` on a route `#[api(deprecated = "…")]` marks.
+## What fails if you get it wrong
 
-No operation lists what the connection answers before a request exists: a head
-the server cannot parse is answered `400`, one past the 64 KiB read buffer `431`,
-as is an HTTP/2 header list past 16 KiB, by the HTTP layer underneath, with no
-problem document, layer or correlation header. No route received it, and OpenAPI's responses are an operation's.
-
-`operationId` is derived too, as `<controller>_<handler>`, mapped onto what an
-identifier can carry — `PostsController::list` publishes `posts_list`, and a raw
-handler `r#type` publishes `…_r_type` rather than an id with a `#` in it.
-Qualified by the controller because `#[crud]` names every resource's handlers
-identically, and OpenAPI requires the id to be unique across the document: a
-generator meeting two `list`s either errors or renames one, so a method goes
-missing from the SDK. A versioned operation carries its version too
-(`posts_list_v2`).
-
-What the composer does not derive, it leaves to you:
-
-- **`example` / `examples` on inputs and responses.** schemars derives the
-  shape, and `#[schemars(example = …)]` on a field puts a sample in its schema;
-  the document invents none.
-- **A response header a handler sets itself** on a `Response` it builds. The
-  route table knows the ones the framework and `#[response_header]` send, not
-  what a handler body writes.
-- **A status a handler answers on its own outside `2XX`.** A `(StatusCode, B)`
-  pair or a built `Response` answering a `404`, or an `Err` of its own, is documented
-  by [`#[api(error(404 = T))]`](/openapi/operations/#error-bodies-of-your-own), as
-  any body of your own is.
-- **`externalDocs`**, the document-level link to further reading.
-- **OpenAPI 3.2.** The document is 3.1.2, the 3.1 line's current patch. A 3.2
-  document is valid with no other change, but the TypeScript client
-  generators read it as 3.1 and silently drop what only 3.2 can say — a
-  `QUERY` operation, a typed event stream — so the framework stays on the
-  version every generator reads in full. An [`#[sse]`](/http/streaming/)
-  route's events are therefore typed `string`.
-- **Which version `/api-json` describes, when the deployment names no default.**
-  It then aggregates every declared version and resolves a contested path to the
-  highest one, naming the loser in a boot `warn`. Point a client at
-  `/api-json/v{n}` when it needs one version's shapes exactly.
-
-Don't hand-patch the document: it is composed at boot from the route table, so
-an out-of-band edit is lost the next time the app starts and breaks the no-drift
-invariant that makes the spec worth trusting. (Composed once, not per request —
-serving it is a string write.)
-
-## Reference
-
-- `apps/api/` — mounts `OpenApiModule` next to REST + GraphQL.
-- `crates/features/src/posts/http/controller.rs` — real `#[api(...)]` usage;
-  `crates/features/src/users/http/controller.rs` — `api(get(…), create(…))` on a `#[crud]`.
-- `crates/nest-rs-openapi/` — `OpenApiModule`, `OpenApiConfig`, the document
-  composer, the bundled Swagger UI.
+| Symptom | Cause | Fix |
+|---|---|---|
+| the boot fails naming `<PREFIX>_OPENAPI__LICENSE_URL`, `is exclusive of LICENSE_IDENTIFIER` | both an identifier and a URL | keep one (OpenAPI 3.1 §4.8.4) |
+| the boot fails naming `<PREFIX>_OPENAPI__LICENSE_NAME` | an identifier or a URL with no name | name the license |
+| no file is written, and the boot says `OpenAPI document not written: the documentation is disabled` | `EMIT` open with `ENABLED` closed | open both, or neither |
+| the committed-document test fails after a route change | the file predates the change | run the app once under a development profile and commit the diff |
+| a response typed `unknown` in a client | a handler building its own `Response` | declare `#[api(response = T)]` |
 
 ## Going further
 
-- [OpenAPI operations](/openapi/operations/) — bodies, headers, error
-  responses, tags and deprecation, as a handler declares them.
-- [OpenAPI configuration](/openapi/configuration/) — the `info` block, the
-  switch, the committed document.
-- [Typed TypeScript clients](/openapi/clients/) — generate the frontend's
-  client and query hooks from this document.
-- [Security](/security/) — the guards that decide which operations carry
-  `security`.
+- [Typed TypeScript clients](/openapi/clients/) — a frontend's client and query
+  hooks, generated from this document.
+- [HTTP](/http/) — the routes the document reads.
+- [Generating CRUD](/seaorm/#generating-crud) — the routes `#[crud]` mounts and the
+  keys it takes.

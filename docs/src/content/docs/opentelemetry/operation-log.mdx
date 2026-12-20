@@ -25,7 +25,7 @@ lifecycle hook:
 | Event dispatch | `events.dispatch` | `event`, `host`, `method` |
 | Lifecycle hook | `lifecycle.hook` | `phase`, `host`, `method`, `origin` |
 
-These are the words the unit's [`mounted` line](/http/controllers/) and a guard's
+These are the words the unit's [`mounted` line](/http/#run-it) and a guard's
 denial say, so a filter written on one reads the others, and `method` is the Rust
 method wherever a line carries it. `http.request`, `ws.message` and `mcp.operation`
 carry no `host` or `method`: the edge files each around the dispatch, and it joins its
@@ -158,7 +158,7 @@ a payload that does not decode, an unknown event, a document validation refused,
 an `async_graphql::Error` of your own. Their line still files `outcome="error"`,
 and a `5xx`, a panic, a stop or a deadline's cut records as above; a failure of the
 server's own answered in your own words names no status, so spell it with a `5xx`
-[`Problem`](/http/errors/). An exception filter's own reply on a WebSocket changes
+[`Problem`](/http/#mapping-a-feature-error). An exception filter's own reply on a WebSocket changes
 what the client reads, never who failed: a catch-all's frame leaves the server's
 failure recorded, and a caller's failure it acknowledges recording nothing. A
 failure an interceptor raised in place of the handler's is the one the filter
@@ -223,7 +223,7 @@ INFO nest_rs::operation: http.request verb=GET path="/users" status=401 bytes=12
 `path` is the template the router matched — `/posts/{id}`, never
 `/posts/42` — so the line groups the way a dashboard does and never repeats a
 value the client chose. A request the router's fallback answers — the
-[static files](/http/static-files/), say — carries its mount's catch-all,
+[static files](/static-files/), say — carries its mount's catch-all,
 `/{*path}` at the root. A request neither a route nor the fallback claims
 carries no `path` at all.
 

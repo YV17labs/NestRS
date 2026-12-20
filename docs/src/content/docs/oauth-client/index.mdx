@@ -121,8 +121,8 @@ nestrs run dev auth
 curl -si http://localhost:3001/social/github/authorize
 ```
 
-The redirect leg answers RFC 6749 §4.1.1's redirect, written for the handler that
-returned an `AuthorizationRedirect`:
+The redirect leg answers RFC 6749 §4.1.1's redirect, the route returning a
+`SocialRedirect` that wraps the provider's `AuthorizationRedirect`:
 
 ```http
 HTTP/1.1 302 Found

@@ -169,12 +169,11 @@ advertises a list of its own instead, which must hold every one:
 NESTRS_OAUTH__RESOURCE__SCOPES_SUPPORTED=posts:read,posts:write,audio:transcode
 ```
 
-An an app declaring two sets fails the boot
-naming both imports. A scope a rule requires but the metadata document omits is a dead
-end — the client is told to request something discovery never names — so the
-framework reports it at `warn` (`reason="scope_not_advertised"`) on each such
-refusal; declaring the set once and handing it to both sides is what stops it
-happening.
+Two imports each declaring a scope set fail the boot, the error naming both. A
+scope a rule requires but the metadata document omits is a dead end — the client
+is told to request something discovery never names — so the framework reports it
+at `warn` (`reason="scope_not_advertised"`) on each such refusal; declaring the set
+once and handing it to both sides is what stops it happening.
 
 ## Testing
 
@@ -226,7 +225,7 @@ async fn a_token_from_an_issuer_the_document_does_not_name_opens_no_session() {
 ```
 
 `open_session`, `post_message` and `initialize_request` drive the MCP endpoint
-([`nest_rs::testing::mcp`](https://docs.rs/nest-rs-testing/latest/nest_rs_testing/mcp/index.html)).
+over the app's test client ([Sending a request](/testing/#sending-a-request)).
 `app.bearer` signs both tokens, the foreign one keeping the `iss` the test set; the
 same suite's token minted for another audience is on
 [Signing a bearer the app verifies](/testing/#signing-a-bearer-the-app-verifies).

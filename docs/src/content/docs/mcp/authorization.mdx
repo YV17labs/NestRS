@@ -35,8 +35,8 @@ request, and a guard in both runs once. Tools then
 read the ambient ability the same way HTTP handlers do: through a service that
 goes through `Repo`, which applies the ability's row-level filter automatically.
 A tool that lists users gets only the users the caller is allowed to see — same
-policy, same `AuthzAbility`, same audit log under `nest_rs::authz`. See the
-[endpoint guards](/authz/#authorizing-the-other-edges) for the
+policy, same `AuthzAbility`, same audit log under `nest_rs::authz`.
+[Authorizing the other edges](/authz/#authorizing-the-other-edges) tells the
 four-transport story.
 
 ## Every operation is traced

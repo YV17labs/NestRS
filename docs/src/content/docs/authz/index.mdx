@@ -74,9 +74,8 @@ the feature.
 
 The framework calls `define` per request, after the authn guard attached the
 principal, and the guard attaches the resulting `Ability`, ambient for the rest
-of the request, where the data layer reads it; the next step from the minimal policy
-is a role matrix, the same builder branched on the principal
-([Matching on a role](#matching-on-a-role)).
+of the request, where the data layer reads it; the admin's branch, which the
+opening elides, is in [Matching on a role](#matching-on-a-role).
 
 The trait has a second, defaulted branch, `define_visitor`, which the guard calls
 instead when what `#[public(Action, Subject)]` opens is reached with no credential;

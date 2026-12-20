@@ -96,8 +96,9 @@ Visitor-rule policy belongs in the authorization layer, not in `AuthnGuard`:
 async fn health(&self) -> &'static str { "ok" }
 ```
 
-A controller that binds no guard refuses the boot: with no global guard pool,
-every route neither guarded nor `#[public]` is named in
+A route that is not `#[public]` and that no guard identifying or authorizing a
+caller covers — its own, its controller's or the global pool's — refuses the
+boot: every such route is named in
 [one refusal](/fundamentals/request-lifecycle/#what-fails-if-you-get-it-wrong),
 and a guard whose module is unreachable fails the boot too. A
 [negative-path test](/testing/#refusing-a-missing-or-forged-bearer) asserting

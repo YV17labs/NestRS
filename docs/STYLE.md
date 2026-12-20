@@ -302,7 +302,7 @@ The twelve groups, and what each gathers:
 | Start here | the orientation: the landing, what's new, why, benchmarks, coming from NestJS, getting started, the Publish demo, semver, the upgrade guides |
 | Tutorial | the path that builds a `posts` feature end to end |
 | Fundamentals | the kernel's concepts, guards and pipes, architecture and naming, configuration, testing |
-| HTTP | the HTTP edge and its OpenAPI document |
+| HTTP | the HTTP edge, its OpenAPI document and typed clients, static files |
 | GraphQL | the GraphQL edge |
 | WebSockets | the WebSocket edge |
 | MCP | the MCP edge |
@@ -349,8 +349,8 @@ the bare URL (`/getting-started/`), an older major under its name (`/7.x/getting
 - A page states no version of its own, but in its title where the page is about a release
   (`whats-new`, `upgrading`).
 - No "since" or "new in" note in prose: the line a reader picked already says it.
-- A link is root-absolute and names no line (`/http/controllers/`, never
-  `/main/http/controllers/`), and no page links another line: the banner, the select and the
+- A link is root-absolute and names no line (`/queue/`, never
+  `/main/queue/`), and no page links another line: the banner, the select and the
   canonical link are the site's.
 
 The mechanics are in `.claude/rules/docs.md`, *A page's version is its branch*.

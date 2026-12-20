@@ -44,7 +44,7 @@ Default features: `http`, `config` — every other surface crate is opt-in via
 An adapter brings the transport its host serves on, so an app imports the adapter and
 names the transport only to pin it. HTTP-shaped surfaces
 (GraphQL, OpenAPI, MCP, WebSocket gateways) mount on the same
-[`HttpTransport`](/http/configuration/) — one port, one TLS config.
+[`HttpTransport`](/http/#wire-it-in) — one port, one TLS config.
 
 | Crate | Cargo feature | What it is | Docs |
 |---|---|---|---|
@@ -52,7 +52,7 @@ names the transport only to pin it. HTTP-shaped surfaces
 | [`nest-rs-graphql`](https://github.com/YV17labs/NestRS/tree/HEAD/crates/nest-rs-graphql) | `graphql` | Resolver discovery, schema composition, async-graphql integration | [GraphQL](/graphql/) |
 | [`nest-rs-ws`](https://github.com/YV17labs/NestRS/tree/HEAD/crates/nest-rs-ws) | `ws` | WebSocket gateways — self-mount on the HTTP transport | [WebSockets](/websockets/) |
 | [`nest-rs-openapi`](https://github.com/YV17labs/NestRS/tree/HEAD/crates/nest-rs-openapi) | `openapi` | OpenAPI 3 document + bundled Swagger UI from the route table | [OpenAPI](/openapi/) |
-| [`nest-rs-static-files`](https://github.com/YV17labs/NestRS/tree/HEAD/crates/nest-rs-static-files) | `static-files` | A built front end and public files, from a directory or embedded, as the router's fallback | [Static files](/http/static-files/) |
+| [`nest-rs-static-files`](https://github.com/YV17labs/NestRS/tree/HEAD/crates/nest-rs-static-files) | `static-files` | A built front end and public files, from a directory or embedded, as the router's fallback | [Static files](/static-files/) |
 | [`nest-rs-mcp`](https://github.com/YV17labs/NestRS/tree/HEAD/crates/nest-rs-mcp) | `mcp` | Model Context Protocol server over HTTP | [MCP](/mcp/) |
 
 ## Data

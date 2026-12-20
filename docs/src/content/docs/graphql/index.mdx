@@ -850,7 +850,7 @@ a conflict naming the input's fields the key holds. A body mixing failures keeps
 ### Naming a class of your own
 
 A feature's error says its class once, for
-[every edge](/http/errors/#map-a-feature-error-with-toproblem):
+[every edge](/http/#mapping-a-feature-error):
 
 ```rust title="crates/features/src/posts/error.rs"
 use nest_rs::core::{Code, Problem, ToProblem, code};
@@ -899,7 +899,7 @@ async fn publish(&self, id: ID) -> Result<Post, PublishError> {
 ```
 
 The framework's codes are
-[`nest_rs::core::code` constants](/http/problem-details/#constructors-and-codes).
+[`nest_rs::core::code` constants](/http/#answering-a-problem-inline).
 `with_type` adds `type` and `title`, `with_errors` the field map, and a problem
 with no detail says its code in words (`NOT_A_DRAFT` reads `not a draft`).
 
@@ -1167,7 +1167,7 @@ proxy that adds the header, or place the socket behind an authenticated origin.
   another origin gets `403`, and a `warn` on `nest_rs::graphql` says why by kind,
   naming the settings that would admit it, never the origin sent.
   Once `<PREFIX>_HTTP__CORS_ORIGINS` is set, only
-  [the origins it lists](/http/cors/#cors) pass, the server's own included, the
+  [the origins it lists](/http/#allowing-a-browser-origin) pass, the server's own included, the
   `403` said at `warn` on `nest_rs::http`; a client sending no `Origin` is not
   concerned.
 
@@ -1430,11 +1430,11 @@ pub struct ApiModule;
   `<`) fails the boot.
 - An answer is `application/json`, `200` whatever its `errors`. It carries the
   schema's cache hints as `Cache-Control` when every operation succeeded,
-  [`no-store`](/http/cors/#default-security-headers) otherwise, and each header
+  [`no-store`](/http/#setting-the-security-headers) otherwise, and each header
   set with `ctx.insert_http_header` or `ctx.append_http_header`.
 - A pin takes its namespace off the `.env` cascade, the boot naming an unread
   line at `warn`. It closes nothing it does not name.
-- Host, port, TLS and the body cap are [the transport's](/http/configuration/).
+- Host, port, TLS and the body cap are [the transport's](/http/#configuration).
 
 ### Opening the playground and introspection
 

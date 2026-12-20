@@ -2,33 +2,28 @@
 title: Typed TypeScript clients
 description: Generate a typed TypeScript client and TanStack Query hooks from the OpenAPI document, and keep the frontend in step with the server.
 sidebar:
-  order: 4
+  order: 2
 ---
 
 import { Aside, Steps } from '@astrojs/starlight/components';
 
-Your frontend calls the API through functions generated from the
+A frontend calls the API through functions generated from the
 [OpenAPI document](/openapi/), so a renamed field or a new required parameter
-is a TypeScript error before it is a bug. The document is composed from the
-route table, which makes the generated client as current as the server it
-describes. You need `OpenApiModule` wired in and a frontend with Node; this
-recipe uses [Hey API](https://heyapi.dev) and its
-[TanStack Query](https://tanstack.com/query) plugin.
+is a TypeScript error before it is a bug. Prerequisites: `OpenApiModule` wired
+in and a frontend with Node; the recipe uses [Hey API](https://heyapi.dev) and
+its [TanStack Query](https://tanstack.com/query) plugin.
 
 <Steps>
 
-1. **Commit the document.** Every development run writes it once at boot —
-   the profile opens `<PREFIX>_OPENAPI__EMIT` — to `openapi.json` beside
-   the app's `Cargo.toml`, or to `<PREFIX>_OPENAPI__EMIT_PATH`, which a
-   relative path resolves against the same directory. The boot logs the file
-   it wrote:
+1. **Commit the document.** Every development run writes it once at boot to
+   `openapi.json` beside the app's `Cargo.toml`, or to
+   `<PREFIX>_OPENAPI__EMIT_PATH`, and logs the file:
 
    ```text
    INFO nest_rs::openapi: wrote OpenAPI document path=/home/dev/publish/apps/api/openapi.json bytes=76335
    ```
 
-   A pull request now shows every change to the API contract as a diff of
-   that file.
+   A pull request shows every change to the API contract as its diff.
 
 2. **Generate the client.** Hey API is pre-1.0 and asks to be pinned exactly:
 
@@ -76,14 +71,20 @@ recipe uses [Hey API](https://heyapi.dev) and its
    export const usePosts = () => useQuery(postsListOptions({ query: { first: 20 } }));
    ```
 
-   `auth` is called only for the operations the document marks `security` —
-   the routes a guard can answer `401` on — never for a `#[public]` one. The next page is the
-   RFC 8288 `Link` a list answers with, `rel="next"`, absent on the last page.
+   `auth` runs only for the operations the document marks `security`, never
+   for a `#[public]` one. The next page is the RFC 8288 `Link`, `rel="next"`,
+   absent on the last page.
 
 4. **Allow the frontend's origin.** A browser app on another origin needs
-   CORS: `<PREFIX>_HTTP__CORS_ORIGINS=https://app.example.com`. The headers
-   the framework sends — `Link`, `Location`, `Retry-After` — are exposed to it
-   without being listed ([HTTP configuration](/http/configuration/)).
+   CORS:
+
+   ```bash title=".env.production" frame="terminal"
+   NESTRS_HTTP__CORS_ORIGINS=https://app.example.com
+   ```
+
+   The headers the framework sends — `Link`, `Location`, `Retry-After` — are
+   exposed to it without being listed
+   ([Allowing a browser origin](/http/#allowing-a-browser-origin)).
 
 </Steps>
 
@@ -96,20 +97,16 @@ recipe uses [Hey API](https://heyapi.dev) and its
 
 ## What fails if you get it wrong
 
-**A response typed `unknown`.** The document reads a handler's payload off
-its return type — `Json<T>`, a `Created` or `Paginated` of one, a `Result` of
-either, an alias included. A handler building its own `Response` states none:
-declare it with `#[api(response = T)]` ([OpenAPI operations](/openapi/operations/#the-payload-a-handler-builds-itself)).
+**A response typed `unknown`.** A handler building its own `Response` states
+no payload: declare it with `#[api(response = T)]` ([Declaring the payload a handler builds](/openapi/#declaring-the-payload-a-handler-builds)).
 
-**Two operations under one name.** An `operationId` is
-`<controller>_<handler>` and must be unique; when two operations map to one,
-the boot logs `two operations share one operationId` with both addresses.
-Rename one handler — and since generated names follow the id, renaming a
-handler is a breaking change for the frontend that calls it.
+**Two operations under one name.** The boot logs `two operations share one
+operationId` with both addresses: rename one handler, a breaking change for the
+frontend calling it, since generated names follow the id.
 
-**The next page reads `null` in the browser.** The request reached the server
-from another origin without CORS: no `<PREFIX>_HTTP__CORS_ORIGINS` names it,
-so the browser hides every response header the safelist does not cover.
+**The next page reads `null` in the browser.** No
+`<PREFIX>_HTTP__CORS_ORIGINS` names the page's origin, so the browser hides
+every response header the safelist does not cover.
 
 ## Going further
 

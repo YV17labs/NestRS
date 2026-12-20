@@ -51,7 +51,7 @@ impl AudioService {
 ```
 
 The service mints the key, a UUID, and hands it back beside the request, so
-[a client names no path](/http/file-uploads/#mint-the-key-never-take-it).
+[a client names no path](/http/#accepting-a-file-upload).
 The `PresignedRequest` is everything the uploader needs: the `url`, its
 `method`, the `headers` to send verbatim, and `expires_at`. Hand the client
 all of it — the URL alone is not enough.

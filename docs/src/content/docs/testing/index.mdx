@@ -906,7 +906,7 @@ async fn create_with_invalid_email_returns_400_with_field_errors() {
 
 Assert on `errors.<field>[0].code`, never on the message: the code is the rule's
 identity and survives a reworded sentence. The body is
-[RFC 9457's problem document](/http/errors/).
+[RFC 9457's problem document](/http/#errors).
 
 ### Rolling back a failed write
 
@@ -1050,8 +1050,9 @@ tests start from:
 | Pipes | [Pipes](/pipes/#testing) | [Sending a request](#sending-a-request) |
 | Calling another service | [Calling another service](/reqwest/#testing) | [Standing in for a service the app calls](#standing-in-for-a-service-the-app-calls) |
 | Resilience | [Resilience](/resilience/#testing) | [Booting an app with no HTTP edge](#booting-an-app-with-no-http-edge), [Standing in for a service the app calls](#standing-in-for-a-service-the-app-calls) |
-| HTTP | [HTTP](/http/) | [Sending a request](#sending-a-request) |
-| OpenAPI | [OpenAPI](/openapi/) | [Reading a JSON reply](#reading-a-json-reply) |
+| HTTP | [HTTP](/http/#testing) | [Sending a request](#sending-a-request) |
+| OpenAPI | [OpenAPI](/openapi/#testing) | [Reading a JSON reply](#reading-a-json-reply) |
+| Static files | [Static files](/static-files/#testing) | [Sending a request](#sending-a-request) |
 | GraphQL | [GraphQL](/graphql/#testing) | [Sending a request](#sending-a-request), [Serving the app on a real port](#serving-the-app-on-a-real-port), [Driving a GraphQL subscription](#driving-a-graphql-subscription) |
 | WebSockets | [WebSockets](/websockets/) | [Serving the app on a real port](#serving-the-app-on-a-real-port) |
 | MCP | [MCP](/mcp/) | [Sending a request](#sending-a-request) |

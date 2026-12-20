@@ -688,6 +688,14 @@ chain to the store.
   binding shares, each topology and its TLS. Every earlier queue route
   redirects to the section that holds its text now, and `nestrs docs` follows
   the same redirects.
+- **HTTP, OpenAPI and static files are one page per capability.**
+  [HTTP](https://nestrs.dev/main/http/) holds the edge, from a route to its
+  errors, its versions, its TLS, its bounds and its tests;
+  [OpenAPI](https://nestrs.dev/main/openapi/) the document and how an operation
+  is described; [Static files](https://nestrs.dev/main/static-files/) the front
+  end an API serves beside its routes, at a route of its own. Every earlier
+  `/http/…` and `/openapi/…` route redirects to the page that holds its text
+  now, and `nestrs docs` follows the same redirects.
 - **The testing documentation is one page.**
   [Testing](https://nestrs.dev/main/testing/) holds the harness, from the first
   boot to a policy's tests, and
@@ -766,13 +774,13 @@ chain to the store.
   that states nothing. `HttpSecurityHeaders` gains `cache_control`, read from
   `<PREFIX>_HTTP__SECURITY_HEADERS_CACHE_CONTROL` like its siblings, `off`
   dropping it.
-  ([Default security headers](https://nestrs.dev/main/http/cors/#default-security-headers))
+  ([Setting the security headers](https://nestrs.dev/main/http/#setting-the-security-headers))
   **Breaking:** a route meant to be cached states its own `Cache-Control`, on
   its `304` too, or the deployment sets the variable to `off` (upgrading, step
   13).
 - **`#[http_code]` takes a final status, `200..=999`**: an interim one (`1xx`,
   RFC 9110 §15.2) is no answer a route ends on, and is a compile error naming
-  the range. ([Responses](https://nestrs.dev/main/http/responses/#http_coden))
+  the range. ([Fixing the status on the route](https://nestrs.dev/main/http/#fixing-the-status-on-the-route))
   **Breaking:** a route declaring `#[http_code(100..=199)]` declares the final
   status it answers (upgrading, step 12).
 - **`nest-rs-mcp` requires rmcp 3.12**, a minor of a public dependency. 3.12
@@ -1010,7 +1018,7 @@ chain to the store.
   transport writes now takes one header policy. hyper's own `400`, `431` and
   `414` to a request head it cannot read are written before any request
   exists, and still take none
-  ([Limits](https://nestrs.dev/main/http/cors/#limits)).
+  ([Limits](https://nestrs.dev/main/http/#limits)).
 
 - **The lockfiles resolve serde_json 1.0.157, past RUSTSEC-2026-0649,
   RUSTSEC-2026-0650 and RUSTSEC-2026-0659.** RUSTSEC-2026-0650 was reached:
@@ -1121,7 +1129,7 @@ chain to the store.
   is answered the opaque `500`, its unit of work rolled back and the refusal
   filed at `error`, where hyper wrote a bare `500` over it on HTTP/1, hung the
   stream on HTTP/2, and the unit committed.
-  ([Responses](https://nestrs.dev/main/http/responses/#http_coden))
+  ([Fixing the status on the route](https://nestrs.dev/main/http/#fixing-the-status-on-the-route))
 - A text redacted against the chain it was built from no longer says a
   driver's sentence twice: where a `SafeLink`'s sentence goes on from its
   link's own `Display` (a resilience refusal's `…: 503 UNAVAILABLE`), a text

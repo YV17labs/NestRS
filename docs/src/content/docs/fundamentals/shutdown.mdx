@@ -34,7 +34,7 @@ run and the telemetry flush. So the steps sum under it, 29.5 seconds by default:
 | The runtime is torn down | what the hooks and the flush left of their budget | nothing past it |
 | [The console](/opentelemetry/logs/#a-console-that-stalls) writes what it still queues | its own second | 1 s |
 
-A transport's window is its own. The [HTTP transport](/http/limits/#shutdown) and
+A transport's window is its own. The [HTTP transport](/http/#shutting-down) and
 the [queue worker](/redis-queue/#shutdown) each take twenty seconds. A running
 [tick](/schedule/) gets five, spent before the hooks so that none runs through the
 cleanup it depends on.
@@ -201,5 +201,5 @@ seconds with a sleep of five.
 
 - [Lifecycle](/fundamentals/lifecycle/) — the shutdown hooks, and `stopping()` for a
   loop that stops at the signal.
-- [HTTP limits](/http/limits/#shutdown) — what the HTTP transport does inside its
+- [Shutting down](/http/#shutting-down) — what the HTTP transport does inside its
   window.

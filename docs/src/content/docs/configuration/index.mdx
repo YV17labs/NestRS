@@ -1208,7 +1208,7 @@ bounds, and every namespace's keys, are on the
   reads Vault or a parameter store.
 - **A file is read once, at boot.** A renewed secret takes effect at the next
   start, so rotate it with a rolling restart. The HTTP server's certificate alone
-  renews in place ([HTTP configuration](/http/configuration/)).
+  renews in place ([Renewing a certificate without a restart](/http/#renewing-a-certificate-without-a-restart)).
 - **The `.env` files are a development convenience**, never a production secret
   store: inject variables, or mount a secret and name it with `_FILE`.
 - **No `Default` names an address or a credential**, in any profile.

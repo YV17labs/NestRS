@@ -110,7 +110,7 @@ impl<N: 'static> WsServer<N> {
     }
 
     /// Send `data` under `event` to a single connection. `Ok(false)` if the
-    /// connection is gone.
+    /// connection is gone or its outbox refused the frame.
     pub fn emit<T: Serialize>(
         &self,
         id: ConnId,
@@ -144,7 +144,8 @@ pub trait Registry: Send + Sync + 'static {
     /// Send a pre-encoded frame to every connection in `room`; returns the count
     /// reached.
     fn emit_to_value(&self, room: &str, event: &str, data: serde_json::Value) -> usize;
-    /// Send a pre-encoded frame to one connection; `false` if it is gone.
+    /// Send a pre-encoded frame to one connection; `false` if it is gone or its
+    /// outbox refused the frame.
     fn emit_value(&self, id: ConnId, event: &str, data: serde_json::Value) -> bool;
 }
 

@@ -876,7 +876,7 @@ pub struct ChatModule;
 |---|---|---|---|
 | `broadcast(event, &data)` | Every live connection of the registry. | `Result<usize, _>` | `client.broadcast(...)` |
 | `emit_to(room, event, &data)` | Connections joined to `room`. | `Result<usize, _>` | `client.to(room, ...)` |
-| `emit(conn_id, event, &data)` | One specific connection by id. | `Result<bool, _>`, `Ok(false)` once it is gone | `client.emit(...)` (this connection) |
+| `emit(conn_id, event, &data)` | One specific connection by id. | `Result<bool, _>`, `Ok(false)` when it is gone or its outbox refused the frame | `client.emit(...)` (this connection) |
 | `connection_count()` | Live connection total. | `usize` | — |
 
 `WsModule` provides the registry and attaches no transport. The registry holds

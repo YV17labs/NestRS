@@ -25,7 +25,7 @@ snippet naming `posts` is Publish's unless the page says otherwise.
 
 | App | Port | Role in the story | Transports |
 |-----|------|-------------------|------------|
-| [`auth`](/security/authentication/split-deployment/) | 3001 | Authors sign in (OAuth2, JWT issuance) | HTTP |
+| [`auth`](/security/split-deployment/) | 3001 | Authors sign in (OAuth2, JWT issuance) | HTTP |
 | [`api`](/tutorial/) | 3002 | Main API — users, orgs, posts, audio hooks | HTTP, GraphQL, OpenAPI, Schedule |
 | [`assistant`](/mcp/) | 3003 | AI tools over audio, users and posts (JWT-guarded) | MCP |
 | [`live`](/websockets/) | 3004 | Live comments and notifications | WebSockets |
@@ -189,7 +189,7 @@ before inventing a second pattern.
 
 ## Going further
 
-- [Split deployment](/security/authentication/split-deployment/) —
+- [Split deployment](/security/split-deployment/) —
   why auth is a separate binary.
 - [Build a feature end to end](/tutorial/) — scaffold your own `apps/blog/`.
 - [Testing](/testing/#laying-out-a-suite) — every Publish app ships `tests/e2e/main.rs`.

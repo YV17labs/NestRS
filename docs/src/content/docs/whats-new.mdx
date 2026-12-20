@@ -46,7 +46,7 @@ a column the caller's grant withholds reads `null`, a row their grants refuse
 answers no one, and only the columns `#[expose]` lists exist on the wire. A
 handler answering a raw `Model` does not compile, and a value your body copies
 out of a column is its own visible line. [Response
-masking](/security/authorization/response-masking/) shows the judged row on
+masking](/authz/#masking-a-reply) shows the judged row on
 every edge.
 
 What fails stays quiet about what it saw. A value held as `Secret` prints and
@@ -159,7 +159,7 @@ by-id binding, and each row a reply carries. One predicate serves all three, so
 the SQL and the in-memory check never disagree. A scope is declared once, as a
 `Scope`; a capability no table holds is a `#[subject]`; and a refusal reads the
 same on every edge, in RFC 6750's words when a token lacks a scope.
-[Authorization](/security/authorization/) starts there.
+[Authorization](/authz/) starts there.
 
 ## Generators that wire what they write
 

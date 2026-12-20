@@ -83,7 +83,7 @@ a guard, and [Authorization](/mcp/authorization/) covers the form that gates one
 That's a complete MCP server — but a bare `#[mcp]` endpoint is **closed by
 default**. Its request runs the global guard pool
 (the `GlobalGuards<(...)>` the module the app boots declares) and the
-[endpoint guards](/security/authorization/endpoint-guards/) the app's modules
+[endpoint guards](/authz/#authorizing-the-other-edges) the app's modules
 declare for it, either alone when the other is missing, and with neither it is
 **deny-all** — every request answers `401`, so a schema-added tool can never
 leak unauthenticated. The boot says so once, on `nest_rs::layers`:
@@ -295,5 +295,5 @@ the access graph rejects accidental coupling at boot.
 ## Going further
 
 - [HTTP](/http/) — the transport an `#[mcp]` host self-mounts on.
-- [Authorization](/security/authorization/) — the ability every operation runs under.
+- [Authorization](/authz/) — the ability every operation runs under.
 - [Sending a request](/testing/#sending-a-request) — the client a test posts to `/mcp` with, as to any HTTP route.

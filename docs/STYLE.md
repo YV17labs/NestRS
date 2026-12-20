@@ -288,8 +288,8 @@ Three rules shape it:
 - **At most twelve groups**: a new folder gets an `autogenerate` item in an existing group,
   never a group of its own.
 - **Every page linked once**, the error page `404` aside: in a folder a group autogenerates, or
-  named by `slug` in the group of what its reader does (the root pages and the four at the root
-  of `security/`). A page sets no `sidebar.hidden`.
+  named by `slug` in the group of what its reader does (the root pages). A page sets no
+  `sidebar.hidden`.
 
 `docs/src/menu.mjs` holds the three, `menuIn` on the config as written and `menuOn` on the menu
 Starlight renders, on every page; their doc comments, and `pageIds`' (`docs/src/pages.mjs`), list
@@ -307,7 +307,7 @@ The twelve groups, and what each gathers:
 | WebSockets | the WebSocket edge |
 | MCP | the MCP edge |
 | Data | SeaORM, the database, the Valkey connection, file storage |
-| Security | the overview, its guides and threat model, authentication, authorization |
+| Security | the overview, its recipes and threat model, authentication, authorization, the three OAuth 2.0 roles, social login |
 | Background work | the queue, the queue on Valkey, the schedule, events |
 | Operations | OpenTelemetry, Server-Timing, health, rate limiting, calls to another service and their resilience |
 | Reference | the CLI, the packages, the decorators, the glossary, extending |

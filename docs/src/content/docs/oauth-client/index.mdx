@@ -1,0 +1,438 @@
+---
+title: OAuth 2.0 client
+description: "Authorization-code flow with PKCE: OAuthClient builds the redirect and validates the callback, its transaction carried stateless in a signed cookie."
+sidebar:
+  order: 1
+---
+
+import { Aside } from '@astrojs/starlight/components';
+
+[`OAuthClient`](https://docs.rs/nest-rs-oauth-client/latest/nest_rs_oauth_client/struct.OAuthClient.html)
+runs the authorization-code flow against any provider that speaks RFC 6749: the
+redirect leg answers the `302` the browser follows, and the callback leg validates
+the `state`, exchanges the code for an access token and hands you the provider's
+user info. A controller exposes the two legs:
+
+```rust title="crates/features/src/authn/http/controller.rs"
+use std::sync::Arc;
+
+use nest_rs::authn::JwtService;
+use nest_rs::core::Ambient;
+use nest_rs::http::{Result, controller, routes};
+use nest_rs::oauth::client::{AuthorizationRedirect, OAuthClient};
+use nest_rs::oauth::server::AccessTokenResponse;
+
+#[controller(path = "/")]
+pub struct OAuthController {
+    #[inject]
+    client: Arc<OAuthClient>,
+    #[inject]
+    jwt: Arc<JwtService>,
+    #[inject]
+    issuer: Arc<TokenIssuer>,
+}
+
+#[routes]
+impl OAuthController {
+    #[get("/authorize")]
+    #[public]
+    async fn authorize(&self) -> Result<AuthorizationRedirect> {
+        Ok(self.client.authorize(&self.jwt, "github", None)?)
+    }
+
+    // NOT `#[public]`: `OAuthGuard` authenticates *from* `code`/`state`, so it
+    // must be allowed to reject. A forged callback is then the documented
+    // `401`; marked public, the guard would absorb the denial and the handler
+    // would fail on the missing principal instead.
+    #[get("/callback")]
+    #[use_guards(OAuthGuard)]
+    async fn callback(&self, caller: Ambient<Caller>) -> Result<AccessTokenResponse> {
+        Ok(self
+            .issuer
+            .issue(caller.user_id, caller.org_id, caller.roles.clone())?)
+    }
+}
+```
+
+The flow uses PKCE end to end and keeps the CSRF state in a signed cookie: no
+server-side session, no Redis lookup, no in-memory map. The client wraps the
+[`oauth2`](https://docs.rs/oauth2) crate, and profile mapping stays in your app's
+[strategy](/authn/writing-a-strategy/), `OAuthGuard` here, so the client itself
+never sees your principal type.
+
+## Install
+
+```bash
+cargo add nest-rs --features oauth-client
+```
+
+The OAuth 2.0 *client* role, this app obtaining a token from somebody else's
+authorization server, is its own capability: RFC 6749 §1.1 names four roles, and
+the crate that answers *who the caller is* is a different one. Enabling `social`
+brings it along, since every social provider composes this client as its shared
+flow. An app issuing tokens of its own also plays §1.1's *authorization server*:
+`/callback` above answers with its `AccessTokenResponse`, so `nest_rs::oauth::server`
+needs its feature beside this one ([OAuth 2.0 authorization server](/oauth-server/)):
+
+```bash
+cargo add nest-rs --features oauth-server
+```
+
+## Wire it in
+
+[`OAuthClientModule`](https://docs.rs/nest-rs-oauth-client/latest/nest_rs_oauth_client/struct.OAuthClientModule.html)
+registers an `OAuthClient` as global infrastructure, read from
+`<PREFIX>_OAUTH__CLIENT__*`; `OAuthClientModule::for_root(OAuthClientConfig { .. })`
+pins the config in code:
+
+```rust title="apps/auth/src/module.rs"
+#[module(
+    imports = [
+        OAuthClientModule,
+        AuthnHttpModule,
+    ],
+)]
+pub struct AuthModule;
+```
+
+Only `/authorize` is `#[public]`: it runs before any credential exists, and it binds
+no guard because there is nothing yet to authenticate. `/callback` is the opposite —
+`code` and `state` *are* the credential, and `OAuthGuard` (your app's
+`Strategy<Principal = Caller>`) is what verifies them. Marking it `#[public]` tells
+`AuthnGuard` to admit a rejected credential as anonymous, which turns a
+forged-callback `401` into a failure on the missing principal, invisible to any
+alert, WAF rule or rate limit keyed on `401`.
+
+`/authorize` returns what the client answers, an `AuthorizationRedirect`: the `302`
+to the provider, the transaction cookie and `Cache-Control: no-store` are the
+framework's, and the OpenAPI document names the `302` and its `Location` off the
+return type. `/callback` returns `AccessTokenResponse` bare: the type renders its
+own JSON with the `Cache-Control: no-store` and `Pragma: no-cache` RFC 6749 §5.1
+requires on a token, so the browser that followed the redirect keeps no copy of it
+in a back-forward cache. Behind a social provider, the callback's strategy is the
+framework's ([Signing a user in](/social/#signing-a-user-in)).
+
+## Run it
+
+The demo's `auth` app runs this client behind its GitHub provider:
+
+```bash
+nestrs run dev auth
+curl -si http://localhost:3001/social/github/authorize
+```
+
+The redirect leg answers RFC 6749 §4.1.1's redirect, written for the handler that
+returned an `AuthorizationRedirect`:
+
+```http
+HTTP/1.1 302 Found
+location: <url>
+set-cookie: __Host-oauth_tx=<token>; Path=/; Max-Age=600; HttpOnly; Secure; SameSite=Lax
+cache-control: no-store
+```
+
+## Redirecting to the provider
+
+### Naming the provider and the resource
+
+`authorize` produces the answer a handler returns: the URL the browser follows and
+the signed transaction cookie that ties the round trip together:
+
+```rust title="crates/features/src/authn/http/controller.rs"
+Ok(self.client.authorize(&self.jwt, "github", Some("https://api.example.com"))?)
+```
+
+The `provider` argument is the registry key of the provider this flow is for, and
+it is **load-bearing**: it is minted into the transaction, and `callback` refuses a
+transaction issued for a different provider (`AuthError::Failed`, its detail `OAuth
+provider mismatch`) *before* the CSRF compare, which is what stops a transaction
+being replayed across providers. The `resource` is the
+[RFC 8707](https://datatracker.ietf.org/doc/html/rfc8707) resource your own token is
+asked for once the flow ends, signed into the transaction so the callback reads back
+what the redirect leg asked (`None` when it named none).
+
+The transaction is a JSON Web Token signed by your app's `JwtService`, carrying the
+random CSRF `state`, the PKCE verifier, the `resource` and `exp`; the browser stores
+it as a cookie the framework names and writes, and the callback leg verifies the
+signature before trusting any of it. The framework generates a fresh PKCE pair per
+flow (`PkceCodeChallenge::new_random_sha256`) and a fresh CSRF token
+(`CsrfToken::new_random`), never reused across requests.
+
+### Carrying the transaction in a cookie
+
+A handler returns
+[`AuthorizationRedirect`](https://docs.rs/nest-rs-oauth-client/latest/nest_rs_oauth_client/struct.AuthorizationRedirect.html),
+bare or inside a `Result`, and the redirect above is written for it:
+
+```rust title="nest_rs::oauth::client::AuthorizationRedirect"
+pub struct AuthorizationRedirect { /* private fields */ }
+
+impl AuthorizationRedirect {
+    pub fn url(&self) -> &str;
+}
+```
+
+`no-store` means no cache keeps the response that set the cookie, and the answer is
+the cookie's one way out: its fields are private and written valid where `authorize`
+builds them, so a handler cannot set it on a response of its own. `url()` reads where
+the browser is sent, and behind a social provider `SocialRegistry::authorize` wraps
+it ([Signing a user in](/social/#signing-a-user-in)).
+
+The cookie's name is `OAuthClient::TRANSACTION_COOKIE`, the framework's rather than
+yours. Its `__Host-` prefix makes a browser refuse it unless it is `Secure`, on
+`Path=/` and without a `Domain`, so a sibling subdomain can neither plant nor
+overwrite it; `HttpOnly` keeps it from every script, and `SameSite=Lax` lets it ride
+the provider's redirect back, a top-level cross-site navigation that `Strict` would
+strip. The transaction lives `OAuthClient::TRANSACTION_TTL_SECS` — ten minutes, the
+signed token's `exp` and the cookie's `Max-Age` alike — whatever your `JwtService`'s
+`expires_in`, so a user who takes longer to consent starts the flow again.
+
+## Handling the callback
+
+### Matching the state
+
+The provider redirects to `redirect_url` with `state` and `code` query parameters —
+or, when it refuses, `state` and §4.1.2.1's `error`. `OAuthClient::transaction_from`
+reads the transaction back from the request's `Cookie` fields, every one of them
+since HTTP/2 may split the cookies over several, by its exact name. `callback`
+verifies the cookie's signature, checks it belongs to the provider and compares its
+CSRF state to the query's in constant time before it reads anything else there, then
+answers the provider's refusal or the matched `AuthorizationResponse`, the only value
+`exchange` trades for a `TokenSet`:
+
+```rust title="crates/features/src/authn/http/controller.rs"
+let transaction_cookie = OAuthClient::transaction_from(
+    req.headers()
+        .get_all(header::COOKIE)
+        .iter()
+        .filter_map(|field| field.to_str().ok()),
+)
+.ok_or_else(|| AuthError::failed("OAuth transaction cookie missing"))?;
+
+let response = OAuthClient::callback(
+    &self.jwt,
+    "github",              // the same provider the transaction was minted for
+    transaction_cookie,
+    req.uri().query().unwrap_or_default(),
+)?;
+let resource = response.resource().map(str::to_owned);
+let tokens = self.client.exchange(response).await?;
+```
+
+The CSRF check runs **before** the exchange, never the other way around: no exchange
+takes a response nobody matched, and a mismatched state returns `AuthError::Failed`,
+its detail `OAuth state mismatch`, and the flow stops. `TokenSet` carries the
+`access_token`, and a `refresh_token` when the provider returns one; `id_token` stays
+`None` here, since an OIDC provider overrides `SocialProvider::exchange` to fill it,
+so it can read identity from the id_token rather than a userinfo call.
+
+### Reading the user's profile
+
+`userinfo<T>` fetches the provider's profile endpoint with the access token as a
+bearer and deserializes the body into your app's provider-specific shape:
+
+```rust title="crates/features/src/authn/http/controller.rs"
+#[derive(Debug, Deserialize)]
+struct GoogleUser {
+    sub: String,
+    email: String,
+    name: String,
+}
+
+let profile: GoogleUser = self.client.userinfo(tokens.access_token.expose_secret()).await?;
+```
+
+Mapping the provider profile into your principal — looking the user up in your
+database, creating one if absent, issuing your app's JWT — is the strategy's job:
+`OAuthClient` deliberately never sees your principal type.
+
+## Reaching the provider
+
+`OAuthClient::new` runs `validate()` first, then holds every URL to TLS, then builds
+the client. The provider's three endpoints are `https`: the authorization endpoint
+is where the user signs in (RFC 6749 §3.1), the token endpoint receives the client
+secret and the code (§3.2), and the userinfo endpoint a bearer token (RFC 6750 §5.3).
+The redirect may also be `http` on `localhost`, `127.0.0.1` or `[::1]` — the loopback
+exception of RFC 8252 §7.3, which keeps a local `http://localhost:3000/callback`
+working — in a declared development or test profile (`<PREFIX>_ENV`) alone, so
+staging and production take the code back over `https`, loopback included.
+
+Anything else fails the boot naming the variable, the RFC and the profile, never the
+URL, which may carry credentials. An `OAuthClient::new` over a config you composed in
+code names the field instead, `OAuthClientConfig::redirect_url`: no variable of the
+client's was read for it.
+
+The provider's certificate is verified against the system's authorities, or against
+the ones `<PREFIX>_OAUTH__CLIENT__TLS_CA_CERT` names, which replace them, so an
+identity provider on a private network signed by your own authority is trusted that
+way; a provider requiring a client certificate gets `TLS_CERT` and `TLS_KEY`. All
+three are read at the start, so a renewed file takes effect at the next one: rotate
+it with a rolling restart. Material no handshake could use is refused naming the
+variable it was read from, or, in a config composed in code, its part of
+`OAuthClientConfig::tls`: its authorities, its certificate or its key.
+
+No setting turns verification off. The HTTP backend refuses redirects — following
+them during the token exchange is an SSRF risk per the `oauth2` crate's own
+guidance, and on a read it could send the bearer token anywhere — and `fetch`
+refuses a URL that is not `https` before anything is sent. Beneath both checks the
+backend itself speaks `https` alone, so no URL a provider builds at run time reaches
+the network in plaintext.
+
+## Bounding every call
+
+A provider that stops answering does not hold your callback. Every call the client
+makes — the code exchange, `userinfo`, and any `fetch` — carries three bounds,
+constants on the client:
+
+| Constant | Value | Covers |
+|---|---|---|
+| `OAuthClient::CONNECT_TIMEOUT` | 3 s | reaching the provider: the name lookup, the TCP and TLS handshakes |
+| `OAuthClient::CALL_TIMEOUT` | 5 s | the whole call, from connecting to the last byte of the answer |
+| `OAuthClient::ANSWER_MAX_BYTES` | 64 KiB | the most of an answer read |
+
+An identity provider answers each of these in well under a second, so a call past
+its bound is a provider that is not answering. That is the provider's outage, not
+the caller's failed sign-in, so it fails as `AuthError::Unavailable` — a `503` (RFC
+9110 §15.6.4), filed at `warn` as every `503` — and its sentence names the endpoint
+and the bound that ended it:
+
+```text
+authentication unavailable: the OAuth provider's token endpoint
+(https://github.com/login/oauth/access_token) did not answer within 5s
+```
+
+A token response or a userinfo document is a few KiB, an id_token included, so an
+answer past 64 KiB is refused the same way — on its `Content-Length`, or as soon as
+the streamed body passes the cap — and is never buffered whole:
+
+```text
+authentication unavailable: the OAuth provider's userinfo endpoint
+(https://api.github.com/user) answered more than 65536 bytes, the most
+an OAuth answer is read to
+```
+
+A provider that answers it cannot answer now — a `5xx`, or `429` — is unavailable
+the same way, on the exchange as on a read, and its own `Retry-After` reaches the
+caller, in seconds or as an HTTP-date counted from the answer's own `Date`, so no
+clock skew between the two servers enters it. A provider that answers and refuses —
+a §5.2 error on the exchange, any other status on a read — is the caller's failure,
+`AuthError::Failed`, a `401`.
+
+A refused connection, like every failure the client reports, names the endpoint the
+same way: as its scheme, host, port and path only (`nest_rs::config::endpoint_shown`).
+A query string or credentials in the URL never reach the sentence, and neither does
+anything the call carried — the client secret, the code, the PKCE verifier, the
+access token.
+
+The bounds sit under the two nets above them. A callback makes at most three calls
+through the client (GitHub: the exchange, `/user`, `/user/emails`), so a login spends
+at most 15 s on its provider — inside the guard's own bound on a strategy,
+[`AUTHENTICATE_TIMEOUT`](/authn/writing-a-strategy/#how-long-the-guard-waits) (18 s),
+and the HTTP edge's request timeout (20 s by default). A provider that stops
+answering is reported by the client, naming the endpoint, before either of those
+speaks for it.
+
+## Testing
+
+### Proving the redirect leg
+
+A controller returning the redirect, booted in process, proves the `302`, its cookie
+and that the callback matches what the redirect set, as
+[`nest-rs-oauth-client`'s redirect suite](https://github.com/YV17labs/NestRS/blob/HEAD/crates/nest-rs-oauth-client/tests/integration/redirect.rs)
+does:
+
+```rust title="from nest-rs-oauth-client's redirect.rs, abridged"
+#[tokio::test]
+async fn a_handler_returning_the_redirect_answers_the_302_with_its_transaction_never_cached() {
+    let app = TestApp::for_module::<AuthorizeApp>().await.expect("boots");
+
+    let response = app.http().get("/authorize").send().await;
+
+    response.assert_status(StatusCode::FOUND);
+    let headers = response.0.headers();
+    // …
+    assert_eq!(headers[header::CACHE_CONTROL], "no-store");
+    let set_cookie = headers[header::SET_COOKIE].to_str().expect("ASCII");
+    let (cookie, attributes) = set_cookie
+        .split_once("; ")
+        .expect("the cookie's attributes");
+    // …
+    let transaction =
+        OAuthClient::transaction_from([cookie]).expect("the callback reads the transaction back");
+    let jwt = app
+        .container()
+        .get::<JwtService>()
+        .expect("AuthnModule provides the JwtService");
+    let matched = OAuthClient::callback(
+        &jwt,
+        PROVIDER,
+        transaction,
+        &format!("code=the-code&state={state}"),
+    )
+    .expect("the callback matches the transaction the redirect set");
+    assert_eq!(matched.resource(), Some(RESOURCE));
+}
+```
+
+`AuthorizeApp` imports `AuthnModule`, `OAuthClientModule` and the controller with
+configs pinned through `for_root`, so the suite reaches no provider; `TestApp` and
+its HTTP client are on [Sending a request](/testing/#sending-a-request).
+
+## Configuration
+
+A bare import reads these, and `OAuthClientModule::for_root(OAuthClientConfig { .. })`
+pins a base they overlay. `OAuthClientConfig` lives in `nest-rs-oauth-client` and
+reads the `oauth__client` namespace, the client role's own rather than the one
+belonging to the crate that answers *who the caller is*; bounds are on the
+[environment reference](/configuration/env-reference/#oauth__client--prefix_oauth__client__):
+
+| Variable | Default | What it sets |
+|---|---|---|
+| `<PREFIX>_OAUTH__CLIENT__CLIENT_ID` | required | the registered client's id |
+| `<PREFIX>_OAUTH__CLIENT__CLIENT_SECRET` | required | the registered client's secret |
+| `<PREFIX>_OAUTH__CLIENT__AUTH_URL` | required | the provider's authorization endpoint, `https` |
+| `<PREFIX>_OAUTH__CLIENT__TOKEN_URL` | required | the provider's token endpoint, `https` |
+| `<PREFIX>_OAUTH__CLIENT__REDIRECT_URL` | required | this app's callback, `https`, or `http` on a loopback address in a development or test profile |
+| `<PREFIX>_OAUTH__CLIENT__USERINFO_URL` | required | the provider's profile endpoint, `https` |
+| `<PREFIX>_OAUTH__CLIENT__SCOPES` | empty | the scopes requested, comma-separated, each an RFC 6749 §3.3 `scope-token` |
+| `<PREFIX>_OAUTH__CLIENT__AUTHORIZATION_PARAMETERS` | none | a JSON object of strings the authorization request carries, under the provider's names (`{"access_type":"offline"}`) |
+| `<PREFIX>_OAUTH__CLIENT__TLS_CA_CERT` | the system's | the authorities the provider's certificate must chain to; `TLS_CA_CERT_FILE` reads them from a path |
+| `<PREFIX>_OAUTH__CLIENT__TLS_CERT` | — | the client certificate chain a provider requiring one is shown; `TLS_CERT_FILE` reads it from a path |
+| `<PREFIX>_OAUTH__CLIENT__TLS_KEY` | — | that certificate's private key; `TLS_KEY_FILE` reads it from a path |
+
+## Limits
+
+<Aside type="caution">
+`OAuthClient` is a confidential client: it holds a `client_secret` and runs
+server-side. Native and SPA front-ends keep the secret out of the browser by routing
+their `code` exchange through your app — the recommended shape regardless of
+framework, since a public client cannot protect a secret.
+</Aside>
+
+- **What PKCE and the CSRF cookie catch, and what they do not**, is on the
+  [threat model](/security/threat-model/).
+
+## What fails if you get it wrong
+
+- **A config left unset or out of grammar.** An empty URL or credential, a URL that
+  is not `https`, a scope outside RFC 6749 §3.3's grammar or an authorization
+  parameter the client sends itself fails the boot naming the variable, never its
+  value.
+- **A callback for another provider.** `AuthError::Failed`, its detail `OAuth
+  provider mismatch`, before the CSRF compare.
+- **A forged or stale state.** `AuthError::Failed`, its detail `OAuth state
+  mismatch`; a missing cookie is `OAuth transaction cookie missing`, a `401` either
+  way.
+- **`/callback` marked `#[public]`.** A forged callback no longer answers `401`, and
+  the handler fails on the missing principal instead.
+- **A transaction `jwt` cannot sign** — a verify-only service — is a `SignError`,
+  the opaque `500` with no cookie, no challenge and its chain at `error`.
+
+## Going further
+
+- [Social login](/social/) — GitHub, Google or your own provider over this client,
+  through an open, discovered provider contract.
+- [Authentication](/authn/) — the access token your callback issues.
+- [OAuth 2.0 authorization server](/oauth-server/) — the `AccessTokenResponse` the
+  callback answers with.
+- [Threat model](/security/threat-model/) — what PKCE and CSRF cookies catch.

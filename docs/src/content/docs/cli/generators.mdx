@@ -152,14 +152,14 @@ add_<column>_to_<table>` writes the file to fill.
 `g resource` emits the `#[crud]` + `#[use_guards(AuthnGuard, AuthzGuard)]` form,
 and scaffolds the `g auth` adapter when the workspace has none. That is not
 hardening you can defer: `Repo` filters every read by the caller's ambient
-[`Ability`](/security/authorization/), which only the ability guard installs, so
+[`Ability`](/authz/), which only the ability guard installs, so
 an unguarded DB-backed controller mounts its routes and then serves nothing.
 
 A generated resource therefore answers **401** without a token and **403** until
-[`AuthzAbility`](/security/authorization/) grants a rule for its entity — the line
+[`AuthzAbility`](/authz/) grants a rule for its entity — the line
 the generator prints. A resource meant to be readable without a login is
 the same slice with one route marked `#[public(Read, Entity)]` and a rule in
-`define_visitor`; see [Public reads](/security/authorization/public-reads/).
+`define_visitor`; see [Opening a read to visitors](/authz/#opening-a-read-to-visitors).
 Before inventing a second layout, open
 [`crates/features/src/orgs/`](https://github.com/YV17labs/NestRS/tree/HEAD/demo/crates/features/src/orgs)
 side by side with what the generator emitted.
@@ -214,7 +214,7 @@ authenticates the caller and attaches the ability the resolvers read.
 
 Over a port with no entity, `g graphql` and `g mcp` still write a gated
 operation: they declare the port's capability with
-[`#[subject]`](/security/authorization/policies/#subjects-no-table-holds) beside
+[`#[subject]`](/authz/#subjects-no-table-holds) beside
 its service — `crates/features/src/posts/subject.rs`, `pub struct Post;`,
 written once by whichever adapter comes first — and gate the query or the tool
 on it with `#[authorize(Read, Post)]`, behind the same guards and authz module
@@ -251,5 +251,5 @@ upgrade and cover its messages the same way.
 - [CLI](/cli/) — install, scaffold a workspace, run its tasks.
 - [Tutorial](/tutorial/) — the generators at work, building `posts` in
   `apps/blog/`.
-- [Authorization](/security/authorization/) — the policy a generated resource
+- [Authorization](/authz/) — the policy a generated resource
   answers `403` until you grant it.

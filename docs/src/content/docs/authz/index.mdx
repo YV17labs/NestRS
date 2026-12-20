@@ -1,0 +1,1833 @@
+---
+title: Authorization
+description: AuthzAbility compiles your policy into an Ability per request, read by the query filter, the by-id binding and each wire row where it is built.
+sidebar:
+  order: 1
+---
+
+import { Aside } from '@astrojs/starlight/components';
+
+Authorization answers *what the caller may do*. You write one
+[`AbilityFactory`](https://docs.rs/nest-rs-authz/latest/nest_rs_authz/trait.AbilityFactory.html)
+per app, which compiles the caller's principal into an
+[`Ability`](https://docs.rs/nest-rs-authz/latest/nest_rs_authz/struct.Ability.html),
+the per-request capability set; each unit's `#[authorize]` or
+`#[public(Action, Subject)]` names what it reads, and a unit naming nothing has the
+ability withheld from its reads, so what it did not declare fails closed. A
+minimal policy is one statement, "members read their org's users":
+
+```rust title="crates/features/src/authz/ability.rs (from the demo)"
+use nest_rs::authz::{AbilityBuilder, AbilityFactory, Action};
+use nest_rs::core::injectable;
+
+#[injectable]
+pub struct AuthzAbility;
+
+impl AbilityFactory for AuthzAbility {
+    type Actor = Claims;
+
+    fn define(&self, actor: &Claims, ab: &mut AbilityBuilder) {
+        ab.can(Action::Read, user::Entity)
+            .when(|p| p.eq(user::Column::OrgId, actor.org_id));
+    }
+}
+```
+
+That one line lands the class-level gate, the SQL pre-filter (`WHERE org_id =
+$caller_org_id`) and the response-side check on every loaded row, all read off one
+shared `Predicate` AST, so the SQL filter and the in-memory check never disagree
+row by row:
+
+- **Every read is filtered.** `Repo::scoped(Action)` joins the ability's
+  `condition_for::<E>(action)` into every query, and no matching grant is `1 = 0`,
+  no rows ([Filtering rows](#filtering-rows)).
+- **Every by-id load is decided in SQL.** `#[authorize(A, bind = S)]` has
+  `Service::access` re-check the primary key under the same condition: a missing
+  row is `404`, a denied one `403` ([Binding a route to a row](#binding-a-route-to-a-row)).
+- **Every wire row is judged where it is built.** `User::from(&row)` judges the
+  whole row under the caller's ability at `Read`: a withheld column reads `null`, a
+  refused row answers no one, on every edge and in every shape
+  ([Masking a reply](#masking-a-reply)).
+
+## Install
+
+```bash
+cargo add nest-rs --features authz
+```
+
+`seaorm` turns it on too. Every edge's `#[authorize]` expands into this crate, so
+a decorator carrying it in a build without `authz` is a compile error that names
+the feature.
+
+## Wire it in
+
+### Declaring the factory and its guard
+
+The framework calls `define` per request, after the authn guard attached the
+principal, and the guard attaches the resulting `Ability`, ambient for the rest
+of the request, where the data layer reads it; the next step from the minimal policy
+is a role matrix, the same builder branched on the principal
+([Matching on a role](#matching-on-a-role)).
+
+The trait has a second, defaulted branch, `define_visitor`, which the guard calls
+instead when what `#[public(Action, Subject)]` opens is reached with no credential;
+it grants nothing until you write into it
+([Opening a read to visitors](#opening-a-read-to-visitors)). The guard is a
+**project type alias** for
+[`AbilityGuard<AuthzAbility>`](https://docs.rs/nest-rs-authz/latest/nest_rs_authz/struct.AbilityGuard.html),
+not exported from `nest_rs::authz`:
+
+```rust title="crates/features/src/authz/guard.rs (from the demo)"
+use nest_rs::authz::AbilityGuard;
+
+use crate::authz::AuthzAbility;
+
+pub type AuthzGuard = AbilityGuard<AuthzAbility>;
+```
+
+Import `AuthzGuard` from your feature crate, or use `AbilityGuard<YourAbility>`
+directly from `nest_rs::authz`. [`nestrs g auth`](/cli/generators/) writes both
+files, their modules and the `Claims` they name.
+
+### One class gate on every edge
+
+Bind it after `AuthnGuard`: `AuthnGuard` attaches the principal, and `AuthzGuard`
+reads it and builds the `Ability`:
+
+```rust title="crates/features/src/users/http/controller.rs (from the demo)"
+#[controller(path = "/users")]
+#[use_guards(AuthnGuard, AuthzGuard)]
+pub struct UsersController {
+    #[inject]
+    svc: Arc<UsersService>,
+}
+```
+
+The route's `#[authorize]` class gate runs right after the guards, before any
+interceptor or filter the route declares, so nothing the route binds answers a
+caller the gate refuses, and a handler whose posture names what it reads sees an
+ambient `Ability` it does not have to thread. `#[authorize(Action, Entity)]` means one thing wherever it
+is written — a route, a GraphQL operation, a WebSocket message, an MCP tool —
+because every decorator emits the same function,
+`nest_rs::authz::class_gate::<Action, Entity>`, run on the unit right after its
+guards:
+
+| What the gate finds | Answer |
+|---|---|
+| no ability guard in the unit's chain or at its request | the boot refuses, naming the site and the guard to bind |
+| no ability reached the unit all the same — a guard answering for one attached none | refused opaquely, and one `error` on `nest_rs::authz` names the site and the remedy |
+| an anonymous caller on a site that is not `#[public]` | `401`, whatever the visitor's rules grant: a visitor grant never satisfies an `#[authorize]` |
+| no grant on the class | `403`, `forbidden` |
+| a denial no `when` narrows — `cannot(Create, E)` beside `can(Manage, E)` — and a site gated on `Manage`, which means every action | `403`, `forbidden`, the same whatever the token carries, since no scope lifts a denial |
+| a grant the token's scopes withhold | `403` naming the scopes to ask for ([Gating on OAuth scopes](#gating-on-oauth-scopes)) |
+
+A grant or a denial a `when` narrows passes the gate: the rows decide it, in the
+query pre-filter and on the loaded row. A `when` that holds for every row by its
+shape — `p.all([])`, a disjunction holding one — narrows nothing, and its denial is
+refused here like one with no `when`.
+
+Each refusal files one `warn`, `authorization denied`, with its `reason`, and
+reads the same on every edge, each answering in its own form: it names the unit by
+`host`, `method` and the words its `mounted` line says. The gate is no feature of
+an edge: a package's decorator emits it for its own posture as the framework's do.
+The subject need not be a table: a capability `#[subject]` declares runs the same
+gate ([Subjects no table holds](#subjects-no-table-holds)).
+
+### Importing the module on each edge
+
+Each adapter imports what its edge needs, so an app lists the adapters it serves
+and nothing they bring:
+
+```rust title="apps/api/src/module.rs"
+#[module(
+    imports = [
+        SeaOrmDatabaseModule,
+        UsersHttpModule,
+        UsersGraphqlModule,
+        UsersWsModule,
+    ],
+)]
+pub struct ApiModule;
+```
+
+**HTTP and WS adapters import `AuthzModule`**, since a controller or a gateway
+binds its guards itself, and **GraphQL and MCP adapters import their
+`Authz<Edge>Module`** in `crates/features/src/authz/`, since a request every
+operation shares cannot run one host's guards. You do not write them: `nestrs g
+auth` writes `authz/module.rs` and `authz/guard.rs`, and `nestrs g graphql|mcp`
+writes that edge's module beside the adapter and wires it into the app. The blocks
+on this page are what those generators produce: read them to understand the wiring,
+and copy them only into a workspace that was not scaffolded.
+
+| Module | Provides | What runs at the request |
+|--------|----------|--------------------------|
+| `AuthzModule` | `AuthzGuard` (`AbilityGuard<AuthzAbility>`) | The route's own guards, on each HTTP request; a gateway's, on its upgrade, whose ability crosses the connection into each message |
+| `AuthzGraphqlModule` | `EndpointGuards<GraphqlView, (AuthnGuard, AuthzGuard)>` | Both guards on each `/graphql` request; every operation it carries runs under the ability they attached, the dataloader batches it triggers included |
+| `AuthzMcpModule` | `EndpointGuards<McpView, (AuthnGuard, AuthzGuard)>` | Both guards on each `/mcp` request; each tool call runs under the ability they attached |
+
+A handler **without** the authz module imported has no request `Ability`, and every
+path fails closed: an `#[authorize]` gate refuses the boot, and a `Repo` read on the
+request-scoped executor renders `1 = 0`, zero rows plus a `warn` naming the entity
+and action. The access graph catches the missing import at boot, and a route no
+guard identifying a caller covers that is not `#[public]` refuses the boot. Match
+every new controller with its edge's authz module — `UsersHttpModule` and
+`UsersWsModule` import `AuthzModule`, `UsersGraphqlModule` imports
+`AuthzGraphqlModule` — and write a
+[negative-path test](/testing/#testing-what-must-be-refused) that pins the `403`.
+
+## Run it
+
+A service method that lists rows writes no filter:
+
+```rust title="crates/features/src/users/service.rs"
+async fn list(&self) -> Result<Vec<entity::Model>, RepoError> {
+    Repo::<entity::Entity>::all().await
+}
+```
+
+`Repo::all()` calls `scoped(Action::Read)` under the hood, so with a member's
+ability granting `Read` on `entity::Entity` when `org_id = $caller_org_id`, the
+emitted SQL is:
+
+```sql title="what reaches Postgres"
+-- Before: a naive list query
+SELECT * FROM users;
+
+-- After: with Repo::scoped(Read) and the member's ability
+SELECT * FROM users
+WHERE org_id = '0193c1ee-...-caller-org-id';
+```
+
+No `WHERE` was written: the ability's `condition_for::<E>(Read)` was joined onto
+the query at build time. [Add login and protect a route](/security/add-login/)
+curls that list with a token from `POST /login`.
+
+## Writing the policy
+
+A policy is a function from a principal to an `Ability`, run once per request.
+Predicates compile through a single `Predicate` AST that lowers to
+[SeaORM](https://docs.rs/sea-orm)'s `Condition` for the SQL filter and matches in
+memory for the by-id check and each wire row's judgement: one AST, two
+interpreters, so the rows the query returns and the rows a reply may answer cannot
+diverge.
+
+### Naming subjects and actions
+
+A subject is any type implementing `nest_rs::authz::Subject`, and the crate ships a
+blanket impl for every `sea_orm::EntityTrait`:
+
+```rust title="nest_rs::authz::Subject"
+pub trait Subject: 'static {}
+impl<E: sea_orm::EntityTrait> Subject for E {}
+```
+
+So a SeaORM entity (`user::Entity`, `org::Entity`) is the canonical subject, the
+bridge isolating the ORM coupling to one impl block, and a second data layer moves
+one impl, not the engine. `Subject` is a type-system guardrail in a posture's
+`#[authorize(A, S)]` and `#[public(A, S)]` and in `condition_for::<E>`, keyed by
+`TypeId` under the hood. Actions are five variants:
+
+```rust title="nest_rs::authz::Action"
+pub enum Action { Read, Create, Update, Delete, Manage }
+```
+
+Each variant has a type marker (`Read`, `Create`, `Update`, `Delete`, `Manage`)
+implementing `ActionMarker`, so a posture names an action as a type
+(`#[authorize(Read, user::Entity)]`). `Manage` is the action wildcard: a grant on
+`Manage` matches every other action on the same subject, and a grant on `Read`
+does not imply `Update`:
+
+```rust title="crates/features/src/authz/ability.rs"
+ab.can(Action::Manage, org::Entity); // covers Read, Create, Update, Delete
+```
+
+A site gated on `Manage` asks for all of it: `#[authorize(Manage, E)]` passes only
+where `Read`, `Create`, `Update` and `Delete` would each pass. So `cannot(Read, E)`
+beside `can(Manage, E)` refuses a site gated on `Read` and a site gated on
+`Manage`, and leaves the other three open; four separate grants pass it, and `cannot(Manage, E)` refuses all five: a caller barred from reading a thing does
+not manage it. The rows follow the same reading:
+`condition_for::<E>(Action::Manage)` and `Ability::can` hold a row to every
+action's rules, what such a site answers shows what the caller may `Read`, and a
+write in its body reads the write's own action.
+
+### Subjects no table holds
+
+Some decisions are about a capability, not rows: may this caller transcode audio,
+export the org's reports, trigger a reindex? Declare the capability with
+`#[subject]` on a unit struct, beside the feature that owns it:
+
+```rust title="crates/features/src/audio/transcoding.rs"
+use nest_rs::authz::subject;
+
+#[subject]
+pub struct Transcoding;
+```
+
+A rule grants it whole, with the scope a token must carry when the capability is
+delegated:
+
+```rust title="crates/features/src/authz/ability.rs"
+if actor.is_admin() {
+    ab.can(Action::Manage, Transcoding)
+        .requires_scope(AUDIO_TRANSCODE);
+}
+```
+
+Every operation that exercises it declares the posture on it —
+`#[authorize(Manage, Transcoding)]` on an HTTP route, an `#[sse]` stream, a GraphQL
+field, a WebSocket message or an MCP tool alike — and runs the same
+[class gate](#one-class-gate-on-every-edge) as an entity, with the same refusals and
+the same RFC 6750 scope challenge. The subject has no model, so the reply goes out
+as written, and the unit reads under the caller's ability as one naming an entity
+does: what its body reads through `Repo` is filtered by the caller's grants, and
+each wire row it answers is judged for that caller. A visitor's reads stay closed
+there, since a capability names no rows a visitor may read.
+
+The type system keeps the two kinds apart. `when` and `fields` narrow an entity's
+rows and columns, so a subject no table holds refuses them, and so does `cannot`,
+because the class gate is that subject's one layer and a grant you do not write is
+already the denial; each is bounded on `RowSubject`, which every entity is:
+
+```text
+error[E0277]: `Exporting` has no rows to deny or narrow: `cannot`, `when` and `fields` take a SeaORM entity
+   = note: a capability `#[subject]` declares has no rows: a grant covers it
+           whole, and a grant not written is its denial
+```
+
+Don't borrow an entity for a capability (`Manage` on `org::Entity` to mean "may
+transcode"): a rule on the entity then grants or withholds the capability by
+accident, and a grep for the capability finds nothing.
+
+### Granting and conditioning a rule
+
+[`AbilityBuilder`](https://docs.rs/nest-rs-authz/latest/nest_rs_authz/struct.AbilityBuilder.html)
+has two starters, `can` (grant) and `cannot` (denial), each returning a `RuleSpec`
+that commits on drop, so `ab.can(...).when(...).fields(...)` is one statement with
+no terminal `.add()`; bind it to a variable only to defer the commit:
+
+```rust title="crates/features/src/authz/ability.rs"
+ab.can(Action::Read, user::Entity)
+    .when(|p| p.eq(user::Column::OrgId, actor.org_id))
+    .fields([user::Column::Id, user::Column::Name]);
+```
+
+| Method | What it does |
+|--------|--------------|
+| `.can(action, subject)` | Begin a grant |
+| `.cannot(action, subject)` | Begin a denial — a matching denial overrides a matching grant |
+| `.when(\|p\| ...)` | Constrain the rule to rows matching the predicate |
+| `.fields([col, ...])` | Restrict a grant to these columns: what a reply shows, and what a write sets |
+| `.requires_scope(scope)` | Withhold a grant from a token without the scope ([Gating on OAuth scopes](#gating-on-oauth-scopes)) |
+
+Skip `.when` and the rule is unconditional; skip `.fields` and every field is
+permitted. A denial takes `.when` alone: it hides rows, never columns, and holds
+whatever the token carries, so `cannot(..).fields(..)` and
+`cannot(..).requires_scope(..)` do not compile. The closure handed to `when`
+receives a `PredicateBuilder<E>` typed to the rule's entity, so a rule scoped to
+`user::Entity` cannot reference `org::Column::Id`.
+
+### Matching on a role
+
+The exemplar in `crates/features/src/authz/ability.rs` branches on the role:
+
+```rust title="crates/features/src/authz/ability.rs (from the demo, abridged)"
+impl AbilityFactory for AuthzAbility {
+    type Actor = Claims;
+
+    fn define(&self, actor: &Claims, ab: &mut AbilityBuilder) {
+        if actor.is_admin() {
+            ab.can(Action::Read, user::Entity)
+                .when(|p| p.eq(user::Column::OrgId, actor.org_id));
+            ab.can(Action::Manage, user::Entity)
+                .when(|p| p.eq(user::Column::OrgId, actor.org_id));
+            ab.can(Action::Manage, org::Entity);
+            ab.can(Action::Manage, Transcoding)
+                .requires_scope(constants::AUDIO_TRANSCODE);
+            // …
+        } else {
+            ab.can(Action::Read, user::Entity)
+                .when(|p| p.eq(user::Column::OrgId, actor.org_id))
+                .fields([user::Column::Id, user::Column::Name]);
+            ab.can(Action::Create, user::Entity)
+                .when(|p| p.eq(user::Column::OrgId, actor.org_id));
+            ab.can(Action::Read, org::Entity)
+                .when(|p| p.eq(org::Column::Id, actor.org_id));
+            // …
+        }
+        // …
+    }
+}
+```
+
+An **admin** reads and manages every user in their org, reads and manages every
+org unconditionally, and may transcode audio when the token carries
+`audio:transcode`. A **member** reads users in their org but only `id` and `name`,
+creates users in their org and reads their own org only. **No role at all**, or an
+unknown one, falls into the member branch, which the test
+`empty_roles_behave_as_a_non_admin_member` pins, so a degraded token cannot
+silently grant admin powers ([Testing](#testing)).
+
+### Writing a predicate
+
+A rule's `when` builds a
+[`Predicate`](https://docs.rs/nest-rs-authz/latest/nest_rs_authz/enum.Predicate.html):
+
+```rust title="nest_rs::authz::Predicate"
+pub enum Predicate<E: EntityTrait> {
+    Always,
+    Deny,                           // a rejected relation: fails the build
+    Eq(E::Column, Value),
+    In(E::Column, Vec<Value>),
+    Cmp(E::Column, CmpOp, Value),   // Ne / Lt / Lte / Gt / Gte
+    IsNull(E::Column, bool),        // IS NULL / IS NOT NULL
+    And(Vec<Predicate<E>>),
+    Or(Vec<Predicate<E>>),
+    Not(Box<Predicate<E>>),
+    Related(RelatedPredicate),      // condition on a related entity
+}
+```
+
+`PredicateBuilder` exposes the constructors:
+
+```rust title="crates/features/src/authz/ability.rs"
+if let Some(user_id) = actor.sub.user_id() {
+    ab.can(Action::Read, user::Entity).when(|p| {
+        p.all([
+            p.eq(user::Column::OrgId, actor.org_id),
+            p.any([
+                p.eq(user::Column::Role, "admin"),
+                p.eq(user::Column::Id, user_id),
+            ]),
+        ])
+    });
+}
+```
+
+| Builder method | Variant | Use |
+|---------------|---------|-----|
+| `p.eq(col, value)` | `Eq` | Column equals value |
+| `p.ne(col, value)` | `Cmp` | Column differs from value |
+| `p.lt / p.lte / p.gt / p.gte(col, value)` | `Cmp` | Ordered comparison |
+| `p.is_null(col)` / `p.is_not_null(col)` | `IsNull` | Nullness test |
+| `p.is_in(col, [v, ...])` | `In` | Column in list |
+| `p.all([...])` | `And` | Every part matches |
+| `p.any([...])` | `Or` | At least one part matches |
+| `p.not(inner)` | `Not` | Negation |
+| `p.related::<R, _>(rel, \|r\| ...)` | `Related` | Condition on a related entity — see below |
+
+`Predicate::Always` is the default, a rule with no `.when` admitting every row. An
+empty `p.any([])` matches nothing (SQL `FALSE`), an empty `p.all([])` every row (SQL
+`TRUE`), and the same identities hold for the SQL lowering and the in-memory check.
+
+### Relational scoping
+
+Some entities carry no tenant column of their own: a `message` belongs to a
+conversation, and the conversation carries the `org_id`. `p.related` scopes `E` by
+a condition on a related entity `R`, reached through a variant of `E`'s SeaORM
+`Relation` enum, the closure building the sub-condition with `R`'s own typed
+columns:
+
+```rust title="crates/features/src/authz/ability.rs"
+// `message` has no `org_id`; its tenant is the parent conversation's.
+ab.can(Action::Read, message::Entity).when(|p| {
+    p.related::<conversation::Entity, _>(
+        message::Relation::Conversation,
+        |c| c.eq(conversation::Column::OrgId, org_id),
+    )
+});
+```
+
+The SQL lowering is a semi-join: `belongs_to` / `has_one` becomes an uncorrelated
+`IN (subquery)`, `has_many` a correlated `EXISTS`. A relation's custom
+`on_condition` is folded into the subquery, in parentheses of its own, so the scope
+is never widened past the join, nor past what the `on_condition` says. A rule
+failing one of three checks files one `error` on `nest_rs::authz` and fails
+`AbilityBuilder::build`, so the guard answers `500` rather than install a
+silently-wrong filter:
+
+- the relation must point at `R` (its target table is checked);
+- the relation must be single-column — a tenant key is one column by design;
+  denormalize it onto the child rather than scoping through a composite key;
+- what the rule writes as text must stay where the scope writes it: the relation's
+  `on_condition`, read alone, closes every parenthesis, string and identifier it
+  opens and holds no comment, as a raw fragment in `Repo`'s `filter` must, and no
+  value it compares is an enum whose type name holds a `"`. Its `reason` field says
+  which.
+
+The in-memory check cannot traverse the relation without loading the parent, so
+row visibility for a relational rule is decided **in SQL** everywhere, the by-id
+binding and the create paths included, which re-check against the same lowered
+condition. `Ability::can` grants nothing on a relation, and `Repo::can` decides it
+in SQL; a pushed value went through no SQL read, so a relational grant admits none
+of it ([What a grant may withhold](#what-a-grant-may-withhold--exposenullable)).
+
+### Narrowing a grant to columns
+
+`.fields([cols])` restricts what a wire row holds to a set of columns:
+
+```rust title="crates/features/src/authz/ability.rs"
+ab.can(Action::Read, user::Entity)
+    .when(|p| p.eq(user::Column::OrgId, actor.org_id))
+    .fields([user::Column::Id, user::Column::Name]);
+```
+
+A member reads `id` and `name`, and every other exposed column of the wire row the
+member's request builds reads `null`. The judgement unions the permitted fields
+across every matching grant, so an admin grant with no `.fields` clears the
+restriction even beside a narrower grant, and a column a grant on `Read` may leave
+out is declared `#[expose(nullable)]`, or is an `Option`: leaving out any other
+fails `build()` naming it. A grant names a column, not a spelling of it:
+`.fields([post::Column::Headline])` keeps `headline` on the wire whatever
+`#[sea_orm(column_name = …)]` calls it in the table.
+
+### What a write may set
+
+On a grant a write reads — `Update`, `Create`, or `Manage`, which covers both —
+`.fields` is the list of columns that write may set:
+
+```rust title="crates/features/src/authz/ability.rs"
+ab.can(Action::Update, post::Entity)
+    .when(|p| p.eq(post::Column::AuthorId, author))
+    .fields([post::Column::Id, post::Column::Title, post::Column::Body]);
+```
+
+The author may rewrite a post and never its `status`. A write setting a column no
+grant permits answers `403`, `FORBIDDEN`, before a hook runs or a statement leaves:
+a `#[crud]` operation names the input's field, as its client spells it, and a
+service's `?` on `ServiceError` names the column in `detail`:
+
+```json
+{ "type": "about:blank", "title": "Forbidden", "status": 403, "code": "FORBIDDEN",
+  "errors": { "status": [{ "code": "forbidden" }] } }
+```
+
+An input you write by hand names its fields through `CreateModel::field_for` and
+`UpdateModel::field_for`, as it does on a unique conflict. The write costs no
+extra round trip: the grants go in the statement's own `WHERE`, or the re-check of
+a create, so a relational rule is decided exactly, and atomically with the write.
+Skip `.fields` and a write sets what it likes, in the statement it always sent;
+with it, a few things are never held against the caller:
+
+- **The key.** It addresses the row. `.when` is what holds it.
+- **What the server fills.** What `before_save` stamps, what a `Create` grant pins,
+  what a default seeds, and a soft delete's `deleted_at`.
+- **A null on a create.** An input lowers a member the client left out to one, so
+  it writes nothing the caller chose.
+- **A column a replacement carries back.** `#[crud]`'s update is a `PUT`, whose
+  input carries every writable field, so a client narrowed to `title` still sends
+  `body`. Left as it stands, it is no write: it stays out of the statement, and so
+  leaves what another writer put there since.
+
+That last one holds only for a column the caller may read: comparing one it may
+not would tell it what the row holds, so such a column counts as written whatever
+its value, and the input refuses the same way every time. A caller who may not
+read `body` cannot use a `PUT` carrying it: give that caller a route of its own, or
+take `body` out of `input(update)`. As with a reply, a row's columns are the union
+of the grants it meets, so two grants conjoin per column:
+
+```rust title="crates/features/src/authz/ability.rs"
+ab.can(Action::Update, post::Entity)
+    .when(|p| p.eq(post::Column::AuthorId, author))
+    .fields([post::Column::Title]);
+ab.can(Action::Update, post::Entity)
+    .when(|p| p.eq(post::Column::OrgId, actor.org_id))
+    .fields([post::Column::Status]);
+```
+
+A write of `title` alone needs a post by the author; one of `title` and `status`, a
+post by the author in the org. A row its grants do not permit each column on is
+outside the caller's scope, as any other: `RepoError::NotFound`, a `404`.
+
+<Aside type="caution">
+A write's reply still shows that write's own grant: `.fields([Title])` on `Update`
+answers `{ "title": … }`. List `Id` to read the key back. `Read`'s list does not
+narrow it, so a write with no list of its own answers every exposed column. On GraphQL
+a selection naming a column the grant withholds is refused, so the field's savepoint
+rolls the write back.
+</Aside>
+
+A job holds no ability, so no column is withheld from it, and `with_ability`
+narrows it to a principal's. A service setting a server-decided column under a
+narrowed grant adds the column to the grant, or moves it to `before_save`: there is
+no other way past the list.
+
+### Denying over a grant
+
+A `cannot` rule that matches a row overrides every matching grant on the same
+action and subject; use it sparingly, since the common case is a narrow grant, not
+a broad grant clawed back:
+
+```rust title="crates/features/src/authz/ability.rs"
+ab.can(Action::Read, user::Entity);
+ab.cannot(Action::Read, user::Entity)
+    .when(|p| p.eq(user::Column::Status, "banned"));
+```
+
+The SQL pre-filter for `Read` becomes `(OR of grant conditions) AND NOT (OR of deny
+conditions)`, and the in-memory check refuses if any denial matches even when
+grants do. A denial with no `.when`, or one that holds for every row by its shape,
+such as `p.all([])`, matches every row, so the class gate refuses the action
+outright, on every edge, before a handler, a query or an entity hook runs:
+
+```rust title="crates/features/src/authz/ability.rs"
+ab.can(Action::Manage, user::Entity)
+    .when(|p| p.eq(user::Column::OrgId, actor.org_id));
+ab.cannot(Action::Create, user::Entity);
+```
+
+This caller reads, updates and deletes the users of their org, and a `POST
+/users` answers a plain `403`, the same answer whatever the token's scopes. A rule's
+evaluation is independent of every other rule's: there is no inheritance and no
+precedence between non-denial rules, every matching grant contributing to the
+union, so rules that would have to be evaluated in order belong in one stronger
+predicate, not in a longer chain.
+
+## Filtering rows
+
+### Reading through Repo
+
+`Repo<E>` is the single audited choke point for data access, and every
+`CrudService` method reaches the database through it. `Ability::condition_for::<E>(action)`
+walks the rules keyed under `(action, TypeId::of::<E>())` plus those under
+`(Action::Manage, TypeId::of::<E>())`, the action wildcard, and folds them into one
+`sea_orm::Condition`:
+
+```text
+(grant_1 OR grant_2 OR ...) AND NOT (deny_1 OR deny_2 OR ...)
+```
+
+No grant for the action and entity is `1 = 0`, default-deny; one unconstrained
+grant is `Predicate::Always`, lowered to `Condition::all()` (SQL `TRUE`); each
+conditional grant's `.when` lowers through `Predicate::to_condition()` and is
+`OR`-ed in, and the denials' union is `NOT`-ed onto the outer `AND`. `Action::Manage`
+itself reads every action's condition, `AND`-ed, so a row must pass all four; when
+only `Manage` rules exist every action reads them alike. `Repo::all()`,
+`Repo::page(first, after, extra)` and `Repo::find_by_id(id)` read through
+`scoped(Read)`, and `Repo::update(active)` and `Repo::delete(model)` join the
+filter into their by-id write, so a denied-but-existing row is never touched.
+
+The same AST drives `Ability::can`, which reads the row as the rendered SQL would:
+`eq` and `ne` against `None` are `IS NULL` and `IS NOT NULL`, and any other
+comparison with `NULL` matches under neither the rule nor its `NOT`. What the row
+cannot show, a relation above all, stays SQL's: a wire row's judgement trusts the
+read for it on a reply and refuses it on a push, and `can` grants nothing on it
+while a denial it cannot decide refuses, which is why `Repo::can` asks SQL
+([Checking in a service](#checking-in-a-service)).
+
+`Repo::scoped(...)` reads the ability through `nest_rs::authz::current_ability()`,
+a value of the request's ambient context, attached by the `AbilityGuard` and by
+nothing else. On HTTP the route's guards attach it; on GraphQL and MCP the
+[endpoint guards](#endpointguards--guards-a-module-adds-to-an-endpoints-request) an
+app's modules declare attach it at the request, every operation running under it,
+the dataloader batches a resolver triggers and a tool across rmcp's own task
+included; on WebSockets the gateway's upgrade guards attach it, and the connection
+carries it into every message, while a connection hook names no read, so it stays
+off a hook's reads.
+
+A handler's reads see it where its posture names a subject: `#[authorize(Action,
+Subject)]` or `#[public(Action, Subject)]`, an entity or a capability, each row the
+answer carries judged for the caller as it is built. **Anywhere else it is
+withheld**, a bare `#[public]` or a unit stating no posture: `current_ability()`
+answers `None` and the reads fail closed, and a visitor's ability is read only
+inside a unit naming its read, so a nested GraphQL field and a relation's batch
+read nothing for one. `with_ability(ability, body)` only ever narrows: in a job it
+scopes the body's reads to `ability`, a principal's or a visitor's the job acts for, and nothing is withheld from it
+there, since `None` in a job reads every row;
+inside a unit already holding an ability, the body runs under what both allow; in a
+request no ability guard authorized, it installs nothing and the reads still fail
+closed.
+
+No function hands a body a wider ability than the one it runs under — the guard is
+the one place an ability comes from — and work a unit captured, re-entered inside
+another, runs under what that unit allows too. The handler never writes `WHERE
+org_id = …`: the pipeline writes it once, the service goes through `Repo`, the controller calls the service, and "did I remember to filter?" turns from a
+review checklist into a structural property.
+
+### Running with no ability
+
+Two paths reach `Repo::scoped(...)` without an ability, and get opposite
+treatment, told apart by the ambient executor's scope (`current_executor_scope()`).
+Worker jobs, cron ticks and lifecycle hooks are system work, no caller and no
+filter, so `current_ability()` returns `None` and the query runs **unscoped**: a
+cron deleting expired sessions should not be filtered by a caller's ability
+([Threat model](/security/threat-model/) says what that buys and what it does not). A request-scoped executor with no ability — a
+handler whose controller imported no authz module, or a unit naming no read —
+**fails closed**, and a bare `#[public]` is that second path:
+
+```rust title="crates/features/src/sign_in/http/controller.rs"
+#[post("/login")]
+#[public]
+async fn login(&self, Json(body): Json<LoginDto>) -> Result<Json<TokenDto>> { /* … */ }
+```
+
+A sign-in, a health check or a ticker reads no row and keeps the bare word. It
+names no subject its reads are for, so the ability is withheld from them, whatever
+`define_visitor` grants: `Repo`
+renders `1 = 0`, the route answers `200 []`, and the `warn` on `nest_rs::orm` names
+the entity, the action and the line to write:
+
+```text frame="terminal"
+WARN nest_rs::orm: no ambient Ability outside a worker job — denying all rows
+  entity="posts" action="read" scope="request"
+  hint="bind #[use_guards(AuthnGuard, AuthzGuard)], and declare what this unit
+        reads: #[authorize(Read, Entity)], or #[public(Read, Entity)] where a
+        caller with no credential is admitted"
+```
+
+Grep that target the first time a route returns an empty collection you did not
+expect. A missing authz module shows up as an empty and noisy endpoint in the
+first manual test, never as a cross-tenant leak; the bare word costs a route that
+reads nothing nothing. A unit naming its read with `#[public(Read, Entity)]` runs
+`AbilityGuard` instead, which builds the visitor's ability from `define_visitor`,
+so its class gate refuses until you write a rule there: visitor-rule policy belongs
+in the factory, not in the filter.
+
+The sanctioned ability-less reads — the pre-authentication credential lookup,
+`CrudService::access`'s existence probe — stay inside `Repo` through
+`Repo::unscoped()` / `unscoped_by_id()`, an explicit, greppable opt-out of the row
+scope, never a raw `find()` around the choke point. They drop the ability only: a
+soft-deleted row stays hidden there too, and `Repo::with_tombstones` is the read
+that keeps it ([soft-deleting rows](/seaorm/#soft-deleting-rows)). No webhook
+ingress exists, and `Repo::unscoped` is not for one: its rustdoc names what a
+signature-authenticated route must clear first — raw-body HMAC-SHA256 verification
+in a `Guard`, a constant-time compare, a replay window, fail-closed secret handling
+and a denial `warn`.
+
+### Writing a custom query
+
+Row-level filtering does not protect against SQL injection, which SeaORM's
+parameterized queries do; it protects against **scope leakage**, a logic bug in a
+controller — a forgotten `org_id` filter, a wrong join, a copy-paste from another
+endpoint — that exposes rows the caller should not see. With the filter joined at
+`Repo`, that class of bug stops compiling, since no connection reaches a service:
+
+```rust title="crates/features/src/users/service.rs"
+// What this prevents — a hand-written list query that forgets the org filter.
+let everyone = user::Entity::find().all(&conn).await?;
+//                                       ^^^^ no connection reaches a service
+```
+
+A read needing what `CrudService` does not offer — an extra condition, an order, a
+limit — is a service method on `Repo::scoped`: the select it returns takes SeaORM's
+conditions, column orders and limits through its own methods, and runs on the
+ambient executor with the ability's condition already in it:
+
+```rust title="crates/features/src/users/service.rs"
+use nest_rs::authz::Action;
+use nest_rs::seaorm::{Repo, ServiceError};
+use sea_orm::ColumnTrait;
+
+impl UsersService {
+    pub async fn search(&self, q: &str) -> Result<Vec<user::Model>, ServiceError> {
+        Ok(Repo::<Users>::scoped(Action::Read)
+            .filter(user::Column::Name.contains(q))
+            .order_by_asc(user::Column::Name)
+            .all()
+            .await?)
+    }
+}
+```
+
+The handler calls `search` and never sees a connection. A condition on another
+entity — a subquery over `orgs` — takes that entity's own filter from
+`scope_for::<Orgs>(Action::Read)`, so every table the query reads is filtered. The
+select hands out no statement, so `.query()` and `.select_only()` do not compile on
+it, and a raw `Expr::cust` in its filter stays one operand beside the ability's,
+refused when its text would leave it
+([Writing raw SQL in a filter](/seaorm/#writing-raw-sql-in-a-filter)).
+
+## Binding a route to a row
+
+### Loading the model by id
+
+`#[authorize(Action, bind = Service)]` turns `/posts/{id}` into a loaded,
+authorized model, handed to the handler's `Authorized<Action, E>` parameter. The
+attribute is the route's posture: it runs the class gate with the guards and opens
+the reads under the caller's ability, as `#[authorize(Action, Entity)]` does, then
+loads through the service's `access` method, under the caller's own grant:
+
+```rust title="crates/features/src/posts/http/controller.rs (from the demo, abridged)"
+use nest_rs::authz::Update;
+// …
+use nest_rs::seaorm::Authorized;
+// …
+
+    #[post("/{id}/publish")]
+    #[authorize(Update, bind = PostsService)]
+    #[use_guards(PostAuthorGuard)]
+    // …
+    async fn publish(&self, post: Authorized<Update, PostEntity>) -> Result<Json<Post>, PostError> {
+        Ok(Json(self.svc.publish(post.into_inner()).await?))
+    }
+```
+
+The action comes first and the **service** (not the entity) after `bind =`; the
+entity is `PostsService::Entity`, or written beside the action when you want it
+spelled out — the service's own, since another does not compile: the gate and the
+wire row would read it while the load reads the service's. The service is what the
+framework calls `access` on. The load decides among
+three early returns, after the class gate and before the handler runs:
+
+| Path id | Row | Status |
+|--------|-----|--------|
+| Not a UUID v7 | — | `400 BAD REQUEST` |
+| Valid | Absent in DB | `404 NOT FOUND` |
+| Valid | Present, denied | `403 FORBIDDEN` |
+| Valid | Present, allowed | Handler runs with the row |
+
+The UUID v7 check is deliberate: the framework's id format is ordered, v7 only, so
+a v4 id or a malformed string fails fast at the edge. The 404-vs-403 split is a
+policy decision, not an implementation detail: **403 leaks existence
+intentionally**, so a member reading a user in another tenant's org learns that
+the id is real but off-limits.
+
+`Authorized<Update, PostEntity>` carries the row and nothing else: it derefs to the
+entity's `Model`, and `into_inner()` takes ownership. It is never a posture of its
+own — written without `bind = Service` beside it, it does not compile, and neither
+does a `bind` with no such parameter to fill. The id is the one parameter the
+route's path names, its controller's included: a bound route's whole path names it
+alone (`/{id}`, `/{id}/publish`, or `/summary` under `#[controller(path =
+"/posts/{id}")]`), and any other count does not compile.
+
+GraphQL takes the same attribute on a `#[query]` or `#[mutation]`: the operation's
+`Authorized<A, E>` parameter becomes an `id: ID!` argument on the schema (`id_arg =
+…` renames it), loaded the same way, a missing row answering `NOT_FOUND`. An MCP
+[`#[resource]`](/mcp/resources-and-prompts/#resources) takes it too, reading the id
+off its template's one variable, and answers a denied row, a missing one and an id
+that is no v7 alike, *Resource not found*, the body never running; a WebSocket
+message and an MCP tool, prompt or listing name no id, and refuse the key. A bound
+route whose chain runs no `AbilityGuard` never boots, the refusal naming the route
+and the guard to bind, and neither does a bound route with no guard at all, since a
+route no guard covers says `#[public]` or refuses the boot.
+
+### Reading the Access outcome
+
+The load calls `S::access(action, id)` on the service, whose default is, simplified:
+
+```rust title="the default CrudService::access, simplified"
+async fn access(&self, action: Action, id: Uuid)
+    -> Result<Access<Model>, RepoError>
+{
+    // Scoped load: the caller's own grant for `action`, in one lookup.
+    if let Some(model) = Repo::<E>::unscoped_by_id(id)
+        .filter(ability_scope::<E>(action))
+        .one().await?
+    {
+        return Ok(Access::Found(model));
+    }
+    // Only now, and only to tell "forbidden" from "absent".
+    let exists = Repo::<E>::unscoped_by_id(id).exists().await?;
+    if exists { Ok(Access::Denied) } else { Ok(Access::Missing) }
+}
+```
+
+**The authorization is decided in SQL**: the scoped lookup filters the primary key
+by `condition_for(action)`, the exact condition the list path joins, so the row a
+list returns and the row `access` grants cannot diverge, and a
+[relational rule](#relational-scoping) is enforceable here. **The authorized path
+costs one lookup**: the second, unscoped one runs only after the first came back
+empty, purely to separate `Denied` from `Missing`, where a single
+`Repo::scoped(Read).find_by_id(id)` would return `None` for both refusals and hide
+the policy decision behind a `404`. A soft-deleted row is `Missing` for every
+action, since both lookups are `unscoped_by_id`, which
+[hides it](/seaorm/#soft-deleting-rows):
+
+```rust title="nest_rs::seaorm::Access"
+pub enum Access<M> {
+    Found(M),
+    Denied,
+    Missing,
+}
+```
+
+A handler that binds no subject — a service authorizing its own load, a worker job
+touching one row — returns `Access<M>` directly and maps it to a wire shape, which
+`bind = Service` does on HTTP and on GraphQL alike:
+
+```rust title="crates/features/src/users/http/controller.rs"
+match self.svc.access(Action::Read, id).await.map_err(ServiceError::from)? {
+    Access::Found(user) => Ok(Json(User::from(&user))),
+    Access::Denied => Err(HttpError::from_status(StatusCode::FORBIDDEN)),
+    Access::Missing => Err(HttpError::from_status(StatusCode::NOT_FOUND)),
+}
+```
+
+### Updating and deleting by id
+
+For a mutating action, `#[authorize(Update, bind = S)]` (or `Delete`) loads the row
+the caller is about to touch and refuses early if the policy says no:
+
+```rust title="crates/features/src/users/http/controller.rs"
+#[delete("/{id}")]
+#[http_code(204)]
+#[authorize(Delete, bind = UsersService)]
+async fn delete(&self, user: Authorized<Delete, UserEntity>) -> Result<()> {
+    self.svc.delete(user.into_inner()).await.map_err(ServiceError::from)?;
+    Ok(())
+}
+```
+
+The load and the `scope_for(Delete)` filter inside `Deletable::delete` are defense
+in depth: the bound load refuses the route if the policy denies, and were the
+handler called anyway, `Repo::delete` appends `condition_for(Delete)` to the
+`DELETE` statement, so a denied row deletes zero rows and the service answers
+`RepoError::NotFound`. Two layers, the same predicate, the second catching what the
+first missed.
+
+### Hiding existence behind a 404
+
+The default, `403` when the row exists but is off-limits, suits a first-party API
+where org isolation is a business rule, not a secret: the id space is large, and
+learning "id X exists in tenant B" tells an attacker nothing they could not guess. Where existence itself is
+sensitive — private content, draft media — collapse the `403` into a `404` in your
+handler:
+
+```rust title="crates/features/src/posts/http/controller.rs"
+#[get("/{id}")]
+async fn get(&self, id: Path<Uuid>) -> Result<Json<Post>> {
+    match self.svc.access(Action::Read, id.0).await.map_err(ServiceError::from)? {
+        Access::Found(post) => Ok(Json(Post::from(&post))),
+        Access::Denied | Access::Missing => Err(HttpError::from_status(StatusCode::NOT_FOUND)),
+    }
+}
+```
+
+`bind = Service` is opinionated; the underlying `access` is not. The boot refuses a
+bound route no guard covers and one whose guards attach no ability — `AuthnGuard`
+without `AbilityGuard` — and the access graph a service no import reaches, but not
+a policy that grants too much: pin every by-id route with a
+[negative-path test](/testing/#testing-what-must-be-refused), auth refused,
+cross-tenant denied, malformed id rejected.
+
+## Masking a reply
+
+Nothing reads your reply back and nothing in your handler calls a mask: **`User::from(&row)`
+judges the row for the caller whose ability is installed there**, and the row
+remembers who judged it; only the columns `#[expose]` lists exist on the wire, so an
+unrestricted grant cannot leak an unexposed column. Measured in release on a 100-row list of a user-shaped
+entity (6 exposed columns, 3 hidden), `Vec<Model>` to bytes under an ability eight
+ambient values deep, the judgement costs:
+
+| | no column narrowed | one `.fields` grant | conditional on the row |
+|---|---|---|---|
+| the judged row: build and serialize | 31.4 µs | 23.7 µs | 31.7 µs |
+| no authorization at all | 24.6 µs | 24.7 µs | 24.6 µs |
+
+On GraphQL each resolved column checks who judged its row: 600 checks cost about
+4.3 µs. An app with no field grant pays the judgement of an unconditional grant and
+nothing else.
+
+### Declaring the posture, then building the rows
+
+`#[authorize(Read, user::Entity)]` declares the route's posture, and you build the
+exposed type from the rows the service read, as you always have:
+
+```rust title="crates/features/src/users/http/controller.rs"
+use nest_rs::authz::Read;
+use nest_rs::http::Json;
+
+#[get("/")]
+#[authorize(Read, user::Entity)]
+async fn list(&self) -> Result<Json<Vec<User>>> {
+    Ok(Json(self.svc.directory().await?))
+}
+```
+
+`directory` is a service method returning `Result<Vec<User>, ServiceError>`: the
+`Model` → `User` conversion lives there, and that conversion is where each row is
+judged. The same declaration and conversion serve GraphQL (`#[query]`,
+`#[mutation]`, `#[subscription]`), WebSocket messages and MCP tools and resources.
+
+<Aside type="caution">
+`#[public(Action, Entity)]` opens the same read for a caller with no credential
+([Opening a read to visitors](#opening-a-read-to-visitors)), and a unit naming no
+entity in its posture reads nothing a grant guards: what its guards attached is
+withheld from its reads. Only the decorator opens them: a route declaring
+no posture reads withheld, whatever its parameters' types.
+</Aside>
+
+### What a grant may withhold — `#[expose(nullable)]`
+
+A grant's `.fields` on `Read` names the columns a caller may read, and every other
+column reads `null` in their rows. So the column has to be one the wire can answer
+`null` for, an `Option` column or one you declare with `#[expose(nullable)]`:
+
+```rust title="crates/features/src/users/entities/user.rs"
+#[expose]
+pub id: Uuid,
+#[expose(nullable)]
+pub org_id: Uuid,
+#[expose(input(create, update), validate(length(min = 1)))]
+pub name: String,
+#[expose(input(create, update), validate(email), nullable)]
+pub email: String,
+```
+
+```rust title="crates/features/src/authz/ability.rs"
+ab.can(Action::Read, user::Entity)
+    .when(|p| p.eq(user::Column::OrgId, actor.org_id))
+    .fields([user::Column::Id, user::Column::Name]);
+```
+
+A member then reads `{"id": "…", "org_id": null, "name": "Ada", "email": null, …}`
+on HTTP and WebSocket, `email: null` on GraphQL and in MCP's structured content.
+The schema says so on every edge: the field is nullable, its description says the
+caller's ability may withhold it, and its key is still required, since a reply
+always writes it, so OpenAPI's and MCP's `required` and GraphQL's `!` stay true. A
+`belongs_to` field says the same on GraphQL, where it reads `null` for a key or a
+row the caller may not read.
+
+A column you do not declare is never withheld: a grant on `Read` or `Manage`
+leaving one out fails when the ability builds, naming the column and the key:
+
+```text
+malformed authorization rule: the grant for `Read` on `users::Entity` withholds `email` in `.fields`, which a reply cannot answer null — declare the column `#[expose(nullable)]` on `email`, or name it in `.fields`
+```
+
+The primary key names its row and takes no `nullable`: every reply's grant reads
+it. A reply reads `Read`'s grants whatever its posture's action, since `.fields` on
+`Update` or `Create` names what a write may set, never what a reply shows.
+
+The judgement runs on the `Model` the service read, every column of it, so a
+condition on any column is decided in memory: with a grant of every column on the
+caller's own row and of `id` and `name` on the others, the caller's own email ships
+and the others' read `null`. A rule the row cannot decide — a relation, two value
+types only the database compares — counts as the `Repo` read that admitted the row
+counted it: a row out of `Repo::scoped(Read)` passed `(OR grants) AND NOT (OR
+denials)`, so when no decided grant matches, an undecided one did, and the row keeps
+the columns every such grant permits.
+
+A row the caller's grants refuse never ships as an empty object: in a GraphQL
+mutation's reply it answers its key alone, which names the row the write wrote, and
+refuses every other column `FORBIDDEN`; on any other operation it refuses every
+column, its key included; and elsewhere the reply is refused `403`, so a write-only
+caller's write answers its key on GraphQL and nothing on HTTP. A list a body built
+by hand holding such a row fails the whole reply closed, and a `Repo` read never
+hands it one.
+
+### A row answers the caller who judged it
+
+A wire row carries the id of the ability that judged it, and a private proof no
+struct literal can supply — `Thing { … }` outside the decorator does not compile —
+and it has no `Deserialize`. Its `Serialize` and each of its GraphQL columns check
+that the ability installed where it answers is that one, so a subscription builds
+its rows where the socket polls its stream, each judged for its subscriber: carry
+the `Model` on your event and build the wire row in the stream:
+
+```rust title="crates/features/src/posts/graphql/resolver.rs"
+#[subscription]
+#[authorize(Read, PostEntity)]
+async fn post_published(&self) -> impl Stream<Item = Post> {
+    self.bus
+        .stream::<PostPublishedEvent>()
+        .map(|event| Post::from(&event.post))
+}
+```
+
+- a row kept in a cache, or carried into another request, answers no one: the reply
+  fails with `500` and one `error` line, `a wire row answered a caller it was not
+  judged for`, naming the unit as its `mounted` line does;
+- a `#[field_resolver]` whose parent is such a row, or one the caller may not read,
+  refuses before it runs, as the parent's own columns refuse, so nothing it derives
+  from the parent ships;
+- a GraphQL root field's answer resolves under the ability its own unit judged its
+  rows by — the one its request carried, or the one the field's own guards attached
+  where the request carried none — and so do the field resolvers below it, the
+  batches its relations read and a subscription's items: `AbilityGuard` bound on the
+  field answers as it does bound at `/graphql`'s request;
+- a push to other connections (`WsServer`'s `broadcast`, `emit_to`, `emit`) refuses
+  a row judged for the caller pushing it — no recipient's ability judged it — and
+  takes a row a job built, which holds every exposed column for no caller and
+  answers nowhere else outside a job: kept in a cache and answered by a route, it
+  fails as another caller's.
+
+A subscription's item is a push no read filtered, so a rule only a read could
+decide grants nothing there, and an item a refusal makes leaves the stream — a row,
+a list's rows, a row inside an `Option` or a `Result` — so a subscriber learns
+nothing of a push they may not read. An object of your own holding the row arrives,
+its row answering no column, the key included: stream the row itself where a
+subscriber must not learn a push happened.
+
+### Every shape holds only what the row holds
+
+A withheld column is no value in the row, so there is nothing for any shape to
+leak: a scalar a body builds (`Json<Vec<User>>` in GraphQL), an object holding a row
+or copying its columns (`#[graphql(flatten)]`), a map column, a column renamed onto
+a field resolver's name — each holds the row as it was judged. A generated loader
+answers wire rows too, judged for the caller whose request runs the batch, and a
+`has_many` groups its children by their key inside the batch, each child judged on
+its own:
+
+```rust title="crates/features/src/users/service.rs (from the demo, abridged)"
+#[dataloader]
+impl UsersService {
+    async fn by_name(&self, names: &[String]) -> Result<HashMap<String, Vec<User>>, ServiceError> {
+        // …
+        let rows = Repo::<Users>::scoped(Action::Read)
+            .filter(entity::Column::Name.is_in(names.iter().cloned()))
+            .all()
+            .await?;
+        Ok(group_users_by_name(names, rows))
+    }
+}
+// …
+
+fn group_users_by_name(names: &[String], rows: Vec<entity::Model>) -> HashMap<String, Vec<User>> {
+    // …
+    for row in rows {
+        if let Some(bucket) = buckets.get_mut(&row.name) {
+            bucket.push(User::from(&row));
+        }
+    }
+    buckets
+}
+```
+
+A body reading `writers.load_one(id).await?.and_then(|row| row.email)` reads `None`
+where the grant withholds the email. A row a scalar holds that refuses its caller —
+one judged for another, kept in a `Json` — fails its root field with the refusal's
+code rather than the `null` async-graphql writes for a value it cannot serialize,
+its line naming that field. A `belongs_to` relation reads its link off the judged
+row, so a key the grant withholds is no link to follow and the relation reads
+`null`, and the relation's `#[expose]` is its visible opening.
+
+### What stays the body's own line
+
+No type tells a column a body copies into a value of its own from a column it
+derives: `initials(row.name)` and `row.email` in a DTO read alike. A method answering
+a `Model` itself, whatever wraps it and whatever it derives, does not compile:
+return the exposed type, built from the row, and the judgement is the framework's:
+
+```rust title="crates/features/src/posts/mcp/tool.rs (from the demo, abridged)"
+#[resource(
+    template = "post://{id}",
+    description = "One post the caller is allowed to read, as JSON."
+)]
+#[authorize(Read, bind = PostsService)]
+async fn post(&self, post: Authorized<Read, PostEntity>) -> Result<Json<Post>, ServiceError> {
+    Ok(Json(Post::from(&post.into_inner())))
+}
+```
+
+A body reading a column off a whole `Model` and answering it as its own value is
+that body's visible line, read in review, as is a body serializing a row by hand.
+
+## Authorizing the other edges
+
+GraphQL operations multiplex over one `POST /graphql`, WebSocket messages over one
+connection upgrade, MCP tool calls over their own JSON-RPC, and each of those edges
+has one HTTP request in front of the units it carries: that request is where the
+ability is built, by the same `AuthnGuard`, then `AuthzGuard`, a controller runs.
+On HTTP itself `AbilityGuard` reads the `Claims` an `AuthnGuard` attached, calls
+`AuthzAbility::define(&actor, &mut builder)` and attaches the `Ability` with
+`cx.attach`, ambient for the handler and a streaming body the route returns, on a
+route whose posture names an entity. A route naming none, every `#[sse]` stream
+included, reads nothing scoped: the ability is withheld there, so a read fails
+closed rather than answering rows no posture declared.
+
+### `EndpointGuards` — guards a module adds to an endpoint's request
+
+`/graphql` and `/mcp` are endpoints no controller owns: the transport mounts them,
+and the units they carry come from every module that contributes a resolver or a
+tool. So the guards at their request are declared by a module, as a provider,
+with [`EndpointGuards`](https://docs.rs/nest-rs-http/latest/nest_rs_http/struct.EndpointGuards.html):
+
+```rust title="crates/features/src/authz/mcp/module.rs (from the demo)"
+use nest_rs::core::module;
+use nest_rs::http::EndpointGuards;
+use nest_rs::mcp::McpView;
+
+use crate::authn::AuthnGuard;
+use crate::authz::{AuthzGuard, AuthzModule};
+
+#[module(
+    imports = [AuthzModule],
+    providers = [EndpointGuards<McpView, (AuthnGuard, AuthzGuard)>],
+)]
+pub struct AuthzMcpModule;
+```
+
+`EndpointGuards<V, (G1, G2, …)>` names the endpoint by the view of the units its
+request carries — `GraphqlView` for `/graphql`, `McpView` for `/mcp` — and lists up
+to eight guards, run in the order written; `EndpointGuards<WsView, _>` is refused,
+because a gateway's messages take their guards from its `#[use_guards]`. Each
+checks an HTTP request, so each declares `GuardFor<HttpView>`, and the boot refuses
+a list out of phase order (authorization before authentication) the way it refuses
+a route's. What runs is its `check_http`, and one identifying or authorizing a
+caller also [runs its `check` on a subgraph's `_service`](/graphql/#guarding-the-fields-a-router-calls).
+
+**It joins the app's global guard pool, never replaces it.** The transport runs
+every guard the app's `GlobalGuards<(...)>` lists at the request, then the
+endpoint's guards — or, where the pool lists one of them, at the place of the
+first one it lists, so a pooled guard reading the principal still runs after the
+authentication it needs. Each guard runs once: an `AuthnGuard` in both the pool
+and the declaration runs once, and so do the same guards declared by two feature
+modules, in import order.
+
+**It is module-gated.** A module the app does not import declares nothing, so a
+linked crate never adds a guard to an app that did not ask for it, and an app with
+no global pool at all, such as an assistant serving `/mcp` alone, is authenticated
+by the feature module it imports. A declaration for an endpoint the app does not
+mount — `EndpointGuards<GraphqlView, _>` where nothing brings `GraphqlModule` —
+fails the boot, naming it: its guards would run nowhere.
+
+**The browser origin is checked first.** A foreign `Origin` on `/mcp`, or on a
+graphql-ws upgrade, is refused `403` before any guard runs, so a refused origin
+never pays for authentication.
+
+### GraphQL operations
+
+Import `AuthzGraphqlModule`, bind `AuthzGuard` on the resolver, and declare each
+operation's posture:
+
+```rust title="crates/features/src/users/graphql/resolver.rs"
+#[resolver]
+#[use_guards(AuthzGuard)]
+pub struct UsersResolver { /* ... */ }
+
+#[operations]
+impl UsersResolver { /* #[authorize(Action, Entity)] or #[public] per op */ }
+```
+
+`AuthzGuard`'s `check` reads the ability the endpoint guards attached, building one
+itself for a `#[public]` operation alone, so an `#[authorize]` operation or a
+`#[field_resolver]` the endpoint guards attach none for refuses the boot rather
+than answering `401` to everyone; it declares `GuardFor<GraphqlView>`, the bound
+`#[resolver]` emits. An `AuthnGuard` does **not** belong in that list: it checks
+HTTP requests only, so on a resolver it would run nothing, and the module's
+endpoint guards already authenticated the request. **`nestrs g graphql
+<feature>` writes the module** into `crates/features/src/authz/graphql/` the first
+time a resource gets a GraphQL adapter, and
+[`demo/crates/features/src/authz/graphql/`](https://github.com/YV17labs/NestRS/tree/HEAD/demo/crates/features/src/authz/graphql)
+is the same thing under version control:
+
+```rust title="crates/features/src/authz/graphql/module.rs (from the demo)"
+use nest_rs::core::module;
+use nest_rs::graphql::GraphqlView;
+use nest_rs::http::EndpointGuards;
+
+use crate::authn::AuthnGuard;
+use crate::authz::{AuthzGuard, AuthzModule};
+
+#[module(
+    imports = [AuthzModule],
+    providers = [EndpointGuards<GraphqlView, (AuthnGuard, AuthzGuard)>],
+)]
+pub struct AuthzGraphqlModule;
+```
+
+`/graphql` is **in band** (`Posture::InBand`) — one endpoint, posture declared per
+operation — so a caller with no credential is admitted at the request and takes
+the ability guard's *visitor* branch, while a bearer that does not verify is
+refused with `401 invalid_token`. The line is held one step later, by the
+operation's own posture: `#[authorize(...)]` refuses an ability with no principal
+behind it (`unauthenticated`), whatever `define_visitor` granted, and only an
+operation naming that entity in its `#[public(Action, Entity)]` reads those grants.
+
+A resolver reads the verified principal as a parameter, `claims: Ambient<Claims>`,
+as a route does, and nothing copies it anywhere. The gate is the guard that attaches
+it, and that guard runs only through the module that declares it: with the module
+omitted the schema is anonymous because it was never authenticated, not because a
+guard was left out of a list.
+
+With no guard at the request at all, the boot says so once, on `nest_rs::layers`:
+`no guard at the request`, with `surface="graphql"`, `then="each unit decides
+alone"` and what to write in its `hint`. A `#[public]` operation then answers, and
+any other answers to the guards its resolver binds, or is refused for want of an
+ability; a bare `#[public]` operation reads nothing a grant guards, whichever guards
+ran, and `#[public(Action, Entity)]` is the line that names its read. A dataloader batch carries what its request carries, so relations that fan
+out across batches run under the same ability, on the pool, with nothing more to
+register, and a visitor reads nothing there ([Limits](#limits)).
+
+### WebSocket messages
+
+A WS connection is one HTTP upgrade, the gateway's own request, so the gateway
+declares its guards itself, and its adapter imports the module providing them, as
+an HTTP adapter does:
+
+```rust title="crates/features/src/users/ws/module.rs (from the demo)"
+#[module(
+    imports = [UsersModule, AuthzModule],
+    providers = [UsersGateway],
+)]
+pub struct UsersWsModule;
+```
+
+The guards run once on the upgrade, an HTTP `GET`, after the browser origin is
+checked, and the access graph validates them like any HTTP binding: omit
+`AuthzModule` and the guards are unreachable, so the boot fails. The ability they
+attach crosses the connection into every message and stays off a connection hook's
+reads, which no posture names; the gateway runs each message as a unit of work of
+its own — a transaction opened on its first query, committed unless the reply is an
+error frame — with no shared state across messages:
+
+```rust title="crates/features/src/chat/ws/gateway.rs"
+#[gateway(path = "/ws")]
+#[use_guards(AuthnGuard, AuthzGuard)]
+pub struct ChatGateway { /* ... */ }
+
+#[messages]
+impl ChatGateway {
+    #[subscribe_message("users.list")]
+    #[authorize(Read, users::Entity)]
+    async fn list(&self) -> Result<Vec<User>, ServiceError> {
+        Ok(self.svc.list().await?.iter().map(User::from).collect())
+    }
+}
+```
+
+Those are real HTTP guards on a real `GET`, so they declare `GuardFor<HttpView>`,
+which `#[gateway]` emits, and `GuardFor<WsView>` is what a guard bound beside a
+`#[subscribe_message]` owes instead.
+
+A message needs no posture of its own under
+the upgrade's guards, one no guard identifying a caller covers says `#[public]` or
+fails the boot, and a rate limit identifies no one, so it covers nothing.
+`#[authorize(Action, Entity)]` emits the class gate before the payload is
+deserialized, each wire row the handler builds is judged for the caller, a gate no
+`AuthzGuard` reaches, at the upgrade or beside the message, refuses the boot, and
+one still finding no ambient ability fails closed
+([WebSocket message posture](/websockets/posture/)). An optional per-message
+`#[use_guards(...)]` still adds event-level checks: such a guard runs `Guard::check`
+and declares `GuardFor<WsView>` ([WebSocket guards](/websockets/guards/)).
+
+### MCP tools
+
+`AuthzMcpModule` runs, on each MCP request, the same authenticate-then-authorize
+step controllers use, and the caller's `Ability` is ambient for the tool call,
+carried across rmcp's own task. A denial is returned **as raised**, so a `401`, a
+`403` and a throttler's `429` + `Retry-After` all reach the client intact, and each
+operation is a unit of work of its own, through the bound `dyn UnitOfWork`,
+committing when the operation answers `Ok` without a tool error in band
+(`isError: true`) and rolling back otherwise. An endpoint meant for anyone is
+opened in code, where a reviewer sees it:
+
+```rust title="apps/assistant/src/module.rs"
+McpModule::for_root(McpAccess::Public)
+```
+
+`/mcp` is **gated** (`Posture::Gated`): no posture is declared per request, so a
+pooled `AuthnGuard` refuses an anonymous call. **With no guard at its request —
+neither pool nor endpoint guards — it denies every request**, said once at boot on
+`nest_rs::layers` (`no guard at the request`, with `surface="mcp"` and `then="denies
+every unit"`) and once per refusal, so a missing wiring tells itself apart from a
+refused caller. A global `ThrottlerGuard` alone identifies no one, so it covers no
+operation: each says `#[public]` there, or the boot refuses it, naming every such
+operation.
+
+An operation a guard identifying a caller covers needs no posture of its own, as a
+route needs none under such a guard. `#[public]` means a caller with no credential
+is admitted, so behind a pooled `AuthnGuard` or an authorization guard, or on an
+endpoint denying every request, where it could open nothing, it fails the boot.
+
+A public `/mcp` runs no guard at its request, the global pool's included, and a module
+declaring `EndpointGuards<McpView, _>` beside that opening fails the boot, naming the
+declaration: an opening never drops guards silently. An `AuthzGuard` in the
+per-operation chain still runs there, so a `#[public(Read, Entity)]` tool reads the
+visitor's rules, as such a route does. A tool it gates otherwise, `#[authorize]` or
+stating no posture, would read an ability the request never attaches, so it fails
+the boot, and the refusal names what lifts it: `#[public]`,
+`#[public(Action, Subject)]`, or not opening the endpoint.
+
+What the endpoint runs is `check_http`, since it holds a request, not an operation.
+A pooled guard's `check` runs in the **per-operation chain**, which folds the pool
+too, so a global guard's `check` gates each operation `#[tools]` declares, and
+[nothing else the request carries](/guards/#binding-to-the-whole-app), even when the
+endpoint's guards already authenticated the caller. What a public `/mcp` serves a
+visitor is under [Limits](#limits).
+
+## Opening a read to visitors
+
+### Granting in define_visitor
+
+A blog needs published posts readable without a login. The rules for that caller
+live in the same `AbilityFactory`, in a second branch, `define_visitor`, which
+receives no actor because there is none and grants nothing until you write a rule
+into it:
+
+```rust title="crates/features/src/authz/ability.rs"
+use nest_rs::authz::{AbilityBuilder, AbilityFactory, Action};
+
+impl AbilityFactory for AuthzAbility {
+    type Actor = Claims;
+
+    fn define(&self, actor: &Claims, ab: &mut AbilityBuilder) { /* … */ }
+
+    fn define_visitor(&self, ab: &mut AbilityBuilder) {
+        ab.can(Action::Read, post::Entity)
+            .when(|p| p.eq(post::Column::Status, PostStatus::Published));
+    }
+}
+```
+
+Everything downstream is the machinery above: the grant becomes the `WHERE` clause
+on the visitor's query, the class-level gate on the unit, and the columns each wire
+row built under it holds. `define_visitor` answers for the anonymous caller only:
+on a `#[public]` route reached with a valid token, `AuthnGuard` attaches the
+principal and `AbilityGuard` calls `define`, as it does on a `#[public]` operation
+whose `/graphql` request an `AuthnGuard` ran with no `AuthzGuard` beside it. The
+visitor rules are not a floor under every caller, which is what lets one route
+serve a visitor the published posts and a signed-in author their drafts too, the
+handler calling `self.svc.feed()` either way.
+
+### Declaring the public posture
+
+The route says what it reads, in one line:
+
+```rust title="crates/features/src/posts/http/controller.rs"
+#[get("/")]
+#[public(Read, post::Entity)]
+async fn list(&self) -> Result<Json<Vec<Post>>> {
+    Ok(Json(self.svc.feed().await?))
+}
+```
+
+`feed` is where the boundary work belongs: `CrudService::list` yields the entity's
+`Model` and a `RepoError`, neither of which crosses the wire, so the service
+returns `Result<Vec<Post>, ServiceError>` and the handler stays a delegation:
+
+```rust title="crates/features/src/posts/service.rs"
+pub async fn feed(&self) -> Result<Vec<Post>, ServiceError> {
+    Ok(self.list().await?.iter().map(Post::from).collect())
+}
+```
+
+`#[public(Read, post::Entity)]` takes `#[authorize]`'s arguments and does what it
+does, for a caller with no credential as well: `AuthnGuard` admits that caller,
+`AuthzGuard` builds the ability from `define_visitor`, the class gate runs against
+it right after the guards, and each wire row the unit builds holds the fields it
+grants; with no `AuthzGuard` to build it, the boot refuses. Every edge reads the
+line the same way, so a `#[query]`, a `#[subscribe_message]` and a `#[tool]` serve
+the same rows and the same fields:
+
+```rust title="on the other edges"
+#[query]
+#[public(Read, post::Entity)]
+async fn feed(&self) -> GqlResult<Vec<Post>> { /* … */ }
+
+#[subscribe_message("feed")]
+#[public(Read, post::Entity)]
+#[use_guards(AuthzGuard)]
+async fn feed(&self) -> Result<Vec<Post>, WsError> { /* … */ }
+
+#[tool(description = "The published posts.")]
+#[public(Read, post::Entity)]
+async fn feed(&self) -> Result<Json<Vec<Post>>, McpError> { /* … */ }
+```
+
+A detail route loads its row by id the way an `#[authorize]` one does, the same
+key, the same parameter, the same `404` and `403`
+([Binding a route to a row](#binding-a-route-to-a-row)):
+
+```rust title="crates/features/src/posts/http/controller.rs"
+#[get("/{id}")]
+#[public(Read, bind = PostsService)]
+async fn show(&self, post: Authorized<Read, post::Entity>) -> Result<Json<Post>> {
+    Ok(Json(Post::from(&post.into_inner())))
+}
+```
+
+`#[public]` makes `AuthnGuard` non-rejecting: bare, it withholds what the guards
+attached from the unit's reads, so the row-level filter returns nothing; named, the
+`AbilityGuard` builds the visitor's ability, the class gate reads it and each wire
+row holds what it grants. Reading the diff that adds an opening tells you what it
+exposes from a pair — the `#[public(Read, post::Entity)]` line on the route, and what
+`define_visitor` grants for that entity — both greppable, each in one file, neither
+inferred. A route saying `#[public(Read, post::Entity)]` while `define_visitor`
+stays empty exposes nothing and answers `403`, a grant added to `define_visitor`
+reaches only the units naming that entity, and an edit to `define_visitor` carries
+the weight of a route-exposure change, because that is what it is.
+
+## Gating on OAuth scopes
+
+A user hands an MCP client a token that should read their posts and nothing else —
+not because of *who they are*, an admin, but because of *what this token was
+delegated*. **Roles** say who the caller is, from your identity model, and drive
+the conditions above; **scopes** say how much of that identity *this particular
+token* may exercise, and only ever narrow: an admin token minted without
+`posts:write` cannot write posts. An issuer grants no more than a client is
+registered for ([Granting no more than was registered](/oauth-server/#granting-no-more-than-was-registered)),
+and a resource server advertises every scope its rules gate on
+([Advertising every scope you gate on](/oauth-resource/#advertising-every-scope-you-gate-on)).
+
+### Requiring a scope on a rule
+
+A scope is a `nest_rs::guards::Scope`, declared once as a constant — the token RFC
+6749 §3.3 defines, checked against its grammar when it compiles:
+
+```rust title="crates/features/src/authz/constants.rs (from the demo)"
+use nest_rs::guards::Scope;
+
+pub const POSTS_READ: Scope = Scope::new("posts:read");
+pub const POSTS_WRITE: Scope = Scope::new("posts:write");
+pub const AUDIO_TRANSCODE: Scope = Scope::new("audio:transcode");
+
+pub const ALL: [Scope; 3] = [POSTS_READ, POSTS_WRITE, AUDIO_TRANSCODE];
+```
+
+A rule requires one by name, so a scope no declaration holds does not compile:
+`requires_scope` takes a `Scope`, never a string:
+
+```rust title="crates/features/src/authz/ability.rs" {5,9}
+impl AbilityFactory for AuthzAbility {
+    type Actor = Claims;
+
+    fn define(&self, actor: &Claims, ab: &mut AbilityBuilder) {
+        ab.can(Action::Read, post::Entity)
+            .when(|p| p.eq(post::Column::OrgId, actor.org_id))
+            .requires_scope(POSTS_READ);
+
+        ab.can(Action::Manage, post::Entity)
+            .when(|p| p.eq(post::Column::OrgId, actor.org_id))
+            .requires_scope(POSTS_WRITE);
+    }
+}
+```
+
+When the caller's token does not carry the scope, the grant is **withheld**, not
+added at all, and every layer refuses together, as for a grant you never wrote: the
+class gate says no, the query pre-filter matches nothing, and the wire row holds
+nothing to expose. Call it more than once to require **all** the named scopes;
+scopes are opaque tokens compared exactly (RFC 6749 §3.3), so `posts:*` is a value
+you may mint, never a pattern the framework expands.
+
+<Aside type="caution" title="It narrows, it never widens">
+A scope cannot grant what the role denies. `requires_scope` adds a
+condition to an existing grant; it never creates one. If a member may not
+manage users, no scope makes them able to. A denial takes no scope at
+all — `cannot(..).requires_scope(..)` does not compile — so a token
+asking for fewer scopes never escapes one.
+</Aside>
+
+### Telling the framework what the token carries
+
+Scopes reach the ability layer from the principal. Mark the field holding them
+`#[principal(scopes)]` on your claims type, and read the standard space-delimited
+`scope` claim with the `serde` helper the framework ships:
+
+```rust title="crates/features/src/authn/claims.rs (from the demo)" {9-16}
+#[derive(Debug, Clone, Serialize, Deserialize, PrincipalIdentity)]
+pub struct Claims {
+    #[principal(actor)]
+    pub sub: Subject,
+    pub client_id: String,
+    #[principal(tenant)]
+    pub org_id: Uuid,
+    pub roles: Vec<Role>,
+    #[principal(scopes)]
+    #[serde(
+        default,
+        rename = "scope",
+        with = "nest_rs::authn::scope::space_delimited",
+        skip_serializing_if = "Vec::is_empty"
+    )]
+    pub scopes: Vec<String>,
+}
+```
+
+The field is a list, never an `Option`: a token sent without its `scope` claim reads
+as one granted nothing, and the derive refuses an optional list at compile time.
+The authentication guard publishes the result and the ability guard reads it. The
+scopes a principal reports are `None` by default, which means **this credential is
+not scope-aware** — a session cookie, an mTLS identity, a test actor — so scope
+gating does not apply and every scoped rule materializes in full, while `Some(&[])`
+means **an OAuth credential that was delegated nothing**, so every scoped rule is
+withheld: for a bearer token `Some` is the fail-closed choice, which is why adding
+`requires_scope` cannot break an app that authenticates by session.
+
+### Answering a token that is too narrow
+
+A client that cannot tell "you may never do this" from "come back with a wider
+token" either gives up too early or retries the same token forever, so the two
+refusals are distinct on every transport. On HTTP a scope refusal is a `403` whose
+RFC 6750 §3.1 challenge names the scopes the request needs, and a
+[protected resource server](/oauth-resource/) adds the document to request them
+from, and carries the same challenge on WS and MCP:
+
+```http
+HTTP/1.1 403 Forbidden
+WWW-Authenticate: Bearer error="insufficient_scope",
+  resource_metadata="https://api.example.com/.well-known/oauth-protected-resource",
+  scope="posts:write"
+```
+
+An **ordinary** `403` — the caller may not do this at all, no grant or a `cannot`
+with no `when` — deliberately carries no challenge, even beside a grant the token's
+scopes withhold: advertising a recovery that cannot succeed is worse than a plain
+refusal. A rule cannot name a scope outside RFC 6749 §3.3's grammar, but a guard's
+own `Denial::insufficient_scope` can — a space, a quote — and that cannot ride the
+quoted attribute: the challenge goes out without `scope`, and a `warn` names the
+scopes, `a required scope is not a scope-token; the challenge is sent without its
+scope attribute`. On GraphQL there is no `403` to enrich, so the same facts ride
+the error frame the transport already speaks:
+
+```json
+{
+  "errors": [{
+    "message": "the request requires higher privileges than provided by the access token",
+    "extensions": { "code": "INSUFFICIENT_SCOPE", "requiredScopes": ["posts:write"] }
+  }]
+}
+```
+
+The list is what one grant lacks, every scope of it needed. When several grants
+would have allowed the operation, it is the one asking for fewest — the action's own
+before `Action::Manage`'s, then the first declared, among those asking as many —
+never their union, which would send the client asking for more than it needs. The
+sentence is RFC 6750 §3.1's own description of `insufficient_scope`, the same on
+every transport, since one class gate decides an `#[authorize]` on HTTP, GraphQL,
+WebSocket and MCP alike, and the challenge is written once, at the transport edge,
+so neither a rule nor a guard formats a header itself.
+
+A site gated on `Manage` needs [every action](#naming-subjects-and-actions), so its
+list is the smallest that lifts all of them: one grant of each refused action, each
+scope once — `posts:write` alone where it opens `Update` and is one of the two
+grants opening `Read` — or a grant of the wildcard, which opens the four at once,
+when it asks for fewer. A site no scope could lift, a denial barring one action or
+an action no grant opens, names none and answers a plain `403`. The demo's
+`demo-service` client is an admin of its org: asking for `posts:read` alone, it
+reads posts, an edit or a delete answers the challenge, and creating a post
+answers a plain `403` whatever the scope: a post's author is a user, and no scope
+makes a client one, so a challenge naming `posts:write` would send it after a token
+refused all the same.
+
+### A scope on a capability no table holds
+
+Not every scope names rows. The demo advertises `audio:transcode`, and transcoding
+is a capability with no table to filter and no row to judge, so it is a
+[subject no table holds](#subjects-no-table-holds), gated like any other rule —
+the scope on the rule, never in a guard — and the route declares it:
+
+```rust title="crates/features/src/audio/http/controller.rs (from the demo, abridged)"
+#[post("/transcode")]
+#[authorize(Manage, Transcoding)]
+#[http_code(202)]
+async fn transcode(&self, Json(body): Json<TranscodeDto>) -> Result<()> {
+    self.svc.enqueue_transcode(body.file).await.opaque()?;
+    Ok(())
+}
+```
+
+The class gate answers as above: a member, whom no rule grants, gets `403
+FORBIDDEN` with no challenge, since no wider token would change it; an admin whose
+token was not delegated `audio:transcode` gets the `insufficient_scope` challenge
+naming it; and a credential that is not scope-aware is gated on the role alone. The
+same `#[authorize(Manage, Transcoding)]` sits on the MCP tool and on the progress
+stream, so `audio:transcode` gates every edge it is advertised for.
+
+## Reading the ability yourself
+
+### Checking in a service
+
+The framework reads the caller's ability at the query, the binding and the wire
+row. A query of a service's own starts from `Repo::scoped`, which joins the
+`Condition` for it ([Writing a custom query](#writing-a-custom-query)), and a service method, or any code a unit naming its read reaches, a dataloader
+batch included, reads it when a decision of its own needs it:
+
+```rust title="crates/features/src/users/service.rs"
+use nest_rs::authz::current_ability;
+use nest_rs::authz::Action;
+
+if let Some(ab) = current_ability() {
+    if !ab.can::<user::Entity>(Action::Update, &model) {
+        return Err(ServiceError::forbidden("not permitted"));
+    }
+}
+```
+
+`can` decides on the model alone: synchronous, no query. What the model cannot
+show — a relation (`p.related(…)`) above all — grants nothing there, and a denial
+resting on it refuses, so a relation-gated `Update` grant answers `false` on a row
+read for `Read`; when such a rule decides, `Repo::can` re-checks the row's primary
+key under the action's own condition, one indexed query:
+
+```rust title="crates/features/src/users/service.rs"
+use nest_rs::seaorm::Repo;
+use nest_rs::authz::Action;
+
+if !Repo::<user::Entity>::can(Action::Update, &model).await? {
+    return Err(ServiceError::forbidden("not permitted"));
+}
+```
+
+On an entity declared `soft_delete`, a deleted row answers `false` for every action
+but `Create` and `Delete`, as [a read scoped to that action leaves it
+out](/seaorm/#soft-deleting-rows); `Delete` stays `true` where the grant holds,
+since the hard purge reaches it. A row a route bound through `#[authorize(Update,
+bind = S)]` was already authorized for `Update` in SQL, and needs neither check.
+`current_ability()` returns `None` outside a request, which runs unscoped by
+design, and on a unit whose posture names no read, every `#[sse]` stream among them,
+or for a visitor anywhere but a unit naming its read, where a check of your own
+that must hold asks `Repo::can`, which refuses there, rather than skipping on `None`.
+
+### What an Ability exposes
+
+Each method targets one layer of enforcement, and the framework picks which to call
+where; your services reach for `can` when they cannot fit through `Repo` or a bound
+subject:
+
+```rust title="nest_rs::authz::Ability"
+ability.can_class(Action::Read, TypeId::of::<user::Entity>())
+ability.condition_for::<user::Entity>(Action::Read)
+ability.condition_for_columns::<user::Entity>(Action::Update, &[user::Column::Name])?
+ability.can::<user::Entity>(Action::Update, &model)
+Repo::<user::Entity>::can(Action::Update, &model).await?
+ability.permitted_fields::<user::Entity>(Action::Read, &model)
+```
+
+`Repo::can` is the one that reads the database: it answers what `Ability::can`
+cannot see on the model. Asked of a site, `Manage` means every action at once:
+`can_class` and `can` hold each of the four, `condition_for` conjoins their
+conditions, and a wire row and `permitted_fields` read `Read`'s.
+
+## Testing
+
+### Testing the policy
+
+`Ability`'s answers are pure functions, so a policy test builds one from claims, as
+the guard does, and asserts on it with no app and no database; the helpers it
+starts from are on [Testing a policy](/testing/#testing-a-policy):
+
+```rust title="crates/features/src/authz/ability.rs (from the demo, abridged)"
+#[test]
+fn a_read_only_delegation_cannot_write_even_as_admin() {
+    let org = Uuid::now_v7();
+    let ab = ability_scoped(vec![Role::Admin], org, vec![constants::POSTS_READ.into()]);
+
+    assert!(
+        ab.can_class(Action::Read, TypeId::of::<post::Entity>()),
+        "the scope it does carry still works",
+    );
+    for action in [Action::Create, Action::Update, Action::Delete] {
+        assert!(!ab.can_class(action, TypeId::of::<post::Entity>()));
+        assert_eq!(
+            ab.missing_scopes(action, TypeId::of::<post::Entity>()),
+            [constants::POSTS_WRITE],
+            "and the refusal names what to go ask the authorization server for",
+        );
+    }
+}
+// …
+
+#[test]
+fn empty_roles_behave_as_a_non_admin_member() {
+    let org = Uuid::now_v7();
+    let ab = ability_for(vec![], org);
+    assert!(!ab.can::<user::Entity>(Action::Delete, &user_model(Uuid::now_v7(), org)));
+    match ab.permitted_fields::<user::Entity>(Action::Read, &user_model(Uuid::now_v7(), org)) {
+        FieldSet::Only(cols) => assert!(!cols.contains("email")),
+        _ => panic!("an empty-roles caller must have a restricted field set"),
+    }
+}
+```
+
+`missing_scopes` is what the challenge names, so the first test pins the scope a
+narrow token is told to ask for.
+
+### Proving the refusal over the wire
+
+That the policy is wired in is the other half: a member's request reads the row
+with the withheld column `null`, its key written:
+
+```rust title="apps/api/tests/e2e/users.rs (from the demo, abridged)"
+#[tokio::test]
+async fn a_plain_user_get_by_id_withholds_the_email() {
+    let app = boot().await;
+    let bootstrap = sign(&app, ORG_ID, Role::Admin);
+    let org = create_org(&app, &bootstrap, "Initech").await;
+    // …
+
+    let user = sign(&app, org, Role::User);
+    let got = app
+        .http()
+        .get(format!("/users/{user_id}"))
+        .header(header::AUTHORIZATION, &user)
+        .send()
+        .await;
+    got.assert_status_is_ok();
+    let json = got.json().await;
+    let body = json.value().object();
+    assert_eq!(body.get("name").string(), "Bob");
+    assert_eq!(
+        body.get("email").deserialize::<serde_json::Value>(),
+        serde_json::Value::Null,
+        "a plain user's GET by id withholds the email field, its key written",
+    );
+}
+```
+
+The `403`, `404` and `400` a by-id route answers across tenants are asserted on
+[Refusing a row of another tenant](/testing/#refusing-a-row-of-another-tenant).
+
+## Limits
+
+- **The default grants nothing, on every transport.** An app that never implements
+  `define_visitor` behaves as it did before the method existed: an anonymous caller
+  on a `#[public(Read, post::Entity)]` route gets an ability with no rules, and the
+  class gate answers `403`, or the edge's rendering of it.
+- **On GraphQL the operation's posture, not the endpoint, holds the line.**
+  `/graphql` is one in-band endpoint, so a caller with no credential always reaches
+  the resolvers carrying the visitor ability, and one whose bearer does not verify
+  is refused at the request. An operation declared `#[authorize(...)]` refuses it
+  for want of a principal (`UNAUTHENTICATED`) before consulting a single grant, so a
+  visitor grant opens the operations naming that entity in their `#[public(...)]`
+  and no others.
+- **A nested GraphQL field reads nothing for a visitor.** A `#[field_resolver]` or a
+  relation's loader runs off the operation that named the read, and no line on it
+  names one, so a visitor's ability is withheld there, with a `warn` of its own
+  saying so: a relation reads `null` or an empty page, even of the entity its root
+  names. A [batch loader](/seaorm/#reading-a-loader) reads nothing for a visitor
+  either, even from the root field naming the read: a batch carries the request's
+  values, and the ability the field's own guards attached where its request carried
+  none, never the license the field's posture gave its own reads, so a visitor's rows
+  are read in the field's own body. A caller a token backs reads in all of these by
+  `define`, its rows filtered and
+  [each field masked by its grants](#every-shape-holds-only-what-the-row-holds),
+  under an `#[authorize]` operation as under a `#[public]` one.
+- **A gated `/mcp` refuses anonymous callers.** Its requests read `Gated`, so an
+  unauthenticated tool call is denied before the factory is consulted, and
+  `define_visitor` does not open it: `McpModule::for_root(McpAccess::Public)` does.
+  There an `AuthzGuard` the operation's chain runs, the pool's included, gives a
+  `#[public(Read, Entity)]` tool these grants, as it does such a WebSocket message
+  under an upgrade no guard identifying a caller runs.
+- **A socket and an opened `/mcp` serve no token.** A gateway whose upgrade
+  authenticates admits no visitor, and an opened `/mcp` reads no bearer at its
+  request, so on those edges a `#[public(...)]` unit answers by `define_visitor`
+  alone; one app serving both audiences on one operation does it on HTTP or GraphQL.
+- **An `#[sse]` stream takes a subject no table holds**, as `#[authorize]` there
+  does: its events are written after the route's unit ended, where no ability is
+  left to judge a row.
+- **A malformed visitor rule denies the request**, as below.
+- **The policy lives in one file.** `crates/features/src/authz/ability.rs` is the
+  single source of truth: HTTP, GraphQL, WebSocket and MCP all build the same
+  `AuthzAbility`, each at its own request, and spreading policy across handlers or
+  transports is the drift the framework prevents.
+- **A job runs under no ability.** A worker job, a cron tick and an init or shutdown
+  hook read unscoped, so a job filters on its tenant itself
+  ([Multi-tenant SaaS](/security/multi-tenant-saas/#running-a-job-for-a-tenant)).
+
+## What fails if you get it wrong
+
+- **No ability guard in a unit's chain** refuses the boot, naming the site and the
+  guard to bind ([One class gate on every edge](#one-class-gate-on-every-edge)).
+
+- **A withheld column not declared nullable.** A grant on `Read` or `Manage`
+  leaving out a column that cannot be `null` fails when the ability builds,
+  naming the column and the key
+  ([What a grant may withhold](#what-a-grant-may-withhold--exposenullable)).
+- **An `#[authorize]` tool on an opened `/mcp`** fails the boot, the refusal naming
+  what lifts it: `#[public(Read, Entity)]`, which keeps the gate on the visitor's
+  grants, or not opening the endpoint ([MCP tools](#mcp-tools)).
+- **A malformed visitor rule.** A rule whose relation predicate cannot be lowered
+  fails ability construction, and the guard answers `500` rather than install a
+  degraded ability, the fail-closed behaviour the authenticated branch has.
+
+
+## Going further
+
+- [Multi-tenant SaaS in production](/security/multi-tenant-saas/) — the two layers
+  under a production tenancy model, and their escape hatches.
+- [Authentication](/authn/) — how the principal an ability reads gets attached.
+- [Database](/database/) — the unit of work the query pre-filter runs in.
+- [MCP authorization](/mcp/authorization/) — the guards and postures of the MCP
+  edge, end to end.

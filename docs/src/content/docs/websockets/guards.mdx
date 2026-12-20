@@ -135,7 +135,7 @@ A guard that needs the message itself switches to `WsView`: `event()`, `data()`
 and the `client()` that sent it, whose connection `cx.peer()` names too.
 
 A rule about the caller alone — *a token naming a user may post* — needs no guard
-at all. It is a [capability](/security/authorization/policies/#subjects-no-table-holds),
+at all. It is a [capability](/authz/#subjects-no-table-holds),
 granted beside every other rule and gated by the posture, which is what the demo's
 chat does below.
 
@@ -267,14 +267,14 @@ unit of work itself. Binding
 `AuthzGuard` beside a `#[subscribe_message]` adds a per-message check
 through `check`: it reads the ability the upgrade attached, and builds one for a
 `#[public]` message alone — the rules of the actor a guard ahead of it identified, or
-those [`define_visitor`](/security/authorization/public-reads/) writes. A gated
+those [`define_visitor`](/authz/#opening-a-read-to-visitors) writes. A gated
 message whose upgrade attaches no ability would answer `401` to every caller, so the
 boot refuses it, naming the remedy: bind `AuthzGuard` at the upgrade, in the
 gateway's `#[use_guards]` or `GlobalGuards`, or declare an `#[authorize]` message
 `#[public(Action, Subject)]`, which keeps its gate.
 
 See [Security](/security/) for the strategy + ability composition, and
-[Endpoint guards](/security/authorization/endpoint-guards/) for
+[Authorizing the other edges](/authz/#authorizing-the-other-edges) for
 `AuthzModule` beside its GraphQL and MCP siblings.
 
 ## Reference

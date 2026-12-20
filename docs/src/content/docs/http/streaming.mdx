@@ -169,7 +169,7 @@ response.extensions_mut().insert(OpenEndedBody);
 ```
 
 Gate a stream on a **capability**: `#[authorize(Manage, Transcoding)]`, on a
-subject [`#[subject]`](/security/authorization/policies/#subjects-no-table-holds)
+subject [`#[subject]`](/authz/#subjects-no-table-holds)
 declares, runs the class gate and opens the stream's reads to the caller's
 ability. `#[authorize]` naming an entity on an `#[sse]` route is a compile error,
 decided by the subject's type.

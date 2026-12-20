@@ -96,7 +96,7 @@ edge, and nothing public hands that unit's connection out.
 Every unit but a job's, a tick's, a lifecycle hook's and a listener's belongs to
 a caller. `Repo` then reads under the caller's [ability](/security/), and reads
 nothing without one. An anonymous request is a request: it reads what its
-[public grant](/security/authorization/public-reads/) names.
+[public grant](/authz/#opening-a-read-to-visitors) names.
 
 A job, a tick and a lifecycle hook are system work: they run unscoped and read
 every row, across tenants. An event listener takes its emitter's scope and
@@ -184,7 +184,7 @@ time, and a connection lost there may have committed: both go straight to the
 is an `error` line and the next occurrence runs.
 
 A job acting for a principal wraps its body in `with_ability(ability, body)`,
-which [only narrows](/security/authorization/row-level-filtering/).
+which [only narrows](/authz/#filtering-rows).
 
 ### Running a job on the pool
 

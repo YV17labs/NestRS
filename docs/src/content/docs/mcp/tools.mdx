@@ -49,7 +49,7 @@ impl PostsTool {
 The client now sees two tools — `latest_titles` and `post_summary` — both
 sharing the injected `PostsService`. The `description` is what the model
 reads to decide when to call each. Each names what it reads, which
-[`define_visitor`](/security/authorization/public-reads/) grants; a bare `#[public]`
+[`define_visitor`](/authz/#opening-a-read-to-visitors) grants; a bare `#[public]`
 would read nothing. Each answers a `String` it wrote rather than a row, so what
 it copies out of a row is its own line.
 

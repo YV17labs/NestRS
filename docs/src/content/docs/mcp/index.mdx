@@ -1004,8 +1004,10 @@ server. Its loopback default protects the developer's local server, the one the
 attack reaches, so a public deployment answers `403` until it names itself.
 
 A refused `Host` is said at `warn`, `reason="host_not_allowed"`, never quoting
-the value sent. Under `OAuthResourceModule`, the host its resource names is
-admitted beside the list.
+the value sent. An empty list validates no `Host` at all, said at boot at `warn`,
+`reason="host_validation_disabled"`. Under `OAuthResourceModule`, the host its
+resource names is admitted beside a list naming any, and an emptied list stays
+empty: the resource never turns the check back on.
 
 The browser `Origin` is checked on every request too, CORS on or off: with no
 CORS policy, only the server's own origin is served

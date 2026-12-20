@@ -727,7 +727,7 @@ lists what the boot, a log or the wire shows when one is missed.
 
    A project scaffolded by an earlier `nestrs g auth` keeps
    `sub: Option<Uuid>` in its claims, which cannot hold a client's own id; the
-   [JWT page](/security/authentication/jwt/) shows the claims a 7.0 scaffold
+   [Authentication page](/authn/#claims--your-shape-your-business-rules) shows the claims a 7.0 scaffold
    writes, whose subject is always present. Optionally, the claims' two
    hand-written impls may be derived: `#[derive(PrincipalIdentity)]` on the
    struct, `#[principal(actor)]` on the field `actor_id` returned, and

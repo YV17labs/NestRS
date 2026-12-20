@@ -35,7 +35,7 @@ A request that enqueues a job is **one trace and two spans**: the job's parent i
 request's span, so one `trace_id` finds everything the request caused, across processes.
 
 The actor is an audit identity. Your principal declares it once, a guard publishes it as
-it [resolves one](/security/authentication/), and the exported span carries it as
+it [resolves one](/authn/), and the exported span carries it as
 [`enduser.id`](/opentelemetry/traces/#the-request-span). What the caller may do is the
 ambient `Ability`, decided in a guard.
 

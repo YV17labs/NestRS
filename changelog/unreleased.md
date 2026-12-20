@@ -696,6 +696,18 @@ chain to the store.
   end an API serves beside its routes, at a route of its own. Every earlier
   `/http/…` and `/openapi/…` route redirects to the page that holds its text
   now, and `nestrs docs` follows the same redirects.
+- **Security's documentation is one page per capability.**
+  [Authentication](https://nestrs.dev/main/authn/) holds the JWT strategy,
+  signing, passwords and their tests;
+  [Authorization](https://nestrs.dev/main/authz/) the policy, the row filter,
+  the by-id binding, masking, scopes and every edge; the
+  [OAuth 2.0 client](https://nestrs.dev/main/oauth-client/),
+  [authorization server](https://nestrs.dev/main/oauth-server/) and
+  [resource server](https://nestrs.dev/main/oauth-resource/) one role each;
+  [Social login](https://nestrs.dev/main/social/) the providers. The recipes
+  and the threat model stay under [Security](https://nestrs.dev/main/security/).
+  Every earlier security route redirects to the page that holds its text now,
+  and `nestrs docs` follows the same redirects.
 - **The testing documentation is one page.**
   [Testing](https://nestrs.dev/main/testing/) holds the harness, from the first
   boot to a policy's tests, and

@@ -140,11 +140,12 @@ at all.
 
 ## Where each contract is written
 
-Each contract lives on one page, beside the concern it extends. Every driver
-page follows one order — the contract, how the binding is selected, the
+Each contract lives on one page, beside the concern it extends. A backend's
+driver page follows one order — the contract, how the binding is selected, the
 budget it declares under the port's net, what a failure of its backend
 becomes, TLS, the proof it passes at boot, its health check, and the test
-that holds it — so the four read alike:
+that holds it — so the four read alike; a strategy's and a social provider's
+keep the contract, the binding and the test, since they open no backend:
 
 | You write | Its contract |
 |---|---|
@@ -155,8 +156,8 @@ that holds it — so the four read alike:
 | A rate-limit store: `ThrottlerStore` | [Writing a rate-limit store](/rate-limiting/writing-a-store/) |
 | An occurrence lock: `OccurrenceLock` | [Writing an occurrence lock](/schedule/writing-a-lock/) |
 | A database driver: `UnitOfWork`, `Executor` | [Writing a database driver](/database/writing-a-driver/) |
-| An authentication `Strategy` | [Authentication](/security/authentication/) |
-| A social provider: `SocialProvider` | [Social login](/security/authentication/social-login/) |
+| An authentication `Strategy` | [Writing a strategy](/authn/writing-a-strategy/) |
+| A social provider: `SocialProvider` | [Writing a social provider](/social/writing-a-provider/) |
 | The health check of a resource you open | [Indicators](/health/indicators/#an-indicator-a-module-attaches) |
 
 **`nest-rs-storage` is the delegated case at its plainest.** There is no

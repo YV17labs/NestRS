@@ -201,7 +201,7 @@ async fn get(&self, user: Authorized<Read, UserEntity>) -> Json<User> {
 ```
 
 The row answers `404` outside the caller's scope and `403` when denied
-([by-id binding](/security/authorization/by-id-binding/)). It depends on the
+([by-id binding](/authz/#binding-a-route-to-a-row)). It depends on the
 data layer, where the same `ParseUuidV7` binds on any edge.
 
 ## Binding a pipe
@@ -455,5 +455,5 @@ test.
 
 - [Reading the request](/http/#reading-the-request) — every extractor a pipe reads.
 - [Guards](/guards/) — gate the caller, before any pipe runs.
-- [By-id binding](/security/authorization/by-id-binding/) — load and authorize
+- [Binding a route to a row](/authz/#binding-a-route-to-a-row) — load and authorize
   the row an id names.

@@ -122,7 +122,7 @@ It names `GraphqlModule` only to pin its [configuration](#configuration).
 ### Guarding the endpoint
 
 The `/graphql` request authenticates before any field runs, through the
-[endpoint guards](/security/authorization/endpoint-guards/) one module declares:
+[endpoint guards](/authz/#authorizing-the-other-edges) one module declares:
 
 ```rust title="crates/features/src/authz/graphql/module.rs (from the demo)"
 use nest_rs::core::module;
@@ -317,7 +317,7 @@ impl PostsResolver {
 | Posture | Admits | Reads |
 |---|---|---|
 | `#[authorize(Action, Subject)]` | a caller a principal backs, whose ability allows it | under the caller's ability, each row judged |
-| `#[public(Action, Subject)]` | the same gate, on the ability [a visitor has](/security/authorization/public-reads/) | the same |
+| `#[public(Action, Subject)]` | the same gate, on the ability [a visitor has](/authz/#opening-a-read-to-visitors) | the same |
 | `#[public]` | any caller | nothing a grant guards |
 
 The posture is always one of these attributes, never a parameter type. `bind`
@@ -569,7 +569,7 @@ Every batch reads under the caller's ability, with nothing to bind:
 
 A row the caller may not read is `null`, with no error. A column its grant
 withholds reads `null` where the entity declares it `#[expose(nullable)]`
-([response masking](/security/authorization/response-masking/#every-shape-holds-only-what-the-row-holds)).
+([response masking](/authz/#every-shape-holds-only-what-the-row-holds)).
 
 A batch runs on its own task under the caller's ability, on the pool and never in
 the mutation's transaction. A relation in a mutation's own answer reads the rows
@@ -690,12 +690,12 @@ impl ProfilesResolver {
   exception filters declared on it.
 - Its parent is the wire row judged for the caller, a withheld column reading
   `None`. A row it answers is
-  [judged where it is built](/security/authorization/response-masking/#every-shape-holds-only-what-the-row-holds);
+  [judged where it is built](/authz/#every-shape-holds-only-what-the-row-holds);
   a column read off a whole `Model` is
-  [the body's own line](/security/authorization/response-masking/#what-stays-the-bodys-own-line).
+  [the body's own line](/authz/#what-stays-the-bodys-own-line).
 - A parent judged for someone else refuses the field `INTERNAL`, one the caller
   may not read `FORBIDDEN`.
-- A visitor reads [nothing a grant guards](/security/authorization/public-reads/#limits)
+- A visitor reads [nothing a grant guards](/authz/#limits)
   there.
 
 ### Owning a relation yourself
@@ -1129,7 +1129,7 @@ the mutation's transaction committed, never for one that rolled back. The stream
 reaches this process, and a reader far behind
 [loses the oldest events](/events/streams/); any `impl Stream` is a source. The
 event carries the published row, never its id nor its wire type, which was
-[judged for the publisher](/security/authorization/response-masking/#a-row-answers-the-caller-who-judged-it).
+[judged for the publisher](/authz/#a-row-answers-the-caller-who-judged-it).
 
 ### Opening the socket
 
@@ -1862,7 +1862,7 @@ At the request:
 
 ## Going further
 
-- [Endpoint guards](/security/authorization/endpoint-guards/) — what the
+- [Authorizing the other edges](/authz/#authorizing-the-other-edges) — what the
   `/graphql` request runs before any field.
 - [Generating CRUD](/seaorm/#generating-crud) — the service contract `#[crud]` generates from.
 - [Writing a custom loader](/seaorm/#writing-a-custom-loader) — a batch loader of your own.

@@ -1,0 +1,855 @@
+---
+title: Authentication
+description: "A Strategy turns a request into a principal: a JWT verified by secret, key or JWK Set, a password hashed with Argon2id, and a guard refusing the rest."
+sidebar:
+  order: 1
+---
+
+import { Aside } from '@astrojs/starlight/components';
+
+Authentication answers one question: *who is calling*. A
+[`Strategy`](https://docs.rs/nest-rs-authn/latest/nest_rs_authn/trait.Strategy.html)
+turns the request into a principal, and
+[`AuthnGuard<S>`](https://docs.rs/nest-rs-authn/latest/nest_rs_authn/struct.AuthnGuard.html)
+runs it on every request its controller covers, answering `401` when it fails.
+The common case writes no strategy: it aliases the shipped
+[`JwtStrategy`](https://docs.rs/nest-rs-authn/latest/nest_rs_authn/struct.JwtStrategy.html)
+over its claims:
+
+```rust title="crates/features/src/authn/strategy.rs (from the demo)"
+use nest_rs::authn::JwtStrategy;
+
+use super::Claims;
+
+pub type AuthnStrategy = JwtStrategy<Claims>;
+
+pub type AuthnGuard = nest_rs::authn::AuthnGuard<AuthnStrategy>;
+```
+
+On each request `JwtStrategy` pulls `Authorization: Bearer <token>` out of the
+headers with `bearer_token`, has `JwtService::verify::<C>` check its signature,
+`exp` and `nbf`, and hands the claims to the handler. A missing header is
+`AuthError::MissingCredentials`, a bad signature `AuthError::InvalidSignature`
+and an expired token `AuthError::Expired`, each a `401` with
+`WWW-Authenticate: Bearer`. The library underneath,
+[`jsonwebtoken`](https://docs.rs/jsonwebtoken), is one your code never names: the
+algorithms are nestrs's own `Algorithm`, spelled as RFC 7518 spells `alg` —
+`RS256`, `ES256`, `EdDSA` — so a release of it reaches you in a nestrs minor.
+
+## Install
+
+```bash
+cargo add nest-rs --features authn
+```
+
+The Argon2id password helpers below ship with the JWT strategy. The
+[OAuth 2.0 client](/oauth-client/) is a feature of its own, `oauth-client`, and
+any other credential is a `Strategy` you write
+([Writing a strategy](/authn/writing-a-strategy/)).
+
+## Wire it in
+
+### Binding the JWT strategy
+
+The product's own `AuthnModule` provides the two aliases, over the framework's
+`AuthnModule`, written in full since the two share a name:
+
+```rust title="crates/features/src/authn/module.rs (from the demo)"
+use nest_rs::core::module;
+
+use super::strategy::{AuthnGuard, AuthnStrategy};
+
+#[module(
+    imports = [nest_rs::authn::AuthnModule],
+    providers = [AuthnStrategy, AuthnGuard],
+)]
+pub struct AuthnModule;
+```
+
+`nest_rs::authn::AuthnModule` reads
+[`AuthnConfig`](https://docs.rs/nest-rs-authn/latest/nest_rs_authn/struct.AuthnConfig.html)
+from the environment, and builds
+[`JwtService`](https://docs.rs/nest-rs-authn/latest/nest_rs_authn/struct.JwtService.html)
+once, as global infrastructure: controllers, login services and OAuth flows
+inject the same instance. Bind the guard on the controller, and every route under
+it requires a valid principal:
+
+```rust title="crates/features/src/users/http/controller.rs"
+#[controller(path = "/users")]
+#[use_guards(AuthnGuard, AuthzGuard)]
+pub struct UsersController { /* ... */ }
+```
+
+`AuthzGuard`, bound after it, reads the principal it attached
+([Authorization](/authz/)).
+
+### Opening a route
+
+A `#[public]` route still runs `AuthnGuard`, which does not reject there: a
+valid credential attaches its principal, so a downstream policy guard sees who
+is calling, and none, or a bad one, lets the request continue anonymously.
+Visitor-rule policy belongs in the authorization layer, not in `AuthnGuard`:
+
+```rust title="crates/features/src/users/http/controller.rs"
+#[get("/health")]
+#[public]
+async fn health(&self) -> &'static str { "ok" }
+```
+
+A route that is not `#[public]` and that no guard identifying or authorizing a
+caller covers — its own, its controller's or the global pool's — refuses the
+boot: every such route is named in
+[one refusal](/fundamentals/request-lifecycle/#what-fails-if-you-get-it-wrong),
+and a guard whose module is unreachable fails the boot too. A
+[negative-path test](/testing/#refusing-a-missing-or-forged-bearer) asserting
+`401` pins the posture, so the decision is covered at boot, in a test and in
+review.
+
+## Run it
+
+Three variables make it work end to end: an HS256 secret of 32 bytes at least,
+and the issuer and the audience every token names, here the app's own origin,
+since it both mints and verifies:
+
+```bash
+export NESTRS_AUTHN__SECRET="$(openssl rand -hex 32)"
+export NESTRS_AUTHN__ISSUER='https://api.example.com'
+export NESTRS_AUTHN__AUDIENCE='https://api.example.com'
+```
+
+`AuthnGuard` then answers `401` to a request without a valid `Authorization:
+Bearer` token, and attaches the claims otherwise. A rejected credential names
+*why* on the challenge, per RFC 6750 §3.1:
+
+```text
+WWW-Authenticate: Bearer error="invalid_token"
+```
+
+A handler answering an `AuthError` itself with `?` adds `error_description`, the
+sentence the caller reads. A request that carried **no** credentials is told no
+reason: §3 says a server "SHOULD NOT include an error code or other error
+information" there, because an unauthenticated probe has learned nothing yet.
+[Add login and protect a route](/security/add-login/) runs the round trip with
+the token `POST /login` signs.
+
+## Claims — your shape, your business rules
+
+`JwtStrategy<C>` is generic: `C` is any `DeserializeOwned + PrincipalIdentity +
+AmbientValue + Clone` type, usually a struct with the standard `sub` plus what
+your app needs, which derives the two traits. `exp` is the signer's, so the
+struct needs no field for it:
+
+```rust title="crates/features/src/authn/claims.rs"
+use nest_rs::authn::PrincipalIdentity;
+use serde::{Deserialize, Serialize};
+use uuid::Uuid;
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(from = "String", into = "String")]
+pub enum Subject {
+    User(Uuid),
+    Client(String),
+}
+// …
+
+#[derive(Clone, Debug, Serialize, Deserialize, PrincipalIdentity)]
+pub struct Claims {
+    #[principal(actor)]
+    pub sub: Subject,
+    pub client_id: String,
+    #[principal(tenant)]
+    pub org_id: Uuid,
+    pub roles: Vec<Role>,
+}
+```
+
+[`#[derive(PrincipalIdentity)]`](https://docs.rs/nest-rs-authn/latest/nest_rs_authn/trait.PrincipalIdentity.html)
+reads each role off the field marked for it. `#[principal(actor)]` is the audit
+identity: on a successful authentication `AuthnGuard` records it on the request
+span, as `enduser.id`, and on every line, as `actor_id`, so every downstream
+event, denials included, is attributable without threading the identity
+through each call site. `#[principal(tenant)]` is the tenant the caller acts
+within, made ambient for the request and every job it pushes
+([Multi-tenant SaaS](/security/multi-tenant-saas/)), and `#[principal(scopes)]`
+the token's `scope` claim ([Gating on OAuth scopes](/authz/#gating-on-oauth-scopes)); both are optional.
+
+An actor or a tenant is read as the text its value prints, so a `Uuid`, a
+`String` or an enum with its `Display` all serve, and an `Option` answers `None`
+when it holds none. The derive also implements `AmbientValue`, which lets
+`AuthnGuard` attach the claims for the rest of the request: every guard after it,
+and `Ambient<Claims>` in a handler on any edge, a resolver below `/graphql`
+included, read them there. Claims marking no actor, or a role the derive does not
+know, are a compile error naming the three roles it takes; a role marked twice is
+refused at its second mark, and a generic principal, or one narrowing what it
+carries, writes the two impls by hand.
+
+Every access token names its subject: RFC 9068 §2.2 requires `sub`, the user's
+id, or the client's own when it acts on its own behalf (the `client_credentials`
+grant). So `sub` is never optional, a token without one is refused before any
+route, and `actor_id` always returns it, which is what an
+[MCP session](/mcp/configuration/#a-session-belongs-to-the-principal-that-opened-it)
+binds to. `Subject` keeps the two kinds apart: one string on the wire, read back
+by its shape, a UUID being a user.
+
+The registry of your clients therefore refuses a client id a UUID parses, so no
+client passes for a user (RFC 9068 §5): with `nest_rs::oauth::server`, a
+module-init hook of yours over `OAuthServerConfig`, since the scheme reading a
+subject is yours ([Deciding what a client is granted](/oauth-server/#deciding-what-a-client-is-granted)).
+A route writing a user's row reads `claims.sub.user_id()`, which a client answers
+with `None`, and `nestrs g auth` writes the enum, its conversions and the struct
+with its derive. The handler reads them back through `Ambient<Claims>`:
+
+```rust title="crates/features/src/users/http/controller.rs"
+async fn caller_org(&self, auth: Ambient<Claims>) -> Json<Uuid> {
+    Json(auth.org_id)
+}
+```
+
+A create needs no `Ambient<Claims>` to land in the caller's org: the `Create`
+grant that pins `org_id` also fills it
+([Filling the tenant from the grant](/seaorm/#filling-the-tenant-from-the-grant)).
+
+### Reading the principal back
+
+`AuthnGuard` attaches the principal to the request before the handler runs, and
+the handler reads it with `Ambient<P>`, the same parameter on every edge: a
+GraphQL operation, a WebSocket message and an MCP tool read the principal their
+request's guards verified the same way:
+
+```rust title="crates/features/src/users/http/controller.rs"
+use nest_rs::core::Ambient;
+use nest_rs::http::Json;
+
+async fn me(&self, auth: Ambient<Claims>) -> Result<Json<User>> {
+    Ok(Json(self.svc.lookup(&auth.sub).await?))
+}
+```
+
+`Ambient<Claims>` reads the `Claims` the guard attached, which are ambient for
+the rest of the request; a value something else put in the request's extensions
+is never read. Missing the guard means missing the value, and the framework
+returns `500`: the access graph would already have failed the boot if the
+controller's import tree did not provide `AuthnGuard`.
+
+## Signing tokens
+
+### Signing for this app
+
+A login or OAuth callback injects `Arc<JwtService>` and calls `sign`:
+
+```rust title="crates/features/src/authn/service.rs"
+let claims = Claims {
+    sub: Subject::User(user.id),
+    client_id: self.config.client_id.clone(),
+    org_id: user.org_id,
+    roles: user.roles.clone(),
+};
+let token = self.jwt.sign(&claims)?;
+```
+
+`sign` is `Result<String, SignError>`. A token this server cannot mint — a
+verify-only service, EdDSA with no private key or a JWK Set, is the one you will
+meet — is the server's failure, never the caller's: `?` in a route answers the
+opaque `500` and files the chain at `error`, where a `401` would send a client off
+for another credential, and a handler returning it on another edge answers as
+opaquely. A service holds it as a `#[from]` variant of its own error, as a token
+endpoint's `TokenError` already does; it does not convert into `AuthError`, whose
+every answer speaks of the credential, so a login handler `?`-ing both answers
+`nest_rs::http::Result`, into which each converts on its own status.
+
+`ttl_secs()` is the token's lifetime, `JwtOptions::expires_in` (default one hour),
+so the issuer can return it beside the token.
+[RFC 9068 §2.2](https://datatracker.ietf.org/doc/html/rfc9068#section-2.2) lists
+the claims every JWT access token carries, and `sign` writes the ones only the
+signer knows:
+
+| Claim | Stamped with |
+|---|---|
+| `iat` | the time it signs |
+| `exp` | its lifetime after that |
+| `jti` | an identifier no other token shares |
+| `aud` and `iss` | the audience and the issuer you configured |
+| `sub` | your claims' own, or their `#[principal(actor)]` where they hold it under another name or leave it blank |
+| `client_id` | your claims' own: the OAuth client the token is issued to |
+
+A claim your claims already carry is kept as written: an `exp` of their own
+outlives or undercuts the signer's. `sub` is held by the type, since `sign` and
+`sign_for` take a `PrincipalIdentity`: claims naming no subject at all, their
+actor `None` or blank, mint nothing and answer the `SignError` above, and so does
+a `sub` that is no string, since
+[RFC 7519 §4.1.2](https://datatracker.ietf.org/doc/html/rfc7519#section-4.1.2)
+makes it one and a verifier refuses anything else. An integer id is written as
+its decimal string, which `#[principal(actor)]` on a field of another name does
+for you, and a test forging such a token, to prove your verifier refuses it, hands
+it to `TestApp::bearer`, which signs what it is given.
+
+Every claim the specifications register is held the same way, the `SignError`
+naming it: `iss`, `jti`, `client_id` and `acr` are strings; `exp`, `nbf`, `iat` and
+`auth_time` are NumericDates, a JSON number of seconds since the epoch; `aud` is a
+string or an array of them, `amr` an array of strings, and `scope` the list RFC
+6749 §3.3 writes, scope tokens each separated by one space, or empty when the
+token grants none. A registered claim your claims serialize as `null` is left out
+of the token.
+
+`client_id`, which RFC 9068 §2.2 requires too, is your claims' to name, and `sign`
+and `sign_for` refuse claims naming none — absent, `null` or blank — with the
+`SignError` naming the claim. Hold it as a `String`, as the demo's claims and
+`nestrs g auth`'s do, and no literal leaves it out.
+
+A machine token names the client that authenticated at `/token`; a user's, from
+`/login` or the social callback, names the first-party client the sign-in serves,
+`<PREFIX>_SIGN_IN__CLIENT_ID` (`publish-web` by default), which the boot refuses
+any registered client to hold. An authorization-code grant by that client (RFC
+6749 §4.1, with PKCE) would have it identify itself, where the deployment names it
+here, and the development token `nestrs g auth` serves names its own route,
+`dev-token`. `sign_handshake`, for a flow's short-lived token, stamps the same but
+`exp`: its claims name their lifetime with `expiry_in(secs)`, and claims naming
+none are refused rather than given the access token's.
+
+### Signing for another app
+
+`sign` mints a token for this app itself: its `aud` is this app's own audience,
+the one its verifier requires. An issuer minting a token another app will verify
+names that app instead, with `sign_for`:
+
+```rust title="crates/features/src/sign_in/service.rs"
+let token = self.jwt.sign_for("https://api.example.com", &claims)?;
+```
+
+The resource becomes the token's `aud` and nothing else does, so only the app
+serving it accepts the token — the one a client asked for in the
+[RFC 8707](https://datatracker.ietf.org/doc/html/rfc8707) `resource` parameter of
+its token request ([Reading the request](/oauth-server/#reading-the-request)). A
+token for one resource replayed at another is refused there, and `sign_for`
+refuses a blank resource, and claims carrying an `aud` of their own.
+
+### Verifying outside the guard
+
+Most code reaches the claims through `Ambient<C>`. A path that verifies an access
+token itself — a queue job carrying a signed envelope — injects `Arc<JwtService>`
+and calls `verify`, which refuses a handshake token such as the OAuth transaction
+cookie, which takes `verify_handshake`:
+
+```rust title="crates/features/src/authn/service.rs"
+let claims: Claims = self.jwt.verify(token).await?;
+```
+
+`verify` is `async` because a JWK Set may have to be fetched first; against a
+secret or a PEM key it never waits. It runs `Validation::leeway`, checks `nbf`,
+and applies [RFC 9068 §4](https://datatracker.ietf.org/doc/html/rfc9068#section-4)
+to `iss` and `aud` **always**: each is required and must name the configured
+issuer and this app's audience, so a token naming another, or none, is rejected,
+`allow_any_audience` alone lifting the audience half. A token its issuer bound to
+a key, carrying `cnf`, is refused as `AuthError::SenderConstrained`: `verify` reads
+a bearer token, which proves no key
+([Split deployment](/security/split-deployment/)).
+
+Verification failures here log at `tracing::debug!` under `nest_rs::authn`,
+carrying the typed decode reason, and an *expired* token logs nothing at all. Both
+follow from "one event, said once": the single `warn` for an authentication
+failure is the guard's, which has the strategy and the route to name, so a second
+line from the service would double-count every denial.
+
+## Choosing a key
+
+[RFC 9068 §2.2](https://datatracker.ietf.org/doc/html/rfc9068#section-2.2) has every
+JWT access token carry an `iss` and an `aud`, and
+[§4](https://datatracker.ietf.org/doc/html/rfc9068#section-4) has a resource server
+refuse one whose issuer or audience is not its own. So a `JwtService` naming no
+issuer or no audience, unset or blank, fails the boot, naming each setting it
+lacks, whether it signs or only verifies; a scaffolded app names both, its own
+origin, in `apps/<app>/.env` under the development and test profiles, and a
+deployment sets its own.
+
+Under `OAuthResourceModule` both are read off the resource the app serves — its
+`RESOURCE` is the audience, its `AUTHORIZATION_SERVERS` the issuers a token may
+name — so a verifier there sets neither, and a scaffolded app taking it on deletes
+the two lines `nestrs new` wrote in its `apps/<app>/.env`. A service there that
+also mints access tokens names its own `ISSUER`, one of those servers; without it,
+`sign` and `sign_for` refuse, naming the variable, while its handshakes still
+sign. `allow_any_audience` stands in for the audience, and the app then mints only
+for a resource it names, with `sign_for`.
+
+### Picking HS256, EdDSA or a JWK Set
+
+`AuthnConfig::into_options` walks the four key fields and picks a mode: `secret`
+alone is HMAC HS256, signing and verifying; `private_key` with `public_key` is
+EdDSA, the two proved one pair at boot, a signature the private key makes having
+to verify under the public key; `public_key` alone is EdDSA verify-only, a
+resource server that cannot mint a token even if it wanted to; and `jwks_uri`
+alone verifies against the keys an external issuer publishes. **HS256** fits one
+binary that both issues and verifies tokens: symmetric, anyone with the secret can
+mint one, which suits local development and a single-process app. **EdDSA** is the
+production posture for a [split deployment](/security/split-deployment/): the
+issuer sets both keys, every verifier the public one alone, so even a compromised
+resource server cannot mint a token:
+
+```bash
+# generate an EdDSA key pair
+openssl genpkey -algorithm ed25519 -out jwt.pem
+openssl pkey -in jwt.pem -pubout -out jwt.pub
+```
+
+**A JWK Set** is the posture when someone else issues the tokens, an identity
+provider you run beside the API or buy as a service: the resource server holds no
+key at all, reads the ones the issuer publishes, and picks up a rotation on its
+own ([below](#verifying-another-issuers-tokens)). Each field is read on its own,
+like every other setting, and the combination is then judged whole: a config
+pinned in code stops `.env` being read for this namespace, so a `.env` value never
+meets a pinned one.
+
+<Aside type="caution">
+A short lifetime is the first defense against token replay. The framework leaves
+the duration to your app — `JwtOptions::expires_in` defaults to one hour. Pair
+short access tokens with a refresh-token endpoint when the UX demands long
+sessions; the [Threat model](/security/threat-model/) says what JWT does and does
+not catch.
+</Aside>
+
+## Verifying another issuer's tokens
+
+When an identity provider you do not run issues the tokens — better-auth,
+Keycloak, Auth0, Cognito, Entra ID, Google, Firebase, Clerk, Zitadel — point the
+resource server at the JWK Set
+([RFC 7517](https://datatracker.ietf.org/doc/html/rfc7517)) it publishes, the
+`jwks_uri` of its discovery document:
+
+```bash
+export NESTRS_AUTHN__JWKS_URI='https://auth.example.com/.well-known/jwks.json'
+export NESTRS_AUTHN__ISSUER='https://auth.example.com'
+export NESTRS_AUTHN__AUDIENCE='https://api.example.com'
+```
+
+Nothing else changes: `JwtStrategy` verifies, the claims reach `Ambient<C>`, and
+`iss`, `aud` and `exp` are checked as above. The service holds no signing key, so
+`sign` refuses, and so do `sign_handshake` and `verify_handshake`: an OAuth flow's
+transaction cookie needs a key of this deployment's own. An issuer that stamps no
+`typ: at+jwt` on its access tokens also needs
+`<PREFIX>_AUTHN__EXPLICIT_TYPING=false` — read one token's header to know — and
+[External identity provider](/security/external-identity-provider/) walks the
+whole setup with better-auth.
+
+**What a token may be signed with is the verifier's choice, never the token's**
+([RFC 8725 §3.1](https://datatracker.ietf.org/doc/html/rfc8725#section-3.1)). Each
+key checks only an algorithm of its own type — an RSA key RS256 to RS512 and PS256
+to PS512, an EC P-256 key ES256, P-384 ES384, Ed25519 EdDSA — and only the `alg` it
+names when it names one, while a key published with a `use` other than `sig` is
+ignored. No `HS*` or `none` token is ever accepted against a JWK Set, and such a
+token is refused before the set is fetched.
+
+`<PREFIX>_AUTHN__ALGORITHMS` narrows the list to what your issuer signs with —
+`EdDSA`, `RS256` — which also binds a key published without `alg` to that one
+algorithm. The token's `kid` picks the key, and a token naming no `kid` is checked
+only when exactly one key of the set fits its algorithm, never tried against each.
+
+**The set is fetched when the first token needs it**, not at boot: an issuer down
+while the API deploys does not crash-loop the API. Tokens arriving during a fetch
+wait for that one fetch, and a `kid` the set lacks earns one more, so a rotation
+is picked up with the first token signed by the new key. The bounds are constants
+of `nest_rs::authn`:
+
+| Constant | Value | What it bounds |
+|---|---|---|
+| `JWKS_FETCH_TIMEOUT` | 5 s (3 s to connect) | one fetch, body included — a token waits on one at most |
+| `JWKS_MAX_BYTES` | 128 KiB | the document read; a longer one is refused unread |
+| `JWKS_REFRESH_FLOOR` | 30 s | the least time between two fetches, whatever asks — a flood of forged `kid`s costs the issuer one request per floor |
+| `JWKS_RETRY_AFTER_CEILING` | 1 h | how much of an issuer's `Retry-After`, on a `429` or a `5xx`, is counted; what it asks is waited, stretched by up to a fifth so replicas it told together come back apart: the next fetch is held back 72 min at most |
+| `JWKS_DEFAULT_MAX_AGE` | 10 min | how long a set stays fresh when the answer states no `Cache-Control: max-age`; a stated one is honoured, net of `Age`, from the floor to `JWKS_MAX_AGE_CEILING` (1 h) |
+| `JWKS_STALE_CEILING` | 1 h | how long past its freshness the last good set still verifies while every refresh fails |
+
+A stale set keeps serving while it refreshes, and a refresh that fails is said
+once at `warn` on `nest_rs::authn` while the last good set is kept. A set that
+cannot be had — never fetched, past its stale ceiling, or failing while the key a
+token names is looked for — answers `503` with a `Retry-After` saying when the next
+fetch may start, on a `#[public]` route too, never a `401`: the token was never
+checked.
+
+The endpoint must be `https`, and its certificate is verified against the system's
+authorities, or the ones `<PREFIX>_AUTHN__TLS_CA_CERT` names; an issuer that
+requires a client certificate gets the one `<PREFIX>_AUTHN__TLS_CERT` and
+`<PREFIX>_AUTHN__TLS_KEY` name, read at the start, so a renewed file takes effect at
+the next one: rotate it with a rolling restart. A handshake that fails answers
+that same opaque `503`, while the line the edge files for it — `guard denied the
+request` on `nest_rs::authn`, at `warn` — names the setting that fixes it in its
+`error` chain; the fetch follows no redirect.
+
+## Passwords
+
+### Hashing at signup
+
+A password-login service stores a hash on signup, compares it on signin, and
+refuses a login without telling the attacker whether the email exists. Three
+helpers cover the cryptography and the timing, over the
+[`argon2`](https://docs.rs/argon2) crate at a **pinned** work factor — Argon2id,
+m = 19 MiB, t = 2, p = 1, the OWASP Password Storage Cheat Sheet's recommendation —
+rather than the crate's defaults, which an upstream release could lower without a
+line changing here:
+
+```rust title="crates/features/src/users/service.rs"
+use nest_rs::authn::{hash_password, verify_password, burn_verify};
+use nest_rs::core::Secret;
+
+let hash: Secret<String> = hash_password("hunter2")?;
+let ok: bool = verify_password(hash.expose_secret(), "hunter2")?;
+burn_verify("anything"); // runs a verify against a dummy hash
+```
+
+| Function | Returns | Use |
+|----------|---------|-----|
+| [`hash_password(&str)`](https://docs.rs/nest-rs-authn/latest/nest_rs_authn/fn.hash_password.html) | `Result<Secret<String>, PasswordError>` | Store it as is on signup, in a `Secret<String>` column |
+| `verify_password(&hash, &str)` | `Result<bool, PasswordError>` | Compare on signin |
+| `burn_verify(&str)` | `()` | Run on the miss path so timing matches |
+
+`hash_password` draws a fresh 16-byte salt from the system CSPRNG on every call —
+the PHC specification's recommended length — and returns the PHC-format hash,
+salt and parameters in one self-describing column, so `verify_password` reads the
+parameters back out of it and moving the pinned work factor never invalidates a
+credential already stored. It comes back a `Secret`, so a `Debug` or a log line
+that reaches it prints `<redacted>`, never the hash an offline attack starts from;
+`expose_secret()` reads it where a `&str` is due. The demo hashes after
+validation, so a malformed signup never pays for a hash:
+
+```rust title="crates/features/src/users/service.rs (from the demo, abridged)"
+use nest_rs::authn::{AuthError, CredentialError, burn_verify, hash_password, verify_password};
+// …
+
+pub(crate) fn prepare_new_user(
+    input: CreateUser,
+    org_id: Uuid,
+    password: Option<&str>,
+) -> Result<entity::ActiveModel, ServiceError> {
+    input.validate()?;
+    let password_hash = match password {
+        Some(plain) => Some(
+            hash_password(plain)
+                .map_err(|e| ServiceError::internal_because("password hashing failed", e))?,
+        ),
+        None => None,
+    };
+    Ok(active_for_new_user(input, org_id, password_hash))
+}
+```
+
+A failed hash is `ServiceError::internal_because`, a `500` whose detail and the
+hasher's own error reach the operator's log line as one chain, while the wire
+carries a constant message.
+
+### Burning on every miss
+
+The naïve signin path leaks existence: an absent email returns in microseconds,
+a present one takes about 50 ms to hash and compare, and an attacker probing the
+timing enumerates the user base. `burn_verify` runs a real Argon2 verify against
+a static dummy hash, computed once and cached in a `OnceLock`, so every miss path
+takes the wall-clock time of a real verify:
+
+```rust title="crates/features/src/users/service.rs (from the demo)"
+pub(crate) fn verify_credentials(
+    user: Option<entity::Model>,
+    password: &str,
+) -> Result<entity::Model, CredentialError> {
+    let Some(user) = user else {
+        burn_verify(password);
+        tracing::warn!(target: crate::users::TARGET, reason = "unknown_email", "login failed");
+        return Err(CredentialError);
+    };
+
+    let Some(ref hash) = user.password_hash else {
+        burn_verify(password);
+        tracing::warn!(target: crate::users::TARGET, user_id = %user.id, reason = "no_password_set", "login failed");
+        return Err(CredentialError);
+    };
+
+    match verify_password(hash.expose_secret(), password) {
+        Ok(true) => Ok(user),
+        Ok(false) => {
+            tracing::warn!(target: crate::users::TARGET, user_id = %user.id, reason = "bad_password", "login failed");
+            Err(CredentialError)
+        }
+        Err(e) => {
+            tracing::error!(target: crate::users::TARGET, user_id = %user.id, error = %error_message(&e), reason = "unverifiable_hash", "login failed");
+            Err(CredentialError)
+        }
+    }
+}
+```
+
+No user with that email, a user with no `password_hash` (an OAuth-only account)
+and a wrong password each return `CredentialError`, none distinguishable from the
+wire: the first two burn, the third already ran a real verify. Four things in the
+snippet are the rule rather than the style, and each was a defect before it was a
+habit:
+
+- **`verify_password` is matched, never `unwrap_or(false)`.** A stored hash that
+  cannot be parsed is not a wrong password: folding the two loses the `error`
+  event and reports a broken record as an ordinary miss.
+- **The target is `features::users`, not `nest_rs::authn`.** A span target names
+  the crate that *emitted* the event; app code writing a framework target makes
+  the event unattributable.
+- **The address typed never reaches the line.** A known account is named by its
+  `user_id`, which the app minted, an unknown one by its `reason` alone: what the
+  client typed is a payload value, and even its domain would land in the log an
+  incident query reads.
+- **Every line carries a `reason`.** Three identical `"login failed"` warns tell
+  an operator nothing about which path fired.
+
+<Aside type="caution">
+`burn_verify` runs an Argon2 verify but throws away the result — the goal is
+wall-clock time, not the boolean. A profiler will still see the call. Treat the
+constant-time property as a wire-side property, not a per-call constant-time
+guarantee against a side-channel-capable local attacker.
+</Aside>
+
+### Refusing without saying why
+
+Every failure a credential causes returns the same
+[`CredentialError`](https://docs.rs/nest-rs-authn/latest/nest_rs_authn/struct.CredentialError.html),
+whose `Display` is the fixed string `"invalid credentials"`: wrong email, wrong
+password, no password set, a stored hash that will not parse. A store that does
+not answer decided nothing about the credential, so it stays
+`AuthError::Unavailable`, a `503`:
+
+```rust title="nest_rs::authn::CredentialError"
+#[derive(Debug, Clone, thiserror::Error)]
+#[error("invalid credentials")]
+pub struct CredentialError;
+```
+
+A login endpoint turns it into `401`, with the bare `WWW-Authenticate: Bearer` RFC
+9110 asks of every 401 and nothing more: a wrong password is no call to discover
+an authorization server, so a protected resource server adds no pointer to it. A
+*token endpoint* serving the password grant wraps it in `TokenError::InvalidGrant`
+instead, since RFC 6749 §5.2 assigns rejected resource-owner credentials to
+`invalid_grant` (400) and reserves `invalid_client` for a failure of the client's
+own authentication. The two differ in status, so pick by which endpoint you serve;
+the `tracing::warn!` calls in `verify_credentials` keep the actual reason for
+operators, and never reach the client.
+
+`hash_password` and `verify_password` return `PasswordError`, whose `cause` is the
+hasher's error behind an `Arc<dyn Error + Send + Sync>`: log the chain with
+`nest_rs::core::error_message`, or downcast `source()` for the hasher's own type,
+and match a variant with a pattern, never `==`. A login service collapses both
+variants into `CredentialError`, so the wire stays uniform, and only the
+stored-hash-corrupt case logs distinctly:
+
+| Variant | Meaning |
+|---------|---------|
+| `HashFailed(cause)` | Argon2 refused to hash (rare — usually an OOM or RNG failure); `cause` says which |
+| `InvalidHash(cause)` | The stored string is not a hash Argon2id can run — it did not parse as PHC, or names an algorithm, version or parameters the hasher refuses (schema drift or corruption); `cause` says which. Only a mismatch is `Ok(false)` |
+
+## Refusing a caller
+
+[`AuthError`](https://docs.rs/nest-rs-authn/latest/nest_rs_authn/enum.AuthError.html)
+covers what a strategy hits: `MissingCredentials`, `InvalidToken`,
+`InvalidSignature`, `InvalidAlgorithm`, `UnknownKey`, `NotYetValid`, `Expired`,
+`SenderConstrained` and `Failed` are each a **401**, and `Unavailable` a **503**.
+`Failed` collapses to a generic `"authentication failed"` on the wire, so the
+message never leaks configuration detail. `Unavailable` means the identity store
+or provider could not be reached, or answered that it cannot answer now, so the
+credential was never evaluated: the caller did nothing wrong (RFC 9110 §15.6.4),
+and a `401` would send a caller with a good token after another one and let an
+outage read as a wave of authentication failures.
+
+So one failure `#[public]` does not absorb: `Unavailable` fails closed with the
+`503` on every route rather than serving the caller as anonymous, which would
+silently downgrade every authenticated caller to a visitor whose rules decide what
+they see. A strategy that outlives `AUTHENTICATE_TIMEOUT` never evaluated the
+credential either, and gets the same `503`
+([How long the guard waits](/authn/writing-a-strategy/#how-long-the-guard-waits)).
+The edge files it at `warn`, as every `503`, whether the guard refused with it
+(`reason = "unavailable"`) or a handler answered it with `?`, and what it says of
+the identity store stays on the server:
+
+| Edge | What a 503 reads |
+|---|---|
+| HTTP | no `detail`; a `Retry-After` when `retry_after` is known |
+| GraphQL | `"service unavailable"`, `extensions.code: "UNAVAILABLE"`, and `retryAfterSeconds` when known |
+| MCP | `"service unavailable"`, `code: "UNAVAILABLE"` under `data`, and `retryAfterSeconds` when known |
+| WebSocket | `"service unavailable"`, `code: "UNAVAILABLE"` under `data`, and `retryAfterSeconds` when known |
+
+The wait is an identity provider's own, or for a JWK Set the time until its next
+fetch may start, never before what the issuer asked, given in seconds and rounded
+up to one at least, since `0` would tell the caller to retry at once; none is
+invented when it is not known. A token endpoint authenticates a *client*, whose
+refusals RFC 6749 §5.2 words its own way, so its route binds
+`ClientAuthenticationGuard` rather than `AuthnGuard`
+([OAuth 2.0 authorization server](/oauth-server/)).
+
+### Refusing from a strategy of your own
+
+`Failed` and `Unavailable` are the two your strategy builds itself, and each
+keeps what went wrong for the operator. Name the detail — what failed, never a
+value the request carried — and hand over the error that caused it when there is
+one, as the demo's password login does when its user store does not answer:
+
+```rust title="crates/features/src/users/service.rs (from the demo, abridged)"
+fn store_unavailable(err: RepoError) -> AuthError {
+    // …
+    AuthError::unavailable_because("the credential store is unreachable", None, err)
+}
+```
+
+The error displays the constant the caller reads — `"authentication failed"` or
+`"authentication unavailable"` — and keeps the detail, then the cause's chain, as
+its `source()`. The line the edge files for the guard's refusal carries that whole
+chain as its `error`, through `nest_rs::core::error_message`, a decode failure in
+it said without its value, and so does every other reader, a `{:?}` or a `main`
+returning it, which reads the cause as that one sentence:
+
+```text
+authentication unavailable: the credential store is unreachable: <the driver's error>
+```
+
+So you never `format!` an error into the detail. Both variants are built through
+`failed`, `failed_because`, `unavailable` and `unavailable_because`, and matched as
+`AuthError::Failed { .. }` and `AuthError::Unavailable { .. }`. A cause is logged,
+never answered, so it must not quote a credential or a value the request sent
+either: say a URL through `nest_rs::config::endpoint_shown`, a serde failure
+through `nest_rs::core::DecodeError`.
+
+## Testing
+
+### Proving a login's token verifies
+
+The `auth` app's suite signs in through `POST /login` and verifies the token as a
+resource server would:
+
+```rust title="apps/auth/tests/e2e/login.rs (from the demo, abridged)"
+#[tokio::test]
+async fn login_issues_a_token_the_public_key_verifies() {
+    let app = boot().await;
+    seed_org_and_user(&app).await;
+
+    let resp = app
+        .http()
+        .post("/login")
+        .body_json(&json!({
+            "email": LOGIN_EMAIL,
+            "password": LOGIN_PASSWORD,
+        }))
+        .send()
+        .await;
+    resp.assert_status_is_ok();
+    resp.assert_header("cache-control", "no-store");
+    resp.assert_header("pragma", "no-cache");
+
+    let token = access_token(resp).await;
+    let claims: Claims = resource_server_verifier(&app, API)
+        .verify(&token)
+        .await
+        .expect("the public key verifies the privately-signed token");
+    // …
+    assert_eq!(claims.org_id, ORG_ID);
+    assert!(claims.sub.user_id().is_some(), "{:?}", claims.sub);
+    // …
+}
+```
+
+`resource_server_verifier` is a `JwtService` over the public key alone, so the
+test proves the token opens the API and nothing else. A suite whose routes only
+verify signs its bearers in process instead
+([Signing a bearer the app verifies](/testing/#signing-a-bearer-the-app-verifies)).
+
+### Proving a refusal
+
+A wrong password answers the opaque refusal, whatever the reason the log keeps:
+
+```rust title="apps/auth/tests/e2e/login.rs (from the demo, abridged)"
+#[tokio::test]
+async fn login_rejects_bad_credentials() {
+    // …
+    let app = boot().await;
+    seed_org_and_user(&app).await;
+
+    let resp = app
+        .http()
+        .post("/login")
+        .body_json(&json!({
+            "email": LOGIN_EMAIL,
+            "password": "wrong-password",
+        }))
+        .send()
+        .await;
+    resp.assert_status(StatusCode::BAD_REQUEST);
+    resp.assert_json(json!({ "error": "invalid_grant" })).await;
+    // …
+}
+```
+
+A guarded route's own `401`, a missing and a forged bearer asserted together, is
+on [Refusing a missing or forged bearer](/testing/#refusing-a-missing-or-forged-bearer).
+
+## Configuration
+
+A bare import reads these, and `AuthnModule::for_root(AuthnConfig { .. })` pins a
+base they overlay. Bounds are on the
+[environment reference](/configuration/env-reference/#authn--prefix_authn__):
+
+| Variable | Default | What it sets |
+|---|---|---|
+| `<PREFIX>_AUTHN__SECRET` | — | the HS256 shared secret, signing and verifying |
+| `<PREFIX>_AUTHN__PRIVATE_KEY` | — | the EdDSA private key (PEM), issuer only; `PRIVATE_KEY_FILE` reads it from a path |
+| `<PREFIX>_AUTHN__PUBLIC_KEY` | — | the EdDSA public key (PEM) a verifier needs; `PUBLIC_KEY_FILE` reads it from a path |
+| `<PREFIX>_AUTHN__JWKS_URI` | — | an external issuer's JWK Set, `https` only, verify-only |
+| `<PREFIX>_AUTHN__ALGORITHMS` | — | the JOSE algorithms a token may be signed with, comma-separated; unset, the key's own |
+| `<PREFIX>_AUTHN__TLS_CA_CERT` | — | the authorities the JWK Set endpoint's certificate must chain to, replacing the system's; `TLS_CA_CERT_FILE` reads them from a path |
+| `<PREFIX>_AUTHN__TLS_CERT` / `TLS_KEY` | — | the client certificate and key presented to a JWK Set endpoint requiring one; `TLS_CERT_FILE` / `TLS_KEY_FILE` read them from a path |
+| `<PREFIX>_AUTHN__ISSUER` | required | the `iss` every token minted carries and every token verified must name |
+| `<PREFIX>_AUTHN__AUDIENCE` | required | the `aud` this app requires, and stamps on a token `sign` mints |
+| `<PREFIX>_AUTHN__ALLOW_ANY_AUDIENCE` | `false` | accepts a token minted for another service, in place of `AUDIENCE` |
+| `<PREFIX>_AUTHN__LEEWAY_SECS` | `30` | the clock-skew leeway, at most RFC 7519 §4.1.4's "a few minutes" |
+| `<PREFIX>_AUTHN__EXPIRES_IN_SECS` | `3600` | a minted token's lifetime |
+| `<PREFIX>_AUTHN__EXPLICIT_TYPING` | `true` | stamps and requires `typ: at+jwt` (RFC 9068 §2.1, §4) |
+
+## Limits
+
+- **No revocation before expiry.** Verification is stateless, so a stolen token
+  stays valid until its `exp`
+  ([Threat model](/security/threat-model/#what-the-framework-does-not-do)).
+- **No lockouts or rate limiting.** Pair signin with
+  [`ThrottlerGuard`](/rate-limiting/) at the controller.
+- **No password policy.** Validate the input with [`validator`](/pipes/) before
+  calling `hash_password`.
+- **No account lookup.** The service decides what to load; the helpers only hash.
+- **No refresh tokens or session rotation.** They live in your token issuer's
+  domain, and the crate stays storage-agnostic.
+
+## What fails if you get it wrong
+
+- **No signing key.** With no secret, no key and no JWK Set set, the boot stops on
+  `no JWT key configured: set <PREFIX>_AUTHN__SECRET (or
+  <PREFIX>_AUTHN__SECRET_FILE) for HS256, <PREFIX>_AUTHN__PUBLIC_KEY (or
+  <PREFIX>_AUTHN__PUBLIC_KEY_FILE) for EdDSA, or <PREFIX>_AUTHN__JWKS_URI (or
+  <PREFIX>_AUTHN__JWKS_URI_FILE) for an external issuer's keys — or the same field in an
+  AuthnConfig or JwtOptions built in code`.
+- **A secret under 32 bytes.** HS256 draws its security from the secret's
+  entropy, so a short one is refused at boot rather than used to mint forgeable
+  tokens: ``<PREFIX>_AUTHN__SECRET (or <PREFIX>_AUTHN__SECRET_FILE), or `secret` in an
+  AuthnConfig or JwtOptions built in code, must be at least 32 bytes (256 bits) for
+  HS256; got <n>``. HS384 and HS512 take 48 and 64 bytes, their hash's size (RFC 7518 §3.2).
+- **No issuer or no audience.** Unset or blank, the boot fails naming each
+  setting it lacks ([Choosing a key](#choosing-a-key)).
+- **Two key sources.** A `secret` beside either key, or a `jwks_uri` beside a
+  secret or a key, fails the boot, two modes and nothing saying which is meant —
+  whether both come from the environment, from `.env`, from code, or the
+  environment beside code. Each refusal names the settings that are set.
+- **A private key without its public key.** `PRIVATE_KEY` without `PUBLIC_KEY`, or
+  beside the public key of another pair, fails the boot
+  ([Split deployment](/security/split-deployment/) quotes the sentence).
+- **Material that does not fit.** Key material that does not parse as EdDSA PEM, a
+  `jwks_uri` that is not `https`, an `algorithms` entry that does not fit the key,
+  and TLS material set without `jwks_uri` each fail the boot.
+- **`ALLOW_ANY_AUDIENCE` beside `AUDIENCE` or beside `OAuthResourceModule`.**
+  Refused at boot; alone, it is reported at `warn` once per boot.
+- **A lifetime out of range.** An `expires_in` outside one second to thirty days —
+  from the environment, a pinned `AuthnConfig` or a `JwtOptions` built in code —
+  fails the boot naming the variable.
+
+## Going further
+
+- [Writing a strategy](/authn/writing-a-strategy/) — a credential the JWT
+  strategy does not read: an API key, a session cookie.
+- [Authorization](/authz/) — what the caller may do once identified.
+- [Split deployment](/security/split-deployment/) — one issuer holding the
+  private key, every API the public one.
+- [Add login and protect a route](/security/add-login/) — the same pieces as a
+  recipe, end to end.

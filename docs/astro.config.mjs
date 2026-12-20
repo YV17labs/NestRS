@@ -344,16 +344,15 @@ export default defineConfig({
           ],
         },
         {
-          // The folder holds sub-folders, so its own pages are named by slug: autogenerating it would nest, the
-          // third level.
           label: 'Security',
           items: [
-            { label: 'Overview', slug: 'security' },
-            { label: 'Add login + protect a route', slug: 'security/add-login' },
-            { label: 'Multi-tenant SaaS in production', slug: 'security/multi-tenant-saas' },
-            { label: 'Threat model', slug: 'security/threat-model' },
-            { autogenerate: { directory: 'security/authentication' } },
-            { autogenerate: { directory: 'security/authorization' } },
+            { autogenerate: { directory: 'security' } },
+            { autogenerate: { directory: 'authn' } },
+            { autogenerate: { directory: 'authz' } },
+            { autogenerate: { directory: 'oauth-client' } },
+            { autogenerate: { directory: 'oauth-server' } },
+            { autogenerate: { directory: 'oauth-resource' } },
+            { autogenerate: { directory: 'social' } },
           ],
         },
         {

@@ -41,7 +41,7 @@ deep on each.
   `Ok(())` to let the request through or a typed `Denial` mapped to
   401/403/429, and may attach context a handler on any edge reads
   through `Ambient<T>`.
-- **[Endpoint guards](/security/authorization/endpoint-guards/)** —
+- **[Endpoint guards](/authz/#authorizing-the-other-edges)** —
   `EndpointGuards<V, (G1, …)>`, the guards a module adds to the request of
   `/graphql` or `/mcp`, beside the global pool; what they attach is ambient
   for every operation the request carries.
@@ -109,12 +109,12 @@ deep on each.
   without an argument on every method; each value's `AmbientValue::carry`
   says how far it travels — into a streaming body, a DataLoader batch, a
   spawned task, after-commit work, a socket's next messages.
-- **[Bound subject](/security/authorization/by-id-binding/)** —
+- **[Bound subject](/authz/#binding-a-route-to-a-row)** —
   `#[authorize(Action, bind = Service)]`: parses the id from the URL (an
   `id` argument on GraphQL), calls `Service::access(action, id)` through the
   ambient ability, and hands the loaded + authorized entity to the
   operation's `Authorized<Action, E>` parameter (404 absent, 403 denied).
-- **[`scope_for`](/security/authorization/row-level-filtering/)**
+- **[`scope_for`](/authz/#filtering-rows)**
   — the explicit-condition counterpart to a bound subject; hands a hand-built
   query a SeaORM `Condition` derived from the ambient ability.
 - **[`#[expose]`](/seaorm/#declaring-an-entity)** — the opt-in read-side
@@ -123,10 +123,10 @@ deep on each.
   on schema evolution. The struct-level form emits the wire DTO;
   `input(...)` on a field opts it into the generated create/update
   input types — the write side is opt-in the same way.
-- **[Wire model](/security/authorization/response-masking/)** — the
+- **[Wire model](/authz/#masking-a-reply)** — the
   `#[expose]` output struct (`User`) the wire produces; distinct from
   the SeaORM `Model` the database returns.
-- **[Nullable column](/security/authorization/response-masking/#what-a-grant-may-withhold--exposenullable)**
+- **[Nullable column](/authz/#what-a-grant-may-withhold--exposenullable)**
   — `#[expose(nullable)]` on a column of a type with no null: a grant on
   `Read` may withhold it, and its wire field then reads `null`. An `Option`
   column is one already; a grant withholding any other column fails when the
@@ -134,37 +134,37 @@ deep on each.
 
 ## Security
 
-- **[Strategy](/security/authentication/)** — a plain `#[injectable]`
+- **[Strategy](/authn/)** — a plain `#[injectable]`
   that turns a request into a principal; `AuthnGuard<S>` is generic
   over it.
-- **[Principal](/security/authentication/)** — the typed identity a
+- **[Principal](/authn/)** — the typed identity a
   strategy returns (`Claims` for JWT, a session for OAuth); read back
   in a handler through `Ambient<P>`.
-- **[Ability](/security/authorization/)** — the policy object the authz
+- **[Ability](/authz/)** — the policy object the authz
   guard installs for the request; answers "may this caller take this
   action on this subject?" against rules, predicates, and field grants.
-- **[Subject](/security/authorization/policies/)** — what an ability
+- **[Subject](/authz/#writing-the-policy)** — what an ability
   rule targets: an entity (`users::Entity`), or a capability no table holds
   that `#[subject]` declares (`Transcoding`); how an action is scoped to a
   type. Note the vocabulary: the subject is the *resource type* acted upon,
   never the caller — the caller is the principal.
-- **[Action](/security/authorization/policies/)** — the verb a rule
+- **[Action](/authz/#writing-the-policy)** — the verb a rule
   governs (`Read`, `Create`, `Update`, `Delete`, custom variants); the
   same enum `Repo::scoped` keys on.
-- **[Predicate](/security/authorization/policies/)** — the row-level
+- **[Predicate](/authz/#writing-the-policy)** — the row-level
   condition a rule attaches to an action (`org_id = $caller_org_id`);
   what `condition_for` lifts into SQL.
-- **[Field set](/security/authorization/policies/)** — the column list
+- **[Field set](/authz/#writing-the-policy)** — the column list
   a rule grants on `Read`; what a wire row holds, every other exposed
   column reading `null`.
-- **[Masking](/security/authorization/response-masking/)** — withholding a
+- **[Masking](/authz/#masking-a-reply)** — withholding a
   column from a caller: each wire row is judged on its whole `Model` where
   `From<&Model>` builds it, a withheld column no value in it. Nothing reads
   a reply back.
-- **[Row-level filtering](/security/authorization/row-level-filtering/)**
+- **[Row-level filtering](/authz/#filtering-rows)**
   — `Ability::condition_for` joined into the SQL by `Repo::scoped`, so
   every read returns only rows the ability allows.
-- **[Resource server vs authorization server](/security/authentication/split-deployment/)**
+- **[Resource server vs authorization server](/security/split-deployment/)**
   — the split-deploy pattern: the *issuer* app holds the signing key
   and mints tokens; the *resource server* holds only the public key
   and verifies them.

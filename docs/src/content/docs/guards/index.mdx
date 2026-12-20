@@ -216,7 +216,7 @@ wrong. The client reads a `5xx`'s class alone, never its sentence.
 On HTTP the denial is a problem document. A guard whose protocol fixes another
 answer writes it through `HttpView::respond` first, as
 `ClientAuthenticationGuard` does for a
-[token endpoint](/security/authentication/oauth2-token-endpoint/).
+[token endpoint](/oauth-server/).
 
 ### Declaring the statuses a guard answers
 
@@ -427,7 +427,7 @@ carries. `AuthzGuard` reads the
 `Claims` of `AuthnGuard` this way, hence their order.
 
 The type implements `AmbientValue`, which a claims type
-[derives](/security/authentication/jwt/#claims--your-shape-your-business-rules),
+[derives](/authn/#claims--your-shape-your-business-rules),
 and `Clone`: hold a large one in a newtype over an `Arc`. `HttpView::of(cx)`
 borrows the request, so own what you need before `cx.attach`.
 
@@ -466,7 +466,7 @@ impl Guard for ApiKeyGuard {
 guard letting anonymous callers through admits both. `AuthnGuard` authenticates
 a token that is there, and `AuthzGuard` builds the visitor's rules; what a
 `#[public]` unit may read is on
-[Public reads](/security/authorization/public-reads/).
+[Opening a read to visitors](/authz/#opening-a-read-to-visitors).
 
 ### Declaring a route's policy
 
@@ -620,7 +620,7 @@ A guard has two entries, and the framework runs each at its own seam:
 A job, a tick and a listener call have no caller, so no guard runs there: guard
 where the work is produced. The guards that build the caller's ability at the
 `/graphql` and `/mcp` requests are declared by a module
-([endpoint guards](/security/authorization/endpoint-guards/)), and a gateway
+([endpoint guards](/authz/#authorizing-the-other-edges)), and a gateway
 binds them on its struct ([WebSocket guards](/websockets/guards/)).
 
 ### Declaring the edges a guard checks
@@ -817,7 +817,7 @@ the fields of its `mounted` line, with the `reason` of `with_reason` and, as
 
 - [The request lifecycle](/fundamentals/request-lifecycle/) — where guards run
   among pipes, interceptors and exception filters.
-- [Authorization](/security/authorization/) — `AuthnGuard`, `AbilityGuard` and
+- [Authorization](/authz/) — `AuthnGuard`, `AbilityGuard` and
   the chain they compose into.
 - [Pipes](/pipes/) — what converts and validates the input once a
   guard let it in.

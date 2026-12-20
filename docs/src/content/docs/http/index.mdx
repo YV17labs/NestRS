@@ -211,7 +211,9 @@ async fn raw(&self) -> &'static str { "a literal brace" }
 
 Neither form matches an empty value, so a root `/{*path}` leaves `/` to a route of
 its own. Each value is percent-decoded once, and one that is not UTF-8 answers
-`400` naming the parameter, never its value. Every other spelling is refused at
+`400` naming the parameter, never its value. A controller's own `path` takes
+parameters too (`/orgs/{org}/members`) but never a catch-all, since its routes
+follow it: `{*rest}` is declared on a route. Every other spelling is refused at
 compile time with the one to write ([What fails](#what-fails-if-you-get-it-wrong)),
 and two names for one address, `/{id}` and `/{key}`, are refused inside a
 controller at compile time and across two at boot.
@@ -374,6 +376,19 @@ Lookup ignores case and the value parses into the field's type; an `Option` make
 the header optional. A missing or unparsable header answers `400` naming it,
 **never quoting its value**, since a header is where credentials travel. Each field
 is an `in: header` parameter in the OpenAPI document.
+
+A handler that needs the request itself, its URI or a header no DTO names, takes
+`req: &Request`:
+
+```rust title="crates/features/src/posts/http/controller.rs"
+use nest_rs::http::Request;
+
+#[get("/search")]
+#[public]
+async fn search(&self, req: &Request) -> String {
+    req.uri().query().unwrap_or("none").to_owned()
+}
+```
 
 ### Reading the raw body
 
@@ -656,9 +671,10 @@ async fn import(&self, Json(input): Json<ImportPosts>) -> Result<Json<ImportTick
 }
 ```
 
-It repeats, and `set-cookie` alone is appended. A name not in lowercase ASCII or a
-value with a CR, LF or NUL fails `cargo build`. A header the route sets wins over
-the transport's [default](#setting-the-security-headers) for it.
+It repeats, and `set-cookie` alone is appended. A name outside `a`-`z`, `0`-`9`,
+`-` and `_` (`Cache-Control`, `x.trace`), or a value outside printable ASCII or a
+tab (`café`, a stray newline), fails `cargo build`. A header the route sets wins
+over the transport's [default](#setting-the-security-headers) for it.
 
 ### Redirecting
 
@@ -770,6 +786,19 @@ own and a break in an `id` or event type is dropped, so no payload opens a field
 the `id` comes back as `Last-Event-ID` on a reconnect. `#[authorize]` on a
 `#[sse]` route gates a capability, and naming an entity there is a compile error.
 
+`SseEvent::message` carries text as it is, and `.retry(Duration)` sets how long the
+browser waits before it reconnects; an event with no data sets its `id` or retry
+without dispatching anything:
+
+```rust title="crates/features/src/chat/http/controller.rs"
+use std::time::Duration;
+
+use nest_rs::http::SseEvent;
+
+let tick = SseEvent::message("tick").retry(Duration::from_secs(10));
+let resume_point = SseEvent::message("").id("42");
+```
+
 The stream authenticates once, so its lifetime is a security control:
 `SSE_MAX_CONNECTION_SECS` ends it, and the reconnect re-runs the guards. A peer
 that stops reading is cut at the send deadline, and a shutdown ends the stream at
@@ -805,13 +834,16 @@ HTTP/1.1 200 OK
 content-type: application/json
 ```
 
+The layer speaks `zstd`, `br`, `gzip` and `deflate`:
+
 | The request or the answer | What it gets |
 |---|---|
-| codings weighed as RFC 9110 §12.5.3 reads them | the highest wins, `zstd` first among equals; `identity` above all is unencoded |
+| codings weighed as RFC 9110 §12.5.3 reads them | the highest wins, `zstd` first among equals; `gzip;q=0` refuses gzip, and `identity` above all or no `Accept-Encoding` is unencoded |
 | an answer the layer could encode | `Vary: Accept-Encoding` |
 | a strong `ETag` on an encoded body | sent weak (`W/"…"`), which still revalidates |
+| a `304` | the `Vary: Accept-Encoding` its `200` would carry, its tag sent weak when a coding was negotiated |
 | a request body in one of the four codings | decoded before the route reads it, under the body cap |
-| a preflight, an event stream, a `204`, a `304`, a `206`, an answer already encoded | sent as written |
+| a preflight, an event stream, a `204`, a `206`, an answer already encoded | sent as written |
 
 It is off by default: a proxy in front usually compresses, and doing it twice only
 burns CPU.
@@ -997,10 +1029,12 @@ conversion:
 
 Every error the transport answers, an unmounted route's `404` and a `413` included,
 is one `application/problem+json` body, a `5xx` with no `detail`. An `anyhow` chain,
-a panic or an unknown error answers the opaque `500` and is filed once at `error`;
-a panicking handler's connection serves the next request, and its line says
-`outcome="panic"`. An ability denial is no handler error but a guard's `Denial`,
-answered before the handler runs ([Guards](/guards/)).
+a panic or an unknown error answers the opaque `500` and is filed once at `error`,
+unless its chain carries a `nest_rs::core::Problem`, which answers itself as on
+every edge: its status, `type`, `title`, `code` and `Retry-After`, and on a `4xx`
+its `detail` and field map. A panicking handler's connection serves the next
+request, and its line says `outcome="panic"`. An ability denial is no handler error
+but a guard's `Denial`, answered before the handler runs ([Guards](/guards/)).
 
 ## Versioning
 
@@ -1219,18 +1253,22 @@ admitted.
 | `CONNECT`, `TRACE` or `TRACK` among the methods | refused |
 | an entry a list cannot take | refused, naming the list and the entry's place, never the entry |
 
-A request the policy refuses answers `403` and files one `warn` on `nest_rs::http`,
-`cross-origin request refused by the CORS policy`, whose `reason` names the failed
-check and nothing the request sent. The same origins decide who opens a WebSocket,
-a GraphQL socket or calls `/mcp`, which check `Origin` themselves; a client sending
-none, anything but a browser, passes.
+A `*` in `origins` opens the API to every origin, and in `methods` or `headers`
+admits every method or header: that line is the opening. A request the policy
+refuses answers `403` and files one `warn` on `nest_rs::http`, `cross-origin
+request refused by the CORS policy`, whose `reason`
+names the failed check and nothing the request sent. Once the origins are set, only
+those listed pass, on every route, the server's own included only when listed, which
+keeps a DNS-rebinding page from passing for it. With no `cors`, a controller's route
+sends no CORS header, so a browser keeps its answer from another origin's page.
 
-With no `cors`, a page on the server's own origin is admitted and any other answered
-`403`; the `warn` carries `reason`, `scheme`, `trusted_proxy` and `hint`, never the
-`Origin` or `Host`. Once the origins are set, only those listed pass, the server's
-own included only when listed, which keeps a DNS-rebinding page from passing for it.
-Behind a proxy that rewrites `Host` or ends TLS, list it in
-[`trusted_proxies`](#trusting-a-proxy).
+A browser consults CORS neither before a WebSocket upgrade nor before a request
+needing no preflight, so a WebSocket gateway, the GraphQL socket and `/mcp` check
+`Origin` themselves against the same origins, CORS on or off; a client sending none,
+anything but a browser, passes. With no `cors`, these mounts admit a page on the
+server's own origin and answer any other `403`, whose `warn` carries `reason`,
+`scheme`, `trusted_proxy` and `hint`, never the `Origin` or `Host`. Behind a proxy
+that rewrites `Host` or ends TLS, list it in [`trusted_proxies`](#trusting-a-proxy).
 
 ### Setting the security headers
 

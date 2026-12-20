@@ -124,15 +124,9 @@ order they were recorded.
 timings.record_with_desc("covers", "object-store lookup", started.elapsed());
 ```
 
-The list at the top of this page then answers both steps before the total:
-
-```console
-$ curl -i http://localhost:3002/posts -H "Authorization: Bearer $TOKEN" | grep -i server-timing
-server-timing: db;dur=7.82, covers;dur=0.41;desc="object-store lookup", total;dur=8.96
-```
-
-DevTools shows `desc` as a tooltip. Any string is accepted: the formatter
-quotes and escapes it.
+The list at the top of this page then answers `db`, then `covers` with its
+description, before `total`. DevTools shows `desc` as a tooltip. Any string is
+accepted: the formatter quotes and escapes it.
 
 ### Recording where the header is off
 

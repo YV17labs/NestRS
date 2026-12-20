@@ -106,9 +106,15 @@ async fn read(&self, id: Path<Uuid>) -> Result<Json<User>> {
 ```
 
 A line filed inside it, at a level the console's filter admits, is exported
-with the span as one of its events, its fields as the event's attributes, the
-framework's own lines included. Prefer `field = %value` to `format!`: a field
-stays filterable in the backend.
+with the span as one of its events, the framework's own lines included. Its
+fields are the event's attributes, but for
+[the two tracing-opentelemetry rewrites](#a-failed-span-says-why). Prefer
+`field = %value` to `format!`: a field stays filterable in the backend.
+
+A span keeps as many events as
+[`OTEL_SPAN_EVENT_COUNT_LIMIT`](/configuration/env-reference/#opentelemetry--the-specifications-otel_)
+allows. A line past them is dropped from the span, which counts it in
+`dropped_events_count`.
 
 <Aside type="caution">
 A span of your own leaves where the console's filter writes it: under
@@ -210,16 +216,24 @@ server's answered in your own words needs a `5xx`
 The span reads what the unit decided, as its [operation line](/logging/#reading-an-outcome)
 does, so a unit whose work rolls back never says `ok`.
 
-One status is tracing-opentelemetry's: a span that exports an `error` line as
-one of its [events](#tracing-your-own-code) is `Error` whatever its unit
-answered, with no description but the one the table gives. The line is yours or
-[the framework's](/logging/#setting-a-level-per-target).
+The rest is tracing-opentelemetry's, written on a span as it takes a line as
+one of its [events](#tracing-your-own-code), whatever its unit answered. The
+line is yours or [the framework's](/logging/#setting-a-level-per-target):
+
+| The line | tracing-opentelemetry writes |
+|---|---|
+| at `error` | on the span, status `Error`, with no description of its own |
+| with no message and an `error = %e` field, at any level | on the span, status `Error` described by the value; the event leaves named `exception`, the value in `exception.message` and no `error` attribute |
+| with a field holding an error value, `error = &e as &(dyn std::error::Error + 'static)`, at any level | no status; on the span and on the event, `exception.message` and `exception.stacktrace`, the error's source chain, the event keeping the field and its `error.chain` |
 
 So a handler that opens no span of its own, logs a failure at `error` and
 answers `201` exports its request as `Error`. One that answers `404` exports
-that code and `Error`. An exported line with no message and an `error = %e`
-field does it at any level, and its value is the description where the
-framework gave none.
+that code and `Error`. Each mark is written as the line is filed, so it stands
+where the span's event limit dropped the line.
+
+A span exports one description: of two, a line's value and the framework's or
+another line's, the SDK keeps whichever sorts last. With a message, an
+`error = %e` field is an attribute like any other.
 
 ## Statements and commands
 
@@ -301,7 +315,8 @@ MCP operation's method, then its tool or prompt; and NestRS's own for every
 other span, named for its unit. What tracing-opentelemetry writes on every span,
 `code.file.path`, `code.line.number`, `code.module.name`, `thread.id`,
 `thread.name`, `busy_ns`, `idle_ns`, and `level` and `target` on an event, is
-the library's.
+the library's, as is what it writes for
+[an error field](#a-failed-span-says-why).
 
 ## Metrics
 

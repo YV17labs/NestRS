@@ -407,6 +407,34 @@ mod tests {
         assert_eq!(status, Status::error("refused"));
     }
 
+    /// A started span given two descriptions, an `error` field's value and
+    /// its unit's cause, exports the one sorting last: the SDK keeps the
+    /// greater status, whichever was written last.
+    #[test]
+    fn a_units_description_and_an_error_fields_value_export_whichever_sorts_last() {
+        use opentelemetry::trace::Status;
+
+        for (value, cause, exported) in [
+            (
+                "upstream refused",
+                "the store refused the write",
+                "upstream refused",
+            ),
+            (
+                "a replica refused",
+                "the store refused the write",
+                "the store refused the write",
+            ),
+        ] {
+            let status = exported_status(|span| {
+                span.in_scope(|| tracing::warn!(target: "probe", error = %value));
+                nest_rs_core::operation_log::record_cause(span, cause);
+                nest_rs_core::operation_log::record_error(span, "500");
+            });
+            assert_eq!(status, Status::error(exported), "{value} beside {cause}");
+        }
+    }
+
     #[test]
     fn a_restarted_trace_has_no_parent_to_link() {
         assert_eq!(Correlation::minted(None).parent_id(), None);

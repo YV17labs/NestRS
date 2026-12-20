@@ -1261,7 +1261,8 @@ A `*` in `origins` opens the API to every origin, and in `methods` or `headers`
 admits every method or header: that line is the opening. A request the policy
 refuses answers `403` and files one `warn` on `nest_rs::http`, `cross-origin
 request refused by the CORS policy`, whose `reason`
-names the failed check and nothing the request sent. Once the origins are set, only
+names the failed check, `origin_not_allowed`, `method_not_allowed` or
+`headers_not_allowed`, and nothing the request sent. Once the origins are set, only
 those listed pass, on every route, the server's own included only when listed, which
 keeps a DNS-rebinding page from passing for it. With no `cors`, a controller's route
 sends no CORS header, so a browser keeps its answer from another origin's page.
@@ -1270,9 +1271,18 @@ A browser consults CORS neither before a WebSocket upgrade nor before a request
 needing no preflight, so a WebSocket gateway, the GraphQL socket and `/mcp` check
 `Origin` themselves against the same origins, CORS on or off; a client sending none,
 anything but a browser, passes. With no `cors`, these mounts admit a page on the
-server's own origin and answer any other `403`, whose `warn` carries `reason`,
-`scheme`, `trusted_proxy` and `hint`, never the `Origin` or `Host`. Behind a proxy
-that rewrites `Host` or ends TLS, list it in [`trusted_proxies`](#trusting-a-proxy).
+server's own origin and answer any other `403`. Each refusal files `browser origin
+refused` at `warn` on the mount's target, never with the `Origin` or `Host`:
+
+| Field | Holds |
+|---|---|
+| `reason` | the first check failed: `origin_repeated`, `origin_not_visible_ascii`, `origin_not_serialized` or `origin_null` on the field, then `scheme_differs`, `host_differs`, `port_differs` or `host_missing` against the request's own origin (RFC 6454) |
+| `scheme` | the sent origin's, `http`, `https` or `other`; absent on a field check |
+| `trusted_proxy` | whether the request came through a listed proxy |
+| `hint` | the settings that would admit it, `<PREFIX>_HTTP__CORS_ORIGINS` and, while the peer is no listed proxy, `<PREFIX>_HTTP__TRUSTED_PROXIES`; `*` in the first for `origin_null`; absent on the three checks before it |
+
+Behind a proxy that rewrites `Host` or ends TLS, list it in
+[`trusted_proxies`](#trusting-a-proxy).
 
 ### Setting the security headers
 

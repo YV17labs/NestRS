@@ -1043,16 +1043,25 @@ the operation's peer on a session below protocol `2026-07-28`. That revision
 forbids one, so rmcp refuses it there, and the operation answers an
 `InputRequiredResult` instead.
 
-Such a host declares no operation for a layer to
-run on, so `#[use_guards]`, `#[use_interceptors]`, `#[use_exception_filters]` and
-`#[meta]` beside its `#[mcp]` do not compile; every row it reads still comes
-through the ambient ability.
+Such a host declares no operation for a layer to run on, so `#[use_guards]`,
+`#[use_interceptors]`, `#[use_exception_filters]` and `#[meta]` beside its
+`#[mcp]` do not compile. Its endpoint's guards, the global pool's included, run
+`check_http` at the request, and [no `check` runs](/guards/#binding-to-the-whole-app)
+on what the host serves: a guard deciding per unit in `check` never decides for
+it.
 
-Its endpoint's guards, the global pool's included, run `check_http` at the
-request, and [no `check` runs](/guards/#binding-to-the-whole-app) on what the
-host serves: a guard deciding per unit in `check` never decides for it. The host
-takes a path of its own, or shares one with hosts that declare their operations,
-and the endpoint offers a completion to each.
+It writes no posture, so its reads run under the ability those guards attached
+for a principal, and each wire row it answers is judged for that caller where it
+is built ([A row answers the caller who judged it](/authz/#a-row-answers-the-caller-who-judged-it)).
+A visitor reads nothing there: an endpoint `McpAccess::Public` opened runs no
+guard and attaches no ability, and no line of the host names a visitor's read,
+so an ability built for one stays withheld. On an opened endpoint `Repo` denies
+every row, with the `warn`
+[Running with no ability](/authz/#running-with-no-ability) shows, and a wire row
+built there answers no one.
+
+The host takes a path of its own, or shares one with hosts that declare their
+operations, and the endpoint offers a completion to each.
 
 ## Logs and traces
 
@@ -1264,6 +1273,9 @@ pins a base they overlay. Bounds are on the
   request, fails the boot, naming the guard in the way.
 - An operation stating no posture on an endpoint `McpAccess::Public` opened fails
   the boot, naming it.
+- Under endpoint guards identifying no one, an operation no guard of its own
+  covers and no `#[public]` opens fails the boot, naming every such operation and
+  each host writing its handler by hand; a rate limit covers nothing.
 - Two `McpModule::for_root` openings, or two declaring an `McpIdentity`, fail the
   boot naming both imports, even when the two are equal.
 - Two hosts on one path each declaring `name` or `title` fail the boot:

@@ -8,7 +8,7 @@ sidebar:
 The quickstart opened `/mcp` deliberately with
 `McpModule::for_root(McpAccess::Public)`. To authenticate instead — bearer JWT, ability,
 row-level filtering — import `AuthzMcpModule`, which declares
-[`EndpointGuards<McpView, (AuthnGuard, AuthzGuard)>`](/authz/#authorizing-the-other-edges)
+[`EndpointGuards<McpView, (AuthnGuard, AuthzGuard)>`](/security/authorization/endpoint-guards/)
 (mirroring `AuthzModule` on HTTP and WebSocket, and `AuthzGraphqlModule` on
 GraphQL). The transport runs your `AuthnGuard` + `AuthzGuard` on every
 MCP request, and every operation it carries runs under the `Ability` they
@@ -36,7 +36,7 @@ read the ambient ability the same way HTTP handlers do: through a service that
 goes through `Repo`, which applies the ability's row-level filter automatically.
 A tool that lists users gets only the users the caller is allowed to see — same
 policy, same `AuthzAbility`, same audit log under `nest_rs::authz`. See the
-[endpoint guards](/authz/#authorizing-the-other-edges) page for the
+[endpoint guards](/security/authorization/endpoint-guards/) page for the
 four-transport story.
 
 ## Every operation is traced
@@ -104,7 +104,7 @@ in the pool — leaves it standing: a visitor does reach the operation. Under su
 guards alone an operation says `#[public]` or fails the boot, one error naming every
 such operation: a rate limit covers nothing. An `AuthzGuard` the pool folds over an
 opened endpoint's operation gives a tool the rules
-[`define_visitor`](/authz/#opening-a-read-to-visitors) writes, where its line
+[`define_visitor`](/security/authorization/public-reads/) writes, where its line
 names what it reads:
 
 ```rust title="crates/features/src/posts/mcp/tool.rs"
@@ -122,7 +122,7 @@ line.
 
 For an answer that is a **capability** rather than a row — a presigned URL, a
 computed report — the posture names the capability itself: a subject
-[`#[subject]`](/authz/#subjects-no-table-holds)
+[`#[subject]`](/security/authorization/policies/#subjects-no-table-holds)
 declares, which no table holds. On such a subject `#[authorize]` runs the same class
 gate, and the tool reads under the caller's ability as one naming an entity does:
 
@@ -136,7 +136,7 @@ The policy grants it to admins behind a scope,
 `ab.can(Action::Manage, Transcoding).requires_scope(AUDIO_TRANSCODE)`, so the
 gate refuses a caller with no admin grant, and an admin whose token was not
 granted `audio:transcode` with the challenge naming that scope
-([A scope on a capability no table holds](/authz/#a-scope-on-a-capability-no-table-holds)).
+([OAuth scopes](/security/authorization/scopes/#a-scope-on-a-capability-no-table-holds)).
 The same posture gates the HTTP routes that mint the upload URLs: one rule,
 one gate, on every edge.
 
@@ -177,14 +177,14 @@ its address, and asks it for a token for `https://mcp.example.com`, the RFC 8707
 `aud` must be the resource and its `iss` one of the authorization servers, so a
 token minted for another service, or by an issuer this document does not name,
 opens no session — see
-[split deployment](/security/split-deployment/#binding-a-token-to-its-resource).
+[split deployment](/security/authentication/split-deployment/#binding-a-token-to-its-resource).
 And the endpoint answers the resource's host: `<PREFIX>_MCP__ALLOWED_HOSTS`
 keeps its loopback default, and `mcp.example.com` is admitted beside it.
 
 ## Going further
 
 - [MCP](/mcp/) — writing the tool this page gates.
-- [Authorization](/authz/) — the ability the endpoint's guards
+- [Authorization](/security/authorization/) — the ability the endpoint's guards
   attach.
-- [Masking a reply](/authz/#masking-a-reply) — what
+- [Response masking](/security/authorization/response-masking/) — what
   `#[authorize]` arms on the way out.

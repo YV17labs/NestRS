@@ -186,10 +186,10 @@ such guard covers would serve every caller. So a gated surface's docs name the g
 an app lists globally for it. A surface whose request carries units of
 its own, as `/graphql` does, declares their view with
 `HttpEndpointMeta::carries::<V>()`: the
-[`EndpointGuards<V, _>`](/authz/#endpointguards--guards-a-module-adds-to-an-endpoints-request)
+[`EndpointGuards<V, _>`](/security/authorization/endpoint-guards/#endpointguards--guards-a-module-adds-to-an-endpoints-request)
 the app's modules declare join the pool at its request, and with no guard at
 all it denies every request. A unit it carries is authorized by
-[the class gate](/authz/#one-class-gate-on-every-edge), which
+[the class gate](/security/authorization/#one-class-gate-on-every-edge), which
 your decorator emits after the unit's guards as every `#[authorize]` does —
 never by a check of your own.
 

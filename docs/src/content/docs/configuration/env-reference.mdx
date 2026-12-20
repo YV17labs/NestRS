@@ -224,7 +224,7 @@ JWT key material and validation for `nest-rs-authn`. A resource server sets only
 the verification side (`SECRET`, `PUBLIC_KEY` **or** `JWKS_URI`); the issuer app
 also sets the signing side. The key material is read at boot, so a rotated file
 takes effect at the next restart; a JWK Set is fetched when a token first needs
-it and kept fresh ([Verifying another issuer's tokens](/authn/#verifying-another-issuers-tokens)).
+it and kept fresh ([JWT](/security/authentication/jwt/#verifying-another-issuers-tokens)).
 
 | Key | Meaning |
 |---|---|
@@ -325,7 +325,7 @@ with a boot `warn`, partial ⇒ the boot fails naming the provider.
 | `AUTHORIZATION_PARAMETERS` | a JSON object of strings the provider's authorization request carries beside the client's own (`{"access_type":"offline","prompt":"consent"}` for a refresh token from Google); none by default, refused as the OAuth client's `AUTHORIZATION_PARAMETERS` is |
 
 The endpoint URLs are provider constants, not config — see
-[Social login](/social/).
+[Social login](/security/authentication/social-login/).
 
 ## Other namespaces
 

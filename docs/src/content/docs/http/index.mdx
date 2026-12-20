@@ -1248,7 +1248,10 @@ under it carries `Vary: Origin`. An origin is written as a browser sends it,
 `scheme://host[:port]`, an internationalized host in its `xn--` form, and compared
 as origins (RFC 6454) on the special schemes; the answer echoes the page's own
 `Origin`. With no `methods`, the routes' methods and `GET`, `HEAD`, `POST` are
-admitted.
+admitted. With no `headers`, every header a preflight asks for is admitted, and
+its answer echoes them. Once `headers` lists any, the answer names those listed,
+the browser holds the request to them, and the policy refuses a preflight only
+when it asks for headers and none of them is listed.
 
 | The policy | The boot |
 |---|---|
@@ -1257,8 +1260,9 @@ admitted.
 | `CONNECT`, `TRACE` or `TRACK` among the methods | refused |
 | an entry a list cannot take | refused, naming the list and the entry's place, never the entry |
 
-A `*` in `origins` opens the API to every origin, and in `methods` or `headers`
-admits every method or header: that line is the opening. A request the policy
+A `*` in `origins` opens the API to every origin, and in `methods` admits every
+method: that line is the opening. In `headers` it admits every header, as an
+empty list already does. A request the policy
 refuses answers `403` and files one `warn` on `nest_rs::http`, `cross-origin
 request refused by the CORS policy`, whose `reason`
 names the failed check, `origin_not_allowed`, `method_not_allowed` or
@@ -1715,7 +1719,7 @@ field by field, each in
 | `<PREFIX>_HTTP__TLS_RELOAD_SECS` | `60` | [how often a file pair is re-read](#renewing-a-certificate-without-a-restart), `0` never |
 | `<PREFIX>_HTTP__CORS_ORIGINS` | none: CORS off | [the origins a page may call from](#allowing-a-browser-origin) |
 | `<PREFIX>_HTTP__CORS_METHODS` | the routes' methods | the methods a page may send |
-| `<PREFIX>_HTTP__CORS_HEADERS` | none | the request headers a page may send |
+| `<PREFIX>_HTTP__CORS_HEADERS` | none: every header a preflight asks for | the request headers a page may send |
 | `<PREFIX>_HTTP__CORS_EXPOSED_HEADERS` | none | headers a page may read, beside `Link`, `Location` and `Retry-After` |
 | `<PREFIX>_HTTP__CORS_CREDENTIALS` | `false` | whether a credentialed request is admitted |
 | `<PREFIX>_HTTP__CORS_MAX_AGE_SECS` | none | how long a preflight is cached |

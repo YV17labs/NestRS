@@ -261,9 +261,9 @@ wrong, each filed by a reader following a page verbatim — check them on sight:
   paragraph, that paragraph, and its `href` is read first. Ending on a heading, the words name
   only what stands under that heading (`TLS everywhere`, `The architecture`). Ending on none,
   they name only what that route holds, the page and those under it (`HTTP`, `Packages`), but
-  for a card, an `rs-cap` link, whose name is no page's title: it names several pages and opens
-  the first (`Queue & Schedule`). The build reads no words: a change moving text to another
-  route or heading rereads each door naming it.
+  a card (an `rs-cap` link) whose name is no page's title names several pages and opens the
+  first (`Queue & Schedule`). The build reads no words: a change moving text to another route or
+  heading rereads each door naming it.
 - **A variable named for one deployment.** `NESTRS_ENV_PREFIX` renames every variable, so prose
   and a code comment write `<PREFIX>_SEAORM__URL`, inside backticks (bare, MDX reads a tag); a
   shell or `.env` block a reader copies, and output a binary prints, keep the default `NESTRS_`;
@@ -334,10 +334,10 @@ of the breadcrumb, in a search result. Two rules follow, and both are absolute.
   index keeps its own name, because there it carries information the header does not:
   `Data › Database`, `Background work › Queue`, `Operations › OpenTelemetry`.
 - **No two items share a label.** A short label is legible only under its header, and the
-  pagination prints it without one. `Configuration` under HTTP, GraphQL and MCP — with a
-  top-level `Configuration` group in the same menu — is three pages and a section wearing one
-  word. The page's own qualified `title` is the fix: `HTTP configuration`, `GraphQL errors`,
-  `WebSocket guards`. A short `sidebar.label` is for a name nothing else in the menu claims.
+  pagination prints it without one. `Configuration` under MCP — with the `Configuration` page
+  of Fundamentals in the same menu — is two pages wearing one word. The page's own qualified
+  `title` is the fix: `MCP configuration`, `MCP errors`, `WebSocket guards`. A short
+  `sidebar.label` is for a name nothing else in the menu claims.
 
 **A page has one navigation name, and the breadcrumb uses it too.** The trail is read out of the
 hydrated sidebar, so its last segment is the page's menu label rather than its `title`. Those

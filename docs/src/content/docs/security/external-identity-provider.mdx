@@ -116,6 +116,7 @@ You need a better-auth server reachable over `https`, and the API's
    access tokens to publish OAuth Protected Resource metadata, the RFC 9728
    document `OAuthResourceModule` serves; see
    [OAuth 2.0 resource server](/oauth-resource/).
+
    The provider signs with the same `/jwks` keys and puts the `resource` a
    client asked for in the token's `aud`, which the module requires:
    `RESOURCE` is the audience, so step 2's `AUDIENCE` goes. Its tokens carry an

@@ -112,28 +112,33 @@ deployment, and they are not part of the framework's surface.
 - **Token theft and replay before expiry.** A stolen JWT remains valid until `exp`.
   The framework's mitigation is **short access tokens** (default 1 hour,
   configurable via `JwtOptions::expires_in`) paired with a refresh-token endpoint
-  your app exposes. Verification is stateless by design — no shared revocation store
-  on the hot path, so a resource server needs nothing but the public key.
-  Server-side revocation is a `revoked_tokens` table your `Strategy` consults on
-  verify, read through the same `Repo` as everything else.
+  your app exposes.
+
+  Verification is stateless by design — no shared revocation store on the hot
+  path, so a resource server needs nothing but the public key. Server-side
+  revocation is a `revoked_tokens` table your `Strategy` consults on verify, read
+  through the same `Repo` as everything else.
 - **CSRF.** The framework's posture is **bearer tokens**, which are immune to CSRF
   by construction (the browser does not auto-attach an `Authorization` header). No
   nestrs credential rides a cookie, so the framework ships no CSRF middleware. The
   one cookie it writes is the OAuth transaction, read on the provider's `GET`
   callback and held by the `state` comparison (RFC 6749 §10.12), PKCE and its
   binding to one provider; its `__Host-` prefix keeps a sibling subdomain from
-  planting it. Cookie-based sessions are not supported as a first-party credential.
-  If you bridge to one (an SSR layer that forwards cookies), add CSRF protection at
-  the bridge — `Sec-Fetch-Site` and `Origin` checks, OWASP's Fetch Metadata defence,
+  planting it.
+
+  Cookie-based sessions are not supported as a first-party credential. If you
+  bridge to one (an SSR layer that forwards cookies), add CSRF protection at the
+  bridge — `Sec-Fetch-Site` and `Origin` checks, OWASP's Fetch Metadata defence,
   are the current standard.
 - **Key management.** EdDSA splits the issuer's private key from every verifier's
   public key — see [Split deployment](/security/split-deployment/). Rotation, HSM
   integration, and secret-store wiring are not the framework's job. Treat
   `<PREFIX>_AUTHN__PRIVATE_KEY` as you would treat any production secret: load it
-  from a real secret store, never commit it, rotate on a schedule. Against an
-  external issuer's JWK Set (`<PREFIX>_AUTHN__JWKS_URI`), rotation is the issuer's:
-  a token signed by a new key earns one refetch of the set, and a withdrawn key
-  stops verifying once the set is refreshed — see the
+  from a real secret store, never commit it, rotate on a schedule.
+
+  Against an external issuer's JWK Set (`<PREFIX>_AUTHN__JWKS_URI`), rotation is
+  the issuer's: a token signed by a new key earns one refetch of the set, and a
+  withdrawn key stops verifying once the set is refreshed — see the
   [bounds](/authn/#verifying-another-issuers-tokens).
 - **TLS.** TLS terminates either at your edge — the common production shape: CDN,
   ingress, load balancer — or at the app itself, via

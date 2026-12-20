@@ -189,11 +189,11 @@ read:
    filtered, and raw SQL in a filter is the one way past it: each `#[expect]` opens
    it, and its text must hold no value; the other two are what clippy cannot name
    ([Writing raw SQL in a filter](/seaorm/#writing-raw-sql-in-a-filter)).
-   `with_ability` needs no
-   such read: it only narrows the ability the unit runs under, and nothing
-   public widens one — no function installs an executor of its own, and a
-   unit opened or work re-entered inside a request runs as that request. A
-   test runs a service through `TestApp::unit`.
+
+   `with_ability` needs no such read: it only narrows the ability the unit runs
+   under, and nothing public widens one — no function installs an executor of
+   its own, and a unit opened or work re-entered inside a request runs as that
+   request. A test runs a service through `TestApp::unit`.
 3. **Grep for `ExecutorScope::Job`** in feature code. A job unit is an
    edge's — a queue attempt, a tick — and one a feature opens on a task of its
    own reads unscoped.

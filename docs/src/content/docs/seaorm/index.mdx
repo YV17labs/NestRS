@@ -77,7 +77,7 @@ pub struct PostsHttpModule;
 `AuthzModule` is your app's own, `crates/features/src/authz/module.rs` as
 `nestrs g auth` writes it: it provides `AuthzGuard`, and imports the
 `AuthnModule` providing `AuthnGuard`. A GraphQL or MCP adapter imports its
-edge's instead ([the modules](/authz/#importing-the-module-on-each-edge)),
+edge's instead ([the modules](/authz/#the-modules)),
 and the controller brings the transport it serves on.
 
 The app root activates the database and lists the slice:

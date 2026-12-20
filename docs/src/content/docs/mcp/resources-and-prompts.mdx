@@ -97,7 +97,7 @@ capability is derived from the methods present, never written.
   `NOT_FOUND` class, and none quotes the URI. A reader cannot tell a row it was
   refused from a row that does not exist.
 - **`bind = Service` loads the row its template names**, on a template naming
-  exactly one variable: [`#[authorize(Read, bind = PostsService)]`](/security/authorization/by-id-binding/)
+  exactly one variable: [`#[authorize(Read, bind = PostsService)]`](/authz/#binding-a-route-to-a-row)
   hands the method's `Authorized<Read, E>` parameter the row, whatever the
   parameter is called. A row the caller may not have, one that does not exist and
   an id that is no v7 are that one answer, and the body never runs. A template
@@ -145,7 +145,7 @@ Such a host declares no operation for a layer to run on, so
 `#[use_guards]`, `#[use_interceptors]`, `#[use_exception_filters]` and
 `#[meta]` beside its `#[mcp]` do not compile: a guard there would gate
 nothing. Its endpoint is guarded where every MCP request is — the app's
-global guards, or [`EndpointGuards<McpView, G>`](/security/authorization/endpoint-guards/)
+global guards, or [`EndpointGuards<McpView, G>`](/authz/#authorizing-the-other-edges)
 from a module, as `AuthzMcpModule` declares them — and every row it reads
 still comes through the ambient ability, a visitor's reading nothing. Those
 guards run `check_http` at the request, and [no `check`

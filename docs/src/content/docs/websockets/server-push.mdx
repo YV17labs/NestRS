@@ -75,7 +75,7 @@ is gone or its outbox refused the frame). A serializer failure surfaces as
 A wire row is judged for the caller whose ability builds it. A push has no
 such caller: every connection `WsServer` reaches receives the same frame,
 whoever is behind it, so a row judged for the caller pushing it refuses there
-([A row answers the caller who judged it](/security/authorization/response-masking/#a-row-answers-the-caller-who-judged-it)).
+([A row answers the caller who judged it](/authz/#a-row-answers-the-caller-who-judged-it)).
 Push only what every recipient may read — a notice that something changed, an
 id the client then fetches through a gated message or route — or a row a job
 built, which holds every exposed column for no caller. The framework builds no

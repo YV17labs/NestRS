@@ -15,7 +15,7 @@ use nest_rs_guards::{Denial, GlobalGuards, Guard, GuardFor};
 use nest_rs_http::{EndpointGuards, HttpView, Json, StatusCode, controller, routes};
 use nest_rs_mcp::{McpError, mcp, tools};
 use nest_rs_testing::TestApp;
-use nest_rs_ws::{gateway, messages};
+use nest_rs_ws::{WsClient, gateway, messages};
 
 /// A member of an org: its name every reply reads, its email and nickname a grant
 /// may withhold, its password hash no reply ever holds.
@@ -505,6 +505,137 @@ async fn a_message_reply_the_caller_may_not_read_is_refused_naming_its_message()
     ] {
         assert_eq!(filed[0].field(field).as_deref(), Some(named), "{field}");
     }
+}
+
+/// The event every push below names.
+const PUSHED: &str = "row";
+
+/// A room no socket joined: a typed push refuses before it looks for one.
+const ROOM: &str = "lobby";
+
+/// Pushes member 1's row, built under its caller's ability, to other connections:
+/// typed, and as a value the body serialized by hand.
+#[gateway(path = "/ws/pushes")]
+struct PushesGateway {
+    #[inject]
+    server: Arc<nest_rs_ws::WsServer>,
+}
+
+#[messages]
+impl PushesGateway {
+    #[subscribe_message("typed")]
+    #[authorize(Read, member::Entity)]
+    async fn typed(&self, client: &WsClient) -> Vec<bool> {
+        let row = Member::from(&member::row(1, 1));
+        vec![
+            client.to(ROOM, PUSHED, &row).is_err(),
+            client.broadcast(PUSHED, &row).is_err(),
+            self.server.emit_to(ROOM, PUSHED, &row).is_err(),
+            self.server.broadcast(PUSHED, &row).is_err(),
+            self.server.emit(client.id(), PUSHED, &row).is_err(),
+        ]
+    }
+
+    #[subscribe_message("by_hand")]
+    #[authorize(Read, member::Entity)]
+    async fn by_hand(&self, client: &WsClient) -> usize {
+        let built = serde_json::to_value(Member::from(&member::row(1, 1)))
+            .expect("a row serializes for the caller it was judged for");
+        client.registry().broadcast_value(PUSHED, built)
+    }
+}
+
+#[module(
+    imports = [nest_rs_ws::WsModule],
+    providers = [RoleGuard, GlobalGuards<(RoleGuard,)>, PushesGateway],
+)]
+struct PushesWsModule;
+
+/// A push to other connections refuses a row judged for the caller pushing it, on
+/// each of the five typed pushes, each filing its line with the event it named.
+#[tokio::test]
+async fn a_callers_row_refuses_every_typed_push_naming_its_event() {
+    let ws = TestApp::builder()
+        .module::<PushesWsModule>()
+        .build_ws()
+        .await
+        .expect("the gateway boots");
+    let logs = nest_rs_testing::LogCapture::install();
+    let frame = crate::ws::message_as(&ws, "/ws/pushes", Some("admin"), "typed").await;
+    ws.shutdown().await.expect("the transport stops cleanly");
+    assert_eq!(
+        frame["event"], "typed",
+        "no push reached the socket: {frame}"
+    );
+    assert_eq!(
+        frame["data"],
+        serde_json::json!([true, true, true, true, true]),
+        "to, broadcast, emit_to, broadcast, emit: {frame}"
+    );
+    let filed = logs.find(
+        nest_rs_authz::TARGET,
+        "a wire row answered a caller it was not judged for",
+    );
+    assert_eq!(filed.len(), 5, "{filed:#?}");
+    for line in &filed {
+        for (field, named) in [
+            ("entity", "members"),
+            ("reason", "pushed_to_others"),
+            ("event", PUSHED),
+        ] {
+            assert_eq!(line.field(field).as_deref(), Some(named), "{field}");
+        }
+    }
+}
+
+/// What that refusal cannot read: a row a body serialized by hand under its
+/// caller's ability is a value like any other, and a push sends it as built, to a
+/// peer whose own grant withholds the email it holds. The body's visible line
+/// (`.claude/decisions/mask-provenance.md`, 2026-11-08).
+#[tokio::test]
+async fn a_row_serialized_by_hand_is_pushed_as_built() {
+    let ws = TestApp::builder()
+        .module::<PushesWsModule>()
+        .build_ws()
+        .await
+        .expect("the gateway boots");
+    let server = ws
+        .container()
+        .get::<nest_rs_ws::WsServer>()
+        .expect("WsModule provides the registry");
+    let logs = nest_rs_testing::LogCapture::install();
+    let mut peer = ws
+        .socket("/ws/pushes")
+        .header(crate::ws::ROLE, "peer")
+        .connect()
+        .await;
+    let mut admin = ws
+        .socket("/ws/pushes")
+        .header(crate::ws::ROLE, "admin")
+        .connect()
+        .await;
+    nest_rs_testing::wait_until(std::time::Duration::from_secs(5), || {
+        server.connection_count() == 2
+    })
+    .await;
+    admin.send("by_hand", serde_json::Value::Null).await;
+    let pushed = peer.next_envelope().await;
+    drop((peer, admin));
+    ws.shutdown().await.expect("the transport stops cleanly");
+    assert_eq!(pushed["event"], PUSHED, "{pushed}");
+    assert_eq!(
+        pushed["data"]["email"],
+        member::row(1, 1).email.as_str(),
+        "built under the admin's ability, read by a peer whose grant withholds it: {pushed}"
+    );
+    assert!(
+        logs.find(
+            nest_rs_authz::TARGET,
+            "a wire row answered a caller it was not judged for",
+        )
+        .is_empty(),
+        "no refusal reads a value"
+    );
 }
 
 /// A tool's answer the caller may not read is refused as a route's is, its line

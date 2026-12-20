@@ -194,10 +194,10 @@ where a convention asks for a finer class the span carries it:
 
 | The unit | The framework records on its span |
 |---|---|
-| a failure of the server's: an HTTP `5xx`, a panic, a job, a tick or a listener call that failed | status `Error`, the description, and `error.type` or the finer class: an HTTP `5xx` its status code, an MCP tool call answered in band `tool_error`, a JSON-RPC error its code (`-32603`), also in `rpc.response.status_code` |
+| a failure of the server's: an HTTP `5xx`, a panic, a job, a tick or a listener call that failed, cut at its `timeout` included | status `Error`, the description, and `error.type` or the finer class: an HTTP `5xx` its status code, an MCP tool call answered in band `tool_error`, a JSON-RPC error its code (`-32603`), also in `rpc.response.status_code` |
 | a failure the caller earned: an HTTP `4xx`, a JSON-RPC code the MCP conventions name the caller's (`-32700`, `-32600`, `-32601`, `-32602`, `-32002`) | that code alone, no status |
 | a WebSocket message, a GraphQL operation or root field the caller's own failure ended (a `4xx` problem, a denial, an undecodable payload, an unknown event, a refused document) | nothing |
-| a unit cut at its deadline or stopped by its client | status `Error` and its class in `error.type`, no description |
+| a request, a GraphQL operation, a WebSocket message or connection hook, or an MCP operation cut at its deadline; any unit stopped before it settled, [`cancelled`](/logging/#reading-an-outcome) on its line | status `Error` and its class in `error.type`, no description |
 | a job, a tick or a listener call a layer settled: a job an exception filter acknowledged, a tick it skipped | status `Error` and the description all the same: the unit has no caller, so it fails whatever a layer answered |
 | a WebSocket message an exception filter answered in a frame of its own | what the failure under it records: a filter's reply changes what the client reads, never who failed |
 | a failure an interceptor raised in place of the handler's | that failure's class, since it is the one the filter answered: a `409` swapped for an error of the server's records, the reverse does not; a problem the filter answers decides by its status |

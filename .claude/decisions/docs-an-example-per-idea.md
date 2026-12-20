@@ -189,6 +189,11 @@ feature names: the overview, four recipes and the threat model.
 - **A heading another section links by fragment is kept verbatim** on the page
   its redirect lands on, so a link rewritten to the new page keeps its
   fragment.
+- **Three links open another page than their redirect's** (STYLE § F): the
+  landing's Authentication card opens `/security/`, whose list opens every
+  capability its words name, and /extending/'s `Strategy` and
+  `SocialProvider` rows open the `Writing a ...` pages, where the redirects
+  land on `/authn/` and `/social/`.
 
 **Refused:**
 
@@ -196,6 +201,11 @@ feature names: the overview, four recipes and the threat model.
   a feature, and a folder of folders is the menu's third level.
 - **One `/oauth/` page for the three roles**: `oauth` is a family's word, which
   no crate carries alone, and each role is a feature of its own.
+- **The Authentication card opening `/authn/`, its redirect's target**, with
+  main's words: the page holds neither OAuth 2.0 nor social login, which the
+  words promise.
+- **The same door with the words cut to what `/authn/` holds**: the landing
+  then names OAuth 2.0 and social login nowhere, which the root README sells.
 - **The policy tests copied from `/testing/` into `/authz/#testing`**: an item
   has one home, so the authorization page tests other cases and links them.
 

@@ -266,7 +266,9 @@ Internal links and their anchors are the build's: `starlight-links-validator` fa
 does not resolve. A route that moved gets an entry in `src/redirects/<section>.json`, the table
 named for its old route's first segment; a table is a file of that folder itself so named, and
 `nestrs docs` reads the same files (`tablesIn`, `docs/src/redirects.mjs`). The Docs job fails
-when a page a released line serves is neither served nor redirected by the next line.
+when a page a released line serves is neither served nor redirected by the next line. An entry
+answers a bookmark and decides no link: a page linking a moved route is re-pointed by what the
+link's text, or the column over its cell, names.
 
 ## G. The order inside a page
 

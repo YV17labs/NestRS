@@ -187,7 +187,7 @@ Every access token names its subject: RFC 9068 §2.2 requires `sub`, the user's
 id, or the client's own when it acts on its own behalf (the `client_credentials`
 grant). So `sub` is never optional, a token without one is refused before any
 route, and `actor_id` always returns it, which is what an
-[MCP session](/mcp/configuration/#a-session-belongs-to-the-principal-that-opened-it)
+[MCP session](/mcp/#binding-a-session-to-its-principal)
 binds to. `Subject` keeps the two kinds apart: one string on the wire, read back
 by its shape, a UUID being a user.
 

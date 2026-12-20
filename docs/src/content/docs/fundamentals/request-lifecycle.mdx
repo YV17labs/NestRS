@@ -85,8 +85,8 @@ The stages are the same everywhere; what a unit has decides which of them run:
 | What the router answers itself: a `404`, a `405`, a module's fallback | 1, 3, 5 | no unit of work, no guard |
 | [GraphQL root field](/fundamentals/interceptors/#around-a-graphql-field) | 1, 4 to 7, inside its request | its guards run `check`; the request ran the unit stage |
 | `#[field_resolver]` call | its resolver's and its own guards, its own interceptors and filters | runs once per parent row, inside the root field that produced it |
-| [WebSocket message](/websockets/messages/#interceptors-filters-and-pipes) | 1 to 7 | its guards run `check`, the global pipes read its `data` |
-| [A WebSocket frame no handler reads](/websockets/messages/): an event none serves, a frame no envelope holds | 1, 3, 5 | no unit of work, no guard; the app's exception filters alone |
+| [WebSocket message](/ws/#binding-layers-around-a-message) | 1 to 7 | its guards run `check`, the global pipes read its `data` |
+| [A WebSocket frame no handler reads](/ws/#frames-no-handler-reads): an event none serves, a frame no envelope holds | 1, 3, 5 | no unit of work, no guard; the app's exception filters alone |
 | [MCP request](/mcp/#layers-around-an-operation) | 1 to 3 | one unit per JSON-RPC request the `/mcp` request carries |
 | its operation, where `#[tools]` declares one | 4 to 7, inside the request | its guards run `check` |
 | [Job](/queue/#binding-layers-around-an-attempt), [tick](/schedule/ticks/#layers-around-a-tick), [listener call](/events/dispatch/#layers-around-a-listener-call) | 1 to 3, 5 to 7 | no caller, so no guard stage; the decorator's `timeout` is its deadline |

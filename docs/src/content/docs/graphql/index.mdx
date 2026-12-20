@@ -1161,7 +1161,7 @@ proxy that adds the header, or place the socket behind an authenticated origin.
   `graphql-transport-ws` or the legacy `graphql-ws`; neither is a `400`. A
   `Sec-WebSocket-Version` other than `13` is a `426` under `UPGRADE_REQUIRED`.
 - **Caller.** The upgrade carries the `Authorization` header a query does, and is
-  refused [as a gateway's is](/websockets/socket-lifecycle/#when-the-server-refuses-a-handshake),
+  refused [as a gateway's is](/ws/#handshakes-the-server-refuses),
   a `HEAD` carrying one included.
 - **Origin.** It is checked before the guards. With no CORS policy a page of
   another origin gets `403`, and a `warn` on `nest_rs::graphql` says why by kind,
@@ -1215,7 +1215,7 @@ NESTRS_GRAPHQL__PING_TIMEOUT_SECS=10
   protocol refusal. A stream that panics closes `1011 Internal Error` and files
   `panic`.
 
-A [gateway's socket](/websockets/socket-lifecycle/#what-bounds-a-socket) holds the
+A [gateway's socket](/ws/#the-sockets-bounds) holds the
 same bounds.
 
 ## Limiting queries
@@ -1866,5 +1866,5 @@ At the request:
   `/graphql` request runs before any field.
 - [Generating CRUD](/seaorm/#generating-crud) — the service contract `#[crud]` generates from.
 - [Writing a custom loader](/seaorm/#writing-a-custom-loader) — a batch loader of your own.
-- [WebSockets](/websockets/) — the other realtime edge, for message-shaped
+- [WebSockets](/ws/) — the other realtime edge, for message-shaped
   protocols.

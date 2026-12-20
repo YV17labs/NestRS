@@ -1,0 +1,1240 @@
+---
+title: WebSockets
+description: "Real-time gateways: a #[gateway] struct on the HTTP port, one JSON envelope, a method per event, and the upgrade's guards on every message."
+sidebar:
+  label: Overview
+  order: 1
+---
+
+A gateway is a `#[gateway]` struct whose `#[messages]` block binds a method per
+event. An app importing its module serves it on the HTTP port:
+
+```rust title="crates/features/src/chat/ws/gateway.rs (from the demo, abridged)"
+use std::sync::Arc;
+
+use nest_rs::authz::Create;
+use nest_rs::core::{Ambient, Scoped, error_message};
+use nest_rs::ws::{Opaque, WsClient, WsError, gateway, messages};
+
+// …
+use crate::Claims;
+use crate::authn::AuthnGuard;
+use crate::authz::AuthzGuard;
+use crate::chat::Posting;
+use crate::chat::dtos::{ChatMessageDto, SendMessageDto};
+use crate::chat::service::ChatService;
+
+#[gateway(path = "/ws")]
+#[use_guards(AuthnGuard, AuthzGuard)]
+pub struct ChatGateway {
+    #[inject]
+    svc: Arc<ChatService>,
+}
+
+#[messages]
+impl ChatGateway {
+    // …
+    #[subscribe_message("message")]
+    #[authorize(Create, Posting)]
+    async fn on_message(
+        &self,
+        caller: Ambient<Claims>,
+        message: SendMessageDto,
+    ) -> Result<(), WsError> {
+        self.svc.record(caller.into_inner().sub, message).opaque()?;
+        Ok(())
+    }
+
+    #[subscribe_message("history")]
+    async fn history(&self) -> Vec<ChatMessageDto> {
+        self.svc.history()
+    }
+    // …
+}
+```
+
+The gateway mounts on the HTTP transport: same port, same CORS, same TLS, no
+second server. Its guards authenticate the upgrade once, and the principal and
+the ability they attach reach every message on the socket. Each frame's
+envelope is decoded into `SendMessageDto`, and `history`'s return is the reply,
+sent on the event it answers.
+
+## Install
+
+```bash
+cargo add nest-rs --features ws
+```
+
+`nestrs g ws <feature>` writes the gateway and its module. Add `authz` when a
+message carries `#[authorize]`, or `seaorm`, which implies it; the decorator
+names the feature when it is missing.
+
+## Wire it in
+
+### The gateway's module
+
+The feature's WebSocket adapter lists the gateway like any provider:
+
+```rust title="crates/features/src/chat/ws/module.rs (from the demo)"
+use nest_rs::core::module;
+
+use super::gateway::ChatGateway;
+use super::request_seq::RequestSeq;
+use super::seq_source::SeqSource;
+use crate::authn::AuthnModule;
+use crate::authz::AuthzModule;
+use crate::chat::ChatModule;
+
+#[module(
+    imports = [ChatModule, AuthnModule, AuthzModule],
+    providers = [ChatGateway, SeqSource, RequestSeq],
+)]
+pub struct ChatWsModule;
+```
+
+The gateway brings what it runs on: `HttpModule`, the transport the upgrade
+arrives on, and [`WsModule`](https://docs.rs/nest-rs-ws/latest/nest_rs_ws/struct.WsModule.html),
+the connection registry every handler reaches. Its guards are checked by the
+access graph like any HTTP binding: leave `AuthzModule` out and the boot fails.
+
+### The app
+
+The app imports each feature's adapter:
+
+```rust title="apps/live/src/module.rs (from the demo)"
+use nest_rs::core::module;
+use nest_rs::health::HealthModule;
+use nest_rs::seaorm::SeaOrmDatabaseModule;
+
+use features::chat::ChatWsModule;
+use features::notifications::NotificationsWsModule;
+use features::users::UsersWsModule;
+
+#[module(
+    imports = [
+        SeaOrmDatabaseModule,
+        HealthModule,
+        ChatWsModule,
+        NotificationsWsModule,
+        UsersWsModule,
+    ],
+)]
+pub struct LiveModule;
+```
+
+No `.transport(...)` call and no second port: each gateway self-mounts. A
+gateway owns its path, so two gateways on one path fail the boot, naming both.
+
+## Run it
+
+```bash
+nestrs run dev live
+```
+
+```text frame="terminal"
+ INFO nest_rs::app: transport attached transport="http"
+ INFO nest_rs::routes: mounted host="ChatGateway" method="on_message" path="/ws" event="message"
+ INFO nest_rs::routes: mounted host="ChatGateway" method="history" path="/ws" event="history"
+ INFO nest_rs::routes: mounted endpoint surface="ws" host="ChatGateway" path="/ws"
+ INFO nest_rs::routes: mounted host="NotificationsGateway" method="ping" path="/notify" event="ping"
+ INFO nest_rs::routes: mounted endpoint surface="ws" host="NotificationsGateway" path="/notify"
+ INFO nest_rs::routes: mounted endpoint surface="ws" host="UsersGateway" path="/users"
+ INFO nest_rs::app: app ready transports="outbox, http" addresses="0.0.0.0:3004"
+```
+
+Drive it from any WebSocket client, such as
+[`websocat`](https://github.com/vi/websocat):
+
+```console
+$ websocat -H "authorization: Bearer $TOKEN" ws://localhost:3004/ws
+{"event":"message","data":{"text":"hi"}}
+{"event":"message","data":{"author":"0192b6f0-7c1e-7a40-9d3e-5f1c2a8b4d61","text":"hi"}}
+```
+
+`$TOKEN` is a bearer the demo's `auth` app issued ([the Publish
+workspace](/publish/)). The author is the token's subject, never a name the
+payload states.
+
+## Handling messages
+
+Every frame in and out of a gateway rides one envelope:
+
+```json
+{ "event": "history", "data": [{ "author": "ada", "text": "hi" }] }
+```
+
+`event` is a string, and `data` is whatever JSON the handler reads. The envelope
+is a JSON object and only an object: an array is never read by position, so
+`["message", {…}]` is no `message`.
+
+### Binding a method to an event
+
+`#[subscribe_message("event")]` binds a method to that event name:
+
+```rust title="crates/features/src/chat/ws/gateway.rs (from the demo, abridged)"
+#[messages]
+impl ChatGateway {
+    // …
+    #[subscribe_message("presence")]
+    async fn presence(&self) -> usize {
+        self.svc.present()
+    }
+    // …
+}
+```
+
+```text frame="terminal"
+> {"event":"presence","data":null}
+< {"event":"presence","data":1}
+```
+
+The macro reads each parameter by its shape, in any position:
+
+| Parameter | What it receives |
+|---|---|
+| one owned value | the payload, decoded from `data` with `serde` |
+| `&WsClient` | the [connection's handle](https://docs.rs/nest-rs-ws/latest/nest_rs_ws/struct.WsClient.html): its rooms and its pushes |
+| `Scoped<T>` | a request-scoped provider, built for this message |
+| `Ambient<T>` | what the upgrade's guards and the message's own attached, as a route reads it |
+
+It reads tokens, not types, so a `Scoped` or an `Ambient` of another crate does
+not compile. A handler taking no payload accepts `null` or a missing `data`.
+
+### Typing the payload
+
+The payload is an `#[input]`, decoded through the edge's own reader:
+
+```rust title="crates/features/src/chat/dtos/send_message_dto.rs (from the demo, abridged)"
+use nest_rs::core::input;
+
+#[input]
+#[derive(Debug, Clone)]
+pub struct SendMessageDto {
+    pub text: String,
+}
+```
+
+A payload that does not decode is answered on its event, saying where it
+failed and never its value, and the socket stays open:
+
+```json
+{ "event": "message", "data": { "error": "invalid payload for `message` at `text`: missing", "code": "INVALID_ARGUMENT" } }
+```
+
+The payload carries what the client decides, and nothing the server already
+knows: who sent it is the `Ambient<Claims>` the upgrade authenticated. `#[input]`
+refuses a field the type does not declare, so a payload naming an `author` is an
+error frame.
+
+### Validating the payload
+
+A `#[validate]` rule on a field runs as the payload decodes:
+
+```rust title="crates/features/src/chat/dtos/send_message_dto.rs"
+use nest_rs::core::input;
+
+#[input]
+pub struct SendMessageDto {
+    #[validate(length(min = 1, message = "text must not be empty"))]
+    pub text: String,
+}
+```
+
+```json
+{
+  "event": "validated",
+  "data": {
+    "error": "invalid payload for `validated`: validation failed",
+    "code": "INVALID_ARGUMENT",
+    "errors": {
+      "text": [{ "code": "length", "message": "text must not be empty" }]
+    }
+  }
+}
+```
+
+`errors` is the field map and nothing else: the class a client branches on is
+`data.code`. Each entry is `{ code }`, with a `message` when the rule sets one,
+and never the rule's parameters, which can hold the rejected value. `errors` is
+absent, not `null`, when a failure has nothing structured to say.
+
+### Transforming the payload
+
+A pipe binds on the payload argument with `Piped<P>`:
+
+```rust title="crates/features/src/chat/ws/gateway.rs"
+use nest_rs::pipes::{Piped, Trim};
+
+#[subscribe_message("trim")]
+async fn trim_handler(&self, Piped(name): Piped<Trim>) -> String {
+    name
+}
+```
+
+A rejection is an error frame, and the handler body never runs. The app's
+[global pipes](/pipes/#running-a-pipe-on-every-route) fold over every message's
+`data` after its guards and its gate, and `#[use_pipes]` adds pipes for one
+gateway or one message, each once.
+
+### Reading the caller
+
+`Ambient<Claims>` is the principal the upgrade's guard verified:
+
+```rust title="crates/features/src/chat/ws/gateway.rs (from the demo, abridged)"
+#[subscribe_message("typing")]
+#[authorize(Create, Posting)]
+async fn typing(
+    &self,
+    caller: Ambient<Claims>,
+    message: SendMessageDto,
+    client: &WsClient,
+) -> Result<(), WsError> {
+    let typing = ChatMessageDto {
+        author: caller.into_inner().sub,
+        text: message.text,
+    };
+    if let Err(e) = client.broadcast("typing", &typing) {
+        tracing::warn!(target: crate::chat::TARGET, error = %error_message(&e), "broadcast failed");
+    }
+    Ok(())
+}
+```
+
+A `#[public]` message reading the principal a guard of its chain produces
+refuses a caller that guard did not identify, under `UNAUTHENTICATED`.
+
+### Resolving a request-scoped provider
+
+A message is a request of its own: an `#[injectable(scope = request)]` provider
+is built once per message:
+
+```rust title="crates/features/src/chat/ws/request_seq.rs (from the demo, abridged)"
+#[injectable(scope = request)]
+pub struct RequestSeq {
+    #[inject]
+    source: Arc<SeqSource>,
+    seq: OnceLock<u64>,
+}
+
+impl RequestSeq {
+    pub fn value(&self) -> u64 {
+        *self.seq.get_or_init(|| self.source.next())
+    }
+}
+```
+
+```rust title="crates/features/src/chat/ws/gateway.rs (from the demo, abridged)"
+#[subscribe_message("seq")]
+async fn seq(&self, seq: Scoped<RequestSeq>) -> u64 {
+    seq.value()
+}
+```
+
+`Scoped<T>` is part of the boot's access contract, as an `#[inject]` field is: a
+`T` no module the gateway's module imports offers fails the boot, naming it.
+
+### Binding layers around a message
+
+A layer bound on the `#[gateway]` struct runs around every message of the
+gateway; bound beside a `#[subscribe_message]`, around that one:
+
+```rust title="crates/features/src/chat/ws/gateway.rs"
+use std::sync::Arc;
+
+use nest_rs::ws::{gateway, messages};
+
+#[gateway(path = "/ws")]
+#[use_guards(AuthnGuard, AuthzGuard)]
+#[use_interceptors(Timing)]
+#[use_exception_filters(MutedFilter)]
+pub struct ChatGateway {
+    #[inject]
+    svc: Arc<ChatService>,
+}
+
+#[messages]
+impl ChatGateway {
+    #[subscribe_message("message")]
+    #[authorize(Create, Posting)]
+    async fn on_message(&self, caller: Ambient<Claims>, message: SendMessageDto) -> Result<(), Muted> {
+        self.svc.post(caller.into_inner().sub, message).await
+    }
+}
+```
+
+A message runs the [pipeline](/fundamentals/interceptors/) a route runs, each
+layer once: the unit stage, the guard stage, the exception filters, the
+handler-stage interceptors, then its pipes and the call. The guards bound on the
+struct run at the upgrade, never per message:
+
+```text frame="none"
+ConnUpgrade ── check_http ── on_connect
+                                  │
+                                  ├── Envelope ── check (global ∪ message, dedup) ── gate ── layers ── handler
+                                  └── Envelope ── check (...) ── gate ── layers ── handler
+                                  └── on_disconnect ── close
+```
+
+An exception filter reads the handler's error by its type and answers the
+frame in its place; the message still failed, so what it wrote rolls back. An
+interceptor reads the message through
+[`WsView`](https://docs.rs/nest-rs-ws/latest/nest_rs_ws/struct.WsView.html) — its
+connection, its event, its `data` — and may answer it with `WsView::respond`.
+
+## Replies and error frames
+
+The handler's return type picks the reply, read by the type itself:
+
+| Return type | Wire effect |
+|---|---|
+| `()` | No reply frame. Fire-and-forget. |
+| `T` | One frame: `{"event":"<event>","data":<T serialized>}`. |
+| `Result<(), E>` | `Ok(())` → silent. `Err(e)` → error frame (see below). |
+| `Result<T, E>` | `Ok(t)` → reply with `t`. `Err(e)` → error frame. |
+
+### Replying on the event
+
+A returned value is serialized into `data` on the event it answers:
+
+```rust title="crates/features/src/chat/ws/gateway.rs (from the demo, abridged)"
+#[subscribe_message("history")]
+async fn history(&self) -> Vec<ChatMessageDto> {
+    self.svc.history()
+}
+```
+
+```text frame="terminal"
+> {"event":"history","data":null}
+< {"event":"history","data":[{"author":"ada","text":"hi"}]}
+```
+
+A client correlates replies by event name. For several requests of one kind in
+flight, put an `id` in the payload and echo it in the reply.
+
+### Answering nothing
+
+A handler returning `()` sends no frame back to the sender:
+
+```rust title="crates/features/src/notifications/ws/gateway.rs (from the demo, abridged)"
+#[messages]
+impl NotificationsGateway {
+    #[subscribe_message("ping")]
+    async fn ping(&self, client: &WsClient) {
+        if let Err(e) = client.broadcast("pong", &"hi") {
+            tracing::warn!(target: crate::notifications::TARGET, error = %error_message(&e), "broadcast failed");
+        }
+    }
+}
+```
+
+A reply and a push are independent: the return value answers the sender on its
+event, and `client.broadcast` sends a frame on another event to every connection
+of the registry. A handler often does both.
+
+### Failing with a problem the client reads
+
+An error implementing `ToProblem` answers the problem it says:
+
+```rust title="crates/features/src/chat/ws/gateway.rs"
+use nest_rs::core::{Problem, ToProblem, code};
+
+#[derive(thiserror::Error, Debug)]
+enum SendError {
+    #[error("text must not be empty")]
+    Empty,
+    #[error("rate limited")]
+    RateLimit,
+}
+
+impl ToProblem for SendError {
+    fn to_problem(&self) -> Option<Problem> {
+        Some(match self {
+            Self::Empty => Problem::new(422, code::INVALID_ARGUMENT)
+                .with_detail("text must not be empty"),
+            Self::RateLimit => Problem::new(429, code::RATE_LIMITED),
+        })
+    }
+}
+
+#[subscribe_message("send")]
+async fn send(&self, msg: SendMessageDto) -> Result<ChatMessageDto, SendError> {
+    if msg.text.is_empty() {
+        return Err(SendError::Empty);
+    }
+    Ok(self.svc.record(msg))
+}
+```
+
+```text frame="terminal"
+> {"event":"send","data":{"text":""}}
+< {"event":"send","data":{"error":"text must not be empty","code":"INVALID_ARGUMENT"}}
+```
+
+What a frame says is decided by the error's type, never its `Display`:
+
+| Error type | What the client reads |
+|---|---|
+| [`WsError`](https://docs.rs/nest-rs-ws/latest/nest_rs_ws/struct.WsError.html) | its sentence, whole, with no class |
+| a `ToProblem` error | its sentence and its `code`, with `type` and `title` for a problem type of its own, `retryAfterSeconds` for a wait, `errors` for a field map |
+| a `Problem` in the chain, a pipe's rejection among them | that problem, in its own form |
+| anything else | `"internal error"` under `code: "INTERNAL"` |
+
+A handler's `Err` is filed once its answer is final, by the status that answer
+says: a refusal on the message's line alone, a `5xx` with its chain at `error`.
+A client branches on `data.error`'s presence, on `data.code` for the class, and
+on `data.errors` to point at a field.
+
+### Withholding a failure
+
+`.opaque()?` hands the client a constant and the gateway the real error:
+
+```rust title="crates/features/src/chat/ws/gateway.rs (from the demo, abridged)"
+#[subscribe_message("message")]
+#[authorize(Create, Posting)]
+async fn on_message(
+    &self,
+    caller: Ambient<Claims>,
+    message: SendMessageDto,
+) -> Result<(), WsError> {
+    self.svc.record(caller.into_inner().sub, message).opaque()?;
+    Ok(())
+}
+```
+
+```json
+{ "event": "send", "data": { "error": "internal error", "code": "INTERNAL" } }
+```
+
+The gateway files the chain at `error` on `nest_rs::ws`, naming the message by
+its `path` and its `event`, so the operator loses nothing. The same trait exists
+on GraphQL and MCP, spelled the same way; a rejection the client can act on
+travels as itself.
+
+### Frames no handler reads
+
+A frame that is no envelope, or that no handler can read, is answered all the
+same:
+
+```json
+{ "event": "error", "data": { "error": "invalid envelope at `event`: missing", "code": "INVALID_ARGUMENT" } }
+{ "event": "error", "data": { "error": "invalid envelope: invalid type: a sequence, expected an object with `event` and `data`", "code": "INVALID_ARGUMENT" } }
+{ "event": "error", "data": { "error": "binary frames are not supported", "code": "UNSUPPORTED_MEDIA_TYPE" } }
+{ "event": "error", "data": { "error": "message too large", "code": "CONTENT_TOO_LARGE" } }
+```
+
+| Frame | Answered on | `code` |
+|---|---|---|
+| no envelope, or an array | the `error` event | `INVALID_ARGUMENT` |
+| a binary frame | the `error` event | `UNSUPPORTED_MEDIA_TYPE` |
+| a text frame past the cap the protocol let through | the `error` event | `CONTENT_TOO_LARGE` |
+| an event no handler serves | the event it sent, `unknown event` | `NOT_FOUND` |
+
+Each files its `ws.message` line `outcome="error"` under `event="_OTHER"`, never
+the client's word. The unit stage and the app's exception filters run around
+that answer, as around a route's `404`; no guard, no handler-stage interceptor
+and no unit of work run.
+
+## Guards and posture
+
+A guard is bound where it decides, and the place picks the entry it runs:
+
+| Where it is bound | Entry run | A refusal answers |
+|---|---|---|
+| the `#[gateway]` struct | `check_http`, once, on the upgrade | an HTTP response: no socket opens, no `#[on_connect]` runs |
+| beside a `#[subscribe_message]` | `check`, on each envelope, through `WsView` | an error frame on that event; the socket stays open |
+| the app's pool | `check_http` at every upgrade, and `check` on every message | either, by where it refused |
+
+A guard listed in both the pool and a message runs once per message. A message
+refusal files one `guard denied the message` on the guard's target, naming the
+guard, the gateway's path, the event and the status, never the guard's text.
+
+### Guarding the upgrade
+
+The upgrade is an HTTP `GET`, so the guards on the struct are HTTP guards:
+
+```rust title="crates/features/src/chat/ws/gateway.rs (from the demo, abridged)"
+#[gateway(path = "/ws")]
+#[use_guards(AuthnGuard, AuthzGuard)]
+pub struct ChatGateway {
+    #[inject]
+    svc: Arc<ChatService>,
+}
+```
+
+`AuthnGuard` verifies the token the strategy reads, and a failed check answers
+the `401` or `403` a route would, before any socket opens. What the guards attach
+— the principal, the ability, the tenant — is captured with the connection and
+carried into every message, each run as a unit of work of its own.
+
+The upgrade's `Origin` is checked first (RFC 6455 §10.2), since a browser sends
+a page's cookies with any upgrade and never consults CORS. With no CORS policy,
+only a page on the server's own origin gets its socket; once
+`<PREFIX>_HTTP__CORS_ORIGINS` is set, only the origins it lists
+([CORS](/http/#allowing-a-browser-origin)). A message no guard identifying a
+caller covers says `#[public]`, or the boot fails, naming every such message.
+
+### Gating a message
+
+`#[authorize(Action, Subject)]` gates one message on the caller's ability, here
+on a capability no table holds:
+
+```rust title="crates/features/src/chat/posting.rs (from the demo)"
+use nest_rs::authz::subject;
+
+#[subject]
+pub struct Posting;
+```
+
+```rust title="crates/features/src/chat/ws/gateway.rs (from the demo, abridged)"
+#[subscribe_message("message")]
+#[authorize(Create, Posting)]
+async fn on_message(
+    &self,
+    caller: Ambient<Claims>,
+    message: SendMessageDto,
+) -> Result<(), WsError> {
+    self.svc.record(caller.into_inner().sub, message).opaque()?;
+    Ok(())
+}
+```
+
+Here a service token, which names no user, tries to post:
+
+```text frame="terminal"
+> {"event":"message","data":{"text":"hi"}}
+< {"event":"message","data":{"error":"forbidden","code":"FORBIDDEN","reason":"forbidden"}}
+```
+
+The gate runs right after the message's guards, before any interceptor, filter
+or pipe. A rule about the caller alone needs no guard: it is a
+[capability](/authz/#subjects-no-table-holds) the policy grants. A `5xx` denial
+never carries the guard's text, only the opaque frame every unexplained failure
+answers.
+
+### Reading rows under the caller's ability
+
+On an entity, the gate opens the message's reads to the caller's ability:
+
+```rust title="crates/features/src/users/ws/gateway.rs (from the demo, abridged)"
+#[gateway(path = "/users")]
+#[use_guards(AuthnGuard, AuthzGuard)]
+pub struct UsersGateway {
+    #[inject]
+    svc: Arc<UsersService>,
+}
+
+#[messages]
+impl UsersGateway {
+    #[subscribe_message("users.list")]
+    #[authorize(Read, UserEntity)]
+    async fn list(&self) -> Result<Vec<User>, ServiceError> {
+        Ok(self.svc.list().await?.iter().map(User::from).collect())
+    }
+}
+```
+
+The handler reads through `Repo`, so its rows are the caller's, and each wire
+row `User::from` builds was judged for that caller: a column a field grant
+withholds reads `null`. A row the caller may not read at all answers `FORBIDDEN`,
+and one judged for someone else the opaque `INTERNAL` frame, each with a line
+on `nest_rs::authz`.
+
+### Opening a message to visitors
+
+`#[public]` means a caller with no credential is admitted, the line a gateway
+open on purpose writes:
+
+```rust title="crates/features/src/posts/ws/gateway.rs"
+#[gateway(path = "/feed")]
+pub struct FeedGateway;
+
+#[messages]
+impl FeedGateway {
+    #[subscribe_message("latest")]
+    #[public(Read, post::Entity)]
+    #[use_guards(AuthzGuard)]
+    async fn latest(&self) -> Result<Vec<Post>, WsError> { /* ... */ }
+}
+```
+
+A bare `#[public]` reads nothing a grant guards; naming the rows takes
+`#[authorize]`'s arguments, and the guard beside it builds the rules
+[`define_visitor`](/authz/#opening-a-read-to-visitors) writes. Behind an upgrade
+guard that authenticates or authorizes, no visitor reaches the message, so the
+boot refuses `#[public]`, naming the guard.
+
+### Writing a guard for one message
+
+A guard bound beside a message writes its decision in `check` and declares
+`GuardFor<WsView>`:
+
+```rust title="crates/features/src/chat/ws/guard.rs"
+use std::sync::Arc;
+
+use nest_rs::core::{Layer, UnitContext, async_trait, injectable};
+use nest_rs::guards::{Denial, Guard, GuardFor, PrincipalClaim};
+use nest_rs::ws::WsView;
+
+use crate::Claims;
+use crate::chat::ChatService;
+
+#[injectable]
+#[derive(Layer)]
+pub struct MutedGuard {
+    #[inject]
+    svc: Arc<ChatService>,
+}
+
+#[async_trait]
+impl Guard for MutedGuard {
+    async fn check(&self, cx: &mut UnitContext<'_>) -> Result<(), Denial> {
+        let caller = cx.require::<Claims>()?;
+        if self.svc.is_muted(&caller.sub).await {
+            return Err(Denial::forbidden("you are muted in this room").with_reason("muted"));
+        }
+        Ok(())
+    }
+
+    fn expected_principal(&self) -> Option<PrincipalClaim> {
+        Some(PrincipalClaim::of::<Claims>())
+    }
+
+    fn target(&self) -> &'static str {
+        crate::chat::TARGET
+    }
+}
+
+impl GuardFor<WsView> for MutedGuard {}
+```
+
+The boot refuses a gateway whose upgrade attaches no `Claims`, which the guard
+declares it expects, and the edge files its refusal on `features::chat` with
+`reason = "muted"`. A guard on the struct declares `GuardFor<HttpView>`, never
+`GuardFor<WsView>`. A denial short-circuits the chain: later guards, the gate,
+the filters and the handler do not run.
+
+## Rooms and pushes
+
+### Running code at connect and disconnect
+
+`#[on_connect]` and `#[on_disconnect]` run once per socket, after the upgrade
+and after the close:
+
+```rust title="crates/features/src/chat/ws/gateway.rs (from the demo, abridged)"
+#[messages]
+impl ChatGateway {
+    #[on_connect]
+    async fn joined(&self, client: &WsClient) {
+        client.join("lobby");
+        self.svc.connected();
+    }
+
+    #[on_disconnect]
+    async fn left(&self) {
+        self.svc.disconnected();
+    }
+    // …
+}
+```
+
+No posture stands before a hook, so its reads run under no ability: a `Repo`
+read there fails closed, while the principal stays readable. Each hook is bounded
+by its own timeout; a connect hook cut there, or one that panicked, closes the
+socket unserved.
+
+### Joining and leaving a room
+
+A room is a label on a connection, joined and left through its `WsClient`:
+
+```rust title="crates/features/src/chat/ws/gateway.rs"
+#[subscribe_message("join")]
+async fn join_room(&self, room: String, client: &WsClient) {
+    client.join(&room);
+}
+
+#[subscribe_message("leave")]
+async fn leave_room(&self, room: String, client: &WsClient) {
+    client.leave(&room);
+}
+```
+
+A connection sits in any number of rooms, and a room exists as long as one
+connection holds it. A disconnect drops the membership, with no cleanup to write.
+
+### Pushing from a handler
+
+`WsClient` pushes to one connection, a room, or every connection:
+
+| Method | Reaches |
+|---|---|
+| `client.emit(event, &data)` | This connection only. |
+| `client.to(room, event, &data)` | Every connection in `room`. |
+| `client.broadcast(event, &data)` | Every live connection, including this one. |
+| `client.registry()` | The underlying `WsServer`. |
+
+```rust title="crates/features/src/chat/ws/gateway.rs"
+#[subscribe_message("say")]
+async fn say(&self, msg: SendMessageDto, client: &WsClient) -> Result<(), WsError> {
+    client.broadcast("said", &msg).opaque()?;
+    client.to("lobby", "said", &msg).opaque()?;
+    Ok(())
+}
+```
+
+Each push returns how many outboxes accepted the frame, or `Err` when `data`
+does not serialize; a frame an outbox refuses is shed with one `warn`, so the
+loop never waits on a slow client. `to` does not require the sender to be in the
+room, which is why authorization belongs in a guard.
+
+### Pushing from a service
+
+A service injects the registry,
+[`WsServer`](https://docs.rs/nest-rs-ws/latest/nest_rs_ws/struct.WsServer.html),
+and pushes with no client in hand:
+
+```rust title="crates/features/src/chat/service.rs (from the demo, abridged)"
+#[injectable]
+pub struct ChatService {
+    #[inject]
+    server: Arc<WsServer>,
+    history: Mutex<VecDeque<ChatMessageDto>>,
+    // …
+}
+
+impl ChatService {
+    // …
+    pub fn record(
+        &self,
+        author: Subject,
+        message: SendMessageDto,
+    ) -> Result<ChatMessageDto, serde_json::Error> {
+        let stored = ChatMessageDto {
+            author,
+            text: message.text,
+        };
+        // …
+        let reached = self.server.broadcast("message", &stored)?;
+        // …
+        Ok(stored)
+    }
+    // …
+}
+```
+
+```rust title="crates/features/src/chat/module.rs (from the demo)"
+use nest_rs::core::module;
+use nest_rs::ws::WsModule;
+
+use super::service::ChatService;
+
+#[module(imports = [WsModule], providers = [ChatService])]
+pub struct ChatModule;
+```
+
+| `WsServer` method | Reaches | `WsClient` analog |
+|---|---|---|
+| `broadcast(event, &data)` | Every live connection. | `client.broadcast(...)` |
+| `emit_to(room, event, &data)` | Connections joined to `room`. | `client.to(room, ...)` |
+| `emit(conn_id, event, &data)` | One specific connection by id. | `client.emit(...)` (this connection) |
+| `connection_count()` | Live connection total. | — |
+
+`WsModule` provides the registry and attaches no transport. The registry holds
+the sockets of this process: a scheduled task, a queue processor or a route
+injects it the same way, and reaches the sockets of the process it runs in.
+A push carries no caller's row, so push what every recipient may read, a notice
+or an id the client then fetches through a gated message
+([A row answers the caller who judged it](/authz/#a-row-answers-the-caller-who-judged-it)).
+
+### Isolating a gateway's connections
+
+A namespace marker gives a gateway a registry of its own:
+
+```rust title="crates/features/src/notifications/ws/gateway.rs (from the demo, abridged)"
+pub struct NotificationsNs;
+
+#[gateway(path = "/notify", namespace = NotificationsNs)]
+#[use_guards(AuthnGuard)]
+pub struct NotificationsGateway;
+```
+
+A service pushing to that audience injects the typed registry, and its module
+imports `WsModule`, as for the default one:
+
+```rust title="crates/features/src/notifications/service.rs"
+use std::sync::Arc;
+
+use nest_rs::core::injectable;
+use nest_rs::ws::WsServer;
+
+use crate::notifications::NotificationsNs;
+
+#[injectable]
+pub struct NotificationsService {
+    #[inject]
+    server: Arc<WsServer<NotificationsNs>>,
+}
+
+impl NotificationsService {
+    pub fn alert(&self, text: &str) -> Result<usize, serde_json::Error> {
+        self.server.broadcast("alert", &text)
+    }
+}
+```
+
+```rust title="crates/features/src/notifications/module.rs"
+use nest_rs::core::module;
+use nest_rs::ws::WsModule;
+
+use super::service::NotificationsService;
+
+#[module(imports = [WsModule], providers = [NotificationsService])]
+pub struct NotificationsModule;
+```
+
+`WsServer<Global>`, the default, and `WsServer<NotificationsNs>` are two
+singletons: a broadcast on one never reaches the other's sockets, and `ChatGateway`
+beside it stays untouched. One `WsModule` import covers both registries. Reach
+for a room, not a namespace, when two paths broadcast to the same audience.
+
+## The socket's bounds
+
+### Pinning the bounds
+
+`WsModule::for_root(WsConfig { .. })` pins the base the `<PREFIX>_WS__*`
+variables overlay, per field:
+
+```rust title="apps/live/src/module.rs"
+use std::time::Duration;
+
+use nest_rs::core::module;
+use nest_rs::ws::{WsConfig, WsModule};
+
+use features::chat::ChatWsModule;
+
+#[module(imports = [
+    WsModule::for_root(WsConfig {
+        max_connection: Some(Duration::from_secs(3600)),
+        ..WsConfig::default()
+    }),
+    ChatWsModule,
+])]
+pub struct LiveModule;
+```
+
+The connection's lifetime is a security bound: the principal and the ability are
+captured once at the upgrade, where the token's `exp` is checked, so the ceiling
+bounds how long a revoked credential keeps a live socket's privileges.
+[`WsConfig`](https://docs.rs/nest-rs-ws/latest/nest_rs_ws/struct.WsConfig.html)
+holds each field.
+
+### Timing a message out
+
+A socket answers one message at a time, so each message runs under a deadline:
+
+```json
+{"event":"report","data":{"error":"the message was not answered in time","code":"UNAVAILABLE","reason":"timeout"}}
+```
+
+Past `<PREFIX>_WS__MESSAGE_TIMEOUT_SECS` the message's work is dropped and rolled
+back, the client gets that frame, and the socket serves the next one; one `warn`
+on `nest_rs::ws` names the message with `reason="timeout"`. A timeout past
+`<PREFIX>_HTTP__SHUTDOWN_TIMEOUT_SECS`, or `0`, is said once at boot. A
+statement the database cancelled answers the same `UNAVAILABLE`, without
+`reason`.
+
+### Pinging a silent peer
+
+A peer can vanish without a close, so the server pings one that went quiet:
+
+```bash title=".env"
+NESTRS_WS__PING_INTERVAL_SECS=20
+NESTRS_WS__PING_TIMEOUT_SECS=20
+```
+
+Once a peer has sent nothing for the interval, the server sends it a Ping (RFC
+6455 §5.5.2), which every client answers as it reads, a browser included. Any
+frame counts as the answer, so a peer that talks is never pinged.
+
+A peer that sends nothing back within the timeout is dropped without a close, its
+`#[on_disconnect]` runs, and one `warn` on `nest_rs::ws` names the gateway. It is
+so released within 40 seconds by default, and the Pings keep a proxy's idle
+timeout from closing a quiet socket.
+
+## Handshakes the server refuses
+
+A gateway's handshake is a `GET`, answered `405` with `Allow: GET, HEAD` for any
+other method. A handshake the server cannot accept is answered before any socket
+opens, with a problem document never quoting what was sent:
+
+| The handshake | Status |
+|---|---|
+| Sent as a `HEAD`, which the route table answers as its `GET` without the content | `400` |
+| An `Upgrade` listing no `websocket`, a `Connection` listing no `upgrade`, or a `Sec-WebSocket-Key` that is not 16 bytes in base64 | `400` |
+| A `Sec-WebSocket-Version` other than `13` | `426`, with `Sec-WebSocket-Version: 13` |
+| Over a connection that cannot switch protocols — HTTP/1.0, or an in-process test client | `426` |
+
+`Upgrade` and `Connection` are lists, read as RFC 9110 reads them:
+`Upgrade: h2c, websocket` asks for a WebSocket.
+
+## Close codes
+
+The server closes a socket with the RFC 6455 code for its cause, so a client
+tells a deliberate close from a network fault:
+
+| Cause | Code | What the client does |
+|---|---|---|
+| The shutdown signal, after the message it is answering | `1001 Going Away` | reconnects, to a replica still serving |
+| `<PREFIX>_WS__MAX_CONNECTION_SECS` elapsed | `1001 Going Away` | re-upgrades, and is authenticated again |
+| The client stopped reading and its outbox filled | `1008 Policy Violation` | drains faster, or is shed again |
+| The client took nothing for `<PREFIX>_HTTP__SEND_TIMEOUT_SECS` (60 s) | none can reach it — it reads `1006` | reconnects |
+| The client sent nothing back within `<PREFIX>_WS__PING_TIMEOUT_SECS` of a Ping | none is sent, RFC 6455 §7.1.7 — it reads `1006`, if anything | reconnects |
+| A message past `<PREFIX>_WS__MAX_MESSAGE_BYTES` | `1009 Message Too Big` | sends smaller messages |
+| A read failed on broken framing | `1011 Internal Error` | reconnects |
+| `#[on_connect]` panicked, or outlasted `<PREFIX>_WS__CONNECT_TIMEOUT_SECS` | `1011 Internal Error` | reconnects |
+
+A message past the cap closes the socket unread, so its one line is a `warn` on
+`nest_rs::ws` naming the gateway, the cap and the code, never the frame. A handler
+that panics does not close the socket: its line files `panic`, and the client
+gets the opaque frame. A message still running when the shutdown window closes
+is dropped with its socket, and files `cancelled`.
+
+## Versioning a gateway
+
+`version` prefixes the gateway's path, as on a `#[controller]`:
+
+```rust title="crates/features/src/chat/ws/gateway.rs"
+#[gateway(path = "/ws", version = "1")]
+#[use_guards(AuthnGuard, AuthzGuard)]
+pub struct ChatGateway {
+    #[inject]
+    svc: Arc<ChatService>,
+}
+```
+
+`ChatGateway` now serves `/v1/ws`. Versions `"1"` and `"2"` on one path are two
+mounts, each with its own messages. Only the path selects a gateway, under every
+strategy [versioning](/http/#versioning) offers, since a browser cannot set a
+header on a `WebSocket` handshake.
+
+## Logs and traces
+
+Each message is a unit of its own, filed on the targets an operator filters:
+
+| Target | What | Level |
+|---|---|---|
+| `nest_rs::routes` | a `mounted` line per message and per gateway, at boot | `info` |
+| `nest_rs::operation` | `ws.connect`, `ws.message` and `ws.disconnect`, one line per unit | `info` |
+| `nest_rs::ws` | what the gateway refuses of a client, where it failed included | `debug` |
+| `nest_rs::ws` | a shed frame, a timeout, a silent peer, a close past the cap, `websocket message unavailable` behind a `503` | `warn` |
+| `nest_rs::ws` | `websocket message failed`, an opaque failure's chain | `error` |
+| the guard's target, `nest_rs::layers` when it declares none | `guard denied the message` | `warn` |
+| `nest_rs::authz` | a gate's denial, a row refused to its caller | `warn` |
+
+### Following one socket
+
+The console reads a whole conversation, the `101` that opened the socket
+first:
+
+```text frame="terminal"
+INFO nest_rs::operation: http.request verb=GET path="/ws" status=101 bytes=0 duration_ms=1.265 trace_id=01a015e0074575729557467b3d9e2317 span_id=0aa87fe2893b32d0
+INFO nest_rs::operation: ws.connect path="/ws" conn_id=0 outcome="ok" duration_ms=0.093 trace_id=01a015e0074575729557467b3d9e2317 span_id=0aa87fe2893b32d0
+INFO nest_rs::operation: ws.message path="/ws" event="message" conn_id=0 outcome="ok" duration_ms=0.045 trace_id=01a015e0074575729557467b3d9e2317 span_id=3398a131c2baa84a
+INFO nest_rs::operation: ws.message path="/ws" event="_OTHER" conn_id=0 outcome="error" duration_ms=0.011 trace_id=01a015e0074575729557467b3d9e2317 span_id=2a3f10371aa5cbc8
+```
+
+The `trace_id` is the upgrade's throughout, and each message opens a span of its
+own: a connection inherits the upgrade's trace and actor, never its resources
+([Correlation](/fundamentals/correlation/)). The last message named an event no
+handler serves, filed as `_OTHER`. A handler's own events carry the message's
+ids without naming them ([Logs](/opentelemetry/logs/)).
+
+## Testing
+
+A suite reaches the harness through the umbrella's `testing` feature:
+
+```bash
+cargo add --dev nest-rs --features testing
+```
+
+### Driving a gateway over a real socket
+
+A suite serves the app on a real port and opens a socket with a bearer:
+
+```rust title="apps/live/tests/e2e/harness.rs (from the demo, abridged)"
+pub(crate) fn builder() -> TestAppBuilder {
+    TestApp::builder()
+        .module::<LiveModule>()
+        .ephemeral_database::<migrations::Migrator>()
+        .ephemeral_signing_key()
+}
+// …
+pub(crate) async fn serve() -> WsApp {
+    builder()
+        .build_ws()
+        .await
+        .expect("LiveModule serves on a real port against a throwaway database")
+}
+// …
+pub(crate) async fn open_as(app: &WsApp, path: &str, authorization: &str) -> WsSocket {
+    app.socket(path)
+        .header("authorization", authorization)
+        .connect()
+        .await
+}
+```
+
+```rust title="apps/live/tests/e2e/chat.rs (from the demo, abridged)"
+#[tokio::test]
+async fn gateway_echoes_messages_over_a_real_socket() {
+    let app = serve().await;
+    let ada = Uuid::now_v7();
+    let mut socket = open_as(&app, "/ws", &user_bearer(&app, ada)).await;
+
+    socket.send("message", json!({ "text": "hello" })).await;
+    let echoed = socket.next_envelope().await;
+    assert_eq!(echoed["event"], "message");
+    assert_eq!(echoed["data"]["author"], ada.to_string());
+    assert_eq!(echoed["data"]["text"], "hello");
+
+    socket.send("history", Value::Null).await;
+    let history = socket.next_envelope().await;
+    assert_eq!(history["event"], "history");
+    assert_eq!(history["data"].as_array().expect("array").len(), 1);
+    assert_eq!(history["data"][0]["text"], "hello");
+
+    socket.send("nope", Value::Null).await;
+    let unknown = socket.next_envelope().await;
+    assert!(
+        unknown["data"]["error"]
+            .as_str()
+            .expect("error string")
+            .contains("unknown event")
+    );
+
+    socket.close(CloseCode::Normal, "done").await;
+    app.shutdown().await.expect("transport shuts down");
+}
+```
+
+The upgrade, the lifetime ceiling and each message's request scope live in the
+connection the `101` switches, so `build_ws` binds a free local port and
+`WsSocket` speaks the envelope over it
+([Serving the app on a real port](/testing/#serving-the-app-on-a-real-port)).
+
+### Asserting a broadcast and a silence
+
+`expect_silence` proves a frame did not reach a socket:
+
+```rust title="apps/live/tests/e2e/chat.rs (from the demo, abridged)"
+#[tokio::test]
+async fn namespaced_gateways_isolate_their_broadcasts() {
+    let app = serve().await;
+    let mut chat = open(&app, "/ws").await;
+    let mut notify = open(&app, "/notify").await;
+
+    chat.send("message", json!({ "text": "hi" })).await;
+    assert_eq!(chat.next_envelope().await["event"], "message");
+    notify.expect_silence(QUIET).await;
+
+    notify.send("ping", Value::Null).await;
+    assert_eq!(notify.next_envelope().await["event"], "pong");
+    chat.expect_silence(QUIET).await;
+
+    chat.close(CloseCode::Normal, "done").await;
+    notify.close(CloseCode::Normal, "done").await;
+    app.shutdown().await.expect("transport shuts down");
+}
+```
+
+### Asserting a close
+
+`expect_close` reads the code and the reason the server closed with:
+
+```rust title="apps/live/tests/e2e/chat.rs (from the demo, abridged)"
+#[tokio::test]
+async fn the_socket_lifetime_ceiling_closes_the_socket() {
+    let app = builder()
+        .provide(nest_rs::ws::WsConfig {
+            max_connection: Some(std::time::Duration::from_secs(1)),
+            ..Default::default()
+        })
+        .build_ws()
+        .await
+        .expect("LiveModule serves on a real port");
+    let mut socket = open(&app, "/ws").await;
+
+    let (code, reason) = socket.expect_close().await;
+    assert_eq!(
+        code,
+        CloseCode::Away,
+        "the ceiling asks the client to re-upgrade, so it says so",
+    );
+    assert!(reason.contains("re-upgrade"), "{reason}");
+
+    app.shutdown().await.expect("transport shuts down");
+}
+```
+
+A seeded `WsConfig` pins the bound for that app alone. The socket's other calls
+are on [Testing](/testing/#serving-the-app-on-a-real-port).
+
+## Configuration
+
+A bare import reads these, and `WsModule::for_root(WsConfig { .. })` pins a base
+they overlay. This page is the namespace's home on the
+[environment reference](/configuration/env-reference/):
+
+| Variable | Default | What it sets |
+|---|---|---|
+| `<PREFIX>_WS__MAX_CONNECTION_SECS` | `14400` (4 h) | a socket's lifetime; whole seconds from `1` to `86400`, `0` ⇒ unlimited |
+| `<PREFIX>_WS__MAX_MESSAGE_BYTES` | `65536` (64 KiB) | one inbound message, refused before it is buffered; from `1` to `1073741824` |
+| `<PREFIX>_WS__MESSAGE_TIMEOUT_SECS` | `20` | one message, its guards, pipes and handler; whole seconds from `1` to `3600`, `0` ⇒ none |
+| `<PREFIX>_WS__CONNECT_TIMEOUT_SECS` | `20` | the `#[on_connect]` hook; from `1` to `3600`, `0` ⇒ none |
+| `<PREFIX>_WS__DISCONNECT_TIMEOUT_SECS` | `20` | the `#[on_disconnect]` hook; from `1` to `3600`, `0` ⇒ none |
+| `<PREFIX>_WS__PING_INTERVAL_SECS` | `20` | the silence before the server sends a Ping; whole seconds from `1` to `3600`, `0` ⇒ none |
+| `<PREFIX>_WS__PING_TIMEOUT_SECS` | `20` | the wait for any frame after a Ping; whole seconds from `1` to `3600`, never off |
+
+## Limits
+
+- **A push reaches the sockets of the process that pushes.** `WsServer` is the
+  registry of the process holding it: a binary importing `WsModule` with no
+  gateway pushes to no one, and a replica's broadcast stops at its own sockets.
+- **A socket answers one message at a time.** A slow handler holds its socket
+  until the message timeout.
+- **The outbox holds 256 frames.** A push past it is shed with a `warn`, and a
+  reply finding it full closes the socket `1008`.
+- **A socket opens over HTTP/1.1.** The server advertises no RFC 8441 extended
+  CONNECT, and negotiates no `permessage-deflate` (RFC 7692).
+- **One gateway per path and version.**
+- **A connection hook runs no layer.** It takes no guard, interceptor, filter,
+  pipe, `#[meta]` or posture.
+- **A push carries no caller's row.** The framework builds no row per recipient.
+- **Header versioning never selects a gateway.** A versioned gateway stays at
+  `/v1/ws` under every strategy.
+
+## What fails if you get it wrong
+
+- A non-WebSocket guard beside a message does not compile:
+  `` error[E0277]: `nest_rs::authn::AuthnGuard<JwtStrategy<Claims>>` does not declare that it checks `WsView` units ``.
+  It almost certainly belongs on the `#[gateway]` struct.
+- A message no guard identifying a caller covers, and no `#[public]`, fails the
+  boot, naming every such message and each remedy; a rate limit covers nothing.
+- `#[public]` behind an upgrade guard that authenticates or authorizes fails the
+  boot, naming the guard.
+- An `#[authorize]` message whose upgrade attaches no ability fails the boot:
+  bind `AuthzGuard` at the upgrade or in `GlobalGuards`, or declare the message
+  `#[public(Action, Subject)]`.
+- `WsServer<N>` injected by a module that does not import `WsModule` fails the
+  boot, naming the key and the module that provides it.
+- Two gateways on one path and version fail the boot, naming both.
+- A guard, an interceptor, a filter, a pipe, a `#[meta]` or a posture beside
+  `#[on_connect]` or `#[on_disconnect]` is a named compile error.
+- A `<PREFIX>_WS__*` value outside its range fails the boot, naming the variable.
+- A `Scoped<T>` no imported module offers fails the boot, naming it.
+
+## Going further
+
+- [HTTP](/http/) — the transport a gateway self-mounts on.
+- [GraphQL subscriptions](/graphql/#streaming-with-subscriptions) — the
+  schema-shaped realtime surface.
+- [Security](/security/) — authentication and authorization across every edge.

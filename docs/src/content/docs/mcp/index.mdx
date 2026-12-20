@@ -1,56 +1,15 @@
 ---
 title: MCP
-description: Expose services to language models via the Model Context Protocol — declared like a controller.
+description: "Tools, prompts and resources for language models: a #[mcp] struct on the HTTP port, closed by default, every operation under the caller's ability."
 sidebar:
   label: Overview
   order: 1
 ---
 
-MCP (Model Context Protocol) is the spec language models use to call tools.
-In the [**Publish**](/publish/) workspace, the assistant lives in
-[`assistant`](/publish/) on port **3003**.
+import { Aside } from '@astrojs/starlight/components';
 
-A NestRS MCP server is a struct with a `#[mcp]` decorator: DI handles its
-dependencies, `#[tool]` defines each tool, and the server self-mounts on the
-HTTP transport at the path you choose. Same DI, same access graph, same
-ambient ability — your tools live next to your controllers, not in a sidecar.
-
-That ambient ability covers **every** MCP capability, not tools alone. A
-prompt fetch, a resource read, a completion, a `tasks/*` call: each runs inside
-the caller's request scope, with the operation's transaction around it, and a
-handler writes no check on any of them. A declared operation's reads run under
-the caller's ability where its posture names what it reads, and read nothing a
-grant guards where it names nothing ([Authorization](/mcp/authorization/)); a
-host writing rmcp's handler by hand [reads under it too](/mcp/resources-and-prompts/#what-stays-hand-written).
-
-`nest-rs-mcp` builds on [rmcp](https://docs.rs/rmcp) 3.x — the framework wraps
-it so a server is an `#[injectable]` struct that self-mounts on the HTTP
-transport, with [schemars](https://docs.rs/schemars) deriving the tool input
-schemas the client reads.
-
-## Install
-
-```bash
-cargo add nest-rs --features mcp
-```
-
-The `mcp` feature pulls the HTTP transport the endpoint mounts on and the guard
-surface that gates it: the transport runs the global pool and the endpoint's
-guards at every `/mcp` request, so `/mcp` is gated by them instead of staying
-deny-all.
-None of that is a line you write. Add `authz` when a tool carries
-`#[authorize]`, or `seaorm`, which implies it; the decorator names the feature
-when it is missing.
-
-`rmcp` is not a dependency either, and it is not an import: `#[tools]` emits
-the SDK's own macros inside generated code that carries its own scope. That keeps
-the SDK at the exact major `nest-rs` was built against — two majors in one graph
-put two `ServerHandler` traits in scope and every generated method mismatches.
-A host that needs the raw SDK reaches it through `nest_rs::mcp::rmcp`.
-
-## The smallest possible tool
-
-The fastest way to see the shape: one tool, one string in, one string out.
+An MCP server is a `#[mcp]` struct whose `#[tools]` block declares what a model
+may call. An app importing its module serves it at `/mcp` on the HTTP port:
 
 ```rust title="crates/features/src/hello/mcp/tool.rs"
 use nest_rs::mcp::{McpError, Parameters, mcp, tools};
@@ -75,30 +34,31 @@ impl HelloTool {
 }
 ```
 
-`#[public]` is the operation's access posture: a greeting gates nothing and reads
-nothing a grant guards, so a caller with no credential is admitted. On an endpoint the app's guards
-authenticate an operation needs no posture of its own, as a route needs none under
-a guard, and [Authorization](/mcp/authorization/) covers the form that gates one.
+[schemars](https://docs.rs/schemars) derives the input schema the client reads
+from `HelloParams`, and the endpoint's capabilities are derived from the roles
+its methods take. Every operation — a tool call, a prompt fetch, a resource
+read — runs in the caller's request scope, as a unit of work of its own, under
+the ability the request's guards attached. The file names no rmcp item, no
+`ServerHandler`, no router: the [rmcp](https://docs.rs/rmcp) SDK stays in the
+generated code.
 
-That's a complete MCP server — but a bare `#[mcp]` endpoint is **closed by
-default**. Its request runs the global guard pool
-(the `GlobalGuards<(...)>` the module the app boots declares) and the
-[endpoint guards](/authz/#authorizing-the-other-edges) the app's modules
-declare for it, either alone when the other is missing, and with neither it is
-**deny-all** — every request answers `401`, so a schema-added tool can never
-leak unauthenticated. The boot says so once, on `nest_rs::layers`:
+## Install
 
-```text frame="terminal"
-WARN nest_rs::layers: no guard at the request surface="mcp" path="/mcp" then="denies every unit" hint="list `GlobalGuards<(...)>` in the providers of the module the app boots, bind `#[use_guards(...)]` on a controller or a gateway, `EndpointGuards<View, (...)>` on an endpoint carrying units, or open it on purpose: `#[public]` on a route, a message or a GraphQL operation, `McpModule::for_root(McpAccess::Public)` on an MCP endpoint. A guard that identifies no one, a rate limit or one of your own declaring no `phase()`, covers nothing: declare its `GuardPhase::Authentication` or `Authorization`, or write `#[public]`"
+```bash
+cargo add nest-rs --features mcp
 ```
 
-A `#[public]` operation there could open nothing, so the boot refuses it and names
-the opening below, which `HelloTool` takes.
+`mcp` brings the HTTP transport the endpoint mounts on and the guards that gate
+it. Add `authz` when an operation carries `#[authorize]`, or `seaorm`, which
+implies it; the decorator names the feature when it is missing. rmcp is no
+dependency of yours, which keeps it at the major `nest-rs` was built against; a
+host needing the raw SDK reaches it through `nest_rs::mcp::rmcp`.
 
-The feature's MCP adapter lists its tool like any provider. `#[mcp]` brings
-`McpModule` bare, which reads the endpoint's settings from `<PREFIX>_MCP__*`
-([MCP configuration](/mcp/configuration/)) and brings `HttpModule`, the server
-the endpoint mounts on:
+## Wire it in
+
+### The feature's adapter
+
+The feature's MCP adapter lists its tool like any provider:
 
 ```rust title="crates/features/src/hello/mcp/module.rs"
 use nest_rs::core::module;
@@ -109,7 +69,14 @@ use super::tool::HelloTool;
 pub struct HelloMcpModule;
 ```
 
-A *deliberately* public endpoint has to say so, where the app is composed:
+`#[mcp]` brings [`McpModule`](https://docs.rs/nest-rs-mcp/latest/nest_rs_mcp/struct.McpModule.html)
+bare, which reads the endpoint's settings from `<PREFIX>_MCP__*`
+([Configuration](#configuration)), and `HttpModule`, the server the endpoint
+mounts on.
+
+### Opening an endpoint on purpose
+
+A public endpoint says so where the app is composed:
 
 ```rust title="apps/assistant/src/module.rs"
 use nest_rs::core::module;
@@ -124,51 +91,13 @@ use features::hello::HelloMcpModule;
 pub struct AssistantModule;
 ```
 
-A public `/mcp` runs no guard at its request, the global pool's included, so the
-opening belongs where the app is composed, never in a feature crate another app
-might import — and a module declaring guards for the endpoint beside it fails
-the boot rather than seeing them dropped. Every operation it serves states its
-posture, `#[public]`, `#[public(Action, Subject)]` or `#[authorize(Action, Subject)]`:
-no guard covers it there, and one stating none fails the boot too. The opening is made at one import: a
-second `McpModule::for_root` opening the endpoint fails the boot naming both,
-even when the two agree. `#[mcp]` mounts the tool on the existing HTTP transport —
-same port, same CORS, no second server. An MCP client pointed at
-`http://localhost:3003/mcp` sees one tool called `hello` and can invoke it. (To
-authenticate instead of opening it, see [Authorization](/mcp/authorization/).)
-
-Two decorators, one per item shape:
-
-- **`#[mcp]` on the struct** registers it as a discoverable provider that mounts
-  a streamable-HTTP endpoint on the HTTP transport, at `/mcp`. An optional
-  `path` serves a different URL instead — write it whole, the way a client
-  config carries it.
-- **`#[tools]` on the impl** declares the operations. Every `#[tool]`,
-  `#[prompt]`, `#[resource]` and `#[resources]` method is mounted, and the
-  endpoint's advertised capabilities are derived from the roles present — you cannot serve a tool you forgot to
-  declare. An operation declares the same request layers a route does:
-  `#[use_guards(...)]`, `#[authorize(...)]` / `#[public]`,
-  `#[use_exception_filters(...)]`, `#[use_interceptors(...)]`, a pipe on its
-  arguments, a `Scoped<T>` parameter and an `Ambient<T>` one — see
-  [Layers around an operation](#layers-around-an-operation). An operation
-  answers a `Result`, known by its type: it fails with whatever error it
-  holds — an `McpError`, a domain error — answered by that type, an alias
-  such as `type Publishing<T> = Result<T, PublishError>` serves as well as the
-  spelled one, and a `String` is refused at the return type. One reading goes
-  by the spelling: rmcp derives a tool's output schema only from a return
-  spelled `Result<Json<T>, …>`.
-- **The description is `#[tool(description = "…")]`** — the sentence the model
-  reads to pick this tool, so it is a value the decorator compiles in rather
-  than commentary. Write a doc comment instead and it is used as a fallback, so
-  the prose is never written twice; write **neither and it does not compile**.
-  A blank one is none: `description = "  "`, and a doc line or a stated value
-  the compiler evaluates — `include_str!` of an empty file, a `concat!` of
-  spaces, a constant — fails the build with the same sentence.
-
-The struct can take `#[inject]` fields like any other provider — `HelloTool` has
-none, real servers usually do.
-
-Note what the file does *not* name: no `rmcp`, no `ServerHandler`, no router, no
-`get_info`. Those are rmcp's, and the expansion keeps them in generated code.
+[`McpAccess::Public`](https://docs.rs/nest-rs-mcp/latest/nest_rs_mcp/enum.McpAccess.html)
+runs no guard at the request, the global pool's included, so the opening
+belongs in the app, never in a feature crate another app might import. Every
+operation it serves states its posture — `#[public]`,
+`#[public(Action, Subject)]` or `#[authorize(Action, Subject)]` — or the boot
+fails. A second `McpModule::for_root` opening the endpoint fails the boot, naming
+both, even when the two agree.
 
 ## Run it
 
@@ -177,42 +106,496 @@ nestrs run dev assistant
 ```
 
 ```text frame="terminal"
-INFO nest_rs::routes: mounted endpoint surface="mcp" host="McpModule" path="/mcp"
-INFO nest_rs::app: app ready transports="http" addresses="0.0.0.0:3003"
+ INFO nest_rs::routes: mounted host="AudioTool" method="transcode_status" path="/mcp" tool="transcode_status"
+ INFO nest_rs::routes: mounted host="UsersTool" method="list_people" path="/mcp" tool="list_people"
+ INFO nest_rs::routes: mounted endpoint surface="mcp" host="McpModule" path="/mcp"
+ INFO nest_rs::routes: mounted host="PostsTool" method="list_posts" path="/mcp/posts" tool="list_posts"
+ INFO nest_rs::routes: mounted host="PostsTool" method="draft_follow_up" path="/mcp/posts" prompt="draft_follow_up"
+ INFO nest_rs::routes: mounted host="PostsTool" method="post" path="/mcp/posts" resource="post://{id}"
+ INFO nest_rs::routes: mounted endpoint surface="mcp" host="McpModule" path="/mcp/posts"
+ INFO nest_rs::app: app ready transports="http, outbox" addresses="0.0.0.0:3003"
 ```
 
-Point an MCP-aware client at `http://localhost:3003/mcp`. With Claude Code, add
-it over the streamable-HTTP transport:
+Point an MCP client at the endpoint. With Claude Code, over the streamable-HTTP
+transport:
 
 ```bash
-claude mcp add --transport http hello http://localhost:3003/mcp
+claude mcp add --transport http assistant http://localhost:3003/mcp
 ```
 
-Or explore the tool surface with the MCP Inspector — no client config needed:
+Or explore the tool surface with the MCP Inspector, with no client config:
 
 ```bash
 npx @modelcontextprotocol/inspector
 ```
 
-Now use it. Ask the model — in Claude Code, "say hello to Ada" — and it calls
-the `hello` tool with `{ "name": "Ada" }`; the tool answers `Hello, Ada!`. That
-round trip — client → `/mcp` → your `#[tool]` method → response — is the whole
-surface. You have a running assistant, discovered and wired like any other
-provider.
+A model then calls a tool the endpoint lists: client, `/mcp`, your `#[tool]`
+method, response. The demo's endpoint is guarded, so the client presents a
+bearer the `auth` app issued ([the Publish workspace](/publish/)). That round
+trip is the whole surface.
 
-Several tools on one server, and arguments refused before a body runs, are on
-[MCP tools](/mcp/tools/).
+## Authenticating callers
+
+### Guarding the endpoint
+
+A bare `#[mcp]` endpoint is closed: with no guard at its request, every request
+answers `401`, and the boot says so once:
+
+```text frame="terminal"
+WARN nest_rs::layers: no guard at the request surface="mcp" path="/mcp" then="denies every unit" hint="list `GlobalGuards<(...)>` in the providers of the module the app boots, bind `#[use_guards(...)]` on a controller or a gateway, `EndpointGuards<View, (...)>` on an endpoint carrying units, or open it on purpose: `#[public]` on a route, a message or a GraphQL operation, `McpModule::for_root(McpAccess::Public)` on an MCP endpoint. A guard that identifies no one, a rate limit or one of your own declaring no `phase()`, covers nothing: declare its `GuardPhase::Authentication` or `Authorization`, or write `#[public]`"
+```
+
+A module declares the guards the endpoint's request runs:
+
+```rust title="crates/features/src/authz/mcp/module.rs (from the demo)"
+use nest_rs::core::module;
+use nest_rs::http::EndpointGuards;
+use nest_rs::mcp::McpView;
+
+use crate::authn::AuthnGuard;
+use crate::authz::{AuthzGuard, AuthzModule};
+
+#[module(
+    imports = [AuthzModule],
+    providers = [EndpointGuards<McpView, (AuthnGuard, AuthzGuard)>],
+)]
+pub struct AuthzMcpModule;
+```
+
+```rust title="crates/features/src/users/mcp/module.rs (from the demo)"
+use nest_rs::core::module;
+
+use super::tool::UsersTool;
+use crate::authz::mcp::AuthzMcpModule;
+use crate::users::UsersModule;
+
+#[module(
+    imports = [UsersModule, AuthzMcpModule],
+    providers = [UsersTool],
+)]
+pub struct UsersMcpModule;
+```
+
+`AuthnGuard` and `AuthzGuard` then run on every MCP request, the same guards
+HTTP and GraphQL run, and join the app's `GlobalGuards` rather than replace them;
+a guard in both runs once. Every operation runs under the `Ability` they
+attached, so a tool reading through `Repo` gets the rows the caller may see.
+[Authorizing the other edges](/authz/#authorizing-the-other-edges) holds
+`EndpointGuards` beside its siblings.
+
+### Gating an operation
+
+An operation the endpoint's guards cover needs no posture; `#[authorize]`
+declares who may call it beyond them:
+
+```rust title="crates/features/src/posts/mcp/tool.rs (from the demo, abridged)"
+#[tools]
+impl PostsTool {
+    #[tool(
+        description = "List the post titles the caller is allowed to read, most \
+                       recent first. Scoped to the caller's organization."
+    )]
+    #[authorize(Read, PostEntity)]
+    async fn list_posts(&self) -> Result<String, ServiceError> {
+        let rows = self.svc.list().await?;
+
+        let titles: Vec<&str> = rows.iter().map(|row| row.title.as_str()).collect();
+        Ok(if titles.is_empty() {
+            "no readable posts".to_owned()
+        } else {
+            titles.join("\n")
+        })
+    }
+    // …
+}
+```
+
+`#[authorize(Action, Entity)]` emits the class gate before the body and opens its
+reads to the caller's ability, so `list` answers the caller's rows. The tool
+writes neither.
+
+### Gating on a capability
+
+For an answer that is a capability rather than a row, the posture names a
+`#[subject]` no table holds:
+
+```rust title="crates/features/src/audio/mcp/tool.rs (from the demo, abridged)"
+#[tools]
+impl AudioTool {
+    #[tool(
+        description = "Report whether an uploaded audio file has been transcoded. Takes the \
+                       source object key returned at upload time; answers `pending` while the \
+                       worker has not produced the derived object, or `ready` with a short-lived \
+                       download URL once it has."
+    )]
+    #[authorize(Manage, Transcoding)]
+    async fn transcode_status(
+        &self,
+        Parameters(params): Parameters<TranscodeDto>,
+    ) -> Result<String, McpError> {
+        Ok(match self.svc.presign_result(params.file).await.opaque()? {
+            Some(ticket) => format!("ready — download (15 min): {}", ticket.url),
+            None => "pending — no transcoded object yet".to_owned(),
+        })
+    }
+}
+```
+
+The policy grants it behind a scope, so the gate refuses a caller with no grant,
+and one whose token lacks `audio:transcode` with the challenge naming that scope
+([A scope on a capability no table holds](/authz/#a-scope-on-a-capability-no-table-holds)).
+The same posture gates the HTTP routes minting the upload URLs: one rule, one
+gate, on every edge.
+
+### Opening an operation to visitors
+
+On an endpoint the app opened, `#[public(Action, Subject)]` names what a visitor
+reads:
+
+```rust title="crates/features/src/posts/mcp/tool.rs"
+#[tool(description = "The published posts.")]
+#[public(Read, post::Entity)]
+async fn feed(&self) -> Result<Json<Vec<Post>>, ServiceError> {
+    Ok(Json(self.svc.feed().await?))
+}
+```
+
+`#[public]` means a caller with no credential is admitted. Behind a guard that
+authenticates or authorizes at the request, or on an endpoint denying every
+request, it could open nothing, so the boot refuses it, naming the guard. A bare
+`#[public]` reads nothing a grant guards; naming the rows reads the rules
+[`define_visitor`](/authz/#opening-a-read-to-visitors) writes.
+
+### Telling a client how to authenticate
+
+`OAuthResourceModule` publishes how to obtain a token, as the MCP authorization
+specification requires:
+
+```rust title="apps/assistant/src/module.rs (from the demo, abridged)"
+#[module(
+    imports = [
+        // …
+        OAuthResourceModule::for_root(constants::ALL),
+        SeaOrmDatabaseModule,
+        RedisQueueModule,
+        AudioMcpModule,
+        UsersMcpModule,
+        PostsMcpModule,
+    ],
+)]
+pub struct AssistantModule;
+```
+
+```bash title=".env"
+NESTRS_OAUTH__RESOURCE__RESOURCE=https://mcp.example.com
+NESTRS_OAUTH__RESOURCE__AUTHORIZATION_SERVERS=https://auth.example.com
+```
+
+`for_root(constants::ALL)` declares the scopes the app's rules gate on, which the
+document advertises as `scopes_supported`. Every `401` from `/mcp` then carries
+the RFC 9728 pointer, and `/.well-known/oauth-protected-resource` serves the
+document behind it:
+
+```http
+www-authenticate: Bearer resource_metadata="https://mcp.example.com/.well-known/oauth-protected-resource"
+```
+
+rmcp follows the rest of the flow, so a client asks your authorization server
+for a token for `https://mcp.example.com` without being configured with it. A
+token's `aud` must be that resource and its `iss` one of the servers
+([OAuth 2.0 resource server](/oauth-resource/)). The resource's host is admitted
+beside `<PREFIX>_MCP__ALLOWED_HOSTS`.
+
+## Declaring tools
+
+### Sharing dependencies across tools
+
+Each `#[tool]` method is its own callable, sharing what the struct injects:
+
+```rust title="crates/features/src/posts/mcp/tool.rs"
+#[mcp(path = "/mcp/posts")]
+#[derive(Clone)]
+pub struct PostsTool {
+    #[inject]
+    svc: Arc<PostsService>,
+}
+
+#[tools]
+impl PostsTool {
+    #[tool(description = "List the titles of the latest published posts.")]
+    #[public(Read, post::Entity)]
+    async fn latest_titles(
+        &self,
+        Parameters(p): Parameters<LatestParams>,
+    ) -> Result<String, ServiceError> {
+        let titles = self.svc.latest_titles(p.limit).await?;
+        Ok(titles.join("\n"))
+    }
+
+    #[tool(description = "Return a published post's summary, found by its slug.")]
+    #[public(Read, post::Entity)]
+    async fn post_summary(
+        &self,
+        Parameters(p): Parameters<SlugParams>,
+    ) -> Result<String, ServiceError> {
+        let post = self.svc.by_slug(&p.slug).await?;
+        Ok(post.summary())
+    }
+}
+```
+
+The client sees two tools, `latest_titles` and `post_summary`, both on the
+injected `PostsService`. Each answers a `String` it wrote rather than a row, so
+what it copies out of a row is its own line.
+
+### Describing a tool
+
+The description is the sentence the model reads to pick the tool, compiled in
+by the decorator:
+
+```rust title="crates/features/src/audio/mcp/tool.rs (from the demo, abridged)"
+#[tool(
+    description = "Report whether an uploaded audio file has been transcoded. Takes the \
+                   source object key returned at upload time; answers `pending` while the \
+                   worker has not produced the derived object, or `ready` with a short-lived \
+                   download URL once it has."
+)]
+```
+
+A doc comment serves when no `description` is written, so the prose is never
+written twice:
+
+```rust title="crates/features/src/hello/mcp/tool.rs"
+#[tools]
+impl HelloTool {
+    /// Say hello to someone by name.
+    #[tool]
+    #[public]
+    async fn hello(&self, Parameters(params): Parameters<HelloParams>) -> Result<String, McpError> {
+        Ok(format!("Hello, {}!", params.name))
+    }
+}
+```
+
+Write neither and it does not compile. A blank one is none, and a stated value
+the compiler evaluates to spaces fails the build with the same sentence.
+
+### Validating arguments
+
+`#[input]` carries the `validator` derive, so a rule is one attribute:
+
+```rust title="crates/features/src/posts/dtos/search_posts_dto.rs"
+use nest_rs::core::input;
+
+#[derive(Debug)]
+#[input]
+pub struct SearchPostsDto {
+    #[validate(length(min = 1, max = 100))]
+    pub query: String,
+
+    #[validate(range(min = 1, max = 50))]
+    pub limit: u8,
+}
+```
+
+```rust title="crates/features/src/posts/mcp/tool.rs"
+#[tool(description = "Search the published posts' titles, most recent first.")]
+#[public(Read, post::Entity)]
+async fn search_posts(
+    &self,
+    Parameters(params): Parameters<SearchPostsDto>,
+) -> Result<String, ServiceError> {
+    let titles = self.svc
+        .search_titles(&params.query, params.limit)
+        .await?;
+
+    Ok(titles.join("\n"))
+}
+```
+
+```json
+{"code":-32602,"message":"validation failed",
+ "data":{"code":"INVALID_ARGUMENT","errors":{"query":[{"code":"length"}]}}}
+```
+
+Arguments that do not decode are refused before the body as a tool error the
+model can correct, naming the argument and what was expected, never the value —
+``failed to deserialize parameters: argument `limit`: invalid type: a string, expected u8``.
+Either refusal is a failed call: its unit of work rolls back and its
+`mcp.operation` line files `outcome="error"`.
+[`Parameters`](https://docs.rs/nest-rs-mcp/latest/nest_rs_mcp/struct.Parameters.html)
+is the framework's own for that reason, with rmcp's shape and schema.
+
+### Transforming arguments
+
+A pipe runs over the arguments inside `Parameters`, once they passed their
+rules:
+
+```rust title="crates/features/src/posts/mcp/tool.rs"
+use nest_rs::pipes::Piped;
+
+#[tool(description = "Return a published post's summary, its slug normalized first.")]
+#[public(Read, post::Entity)]
+async fn post_by_slug(
+    &self,
+    Parameters(Piped(args)): Parameters<Piped<NormalizeSlug>>,
+) -> Result<String, ServiceError> {
+    Ok(self.svc.by_slug(&args.slug).await?.summary())
+}
+```
+
+`Parameters<Piped<P>>` is the order the protocol decodes in: the arguments, then
+the [pipe](/pipes/).
+
+### Answering structured content
+
+A tool answering `Json<T>` returns structured content, with the output schema
+rmcp derives from it:
+
+```rust title="crates/features/src/users/mcp/tool.rs (from the demo, abridged)"
+#[tools]
+impl UsersTool {
+    #[tool(
+        description = "List the people the caller is allowed to see. Scoped to the caller's \
+                       organization."
+    )]
+    #[authorize(Read, UserEntity)]
+    async fn list_people(&self) -> Result<Json<Vec<PersonDto>>, ServiceError> {
+        let rows = self.svc.list().await?;
+
+        Ok(Json(
+            rows.into_iter()
+                .map(|row| PersonDto {
+                    id: row.id,
+                    name: row.name,
+                })
+                .collect(),
+        ))
+    }
+}
+```
+
+An operation answers a `Result`, known by its type, an alias included; a
+`String` error is refused at the return type. rmcp derives an output schema only
+from a return spelled `Result<Json<T>, …>`. A wire row an operation answers is
+judged for its caller, while a projection like `PersonDto` writes what it read
+under the caller's ability.
+
+## Prompts and resources
+
+<Aside type="note">
+  Lean on tools first. The MCP spec is tool-centric: anything you can phrase as
+  "the model calls a function and gets a result" goes through `#[tool]`. Reach
+  for resources when the model needs to *list* and *browse* documents whose
+  identifiers the model itself doesn't know; reach for prompts when the **user**
+  picks a template the client substitutes.
+</Aside>
+
+### Declaring a prompt
+
+A prompt is a `#[prompt]` method in the same `#[tools]` block:
+
+```rust title="crates/features/src/posts/mcp/tool.rs (from the demo, abridged)"
+#[prompt(
+    description = "Draft a follow-up post, primed with the titles the caller \
+                   can already read."
+)]
+#[authorize(Read, PostEntity)]
+async fn draft_follow_up(&self) -> Result<GetPromptResult, ServiceError> {
+    let rows = self.svc.list().await?;
+    let titles: Vec<&str> = rows.iter().map(|row| row.title.as_str()).collect();
+
+    Ok(GetPromptResult::new(vec![PromptMessage::new_text(
+        Role::User,
+        format!(
+            "Draft a follow-up post. Existing titles:\n{}",
+            if titles.is_empty() {
+                "(none readable)".to_owned()
+            } else {
+                titles.join("\n")
+            }
+        ),
+    )])
+    .with_description("Follow-up draft primed with the caller's readable posts"))
+}
+```
+
+The gate runs first, and the prompt's messages are prose the body writes from the
+rows it read under the caller's ability: what that prose says of a row is the
+body's own line.
+
+### Listing resources
+
+`#[resources]` declares the method answering `resources/list`, one per host:
+
+```rust title="crates/features/src/posts/mcp/tool.rs (from the demo, abridged)"
+#[resources]
+#[authorize(Read, PostEntity)]
+async fn posts(&self) -> Result<Vec<Resource>, ServiceError> {
+    let rows = self.svc.list().await?;
+
+    Ok(rows
+        .into_iter()
+        .map(|row| Resource::new(format!("post://{}", row.id), row.title))
+        .collect())
+}
+```
+
+A listing's entries are URIs and names the body writes from what it read, and
+the ambient ability already scopes `CrudService::list`. The `resources`
+capability is derived from the methods present, never written.
+
+### Reading a resource
+
+`#[resource(template = "…")]` declares the
+[RFC 6570](https://www.rfc-editor.org/rfc/rfc6570) template a resource is read
+at, and `bind = Service` loads the row it names:
+
+```rust title="crates/features/src/posts/mcp/tool.rs (from the demo, abridged)"
+#[resource(
+    template = "post://{id}",
+    description = "One post the caller is allowed to read, as JSON."
+)]
+#[authorize(Read, bind = PostsService)]
+async fn post(&self, post: Authorized<Read, PostEntity>) -> Result<Json<Post>, ServiceError> {
+    Ok(Json(Post::from(&post.into_inner())))
+}
+```
+
+| Answer type | Read as |
+|---|---|
+| `Json<T>` | `application/json` |
+| `String` | `text/plain` |
+| `ReadResourceResult` | as you built it, a blob included |
+| `Option<…>` of any of them | `None` is a resource the caller may not read |
+
+A client reads `post://0192…`: the framework finds the template, runs the guards
+and the class gate, loads the row through `PostsService` under the caller's
+ability, and answers the post judged for that caller. `resources/templates/list`
+advertises every template with its name, description and media type.
+
+A template stays RFC 6570 level 1: a variable is `{name}`, named like the
+parameter taking it, and its value is percent-decoded, then parsed with
+`FromStr`. An operator, a modifier, or a variable no parameter takes does not
+compile.
+
+A URI no template writes, a variable that does not parse, a row the caller may
+not have and a `None` are one answer, MCP's *Resource not found*, under
+`NOT_FOUND`. None quotes the URI, so a reader cannot tell a refused row from a
+missing one. Templates are offered a URI in the order the block declares them.
 
 ## Layers around an operation
 
 Every request a client sends is an operation of its own — its span, its line,
-its unit of work — run on the same pipeline as a route. A tool call, a prompt
-fetch, a resource read and a listing run the layers their host and their
-method bind, then the app's,
-each family once: the guards' `check`, the posture's gate, the exception
-filters, the interceptors, then the pipes, the `Scoped<T>` and `Ambient<T>`
-parameters and the body, whose answer is written inside the operation, for the
-caller its site answers. A layer reads the operation through `McpView`:
+its unit of work — on the same pipeline as a route. Each runs the layers its
+host and its method bind, then the app's, each family once: the guards, the
+posture's gate, the exception filters, the interceptors, then the pipes and the
+body.
+
+### Binding layers around an operation
+
+An operation declares the layers a route does, and a layer reads it through
+[`McpView`](https://docs.rs/nest-rs-mcp/latest/nest_rs_mcp/struct.McpView.html):
 
 ```rust title="crates/features/src/posts/mcp/tool.rs"
 #[mcp(path = "/mcp/posts")]
@@ -234,66 +617,616 @@ impl PostsTool {
 }
 ```
 
-`cx.switch_to::<McpView>()` answers the JSON-RPC method (`method()`), the
-router serving it (`kind()`), the tool, prompt or listing it names, or the
-template a resource is read through (`name()`), and the host declaring it
-(`host()`). `publish_draft` fails with the domain's own
-`PublishError`: `SlugTakenFilter` reads it as that type and may answer a
-problem — a `409` is `invalid_request` with `data.code: "CONFLICT"` — and an
-error no filter answers is rendered by its type: a `ToProblem` error says its
-problem, any other is answered opaquely, its chain filed at `error`. A filter
-answers what the client reads, never whether the operation failed: its unit of
-work rolls back either way.
+`cx.switch_to::<McpView>()` answers the JSON-RPC method, the router serving it,
+the tool, prompt or template it names, and its host. `SlugTakenFilter` reads
+`PublishError` as its type and may answer a problem; a filter answers what the
+client reads, never whether the operation failed, so its unit of work rolls back
+either way.
+
+An `#[interceptor(stage = unit)]` serving MCP runs once around every request,
+before rmcp decodes it. Every operation's layers are composed at boot, so one
+no module provides fails the boot.
+
+### Resolving a request-scoped provider
 
 `Scoped<T>` resolves an `#[injectable(scope = request)]` provider from the
-`/mcp` request's scope, once the guards and the gate admitted the caller. It is
-checked at boot like an `#[inject]` field: a provider no imported module
-offers fails the boot rather than the first call. A host writing rmcp's handler
-by hand reads `nest_rs::core::current_request_scope()` instead.
+request's scope:
 
-`Ambient<T>` reads what a guard attached — the principal the `/mcp` request's
-guards verified, or what a guard bound on the operation derived from it — as a
-route reads it. Neither parameter is an argument of the tool: the input schema
-a client lists names neither, and an absent value answers opaquely, its type
-filed at `error` — but for the principal a guard there produces: on a
-`#[public]` operation, a caller that guard did not identify is refused
-`UNAUTHENTICATED`.
+```rust title="crates/features/src/posts/mcp/tool.rs"
+async fn publish_draft(&self, draft: Scoped<Draft>) -> Result<String, PublishError>
+```
 
-The app's own interceptors (`GlobalInterceptors`) run around every operation
-`#[tools]` declares too, outermost, after the guards. An `#[interceptor(stage = unit)]` serving MCP runs once
-around every request — a listing, a handshake, a tool call alike, one naming
-no declared tool included — before rmcp decodes it; `Layer::serves` reads the unit, `nest_rs::mcp::unit::OPERATION`.
-Every operation's layers are composed at boot, so one that no module provides,
-or two `#[meta]` values of one type on one operation, fail the boot.
+It resolves once the guards and the gate admitted the caller, and is checked at
+boot like an `#[inject]` field. It is no argument of the tool: the input schema
+a client lists never names it.
 
-`#[mcp]` and `#[tools]` sit on a concrete type: each operation's site is a
-`static`, so a generic host does not compile.
+### Reading the caller
 
-## Trait-based DI
+`Ambient<T>` reads what a guard attached, as a route reads it:
 
-Injecting a trait — `Arc<dyn Upstream>` for a service the tool calls out to —
-keeps the concrete provider module-private: a test app swaps in a stub with
-`override_dyn::<dyn Upstream>(…)`, which every consumer then injects,
-the tool host and any service built at boot alike. Same hexagonal pattern as the rest of the
-framework: the tool depends on the trait, the impl lives behind the module,
-the access graph rejects accidental coupling at boot.
+```rust title="crates/features/src/users/mcp/tool.rs"
+#[tool(description = "Say who is calling.")]
+async fn whoami(&self, caller: Ambient<Claims>) -> Result<String, McpError> {
+    Ok(caller.into_inner().sub.to_string())
+}
+```
 
-## In this section
+`Claims` here is the principal the request's guards verified. An absent value
+answers opaquely, its type filed at `error`, but on a `#[public]` operation a
+caller the guard producing it did not identify is refused `UNAUTHENTICATED`.
 
-### Basics
+## Errors a model reads
 
-- [MCP tools](/mcp/tools/) — several tools on one server, and validated inputs.
-- [MCP authorization](/mcp/authorization/) — the guards every request runs, and each operation's posture.
+### Returning a domain error
 
-### All options
+A model repeats whatever an error's `Display` carries, so an operation returns
+its error and the edge says what the model reads:
 
-- [Endpoints](/mcp/endpoints/) — several features on one URL, and what the client is told the server is.
-- [Resources and prompts](/mcp/resources-and-prompts/) — `#[prompt]` and `#[resource]`, gated like a tool.
-- [MCP errors](/mcp/errors/) — what a failing operation answers the model, which repeats whatever an error says.
-- [MCP configuration](/mcp/configuration/) — the env keys, the operation timeout, sessions and the host allowlist.
+```rust title="crates/features/src/users/mcp/tool.rs (from the demo, abridged)"
+async fn list_people(&self) -> Result<Json<Vec<PersonDto>>, ServiceError> {
+    let rows = self.svc.list().await?;
+    // …
+}
+```
+
+| The error's problem | JSON-RPC answer |
+|---|---|
+| a `4xx` under `INVALID_ARGUMENT` | `invalid_params` (`-32602`), the problem's sentence, its `data.code` |
+| any other `4xx` | `invalid_request`, its sentence, its `data.code` |
+| a `5xx` | `internal_error`, its sentence, its `data.code` |
+| none | the opaque answer, its chain filed at `error` |
+
+A [`ToProblem`](/http/#mapping-a-feature-error) error such as `ServiceError`
+answers its class under `data`, with `data.type` and `data.title` for a problem
+type of its own and `data.errors` for a field map. An exception filter reads it
+as its type first.
+
+### Withholding a failure
+
+A failure the model has no business reading goes through `opaque`, where it
+happens:
+
+```rust title="crates/features/src/audio/mcp/tool.rs (from the demo, abridged)"
+Ok(match self.svc.presign_result(params.file).await.opaque()? {
+    // …
+})
+```
+
+```json
+{ "code": -32603, "message": "internal error", "data": { "code": "INTERNAL" } }
+```
+
+The edge files the real error at `error` on `nest_rs::mcp`, `mcp operation
+failed`, naming the operation by its `path` and its `tool`, `prompt` or
+`resource`; behind a `503` it is `mcp operation unavailable`, at `warn`. A tool
+that panics is answered the same way, its line filing `outcome="panic"`, and its
+text goes to `nest_rs::mcp`, never to the model.
+
+### Writing a JSON-RPC error
+
+`McpError`, rmcp's `ErrorData`, carries a code of your own:
+
+| Constructor | When |
+|---|---|
+| `McpError::invalid_params(msg, data)` | The tool input was syntactically valid JSON but semantically wrong — range, missing required field, mutual exclusion |
+| `McpError::invalid_params("tool not found", Some(json!({ "code": "NOT_FOUND" })))` | The client called a tool this server doesn't declare: the specification's `-32602`, which the endpoint already answers for every `#[tools]` host, so only a hand-written `ServerHandler` writes it |
+| `McpError::invalid_request(msg, data)` | The whole request shape was off |
+| `McpError::parse_error(msg, data)` | The JSON itself couldn't be parsed |
+| `McpError::method_not_found::<MethodName>()` | The client called a protocol method this host doesn't serve — never an unknown tool, which is `-32602` above |
+| `McpError::resource_not_found(msg, data)` | An identified resource isn't there — written only by a hand-written `ServerHandler`: a `#[resource]` method answers `Ok(None)`, and the endpoint answers *Resource not found* for it |
+| `McpError::internal_error(msg, data)` | Anything else — wrap an upstream failure |
+
+```rust title="crates/features/src/posts/mcp/tool.rs"
+use nest_rs::mcp::{McpError, problem_error};
+
+let post = self.svc.find(id).await.map_err(|error| problem_error(&error))?;
+```
+
+`problem_error` converts a `ToProblem` error at the call site, as returning it
+does. Never write `McpError::internal_error(e.to_string(), …)` over an error you
+did not build: the model reads whatever its `Display` says. Any other code is
+`McpError::new(ErrorCode(code), msg, data)`, with `ErrorCode` from
+`nest_rs::mcp::model`.
+
+## What the endpoint refuses
+
+The endpoint answers a refusal by its kind:
+
+| Refusal | Answer | `data.code` |
+|---|---|---|
+| a tool or prompt no host declares | `-32602`, `prompt not found` listing `available_prompts` for a prompt | `NOT_FOUND` |
+| a method no host serves | `-32601`, `Method not found` | `NOT_FOUND` |
+| a task its manager does not hold | `unknown task` | `NOT_FOUND` |
+| a resource it cannot read | `-32002`, or `-32602` from protocol `2026-07-28` on, `Resource not found` | `NOT_FOUND` |
+| a body typed JSON that is not JSON | `400`, `-32700` with no `id` | `INVALID_ARGUMENT` |
+| JSON that is no JSON-RPC message | `400`, `-32600` with no `id` | `INVALID_ARGUMENT` |
+| a body typed otherwise | `415`, `Unsupported Media Type: Content-Type must be application/json` | `UNSUPPORTED_MEDIA_TYPE` |
+
+None quotes what the client named: a prompt name, a URI, a task id or a header
+is the client's, and stays out of the answer.
+
+## Endpoints
+
+### Sharing one endpoint across features
+
+Hosts that write the same path join one endpoint, and a bare `#[mcp]` means the
+app's `/mcp`:
+
+```rust title="apps/assistant/src/module.rs (from the demo, abridged)"
+#[module(
+    imports = [
+        // …
+        AudioMcpModule,
+        UsersMcpModule,
+        PostsMcpModule,
+    ],
+)]
+pub struct AssistantModule;
+```
+
+```text frame="terminal"
+INFO nest_rs::routes: mounted endpoint surface="mcp" host="McpModule" path="/mcp"
+INFO nest_rs::routes: mounted host="AudioTool" method="transcode_status" path="/mcp" tool="transcode_status"
+INFO nest_rs::routes: mounted host="UsersTool" method="list_people" path="/mcp" tool="list_people"
+```
+
+`tools/list`, `prompts/list` and `resources/list` are the union of the path's
+hosts, a `tools/call` or a `prompts/get` goes to the host declaring the name, and
+the advertised capabilities are the union of theirs. Anything else is offered to
+each host in turn. A single host on a path is served verbatim.
+
+### Giving a feature its own endpoint
+
+A `path` of its own gives a host an endpoint of its own:
+
+```rust title="crates/features/src/posts/mcp/tool.rs (from the demo, abridged)"
+#[mcp(
+    path = "/mcp/posts",
+    name = "nestrs-assistant-posts",
+    title = "nestrs demo assistant — posts"
+)]
+#[derive(Clone)]
+pub struct PostsTool {
+    #[inject]
+    svc: Arc<PostsService>,
+}
+```
+
+The two endpoints list only their own tools: MCP namespaces tools per endpoint,
+so a second path is the namespace. `name` and `title` override the app's
+identity per field. `path`, `name` and `title` are the whole list: a field
+describing the server, such as `version` or `instructions`, is a compile error on
+a host.
+
+### Declaring the server's identity
+
+The app says how its server is used, once, for every endpoint it exposes:
+
+```rust title="apps/assistant/src/module.rs (from the demo, abridged)"
+const SERVER_TITLE: &str = "nestrs demo assistant";
+const INSTRUCTIONS: &str = "Tools over the demo's own data. Every call is scoped to the \
+                            caller's token — an empty result means not authorized, not \
+                            absent, never that the record does not exist. What each tool \
+                            does is in its own description.";
+
+#[module(
+    imports = [
+        ServerTimingModule,
+        HealthModule,
+        McpModule::for_root(McpIdentity {
+            title: Some(SERVER_TITLE.into()),
+            instructions: Some(INSTRUCTIONS.into()),
+            ..Default::default()
+        }),
+        // …
+    ],
+)]
+pub struct AssistantModule;
+```
+
+Every endpoint reports the package name, version and description
+`#[nest_rs::main]` reads off the app's `Cargo.toml`.
+[`McpIdentity`](https://docs.rs/nest-rs-mcp/latest/nest_rs_mcp/struct.McpIdentity.html)'s
+`instructions` describe the server, which a client may fold into the model's
+system prompt, so they come from the app. Declare none and the hosts' own
+`get_info` blurbs are joined instead.
+
+## Sessions
+
+A client older than `2026-07-28` opens a session with `initialize` and names it
+with `Mcp-Session-Id`. The session outlives the connection that opened it, so
+each endpoint counts its own.
+
+### Capping sessions
+
+Past `<PREFIX>_MCP__MAX_CONCURRENT_SESSIONS`, an `initialize` is refused:
+
+```http
+HTTP/1.1 503 Service Unavailable
+content-type: application/problem+json
+retry-after: 5
+
+{"type":"about:blank","title":"Service Unavailable","status":503,"code":"UNAVAILABLE"}
+```
+
+One `warn` on `nest_rs::mcp` names the cap, and a session already open is served
+as before. A place comes back when a session closes: its client sends `DELETE`,
+or it goes unused for `<PREFIX>_MCP__SESSION_IDLE_TIMEOUT_SECS`, after which its
+next request answers `404`. A `2026-07-28` request opens no session, so the cap
+never refuses it.
+
+### Binding a session to its principal
+
+A session belongs to the subject and the tenant its `initialize` was served for,
+and any other caller naming it reads what an unknown session answers:
+
+```http
+HTTP/1.1 404 Not Found
+content-type: application/problem+json
+
+{"type":"about:blank","title":"Not Found","status":404,"detail":"Not Found: Session not found","code":"NOT_FOUND"}
+```
+
+A principal admitted with no `actor_id` opens no session, since a tenant is
+shared by every machine client in it:
+
+```http
+HTTP/1.1 403 Forbidden
+content-type: application/problem+json
+
+{"type":"about:blank","title":"Forbidden","status":403,"detail":"a session is bound to the subject of the credential that opens it, and this credential names none","code":"FORBIDDEN"}
+```
+
+Every request is still authenticated by its own bearer: the session is never the
+credential. A refusal files one `warn` on `nest_rs::mcp`, never naming the
+session or its owner, and the binding travels with a session restored from a
+`SessionStore`. A conformant access token names its `sub` (RFC 9068 §2.2), so
+return it from `actor_id`
+([Writing a strategy](/authn/writing-a-strategy/#the-actor-and-the-tenant)).
+
+A public endpoint authenticates no one, so its sessions belong to the anonymous
+principal, and the session id is their only key.
+
+### Keeping sessions across instances
+
+No store ships, so a session lives in its instance. Register a `dyn
+SessionStore` over a backend the instances share:
+
+```rust title="apps/assistant/src/module.rs"
+#[module(
+    imports = [/* … */],
+    providers = [YourStore as dyn SessionStore],
+)]
+pub struct AssistantModule;
+```
+
+`SessionStore` is rmcp's trait, at
+`nest_rs::mcp::rmcp::transport::streamable_http_server::session::store::SessionStore`.
+Without one, another instance, or this one restarted, answers a session's next
+request `404`, and its client opens a new one.
+
+### Pinging a silent client
+
+A session's stream asks a client gone quiet whether it is still there:
+
+```bash title=".env"
+NESTRS_MCP__PING_INTERVAL_SECS=20
+NESTRS_MCP__PING_TIMEOUT_SECS=20
+```
+
+Once a client holding its stream has sent nothing for the interval, the server
+writes MCP's `ping` on that stream, and any message from the client counts as
+the answer. The SSE keep-alive, a comment no client answers, tells the server
+nothing.
+
+A client that sends nothing back within the timeout is taken for gone: its
+session closes, its next request answers `404`, and one `warn` on `nest_rs::mcp`
+names the mount. One that vanished is released within 40 seconds by default.
+
+A session holding no stream has no channel to ask through, so its idle timeout
+bounds it. A WebSocket is pinged the same way, with its own frame
+([Pinging a silent peer](/ws/#pinging-a-silent-peer)).
+
+## The operation timeout
+
+Every operation but `subscriptions/listen` runs under
+`<PREFIX>_MCP__OPERATION_TIMEOUT_SECS`, past which it is answered:
+
+```json
+{"jsonrpc":"2.0","id":7,"error":{"code":-32603,"message":"the operation was not answered in time","data":{"code":"UNAVAILABLE","reason":"timeout"}}}
+```
+
+Most operations answer their HTTP head at once and stream the result, so the
+HTTP request timeout does not bound them; this one does. Past it the operation is
+dropped and its unit of work rolled back, and one `warn` on `nest_rs::mcp` names
+it with `reason="timeout"`. A timeout past `<PREFIX>_HTTP__SHUTDOWN_TIMEOUT_SECS`,
+or `0`, is said once per endpoint at boot.
+
+## The host allowlist
+
+A deployment reached under a real hostname names itself:
+
+```rust title="apps/assistant/src/module.rs"
+#[module(imports = [
+    McpModule::for_root(McpConfig {
+        allowed_hosts: vec!["mcp.example.com".into()],
+        ..Default::default()
+    }),
+])]
+pub struct AssistantModule;
+```
+
+The allowlist is a security control against DNS rebinding: a page on an
+attacker's origin can point its hostname at `127.0.0.1` and post to a local MCP
+server. Its loopback default protects the developer's local server, the one the
+attack reaches, so a public deployment answers `403` until it names itself.
+
+A refused `Host` is said at `warn`, `reason="host_not_allowed"`, never quoting
+the value sent. Under `OAuthResourceModule`, the host its resource names is
+admitted beside the list.
+
+The browser `Origin` is checked on every request too, CORS on or off: with no
+CORS policy, only the server's own origin is served
+([CORS](/http/#allowing-a-browser-origin)).
+
+## Writing the handler by hand
+
+Completion, logging levels, subscriptions, `tasks/*` and custom methods have no
+decorator. A host serving one writes rmcp's handler itself:
+
+```rust title="nest_rs::mcp::ServerHandler"
+use nest_rs::mcp::rmcp::{tool_handler, tool_router};
+use nest_rs::mcp::{ServerHandler, mcp};
+
+#[mcp]
+#[derive(Clone)]
+struct EchoTool;
+
+#[tool_router(allow_empty)]
+impl EchoTool {}
+
+#[tool_handler]
+impl ServerHandler for EchoTool {}
+```
+
+`#[tools]` writes the whole handler, so it cannot share one with yours. The
+protocol types live under `nest_rs::mcp::model` and the per-operation handles
+under `nest_rs::mcp::service`. Such a host declares no operation for a layer to
+run on, so `#[use_guards]`, `#[use_interceptors]`, `#[use_exception_filters]` and
+`#[meta]` beside its `#[mcp]` do not compile; its endpoint is guarded where every
+MCP request is, and every row it reads still comes through the ambient ability.
+
+## Logs and traces
+
+Each operation files its own line, since rmcp carries many over one HTTP request:
+
+| Target | What | Level |
+|---|---|---|
+| `nest_rs::routes` | a `mounted` line per operation and per endpoint, at boot | `info` |
+| `nest_rs::operation` | `mcp.operation`, one line per operation | `info` |
+| `nest_rs::mcp` | `mcp operation failed`, an opaque failure's chain | `error` |
+| `nest_rs::mcp` | `mcp operation unavailable`, a timeout, a session refused or closed, a refused `Host` or origin | `warn` |
+| `nest_rs::layers` | `no guard at the request`, at boot | `warn` |
+
+### Following one operation
+
+A tool call and the HTTP request that carried it share a trace:
+
+```text frame="terminal"
+INFO nest_rs::operation: mcp.operation mcp_method="tools/call" path="/mcp" tool="hello" outcome="ok" duration_ms=25.252 trace_id=01a015e24b537fe2a2ae2d06832576a9 span_id=50514602c8481e19
+INFO nest_rs::operation: http.request verb=POST path="/mcp" status=200 bytes=211 duration_ms=25.927 trace_id=01a015e24b537fe2a2ae2d06832576a9 span_id=b3162e5d41cfe17e
+```
+
+The two lines hold different `span_id`s, so what one call did is answerable on
+its own, and the operation carries the `actor_id` the guard resolved. The line
+names what the server declares: a tool by its name, `_OTHER` for one no host
+declares, and never a prompt name, a URI or a task id
+([Correlation](/fundamentals/correlation/)).
+
+The span reads as OpenTelemetry's MCP conventions name it, `tools/call hello`.
+Its `rpc.response.status_code` holds a JSON-RPC error's code, and a code the
+conventions read as the caller's own, such as `-32602`, fails nothing on the
+server's span ([Logs](/opentelemetry/logs/)).
+
+## Testing
+
+A suite reaches the harness through the umbrella's `testing` feature:
+
+```bash
+cargo add --dev nest-rs --features testing
+```
+
+### Calling a tool in a test
+
+A suite boots the app on a throwaway database and calls a tool with a bearer:
+
+```rust title="apps/assistant/tests/e2e/main.rs (from the demo, abridged)"
+pub(crate) async fn boot() -> TestApp {
+    TestApp::builder()
+        .module::<AssistantModule>()
+        .ephemeral_database::<migrations::Migrator>()
+        .ephemeral_signing_key()
+        .build()
+        .await
+        .expect("AssistantModule boots against a throwaway database")
+}
+```
+
+```rust title="apps/assistant/tests/e2e/posts_tool.rs (from the demo, abridged)"
+#[tokio::test]
+async fn a_tool_never_sees_another_orgs_rows() {
+    let app = boot().await;
+    let acme = seed_org_with_post(&app, "Acme", "acme-only-post").await;
+    seed_org_with_post(&app, "Globex", "globex-only-post").await;
+
+    let body = call_tool(
+        app.http(),
+        POSTS_ENDPOINT,
+        "list_posts",
+        Some(&sign(&app, acme)),
+    )
+    .await;
+
+    assert!(
+        body.contains("acme-only-post"),
+        "the caller's own org row is readable: {body}",
+    );
+    assert!(
+        !body.contains("globex-only-post"),
+        "row-level filtering must apply inside the tool body — the tool writes \
+         no filter, the ambient ability does. Body: {body}",
+    );
+}
+```
+
+### Calling any method on a session
+
+`open_session` and `call_method` reach a prompt, a listing or a read:
+
+```rust title="apps/assistant/tests/e2e/posts_tool.rs (from the demo, abridged)"
+#[tokio::test]
+async fn a_prompt_is_row_filtered_like_a_tool() {
+    let app = boot().await;
+    let acme = seed_org_with_post(&app, "Acme", "acme-only-post").await;
+    seed_org_with_post(&app, "Globex", "globex-only-post").await;
+
+    let bearer = sign(&app, acme);
+    let session = open_session(app.http(), POSTS_ENDPOINT, Some(&bearer)).await;
+    let body = call_method(
+        app.http(),
+        POSTS_ENDPOINT,
+        &session,
+        Some(&bearer),
+        "prompts/get",
+        json!({ "name": "draft_follow_up" }),
+    )
+    .await;
+
+    assert!(
+        body.contains("acme-only-post"),
+        "the prompt reads the caller's own rows: {body}",
+    );
+    assert!(
+        !body.contains("globex-only-post"),
+        "a prompt is a read like any other — the ambient ability must scope it \
+         too, or the framework leaks another org's data through `prompts/get`. \
+         Body: {body}",
+    );
+}
+```
+
+### Asserting a refusal
+
+`post_message` sends one JSON-RPC message and hands back the response:
+
+```rust title="apps/assistant/tests/e2e/tool.rs (from the demo, abridged)"
+#[tokio::test]
+async fn mcp_endpoint_refuses_an_unauthenticated_request() {
+    let app = boot().await;
+    let resp = post_message(
+        app.http(),
+        SHARED_ENDPOINT,
+        None,
+        None,
+        &initialize_request(),
+    )
+    .await;
+    assert_eq!(
+        resp.0.status(),
+        StatusCode::UNAUTHORIZED,
+        "no token — the MCP endpoint must refuse before reaching the tool",
+    );
+}
+```
+
+A client naming no subject opens no session, so
+`nest_rs::testing::mcp::call_tool_statelessly` calls a tool on protocol
+`2026-07-28`, which opens none. The client these calls post with is on
+[Testing](/testing/#driving-the-app).
+
+## Configuration
+
+Pinning options and declaring the app's identity is one call, the declaration
+first and the config last:
+
+```rust title="apps/assistant/src/module.rs"
+McpModule::for_root((
+    McpIdentity { title: Some("Acme assistant".into()), ..Default::default() },
+    McpConfig {
+        allowed_hosts: vec!["mcp.example.com".into()],
+        ..Default::default()
+    },
+)),
+```
+
+`McpAccess::Public`, when the app opens the endpoint, leads the tuple:
+`(McpAccess::Public, identity, config)`. A bare import reads these, and
+[`McpConfig`](https://docs.rs/nest-rs-mcp/latest/nest_rs_mcp/struct.McpConfig.html)
+pins a base they overlay. Bounds are on the
+[environment reference](/configuration/env-reference/#mcp--prefix_mcp__):
+
+| Variable | Default | What it sets |
+|---|---|---|
+| `<PREFIX>_MCP__ALLOWED_HOSTS` | `localhost,127.0.0.1,::1` | the `Host` allowlist, against DNS rebinding |
+| `<PREFIX>_MCP__LEGACY_SESSION_MODE` | `true` | sessions for protocol versions before `2026-07-28` |
+| `<PREFIX>_MCP__JSON_RESPONSE` | `false` | simple operations answered as JSON rather than SSE |
+| `<PREFIX>_MCP__SSE_KEEP_ALIVE_SECS` | `15` | the keep-alive interval on an event stream |
+| `<PREFIX>_MCP__SSE_RETRY_SECS` | `3` | the `retry:` an event stream's priming event advertises |
+| `<PREFIX>_MCP__MAX_REQUEST_BODY_BYTES` | `4194304` | the POST body ceiling, enforced while streaming |
+| `<PREFIX>_MCP__STATELESS_PROTOCOL_METADATA_REQUIRED` | `false` | SEP-2243 per-request protocol metadata, required |
+| `<PREFIX>_MCP__OPERATION_TIMEOUT_SECS` | `20` | how long one operation may run |
+| `<PREFIX>_MCP__MAX_CONCURRENT_SESSIONS` | `1024` | the live sessions one endpoint holds |
+| `<PREFIX>_MCP__SESSION_IDLE_TIMEOUT_SECS` | `300` | how long a session may go unused |
+| `<PREFIX>_MCP__PING_INTERVAL_SECS` | `20` | the silence before a session's client is sent `ping` |
+| `<PREFIX>_MCP__PING_TIMEOUT_SECS` | `20` | the wait for an answer to that `ping` |
+
+## Limits
+
+- **No session store ships.** A session lives in its instance unless the app
+  registers a `dyn SessionStore`.
+- **Completion, logging levels, subscriptions, `tasks/*` and custom methods have
+  no decorator.** A host serving one [writes the handler](#writing-the-handler-by-hand).
+- **A generic `#[mcp]` host does not compile.** Each operation's site is a
+  `static`.
+- **The address is versioned in the path.** `version` is refused:
+  write `#[mcp(path = "/mcp/v1")]`.
+- **A task is reached through the session that started it.** A `TaskManager` a
+  host shares across sessions is your own state, and its methods decide who may
+  reach each task.
+- **A stateless stream of a vanished client ends when a write fails**, once the
+  kernel gives up retransmitting the keep-alive: about fifteen minutes on Linux.
+- **An idle session costs about 110 KiB**, so the default cap holds about
+  110 MiB at most.
+
+## What fails if you get it wrong
+
+- A bare endpoint, with no guard at its request and no opening, answers `401` to
+  every request, said once at boot on `nest_rs::layers`.
+- `#[public]` behind an endpoint that authenticates, or on one denying every
+  request, fails the boot, naming the guard in the way.
+- An operation stating no posture on an endpoint `McpAccess::Public` opened fails
+  the boot, naming it.
+- Two `McpModule::for_root` openings, or two declaring an `McpIdentity`, fail the
+  boot naming both imports, even when the two are equal.
+- A module declaring `EndpointGuards<McpView, _>` beside an opening fails the
+  boot, naming the declaration.
+- Two hosts on one path serving one tool or prompt name, or reading one template,
+  fail the boot:
+  `` duplicate MCP tool name on "/mcp": search (AudioTool and UsersTool) — a tool is addressed by bare name within an endpoint, so rename one of them, or give each host its own path ``.
+- A tool with neither a `description` nor a doc comment does not compile.
+- `version`, `instructions` or another server field on a host, and a layer beside
+  a hand-written host, do not compile.
+- A deployment reached under a real hostname answers `403` until
+  `<PREFIX>_MCP__ALLOWED_HOSTS` names it.
+- In a container no `#[nest_rs::main]` started, a host that never overrides
+  `get_info` introduces itself as `rmcp`, at rmcp's version, reported at boot on
+  `nest_rs::mcp`; a `name` with no version behind it fails the boot, and an
+  identity declared with no `#[mcp]` host fails it outright.
 
 ## Going further
 
 - [HTTP](/http/) — the transport an `#[mcp]` host self-mounts on.
 - [Authorization](/authz/) — the ability every operation runs under.
-- [Sending a request](/testing/#sending-a-request) — the client a test posts to `/mcp` with, as to any HTTP route.
+- [Authorizing the other edges](/authz/#authorizing-the-other-edges) — the
+  endpoint guards beside GraphQL's and WebSockets'.
+- [Testing](/testing/#driving-the-app) — the client a test posts to `/mcp` with.

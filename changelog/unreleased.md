@@ -688,6 +688,12 @@ chain to the store.
   binding shares, each topology and its TLS. Every earlier queue route
   redirects to the section that holds its text now, and `nestrs docs` follows
   the same redirects.
+- **The WebSocket and MCP documentation is one page per capability.**
+  [WebSockets](https://nestrs.dev/main/ws/) holds the gateway from its first
+  message to its tests, under the feature's own name;
+  [MCP](https://nestrs.dev/main/mcp/) the server from its first tool to its
+  sessions. Every earlier WebSocket and MCP route redirects there, and
+  `nestrs docs` follows the same redirects.
 - **HTTP, OpenAPI and static files are one page per capability.**
   [HTTP](https://nestrs.dev/main/http/) holds the edge, from a route to its
   errors, its versions, its TLS, its bounds and its tests;

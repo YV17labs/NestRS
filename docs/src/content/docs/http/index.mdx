@@ -1719,7 +1719,7 @@ field by field, each in
 | `<PREFIX>_HTTP__SSE_MAX_CONNECTION_SECS` | `14400` | [an event stream's lifetime](#sending-server-sent-events), `0` unlimited |
 | `<PREFIX>_HTTP__SSE_KEEP_ALIVE_SECS` | `15` | an event stream's keep-alive comment, `0` none |
 | `<PREFIX>_HTTP__SECURITY_HEADERS_ENABLED` | `true` | [the default headers](#setting-the-security-headers), all at once |
-| `<PREFIX>_HTTP__SECURITY_HEADERS_CONTENT_TYPE_OPTIONS` | `nosniff` | `X-Content-Type-Options` |
+| `<PREFIX>_HTTP__SECURITY_HEADERS_CONTENT_TYPE_OPTIONS` | `true` | `X-Content-Type-Options: nosniff`, a boolean: `false` drops it |
 | `<PREFIX>_HTTP__SECURITY_HEADERS_FRAME_OPTIONS` | `DENY` | `X-Frame-Options` |
 | `<PREFIX>_HTTP__SECURITY_HEADERS_HSTS` | `max-age=31536000; includeSubDomains` | `Strict-Transport-Security`, under TLS |
 | `<PREFIX>_HTTP__SECURITY_HEADERS_REFERRER_POLICY` | `strict-origin-when-cross-origin` | `Referrer-Policy` |

@@ -1,0 +1,500 @@
+---
+title: Logging
+description: "What every app prints: tracing lines that carry their unit's trace ids, the one operation line per unit of work, the filter, and the console's format."
+sidebar:
+  order: 1
+---
+
+Every app logs through the kernel's console, with nothing to install or import.
+A line is a `tracing` event on its feature's target:
+
+```rust title="crates/features/src/posts/service.rs (from the demo, abridged)"
+impl PostsService {
+    pub async fn publish(&self, model: Model) -> Result<Post, PostError> {
+        // …
+        tracing::debug!(
+            target: crate::posts::TARGET,
+            id = %post_id,
+            %org_id,
+            job_id = %receipt.id(),
+            "post published",
+        );
+        // …
+    }
+}
+```
+
+The framework stamps the line with the `trace_id`, `span_id` and `actor_id` of
+the unit that wrote it, escapes every value, prints it as text or JSON by
+profile, and exports it as written once [OpenTelemetry](/opentelemetry/) is on.
+
+## Run it
+
+```bash
+nestrs run dev api
+```
+
+```text frame="terminal"
+DEBUG features::posts: creating post title="hello" trace_id=01a01569ae687353bc034a9ee8bd8774 span_id=a3f7cc8bac648278 actor_id=01a0112ce24e75509be691162cbbab1f
+```
+
+Beside your lines, each unit of work files one line of its own:
+
+```text frame="terminal"
+INFO nest_rs::operation: http.request verb=GET path="/users" status=401 bytes=127 duration_ms=0.103 trace_id=01a015a9433c7c2393647b0a40e5b658 span_id=6c6f2ed837da7b3b
+INFO nest_rs::operation: schedule.tick host="AudioTasks" method="warmup_on_boot" replicas="each" outcome="ok" duration_ms=0.302 trace_id=01a015a91d527cb1b9d15a8ba7fe8846 span_id=bd824ae7eb1f9e7a
+```
+
+## Writing a line
+
+### Writing structured fields
+
+A value goes in a field, named for the subject the event is about:
+
+```rust title="crates/features/src/users/service.rs"
+tracing::info!(
+    target: crate::users::TARGET,
+    user_id = %id,
+    "creating user",
+);
+```
+
+Who asked is not a field you write: the line carries `actor_id`. Prefer
+`field = %value` to `format!`, since the OTLP bridge exports a field as it is
+and a formatted string as opaque text no backend filters on.
+
+### Choosing a level
+
+A refusal or a security event is a `warn`, so it shows under the default
+`info` filter:
+
+```rust title="crates/features/src/users/service.rs (from the demo, abridged)"
+        let Some(email) = identity.verified_email() else {
+            tracing::warn!(
+                target: crate::users::TARGET,
+                provider = identity.provider,
+                reason = "no_verified_email",
+                "social login rejected: unknown identity with no verified email",
+            );
+            return Err(AuthError::failed("no verified email"));
+        };
+```
+
+Each role logs at its level, and a production deployment keeps `info`, with no
+per-request `debug!` on the hot path:
+
+| Written by | Level |
+|---|---|
+| a controller, a resolver, a gateway, on success | `info` |
+| a service's per-call chatter | `debug` |
+| a discrete operational event a service owns: a job enqueued, a file transcoded | `info` |
+| `Repo` | `trace` |
+| an access denial, a security event | `warn` or above |
+
+### Reading the ids in code
+
+The same three ids are readable anywhere the framework carries work, a queue
+job in another process and an `#[sse]` stream written after its handler
+returned included:
+
+```rust title="crates/features/src/users/service.rs"
+let trace_id = nest_rs::core::current_trace_id();
+let span_id = nest_rs::core::current_span_id();
+// `None` for an anonymous caller — absence is the answer, not a missing one.
+let actor_id = nest_rs::core::current_actor_id();
+```
+
+`actor_id` is an audit identity, for a log line or a `created_by` column; what a
+caller may do is decided in a [guard](/guards/), never by branching on it.
+
+## What a line carries
+
+### Joining lines by their ids
+
+Two lines belong to the same work when their ids match, in both formats. A
+line written as JSON:
+
+```json
+{"timestamp":"2026-08-18T15:07:22.601081Z","level":"DEBUG","fields":{"message":"creating post","title":"hello"},"target":"features::posts","trace_id":"01a01569ae697a718f7e41c79e0eefe6","span_id":"39d4f26e5d048754","trace_flags":"01","actor_id":"01a0112ce24e75509be691162cbbab1f"}
+```
+
+The trace context is a kernel primitive, so a bare app logging to a terminal
+has it, and OpenTelemetry exports the same ids without owning them. The ids are
+read from the context, never from the span: a line prints no span's name or
+attributes, so it stays about what its code did, and a streaming body still
+carries them. JSON puts them at the top level, where a backend reads them with
+no mapping.
+
+### Picking text or JSON
+
+The declared profile picks the format, `text` under `<PREFIX>_ENV=development`
+or `test` and `json` under any other, and a run wanting the other sets it:
+
+```bash
+NESTRS_LOG_FORMAT=text
+```
+
+`text` is coloured only on a terminal, and `NO_COLOR` set to anything but empty
+turns that off too ([no-color.org](https://no-color.org)). JSON also carries
+`trace_flags`, the third field OpenTelemetry's log data model names; text does
+not, since a human at a console never acts on a sampling bit. No variable puts
+span state back on a line.
+
+### Printing the source location
+
+A line can carry the `file:line` that emitted it:
+
+```bash
+NESTRS_LOG_SOURCE_LOCATION=true
+```
+
+```text frame="terminal"
+DEBUG nest_rs::layers: crates/nest-rs-core/src/layer_chain.rs:702: redundant layer declaration deduped…
+```
+
+It widens every line and shows source paths, so keep it in `.env.development`.
+`log_source_location: true` in the `OpenTelemetryConfig` `init_with` takes pins
+it, and the variable still overrides the pin.
+
+## The operation line
+
+What the work was is one more line per unit of work, on the shared target
+`nest_rs::operation`, which every edge and the kernel's lifecycle hooks file. Its
+name is the unit's, and its fields name the unit:
+
+| Unit | Canonical name | Names |
+|---|---|---|
+| HTTP request | `http.request` | `verb`, `path` (the route template), `status`, `bytes` |
+| WS message | `ws.message` | `path`, the gateway's, and `event` (`_OTHER` for one no handler serves), `conn_id` |
+| WS socket open | `ws.connect` | `path`, the gateway's, `conn_id` |
+| WS socket close | `ws.disconnect` | `path`, the gateway's, `conn_id` |
+| Scheduled tick | `schedule.tick` | `host`, `method`, `replicas`, and the `occurrence` a job firing once claimed |
+| Queue job | `queue.job` | `queue`, `host`, `method`, `job_id`, `backend_id`, `attempt` |
+| MCP operation | `mcp.operation` | `mcp_method`, the JSON-RPC method (`_OTHER` for a custom one), `path`, the endpoint's, and `tool`, `prompt` or `resource` as the host declares it (`_OTHER` for any other) |
+| GraphQL operation | `graphql.operation` | `kind` |
+| GraphQL root field | `graphql.field` | `host`, `method`, `kind`, `field` |
+| GraphQL subscription | `graphql.subscription` | `path`, the one its upgrade matched: the connection is the unit |
+| Event dispatch | `events.dispatch` | `event`, `host`, `method` |
+| Lifecycle hook | `lifecycle.hook` | `phase`, `host`, `method`, `origin` |
+
+These are the words the unit's [`mounted` line](/http/#run-it) and a guard's
+denial say, so one filter reads them all, and `method` is the Rust method
+wherever a line carries it. `http.request`, `ws.message` and `mcp.operation`
+carry no `host` or `method` and join their `mounted` line through their
+coordinates; a protocol's own word stays on the span
+([every name a span exports](/opentelemetry/#every-name-a-span-exports)).
+
+A GraphQL document files one `graphql.operation` line per query or mutation it
+runs, `error` when its response carries one, and one `graphql.field` per root
+field it resolves, an `#[entity]` and the federation fields (`host`
+`FederationExtension`) being `query`. A mutation resolves none after a root
+field whose `null` reached `data`, nor any when it selects one key twice with
+different arguments ([one unit per operation](/database/#graphql-one-unit-per-operation)).
+The operation's client-written name rides its span, never the line, and a
+`#[field_resolver]` files no line and opens no span, since a line per row would
+let one document fill the log.
+
+### Reading an outcome
+
+A tick in the `api` enqueues a job the `worker` runs a moment later, one
+`trace_id` across the two processes:
+
+```text frame="terminal"
+DEBUG features::audio: enqueued transcode job queue="audio" trace_id=01a0df293fec738282f1a2a3d9b451bb span_id=24b6cae9a236614d
+ INFO nest_rs::operation: schedule.tick host="AudioTasks" method="enqueue_transcode" replicas="one" occurrence=1790450415000 outcome="ok" duration_ms=1.807 trace_id=01a0df293fec738282f1a2a3d9b451bb span_id=24b6cae9a236614d
+DEBUG features::audio: transcoded file=01a0df29-35a4-7c4e-9a1b-3f0c2d6e8b14 derived_key="transcoded/01a0df29-35a4-7c4e-9a1b-3f0c2d6e8b14" trace_id=01a0df293fec738282f1a2a3d9b451bb span_id=0cd80bc02ff04789
+ INFO nest_rs::operation: queue.job queue=audio host="AudioProcessor" method="transcode" job_id=01a0df29-3fec-7382-82f1-a2a474f32e73 backend_id="01M3FJJFZDWYGNMB9TN8Y4NDFG" attempt=1 outcome="ok" duration_ms=0.059 trace_id=01a0df293fec738282f1a2a3d9b451bb span_id=0cd80bc02ff04789
+```
+
+The producer seals its trace context into the queue envelope and the consumer
+continues from it, with nothing configured. Every line carries `duration_ms` and
+`outcome`, `ok`, `error`, `panic` or `cancelled`, but an HTTP request its
+handler answered to the end, which carries `status` instead, and `outcome`
+beside it once its handler or body unwound or was stopped. `cancelled` is a unit
+stopped before it settled, by its caller, the shutdown signal or the shutdown
+window, and `panic` one that unwound; each edge files both:
+
+| Edge | `cancelled` | `panic` |
+|---|---|---|
+| HTTP | a request dropped before it answered — cut by the window, or reset by its client (no `status`); a stream ended at the signal, or a body cut at the window (with its `status` and `bytes`) | a handler that unwound — answered an opaque `500` (`status=500`), its connection kept (`a handler panicked; answered 500`); a body that unwound as it was written — ended there, its `status` and the `bytes` written (`a response body panicked; it ended unfinished`) |
+| WebSocket | a message or a hook still running when the window closes | a handler (its client gets an error frame), a hook (`#[on_connect]` closes the socket `1011`) |
+| GraphQL | a root field whose request is dropped, or torn down by a sibling field that unwound; a socket the server ended | a root field (over HTTP, its request is answered `500`); a subscription (the socket closes `1011`) |
+| MCP | an operation its client cancelled or the window stopped; a `subscriptions/listen` at the signal | a tool or a notification — its client gets an internal error |
+| Queue | an attempt its worker stopped, a drain whose window closed included | an attempt whose handler unwound |
+| Events | a listener dropped with its emitter | a listener, contained; the next one runs |
+| Schedule | a tick still running at the scheduler's shutdown bound | a tick whose job unwound |
+| Kernel (lifecycle hooks) | a shutdown hook abandoned at the hooks' budget, an init hook a signal stopped | a hook that unwound — at init it aborts the boot, at shutdown the next hook runs |
+
+So "what failed" is one query, `outcome != ok` or `status >= 400`.
+
+### Reading the HTTP access line
+
+The HTTP edge's line is the access log, filed at end of body with
+byte-accurate `bytes`:
+
+```text frame="terminal"
+INFO nest_rs::operation: http.request verb=GET path="/users" status=401 bytes=127 duration_ms=0.09 trace_id=01a0112ce24e75509be691162cbbab1f span_id=3f2b91c40a7e5d16
+```
+
+It is the transport's, so it needs no collector. `path` is the matched template,
+`/posts/{id}` and never `/posts/42`; a request the fallback answers, the
+[static files](/static-files/), carries its mount's catch-all, and one nothing
+claims carries no `path`. `verb` is a method the HTTP conventions know or a
+route registers, else `_OTHER`, and no `user_agent` is written, since the client
+writes it; the span alone keeps it ([the request span](/opentelemetry/#the-request-span)).
+
+`actor_id` joins once a guard resolved a principal, which is why this `401`
+carries none. The line is at `info`, but at `debug` for a
+[health probe](/health/#what-a-probe-leaves-in-your-telemetry) answered `2xx`.
+`<PREFIX>_HTTP__ACCESS_LOG=false` silences this line alone: the trace is still
+started, reported as `traceresponse`, and carried into the response body.
+
+### Silencing the family
+
+The target is the toggle, so no edge carries a flag of its own:
+
+```bash
+RUST_LOG=info,nest_rs::operation=off nestrs run dev api
+```
+
+That silences every unit's line at once, a package's included, and
+`nest_rs::operation` is a raw prefix of no other target, which a test holds.
+`<PREFIX>_HTTP__ACCESS_LOG` stays, one edge's line pinned by the app rather than
+the family's filter.
+
+## A panic is said once, without its value
+
+`#[nest_rs::main]` installs a panic hook before `main` runs, so Rust's default
+line, which writes the payload raw, never reaches stderr. A panic no unit
+catches, in a task your code spawned, a value a cancelled unit drops, `main`
+itself or a `catch_unwind` never raised again, is one `error` on `nest_rs::app`:
+
+```text frame="terminal"
+ERROR nest_rs::app: panicked where no unit of work contains it thread="tokio-rt-worker" panic=called `Result::unwrap()` on an `Err` value: Error("invalid type: a string, expected u64", line: 1, column: 24) panic_location=src/billing/service.rs:42:61
+```
+
+A unit that catches its own unwind files the `error` saying what panicked beside
+its `outcome="panic"` line, the payload under `panic` with serde's quoted values
+cut, and `panic_location` as `file:line:col`. The hook's line carries
+`backtrace` when `RUST_BACKTRACE` asks for one.
+
+Before any subscriber exists, while the `.env` cascade loads, the hook writes
+`nestrs: panicked at <file:line:col>: <message>` to stderr instead. It does so
+too for a panic inside the subscriber's own dispatch, a field whose `Display`
+panics as a layer records it, since filing again there would wait on what the
+layer holds; a subscriber you set yourself before the boot drops such a line.
+
+What the unit's span says of the same failure is on
+[a failed span says why](/opentelemetry/#a-failed-span-says-why).
+
+## Filtering lines
+
+### Setting a level per target
+
+`RUST_LOG` takes a level per target, the ecosystem's variable:
+
+```bash
+RUST_LOG=info,features::posts=debug nestrs run dev api
+```
+
+A target is dotted, lowercase and rooted at the crate that emits it, and each
+concern files at its default:
+
+| Concern | Target | Default level |
+|---|---|---|
+| Operation log — one line per unit of work, every edge | `nest_rs::operation` | `info` |
+| HTTP span | `nest_rs::http` | `info`; the chain a `5xx` answer withholds — any error's, a framework error's included — at `error` (`warn` behind a `503`) |
+| MCP operations | `nest_rs::mcp` | `info` |
+| Route / endpoint mounting (boot) | `nest_rs::routes` | `info` |
+| ORM queries | `nest_rs::orm` | `trace` |
+| Relation dataloaders (`#[expose(…, graphql)]` batches) | `nest_rs::loader` | `debug` |
+| Layer composition (per-route guard/pipe/… chains) | `nest_rs::layers` | `trace` for the per-route effective-chain dump; `debug` for the redundant multi-scope lint (HTTP deduped once, WS per gateway); `warn` for actionable posture smells (reversed authn/authz order, the denials of a guard declaring no target, a gated endpoint denying every request for want of a guard) |
+| A guard's denials | the guard's own (`Guard::target`) | `warn`, `error` for a `500`: one `guard denied the …` per denial, filed by the edge, with the `reason` the denial names |
+| Authn / Authz | `nest_rs::authn` / `nest_rs::authz` | `info` (denials `warn`) |
+| OAuth client | `nest_rs::oauth::client` | `info` (callback refusals `warn`, a redirect no header can carry `error`) |
+| OAuth authorization server (token endpoint) | `nest_rs::oauth::server` | `warn` for each client `ClientAuthenticationGuard` refuses, its reason the strategy's and its cause naming the method; the cause a `server_error` withholds is filed on `nest_rs::http` |
+| RFC 9728 discovery | `nest_rs::oauth::resource` | `info` (boot misconfiguration `warn`) |
+| WebSocket events | `nest_rs::ws` | `info` |
+| GraphQL execution and subscriptions | `nest_rs::graphql` | `info` |
+| Queue / Schedule | `nest_rs::queue` / `nest_rs::schedule` | `info` |
+| Redis connection (the `RedisConnection` the queue, the worker, the rate-limit store and the schedule's lock share, one per instance, each line carrying its `instance`, the default instance's none) | `nest_rs::redis` | `warn` per connect attempt while the boot budget runs |
+| Module registration | `nest_rs::module` | `info` |
+| Lifecycle hooks (`#[hooks]`) | `nest_rs::lifecycle` | `error` for a hook that failed or panicked, `warn` for one abandoned at the budget |
+| Application spans and lines | `<crate>::<feature>` (e.g. `features::users`) | `info` |
+
+A directive matches every target its name begins with, so a family member's
+root silences its members (`nest_rs::oauth=off`), and no other target is a raw
+prefix of another.
+
+### Opening a library's lines
+
+A library quoting a client's payload or a secret below some level is clamped
+there, and a directive naming it opens it:
+
+```bash
+RUST_LOG=info,rmcp=debug nestrs run dev assistant
+```
+
+That writes rmcp's debug lines and what the table says they quote, so keep it
+to a development run. A clamp only narrows `RUST_LOG`, never opens what it
+closes: under `warn`, `tungstenite` writes its warnings alone, and under
+`nest_rs=debug` no library writes at all:
+
+| Library | Written from | Below that, it quotes |
+|---|---|---|
+| `rmcp` | nothing (`off`) | a client's `initialize` params, notifications and cancel reasons (`info`); its `Host` and protocol-version headers (`warn`); the session id it named, when the session store fails (`error`); each tool call's arguments and reply (`debug`, `trace`) |
+| `h2` | `error` | a PING's opaque data (`warn`); a GOAWAY's debug data (`debug`) |
+| `rustls` | `error` | a client's SNI (`warn`); its whole ClientHello (`trace`) |
+| `sqlx_postgres` | `error` | a malformed `.pgpass` line, password included, and an unknown connection parameter's value (`warn`) |
+| `sea_orm` | `debug` | its `connect` span's whole connection options, the URL's password included (`trace`): a span's fields reach your exporter whatever the console prints |
+| `tungstenite` | `info` | a close frame's reason (`debug`); every message (`trace`) |
+| `opentelemetry-otlp` | `info` | the export URL, whose userinfo or query may carry a collector's credential, and the collector's error body (`debug`) |
+
+The later of two directives for one target wins, and yours come after the
+framework's. `rustls=error` also holds rustls-platform-verifier's warnings, which
+`rustls_platform_verifier=warn` opens alone, and a span directive
+(`[audited]=debug`) opens what runs inside that span, a clamped library's events
+included. Under the clamp, one `/mcp` denial files one line, the framework's,
+and the mount says without the value what rmcp's own lines would have:
+
+| The mount says, on `nest_rs::mcp` | When |
+|---|---|
+| `mcp session manager failed`, `error`, its `call` | a session call failed |
+| a `warn` | a stream could not resume, or a `Host` rmcp refuses |
+| `mcp session store failed`, `error` or `warn` | your `SessionStore` failed: `error` for a load rmcp answers `500`, `warn` for a store or a delete it carries on past |
+
+Two stay rmcp's alone: why a session's handshake failed in its worker, and an
+event store's persist failures, the mount opening no event store. The statement
+log `<PREFIX>_SEAORM__SQLX_LOGGING` turns on is `sqlx::query`'s and stays open,
+each statement's SQL with its values bound apart.
+
+## A console that stalls
+
+Under `#[nest_rs::main]` the console is written by a thread of its own,
+`nestrs-log`, through a queue of `CONSOLE_QUEUE_LINES`, 16,384 lines, so no task
+waits on stdout. When stdout stops taking lines the queue fills, a line finding
+it full is dropped, and once a second one `warn` says how many since start:
+
+```text frame="terminal"
+ WARN nest_rs::app: log lines dropped while the console was stalled dropped=83617
+```
+
+The thread writes in batches, a line that wakes it waiting up to 2 ms for those
+filed after it. The `warn` takes the same queue, so if it is dropped the next
+carries the larger count, and a line stdout refuses outright is counted the same
+way, the first refusal said on stderr.
+
+Every exit `#[nest_rs::main]` controls, `main` returning, a panic leaving it or
+a second signal, waits for what was queued within `CONSOLE_FLUSH_TIMEOUT`, one
+second, the last step of [the way down](/fundamentals/shutdown/#the-way-down);
+past it the rest is lost and stderr says so. A process not on
+`#[nest_rs::main]`, a test binary, writes stdout directly, and a `println!`
+skips the queue, so it can appear before lines filed earlier.
+
+## Declaring a unit in a package
+
+A package's unit is declared once, by the crate that owns it, as the queue port
+declares its job:
+
+```rust title="from nest-rs-queue's unit.rs"
+/// One queue job attempt.
+pub const JOB: Unit = nest_rs_core::unit!(
+    "queue.job",
+    target: crate::TARGET,
+    kind: Consumer,
+    duration: JOB_DURATION,
+);
+```
+
+The name is `<crate>.<unit>`, `nestrs_kafka.message` for a package, and the span,
+the log record's event name and the console's message all read it; `unit!`
+refuses a name its crate does not own, and the edge words, `lifecycle` and the
+harness's `testing` stay the framework's. The package opens its span with
+`operation_span!` on its own target and files its line on `nest_rs::operation`,
+and `duration:` a `DurationHistogram` keyed by its span's fields
+(`MetricAttribute::bounded`, `MetricAttribute::known`) records every unit as an
+edge's are. The grammar is `nest_rs_core::operation_log`'s
+([writing a transport](/extending/transport/),
+[naming a package](/semver/#naming-a-package)).
+
+## Testing
+
+### Asserting on a line
+
+A suite captures what the app logs and finds a line by its target and message:
+
+```rust title="apps/api/tests/e2e/audit.rs (from the demo, abridged)"
+#[tokio::test]
+async fn every_write_the_api_admits_is_audited_once_and_nothing_else_is() {
+    let app = boot().await;
+    let admin = sign(&app, ORG_ID, Role::Admin);
+
+    let logs = LogCapture::install();
+    create_org(&app, &admin, "AuditedAcme").await;
+    app.http()
+        .get("/orgs")
+        .header(header::AUTHORIZATION, &admin)
+        .send()
+        .await
+        .assert_status_is_ok();
+    app.http()
+        .post("/orgs")
+        .body_json(&json!({ "name": "Anonymous" }))
+        .send()
+        .await
+        .assert_status(StatusCode::UNAUTHORIZED);
+
+    let audited = logs.find(features::audit::TARGET, "write audited");
+    assert_eq!(audited.len(), 1, "the admitted create alone: {audited:#?}");
+    assert_eq!(audited[0].field("host").as_deref(), Some("OrgsController"));
+    assert_eq!(audited[0].field("status").as_deref(), Some("201"));
+}
+```
+
+A line is matched by its constant message and read by its fields, never by a
+value in its text. Sending the requests is on
+[Testing](/testing/#sending-a-request).
+
+## Configuration
+
+The console reads three process variables, with no module to import. Bounds are
+on the [environment reference](/configuration/env-reference/#logging--rust_log-and-prefix_log_):
+
+| Variable | Default | What it sets |
+|---|---|---|
+| `RUST_LOG` | `info` | the filter, a level per target |
+| `<PREFIX>_LOG_FORMAT` | `text` under a declared development or test profile, `json` otherwise | the console's format |
+| `<PREFIX>_LOG_SOURCE_LOCATION` | `false` | whether a line carries its `file:line` |
+
+`<PREFIX>_HTTP__ACCESS_LOG` is the HTTP edge's, the access line's switch.
+
+## Limits
+
+- **A full console queue drops lines** rather than holding the app; ship every
+  line through the [OTel logs bridge](/opentelemetry/#logs), which the queue does
+  not touch.
+- **A hard kill loses what was queued**, as it would with any writer.
+- **Text carries no `trace_flags`**; JSON does.
+- **A line never holds a client's value**: the server's names alone, a
+  refused value said by kind.
+
+## What fails if you get it wrong
+
+- A `<PREFIX>_LOG_FORMAT` that is neither `text` nor `json` stops the boot,
+  naming the variable: a typo never falls back to the profile's default.
+- A `RUST_LOG` that does not parse stops the boot, naming the variable and never
+  its value.
+- `trace_id`, `span_id` or `actor_id` written as an event field gives a backend
+  a second spelling of what the line already carries.
+- A `format!` in place of a field leaves the backend opaque text it cannot
+  filter on.
+- `nest_rs::operation=off` silences a package's units too, since they file on
+  the same target.
+
+## Going further
+
+- [OpenTelemetry](/opentelemetry/) — the same lines, exported.
+- [Correlation](/fundamentals/correlation/) — the trace context every line
+  carries.
+- [Environment reference](/configuration/env-reference/) — every variable the
+  console reads.

@@ -689,7 +689,7 @@ ERROR nest_rs::queue: job dead-lettered: handler panicked panic=transcoder state
 The worker keeps running, and the attempt's `queue.job` line says
 `outcome="panic"` under the same `span_id`. Under `#[nest_rs::main]` no raw
 `thread … panicked` line reaches stderr
-([a panic is said once](/opentelemetry/operation-log/#a-panic-is-said-once-without-its-value)).
+([a panic is said once](/logging/#a-panic-is-said-once-without-its-value)).
 A conflict, a deadlock or a dropped connection before `COMMIT` retries.
 
 ## Long-running jobs

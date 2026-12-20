@@ -1411,7 +1411,7 @@ lists what the boot, a log or the wire shows when one is missed.
       lifecycle hook `lifecycle.hook`. A `5xx` is filed once, by the edge:
       `service error surfaced as 500` and `token request failed` read
       `request failed` / `request unavailable` on `nest_rs::http`, a handler's
-      `503` at `warn`. See the table in [Logs](/opentelemetry/logs/).
+      `503` at `warn`. See the table in [Logging](/logging/#setting-a-level-per-target).
     - **A span says `Error` for the server's own failure alone.** A `ws.message`,
       a `graphql.operation`, a `graphql.field` and a `graphql.subscription` record
       no `error.type` and no status for a failure their caller earned, as an HTTP
@@ -1422,7 +1422,7 @@ lists what the boot, a log or the wire shows when one is missed.
       tungstenite's, sqlx-postgres's and the OTLP exporter's lines are written
       only once `RUST_LOG` names the library (`info,rmcp=info`), and that
       directive writes what the library quotes; see
-      [the libraries the framework wires](/opentelemetry/logs/#the-libraries-the-framework-wires).
+      [the libraries the framework wires](/logging/#opening-a-librarys-lines).
     - **Every duration has a range**, checked at boot whether it comes from the
       environment or is pinned in code, and a value outside it fails the boot
       naming the variable — the [env-var reference](/configuration/env-reference/)

@@ -367,6 +367,7 @@ export default defineConfig({
         {
           label: 'Operations',
           items: [
+            { autogenerate: { directory: 'logging' } },
             { autogenerate: { directory: 'opentelemetry' } },
             { autogenerate: { directory: 'server-timing' } },
             { autogenerate: { directory: 'health' } },

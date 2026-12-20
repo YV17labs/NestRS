@@ -1754,7 +1754,7 @@ field by field, each in
 | `<PREFIX>_HTTP__SECURITY_HEADERS_CONTENT_SECURITY_POLICY` | off | `Content-Security-Policy` |
 | `<PREFIX>_HTTP__SERVER_HEADER` | `false` | `Server: nestrs/<version>`, the framework crate's; off leaves no fingerprint |
 | `<PREFIX>_HTTP__COMPRESSION` | `false` | [response compression](#compressing-responses) |
-| `<PREFIX>_HTTP__ACCESS_LOG` | `true` | the `http.request` line on `nest_rs::operation` ([The operation log](/opentelemetry/operation-log/)) |
+| `<PREFIX>_HTTP__ACCESS_LOG` | `true` | the `http.request` line on `nest_rs::operation` ([the operation line](/logging/#reading-the-http-access-line)) |
 | `<PREFIX>_HTTP__TRUSTED_PROXIES` | none | [the proxies whose headers are believed](#trusting-a-proxy) |
 
 Bounds are on the

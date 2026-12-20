@@ -170,7 +170,7 @@ collector keeps.
 
 The span keeps the values the client chose that the conventions ask for,
 `url.path`, `user_agent.original` and `http.request.method_original`, a stated
-exception to the rule the [access line](/opentelemetry/operation-log/#access-log)
+exception to the rule the [access line](/logging/#reading-the-http-access-line)
 follows. A header recorded beyond them, under `http.request.header.<key>`, is
 one that parsed: a `traceparent` the transport did not continue as its four hex
 fields, and a trusted proxy's `X-Request-Id` only as a UUID or 16 to 64 hex
@@ -432,7 +432,7 @@ Each statement and Redis command is timed the same way in
 `db.client.operation.duration` (stable; Redis's `db.system.name` in development),
 keyed by its database and what it did, into `[0.001, 0.005, … 10]` seconds
 ([statements and commands](#statements-and-commands)). A package's unit declares
-its own histogram with `unit!`'s `duration:` ([the operation log](/opentelemetry/operation-log/)).
+its own histogram with `unit!`'s `duration:` ([declaring a unit](/logging/#declaring-a-unit-in-a-package)).
 
 The process and its runtime report their load, read at each export and never
 between:
@@ -537,7 +537,7 @@ span of your own names that span. Its body is the line's message and its
 attributes the other fields: an operation line's event name and fields are kept
 until the next major, any other line's are not
 ([Telemetry names](/semver/#telemetry-names)). Without an endpoint the bridge is
-skipped, and what the console writes is on [Logs](/opentelemetry/logs/).
+skipped, and what the console writes is on [Logging](/logging/).
 
 ## Encrypting the export
 
@@ -665,7 +665,7 @@ The exporter reads the variables the
 names, with no prefix, over what `OpenTelemetry::init_with` pins, field by field.
 Bounds are on the
 [environment reference](/configuration/env-reference/#opentelemetry--the-specifications-otel_),
-and the console's own variables on [Logs](/opentelemetry/logs/):
+and the console's own variables on [Logging](/logging/#configuration):
 
 | Variable | Default | What it sets |
 |---|---|---|
@@ -799,7 +799,7 @@ so use `#[tracing::instrument]` or `future.instrument(span).await`.
 
 ## Going further
 
-- [Logs](/opentelemetry/logs/) — what the console writes, and the operation line.
+- [Logging](/logging/) — what the console writes, and the operation line.
 - [Correlation](/fundamentals/correlation/) — the trace context underneath.
 - [Server-Timing](/server-timing/) — a request's timings in the browser.
 - [What exporting costs](/benchmarks/#what-exporting-telemetry-costs) — 5.8 µs

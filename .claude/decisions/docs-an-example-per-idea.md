@@ -188,7 +188,10 @@ feature names: the overview, four recipes and the threat model.
   sub-folder, so its pages need no slug in the config.
 - **A heading another section links by fragment is kept verbatim** on the page
   its redirect lands on, so a link rewritten to the new page keeps its
-  fragment.
+  fragment. One does not: /seaorm/'s `the modules` linked endpoint-guards'
+  `## The modules`, a table /authz/ does not keep, and opens
+  `#importing-the-module-on-each-edge`, the section that shows each edge's
+  module.
 - **Of the links pages outside the section held on main, five open another
   page than their redirect's** (STYLE § F): the landing's Authentication card
   opens `/security/`, whose list opens every capability its words name;

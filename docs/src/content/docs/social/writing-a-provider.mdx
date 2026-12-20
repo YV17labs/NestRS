@@ -187,7 +187,7 @@ import names the crate, so it is linked.
 ### Proving the shared flow drives the provider
 
 A provider keeping the default `authorize` proves it reaches its configured client
-in a unit test, with no app and no provider, as
+in its crate's `integration` suite, with no app and no provider, as
 [`nest-rs-social`'s provider suite](https://github.com/YV17labs/NestRS/blob/HEAD/crates/nest-rs-social/tests/integration/provider.rs)
 does:
 

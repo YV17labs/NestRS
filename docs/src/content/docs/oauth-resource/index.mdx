@@ -226,11 +226,10 @@ async fn a_token_from_an_issuer_the_document_does_not_name_opens_no_session() {
 ```
 
 `open_session`, `post_message` and `initialize_request` drive the MCP endpoint
-([`nest_rs::testing::mcp`](https://docs.rs/nest-rs-testing/latest/nest_rs_testing/mcp/index.html)),
-and `app.bearer` signs claims the app verifies
-([Signing a bearer the app verifies](/testing/#signing-a-bearer-the-app-verifies)),
-and a token minted for another audience is refused on
-[Refusing a missing or forged bearer](/testing/#refusing-a-missing-or-forged-bearer).
+([`nest_rs::testing::mcp`](https://docs.rs/nest-rs-testing/latest/nest_rs_testing/mcp/index.html)).
+`app.bearer` signs both tokens, the foreign one keeping the `iss` the test set; the
+same suite's token minted for another audience is on
+[Signing a bearer the app verifies](/testing/#signing-a-bearer-the-app-verifies).
 
 ## Configuration
 

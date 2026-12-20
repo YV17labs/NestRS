@@ -69,6 +69,10 @@ cargo add nest-rs --features ws
 message carries `#[authorize]`, or `seaorm`, which implies it; the decorator
 names the feature when it is missing.
 
+The crate re-exports what a gateway names beside it, so the manifest stays one
+line: `nest_rs::ws::serde_json` for a payload's JSON and a push's error, and
+`nest_rs::ws::tracing` for the gateway's logger.
+
 ## Wire it in
 
 ### The gateway's module
@@ -166,6 +170,20 @@ Every frame in and out of a gateway rides one envelope:
 `event` is a string, and `data` is whatever JSON the handler reads. The envelope
 is a JSON object and only an object: an array is never read by position, so
 `["message", {…}]` is no `message`.
+
+[`WsEnvelope`](https://docs.rs/nest-rs-ws/latest/nest_rs_ws/struct.WsEnvelope.html)
+is that shape as a type, for a client or an adapter building a frame by hand:
+
+```rust title="nest_rs::ws::WsEnvelope"
+use nest_rs::ws::{WsEnvelope, serde_json};
+
+let frame = WsEnvelope::encode("ping", &"pong")?;
+let parsed: WsEnvelope = serde_json::from_str(&frame)?;
+assert_eq!(parsed.event, "ping");
+```
+
+A missing `data` decodes to `null`, and `serde_json::from_str::<WsEnvelope>`
+refuses an array as it refuses a string.
 
 ### Binding a method to an event
 
@@ -607,9 +625,13 @@ Here a service token, which names no user, tries to post:
 
 The gate runs right after the message's guards, before any interceptor, filter
 or pipe. A rule about the caller alone needs no guard: it is a
-[capability](/authz/#subjects-no-table-holds) the policy grants. A `5xx` denial
-never carries the guard's text, only the opaque frame every unexplained failure
-answers.
+[capability](/authz/#subjects-no-table-holds) the policy grants.
+
+A `4xx` denial says its sentence and, beside its `code`, what the client acts
+on: `data.requiredScopes` for a token too narrow, `data.retryAfterSeconds` for
+a rate limit. A `503` answers `service unavailable` under `UNAVAILABLE`, with
+`retryAfterSeconds` when the guard knows the wait, and a `500` the opaque
+`internal error` under `INTERNAL`. Neither carries the guard's text.
 
 ### Reading rows under the caller's ability
 
@@ -709,8 +731,9 @@ impl GuardFor<WsView> for MutedGuard {}
 
 The boot refuses a gateway whose upgrade attaches no `Claims`, which the guard
 declares it expects, and the edge files its refusal on `features::chat` with
-`reason = "muted"`. A guard on the struct declares `GuardFor<HttpView>`, never
-`GuardFor<WsView>`. A denial short-circuits the chain: later guards, the gate,
+`reason = "muted"`. A guard on the struct declares `GuardFor<HttpView>`, and
+one declaring both, as `AuthzGuard` does, serves at the upgrade and beside a
+message. A denial short-circuits the chain: later guards, the gate,
 the filters and the handler do not run.
 
 ## Rooms and pushes
@@ -765,12 +788,11 @@ connection holds it. A disconnect drops the membership, with no cleanup to write
 
 `WsClient` pushes to one connection, a room, or every connection:
 
-| Method | Reaches |
-|---|---|
-| `client.emit(event, &data)` | This connection only. |
-| `client.to(room, event, &data)` | Every connection in `room`. |
-| `client.broadcast(event, &data)` | Every live connection, including this one. |
-| `client.registry()` | The underlying `WsServer`. |
+| Method | Reaches | Returns |
+|---|---|---|
+| `client.emit(event, &data)` | This connection only. | `Result<bool, _>`, `Ok(true)` when its outbox took the frame |
+| `client.to(room, event, &data)` | Every connection in `room`. | `Result<usize, _>`, how many outboxes took it |
+| `client.broadcast(event, &data)` | Every live connection of the gateway's registry, this one included. | `Result<usize, _>`, how many outboxes took it |
 
 ```rust title="crates/features/src/chat/ws/gateway.rs"
 #[subscribe_message("say")]
@@ -781,10 +803,15 @@ async fn say(&self, msg: SendMessageDto, client: &WsClient) -> Result<(), WsErro
 }
 ```
 
-Each push returns how many outboxes accepted the frame, or `Err` when `data`
-does not serialize; a frame an outbox refuses is shed with one `warn`, so the
-loop never waits on a slow client. `to` does not require the sender to be in the
-room, which is why authorization belongs in a guard.
+A push is `Err` when `data` does not serialize; a frame an outbox refuses is
+shed with one `warn`, so the loop never waits on a slow client. `to` does not
+require the sender to be in the room, which is why authorization belongs in a
+guard.
+
+`client.registry()` is the gateway's registry, type-erased as
+[`Registry`](https://docs.rs/nest-rs-ws/latest/nest_rs_ws/trait.Registry.html):
+its `broadcast_value`, `emit_to_value` and `emit_value` push a
+`serde_json::Value` already built, and `join` and `leave` take a connection id.
 
 ### Pushing from a service
 
@@ -831,12 +858,12 @@ use super::service::ChatService;
 pub struct ChatModule;
 ```
 
-| `WsServer` method | Reaches | `WsClient` analog |
-|---|---|---|
-| `broadcast(event, &data)` | Every live connection. | `client.broadcast(...)` |
-| `emit_to(room, event, &data)` | Connections joined to `room`. | `client.to(room, ...)` |
-| `emit(conn_id, event, &data)` | One specific connection by id. | `client.emit(...)` (this connection) |
-| `connection_count()` | Live connection total. | — |
+| `WsServer` method | Reaches | Returns | `WsClient` analog |
+|---|---|---|---|
+| `broadcast(event, &data)` | Every live connection of the registry. | `Result<usize, _>` | `client.broadcast(...)` |
+| `emit_to(room, event, &data)` | Connections joined to `room`. | `Result<usize, _>` | `client.to(room, ...)` |
+| `emit(conn_id, event, &data)` | One specific connection by id. | `Result<bool, _>`, `Ok(false)` once it is gone | `client.emit(...)` (this connection) |
+| `connection_count()` | Live connection total. | `usize` | — |
 
 `WsModule` provides the registry and attaches no transport. The registry holds
 the sockets of this process: a scheduled task, a queue processor or a route
@@ -847,7 +874,9 @@ or an id the client then fetches through a gated message
 
 ### Isolating a gateway's connections
 
-A namespace marker gives a gateway a registry of its own:
+Every gateway with no namespace shares one registry, `WsServer<Global>`: in the
+demo, `ChatService`'s broadcast reaches every `/users` socket too. A namespace
+marker gives a gateway a registry of its own:
 
 ```rust title="crates/features/src/notifications/ws/gateway.rs (from the demo, abridged)"
 pub struct NotificationsNs;
@@ -857,39 +886,49 @@ pub struct NotificationsNs;
 pub struct NotificationsGateway;
 ```
 
-A service pushing to that audience injects the typed registry, and its module
-imports `WsModule`, as for the default one:
+A provider pushing to that audience injects the typed registry. It sits beside
+the gateway, in the adapter `live` imports, since the registry holds the sockets
+of the process serving `/notify`:
 
-```rust title="crates/features/src/notifications/service.rs"
+```rust title="crates/features/src/notifications/ws/alerts.rs"
 use std::sync::Arc;
 
 use nest_rs::core::injectable;
-use nest_rs::ws::WsServer;
+use nest_rs::ws::{WsServer, serde_json};
 
-use crate::notifications::NotificationsNs;
+use super::gateway::NotificationsNs;
 
 #[injectable]
-pub struct NotificationsService {
+pub struct Alerts {
     #[inject]
     server: Arc<WsServer<NotificationsNs>>,
 }
 
-impl NotificationsService {
-    pub fn alert(&self, text: &str) -> Result<usize, serde_json::Error> {
+impl Alerts {
+    pub fn send(&self, text: &str) -> Result<usize, serde_json::Error> {
         self.server.broadcast("alert", &text)
     }
 }
 ```
 
-```rust title="crates/features/src/notifications/module.rs"
+```rust title="crates/features/src/notifications/ws/module.rs"
 use nest_rs::core::module;
 use nest_rs::ws::WsModule;
 
-use super::service::NotificationsService;
+use super::alerts::Alerts;
+use super::gateway::NotificationsGateway;
+use crate::authn::AuthnModule;
 
-#[module(imports = [WsModule], providers = [NotificationsService])]
-pub struct NotificationsModule;
+#[module(
+    imports = [AuthnModule, WsModule],
+    providers = [NotificationsGateway, Alerts],
+)]
+pub struct NotificationsWsModule;
 ```
+
+Only a binary serving `/notify` reaches its sockets. A worker injecting
+`WsServer<NotificationsNs>` boots, but its registry is empty, so `broadcast`
+returns `Ok(0)` ([Limits](#limits)).
 
 `WsServer<Global>`, the default, and `WsServer<NotificationsNs>` are two
 singletons: a broadcast on one never reaches the other's sockets, and `ChatGateway`
@@ -963,8 +1002,11 @@ timeout from closing a quiet socket.
 ## Handshakes the server refuses
 
 A gateway's handshake is a `GET`, answered `405` with `Allow: GET, HEAD` for any
-other method. A handshake the server cannot accept is answered before any socket
-opens, with a problem document never quoting what was sent:
+other method. Its `Origin` is checked first, then the gateway's guards run, then
+the handshake itself is read, so a caller the guards refuse hears their `401` or
+`403` and learns nothing of the handshake. A handshake the server cannot accept
+is then answered before any socket opens, with a problem document never quoting
+what was sent:
 
 | The handshake | Status |
 |---|---|
@@ -1027,7 +1069,7 @@ Each message is a unit of its own, filed on the targets an operator filters:
 | `nest_rs::ws` | what the gateway refuses of a client, where it failed included | `debug` |
 | `nest_rs::ws` | a shed frame, a timeout, a silent peer, a close past the cap, `websocket message unavailable` behind a `503` | `warn` |
 | `nest_rs::ws` | `websocket message failed`, an opaque failure's chain | `error` |
-| the guard's target, `nest_rs::layers` when it declares none | `guard denied the message` | `warn` |
+| the guard's target, `nest_rs::layers` when it declares none | `guard denied the message` | `warn`, `error` for a `500` |
 | `nest_rs::authz` | a gate's denial, a row refused to its caller | `warn` |
 
 ### Following one socket
@@ -1175,8 +1217,22 @@ async fn the_socket_lifetime_ceiling_closes_the_socket() {
 }
 ```
 
-A seeded `WsConfig` pins the bound for that app alone. The socket's other calls
-are on [Testing](/testing/#serving-the-app-on-a-real-port).
+A seeded `WsConfig` pins the bound for that app alone. `app.socket(path)` takes
+the upgrade's `.header(name, value)` and `.timeout(d)`, the budget its reads wait,
+then opens the socket:
+
+| Call | What it does |
+|---|---|
+| `.connect()`, `.try_connect()` | opens the socket, panicking or answering `Err` on a refused handshake |
+| `.expect_refused()` | opens it expecting a refusal, and answers the status the server sent |
+| `send(event, data)` | sends one envelope |
+| `send_text(text)`, `send_binary(bytes)` | sends a raw frame: a malformed envelope, one past the cap, a binary frame |
+| `next_envelope()` | reads the next envelope, panicking on silence or on a close |
+| `next_frame()`, `next_frame_within(d)` | reads the next frame of any kind, `None` on silence |
+| `read_within(d)` | reads the next frame, telling silence from a socket that died with no Close (`1006`) |
+| `expect_silence(d)` | asserts no frame arrives within `d` |
+| `expect_close()` | reads until the server's Close, answering its code and reason |
+| `close(code, reason)` | sends a Close, answering the one the server sends back (RFC 6455 §5.5.1) |
 
 ## Configuration
 
@@ -1219,6 +1275,9 @@ they overlay. This page is the namespace's home on the
   It almost certainly belongs on the `#[gateway]` struct.
 - A message no guard identifying a caller covers, and no `#[public]`, fails the
   boot, naming every such message and each remedy; a rate limit covers nothing.
+- A gateway running no guard identifying a caller at its upgrade, with no
+  `#[public]` message, fails the boot whatever its messages bind: any caller
+  connects, and its hooks and pushes reach that caller.
 - `#[public]` behind an upgrade guard that authenticates or authorizes fails the
   boot, naming the guard.
 - An `#[authorize]` message whose upgrade attaches no ability fails the boot:

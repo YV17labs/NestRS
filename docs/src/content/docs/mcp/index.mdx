@@ -575,9 +575,14 @@ ability, and answers the post judged for that caller. `resources/templates/list`
 advertises every template with its name, description and media type.
 
 A template stays RFC 6570 level 1: a variable is `{name}`, named like the
-parameter taking it, and its value is percent-decoded, then parsed with
-`FromStr`. An operator, a modifier, or a variable no parameter takes does not
-compile.
+parameter taking it, and its value is what simple expansion writes, so
+`post://{id}` never reads `post://a/b`. The value ends at the first occurrence of
+the literal after it, and is percent-decoded, then parsed with `FromStr`.
+
+An operator or a modifier (`{+path}`, `{id:3}`) does not compile, nor do two
+variables side by side (`{id}{slug}`) or one named twice. A variable no
+parameter takes, but for the one `bind` reads, and a parameter no variable names
+do not compile either.
 
 A URI no template writes, a variable that does not parse, a row the caller may
 not have and a `None` are one answer, MCP's *Resource not found*, under
@@ -624,8 +629,9 @@ client reads, never whether the operation failed, so its unit of work rolls back
 either way.
 
 An `#[interceptor(stage = unit)]` serving MCP runs once around every request,
-before rmcp decodes it. Every operation's layers are composed at boot, so one
-no module provides fails the boot.
+before rmcp decodes it; its `Layer::serves` reads the unit,
+`nest_rs::mcp::unit::OPERATION`. Every operation's layers are composed at boot,
+so one no module provides fails the boot.
 
 ### Resolving a request-scoped provider
 
@@ -745,6 +751,16 @@ The endpoint answers a refusal by its kind:
 None quotes what the client named: a prompt name, a URI, a task id or a header
 is the client's, and stays out of the answer.
 
+Two refusals carry no class: in a session negotiated before `2026-07-28`, rmcp
+answers `subscriptions/listen`, and a `tasks/*` method when no host offers
+tasks, inside the session's stream, before any host or the endpoint reads it.
+
+A request the transport turns away, an `MCP-Protocol-Version` it does not know
+or an `Mcp-Method` or `Mcp-Name` header the body contradicts, is answered the
+status's problem document, under the class its status names. A refusal rmcp
+words without quoting the request keeps its sentence, such as `Not Acceptable:
+Client must accept both application/json and text/event-stream`.
+
 ## Endpoints
 
 ### Sharing one endpoint across features
@@ -765,15 +781,19 @@ pub struct AssistantModule;
 ```
 
 ```text frame="terminal"
-INFO nest_rs::routes: mounted endpoint surface="mcp" host="McpModule" path="/mcp"
 INFO nest_rs::routes: mounted host="AudioTool" method="transcode_status" path="/mcp" tool="transcode_status"
 INFO nest_rs::routes: mounted host="UsersTool" method="list_people" path="/mcp" tool="list_people"
+INFO nest_rs::routes: mounted endpoint surface="mcp" host="McpModule" path="/mcp"
 ```
 
 `tools/list`, `prompts/list` and `resources/list` are the union of the path's
-hosts, a `tools/call` or a `prompts/get` goes to the host declaring the name, and
-the advertised capabilities are the union of theirs. Anything else is offered to
-each host in turn. A single host on a path is served verbatim.
+hosts, and a listing no host serves answers `Method not found`. A `tools/call` or
+a `prompts/get` goes to the host declaring the name, and the advertised
+capabilities are the union of theirs. A single host on a path is served verbatim.
+
+Anything else is offered to each host in turn, and when every host refuses it,
+the client hears the refusal of a host that serves that method, never `Method
+not found` from one that does not.
 
 ### Giving a feature its own endpoint
 
@@ -794,9 +814,9 @@ pub struct PostsTool {
 
 The two endpoints list only their own tools: MCP namespaces tools per endpoint,
 so a second path is the namespace. `name` and `title` override the app's
-identity per field. `path`, `name` and `title` are the whole list: a field
-describing the server, such as `version` or `instructions`, is a compile error on
-a host.
+identity per field, and two hosts on one path declaring either fail the boot,
+naming both. `path`, `name` and `title` are the whole list: a field describing
+the server, such as `version` or `instructions`, is a compile error on a host.
 
 ### Declaring the server's identity
 
@@ -905,6 +925,19 @@ pub struct AssistantModule;
 Without one, another instance, or this one restarted, answers a session's next
 request `404`, and its client opens a new one.
 
+The endpoint keeps each session's principal beside the client's handshake, under
+the `_meta` key `dev.nestrs/principal`, so a store holds that key as it was
+written. A stored session carrying no such key, stored by an earlier release,
+is refused to every caller, and so is one bound to a principal naming no subject
+on a gated endpoint, as every session a public endpoint opens is. One `warn` on
+`nest_rs::mcp` says `mcp session refused: stored without its principal` or
+`stored for a principal naming no subject`, and the client opens a new session.
+
+A restored session takes a place under `<PREFIX>_MCP__MAX_CONCURRENT_SESSIONS`,
+and past the cap it is refused as an `initialize` is. A request naming a session
+another request is restoring waits for that restore, and when the cap refuses
+it, the request is answered `404`, not `503`.
+
 ### Pinging a silent client
 
 A session's stream asks a client gone quiet whether it is still there:
@@ -991,7 +1024,15 @@ impl ServerHandler for EchoTool {}
 
 `#[tools]` writes the whole handler, so it cannot share one with yours. The
 protocol types live under `nest_rs::mcp::model` and the per-operation handles
-under `nest_rs::mcp::service`. Such a host declares no operation for a layer to
+under `nest_rs::mcp::service`; a request-scoped provider comes from
+`nest_rs::core::current_request_scope()`, since `Scoped<T>` is `#[tools]`'s.
+
+A request the server sends the client, elicitation or sampling, goes out through
+the operation's peer on a session below protocol `2026-07-28`. That revision
+forbids one, so rmcp refuses it there, and the operation answers an
+`InputRequiredResult` instead.
+
+Such a host declares no operation for a layer to
 run on, so `#[use_guards]`, `#[use_interceptors]`, `#[use_exception_filters]` and
 `#[meta]` beside its `#[mcp]` do not compile; its endpoint is guarded where every
 MCP request is, and every row it reads still comes through the ambient ability.
@@ -1208,6 +1249,8 @@ pins a base they overlay. Bounds are on the
   the boot, naming it.
 - Two `McpModule::for_root` openings, or two declaring an `McpIdentity`, fail the
   boot naming both imports, even when the two are equal.
+- Two hosts on one path each declaring `name` or `title` fail the boot:
+  `` two MCP hosts declare the identity of "/mcp/posts": PostsTool and DraftsTool — an endpoint reports one serverInfo, so declare it on one host and let the others inherit it ``.
 - A module declaring `EndpointGuards<McpView, _>` beside an opening fails the
   boot, naming the declaration.
 - Two hosts on one path serving one tool or prompt name, or reading one template,

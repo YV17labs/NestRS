@@ -1,7 +1,7 @@
 //! [`Attempting`] — the policies whose attempt this thread is polling now, and
 //! what each attempt shares with the calls of its policy it makes: the rule
-//! stated whole, which the docs copy once (`fundamentals/failures-and-fallbacks`,
-//! *A call inside an attempt of its own policy*) and every other page links.
+//! stated whole, which the docs copy once (`resilience`, *A call inside an attempt of its own
+//! policy*) and every other page links.
 //!
 //! **Who.** A run opened while its thread polls an attempt of its own policy —
 //! a decorated method or a `run` calling another of that policy, directly or

@@ -115,8 +115,9 @@ async fn access(&self, action: Action, id: Uuid)
 }
 ```
 
-A soft-deleted row is `Missing` for every action: both lookups hide it, as
-every `Repo` read does. Two things to notice:
+A soft-deleted row is `Missing` for every action: both lookups are
+`unscoped_by_id`, which [hides it](/seaorm/#soft-deleting-rows). Two things to
+notice:
 
 1. **The authorization is decided in SQL.** The scoped lookup filters the
    primary key by the ability's `condition_for(action)` — the exact condition the list
@@ -215,7 +216,7 @@ A bound route needs `AuthnGuard` and `AuthzGuard` bound on the controller.
 The boot refuses a route no guard covers and a route whose guards attach no
 ability — `AuthnGuard` without `AbilityGuard` — and the access graph a service
 no import reaches, but not a policy that grants too much. Pin every by-id route
-with a [negative-path test](/testing/negative-path/) — auth refused,
+with a [negative-path test](/testing/#testing-what-must-be-refused) — auth refused,
 cross-tenant denied, malformed id rejected.
 </Aside>
 

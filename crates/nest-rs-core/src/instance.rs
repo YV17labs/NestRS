@@ -140,6 +140,11 @@ impl InstanceDeclaration {
             .filter(|entry| entry.name == I::NAME && (entry.marker)() != TypeId::of::<I>())
             .map(|entry| entry.declaration)
     }
+
+    /// The name every marker linked into the binary reads its instance under.
+    pub fn names() -> impl Iterator<Item = &'static str> {
+        inventory::iter::<Self>().map(|entry| entry.name)
+    }
 }
 
 inventory::collect!(InstanceDeclaration);

@@ -56,14 +56,121 @@ seam.
 - **A "Testing" group** of one page: testing joins Fundamentals.
 - **GraphQL, WebSockets and MCP under one label**: a reader opens one edge, and
   each is a group of its own.
+- **A page of its own for federation, for the subscription socket or for the query
+  limits**: each is read by the resolver's author, on the one feature `graphql`,
+  and a page is split by reader, never by size (STYLE § B).
 - **A committed counting script, or a build check on density**: words per block
   is a reading of a page, not a fact the code owes. STYLE is held by review
   (`AGENTS.md`, *How a rule is held*).
 
 ## Left out
 
-- Only the queue's section is rewritten; every other section still reads at
-  the old density until its own change rewrites it, and eleven section
-  indexes still draw a *Basics* and an *All options* list until then.
+- Each section is rewritten by a change of its own; one whose change has not
+  landed still reads at the old density, and its index may draw a *Basics* and
+  an *All options* list until then.
 - No test reads a page against STYLE: the example budget, the heading shapes
   and the page types are held by review alone.
+
+## 2026-12-15 — the database section
+
+Twenty-two pages became four, split by feature and by reader: `/seaorm/` the
+vendor a developer writes entities, services and CRUD on, `/database/` the port
+whose unit of work every edge shares, `/database/writing-a-driver/` for whoever
+writes a driver, as the queue's, and `/database/migrations/` a recipe, since
+migrating and seeding cross the CLI, the queue's outbox and the schedule's
+claims.
+
+**The gates it was written to**, in prose words per fenced block: 110 on
+`/seaorm/`, 120 on `/database/` and on the driver's page, 100 on the recipe, 110
+over the four. The two at 120 state a contract, where a table of rules stands
+for an example more often.
+
+**Refused:**
+
+- **One page for both features**: they are two features and two readers, since a
+  driver's author types `database` and an app's developer `seaorm`, and
+  `/database/` would then name its vendor on every line.
+- **Topic pages kept under `database/`** (errors, pagination, health): that
+  splits a capability by size, which STYLE § B refuses.
+- **`#[dataloader]` moved to `graphql/`**: its loaders run through `Repo`, under
+  the ability the entity's page explains.
+- **A JSON answer block for the partial GraphQL mutation**: the suite pins
+  `data` and the error's path, not a whole answer, and STYLE § D.2 refuses
+  invented evidence.
+- **`/database/` installing `database`**: the port ships no binding, so the
+  page's `Wire it in` would not compile on its own install line. It installs
+  `seaorm`, as `/queue/` installs `redis-queue`, and STYLE § B states the
+  case; the crate's README and `/database/writing-a-driver/` install `database`
+  without `seaorm`.
+
+**What comes after it**: the examples are still SeaORM's grammar. The ORM of our
+own (`ROADMAP.md`, item 11) rewrites them once and renames `/seaorm/`; it then
+edits the destinations of `docs/src/redirects/database.json` in place, so an old
+route still arrives in one hop.
+
+## 2026-12-15 — the fundamentals section
+
+Thirty-one pages became fourteen: ten under `/fundamentals/`, the kernel's
+concepts, and four capability pages.
+
+- **`/guards/`, `/pipes/`, `/reqwest/` and `/resilience/` left `/fundamentals/`**:
+  each is a feature a developer types after `--features`, and a capability's page
+  is named for it (`rules/docs.md`). Interceptors and exception filters stayed,
+  since no feature names them.
+- **Shutdown stays apart from the lifecycle** for its other reader, the operator
+  sizing a grace period.
+- **Guards and pipes sit under Fundamentals**, beside the other layers;
+  `/reqwest/` and `/resilience/` under Operations, where a service is run against
+  the ones it calls.
+
+**The gates it was written to**: at most 100 words of prose per fenced block on
+each page, tables apart, and under 110 over the section, tables counted. The
+section went from 283 words per block to 104, over 140 blocks and then 189; the
+densest page is `/fundamentals/execution-context/`, at 99.8.
+
+**Refused:**
+
+- **Six resilience pages kept**: one capability read by one developer, which
+  STYLE § B splits by reader, never by size.
+- **A `/fundamentals/guards/` slug for a feature**: a section's word before a
+  feature's name is a second place to look for it.
+- **Guards under Security**: authn and authz are that group's, a guard is the
+  kernel's layer and gates anything.
+- **A `Run it` section on a capability the demo does not run**: its output would
+  be invented evidence.
+- **A fence with no test behind its calls, to reach the density**: a page over
+  the gate is cut, never padded.
+
+## 2026-12-15 — the testing page holds the harness, and indexes each page's Testing
+
+Nine pages became one. `/testing/` is the capability page of the `testing`
+feature: it documents the harness once, an item's one home being the rule of
+`docs/STYLE.md` § A, and a capability page's `Testing` shows the test of that
+capability and links it. `/testing/` closes its own sections on `Testing a capability`, one
+row per capability page, the fragment `#testing` on a row once the page holds the
+section. Every removed `/testing/` route redirects to `/testing/`.
+
+**Refused:**
+
+- **The index under the controlled heading `Testing`**: on the page titled
+  Testing the heading says nothing (`/testing/#testing`).
+- **A harness method documented on the capability that uses it**
+  (`ephemeral_database` on the database's page, `bearer` on authentication's):
+  several capabilities use each, so the method would have several homes.
+- **A redirect from a removed testing route to another section's page**:
+  `redirectsIn` refuses a chain the day that section moves the page.
+- **A fragment in a link into a section still being rewritten**: the links
+  validator follows a redirect for a page, never for a heading.
+- **A T-INDEX page of cards**: the `testing` feature is a capability a developer
+  installs, with tasks of its own.
+- **The policy tests moved into security's pages by this change**: that section
+  is rewritten whole by a change of its own.
+
+**Left out, each with what closes it:**
+
+- The policy tests and the four refusals stay on `/testing/` until
+  authorization's page holds its `Testing`.
+- A row without `#testing` gains it in the change giving its page the section.
+- No page shows a test using `LogCapture`, `printed`, `wait_until`, `wait_for`,
+  `url_on`, `url_as`, `url_at`, `TestForm`, `nest_rs::testing::mcp` or `WsSocket`:
+  docs.rs holds them until a capability page's test needs one.

@@ -6,4 +6,4 @@ A `proc-macro` companion crate — never added directly. Its decorators are re-e
 
 Part of [NestRS](https://nestrs.dev/7.x/) — every framework crate ships at the same version in lockstep, under one [semver policy](https://nestrs.dev/7.x/semver/).
 
-[Documentation](https://nestrs.dev/7.x/fundamentals/resilience/) · [GitHub](https://github.com/YV17labs/NestRS)
+[Documentation](https://nestrs.dev/7.x/resilience/) · [GitHub](https://github.com/YV17labs/NestRS)

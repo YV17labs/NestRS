@@ -1,0 +1,10 @@
+{
+  "/testing/driving/": "/testing/",
+  "/testing/e2e/": "/testing/",
+  "/testing/headless/": "/testing/",
+  "/testing/integration/": "/testing/",
+  "/testing/negative-path/": "/testing/",
+  "/testing/overrides/": "/testing/",
+  "/testing/policy/": "/testing/",
+  "/testing/unit/": "/testing/"
+}

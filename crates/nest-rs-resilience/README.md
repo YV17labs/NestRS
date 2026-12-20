@@ -12,4 +12,4 @@ A method calling another service with reqwest adds `reqwest`, under which a key 
 
 Reached through the [`nest-rs`](https://crates.io/crates/nest-rs) umbrella: one dependency, one feature per capability. Adding this crate directly is supported but not the documented path.
 
-[Documentation](https://nestrs.dev/7.x/fundamentals/resilience/) · [GitHub](https://github.com/YV17labs/NestRS)
+[Documentation](https://nestrs.dev/7.x/resilience/) · [GitHub](https://github.com/YV17labs/NestRS)

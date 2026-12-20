@@ -246,7 +246,7 @@ from 1. The other is a `Checkpoint<S>` ([resuming](#resuming-from-a-checkpoint))
 ### Validating the payload
 
 A job is held to the `validator` rules of every value it carries once it
-decodes. Its argument may also bind a [pipe](/fundamentals/pipes/), whose input
+decodes. Its argument may also bind a [pipe](/pipes/), whose input
 is the wire payload, a `String` here:
 
 ```rust title="crates/features/src/notifications/queue/processor.rs"
@@ -303,7 +303,8 @@ async fn transcode(&self, job: TranscodeCommand) -> Result<()> {
 ```
 
 Such a job owns its idempotency. A job has no caller either, so its `Repo`
-reads are unscoped ([job transactions](/database/job-transactions/)). The
+reads are unscoped ([one transaction per
+attempt](/database/#running-a-job-or-a-tick-in-one-transaction)). The
 transaction bounds what a retry repeats, never a redelivery
 ([at least once](#delivery-is-at-least-once)).
 
@@ -578,7 +579,7 @@ The budget is the port's, on every backend, and holds no permit while a job
 waits. It counts attempts that answered: a delivery whose process died spends
 none ([the stall limit](/redis-queue/#crashes-and-the-stall-limit)). A commit
 the database could not honour fails an attempt that returned `Ok`
-([job transactions](/database/job-transactions/)).
+([one transaction per attempt](/database/#running-a-job-or-a-tick-in-one-transaction)).
 
 ### Asking for a longer wait
 
@@ -599,7 +600,7 @@ async fn notify(&self, job: NotifyCommand) -> Result<()> {
 The wait is the longer of the two, the asked one counted up to an hour and
 stretched by up to a fifth: 30 to 36 seconds here. The line adds
 `retry_after_asked_ms=30000`. Beneath a reqwest client's middlewares,
-[only a policy's refusal asks](/fundamentals/calling-another-service/#the-error-of-a-call).
+[only a policy's refusal asks](/reqwest/#the-error-of-a-call).
 
 ### Dead-lettering at once
 
@@ -1014,7 +1015,7 @@ let queue = worker
 
 Once `spawn_transport` returns, the worker reads. Why a worker takes a database
 of its own is on [Queue on Valkey](/redis-queue/#testing), and the harness on
-[Headless apps](/testing/headless/).
+[Testing](/testing/#booting-an-app-with-no-http-edge).
 
 ### Relaying the outbox in a test
 

@@ -64,8 +64,8 @@ today, though no async-graphql release fixes it, 8.0's candidates included
 (`.claude/upstream/async-graphql.md`): lru's `LruCache::pop` is unsound when a
 key's `Drop` panics, async-graphql 7.2 calls it from the storage its
 `dataloader::LruCache` cache factory creates, nestrs never builds one, and
-`nest_rs::graphql::async_graphql` lets an app do so; the dataloaders page says
-not to.
+`nest_rs::graphql::async_graphql` lets an app do so; the SeaORM page, *Reading a
+loader*, says not to.
 
 **Refused:**
 

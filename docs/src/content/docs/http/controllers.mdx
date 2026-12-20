@@ -161,7 +161,7 @@ error: #[get] `/{*rest}/meta`: `{*rest}` comes last — a catch-all takes the re
 
 A parameter carries no pattern because its type already is one: `Path<u64>`
 answers `400` for `/users/abc` before the handler runs, and a
-[pipe](/fundamentals/pipes/) says why in a sentence of its own. Two spellings of
+[pipe](/pipes/) says why in a sentence of its own. Two spellings of
 one address — `/{id}` on one handler and `/{key}` on another — are one route
 with two names for its parameter, refused at compile time inside a controller
 and at boot across two, naming both handlers.
@@ -230,7 +230,7 @@ async fn shout(&self, Json(input): Json<GreetInput>) -> Result<Json<GreetReply>>
 - **`#[output]`** is its twin for a DTO the edge only **sends**, such as
   `GreetReply`: `Serialize` and `JsonSchema`, nothing to decode or validate.
   An enum both decoded and sent, a role a client names and reads back, takes
-  [`#[wire_enum]`](/database/entities/#enum-columns).
+  [`#[wire_enum]`](/seaorm/#enum-columns).
 - **`Json<T>`** parses the request body into `T`. A body that does not decode
   is `400`, and its `detail` says where, in the names `T` declares, what kind
   of value it found and what was expected — ``JSON body at `author.name`:

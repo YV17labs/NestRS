@@ -1,15 +1,13 @@
 ---
 title: Shutdown
-description: "How an app stops between SIGTERM and SIGKILL — every step bounded, the shutdown hooks within one budget, and the platform taking the replica out first."
+description: "How an app stops between SIGTERM and SIGKILL: every step bounded, what each says in the log, and the platform taking the replica out first."
 sidebar:
-  order: 4.4
+  order: 5
 ---
 
-An app stops in a fixed order, and every step of it is bounded: the
-transports drain, the [shutdown hooks](/fundamentals/lifecycle/) run within
-one budget, the resources close and telemetry flushes — all of it under the
-30 seconds Kubernetes allows between `SIGTERM` and `SIGKILL`. The last step is
-the runtime's teardown, which is why every `main` carries `#[nest_rs::main]`:
+An app stops in a fixed order, every step of it bounded, under the 30 seconds
+Kubernetes allows between `SIGTERM` and `SIGKILL`. The last step is the runtime's
+teardown, which is why every `main` carries `#[nest_rs::main]`:
 
 ```rust title="apps/blog/src/main.rs"
 #[nest_rs::main]
@@ -18,102 +16,59 @@ async fn main() -> anyhow::Result<()> {
 }
 ```
 
+It installs the `SIGINT` and `SIGTERM` handlers before the body runs, so the
+operating system's silent kill never happens. The runtime is the one `#[tokio::main]`
+builds, sized by `TOKIO_WORKER_THREADS`, with no `tokio` line in your manifest.
+
 ## The way down
 
-Kubernetes gives a pod 30 seconds between `SIGTERM` and `SIGKILL` by default,
-and a process past it dies without a line, skipping every hook still to run and
-the telemetry flush. So every step from the signal to the exit is bounded, and
-by default they sum under the kill:
+A process past its grace period dies without a line, skipping the hooks still to
+run and the telemetry flush. So the steps sum under it, 29.5 seconds by default:
 
 | Step | Bound | Default |
 |---|---|---|
-| The transports stop, together | each its own window, then half a second (`SHUTDOWN_SETTLE_TIMEOUT`) for what it stopped to unwind: its `stop_bound` | 20.5 s, the longest |
-| The shutdown hooks run | `SHUTDOWN_HOOKS_TIMEOUT`, across all three phases | 5 s |
+| The transports stop, together | each its own window, then half a second for what it stopped to unwind | 20.5 s, the longest |
+| The [shutdown hooks](/fundamentals/lifecycle/#ordering-and-failure) run | one budget across the three phases | 5 s |
 | The resources close, then the container drops | what the hooks left of their budget | inside the 5 s |
-| Telemetry flushes | [`FLUSH_TIMEOUT`](/opentelemetry/), every provider at once | 3 s |
+| [Telemetry](/opentelemetry/) flushes | every provider at once | 3 s |
 | The runtime is torn down | what the hooks and the flush left of their budget | nothing past it |
-| The console writes what it still queues | [`CONSOLE_FLUSH_TIMEOUT`](/opentelemetry/logs/#a-console-that-stalls), under `#[nest_rs::main]` | 1 s |
+| [The console](/opentelemetry/logs/#a-console-that-stalls) writes what it still queues | its own second | 1 s |
 
-29.5 seconds, half a second under the kill. Each transport's window is its
-own:
+A transport's window is its own. The [HTTP transport](/http/limits/#shutdown) and
+the [queue worker](/redis-queue/#shutdown) each take twenty seconds. A running
+[tick](/schedule/) gets five, spent before the hooks so that none runs through the
+cleanup it depends on.
 
-- the HTTP transport's [shutdown window](/http/limits/#shutdown),
-  `<PREFIX>_HTTP__SHUTDOWN_TIMEOUT_SECS`, 20 s, then the half second, which
-  the HTTP/2 streams it cut and the work its self-mounts ran off their
-  connections share;
-- the queue worker's [drain window](/redis-queue/#shutdown),
-  `<PREFIX>_QUEUE__SHUTDOWN_TIMEOUT_SECS`, 20 s, its hand-backs inside it;
-- the scheduler's: a [scheduled tick](/schedule/) already running gets what a
-  hook gets — five seconds, spent *before* the hooks so no tick runs through the
-  cleanup it may depend on — and one still running then is stopped where it
-  waits and files its `schedule.tick` line `outcome="cancelled"`, then the half
-  second.
+A resource module closes what it opened, the last opened first: SeaORM's pool says
+goodbye to Postgres on every connection rather than letting the sockets fall. A close
+or a provider's `Drop` still waiting when the budget is spent is abandoned at `warn`.
 
-Raising a window means raising the pod's grace period with it, keeping 9.5
-seconds above the longest window for the half second, the hooks and the two
-flushes — plus the `preStop` delay, which Kubernetes counts inside the grace
-([below](#leaving-the-load-balancer-first)).
+Dropping a runtime waits for every blocking task still running, so under
+`#[tokio::main]` one abandoned `spawn_blocking` holds the exit. `#[nest_rs::main]`
+abandons it at its bound, whether `main` returned or panicked. A `main` that ran no
+app spent none of the budget, and gives that work all five seconds.
 
-**The kernel holds every transport to the bound it states.** A transport's
-`stop_bound` is read at the boot: one past a day — `Duration::MAX` among them —
-is refused with `UnboundedTransportError` before any hook runs, since a stop
-nothing bounds is a `SIGKILL` with nothing to say why. On the way down `run`
-waits for the transports until the longest bound and the half second past the
-stop; one still serving then is abandoned, named at `error` (`transport did not
-stop within its declared bound: abandoned`, with `transport` and
-`stop_bound_ms`), and is the app's error.
-The boot says what this deployment will spend: once every transport is
-configured, `way down bounded` on `nest_rs::app` carries the longest stop among
-the transports it mounted, settle included (`stop_bound_ms`), and the hooks'
-budget (`hooks_budget_ms`); add the telemetry flush when OpenTelemetry is
-installed, and the console's second under `#[nest_rs::main]`.
+### Reading the way down in the log
 
-**The last step is `#[nest_rs::main]`'s**, which is why every `main` is
-written with it rather than `#[tokio::main]`. Before it builds anything it
-installs the
-[panic hook](/opentelemetry/operation-log/#a-panic-is-said-once-without-its-value) and
-publishes the [`.env` cascade](/configuration/env-cascade/#when-the-load-happens)
-while the process has one thread. It builds the same runtime `#[tokio::main]`
-does — tokio's multi-threaded one, sized by `TOKIO_WORKER_THREADS` — and tears
-it down differently. Dropping a
-runtime waits for every blocking task still running, so under `#[tokio::main]`
-a hook abandoned while it waited on a `spawn_blocking` (a synchronous client
-wrapped the usual way, a `tokio::fs` call) held the exit for as long as that
-call lasted, after the process had said its last line. `#[nest_rs::main]` gives
-the teardown what the hooks and the flush left of their budget and then exits,
-abandoning what still runs — said at `warn` when it waited out a bound — whether
-`main` returned or panicked; a panic then goes on out with its exit status. A
-`main` that runs no app, such as a migration tool, spent none of the budget, so
-work it left behind gets all five seconds. Last, it writes what the
-[console](/opentelemetry/logs/#a-console-that-stalls) still queues, within a
-second of its own, as it does before a signal exits at once. The app's manifest
-needs no `tokio` line for it.
+The boot says what this deployment will spend, and the app each move it makes:
 
-**The signals are the kernel's from `main`'s first line.**
-`#[nest_rs::main]` installs the `SIGINT` / `SIGTERM` handlers before it runs
-`main`, so the operating system's default action — a silent kill — never runs,
-whatever the process is doing when the signal lands:
+```text frame="terminal"
+ INFO nest_rs::app: way down bounded stop_bound_ms=20500 hooks_budget_ms=5000
+ INFO nest_rs::app: app ready transports="http" addresses="0.0.0.0:3000"
+ INFO nest_rs::app: app draining cause="sigterm" signal="SIGTERM"
+```
 
-- **Before any app begins its boot** — a `main` still reading its
-  arguments, a migration tool that boots none — the process exits at once
-  with the code a shell gives a process that signal killed (130 for
-  `SIGINT`, 143 for `SIGTERM`), after one `error` on `nest_rs::app`,
-  `shutdown signal received before the app started: exiting at once`, with
-  `step="main"`. No subscriber may exist yet, so the line goes to stderr
-  when none can take it.
-- **During the boot** — a factory opening its pool, a transport
-  configuring or listening, an init hook warming a cache — the boot stops at its next
-  await: the step it waits on is dropped there, one `warn` names it
-  (`shutdown signal received during the boot: stopping it`, with `signal`
-  and `step`), and `build()`, `init()` or `run()` returns
-  `BootInterruptedError`, so `main` exits 1 through `anyhow`, after the
-  telemetry flush. A step that blocks its thread cannot be dropped; a second
-  signal is the way out.
-- **While it serves**, the app turns `Draining` and the way down above
-  begins.
+`stop_bound_ms` is the longest stop among the transports mounted. Add three seconds
+when telemetry exports, and the console's one. A drain no signal asked says its
+cause: `transport_failed`, `no_transport`, `boot_failed` or `closed`.
 
-A factory that fails ends the boot naming the type it would have built — a
-`FactoryFailedError` whose source is the factory's own error:
+The kernel holds each transport to the bound it states. One still serving half a
+second past it is abandoned at `error`, and is the app's error; one stating more than
+a day is refused at the boot (`UnboundedTransportError`).
+
+### When a factory fails
+
+A failed factory ends the boot naming the type it would have built:
 
 ```text frame="terminal"
 Error: the factory for `Pool` failed
@@ -122,34 +77,44 @@ Caused by:
     connection refused
 ```
 
-**A second signal exits at once.** One `SIGINT` or `SIGTERM` starts the way
-down; another received during it — a second `Ctrl-C`, an orchestrator repeating
-its `SIGTERM`, a signal after a failing transport began the way down, one while
-a boot step blocks its thread — exits immediately, with the same 130 or 143,
-after one `error` on `nest_rs::app` naming what it abandons (`step` is `boot`,
-`transports`, `shutdown hooks`, `resource closes` or `exit`, beside what it
-waited on):
+### Stopping a boot
+
+A signal during the boot stops it at its next await, naming the step it waited on:
+
+```text frame="terminal"
+ WARN nest_rs::app: shutdown signal received during the boot: stopping it signal="SIGTERM" cause="sigterm" step=the factory for `SlowPool`
+```
+
+`build()`, `init()` or `run()` returns `BootInterruptedError`, so `main` exits 1
+after the telemetry flush. Before any app begins its boot, the process exits at once
+with 130 for `SIGINT` or 143 for `SIGTERM`, after one `error` line, on stderr while no
+subscriber can take it:
+
+```text frame="terminal"
+nestrs: shutdown signal received before the app started: exiting at once signal="SIGTERM" exit_code=143 step="main"
+```
+
+### Forcing the exit
+
+A second signal exits at once, with the same 130 or 143, naming what it abandons:
 
 ```text frame="terminal"
 ERROR nest_rs::app: shutdown signal received on the way down: exiting at once, abandoning what still runs signal="SIGINT" exit_code=130 step="shutdown hooks" phase="on_module_destroy" host="CacheService" method="flush" origin="api::cache"
 ```
 
-Nothing runs after that line but the
-[console](/opentelemetry/logs/#a-console-that-stalls) writing what it still
-queues, that line included, within its one second — no later hook, no telemetry
-flush — since exiting at once is what was asked.
+`step` is `boot`, `transports`, `shutdown hooks`, `resource closes` or `exit`, beside
+what it waited on. Nothing runs after that line but the console writing what it
+queues: no later hook, no telemetry flush.
+
+A boot step that blocks its thread cannot be dropped, so a second signal is the way
+out. Once a failing transport began the way down, one signal exits.
 
 ## Leaving the load balancer first
 
-The way down begins at the signal, and the HTTP transport stops accepting right
-there. A platform that still routes requests to the replica after the signal
-sends them to a closed port, and their clients see a refused connection or a
-`502`. Kubernetes does exactly that on its own: it removes a terminating pod
-from its Service's endpoints while it sends `SIGTERM`, and kube-proxy and the
-ingress controllers catch up a few seconds later.
-
-So the replica leaves the rotation **before** the signal, and that half is the
-platform's. Each one has its hook:
+The HTTP transport stops accepting at the signal, and a platform still routing to the
+replica then, as Kubernetes does for a few seconds, gives its clients a refused
+connection or a `502`. The replica leaves the rotation **before** the signal, and that
+half is the platform's:
 
 | Platform | Takes the replica out first with | Grace before the kill |
 |---|---|---|
@@ -158,9 +123,7 @@ platform's. Each one has its hook:
 | Nomad | the task's `shutdown_delay`, once its services are deregistered | `kill_timeout` after the signal, 5 s by default: raise it to `30s` |
 | Cloud Run | itself: new requests go to other instances | 10 s after the signal, which it does not let you raise |
 
-The 29.5 seconds are [the way down](#the-way-down) at the framework's defaults;
-a window you raise raises them. On Kubernetes, the sleep goes on every
-container that serves:
+On Kubernetes, the sleep goes on every container that serves:
 
 ```yaml title="deployment.yaml"
 spec:
@@ -175,34 +138,68 @@ spec:
                 seconds: 5
 ```
 
-Five seconds covers kube-proxy and an in-cluster ingress controller; a cloud
-load balancer that targets pod IPs can take longer to deregister one, so the
-sleep matches its deregistration time and the grace grows with it. The `sleep`
-action needs nothing in the image, so it works on a distroless one, where a
-`preStop` that runs `sleep` would find no binary. The
-[demo's chart](https://github.com/YV17labs/NestRS/tree/HEAD/demo/charts/demo#graceful-shutdown)
+Five seconds covers kube-proxy and an in-cluster ingress controller; a cloud load
+balancer targeting pod IPs can take longer, and the sleep and the grace grow with it.
+The `sleep` action works on a distroless image. The [demo's
+chart](https://github.com/YV17labs/NestRS/tree/HEAD/demo/charts/demo#graceful-shutdown)
 sets both, and refuses a grace that holds less.
 
-**Readiness does not take the replica out.** `/health/ready` answers `200`
-until the listener closes at the signal, and the port refuses after that, so a
-load balancer that polls it learns the replica is gone only once its probes
-fail, and routes requests to it meanwhile. The platform's hook is the one way
-out ahead of the signal.
+**Readiness does not take the replica out.** `/health/ready` answers `200` until the
+listener closes at the signal, so a balancer polling it keeps routing until its
+probes fail.
 
-Cloud Run's ten seconds are fewer than the way down's bounds, and it offers no
-setting to raise them. Its traffic has moved when the signal lands, so the
-transports find little to drain, but what still runs at the tenth second — a
-long request, a hook, a flush — dies without its line. Lower the HTTP window
-there, `<PREFIX>_HTTP__SHUTDOWN_TIMEOUT_SECS`, so a long request is cut with its
-`cancelled` line and the hooks still get their turn. Even at a one-second window
-the bounds add up to 10.5 s (the window, its settle, the hooks, the flush and the
-console: 1 + 0.5 + 5 + 3 + 1), so hooks and a telemetry flush that spend their
-whole budgets still meet the kill.
+## Testing
+
+### Closing an app in a test
+
+`close()` walks the same way down in process, the transports the harness spawned
+included:
+
+```rust title="apps/blog/tests/e2e/shutdown.rs"
+#[tokio::test]
+async fn the_app_closes_within_its_bound() {
+    let app = HeadlessApp::builder()
+        .module::<BlogModule>()
+        .build_headless()
+        .await
+        .expect("boots");
+    app.init().await.expect("the init phases run");
+    let started = tokio::time::Instant::now();
+
+    app.close().await;
+
+    assert!(started.elapsed() < SHUTDOWN_HOOKS_TIMEOUT);
+}
+```
+
+## Configuration
+
+Two windows are the deployment's to set:
+
+| Variable | Default | What it sets |
+|---|---|---|
+| `<PREFIX>_HTTP__SHUTDOWN_TIMEOUT_SECS` | `20` | how long the HTTP transport lets its requests finish |
+| `<PREFIX>_QUEUE__SHUTDOWN_TIMEOUT_SECS` | `20` | how long the queue worker lets its jobs finish, its hand-backs inside |
+
+```bash title=".env"
+NESTRS_HTTP__SHUTDOWN_TIMEOUT_SECS=40
+```
+
+Raising one raises the grace period with it: the longest window plus 9.5 seconds, for
+the half second, the hooks and the two flushes, plus the `preStop` delay. Here, 54.5
+seconds with a sleep of five.
+
+## Limits
+
+- **Cloud Run's ten seconds are fewer than the way down's bounds.** What
+  still runs at the tenth dies without its line. Lower the HTTP window there, so a long
+  request is cut with its `cancelled` line and the hooks get their turn. Even a
+  one-second window sums to 10.5 s, were the hooks and the flush to spend their
+  budgets.
 
 ## Going further
 
-- [Lifecycle](/fundamentals/lifecycle/) — the shutdown hooks and their budget.
-- [App state](/fundamentals/app-state/) — `stopping()`, for a loop that must
-  stop at the signal.
-- [HTTP configuration](/http/limits/#shutdown) — the HTTP transport's
+- [Lifecycle](/fundamentals/lifecycle/) — the shutdown hooks, and `stopping()` for a
+  loop that stops at the signal.
+- [HTTP limits](/http/limits/#shutdown) — what the HTTP transport does inside its
   window.

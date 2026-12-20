@@ -10,4 +10,4 @@ cargo add nest-rs --features pipes
 
 Reached through the [`nest-rs`](https://crates.io/crates/nest-rs) umbrella: one dependency, one feature per capability. Adding this crate directly is supported but not the documented path — a decorator's expansion roots itself at `nest_rs::…`.
 
-[Documentation](https://nestrs.dev/7.x/fundamentals/pipes/) · [GitHub](https://github.com/YV17labs/NestRS)
+[Documentation](https://nestrs.dev/7.x/pipes/) · [GitHub](https://github.com/YV17labs/NestRS)

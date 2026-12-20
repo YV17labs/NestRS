@@ -144,7 +144,7 @@ A close for a factory's output is attached in `collect`, beside its factory:
 a boot whose later factory fails then closes what the earlier ones opened,
 which a close attached in `register` would never reach. A value the app was
 handed instead — a seed, a test's override — is not yours to close, and the
-kernel skips it. The [database driver page](/database/binding-a-driver/#close-what-it-opened)
+kernel skips it. The [database driver page](/database/writing-a-driver/#the-binding)
 shows a pool's close that waits for the units still settling.
 
 A resource an app may open more than once is generic over its instance:
@@ -220,7 +220,7 @@ app.close().await;
 composition as `App::run` does, so what your module discovers is gated in the
 test as in production. A test against live services shares them with every
 other suite: it takes a database, a Redis database and a bucket of its own as
-[end-to-end tests](/testing/e2e/) do, and what it files where nothing drains,
+[end-to-end tests](/testing/#booting-on-a-throwaway-database) do, and what it files where nothing drains,
 it names uniquely and deletes.
 
 Your providers live only where your module is imported. `nestrs-hooks-probe`,

@@ -22,7 +22,7 @@ Three signal types ship in one crate, behind one line of `main`:
   opens a span, and so does every unit a package declares, exported under the
   same trace and span ids its log lines carry; each SQL statement, Redis
   command and HTTP request it sends is a client span beneath it — your own
-  `reqwest` client's through [`ReqwestMiddleware`](/fundamentals/calling-another-service/),
+  `reqwest` client's through [`ReqwestMiddleware`](/reqwest/),
   which carries the trace onward; W3C `traceparent` propagation and sampling,
   seeded onto the framework's span constructor, stitch distributed traces
   together.

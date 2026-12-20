@@ -90,7 +90,7 @@ pub struct SearchPostsDto {
 ```
 
 The rules run before the body, with nothing to wrap — the same check every
-edge runs on what it decodes, as [Pipes](/fundamentals/pipes/#validation-at-the-edge)
+edge runs on what it decodes, as [Pipes](/pipes/#validating-input)
 describes:
 
 ```rust title="crates/features/src/posts/mcp/tool.rs (abridged)"
@@ -118,12 +118,12 @@ is the one MCP error a model can act on:
  "data":{"code":"INVALID_ARGUMENT","errors":{"query":[{"code":"length"}]}}}
 ```
 
-`Parameters<Piped<P>>` runs any [pipe](/fundamentals/pipes/) over the
+`Parameters<Piped<P>>` runs any [pipe](/pipes/) over the
 arguments when they need transforming, once they passed their rules.
 
 ## Going further
 
 - [MCP](/mcp/) — the first tool, and the layers around every operation.
 - [MCP errors](/mcp/errors/) — what a failing tool answers the model.
-- [Pipes](/fundamentals/pipes/) — transforming arguments once they pass their
+- [Pipes](/pipes/) — transforming arguments once they pass their
   rules.

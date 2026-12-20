@@ -177,6 +177,10 @@ fn merge_file(path: &Path, values: &mut HashMap<String, String>) {
 /// `#[nest_rs::main]` already does this before the runtime exists; a binary
 /// without it calls this first thing.
 ///
+/// A file it cannot read and a line it cannot parse are skipped, filed at
+/// `warn`: only a subscriber already installed receives it, where
+/// `#[nest_rs::main]` writes it to stderr.
+///
 /// Call it only single-threaded, before any task reads the environment: it
 /// runs `std::env::set_var`.
 ///

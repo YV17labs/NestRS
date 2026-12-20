@@ -1,0 +1,1013 @@
+---
+title: Resilience
+description: "Run each call to a dependency under a named policy: a timeout per attempt, retries when idempotent, a breaker, a bulkhead and a rate limit."
+sidebar:
+  order: 1
+---
+
+A slow upstream holds every request that calls it, and a down one is hammered by
+every retry. Decorate the method making the call, and its body runs under a
+policy that bounds each attempt and stops calling while the dependency fails:
+
+```rust title="crates/features/src/posts/service.rs"
+// …
+#[injectable]
+pub struct PostsService {
+    #[inject]
+    upstream: Arc<ResiliencePolicy<Upstream>>,
+    #[inject]
+    config: Arc<PostsConfig>,
+}
+
+impl PostsService {
+    #[resilient(upstream, idempotent)]
+    pub async fn preview(&self, post: Uuid) -> Result<String, ResilienceError<ReqwestError>> {
+        let url = format!("{}/previews/{post}", self.config.upstream_url);
+        Ok(reqwest::get(url).await?.error_for_status()?.text().await?)
+    }
+}
+```
+
+Your client is answered `503` with a `Retry-After` instead of a hung request.
+
+## Install
+
+```bash
+cargo add nest-rs --features resilience,reqwest
+cargo add reqwest@0.13 uuid@1.29
+```
+
+The `reqwest` feature brings the call's error, `ReqwestError`. The second line is
+there because the client and the post's id are yours, as [calling another
+service](/reqwest/#install) says.
+
+## Wire it in
+
+A policy is named by an instance marker, one per dependency:
+
+```rust title="crates/features/src/posts/upstream.rs"
+use nest_rs::core::instance;
+
+#[instance]
+pub struct Upstream;
+```
+
+The module whose provider injects the policy imports it bare:
+
+```rust title="crates/features/src/posts/module.rs"
+use nest_rs::core::module;
+use nest_rs::resilience::ResilienceModule;
+
+use crate::posts::service::PostsService;
+use crate::posts::upstream::Upstream;
+
+#[module(imports = [ResilienceModule<Upstream>], providers = [PostsService])]
+pub struct PostsModule;
+```
+
+It reads `<PREFIX>_RESILIENCE__UPSTREAM__*`, which overlay a base a root may pin
+with `ResilienceModule::for_root((Upstream, ResilienceConfig { .. }))`. Every
+module importing one instance shares its one policy, so one breaker counts the
+failures of every caller.
+
+## Running a call
+
+[`#[resilient]`](https://docs.rs/nest-rs-resilience/latest/nest_rs_resilience/attr.resilient.html)
+goes on an `async` method of a provider, of any edge's host, a tick, a listener
+and a hook included, or of a struct you build. The method answers
+`Result<T, ResilienceError<E>>`, and its body is written as if it answered
+`Result<T, E>`. After the field, keys say how:
+
+| Key | Takes | Needs | Says |
+|---|---|---|---|
+| `idempotent` | no value | | the call is sent again after a timeout or an `Err` that `retry_if` takes, or with no `retry_if` one its class sends again |
+| `timeout = "2s"` | `"1ms"` to `"10m"` | | how long each attempt of this method waits |
+| `retries = 3` | `1` to `10` | `idempotent` | this method's retries |
+| `retry_if = F` | `Fn(&E) -> bool` | `idempotent` | which `Err` is sent again; left out, the class it carries says |
+| `retry_ok_if = F` | `Fn(&T) -> bool` | `idempotent` | which `Ok` is sent again |
+| `record_if = F` | `Fn(&E) -> bool` | | which `Err` is a failure in the breaker; left out, the class it carries says |
+| `fallback = method` | a method of `Self`, named alone | | what answers in place of the error a run ends on |
+| `fallback_if = F` | `Fn(&ResilienceError<E>) -> bool` | `fallback` | which errors the fallback answers for; left out, the policy's refusals and what the class of the call's own error says |
+| `cancel = token` | a name | | the local under which the body reads its attempt's token |
+
+`E` is a `std::error::Error` owning what it says: hold an `anyhow::Error` or a
+boxed error in a type of your own. On an `#[sse]` route or a `#[subscription]`
+the policy runs the call opening the stream, never the items it yields.
+
+### Sending a call again
+
+Only you can say a call is safe to repeat, so nothing is sent twice until
+`idempotent` declares it:
+
+```rust title="crates/features/src/posts/service.rs"
+// Sent once: a second announcement would reach every subscriber twice.
+#[resilient(upstream)]
+pub async fn announce(&self, post: Uuid) -> Result<(), ResilienceError<ReqwestError>> { /* … */ }
+
+// Sent again after a timeout or a failing answer.
+#[resilient(upstream, idempotent)]
+pub async fn preview(&self, post: Uuid) -> Result<String, ResilienceError<ReqwestError>> { /* … */ }
+```
+
+A `503` is sent again and a `404` once. Each retry waits a jittered backoff first, or
+the `Retry-After` the answer asked. An idempotent body reads its arguments at every
+attempt, so it clones what an attempt consumes.
+
+A call that is part of a method runs through
+[`run` or `run_idempotent`](https://docs.rs/nest-rs-resilience/latest/nest_rs_resilience/struct.ResiliencePolicy.html#method.run_idempotent):
+
+```rust title="crates/features/src/posts/service.rs"
+let page = self
+    .upstream
+    .run_idempotent(|| async move { self.client.page(post).await })
+    .await?;
+```
+
+A run by hand takes no key, and reads an `Err`'s class off its chain alone.
+
+### Bounding an attempt
+
+A method pins its own timeout, and an idempotent one its own retries, in place of
+the policy's:
+
+```rust title="crates/features/src/posts/service.rs"
+#[resilient(upstream, idempotent, timeout = "2s", retries = 3)]
+pub async fn preview(&self, post: Uuid) -> Result<String, ResilienceError<ReqwestError>> { /* … */ }
+```
+
+Every other setting is the policy's, shared by every caller. No attempt outlives
+its unit: it ends at its timeout or at the request's, the job's or the message's
+deadline, whichever comes first, and no retry starts whose wait would end past it.
+
+### Stopping work an attempt handed on
+
+An attempt given up is dropped where it waits. Work the body handed to another
+task stops with it through the attempt's token:
+
+```rust title="crates/features/src/posts/service.rs"
+#[resilient(upstream, cancel = token)]
+pub async fn export(&self, post: Uuid) -> Result<Export, ResilienceError<ExportError>> {
+    let writing = tokio::spawn(async move {
+        tokio::select! {
+            () = token.cancelled() => None,
+            export = write_export(post) => Some(export),
+        }
+    });
+    writing.await?.ok_or(ExportError::Stopped)
+}
+```
+
+Each attempt has a token of its own, and one that answers is not cancelled. A
+closure takes it through `run_cancellable` or `run_idempotent_cancellable`.
+
+### What the client is told
+
+Every edge answers a refusal of the policy as one `503`:
+
+```http
+HTTP/1.1 503 Service Unavailable
+content-type: application/problem+json
+retry-after: 30
+
+{"type":"about:blank","title":"Service Unavailable","status":503,"code":"UNAVAILABLE"}
+```
+
+The method's
+[`ResilienceError`](https://docs.rs/nest-rs-resilience/latest/nest_rs_resilience/enum.ResilienceError.html)
+says which mechanism refused:
+
+| `ResilienceError` | When | `Retry-After` |
+|---|---|---|
+| `Refused`, `TimedOut` | the last attempt ended at its timeout or at the unit's deadline | none |
+| `Refused`, `Open` | the breaker is open, or another call holds its probe's turn; not sent | the time until it lets a call through, or what is left of that probe's bound |
+| `Refused`, `Full` | no slot of the bulkhead came free in time, or as many calls as may wait were waiting; not sent | none |
+| `Refused`, `Limited` | the rate limit's next token came past what the attempt may wait, or past its unit's deadline; not sent, nor attempted again | the time until that token is free |
+| `Failed` | the call answered its own error on its last attempt | what that error's `ToProblem` says, else a `Problem` its chain carries; an opaque `500` otherwise |
+| `Unsettled` | an attempt's savepoint could not be settled | none: an opaque `500` |
+
+`error.refusal()` hands the refusal over, and `refusal.retry_after()` the wait it
+knows. The `instance` a refusal carries names its policy in your lines (``the
+circuit breaker of the instance `upstream` is open``), never in a reply. An error
+of your own holds this one as its `#[source]` and hands its `to_problem()` on.
+
+A queue job refused by an open breaker or a reached rate limit waits at least the
+refusal's `Retry-After`, up to an hour ([how a job honours
+it](/queue/#retries-and-failure)). `ResilienceError<E>` is `Clone` where `E` is, so
+a [`#[dataloader]`](/seaorm/#writing-a-custom-loader) method takes
+the decorator too.
+
+## What counts as a failure
+
+With no key, an `Err` is read by the class it carries. In `page`, a `404` is sent
+once and a `503` again:
+
+```rust title="crates/features/src/posts/service.rs"
+use nest_rs::reqwest::ReqwestError;
+use nest_rs::resilience::{ResilienceError, resilient};
+use uuid::Uuid;
+
+impl PostsService {
+    #[resilient(upstream, idempotent)]
+    pub async fn page(&self, post: Uuid) -> Result<String, ResilienceError<ReqwestError>> {
+        let url = format!("{}/previews/{post}", self.config.upstream_url);
+        let page = ReqwestError::for_status(reqwest::get(url).await?)?;
+        Ok(page.text().await?)
+    }
+}
+```
+
+Another policy's refusal unsent and a refused header are read first, whatever status
+the error says above them. Otherwise the error's own `ToProblem` is read, then each link
+of its chain, the first that says a class deciding:
+
+| The `Err` carries | In the breaker | Sent again when `idempotent` | A fallback left unfiltered |
+|---|---|---|---|
+| `408`, `429`, `500`, `502`, `503` or `504`, or what RFC 9110 has a client read as a server's error: a `5xx` no registry names, a proxy's `52x`, and a status past `599` | a failure | yes | answers |
+| any other status, the dependency's answer: a revoked key's `401`, a `501` | neither | no | does not answer |
+| another policy's refusal unsent, but one [for a client's middleware order](#adding-the-middleware), which says no class | neither | no | answers |
+| a header `http` refused, so the request was never built ([`is_unbuilt`](/reqwest/#the-error-of-a-call)) | neither | no | does not answer |
+| no class | a failure | yes | answers |
+
+A timeout is always a failure. An `Err` counted in neither direction is no success
+either: a probe answering it leaves the breaker half-open. An answer that is no
+error to you can be the call's `Ok`, `Ok(None)` for a page the upstream does not
+have.
+
+### Classifying your own error
+
+An error of your own says its class through `ToProblem`:
+
+```rust title="crates/features/src/posts/error.rs"
+use nest_rs::core::{Problem, ToProblem, code};
+
+#[derive(Debug, thiserror::Error)]
+pub enum NoPreview {
+    #[error("the upstream knows no such post")]
+    Unknown,
+    #[error("the upstream is still rendering")]
+    Rendering,
+}
+
+impl ToProblem for NoPreview {
+    fn to_problem(&self) -> Option<Problem> {
+        Some(match self {
+            Self::Unknown => Problem::new(404, code::NOT_FOUND),
+            Self::Rendering => Problem::new(503, code::UNAVAILABLE),
+        })
+    }
+}
+```
+
+The same `Problem` is what your client is told, so one mapping every failure to a
+single status classes them all alike. Answer `None` for a failure no client should
+read, which counts as a failure.
+
+### Choosing what is sent again
+
+`retry_if` takes the choice over for an `Err`, and `retry_ok_if` makes it for an
+`Ok`, a dependency answering "not ready yet" as a success:
+
+```rust title="crates/features/src/posts/service.rs"
+#[resilient(upstream, idempotent, retry_if = NoPreview::transient)]
+pub async fn render(&self, post: Uuid) -> Result<String, ResilienceError<NoPreview>> { /* … */ }
+
+#[resilient(upstream, idempotent, retry_ok_if = |progress| *progress < 100)]
+pub async fn progress(&self, post: Uuid) -> Result<u32, ResilienceError<NoPreview>> { /* … */ }
+```
+
+`NoPreview::transient` is a `fn(&self) -> bool`. A closure also reads `self` and the
+arguments. Once the retries are spent, the last answer is the method's.
+
+### Choosing what the breaker counts
+
+`record_if` says which `Err` is a failure in the breaker:
+
+```rust title="crates/features/src/posts/service.rs"
+#[resilient(upstream, record_if = NoPreview::failed)]
+pub async fn render(&self, post: Uuid) -> Result<String, ResilienceError<NoPreview>> { /* … */ }
+```
+
+A key written decides its axis alone: what is sent again still reads the class here.
+
+### Running an attempt in a unit's transaction
+
+Inside a unit holding a transaction, a mutating route's or a job's, each attempt of
+an `idempotent` method runs in a savepoint of it:
+
+```rust title="crates/features/src/posts/service.rs"
+#[resilient(upstream, idempotent)]
+pub async fn publish(&self, post: Uuid) -> Result<(), ResilienceError<PublishError>> {
+    self.publications.record(post).await?;
+    self.client.publish(post).await?;
+    Ok(())
+}
+```
+
+When the client's call fails, the row `record` wrote is rolled back, so the retry
+writes it once. A method declaring a `fallback` gets the savepoint too, and
+`run_idempotent`. A method run once with no fallback opens none, nor does any
+outside a transaction, where an `Err` leaves what the body wrote.
+
+A savepoint the database cannot settle ends the method on
+`ResilienceError::Unsettled`, with no retry and no fallback.
+
+### A call inside an attempt of its own policy
+
+A decorated method may call another of its policy, and a `run` may send a request
+through a client under the same policy:
+
+```rust title="crates/features/src/posts/service.rs"
+// One slot, one turn of the breaker and one outcome, however many pages.
+#[resilient(upstream)]
+pub async fn sync(&self, posts: &[Uuid]) -> Result<Vec<String>, ResilienceError<SyncError>> {
+    let mut pages = Vec::with_capacity(posts.len());
+    for post in posts {
+        pages.push(self.page(*post).await?);
+    }
+    Ok(pages)
+}
+```
+
+Each is a call the attempt makes, and the attempt shares with it what it holds:
+
+| What | The rule |
+|---|---|
+| Slot | The attempt keeps its slot of the bulkhead until it answers and shares it with one call at a time, which gives it back as it ends, a response's body as that body ends. A call three deep shares it too. A call made while it is shared takes a free slot of its own, or waits `CONCURRENCY_WAIT_MS` for one or for the attempt's, whichever is first; with no wait, the default, it is refused `Full` at once. |
+| Turn of the breaker | A call let through while the attempt's turn is free shares it, a probe's included, and asks the breaker nothing, while the breaker has neither opened, nor been switched by hand, nor had an overdue probe's turn taken since the attempt was let through. After that it meets the breaker as any call does, so a job looping over a dead partner stops sending the moment the breaker opens. A call made while another shares the turn meets the breaker on its own. The turn goes back before the slot. |
+| Token of the rate | The first call sent goes out on the attempt's token, and every later one takes its own. A call refused unsent gives back the turn and spends no token. |
+| Retries | Inside an attempt its policy may still send again, an idempotent call is sent once, so two retrying methods do not multiply their sends. Inside one it never sends again, a method run once, a last attempt, a request the middleware cannot send again, it is sent again as its own `RETRIES` say. |
+| Counting | The attempt counts once in the breaker: a failure when its own answer fails or a call sharing its turn ended on a failure, otherwise as its own answer is judged. A failure the call was sent again past, then answered, fails nothing. A refusal unsent, passed on as the attempt's `Err`, counts nothing where `record_if` is left out, a probe so shaped handing its turn on; a call that failed, then had its retry refused or answered by an `Err` [that sent nothing](#what-counts-as-a-failure), still fails the attempt. A call the timeout of another policy cuts once it was sent has timed out in the attempt; one cut while it waits for its token, or dropped by its caller, counts nothing; a panic is a failure. Each call is sent under its own timeout. |
+
+A call spawned onto a task of its own, or a response read after the attempt
+answered, shares nothing. A nested idempotent call is sent once even where the
+attempt is then not sent again: a method whose nested calls must keep their retries
+is run once.
+
+## Falling back
+
+### Answering in place of an error
+
+`fallback` names a method of `Self` that answers for the error a run ends on:
+
+```rust title="crates/features/src/posts/service.rs"
+impl PostsService {
+    #[resilient(
+        upstream,
+        fallback = no_card,
+        fallback_if = |error| matches!(error, ResilienceError::Refused { .. })
+    )]
+    pub async fn card(&self, post: Uuid) -> Result<Option<String>, ResilienceError<ReqwestError>> {
+        let url = format!("{}/previews/{post}", self.config.upstream_url);
+        let page = reqwest::get(url).await?.error_for_status()?;
+        Ok(Some(page.text().await?))
+    }
+
+    async fn no_card(
+        &self,
+        post: Uuid,
+        refused: ResilienceError<ReqwestError>,
+    ) -> Result<Option<String>, ResilienceError<ReqwestError>> {
+        let error = nest_rs::core::error_message(&refused);
+        tracing::warn!(target: crate::posts::TARGET, %post, %error, "link preview refused; answering no card");
+        Ok(None)
+    }
+}
+```
+
+It takes the decorated method's arguments, in order, then the error by value, and
+answers what the method answers. It runs once the run is over, under no policy: no
+timeout, no retry, counted in no breaker. After `run`, an `.or_else(…)` is your
+fallback.
+
+### Choosing the errors a fallback answers
+
+`card` narrows its fallback to the policy's refusals. Left out, the fallback
+answers those and, of the call's own errors, the ones [whose class is a
+failure](#what-counts-as-a-failure):
+
+```rust title="crates/features/src/posts/service.rs"
+#[resilient(upstream, fallback = no_card)]
+pub async fn card(&self, post: Uuid) -> Result<Option<String>, ResilienceError<ReqwestError>> { /* … */ }
+```
+
+So a `503` answers no card here, and a `404` still reaches the caller. An error the
+fallback does not answer for is the method's.
+
+## The circuit breaker
+
+The breaker is on by default, one per policy. It opens on enough failures, refuses
+every call unsent, then probes the dependency before it lets calls through again.
+
+### How it opens and closes
+
+Five variables set it, the first three shown at their defaults:
+
+```bash title=".env"
+NESTRS_RESILIENCE__UPSTREAM__BREAKER_WINDOW=20
+NESTRS_RESILIENCE__UPSTREAM__BREAKER_FAILURES=10
+NESTRS_RESILIENCE__UPSTREAM__BREAKER_OPEN_SECS=30
+NESTRS_RESILIENCE__UPSTREAM__BREAKER_AGE_SECS=600
+NESTRS_RESILIENCE__UPSTREAM__BREAKER_PROBES=3
+```
+
+The tenth failure among the latest twenty attempts opens the breaker for thirty
+seconds. Each client is answered `503` at once, its `Retry-After` counting down from
+`30`. Then one call probes the dependency while the others are still refused: its
+failure opens the breaker again, and its success closes it or counts toward the
+`BREAKER_PROBES` in a row it asks for.
+
+A share is written as a count. A share `p` of failures, never before `m` of them, is
+`BREAKER_FAILURES=m` and `BREAKER_WINDOW=m/p`: a quarter, never before five, is `5`
+of `20`. A breaker you know by a time window, a failure rate and a minimum of calls
+maps to this one so:
+
+| That setting | Here |
+|---|---|
+| the time window | `BREAKER_AGE_SECS` |
+| the minimum of calls | `BREAKER_WINDOW`, at least twice it |
+| the failure rate | `BREAKER_FAILURES`, the rate times the minimum, rounded up |
+
+Half the calls failing, once ten answered, over a minute, is an age of `60`, a window
+of `20` and `5` failures. The fifth failure opens it whatever answered in between, so
+it can open sooner than that rate would.
+
+An attempt its caller drops unanswered, as a `select!` taking another branch does,
+counts in neither direction. One dropped past its bound under a unit's deadline, or
+cut by another policy's timeout, counts as a timeout. An answer counts in the phase
+its attempt was let through in: one sent before an opening counts nowhere once the
+breaker has closed.
+
+### Ageing failures and probing
+
+By default no outcome ages, and one probe closes the breaker. This one forgets an
+outcome after a minute, and closes on three successes in a row:
+
+```bash title=".env"
+NESTRS_RESILIENCE__UPSTREAM__BREAKER_AGE_SECS=60
+NESTRS_RESILIENCE__UPSTREAM__BREAKER_PROBES=3
+```
+
+Failures one short of opening the breaker, aged by a quiet spell, do not open it with
+the next. Probes go one at a time, and a failed one opens the breaker again, the
+series starting over. A probe never sent counts as neither
+([`breaker_probes`](https://docs.rs/nest-rs-resilience/latest/nest_rs_resilience/struct.ResilienceConfig.html#structfield.breaker_probes)).
+
+### Reading and switching it by hand
+
+`breaker_state()` answers what a call arriving now meets, `Closed`, `Open` or
+`HalfOpen`, and `None` for a policy with no breaker:
+
+```rust title="crates/features/src/posts/upstream.rs"
+use std::time::Duration;
+
+use nest_rs::resilience::{BreakerState, ResiliencePolicy};
+
+/// How long the upstream's breaker still refuses every call, while it is open.
+pub fn refused_for(upstream: &ResiliencePolicy<Upstream>) -> Option<Duration> {
+    match upstream.breaker_state()? {
+        BreakerState::Open { retry_after, .. } => Some(retry_after),
+        _ => None,
+    }
+}
+```
+
+`open_breaker(duration)` takes a dependency out for its maintenance window, and
+`close_breaker()` sends every call again. Each forgets the window, and answers a
+[`BreakerError`](https://docs.rs/nest-rs-resilience/latest/nest_rs_resilience/enum.BreakerError.html)
+for a policy with no breaker or a duration past an hour.
+
+### What it files
+
+Each transition is one `warn`, and an opening says what the last failure was:
+
+```text frame="terminal"
+ WARN nest_rs::resilience: circuit breaker changed state instance="upstream" state="open" failed=10 window=20 open_ms=30000 error="the dependency answered 503"
+```
+
+A switch by hand adds `manual=true`. `half_open` is filed when a probe is sent, where
+`breaker_state()` says `HalfOpen` as soon as the open time has passed.
+
+Nothing is filed between two probes of a series, nor for a probe given up before its
+call is sent. One its caller drops once sent files `open`, unless a probe of its series has
+succeeded.
+
+## The bulkhead and the rate limit
+
+Both are off by default, and each replica keeps its own.
+
+### Capping calls in flight
+
+`CONCURRENCY` caps the calls running at once. Here sixteen run, and sixty-four more
+wait up to half a second for a slot:
+
+```bash title=".env"
+NESTRS_RESILIENCE__UPSTREAM__CONCURRENCY=16
+NESTRS_RESILIENCE__UPSTREAM__CONCURRENCY_WAIT_MS=500
+NESTRS_RESILIENCE__UPSTREAM__CONCURRENCY_WAITERS=64
+```
+
+A call holds its slot for its whole run, its retries and their waits included. One
+finding none in time, or as many calls already waiting, is refused `Full`, unsent.
+With no wait, the default, it is refused at once.
+
+A unit out of time is refused `TimedOut`, and a call meeting an open breaker `Open`,
+before either waits for a slot.
+
+### Capping calls per second
+
+`RATE_LIMIT` caps the attempts sent over a window, a retry included. Here a hundred
+go out a minute, and one finding no token waits up to two seconds for its own:
+
+```bash title=".env"
+NESTRS_RESILIENCE__UPSTREAM__RATE_LIMIT=100
+NESTRS_RESILIENCE__UPSTREAM__RATE_WINDOW_SECS=60
+NESTRS_RESILIENCE__UPSTREAM__RATE_WAIT_MS=2000
+```
+
+It is a token bucket: full at boot, it gains a token every 600 ms. An attempt whose
+token is further off is refused `Limited`, which ends the run. Those waiting are
+served in the order they arrived, and the wait is not counted in their timeout.
+
+A limit your dependency sets for the whole app is divided by the replicas sharing it:
+a hundred a minute over four replicas is `RATE_LIMIT=25`. A bucket left idle sends up
+to twice the limit within one window, so give a dependency counting a sliding window
+half its share.
+
+The rate counts attempts. A redirect your client follows, or a second request in one
+body, goes out inside the attempt that met it. Where your dependency counts every
+request, build the client with `reqwest::redirect::Policy::none()` and send each
+request from a decorated method of its own.
+
+## Guarding a reqwest client
+
+`ResilienceMiddleware` runs every request your client sends under a policy, so a
+method calling through it takes no `#[resilient]`.
+
+### Adding the middleware
+
+The client and its middleware are yours, so you name both crates:
+
+```bash
+cargo add nest-rs --features resilience,reqwest
+cargo add reqwest@0.13 reqwest-middleware@0.5
+```
+
+Add it where you build [your client](/reqwest/), before `ReqwestMiddleware`, so each
+attempt is a client span of its own:
+
+```rust title="crates/features/src/posts/client.rs"
+use std::sync::Arc;
+
+use nest_rs::reqwest::ReqwestMiddleware;
+use nest_rs::resilience::{ResilienceMiddleware, ResiliencePolicy};
+
+use crate::posts::upstream::Upstream;
+
+pub fn upstream_client(
+    client: reqwest::Client,
+    policy: Arc<ResiliencePolicy<Upstream>>,
+) -> reqwest_middleware::ClientWithMiddleware {
+    reqwest_middleware::ClientBuilder::new(client)
+        .with(ResilienceMiddleware::new(policy))
+        .with(ReqwestMiddleware::new())
+        .build()
+}
+```
+
+Your app hands it `reqwest::Client::new()`, and a suite a client trusting [its
+double](#driving-the-middleware-in-a-test). The middleware's lines and events name no
+method: give each client a policy of its own to tell them apart.
+
+Added after `ReqwestMiddleware`, it refuses every request unsent, with an error saying
+so. A policy around the call counts that as a failure, so its breaker opens and its
+`warn` names the order. With no breaker, or before it opens, a fallback left unfiltered
+answers each such request, said at `debug` alone.
+
+### What it sends again
+
+Under a policy retrying twice, a `GET` the upstream answers `503`, then `502`, then
+`200` is sent three times, and its caller reads the `200`. `http` and `certificate`
+are [the test's](#driving-the-middleware-in-a-test):
+
+```rust title="crates/features/tests/integration/posts/client.rs"
+let script = [PeerAnswer::status(503), PeerAnswer::status(502), PeerAnswer::status(200)];
+let peer = HttpsPeer::answering(&certificate, script).await;
+
+let answered = http.get(peer.url("/previews/42")).send().await?;
+
+assert_eq!(answered.status(), StatusCode::OK);
+assert_eq!(peer.requests().len(), 3);
+```
+
+It sends again a request whose method is idempotent (`GET`, `HEAD`, `PUT`, `DELETE`,
+`OPTIONS`, `TRACE`, `QUERY`) or that carries an `Idempotency-Key`, and whose body can
+be sent twice. The statuses that fail are [the same table's](#what-counts-as-a-failure).
+Any other is a success here, where an `Err` carrying it counts in neither direction: a
+`404` pushes a failure out of a full window, and counts as a probe's success.
+
+A failure of a middleware below fails whatever status it holds, which may be another
+request's. A header refused below, or another policy's refusal unsent, counts nowhere
+and is not sent again.
+
+A `Retry-After` is waited whole, and one past `BACKOFF_CEILING_MS` ends the run with
+that answer. The spans number the attempts in `http.request.resend_count`: none, `1`,
+then `2`. A refusal comes back as `reqwest_middleware::Error`, which `?` converts into
+a `ReqwestError` keeping its `503`.
+
+### Reading the answer's body
+
+The policy covers the body too, read as it comes and never buffered:
+
+```rust title="crates/features/src/posts/client.rs"
+let mut answered = http.get(url).send().await?;
+while let Some(part) = answered.chunk().await? {
+    file.write_all(&part).await?;
+}
+```
+
+What the head left of the timeout bounds how long your reads wait for the upstream,
+never the time you take between two. A read that fails, or is still waiting past that
+rest, counts in the breaker. Until the body ends or is dropped it holds the run's
+slot, so read it or drop it
+([`ResilienceMiddleware`](https://docs.rs/nest-rs-resilience/latest/nest_rs_resilience/struct.ResilienceMiddleware.html)).
+
+## Logs, events and counters
+
+### Watching the events
+
+`events()` opens a subscription to what a policy does from then on:
+
+```rust title="crates/features/src/posts/service.rs"
+use nest_rs::resilience::{BreakerPhase, ResilienceEvent};
+
+impl PostsService {
+    pub fn watch_upstream(&self) {
+        // The task holds the subscription and not the policy, so it ends
+        // with the app.
+        let mut events = self.upstream.events();
+        tokio::spawn(async move {
+            while let Some(event) = events.next().await {
+                if let ResilienceEvent::Transition { to, manual: false, .. } = event
+                    && to == BreakerPhase::Open
+                {
+                    // The dependency is failing: page whoever is on call.
+                }
+            }
+        });
+    }
+}
+```
+
+| [`ResilienceEvent`](https://docs.rs/nest-rs-resilience/latest/nest_rs_resilience/enum.ResilienceEvent.html) | Told when |
+|---|---|
+| `Retry` | an attempt is certain to be sent again, with its `attempt`, its `wait` and its `error` |
+| `Timeout` | an attempt was given up at its bound: zero for a call its unit had no time left to send |
+| `Refusal` | the policy refused a call unsent, `Open`, `Full` or `Limited` |
+| `Transition` | the breaker moved, `from` and `to`, and whether by hand (`manual`) |
+| `Fallback` | a fallback answers, with the `error` it answers for |
+| `Lag` | the subscription fell 256 events behind, `missed` dropped |
+
+What the policy holds now is read on it, each `None` for a mechanism that is off:
+
+| Read | Answers |
+|---|---|
+| `breaker_state()` | what a call arriving now meets |
+| `breaker_stats()` | the `outcomes` its window holds, the `failures` among them and `failure_rate()`; none while open or half-open |
+| `concurrency_running()` | the calls holding a slot of the bulkhead |
+| `concurrency_waiting()` | the calls waiting for one |
+| `rate_available()` | the tokens free now |
+
+### Reading the lines
+
+Every line is on `nest_rs::resilience`, and names the `instance`, but the default
+one, and the decorated method:
+
+```text frame="terminal"
+DEBUG nest_rs::resilience: attempt failed; retrying the call instance="upstream" host="PostsService" method="preview" attempt=1 wait_ms=224 error="the dependency answered 503"
+DEBUG nest_rs::resilience: the call ended on an error; its fallback answers instance="upstream" host="PostsService" method="card" error="the circuit breaker of the instance `upstream` is open: 503 UNAVAILABLE"
+```
+
+| Message | Level | Fields |
+|---|---|---|
+| `attempt failed; retrying the call` | `debug` | `attempt`, `wait_ms`, `error` |
+| `attempt answered; retrying the call` (an `Ok` `retry_ok_if` takes) | `debug` | `attempt`, `wait_ms` |
+| `no time left before the unit's deadline; not attempted again` | `debug` | `wait_ms`, and `error` but after an `Ok` |
+| `the dependency asked a wait past the backoff's ceiling; not attempted again` | `debug` | `asked_ms`, `ceiling_ms`, `error` |
+| `an attempt's savepoint could not be settled; not attempted again` | `debug` | `error` |
+| `rate limit reached; waiting for a token` | `debug` | `wait_ms` |
+| `rate limit reached; the call is refused` | `debug` | `retry_after_ms` |
+| `bulkhead full; the call is refused` | `debug` | `waiters`, the bound met, when every place to wait was taken |
+| `the call ended on an error; its fallback answers` | `debug` | `error` |
+| `circuit breaker changed state` | `warn` | `state`; an opening by failures adds `failed`, `window`, `open_ms` and `error`, a switch by hand `manual`, and an opening by hand its `open_ms` |
+
+A call an open breaker refuses and a run ending on a timeout file no line: the breaker
+said it opened once. A line carries the error's sentence, so keep a payload value out
+of it.
+
+### What a line tells of a URL
+
+An error quoting the address it called would put a path, a query or a password on a
+line, so a URL is cut to its scheme, its host and a numeric port:
+
+```text frame="terminal"
+DEBUG nest_rs::resilience: attempt failed; retrying the call instance="upstream" host="PostsService" method="render" attempt=1 wait_ms=177 error="the upstream did not answer: https://upstream.example"
+```
+
+The error had written `https://alice:hunter2@upstream.example/previews/42?token=abc`.
+The rules, for a sentence holding a stranger address:
+
+| A URL | Is told by |
+|---|---|
+| written anywhere with `://` | its scheme, its host and a numeric port, and no byte of a userinfo, a path, a query or a fragment |
+| with an `@` after the end of its authority (a `/`, `?`, `#` or backslash) | its scheme alone, the host not being told from a userinfo |
+| whose IPv6 literal does not close | its scheme alone |
+| whose userinfo holds an unencoded space, control character, double quote or angle bracket | its scheme alone, read on to its `@`; so is one a sentence goes on from to an address of mail, the words between cut too |
+| with no `://` | what is written |
+
+One limit: a path, a query or a fragment holding such a character unencoded is read as
+ending there, and what follows is said as written. So is a userinfo holding one beside
+a `/`, `?`, `#` or backslash, which no parser reads as a URL's.
+
+### A reqwest error on a line
+
+A reqwest error is said by its kind and the causes that can be read, never by its URL
+or a word the dependency wrote:
+
+```text frame="terminal"
+DEBUG nest_rs::resilience: attempt failed; retrying the call instance="upstream" host="PostsService" method="preview" attempt=1 wait_ms=171 error="the request failed: error sending request: invalid peer certificate: BadSignature"
+```
+
+A program linking `nest-rs-reqwest`, as the `reqwest` and `authn` features do, says so
+wherever the framework says an error:
+
+| What failed | What the line says |
+|---|---|
+| a status | `the dependency answered 503` from a `ReqwestError`; `HTTP status server error (503)` from reqwest's own error, with no reason phrase |
+| the connection | the I/O error by its OS's sentence or its kind, a decode failure without the value |
+| TLS | rustls's own words where they quote nothing the peer wrote: the alert a peer sent by its name (`received fatal alert: CertificateExpired`), a port that speaks no TLS (`received corrupt message of type InvalidContentType`), a peer sharing no version or suite |
+| a certificate the client refuses | its constant reason (`invalid peer certificate: BadSignature`), never its names, its dates or its usages |
+| a proxy that opened no tunnel | one of six constant sentences (`tunnel error: proxy authorization required`), then its cause |
+| a timeout, a lookup, a closed connection, too many redirects, an unknown scheme, a refused header | a constant sentence, never the name or the value |
+| a body the policy cut, an HTTP/2 `GOAWAY` | the policy's own sentence; the `GOAWAY` without its debug data in a program linking `nest-rs-http` |
+| a middleware of the client, under the `reqwest` feature | its sentence, each URL cut to its origin and each status without its phrase; any other value it quotes as it is written, a URL written in parts by a `{:?}` among them |
+
+A cause of any other type is not said. An error is read through an `Arc` or a `Box`
+around it, one pointer deep: a pointer to a pointer is said as `std` displays it, URL
+included. `#[error(transparent)]` over a reqwest error hides it from the chain, so
+answer `ReqwestError` or name it as your error's `#[source]`.
+
+### Reading the counters
+
+Once telemetry exports, each policy counts what it did and reports what it holds:
+
+```text
+nestrs.resilience.breaker.transitions  nestrs.resilience.breaker.status
+nestrs.resilience.retries              nestrs.resilience.breaker.outcomes
+nestrs.resilience.refusals             nestrs.resilience.concurrency.running
+nestrs.resilience.fallbacks            nestrs.resilience.concurrency.waiting
+                                       nestrs.resilience.rate.available
+```
+
+The left column counts, the right one reads, each by the policy's instance ([every
+instrument](/opentelemetry/metrics/#resilience-policies)). A counter says its own
+fact: a retry is counted once sent, where its line and its event are told as it is
+decided, and a timeout the run retries is an event that no counter counts.
+
+### Instrumenting a decorated method
+
+`#[tracing::instrument]` goes below `#[resilient]`, and one span covers the whole run:
+
+```rust title="crates/features/src/posts/service.rs"
+use nest_rs::reqwest::ReqwestError;
+use nest_rs::resilience::{ResilienceError, resilient};
+use uuid::Uuid;
+
+impl PostsService {
+    #[resilient(upstream, idempotent)]
+    #[tracing::instrument(skip(self), err)]
+    pub async fn preview(&self, post: Uuid) -> Result<String, ResilienceError<ReqwestError>> {
+        let url = format!("{}/previews/{post}", self.config.upstream_url);
+        Ok(reqwest::get(url).await?.error_for_status()?.text().await?)
+    }
+}
+```
+
+Its `err` and `ret` record what the method answers. For a span per attempt,
+instrument a method the body calls.
+
+## Testing
+
+### Refusing a call in a test
+
+A root pinning the policy to open on its first failure takes one failing call, not ten:
+
+```rust title="crates/features/tests/integration/posts/service.rs"
+use features::posts::{PostsConfig, PostsModule, PostsService, Upstream};
+use nest_rs::core::module;
+use nest_rs::resilience::{ResilienceConfig, ResilienceError, ResilienceModule, ResilienceRefusal};
+use nest_rs::testing::HeadlessApp;
+use uuid::Uuid;
+
+#[module(imports = [
+    ResilienceModule::for_root((Upstream, ResilienceConfig {
+        retries: None,
+        breaker_window: Some(1),
+        breaker_failures: 1,
+        ..ResilienceConfig::default()
+    })),
+    PostsModule,
+])]
+struct OpeningOnOneFailure;
+
+fn nowhere() -> PostsConfig {
+    PostsConfig { upstream_url: "https://127.0.0.1:1".to_owned(), ..PostsConfig::default() }
+}
+
+#[tokio::test]
+async fn an_open_breaker_refuses_the_call_unsent() -> anyhow::Result<()> {
+    let app = HeadlessApp::builder()
+        .module::<OpeningOnOneFailure>()
+        .provide(nowhere())
+        .build_headless()
+        .await?;
+    let posts = app.container().get::<PostsService>().expect("provided");
+
+    assert!(matches!(posts.preview(Uuid::nil()).await, Err(ResilienceError::Failed(_))));
+    let refused = posts.preview(Uuid::nil()).await.err().and_then(|error| error.refusal());
+    assert!(matches!(refused, Some(ResilienceRefusal::Open { .. })));
+    Ok(())
+}
+```
+
+The upstream's address points where nothing listens, so the first call fails and the
+second is refused unsent.
+
+### Opening the breaker by hand
+
+Opened by hand, the breaker refuses the call with no failure at all:
+
+```rust title="crates/features/tests/integration/posts/service.rs"
+use std::time::Duration;
+
+use nest_rs::resilience::{BreakerState, ResiliencePolicy};
+
+#[tokio::test]
+async fn a_preview_is_refused_while_opened_by_hand_and_sent_once_closed() -> anyhow::Result<()> {
+    let app = HeadlessApp::builder()
+        .module::<OpeningOnOneFailure>()
+        .provide(nowhere())
+        .build_headless()
+        .await?;
+    let posts = app.container().get::<PostsService>().expect("provided");
+    let upstream = app.container().get::<ResiliencePolicy<Upstream>>().expect("built");
+
+    upstream.open_breaker(Duration::from_secs(60))?;
+    let refused = posts.preview(Uuid::nil()).await.err().and_then(|error| error.refusal());
+    assert!(matches!(refused, Some(ResilienceRefusal::Open { .. })));
+
+    upstream.close_breaker()?;
+    assert_eq!(upstream.breaker_state(), Some(BreakerState::Closed));
+    assert!(matches!(posts.preview(Uuid::nil()).await, Err(ResilienceError::Failed(_))));
+    Ok(())
+}
+```
+
+Closed again, it sends the next one, which fails where nothing listens.
+
+### Driving the middleware in a test
+
+An [`HttpsPeer`](/reqwest/#pointing-the-client-at-a-double) answers a script and keeps
+every request's head. The policy retries twice, a millisecond or two apart, so a test
+of what it sends again runs at once:
+
+```rust title="crates/features/tests/integration/posts/client.rs"
+#[module(imports = [ResilienceModule::for_root((Upstream, ResilienceConfig {
+    retries: Some(2),
+    backoff_first: Duration::from_millis(1),
+    backoff_ceiling: Duration::from_millis(2),
+    ..ResilienceConfig::default()
+}))])]
+struct RetryingTwice;
+
+let app = HeadlessApp::builder().module::<RetryingTwice>().build_headless().await?;
+let authority = TestAuthority::new();
+let certificate = authority.server(&["127.0.0.1"]);
+let script = [PeerAnswer::status(503), PeerAnswer::status(200)];
+let peer = HttpsPeer::answering(&certificate, script).await;
+
+let trusted = reqwest::Certificate::from_pem(authority.pem().as_bytes())?;
+let client = reqwest::Client::builder().tls_certs_only([trusted]).build()?;
+let policy = app.container().get::<ResiliencePolicy<Upstream>>().expect("built");
+let http = upstream_client(client, policy);
+
+http.post(peer.url("/previews")).send().await?;
+assert_eq!(peer.requests().len(), 1);
+```
+
+The client trusts the double's authority, or no request would pass the handshake. A
+`POST` with no `Idempotency-Key` is sent once, its `503` returned as it came.
+
+## Configuration
+
+Each variable is read under `<PREFIX>_RESILIENCE__`, and under
+`<PREFIX>_RESILIENCE__<INSTANCE>__` for a named instance. In code it is the
+[`ResilienceConfig`](https://docs.rs/nest-rs-resilience/latest/nest_rs_resilience/struct.ResilienceConfig.html)
+field of the same name, its unit left off.
+
+`0` turns off `RETRIES`, `BREAKER_WINDOW`, `BREAKER_AGE_SECS`, `RATE_LIMIT`,
+`RATE_WAIT_MS` and the three `CONCURRENCY` variables, whose field's off is `None`. Every
+other variable starts at `1`, and its `0` fails the boot.
+
+| Variable | Default | What it sets |
+|---|---|---|
+| `TIMEOUT_MS` | `5000` | how long one attempt waits for its answer, up to ten minutes |
+| `RETRIES` | `2` | how many times an idempotent call is attempted again, up to `10`; `0` for none |
+| `BACKOFF_FIRST_MS` | `200` | about how long the first retry waits; each after it waits twice the last, jittered by ±20 % |
+| `BACKOFF_CEILING_MS` | `2000` | the longest a retry's wait grows to, and the longest `Retry-After` honoured, up to five minutes |
+| `BREAKER_WINDOW` | `20` | how many of the latest attempts the breaker counts, up to `10000`; `0` for no breaker |
+| `BREAKER_FAILURES` | `10` | how many failed attempts in the window open it |
+| `BREAKER_OPEN_SECS` | `30` | how long it refuses every call before one probes, up to an hour |
+| `BREAKER_AGE_SECS` | none | how old an outcome grows before it stops counting, up to a day |
+| `BREAKER_PROBES` | `1` | how many probes in a row close it, up to `100` |
+| `CONCURRENCY` | none | how many calls run at once, the bulkhead, up to `65536` |
+| `CONCURRENCY_WAIT_MS` | `0` | how long a call waits for a free slot, up to a minute |
+| `CONCURRENCY_WAITERS` | none | how many calls wait for a slot at once, up to `65536` |
+| `RATE_LIMIT` | none | how many attempts the policy sends over a window, a retry included, up to a billion |
+| `RATE_WINDOW_SECS` | `60` | the time an empty bucket takes to fill, up to a day |
+| `RATE_WAIT_MS` | `0` | the longest an attempt waits for its token, up to a minute |
+
+## Limits
+
+- **The state lives in the process.** Each replica keeps its own breaker, a switch by
+  hand included, its own bulkhead and its own rate.
+- **A method lending its arguments is `Send` only where each is `Sync`**: every
+  idempotent method, and every one naming a `fallback` or a `record_if` that reads an
+  argument.
+- **No attempt number** reaches a body, a predicate or a fallback.
+- **A decorated GraphQL field spells its `Result<…>` out**, since `#[operations]` reads
+  it by its spelling.
+- **An app on the `full` feature** cannot declare a `#[config]` of its own in the
+  `resilience` namespace.
+- **A fallback has no time past its unit's deadline**: one that waits is cut with the
+  unit.
+- **`#[error(transparent)]` hides the status, the `Problem` or the refused header it
+  wraps**, so a class reads only through a `#[source]`.
+- **A raw `reqwest_middleware::Error` says no status.** Answer `ReqwestError`, and read
+  it with `for_status`: reqwest's `error_for_status()` drops the `Retry-After` and takes
+  a status past `599` for a success.
+- **Two decorated calls joined in one transaction take its turn in order**, so the
+  second can time out having sent nothing, and be counted. Send them one after the
+  other.
+- **A policy's breaker times out at its tightest caller's bound**: an outer policy's
+  timeout cutting an inner attempt is a timeout in the inner breaker too.
+- **A refusal reaching a tick, a listener or a hook is that unit's error.** An init
+  hook's fails the boot, and a listener's rolls its transaction back.
+- **A decorated `#[liveness]` indicator fails the liveness probe** when its policy
+  refuses, and the orchestrator restarts a healthy process: decorate readiness checks
+  alone. A refused `#[startup]` one holds `/health/startup` down.
+- **An age costs memory and a lock**: each outcome in the window keeps its instant, and
+  each counted takes the breaker's lock. Letting a call through takes none.
+- **The boot checks `BREAKER_AGE_SECS` against the rate limit** with every attempt at
+  ten minutes, so a policy whose attempts end sooner can still hold a breaker none of
+  them opens.
+- **A probe overdue by a whole bound of its own loses its turn** to the next call, and
+  what it says late counts nowhere.
+- **A transition is told by one thread at a time, in order**, after the breaker moved:
+  a `Refusal` can be told before the `Transition` that caused it. A subscriber panicking
+  out of the line loses that transition's count and event.
+- **A wait for a token holds its slot of the bulkhead.** Finding no slot free, a call
+  whose token lies past both waits is refused `Limited` at once, though a token given
+  back since might have served it.
+- **A runtime that wakes an attempt late sends it then**, so two attempts can go out
+  closer than a token's interval.
+- **No setting sizes the bucket apart from its rate**, nor the attempts waiting for a
+  token.
+- **An event stream, or a download an origin trickles, is cut** once its reads waited
+  past `TIMEOUT_MS`: build that client without the middleware, or under its own policy.
+- **A middleware that sends the request, then hands on another policy's refusal**, makes
+  it read as sent nothing: counted nowhere, and not sent again.
+- **A response held unread keeps its slot**, and a probe's the breaker's one turn.
+- **A meter provider installed by hand** after a policy's first run reports nothing of
+  it, where `OpenTelemetry::init()` is met at any time.
+
+## What fails if you get it wrong
+
+| What you wrote | What refuses it |
+|---|---|
+| A method whose module does not import `ResilienceModule<Upstream>` | the boot, naming the import |
+| A tuple struct's position or a call in the field's place | the compiler, saying a named field is read |
+| A key without the one it needs (`retries` with no `idempotent`) | the compiler, naming it |
+| A value of the wrong shape: a literal for a predicate, a closure for `fallback` | the compiler, in the key's sentence |
+| A key naming a setting of the policy's, the breaker's or the rate's | the compiler, naming the variable and the `ResilienceConfig` field |
+| An idempotent argument bound `mut`, or taken as `&mut` | the compiler |
+| A method that is not `async`, a free function, a trait's declaration, an answer other than `Result<T, ResilienceError<E>>` | the compiler, at the method |
+| `#[resilient]` twice on a method | the compiler: two dependencies are two methods |
+| `#[tracing::instrument]` above `#[resilient]` | the compiler, saying to write it below |
+| A value out of its range, a first backoff above the ceiling, more failures than the window holds or than the rate lets answer within the age | the boot, naming the variable |
+
+## Going further
+
+- [Calling another service](/reqwest/) — the client, its trace and the error of a call.
+- [Metrics](/opentelemetry/metrics/#resilience-policies) — every instrument an alert
+  reads.
+- [Rate limiting](/rate-limiting/) — the inbound limit on what your own clients send.

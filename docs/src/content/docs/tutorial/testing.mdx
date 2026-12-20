@@ -191,11 +191,12 @@ validation, the unit of work's transaction, and the service; the
 `GET /posts/{id}` walks `CrudService::access` through `Repo`.
 
 <Aside type="tip">
-The rest of the negative-path matrix — `403` across tenants, field masking,
-transaction rollback on a `5xx` — lives in
-[`api`](/testing/negative-path/) once row-level policy is in play. Copy those
-patterns when you wire [`users`](/tutorial/authorization/); `blog` grants one blanket
-rule, so it has no cross-tenant case to assert yet.
+The rest of the negative-path matrix — `403` across tenants, a failed write that
+rolls back — lives in [`api`](/testing/#testing-what-must-be-refused), and field
+masking in [the policy's tests](/testing/#asserting-the-fields-a-grant-leaves), once
+row-level policy is in play. Copy those patterns when you wire
+[`users`](/tutorial/authorization/); `blog` grants one blanket rule, so it has no
+cross-tenant case to assert yet.
 </Aside>
 
 ## Run it
@@ -245,5 +246,5 @@ runs the `#[cfg(test)]` modules, `nestrs run test doc` the `///` examples,
 ## Going further
 
 - [Authenticate and authorize](/tutorial/authorization/) — the next step: read the policy on `api`, before you narrow `blog`'s.
-- [E2E tests](/testing/e2e/) — the reference page for `TestApp`, its throwaway
+- [Testing](/testing/) — the reference page for `TestApp`, its throwaway
   database, the bearer it signs and the unit it runs a service in.

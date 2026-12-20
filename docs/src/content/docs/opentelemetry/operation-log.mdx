@@ -44,7 +44,7 @@ and a subgraph's `_service` and `_entities` being `query`; the federation fields
 none after a root field whose `null` reached `data`, and none at all when it
 selects one key twice with different arguments, so those file no line; one
 selecting a root field twice alike resolves it once, one line
-([GraphQL: one unit per operation](/database/transactions/#graphql-one-unit-per-operation)).
+([GraphQL: one unit per operation](/database/#graphql-one-unit-per-operation)).
 The operation's name is the document's, which
 the client writes, so it rides the operation's span as `graphql.operation.name`
 and never the line; the root fields' lines say what ran, by the names your
@@ -68,7 +68,7 @@ it: `unit!` refuses any other.
 The test harness holds the one other root no edge dispatches, `testing.<unit>`
 on `nest_rs::testing`, declared by `nest-rs-testing`: `testing.unit` is the
 unit a suite runs a service's body in
-([`app.unit`](/testing/e2e/#a-service-in-a-unit)).
+([`app.unit`](/testing/#running-a-service-in-a-unit)).
 
 A package's units follow the same rule under its own name: `nestrs-kafka`
 declares `nestrs_kafka.message`, opens its span with the framework's

@@ -81,7 +81,9 @@ pub struct ApiModule;
 ```
 
 No profile names a Valkey: an unset `<PREFIX>_REDIS__URL` fails the boot by
-name, so development's sits in `.env.development`, as `nestrs new` writes it.
+name. A bare import reads development's from `.env.development`, as
+`nestrs new` writes it; pinned as above, the URL is the process's or the pin's
+([the dual-path rule](/configuration/#the-dual-path-rule)).
 [`RedisModule`](https://docs.rs/nest-rs-redis/latest/nest_rs_redis/struct.RedisModule.html)
 also attaches each instance's readiness check beside `HealthModule`.
 
@@ -199,7 +201,7 @@ Cluster's nodes present their certificate to each other on the bus
 ## A second Valkey
 
 A cache that lives by evicting cannot share the queue's server, so an app doing
-both opens a second connection, a named [instance](/fundamentals/instances/):
+both opens a second connection, a named [instance](/fundamentals/providers/#instances):
 
 ```rust title="apps/api/src/module.rs"
 use nest_rs::core::{instance, module};

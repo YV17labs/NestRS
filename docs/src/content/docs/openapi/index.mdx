@@ -75,7 +75,7 @@ port, same CORS, no second server. The bare import reads
   `Json<T>` payload types via [`schemars`](https://docs.rs/schemars). An entity
   declared with `#[expose]` already produces its JSON Schema — the same type
   feeds the handler, the GraphQL schema, and this document, so the three stay in
-  sync by construction. See [Database](/database/).
+  sync by construction. See [Declaring an entity](/seaorm/#declaring-an-entity).
 
 <Aside type="note">
   Because the document is composed from what the binary actually mounts, a worker
@@ -176,7 +176,7 @@ The document composes from the route table, so everything in it is derived:
   `500` everywhere, `503` with its `Retry-After` under a
   [request timeout](/http/limits/#request-timeout), `403` where a posture's
   ability can refuse the row or a CORS policy lists its origins — and every status the
-  route's guards [declare](/fundamentals/guards/#what-a-routes-document-lists), the
+  route's guards [declare](/guards/#declaring-the-statuses-a-guard-answers), the
   app's pool included: `401` with its `WWW-Authenticate` challenge, `429` and `503`
   with their `Retry-After` — as RFC 9457 `ProblemDetails`, or the body a guard or
   a request answers in its protocol's own words, each beside the other where both

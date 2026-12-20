@@ -31,8 +31,17 @@ Structural section headings use **only** these names, in this order where presen
 `Install` → `Wire it in` → `Run it` → *(the page's own sections)* → `Testing` →
 `Configuration` → `Limits` → `What fails if you get it wrong` → `Going further`
 
-`Testing` closes the own sections of every capability and driver page. Structural blocks use
-only the controlled names; the page's own headings are free, within two shapes:
+`Testing` closes the own sections of every capability and driver page: it shows a test of that
+capability, and links `/testing/` for what the test boots and drives. A `nest_rs::testing` item
+has one home: `/testing/` for what a test boots, drives or replaces the app with, whatever
+capability it serves (`graphql_socket` as much as `bearer`); a port's driver page for what holds
+a driver to that port's contract (`queue_kit!` on `/queue/writing-a-driver/`); docs.rs alone
+until a page shows a test using it. `/testing/`, the harness's own page, closes its own
+sections on `Testing a capability` instead, the index of every page's `Testing`: a page gaining
+the section gains its row there, in the same commit, the row's link naming `#testing`, and a row
+leads page-level while its page holds none. No build checks the table against the pages: each
+template's `Testing` says it, and review holds it. Structural blocks use only the controlled
+names; the page's own headings are free, within two shapes:
 
 - **An H2 names a family of tasks** — `Pushing jobs`, `Retries and failure`.
 - **An H3 names one task**, verb first in `-ing` — `Holding a job back` — or a noun only where the
@@ -63,10 +72,14 @@ points at the next step only, so one door is right there.
 
 - **T-CAPABILITY** (the main type): one page per capability, a capability being a feature a
   developer types after `--features`, and the page's slug that feature (`/queue/`,
-  `/redis-queue/`, `/redis/`), so the install line, the path and the page say one word. Opening
-  (one to three sentences ending on a colon) → first working snippet → what the framework did
-  unasked → `Install` → `Wire it in` → `Run it` → the task families → `Testing` →
-  `Configuration` → `Limits` → `What fails if you get it wrong` → `Going further`.
+  `/redis-queue/`, `/redis/`), so the path and the page say one word. The install line says it
+  too, except on the page of a port that ships no implementation of its own, which installs the
+  first-party driver whose feature implies the port's (`/queue/` installs `redis-queue`,
+  `/database/` `seaorm`): its snippets run on a binding, and the sentence under the line names
+  the port's feature as implied. Opening (one to three sentences ending on a colon) → first
+  working snippet → what the framework did unasked → `Install` → `Wire it in` → `Run it` → the
+  task families → `Testing` → `Configuration` → `Limits` → `What fails if you get it wrong` →
+  `Going further`.
 - **A second page exists only when another reader opens it for another reason**, never for
   size: **T-DRIVER** for whoever writes a driver of a port (the trait skeleton first, then
   `Install`, `The contract` with one H3 per call the port makes, `The binding`, `Testing` with
@@ -237,7 +250,8 @@ wrong, each filed by a reader following a page verbatim — check them on sight:
   not elided with `// …` is in it, in order.
 - **An install line that installs the wrong thing.** A pin is the workspace's `major.minor`; a
   `cargo add` line and the `[dependencies]` block beside it say the same thing; a capability's
-  page and its crate README install the umbrella with the feature.
+  crate README installs the umbrella with the feature, and its page with the one § B gives its
+  install line.
 - **A table claiming to be complete.** A `## Configuration` table lists every variable of its
   namespace, and names the profile when a field is a `Surface`.
 - **A figure.** A count the landing or `/why/` states is one the repo still holds.
@@ -287,15 +301,15 @@ The twelve groups, and what each gathers:
 |---|---|
 | Start here | the orientation: the landing, what's new, why, benchmarks, coming from NestJS, getting started, the Publish demo, semver, the upgrade guides |
 | Tutorial | the path that builds a `posts` feature end to end |
-| Fundamentals | the kernel's concepts, architecture and naming, configuration, testing |
+| Fundamentals | the kernel's concepts, guards and pipes, architecture and naming, configuration, testing |
 | HTTP | the HTTP edge and its OpenAPI document |
 | GraphQL | the GraphQL edge |
 | WebSockets | the WebSocket edge |
 | MCP | the MCP edge |
-| Data | the database, the Valkey connection, file storage |
+| Data | SeaORM, the database, the Valkey connection, file storage |
 | Security | the overview, its guides and threat model, authentication, authorization |
 | Background work | the queue, the queue on Valkey, the schedule, events |
-| Operations | OpenTelemetry, Server-Timing, health, rate limiting |
+| Operations | OpenTelemetry, Server-Timing, health, rate limiting, calls to another service and their resilience |
 | Reference | the CLI, the packages, the decorators, the glossary, extending |
 
 **The next page joins the group of what its reader does with it**: a capability's folder is

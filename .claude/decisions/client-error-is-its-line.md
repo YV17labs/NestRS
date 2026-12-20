@@ -308,7 +308,7 @@ on every edge, red before the change: each failed unit's span held no
     test before the change, the first of two exported over the second.
   - Without `nest-rs-core`'s `logging` feature, which reads the subscriber's registry,
     nothing is kept; no OpenTelemetry export runs without it.
-  - A span that exports an `error` line as one of its events is `Error` whatever its unit
-    answered: `tracing-opentelemetry`'s, not worked around
+  - A span that takes an `error` line as one of its events, kept or dropped by its event
+    limit, is `Error` whatever its unit answered: `tracing-opentelemetry`'s, not worked around
     (`.claude/upstream/tracing-opentelemetry.md`; `docs/src/content/docs/opentelemetry/index.mdx`,
     *A failed span says why*).

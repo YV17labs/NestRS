@@ -37,8 +37,9 @@
   on every such event (`src/layer.rs`, around lines 1446 and 1463). No setting
   turns it off: `with_error_events_to_status` governs only an unnamed event's
   `error` field.
-- **Effect** — a span that exports an `error` line, the app's or the
-  framework's, as one of its events exports `Error` whatever its unit answered.
+- **Effect** — a span that takes an `error` line, the app's or the
+  framework's, as one of its events, kept or dropped by its event limit,
+  exports `Error` whatever its unit answered.
 - **Our side** — none: a documented limit, in
   `.claude/decisions/client-error-is-its-line.md` (2026-11-14, *The limits*) and
   `docs/src/content/docs/opentelemetry/index.mdx` (*A failed span says why*).

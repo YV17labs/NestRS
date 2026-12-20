@@ -1417,8 +1417,8 @@ lists what the boot, a log or the wire shows when one is missed.
       no `error.type` and no status for a failure their caller earned, as an HTTP
       `4xx` does not; their line still files `outcome="error"`. An alert counting
       those spans in `Error` reads the server's failures alone, and one meant to
-      count every failure reads the line. A span that exports an `error` line
-      is `Error` all the same, by
+      count every failure reads the line. A span that takes an `error` line as
+      one of its events is `Error` all the same, by
       [tracing-opentelemetry's rule](/opentelemetry/#a-failed-span-says-why).
       No compile error says so.
     - **A library's own lines are clamped.** rmcp's, h2's, rustls's,

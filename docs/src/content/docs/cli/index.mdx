@@ -265,8 +265,8 @@ grants its entity, and a route open to visitors is one
 
 ### Adding an edge to a port
 
-An adapter delegates to the port's service, so it compiles at once and its
-handler is the seam you fill:
+An adapter compiles at once over the port it finds, and its handler is the seam
+you fill:
 
 ```bash
 # Bolt a transport onto an existing port
@@ -279,18 +279,27 @@ nestrs g mcp posts         # MCP tool
 nestrs g events posts      # event listener, with its event at the port
 ```
 
-| Adapter | What else it writes |
-|---|---|
-| any | a `module.rs` importing the port and its guards' module; the handler's decorator brings its edge's module, so an app importing the adapter imports nothing more |
-| `g http`, `g ws` | `#[use_guards(AuthnGuard, AuthzGuard)]`, the `g auth` adapter when none exists; an opening is a `#[public]` you write, and a gateway's guards run at the upgrade |
-| `g graphql`, `g mcp` | the edge's authz module under `crates/features/src/authz/`, without which `/mcp` denies every call and `/graphql` runs with no ability, and one operation under `#[authorize(Read, …)]` ([Granting a generated operation](#granting-a-generated-operation)); a tool runs behind that module's guards alone, a resolver behind `#[use_guards(AuthzGuard)]` too, since `AuthnGuard` checks HTTP requests only and a resolver refuses it at compile time |
-| `g graphql` over a resource | the `#[crud]` resolver in that operation's place, and the `graphql` flag on its entity with the crate features that flag needs ([Leaving GraphQL out](/seaorm/#leaving-graphql-out)) |
-| `g queue` | `RedisQueueModule` at the root, and the outbox's migration in `crates/migrations`, which `nestrs run db up` applies |
-| `g events` | `EventsModule` in the emitting port |
+Every adapter's `module.rs` imports the port, and the handler's decorator brings
+its edge's module, so an app importing the adapter imports nothing more. An edge
+a caller reaches, `http`, `graphql`, `ws` or `mcp`, imports the module declaring
+its guards too, and its run writes the `g auth` adapter first when the workspace
+has none. The rest follows the edge, and whether the port's service implements
+`CrudService`, as `g resource`'s does:
 
-A root without a binding gets `SeaOrmDatabaseModule` for a `#[crud]` handler, and
-`AuthnHttpModule` once a run wrote the auth adapter; a root already naming one,
-bare, pinned or by instance, keeps its line.
+| Edge | On either port | Over a `CrudService` port |
+|---|---|---|
+| `g http` | `#[use_guards(AuthnGuard, AuthzGuard)]` on the controller, with `AuthzModule` imported; an opening is a `#[public]` you write | `#[crud(service = …)]` in the route's place, and `SeaOrmDatabaseModule` at the root |
+| `g graphql` | `AuthzGraphqlModule`, written under `crates/features/src/authz/`, without which `/graphql` runs with no ability; one query under `#[authorize(Read, …)]` ([Granting a generated operation](#granting-a-generated-operation)), behind `#[use_guards(AuthzGuard)]` alone, since `AuthnGuard` checks HTTP requests only and a resolver refuses it at compile time | `#[crud(service = …)]` in the query's place, `SeaOrmDatabaseModule` at the root, and the `graphql` flag on the service's entity with the crate features that flag needs ([Leaving GraphQL out](/seaorm/#leaving-graphql-out)) |
+| `g ws` | the same two guards on the gateway, with `AuthzModule` imported and no authz module of its own; they run at the upgrade and cover its messages | a message broadcasting an empty list until you write its read |
+| `g mcp` | `AuthzMcpModule`, written under `crates/features/src/authz/`, without which `/mcp` denies every call; one tool under `#[authorize(Read, …)]`, behind that module's guards alone | a tool answering `[]` until you write its read |
+| `g queue` | the command and its `#[queue]` marker at the port, `RedisQueueModule` at the root, and [the outbox's migration](/queue/#pushing-inside-a-transaction) in `crates/migrations`, where the workspace keeps that crate, which `nestrs run db up` applies | the same |
+| `g schedule` | one `#[every("60s")]` tick | the same |
+| `g events` | the event at the port, and `EventsModule` in the port's module | the same |
+
+A `#[crud]` handler runs each call in the unit of work `SeaOrmDatabaseModule`
+binds, so the root gets it, and `AuthnHttpModule` once a run wrote the auth
+adapter. A root already naming a binding, bare, pinned or by instance, keeps its
+line.
 
 The port's service is read wherever its module tree declares it: `service.rs`,
 `services/` or a provider's file beside them, and a file no `mod` declares is

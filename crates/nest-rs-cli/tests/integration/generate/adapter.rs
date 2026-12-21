@@ -1173,6 +1173,50 @@ fn a_crud_adapter_brings_the_data_layer_into_an_app_without_one() {
     }
 }
 
+/// Over a port whose service is a `CrudService`, the `#[crud]` handler and the
+/// unit of work it runs in are `g http`'s and `g graphql`'s: every other edge
+/// keeps its one handler and brings no data layer.
+#[test]
+fn only_http_and_graphql_take_the_crud_handler_and_its_data_layer_over_a_crud_port() {
+    for (transport, handler, crud) in [
+        ("http", "http/controller.rs", true),
+        ("graphql", "graphql/resolver.rs", true),
+        ("ws", "ws/gateway.rs", false),
+        ("queue", "queue/processor.rs", false),
+        ("schedule", "schedule/tasks.rs", false),
+        ("mcp", "mcp/tool.rs", false),
+        ("events", "events/listener.rs", false),
+    ] {
+        let dir = tempfile::tempdir().unwrap();
+        write_fake_workspace(dir.path());
+        let app = write_fake_app(dir.path(), "api");
+        let path = dir.path().to_str().unwrap();
+        run_ok(dir.path(), &["g", "feature", "posts", "-p", path]);
+        let feature = dir.path().join("crates/features/src/posts");
+        let service = feature.join("service.rs");
+        let crud_service = format!(
+            "{}\nimpl CrudService for PostsService {{}}\n",
+            fs::read_to_string(&service).unwrap()
+        );
+        fs::write(&service, crud_service).unwrap();
+
+        run_ok(&app, &["g", transport, "posts"]);
+
+        let written = fs::read_to_string(feature.join(handler)).unwrap();
+        assert_eq!(
+            written.contains("#[crud(service = PostsService)]"),
+            crud,
+            "`g {transport}`: {written}"
+        );
+        let composed = fs::read_to_string(app.join("src/module.rs")).unwrap();
+        assert_eq!(
+            composed.contains("SeaOrmDatabaseModule"),
+            crud,
+            "`g {transport}`: {composed}"
+        );
+    }
+}
+
 /// Over a CRUD port with no auth adapter, `g graphql` bootstraps one as
 /// `g resource` does, and announces it the same way: secrets included.
 #[test]

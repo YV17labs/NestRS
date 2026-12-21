@@ -4,8 +4,10 @@
 //! Each skeleton delegates to the port service's `count()` (the method
 //! `g feature` emits). A `g resource` port's `CrudService` has none, so each
 //! transport takes the differing handler as `{{op}}` / `{{op_body}}` /
-//! `{{op_value}}` ([`crud_vars`](super::crud::crud_vars)); GraphQL alone gets a
-//! second template ([`GRAPHQL_RESOLVER_CRUD`]), the full `#[crud]` block.
+//! `{{op_value}}` ([`crud_vars`](super::crud::crud_vars)); GraphQL gets a
+//! second template here ([`GRAPHQL_RESOLVER_CRUD`]) and HTTP takes
+//! [`resource::HTTP_CONTROLLER`](super::resource::HTTP_CONTROLLER), each the
+//! full `#[crud]` block.
 
 /// `mod.rs` for an adapter folder: `mod <handler>; mod module;` + re-exports.
 /// `{{handler_mod}}`/`{{handler}}`/`{{tmodule}}` are layered per transport.

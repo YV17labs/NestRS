@@ -161,7 +161,7 @@ pub struct ProbeSocialConfig {
 ```
 
 A [`Secret`](https://docs.rs/nest-rs-core/latest/nest_rs_core/struct.Secret.html)
-prints `<redacted>` under `Debug` until `expose_secret()`. Each field is settable
+prints `<redacted>` under `Debug`, and `expose_secret()` reads it. Each field is settable
 from `<PREFIX>_SOCIAL_PROBE__CLIENT_ID` and from a pinned struct, and one added in
 a minor stays a minor for users building it [as it grows](/semver/#build-a-config-the-way-it-grows).
 A resource's config sits at the crate root (`RedisConfig`, `<PREFIX>_REDIS__*`), a

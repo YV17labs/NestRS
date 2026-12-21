@@ -1,6 +1,7 @@
 //! Wiring a gateway: a listed gateway brings the registry it reads and the HTTP
 //! transport it upgrades from, a port importing `WsModule` opens nothing, and a
-//! registry naming no gateway refuses the boot.
+//! registry naming no gateway, or one no module opens, refuses the boot naming
+//! its cause.
 
 use std::sync::Arc;
 
@@ -200,6 +201,18 @@ async fn a_registry_naming_no_gateway_refuses_the_boot_with_its_remedy() {
         !remedy.contains(IMPORT_WS_MODULE),
         "`StrayModule` imports `WsModule` already; the cause is `NoGateway`: {remedy}",
     );
+}
+
+/// A linked gateway's registry, injected where nothing imports `WsModule`.
+#[module(providers = [Pusher])]
+struct NoWsPortModule;
+
+#[tokio::test]
+async fn a_linked_gateways_registry_unopened_refuses_the_boot_naming_ws_module() {
+    let refusal = refusal::<NoWsPortModule>().await;
+    let remedy = <WsServer<WiredGateway> as nest_rs_core::CarriesRemedy>::remedy();
+    assert!(refusal.contains(&*remedy), "{refusal}");
+    assert!(remedy.contains(IMPORT_WS_MODULE), "{remedy}");
 }
 
 /// What `App::run` files for a host whose edge nothing in the boot imports.

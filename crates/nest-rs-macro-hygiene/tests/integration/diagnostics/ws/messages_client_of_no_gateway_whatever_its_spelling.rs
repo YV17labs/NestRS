@@ -1,7 +1,8 @@
 //! A bare `WsClient` earns its one sentence whatever is written around it — a
-//! mutable reference, a lifetime, a path before the word, or a type of the app's
+//! mutable reference, `'static`, a path before the word, or a type of the app's
 //! own named `WsClient` — and the block goes on as if the parameter read
-//! `&WsClient<Self>`: no second error, and each body is checked against the handle.
+//! `&WsClient<Self>`, keeping a lifetime the method declares: no second error, and
+//! each body is checked against the handle, the one naming that lifetime included.
 
 use nest_rs::ws::{gateway, messages};
 
@@ -18,8 +19,9 @@ impl LobbyGateway {
 
     #[subscribe_message("seen")]
     #[public]
-    async fn seen<'a>(&'a self, client: &'a nest_rs::ws::WsClient) -> u64 {
-        client.id().number()
+    fn seen<'a>(&self, client: &'a nest_rs::ws::WsClient) -> u64 {
+        let lent: &'a nest_rs::ws::WsClient<Self> = client;
+        lent.id().number()
     }
 
     #[on_connect]

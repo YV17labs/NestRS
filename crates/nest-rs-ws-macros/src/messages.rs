@@ -99,12 +99,11 @@ fn ws_pipe_binding(ty: &Type) -> (Type, Option<&Type>) {
 /// spelling rustc cannot hand its bound.
 const BARE_CLIENT: &str = "a `#[messages]` method's reference parameter is its own gateway's connection handle, `&WsClient<Self>`: a bare `WsClient` names no gateway — a connection's handle is lent to the gateway serving it and to no other, so write `&WsClient<Self>`, and reach another gateway's sockets by injecting `Arc<WsServer<ThatGateway>>`";
 
-/// The word to refuse `ty` at where it borrows a bare `WsClient`, the handle it
-/// stands for and the path the developer wrote. The handle is the framework's,
-/// shared, so nothing written around the word — `mut`, a lifetime, a type the app
-/// named `WsClient` — earns a second error.
+/// The word to refuse `ty` at where it borrows a bare `WsClient`, the handle the
+/// block goes on as and the path the developer wrote. Only the reference's lifetime
+/// is kept, unless `'static`: `mut`, `'static` and the path each earn a second error.
 fn own_gateway_named(ty: &Type) -> Option<(Span, Type, Path)> {
-    let (_, Type::Path(borrowed)) = reference_parameter(ty)? else {
+    let (reference, Type::Path(borrowed)) = reference_parameter(ty)? else {
         return None;
     };
     let word = borrowed.path.segments.last()?;
@@ -114,9 +113,13 @@ fn own_gateway_named(ty: &Type) -> Option<(Span, Type, Path)> {
     let at = word.ident.span();
     let mut written = borrowed.path.clone();
     written.segments.last_mut()?.arguments = syn::PathArguments::None;
+    let lifetime = reference
+        .lifetime
+        .as_ref()
+        .filter(|lifetime| lifetime.ident != "static");
     Some((
         at,
-        syn::parse_quote_spanned!(at=> &::nest_rs_ws::WsClient<Self>),
+        syn::parse_quote_spanned!(at=> &#lifetime ::nest_rs_ws::WsClient<Self>),
         written,
     ))
 }
@@ -1041,8 +1044,8 @@ mod tests {
             quote!(#lent),
             quote!(&(WsClient)),
             quote!((&WsClient)),
-            quote!(&WsClient),
-            quote!(&WsClient),
+            "&WsClient<>".parse::<TokenStream2>().expect("tokens"),
+            "&WsClient::<>".parse::<TokenStream2>().expect("tokens"),
         ] {
             assert_eq!(
                 named(bare.clone()),
@@ -1050,16 +1053,41 @@ mod tests {
                 "`{bare}` names its own gateway",
             );
         }
-        for written_around in [
-            quote!(&'a mut nest_rs::ws::WsClient),
-            quote!(&'static WsClient),
-            quote!(&mut WsClient),
+    }
+
+    #[test]
+    fn a_bare_handle_keeps_its_lifetime_unless_static_and_nothing_else() {
+        for (goes_on_as, bares) in [
+            (
+                quote!(&'a ::nest_rs_ws::WsClient<Self>),
+                vec![
+                    quote!(&'a WsClient),
+                    quote!(&'a mut nest_rs::ws::WsClient),
+                    quote!((&'a WsClient)),
+                    quote!(&'a (WsClient)),
+                ],
+            ),
+            (
+                quote!(&'_ ::nest_rs_ws::WsClient<Self>),
+                vec![quote!(&'_ WsClient)],
+            ),
+            (
+                quote!(&::nest_rs_ws::WsClient<Self>),
+                vec![
+                    quote!(&'static WsClient),
+                    quote!(&'static mut WsClient),
+                    quote!(&mut WsClient),
+                    quote!(&crate::owned::WsClient),
+                ],
+            ),
         ] {
-            assert_eq!(
-                named(written_around.clone()),
-                Some(written(quote!(&::nest_rs_ws::WsClient<Self>))),
-                "`{written_around}` is the shared handle, whatever is written around the word",
-            );
+            for bare in bares {
+                assert_eq!(
+                    named(bare.clone()),
+                    Some(written(goes_on_as.clone())),
+                    "`{bare}` goes on as `{goes_on_as}`",
+                );
+            }
         }
     }
 

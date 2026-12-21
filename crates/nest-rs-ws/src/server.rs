@@ -803,10 +803,11 @@ mod tests {
 
     #[test]
     fn a_tests_client_is_the_first_of_a_registry_of_its_own() {
-        let client = WsClient::<Detached>::for_test();
+        let first = WsClient::<Detached>::for_test().id();
+        let second = WsClient::<Detached>::for_test().id();
 
-        assert_eq!(client.id().number(), 0);
-        assert_ne!(client.id(), WsClient::<Detached>::for_test().id());
+        assert_eq!([first, second].map(ConnId::number), [0, 0]);
+        assert_ne!(first, second);
     }
 
     #[test]

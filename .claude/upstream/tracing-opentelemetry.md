@@ -62,3 +62,34 @@
   > *Recording errors*, which leave the status to the operation's outcome.
   > `with_error_events_to_status(false)` covers only an unnamed event's `error`
   > field. Could the level mapping follow that setting, or one of its own?
+
+## A field named under `log.` leaves on no span event
+
+- **Seen** — 0.34.0, with its default feature `tracing-log`: the span-event
+  visitor, `SpanEventVisitor`, drops a field whose name starts with `log.` in
+  `record_bool`, `record_f64`, `record_i64`, `record_str` and `record_debug`
+  (`src/layer.rs`, around lines 270, 287, 304, 342 and 381), so a `u64` too,
+  which reaches `record_debug`; `record_error` keeps it. The prefix is meant
+  for the metadata `tracing-log` gives a record of the `log` crate, but the
+  match reads the field's name alone, whatever filed the line.
+- **Effect** — a field of the app's named under `log.` (`log.attempt = 3`) is
+  on the console's line and on no span event, unless it holds an error value.
+- **Our side** — none: a documented limit, in
+  `docs/src/content/docs/opentelemetry/index.mdx` (*Tracing your own code*).
+- **Canary** — `nest-rs-opentelemetry`'s integration
+  `unit_spans::upstream_tracing_opentelemetry_still_exports_no_field_named_under_log`.
+- **Upstream** — not filed.
+- **When fixed** — the page's paragraph on `log.` and its clause in the one
+  before it leave. Minutes.
+- **Ticket** —
+
+  > **A `tracing` field named `log.*` is dropped from span events**
+  >
+  > With `tracing-log` on (a default feature), `SpanEventVisitor` skips every
+  > field whose name starts with `log.` in `record_bool`, `record_f64`,
+  > `record_i64`, `record_str` and `record_debug`, to leave out the metadata
+  > `tracing-log` attaches to a `log` record. The match reads only the name,
+  > so a native `tracing` event's own field, `tracing::warn!(log.attempt = 3,
+  > "retried")`, never reaches the span event, while `record_error` keeps
+  > such a field. Could the skip apply only to an event `tracing-log`
+  > normalized (`NormalizeEvent::normalized_metadata` returning `Some`)?

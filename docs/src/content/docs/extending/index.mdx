@@ -23,8 +23,9 @@ impl AcmeModule {
 ```
 
 `AcmeClient` injects `Arc<AcmeConfig>`, which loads the config, and `for_root`
-pins the base its variables overlay, field by field. It takes no `None`, since
-nothing pinned is the bare import.
+pins the base the process's variables overlay, field by field
+([the dual-path rule](/configuration/#the-dual-path-rule)). It takes no `None`,
+since nothing pinned is the bare import.
 
 ## Install
 

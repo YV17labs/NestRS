@@ -272,6 +272,10 @@ wrong, each filed by a reader following a page verbatim — check them on sight:
   Rust builds a name (`var_name("seaorm", "URL")`). `NESTRS_ENV_PREFIX` and
   `NESTRS_NO_BOOTSTRAP` keep their names everywhere, and so do `RUST_LOG` and the
   OpenTelemetry specification's `OTEL_*`, which belong to the ecosystem.
+- **A pin said to be overlaid by its variables.** A `for_root` pin is a base the process's
+  variables overlay, never a `.env` file's: a page says so in those words and links
+  `/configuration/#the-dual-path-rule`, and a pin naming part of a config says where the rest
+  comes from.
 
 Internal links and their anchors are the build's: `starlight-links-validator` fails it on one that
 does not resolve. A route that moved gets an entry in `src/redirects/<section>.json`, the table

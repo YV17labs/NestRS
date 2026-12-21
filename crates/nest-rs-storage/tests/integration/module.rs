@@ -2,7 +2,7 @@
 //! with no network, and the client reads its URL back; a client a test
 //! overrides, whose store the boot never opens; a seeded config, which stands
 //! in for the S3 store the process exports; and a pinned one, which keeps off
-//! the S3 store `.env.test` names.
+//! the S3 store `.env.test` names and takes no pair from it.
 
 use std::sync::Arc;
 use std::time::Duration;
@@ -72,6 +72,17 @@ const SUITES_STORE: [(Field, &str); 4] = [
     (StorageConfig::SECRET_KEY, "suites-secret"),
 ];
 
+/// [`SUITES_STORE`] as the lines of a `.env` file.
+fn suites_dotenv() -> String {
+    SUITES_STORE
+        .iter()
+        .map(|(field, value)| {
+            let name = nest_rs_config::var_name(StorageConfig::NAMESPACE, field.key());
+            format!("{name}={value}\n")
+        })
+        .collect()
+}
+
 /// The bare import, which reads the environment.
 #[nest_rs_core::module(imports = [StorageModule], providers = [ReportsService])]
 struct ImportedModule;
@@ -128,14 +139,7 @@ fn a_pinned_store_keeps_off_the_s3_store_dotenv_test_names() {
     let url = nest_rs_config::var_name(StorageConfig::NAMESPACE, StorageConfig::URL.key());
     figment::Jail::expect_with(|jail| {
         jail.set_env(nest_rs_config::Environment::var_name(), "test");
-        let dotenv: String = SUITES_STORE
-            .iter()
-            .map(|(field, value)| {
-                let name = nest_rs_config::var_name(StorageConfig::NAMESPACE, field.key());
-                format!("{name}={value}\n")
-            })
-            .collect();
-        jail.create_file(".env.test", &dotenv)?;
+        jail.create_file(".env.test", &suites_dotenv())?;
         tokio::runtime::Builder::new_current_thread()
             .enable_all()
             .build()
@@ -158,4 +162,50 @@ fn a_pinned_store_keeps_off_the_s3_store_dotenv_test_names() {
         "{:#?}",
         logs.events()
     );
+}
+
+/// A root pinning the store by its URL alone, every other field `Default`'s.
+#[nest_rs_core::module(
+    imports = [StorageModule::for_root(StorageConfig {
+        url: "s3://acme-media".into(),
+        ..StorageConfig::default()
+    })],
+    providers = [ReportsService],
+)]
+struct PinnedByUrlModule;
+
+/// A store pinned by its URL alone takes no pair from a `.env` file: the pin
+/// cuts the namespace off the cascade and `Default` holds no credential, so
+/// the boot refuses the unset pair by its first key.
+#[test]
+#[expect(
+    clippy::result_large_err,
+    reason = "figment::Jail fixes the closure's error type"
+)]
+fn a_store_pinned_by_its_url_takes_no_pair_from_dotenv_test() {
+    let access_key =
+        nest_rs_config::var_name(StorageConfig::NAMESPACE, StorageConfig::ACCESS_KEY.key());
+    figment::Jail::expect_with(|jail| {
+        jail.set_env(nest_rs_config::Environment::var_name(), "test");
+        jail.create_file(".env.test", &suites_dotenv())?;
+        tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .expect("a runtime")
+            .block_on(async {
+                let Err(refused) = HeadlessApp::builder()
+                    .module::<PinnedByUrlModule>()
+                    .build_headless()
+                    .await
+                else {
+                    panic!("a pair a `.env` file sets signs nothing under a pin");
+                };
+                let chain = format!("{refused:#}");
+                assert!(
+                    chain.contains(&format!("invalid value for {access_key}: must be set")),
+                    "{chain}"
+                );
+            });
+        Ok(())
+    });
 }

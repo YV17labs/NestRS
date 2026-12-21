@@ -477,7 +477,8 @@ What a test uploads never sits among what a running app lists.
 ## Configuration
 
 A bare import reads these, and `StorageModule::for_root(StorageConfig { .. })`
-pins a base they overlay. Bounds are on the
+pins a base the process's variables overlay, never a `.env` file's
+([the dual-path rule](/configuration/#the-dual-path-rule)). Bounds are on the
 [environment reference](/configuration/env-reference/):
 
 | Variable | Default | What it sets |
@@ -505,9 +506,13 @@ StorageModule::for_root(StorageConfig {
 ```
 
 `Default` names no store and no credential, so an unset store fails the boot by
-name in every profile; plain HTTP is a
-[`Surface`](/configuration/#opening-a-surface-in-development) left to the
-profile. An app whose authentication strategy injects `Storage` keeps
+name in every profile. This pin names the store alone: its pair, and its endpoint
+when the server is not AWS's, are fields you add to it or variables the process
+exports. A pair left in `.env.development` fails the boot, naming `ACCESS_KEY` as
+unset.
+
+Plain HTTP is a [`Surface`](/configuration/#opening-a-surface-in-development)
+left to the profile. An app whose authentication strategy injects `Storage` keeps
 `OPERATION_TIMEOUT_SECS` under the guard's 18 seconds.
 
 <Aside type="caution">

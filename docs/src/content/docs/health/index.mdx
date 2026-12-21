@@ -197,10 +197,17 @@ hostname:
 | `timed out` | the indicator ran past its own ceiling |
 | `probe deadline exceeded` | the whole probe ran out before this indicator answered |
 
-The cause goes to the log: a `warn` on `nest_rs::health` with `indicator`,
-`kind` and `error`. A panic is filed once at `error`,
-`health indicator panicked`, and the probe still answers for every other
-indicator.
+The cause goes to the log, a `warn` on `nest_rs::health` with the probe in
+`kind`, one message per reason:
+
+| Message | Fields beside `kind` |
+|---|---|
+| `health indicator failed` | `indicator`, and the error in `error` |
+| `health indicator timed out` | `indicator`, and the ceiling it ran past in `timeout_ms` |
+| `health probe deadline exceeded` | `deadline_ms`, and how many indicators `answered` and stayed `unanswered` |
+
+A panic is filed once at `error`, `health indicator panicked`, and the probe
+still answers for every other indicator.
 
 ## Writing an indicator
 
@@ -306,8 +313,9 @@ holds the boot unfinished ([the limit](/resilience/#limits)). Each check runs
 under the sooner of the two [ceilings](#configuration), or its request's
 [deadline](/fundamentals/execution-context/#what-a-unit-carries), so the attempt
 ends there as a timeout its breaker counts. Unless a `fallback` answers, a
-decorated indicator then reads `check failed` with the policy's timeout in
-`error`, where an undecorated one reads `timed out`.
+decorated indicator then reads `check failed` and files
+`health indicator failed`, the policy's timeout in `error`, where an
+undecorated one reads `timed out` and files `health indicator timed out`.
 
 ## Checks the framework ships
 

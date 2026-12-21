@@ -468,7 +468,7 @@ NESTRS_AUTHN__AUDIENCE=http://localhost:3002
 
 An app's committed `.env` outranks the root's `.env.local`, so change one app's
 key on your machine in that app's own `.env.local`. `nestrs doctor -p apps/<app>`
-reports what the app reads ([diagnostics](/cli/diagnostics/)).
+reports what the app reads ([checking the machine](/cli/#checking-the-machine)).
 
 A deployed profile reads the root's files alone, the root being the directory the
 process starts in. A process started in `apps/auth/` therefore reads that

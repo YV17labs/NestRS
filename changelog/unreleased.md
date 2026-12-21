@@ -640,7 +640,7 @@ before a first build), and refuses another naming the CLI to install; a project
 on 7.0 or earlier is told no CLI ships its line's docs, and an upgrade guide
 prints in a project on an earlier line, the one it is written for. A new
 project's `AGENTS.md` sends a coding agent there.
-([Docs](https://nestrs.dev/main/cli/diagnostics/#docs))
+([Docs](https://nestrs.dev/main/cli/#reading-the-docs-offline))
 
 #### Storage signs as the workload's AWS role where `CREDENTIALS` says `chain`
 

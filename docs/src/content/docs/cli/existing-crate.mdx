@@ -2,8 +2,10 @@
 title: Move an existing crate
 description: Bring a crate you already have — a small service, a prototype — under a workspace's `crates/features/`, by hand, keeping the app boundary yours.
 sidebar:
-  order: 4
+  order: 2
 ---
+
+import { Steps } from '@astrojs/starlight/components';
 
 Bringing a crate you already have — a small service, a prototype — under
 `crates/features/` is a handful of file relocations. There is no `nestrs
@@ -16,39 +18,56 @@ workspace runs. Move the incoming crate in under its **own** name. `mv` does
 not warn about overwriting, and `nestrs new` initialises no git repository, so
 a collision has nothing to recover from.
 
-```bash
-# 1. Scaffold the workspace beside the crate you are moving.
-nestrs new acme && cd acme
+<Steps>
 
-# 2. Give the incoming crate its own feature folder, with the adapter
-#    sub-folder the workspace layout uses.
-mkdir -p crates/features/src/posts/http
+1. Scaffold the workspace, give the incoming crate its own feature folder, and
+   move its port and adapter in:
 
-# 3. Move the port and the adapter into their conventional homes. `main.rs`
-#    stays behind: apps/hello/src/main.rs already exists and does the same job.
-mv ../posts/src/service.rs    crates/features/src/posts/
-mv ../posts/src/module.rs     crates/features/src/posts/
-mv ../posts/src/controller.rs crates/features/src/posts/http/
-```
+   ```bash
+   # 1. Scaffold the workspace beside the crate you are moving.
+   nestrs new acme && cd acme
 
-Then the edits a move cannot do:
+   # 2. Give the incoming crate its own feature folder, with the adapter
+   #    sub-folder the workspace layout uses.
+   mkdir -p crates/features/src/posts/http
 
-1. **`crates/features/src/lib.rs`** — add `pub mod posts;`.
-2. **`crates/features/src/posts/mod.rs`** (new) — the folder index:
+   # 3. Move the port and the adapter into their conventional homes. `main.rs`
+   #    stays behind: apps/hello/src/main.rs already exists and does the same job.
+   mv ../posts/src/service.rs    crates/features/src/posts/
+   mv ../posts/src/module.rs     crates/features/src/posts/
+   mv ../posts/src/controller.rs crates/features/src/posts/http/
+   ```
+
+2. **`crates/features/src/lib.rs`** — add `pub mod posts;`.
+
+3. **`crates/features/src/posts/mod.rs`** (new) — the folder index:
    `mod service; mod module; pub mod http;` plus the `pub use` lines.
    A single crate needs none, because `main.rs` declares its modules.
-3. **`crates/features/src/posts/http/mod.rs`** (new) — `mod controller; mod
+
+4. **`crates/features/src/posts/http/mod.rs`** (new) — `mod controller; mod
    module;` plus its `pub use` lines, and a `http/module.rs` holding
    `#[module(imports = [PostsModule], providers = [PostsController])]`.
-4. **`crates/features/src/posts/module.rs`** — drop `HttpModule::for_root(…)`
+
+5. **`crates/features/src/posts/module.rs`** — drop `HttpModule::for_root(…)`
    and the controller from `providers`. In a workspace the transport comes with
    the **adapter's** controller, and the port module provides only the service:
    `#[module(providers = [PostsService])]`.
-5. **Imports** — `crate::service::PostsService` becomes
+
+6. **Imports** — `crate::service::PostsService` becomes
    `crate::posts::PostsService`; the app's `module.rs` adds
    `features::posts::PostsHttpModule` to its imports.
 
-Both halves of step 4 matter. Leaving `HttpModule` in the port would open an
+</Steps>
+
+`crates/migrations/` and `crates/seed/` come from `nestrs new`, so the database
+verbs and `g migration` work from the first `nestrs run db up`. From here
+every generator is available: `nestrs g http <feature>` and its siblings wire
+themselves into the app whose directory you are standing in, or the one
+`--app` names.
+
+## What fails if you get it wrong
+
+Both halves of step 5 matter. Leaving `HttpModule` in the port would open an
 HTTP server in every binary reaching `PostsService` — a worker included — and a
 config pinned there contests the app's own at boot. And a moved controller
 still declaring `#[controller(path = "/")]` collides with the starter one:
@@ -62,15 +81,9 @@ one a distinct path
 Give the moved controller its own prefix, or delete the starter `hello` feature
 and app once yours is serving.
 
-`crates/migrations/` and `crates/seed/` come from `nestrs new`, so the database
-verbs and `g migration` work from the first `nestrs run db up`. From here
-every generator is available: `nestrs g http <feature>` and its siblings wire
-themselves into the app whose directory you are standing in, or the one
-`--app` names.
-
 ## Going further
 
 - [CLI](/cli/) — the workspace `nestrs new` writes.
-- [Generators](/cli/generators/) — the adapters `nestrs g` adds to the moved
+- [Generating code](/cli/#generating-code) — the adapters `nestrs g` adds to the moved
   feature.
 - [Modules](/fundamentals/modules/) — how a root module composes features.

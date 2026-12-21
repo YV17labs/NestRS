@@ -137,7 +137,7 @@ Three pieces, two of which you already have:
    ```
 
    `AbilityGuard` lives at `nest_rs::authz`, at the crate root — not under
-   `http` — because it answers every transport. [`nestrs g auth`](/cli/generators/)
+   `http` — because it answers every transport. [`nestrs g auth`](/cli/#adding-the-auth-adapter)
    writes both files, their modules, and the `Claims` they name.
 
    Then protecting a controller is one attribute — `AuthnGuard` turns the

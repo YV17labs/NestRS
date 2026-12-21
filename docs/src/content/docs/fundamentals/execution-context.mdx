@@ -84,7 +84,7 @@ let subject = if let Some(field) = cx.switch_to::<GraphqlView>() {
 |---|---|---|---|
 | HTTP | `HttpView`, through `HttpView::of(cx)?` | `request()`, `request_mut()`, `route()`, `response()` | `respond(response)` |
 | GraphQL | `GraphqlView` | `field()`, `operation()`, `role()` | an exception filter's `Problem` |
-| WebSockets | `WsView` | `client()`, `event()`, `data()`, `reply()` | `respond(reply)` |
+| WebSockets | `WsView` | `event()`, `data()`, `reply()` | `respond(reply)` |
 | MCP | `McpView` | `method()`, `kind()`, `name()`, `host()` | an exception filter's `Problem` |
 | Queue | `QueueView` | `attempt()`, `processor()`, `backend_id()` | `acknowledge()`, the job done without running it |
 | Schedule | `ScheduleView` | `job()`, `occurrence()`, `replicas()` | `skip()` |

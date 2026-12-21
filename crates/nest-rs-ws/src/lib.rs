@@ -79,7 +79,7 @@
 //! connection included) refuses a row judged for the caller pushing it, since no
 //! recipient's ability judged it, and a row nothing judged. It sends a row a job
 //! built whole, every exposed column to every recipient, and a value a body built
-//! from a row as built ([`Registry`]). A listener's row is judged as its emitter's
+//! from a row as built. A listener's row is judged as its emitter's
 //! would be: a job's after a job's emit, a caller's after a message's.
 //!
 //! # Return-type contract
@@ -108,9 +108,10 @@
 //!
 //! # Server→client push
 //!
-//! [`WsServer`] is the connection registry provided by [`WsModule`]. A handler
-//! reaches it by declaring a `&`[`WsClient`] parameter (a reference,
-//! distinguished from the owned payload).
+//! Each gateway has its own connection registry, [`WsServer`]`<TheGateway>`,
+//! provided by [`WsModule`]: a handler reaches it through a `&`[`WsClient`]`<Self>`
+//! parameter (a reference, distinguished from the owned payload), a provider
+//! through `#[inject] Arc<WsServer<TheGateway>>`.
 //!
 //! # Guards and lifecycle hooks
 //!
@@ -136,12 +137,6 @@
 //! **A gateway is selected by URI only**: under `<PREFIX>_HTTP__VERSIONING`'s
 //! `header` or `media_type` a versioned gateway is still served at `/v1/ws`, and
 //! `/ws` plus a version header reaches nothing.
-//!
-//! # Per-gateway namespacing
-//!
-//! [`WsServer`] is generic over a zero-sized namespace marker (default
-//! [`Global`]). `#[gateway(namespace = MyNs)]` mounts against its own
-//! `WsServer<MyNs>`, a separate registry also owned by [`WsModule`].
 //!
 //! # The pipeline, and units of work
 //!
@@ -179,8 +174,8 @@ mod gateway;
 mod guard;
 mod message;
 mod module;
-mod namespace;
 mod opaque;
+mod registries;
 mod scope;
 mod server;
 #[cfg(test)]
@@ -193,9 +188,9 @@ pub use envelope::{WsEnvelope, WsError, WsProblemType, WsReply};
 pub use gateway::Gateway;
 pub use guard::denial_to_ws_error;
 pub use module::{WsModule, WsSetup};
-pub use namespace::WsNamespaces;
 pub use opaque::Opaque;
-pub use server::{ConnId, Global, Registry, WsClient, WsServer};
+pub use registries::WsRegistries;
+pub use server::{ConnId, WsClient, WsServer};
 pub use view::WsView;
 
 #[doc(hidden)]
@@ -212,8 +207,9 @@ pub mod __private {
     pub use crate::guard::{MessageGuards, message_guard_stage, refused_origin};
     pub use crate::message::{DeclaredMessage, MessageTable};
     pub use crate::module::RUNTIME;
-    pub use crate::namespace::WsNamespaceEntry;
+    pub use crate::registries::WsRegistryEntry;
     pub use crate::scope::scoped_parameter;
+    pub use crate::server::{LentClient, lend};
     pub use nest_rs_pipes::__private::{DeclaredRules, NoRules, PipeSpec, ValidateProbe};
     pub use nest_rs_pipes::GlobalPipe;
 
@@ -249,7 +245,7 @@ pub use nest_rs_http::__private::websocket::CloseCode;
 /// Bind a `#[gateway]` impl block's message handlers.
 ///
 /// A handler's parameters are read by their shape: a reference is the
-/// `&`[`WsClient`], a [`Scoped<T>`](nest_rs_core::Scoped) a request-scoped
+/// `&`[`WsClient`]`<Self>`, a [`Scoped<T>`](nest_rs_core::Scoped) a request-scoped
 /// provider the boot checks, and the one other parameter the payload `data` is
 /// decoded into. [`Gateway::dispatch`] calls a handler on its own, behind its
 /// posture's class gate — no guard, no layer — as a test does; on a socket each

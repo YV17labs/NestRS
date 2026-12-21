@@ -6,11 +6,12 @@ use nest_rs_core::__private::{Withheld, is_same_failure, kept};
 use nest_rs_core::{Failure, ServedAddress, Settled, UnitContext, UnitView};
 
 use crate::envelope::{Rendered, WsReply};
-use crate::server::WsClient;
 
-/// The WebSocket edge's view of one message: the connection it arrived on,
-/// its event, its `data` until the handler takes it, and what the message
-/// answers.
+/// The WebSocket edge's view of one message: its event, its `data` until the
+/// handler takes it, and what the message answers. It holds no connection: a
+/// layer reads which one its unit runs on off the unit's
+/// [`Peer`](nest_rs_core::Peer), and a push is the gateway's own or a provider's
+/// naming it.
 ///
 /// A guard reaches it through `UnitContext::switch_to` in `Guard::check`;
 /// deciding access from the payload is a pipe's job, one step from deciding it
@@ -34,8 +35,11 @@ use crate::server::WsClient;
 ///     }
 /// }
 /// ```
+///
+/// ```compile_fail,E0599
+/// let _ = nest_rs_ws::WsView::connection;
+/// ```
 pub struct WsView {
-    client: WsClient,
     event: &'static str,
     /// The path the message's gateway is mounted at; `None` for a message
     /// dispatched as a test calls it, which no gateway mounts.
@@ -60,16 +64,14 @@ impl UnitView for WsView {
 }
 
 impl WsView {
-    /// The view of `event`'s message `data`, arrived on `client` at the
-    /// gateway mounted at `path`, when one mounts it.
+    /// The view of `event`'s message `data`, at the gateway mounted at `path`,
+    /// when one mounts it.
     pub(crate) fn new(
-        client: WsClient,
         event: &'static str,
         path: Option<&Arc<str>>,
         data: serde_json::Value,
     ) -> Self {
         Self {
-            client,
             event,
             path: path.cloned(),
             data: Some(data),
@@ -91,11 +93,6 @@ impl WsView {
     /// The message's `data`, taken for the tail once the checks are over.
     pub(crate) fn take_data(&mut self) -> serde_json::Value {
         self.data.take().unwrap_or_default()
-    }
-
-    /// The connection the message arrived on.
-    pub fn client(&self) -> &WsClient {
-        &self.client
     }
 
     /// The message's event, as its `#[subscribe_message]` declares it; the

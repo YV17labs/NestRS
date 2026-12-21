@@ -22,7 +22,7 @@ pub struct ChatGateway {
 #[messages]
 impl ChatGateway {
     #[on_connect]
-    async fn joined(&self, client: &WsClient) {
+    async fn joined(&self, client: &WsClient<Self>) {
         client.join("lobby");
         self.svc.connected();
     }
@@ -38,8 +38,10 @@ impl ChatGateway {
         &self,
         caller: Ambient<Claims>,
         message: SendMessageDto,
+        client: &WsClient<Self>,
     ) -> Result<(), WsError> {
-        self.svc.record(caller.into_inner().sub, message).opaque()?;
+        let stored = self.svc.record(caller.into_inner().sub, message);
+        client.broadcast("message", &stored).opaque()?;
         Ok(())
     }
 
@@ -64,7 +66,7 @@ impl ChatGateway {
         &self,
         caller: Ambient<Claims>,
         message: SendMessageDto,
-        client: &WsClient,
+        client: &WsClient<Self>,
     ) -> Result<(), WsError> {
         let typing = ChatMessageDto {
             author: caller.into_inner().sub,

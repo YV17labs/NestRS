@@ -1,0 +1,31 @@
+error[E0308]: mismatched types
+  --> tests/integration/diagnostics/ws/client_lent_to_another_gateway.rs:29:23
+   |
+29 |             .dispatch(client, "announce", nest_rs::ws::serde_json::Value::Null)
+   |              -------- ^^^^^^ expected `&WsClient<MembersGateway>`, found `&WsClient<LobbyGateway>`
+   |              |
+   |              arguments to this method are incorrect
+   |
+   = note: expected reference `&WsClient<MembersGateway>`
+              found reference `&WsClient<LobbyGateway>`
+note: method defined here
+  --> $WORKSPACE/crates/nest-rs-ws/src/gateway.rs
+   |
+   |     async fn dispatch(
+   |              ^^^^^^^^
+
+error[E0308]: mismatched types
+  --> tests/integration/diagnostics/ws/client_lent_to_another_gateway.rs:31:41
+   |
+31 |         let _ = MembersGateway.announce(client).await;
+   |                                -------- ^^^^^^ expected `&WsClient<MembersGateway>`, found `&WsClient<LobbyGateway>`
+   |                                |
+   |                                arguments to this method are incorrect
+   |
+   = note: expected reference `&WsClient<MembersGateway>`
+              found reference `&WsClient<LobbyGateway>`
+note: method defined here
+  --> tests/integration/diagnostics/ws/client_lent_to_another_gateway.rs:13:14
+   |
+13 |     async fn announce(&self, client: &WsClient<Self>) -> usize {
+   |              ^^^^^^^^        -----------------------

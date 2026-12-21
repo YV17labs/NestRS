@@ -186,7 +186,7 @@ impl {{gateway}} {
     // A message answering with entity rows declares
     // `#[authorize(Read, Entity)]`, its rows judged for the caller.
     #[subscribe_message("{{kebab}}.{{op}}")]
-    async fn {{op}}(&self, client: &WsClient) {
+    async fn {{op}}(&self, client: &WsClient<Self>) {
 {{op_body}}
         // Best-effort fan-out: a peer disconnecting mid-broadcast is normal, so
         // a delivery failure is logged rather than propagated (this handler

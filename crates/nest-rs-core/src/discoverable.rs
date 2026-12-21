@@ -92,7 +92,7 @@ pub trait Discoverable {
 
     /// Container keys this provider registers **besides itself**, each with the
     /// label a boot error should use for it — so the access graph attributes a
-    /// singleton installed on the module's behalf (`nest-rs-ws`'s `WsServer<N>`)
+    /// singleton installed on the module's behalf (`nest-rs-ws`'s `WsServer<G>`)
     /// to that module.
     fn also_provides() -> Vec<(TypeId, &'static str)> {
         Vec::new()

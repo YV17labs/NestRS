@@ -1,0 +1,5 @@
+error: #[gateway] `namespace` is gone: a gateway's sockets sit in a registry of its own, which no other gateway's push reaches — drop the key, and inject `Arc<WsServer<TheGateway>>` where a provider pushes to them
+ --> tests/integration/diagnostics/ws/gateway_namespace_is_gone.rs:8:25
+  |
+8 | #[gateway(path = "/ws", namespace = ChatNs)]
+  |                         ^^^^^^^^^

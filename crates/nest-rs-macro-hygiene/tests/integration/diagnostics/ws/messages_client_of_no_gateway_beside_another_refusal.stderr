@@ -1,0 +1,27 @@
+error: `#[on_connect]` takes no posture: no gate stands before a connection hook, so it reads nothing a grant guards. Read what the client should see in a `#[subscribe_message]` whose posture names it
+  --> tests/integration/diagnostics/ws/messages_client_of_no_gateway_beside_another_refusal.rs:13:5
+   |
+13 |     #[public]
+   |     ^^^^^^^^^
+
+error: a `#[messages]` method's reference parameter is its own gateway's connection handle, `&WsClient<Self>`: a bare `WsClient` names no gateway — a connection's handle is lent to the gateway serving it and to no other, so write `&WsClient<Self>`, and reach another gateway's sockets by injecting `Arc<WsServer<ThatGateway>>`
+  --> tests/integration/diagnostics/ws/messages_client_of_no_gateway_beside_another_refusal.rs:14:37
+   |
+14 |     async fn joined(&self, client: &WsClient) {
+   |                                     ^^^^^^^^
+
+error[E0107]: missing generics for struct `WsClient`
+  --> tests/integration/diagnostics/ws/messages_client_of_no_gateway_beside_another_refusal.rs:18:30
+   |
+18 |     fn greet(&self, client: &WsClient) {
+   |                              ^^^^^^^^ expected 1 generic argument
+   |
+note: struct defined here, with 1 generic parameter: `G`
+  --> $WORKSPACE/crates/nest-rs-ws/src/server.rs
+   |
+   | pub struct WsClient<G: 'static> {
+   |            ^^^^^^^^ -
+help: add missing generic argument
+   |
+18 |     fn greet(&self, client: &WsClient<G>) {
+   |                                      +++

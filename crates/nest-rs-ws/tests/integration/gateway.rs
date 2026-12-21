@@ -1190,7 +1190,7 @@ async fn a_message_round_trips_over_a_real_upgrade() {
         .expect("a gateway boots on a real port");
     let server = app
         .container()
-        .get::<WsServer>()
+        .get::<WsServer<SocketGateway>>()
         .expect("WsModule provides the registry");
 
     let mut socket = app.socket("/socket").connect().await;
@@ -1968,7 +1968,7 @@ macro_rules! declare_fragment_hooks {
 
 declare_fragment_hooks! {
     #[on_connect]
-    async fn connected(&self, client: &WsClient) {
+    async fn connected(&self, client: &WsClient<Self>) {
         let _ = client;
         FRAGMENT_HOOKS_RAN.lock().expect("unpoisoned").push("connected");
     }
@@ -2009,7 +2009,7 @@ pub(crate) struct BorrowingHookGateway {
 #[messages]
 impl BorrowingHookGateway {
     #[on_connect]
-    async fn connected<'a>(&'a self, client: &'a WsClient) {
+    async fn connected<'a>(&'a self, client: &'a WsClient<Self>) {
         let _ = client;
         let lobby: &'a str = &self.lobby.0;
         BORROWING_HOOKS_RAN
@@ -2045,7 +2045,7 @@ macro_rules! declare_fragment_borrowing_hooks {
 
 declare_fragment_borrowing_hooks! {
     #[on_connect]
-    async fn connected<'a>(&'a self, client: &'a WsClient) {
+    async fn connected<'a>(&'a self, client: &'a WsClient<Self>) {
         let _ = client;
         let lobby: &'a str = &self.lobby.0;
         BORROWING_HOOKS_RAN
@@ -2066,17 +2066,18 @@ declare_fragment_borrowing_hooks! {
 
 #[tokio::test]
 async fn a_hook_borrowing_through_the_lifetime_its_receiver_names_runs() {
-    let client = WsClient::for_test();
+    let written_client = WsClient::for_test();
     let written = BorrowingHookGateway {
         lobby: Lobby("the written lobby".to_owned()),
     };
-    written.on_connect(&client).await;
-    written.on_disconnect(&client).await;
+    written.on_connect(&written_client).await;
+    written.on_disconnect(&written_client).await;
+    let fragment_client = WsClient::for_test();
     let fragment = FragmentBorrowingHookGateway {
         lobby: Lobby("the fragment's lobby".to_owned()),
     };
-    fragment.on_connect(&client).await;
-    fragment.on_disconnect(&client).await;
+    fragment.on_connect(&fragment_client).await;
+    fragment.on_disconnect(&fragment_client).await;
     assert_eq!(
         *BORROWING_HOOKS_RAN.lock().expect("unpoisoned"),
         [
@@ -2087,6 +2088,67 @@ async fn a_hook_borrowing_through_the_lifetime_its_receiver_names_runs() {
         ],
         "each hook ran on the gateway it borrowed, written out and through a fragment",
     );
+}
+
+static FRAGMENT_HANDLE_CONNECTED: std::sync::atomic::AtomicBool =
+    std::sync::atomic::AtomicBool::new(false);
+
+#[gateway(path = "/fragment-handle")]
+pub(crate) struct FragmentHandleGateway;
+
+// The handle comes through `ty` fragments, which reach `#[messages]` inside an
+// invisible group: the reference whole, and the type a reference borrows.
+macro_rules! declare_fragment_handle {
+    ($lent:ty, $handle:ty) => {
+        #[messages]
+        impl FragmentHandleGateway {
+            #[on_connect]
+            fn connected(&self, client: $lent) {
+                let _ = client.id();
+                FRAGMENT_HANDLE_CONNECTED.store(true, std::sync::atomic::Ordering::SeqCst);
+            }
+
+            #[subscribe_message("whole")]
+            #[public]
+            async fn whole(&self, client: $lent) -> u64 {
+                client.id().number()
+            }
+
+            #[subscribe_message("borrowed")]
+            #[public]
+            async fn borrowed(&self, client: &$handle) -> u64 {
+                client.id().number()
+            }
+        }
+    };
+}
+
+declare_fragment_handle!(
+    &WsClient<FragmentHandleGateway>,
+    WsClient<FragmentHandleGateway>
+);
+
+#[tokio::test]
+async fn a_handle_a_macro_fragment_writes_is_lent_as_the_one_written_out() {
+    let client = WsClient::for_test();
+    FragmentHandleGateway.on_connect(&client).await;
+    assert!(
+        FRAGMENT_HANDLE_CONNECTED.load(std::sync::atomic::Ordering::SeqCst),
+        "the hook taking the handle a fragment wrote ran",
+    );
+    for event in ["whole", "borrowed"] {
+        match FragmentHandleGateway
+            .dispatch(&client, event, serde_json::Value::Null)
+            .await
+        {
+            WsReply::Reply(number) => assert_eq!(
+                number.as_u64(),
+                Some(client.id().number()),
+                "`{event}` read the connection it was lent",
+            ),
+            _ => panic!("`{event}` answers the number of the connection it was lent"),
+        }
+    }
 }
 
 /// Every tier a handler's error takes — `anyhow::Result` with `?`, serde's
@@ -2301,7 +2363,7 @@ impl LeavingGateway {
     /// read it: the writer parks on the first frame the kernel cannot take.
     #[subscribe_message("flood")]
     #[public]
-    async fn flood(&self, client: &WsClient) {
+    async fn flood(&self, client: &WsClient<Self>) {
         let chunk = "x".repeat(128 * 1024);
         for _ in 0..256 {
             let _ = client.emit("chunk", &chunk);

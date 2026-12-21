@@ -16,4 +16,3 @@ help: the trait `ProviderResidency` is not implemented for `Plain`
              DevelopmentOnlyGuard
              HealthService
              JwtStrategy<C>
-             WsServer<N>

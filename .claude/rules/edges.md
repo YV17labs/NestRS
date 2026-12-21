@@ -42,8 +42,10 @@ the first on a path the one `HttpEndpointMeta` that mounts them all).
   `warn`, compared against the SDK's own constructor.
 - **WS is the one argued exception.** A gateway owns its path (two on one path
   fail the boot): a socket per feature costs a client a connection and nothing
-  structural, and cross-feature fan-out is `WsServer<N>`'s. Two features on one
-  socket would be a framework change on this pattern, never a workaround.
+  structural, and a fan-out across gateways is one push per gateway, each
+  through the `WsServer<G>` it names: each gateway's registry is its own, never
+  shared (`decisions/registry-per-gateway.md`). Two features on one socket would
+  be a framework change on this pattern, never a workaround.
 
 ## What a new edge owes
 

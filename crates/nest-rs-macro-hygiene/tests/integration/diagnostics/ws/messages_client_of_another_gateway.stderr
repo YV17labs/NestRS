@@ -1,0 +1,13 @@
+error[E0277]: a `#[messages]` method's reference parameter is its own gateway's connection handle, `&WsClient<Self>`
+  --> tests/integration/diagnostics/ws/messages_client_of_another_gateway.rs:23:36
+   |
+23 |     async fn relay(&self, client: &WsClient<MembersGateway>) {
+   |                                    ^^^^^^^^ not `&WsClient<LobbyGateway>`
+   |
+   = help: the trait `nest_rs::ws::__private::LentClient<'_, LobbyGateway>` is not implemented for `&WsClient<MembersGateway>`
+   = note: a connection's handle is lent to the gateway serving it and to no other — write `&WsClient<Self>`, and reach another gateway's sockets by injecting `Arc<WsServer<ThatGateway>>`
+note: required by a bound in `nest_rs::ws::__private::lend`
+  --> $WORKSPACE/crates/nest-rs-ws/src/server.rs
+   |
+   | pub fn lend<'a, G: 'static, C: LentClient<'a, G>>(client: &'a WsClient<G>) -> C {
+   |                                ^^^^^^^^^^^^^^^^^ required by this bound in `lend`

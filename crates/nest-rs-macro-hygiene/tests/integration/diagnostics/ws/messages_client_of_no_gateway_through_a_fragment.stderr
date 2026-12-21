@@ -1,0 +1,17 @@
+error: a `#[messages]` method's reference parameter is its own gateway's connection handle, `&WsClient<Self>`: a bare `WsClient` names no gateway — a connection's handle is lent to the gateway serving it and to no other, so write `&WsClient<Self>`, and reach another gateway's sockets by injecting `Arc<WsServer<ThatGateway>>`
+  --> tests/integration/diagnostics/ws/messages_client_of_no_gateway_through_a_fragment.rs:28:8
+   |
+28 | lobby!(WsClient, &WsClient);
+   |        ^^^^^^^^
+
+error: a `#[messages]` method's reference parameter is its own gateway's connection handle, `&WsClient<Self>`: a bare `WsClient` names no gateway — a connection's handle is lent to the gateway serving it and to no other, so write `&WsClient<Self>`, and reach another gateway's sockets by injecting `Arc<WsServer<ThatGateway>>`
+  --> tests/integration/diagnostics/ws/messages_client_of_no_gateway_through_a_fragment.rs:28:19
+   |
+28 | lobby!(WsClient, &WsClient);
+   |                   ^^^^^^^^
+
+error: a `#[messages]` method's reference parameter is its own gateway's connection handle, `&WsClient<Self>`: a bare `WsClient` names no gateway — a connection's handle is lent to the gateway serving it and to no other, so write `&WsClient<Self>`, and reach another gateway's sockets by injecting `Arc<WsServer<ThatGateway>>`
+  --> tests/integration/diagnostics/ws/messages_client_of_no_gateway_through_a_fragment.rs:36:38
+   |
+36 |     async fn joined(&self, client: &(WsClient)) {
+   |                                      ^^^^^^^^

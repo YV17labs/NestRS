@@ -74,7 +74,7 @@ struct BackwardsGateway;
 impl BackwardsGateway {
     #[subscribe_message("ping")]
     #[public]
-    async fn ping(&self, _client: &WsClient) -> String {
+    async fn ping(&self, _client: &WsClient<Self>) -> String {
         "pong".into()
     }
 }
@@ -110,7 +110,7 @@ impl OrderedGateway {
     /// them again here replays what ran and misorders nothing.
     #[subscribe_message("ping")]
     #[use_guards(Authorize, Authenticate)]
-    async fn ping(&self, _client: &WsClient) -> String {
+    async fn ping(&self, _client: &WsClient<Self>) -> String {
         "pong".into()
     }
 }
@@ -172,7 +172,7 @@ struct MisorderedMessageGateway;
 impl MisorderedMessageGateway {
     #[subscribe_message("ping")]
     #[use_guards(AuthorizeAnyone, AuthenticateAtTheMessage)]
-    async fn ping(&self, _client: &WsClient) -> String {
+    async fn ping(&self, _client: &WsClient<Self>) -> String {
         "pong".into()
     }
 }
@@ -196,7 +196,7 @@ struct AfterItsUpgradeGateway;
 impl AfterItsUpgradeGateway {
     #[subscribe_message("ping")]
     #[use_guards(AuthenticateAtTheMessage)]
-    async fn ping(&self, _client: &WsClient) -> String {
+    async fn ping(&self, _client: &WsClient<Self>) -> String {
         "pong".into()
     }
 }
@@ -237,7 +237,7 @@ struct BareGateway;
 impl BareGateway {
     #[subscribe_message("ping")]
     #[public]
-    async fn ping(&self, _client: &WsClient) -> String {
+    async fn ping(&self, _client: &WsClient<Self>) -> String {
         "pong".into()
     }
 }
@@ -282,7 +282,7 @@ impl UnprovidedGateway {
     #[subscribe_message("ping")]
     #[use_guards(Unprovided)]
     #[public]
-    async fn ping(&self, _client: &WsClient) -> String {
+    async fn ping(&self, _client: &WsClient<Self>) -> String {
         "pong".into()
     }
 }
@@ -330,7 +330,7 @@ struct UnprovidedUpgradeGateway;
 impl UnprovidedUpgradeGateway {
     #[subscribe_message("ping")]
     #[public]
-    async fn ping(&self, _client: &WsClient) -> String {
+    async fn ping(&self, _client: &WsClient<Self>) -> String {
         "pong".into()
     }
 }
@@ -626,18 +626,18 @@ mod posture {
     #[messages]
     impl UncoveredGateway {
         #[subscribe_message("first")]
-        async fn first(&self, _client: &WsClient) -> String {
+        async fn first(&self, _client: &WsClient<Self>) -> String {
             "first".into()
         }
 
         #[subscribe_message("second")]
-        async fn second(&self, _client: &WsClient) -> String {
+        async fn second(&self, _client: &WsClient<Self>) -> String {
             "second".into()
         }
 
         #[subscribe_message("said")]
         #[public]
-        async fn said(&self, _client: &WsClient) -> String {
+        async fn said(&self, _client: &WsClient<Self>) -> String {
             "said".into()
         }
     }
@@ -667,7 +667,7 @@ mod posture {
     #[messages]
     impl HooksOnlyGateway {
         #[on_connect]
-        async fn joined(&self, client: &WsClient) {
+        async fn joined(&self, client: &WsClient<Self>) {
             client.join("lobby");
         }
     }
@@ -691,13 +691,13 @@ mod posture {
     #[messages]
     impl GuardedMessagesGateway {
         #[on_connect]
-        async fn joined(&self, client: &WsClient) {
+        async fn joined(&self, client: &WsClient<Self>) {
             client.join("lobby");
         }
 
         #[subscribe_message("guarded")]
         #[use_guards(Policy)]
-        async fn guarded(&self, _client: &WsClient) -> String {
+        async fn guarded(&self, _client: &WsClient<Self>) -> String {
             "guarded".into()
         }
     }
@@ -724,7 +724,7 @@ mod posture {
     #[messages]
     impl CoveredGateway {
         #[subscribe_message("ping")]
-        async fn ping(&self, _client: &WsClient) -> String {
+        async fn ping(&self, _client: &WsClient<Self>) -> String {
             "covered by the gateway".into()
         }
     }
@@ -747,7 +747,7 @@ mod posture {
     #[messages]
     impl PooledGateway {
         #[subscribe_message("ping")]
-        async fn ping(&self, _client: &WsClient) -> String {
+        async fn ping(&self, _client: &WsClient<Self>) -> String {
             "covered by the pool".into()
         }
     }
@@ -774,13 +774,13 @@ mod posture {
     impl BesideGateway {
         #[subscribe_message("ping")]
         #[use_guards(Policy)]
-        async fn ping(&self, _client: &WsClient) -> String {
+        async fn ping(&self, _client: &WsClient<Self>) -> String {
             "covered beside it".into()
         }
 
         #[subscribe_message("open")]
         #[public]
-        async fn open(&self, _client: &WsClient) -> String {
+        async fn open(&self, _client: &WsClient<Self>) -> String {
             "the line opening the connection".into()
         }
     }
@@ -804,24 +804,24 @@ mod posture {
     #[messages]
     impl LimitedGateway {
         #[on_connect]
-        async fn joined(&self, client: &WsClient) {
+        async fn joined(&self, client: &WsClient<Self>) {
             client.join("lobby");
         }
 
         #[subscribe_message("silent")]
-        async fn silent(&self, _client: &WsClient) -> String {
+        async fn silent(&self, _client: &WsClient<Self>) -> String {
             "reached by any caller, with no line saying so".into()
         }
 
         #[subscribe_message("also_silent")]
         #[use_guards(Throttle)]
-        async fn also_silent(&self, _client: &WsClient) -> String {
+        async fn also_silent(&self, _client: &WsClient<Self>) -> String {
             "and neither here".into()
         }
 
         #[subscribe_message("said")]
         #[public]
-        async fn said(&self, _client: &WsClient) -> String {
+        async fn said(&self, _client: &WsClient<Self>) -> String {
             "the opening it says".into()
         }
     }
@@ -857,7 +857,7 @@ mod posture {
     #[messages]
     impl LimitedByThePoolGateway {
         #[subscribe_message("silent")]
-        async fn silent(&self, _client: &WsClient) -> String {
+        async fn silent(&self, _client: &WsClient<Self>) -> String {
             "reached by any caller, with no line saying so".into()
         }
     }
@@ -885,7 +885,7 @@ mod posture {
     impl OpenedUnderALimitGateway {
         #[subscribe_message("said")]
         #[public]
-        async fn said(&self, _client: &WsClient) -> String {
+        async fn said(&self, _client: &WsClient<Self>) -> String {
             "the opening it says".into()
         }
     }
@@ -910,12 +910,12 @@ mod posture {
     impl MislabelledGateway {
         #[subscribe_message("mislabelled")]
         #[public]
-        async fn mislabelled(&self, _client: &WsClient) -> String {
+        async fn mislabelled(&self, _client: &WsClient<Self>) -> String {
             "reached by authenticated callers alone".into()
         }
 
         #[subscribe_message("honest")]
-        async fn honest(&self, _client: &WsClient) -> String {
+        async fn honest(&self, _client: &WsClient<Self>) -> String {
             "covered".into()
         }
     }
@@ -968,7 +968,7 @@ mod posture {
     impl MislabelledByAuthorizationGateway {
         #[subscribe_message("mislabelled")]
         #[public]
-        async fn mislabelled(&self, _client: &WsClient) -> String {
+        async fn mislabelled(&self, _client: &WsClient<Self>) -> String {
             "reached by authorized callers alone".into()
         }
     }
@@ -992,7 +992,7 @@ mod posture {
     impl MislabelledByThePoolGateway {
         #[subscribe_message("mislabelled")]
         #[public]
-        async fn mislabelled(&self, _client: &WsClient) -> String {
+        async fn mislabelled(&self, _client: &WsClient<Self>) -> String {
             "reached by authenticated callers alone".into()
         }
     }
@@ -1024,7 +1024,7 @@ mod posture {
     impl PublicGateway {
         #[subscribe_message("ping")]
         #[public]
-        async fn ping(&self, _client: &WsClient) -> String {
+        async fn ping(&self, _client: &WsClient<Self>) -> String {
             "a visitor reads this".into()
         }
     }
@@ -1049,7 +1049,7 @@ mod posture {
     impl ThrottledPublicGateway {
         #[subscribe_message("ping")]
         #[public]
-        async fn ping(&self, _client: &WsClient) -> String {
+        async fn ping(&self, _client: &WsClient<Self>) -> String {
             "a visitor reads this, throttled".into()
         }
     }

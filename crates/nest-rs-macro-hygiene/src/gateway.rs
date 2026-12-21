@@ -1,14 +1,15 @@
 //! `#[gateway]` + `#[use_guards]` + `#[messages]`: the guard-layer emission,
 //! a guard a message binds or `#[force_guards]` re-runs, the interceptors,
 //! exception filters and data pipes a gateway and its messages bind, a
-//! `Scoped<T>` and an `Ambient<T>` parameter, a message stating no posture, the
-//! message sites and the versioned mount.
+//! `Scoped<T>` and an `Ambient<T>` parameter, a `&WsClient<Self>` parameter on a
+//! message and on a hook, a message stating no posture, the message sites and
+//! the versioned mount.
 
 use nest_rs::core::{Ambient, Layer, Scoped, UnitContext, async_trait, injectable};
 use nest_rs::guards::{Denial, Guard, GuardFor};
 use nest_rs::http::HttpView;
 use nest_rs::pipes::GlobalPipe;
-use nest_rs::ws::{WsView, gateway, messages};
+use nest_rs::ws::{WsClient, WsView, gateway, messages};
 
 /// Bound on the gateway struct, so it runs on the upgrade and owes
 /// `GuardFor<HttpView>`.
@@ -154,8 +155,16 @@ impl HygieneGateway {
         0
     }
 
+    #[subscribe_message("hygiene.lent")]
+    #[public]
+    async fn lent(&self, client: &WsClient<Self>) {
+        client.leave("hygiene");
+    }
+
     #[on_connect]
-    fn connected(&self) {}
+    fn connected(&self, client: &WsClient<Self>) {
+        client.join("hygiene");
+    }
 
     /// A message compiled out takes its dispatch arm, chain and guard with it.
     #[cfg(any())]

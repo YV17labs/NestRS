@@ -16,7 +16,7 @@ pub fn ungrouped_expr(expr: &Expr) -> &Expr {
 }
 
 /// `ty` without the parentheses or invisible groups around it.
-pub(crate) fn ungrouped_type(ty: &Type) -> &Type {
+pub fn ungrouped_type(ty: &Type) -> &Type {
     match ty {
         Type::Group(group) => ungrouped_type(&group.elem),
         Type::Paren(paren) => ungrouped_type(&paren.elem),

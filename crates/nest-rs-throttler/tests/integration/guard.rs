@@ -1668,10 +1668,8 @@ mod ws {
     )]
     struct RatedWsModule;
 
-    struct OtherNs;
-
     /// A gateway of its own registry, whose connections it numbers from `0`.
-    #[gateway(path = "/ws/other", namespace = OtherNs)]
+    #[gateway(path = "/ws/other")]
     struct OtherGateway;
 
     #[messages]
@@ -1897,7 +1895,7 @@ mod ws {
             #[subscribe_message("tick")]
             #[use_guards(ThrottlerGuard)]
             #[public]
-            async fn tick(&self, client: &WsClient) -> String {
+            async fn tick(&self, client: &WsClient<Self>) -> String {
                 client.id().to_string()
             }
         }
@@ -2050,7 +2048,7 @@ mod ws {
             // `RegistryGuard`'s `Drop` runs before the echo reaches the wire.
             assert_eq!(
                 app.container()
-                    .get::<WsServer>()
+                    .get::<WsServer<ReplicatedGateway>>()
                     .expect("WsModule provides the registry")
                     .connection_count(),
                 0,

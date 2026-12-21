@@ -28,7 +28,8 @@ pub struct UpstreamHealthIndicator {
 impl UpstreamHealthIndicator {
     #[readiness]
     async fn upstream(&self) -> anyhow::Result<()> {
-        self.client.ping().await
+        self.client.ping().await?;
+        Ok(())
     }
 }
 ```
@@ -228,7 +229,8 @@ pub struct AppHealth {
 impl AppHealth {
     #[readiness]
     async fn upstream(&self) -> anyhow::Result<()> {
-        self.upstream.ping().await
+        self.upstream.ping().await?;
+        Ok(())
     }
 
     #[startup]

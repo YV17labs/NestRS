@@ -160,7 +160,9 @@ and the list of databases is on [Queue on Valkey](/redis-queue/#testing).
 
 | Mistake | What you get |
 |---|---|
-| a rule missing a command the lock sends | every occurrence skipped at `warn`, `occurrence skipped: its lock could not be claimed`, its `error` Valkey's refusal |
+| a rule missing `+ping`, or `+select` on a URL naming a database | the boot refuses at once, its source Valkey's `no permissions` answer |
+| a rule missing `+set` | every occurrence skipped at `warn`, `occurrence skipped: its lock could not be claimed`, its `error` Valkey's refusal |
+| a rule missing `+exists` | every occurrence still fires; an overrun's question fails at `warn`, `occurrence lock could not answer whether an overrun occurrence was claimed`, its `error` Valkey's refusal |
 | `<PREFIX>_REDIS__CONNECT_TIMEOUT_SECS` of fifty or more | the boot refuses, naming the variable and the scheduler's net |
 | `SeaOrmScheduleModule` imported beside it | the boot refuses, naming both bindings |
 

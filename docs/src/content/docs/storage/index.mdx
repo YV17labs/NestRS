@@ -75,11 +75,13 @@ pub struct AudioModule;
 The store is named in the file of the profile that runs beside it, here the dev
 container's RustFS:
 
-```bash title=".env.development (from the demo)"
+```bash title=".env.development (from the demo, abridged)"
+# …
 NESTRS_STORAGE__URL=s3://nestrs
 NESTRS_STORAGE__ENDPOINT=https://rustfs:9000
 NESTRS_STORAGE__ACCESS_KEY=nestrs
 NESTRS_STORAGE__SECRET_KEY=nestrs
+# …
 ```
 
 | Scheme | Backend | Used for |

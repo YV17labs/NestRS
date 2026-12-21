@@ -22,7 +22,7 @@ is the order to take its breaks in.
 - **`ObjectMetadata::user_metadata`**, which `Storage::head` fills, reads them
   back, each value as the store answers it: an uploader tags a file (the
   environment it belongs to, the tenant that sent it) without encoding it into
-  the key. ([User metadata](https://nestrs.dev/main/storage/transfers/#user-metadata))
+  the key. ([Tagging an upload with user metadata](https://nestrs.dev/main/storage/#tagging-an-upload-with-user-metadata))
 
 Thanks to HatemSaadallah, whose pull request (#31) brought user metadata stored
 beside an object and read back by `head`.
@@ -769,7 +769,7 @@ chain to the store.
   which all three answer, before anything reaches the store. The pull
   request's `put_bytes_with_metadata` is `put_bytes` with
   `Put::with_user_metadata`.
-  ([Uploads and downloads](https://nestrs.dev/main/storage/transfers/#presigned-uploads))
+  ([Presigning an upload](https://nestrs.dev/main/storage/#presigning-an-upload))
   **Breaking:** pass `&Put::new(content_type)` and match `InvalidArgument`
   (upgrading, step 17).
 - **A soft delete stamps a live row alone, and hands `before_save` the row as
@@ -1014,7 +1014,7 @@ chain to the store.
   signed value: RustFS 1.0.5 then keeps the value as an RFC 2047 encoded-word,
   which `head` returns as is, so an app comparing what it reads with what it
   signed sees a mismatch, never a value of the uploader's choosing.
-  ([User metadata](https://nestrs.dev/main/storage/transfers/#user-metadata))
+  ([Tagging an upload with user metadata](https://nestrs.dev/main/storage/#tagging-an-upload-with-user-metadata))
 - **`presign_put` refuses a type or a user metadata value holding a space or a
   comma.** SigV4's canonical form signs a value with each run of spaces made
   one and a header's lines joined by commas, so a URL signing

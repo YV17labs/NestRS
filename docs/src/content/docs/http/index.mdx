@@ -460,8 +460,7 @@ impl<'a> FromRequest<'a> for UploadedAudio {
 The part's filename is the client's, so it never becomes an object key, a log
 field or a reply: the service mints the key, a UUID, and every later call parses
 it as one. A direct upload is one round trip through the server; a presigned one
-sends the bytes straight to storage ([Uploads and
-downloads](/storage/transfers/)).
+sends the bytes straight to storage ([Uploading](/storage/#uploading)).
 
 ### Streaming the part into storage
 

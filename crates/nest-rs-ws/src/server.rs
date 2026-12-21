@@ -74,6 +74,18 @@ struct Conn {
 ///     server.broadcast_value("x", nest_rs_ws::serde_json::Value::Null);
 /// }
 /// ```
+///
+/// ```compile_fail
+/// fn raw<G: 'static>(server: &nest_rs_ws::WsServer<G>) {
+///     server.emit_to_value("room", "x", nest_rs_ws::serde_json::Value::Null);
+/// }
+/// ```
+///
+/// ```compile_fail
+/// fn raw<G: 'static>(server: &nest_rs_ws::WsServer<G>, id: nest_rs_ws::ConnId) {
+///     server.emit_value(id, "x", nest_rs_ws::serde_json::Value::Null);
+/// }
+/// ```
 pub struct WsServer<G: 'static> {
     conns: Mutex<HashMap<ConnId, Conn>>,
     serial: u64,

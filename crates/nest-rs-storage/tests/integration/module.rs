@@ -63,8 +63,8 @@ async fn an_overridden_client_boots_without_opening_the_store_it_replaces() {
     assert_eq!(service.storage.url(), "memory:///double");
 }
 
-/// What `.env.test` names in a workspace `nestrs new` made: the suites' S3
-/// store, its endpoint and its key pair.
+/// The suites' S3 store, its endpoint and its key pair: exported on the
+/// process by the seeded test, written to `.env.test` by the pinned ones.
 const SUITES_STORE: [(Field, &str); 4] = [
     (StorageConfig::URL, "s3://suites"),
     (StorageConfig::ENDPOINT, "https://rustfs.invalid:9000"),

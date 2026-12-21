@@ -99,10 +99,12 @@ fn ws_pipe_binding(ty: &Type) -> (Type, Option<&Type>) {
 /// spelling rustc cannot hand its bound.
 const BARE_CLIENT: &str = "a `#[messages]` method's reference parameter is its own gateway's connection handle, `&WsClient<Self>`: a bare `WsClient` names no gateway — a connection's handle is lent to the gateway serving it and to no other, so write `&WsClient<Self>`, and reach another gateway's sockets by injecting `Arc<WsServer<ThatGateway>>`";
 
-/// `ty` naming this gateway where it borrows a bare `WsClient`, and the word to
-/// refuse it at.
-fn own_gateway_named(ty: &Type) -> Option<(Span, Type)> {
-    let (reference, Type::Path(borrowed)) = reference_parameter(ty)? else {
+/// The word to refuse `ty` at where it borrows a bare `WsClient`, the handle it
+/// stands for and the path the developer wrote. The handle is the framework's,
+/// shared, so nothing written around the word — `mut`, a lifetime, a type the app
+/// named `WsClient` — earns a second error.
+fn own_gateway_named(ty: &Type) -> Option<(Span, Type, Path)> {
+    let (_, Type::Path(borrowed)) = reference_parameter(ty)? else {
         return None;
     };
     let word = borrowed.path.segments.last()?;
@@ -110,22 +112,36 @@ fn own_gateway_named(ty: &Type) -> Option<(Span, Type)> {
         return None;
     }
     let at = word.ident.span();
-    let mut borrowed = borrowed.clone();
-    borrowed.path.segments.last_mut()?.arguments =
-        syn::PathArguments::AngleBracketed(syn::parse_quote!(<Self>));
-    let mut reference = reference.clone();
-    *reference.elem = Type::Path(borrowed);
-    Some((at, Type::Reference(reference)))
+    let mut written = borrowed.path.clone();
+    written.segments.last_mut()?.arguments = syn::PathArguments::None;
+    Some((
+        at,
+        syn::parse_quote_spanned!(at=> &::nest_rs_ws::WsClient<Self>),
+        written,
+    ))
+}
+
+/// A `use` of the path a refused parameter wrote, so the import naming it is not
+/// reported unused once the parameter reads the framework's handle; a path no
+/// `use` can name (generic arguments before the word) gets none.
+fn keep_used(written: &Path) -> Option<TokenStream2> {
+    written
+        .segments
+        .iter()
+        .all(|segment| segment.arguments.is_none())
+        .then(|| quote! { const _: () = { #[expect(unused_imports)] use #written as _; }; })
 }
 
 /// A bare `WsClient` is no type for `lend`'s bound to refuse, so it is refused here
-/// by its spelling and written `WsClient<Self>` in what the block goes on as, which
-/// keeps the refusal its one error.
-fn name_own_gateway(input: TokenStream2) -> (TokenStream2, Option<syn::Error>) {
+/// by its spelling and written `&WsClient<Self>` in what the block goes on as, which
+/// keeps the refusal its one error. The second value is the refusal and what keeps
+/// the written names used.
+fn name_own_gateway(input: TokenStream2) -> (TokenStream2, Option<TokenStream2>) {
     let Ok(mut item) = syn::parse2::<syn::ItemImpl>(input.clone()) else {
         return (input, None);
     };
     let mut refusals = Refusals::default();
+    let mut kept_used = Vec::new();
     for impl_item in &mut item.items {
         let ImplItem::Fn(method) = impl_item else {
             continue;
@@ -139,16 +155,23 @@ fn name_own_gateway(input: TokenStream2) -> (TokenStream2, Option<syn::Error>) {
         }
         for arg in &mut method.sig.inputs {
             let FnArg::Typed(typed) = arg else { continue };
-            let Some((at, named)) = own_gateway_named(&typed.ty) else {
+            let Some((at, named, written)) = own_gateway_named(&typed.ty) else {
                 continue;
             };
             refusals.push(syn::Error::new(at, BARE_CLIENT));
+            kept_used.extend(keep_used(&written));
             *typed.ty = named;
         }
     }
     match refusals.finish() {
         Ok(()) => (input, None),
-        Err(refused) => (item.into_token_stream(), Some(refused)),
+        Err(refused) => {
+            let refused = refused.to_compile_error();
+            (
+                item.into_token_stream(),
+                Some(quote!(#refused #(#kept_used)*)),
+            )
+        }
     }
 }
 
@@ -167,7 +190,6 @@ pub(crate) fn messages(args: TokenStream, input: TokenStream) -> TokenStream {
             }
         }
     });
-    let bare_clients = bare_clients.map(|refused| refused.to_compile_error());
     quote!(#kept #bare_clients).into()
 }
 
@@ -967,7 +989,7 @@ mod tests {
     }
 
     fn named(tokens: TokenStream2) -> Option<String> {
-        own_gateway_named(&ty(tokens)).map(|(_, named)| named.to_token_stream().to_string())
+        own_gateway_named(&ty(tokens)).map(|(_, named, _)| named.to_token_stream().to_string())
     }
 
     fn written(tokens: TokenStream2) -> String {
@@ -1024,14 +1046,21 @@ mod tests {
         ] {
             assert_eq!(
                 named(bare.clone()),
-                Some(written(quote!(&WsClient<Self>))),
+                Some(written(quote!(&::nest_rs_ws::WsClient<Self>))),
                 "`{bare}` names its own gateway",
             );
         }
-        assert_eq!(
-            named(quote!(&'a mut nest_rs::ws::WsClient)),
-            Some(written(quote!(&'a mut nest_rs::ws::WsClient<Self>))),
-        );
+        for written_around in [
+            quote!(&'a mut nest_rs::ws::WsClient),
+            quote!(&'static WsClient),
+            quote!(&mut WsClient),
+        ] {
+            assert_eq!(
+                named(written_around.clone()),
+                Some(written(quote!(&::nest_rs_ws::WsClient<Self>))),
+                "`{written_around}` is the shared handle, whatever is written around the word",
+            );
+        }
     }
 
     #[test]

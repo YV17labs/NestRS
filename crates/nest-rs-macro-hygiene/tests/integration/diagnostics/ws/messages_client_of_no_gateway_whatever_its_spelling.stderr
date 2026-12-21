@@ -1,0 +1,29 @@
+error: a `#[messages]` method's reference parameter is its own gateway's connection handle, `&WsClient<Self>`: a bare `WsClient` names no gateway — a connection's handle is lent to the gateway serving it and to no other, so write `&WsClient<Self>`, and reach another gateway's sockets by injecting `Arc<WsServer<ThatGateway>>`
+  --> tests/integration/diagnostics/ws/messages_client_of_no_gateway_whatever_its_spelling.rs:15:53
+   |
+15 |     async fn relay(&self, client: &mut nest_rs::ws::WsClient) {
+   |                                                     ^^^^^^^^
+
+error: a `#[messages]` method's reference parameter is its own gateway's connection handle, `&WsClient<Self>`: a bare `WsClient` names no gateway — a connection's handle is lent to the gateway serving it and to no other, so write `&WsClient<Self>`, and reach another gateway's sockets by injecting `Arc<WsServer<ThatGateway>>`
+  --> tests/integration/diagnostics/ws/messages_client_of_no_gateway_whatever_its_spelling.rs:21:58
+   |
+21 |     async fn seen<'a>(&'a self, client: &'a nest_rs::ws::WsClient) -> u64 {
+   |                                                          ^^^^^^^^
+
+error: a `#[messages]` method's reference parameter is its own gateway's connection handle, `&WsClient<Self>`: a bare `WsClient` names no gateway — a connection's handle is lent to the gateway serving it and to no other, so write `&WsClient<Self>`, and reach another gateway's sockets by injecting `Arc<WsServer<ThatGateway>>`
+  --> tests/integration/diagnostics/ws/messages_client_of_no_gateway_whatever_its_spelling.rs:26:58
+   |
+26 |     async fn joined(&self, client: &'static nest_rs::ws::WsClient) {
+   |                                                          ^^^^^^^^
+
+error: a `#[messages]` method's reference parameter is its own gateway's connection handle, `&WsClient<Self>`: a bare `WsClient` names no gateway — a connection's handle is lent to the gateway serving it and to no other, so write `&WsClient<Self>`, and reach another gateway's sockets by injecting `Arc<WsServer<ThatGateway>>`
+  --> tests/integration/diagnostics/ws/messages_client_of_no_gateway_whatever_its_spelling.rs:42:39
+   |
+42 |         async fn left(&self, client: &WsClient) {
+   |                                       ^^^^^^^^
+
+error: a `#[messages]` method's reference parameter is its own gateway's connection handle, `&WsClient<Self>`: a bare `WsClient` names no gateway — a connection's handle is lent to the gateway serving it and to no other, so write `&WsClient<Self>`, and reach another gateway's sockets by injecting `Arc<WsServer<ThatGateway>>`
+  --> tests/integration/diagnostics/ws/messages_client_of_no_gateway_whatever_its_spelling.rs:60:40
+   |
+60 |         async fn count(&self, client: &WsClient) -> u64 {
+   |                                        ^^^^^^^^

@@ -666,295 +666,1436 @@ Copy its three `syn` entries from the repository's
 
 ## 5. Follow the renamed types and signatures
 
-Each row is a compile
-error, so the compiler finds every site:
+Each entry is a compile error unless it says otherwise.
 
-| 6.x | 7.0 |
-|---|---|
-| an exhaustive `match` on a framework enum (`ApiVersioning`, `Action`, `WsReply`, …) | the same ending in `_ =>`, its arm the default your code means |
-| `nest_rs::resource::{expose, wire_enum}` | `nest_rs::seaorm::expose`, `nest_rs::core::wire_enum` |
-| `nest_rs::resource::{PkLoadable, RelatedTo, RelationKey, RelationPage, SoleForeignKey}` | `nest_rs::seaorm::graphql::{…}` |
-| `nest_rs::resource::sea_orm` | `nest_rs::seaorm::sea_orm` |
-| a `pub use` re-exporting an entity's relation marker beside it, `By<Column>` (`posts::ByAuthorId`) | `posts::__ByAuthorId`, the marker `#[expose]` emits for a `via` relation, hidden like the rest of its expansion |
-| `nest_rs::resource::{serde, validator, schemars, chrono, uuid, serde_json, tracing, async_trait}`, `nest_rs::resource::graphql::{async_graphql, dataloader}` | `nest_rs::pipes::validator`, `nest_rs::graphql::{async_graphql, dataloader}`, or a dependency of your own on any other |
-| `nest_rs_seaorm::TARGET`, `nest_rs::resource::TARGET` | `nest_rs_seaorm::target::ORM`, `nest_rs::seaorm::target::LOADER` (the strings are unchanged) |
-| `nest_rs::health::unresolved_host` | `nest_rs::core::unresolved_host` |
-| `nest_rs::core::operation_log::EDGES` | `nest_rs::core::Edge::ALL`, each word through `Edge::as_str` |
-| an item through `nest_rs::core::{access, app, container, discoverable, discovery, env_flag, env_prefix, error, error_message, layer, layer_chain, lifecycle, module, request_scope, trace_context, transport}::…` (`nest_rs::core::container::Container`) | the same item at `nest_rs::core::…` (`nest_rs::core::Container`): an item has one path, and those modules are private |
-| `nest_rs::core::problem::{Code, Problem, ToProblem}`, `nest_rs::core::problem::code::CONFLICT` | `nest_rs::core::{Code, Problem, ToProblem}`, `nest_rs::core::code::CONFLICT` |
-| `nest_rs::core::operation_log::Edge`, `nest_rs::core::panic_message` | `nest_rs::core::Edge`, `nest_rs::core::panic::panic_message` |
-| `nest_rs::core::trace_context::field::…` | nothing public: the framework writes the correlation fields, and `trace_id`, `span_id` and `actor_id` come from context |
-| `nest_rs::social::providers::github::…`, `nest_rs::social::providers::google::…` | `nest_rs::social::…` |
-| `EventBus::subscribe(listener)` on a bus of your own | a `#[listeners]` host with an `#[on_event]` method |
-| `nest_rs::pipes::{ValidateProbe, MaybeValidateFallback}`, `nest_rs::graphql::{ValidateProbe, MaybeValidateFallback}`, `nest_rs::ws::resolve_ws_data_pipe` | nothing public: the decorators emit them |
-| `nest_rs::pipes::ValidationPipe`, `Piped<ValidationPipe<T>, E>`, `nest_rs::pipes::Valid` | nothing: every edge validates what it decodes; a hand-written check runs `nest_rs::pipes::validator::Validate` and converts with `nest_rs::pipes::PipeError::from` |
-| `#[input]` on a DTO an edge only sends | `#[output]` (`nest_rs::core::output`), `Serialize` and `JsonSchema` alone — not a compile error: `#[input]` still compiles, carrying a `Deserialize` and rules nothing reads |
-| any other item that was `#[doc(hidden)]` at a crate's root | nothing public: `__private` is not API |
-| `async_trait` from `nest_rs::http`, `ws`, `graphql`, `guards` or `queue` | `nest_rs::core::async_trait`, or `use nest_rs::prelude::*` |
-| `input` from `nest_rs::http`, `ws`, `mcp` or `queue` | `nest_rs::core::input`, or `use nest_rs::prelude::*` |
-| `use nest_rs::guards::prelude::*;` | `use nest_rs::core::{Layer, UnitContext, async_trait, injectable};` and `use nest_rs::guards::{Denial, Guard, GuardFor};` — the names the guard uses |
-| `nest_rs::http::{current_request_scope, with_request_scope}` | `nest_rs::core::{current_request_scope, with_request_scope}` |
-| `nest_rs::http::{TRACEPARENT_HEADER, TRACESTATE_HEADER}` | `nest_rs::core::{TRACEPARENT_HEADER, TRACESTATE_HEADER}` |
-| `nest_rs::opentelemetry::LogFormat` | `nest_rs::core::logging::LogFormat`, the one type it re-exported |
-| `EnvPrefix::var(nest_rs::core::logging::var::FILTER)` | `"RUST_LOG"`: the console's filter is the ecosystem's variable, which no prefix renames |
-| `nest_rs::http::{version_path, versions_declare, join_path, normalize_mount_path, literal_mount_path, declared_versions}` | nothing public: `#[controller]`, `#[gateway]` and the framework's own mounts call them |
-| `nest_rs::ws::{ReplyValue, ReplyOutcome, ErrorReport, HandlerFailed}` and their fallbacks, `nest_rs::ws::target` | nothing public: `#[messages]` emits them; a handler returns its value or its `Result` |
-| `nest_rs::ws::nest_rs_http::…` | `nest_rs::http::…`, which the `ws` feature turns on |
-| `nest_rs::guards::GuardSpecs(vec![…])`, `nest_rs::pipes::PipeSpecs(vec![…])` seeded by hand | `GlobalGuards<(…)>`, `GlobalPipes<(…)>` in the providers of the module `main` boots |
-| `nest_rs::core::layer_chain::GlobalSpecs` | nothing public: each family's pool is a declaration the root module lists — `GlobalGuards`, `GlobalPipes`, `GlobalInterceptors`, `GlobalExceptionFilters` |
-| `nest_rs::mcp::hosts_on(container, path)` | `Discovery::new(container).meta::<McpHostMeta>()`, filtered on `meta.path()` |
-| `nest_rs::mcp::current_container()` in a tool's body | an `#[inject]`ed field on the `#[mcp]` host, or a `Scoped<T>` parameter |
-| `nest_rs::schedule::nest_rs_database::TransactionPolicy` | `nest_rs::database::TransactionPolicy`, which the `schedule` feature turns on |
-| `scope: Scope<E, A>` on a route, its `Condition` applied to a query of the handler's own (`nest_rs::authz::http::Scope`) | the query in the service, through `Repo::<E>::scoped(A::ACTION)`, which applies the caller's filter itself |
-| `Correlation::mint()` | `Correlation::minted(None)` |
-| `TlsConfig`, `CorsConfig`, `SecurityHeadersConfig` | `HttpTls`, `HttpCors`, `HttpSecurityHeaders` |
-| `method.retries`, `method.queue` on a `ProcessMethod` | `method.options().retries()`, `method.queue()` |
-| `entry.provider`, `entry.method`, `entry.replicas` on a `ScheduledMethod` (likewise `ListenerMethod`, `HealthIndicator`, `SocialProviderEntry`) | `entry.host()`, `entry.method()`, `entry.replicas()` |
-| `entry.provider_type_id()`, `Discovered`'s `provider_type_id`, `CronJobMeta::provider()` | `entry.host_type_id()`, `host_type_id`, `CronJobMeta::host()` |
-| `BootStep::InitHook { provider, .. }` | `BootStep::InitHook { host, .. }` |
-| `entry.run`, `entry.wire`, `entry.build`, `entry.declaration_index`, `entry.provider_type_name` or `entry.module` on a registry entry | none: only the boot runs a discovered entry |
-| a `CronJobMeta { … }` registered by hand | `CronJobMeta::new(module_path!(), host, method, trigger, run)`, then `.with_timeout(…)`, `.with_transaction(TransactionPolicy::Pool)`, `.with_replicas(Replicas::One)`, `.with_key(…)` for each field you set away from its default |
-| `Bound { count, why }` | `Bound::new(count, why)` |
-| `let _otel = OpenTelemetry::init("api")?;` | `let _otel = OpenTelemetry::init()?;` — the service is the binary's name and version |
-| `OpenTelemetryModule` in the root's `imports` | delete it: `main`'s `let _otel = OpenTelemetry::init()?;` is the whole wiring; the module stays only where a provider injects `Arc<Metrics>` |
-| `.with_test_telemetry()` on a `TestApp::builder()`, and `nest-rs-testing`'s `opentelemetry` feature | delete them: a suite asks nothing of telemetry, and logs through the console the boot installs |
-| `OpenTelemetryError::InitMissing` matched | nothing: no module refuses; `App::run` refuses an OTLP endpoint no exporter serves with `nest_rs::core::UnservedExportError` |
-| an app's `main` with no `OpenTelemetry::init()` | `let _otel = OpenTelemetry::init()?;` as its first line, with the `opentelemetry` feature on the app's `nest-rs`, wherever a deployment sets `OTEL_EXPORTER_OTLP_ENDPOINT` |
-| `OpenTelemetryConfig::new("api")`, `OpenTelemetryConfig::from_env("api")?` | `OpenTelemetryConfig::default()`, `OpenTelemetryConfig::from_env()?`; `service_name: Some("api".into())` to name the service otherwise |
-| `.with_log_filter(f)`, `.with_log_format(x)`, `.with_log_source_location(b)`, `.with_otlp_endpoint(e)`, `.with_service_version(v)`, `.with_deployment_environment(d)`, `.with_trace_sample_ratio(r)`, `.with_metric_interval(i)` on an `OpenTelemetryConfig` | the field in a literal over its base: `OpenTelemetryConfig { trace_sample_ratio: 0.1, ..OpenTelemetryConfig::from_env()? }`; a ratio outside `[0, 1]` now fails `init_with` instead of being clamped |
-| `OpenApiLicense { name, identifier: Some(id), url: None }` | `OpenApiLicense::new(name).with_identifier(id)` |
-| the queue's `Processor` trait | nothing: a consumer is a `#[processor]` host and its `#[process]` methods |
-| `envelope::seal(payload)` and `envelope::open(value)` from the queue crate, in a driver | the port seals before `enqueue` and opens in its worker; the type is `Envelope` at the crate's root — see [Writing a driver](/queue/writing-a-driver/) |
-| a driver's own worker `Transport`, its fetch loop and its retries | a `JobConsumer` bound as a `BoundConsumer`: the port's `QueueWorker` runs the loop, the attempt and the drain |
-| `CheckpointStore::clear` | nothing: the backend lets a job's checkpoint go in the settle that ends the job |
-| `check_duplicate_queue_claims(&methods)` | nothing: the port's worker refuses two methods on one queue at boot |
-| `RedisWorkerModule::for_root(cfg)`, from `nest_rs::redis` | `QueueModule::for_root(cfg)`, from `nest_rs::queue`, beside `RedisQueueModule`, which now binds the consumer too |
-| `RedisWorkerConfig { shutdown_timeout }` | `QueueConfig { shutdown_timeout }`; the lease is `RedisQueueModule::for_root(RedisQueueConfig { lease })` |
-| `RedisWorker::new()`, spawned in a test | `QueueWorker::new()`, from `nest_rs::queue` |
-| the queue crate's `tracing` re-export | a `tracing` dependency of your own |
-| `async fn hit(&self, key: &str, limit: Throttle) -> Decision` on a rate-limit store of your own | `-> Result<Decision, ThrottlerStoreError>`: your client's failure as `Err(ThrottlerStoreError::new(error))`, never a decision of your own, and no log line |
-| `ProblemDetails::from_error(status, title, err)` with any `Display` | the same with `&err`, an error, whose decode failure it says without the value; a sentence of your own is `.with_detail(…)` |
-| `problem.extensions` moved or compared as a `serde_json::Map` | `*problem.extensions`: the map is boxed, so a `Result` carrying the problem stays under clippy's `result_large_err` threshold; indexing, `get` and `insert` read through the box unchanged |
-| `panic_message(payload)` borrowed as a `&str` | an owned `String`, any decode failure in it said without the value |
-| `post: Bind<Update, PostsService>` on a route, `nest_rs::seaorm::Bind` | `#[authorize(Update, bind = PostsService)]` on the route and `post: Authorized<Update, PostEntity>` as its parameter, `nest_rs::seaorm::Authorized`; the route's whole path, its controller's included, names the id alone (`/{id}`, `/{id}/publish`) |
-| `nest_rs::seaorm::graphql::bind::<A, S>(ctx, &id)` or `bind_required::<A, S>(ctx, &id)` in a resolver | `#[authorize(A, bind = S)]` on the operation and an `Authorized<A, E>` parameter, its `id` argument synthesised; a nullable lookup is `#[crud]`'s generated query, or `CrudService::access` in the body |
-| a hand-written `Authorize<A, E>` parameter on a route that is not `#[public]` | `#[authorize(A, E)]` on the route, the parameter dropped |
-| `#[public]` and `_authz: Authorize<Read, post::Entity>` on a route | `#[public(Read, post::Entity)]`, the parameter dropped: the same gate, the same reads, and no line a cleanup can take for unused |
-| `#[public]` on a route loading its row with `CrudService::access` in the body | `#[public(Read, bind = PostsService)]` and a `post: Authorized<Read, PostEntity>` parameter |
-| `#[public]` on a GraphQL operation, a WS message or an MCP operation reading rows under `define_visitor` | `#[public(Read, post::Entity)]`, returning the wire type: a read under a bare `#[public]` now answers nothing, and `.fields([...])` holds there |
-| a covered WS message or MCP operation stating no posture, or gated on a `#[subject]`, reading rows | `#[authorize(Read, Entity)]`: such a read now answers nothing, as on a route |
-| a `#[field_resolver]` or a relation serving a visitor's rows | a root field naming them, `#[public(Read, Entity)]`, or a query returning what it read: a nested read answers a visitor nothing |
-| a guard of your own covering a route, a message or an operation, its `phase()` left at the default | `fn phase(&self) -> GuardPhase { GuardPhase::Authentication }`, or `Authorization`: the boot reads it |
-| a route, a message or an operation under `ThrottlerGuard` or another guard identifying no one, alone | `#[public]` on the unit, a guard identifying a caller beside it, or for an MCP host writing its own handler `McpModule::for_root(McpAccess::Public)` |
-| `HttpRouteMeta::scoped_guarded`, `HttpRouteMeta::access_is_implicit`, `HttpRouteParts::scoped_guarded` | nothing public: the boot reads the composed chain |
-| `nest_rs::authz::http::AbilityShaping` | nothing public: `#[authorize]` declares the gate, and each wire row judges itself |
-| a hand-written `get` or `user` override on a `#[crud]` block, kept only for its `#[api]` text | `api(get(summary = "…", description = "…"))` in the `#[crud]` arguments, the override deleted |
-| `paginate = …` on a `#[crud]` block that writes its list operation by hand | the key dropped: nothing generated read it, and your method bounds its own list |
-| a `#[crud]` block generating `get`, `update` or `delete` under a controller path naming a parameter (`/orgs/{org}/users`) | those operations written by hand, reading every parameter, or the resource mounted under a path naming none: the generated ones answered `500` on every request |
-| `#[crud(service = svc, entity = E, output = Dto, create = CreateDto, update = UpdateDto)]` | `#[crud(service = UsersService)]`, naming the type of the service `svc` holds: every type is read off the service's `CrudService`, `Creatable` and `Updatable` impls and the entity's `#[expose]`, and every operation reaches it through the host's `#[inject]` field of that type |
-| a bare `#[crud(service = svc, entity = …, output = …)]` over a read-only service (`list`, `get` and `delete` by default) | `#[crud(service = UsersService, ops = [list, get])]`, or `ops = [list, get, delete]` beside a `Deletable` impl: the default is all five |
-| a `#[crud(service = svc, entity = …, output = …)]` that left `create` or `update` out, over a service implementing `Creatable` or `Updatable` | `#[crud(service = UsersService, ops = [list, get, delete])]`, the operations it served: without `ops`, the block serves every write its service implements |
-| a `#[controller]` or `#[resolver]` injecting one type in two fields | one field: the container holds one instance of the type, and the second field is refused at compile time |
-| `<E as PkLoadable>::Wire`, `<E as RelatedTo<P, V>>::Wire` | `<E as Exposed>::Wire`, `nest_rs::seaorm::Exposed` |
+### Ending a `match` on a framework enum with `_`
 
-Name your own log target by the constant the feature declares, as a 7.0
-scaffold does (`pub const TARGET: &str = "features::chat";` in
-`chat/mod.rs`), and file an `error` field through the framework's one walk of
-a chain:
+A framework enum can grow in a minor release, so a `match` keeps a default arm:
 
-```rust title="crates/features/src/chat/ws/gateway.rs" ins={1,3} del={2}
-use nest_rs::core::error_message;
-tracing::warn!(target: "features::chat", error = %e, "broadcast failed");
-tracing::warn!(target: crate::chat::TARGET, error = %error_message(&e), "broadcast failed");
+```diff lang="rust" title="crates/features/src/audit/http/interceptor.rs"
+-match action { Action::Read => "read", Action::Create => "create", … }
++match action { Action::Read => "read", Action::Create => "create", _ => "other" }
 ```
+
+`ApiVersioning` and `WsReply` are open the same way.
+
+**What to search for:** `Action::`
+
+### Importing from `seaorm` what `resource` held
+
+`nest_rs::resource` is gone, and each item sits with its owner:
+
+```diff lang="rust" title="crates/features/src/posts/entities/post.rs"
+-use nest_rs::resource::{expose, sea_orm, wire_enum};
+-use nest_rs::resource::{PkLoadable, RelatedTo};
+-use nest_rs::resource::graphql::{async_graphql, dataloader};
+-type Wire = <Entity as PkLoadable>::Wire;
++use nest_rs::core::wire_enum;
++use nest_rs::seaorm::{Exposed, expose, sea_orm};
++use nest_rs::seaorm::graphql::{PkLoadable, RelatedTo};
++use nest_rs::graphql::{async_graphql, dataloader};
++type Wire = <Entity as Exposed>::Wire;
+```
+
+`nest_rs_seaorm::TARGET` is `nest_rs_seaorm::target::ORM`. A library it re-exported, such
+as `uuid`, is a dependency of yours.
+
+**What to search for:** `nest_rs::resource`, `PkLoadable`
+
+### Renaming a relation's marker
+
+The marker `#[expose]` writes for a `via` relation is hidden like the rest of its output:
+
+```diff lang="rust" title="crates/features/src/posts/mod.rs"
+-pub use entities::post::ByAuthorId;
++pub use entities::post::__ByAuthorId;
+```
+
+Only a re-export of your own names it.
+
+**What to search for:** `ByAuthorId`
+
+### Naming one path per item of `nest_rs::core`
+
+An item has one path, and the modules that held it are private:
+
+```diff lang="rust" title="crates/features/src/audit/service.rs"
+-use nest_rs::core::container::Container;
+-use nest_rs::core::layer::Layer;
+-use nest_rs::http::{TRACEPARENT_HEADER, current_request_scope};
+-use nest_rs::health::unresolved_host;
+-use nest_rs::core::panic_message;
++use nest_rs::core::{Container, Layer};
++use nest_rs::core::{TRACEPARENT_HEADER, current_request_scope};
++use nest_rs::core::unresolved_host;
++use nest_rs::core::panic::panic_message;
+```
+
+`trace_context::field` is nobody's: the framework writes the correlation fields.
+
+**What to search for:** `core::container::`, `core::layer::`, `core::panic_message`
+
+### Importing the social providers from the root
+
+A provider's folder is no longer in its path:
+
+```diff lang="rust" title="crates/features/src/sign_in/module.rs"
+-use nest_rs::social::providers::github::GithubSocialConfig;
++use nest_rs::social::GithubSocialConfig;
+```
+
+Google's items move the same way.
+
+**What to search for:** `social::providers::`
+
+### Listening through `#[listeners]`
+
+A listener is a method of a provider, not a value handed to the bus:
+
+```diff lang="rust" title="crates/features/src/posts/events/listener.rs"
+-bus.subscribe(listener);
++#[listeners]
++impl PostsListener {
++    #[on_event]
++    async fn on_post_published(&self, event: PostPublishedEvent) -> anyhow::Result<()> { … }
++}
+```
+
+The module listing the provider is what subscribes it.
+
+**What to search for:** `bus.subscribe`
+
+### Dropping `ValidationPipe` and `Valid`
+
+Every edge validates what it decodes, so no parameter asks for it:
+
+```diff lang="rust" title="crates/features/src/posts/http/controller.rs"
+-body: Piped<ValidationPipe<CreatePost>, Json<CreatePost>>,
+-query: Valid<Query<PostFilter>>,
++body: Json<CreatePost>,
++query: Query<PostFilter>,
+```
+
+A check you run by hand calls `nest_rs::pipes::validator::Validate`, and converts with
+`PipeError::from`.
+
+**What to search for:** `ValidationPipe`, `Valid<`
+
+### Choosing `#[output]` for what is only sent
+
+A type an edge only sends needs no decoder:
+
+```diff lang="rust" title="crates/features/src/posts/dto.rs"
+-#[input]
++#[output]
+ pub struct PostSummaryDto { … }
+```
+
+No compile error: `#[input]` still compiles, carrying rules nothing reads.
+
+**What to search for:** `#[input]`
+
+### Taking `async_trait` and `input` from core
+
+Each has one path, and the prelude holds both:
+
+```diff lang="rust" title="crates/features/src/posts/guard.rs"
+-use nest_rs::http::async_trait;
+-use nest_rs::ws::input;
++use nest_rs::core::{async_trait, input};
+```
+
+The old import is `E0432`, from every edge that re-exported one.
+
+**What to search for:** `http::async_trait`, `ws::input`
+
+### Naming a guard's imports
+
+`nest_rs::guards::prelude` is gone:
+
+```diff lang="rust" title="crates/features/src/posts/guard.rs"
+-use nest_rs::guards::prelude::*;
++use nest_rs::core::{Layer, UnitContext, async_trait, injectable};
++use nest_rs::guards::{Denial, Guard, GuardFor};
+```
+
+Import the names your guard uses.
+
+**What to search for:** `guards::prelude`
+
+### Naming the log format and filter from core
+
+The console's log settings live in `nest_rs::core::logging`:
+
+```diff lang="rust" title="apps/api/src/main.rs"
+-use nest_rs::opentelemetry::LogFormat;
+-let filter = EnvPrefix::var(nest_rs::core::logging::var::FILTER);
++use nest_rs::core::logging::LogFormat;
++let filter = "RUST_LOG";
+```
+
+No prefix renames the filter.
+
+**What to search for:** `opentelemetry::LogFormat`, `var::FILTER`
+
+### Leaving what was never API
+
+An item hidden from the docs is no longer reachable:
+
+```diff lang="rust" title="crates/features/src/chat/ws/gateway.rs"
+-use nest_rs::http::{join_path, version_path};
+-use nest_rs::ws::{ReplyValue, nest_rs_http::Request};
++use nest_rs::http::Request;
+```
+
+The decorators call the rest: `#[controller]` joins your paths, and `#[messages]` wraps a
+handler's value.
+
+**What to search for:** `join_path`, `version_path`, `ReplyValue`, `nest_rs_http`
+
+### Declaring a pool instead of seeding its specs
+
+An app-wide pool is a declaration the root module lists:
+
+```diff lang="rust" title="apps/api/src/module.rs"
+-.provide(GuardSpecs(vec![guard]))
+-.provide(PipeSpecs(vec![pipe]))
++providers = [GlobalGuards<(AuthnGuard,)>, GlobalPipes<(TrimPipe,)>],
+```
+
+[Step 10](#10-move-every-layer-onto-the-unit-context) moves the pools an app declared.
+
+**What to search for:** `GuardSpecs`, `PipeSpecs`
+
+### Reading MCP hosts through `Discovery`
+
+A host is found like any discovered item:
+
+```diff lang="rust" title="crates/features/src/audit/service.rs"
+-nest_rs::mcp::hosts_on(container, path)
+-nest_rs::mcp::current_container()
++Discovery::new(container).meta::<McpHostMeta>()
+```
+
+Keep those whose `meta.path()` is yours. A tool injects what it needs instead of reading
+the container.
+
+**What to search for:** `hosts_on`, `mcp::current_container`
+
+### Querying a scope through `Repo`
+
+A handler no longer takes a scope to filter a query of its own:
+
+```diff lang="rust" title="crates/features/src/posts/service.rs"
+-async fn list(&self, scope: Scope<PostEntity, Read>) -> … // in the controller
+-PostEntity::find().filter(scope.into_inner()).all(db).await?
++Repo::<PostEntity>::scoped(Action::Read).all().await?
+```
+
+`Repo` applies the caller's filter itself, in the service.
+
+**What to search for:** `Scope<`
+
+### Minting a correlation
+
+`Correlation::minted` takes the context to continue, or none:
+
+```diff lang="rust" title="crates/acme/src/transport.rs"
+-Correlation::mint()
++Correlation::minted(None)
+```
+
+Only an edge of your own calls it.
+
+**What to search for:** `Correlation::mint()`
+
+### Renaming the HTTP config types
+
+A nested struct is vocabulary, so it drops the `Config` suffix:
+
+```diff lang="rust" title="apps/api/src/module.rs"
+-use nest_rs::http::{CorsConfig, SecurityHeadersConfig, TlsConfig};
++use nest_rs::http::{HttpCors, HttpSecurityHeaders, HttpTls};
+```
+
+Their fields keep their meaning.
+
+**What to search for:** `CorsConfig`, `SecurityHeadersConfig`, `TlsConfig`
+
+### Reading a registry entry through its accessors
+
+A discovered entry answers through methods, and names its provider a host:
+
+```diff lang="rust" title="crates/acme/src/inventory.rs"
+-method.retries
+-entry.method
+-(entry.provider_type_id)()
+-meta.provider
++method.options().retries()
++entry.method()
++entry.host_type_id()
++meta.host()
+```
+
+What only the boot runs, `entry.run` and `entry.wire`, has no accessor.
+
+**What to search for:** `provider_type_id`, `method.retries`, `meta.provider`
+
+### Registering a cron job by hand
+
+A constructor takes what every job has, and a method each option:
+
+```diff lang="rust" title="crates/acme/src/schedule.rs"
+-CronJobMeta { provider, method, trigger, run, transaction }
++CronJobMeta::new(module_path!(), host, method, trigger, run).with_transaction(transaction)
+```
+
+`with_timeout`, `with_replicas` and `with_key` set the others.
+
+**What to search for:** `CronJobMeta {`
+
+### Starting telemetry with no name
+
+`main` alone wires telemetry, and the service is the binary's name:
+
+```diff lang="rust" title="apps/api/src/main.rs"
+-let _otel = OpenTelemetry::init("api")?; // and `OpenTelemetryModule` in the root
++let _otel = OpenTelemetry::init()?;
+```
+
+Delete `OpenTelemetryModule` from the root, and `.with_test_telemetry()` from a suite. A
+binary that starts none where an OTLP endpoint is set refuses to serve.
+
+**What to search for:** `OpenTelemetry::init(`, `OpenTelemetryModule`
+
+### Configuring OpenTelemetry in a literal
+
+Every `with_*` setter is a field over its base:
+
+```diff lang="rust" title="apps/api/src/main.rs"
+-OpenTelemetryConfig::from_env("api").with_trace_sample_ratio(0.1).with_log_filter(filter)
++OpenTelemetryConfig { trace_sample_ratio: 0.1, ..OpenTelemetryConfig::from_env()? }
+```
+
+A ratio outside `[0, 1]` fails the start. The console's settings belong to the console, so
+a pin of one is refused once another set it.
+
+**What to search for:** `OpenTelemetryConfig::from_env(`, `with_trace_sample_ratio`, `with_log_filter`
+
+### Writing a queue driver on the port
+
+The port runs the worker, so a driver holds a `JobConsumer` alone:
+
+```diff lang="rust" title="crates/acme/src/consumer.rs"
+-impl Processor for AcmeWorker { … }
+-check_duplicate_queue_claims(&methods)?;
+-let sealed = envelope::seal(payload);
++impl JobConsumer for AcmeConsumer { … }
+```
+
+It seals, retries and drains for you: see [Writing a driver](/queue/writing-a-driver/).
+
+**What to search for:** `impl Processor`, `check_duplicate_queue_claims`, `envelope::seal`
+
+### Renaming the queue worker's types
+
+The worker belongs to `nest_rs::queue`, with its config:
+
+```diff lang="rust" title="apps/worker/src/module.rs"
+-RedisWorkerModule::for_root(RedisWorkerConfig { shutdown_timeout }),
++QueueModule::for_root(QueueConfig { shutdown_timeout }),
+```
+
+A test spawns `QueueWorker::new()`. [The queue's guide](/queue/upgrading/) holds each call.
+
+**What to search for:** `RedisWorkerModule`, `RedisWorkerConfig`
+
+### Answering a rate-limit store's failure
+
+A store that cannot answer says so, and the guard decides:
+
+```diff lang="rust" title="crates/acme/src/throttler.rs"
+-async fn hit(&self, key: &str, limit: Throttle) -> Decision {
++async fn hit(&self, key: &str, limit: Throttle) -> Result<Decision, ThrottlerStoreError> {
+```
+
+Return `Err(ThrottlerStoreError::new(error))`, with no log line of your own.
+
+**What to search for:** `-> Decision`
+
+### Reading a problem's extensions
+
+The map is boxed, and `from_error` takes an error rather than a string:
+
+```diff lang="rust" title="crates/features/src/posts/http/exception_filter.rs"
+-let extensions: Map<String, Value> = problem.extensions;
+-ProblemDetails::from_error(status, "Conflict", error.to_string())
++let extensions: Map<String, Value> = *problem.extensions;
++ProblemDetails::from_error(status, "Conflict", &error)
+```
+
+Indexing and `get` read through the box unchanged.
+
+**What to search for:** `problem.extensions`, `ProblemDetails::from_error`
+
+### Binding a row on the route
+
+The decorator names the service that loads the row, and the parameter holds it:
+
+```diff lang="rust" title="crates/features/src/posts/http/controller.rs"
+-async fn update(&self, post: Bind<Update, PostsService>) -> …
++#[authorize(Update, bind = PostsService)]
++async fn update(&self, post: Authorized<Update, PostEntity>) -> …
+```
+
+The route's path names the id alone. A resolver calling `bind::<A, S>(ctx, &id)` takes the
+same pair.
+
+**What to search for:** `Bind<`
+
+### Dropping a hand-written `Authorize` parameter
+
+The gate is a line on the route, never a parameter:
+
+```diff lang="rust" title="crates/features/src/posts/http/controller.rs"
+-async fn list(&self, _authz: Authorize<Read, PostEntity>) -> …
++#[authorize(Read, PostEntity)]
++async fn list(&self) -> …
+```
+
+Beside `#[public]`, write `#[public(Read, PostEntity)]`. A parameter left on is `E0277`.
+
+**What to search for:** `Authorize<`
+
+### Declaring a visitor's read
+
+A bare `#[public]` opens a unit, and no read:
+
+```diff lang="rust" title="crates/features/src/posts/graphql/resolver.rs"
+-#[public]
++#[public(Read, PostEntity)]
+```
+
+No compile error: the read answers nothing, on every edge, with
+`no ambient Ability outside a worker job — denying all rows` at `warn`. A relation needs a
+root field that names it.
+
+**What to search for:** `#[public]`
+
+### Stating a guard's phase
+
+The boot reads which guard identifies a caller:
+
+```diff lang="rust" title="crates/features/src/authn/guard.rs"
+ impl Guard for ApiKeyGuard {
+-    async fn check_http(&self, req: &mut Request) -> Result<(), Denial> { … }
++    fn phase(&self) -> GuardPhase { GuardPhase::Authentication }
+```
+
+No compile error: the boot refuses a unit whose guards identify no one. Mark it
+`#[public]`, or add the guard that does.
+
+**What to search for:** `check_http`
+
+### Dropping `AbilityShaping`
+
+`#[authorize]` declares the gate, and each wire row judges itself:
+
+```diff lang="rust" title="crates/features/src/posts/http/controller.rs"
+-use nest_rs::authz::http::AbilityShaping;
+```
+
+Nothing replaces the import.
+
+**What to search for:** `AbilityShaping`
+
+### Passing `#[api]` text to `#[crud]`
+
+An override kept for its description moves into the decorator:
+
+```diff lang="rust" title="crates/features/src/users/http/controller.rs"
+-#[get("/{id}")]
+-#[api(summary = "Read a user")]
+-async fn get(&self, …) -> … { … }
++#[crud(service = UsersService, api(get(summary = "Read a user")))]
+```
+
+`paginate` beside a list you write by hand is refused: drop it.
+
+**What to search for:** `#[api(`
+
+### Naming the service in `#[crud]`
+
+One type names the entity, the wire types and the operations:
+
+```diff lang="rust" title="crates/features/src/users/http/controller.rs"
+-#[crud(service = svc, entity = Entity, output = User, create = CreateUser)]
++#[crud(service = UsersService, ops = [list, get, create])]
+```
+
+List `ops`, or every write the service implements is served, with no compile error. GraphQL
+names come off the resolver, plural: `UsersResolver` serves `users`.
+
+**What to search for:** `#[crud(service = svc`
+
+### Writing by hand a CRUD under a parameterised prefix
+
+A generated `get`, `update` or `delete` reads one path parameter, the id:
+
+```diff lang="rust" title="crates/features/src/users/http/controller.rs"
+-#[controller(path = "/orgs/{org}/users")]
++#[controller(path = "/users")]
+```
+
+Keep the nested path by writing those operations yourself.
+
+**What to search for:** `#[controller(path = "/orgs/{org}`
+
+### Injecting a type in one field
+
+The container holds one instance of a type, so one field takes it:
+
+```diff lang="rust" title="crates/features/src/users/http/controller.rs"
+-#[inject]
+-svc: Arc<UsersService>,
+-#[inject]
+-again: Arc<UsersService>,
++#[inject]
++svc: Arc<UsersService>,
+```
+
+The second field is refused by name.
+
+**What to search for:** `#[inject]`
+
+### Filing an error on your own target
+
+A feature declares its log target, and an error is filed with its whole chain:
+
+```diff lang="rust" title="crates/features/src/chat/ws/gateway.rs"
+-tracing::warn!(target: "features::chat", error = %e, "broadcast failed");
++use nest_rs::core::error_message;
++tracing::warn!(target: crate::chat::TARGET, error = %error_message(&e), "broadcast failed");
+```
+
+No compile error: the old line still files, its cause missing.
+
+**What to search for:** `target: "`, `error = %e`
 
 ## 6. Import a module bare, and pin a config as a struct
 
-Every module owning a config is
-imported bare to read its variables, and `for_root` takes only the value it
-pins — never `None`. A module's config is one value, pinned through
-`for_root` as a struct literal over its base: every `with_*` helper is gone. A config's
-`Default` is its one base — no loopback URL, no development credential, and what
-a development run opens a `Surface` left to the profile, closed in a deployment —
-and a pinned config reads the process environment, never `.env`. A struct
-gaining fields within 7.x keeps a literal ending in `..Default::default()`
-compiling, as the [semver policy](/semver/) promises.
+A bare import reads the module's variables. `for_root` pins one value as the base they
+overlay, and a pin reads the process environment, never `.env`.
 
-| 6.x | 7.0 |
-|---|---|
-| `SeaOrmModule::for_root(None)`, `RedisModule::for_root(None)`, `ThrottlerModule::for_root(None)`, `AuthnModule::for_root(None)`, `HttpModule::for_root(None)` — any `X::for_root(None)` | the bare import, `SeaOrmModule`, `RedisModule`, …: it reads `<PREFIX>_<NS>__*` over the defaults, and `for_root` only pins |
-| `X::for_root(Some(cfg))` | `X::for_root(cfg)` |
-| `OAuthServerModule::for_root::<P>(None)` | `OAuthServerModule<P>`; a pin infers `P` from its value, `OAuthServerModule::for_root(cfg)` |
-| `ConfigModule::for_root()` first in a root's `imports` | delete it: the cascade needs no import, and the first config the boot loads registers `Environment` and says an undeclared one at `info` |
-| `HttpConfig::default().with_global_prefix(p)` (and every config `with_*`) | the field in a struct literal over `..Default::default()` |
-| `HealthConfig::default().with_probe_deadline(Duration::from_millis(400))` | `HealthConfig { probe_deadline: Duration::from_millis(400), ..Default::default() }` |
-| `impl Config for MyConfig { fn from_env(…) }` beside `#[config(namespace = "…")]` | delete it: `#[config]` writes it, each field reading `<PREFIX>_<NAMESPACE>__<FIELD>`, its name in SCREAMING_SNAKE, through the reader its type chooses. A field your `from_env` read under another key is renamed, or its key is renamed in the deployment; a field it read with `env.json` takes `#[config(json)]`, one with `env.count` `#[config(bounds = RANGE)]` on an `Option<usize>`, its range a `CountBounds`, one it judged itself `#[config(with = your_fn)]` (`fn(&ConfigService, Field, T) -> Result<T>`); a `fn defaults()` goes: what it set moves to `Default`, what it opened by profile to a `Surface` field, and a value that differs by profile to `.env.development` and `.env.test`. Fields that depend on each other, and a generic config, whose bounds the derive does not write, keep the impl under `#[config(namespace = "…", from_env = "manual")]` |
-| a duration field `window_secs: u64` or `timeout_ms: Option<u64>` read through `DURATION.read(env, …)` | `window: Duration` with `#[config(bounds = WINDOW)]`, its default in `Default`; `Option<Duration>` only where `None` turns it off. The field's key takes the range's unit after it (`WINDOW_SECS`), so no variable moves |
-| `DurationBounds::secs("WINDOW_SECS", "MyConfig::window", floor, ceiling)` (or `millis`) | `DurationBounds::secs(floor, ceiling)`: the key and the path are the field's, which `#[config(bounds = …)]` binds the range to as `MyConfig::WINDOW` |
-| `Floor::UnitsOrOff(bound)` | `Floor::Units(bound)` on an `Option<Duration>` field: `0` from the environment and `None` in code are off because the field is an `Option` |
-| `BOUNDS.key()`, `BOUNDS.field()`, `BOUNDS.check(namespace, field, value)` | `MyConfig::WINDOW.key()`, `.field().path()`, `.check(namespace, value)` — a value set through another type's field names it, `MyConfig::WINDOW.pinned_through("MyOptions::window").check(namespace, value)`; `var(namespace)` and `var_or_field(namespace)` name the variable whole |
-| a count held to a range by a `with = reader` of your own | `#[config(bounds = RANGE)]` with `const RANGE: CountBounds = CountBounds::new(floor, ceiling)` on a `usize` |
-| `fn reader(env: &ConfigService, key: &str, base: T) -> Result<T>` named by `with = reader` | `fn reader(env: &ConfigService, field: Field, base: T) -> Result<T>`: `field.key()` is the key, `field.path()` the path a value set in code is refused under |
-| `nest_rs::http::{MAX_CONNECTION_FLOOR, MAX_CONNECTION_CEILING}`, `{SSE_KEEP_ALIVE_FLOOR, SSE_KEEP_ALIVE_CEILING}`, `{UNIT_TIMEOUT_FLOOR, UNIT_TIMEOUT_CEILING}` | `MAX_CONNECTION_BOUNDS`, `SSE_KEEP_ALIVE_BOUNDS`, `UNIT_TIMEOUT_BOUNDS`, each one `DurationBounds` named on the field |
-| a field of a type of your own read with `env.parse` | `impl FromSetting for YourType`, saying what a refused value was expected to be |
-| `ConfigModule::for_feature::<C>()` in a module's `imports` | delete it: the provider that injects `Arc<C>` loads `C`. A module reading `C` only in a `register` of its own calls `ConfigModule::provide_feature::<Unnamed, C>(builder)` from its `collect` |
-| `SeaOrmConfig { connect_timeout_secs: Some(5), statement_timeout_secs: Some(10), max_connections: Some(20), min_connections: Some(2), .. }` | `connect_timeout: Duration::from_secs(5)`, `statement_timeout: Duration::from_secs(10)`, `max_connections: 20`, `min_connections: 2` — unset is `Default`'s 10 s, 15 s, 10 and 0, which the pool is now always handed |
-| `AuthnConfig { leeway_secs: Some(45), expires_in_secs: Some(7200), explicit_typing: Some(false), .. }` | `leeway: Duration::from_secs(45)`, `expires_in: Duration::from_secs(7200)`, `explicit_typing: false` — `Default` holds 30 s, an hour and `true` |
-| `ThrottlerConfig { limit: Some(120), window_secs: Some(30), .. }` | `limit: 120, window: Duration::from_secs(30)` — `Default` holds 60 a minute |
-| `HttpConfig { max_body_bytes: Some(n), .. }` | `max_body_bytes: n` — `Default` holds 2 MiB, and there is no off |
-| `HttpTls::from_files(cert, key)?.with_reload_secs(300)`, or `.with_reload_secs(0)` | `.with_reload(Some(Duration::from_secs(300)))`, or `.with_reload(None)` to stop the watch; a pinned `Some(Duration::ZERO)` fails the boot |
-| `HttpModule::for_root(HttpConfig { port: 3002, ..Default::default() })` — a pin of what varies by machine or by app — beside `<PREFIX>_HTTP__*` keys in `.env` files | no pin — a listed controller brings `HttpModule` bare — and `<PREFIX>_HTTP__PORT=3002` in the app's own `apps/<app>/.env`, read over the root's under `development` and `test`; the deployment sets it on the process. A pin takes its whole namespace off every `.env` file, and the boot names each key it shadows |
-| `RedisModule::for_root(RedisConfig { …, ..Default::default() })` relying on the loopback | `url` written in the pin, or `<PREFIX>_REDIS__URL` in the deployment: no profile holds a URL, and a pinned config reads the process environment, never `.env` |
-| `StorageModule::for_root(StorageConfig { …, ..Default::default() })` relying on the development pair | the pair from the deployment's environment in every profile; plain HTTP stays open in development and test over `..Default::default()` |
-| `GraphqlConfig { emit_sdl, schema_path, .. }`, `OpenApiConfig { emit_document, document_path, .. }` | `emit` and `emit_path` on both; a relative `emit_path` is resolved against the app crate's directory |
-| `GraphqlConfig { disable_introspection: false, .. }` | `introspection: Surface::Open`: the field says what it serves, as `playground` does |
-| `GraphqlConfig { playground: true, introspection: true, emit: true, .. }`, `OpenApiConfig { enabled: true, emit: true, .. }`, `ServerTimingConfig { enabled: true }`, `StorageConfig { allow_http: true, .. }`, and the same with `false` | `Surface::Open`, or `Surface::Closed`, from `nest_rs::config`: each field is a `Surface`, `ByProfile` in `Default`, and its variable keeps its name and reads the same booleans |
-| a surface read as a `bool`, `config.enabled` | `config.enabled.is_open()`, resolved where it is used; an emit reads `writes()`, whose `ByProfile` opens under development alone |
-| `#[config(namespace = "…", defaults = Self::for_profile)]`, or `fn defaults()` in an `impl Config`, setting a field by profile | a field it opened is a `Surface`, `ByProfile` in `Default`, and the code using it asks `is_open()`; a value that differs by profile and opens nothing (a pool size, a level) goes in `.env.development` and `.env.test`, never in a `Default` reading the profile; delete the function and the key |
-| `..GraphqlConfig::defaults()`, `..StorageConfig::defaults()`, any `..T::defaults()` or `C::defaults()` | `..Default::default()`, `C::default()`: a config has one base. Drop `use nest_rs::config::Config;` if it was there for that |
-| `GraphqlModule::for_root(GraphqlConfig { …, ..Default::default() })` expecting the playground or introspection in development | nothing to change: a pin closes nothing it does not name |
-| a suite asserting that `GraphqlModule`, bare or pinned over `..Default::default()`, answers a plain `GET` with `405`, or refuses introspection, under the test profile | pin `playground: Surface::Closed` or `introspection: Surface::Closed`: the test profile opens both |
-| `OpenApiModule::for_root(OpenApiConfig { …, ..OpenApiConfig::default() })` expecting `/api` served | served in development and test only; `enabled: Surface::Open` written in the pin opens it everywhere |
-| an `HttpConfig`, `StorageConfig`, `AuthnConfig`, `GraphqlConfig`, `WsConfig`, `McpConfig`, `OAuthClientConfig` or `OpenTelemetryConfig` literal written out whole | the same, ending in `..Default::default()` — each gained fields (`shutdown_timeout`; `operation_timeout`, `read_timeout`, `tls`; `jwks_uri`, `algorithms`, `tls`; the graphql-ws bounds, `ping_interval`, `ping_timeout`; `message_timeout`, `connect_timeout`, `disconnect_timeout`, `ping_interval`, `ping_timeout`; `operation_timeout`, `max_concurrent_sessions`, `session_idle_timeout`, `ping_interval`, `ping_timeout`; `tls`) |
-| `McpModule::for_root(McpOptions { server: Some(identity), .. })` | `McpModule::for_root(identity)` |
-| `McpModule::for_root(McpOptions { config: Some(cfg), server: Some(identity) })` | `McpModule::for_root((identity, cfg))` — the declaration first, the config last; `McpAccess::Public` leads when the app opens the endpoint, `(McpAccess::Public, identity, cfg)` |
-| `env.get("KEY")` and `env.list("KEY", default)` in a `from_env` | `env.get("KEY")?` and `env.list("KEY", default)?` — a `_FILE` read can fail |
-| `env.seconds("KEY", base)`, or any `env.*` reader asked for a key ending in `_SECS` or `_MS` | a `DurationBounds::secs(…)` or `DurationBounds::millis(…)` declared beside the config and named on the field, `#[config(bounds = …)]`; a hand-written overlay binds it once, `BoundedSetting::new(RANGE, Field::new("KEY", "MyConfig::field"))`, and reads `SETTING.read(env, base)?`; see [Bounding a duration or a count](/configuration/#bounding-a-duration-or-a-count) |
-| `serde_json::from_str` over a structured variable in a `from_env` of your own | `env.json::<T>("KEY")?`, which refuses it naming the variable, where it failed and the type it expected, never the value |
-| `setting.shown()` in a refusal of your own | `setting.refuse("<what was expected>")` — the variable is named, the value never |
-| `OpenTelemetryConfig::from_env(name)` returning `Result<_, ConfigError>` | it returns `Result<_, OpenTelemetryError>`; a `ConfigError` of its own variables is inside `OpenTelemetryError::Config` |
-| `Err(OpenTelemetryError::InvalidLogFilter { value, .. })` | `Err(OpenTelemetryError::LogSettings(error))` — it names the variable or `OpenTelemetryConfig::log_filter`, never the directive |
-| `LogFormat::resolve(raw)` | `LogSettings::from_env()?.format`, or `LogFormat::parse` with `LogFormat::ByProfile`; what comes back may be `ByProfile`, so ask it `writes_json()`, never `== LogFormat::Json` |
-| `LogFormat::by_profile()` | `LogFormat::ByProfile`, which `LogFormat::default()` now is, resolved where the console is built; `LogFormat::by_profile() == LogFormat::Json` is `LogFormat::ByProfile.writes_json()` |
-| `tracing_subscriber::fmt().with_env_filter(…).with_writer(ConsoleWriter::get()).init()` in a binary with no `App` | `nest_rs::core::logging::install_console(&LogSettings::from_env()?)` |
-| `nest_rs::config::crypto_provider()` | nothing to call: the framework installs the provider its clients and listeners use |
-| `let opts = config.connect_options();` | `let opts = config.connect_options()?;`, refused for an empty URL, an unverified `sslmode`, a certificate file the URL or a libpq variable names that this process cannot read, a connect budget or a pool bound out of range, or a minimum above the maximum |
-| `RedisConnection::connect(url)`, `connect_within(url, budget)` | `RedisConnection::connect(&config)` |
-| `conn.manager()` | the connection itself — it is `ConnectionLike` and `Clone` |
-| `Material { bytes, path: None }` | `Material::inline(bytes)` |
-| `Throttle { limit, window }` and its fields, on the rate limiter | `Throttle::new(limit, window)`, `.limit()`, `.window()` — a window under a millisecond is refused |
-| `ThrottlerGuard::new(store, limit)` | gone: `ThrottlerModule` builds the guard; a `ThrottlerConfig` literal gains `pseudonym_key` |
-| a `String` or a `format!` given to `SeaOrmConfig::url`, `RedisConfig::url`, `StorageConfig::access_key` / `secret_key`, `ThrottlerConfig::pseudonym_key`, `AuthnConfig::secret` / `private_key`, or `client_secret` on `OAuthClientConfig`, `GithubSocialConfig`, `GoogleSocialConfig` | the same with `.into()`: each is a `nest_rs::core::Secret<String>` (in an `Option` where it was one); a literal `"…".into()` compiles as it was |
-| `config.url`, `config.secret`, `config.client_secret` read as a string | `config.url.expose_secret()`: `Debug` prints `<redacted>` in its place |
-| a secret field of your own config, kept out of logs by a hand-written `Debug` or by no `Debug` | `pub api_key: Secret<String>` and `#[derive(Debug)]`, read with `expose_secret()`; a `custom(function = …)` rule on it takes `&Secret<String>` |
-| a password held as a `String` in an `#[input]` DTO | `#[schemars(with = "String")] pub password: Secret<String>`, read with `expose_secret()`: its `#[validate(length(…))]` still judges the value, and what serializes the DTO writes `"<redacted>"` |
+### Importing a module bare
 
-**Two values of one type are two types.** String-keyed injection is gone: a
-second Redis, or a second value your app builds, is a named instance — a
-type of its own, declared `#[instance] pub struct Cache;` — and a resource
-opened more than once is imported per instance: `RedisModule<Cache>`
-bare, or `RedisModule::for_root((Cache, cfg))` to pin. A second Valkey reads
-`<PREFIX>_REDIS__CACHE__*`. See
+`None` was how a module said "read the environment", and the bare name says it now:
+
+```diff lang="rust" title="apps/api/src/module.rs"
+-SeaOrmModule::for_root(None),
+-ThrottlerModule::for_root(Some(config)),
++SeaOrmModule,
++ThrottlerModule::for_root(config),
+```
+
+`for_root(None)` left in an import list is `expected ThrottlerConfig, found Option<_>`.
+
+**What to search for:** `for_root(None)`, `for_root(Some(`
+
+### Deleting `ConfigModule::for_root()`
+
+The `.env` cascade needs no import:
+
+```diff lang="rust" title="apps/api/src/module.rs"
+-imports = [ConfigModule::for_root(), PostsHttpModule],
++imports = [PostsHttpModule],
+```
+
+An app that reads no config registers no `Environment`, and a provider injecting it is
+refused at boot: call `Environment::from_env()` there.
+
+**What to search for:** `ConfigModule::for_root()`
+
+### Setting a field in a literal
+
+A config is a struct literal over its default, and every `with_*` helper is gone:
+
+```diff lang="rust" title="apps/api/src/module.rs"
+-HttpConfig::default().with_global_prefix("api")
+-HealthConfig::default().with_probe_deadline(Duration::from_millis(400))
++HttpConfig { global_prefix: Some("api".into()), ..Default::default() }
++HealthConfig { probe_deadline: Duration::from_millis(400), ..Default::default() }
+```
+
+A field added in a minor release leaves the literal compiling.
+
+**What to search for:** `with_global_prefix`, `with_probe_deadline`
+
+### Letting `#[config]` write the overlay
+
+The decorator reads each field from the variable of its name:
+
+```diff lang="rust" title="crates/features/src/audio/config.rs"
+-impl Config for AudioConfig {
+-    fn from_env(env: &ConfigService, base: Self) -> nest_rs::config::Result<Self> { … }
+-}
+```
+
+Left in, it is `E0119`. Fields that depend on each other keep it under
+`from_env = "manual"`. A constant of yours named for a field is refused: rename it.
+
+**What to search for:** `impl Config for`
+
+### Bounding a duration on its field
+
+A duration states its range, and the range's unit ends its variable's name:
+
+```diff lang="rust" title="crates/features/src/audio/config.rs"
+-window: env.seconds("WINDOW_SECS", base.window)?,
++#[config(bounds = WINDOW)] // a `DurationBounds`
++pub window: Duration,
+```
+
+The variable is still `WINDOW_SECS`. A field named `window_secs` is refused: see
+[Bounding a duration or a count](/configuration/#bounding-a-duration-or-a-count).
+
+**What to search for:** `env.seconds(`
+
+### Keeping a count under its ceiling
+
+Every limit the framework reads has a ceiling, and a floor of one where zero would refuse
+everything:
+
+```diff lang="bash" title=".env"
+-NESTRS_HTTP__MAX_BODY_BYTES=9999999999999
+-NESTRS_MCP__MAX_REQUEST_BODY_BYTES=2147483648
+-NESTRS_WS__MAX_MESSAGE_BYTES=2147483648
+-NESTRS_GRAPHQL__MAX_DEPTH=64
+-NESTRS_THROTTLER__LIMIT=4000000000
+-NESTRS_SEAORM__MAX_CONNECTIONS=300000
++NESTRS_HTTP__MAX_BODY_BYTES=1099511627776
++NESTRS_MCP__MAX_REQUEST_BODY_BYTES=1073741824
++NESTRS_WS__MAX_MESSAGE_BYTES=1073741824
++NESTRS_GRAPHQL__MAX_DEPTH=33
++NESTRS_THROTTLER__LIMIT=1000000000
++NESTRS_SEAORM__MAX_CONNECTIONS=262143
+```
+
+The boot refuses a value past it, naming the variable and the range.
+
+**What to search for:** `MAX_BODY_BYTES`, `MAX_REQUEST_BODY_BYTES`, `MAX_MESSAGE_BYTES`, `MAX_DEPTH`, `MAX_COMPLEXITY`, `MAX_BATCH_SIZE`, `MAX_REPRESENTATIONS`, `THROTTLER__LIMIT`, `MAX_CONNECTIONS`, `MIN_CONNECTIONS`, in your deployment
+
+### Reading a variable in a `from_env` of your own
+
+A read can fail, since a value may come from a file:
+
+```diff lang="rust" title="crates/features/src/audio/config.rs"
+-bucket: env.get("BUCKET").unwrap_or(base.bucket),
+-formats: env.list("FORMATS", base.formats),
+-presets: serde_json::from_str(&env.get("PRESETS").unwrap_or_default())?,
++bucket: env.get("BUCKET")?.unwrap_or(base.bucket),
++formats: env.list("FORMATS", base.formats)?,
++presets: env.json("PRESETS")?.unwrap_or(base.presets),
+```
+
+A type of your own read with `env.parse` implements `FromSetting` once the decorator reads
+it.
+
+**What to search for:** `env.get(`, `env.list(`, `serde_json::from_str`
+
+### Dropping `for_feature`
+
+The provider that injects a config is what loads it:
+
+```diff lang="rust" title="crates/features/src/audio/module.rs"
+-imports = [ConfigModule::for_feature::<AudioConfig>()],
+ providers = [AudioService], // injects `Arc<AudioConfig>`
+```
+
+A config no reached provider injects is no longer loaded, so nothing checks it.
+
+**What to search for:** `ConfigModule::for_feature`
+
+### Dropping the `Some` of the SeaORM config
+
+A field holds its value, and its default is written in `Default`:
+
+```diff lang="rust" title="apps/api/src/module.rs"
+-SeaOrmConfig { max_connections: Some(20), min_connections: Some(2), connect_timeout_secs: Some(5), … }
++SeaOrmConfig { max_connections: 20, min_connections: 2, connect_timeout: Duration::from_secs(5), … }
+```
+
+Unset is 10, 0 and 10 seconds. A minimum above the maximum fails the boot.
+
+**What to search for:** `max_connections: Some`, `min_connections: Some`, `connect_timeout_secs`
+
+### Dropping the `Some` of the other configs
+
+The authentication, rate-limit and HTTP configs follow the same rule:
+
+```diff lang="rust" title="apps/api/src/module.rs"
+-JwtConfig { leeway_secs: Some(45), expires_in_secs: Some(7200), explicit_typing: Some(false), … }
+-ThrottlerConfig { limit: Some(120), window_secs: Some(30) }
+-HttpConfig { max_body_bytes: Some(4096), … }
++AuthnConfig { leeway: Duration::from_secs(45), expires_in: Duration::from_secs(7200), explicit_typing: false, … }
++ThrottlerConfig { limit: 120, window: Duration::from_secs(30), … }
++HttpConfig { max_body_bytes: 4096, … }
+```
+
+A body limit has no off.
+
+**What to search for:** `leeway_secs`, `expires_in_secs`, `explicit_typing: Some`, `limit: Some`, `window_secs`, `max_body_bytes: Some`
+
+### Setting the TLS reload
+
+The watch on the certificate files takes a duration, and `None` stops it:
+
+```diff lang="rust" title="apps/api/src/module.rs"
+-TlsConfig::from_files(cert, key)?.with_reload_secs(300)
++HttpTls::from_files(cert, key)?.with_reload(Some(Duration::from_secs(300)))
+```
+
+A pinned `Some(Duration::ZERO)`, how zero was spelt, fails the boot.
+
+**What to search for:** `with_reload_secs`
+
+### Leaving out of a pin what varies by machine
+
+A pin takes its whole namespace off the `.env` files, and the boot names each key it
+shadows, `config variable from the .env cascade shadowed by a config pinned in code`:
+
+```diff lang="rust" title="apps/api/src/module.rs"
+-HttpModule::for_root(HttpConfig { port: 3002, ..Default::default() }),
+```
+
+Write `<PREFIX>_HTTP__PORT=3002` in the app's own `apps/api/.env`.
+
+**What to search for:** `HttpModule::for_root(`
+
+### Writing the URL in a Redis or storage pin
+
+No default holds a loopback address or a development credential:
+
+```diff lang="rust" title="apps/api/src/module.rs"
+-RedisModule::for_root(RedisConfig::default()),
+-StorageModule::for_root(StorageConfig { bucket: "media".into(), ..Default::default() }),
++RedisModule, // `NESTRS_REDIS__URL`
++StorageModule, // `NESTRS_STORAGE__URL`, `NESTRS_STORAGE__ACCESS_KEY`, …
+```
+
+A pin without its URL or its keys is refused at boot, naming the variable.
+
+**What to search for:** `RedisConfig::default()`, `StorageConfig {`
+
+### Renaming the emit and introspection fields
+
+Both documents are emitted by fields of one name:
+
+```diff lang="rust" title="apps/api/src/module.rs"
+-GraphqlConfig { emit_sdl: true, schema_path, disable_introspection: false, … }
+-OpenApiConfig { emit_document: true, document_path, … }
++GraphqlConfig { emit: Surface::Open, emit_path, introspection: Surface::Open, … }
++OpenApiConfig { emit: Surface::Open, emit_path, … }
+```
+
+A relative `emit_path` starts at the app crate's folder.
+
+**What to search for:** `emit_sdl`, `schema_path`, `disable_introspection`, `emit_document`, `document_path`
+
+### Opening a surface
+
+What a development run opens is a `Surface`, open there and closed in production by
+default:
+
+```diff lang="rust" title="apps/api/src/module.rs"
+-GraphqlConfig { playground: true, ..GraphqlConfig::defaults() }
+-OpenApiConfig { enabled: true, ..OpenApiConfig::defaults() }
+-StorageConfig { allow_http: true, ..StorageConfig::defaults() }
+-fn defaults() -> Self { … } // your own
++GraphqlConfig { playground: Surface::Open, ..Default::default() }
++OpenApiConfig { enabled: Surface::Open, ..Default::default() }
++StorageConfig { allow_http: Surface::Open, ..Default::default() }
++impl Default for AudioConfig { … }
+```
+
+A test asserting one closed pins
+`Surface::Closed`.
+
+**What to search for:** `playground: true`, `enabled: true`, `allow_http: true`, `::defaults()`, `fn defaults()`
+
+### Ending a config literal on its default
+
+Every config gained fields, so a literal written out whole is `E0063`:
+
+```diff lang="rust" title="apps/api/src/module.rs"
+-JwtConfig { secret, private_key, public_key, leeway_secs, audience, issuer, … }
+-WsConfig { max_connection, max_message_bytes }
++AuthnConfig { secret, audience, issuer, ..Default::default() }
++WsConfig { max_connection, ..Default::default() }
+```
+
+End each one this way, and the next minor release adds nothing to it.
+
+**What to search for:** `JwtConfig {`, `WsConfig {`
+
+### Declaring the MCP identity
+
+`for_root` takes the declaration itself, alone or before the config:
+
+```diff lang="rust" title="apps/api/src/module.rs"
+-McpModule::for_root(McpOptions { server: Some(identity), ..Default::default() })
+-McpModule::for_root(McpOptions { config: Some(config), server: Some(identity) })
++McpModule::for_root(identity)
++McpModule::for_root((identity, config))
+```
+
+`McpAccess::Public` leads the tuple where the endpoint is open. `McpSetup::from` is gone.
+
+**What to search for:** `McpOptions`
+
+### Reading the telemetry config's error
+
+Reading the environment can fail, and a refused filter names its variable, never its value:
+
+```diff lang="rust" title="apps/api/src/main.rs"
+-let config = OpenTelemetryConfig::from_env("api");
+-Err(OpenTelemetryError::InvalidLogFilter { value, .. }) => …
++let config = OpenTelemetryConfig::from_env()?;
++Err(OpenTelemetryError::LogSettings(error)) => …
+```
+
+A refused variable of its own is `OpenTelemetryError::Config`.
+
+**What to search for:** `OpenTelemetryConfig::from_env("`, `InvalidLogFilter`
+
+### Asking a log format whether it writes JSON
+
+An unset format is a value of its own, so ask what it writes:
+
+```diff lang="rust" title="apps/api/src/main.rs"
+-LogFormat::resolve(raw) == LogFormat::Json
+-LogFormat::by_profile()
+-tracing_subscriber::fmt().with_env_filter(filter).init();
++LogSettings::from_env()?.format.writes_json()
++LogFormat::ByProfile
++install_console(&LogSettings::from_env()?);
+```
+
+No compile error: `== LogFormat::Json` reads false in production. `install_console` serves a
+binary with no `App`.
+
+**What to search for:** `LogFormat::resolve`, `LogFormat::by_profile`, `== LogFormat::Json`, `with_env_filter`
+
+### Connecting with a config
+
+A connection is opened from its config, and is itself the client:
+
+```diff lang="rust" title="crates/features/src/audit/service.rs"
+-let conn = RedisConnection::connect_within(url, budget).await?;
+-redis::cmd("PING").query_async(&mut conn.manager()).await?;
++let conn = RedisConnection::connect(&config).await?;
++redis::cmd("PING").query_async(&mut conn.clone()).await?;
+```
+
+`connect(url)` is a type mismatch: the budget and TLS live in the config.
+
+**What to search for:** `RedisConnection::connect(`, `connect_within`, `.manager()`
+
+### Building a throttle
+
+A throttle is read through its methods, and the module builds the guard:
+
+```diff lang="rust" title="crates/features/src/audit/service.rs"
+-ThrottlerGuard::new(store, throttle)
+-(throttle.limit, throttle.window)
++ThrottlerModule // in the module's `imports`
++(throttle.limit(), throttle.window())
+```
+
+A window under a millisecond is refused where it is written.
+
+**What to search for:** `ThrottlerGuard::new`, `throttle.limit`, `throttle.window`
+
+### Holding a secret as `Secret`
+
+A secret prints `<redacted>`, so a string becomes one and is read on purpose:
+
+```diff lang="rust" title="crates/features/src/audio/config.rs"
+-JwtConfig { secret: Some(key), … }
+-let url = config.url.as_str();
+-pub api_key: String,
++AuthnConfig { secret: Some(key.into()), … }
++let url = config.url.expose_secret();
++pub api_key: Secret<String>,
+```
+
+`private_key`, `client_secret`, the storage keys and every `url` do the same. An
+`#[expose]` on a secret column is refused.
+
+**What to search for:** `secret: Some(`, `config.url`
+
+### Naming a second instance by its type
+
+A string key named a second connection, and a type of yours names it now:
+
+```diff lang="rust" title="apps/api/src/module.rs"
+-App::builder().provide_keyed("cache", RedisConnection::connect(url).await?)
+-#[inject(key = "cache")] cache: Arc<RedisConnection>,
++#[instance] pub struct Cache;
++imports = [RedisModule::<Cache>],
++#[inject] cache: Arc<RedisConnection<Cache>>,
+```
+
+It reads `<PREFIX>_REDIS__CACHE__*`; `RedisModule::for_root((Cache, config))` pins it. See
 [Instances](/fundamentals/providers/#instances).
 
-| 6.x | 7.0 |
-|---|---|
-| `#[inject(key = "cache")] cache: Arc<RedisConnection>` | `#[inject] cache: Arc<RedisConnection<Cache>>` |
-| `App::builder().provide_keyed("cache", RedisConnection::connect(&cfg).await?)` | `RedisModule<Cache>` in the root's `imports` to read the environment, `RedisModule::for_root((Cache, cfg))` to pin |
-| `#[inject(key = "x")] client: Arc<T>`, a value your app builds | `#[inject] client: Arc<XClient>`, a newtype, or `Arc<Instanced<X, T>>` |
-| `.provide_keyed("x", value)`, a value your app builds | `.provide(XClient(value))`, or `.provide(Instanced::<X, _>::from(value))` |
-| `container.get_keyed::<T>("x")` | `container.get::<XClient>()`, or `container.get::<Instanced<X, T>>()` |
-| `KeyedDependencyError`, matched after a boot | nothing: a missing type is `AccessGraphError` or `MissingDependencyError` |
-| `RedisError::InvalidUrl { endpoint, source }`, `ConfigNotResolvedError { type_name }` in a pattern | the same ending in `..`: each holds more |
-| a `RedisError` variant's `source` moved out as a `redis::RedisError`, or found in its chain with `downcast_ref::<redis::RedisError>()` | `*source`, and `downcast_ref::<Box<redis::RedisError>>()`: the client's error is boxed, so a `Result` carrying a `RedisError` stays under clippy's `result_large_err` threshold, and the bare type's downcast now finds nothing; a method reads through the box unchanged |
+**What to search for:** `provide_keyed`, `inject(key =`
 
-A module of your own that owns a config, written by hand:
+### Naming a second value by its type
 
-| 6.x | 7.0 |
-|---|---|
-| `fn for_root(config: impl Into<Option<C>>) -> CSetup { ConfigModule::setup(config) }` | `fn for_root(config: C) -> CSetup { ConfigModule::setup(config) }`, and the module imported bare reads its environment: an `impl Module` whose `collect` calls `ConfigModule::provide_feature::<Unnamed, C>(builder)`, or a `#[module]` whose provider injects `Arc<C>` |
-| `ConfigModule::setup::<M, C>(cfg)` | `ConfigModule::setup::<M, C, Unnamed>(cfg)`, or no turbofish; it takes the value to pin, never `None` |
-| `ConfigModule::provide_feature::<C>(None, builder)` | `ConfigModule::provide_feature::<Unnamed, C>(builder)`, what a bare import reads |
-| `ConfigModule::provide_feature::<C>(Some(cfg), builder)` in a setup of your own | `ConfigModule::provide_root(cfg, builder)`, the declaration a `for_root` pins |
-| a hand-written `Namespaced` impl setting `DECLARATION` | leave it out: a hand-written impl answers by its type name |
+A value your app builds twice is wrapped in a type of yours:
+
+```diff lang="rust" title="apps/api/src/main.rs"
+-.provide_keyed("billing", client)
+-container.get_keyed::<reqwest::Client>("billing")
++.provide(BillingClient(client))
++container.get::<BillingClient>()
+```
+
+`Instanced<Billing, reqwest::Client>` wraps it without a struct for each.
+
+**What to search for:** `provide_keyed`, `get_keyed`
+
+### Reading a Redis error's cause
+
+The client's error is boxed in the chain:
+
+```diff lang="rust" title="crates/features/src/audit/service.rs"
+-source.downcast_ref::<redis::RedisError>()
++source.downcast_ref::<Box<redis::RedisError>>()
+```
+
+No compile error: the old downcast finds nothing. A variant's `source` moved out is
+`*source`.
+
+**What to search for:** `downcast_ref::<redis::RedisError>`
+
+### Writing a module that owns a config
+
+`for_root` takes the config itself, and a hand-written `collect` queues what a bare import
+reads:
+
+```diff lang="rust" title="crates/acme/src/module.rs"
+-pub fn for_root(config: impl Into<Option<AcmeConfig>>) -> AcmeSetup { ConfigModule::setup(config) }
+-ConfigModule::provide_feature::<AcmeConfig>(None, builder)
+-ConfigModule::provide_feature::<AcmeConfig>(Some(config), builder)
++pub fn for_root(config: AcmeConfig) -> AcmeSetup { ConfigModule::setup(config) }
++ConfigModule::provide_feature::<Unnamed, AcmeConfig>(builder)
++ConfigModule::provide_root(config, builder)
+```
+
+A module whose provider injects `Arc<AcmeConfig>` queues nothing.
+
+**What to search for:** `impl Into<Option<`, `ConfigModule::provide_feature`
 
 ## 7. Compose the container, and follow the lifecycle's order
 
-The boot now
-refuses what 6.x left to chance — a provider listed and never built, a
-binding made twice, an override nothing reads — and a lifecycle hook runs
-its dependencies first. Each row is a compile error or a boot refusal naming
-what to fix:
+The boot refuses what 6.1 left to chance, and a provider's hooks run after those of what it
+injects. Each entry is a compile error, or a boot refusal naming what to fix, unless it says
+otherwise.
 
-**Providers and modules**
+### Listing a bound provider once
 
-| 6.x | 7.0 |
-|---|---|
-| `providers = [Foo, Foo as dyn Trait]` | `providers = [Foo as dyn Trait]`: the binding holds `Foo` under its own type too |
-| `Foo` listed in one module and `Foo as dyn Trait` in another | list it once, as the binding, and import that module where `Arc<Foo>` is injected |
-| a `scope = request` or `scope = transient` provider, or an edge host, bound `as dyn Trait` | bind a plain `#[injectable]` singleton; reach a scoped provider through a `Scoped<T>` parameter |
-| a request-scoped or transient provider listed in two modules, or one type registered under two scopes | register it once |
-| two modules importing each other, a provider of one injecting the other's | move what both need into a module both import |
-| a provider injecting a type a hand-written module or a `for_root` registers, from a module that does not import it | import that module in the provider's module |
-| an `Option<Arc<T>>` field whose `T` a module the app imports provides, outside the consumer's imports | import that module in the consumer's module |
-| a singleton holding `Option<Arc<T>>` of a request-scoped or transient `T` | reach it through a `Scoped<T>` parameter, or make the consumer request-scoped |
-| request-scoped or transient providers injecting each other | move what both need into a third provider, pass the value as an argument, or publish an event |
-| `#[injectable(scope = transient)]` on a layer a `#[process]`, `#[scheduled]` or `#[on_event]` site binds | `#[injectable]`, a singleton: the site builds it once |
-| `T::from_container(&container)` on a decorated type | none: the container builds `T`; read it with `container.get::<T>()`, or register it with `<T as Discoverable>::register(builder)` in a test |
-| `T::from_scope(&scope)` on a request-scoped or transient provider | `scope.get::<T>()` |
-| `AuthnGuard::from_container(&c)`, `Storage::from_container(&c)`, `McpMount::from_container(&c)` | `AuthnGuard::new(strategy)`, `Storage::connect(&config)`, the container's; the boot builds an MCP mount when it serves the path |
-| `provide_factory_after::<T, A, _, _>(f)`, and the same for the declared and `dyn` forms | `provide_factory_after::<T, (A,), _, _>(f)` |
-| a module filling a registry the app reads from an `OnApplicationBootstrap` hook | `ContainerBuilder::provide_wiring("<crate>::<registry>", wire)` in its `register` |
-| `builder.provide_meta(TransportContribution { name: "MyTransport", build: \|c\| Ok(Box::new(MyTransport::new(c)?)) })` | `builder.provide_transport(\|c\| MyTransport::new(c))` — named `MyTransport`, read off the type |
-| a feature module importing `HttpModule` (or GraphQL's, OpenAPI's) to declare it serves over HTTP | drop the line where the module lists a host, which brings its edge's module bare; a module listing none keeps a bare `HttpModule` (`GraphqlModule`, `OpenApiModule`) in its `imports`, and the app keeps a `for_root` only to pin a config |
-| an edge adapter importing its port alone, and the app root importing `HttpModule`, `GraphqlModule`, `QueueModule` or `ScheduleModule` beside it, or an adapter importing them itself (`WsModule` and `HttpModule` for a gateway, `McpModule` or `HttpModule` for a tool) | drop the line, unless the root pins a value (`McpModule::for_root` stays where it declares the identity or the opening): a host a module lists brings what serves its edge, bare, so a controller reads `<PREFIX>_HTTP__*`, a gateway `<PREFIX>_WS__*` and a tool `<PREFIX>_MCP__*`. A module listing no host, an interceptor's, keeps its import, and the queue's backend binding (`RedisQueueModule`) stays at the root. Nothing refuses the old shape: it still runs one transport of each type |
-| `SeaOrmModule` beside `SeaOrmDatabaseModule`, or `RedisModule` beside a Redis binding, neither pinned | delete the resource's line: a binding imports the resource it runs on, by its instance. The pair still boots, and a root names the resource only to pin it (`RedisModule::for_root(cfg)`) or for a connection it injects with no binding |
-| `ThrottlerModule` at the root for a controller binding `ThrottlerGuard` | `ThrottlerModule`, bare, in that controller's adapter, and the root drops the line unless it pins a policy; a root's `RedisThrottlerModule` still supersedes the in-process store |
-| a container built by hand importing `GraphqlModule`, `HealthModule`, `OpenApiModule`, `McpModule`, `StaticFilesModule` or `OAuthResourceModule`, seeding the module's config | seed `HttpConfig::default()` beside it: each imports `HttpModule` |
-| a container built by hand importing a module that lists a controller, a gateway, a resolver, an `#[mcp]` or `#[process]` host | seed what its edge's module reads beside it (`HttpConfig`, `WsConfig`, `GraphqlConfig`, `McpConfig`, `QueueConfig`): the host brings that module, and a container built by hand drains no factory |
-| `McpModule::for_root(..)` declaring an identity or `McpAccess::Public` at two imports | declare each at one; the other imports leave it out, or import `McpModule` bare |
-| an `impl Module` or `impl DynamicModule` written by hand | the same with `_: Collecting<Self>` after the builder in `collect` and `_: Registering<Self>` in `register`; reach another module with `builder.import::<M>()` in both, and drop `mark_collected`, `mark_registered` and a leading `Self::collect` |
-| `App::new::<AppModule>()?`, and a match on `UnresolvedFactoryError` | `App::builder().module::<AppModule>().build().await?`, the one boot: every module owning a config queues a factory, which the synchronous boot refused |
-| `App::builder().provide_meta(x)` or `.provide_wiring(name, wire)` | attach it from the `register` of a module the app imports (`ContainerBuilder::provide_meta`, `provide_wiring`) |
-| `ReachableProviders::reaches(Some(&set), id)`, `ReachableProviders(set)` built by hand | `ReachableProviders::of(container, "<what you discover>")?.reaches(id)`; a test boots the modules it means through `TestApp`, `HeadlessApp` or `App::builder`, which seal the set they reach |
-| a `match` on `InertHost::BoundUnderAnotherKey`, or on `DuplicateProviderError { type_name }` | drop the arm; read `DuplicateProviderError`'s `first`, `second` and `scopes` with `..`, and match `InertHost` with a `_` arm |
-| `ProviderCycleError { module, type_names }`, `ContestedDeclarationError { … }` naming every field | read `chain` and `scope`; `first` and `second`; each with `..` |
-| `nest_rs::core::is_framework_owned(origin)` | `nest_rs::core::inert_host(container, origin, host).is_the_apps()`, which reads the composition |
-| `report_inert_host!(target: …, what: …, origin: …)`, in an edge of your own | the same with `host:` and `container:`, so the line names its cause |
+A binding holds the provider under its own type too:
 
-**A container built by hand, and a test's overrides**
+```diff lang="rust" title="crates/features/src/audio/module.rs"
+-providers = [HttpUpstream, HttpUpstream as dyn Upstream],
++providers = [HttpUpstream as dyn Upstream],
+```
 
-| 6.x | 7.0 |
-|---|---|
-| `let container = Container::builder().provide(x).build();` | `.build()?` in a function returning a `Result`, `.build().expect("…")` in a test: `build` returns what it refuses |
-| a test building a module by hand (`Container::builder().import::<M>()`) whose `collect` queues a config | provide the config first (`.provide(C::default())`), or boot `M` through `TestApp` — `build` otherwise returns `ContainerError::LateFactory` naming it |
-| a test configuring a transport or running a wiring over `Container::builder()` | boot through `TestApp` or `HeadlessApp`, importing the modules whose entries the test means |
-| `override_arc::<RecordingUpstream>(upstream)` where the app binds `HttpUpstream as dyn Upstream` | `override_dyn::<dyn Upstream>(upstream.clone())` — override the key the consumers inject |
-| an override of a type no module, factory or seed provides, read back with `container().get` | provide it with `provide` / `provide_arc` instead: a seed, not a double |
-| an override of a `#[controller]` (or another edge host) | override the provider the controller injects |
-| a seeded config outside its ranges or its `validate()` rules | seed a value a read would accept |
-| `TestApp::builder()` … `.build_headless()` in a suite without `http`, and in a `KitBackend`'s `fn app` | `HeadlessApp::builder()` … `.build_headless()` |
-| a `KitBackend`'s `fn app(&self)` and `fn lease(&self) -> Duration` | `fn app(&self, lease: KitLease)` and `fn lease(&self, lease: KitLease) -> Duration`: `KitLease::Brief` the lease you had, a few seconds for a networked backend (a renewal goes a third into it, so a runner stalled past the rest lapses it), `KitLease::Lasting` one longer than a stalled runner with your connection's bounds as wide; `lapse` and `take` lapse a lease of either kind |
-| `.use_guards_global(…)`, `.use_pipes_global(…)`, `.use_interceptors_global(…)` or `.use_exception_filters_global(…)` on `TestApp::builder()` | nothing for the app's suite, which boots the module declaring them; a test of a feature declares its pool on a root module of its own, `#[module(imports = [Feature], providers = [GlobalGuards<(G,)>])]` |
-| a suite arming the app's outbox by hand (`container.get_dyn::<dyn OutboxStore>()…arm()`) | delete it: `TestApp` and `HeadlessApp` arm the outbox of an app binding a store and a queue backend, as the relay does at boot |
-| a service test installing `Executor::Pool(pool)` with `with_request_executor` or `with_job_executor`, and an ability with `with_ability` | `app.unit(ability, \|\| svc.call())` as a request, `app.system_unit(\|\| svc.call())` as a job, on a `TestApp` booting the binding — `nest-rs`'s `authz` and `database` features beside `testing` |
-| `EphemeralDatabase::create::<M>()` held in a tuple beside the app it seeds | `TestApp::builder()…ephemeral_database::<M>()`, held and dropped by the app; `app.container().get::<DatabaseConnection>()` reaches it to seed rows. `EphemeralDatabase::create` stays for a test that boots no app |
-| a test helper signing a bearer with `app.container().get::<JwtService>()`, or with a private key the suite commits | `.ephemeral_signing_key()` on the builder, then `app.bearer(&claims)` — the app verifies the test's key in place of its own, for its own audience and issuer — `nest-rs`'s `authn` feature beside `testing` |
-| an `AuthnConfig` a suite seeds to verify its own tokens | delete it: the app reads its audience and issuer from its `.env`, and `ephemeral_signing_key` replaces its key alone |
-| `app.socket(path).bearer(token)` on a `WsApp` | `app.socket(path).header("authorization", app.bearer(&claims))` |
-| a test reading silence from `next_frame()`, `next_message()`, `next_event()` or `next_item(id)`, which now wait sixty seconds | name its bound: `expect_silence(within)`, `next_frame_within(within)`, `next_message_within(within)`, `next_event_within(within)`, `next_item_within(id, within)` |
+Listed bare in one module and bound in another is the same refusal: import the module that
+binds it.
 
-**Lifecycle hooks and the way down**
+**What to search for:** `as dyn`
 
-| 6.x | 7.0 |
-|---|---|
-| hosts named so their hooks run in the wanted order (`AaFirst`, `ZzLast`) | inject the provider whose hooks must run first: its hooks then run before yours at init and after yours at shutdown |
-| a hook reaching another provider through `Container::get` and relying on that provider's hook having run | inject that provider, so the graph orders the two |
-| `app.init().await?` on a `TestApp` | delete it: `TestApp::builder().build()` already ran the init phases, which run once per app |
-| a shutdown hook that `expect`s what its init filled | `if let Some(..)`: it now also runs after a failed or interrupted init |
-| a one-shot command reaching the pool around the container, its teardown skipped | `let app = App::builder()…build().await?; app.init().await?;` … `app.close().await;` |
-| a test that could not run the shutdown hooks | `TestApp::close()`, `HeadlessApp::close()`, `WsApp::close()` |
-| a module ending its resource in a `Drop` | `builder.provide_close::<T, _, _>(\|t\| async move { … })` beside the factory |
-| a provider injecting `Arc<DatabaseConnection>` only for a lifecycle hook | go through its service and `Repo`: the hook runs in a unit of work, its writes committing together on its `Ok` |
-| an emit from a task spawned at construction, relied on to be dropped silently | emit from an `#[on_module_init]` hook or later: the listeners are live before the first hook |
-| a test matching a factory's error at the top of a boot error | the boot error is `FactoryFailedError`; find `E` in its chain (`err.chain()`) or read `{err:#}` |
-| an `impl Transport` written by hand | the same with `fn stop_bound(&self) -> Duration` — its drain window plus `SHUTDOWN_SETTLE_TIMEOUT`, at most `MAX_STOP_BOUND` (a day) — and `async fn listen(&mut self) -> anyhow::Result<Listening>` binding its socket, which `serve` then serves on |
+### Binding a singleton to a trait
 
-`App::run` and `App::close` need a runtime with its time driver, as
-`#[nest_rs::main]` and `#[tokio::test]` build it. A `#[nest_rs::main]`
-program that built an app and never serves it (a one-shot command) keeps
-running at the first `SIGTERM`, its app `Draining`: read
-`AppLifecycle::stopping()` to stop, or a second signal exits it.
+A trait is bound to one instance, so the provider bound is a singleton:
+
+```diff lang="rust" title="crates/features/src/audio/upstream.rs"
+-#[injectable(scope = request)] // or `scope = transient`
++#[injectable]
+ pub struct HttpUpstream { … } // bound `as dyn Upstream`
+```
+
+An edge host is refused there as well. Reach a scoped provider through a `Scoped<T>`
+parameter.
+
+**What to search for:** `scope = request`, `scope = transient`
+
+### Registering a scoped provider once
+
+One module lists it, and the others import that module:
+
+```diff lang="rust" title="crates/features/src/posts/module.rs"
+-providers = [PostsService, RequestClock], // `scope = request`, and `AudioModule` lists it too
++imports = [AudioModule],
++providers = [PostsService],
+```
+
+The boot answers `DuplicateProviderError`, naming both places.
+
+**What to search for:** `scope = request`
+
+### Breaking a cycle
+
+Two modules needing each other share a third:
+
+```diff lang="rust" title="crates/features/src/posts/module.rs"
+-imports = [UsersModule], // and `UsersModule` imports `PostsModule`
++imports = [ProfilesModule], // and `UsersModule` imports it too
+```
+
+Two scoped providers injecting each other move what both need into a third, or publish an
+event. The boot answers `ProviderCycleError` with the chain.
+
+**What to search for:** `imports = [` of the modules the refusal names
+
+### Importing the module a type comes from
+
+What a hand-written module or a `for_root` registers is reached through an import, like any
+provider:
+
+```diff lang="rust" title="crates/features/src/audio/module.rs"
+-#[module(providers = [AudioService])] // injects `Arc<Storage>`
++#[module(imports = [StorageModule], providers = [AudioService])]
+```
+
+An `Option<Arc<T>>` whose `T` the app provides elsewhere is refused the same way.
+
+**What to search for:** `#[module(providers`
+
+### Reaching a scoped provider
+
+A singleton cannot hold what lives for one request:
+
+```diff lang="rust" title="crates/features/src/posts/http/controller.rs"
+-#[inject] clock: Option<Arc<RequestClock>>,
++async fn list(&self, clock: Scoped<RequestClock>) -> …
+```
+
+A layer a `#[process]`, a `#[scheduled]` or an `#[on_event]` binds is built once, so it drops
+`scope = transient`.
+
+**What to search for:** `Option<Arc<`
+
+### Reading a type from the container
+
+The container builds every decorated type, and you read it:
+
+```diff lang="rust" title="apps/api/tests/e2e/posts.rs"
+-PostsService::from_container(&container)
+-RequestClock::from_scope(&scope)
+-AuthnGuard::from_container(&container)
++container.get::<PostsService>()
++scope.get::<RequestClock>()
++AuthnGuard::new(strategy)
+```
+
+`Storage::connect(&config)` opens a store by hand.
+
+**What to search for:** `::from_container(`, `::from_scope(`
+
+### Listing a factory's dependencies as a tuple
+
+A factory names what it waits for as a tuple, one member included:
+
+```diff lang="rust" title="crates/acme/src/module.rs"
+-builder.provide_factory_after::<AcmeClient, AcmePool, _, _>(open)
+-builder.provide_declared_factory_after::<AcmeClient, AcmePool, _, _>(remedy, open)
++builder.provide_factory_after::<AcmeClient, (AcmePool,), _, _>(open)
++builder.provide_declared_factory_after::<AcmeClient, (AcmePool,), _, _>(remedy, open)
+```
+
+`provide_factory_dyn_after` takes the same shape.
+
+**What to search for:** `provide_factory_after`, `provide_declared_factory_after`
+
+### Filling a registry in a wiring step
+
+A module fills its registry between the container and the first hook:
+
+```diff lang="rust" title="crates/acme/src/module.rs"
+-App::builder().provide_meta(catalog)
++builder.provide_wiring("acme::recipes::catalog", |container| fill(container))
+```
+
+`provide_meta` leaves the app builder too: call it in the `register` of a module the app
+imports.
+
+**What to search for:** `App::builder().provide_meta`
+
+### Attaching a transport
+
+One call takes the constructor, and the type names the transport:
+
+```diff lang="rust" title="crates/acme/src/module.rs"
+-builder.provide_meta(TransportContribution {
+-    name: "AcmeTransport",
+-    build: |container| Ok(Box::new(AcmeTransport::new(container)?)),
+-})
++builder.provide_transport(|container| AcmeTransport::new(container))
+```
+
+Two modules attaching one type are refused.
+
+**What to search for:** `TransportContribution {`
+
+### Letting a host bring its edge's module
+
+A module listing a controller, a gateway, a resolver or a tool brings what serves it:
+
+```diff lang="rust" title="apps/api/src/module.rs"
+-imports = [HttpModule, WsModule, McpModule, GraphqlModule, ScheduleModule, PostsHttpModule],
++imports = [PostsHttpModule],
+```
+
+No compile error. A binary importing an adapter now listens for it, so import one only where
+it is served. A root keeps `for_root` to pin.
+
+**What to search for:** `HttpModule`, `GraphqlModule`, `ScheduleModule`, `WsModule`, `McpModule`
+
+### Letting a binding open its resource
+
+A binding imports the resource it runs on:
+
+```diff lang="rust" title="apps/api/src/module.rs"
+-imports = [SeaOrmModule, SeaOrmDatabaseModule, RedisModule, RedisQueueModule],
++imports = [SeaOrmDatabaseModule, RedisQueueModule],
+```
+
+The pair still boots. A test seeding a `RedisConnection` seeds the `RedisConfig` beside it,
+or its boot names the URL's variable.
+
+**What to search for:** `SeaOrmModule`, `RedisModule`
+
+### Seeding the edge's config in a hand-built container
+
+A module now brings its edge's, whose config a hand-built container never loads:
+
+```diff lang="rust" title="apps/api/tests/e2e/posts.rs"
+-Container::builder().provide(GraphqlConfig::default()).import::<GraphqlModule>()
++Container::builder()
++    .provide(GraphqlConfig::default())
++    .provide(HttpConfig::default())
++    .import::<GraphqlModule>()
+```
+
+A missing one is `ContainerError::LateFactory`. `TestApp` loads them all.
+
+**What to search for:** `Container::builder()`
+
+### Declaring the MCP identity at one import
+
+An app has one identity, declared where the root imports the module:
+
+```diff lang="rust" title="crates/features/src/posts/mcp/module.rs"
+-imports = [McpModule::for_root(McpOptions { server: Some(identity), ..Default::default() })],
++providers = [PostsTool], // the root alone declares the identity
+```
+
+A second declaration is refused, naming both.
+
+**What to search for:** `McpModule::for_root(`
+
+### Writing `Module` by hand
+
+Each phase takes a token, and an import goes through the builder:
+
+```diff lang="rust" title="crates/acme/src/module.rs"
+-fn collect(builder: ContainerBuilder) -> ContainerBuilder { … }
+-fn register(builder: ContainerBuilder) -> ContainerBuilder { … }
++fn collect(builder: ContainerBuilder, _: Collecting<Self>) -> ContainerBuilder { … }
++fn register(builder: ContainerBuilder, _: Registering<Self>) -> ContainerBuilder { … }
+```
+
+`builder.import::<M>()` reaches another module in both, so `mark_collected` and
+`mark_registered` go.
+
+**What to search for:** `fn collect(`, `fn register(`
+
+### Booting through `App::builder()`
+
+The synchronous boot is gone, since every module owning a config loads it:
+
+```diff lang="rust" title="apps/api/src/main.rs"
+-let app = App::new::<AppModule>()?;
++let app = App::builder().module::<AppModule>().build().await?;
+```
+
+`UnresolvedFactoryError` left with it.
+
+**What to search for:** `App::new::<`
+
+### Asking what the app reaches
+
+A driver's discovery reads the composition through one call:
+
+```diff lang="rust" title="crates/acme/src/inventory.rs"
+-let reachable = container.get::<ReachableProviders>();
+-ReachableProviders::reaches(reachable.as_deref(), id)
+-is_framework_owned(origin)
++let reachable = ReachableProviders::of(container, "the acme registry")?;
++reachable.reaches(id)
++inert_host(container, origin, host).is_the_apps()
+```
+
+`report_inert_host!` takes `host:` and `container:` beside its `origin:`.
+
+**What to search for:** `ReachableProviders::reaches(`, `is_framework_owned`
+
+### Matching a composition error with `..`
+
+These errors hold where each declaration sits:
+
+```diff lang="rust" title="apps/api/tests/e2e/posts.rs"
+-DuplicateProviderError { type_name }
+-ContestedDeclarationError { type_name, remedy }
++DuplicateProviderError { type_name, first, second, .. }
++ContestedDeclarationError { type_name, first, second, .. }
+```
+
+Two configs on one namespace, or two bindings of one port, are refused this way.
+
+**What to search for:** `DuplicateProviderError {`, `ContestedDeclarationError {`
+
+### Building a container that may refuse
+
+`build` returns what it refuses:
+
+```diff lang="rust" title="apps/api/tests/e2e/posts.rs"
+-let container = Container::builder().provide(clock).build();
++let container = Container::builder().provide(clock).build()?;
+```
+
+A test that configures a transport boots through `TestApp` or `HeadlessApp`: discovery
+refuses a hand-built container.
+
+**What to search for:** `Container::builder()`
+
+### Overriding the key the consumers inject
+
+An override nothing reads is refused, so it takes the type its consumers name:
+
+```diff lang="rust" title="apps/api/tests/e2e/posts.rs"
+-.override_arc::<RecordingUpstream>(upstream)
++.override_dyn::<dyn Upstream>(upstream.clone())
+```
+
+A type nothing provides is a seed: `provide_arc`. A controller is no override either:
+replace what it injects.
+
+**What to search for:** `override_arc`
+
+### Booting a suite with no HTTP edge
+
+A worker's suite has a builder of its own:
+
+```diff lang="rust" title="apps/worker/tests/e2e/audio.rs"
+-TestApp::builder().module::<WorkerModule>().build_headless().await?
++HeadlessApp::builder().module::<WorkerModule>().build_headless().await?
+```
+
+It needs no `http` feature.
+
+**What to search for:** `build_headless`
+
+### Leaving the pools to the module
+
+A suite boots the module that declares its layers:
+
+```diff lang="rust" title="apps/api/tests/e2e/posts.rs"
+-TestApp::builder().module::<AppModule>().use_guards_global([guard]).use_pipes_global([pipe])
++TestApp::builder().module::<AppModule>()
+```
+
+A feature's own test declares the pool on a root module of its own, with `GlobalGuards`.
+
+**What to search for:** `use_guards_global`, `use_pipes_global`
+
+### Waiting for a job a suite pushes in a unit
+
+A push inside a unit waits in the outbox, in tests as in production:
+
+```diff lang="rust" title="apps/api/tests/e2e/audio.rs"
+ app.http().post("/audio").send().await; // a service's `push`, in a unit
+-let job = first_job(&redis).await;
++worker.spawn_transport(OutboxRelay::new()).await?; // `worker`, a `HeadlessApp`
++let job = first_job(&redis).await;
+```
+
+No compile error: the job never arrives. A database with no outbox table fails the boot,
+naming `nestrs g migration nestrs_outbox`.
+
+**What to search for:** `first_job`, or your suite's read of the queue
+
+### Running a service in a unit
+
+The harness opens the unit of work an edge would:
+
+```diff lang="rust" title="crates/features/tests/e2e/posts.rs"
+-with_request_executor(executor, with_ability(ability, service.list())).await
+-with_job_executor(executor, service.list()).await
++app.unit(ability, || service.list()).await
++app.system_unit(|| service.list()).await
+```
+
+`unit` commits on `Ok`, on a `TestApp` whose root binds the database.
+
+**What to search for:** `with_request_executor`, `with_job_executor`
+
+### Booting on a throwaway database
+
+The app holds its database, and drops it when it closes:
+
+```diff lang="rust" title="apps/api/tests/e2e/posts.rs"
+-let db = EphemeralDatabase::create::<Migrator>().await?;
++let app = TestApp::builder().module::<AppModule>().ephemeral_database::<Migrator>().build().await?;
+```
+
+Seed rows through `app.container().get::<DatabaseConnection>()`. `create` stays for a test
+with no app.
+
+**What to search for:** `EphemeralDatabase::create`
+
+### Signing a test's bearer
+
+The harness signs with a key of its own, and the app verifies it:
+
+```diff lang="rust" title="apps/api/tests/e2e/posts.rs"
+-.provide(JwtConfig { private_key: Some(TEST_KEY.into()), ..Default::default() })
+-app.container().get::<JwtService>()
++.ephemeral_signing_key()
++let token = app.bearer(&claims);
+```
+
+`bearer` panics without the builder's call. A socket takes the token as an `authorization`
+header.
+
+**What to search for:** `JwtConfig {`, `get::<JwtService>()`
+
+### Waiting for silence with a bound
+
+An unbounded read now waits sixty seconds for its frame:
+
+```diff lang="rust" title="apps/api/tests/e2e/chat.rs"
+-assert!(socket.next_frame().await.is_none());
++socket.expect_silence(Duration::from_millis(200)).await;
+```
+
+No compile error: the test takes a minute. `next_message`, `next_event` and `next_item` have
+a `_within` form.
+
+**What to search for:** `next_frame()`
+
+### Ordering two hooks by injection
+
+Hooks ran in the order of their hosts' names, and follow the graph now:
+
+```diff lang="rust" title="crates/features/src/audit/service.rs"
+-#[on_module_init] // on `ZzAuditLast`, a name chosen to sort last
++pub struct AuditService { #[inject] posts: Arc<PostsService> }
+```
+
+No compile error. The injected provider's hooks run first at init, and last at shutdown;
+`Container::get` orders nothing.
+
+**What to search for:** `#[on_module_init]`
+
+### Dropping a second `init()`
+
+The harness runs the init hooks as it builds, once per app:
+
+```diff lang="rust" title="apps/api/tests/e2e/posts.rs"
+ let app = TestApp::builder().module::<AppModule>().build().await?;
+-app.init().await?;
+```
+
+The method is gone from `TestApp`.
+
+**What to search for:** `app.init()`
+
+### Writing a teardown that survives a failed init
+
+A shutdown hook also runs after an init that failed or was interrupted:
+
+```diff lang="rust" title="crates/features/src/audio/service.rs"
+-self.stream.get().expect("opened at init").close().await?;
++if let Some(stream) = self.stream.get() { stream.close().await?; }
+```
+
+No compile error. A hook runs in a unit of work, so reach the database through `Repo`. An
+event emitted from a constructor's task now arrives.
+
+**What to search for:** `.expect(`
+
+### Closing a one-shot command
+
+A command that serves nothing runs its hooks, then closes:
+
+```diff lang="rust" title="apps/api/src/main.rs"
+-let app = App::builder().module::<AppModule>().build().await?;
++let app = App::builder().module::<AppModule>().build().await?;
++app.init().await?;
++app.container().get::<ReindexService>().context("listed")?.run().await?;
++app.close().await;
+```
+
+It needs the runtime `#[nest_rs::main]` builds. `AppLifecycle::stopping()` tells it a stop was
+asked for.
+
+**What to search for:** `App::builder()`
+
+### Closing a resource
+
+A module closes what it opened, after the last hook:
+
+```diff lang="rust" title="crates/acme/src/module.rs"
+-impl Drop for AcmePool { … }
++builder.provide_close::<AcmePool, _, _>(|pool| async move { pool.close().await })
+```
+
+Attach it beside the factory, in `collect`.
+
+**What to search for:** `impl Drop for`
+
+### Reading a factory's error
+
+The boot names the factory, and the error you raised is beneath it:
+
+```diff lang="rust" title="apps/api/tests/e2e/posts.rs"
+-error.downcast_ref::<AcmeError>()
++error.chain().find_map(|cause| cause.downcast_ref::<AcmeError>())
+```
+
+No compile error: the old downcast finds `FactoryFailedError`.
+
+**What to search for:** `downcast_ref::<`
+
+### Bounding a transport's stop
+
+A transport says how long it drains, and binds its socket before it serves:
+
+```diff lang="rust" title="crates/acme/src/transport.rs"
+-impl Transport for AcmeTransport { … } // `configure`, `serve`
++impl Transport for AcmeTransport { // `configure`, `serve`, and
++    async fn listen(&mut self) -> Result<Listening> { … }
++    fn stop_bound(&self) -> Duration { self.drain + SHUTDOWN_SETTLE_TIMEOUT }
+```
+
+`stop_bound` missing is `E0046`. At most a day.
+
+**What to search for:** `impl Transport for`
 
 ## 8. Write HTTP code on nestrs's HTTP vocabulary
 
@@ -2015,18 +3156,6 @@ empty — [Upgrading queues from 6.x](/queue/upgrading/).
   status the handler computes, new responses on every operation, and a text or bytes body where
   it read none: a generated type naming `200` for one moves, or the route says
   `#[http_code(200)]` where its status never varies.
-- **`McpSetup::from(x)`, `StaticFilesSetup::from(x)`, `OAuthResourceSetup::from(x)`, or
-  `.into()` to one of them,** does not compile (`E0277`): a setup has one way in, so
-  write `McpModule::for_root(x)`, which takes the same value.
-- **A lone Redis binding over a seeded `RedisConnection`** now reads the
-  `RedisConfig` of the module it imports, so a suite with `<PREFIX>_REDIS__URL`
-  unset is refused naming the variable: seed the `RedisConfig` beside the
-  connection.
-- **An import of `Scoped` from an edge, of rmcp's macros or types from `nest_rs::mcp`'s
-  root, an `McpIdentity` setter, of `wire_enum` from `nest_rs::resource`, or of an item
-  through a module `nest_rs::core` or `nest_rs::social` no longer opens** fails to compile
-  (`E0432`, `E0599`): steps 5 and 12 list each with what replaces it. `#[wire_enum(graphql)]`
-  or `#[expose(..., graphql)]` without the `graphql` feature fails naming the feature to add.
 - **An `McpIdentity` stating a name with no version behind it, or a version, a title, a
   description, a website or icons with no name behind them**, refuses the boot in a process no
   `#[nest_rs::main]` started, naming the literal to write; the binary fills both anywhere else.
@@ -2045,18 +3174,6 @@ empty — [Upgrading queues from 6.x](/queue/upgrading/).
 - **A pool naming a layer whose module the root does not import** boots now, where it
   was refused: the pool registers the layer as the root's, from what the root reaches.
   Import the module when you meant its provider and its configuration.
-- **A suite calling `app.bearer(…)` on an app booted without
-  `.ephemeral_signing_key()`** panics naming the builder call; 7.0's `bearer`
-  signs with a key of the test's own, never the app's. The key on an app that
-  provides no `JwtService`, or one whose `JwtService` the suite seeded, refuses
-  the boot.
-- **A binary whose `main` installs no exporter, run where the deployment sets
-  `OTEL_EXPORTER_OTLP_ENDPOINT`** (or a signal's own endpoint) — a platform
-  injecting it into every pod included — fails `App::run` before serving,
-  naming the variable and the line to add: 6.x booted it and exported nothing.
-  Add `let _otel = OpenTelemetry::init()?;` to `main`, or set
-  `OTEL_SDK_DISABLED=true` where that binary exports nothing. A suite, which
-  boots without `run`, is never refused.
 - **An `OTEL_TRACES_EXPORTER`, `OTEL_METRICS_EXPORTER` or `OTEL_LOGS_EXPORTER`
   naming an exporter nestrs does not build** — `console`, `zipkin`,
   `prometheus`, a misspelling — fails `OpenTelemetry::init` with `invalid value
@@ -2146,89 +3263,19 @@ empty — [Upgrading queues from 6.x](/queue/upgrading/).
   signal off (`OTEL_TRACES_EXPORTER=none`, or `OTEL_SDK_DISABLED=true`).
 - **A filter matching the boot line's `traces=off (no endpoint)`** reads
   `traces="off (no endpoint)"` on a text console now; JSON is unchanged.
-- **A log setting pinned through `OpenTelemetry::init_with`** — a
-  `log_filter`, `log_format` or `log_source_location` in the config it takes —
-  gives way to `RUST_LOG`, `<PREFIX>_LOG_FORMAT` or
-  `<PREFIX>_LOG_SOURCE_LOCATION` where one is set, the `.env` cascade's
-  included, where 6.x kept the pin. Leave the variable unset where the pin
-  must hold.
 - **A client comparing the OpenAPI document's `info`** reads the binary's
   package name and version in `info.title` and `info.version`, where 6.x
   published `nestrs API` and `0.1.0`; pin `<PREFIX>_OPENAPI__TITLE` and
   `VERSION` to keep others. An MCP endpoint nobody named reports the binary's
   name and version where it reported `rmcp`'s.
-- **A hand-written `impl Config` left beside `#[config]`** fails to compile,
-  `conflicting implementations of trait Config` (E0119): delete it, or say
-  `from_env = "manual"`. A field whose type no reader reads names the one it
-  needs (`Duration` is read through its bounds, `#[config(bounds = …)]`), a
-  field named for a unit (`window_secs`) names the field it should be, a
-  `DurationBounds::secs` given a key and a path fails to compile (two
-  arguments, not four), a range on a type no range holds names the five that
-  are (`Duration`, `Option<Duration>`, `usize`, `u32`, `Option<usize>`), and a
-  range of the other kind is refused at its name in the attribute, `expected
-  CountBounds, found DurationBounds`. A `#[config(count)]` of a 6.x-style config
-  fails to compile naming what replaced it, `#[config(bounds = RANGE)]` with a
-  `CountBounds` on the `Option<usize>`; `ConfigService::count` is gone with it,
-  and an `Option<usize>` pinned at `Some(0)` with its variable unset fails the
-  boot: unlimited in code is `None`.
-- **An associated constant of your own named for a field** — `const PORT` on a
-  `#[config]` with a field `port` — fails to compile, `duplicate definitions with
-  name PORT`: `#[config]` binds every field to the constant named for it. Rename
-  yours.
-- **A count past its ceiling fails the boot naming the variable and the range**,
-  from the environment or pinned in code, never quoting the value: a deployment
-  setting one past it has to move, or turn the limit off where `0` does that.
-  `<PREFIX>_HTTP__MAX_BODY_BYTES` runs to a tebibyte;
-  `<PREFIX>_MCP__MAX_REQUEST_BODY_BYTES`, `<PREFIX>_WS__MAX_MESSAGE_BYTES` and
-  `<PREFIX>_GRAPHQL__MAX_MESSAGE_BYTES` to a gibibyte;
-  `<PREFIX>_MCP__MAX_CONCURRENT_SESSIONS` to 1048576, a million idle sessions
-  holding over 100 GiB; `<PREFIX>_GRAPHQL__MAX_DEPTH` to 33, past which
-  async-graphql's own recursion bound refuses the document anyway;
-  `<PREFIX>_GRAPHQL__MAX_COMPLEXITY` to ten million;
-  `<PREFIX>_GRAPHQL__MAX_BATCH_SIZE` to 1024;
-  `<PREFIX>_GRAPHQL__MAX_SOCKET_OPERATIONS` to ten thousand;
-  `<PREFIX>_GRAPHQL__MAX_REPRESENTATIONS` to a hundred thousand;
-  `<PREFIX>_THROTTLER__LIMIT` to a billion, and at least `1`, where `0` used to
-  boot and deny every request; `<PREFIX>_SEAORM__MAX_CONNECTIONS` and
-  `MIN_CONNECTIONS` to 262143, Postgres's own ceiling, `MAX_CONNECTIONS` at
-  least `1`.
 - **`<PREFIX>_SEAORM__MIN_CONNECTIONS` above `MAX_CONNECTIONS`** fails the boot
   naming both, where sqlx clamped it in silence and kept fewer idle than asked
   for.
-- **`ConfigModule::for_feature` left in an import list** fails to compile; a
-  config no provider of an imported module injects is no longer loaded — read
-  it through a provider, or queue it from the module's `collect`.
-- **`X::for_root(None)` left in an import list** fails to compile — `for_root`
-  takes the value it pins, `expected XConfig, found Option<_>` — and so does
-  `RedisModule::for_root((Cache, None))`: write the bare import, `X` or
-  `RedisModule<Cache>`, which reads the same variables.
-- **`ConfigModule::for_root()` left in an import list** fails to compile
-  (`no function or associated item named for_root`): delete the line, nothing
-  replaces it. A process declaring no `<PREFIX>_ENV` still says so once at
-  `info`, in every app that reads a config — apps `nestrs new` scaffolded
-  included, which never said it in 6.x. An app that reads no config gets no
-  `Environment`: a provider injecting it, or a test overriding it, is refused
-  at boot naming the type — read `Environment::from_env()` there.
-- **`async_trait` or `input` imported from an edge** — `nest_rs::http`,
-  `ws`, `graphql`, `guards`, `queue` or `mcp` — fails to compile:
-
-  ```text frame="terminal"
-  error[E0432]: unresolved import `nest_rs::http::async_trait`
-  ```
-
-  Import it from `nest_rs::core`, its one path, or through
-  `nest_rs::prelude::*`; `nest_rs::guards::prelude` is gone the same way, and
-  `nest_rs::opentelemetry::LogFormat` is `nest_rs::core::logging::LogFormat`.
 - **A provider still injecting `Arc<dyn JobProducer>`** fails the boot: no
   binding registers a backend's contract any more, and the refusal names the
   handle to inject, `Arc<nest_rs::queue::Jobs>`. A `push` still passing a third
   argument, `JobProducerExt` imported, or `push_json` fails to compile: the
   handle's `push` takes the marker and the job, `push_with` the options too.
-- **`McpOptions`, or `posture: Posture::InBand` on it,** fails to compile:
-  `McpModule::for_root` takes an `McpIdentity`, an `McpAccess` or an
-  `McpConfig`, alone or as a tuple, and `McpAccess` has `Public` alone: a gated
-  endpoint is the bare import, `McpModule`.
-
 - **A value breaking its type's rules that 6.x let through**, because no
   `Valid` wrapped its parameter, is now refused at the edge that decodes it:
   `400 validation failed` with its `errors` on HTTP, a field error under
@@ -2241,31 +3288,6 @@ empty — [Upgrading queues from 6.x](/queue/upgrading/).
   only where the service builds the input — from a provider's profile, a
   seed.
 
-- **A `#[crud]` block that left `create` or `update` out, over a service that
-  implements `Creatable` or `Updatable`,** serves that write once its keys are
-  dropped, with no compile error: `POST` and `PUT` on a controller,
-  `createX` and `updateX` on a resolver, each behind the block's guards and the
-  caller's grants. List `ops` with the operations it served to keep the write
-  closed.
-- **A `#[controller]` or `#[resolver]` injecting one type in two fields**
-  fails to compile at the second field (`` `again` injects `UsersService`, which
-  `svc` already injects ``): both held the one instance the container
-  provides. Two fields spelling the type two ways (`UsersService` and
-  `users::UsersService`, or an alias), or under two `cfg`s that both hold, fail
-  at the struct's decorator with rustc's E0119, `conflicting implementations of
-  trait …::Injects<UsersService>`. Keep one field.
-- **A GraphQL `#[crud]` resolver named apart from its wire type** answers new
-  field names with no compile error: the names come off the resolver's name
-  (`AlbumsResolver` → `albums`), where they came off `output =` (`PagedAlbum`
-  → `pagedAlbums`), and a client asking the old field gets `Unknown field`.
-  Name the resolver after its resource, or write the operation by hand under
-  the name the client asks.
-- **A `#[crud]` host named in the singular over a noun ending in `s`** reads
-  its resource as that noun without the `s`: `StatusResolver` serves `statu`
-  and `status`, where `output = Status` gave `status` and `statuss`, and
-  `StatusController` documents `List Statu`. Name the host in the plural, as a
-  module is (`StatusesResolver` → `status`, `statuss`), or write the operation
-  by hand under the name the client asks.
 - **A `Create` grant the create cannot complete** — an org-wide `Manage` that
   lets a caller who authors nothing reach an insert whose author no grant pins
   — answers the insert's NOT NULL violation as a `500`, filed at `error` on
@@ -2370,18 +3392,6 @@ empty — [Upgrading queues from 6.x](/queue/upgrading/).
   `Authorization` and reads the request in `check`, which now runs there. Move the decision
   to `check_http`, and write `Ok(())` in `check`
   ([Federation](/graphql/#guarding-the-fields-a-router-calls)).
-- **A `#[public]` read answering nothing**, `200 []` on HTTP and an empty value in band,
-  with `no ambient Ability outside a worker job — denying all rows` at `warn` on
-  `nest_rs::orm`: the unit names no read. Write `#[public(Read, Entity)]`:
-
-  | Edge | Before | After |
-  |---|---|---|
-  | HTTP | `#[public]`, `_authz: Authorize<Read, E>` | `#[public(Read, E)]` |
-  | GraphQL | `#[public]` | `#[public(Read, E)]`, each column a grant withholds `#[expose(nullable)]` or an `Option` |
-  | WebSocket | `#[public]`, `#[use_guards(AuthzGuard)]` | `#[public(Read, E)]`, the guard kept |
-  | MCP | `#[public]` on an opened `/mcp` | `#[public(Read, E)]`, each column a grant withholds `#[expose(nullable)]` or an `Option` |
-- **`Authorize<…>` is not a handler parameter**, `E0277` on a route keeping the parameter:
-  the error names `#[public(Action, Subject)]`.
 - **A gateway or an MCP endpoint whose guards authenticate, still saying `#[public]`**
   on a message or an operation, stops the boot, naming the guard:
 
@@ -2442,51 +3452,6 @@ empty — [Upgrading queues from 6.x](/queue/upgrading/).
 
   Drop `scope = transient` from its `#[injectable]`: the pool holds one
   instance either way.
-- **`App::new::<M>()`** fails to compile: boot with
-  `App::builder().module::<M>().build().await`.
-- **An app's suite pushing inside a unit** no longer files the job on Redis:
-  the harness armed the outbox, so the job waits in the test's database until a
-  relay the test spawns files it. A suite whose database lacks the outbox's
-  table now fails its boot naming `nestrs g migration nestrs_outbox`, as the
-  binary does.
-- **A module listing an edge's host, in a binary not meant to serve that edge**,
-  now serves it, because the host brings what its edge runs on: a binary reaching
-  a module that lists a controller listens on `<PREFIX>_HTTP__PORT`, and one
-  reaching a `#[process]` host with no queue backend bound fails the boot naming
-  `RedisQueueModule`. Keep a host in its adapter (`users/http/`), never in the port
-  (`users/`), and import the adapter only in the binary serving that edge. An app
-  run with no transport at all files `app serves nothing: no transport is
-  attached` at `warn` and stops once its init hooks ran, for
-  `StopCause::NoTransport`, where it said `app ready transports=""` then drained
-  for `TransportFailed`.
-- **An app importing `GraphqlModule`, `HealthModule`, `OpenApiModule`,
-  `McpModule`, `StaticFilesModule` or `OAuthResourceModule` without `HttpModule`**
-  now serves HTTP: each imports it, so the binary listens on
-  `<PREFIX>_HTTP__PORT`. A worker serving `/health` with no HTTP line of its own
-  opens that port.
-- **A `.env` key beside a config the app pins in code** reaches nothing — the
-  pin takes its whole namespace off the cascade — and the boot names it once,
-  at `warn`, with the import that pinned it. An app still pinning its port:
-
-  ```text frame="terminal"
-   WARN nest_rs::config: config variable from the .env cascade shadowed by a config pinned in code; export it into the real environment, or set it in the pin variable="NESTRS_HTTP__CORS_ORIGINS" namespace="http" pinned_by="`HttpModule::for_root(..)` at `imports[4]` of `ApiModule`"
-  ```
-
-  Pin nothing — drop the root's `HttpModule::for_root(..)`, a listed controller brings
-  `HttpModule` bare — and write the port in the app's own `apps/<app>/.env`, or
-  move the key's value into the pin.
-- **A config still naming the second base** fails to compile: `..T::defaults()` has no
-  such function, `#[config(defaults = …)]` is an ``unknown #[config] argument``, a
-  `fn defaults()` in an `impl Config` is no member of the trait, and a surface written as a
-  `bool` is a type mismatch against `Surface`. Production's behaviour does not move, but a
-  pin over `..Default::default()` under `development` or `test` now keeps what the profile
-  opens, so a suite asserting a surface closed there fails until it writes
-  `Surface::Closed`.
-- **A program reading a log format back** compiles and takes the other branch:
-  `LogSettings::from_env()?.format` and `OpenTelemetryConfig::from_env()?.log_format` are
-  `LogFormat::ByProfile` when `<PREFIX>_LOG_FORMAT` is unset, so `format == LogFormat::Json`,
-  or a `match` with its `_` arm, takes the text branch in production, with no error. The
-  question to ask is `format.writes_json()`.
 - **A configuration refusal** opens on the variable it refuses —
   ``invalid value for <PREFIX>_HTTP__PORT: …`` — and a validation failure lists
   each field beside its variable, ``client_id (<PREFIX>_ISSUER__CLIENT_ID):
@@ -2587,24 +3552,6 @@ empty — [Upgrading queues from 6.x](/queue/upgrading/).
   — fails the boot naming the variable and why the bound is there, whether the
   value came from the environment or was pinned in code (then naming the field
   too). A timeout past the shutdown window boots, and says so once at `warn`.
-- **Two declarations of one thing** fail the boot naming both: two `#[config]`
-  structs on one namespace (`ConfigError::SharedNamespace`), two imports
-  binding one port or pinning one config, two modules attaching one transport
-  type, two MCP imports declaring a server or opening the posture:
-
-  ```text frame="terminal"
-  contested declaration: `X` is declared twice — by `A::for_root(..)` at `imports[0]` of `AppModule`, and by …
-  ```
-- **A composition with a hole** fails the boot naming it:
-  `UnbuiltProviderError` for a provider listed and never built,
-  `DuplicateProviderError` for a type registered twice, `AccessGraphError` or
-  `ScopeViolationError` for a dependency outside the imports or of a narrower
-  scope, `LateOptionalDependencyError`, `ProviderCycleError` for a
-  request-scoped or transient cycle, `UnclaimedOverrideError` and
-  `OverriddenDependencyError` for an override nothing reads, `ScopedLayerError`
-  for a transient layer on a job, a tick or a listener, `UngatedDiscoveryError`
-  for a container built by hand that a transport discovers from, and a
-  `Scoped<T>` or a `bind = S` service whose module the app does not import.
 - **A wiring gap a declaration knows** fails the boot naming the line to add,
   where 6.x booted and failed each request that reached it. A `#[crud]`
   controller or resolver, a route or a field under `#[authorize(A, bind = S)]`,
@@ -2962,11 +3909,6 @@ empty — [Upgrading queues from 6.x](/queue/upgrading/).
   WebSocket deadline's `message_timeout_secs` is `timeout_ms`, `cause="framework"`
   or `cause="another_app"` is `cause="dependency"`, and an authentication line's
   `detail` is `error`, the whole chain.
-- **A secret field given a `String`** fails to compile, `expected Secret<String>,
-  found String`, and one read as a string `no method named … found for struct
-  Secret`: add `.into()`, or read it with `.expose_secret()`. An `#[expose]` left
-  on a secret column fails with ``#[expose]: `password_hash` holds a `Secret`,
-  which never crosses the wire``.
 - **A serde derive left on an `#[expose]`d entity** fails to compile at the
   derive: ``#[expose]: `Model` derives `Serialize`, which writes every column,
   hidden ones included, onto a wire — a reply answers `User`

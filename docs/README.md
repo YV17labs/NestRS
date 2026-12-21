@@ -59,11 +59,9 @@ wrong first.
 
 ## Sections
 
-**The menu is two deep and never three**: a group is a section, its items are
-that section's pages, and twelve groups at most. Which folders and pages a
-group lists, in the menu's order, is `astro.config.mjs`'s `sidebar`; what each
-group gathers, and where the next page goes, is `STYLE.md` §H. Neither is
-restated here.
+**The menu is two deep and never three**: its rules, what each group gathers
+and where the next page goes are [`STYLE.md`](STYLE.md) §H, and which folders a
+group lists is `astro.config.mjs`'s `sidebar`.
 
 A folder is `autogenerate`d from each page's frontmatter `sidebar.order`, so
 adding a page to one touches no config; a page anywhere else is named by slug

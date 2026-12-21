@@ -281,7 +281,9 @@ wrong, each filed by a reader following a page verbatim — check them on sight:
   row of its table comes from, never some of them. A table's cell says it as prose does, whatever
   verb it used (`reads its own variables over its own base`). Where that table holds a row with
   no default, the paragraph at the snippet says it, whatever the page says elsewhere: the boot
-  fails on a row a `.env` file alone names.
+  fails on a row a `.env` file alone names. A row has no default when a composition the page shows
+  fails the boot without it, whatever its `Default` cell reads: one required only beside another
+  import (`required beside one`), or for want of another source, counts.
 
 Internal links and their anchors are the build's: `starlight-links-validator` fails it on one that
 does not resolve. A route that moved gets an entry in `src/redirects/<section>.json`, the table

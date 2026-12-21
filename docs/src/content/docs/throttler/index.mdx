@@ -184,7 +184,11 @@ pub struct ApiModule;
 ```
 
 The pin supersedes the adapters' bare imports, and the process's variables
-overlay it field by field, never a `.env` file's.
+overlay it field by field, never a `.env` file's. Every row of
+[the table](#configuration) is then a field of the pin, a variable the process
+exports, or its default ([the dual-path rule](/configuration/#the-dual-path-rule)).
+A `PSEUDONYM_KEY` a `.env` file alone names is not read: beside a store outside
+the process the boot fails as with no key set, naming the store and the variable.
 
 ## What a bucket counts
 

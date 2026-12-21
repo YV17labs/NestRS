@@ -62,6 +62,9 @@ nest-rs-ws = { path = "../nest-rs-ws" }
 # generated `#[Object]` names `async_graphql::` paths at the call site.
 async-graphql.workspace = true
 serde_json.workspace = true
+# `figment::Jail` writes the `.env` file a pinned policy must not read, in a
+# working directory of its own.
+figment = { workspace = true, features = ["test"] }
 
 [lints]
 workspace = true

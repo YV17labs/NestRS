@@ -152,6 +152,10 @@ The suite then boots `main`'s module
 database ([pointing the suites at their own database](/redis/#testing)). Without
 the line, its boot fails as a deployment's would.
 
+Under a root pinning the policy the line is not read, and the boot fails the
+same way: the suite's process exports the key
+([pinning the default in code](/throttler/#pinning-the-default-in-code)).
+
 ## Limits
 
 - **The server runs `maxmemory-policy noeviction`.** A window carries an expiry,

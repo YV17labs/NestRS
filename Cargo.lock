@@ -3610,6 +3610,7 @@ dependencies = [
  "async-graphql",
  "async-trait",
  "aws-lc-rs",
+ "figment",
  "nest-rs-config",
  "nest-rs-core",
  "nest-rs-graphql",

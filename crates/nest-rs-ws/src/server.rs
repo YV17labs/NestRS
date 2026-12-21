@@ -23,7 +23,7 @@ use crate::envelope::WsEnvelope;
 /// one.
 ///
 /// ```compile_fail,E0277
-/// let id = nest_rs_ws::ConnId::from(7_u64);
+/// let id = nest_rs_ws::ConnId::from(7);
 /// ```
 ///
 /// ```compile_fail,E0451
@@ -31,7 +31,15 @@ use crate::envelope::WsEnvelope;
 /// ```
 ///
 /// ```compile_fail,E0277
-/// let id = nest_rs_ws::ConnId::try_from(7_u64);
+/// let id = nest_rs_ws::ConnId::try_from(7);
+/// ```
+///
+/// ```compile_fail,E0277
+/// let id = nest_rs_ws::ConnId::try_from("7");
+/// ```
+///
+/// ```compile_fail,E0277
+/// let id = nest_rs_ws::ConnId::try_from(String::from("7"));
 /// ```
 ///
 /// ```compile_fail,E0599

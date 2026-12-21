@@ -95,8 +95,8 @@ pub struct ApiModule;
 [`SeaOrmDatabaseModule`](https://docs.rs/nest-rs-seaorm/latest/nest_rs_seaorm/struct.SeaOrmDatabaseModule.html)
 binds the [unit of work](/database/) over the one pool, and imports
 `SeaOrmModule`, which opens it. Name that one only to set its values in code,
-`SeaOrmModule::for_root(SeaOrmConfig { .. })`: the real environment still
-overlays it per field, a `.env` file no longer does ([the dual-path
+`SeaOrmModule::for_root(SeaOrmConfig { .. })`, a base the process's variables
+overlay per field, never a `.env` file's ([the dual-path
 rule](/configuration/#the-dual-path-rule)). An app that only injects the
 pool, a strategy reading a table of its own, imports `SeaOrmModule` alone.
 

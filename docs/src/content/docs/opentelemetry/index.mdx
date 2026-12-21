@@ -47,6 +47,15 @@ cargo add nest-rs --features opentelemetry
 A headless binary, a queue worker, installs the same line: what the crate adds
 hangs off the span constructor every edge opens its unit through.
 
+The umbrella's `opentelemetry` turns on `nest-rs-opentelemetry` with its one
+feature, `otlp`, its default: the OTLP exporters, the bridge of the console's
+lines into OTel logs, and `Metrics` with `OpenTelemetryModule`. A binary
+depending on the crate alone with `default-features = false` links no OTel SDK
+and keeps a console-only subscriber, with neither `Metrics` nor its module; its
+boot line names the service as the exporters' resource would, and of the three
+selectors it honours `none` alone, refusing `otlp` and an endpoint set for a
+signal it leaves on ([what fails](#what-fails-if-you-get-it-wrong)).
+
 ## Wire it in
 
 The one line goes before `App::builder()`:

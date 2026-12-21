@@ -298,6 +298,7 @@ export default defineConfig({
             { label: 'Introduction', slug: 'index' },
             { label: "What's new in 7.0", slug: 'whats-new' },
             { label: 'Why NestRS', slug: 'why' },
+            { label: 'Batteries included', slug: 'batteries-included' },
             { label: 'Why not axum?', slug: 'why-not-axum' },
             { label: 'Benchmarks', slug: 'benchmarks' },
             { label: 'Coming from NestJS', slug: 'coming-from-nestjs' },
@@ -384,7 +385,6 @@ export default defineConfig({
           label: 'Reference',
           items: [
             { autogenerate: { directory: 'cli' } },
-            { autogenerate: { directory: 'packages' } },
             { label: 'Decorator reference', slug: 'decorators' },
             { label: 'Glossary', slug: 'glossary' },
             { autogenerate: { directory: 'extending' } },

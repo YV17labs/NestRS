@@ -301,8 +301,8 @@ fn warn_if_shed(event: &str, kind: &'static str, sent: usize, shed: usize) {
 pub struct WsClient {
     id: ConnId,
     registry: Arc<dyn Registry>,
-    /// Built by [`for_test`](Self::for_test): its outbox is closed and no socket sits in its
-    /// registry, so what it is sent reaches no one.
+    /// Built by [`for_test`](Self::for_test): no connection sits in its registry, so what it
+    /// is sent reaches no one.
     throwaway: bool,
 }
 
@@ -316,18 +316,14 @@ impl WsClient {
         }
     }
 
-    /// Throwaway client backed by a fresh [`WsServer`] and a closed outbox, for
-    /// unit-testing `Gateway::dispatch` or a hook. Sends drop (return `0` / `false`): off
-    /// every socket it stands for the running connection, so [`emit`](Self::emit) writes
-    /// for the caller, as that connection's own unit would, and reaches no one.
+    /// Throwaway client for unit-testing `Gateway::dispatch` or a hook, over a fresh
+    /// [`WsServer`] no connection sits in: what it sends reaches no one (`0` / `false`). Off
+    /// every socket it stands for the running connection, so [`emit`](Self::emit) writes for
+    /// the caller, as that connection's own unit would.
     pub fn for_test() -> Self {
-        let server: Arc<WsServer> = Arc::new(WsServer::default());
-        let (tx, _rx) = tokio::sync::mpsc::channel(1);
-        let id = server.connect(tx);
-        let registry: Arc<dyn Registry> = server;
         Self {
-            id,
-            registry,
+            id: 0,
+            registry: Arc::new(WsServer::<Global>::default()),
             throwaway: true,
         }
     }
@@ -861,15 +857,16 @@ mod tests {
     }
 
     #[test]
-    #[expect(
-        clippy::let_underscore_must_use,
-        reason = "the test proves an emit into a dropped outbox does not panic; its result is not the point"
-    )]
-    fn ws_client_for_test_yields_a_dropable_outbox() {
+    fn what_a_tests_client_sends_reaches_no_one_and_files_no_line() {
+        let logs = nest_rs_testing::LogCapture::install();
         let client = WsClient::for_test();
-        let _ = client.emit("hello", &"world");
-        let _ = client.id();
-        let _ = client.registry();
+        client.join("lobby");
+
+        let sent = "for no one";
+        assert!(!client.emit("hello", &sent).expect("serializes"));
+        assert_eq!(client.to("lobby", "hello", &sent).expect("serializes"), 0);
+        assert_eq!(client.broadcast("hello", &sent).expect("serializes"), 0);
+        assert!(logs.events().is_empty(), "{:#?}", logs.events());
     }
 
     #[test]

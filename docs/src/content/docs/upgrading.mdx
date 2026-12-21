@@ -3149,277 +3149,1104 @@ the issuer for plain tokens.
 
 ## 10. Move every layer onto the unit context
 
-One pipeline runs every unit
-on every edge, and every layer reads it through `UnitContext` — see
-[Execution context](/fundamentals/execution-context/) and
-[the request lifecycle](/fundamentals/request-lifecycle/). Each row is a
-compile error unless it says otherwise; work through them in this order,
-guards first, since an interceptor or a filter often reads what a guard
-attached.
+One pipeline runs every unit on every edge, and each layer reads it through `UnitContext`: see
+[Execution context](/fundamentals/execution-context/). Move the guards first, since an
+interceptor or a filter reads what a guard attached.
 
-**Guards**
+### Moving a guard onto the context
 
-| 6.x | 7.0 |
-|---|---|
-| a guard's `async fn check_http(&self, req: &mut Request)` | `async fn check_http(&self, cx: &mut UnitContext<'_>)`: the request through `HttpView::of(cx)?.request()` — `request_mut()` to read the body and set it back — and the route's `#[meta]` and posture through `cx.reflector()` |
-| a guard's `check_graphql`, `check_ws_message` or `check_mcp` | one `async fn check(&self, cx: &mut UnitContext<'_>)`: the field, message or operation through `cx.switch_to::<GraphqlView>()`, `WsView` or `McpView`, its name through `cx.handler().address()` |
-| one decision written twice, in `check_http` and in an in-band entry | the decision once, in `check`: `check_http` runs it unless the guard overrides it, which it does only where the request differs from the unit (it reads the request, or a value missing at the request means something else) |
-| an `impl Guard` writing only `check_http`, or nothing | its decision in `check`, which `check_http` runs: `check` has no default. A guard whose decision is the request's alone — an authentication guard in the global pool — keeps `check_http` and admits the units the request carries: `async fn check(&self, _cx: &mut UnitContext<'_>) -> Result<(), Denial> { Ok(()) }`; one admitting an in-band request reads `Posture::Gated` there, to refuse what its principal is absent from |
-| a guard whose decision is a field's, a message's or an operation's alone, registered with `use_guards_global` | the same `check`, and `async fn check_http(&self, _cx: &mut UnitContext<'_>) -> Result<(), Denial> { Ok(()) }` beside it: a pooled guard's `check` now runs on every request too |
-| `impl Layer for X {}`, empty | `#[derive(Layer)]` on the struct — `#[layer(priority = …)]` for an override of `Layer::priority`; a layer overriding `serves` keeps its `impl` |
-| `#[derive(Default)]` beside `#[injectable]` on a struct with no field | nothing: a fieldless struct, unit or braced, is built as written |
-| a `tracing::warn!` or `error!` a guard files before returning its `Err` | the denial names why — `Denial::forbidden("…").with_reason("banned_author")` — and the guard its target, `fn target(&self) -> &'static str { crate::TARGET }`: the edge files each denial once, `guard denied …` on that target, with the reason and, when the denial keeps a cause (`.with_source(err)`), the whole chain from its own text down |
-| `cx.ambient::<Claims>()` with an `else` returning `Denial::internal("… must run first")`, a value an earlier guard must have attached | `cx.require::<Claims>()?`: its absence is a `500` the edge files once at `error`, naming the guard and the type |
-| a guard reading the principal in two bodies, `check_http` for the route's wiring gap and `check` for `/graphql`'s visitor | one `check` calling `cx.require::<Claims>()?`, and `fn expected_principal(&self) -> Option<PrincipalClaim> { Some(PrincipalClaim::of::<Claims>()) }`: absent, it is the caller's `401` on every edge, and nothing attaching it fails the boot |
-| an authentication guard of your own, beside a guard declaring `expected_principal` | `fn produced_principal(&self) -> Option<PrincipalClaim> { Some(PrincipalClaim::of::<Claims>()) }` on it: the boot reads who attaches the principal |
-| a guard that reads a principal where one is and decides a visitor itself, declaring it through `expected_principal` | `PrincipalClaim::of::<T>().or_visitor()`: nothing attaching it stays a `warn` |
-| a `Denial::Unauthorized(…)`, `Forbidden(…)`, `RateLimited { … }` or other variant built or matched | its constructor — `Denial::forbidden(…)`, `Denial::rate_limited(…)` — and, to tell denials apart, `denial.http_status()` and `denial.bearer_error()`: `Denial`'s fields are private |
-| `impl HttpGuard for X {}`, `GraphqlGuard`, `WsGuard`, `McpGuard` | `impl GuardFor<HttpView> for X {}`, `GuardFor<GraphqlView>`, `GuardFor<WsView>`, `GuardFor<McpView>` |
-| `req.extensions_mut().insert(value)` in a guard, read back with `Ctx<T>` | `cx.attach(value)`, with `impl AmbientValue for T {}` beside the type; a guard after it reads `cx.ambient::<T>()` |
-| `use nest_rs::http::Ctx;`, a `Ctx<T>` parameter | `use nest_rs::core::Ambient;`, an `Ambient<T>` parameter — named for the ambient context it reads, the same parameter on a route, a resolver, a message handler and a tool; `nest_rs::prelude::*` carries it |
-| a `Strategy::Principal` or an `AbilityFactory::Actor` that is not your own type (`()`, `&'static str`) | a type of your own implementing `AmbientValue` and `Clone` — the guard attaches it; a `Claims` gains `impl AmbientValue for Claims {}`, or derives it with its `PrincipalIdentity` (step 9) |
-| `if Reflector::new(req).is_public() { return Ok(()) }` in an authentication guard | `if matches!(cx.reflector().posture(), Posture::Public \| Posture::InBand) { return Ok(()) }` — `/graphql` is `InBand`, each operation declaring its own posture |
-| `nest_rs::guards::prelude::HttpRequest` | `HttpView`, and `nest_rs::http::Request` for the type it holds |
-| a `Denial::Unavailable { retry_after_secs, reason }` built in full | `Denial::unavailable(retry_after_secs, reason)` — and `.with_source(err)` to keep what failed |
-| the `graphql`, `mcp` or `ws` feature of `nest-rs-throttler` or `nest-rs-guards` | nothing: a guard's edges are its `GuardFor` declarations, and `ThrottlerGuard` declares every view |
-| `nest_rs::guards::{GuardEndpoint, GuardExt}`, a guard wrapped around an endpoint by hand | `#[use_guards]` on the controller or gateway, or the app's global pool: each edge runs its own guard stage |
-| `#[use_guards(X)] #[force_guards(X)]` on a method | `#[force_guards(X)]` |
-| a guard, interceptor, filter or pipe overriding `Layer::priority` to run before a broader scope's layers | declare it at that broader scope, or list it first there: a priority orders within one scope |
-| `#[use_guards(…)]` beside a handler listing an authorization guard before the authentication guard it reads | list the authentication guard first, or declare the pair on the controller |
-| `nest_rs::authz::graphql::authorize::<A, E>(ctx)?`, `ws::authorize::<A, E>(event)`, `mcp::authorize::<A, E>()?` in a hand-written body | `#[authorize(A, E)]` on the operation, or `nest_rs::authz::class_gate::<A, E>` on its unit's context |
-| `nest_rs::authz::gate::<A, E>(&ability)` and `GateVerdict` | `nest_rs::authz::class_gate::<A, E>(cx)` |
+One `check` replaces a method per edge, and reads its edge's view:
 
-**What a site declared, and what a unit carries**
+```diff lang="rust" title="crates/features/src/posts/guard.rs"
+-async fn check_http(&self, req: &mut Request) -> Result<(), Denial> { … }
+-async fn check_graphql(&self, op: &GraphqlOperationContext<'_>) -> Result<(), Denial> { … }
+-async fn check_ws_message(&self, client: &WsClient, event: &str, data: &Value) -> Result<(), Denial> { … }
+-async fn check_mcp(&self, ctx: &McpOperationContext<'_>) -> Result<(), Denial> { … }
++async fn check(&self, cx: &mut UnitContext<'_>) -> Result<(), Denial> {
++    let request = HttpView::of(cx)?.request();
+```
 
-| 6.x | 7.0 |
-|---|---|
-| `nest_rs::http::Reflector`, `HandlerMetadata`, `Reflector::new(req)` | `cx.reflector()` |
-| `req.extensions().get::<Throttle>()` in a guard, for a route's `#[meta(Throttle(..))]` | `cx.reflector().get::<Throttle>()` — the method's value over its controller's |
-| `req.extensions().get::<Public>()` in a guard | `cx.reflector().is_public()` |
-| a `#[meta(..)]` repeated on every route of a controller | one `#[meta(..)]` under `#[controller]`, a route's own overriding it |
-| `GraphqlOperationContext`, `McpOperationContext` | `GraphqlView`, `McpView` |
-| a value an interceptor, a middleware or a test put in the request's extensions, read back with `Ctx<T>` | the value made ambient around what reads it — `nest_rs::core::with_ambient(Arc::new(value), next.run(cx))`, or `cx.attach(value)` before `next.run(cx)` — or attached by a guard; `Ambient<T>` reads no extension |
-| a value of your own in a `tokio::task_local!` carried by hand | `impl AmbientValue for T {}`, added with `with_ambient` or `cx.attach`, read with `ambient::<T>()` |
-| `RequestContinuation::current()` | `RequestContinuation::capture(Continuation::Task)`, or the continuation the work is |
-| another driver's `after_commit` re-installing the scope and the ability around held work | capture `RequestContinuation::capture(Continuation::Commit)` and read `current_executor_scope()` where the work is registered; run it inside the capture |
+`cx.switch_to::<GraphqlView>()` reads the field, and `cx.handler().address()` names it.
 
-**The guards in front of `/graphql`, `/mcp` and a socket**
+**What to search for:** `check_http`, `check_graphql`, `check_ws_message`, `check_mcp`
 
-| 6.x | 7.0 |
-|---|---|
-| `GraphqlAbilityBridge<AuthnGuard, AuthzGuard> as dyn GraphqlOperationGuard` in a module's `providers` | `EndpointGuards<GraphqlView, (AuthnGuard, AuthzGuard)>` |
-| `McpAbilityBridge<AuthnGuard, AuthzGuard> as dyn McpOperationGuard` in a module's `providers` | `EndpointGuards<McpView, (AuthnGuard, AuthzGuard)>` |
-| an `impl GraphqlOperationGuard` / `impl McpOperationGuard` of your own | a `Guard` with `check_http` and `impl GuardFor<HttpView>`, listed in `EndpointGuards<…>` |
-| `AllowAllMcpGuard as dyn McpOperationGuard` | `McpModule::for_root(McpAccess::Public)` in the app's root |
-| `GlobalPoolOperationGuard`, `GlobalPoolMcpGuard` | nothing: the transport runs the global pool at the `/graphql` and `/mcp` requests |
-| `forward_principal!(Claims);` in a module, `ctx.data::<Claims>()?` in a resolver | nothing in the module; a `claims: Ambient<Claims>` parameter on the operation, no argument of the schema |
-| `nest_rs::core::ambient::<Claims>()` read by hand in a resolver, a message handler or a tool, with an `.ok_or(…)` of its own | a `caller: Ambient<Claims>` parameter — not a compile error: the hand-written read still compiles, and the parameter answers a miss opaquely, its type filed at `error` |
-| `LoaderScope as dyn GraphqlBatchContext` in a module's `providers`, `use nest_rs::seaorm::graphql::LoaderScope;` | nothing: a DataLoader batch carries the request's ambient values itself |
-| `impl McpToolContext for X` (`capture`, `around`), provided `as dyn McpToolContext` | an interceptor making the value ambient (`cx.attach`, `with_ambient`), in `GlobalInterceptors<(…)>` or `#[interceptor(stage = unit)]`, read with `nest_rs::core::ambient::<T>()` |
-| `#[use_guards(G)]` beside an `#[mcp]` host writing rmcp's `ServerHandler` | `EndpointGuards<McpView, G>` declared by a module, or the host's tools under `#[tools]` |
-| `impl SocketContext for MyBridge` listed `as dyn SocketContext`, carrying a value from the upgrade into each message | a guard on the gateway (or the app's pool) attaching the value with `cx.attach(value)` in `check_http`: the connection carries it into every message and hook |
-| `nest_rs::ws::{SocketContext, Captured, BoxFuture}` | nothing: the seam is gone |
-| `app.graphql_socket().data(ability)` to subscribe as a caller | `app.graphql_socket().ability(ability)`, an `Arc<Ability>` (`testing` with `authz`); `attach(..)` takes any other value a guard attaches, `data(..)` a context value alone |
+### Deciding in `check`
 
-**Pipes**
+`check` has no default, and an app-wide guard's runs for each request, field and message:
 
-| 6.x | 7.0 |
-|---|---|
-| `fn transform_body(&self, v: &mut Value) -> Result<(), PipeError>` on a global pipe | `fn transform(&self, cx: &UnitContext<'_>, argument: ArgumentKind, v: &mut Value) -> Result<(), PipeError>`, acting when `argument == ArgumentKind::Body` |
-| `fn transform_graphql_variables(&self, v: &mut Value)` | the same `transform`, on `ArgumentKind::Variables` |
-| `fn transform_ws_data(&self, event: &str, v: &mut Value)` | the same `transform`, on `ArgumentKind::Data`; the event is `cx.handler().address()`, or `cx.switch_to::<WsView>()`'s `event()` |
-| `App::builder().use_guards_global([guard::<AuthnGuard>(), guard::<AuthzGuard>()])` in `main`, and `use nest_rs::guards::{AppBuilderGuardsExt, guard};` | `GlobalGuards<(AuthnGuard, AuthzGuard)>` in the providers of the module `main` boots, `use nest_rs::guards::GlobalGuards;`, and `main` keeps `App::builder().module::<AppModule>()`: a suite booting that module runs the pool, so delete the copy it made (`.use_guards_global(…)` on `TestApp::builder()`) |
-| `App::builder().use_pipes_global([pipe::<P>()])`, through `nest_rs::guards::AppBuilderPipesExt` or `nest_rs::pipes::AppBuilderPipesExt` | `GlobalPipes<(P,)>` in the providers of the module `main` boots |
-| `nest_rs::guards::{PipeSpec, PipeSpecs}`, `nest_rs::guards::{GuardSpec, GuardSpecs, guard}`, `nest_rs::pipes::{PipeSpec, PipeSpecs, pipe}`, `nest_rs::core::{InterceptorSpec, ExceptionFilterSpec, interceptor(), exception_filter()}`, `nest_rs::core::layer_chain::GlobalSpecs` | nothing: the pools are the declarations above, a decorator builds its own layer list, and the registries are no API |
-| `GlobalGuards<…>` or another pool listed in a feature's module | the module the app boots lists it: one an imported module lists fails the boot |
+```diff lang="rust" title="crates/features/src/authn/guard.rs"
+-async fn check_http(&self, req: &mut Request) -> Result<(), Denial> { … } // the request's alone
++async fn check_http(&self, cx: &mut UnitContext<'_>) -> Result<(), Denial> { … }
++async fn check(&self, _cx: &mut UnitContext<'_>) -> Result<(), Denial> { Ok(()) }
+```
 
-**Interceptors and exception filters**
+A guard deciding for a message alone writes the `Ok(())` in `check_http`. Read in the wrong
+one, a view answers `500`.
 
-| 6.x | 7.0 |
-|---|---|
-| `impl Interceptor` from `nest_rs::interceptors`, `async fn intercept(&self, req: Request, next: Next<'_>) -> Result<Response>` | `nest_rs::core::Interceptor`, `async fn intercept(&self, cx: &mut UnitContext<'_>, next: Next<'_>) -> Outcome`: run the rest with `next.run(cx).await`, the request through `HttpView::of(cx)?.request()`, the reply through `response_mut()` once it returned — see [Interceptors](/fundamentals/interceptors/) |
-| `impl ExceptionFilter` from `nest_rs::exception_filters`, `async fn catch(&self, err: E) -> Response` | `nest_rs::core::ExceptionFilter`, `async fn catch(&self, err: &E, cx: &mut UnitContext<'_>) -> Caught`: `match HttpView::of(cx) { Ok(view) => Caught::Answered(view.respond(response)), Err(_) => Caught::Declined }`, `Caught::Problem(problem)` or `Caught::Declined` — see [Error handling](/fundamentals/exception-filters/) |
-| `impl Filter` from `nest_rs::filters`, `#[use_filters(F)]`, `use_filters_global([filter::<F>()])` | an exception filter whose `type Exception = dyn Error + Send + Sync`, bound with `#[use_exception_filters(F)]` or `GlobalExceptionFilters<(F,)>` in the providers of the module `main` boots; `#[use_filters]` is refused naming it |
-| `LayerKind::Filter` | `LayerKind::ExceptionFilter` |
-| `use nest_rs::interceptors::AppBuilderInterceptorsExt;`, `AppBuilderExceptionFiltersExt`, `AppBuilderFiltersExt`, and `App::builder().use_interceptors_global([interceptor::<I>()])`, `.use_exception_filters_global([exception_filter::<F>()])` | `GlobalInterceptors<(I,)>` and `GlobalExceptionFilters<(F,)>` from `nest_rs::core`, in the providers of the module `main` boots |
-| `#[nest_rs::http::interceptor(priority = n)]`, a module bringing it to every handler | `#[injectable]` on the struct and `GlobalInterceptors<(I,)>` in the providers of the module `main` boots, at the handler stage: a bare `#[interceptor]` is refused naming it. Around the guards, `#[nest_rs::core::interceptor(stage = unit)]`, which its module's import brings; the order within a stage is `Layer::priority` on the struct's `Layer` impl |
-| a layer listed twice at the root, `providers = [P, GlobalPipes<(P,)>]` | `providers = [GlobalPipes<(P,)>]`, each pool alike: a pool registers what it lists unless the app already does. The longer form still boots, and a layer a module lists stays that module's |
-| a type in a pool that no decorator makes a provider, registered by hand or by a factory | `#[injectable]` on it, or a `Discoverable` impl: a pool's entries are providers, and the compiler says so where the pool names it |
-| `#[use_interceptors]` / `#[use_exception_filters]` on a `#[controller]` only | also on a `#[resolver]` and beside its fields, a `#[gateway]` and beside a `#[subscribe_message]`, an `#[mcp]` host and beside its `#[tool]`, `#[prompt]`, `#[resource]` and `#[resources]` methods, a `#[processor]`, `#[scheduled]` or `#[listeners]` block |
-| an interceptor or exception filter written around a gateway's handler bodies by hand | `#[use_interceptors(...)]` / `#[use_exception_filters(...)]` on the `#[gateway]` or beside a `#[subscribe_message]` |
-| a global interceptor or filter written for HTTP requests alone | the same with `fn serves(&self, unit: Unit) -> bool { unit == nest_rs::http::unit::REQUEST }` on its `Layer` impl — not a compile error: without it, it now runs around every unit on every edge |
+**What to search for:** `check_http`
 
-**The unit of work and the framework's internals**
+### Deriving `Layer`
 
-| 6.x | 7.0 |
-|---|---|
-| `nest_rs::seaorm::DbContext`, listed or built by hand | nothing: importing `SeaOrmDatabaseModule` makes every edge run each unit as a unit of work |
-| `nest_rs::http::MappedError` on a filter's response | nothing: a failed unit never commits, whatever a filter answered |
-| `nest_rs::http::{CarriedUnits, carried_units}` | nothing: the transport runs a `/graphql` or `/mcp` request on the pool itself |
-| `const GATE: Option<fn(&poem::Request) -> Option<poem::Response>>` on a `RouteResponseShaper` | `const GATE: Option<for<'b> fn(&mut UnitContext<'b>) -> Result<(), Failure>>`, refusing with a `Denial` (`Err(denial.into())`) |
-| `HttpBootCheck::new(\|container\| …)` listed as a provider's metadata | a step on `ContainerBuilder::provide_wiring`: it runs in every app importing the module |
-| `nest_rs::guards::layer_chain::{LayerSpec, LayerSite}` | `nest_rs::core::{LayerSpec, LayerSite}` |
-| `nest_rs::guards::{dispatch, RouteShaper, GraphqlSite, run_layered_graphql_chain, run_layered_mcp_chain, GuardAsWsMessageCheck}`, `nest_rs::http::{GlobalGuardsActive, Public}`, `nest_rs::ws::{WsMessageCheck, EventLayerTable, gateway_endpoint}`, `nest_rs::graphql::GraphqlFederationGuard`, `nest_rs::authz::run_ability_chain` | nothing: the decorators' expansions call each edge's own stage, which is no API |
-| `nest_rs::guards::denial_to_graphql_error`, `denial_to_ws_error`, `denial_to_mcp_error` | `nest_rs::graphql::denial_to_graphql_error`, `nest_rs::ws::denial_to_ws_error`, `nest_rs::mcp::denial_to_mcp_error` |
-| `nest_rs::guards::denial_to_http_response`, `denial_to_http_error` | a guard returns its `Denial`; an extractor answers a `ProblemDetails` or an error of its own implementing `ResponseError` |
-| `nest_rs::guards::NoBearerChallenge` | `nest_rs::http::challenge::NoBearerChallenge` |
-| two `#[meta(Tag::new(..))]` on one method or one host | one: the boot refuses the second |
+An empty impl is a derive:
 
-An anonymous caller of an `#[authorize]` route that is not `#[public]` is
-refused `401`, where the visitor's rules used to decide it: declare the route
-`#[public(A, E)]` to serve visitors.
+```diff lang="rust" title="crates/features/src/posts/guard.rs"
+-#[derive(Default)]
+-pub struct AuthorGuard;
+-impl Layer for AuthorGuard {}
++#[derive(Layer)]
++pub struct AuthorGuard;
+```
+
+`#[layer(priority = 10)]` overrides the order. A struct with no field needs no `Default`.
+
+**What to search for:** `impl Layer for`
+
+### Naming why a guard denies
+
+A denial is built by a constructor and names its reason, and the edge logs it once:
+
+```diff lang="rust" title="crates/features/src/posts/guard.rs"
+-tracing::warn!(target: TARGET, "banned author");
+-return Err(Denial::Forbidden("this account is closed".into()));
++return Err(Denial::forbidden("this account is closed").with_reason("banned_author"));
+```
+
+Read one with `http_status()`. The guard says its `target()`. A `denial_statuses` outside
+400 to 599 is refused.
+
+**What to search for:** `Denial::Forbidden`
+
+### Requiring what another guard attached
+
+One call reads the value, and its absence is told once:
+
+```diff lang="rust" title="crates/features/src/posts/guard.rs"
+-let Some(claims) = req.extensions().get::<Claims>() else {
+-    return Err(Denial::internal("the authentication guard must run first"));
+-};
++let claims = cx.require::<Claims>()?;
+```
+
+An `Ambient<T>` parameter no guard attached answers an opaque internal error, its type logged.
+
+**What to search for:** `Denial::internal(`
+
+### Declaring the principal a guard produces
+
+The boot pairs a guard needing a principal with the one attaching it:
+
+```diff lang="rust" title="crates/features/src/authn/guard.rs"
+-impl Guard for ApiKeyGuard { … } // `expected_principal` alone, on the guard reading it
++fn produced_principal(&self) -> Option<PrincipalClaim> {
++    Some(PrincipalClaim::of::<Claims>())
++}
+```
+
+Undeclared, the boot refuses the pair, naming both. `.or_visitor()` admits a caller with none.
+
+**What to search for:** `expected_principal`
+
+### Declaring the edges a guard checks
+
+A guard names the view it reads:
+
+```diff lang="rust" title="crates/features/src/posts/guard.rs"
+-impl HttpGuard for AuthorGuard {}
+-impl GraphqlGuard for AuthorGuard {}
+-impl WsGuard for AuthorGuard {}
++impl GuardFor<HttpView> for AuthorGuard {}
++impl GuardFor<GraphqlView> for AuthorGuard {}
++impl GuardFor<WsView> for AuthorGuard {}
+```
+
+`McpGuard` is `GuardFor<McpView>`. Drop the edge features of `nest-rs-guards` and
+`nest-rs-throttler`.
+
+**What to search for:** `HttpGuard for`, `GraphqlGuard for`, `WsGuard for`
+
+### Attaching a value a handler reads
+
+What a guard attaches is ambient, read by a parameter on every edge:
+
+```diff lang="rust" title="crates/features/src/posts/http/controller.rs"
+-req.extensions_mut().insert(claims); // in the guard
+-async fn list(&self, claims: Ctx<Claims>) -> …
++cx.attach(claims);
++async fn list(&self, claims: Ambient<Claims>) -> …
+```
+
+`Claims` gains `impl AmbientValue for Claims {}`, and a principal is a type of your own.
+
+**What to search for:** `extensions_mut().insert`, `Ctx<`
+
+### Reading a route's posture
+
+An authentication guard reads what the site declared:
+
+```diff lang="rust" title="crates/features/src/authn/guard.rs"
+-if Reflector::new(req).is_public() { return Ok(()); }
++if matches!(cx.reflector().posture(), Posture::Public | Posture::InBand) { return Ok(()); }
+```
+
+`/graphql` is `InBand`: each operation declares its own.
+
+**What to search for:** `Reflector::new(req)`
+
+### Binding a guard once
+
+A guard is declared at its site, and once:
+
+```diff lang="rust" title="crates/features/src/posts/http/controller.rs"
+-#[use_guards(AuthorGuard)]
+-#[force_guards(AuthorGuard)]
+-endpoint.guard(AuthorGuard) // by hand, through `GuardExt`
++#[force_guards(AuthorGuard)]
+```
+
+Listed by both, it is refused where it is written.
+
+**What to search for:** `#[force_guards(`, `GuardExt`
+
+### Ordering layers
+
+Layers run in the order written, from the widest scope in:
+
+```diff lang="rust" title="crates/features/src/posts/graphql/resolver.rs"
+-#[use_guards(AuthzGuard, AuthnGuard)]
++#[use_guards(AuthnGuard, AuthzGuard)]
+```
+
+The boot refuses authorization ahead of authentication. A `priority` orders within one scope
+alone.
+
+**What to search for:** `#[use_guards(AuthzGuard`
+
+### Gating by hand
+
+A gate is a line on the operation, and its ability guard sits at the request:
+
+```diff lang="rust" title="crates/features/src/posts/graphql/resolver.rs"
+-nest_rs::authz::graphql::authorize::<Update, PostEntity>(ctx)?;
+-let verdict: GateVerdict = nest_rs::authz::gate::<Update, PostEntity>(&ability);
++#[authorize(Update, PostEntity)]
++nest_rs::authz::class_gate::<Update, PostEntity>(cx)
+```
+
+With no `AbilityGuard` there, the boot is refused: 6.1 answered every call `401` or `500`.
+
+**What to search for:** `authorize::<`, `gate::<`, `GateVerdict`
+
+### Reading `#[meta]`
+
+The reflector answers the site's value, a method's over its controller's:
+
+```diff lang="rust" title="crates/features/src/posts/guard.rs"
+-req.extensions().get::<Throttle>()
+-req.extensions().get::<Public>()
++cx.reflector().get::<Throttle>()
++cx.reflector().is_public()
+```
+
+Two values of one type on one site refuse the boot.
+
+**What to search for:** `extensions().get::<`
+
+### Reading an edge's view
+
+Each edge's context is a view:
+
+```diff lang="rust" title="crates/features/src/posts/guard.rs"
+-use nest_rs::graphql::GraphqlOperationContext;
+-use nest_rs::mcp::McpOperationContext;
++use nest_rs::graphql::GraphqlView;
++use nest_rs::mcp::McpView;
+```
+
+**What to search for:** `GraphqlOperationContext`, `McpOperationContext`
+
+### Making a value ambient
+
+A value around the rest of the unit is carried for you:
+
+```diff lang="rust" title="crates/features/src/audit/http/interceptor.rs"
+-req.extensions_mut().insert(tenant); // or a `task_local!` of yours
+-next.run(req).await
++with_ambient(Arc::new(tenant), next.run(cx)).await
+```
+
+`impl AmbientValue for Tenant {}`, then `ambient::<Tenant>()` reads it.
+
+**What to search for:** `extensions_mut().insert`, `task_local!`
+
+### Continuing a request
+
+Held work says what it continues as:
+
+```diff lang="rust" title="crates/acme/src/executor.rs"
+-RequestContinuation::current()
++RequestContinuation::capture(Continuation::Task)
+```
+
+`Continuation::Commit` is what an `after_commit` captures.
+
+**What to search for:** `RequestContinuation::current`
+
+### Guarding `/graphql` and `/mcp`
+
+The guards in front of an endpoint are a declaration:
+
+```diff lang="rust" title="crates/features/src/authz/graphql/module.rs"
+-GraphqlAbilityBridge<AuthnGuard, AuthzGuard> as dyn GraphqlOperationGuard,
+-McpAbilityBridge<AuthnGuard, AuthzGuard> as dyn McpOperationGuard,
+-AllowAllMcpGuard as dyn McpOperationGuard,
++EndpointGuards<GraphqlView, (AuthnGuard, AuthzGuard)>,
++EndpointGuards<McpView, (AuthnGuard, AuthzGuard)>,
++McpModule::for_root(McpAccess::Public), // in the root's `imports`
+```
+
+The app's pool runs there already.
+
+**What to search for:** `GraphqlOperationGuard`, `McpOperationGuard`, `AllowAllMcpGuard`
+
+### Taking the caller as a parameter
+
+Nothing forwards the principal, and a parameter reads it:
+
+```diff lang="rust" title="crates/features/src/posts/graphql/resolver.rs"
+-forward_principal!(Claims); // in the module
+-let claims = ctx.data::<Claims>()?;
++async fn mine(&self, claims: Ambient<Claims>) -> …
+```
+
+It is no argument of the schema.
+
+**What to search for:** `forward_principal!`, `ctx.data::<Claims>`
+
+### Dropping `LoaderScope` and `McpToolContext`
+
+A batch and a tool carry the request's ambient values themselves:
+
+```diff lang="rust" title="crates/features/src/authz/graphql/module.rs"
+-LoaderScope as dyn GraphqlBatchContext,
+-McpDataContext as dyn McpToolContext,
+```
+
+A context of your own is an interceptor making its value ambient.
+
+**What to search for:** `LoaderScope`, `GraphqlBatchContext`, `McpToolContext`
+
+### Carrying a value over a socket
+
+What a guard attaches at the upgrade, every message and hook reads:
+
+```diff lang="rust" title="crates/features/src/chat/ws/module.rs"
+-TenantContext as dyn SocketContext,
++providers = [TenantGuard], // on the gateway: `cx.attach(tenant)` in `check_http`
+```
+
+`SocketContext` and `Captured` are gone.
+
+**What to search for:** `SocketContext`
+
+### Subscribing in a test as a caller
+
+A subscription takes its caller's ability by name:
+
+```diff lang="rust" title="apps/api/tests/e2e/posts.rs"
+-app.graphql_socket().data(ability)
++app.graphql_socket().ability(ability)
+```
+
+`attach` takes any other value a guard attaches.
+
+**What to search for:** `graphql_socket().data(`
+
+### Writing one `transform`
+
+An app-wide pipe has one method, told what it reads:
+
+```diff lang="rust" title="crates/features/src/posts/pipe.rs"
+-fn transform_body(&self, value: &mut Value) -> Result<(), PipeError> { … }
+-fn transform_graphql_variables(&self, value: &mut Value) -> Result<(), PipeError> { … }
+-fn transform_ws_data(&self, event: &str, value: &mut Value) -> Result<(), PipeError> { … }
++fn transform(&self, cx: &UnitContext<'_>, argument: ArgumentKind, value: &mut Value) -> Result<(), PipeError> { … }
+```
+
+`ArgumentKind` is `Body`, `Variables` or `Data`.
+
+**What to search for:** `transform_body`, `transform_graphql_variables`, `transform_ws_data`
+
+### Declaring the app's pools
+
+The module `main` boots lists the app's layers:
+
+```diff lang="rust" title="apps/api/src/module.rs"
+-App::builder().use_guards_global([guard::<AuthnGuard>()]).use_pipes_global([pipe::<TrimPipe>()])
+-    .use_interceptors_global([interceptor::<AuditInterceptor>()])
++providers = [
++    GlobalGuards<(AuthnGuard,)>, GlobalPipes<(TrimPipe,)>, GlobalInterceptors<(AuditInterceptor,)>,
++],
+```
+
+`GlobalExceptionFilters` is the fourth. A pool listed by a feature, or holding a transient
+layer, is refused.
+
+**What to search for:** `use_guards_global`, `use_pipes_global`, `use_interceptors_global`
+
+### Wrapping a unit
+
+An interceptor wraps any unit, and is bound on any host:
+
+```diff lang="rust" title="crates/features/src/audit/http/interceptor.rs"
+-#[interceptor]
+-async fn intercept(&self, req: Request, next: Next<'_>) -> Result<Response> { next.run(req).await }
++#[injectable]
++async fn intercept(&self, cx: &mut UnitContext<'_>, next: Next<'_>) -> Outcome { next.run(cx).await }
+```
+
+`#[interceptor(stage = unit)]` runs one around the guards. See
+[Interceptors](/fundamentals/interceptors/).
+
+**What to search for:** `fn intercept(`, `#[interceptor]`
+
+### Catching a failure
+
+One trait catches a type, and every failure is one of them:
+
+```diff lang="rust" title="crates/features/src/posts/http/exception_filter.rs"
+-async fn catch(&self, exception: PostError) -> Response { … }
+-#[use_filters(AuditFilter)] // an `impl Filter`
++async fn catch(&self, error: &PostError, cx: &mut UnitContext<'_>) -> Caught { … }
++#[use_exception_filters(AuditFilter)] // `type Exception = dyn Error + Send + Sync`
+```
+
+Answer `Caught::Answered`, `Caught::Problem` or `Caught::Declined`.
+
+**What to search for:** `fn catch(`, `#[use_filters(`
+
+### Serving one unit alone
+
+An app-wide interceptor or filter now runs around every unit on every edge:
+
+```diff lang="rust" title="crates/features/src/audit/http/interceptor.rs"
+-impl Layer for AuditInterceptor {}
++impl Layer for AuditInterceptor {
++    fn serves(&self, unit: Unit) -> bool { unit == nest_rs::http::unit::REQUEST }
++}
+```
+
+No compile error: without it, one written for requests runs around each field, message and job.
+
+**What to search for:** `impl Layer for`
+
+### Dropping `DbContext` and the internals
+
+The edges open their units, and a decorator's internals are nobody's:
+
+```diff lang="rust" title="apps/api/src/module.rs"
+-providers = [DbContext],
+-response.extensions_mut().insert(MappedError);
+-HttpBootCheck::new(|container| check(container))
++imports = [SeaOrmDatabaseModule],
++builder.provide_wiring("acme::check", |container| check(container))
+```
+
+`run_ability_chain`, `WsMessageCheck` and `nest_rs::guards::dispatch` go the same way.
+
+**What to search for:** `DbContext`, `MappedError`, `HttpBootCheck`
+
+### Converting a denial
+
+Each edge owns its conversion:
+
+```diff lang="rust" title="crates/acme/src/ws.rs"
+-use nest_rs::guards::{denial_to_graphql_error, denial_to_ws_error, denial_to_mcp_error};
+-use nest_rs::guards::NoBearerChallenge;
++use nest_rs::{graphql::denial_to_graphql_error, ws::denial_to_ws_error, mcp::denial_to_mcp_error};
++use nest_rs::http::challenge::NoBearerChallenge;
+```
+
+On HTTP a guard returns its `Denial`, and an extractor a `ProblemDetails`.
+
+**What to search for:** `guards::{denial_to`, `NoBearerChallenge`
+
+### Serving a visitor
+
+A gated route refuses a caller with no credential, whatever the visitor's rules allow:
+
+```diff lang="rust" title="crates/features/src/posts/http/controller.rs"
+-#[authorize(Read, PostEntity)]
++#[public(Read, PostEntity)]
+```
+
+No compile error: a visitor answers `401`.
+
+**What to search for:** `#[authorize(Read`
 
 ## 11. Move data onto the unit of work
 
-Every edge — a request, a GraphQL
-operation, a WebSocket message, an MCP operation, a job, a tick, a
-listener, a lifecycle hook — runs its work through one port,
-`nest_rs::database::UnitOfWork`, which `SeaOrmDatabaseModule` binds. Delete
-the data contexts from your authz modules first: `WsDataContext as dyn
-SocketContext` leaves `authz/ws/module.rs` — and `nestrs g ws` now writes
-none: a gateway's adapter imports `AuthzModule` itself, as an HTTP adapter
-does — and `McpDataContext as dyn
-McpToolContext` leaves `authz/mcp/module.rs`; the edges open their units
-themselves. An
-app reaching a `#[crud]` host, a route or field under `#[authorize(A, bind
-= S)]`, or the service a GraphQL-exposed entity names (`#[expose(service =
-S, graphql)]`) imports `SeaOrmDatabaseModule`, which imports the
-`SeaOrmModule` opening its pool: 6.x booted without it and failed every call
-such a host made; 7.0 refuses the boot naming it.
+Every edge, from a request to a lifecycle hook, runs its work through one port,
+`nest_rs::database::UnitOfWork`, which `SeaOrmDatabaseModule` binds.
 
-| 6.x | 7.0 |
-|---|---|
-| `nest_rs::worker::JobContext` | `nest_rs::database::UnitOfWork` (with `OpenUnit`) |
-| `nest_rs::worker::JobTransaction` (`PerAttempt`, `Pool`), `ScheduledMethod::transaction`, `CronJobMeta::transaction` | `nest_rs::database::TransactionPolicy` (`PerUnit`, `Pool`) |
-| `nest_rs::worker::JobSettlement`, `Unhonoured` | `nest_rs::database::{Settlement, Unhonoured}` |
-| `nest_rs::worker::run_in_job_context(ctx, transaction, fut, ok, unhonoured)` | `nest_rs::database::run_unit(unit_of_work, UnitSpec::new(unit, scope, policy), fut, ok, unhonoured)` |
-| `nest_rs::worker::TARGET`, `nest_rs::worker::context`, and the crate re-exported as `nest_rs::schedule::nest_rs_worker` | gone, and nothing files on `nest_rs::worker` any more; the job bound, new in 7.0, is `nest_rs::core::JOB_TIMEOUT` |
-| `nest_rs::seaorm::WorkerDbContext`; `nest_rs::seaorm::ws::WsDataContext`, `mcp::McpDataContext`; the seaorm `ws` and `mcp` features | `nest_rs::seaorm::SeaOrmUnitOfWork`; nothing: delete them |
-| a database driver's request interceptor and `JobContext` | one `UnitOfWork`, bound through `nest_rs::database::provide_unit_of_work`, which also runs every lifecycle hook in a unit; it implements `settle_net`, and `Executor::atomic` to offer an atomic block (*Writing a driver*) |
-| a `match` on `ExecutorScope`, `TransactionPolicy` or `RepoError` outside its crate | add a `_` arm that fails closed |
-| `Result<T, DbErr>` from `Repo`, a `RepoSelect`, a page read or `CrudService` (`list`, `access`, `create`, `update`, `delete`), and `retry_on_conflict`'s answer; `Err(DbErr::RecordNotUpdated)`, `DbErr::RecordNotFound`, `DbErr::RecordNotInserted` or `DbErr::AccessDenied` matched; `ServiceError::Db(db_err)` | `nest_rs::seaorm::RepoError`: `RepoError::NotFound`, `RepoError::Forbidden { columns, .. }` (a create its scope refuses names no column), `RepoError::UniqueViolation(key)` with `key.constraint()`, `ForeignKeyViolation`, `SerializationFailure`, `QueryCanceled`, `Other { .. }`. `?` into a `ServiceError` is unchanged, and no reader of it prints the server's message or `detail`; a `DbErr` of your own (a migration, a seed, a transaction you opened) becomes one with `RepoError::from` |
-| a `DbErr` `?`-ed into an `anyhow::Result`: `Migrator::up(conn, None).await?` in your migrations crate's `migrate` helper and binary, a seed's statements | `.map_err(RepoError::from)` before the `?`, the helper answering `Result<(), RepoError>`: an `anyhow` report of a `DbErr` prints the row a data migration refused. `nestrs g migration` regenerates `migrator.rs` with the helper |
-| `Repo::<E>::conn()`, and a query run on it (`Entity::find()….all(&conn)`, `active.insert(&conn)`) | `Repo::<E>::scoped(action)` with its own methods, then `.all()`; an ability-less read `Repo::unscoped`, an insert `Creatable::create_from_active` or `Repo::insert_unscoped(active)` |
-| `.all(&conn)`, `.one(&conn)`, `.count(&conn)`, `.exists(&conn)` on `Repo::scoped`, `with_tombstones`, `unscoped`, `unscoped_by_id` | `.all()`, `.one()`, `.count()`, `.exists()`: a `RepoSelect<E>` runs on the ambient executor |
-| `use sea_orm::{QueryFilter, QueryOrder, QuerySelect}` for a `Repo` select | delete the import: `filter`, `order_by`, `order_by_asc`, `order_by_desc`, `order_by_with_nulls`, `limit`, `offset` and `apply_if` are `RepoSelect<E>`'s own |
-| `.query()`, `.as_query()`, `.into_query()`, `select_only`, `column`, `column_as`, `expr_as`, `group_by`, `having`, `distinct`, `join` or a `lock_*` method on a `Repo` select | gone: narrow with the select's own methods, and read a related row through its own service's loader, under its own filter |
-| an expression as a `Repo` select's order key (`.order_by_asc(Expr::col(…))`) | a column of the entity; an order by anything else is not offered in 7.0 |
-| raw text in a service's condition: `Expr::cust` and its `cust_with_*`, `custom_keyword`, `Expr::Custom`, `Expr::CustomWithExpr`, `Keyword::Custom`, `Func::cust`, `cast_as`, `as_enum`, `Expr::AsEnum`, `Expr::Constant`, `sea_query::Enum`, `OptionEnum::None`, `ArrayType::Enum`, `BinOper::Custom`, `PgFunc::json_exists`, `json_value`, `json_query`, `json_table`, `Order::Field`, `OnConflict::constraint`, `order_by_customs`, `partition_by_custom` | sea-query's typed builders (`Func::lower`, `PgFunc::to_tsquery`, `Condition`), their values bound; where only raw text can say it, a JSON path among it, `#[expect(clippy::disallowed_methods, reason = "…")]`, once your project has the `clippy.toml` `nestrs new` writes, and an empty one in `crates/migrations`, where raw DDL stays free |
-| `#[sea_orm(select_as = …, save_as = …, save_array_as = …)]` on an entity, under that `clippy.toml` | the derive expands to `cast_as` beside the struct, so the `#[expect]` goes on the module holding the entity: `#![expect(clippy::disallowed_methods, reason = "…")]` at the top of its file |
-| `#[derive(DeriveActiveEnum)]` with `db_type = "Enum"` and no `rs_type`, under that `clippy.toml` | `rs_type = "String"`, which expands to nothing the list names; or `#![expect(clippy::disallowed_methods, clippy::disallowed_types, reason = "…")]` on its module |
-| `Repo::insert_unscoped(active, &conn)`, `resolve_unique_slug(&conn, column, …)` | `Repo::insert_unscoped(active)`, `resolve_unique_slug::<E>(column, …)` |
-| a secret column typed as a newtype with a hand-written `Debug` (`PasswordHash`), and an `impl Debug for Model` / `ModelEx` restating every column to hide it | `pub password_hash: Option<Secret<String>>` and `#[derive(Clone, Debug, DeriveEntityModel)]`; the service reads `hash.expose_secret()` |
-| `#[expose]` on a secret column | refused at compile time: drop the `#[expose]` — a `Secret` never crosses the wire |
-| a row or a struct serialized with its secret and read back (a cache, a payload) | a `Secret` serializes as `"<redacted>"`: store the value itself, read through `expose_secret()`, where you mean to keep it |
-| `nest_rs::seaorm::Executor`, `LazyTransaction`, `FinalizeOutcome` | nothing: the edge's unit installs and settles the handle, and `Repo` reads it |
-| `Executor::Txn(txn)`, a transaction you opened and installed | an atomic block, `nest_rs::database::atomic(work)`, for a `Repo` write; a `db.begin()` of your own runs its statements on `txn`, which `Repo` never joins, and commits out of the framework's sight |
-| `CommitError`, and its `is_retryable_conflict()` | `nest_rs::seaorm::retry::is_retryable_conflict(&err)` on the `DbErr` of a `commit()` of your own, or `RepoError::SerializationFailure(_)` on what `retry_on_conflict` answers |
-| `nest_rs::seaorm::{with_request_executor, with_job_executor}(executor, fut)`; `nest_rs::seaorm::with_executor` or `nest_rs::database::with_executor` | no public function installs an executor of its own: the edge's unit runs the body, and a service test runs it through `app.unit(ability, \|\| …)` or `app.system_unit(\|\| …)` |
-| `nest_rs::seaorm::{current_executor, ExecutorScope, current_executor_scope}` | `nest_rs::database::{ExecutorScope, current_executor_scope}`; a statement of a service's own goes through `Repo` |
-| `Unhonoured { reason, retryable }`, `JobTimedOut { timeout }` | `Unhonoured::new(reason, retryable)` (or `::retryable`, `::deterministic`), `JobTimedOut::new(timeout)` |
-| a service catching a unique violation on the request's transaction and querying on | an insert that may meet the row holding its key: `Repo::<E>::insert_unscoped_or_existing(active, [key])`, which answers `Insertion::New` or `Insertion::Existing` and aborts nothing; any other statement: run it in `nest_rs::database::atomic` and match `RepoError::UniqueViolation(_)` |
-| `matches!(err.sql_err(), Some(SqlErr::UniqueConstraintViolation(_)))` to tell a taken key | `matches!(err, RepoError::UniqueViolation(key) if key.constraint() == Some("users_email_key"))` |
-| `fn soft_delete_column() -> Option<Column> { Some(Column::DeletedAt) }` on a `CrudService` | delete it: `#[expose(..., soft_delete)]` alone stamps and hides |
-| `.filter(live_condition::<E>())` after a `Repo` read, `CrudService::live_read_filter()`, `audit_soft_delete_bindings()` | delete them: every `Repo` read carries the condition but one scoped to `Delete` or `Create`, which keeps its filter; `live_condition::<E>()` stays for a query outside `Repo` |
-| a `Repo` read meant to see deleted rows (admin, retention) | `Repo::<E>::with_tombstones(action)` |
-| a restore through `Repo::update` (clearing `deleted_at`) | not offered in 7.0: `update` hides the row |
-| `impl SoftDeletable for Entity` by hand | `#[expose(..., soft_delete)]` on the entity |
-| a create handler or service method stamping the tenant or the author (`active.org_id = Set(auth.org_id)`, `create_in_org`), and the `#[crud]` op it overrode | a `Create` grant pinning the column — `.when(\|p\| p.eq(Column::OrgId, actor.org_id))` — and `#[crud]`'s generated create, or `Creatable::create`; the author is a `Create` grant of its own, for a subject that can author |
-| `active.status = Set(Draft)` before a create | `#[expose(default = Status::Draft)]` on the column, which the create input does not carry |
-| `id: Set(Uuid::now_v7())`, `created_at: Set(now)` on a row built for `Repo::insert_unscoped` | `..Default::default()`: the insert fills the key on an exposed entity, and `created_at` under `timestamps`; a table no transport exposes takes `DEFAULT uuidv7()` on its key in its migration |
-| `#[expose(..., timestamps)]` on an entity with `created_at` and no `updated_at`, refused | accepted: `updated_at` is stamped when the entity has one |
-| an `#[expose]`d wire row's id read as a `String` (`user.id`) or, from an `Option<Uuid>` column, as the `Uuid`; its timestamp read as a `String` (`user.created_at`) or, from an `Option` column or a bare `DateTimeUtc` or `DateTimeLocal`, as chrono's value | `Uuid::from(user.id)`, from a borrowed row too, the id comparing and printing as the `Uuid`; `user.created_at.as_ref()`, a `&DateTimeWithTimeZone` whatever zone the column holds. The field holds the framework's id or instant, which serializes and answers GraphQL |
-| a `Uuid` field of a `Create` or `Update` input, built as `CreateUser { org_id: org, … }` and read as a `Uuid` | `org_id: org.into()`, read back with `Uuid::from(input.org_id)`: the input carries the id as GraphQL's `ID`, a UUID of any version |
-| a unique column on a `soft_delete` table, `unique_key()` | a partial unique index, `… WHERE deleted_at IS NULL` |
-| `params.after_uuid()` | `params.cursor().map_err(\|refused\| nest_rs::http::pipe_error(&refused))?` |
-| `Page::next_cursor: Option<Uuid>`; `Repo::page`, `Repo::relation_pages`, `CrudService::page`, `RelationKey::after` taking `Option<Uuid>` | `Option<PageCursor>`: `PageCursor::from(uuid)` builds one, `cursor.to_string()` is its text |
-| a `Page { items, next_cursor, has_more }` literal | `Page::new(items, next_cursor, has_more)` |
-| `SeaOrmHealthModule` in `imports`; `nest_rs::seaorm::SeaOrmHealthIndicator` named in code | delete both: `SeaOrmModule` attaches the pool's indicator, and `HealthModule` checks every resource the app or its features opened |
-| a hand-written `#[readiness] async fn redis(&self)` sending `PING` over an injected `RedisConnection` | delete it: `RedisModule` attaches each instance's `PING` — a method named `redis` beside it fails the boot |
-| `report.details.keys().copied()` as `&'static str`; `IndicatorReport { name: "x", .. }` | `&Cow<'static, str>` keys; `name: "x".into()` |
+### Dropping the data contexts
 
-**Readiness waits on every resource the app opens.** 6.x checked the pool
-only beside `SeaOrmHealthModule`, and no Valkey or store; an app importing
-`HealthModule` now answers `/health/ready` and `/health/startup` `503` while
-its own or a feature's database, any Valkey instance or the store is down,
-so the orchestrator takes the replica out of rotation until it is back.
-Each of those probes sends `SELECT 1`, a `PING` per instance and one page
-of the bucket's listing — a request a store billing per request bills.
+The edges open their units themselves:
 
-**A GraphQL operation is a unit of work**, and each mutation root field a
-savepoint settled on the answer that field gives: a failed nullable root
-field answers `null` and rolls back alone; a Non-Null root field's `null`
-reaching `data` rolls the whole operation back and runs no later root
-field; a mutation naming one root field twice runs it once, its copies
-merged, and one naming it twice with different arguments is refused. Return
-`Result<Option<T>>` from a mutation whose work must stand beside a
-sibling's failure, and put the writes that stand or fall together in one
-field. A batch's operations no longer share one transaction. A driver whose
-executor offers no atomic block answers every GraphQL mutation `INTERNAL`.
+```diff lang="rust" title="crates/features/src/authz/ws/module.rs"
+-WsDataContext as dyn SocketContext,
+-McpDataContext as dyn McpToolContext,
+-WorkerDbContext,
+```
+
+A gateway's adapter imports `AuthzModule`, as an HTTP adapter does.
+
+**What to search for:** `WsDataContext`, `McpDataContext`, `WorkerDbContext`
+
+### Importing the database binding
+
+An app reaching a `#[crud]` host or a `bind` route imports the binding, which opens the pool:
+
+```diff lang="rust" title="apps/api/src/module.rs"
+-imports = [SeaOrmModule::for_root(None), UsersHttpModule],
++imports = [SeaOrmDatabaseModule, UsersHttpModule],
+```
+
+The boot refuses the app without it: `Import exactly one unit-of-work binding`. A relation whose
+module is not imported is refused by its field's name.
+
+**What to search for:** `SeaOrmModule`
+
+### Renaming the job context
+
+The port and its vocabulary live in `nest_rs::database`:
+
+```diff lang="rust" title="crates/acme/src/consumer.rs"
+-use nest_rs::worker::{JobContext, JobSettlement, JobTransaction, Unhonoured, run_in_job_context};
+-JobTransaction::PerAttempt
+-Unhonoured { reason, retryable }
++use nest_rs::database::{UnitOfWork, Settlement, TransactionPolicy, Unhonoured, run_unit};
++TransactionPolicy::PerUnit
++Unhonoured::new(reason, retryable)
+```
+
+`run_unit` takes a `UnitSpec`. Nothing logs on `nest_rs::worker` any more.
+
+**What to search for:** `nest_rs::worker`
+
+### Writing a driver's unit of work
+
+One type opens and settles every unit:
+
+```diff lang="rust" title="crates/acme/src/unit_of_work.rs"
+-impl JobContext for AcmeJobContext { … }
+-builder.provide_dyn::<dyn JobContext>(context)
+-LazyTransaction::new(pool, transport)
++impl UnitOfWork for AcmeUnitOfWork { … }
++provide_unit_of_work::<(AcmePool,), _, _>(builder, open)
+```
+
+See [Writing a driver](/database/writing-a-driver/). A second binding is refused, and
+downcasting the executor to SeaORM's answers `None`.
+
+**What to search for:** `dyn JobContext`, `LazyTransaction`
+
+### Matching a data error
+
+`Repo` and a service answer a `RepoError`, which prints no server message:
+
+```diff lang="rust" title="crates/features/src/users/service.rs"
+-async fn find(&self) -> Result<User, DbErr>
+-Err(DbErr::RecordNotFound(_)) => …
+-Some(SqlErr::UniqueConstraintViolation(_)) => …
++async fn find(&self) -> Result<User, RepoError>
++Err(RepoError::NotFound) => …
++Err(RepoError::UniqueViolation(key)) if key.constraint() == Some("users_email_key") => …
+```
+
+A `DbErr` of your own converts through `RepoError::from`, a migration's too. Keep a `_` arm.
+
+**What to search for:** `DbErr`, `SqlErr`
+
+### Querying through `Repo`
+
+A select runs on the unit's executor, and no connection is handed out:
+
+```diff lang="rust" title="crates/features/src/posts/service.rs"
+-let conn = Repo::<PostEntity>::conn()?;
+-Repo::<PostEntity>::scoped(Action::Read).all(&conn).await?
+-Repo::<PostEntity>::insert_unscoped(active, &conn).await?
++Repo::<PostEntity>::scoped(Action::Read).all().await?
++Repo::<PostEntity>::insert_unscoped(active).await?
+```
+
+`resolve_unique_slug::<E>(column, …)` drops its connection too.
+
+**What to search for:** `::conn()`, `&conn`
+
+### Dropping sea-orm's query traits
+
+`filter`, the orders, `limit` and `offset` are the select's own:
+
+```diff lang="rust" title="crates/features/src/posts/service.rs"
+-use sea_orm::{QueryFilter, QueryOrder, QuerySelect};
+-Repo::<PostEntity>::scoped(Action::Read).join(JoinType::LeftJoin, author)
++Repo::<PostEntity>::scoped(Action::Read).order_by_desc(post::Column::CreatedAt)
+```
+
+Read a related row through its own service, under its own filter. An order takes a column alone.
+
+**What to search for:** `QueryFilter`, `QueryOrder`, `QuerySelect`
+
+### Writing raw SQL where a type cannot
+
+A raw fragment is refused by the scaffold's `clippy.toml`, and a typed call binds its values:
+
+```diff lang="rust" title="crates/features/src/posts/service.rs"
+-Expr::cust("lower(title) = 'a'")
+-Expr::cust_with_values("title @@ to_tsquery($1)", [q])
+-title.binary(BinOper::Custom("@@"), query)
+-Func::cust("lower").arg(title)
+-title.cast_as("text")
+-#[derive(DeriveActiveEnum)] #[sea_orm(db_type = "Enum", enum_name = "status")]
++Func::lower(title).eq("a")
++title.matches(PgFunc::to_tsquery(q, None))
++title.binary(PgBinOper::Matches, query)
++Func::lower(title)
++#[expect(clippy::disallowed_methods, reason = "no typed cast to text")] title.cast_as("text")
++#[derive(DeriveActiveEnum)] #[sea_orm(rs_type = "String", db_type = "Enum", enum_name = "status")]
+```
+
+Where a derive writes the call, the `#[expect]` goes on its module. An unbalanced fragment answers
+`500`, its `reason` logged.
+
+**What to search for:** `Expr::cust`, `Func::cust`, `cast_as`, `BinOper::Custom`
+
+### Holding a secret column
+
+The type hides the column, so no `Debug` is written by hand:
+
+```diff lang="rust" title="crates/features/src/users/entities/user.rs"
+-pub password_hash: Option<PasswordHash>, // a newtype
+-impl fmt::Debug for Model { … }
++pub password_hash: Option<Secret<String>>, // under `#[derive(Debug)]`
+```
+
+An `#[expose]` on it is refused. Serialized, it is `<redacted>`, so a cache of yours stores
+`expose_secret()`.
+
+**What to search for:** `Debug for Model`
+
+### Opening an atomic block
+
+Writes that stand or fall together share a block:
+
+```diff lang="rust" title="crates/features/src/orgs/service.rs"
+-let txn = db.begin().await?;
+-with_executor(Arc::new(Executor::Txn(txn)), work).await // then a `CommitError`
++nest_rs::database::atomic(work).await
+```
+
+`CommitError` is gone: `retry_on_conflict` answers `RepoError::SerializationFailure`.
+
+**What to search for:** `Executor::Txn`, `CommitError`, `.begin()`
+
+### Running a body in a unit
+
+No public function installs an executor:
+
+```diff lang="rust" title="crates/features/tests/e2e/posts.rs"
+-use nest_rs::seaorm::{with_job_executor, with_request_executor};
+-with_job_executor(executor, service.purge()).await
++use nest_rs::database::current_executor_scope;
++app.system_unit(|| service.purge()).await
+```
+
+A job's unit opened inside a request runs as the request, its reads matching no row: file a job
+instead.
+
+**What to search for:** `with_job_executor`, `with_request_executor`
+
+### Meeting a taken key
+
+A failed insert aborts its transaction, so ask for the row that holds the key:
+
+```diff lang="rust" title="crates/features/src/orgs/service.rs"
+-match Repo::<OrgEntity>::insert_unscoped(active, &conn).await { Err(_) => self.find(slug).await?, … }
++match Repo::<OrgEntity>::insert_unscoped_or_existing(active, [org::Column::Slug]).await? {
++    Insertion::New(org) | Insertion::Existing(org) => org,
+```
+
+Any other statement runs in `atomic`, matched on `UniqueViolation`.
+
+**What to search for:** `insert_unscoped(`
+
+### Soft-deleting through `#[expose]`
+
+The entity says it, and every read hides the row:
+
+```diff lang="rust" title="crates/features/src/posts/service.rs"
+-fn soft_delete_column() -> Option<Column> { Some(Column::DeletedAt) }
+-impl SoftDeletable for Entity { … }
+-.filter(live_condition::<Entity>())
++#[expose(name = "Post", soft_delete)] // on the entity
+```
+
+`live_condition` stays for a query outside `Repo`.
+
+**What to search for:** `soft_delete_column`, `SoftDeletable for`, `live_condition`
+
+### Reading deleted rows
+
+A read that means to see a deleted row says so:
+
+```diff lang="rust" title="crates/features/src/posts/service.rs"
+-Repo::<PostEntity>::scoped(Action::Read).all(&conn).await? // `DeletedAt` set, or not
++Repo::<PostEntity>::with_tombstones(Action::Read).all().await?
+```
+
+No compile error: the plain read returns fewer rows. Clearing `deleted_at` through
+`Repo::update` restores nothing.
+
+**What to search for:** `DeletedAt`, `scoped(Action::Read)`
+
+### Pinning the tenant in the grant
+
+The grant writes the column a create must hold:
+
+```diff lang="rust" title="crates/features/src/authz/ability.rs"
+-active.org_id = Set(actor.org_id); // in the service
++ab.can(Action::Create, PostEntity).when(|p| p.eq(post::Column::OrgId, actor.org_id));
+```
+
+`#[crud]`'s own create then serves. A `Create` grant pinning too little answers a `500`, on
+`nest_rs::orm`.
+
+**What to search for:** `org_id = Set(`
+
+### Defaulting a column
+
+The entity holds the default, and the insert fills the key and the stamps:
+
+```diff lang="rust" title="crates/features/src/posts/entities/post.rs"
+-active.status = Set(Status::Draft); // in the service
+-id: Set(Uuid::now_v7()), created_at: Set(now),
++#[expose(default = Status::Draft)]
++..Default::default()
+```
+
+**What to search for:** `Uuid::now_v7()`, `created_at: Set(`
+
+### Reading a wire id
+
+A wire row's id and instant are types of the framework's:
+
+```diff lang="rust" title="crates/features/src/users/service.rs"
+-let id: Uuid = user.id.parse()?;
+-CreateUser { org_id: org, … }
++let id = Uuid::from(user.id);
++CreateUser { org_id: org.into(), … }
+```
+
+`user.created_at.as_ref()` reads the instant. Neither changes on the wire.
+
+**What to search for:** `user.id`, `org_id: org`
+
+### Making a unique key partial
+
+A deleted row keeps its key, so the index covers the live ones:
+
+```diff lang="rust" title="crates/migrations/src/m20261221_000001_users.rs"
+-.col(ColumnDef::new(User::Email).string().not_null().unique_key())
++CREATE UNIQUE INDEX users_email_key ON users (email) WHERE deleted_at IS NULL
+```
+
+No compile error: without it, a deleted user's email stays taken.
+
+**What to search for:** `unique_key()`
+
+### Paging by cursor
+
+The cursor is opaque, and a page is built by its constructor:
+
+```diff lang="rust" title="crates/features/src/posts/service.rs"
+-let after: Option<Uuid> = params.after_uuid();
+-Page { items, next_cursor, has_more }
++let after = params.cursor().map_err(|refused| nest_rs::http::pipe_error(&refused))?;
++Page::new(items, next_cursor, has_more)
+```
+
+An `after` no page issued answers `400`, where it read the first page. `PageCursor::from(id)`
+builds one.
+
+**What to search for:** `after_uuid`, `Page {`
+
+### Leaving readiness to the resources
+
+A module opening a resource attaches its check:
+
+```diff lang="rust" title="apps/api/src/module.rs"
+-imports = [SeaOrmHealthModule, HealthModule],
+-#[readiness] async fn redis(&self) -> … // a `PING` by hand
++imports = [HealthModule],
+```
+
+No compile error: `/health/ready` answers `503` while the database, a Valkey or the store is down,
+under `seaorm`, `redis` and `storage`.
+
+**What to search for:** `SeaOrmHealthModule`, `#[readiness]`
+
+### Settling each mutation root field
+
+A mutation's root fields commit one by one, on the answer each gives:
+
+```diff lang="rust" title="crates/features/src/posts/graphql/resolver.rs"
+-#[mutation] async fn publish(&self, …) -> Result<Post, ServiceError>
++#[mutation] async fn publish(&self, …) -> Result<Option<Post>, ServiceError>
+```
+
+No compile error: a non-null field's failure rolls the whole operation back, a nullable one its
+own work. Put writes that belong together in one field.
+
+**What to search for:** `#[mutation]`
+
+### Updating nothing
+
+An update that sets no column still answers for the row:
+
+```diff lang="rust" title="crates/features/src/posts/service.rs"
+-let post = Repo::<PostEntity>::update(untouched).await?; // read the row back
++let post = Repo::<PostEntity>::find_by_id(id).await?;
+```
+
+No compile error: outside the caller's grant, or deleted, it is `RepoError::NotFound`.
+
+**What to search for:** `Repo::<PostEntity>::update`
+
+### Reading rows in a connection hook
+
+No posture stands before a hook, so its reads match no row:
+
+```diff lang="rust" title="crates/features/src/chat/ws/gateway.rs"
+-#[on_connect] // or `#[on_disconnect]`
+-async fn joined(&self) { self.svc.unread().await; }
++#[subscribe_message("unread")]
++#[authorize(Read, MessageEntity)]
++async fn unread(&self) -> Result<Vec<Message>, ServiceError> { … }
+```
+
+No compile error. The principal stays readable, and `Repo::insert_unscoped` writes.
+
+**What to search for:** `#[on_connect]`, `#[on_disconnect]`
 
 ## 12. Follow each edge's own moves
 
-| 6.x | 7.0 |
-|---|---|
-| `Storage::new(Arc::new(config))` | `Storage::connect(&config).await?`, which opens and proves the store |
-| `storage.bucket_name()` | `storage.url()`, the URL shown without credentials |
-| `StorageConfig { bucket: "media".into(), endpoint: "https://…".into(), .. }` | `StorageConfig { url: "s3://media".into(), endpoint: Some("https://…".into()), .. }`; `endpoint: None` is AWS |
-| `storage.list(prefix)?` | `storage.list(prefix)`, the stream itself |
-| `StorageError::Get(e)` and its siblings, `e` an `object_store::Error` | `StorageError::Get { store, source }`, whose `source` says the failure by its kind and holds no `object_store::Error`: `error_message` reads it |
-| `matches!(e, object_store::Error::NotFound { .. })` on a download | `matches!(e, StorageError::NotFound { .. })`, no `object_store` in your manifest |
-| a line on `nest_rs::storage` filtered by its `key` field | the field is gone: each names its `store`, and `trace_id` the call |
-| `StorageError::Presign { method: String, .. }` | `method` is an `http::Method` |
-| `ObjectMetadata { byte_size }` / `ObjectEntry { .. }` built by hand | both are `#[non_exhaustive]`: read them, never build them; `byte_size` is `u64` |
-| `let url: String = storage.presign_put(&key, ttl).await?` | `let put = storage.presign_put(&key, &SignedPut::new("audio/mpeg"), ttl).await?`, then hand the client `put.url`, `put.method` and `put.headers`, which it sends verbatim |
-| `let url: String = storage.presign_get(&key, ttl).await?` | `storage.presign_get(&key, ttl).await?.url` |
-| a presign `ttl` past 7 days, or under 1 second | a `ttl` within SigV4's bounds: anything else is `StorageError::Unsignable` |
-| keeping the content type supplied at upload, since `head` could not read it | `storage.head(&key).await?.and_then(\|meta\| meta.content_type)` |
-| `Scoped::<T>::from_context(ctx)?` in a resolver, a message or a tool body | a `cache: Scoped<T>` parameter on the method; a miss is answered opaquely and filed |
-| `ctx.data::<DataLoader<L>>()?` or `ctx.data_unchecked::<DataLoader<L>>()` in a resolver | a `loader: &DataLoader<L>` parameter, on a root field as on a `#[field_resolver]`, which the boot checks |
-| a `#[field_resolver]`'s `&DataLoader<L>` parameter, `L` a `Loader` written by hand and seeded through `GraphqlContextSeed` | `L` as a method of a `#[dataloader]` impl block, the parameter naming the loader it generates; or a `ctx: &Context<'_>` parameter and `ctx.data::<DataLoader<L>>()?`, which the boot does not check |
-| a `tokio::sync::broadcast` provider, and a `#[listeners]` host feeding it, behind a `#[subscription]` | `#[inject] bus: Arc<EventBus>` and `self.bus.stream::<E>()`, from `nest_rs::events`; a subscription needing no `Err` returns the bare `impl Stream` |
-| `nest_rs::ws::WsScopeError` | nothing |
-| `#[query]` + `#[graphql(entity)]` | `#[entity]`, with `GraphqlConfig::federation` |
-| `GraphqlContextSeed { owner_type_id: \|\| Some(TypeId::of::<R>()), lifetime, seed }` | `GraphqlContextSeed::new(Some(TypeId::of::<R>), lifetime, seed)` |
-| `ErrorReport(error).into_frame(event)` | `Err(error)` returned from the `#[subscribe_message]` handler: its frame is rendered by the error's type |
-| `impl Gateway for X { async fn dispatch(..) }` written by hand | `#[subscribe_message]` methods in a `#[messages]` block: `#[messages]` alone writes a `Gateway` |
-| `WsReply::unknown(event)` | `WsReply::unknown()` |
-| `WsReply::payload_error(event, &error)` with any `Display` | the same with any `Into<DecodeError>` — a `serde_json::Error` among them — reported without the value |
-| `WsError::with_details(message, map)`; the class read off `WsError::errors` | `WsError::new(message).with_errors(map)` for a field map; the class at `frame.code` (and `reason`, `required_scopes`, `retry_after_secs`); a class from a `Problem`, `WsError::from_problem` |
-| `refused.origin()`, `refused.expected()` on an `OriginRefused` | nothing public: the surface files each refused origin itself, at `warn` |
-| `ServerInfo`, returned by a host's `get_info` | `nest_rs::mcp::ServerConfig` |
-| rmcp's `Parameters`, named from rmcp in an operation's signature | `nest_rs::mcp::Parameters`, the framework's own type with rmcp's shape |
-| an `impl McpHost` written by hand, `nest_rs::mcp::{McpHost, BoxFuture}` | `impl nest_rs::mcp::ServerHandler` for the host: every `ServerHandler` is one |
-| `McpIdentity::declared(name, title)` | `#[mcp(name = …, title = …)]`, or the app's own `McpIdentity` literal |
-| `McpIdentity::new("assistant", env!("CARGO_PKG_VERSION"))` in `McpOptions::server` | `McpModule::for_root(McpIdentity { title: Some(…), ..Default::default() })`, or the bare import: the name, version and description are the binary's; its `name` and `version` fields report others |
-| `McpIdentity::new(name, version).title(…).instructions(…)`, any setter | a literal over `Default`: `McpIdentity { name: Some(…), version: Some(…), title: Some(…), instructions: Some(…), ..Default::default() }` |
-| `McpIdentity::is_empty()` | `== McpIdentity::default()`: its fields are public |
-| `nest_rs::mcp::{tool, tool_router, tool_handler, prompt, prompt_router, prompt_handler, schemars, ToolRouter, PromptRouter}` in a host writing `ServerHandler` by hand, `nest_rs::mcp::{handler, transport, LocalSessionManager, StreamableHttpServerConfig, StreamableHttpService}` | `nest_rs::mcp::rmcp::…`: `nest_rs::mcp` keeps rmcp whole there, and `#[tools]` needs none of them |
-| `nest_rs::mcp::{CallToolResult, ContentBlock, ServerCapabilities, ProtocolVersion}` | `nest_rs::mcp::model::…` |
-| `nest_rs::http::Scoped`, `nest_rs::ws::Scoped`, `nest_rs::graphql::Scoped`, `nest_rs::mcp::Scoped` | `nest_rs::core::Scoped`, which `nest_rs::prelude` names: one type on every edge |
-| `nest_rs::authz::masked_output_ambient`, `nest_rs::authz::graphql::masked_value_for`, `nest_rs::authz::mcp::masked_value_for`, `nest_rs::authz::ws::masked_reply_for` in a body | `#[authorize(Action, Entity)]`, and the exposed type built from the row, `User::from(&row)`, judged for the caller where it is built |
-| `nest_rs::http::RejectedCredential`, `nest_rs::http::RequestDeadline` | nothing: authn's guards write the first and the edge the second, and neither is a developer's to name |
-| `validator::ValidationError` in a `custom(function = …)` rule, on a `validator` line of your manifest | `nest_rs::pipes::validator::ValidationError`, and delete the line if nothing else names the crate |
-| `.map_err(\|e\| problem_error(&e))?` in an operation answering `McpError` | return the `ToProblem` error itself from an operation spelled `Result<T, E>` |
-| `#[mcp] struct Host<T>`, `#[tools] impl<T> Host<T>` | a non-generic host type per instantiation |
-| `nest_rs::mcp::McpMount`, `endpoint`, `resolve_operation_guard` | the `#[mcp]` host; a request's guards are the transport's |
-| a suite calling `nest_rs::testing::mcp::call_tool` on a gated endpoint whose guard names no subject | `call_tool_statelessly`, or have the guard name its caller: the handshake is otherwise refused `403` |
-| two `#[mcp]` hosts on one path declaring one prompt name | rename one, or give each host its own `path`: the boot refuses the pair |
-| a host serving resources by hand — `#[tool_router]` tools, a `get_info`, `list_resources` / `read_resource` parsing its URIs | its tools, prompts and resources under `#[tools]`: `#[resources]` lists, `#[resource(template = "post://{id}")]` reads, `id` a typed parameter, each beside `#[authorize(…)]` or `#[public]` |
-| a `McpError::resource_not_found(…)` built for a row the caller may not read | `Ok(None)` from the `#[resource]` method, answered *Resource not found* under the `NOT_FOUND` class |
-| a `#[resource]` reading one row with `CrudService::access(&*self.svc, Action::Read, id)` and a match over `Access` | `#[authorize(Read, bind = PostsService)]` and a `post: Authorized<Read, PostEntity>` parameter, no `id: Uuid`: `Denied`, `Missing` and an id no v7 answer *Resource not found*, and the body runs on the row alone |
-| `#[public]` on a message or an MCP operation behind an upgrade or an endpoint whose guards authenticate it | nothing: the guards cover it, and the boot refuses a `#[public]` that could open nothing there. `#[authorize(Action, Subject)]` where it needs a gate |
-| a hand-written `Posture::Gated` self-mount (`declare_endpoint`) with no guard, which served every caller after one `warn` | `GlobalGuards` covering it, or `Posture::Public` where it is open on purpose: the boot refuses it |
-| `#[authorize(Action, Entity, unmasked)]` on a message only because it returns a bare value or a `Result` behind an alias | `#[authorize(Action, Entity)]`: nothing reads the reply back, and `unmasked` is refused |
-| a `#[prompt]`, or a `#[tool]` answering `ContentBlock` or `InputRequiredResult`, beside `#[authorize(Action, Entity)]` | nothing: the posture stands as written, since no mask reads the answer back |
-| `input: Valid<T>` on a GraphQL argument, a WebSocket payload or a job; `Parameters<Valid<T>>` on MCP; `nest_rs::mcp::Valid` | `input: T`, `Parameters<T>`: each edge validates what it decodes |
-| `Piped<P, T>` on a GraphQL argument, a WebSocket payload or a job, `Parameters<Piped<P, T>>` on MCP; `nest_rs::mcp::Piped` | `Piped<P>` from `nest_rs::pipes`, whose wire value is the pipe's `In`, bound `Piped(value)` |
+Storage, GraphQL, WebSocket and MCP each renamed what a handler of theirs reads. Each entry is a
+compile error unless it says otherwise.
 
-An app-wide exception filter or `#[interceptor(stage = unit)]` now also runs
-around a WebSocket frame no handler reads, an event none serves or a frame no
-envelope holds, as it runs around a route's `404`; `WsView::event` reads
-`_OTHER` there. One assuming a handler stood behind every message narrows itself
-on that word. No compile error says so.
+### Connecting a store
+
+A store is opened from one URL, and proven as it opens:
+
+```diff lang="rust" title="apps/api/src/module.rs"
+-Storage::new(Arc::new(config))
+-StorageConfig { bucket: "media".into(), endpoint: "https://s3.acme.dev".into(), … }
+-storage.bucket_name()
++Storage::connect(&config).await?
++StorageConfig { url: "s3://media".into(), endpoint: Some("https://s3.acme.dev".into()), … }
++storage.url()
+```
+
+With no `endpoint`, the store is AWS's.
+
+**What to search for:** `Storage::new`, `bucket:`, `bucket_name()`
+
+### Listing objects and reading their errors
+
+`list` is the stream itself, and an error holds no `object_store` type:
+
+```diff lang="rust" title="crates/features/src/audio/service.rs"
+-let objects = storage.list("audio/")?;
+-Err(StorageError::Get(object_store::Error::NotFound { .. })) => …
++let objects = storage.list("audio/");
++Err(StorageError::NotFound { .. }) => …
+```
+
+`byte_size` is a `u64`. `error_message(&error)` reads the rest.
+
+**What to search for:** `storage.list(`, `object_store::`
+
+### Naming the store in a line
+
+A storage line names its store, never the object's key:
+
+```diff lang="text"
+-nest_rs::storage: … key="audio/018f2c1e.mp3"
++nest_rs::storage: … store="s3://media"
+```
+
+No compile error: a filter on `key` matches nothing. `trace_id` finds the call.
+
+**What to search for:** `key=`, on `nest_rs::storage`, in your dashboards
+
+### Presigning an upload
+
+The signature covers the content type, and the answer says what to send:
+
+```diff lang="rust" title="crates/features/src/audio/service.rs"
+-let url: String = storage.presign_put(&key, ttl).await?;
+-let url: String = storage.presign_get(&key, ttl).await?;
++let put = storage.presign_put(&key, &SignedPut::new("audio/mpeg"), ttl).await?;
++let url = storage.presign_get(&key, ttl).await?.url;
+```
+
+The client sends `put.headers` as they are. A `ttl` past seven days is `Unsignable`.
+
+**What to search for:** `presign_put`, `presign_get`
+
+### Reading an object's content type
+
+`head` answers the type kept at upload:
+
+```diff lang="rust" title="crates/features/src/audio/service.rs"
+-let content_type = self.uploads.content_type_of(&key).await?; // a column of yours
++let content_type = storage.head(&key).await?.and_then(|object| object.content_type);
+```
+
+No compile error: a copy you keep still reads.
+
+**What to search for:** `content_type`
+
+### Taking a scoped provider as a parameter
+
+One `Scoped<T>` serves every edge, as a parameter:
+
+```diff lang="rust" title="crates/features/src/posts/graphql/resolver.rs"
+-use nest_rs::graphql::Scoped;
+-let clock = Scoped::<RequestClock>::from_context(ctx)?;
++use nest_rs::core::Scoped;
++async fn posts(&self, clock: Scoped<RequestClock>) -> …
+```
+
+`Scoped` left `nest_rs::http`, `ws` and `mcp` too.
+
+**What to search for:** `Scoped::<`, `graphql::Scoped`
+
+### Taking a loader as a parameter
+
+A loader generated by `#[dataloader]` is a parameter the boot checks:
+
+```diff lang="rust" title="crates/features/src/posts/graphql/resolver.rs"
+-let loader = ctx.data::<DataLoader<AuthorById>>()?;
++async fn author(&self, loader: &DataLoader<AuthorById>) -> …
+```
+
+One you wrote by hand stays in `ctx.data`, unchecked: missing, it answers an opaque error, its type
+logged.
+
+**What to search for:** `ctx.data::<DataLoader`
+
+### Streaming the event bus
+
+A subscription reads the bus, with no channel of your own:
+
+```diff lang="rust" title="crates/features/src/posts/graphql/resolver.rs"
+-tx: broadcast::Sender<Post>, // fed by a listener
++#[inject] bus: Arc<EventBus>,
++self.bus.stream::<PostPublishedEvent>()
+```
+
+No compile error: a channel you keep still works.
+
+**What to search for:** `broadcast::Sender`
+
+### Declaring a federation entity
+
+An entity a router resolves has its own decorator:
+
+```diff lang="rust" title="crates/features/src/users/graphql/resolver.rs"
+-#[query]
+-#[graphql(entity)]
+-GraphqlContextSeed { owner_type_id: || None, lifetime, seed }
++#[entity]
++GraphqlContextSeed::new(None, lifetime, seed)
+```
+
+`_service` runs the guards that identify a caller, so give the router a token. With none, the boot
+refuses unless `federation_sdl` is `Surface::Open`.
+
+**What to search for:** `#[graphql(entity)]`, `GraphqlContextSeed {`
+
+### Answering a WebSocket failure
+
+A handler returns its error, and the class sits beside its fields:
+
+```diff lang="rust" title="crates/features/src/chat/ws/gateway.rs"
+-WsError::with_details("invalid message", details)
+-WsReply::unknown(event)
+-async fn dispatch(&self, …) -> WsReply { … } // an `impl Gateway` by hand
++WsError::new("invalid message").with_errors(errors)
++WsReply::unknown()
++#[subscribe_message("send")]
+```
+
+`payload_error` takes a decode error, and reports no value.
+
+**What to search for:** `WsError::with_details`, `WsReply::unknown(`, `fn dispatch(`
+
+### Writing an MCP host
+
+`#[tools]` serves tools, prompts and resources, and rmcp sits under its own name:
+
+```diff lang="rust" title="crates/features/src/posts/mcp/tool.rs"
+-use nest_rs::mcp::{ServerInfo, tool_router, tool, CallToolResult};
+-McpIdentity::new("assistant", "1.0.0").title("Assistant")
+-impl McpHost for PostsTool { … }
++use nest_rs::mcp::{ServerConfig, rmcp::tool_router, model::CallToolResult};
++McpIdentity { title: Some("Assistant".into()), ..Default::default() }
++#[tools] impl PostsTool { … }
+```
+
+The binary names the server. `Parameters` is `nest_rs::mcp`'s, and a host is not generic.
+
+**What to search for:** `ServerInfo`, `McpIdentity::new`, `McpHost`, `tool_router`
+
+### Judging a row in a body
+
+A wire row is built for its caller, so nothing masks it after:
+
+```diff lang="rust" title="crates/features/src/users/mcp/tool.rs"
+-masked_output_ambient::<Read, UserEntity, User>(&row)?
+-masked_value_for::<Read, UserEntity, _>(ctx, user)?
+-masked_reply_for::<Read, UserEntity, _>("user", &user)?
++User::from(&row)
+```
+
+**What to search for:** `masked_output_ambient`, `masked_value_for`, `masked_reply_for`
+
+### Dropping names nobody writes
+
+Two types the framework alone wrote are private:
+
+```diff lang="rust" title="crates/features/src/chat/ws/gateway.rs"
+-use nest_rs::ws::WsScopeError;
+-use nest_rs::http::RejectedCredential;
+```
+
+Nothing replaces either import.
+
+**What to search for:** `WsScopeError`, `RejectedCredential`
+
+### Naming a validation error
+
+The rules' crate is reached through the framework:
+
+```diff lang="rust" title="crates/features/src/posts/dto.rs"
+-use validator::ValidationError;
++use nest_rs::pipes::validator::ValidationError;
+```
+
+Delete the `validator` line of your manifest where nothing else names it.
+
+**What to search for:** `use validator::`
+
+### Testing a gated MCP endpoint
+
+A session belongs to a caller, so a test naming none calls without one:
+
+```diff lang="rust" title="apps/assistant/tests/e2e/posts.rs"
+-call_tool(&client, "/mcp", "list_posts", json!({})).await
++call_tool_statelessly(&client, "/mcp", "list_posts", json!({})).await
+```
+
+No compile error: the handshake answers `403`.
+
+**What to search for:** `call_tool(`
+
+### Naming a prompt once
+
+A path serves one prompt under a name:
+
+```diff lang="rust" title="crates/features/src/users/mcp/tool.rs"
+-#[prompt(name = "summarize")] // declared by `PostsTool` on `/mcp` too
++#[prompt(name = "summarize_user")]
+```
+
+The boot refuses the pair. Giving each host its own `path` settles it as well.
+
+**What to search for:** `#[prompt(`
+
+### Reading an MCP resource
+
+A resource is a method, its row loaded and gated by the decorator:
+
+```diff lang="rust" title="crates/features/src/posts/mcp/tool.rs"
+-async fn read_resource(&self, request: ReadResourceRequestParams, …) -> … {
+-    return Err(McpError::resource_not_found("no such post", None));
++#[resource(template = "post://{id}")]
++#[authorize(Read, bind = PostsService)]
++async fn post(&self, post: Authorized<Read, PostEntity>) -> …
+```
+
+A row the caller may not read answers *Resource not found*, as `Ok(None)` does.
+
+**What to search for:** `read_resource`, `resource_not_found`
+
+### Dropping `#[public]` behind a guarded upgrade
+
+A word that opens nothing refuses the boot:
+
+```diff lang="rust" title="crates/features/src/chat/ws/gateway.rs"
+-#[public] // under `#[use_guards(AuthnGuard)]` on the gateway
+ #[subscribe_message("send")]
+-HttpEndpointMeta::new(path, label, mount) // with no guard in the app
++declare_endpoint::<AcmeMount>("AcmeMount", "/acme", Posture::Public)
+```
+
+A gateway or a mount no guard covers is refused too, unless it says `#[public]`, or `Public`.
+
+**What to search for:** `#[public]`, `HttpEndpointMeta::new`
+
+### Dropping `unmasked` on a message
+
+Nothing reads a reply back, so no key turns it off:
+
+```diff lang="rust" title="crates/features/src/chat/ws/gateway.rs"
+-#[authorize(Read, MessageEntity, unmasked)]
++#[authorize(Read, MessageEntity)]
+```
+
+A `#[prompt]`, or a tool answering `ContentBlock`, gates the same way.
+
+**What to search for:** `unmasked`
+
+### Validating what each edge decodes
+
+An argument, a payload and a job are validated as they decode:
+
+```diff lang="rust" title="crates/features/src/posts/graphql/resolver.rs"
+-async fn create(&self, input: Valid<CreatePost>) -> …
+-async fn read(&self, slug: Piped<SlugPipe, String>) -> …
++async fn create(&self, input: CreatePost) -> …
++async fn read(&self, Piped(slug): Piped<SlugPipe>) -> …
+```
+
+On MCP, `Parameters<T>` and `Parameters<Piped<P>>`.
+
+**What to search for:** `Valid<`, `Piped<`
+
+### Narrowing a filter to the messages it reads
+
+An app-wide filter or `stage = unit` interceptor runs around a frame no handler reads:
+
+```diff lang="rust" title="crates/features/src/chat/ws/exception_filter.rs"
+-async fn catch(&self, exception: ChatError) -> Response { … }
++async fn catch(&self, error: &ChatError, cx: &mut UnitContext<'_>) -> Caught {
++    if cx.switch_to::<WsView>().is_some_and(|view| view.event() == "_OTHER") { return Caught::Declined; }
+```
+
+No compile error says so: `_OTHER` is the event of a frame that names none served.
+
+**What to search for:** `fn catch(`
 
 ## 13. Push through the queue's type
 
@@ -3938,12 +4765,6 @@ empty — [Upgrading queues from 6.x](/queue/upgrading/).
   socket, a key repeated with thousands of arguments among them. `max_complexity: None`
   leaves a fragment's repeats at ten million. Spread less, or raise the limit, which also
   holds a score under one that its repeats pass.
-- **A GraphQL subgraph whose guards identify no caller**, `federation: true` under a rate
-  limit alone or no guard at all, fails the boot, where it served its SDL through `_service`
-  to anyone. List a guard identifying the router, an authentication or authorization guard in
-  `GlobalGuards` or an `EndpointGuards<GraphqlView, …>`, or, for a subgraph only its router
-  reaches on a private network, open it: `federation_sdl: Surface::Open`
-  (`<PREFIX>_GRAPHQL__FEDERATION_SDL=true`).
 - **A GraphQL document whose fields below a list read more than 4 KiB of arguments**,
   which each row reads again, `query($v: String) { rows { f(x: $v) } }` with a large
   `$v`, reads `Query is too complex.` and runs nothing, where every row copied the value.
@@ -3953,34 +4774,10 @@ empty — [Upgrading queues from 6.x](/queue/upgrading/).
 - **A GraphQL document holding a fragment no operation spreads** reads `Fragment "F" is
   never used` for the first in its text alone, where validation listed each beside the
   document's other errors. It was refused either way.
-- **A `Data` type a resolver reads off its `Context` and its request does not hold**
-  answers the opaque internal error, the type filed at `error`, where the client read
-  ``Data `…` does not exist.`` A loader read so whose owner the app does not import
-  moves to a `&DataLoader<L>` parameter, and its boot says which import.
-- **A guard declaring a status outside `400` to `599` in `denial_statuses`** refuses the
-  boot, naming the guard and the status: list what its `Err` paths answer, an error each.
 - **A client generated from `/api-json`** reads `2XX` where it read `200` on a route whose
   status the handler computes, new responses on every operation, and a text or bytes body where
   it read none: a generated type naming `200` for one moves, or the route says
   `#[http_code(200)]` where its status never varies.
-- **An `McpIdentity` stating a name with no version behind it, or a version, a title, a
-  description, a website or icons with no name behind them**, refuses the boot in a process no
-  `#[nest_rs::main]` started, naming the literal to write; the binary fills both anywhere else.
-- **A bare `#[interceptor]`, or `stage = handler`,** does not compile:
-  ``#[interceptor] declares what a module brings around the guards and takes `stage = unit` ``,
-  then where the other goes. `#[injectable]` on the struct and
-  `GlobalInterceptors<(I,)>` in the providers of the module `main` boots (step 10);
-  one that must see a refusal or a `404` is `#[interceptor(stage = unit)]`.
-- **A type in a pool no decorator makes a provider** does not compile:
-  `` `X` is not a provider a module or an app-wide pool can register ``, where the
-  pool names it. `#[injectable]` on it, or a `Discoverable` impl.
-- **A singleton provider of the root injecting a layer only a pool lists** fails the boot with
-  `UnbuiltProviderError`: ``only an app-wide pool's declaration lists it … list it in
-  `AppModule`'s `providers` ``. A module injecting one fails the access graph, naming the
-  root as the owner: list the layer in a module both reach.
-- **A pool naming a layer whose module the root does not import** boots now, where it
-  was refused: the pool registers the layer as the root's, from what the root reaches.
-  Import the module when you meant its provider and its configuration.
 - **An `OTEL_TRACES_EXPORTER`, `OTEL_METRICS_EXPORTER` or `OTEL_LOGS_EXPORTER`
   naming an exporter nestrs does not build** — `console`, `zipkin`,
   `prometheus`, a misspelling — fails `OpenTelemetry::init` with `invalid value
@@ -4083,33 +4880,6 @@ empty — [Upgrading queues from 6.x](/queue/upgrading/).
   handle to inject, `Arc<nest_rs::queue::Jobs>`. A `push` still passing a third
   argument, `JobProducerExt` imported, or `push_json` fails to compile: the
   handle's `push` takes the marker and the job, `push_with` the options too.
-- **A `Create` grant the create cannot complete** — an org-wide `Manage` that
-  lets a caller who authors nothing reach an insert whose author no grant pins
-  — answers the insert's NOT NULL violation as a `500`, filed at `error` on
-  `nest_rs::orm`. Grant `Create` only where the grants pin every column the
-  server owns, and `Update` and `Delete` beside it where `Manage` stood.
-- **An HTTP-only guard in the global pool whose decision moved into `check`**
-  runs it at every GraphQL field, WebSocket message and MCP operation too, where
-  `HttpView::of(cx)?` refuses each with the opaque `500`: the edge files every
-  refusal at `error` (`guard denied …`, `status=500`), its `guard` field naming
-  the guard and its `error` chain the edit. Keep its decision in `check_http` and
-  admit the units in `check` (`Ok(())`).
-- **An `Ambient<T>` no guard attached on a resolver, a message handler or a tool** —
-  the value an authentication guard attaches, read on an operation the guard
-  never reached — answers the edge's opaque internal error, and the type is
-  filed once at `error` (`graphql operation failed`, `websocket message failed`,
-  `mcp operation failed`, its `error` field naming the type). Attach it at the
-  request — `EndpointGuards<…>`, the gateway's guards — or on the operation. A
-  principal a guard there produces, read on a `#[public]` operation by a caller
-  it did not identify, is that caller's `UNAUTHENTICATED` instead: read
-  `nest_rs::core::ambient::<P>()` where the operation serves a visitor too.
-- **A global guard whose decision is a unit's alone** — a field's, a message's,
-  an operation's, written only in `check` — now runs it on every request too:
-  every route, the WebSocket upgrade and the `/graphql` and `/mcp` requests
-  answer its refusal (a `403`, or the `500` of a guard reading a view the
-  request does not have), filed once on the guard's target. Admit the request in
-  its `check_http` (`Ok(())`) where its decision is the unit's alone, or write
-  its decision so it holds for a request too.
 - **A route 6.x served unguarded** stops the boot:
 
   ```text frame="terminal"
@@ -4132,99 +4902,12 @@ empty — [Upgrading queues from 6.x](/queue/upgrading/).
 
   Write `GuardPhase::Authentication` or `Authorization` on a guard of your own that does
   gate.
-- **A class gate no ability guard reaches** stops the boot, on every edge, for
-  `#[authorize]` and `#[public(Action, Subject)]` alike. It answered `500` on every call:
-
-  ```text frame="terminal"
-  Error: PostsController::list declares a class gate (`#[authorize]` or `#[public(Action, Subject)]`), and no guard in its chain or at its request attaches the ability the gate reads, so every call would answer `500`: bind `AbilityGuard` over your `AbilityFactory` with `#[use_guards]`, `GlobalGuards<(...)>` or, on an in-band endpoint, `EndpointGuards<View, (...)>`
-  ```
-
-  Bind `AuthzGuard` where the message says. A guard of your own that delegated to
-  `AbilityGuard` stops: list `AuthzGuard` in the chain beside it, the one guard the boot
-  reads as attaching the ability.
-- **A gated unit whose `AuthzGuard` sits at the unit alone** — a resolver's, a message's,
-  an MCP host's — stops the boot, an opened MCP endpoint's operations under the pool among
-  them: an `#[authorize]` operation, message or tool, one stating no posture, and a
-  `#[field_resolver]` of a resolver binding the guard. The guard builds an ability for a
-  `#[public]` unit only; a gated one reads what its request attached, so every call
-  answered `401`:
-
-  ```text frame="terminal"
-  Error: query posts declares `#[authorize]`, and `AbilityGuard<AuthzAbility>` at the unit reads the ability its request attached, building one on a `#[public]` unit alone: no guard ahead of it or at its request attaches it, so every call would answer `401` — …
-  Error: ShelvesResolver.label is gated by its guards alone, and `AbilityGuard<AuthzAbility>` at the unit reads the ability its request attached, …
-  ```
-
-  Bind `AuthzGuard` at the request too: `EndpointGuards<GraphqlView, (AuthnGuard,
-  AuthzGuard)>` or `EndpointGuards<McpView, (…)>`, `GlobalGuards<(…)>`, or the gateway's
-  `#[use_guards]` for a WebSocket message; or say `#[public(Action, Subject)]` where an
-  `#[authorize]` unit serves a visitor. A field resolver reads what the `/graphql` request
-  attached, never what its root field built. At an endpoint `McpAccess::Public` opens, whose
-  request runs no guard, the refusal says so: declare the tool `#[public]`, or
-  `#[public(Action, Subject)]` to keep a gate, or stop opening the endpoint.
-- **An in-band chain listing authentication after authorization** stops the boot, on a
-  GraphQL field, a WS message and an MCP operation, reading its request's chain ahead of
-  its own. List the authentication guard first, or declare the phase of a guard of your
-  own that attaches no principal as what it is.
-- **A router answered `UNAUTHENTICATED` on `_service` or `_entities`**: an anonymous caller
-  no longer reads them under an `AuthnGuard`. Present a token. `_service` runs the pool and
-  now each guard of `EndpointGuards<GraphqlView, _>` that identifies or authorizes a caller;
-  `_entities` under `EndpointGuards` alone is still each `#[entity]`'s posture.
-- **A router answered `INTERNAL` on `_service`**, with `guard denied the federation field`
-  at `error` on `nest_rs::layers`, its `error` chain naming `check_http`: a guard your
-  `EndpointGuards<GraphqlView, _>` lists declares `GuardPhase::Authentication` or
-  `Authorization` and reads the request in `check`, which now runs there. Move the decision
-  to `check_http`, and write `Ok(())` in `check`
-  ([Federation](/graphql/#guarding-the-fields-a-router-calls)).
-- **A gateway or an MCP endpoint whose guards authenticate, still saying `#[public]`**
-  on a message or an operation, stops the boot, naming the guard:
-
-  ```text frame="terminal"
-  Error: the `nest_rs::ws::gateways` wiring failed: `#[public]` on history of the gateway at /ws can open nothing: its upgrade runs `AuthnGuard`, so a caller with no credential never reaches a message — drop `#[public]`, the guards covering a message deciding it (`#[authorize(Action, Subject)]` adds a gate), or take that guard off the upgrade to open the gateway
-  ```
-
-  Drop the word; the guards cover the unit. Under the app's pool the sentence says to
-  move the guard from the pool onto the hosts it should cover, no gateway opening
-  beneath it. `#[public]` on a gated `/mcp` with no guard at all stops it too, naming
-  `McpModule::for_root(McpAccess::Public)`.
-- **A `#[public]` dropped from a message no guard covers, or from an operation of an
-  endpoint `McpAccess::Public` opens**, stops the boot, naming every such unit: keep the
-  word where the gateway or the endpoint is open on purpose, or bind a guard.
-- **A gateway with no guard at its upgrade whose messages each bind their own**, or one
-  declaring hooks alone, stops the boot: any caller connects and its hooks run. Bind a
-  guard on the gateway or the pool, or say `#[public]` on the message open on purpose.
-- **A guard declaring `expected_principal` beside an authentication guard of your own
-  that declares no `produced_principal`** stops the boot, naming both the guard and the
-  type. Declare it on the guard attaching it, or `or_visitor()` where the guard does
-  without.
 - **A client branching on `FORBIDDEN` for a visitor's call to a field whose guard reads
   the principal** now reads `UNAUTHENTICATED`, the class a missing credential answers
   everywhere. On HTTP, a `#[public]` route with such a guard answers `401`, not `500`.
 - **A GraphQL client reading a `FORBIDDEN`'s `extensions.fields`** reads each as the schema
   spells it, `workStatus` where it read `work_status`. A scalar's keys stay what it reads
   in the scalar.
-- **A WebSocket `#[on_connect]` or `#[on_disconnect]` going through `Repo`** fails closed,
-  a read and a by-id write alike, and `current_ability()` answers `None` there: no posture
-  stands before a hook, so the ability the upgrade attached stays off its reads. The
-  principal stays readable. Read what a client should see in a message whose posture names
-  it; a hook's system write is `Repo::insert_unscoped`, a visible line.
-- **`use_guards_global`, `use_pipes_global`, `use_interceptors_global` or
-  `use_exception_filters_global` left in `main`** fails to compile (`no method
-  named use_guards_global found for struct AppBuilder`): list the pool in the
-  module `main` boots. Listed by a feature's module instead, the boot refuses:
-
-  ```text frame="terminal"
-  Error: the `GlobalGuards` wiring failed: `GlobalGuards<(TenantGuard,)>` is listed by `BillingHttpModule`, a module the app imports: the app-wide guard pool is declared by the module the app boots — list it in `ApiModule`'s providers
-  ```
-- **A transient guard, pipe, interceptor or exception filter in the app's
-  pool** booted in 6.x, built once and shared by every request. Its
-  declaration now fails the boot, as a transient layer on a job does:
-
-  ```text frame="terminal"
-  Error: scope violation: `TenantGuard` is bound by `GlobalGuards<(TenantGuard,)>` (in module `ApiModule`), which resolves its layers once, at boot, and is request-scoped or transient — a request-scoped `TenantGuard` would never be built there, and a transient one would be built once and shared by every run. Make `TenantGuard` a singleton.
-  ```
-
-  Drop `scope = transient` from its `#[injectable]`: the pool holds one
-  instance either way.
 - **A configuration refusal** opens on the variable it refuses —
   ``invalid value for <PREFIX>_HTTP__PORT: …`` — and a validation failure lists
   each field beside its variable, ``client_id (<PREFIX>_ISSUER__CLIENT_ID):
@@ -4325,57 +5008,11 @@ empty — [Upgrading queues from 6.x](/queue/upgrading/).
   — fails the boot naming the variable and why the bound is there, whether the
   value came from the environment or was pinned in code (then naming the field
   too). A timeout past the shutdown window boots, and says so once at `warn`.
-- **A wiring gap a declaration knows** fails the boot naming the line to add,
-  where 6.x booted and failed each request that reached it. A `#[crud]`
-  controller or resolver, a route or a field under `#[authorize(A, bind = S)]`,
-  or the service a GraphQL-exposed entity names (`#[expose(service = S, graphql)]`)
-  with no unit-of-work binding names `SeaOrmDatabaseModule`:
-
-  ```text frame="terminal"
-  unmet dependency: `UsersController` (in module `UsersHttpModule`) depends on `dyn UnitOfWork`, which no module this app imports provides. Import exactly one unit-of-work binding: `nest_rs::seaorm::SeaOrmDatabaseModule` runs every edge's units of work over SeaORM's executor.
-  ```
-
-  A provider injecting `Arc<Jobs>` with no queue backend names
-  `RedisQueueModule`, one injecting the pool or the default instance's
-  `RedisConnection` with no module opening it names `SeaOrmModule`
-  or `RedisModule`, and a host or a root's `GlobalGuards` binding
-  `ThrottlerGuard` with nothing importing the port names `ThrottlerModule` —
-  where 6.x told it to add a provider or seed one. A GraphQL schema serving an
-  exposed relation whose target's module the app does not import names the field, the entity declaring it and the
-  module, where 6.x counted the loader at `warn` and erred on every query
-  selecting the field; so does a `#[field_resolver]`'s `&DataLoader<L>`
-  parameter, where 6.x panicked on each. A served `#[field_resolver]` whose
-  resolver the app does not reach names the field, the resolver and the module:
-  6.x panicked on what the resolver injects, or, with nothing injected, ran it
-  outside every module the app imports. Import the module it names.
-- **A `#[field_resolver]`'s `&DataLoader<L>` over a `Loader` written by hand**
-  fails to compile (`E0277`, `` `L` is no loader `#[dataloader]` generated ``),
-  where 6.x read what a `GraphqlContextSeed` seeded: only a generated loader says
-  which module owns it, so only that one the boot can check. Step 12 has the two
-  ways out.
-- **Layers.** The compile refuses every name step 10's left column lists, a
-  guard listed by both `#[use_guards]` and `#[force_guards]`, a layer attribute
-  an edge does not run — each with a sentence saying why — and a `#[meta]`
-  value that is not `Send + Sync`. The boot refuses a layer a site declares
-  that no imported module provides (`UnresolvedLayerError`), a global guard,
-  pipe, interceptor or exception filter no module provides, a pool listing an
-  authorization guard before the authentication one — in every app, workers
-  included — and two `#[meta]` values of one type at one level
-  (`DuplicateMetaError`). The app's global interceptors and exception filters
-  now run around every unit on every edge; a layer written for HTTP requests
-  alone declares `serves`. `#[authorize]`'s class gate runs with the guards,
-  before any interceptor or filter a route declares, so a filter that counted
-  its refusals sees none. A global guard a bridge used to keep off `/graphql`
-  or `/mcp` now refuses there what it refuses everywhere, and an `/mcp` endpoint
-  with no guard denies every request. A filter that answered `Ok` for a failed
-  unit changes what the client reads, never whether the unit rolls back.
 - **A 6.x job left at the root never runs**: 7.0 does not read it. Finish
   step 18.
 - **An app binding SeaORM and a queue backend over a database without
   `nestrs_outbox`** refuses to boot: ``the outbox table `nestrs_outbox` is
   missing: run `nestrs g migration nestrs_outbox`, then `nestrs run db up` ``.
-- **A second unit-of-work binding** refuses the boot naming
-  `nest_rs::database::BACKEND_REMEDY`.
 - **A listener running past its timeout** — ten minutes unless
   `#[on_event(timeout = "…")]` declares one, where 6.x set none — is cut inside
   its unit, which rolls back, so nothing it wrote stands. The bus logs `event
@@ -4483,67 +5120,6 @@ empty — [Upgrading queues from 6.x](/queue/upgrading/).
   0.8.0, naming `AUTHN__AUDIENCE` and the app: each app verifying a token requires its
   own audience, derived from its `host`, where the install went through and the app
   refused its boot. An app kept off the Ingress pins it in `apps.<app>.config`.
-- **A `Repo` read that relied on seeing deleted rows** compiles and returns
-  fewer rows; read them through `with_tombstones`.
-- **A SeaORM builder method on a `Repo` select** answers `E0599`, `no method named
-  query found for struct RepoSelect`: it hands out no statement. **A trait import
-  left beside it** warns `unused import`, which `-D warnings` refuses.
-- **`Expr::cust` under the scaffold's `clippy.toml`** fails `nestrs run lint`,
-  `use of a disallowed method`, with what to write instead. A project with no such
-  file compiles it: copy the file from a new scaffold to be told where it is written.
-- **A query answers `500` with `a condition or value handed to Repo refused` at `warn`**
-  on `nest_rs::orm`, its `reason` field naming why: a raw fragment in its condition
-  closes a parenthesis, a string or an identifier it did not open, leaves one open, or
-  holds a comment, dollar quoting or a backslash in a plain `'…'` string. Close what it
-  opens, write the string `E'…'`, or better, bind the value (`cust_with_values`). A
-  statement a log or a test reads now holds each condition in parentheses of its own.
-- **`AbilityBuilder::build` fails, the ability guard answering `500`**, with `malformed
-  authorization rule: … writes text into its condition that would not stay where the scope
-  puts it` and its `reason`, filed at `error` on `nest_rs::authz`: a relation's
-  `on_condition` that a rule's `related(…)` reads closes a parenthesis, a string or an
-  identifier it did not open, leaves one open or holds a comment, or a `when` compares an enum
-  value whose type name holds a `"`. Write the `on_condition` with sea-query's typed calls
-  and the enum as a `DeriveActiveEnum`. A scope's subquery now holds the `on_condition` in
-  parentheses of its own.
-- **A derive expanding to a listed call** fails the same way with `this error
-  originates in the derive macro`, and an `#[expect]` on the struct adds `this lint
-  expectation is unfulfilled`: it goes on the module holding the entity.
-- **A downcast of `nest_rs::database::current_executor()` to the SeaORM
-  executor** compiles and answers `None`: the handle a unit installs is private
-  to `nest-rs-seaorm`. Run the statement through `Repo`, which filters it, or
-  a named escape whose bar it clears.
-- **`Repo::update` of an active model setting nothing** answers `RepoError::NotFound`, a
-  `404`, for a row outside the caller's `Update` scope or a tombstone, where it handed the row
-  back, and for a key no row holds, where it said `RecordNotFound`. A service using it to read
-  reads with `Repo::find_by_id`.
-- **`nest_rs::database::with_request_executor` or `with_job_executor`** no
-  longer resolves (`E0425`), nor does an `Ability` passed to `with_ambient` or
-  `cx.attach` (`the trait bound Ability: AmbientValue is not satisfied`). Run a
-  service test through `app.unit(ability, || …)` or `app.system_unit(|| …)`,
-  and attach the caller's ability through `AbilityGuard`.
-- **A job unit opened inside a request** — `run_unit` with
-  `ExecutorScope::Job` — or work a job captured and a request re-enters runs
-  as the request: with no ability its `Repo` reads match no row, at the same
-  `warn`. System work runs in a queue attempt or a tick of its own.
-- **A stale or mangled page cursor** — an `after` no page issued — is refused
-  where 6.x served the first page: a `#[crud]` list answers `400`, its problem
-  ``query parameter `after`: not a cursor this endpoint issued`` under
-  `INVALID_ARGUMENT`, and GraphQL a field error, `Invalid value for argument
-  "after", not a cursor this endpoint issued`. Neither quotes the cursor; an
-  empty `after` is still the first page. Follow the `Link` header's `next`.
-- **A health probe or dashboard keyed on `db` or `db_ready`** reads nothing:
-  the key is `seaorm`, beside `redis[:<instance>]` and `storage`. A readiness
-  method named `seaorm`, `redis` or `storage` in an app that opens that
-  resource fails the boot.
-- **An import of `SeaOrmHealthModule`** fails to compile, rustc naming the
-  item `nest_rs::seaorm` no longer has, as does one of `RedisHealthModule` or
-  `StorageHealthModule`. Delete the import: the module opening each resource
-  attaches its check, and `HealthModule` runs it.
-- **A replica out of rotation while its database, a Valkey or the store is
-  down** — where 6.x kept it serving, unless `SeaOrmHealthModule` checked the
-  pool — is that resource's check: an app importing `HealthModule` checks every
-  resource it or its features open (step 11). The `503`'s `error` names it:
-  `seaorm`, `redis[:<instance>]` or `storage`.
 - **A log query on a renamed line or field** finds nothing: the 6.x line
   `shutdown signal received` is `app draining`, `transport listening` at `info`
   is `app ready`, `running lifecycle hook` is the `lifecycle.hook` line, a

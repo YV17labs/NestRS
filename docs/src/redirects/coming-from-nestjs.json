@@ -1,3 +1,4 @@
 {
-  "/coming-from-nestjs/observe/": "/opentelemetry/"
+  "/coming-from-nestjs/observe/": "/opentelemetry/",
+  "/coming-from-nestjs/what-runs-differently/": "/coming-from-nestjs/"
 }

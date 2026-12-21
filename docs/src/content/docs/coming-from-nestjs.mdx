@@ -1,0 +1,546 @@
+---
+title: Coming from NestJS
+description: Map your NestJS reflexes onto NestRS decorators, one habit and one example at a time.
+---
+
+You still write a module, a service and a thin controller, and decorators still
+carry the wiring. Here is a guarded route in NestJS:
+
+```ts title="users.controller.ts"
+@Controller('users')
+@UseGuards(AuthnGuard, AuthzGuard)
+export class UsersController {
+  constructor(private readonly svc: UsersService) {}
+
+  @Get(':id')
+  async get(@Param('id') id: string): Promise<User> {
+    return this.svc.findInOrg(id);
+  }
+}
+```
+
+And the same slice in NestRS:
+
+```rust title="crates/features/src/users/http/controller.rs"
+use std::sync::Arc;
+
+use nest_rs::authz::Read;
+use nest_rs::http::{Json, controller, routes};
+use nest_rs::seaorm::Authorized;
+
+use crate::authn::AuthnGuard;
+use crate::authz::AuthzGuard;
+use crate::users::{Entity as UserEntity, User, UsersService};
+
+#[controller(path = "/users")]
+#[use_guards(AuthnGuard, AuthzGuard)]
+pub struct UsersController {
+    #[inject]
+    svc: Arc<UsersService>,
+}
+
+#[routes]
+impl UsersController {
+    #[get("/{id}")]
+    #[authorize(Read, bind = UsersService)]
+    async fn get(&self, user: Authorized<Read, UserEntity>) -> Json<User> {
+        Json(User::from(&*user))
+    }
+}
+```
+
+`@Param('id')` hands you a string to look up; `bind` hands you the row. A row
+outside the caller's org answers `403`, an absent one `404`.
+
+## The equivalence table
+
+| NestJS | NestRS |
+|---|---|
+| `@Module({ imports, providers })` | `#[module(imports = [...], providers = [...])]` |
+| `@Module({ controllers })` | the same `providers` list |
+| `@Injectable()` | `#[injectable]` |
+| `@Controller('users')` | `#[controller(path = "/users")]` |
+| `@Get()`, `@Post()` | `#[get("/")]`, `#[post("/")]` in a `#[routes]` impl |
+| `@Get(':id')`, `@Get('files/*path')` | `#[get("/{id}")]`, `#[get("/files/{*path}")]`, in [path templating](/http/#writing-a-route-template) |
+| `CanActivate` | the `Guard` trait and `#[use_guards(...)]` |
+| DTO and `class-validator` | `#[expose(validate(...))]` on the entity's column |
+| `@Param('id')`, `@Query()`, `@Body()` | the parameter's type: `Path<Uuid>`, `Query<F>`, `Json<T>` |
+| `@ApiProperty()`, `@Field()` | one `#[expose]` on the column |
+| `@Inject('TOKEN')` | `Arc<dyn Trait>`, the provider listed `as dyn Trait` |
+| `@UseGuards(...)` | `#[use_guards(...)]` |
+| `@UseInterceptors(...)` | `#[use_interceptors(...)]` |
+| `@UseFilters(...)`, `@Catch(T)` | `#[use_exception_filters(...)]`, `type Exception = T` |
+| `APP_GUARD` | `GlobalGuards<(...)>` in the module the app boots |
+| `APP_INTERCEPTOR` | `GlobalInterceptors<(...)>`, or `#[interceptor(stage = unit)]` around the guards |
+| `APP_FILTER`, `APP_PIPE` | `GlobalExceptionFilters<(...)>`, `GlobalPipes<(...)>` |
+| `HttpException` with an error code | `nest_rs::core::Problem` and its `Code`, on every edge |
+| `AsyncLocalStorage`, `nestjs-cls` | the [ambient context](/fundamentals/execution-context/#what-a-unit-carries) |
+| `@Resolver()` | `#[resolver]`, `#[operations]`, a posture per operation |
+| `OnModuleInit` | `#[on_module_init]` in a `#[hooks]` impl |
+| hooks by DI level | one hook at a time, [dependencies first](/fundamentals/lifecycle/#ordering-and-failure) |
+| `onModuleDestroy()`, `beforeApplicationShutdown()` | `#[on_module_destroy]`, `#[before_application_shutdown]`, [once transports drained](/fundamentals/lifecycle/#the-five-phases) |
+| `onApplicationShutdown(signal)` | `#[on_application_shutdown]`, `cause()` on `Arc<AppLifecycle>` |
+| `ConfigModule.forRoot()`, `registerAs` | `#[config(namespace = "…")]`, `<PREFIX>_<NS>__<KEY>` |
+| `forRootAsync({ useFactory })` | `for_root` and the environment, or [a factory](/extending/#opening-a-resource) |
+| `ServeStaticModule.forRoot()` | `StaticFilesModule::for_root(...)`, a folder or `Embedded::of::<WebAssets>()` |
+| `@nestjs/resilience` | `#[resilient(...)]` ([carrying it over](#carrying-resilience-over)) |
+| `Test.createTestingModule()` | `TestApp` booting the real `ApiModule` |
+| `createApplicationContext()` | `build()`, `init()`, `close()` ([no server](/fundamentals/lifecycle/#running-without-serving)) |
+| `nest g resource users` | `nestrs g resource users` |
+| `@nestjs/skills` | the generated `AGENTS.md` and [`nestrs docs`](/cli/#reading-the-docs-offline) |
+| DI resolved at run time | an access graph checked at boot |
+
+## Composing modules
+
+### Listing a controller
+
+A controller is a provider like any other, so `#[module]` has no second list:
+
+```rust title="crates/features/src/users/http/module.rs (from the demo)"
+use nest_rs::core::module;
+
+use super::controller::UsersController;
+use crate::authz::AuthzModule;
+use crate::users::UsersModule;
+
+#[module(
+    imports = [UsersModule, AuthzModule],
+    providers = [UsersController],
+)]
+pub struct UsersHttpModule;
+```
+
+Resolvers, gateways, processors and MCP tools are listed the same way. A
+transport mounts only where its module is reached, so an API and a worker share
+one feature crate.
+
+### Sharing a provider
+
+The module binds the implementation to a trait:
+
+```rust title="crates/features/src/posts/module.rs"
+use nest_rs::core::module;
+
+use super::service::{PostsService, PostsServiceImpl};
+
+#[module(providers = [PostsServiceImpl as dyn PostsService])]
+pub struct PostsModule;
+```
+
+A consumer imports `PostsModule` and injects the trait:
+
+```rust title="crates/features/src/feed/service.rs"
+use std::sync::Arc;
+
+use nest_rs::core::injectable;
+
+use crate::posts::PostsService;
+
+#[injectable]
+pub struct FeedService {
+    #[inject]
+    posts: Arc<dyn PostsService>,
+}
+```
+
+There is no `exports` list: Rust's `pub` decides what another crate can name.
+
+## Guarding every route
+
+### Declaring the app's guards
+
+`APP_GUARD` becomes a pool in the module `main` boots:
+
+```rust title="apps/api/src/module.rs"
+use features::authn::AuthnGuard;
+use features::authz::AuthzGuard;
+use nest_rs::core::module;
+use nest_rs::guards::GlobalGuards;
+
+#[module(
+    imports = [/* … */],
+    providers = [GlobalGuards<(AuthnGuard, AuthzGuard)>],
+)]
+pub struct ApiModule;
+```
+
+An HTTP route no guard covers refuses the boot, which names it. A guard also
+bound on a controller runs once per request.
+
+### Opening a route
+
+A route open to everyone says so:
+
+```rust title="crates/features/src/status/http/controller.rs"
+use nest_rs::http::{controller, routes};
+
+#[controller(path = "/status")]
+pub struct StatusController;
+
+#[routes]
+impl StatusController {
+    #[get("/")]
+    #[public]
+    async fn status(&self) -> &'static str { "ok" }
+}
+```
+
+A route naming neither `#[public]` nor `#[authorize]` reads nothing a grant
+guards, so the line you forget fails closed.
+
+## Writing a handler
+
+### Reading a parameter by its type
+
+The parameter's type is the decorator:
+
+```rust title="crates/features/src/posts/http/controller.rs"
+use nest_rs::http::{Json, Path, Query, routes};
+use uuid::Uuid;
+// …
+
+#[routes]
+impl PostsController {
+    // @Param('id')
+    #[get("/{id}/history")]
+    #[authorize(Read, PostEntity)]
+    async fn history(&self, Path(id): Path<Uuid>) -> Json<Vec<Post>> { /* … */ }
+
+    // @Query()
+    #[get("/search")]
+    #[authorize(Read, PostEntity)]
+    async fn search(&self, Query(filter): Query<PostFilter>) -> Json<Vec<Post>> { /* … */ }
+
+    // @Body()
+    #[post("/import")]
+    #[authorize(Create, PostEntity)]
+    async fn import(&self, Json(post): Json<CreatePost>) -> Json<Post> { /* … */ }
+}
+```
+
+The parse, the rules `CreatePost` declares and the `400` come from that type. The
+others are on [Reading the request](/http/#reading-the-request).
+
+### Wrapping a handler
+
+`intercept` is an `async fn` around the handler:
+
+```rust title="crates/features/src/posts/http/interceptor.rs (from the demo)"
+use nest_rs::core::{Interceptor, Layer, Next, Outcome, UnitContext, async_trait, injectable};
+use nest_rs::http::HttpView;
+
+#[injectable]
+#[derive(Layer)]
+pub struct PostAuditInterceptor;
+
+#[async_trait]
+impl Interceptor for PostAuditInterceptor {
+    async fn intercept(&self, cx: &mut UnitContext<'_>, next: Next<'_>) -> Outcome {
+        let outcome = next.run(cx).await;
+        let status = HttpView::of(cx)
+            .ok()
+            .and_then(|view| view.response())
+            .map(|resp| resp.status().as_u16());
+        tracing::info!(
+            target: crate::posts::TARGET,
+            status,
+            "post request audited",
+        );
+        outcome
+    }
+}
+```
+
+What follows `next.run(cx).await` is what `.pipe(map(...))` held.
+
+### Reading the execution context
+
+`SetMetadata` becomes a typed value on the handler:
+
+```rust title="crates/features/src/posts/http/controller.rs"
+#[get("/audit")]
+#[use_guards(RolesGuard)]
+#[meta(Roles(&[Role::Admin]))]
+async fn audit(&self) -> &'static str { "ok" }
+```
+
+A guard reads it by its type:
+
+```rust title="crates/features/src/posts/guard.rs"
+// …
+pub struct Roles(pub &'static [Role]);
+
+#[async_trait]
+impl Guard for RolesGuard {
+    // …
+    async fn check(&self, cx: &mut UnitContext<'_>) -> Result<(), Denial> {
+        let Some(Roles(required)) = cx.reflector().get::<Roles>() else {
+            return Ok(());
+        };
+        let claims = cx.require::<Claims>()?;
+        claims
+            .roles
+            .iter()
+            .any(|role| required.contains(role))
+            .ok_or_else(|| Denial::forbidden("a role this route requires is missing"))
+    }
+}
+```
+
+Every layer reads one [`UnitContext`](/fundamentals/execution-context/):
+
+| NestJS | NestRS |
+|---|---|
+| `context.getType()` | `cx.edge()` |
+| `switchToHttp()` | `cx.switch_to::<HttpView>()`, or `HttpView::of(cx)?` |
+| `switchToWs()`, `GqlExecutionContext` | `cx.switch_to::<WsView>()`, `cx.switch_to::<GraphqlView>()` |
+| `getHandler()`, `getClass()` | `cx.handler()` |
+| `SetMetadata`, `Reflector.createDecorator` | `#[meta(value)]` |
+| `reflector.getAllAndOverride` | `cx.reflector().get::<M>()` |
+| `reflector.getAllAndMerge` | `cx.reflector().get_all::<M>()` |
+
+### Carrying a value through a unit
+
+What `AsyncLocalStorage` or `nestjs-cls` carried is a type marked ambient:
+
+```rust title="crates/features/src/posts/tenant.rs"
+use nest_rs::core::{AmbientValue, ambient};
+use uuid::Uuid;
+
+pub struct Tenant(pub Uuid);
+
+impl AmbientValue for Tenant {}
+
+pub fn tenant() -> Option<Uuid> {
+    ambient::<Tenant>().map(|tenant| tenant.0)
+}
+```
+
+A guard adds one with `cx.attach(Tenant(claims.org_id))`, and every service the
+unit reaches reads it.
+
+## Configuring an app
+
+### Pinning a module's config
+
+`forRoot` takes one typed value:
+
+```rust title="apps/api/src/module.rs"
+use nest_rs::core::module;
+use nest_rs::http::{HttpConfig, HttpModule};
+
+#[module(imports = [
+    HttpModule::for_root(HttpConfig { compression: true, ..Default::default() }),
+    // …
+])]
+pub struct ApiModule;
+```
+
+The pin is a base the process's variables overlay, never a `.env` file's
+([the dual-path rule](/configuration/#the-dual-path-rule)). A deployment still
+moves the port:
+
+```bash
+NESTRS_HTTP__PORT=3002 nestrs run dev api
+```
+
+### Declaring a config of your own
+
+`registerAs` becomes a struct whose fields name its variables:
+
+```rust title="crates/features/src/posts/config.rs"
+use nest_rs::config::config;
+
+#[config(namespace = "posts")]
+#[derive(Clone, Default)]
+pub struct PostsConfig {
+    pub feed_title: String,
+    pub drafts_visible: bool,
+}
+```
+
+```bash title=".env"
+NESTRS_POSTS__FEED_TITLE="Publish"
+NESTRS_POSTS__DRAFTS_VISIBLE=false
+```
+
+Inject `Arc<PostsConfig>`. A malformed value stops the boot and names its variable.
+
+## Declaring data
+
+### Exposing a column once
+
+One line replaces the entity's, `@ApiProperty()`'s and `@Field()`'s copies:
+
+```rust title="crates/features/src/users/entities/user.rs (from the demo, abridged)"
+#[expose(
+    name = "User",
+    service = super::super::service::UsersService,
+    graphql,
+    soft_delete,
+    timestamps
+)]
+#[sea_orm::model]
+#[derive(Clone, Debug, DeriveEntityModel)]
+#[sea_orm(table_name = "user")]
+pub struct Model {
+    // …
+    #[expose(input(create, update), validate(length(min = 1)))]
+    pub name: String,
+    #[expose(input(create, update), validate(email), nullable)]
+    pub email: String,
+    pub role: UserRole,
+    // …
+}
+```
+
+`role` has no `#[expose]`, so it reaches no transport. A new column never widens
+the API by accident.
+
+## Running and testing
+
+### Running a hook
+
+A hook is a method of the provider it closes:
+
+```rust title="crates/features/src/users/service.rs (from the demo)"
+#[hooks]
+impl UsersService {
+    #[on_application_shutdown]
+    async fn report(&self) -> Result<()> {
+        let count = Repo::<Users>::scoped(Action::Read).count().await?;
+        tracing::debug!(target: crate::users::TARGET, count, "users present at shutdown");
+        Ok(())
+    }
+}
+```
+
+Hooks run one at a time, dependencies first, and shutdown hooks in reverse.
+
+### Testing through the app
+
+`TestApp` boots your root module, and a double takes `overrideProvider`'s place:
+
+```rust title="apps/api/tests/e2e/posts.rs"
+use std::sync::Arc;
+
+use api::ApiModule;
+use features::posts::PostsService;
+use nest_rs::http::StatusCode;
+use nest_rs::testing::TestApp;
+
+#[tokio::test]
+async fn an_anonymous_read_is_refused() {
+    let app = TestApp::builder()
+        .module::<ApiModule>()
+        .override_dyn::<dyn PostsService>(Arc::new(StubPosts))
+        .build()
+        .await
+        .unwrap();
+
+    app.http().get("/posts").send().await.assert_status(StatusCode::UNAUTHORIZED);
+}
+```
+
+`StubPosts` is your implementation of the trait. The rest of the app is the one
+production runs.
+
+## Carrying resilience over
+
+### Decorating the call
+
+The decorator goes on the service method that makes the call:
+
+```rust title="crates/features/src/posts/service.rs"
+// …
+#[resilient(upstream, idempotent, timeout = "2s")]
+pub async fn preview(&self, post: Uuid) -> Result<String, ResilienceError<ReqwestError>> {
+    let url = format!("{}/previews/{post}", self.config.upstream_url);
+    Ok(reqwest::get(url).await?.error_for_status()?.text().await?)
+}
+```
+
+`upstream` is an injected `Arc<ResiliencePolicy<Upstream>>`, one policy per
+dependency ([Resilience](/resilience/)).
+
+### Setting the policy
+
+A preset becomes the policy's variables:
+
+```bash title=".env"
+NESTRS_RESILIENCE__UPSTREAM__RETRIES=2
+NESTRS_RESILIENCE__UPSTREAM__TIMEOUT_MS=2000
+NESTRS_RESILIENCE__UPSTREAM__BREAKER_WINDOW=20
+NESTRS_RESILIENCE__UPSTREAM__BREAKER_FAILURES=5
+NESTRS_RESILIENCE__UPSTREAM__BREAKER_OPEN_SECS=30
+```
+
+Each option has its variable, its key or its method:
+
+| `@nestjs/resilience` | NestRS |
+|---|---|
+| `retry.attempts` | `RETRIES`, or `retries = N` |
+| `retry.backoff` | `BACKOFF_FIRST_MS`, `BACKOFF_CEILING_MS` |
+| `retryIf`, `retryOnResult` | `retry_if`, `retry_ok_if` |
+| `idempotent` | `idempotent`, always written |
+| `@Timeout`, `@Signal` | `TIMEOUT_MS` or `timeout`, `cancel` |
+| `slidingWindow`, by count or time | `BREAKER_WINDOW`, `BREAKER_AGE_SECS` |
+| `failureRateThreshold` | `BREAKER_FAILURES` |
+| `openDuration`, `halfOpenMaxCalls` | `BREAKER_OPEN_SECS`, `BREAKER_PROBES` |
+| `recordIf` | `record_if` |
+| `breaker.state`, `breaker.stats` | `breaker_state()`, `breaker_stats()` |
+| `trip()`, `reset()` | `open_breaker(duration)`, `close_breaker()` |
+| `maxConcurrent`, `maxQueue`, `queueTimeout` | `CONCURRENCY`, `CONCURRENCY_WAITERS`, `CONCURRENCY_WAIT_MS` |
+| `outboundRateLimit` | `RATE_LIMIT`, `RATE_WINDOW_SECS`, `RATE_WAIT_MS` |
+| `@Fallback` | `fallback`, `fallback_if` |
+| `events$` | `events()` on the policy |
+| `mapErrors` | one `503` `UNAVAILABLE`; `refusal()` tells the causes apart |
+
+A few settings count something else:
+
+| Setting | What changes |
+|---|---|
+| retries | the sends after the first, not the total |
+| a `501` or a `505` | sent once |
+| the breaker's threshold | a count of failures, not a rate ([the arithmetic](/resilience/#how-it-opens-and-closes)) |
+| half-open probes | one at a time, in a row |
+| order | one fixed order; a bulkhead slot is held across retries |
+| state | each replica keeps its own |
+
+## What you will not find
+
+| NestJS | Where its job went |
+|---|---|
+| `configure(consumer)`, `registerPreRequestHook` | A guard, an interceptor or a pipe. [Where a middleware lands](/fundamentals/request-lifecycle/#where-a-middleware-lands) maps each. |
+| `@Global()` | Configs and connections are [global](/fundamentals/modules/#what-is-global). Any other provider is imported. |
+| `app.enableShutdownHooks()` | Shutdown hooks always run. One failing never skips the rest. |
+| `gracefulShutdownTimeoutMs`, `return503OnClosing` | The server stops accepting and answers what it took. The platform [drains the replica first](/fundamentals/shutdown/#leaving-the-load-balancer-first). |
+| `forwardRef()` | A cycle is refused; [the errors below](#what-fails-if-you-get-it-wrong) name the edit. |
+| RxJS in an interceptor | Plain `async` code around `next.run(cx)`. |
+
+## What fails if you get it wrong
+
+Two modules importing each other boot until a provider crosses the cycle. The
+boot then names what was missing and where to move it:
+
+```text
+module `UsersModule`: `UsersService` was never built — it needs `PostsService`, which nothing had registered when `UsersModule`'s providers were built; `UsersModule` and `PostsModule` import each other, so one registers before the other's providers exist: move what both need into a module both import
+```
+
+Providers waiting on each other are refused whatever modules list them:
+
+```text
+module `PostsModule`: singleton provider cycle `PostsService` → `UsersService` → `PostsService` — break it by moving what both need into a third provider both inject, by passing the value as a method argument, or by publishing an event one side listens to
+```
+
+| What you forgot | Where its error is |
+|---|---|
+| a guard on a route | [The request lifecycle](/fundamentals/request-lifecycle/#what-fails-if-you-get-it-wrong) |
+| the import a provider comes from | [The access graph](/fundamentals/providers/#the-access-graph) |
+| that a pin hides a `.env` key | [Variables nothing reads](/configuration/#variables-nothing-reads) |
+
+## Going further
+
+- [Tutorial](/tutorial/): build an API one step at a time.
+- [Fundamentals](/fundamentals/): modules, providers, guards, interceptors and filters.
+- [Why NestRS](/why/): what the framework carries for you.

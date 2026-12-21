@@ -300,7 +300,7 @@ export default defineConfig({
             { label: 'Why NestRS', slug: 'why' },
             { label: 'Why not axum?', slug: 'why-not-axum' },
             { label: 'Benchmarks', slug: 'benchmarks' },
-            { autogenerate: { directory: 'coming-from-nestjs' } },
+            { label: 'Coming from NestJS', slug: 'coming-from-nestjs' },
             { label: 'Getting started', slug: 'getting-started' },
             { autogenerate: { directory: 'publish' } },
             { label: 'Semver policy', slug: 'semver' },

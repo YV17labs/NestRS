@@ -3,7 +3,6 @@
 # updates turned on in the repository's settings; the weekly whole check is
 # `audit-lines.yml`'s. Security updates alone: no version-update pull request
 # may be open, so Dependabot opens one only for an advisory a release fixes.
-# The benchmarks' trees stay out (.claude/decisions/ci-on-change.md).
 
 version: 2
 updates:
@@ -12,6 +11,7 @@ updates:
     directories:
       - /
       - /demo
+      - /bench/sut/nestrs
     schedule:
       interval: weekly
     open-pull-requests-limit: 0

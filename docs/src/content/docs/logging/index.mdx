@@ -405,9 +405,11 @@ pub const JOB: Unit = nest_rs_core::unit!(
 The name is `<crate>.<unit>`, `nestrs_kafka.message` for a package, and the span,
 the log record's event name and the console's message all read it; `unit!`
 refuses a name its crate does not own, and the edge words, `lifecycle` and the
-harness's `testing` stay the framework's. The package opens its span with
-`operation_span!` on its own target and files its line on `nest_rs::operation`,
-and `duration:` a `DurationHistogram` keyed by its span's fields
+harness's `testing` stay the framework's: `testing.unit`, on `nest_rs::testing`,
+is the unit a suite runs a service's body in
+([`app.unit`](/testing/#running-a-service-in-a-unit)). The package opens its
+span with `operation_span!` on its own target and files its line on
+`nest_rs::operation`, and `duration:` a `DurationHistogram` keyed by its span's fields
 (`MetricAttribute::bounded`, `MetricAttribute::known`) records every unit as an
 edge's are. The grammar is `nest_rs_core::operation_log`'s
 ([writing a transport](/extending/transport/),

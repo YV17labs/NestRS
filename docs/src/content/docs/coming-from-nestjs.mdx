@@ -77,7 +77,7 @@ outside the caller's org answers `403`, an absent one `404`.
 | `AsyncLocalStorage`, `nestjs-cls` | the [ambient context](/fundamentals/execution-context/#what-a-unit-carries) |
 | `@Resolver()` | `#[resolver]`, `#[operations]`, a posture per operation |
 | `OnModuleInit` | `#[on_module_init]` in a `#[hooks]` impl |
-| hooks by DI level | one hook at a time, [dependencies first](/fundamentals/lifecycle/#ordering-and-failure) |
+| hooks module by module, the deepest import first | one hook at a time, [dependencies first](/fundamentals/lifecycle/#ordering-and-failure) |
 | `onModuleDestroy()`, `beforeApplicationShutdown()` | `#[on_module_destroy]`, `#[before_application_shutdown]`, [once transports drained](/fundamentals/lifecycle/#the-five-phases) |
 | `onApplicationShutdown(signal)` | `#[on_application_shutdown]`, `cause()` on `Arc<AppLifecycle>` |
 | `ConfigModule.forRoot()`, `registerAs` | `#[config(namespace = "…")]`, `<PREFIX>_<NS>__<KEY>` |
@@ -501,7 +501,9 @@ A few settings count something else:
 | Setting | What changes |
 |---|---|
 | retries | the sends after the first, not the total |
-| a `501` or a `505` | sent once |
+| `maxQueue` | a call waits only where `CONCURRENCY_WAIT_MS` is set; `maxQueue: 0` is that variable unset, and `CONCURRENCY_WAITERS=0` is no bound |
+| a `501` or a `505` | sent once, and left out of the breaker |
+| an `HttpException` of `408` or `429` | sent again, and counted by the breaker |
 | the breaker's threshold | a count of failures, not a rate ([the arithmetic](/resilience/#how-it-opens-and-closes)) |
 | half-open probes | one at a time, in a row |
 | order | one fixed order; a bulkhead slot is held across retries |
@@ -511,7 +513,7 @@ A few settings count something else:
 
 | NestJS | Where its job went |
 |---|---|
-| `configure(consumer)`, `registerPreRequestHook` | A guard, an interceptor or a pipe. [Where a middleware lands](/fundamentals/request-lifecycle/#where-a-middleware-lands) maps each. |
+| `configure(consumer)`, `registerPreRequestHook` | A guard, an interceptor or a pipe; before the guards, an interceptor at the unit stage. [Where a middleware lands](/fundamentals/request-lifecycle/#where-a-middleware-lands) maps each. |
 | `@Global()` | Configs and connections are [global](/fundamentals/modules/#what-is-global). Any other provider is imported. |
 | `app.enableShutdownHooks()` | Shutdown hooks always run. One failing never skips the rest. |
 | `gracefulShutdownTimeoutMs`, `return503OnClosing` | The server stops accepting and answers what it took. The platform [drains the replica first](/fundamentals/shutdown/#leaving-the-load-balancer-first). |

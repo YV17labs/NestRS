@@ -69,8 +69,8 @@ before the body: a post the caller may not update answers `403`.
 | a facade, `app()` | an injected field [the boot checks](/fundamentals/providers/#the-access-graph) |
 | middleware | a guard, an interceptor or a pipe, [by role](/fundamentals/request-lifecycle/#where-a-middleware-lands) |
 | `FormRequest` | an [`#[input]` struct](/pipes/#validating-input) taken as `Json<T>` |
-| an Eloquent model, `$fillable` | [an entity](/seaorm/#declaring-an-entity) under `#[expose]`, `input(create, update)` |
-| `$hidden`, an API resource | no `#[expose]`, or the policy's [`.fields`](/authz/#masking-a-reply) |
+| an Eloquent model, `#[Fillable]` or `$fillable` | [an entity](/seaorm/#declaring-an-entity) under `#[expose]`, `input(create, update)` |
+| `#[Hidden]` or `$hidden`, an API resource | no `#[expose]`, or the policy's [`.fields`](/authz/#masking-a-reply) |
 | a global scope | [a grant's `.when`](/authz/#filtering-rows) |
 | route model binding | [`#[authorize(Update, bind = PostsService)]`](/authz/#binding-a-route-to-a-row) |
 | a policy, `Gate::define` | one [`AbilityFactory`](/authz/#writing-the-policy) |
@@ -81,16 +81,17 @@ before the body: a post the caller may not update answers `403`.
 | a `ShouldQueue` job | [`#[queue]`](/queue/#pushing-jobs) and `#[process]` |
 | `dispatch()`, `->delay()` | [`push`, `push_with`](/queue/#pushing-from-a-service) |
 | `->afterCommit()` | the default [inside a unit](/queue/#pushing-inside-a-transaction) |
-| `$tries`, `failed_jobs` | [`retries`, the dead letter](/queue/#retries-and-failure) |
+| `#[Tries(3)]` or `$tries = 3` | [`retries = 2`](/queue/#setting-the-retry-budget), the attempts after the first |
+| `failed_jobs` | [the dead letter](/queue/#retries-and-failure) |
 | the scheduler | [`#[cron]`, `#[every]`](/schedule/#declaring-jobs) |
 | `onOneServer()` | [`replicas = "one"`](/schedule/#firing-once-across-replicas) |
 | an event, its listener | `emit`, [`#[on_event]`](/events/#listening) |
 | broadcasting | [a WebSocket gateway](/ws/#pushing-from-a-service) |
 | `Storage::disk()` | [`Storage`](/storage/) |
-| `throttle:60,1` | [`ThrottlerGuard`](/throttler/) |
+| the `throttle` middleware | [`ThrottlerGuard`](/throttler/) |
 | `Http::get()` | your `reqwest` client under [`ReqwestMiddleware`](/reqwest/) |
 | Socialite | [`SocialModule`](/social/) |
-| Passport | [the authorization server](/oauth-server/) |
+| Passport's client credentials grant | [the token endpoint](/oauth-server/), which holds no other grant |
 | Sanctum | [a bearer strategy](/authn/) |
 | `config()` | [a `#[config]` struct](/configuration/) |
 | `Log::info()` | [`tracing::info!`](/logging/) |
@@ -130,7 +131,7 @@ use nest_rs::http::{Json, Result, routes};
 // …
 
 #[input]
-pub struct SchedulePost {
+pub struct SchedulePostDto {
     #[validate(length(min = 1, max = 120))]
     pub title: String,
     #[validate(url)]
@@ -141,7 +142,7 @@ pub struct SchedulePost {
 impl PostsController {
     #[post("/schedule")]
     #[authorize(Create, PostEntity)]
-    async fn schedule(&self, Json(form): Json<SchedulePost>) -> Result<()> { /* … */ }
+    async fn schedule(&self, Json(form): Json<SchedulePostDto>) -> Result<()> { /* … */ }
 }
 ```
 
@@ -237,12 +238,13 @@ impl AbilityFactory for AuthzAbility {
 }
 ```
 
-The same grant filters the query, gates the write and leaves the other columns
-`null` in the reply.
+The same policy filters the query, gates the write and leaves the other columns `null`
+in the reply.
 
 ### Committing two writes together
 
-A request is already one transaction. `atomic` groups writes inside it:
+A mutating request is already one transaction. `atomic` makes a group of writes stand
+or fall together inside it, or in a transaction of its own on a `GET`, which has none:
 
 ```rust title="crates/features/src/users/service.rs (from the demo, abridged)"
 let provisioned: Result<entity::Model, ServiceError> = atomic(async {
@@ -401,7 +403,7 @@ nestrs run db up
 | `route:list` | the `mounted` lines of a boot, on `nest_rs::routes` |
 | `test` | `nestrs run test` |
 
-## Testing
+## Testing an app
 
 ### Calling a route
 

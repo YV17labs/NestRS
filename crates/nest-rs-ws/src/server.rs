@@ -5,8 +5,8 @@
 use std::any::TypeId;
 use std::collections::{HashMap, HashSet};
 use std::marker::PhantomData;
+use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, OnceLock};
 
 use nest_rs_core::injectable;
 use nest_rs_http::__private::normalize_mount_path;
@@ -48,7 +48,6 @@ struct Conn {
 
 /// A gateway whose sockets a registry holds, and the guard its upgrade identifies a
 /// caller by: `None` for one open to visitors.
-#[derive(Clone)]
 struct WiredGateway {
     host: &'static str,
     path: String,
@@ -66,8 +65,8 @@ pub struct WsServer<N: 'static = Global> {
     /// How many registries the binary links: each numbers in steps of it, from a start
     /// of its own.
     step: ConnId,
-    /// The first gateway wired onto this registry, whose posture every later one shares.
-    first: OnceLock<WiredGateway>,
+    /// Every gateway wired onto this registry, which each later one is held against.
+    gateways: Mutex<Vec<WiredGateway>>,
     // `fn() -> N` keeps `WsServer<N>: Send + Sync` without bounding `N`.
     _ns: PhantomData<fn() -> N>,
 }
@@ -86,7 +85,7 @@ impl<N: 'static> WsServer<N> {
             conns: Mutex::new(HashMap::new()),
             next: AtomicU64::new(start),
             step,
-            first: OnceLock::new(),
+            gateways: Mutex::default(),
             _ns: PhantomData,
         }
     }
@@ -105,23 +104,27 @@ impl<N: 'static> WsServer<N> {
             path: normalize_mount_path(path),
             guard,
         };
-        let first = self.first.get_or_init(|| wired.clone());
-        // Two gateways at one address are the transport's to refuse: no `namespace` parts them.
-        if first.path == wired.path {
-            return Ok(());
+        let mut gateways = self.gateways.lock();
+        for held in gateways.iter() {
+            // Two gateways at one address are the transport's to refuse: no `namespace` parts them.
+            if held.path == wired.path {
+                continue;
+            }
+            let (open, guarded, guard) = match (&held.guard, &wired.guard) {
+                (None, Some(guard)) => (held, &wired, guard),
+                (Some(guard), None) => (&wired, held, guard),
+                (None, None) | (Some(_), Some(_)) => continue,
+            };
+            return Err(GatewayPostureError::SharedRegistry {
+                open: open.host,
+                open_path: open.path.clone(),
+                guarded: guarded.host,
+                guarded_path: guarded.path.clone(),
+                guard: guard.clone(),
+            });
         }
-        let (open, guarded, guard) = match (&first.guard, &wired.guard) {
-            (None, Some(guard)) => (first, &wired, guard),
-            (Some(guard), None) => (&wired, first, guard),
-            (None, None) | (Some(_), Some(_)) => return Ok(()),
-        };
-        Err(GatewayPostureError::SharedRegistry {
-            open: open.host,
-            open_path: open.path.clone(),
-            guarded: guarded.host,
-            guarded_path: guarded.path.clone(),
-            guard: guard.clone(),
-        })
+        gateways.push(wired);
+        Ok(())
     }
 
     pub(crate) fn connect(&self, outbox: Sender<Frame>) -> ConnId {
@@ -547,6 +550,40 @@ mod tests {
                     .wire("FeedGateway", path, second)
                     .expect("the transport's to refuse");
             }
+        }
+    }
+
+    /// Sharing an address with the first hides no gateway from the others.
+    #[test]
+    fn two_postures_at_two_addresses_are_refused_whatever_order_wires_them() {
+        let gateways = [
+            ("MembersGateway", "/members", Some("MembersOnly")),
+            ("VisitorsGateway", "/members", None),
+            ("StaffGateway", "/staff", Some("StaffOnly")),
+        ];
+        for order in [
+            [0, 1, 2],
+            [0, 2, 1],
+            [1, 0, 2],
+            [1, 2, 0],
+            [2, 0, 1],
+            [2, 1, 0],
+        ] {
+            let server = WsServer::<Global>::default();
+            let refused = order
+                .into_iter()
+                .map(|at| gateways[at])
+                .find_map(|(host, path, guard)| {
+                    server.wire(host, path, guard.map(str::to_owned)).err()
+                })
+                .unwrap_or_else(|| panic!("{order:?} boots two postures at two addresses"))
+                .to_string();
+            assert!(
+                refused.starts_with(
+                    "the gateways `VisitorsGateway` at /members and `StaffGateway` at /staff"
+                ),
+                "{order:?}: {refused}",
+            );
         }
     }
 

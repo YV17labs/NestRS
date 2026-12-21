@@ -69,8 +69,17 @@ struct Conn {
 ///
 /// [`WsModule`]: crate::WsModule
 ///
+/// Each raw push is pinned private twice: named, which fails under any
+/// non-generic signature, and called, which fails under a generic one.
+///
 /// ```compile_fail,E0624
 /// let _ = nest_rs_ws::WsServer::<()>::broadcast_value;
+/// ```
+///
+/// ```compile_fail,E0624
+/// fn raw(server: &nest_rs_ws::WsServer<()>) {
+///     server.broadcast_value("x", nest_rs_ws::serde_json::Value::Null);
+/// }
 /// ```
 ///
 /// ```compile_fail,E0624
@@ -78,7 +87,19 @@ struct Conn {
 /// ```
 ///
 /// ```compile_fail,E0624
+/// fn raw(server: &nest_rs_ws::WsServer<()>) {
+///     server.emit_to_value("room", "x", nest_rs_ws::serde_json::Value::Null);
+/// }
+/// ```
+///
+/// ```compile_fail,E0624
 /// let _ = nest_rs_ws::WsServer::<()>::emit_value;
+/// ```
+///
+/// ```compile_fail,E0624
+/// fn raw(server: &nest_rs_ws::WsServer<()>, id: nest_rs_ws::ConnId) {
+///     server.emit_value(id, "x", nest_rs_ws::serde_json::Value::Null);
+/// }
 /// ```
 pub struct WsServer<G: 'static> {
     conns: Mutex<HashMap<ConnId, Conn>>,
@@ -288,6 +309,15 @@ fn warn_if_shed(event: &str, kind: &'static str, sent: usize, shed: usize) {
 ///
 /// ```compile_fail,E0624
 /// let _ = nest_rs_ws::WsClient::<()>::new;
+/// ```
+///
+/// ```compile_fail,E0624
+/// use std::sync::Arc;
+/// use nest_rs_ws::{ConnId, WsClient, WsServer};
+///
+/// fn built(id: ConnId, server: Arc<WsServer<()>>) -> WsClient<()> {
+///     WsClient::new(id, server)
+/// }
 /// ```
 ///
 /// ```compile_fail,E0599

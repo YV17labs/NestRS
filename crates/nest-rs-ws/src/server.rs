@@ -481,8 +481,12 @@ mod tests {
             .wire("ChatGateway", "/ws", guard())
             .expect("the first is taken");
         guarded
-            .wire("NotifyGateway", "/notify", guard())
-            .expect("one posture");
+            .wire(
+                "PartnersGateway",
+                "/partners",
+                Some("ApiKeyGuard".to_owned()),
+            )
+            .expect("one posture, whatever the guard");
         let open_after = guarded
             .wire("FeedGateway", "/feed", None)
             .expect_err("two postures");

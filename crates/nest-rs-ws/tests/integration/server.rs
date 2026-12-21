@@ -42,6 +42,28 @@ impl Guard for MembersOnly {
 
 impl GuardFor<HttpView> for MembersOnly {}
 
+/// Admits an upgrade carrying `x-staff`: another guard than [`MembersOnly`], in the
+/// other phase identifying a caller.
+#[injectable]
+#[derive(Default, Layer)]
+struct StaffOnly;
+
+#[async_trait]
+impl Guard for StaffOnly {
+    fn phase(&self) -> GuardPhase {
+        GuardPhase::Authentication
+    }
+
+    async fn check(&self, cx: &mut UnitContext<'_>) -> Result<(), Denial> {
+        match HttpView::of(cx)?.request().header("x-staff") {
+            Some(_) => Ok(()),
+            None => Err(Denial::unauthorized("missing staff header")),
+        }
+    }
+}
+
+impl GuardFor<HttpView> for StaffOnly {}
+
 #[gateway(path = "/members")]
 #[use_guards(MembersOnly)]
 struct MembersGateway;
@@ -88,7 +110,7 @@ impl VisitorsGateway {
 }
 
 #[gateway(path = "/staff")]
-#[use_guards(MembersOnly)]
+#[use_guards(StaffOnly)]
 struct StaffGateway;
 
 #[messages]
@@ -118,6 +140,19 @@ impl FeedGateway {
         client
             .broadcast("shouted", &"anyone")
             .expect("a string serializes")
+    }
+}
+
+#[gateway(path = "/news")]
+struct NewsGateway;
+
+#[messages]
+impl NewsGateway {
+    #[subscribe_message("here")]
+    #[public]
+    async fn here(&self, client: &WsClient) -> &'static str {
+        client.join(STAFF);
+        "here"
     }
 }
 
@@ -188,13 +223,20 @@ impl VipGateway {
     }
 }
 
-#[module(imports = [WsModule], providers = [MembersOnly, MembersGateway, StaffGateway])]
+#[module(
+    imports = [WsModule],
+    providers = [MembersOnly, StaffOnly, MembersGateway, StaffGateway],
+)]
 struct GuardedModule;
+
+#[module(imports = [WsModule], providers = [FeedGateway, NewsGateway])]
+struct OpenModule;
 
 #[module(
     imports = [WsModule],
     providers = [
         MembersOnly,
+        StaffOnly,
         MembersGateway,
         StaffGateway,
         NamespacedFeedGateway,
@@ -281,6 +323,10 @@ async fn present(mut socket: WsSocket) -> WsSocket {
 
 async fn as_member(app: &WsApp, path: &str) -> WsSocket {
     present(app.socket(path).header("x-member", "1").connect().await).await
+}
+
+async fn as_staff(app: &WsApp, path: &str) -> WsSocket {
+    present(app.socket(path).header("x-staff", "1").connect().await).await
 }
 
 async fn as_visitor(app: &WsApp, path: &str) -> WsSocket {
@@ -422,10 +468,30 @@ async fn a_namespace_on_the_open_gateway_keeps_every_push_on_its_own_side() {
 }
 
 #[tokio::test]
-async fn two_guarded_gateways_still_share_the_default_registry() {
+async fn two_gateways_open_to_visitors_still_share_the_default_registry() {
+    let app = served::<OpenModule>().await;
+    let mut visitor = as_visitor(&app, "/feed").await;
+    let mut reader = as_visitor(&app, "/news").await;
+
+    visitor.send("shout", Value::Null).await;
+    assert_eq!(pushed(&mut visitor, "shouted").await, 2);
+    assert_eq!(reader.next_envelope().await["event"], "shouted");
+    let server = app
+        .container()
+        .get::<WsServer>()
+        .expect("`WsModule` provides the default registry");
+    let reached = server
+        .emit_to(STAFF, "notice", &"anyone")
+        .expect("a string serializes");
+    assert_eq!(reached, 2);
+    app.shutdown().await.expect("shuts down");
+}
+
+#[tokio::test]
+async fn two_gateways_behind_different_guards_still_share_the_default_registry() {
     let app = served::<GuardedModule>().await;
     let mut member = as_member(&app, "/members").await;
-    let mut staff = as_member(&app, "/staff").await;
+    let mut staff = as_staff(&app, "/staff").await;
 
     member.send("announce", Value::Null).await;
     assert_eq!(pushed(&mut member, "announcement").await, 2);
@@ -440,7 +506,7 @@ async fn two_guarded_gateways_still_share_the_default_registry() {
 async fn two_gateways_open_to_visitors_share_a_marker_beside_two_guarded_ones() {
     let app = served::<TwoPairsModule>().await;
     let mut member = as_member(&app, "/members").await;
-    let mut staff = as_member(&app, "/staff").await;
+    let mut staff = as_staff(&app, "/staff").await;
     let mut visitor = as_visitor(&app, "/feed").await;
     let mut ticker = as_visitor(&app, "/ticker").await;
 

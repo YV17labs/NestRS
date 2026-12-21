@@ -113,7 +113,7 @@ nest-rs-core = { path = "../nest-rs-core" }
 # A subgraph's suite opens its SDL (`GraphqlConfig::federation_sdl`), a
 # `Surface` this crate names nowhere else.
 nest-rs-config = { path = "../nest-rs-config" }
-# A subscription's judged rows, read over the stream a domain event feeds.
+# A listener's push, its row judged as its emitter's would be.
 nest-rs-events = { path = "../nest-rs-events" }
 nest-rs-http = { path = "../nest-rs-http" }
 nest-rs-graphql = { path = "../nest-rs-graphql" }

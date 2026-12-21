@@ -28,7 +28,7 @@ snippet naming `posts` is Publish's unless the page says otherwise.
 | [`auth`](/security/split-deployment/) | 3001 | Authors sign in (OAuth2, JWT issuance) | HTTP |
 | [`api`](/tutorial/) | 3002 | Main API — users, orgs, posts, audio hooks | HTTP, GraphQL, OpenAPI, Schedule |
 | [`assistant`](/mcp/) | 3003 | AI tools over audio, users and posts (JWT-guarded) | MCP |
-| [`live`](/websockets/) | 3004 | Live comments and notifications | WebSockets |
+| [`live`](/ws/) | 3004 | Live comments and notifications | WebSockets |
 | [`worker`](/queue/) | 3005 | Async jobs — notifications, audio queue | Queue, Schedule, HTTP (health only) |
 
 ```bash

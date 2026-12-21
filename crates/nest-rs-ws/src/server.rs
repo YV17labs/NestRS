@@ -16,7 +16,8 @@ use tokio::sync::mpsc::Sender;
 use crate::envelope::WsEnvelope;
 
 /// Identifies one live connection within a [`WsServer`]. Allocated on connect;
-/// never reused within a process run.
+/// never reused within a process run. Each `WsServer<N>` counts its own, so an
+/// id names a connection only in the registry that issued it.
 pub type ConnId = u64;
 
 /// Bounded per-connection outbox capacity: a slow consumer sheds further pushes
@@ -110,7 +111,7 @@ impl<N: 'static> WsServer<N> {
     }
 
     /// Send `data` under `event` to a single connection. `Ok(false)` if the
-    /// connection is gone.
+    /// connection is gone or its outbox refused the frame.
     pub fn emit<T: Serialize>(
         &self,
         id: ConnId,
@@ -129,6 +130,11 @@ impl<N: 'static> WsServer<N> {
 /// Object-safe face of a [`WsServer`] — the push/room surface a [`WsClient`]
 /// needs without naming the namespace. Payloads cross it pre-encoded as
 /// [`serde_json::Value`] so the trait stays object-safe.
+///
+/// A `*_value` push sends its value as built. The refusal of a wire row judged
+/// for the caller pushing it is the typed pushes' ([`WsServer::broadcast`],
+/// [`WsClient::to`]), which read the row as they serialize it: a value a body
+/// built from such a row reaches every recipient with the caller's columns.
 pub trait Registry: Send + Sync + 'static {
     /// Add a connection to a room (idempotent; no-op if the id is gone).
     fn join(&self, id: ConnId, room: &str);
@@ -139,7 +145,8 @@ pub trait Registry: Send + Sync + 'static {
     /// Send a pre-encoded frame to every connection in `room`; returns the count
     /// reached.
     fn emit_to_value(&self, room: &str, event: &str, data: serde_json::Value) -> usize;
-    /// Send a pre-encoded frame to one connection; `false` if it is gone.
+    /// Send a pre-encoded frame to one connection; `false` if it is gone or its
+    /// outbox refused the frame.
     fn emit_value(&self, id: ConnId, event: &str, data: serde_json::Value) -> bool;
 }
 

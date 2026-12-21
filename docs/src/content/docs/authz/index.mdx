@@ -800,7 +800,7 @@ alone (`/{id}`, `/{id}/publish`, or `/summary` under `#[controller(path =
 GraphQL takes the same attribute on a `#[query]` or `#[mutation]`: the operation's
 `Authorized<A, E>` parameter becomes an `id: ID!` argument on the schema (`id_arg =
 …` renames it), loaded the same way, a missing row answering `NOT_FOUND`. An MCP
-[`#[resource]`](/mcp/resources-and-prompts/#resources) takes it too, reading the id
+[`#[resource]`](/mcp/#reading-a-resource) takes it too, reading the id
 off its template's one variable, and answers a denied row, a missing one and an id
 that is no v7 alike, *Resource not found*, the body never running; a WebSocket
 message and an MCP tool, prompt or listing name no id, and refuse the key. A bound
@@ -1047,7 +1047,8 @@ async fn post_published(&self) -> impl Stream<Item = Post> {
   a row judged for the caller pushing it — no recipient's ability judged it — and
   takes a row a job built, which holds every exposed column for no caller and
   answers nowhere else outside a job: kept in a cache and answered by a route, it
-  fails as another caller's.
+  fails as another caller's. [Pushing from a service](/ws/#pushing-from-a-service)
+  lists what each push sends.
 
 A subscription's item is a push no read filtered, so a rule only a read could
 decide grants nothing there, and an item a refusal makes leaves the stream — a row,
@@ -1295,9 +1296,9 @@ fails the boot, and a rate limit identifies no one, so it covers nothing.
 deserialized, each wire row the handler builds is judged for the caller, a gate no
 `AuthzGuard` reaches, at the upgrade or beside the message, refuses the boot, and
 one still finding no ambient ability fails closed
-([WebSocket message posture](/websockets/posture/)). An optional per-message
+([Gating a message](/ws/#gating-a-message)). An optional per-message
 `#[use_guards(...)]` still adds event-level checks: such a guard runs `Guard::check`
-and declares `GuardFor<WsView>` ([WebSocket guards](/websockets/guards/)).
+and declares `GuardFor<WsView>` ([Writing a guard for one message](/ws/#writing-a-guard-for-one-message)).
 
 ### MCP tools
 
@@ -1838,5 +1839,5 @@ The `403`, `404` and `400` a by-id route answers across tenants are asserted on
   under a production tenancy model, and their escape hatches.
 - [Authentication](/authn/) — how the principal an ability reads gets attached.
 - [Database](/database/) — the unit of work the query pre-filter runs in.
-- [MCP authorization](/mcp/authorization/) — the guards and postures of the MCP
-  edge, end to end.
+- [Authenticating MCP callers](/mcp/#authenticating-callers) — the guards and
+  postures of the MCP edge, end to end.

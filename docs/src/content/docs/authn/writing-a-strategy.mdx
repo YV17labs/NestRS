@@ -140,7 +140,7 @@ Mark the credential's subject as the actor. RFC 9068 §2.2 requires `sub` in a J
 access token, the client's own id when it acts on its own behalf, so a conformant
 credential always names one; a principal whose `actor_id` is `None` can still be
 authorized, but nothing can be bound to it alone, and an
-[MCP session](/mcp/configuration/#a-session-belongs-to-the-principal-that-opened-it)
+[MCP session](/mcp/#binding-a-session-to-its-principal)
 never opens for one. A principal bound to a tenant marks it beside, on the field
 read off the verified credential — a claim its issuer signed, never a header the
 caller sends beside it:

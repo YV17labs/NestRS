@@ -176,7 +176,7 @@ deep on each.
   sweep to find its decorated items and mounts only those reachable from the
   running app's root. GraphQL, WebSockets and MCP are *self-mounts* on the
   HTTP transport, not transports of their own.
-- **[Self-mount](/websockets/)** — an edge that mounts onto
+- **[Self-mount](/ws/)** — an edge that mounts onto
   `HttpTransport` instead of being its own transport, inheriting its
   port, CORS, and TLS: the WS `#[gateway]`, `/graphql`, MCP, and
   OpenAPI all self-mount, each declaring a `Handler` whose posture
@@ -191,7 +191,7 @@ deep on each.
   into the schema at boot; every
   `#[query]` / `#[mutation]` declares an access posture —
   `#[authorize(Action, Subject)]`, `#[public(Action, Subject)]` or a bare `#[public]`.
-- **[Gateway (WS)](/websockets/messages/)** — a struct marked with
+- **[Gateway (WS)](/ws/#handling-messages)** — a struct marked with
   `#[gateway(path = "/ws")]` whose `#[subscribe_message]` methods
   handle WS events; self-mounts on `HttpTransport`.
 - **[Processor (queue)](/queue/)** — a provider whose `#[processor]` impl

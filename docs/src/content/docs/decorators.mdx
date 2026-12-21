@@ -129,11 +129,11 @@ payload, a WS message and a tool's arguments all take them, from one path:
 
 | Decorator | Goes on | Summary | Read more |
 |---|---|---|---|
-| `#[gateway]` | struct | Mounts a WebSocket gateway at a path on the HTTP transport | [WebSockets](/websockets/) |
-| `#[messages]` | impl block | Binds gateway message handlers and lifecycle hooks | [Messages](/websockets/messages/) |
-| `#[subscribe_message]` | method | Handles one event in the `{ event, data }` envelope | [Messages](/websockets/messages/) |
-| `#[on_connect]` | method | Runs after the socket upgrades | [Rooms](/websockets/rooms/) |
-| `#[on_disconnect]` | method | Runs after the socket closes | [Rooms](/websockets/rooms/) |
+| `#[gateway]` | struct | Mounts a WebSocket gateway at a path on the HTTP transport | [WebSockets](/ws/) |
+| `#[messages]` | impl block | Binds gateway message handlers and lifecycle hooks | [Handling messages](/ws/#handling-messages) |
+| `#[subscribe_message]` | method | Handles one event in the `{ event, data }` envelope | [Handling messages](/ws/#handling-messages) |
+| `#[on_connect]` | method | Runs after the socket upgrades | [Running code at connect and disconnect](/ws/#running-code-at-connect-and-disconnect) |
+| `#[on_disconnect]` | method | Runs after the socket closes | [Running code at connect and disconnect](/ws/#running-code-at-connect-and-disconnect) |
 
 ## Queue
 
@@ -166,9 +166,9 @@ payload, a WS message and a tool's arguments all take them, from one path:
 | `#[mcp]` | struct | Mounts an MCP endpoint over HTTP, at `/mcp` or a declared path | [MCP](/mcp/) |
 | `#[tools]` | impl block | Serves the block's `#[tool]`, `#[prompt]`, `#[resource]` and `#[resources]` methods, deriving the advertised capabilities | [MCP](/mcp/) |
 | `#[tool]` | method | Exposes the method as an MCP tool; `description = "…"`, or the doc comment as a fallback | [MCP](/mcp/) |
-| `#[prompt]` | method | Exposes the method as an MCP prompt; `description = "…"`, or the doc comment as a fallback | [Resources and prompts](/mcp/resources-and-prompts/) |
-| `#[resource]` | method | Reads the URIs an RFC 6570 `template = "…"` writes, each variable a typed argument, or under `bind = Service` the row it names; `description = "…"`, or the doc comment as a fallback | [Resources and prompts](/mcp/resources-and-prompts/) |
-| `#[resources]` | method | Answers `resources/list`, one per host | [Resources and prompts](/mcp/resources-and-prompts/) |
+| `#[prompt]` | method | Exposes the method as an MCP prompt; `description = "…"`, or the doc comment as a fallback | [MCP](/mcp/#declaring-a-prompt) |
+| `#[resource]` | method | Reads the URIs an RFC 6570 `template = "…"` writes, each variable a typed argument, or under `bind = Service` the row it names; `description = "…"`, or the doc comment as a fallback | [MCP](/mcp/#reading-a-resource) |
+| `#[resources]` | method | Answers `resources/list`, one per host | [MCP](/mcp/#listing-resources) |
 
 ## Health
 

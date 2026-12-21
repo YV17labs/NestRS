@@ -2256,7 +2256,8 @@ mod posture {
     use nest_rs_core::{Layer, Module, UnitContext, async_trait, injectable, module};
     use nest_rs_guards::{Denial, GlobalGuards, Guard, GuardFor, GuardPhase};
     use nest_rs_http::{EndpointGuards, HttpView};
-    use nest_rs_mcp::{McpError, McpView, mcp, tools};
+    use nest_rs_mcp::rmcp::{self, tool_handler, tool_router};
+    use nest_rs_mcp::{McpError, McpView, ServerHandler, mcp, tools};
     use nest_rs_testing::TestApp;
     use nest_rs_testing::mcp::call_tool;
 
@@ -2454,6 +2455,36 @@ mod posture {
     async fn endpoint_guards_that_identify_no_one_cover_no_operation() {
         let said = refusal::<LimitedByTheEndpointModule>().await;
         assert!(said.contains("answer"), "{said}");
+    }
+
+    /// Writes rmcp's handler by hand: it declares no operation, so no posture of its
+    /// own answers for it.
+    #[mcp(path = "/mcp/limited/by-hand")]
+    #[derive(Clone)]
+    struct ByHandTool;
+
+    #[tool_router(allow_empty)]
+    impl ByHandTool {}
+
+    #[tool_handler]
+    impl ServerHandler for ByHandTool {}
+
+    #[module(providers = [Throttle, ByHandTool])]
+    struct ByHandUnderALimitModule;
+
+    #[module(imports = [ByHandUnderALimitModule], providers = [GlobalGuards<(Throttle,)>])]
+    struct ByHandUnderALimitApp;
+
+    /// Under a rate limit alone any caller would reach such a host with no line
+    /// saying so: the boot names it, and what opens it on purpose.
+    #[tokio::test]
+    async fn a_hand_written_host_under_a_pool_that_identifies_no_one_refuses_the_boot_naming_it() {
+        let said = refusal::<ByHandUnderALimitApp>().await;
+        assert!(said.contains("ByHandTool"), "names the host: {said}");
+        assert!(
+            said.contains("McpModule::for_root(McpAccess::Public)"),
+            "says what opens it: {said}",
+        );
     }
 
     /// Under a rate limit, a guard of its own covers an operation: its `check`

@@ -1,0 +1,8 @@
+{
+  "/mcp/authorization/": "/mcp/",
+  "/mcp/configuration/": "/mcp/",
+  "/mcp/endpoints/": "/mcp/",
+  "/mcp/errors/": "/mcp/",
+  "/mcp/resources-and-prompts/": "/mcp/",
+  "/mcp/tools/": "/mcp/"
+}

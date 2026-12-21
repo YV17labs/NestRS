@@ -887,22 +887,25 @@ the sockets of this process: a scheduled task, a queue processor or a route
 injects it the same way, and reaches the sockets of the process it runs in.
 
 `broadcast`, `emit_to` and `emit` refuse a caller's wire row as `client.to`
-does. What a push to other connections does with a value follows who judged it
+does, `emit` even to the caller's own connection. What a push to other connections does with a value follows who judged it
 where it was built
 ([A row answers the caller who judged it](/authz/#a-row-answers-the-caller-who-judged-it)):
 
 | The value pushed | The push |
 |---|---|
-| A wire row an ability judged: built in a handler or a route, under the ability its guards attached | `Err`, no frame, one `error` line with `reason="pushed_to_others"` |
-| A wire row system work built: in the unit of work of a job, a tick, or an app's init or shutdown hook, holding no ability | Sent whole: every exposed column, to every recipient, with no line |
+| A wire row an ability judged: built in a handler or a route, under the ability its guards attached, or in a listener of an event they emitted | `Err`, no frame, one `error` line with `reason="pushed_to_others"` |
+| A wire row system work built: in the unit of work of a job, a tick, or an app's init or shutdown hook, holding no ability, or in a listener of an event it emitted | Sent whole: every exposed column, to every recipient, with no line |
 | A wire row nothing judged: built anywhere else with no ability installed | `Err`, no frame, one `error` line with `reason="judged_by_nothing"` |
 | Any other value: a DTO, a row serialized by hand | Sent as built ([the caution above](#pushing-from-a-handler)) |
 
+A listener builds its row under the scope and the ability its emitter carried
+([The shape of dispatch](/events/dispatch/#the-shape-of-dispatch)).
+
 A job's row passes because no caller's grant narrowed it, and no recipient's
-does either: a peer reads the columns its own grant withholds. From a job, push
-a row only where every recipient may read every exposed column. Anywhere else
-push a notice or an id, which each client fetches through a gated message its
-own ability judges.
+does either: a peer reads the columns its own grant withholds. From a job, or a
+listener of its event, push a row only where every recipient may read every
+exposed column. Anywhere else push a notice or an id, which each client fetches
+through a gated message its own ability judges.
 
 ### Isolating a gateway's connections
 
@@ -1303,8 +1306,8 @@ they overlay. This page is the namespace's home on the
 - **A connection hook runs no layer.** It takes no guard, interceptor, filter,
   pipe, `#[meta]` or posture.
 - **A push builds no row per recipient.** Every recipient reads the one value
-  the push was handed: a caller's wire row refuses, a job's goes whole, and any
-  other value goes as built ([Pushing from a service](#pushing-from-a-service)).
+  the push was handed, never narrowed to its own grant: a wire row goes whole or
+  is refused ([Pushing from a service](#pushing-from-a-service)).
 - **Header versioning never selects a gateway.** A versioned gateway stays at
   `/v1/ws` under every strategy.
 

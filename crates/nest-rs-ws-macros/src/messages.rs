@@ -101,7 +101,8 @@ const BARE_CLIENT: &str = "a `#[messages]` method's reference parameter is its o
 
 /// The word to refuse `ty` at where it borrows a bare `WsClient`, the handle the
 /// block goes on as and the path the developer wrote. Only the reference's lifetime
-/// is kept, unless `'static`: `mut`, `'static` and the path each earn a second error.
+/// is kept, unless `'static`: `mut`, `'static` and the path are dropped, since each,
+/// kept, would earn a second error.
 fn own_gateway_named(ty: &Type) -> Option<(Span, Type, Path)> {
     let (reference, Type::Path(borrowed)) = reference_parameter(ty)? else {
         return None;

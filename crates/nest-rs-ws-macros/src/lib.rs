@@ -42,9 +42,12 @@ pub fn gateway(args: TokenStream, input: TokenStream) -> TokenStream {
 /// serialized back under the same event (`()` => no reply).
 ///
 /// A handler's parameters are read by their shape, since a macro reads tokens:
-/// a reference is the `&WsClient<Self>`, a type named `Scoped` a request-scoped
-/// provider (`nest_rs_core::Scoped`, resolved by a function of `nest_rs_ws`
-/// that returns that type, so a namesake does not compile), a type named
+/// a reference is the `&WsClient<Self>` (a pointee spelled `WsClient` with no
+/// generic argument is refused by that spelling, naming `&WsClient<Self>`; any
+/// other is judged by its type, so another gateway's handle does not compile),
+/// a type named `Scoped` a request-scoped provider (`nest_rs_core::Scoped`,
+/// resolved by a function of `nest_rs_ws` that returns that type, so a namesake
+/// does not compile), a type named
 /// `Ambient` what a guard attached (`nest_rs_core::Ambient`, the upgrade's guards'
 /// or the message's, resolved the same way), and the one other parameter the
 /// payload. A miss of either answers the opaque error frame, the type filed at

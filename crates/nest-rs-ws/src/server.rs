@@ -94,8 +94,8 @@ struct Conn {
 ///
 /// [`WsModule`]: crate::WsModule
 ///
-/// Each raw push is pinned private twice: named, which fails under any
-/// non-generic signature, and called, which fails under a generic one.
+/// Every push writes its payload itself, through `Serialize`, so a wire row that
+/// refuses while written is filed naming its event.
 ///
 /// ```compile_fail,E0624
 /// let _ = nest_rs_ws::WsServer::<()>::broadcast_value;
@@ -147,8 +147,8 @@ impl<G: 'static> Default for WsServer<G> {
 }
 
 impl<G: 'static> nest_rs_core::CarriesRemedy for WsServer<G> {
-    /// Says the one cause it reads: `G` links no registry, or `WsModule`, which
-    /// installs each linked one, is not imported.
+    /// Says the one cause it reads: `G` is no linked `#[messages]` gateway, or
+    /// `WsModule`, which installs each linked gateway's registry, is not imported.
     fn remedy() -> Cow<'static, str> {
         let g = nest_rs_core::__private::short_type_name::<G>();
         if crate::registries::is_linked(TypeId::of::<Self>()) {
@@ -240,7 +240,8 @@ impl<G: 'static> WsServer<G> {
         }
     }
 
-    /// Remove connection `id` from `room`; nothing when it is not in it.
+    /// Remove connection `id` from `room`; nothing when it is not in it, or for
+    /// an id this registry did not issue or no longer holds.
     pub fn leave(&self, id: ConnId, room: &str) {
         if let Some(conn) = self.conns.lock().get_mut(&id) {
             conn.rooms.remove(room);
@@ -536,15 +537,15 @@ mod tests {
     struct Other;
 
     #[test]
-    fn two_gateways_registries_are_independent() {
-        let global = WsServer::<Detached>::default();
+    fn each_gateway_holds_a_registry_of_its_own() {
+        let detached = WsServer::<Detached>::default();
         let other = WsServer::<Other>::default();
         let (tx, mut rx) = unbounded_channel();
-        global.connect(tx);
+        detached.connect(tx);
 
         assert_eq!(other.broadcast_value("ping", serde_json::json!(1)), 0);
         assert_eq!(recv_all(&mut rx).len(), 0);
-        assert_eq!(global.broadcast("ping", &1).expect("ok"), 1);
+        assert_eq!(detached.broadcast("ping", &1).expect("ok"), 1);
     }
 
     #[test]

@@ -93,3 +93,36 @@
   > "retried")`, never reaches the span event, while `record_error` keeps
   > such a field. Could the skip apply only to an event `tracing-log`
   > normalized (`NormalizeEvent::normalized_metadata` returning `Some`)?
+
+## An unsigned integer is read as text
+
+- **Seen** — 0.34.0: the span-event visitor, `SpanEventVisitor`, implements
+  `record_bool`, `record_f64`, `record_i64`, `record_str`, `record_debug` and
+  `record_error` (`src/layer.rs`, around lines 262-461), and no `record_u64`;
+  tracing-core 0.1.36's default `record_u64` calls `record_debug`
+  (`src/field.rs`, around line 296), as do `record_u128`, `record_i128` and
+  `record_bytes`. `record_debug`'s `error` arm takes such a value on an event
+  with no message.
+- **Effect** — `tracing::warn!(error = 503_u16)` sets its span's status to
+  `Error("503")` and names its event `exception`, where `error = 503_i32` is an
+  attribute and sets no status; any other field holding an unsigned integer
+  leaves the event as a string.
+- **Our side** — none: a documented limit, in
+  `docs/src/content/docs/opentelemetry/index.mdx` (*A failed span says why*,
+  the second row of tracing-opentelemetry's table).
+- **Canary** — `nest-rs-opentelemetry`'s unit test
+  `linker::tests::upstream_tracing_opentelemetry_still_reads_an_unsigned_error_field_as_text`.
+- **Upstream** — not filed.
+- **When fixed** — the unsigned integer moves to the row's list of kinds left
+  alone. Minutes.
+- **Ticket** —
+
+  > **`SpanEventVisitor` has no `record_u64`, so an unsigned field is text**
+  >
+  > `SpanEventVisitor` implements `record_i64` but not `record_u64`, so
+  > tracing-core's default sends an unsigned integer to `record_debug`: the
+  > field leaves the span event as a string. An `error` field holding one, on
+  > an event with no message, reaches the `error` arm, which sets the span's
+  > status to `Error("503")` for `error = 503_u16`, while `error = 503_i32`
+  > stays an attribute. `SpanAttributeVisitor` has the same gap. Could both
+  > implement `record_u64`, recording the value as an `i64` where it fits?

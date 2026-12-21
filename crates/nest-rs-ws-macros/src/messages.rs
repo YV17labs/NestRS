@@ -20,7 +20,7 @@ use nest_rs_codegen::__private::{
     injected_methods_with_layers, last_segment_ident, layer_deps, no_row_answered, no_tail_decoded,
     one_role_per_method, piped_input, reject_meta_on_operations, return_type, returns_unit,
     scoped_specs, shared_receiver, site_items, site_ref, tail_param, takes_value, ungrouped_expr,
-    validate_argument,
+    ungrouped_type, validate_argument,
 };
 use nest_rs_codegen::{Refusals, take_flag_attr};
 
@@ -62,16 +62,24 @@ fn event_name(attr: &syn::Attribute) -> syn::Result<LitStr> {
     }
 }
 
+/// The reference a `#[messages]` method's parameter `ty` is and the type it
+/// borrows, each through the parentheses and the invisible group a
+/// `macro_rules!` fragment wraps a type in.
+fn reference_parameter(ty: &Type) -> Option<(&syn::TypeReference, &Type)> {
+    let Type::Reference(reference) = ungrouped_type(ty) else {
+        return None;
+    };
+    Some((reference, ungrouped_type(&reference.elem)))
+}
+
 /// The handle as the method's reference parameter `ty` takes it, through `lend`, so
 /// one that is not this gateway's `&WsClient<Self>` is refused at the type the
 /// developer wrote.
 fn lent_client(ty: &Type) -> TokenStream2 {
-    let at = match ty {
-        Type::Reference(reference) => match reference.elem.as_ref() {
-            Type::Path(borrowed) => last_segment_ident(&borrowed.path).span(),
-            other => other.span(),
-        },
-        other => other.span(),
+    let at = match reference_parameter(ty) {
+        Some((_, Type::Path(borrowed))) => last_segment_ident(&borrowed.path).span(),
+        Some((_, other)) => other.span(),
+        None => ty.span(),
     };
     // `__client` keeps the call site's span, where the wrapper declares it.
     let client = quote!(__client);
@@ -90,6 +98,25 @@ fn ws_pipe_binding(ty: &Type) -> (Type, Option<&Type>) {
 /// The sentence a bare `WsClient` is refused with, `LentClient`'s for the one
 /// spelling rustc cannot hand its bound.
 const BARE_CLIENT: &str = "a `#[messages]` method's reference parameter is its own gateway's connection handle, `&WsClient<Self>`: a bare `WsClient` names no gateway — a connection's handle is lent to the gateway serving it and to no other, so write `&WsClient<Self>`, and reach another gateway's sockets by injecting `Arc<WsServer<ThatGateway>>`";
+
+/// `ty` naming this gateway where it borrows a bare `WsClient`, and the word to
+/// refuse it at.
+fn own_gateway_named(ty: &Type) -> Option<(Span, Type)> {
+    let (reference, Type::Path(borrowed)) = reference_parameter(ty)? else {
+        return None;
+    };
+    let word = borrowed.path.segments.last()?;
+    if borrowed.qself.is_some() || word.ident != "WsClient" || !word.arguments.is_none() {
+        return None;
+    }
+    let at = word.ident.span();
+    let mut borrowed = borrowed.clone();
+    borrowed.path.segments.last_mut()?.arguments =
+        syn::PathArguments::AngleBracketed(syn::parse_quote!(<Self>));
+    let mut reference = reference.clone();
+    *reference.elem = Type::Path(borrowed);
+    Some((at, Type::Reference(reference)))
+}
 
 /// A bare `WsClient` is no type for `lend`'s bound to refuse, so it is refused here
 /// by its spelling and written `WsClient<Self>` in what the block goes on as, which
@@ -112,23 +139,11 @@ fn name_own_gateway(input: TokenStream2) -> (TokenStream2, Option<syn::Error>) {
         }
         for arg in &mut method.sig.inputs {
             let FnArg::Typed(typed) = arg else { continue };
-            let Type::Reference(reference) = typed.ty.as_mut() else {
+            let Some((at, named)) = own_gateway_named(&typed.ty) else {
                 continue;
             };
-            let Type::Path(borrowed) = reference.elem.as_mut() else {
-                continue;
-            };
-            if borrowed.qself.is_some() {
-                continue;
-            }
-            let Some(named) = borrowed.path.segments.last_mut() else {
-                continue;
-            };
-            if named.ident != "WsClient" || !named.arguments.is_none() {
-                continue;
-            }
-            refusals.push(syn::Error::new(named.ident.span(), BARE_CLIENT));
-            named.arguments = syn::PathArguments::AngleBracketed(syn::parse_quote!(<Self>));
+            refusals.push(syn::Error::new(at, BARE_CLIENT));
+            *typed.ty = named;
         }
     }
     match refusals.finish() {
@@ -399,7 +414,7 @@ fn expand(args: TokenStream, input: TokenStream) -> TokenStream {
         for arg in method.sig.inputs.iter().skip(1) {
             let FnArg::Typed(pt) = arg else { continue };
             message_params.push((cfgs.clone(), pt.ty.as_ref().clone()));
-            if matches!(pt.ty.as_ref(), Type::Reference(_)) {
+            if reference_parameter(pt.ty.as_ref()).is_some() {
                 if takes_client {
                     arity_error = Some(syn::Error::new_spanned(
                         &pt.ty,
@@ -895,7 +910,7 @@ fn hook_override(hook: &str, method: &ImplItemFn, at: Span) -> syn::Result<Token
     let mut client_ty: Option<&Type> = None;
     for arg in method.sig.inputs.iter().skip(1) {
         let FnArg::Typed(pt) = arg else { continue };
-        if !matches!(pt.ty.as_ref(), Type::Reference(_)) {
+        if reference_parameter(pt.ty.as_ref()).is_none() {
             return Err(syn::Error::new_spanned(
                 &pt.ty,
                 format!("a #[{hook}] hook takes only an optional `&WsClient<Self>` parameter"),
@@ -932,4 +947,102 @@ fn hook_override(hook: &str, method: &ImplItemFn, at: Span) -> syn::Result<Token
             #body
         }
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// `tokens` as a `ty` fragment hands them: inside an invisible group.
+    fn fragment(tokens: TokenStream2) -> TokenStream2 {
+        proc_macro2::TokenTree::Group(proc_macro2::Group::new(
+            proc_macro2::Delimiter::None,
+            tokens,
+        ))
+        .into()
+    }
+
+    fn ty(tokens: TokenStream2) -> Type {
+        syn::parse2(tokens).expect("a type")
+    }
+
+    fn named(tokens: TokenStream2) -> Option<String> {
+        own_gateway_named(&ty(tokens)).map(|(_, named)| named.to_token_stream().to_string())
+    }
+
+    fn written(tokens: TokenStream2) -> String {
+        ty(tokens).to_token_stream().to_string()
+    }
+
+    #[test]
+    fn a_reference_parameter_is_read_through_whatever_wraps_it() {
+        for reference in [
+            quote!(&WsClient<Self>),
+            fragment(quote!(&WsClient<Self>)),
+            quote!((&WsClient<Self>)),
+            quote!(&'a mut Lobby),
+        ] {
+            assert!(
+                reference_parameter(&ty(reference.clone())).is_some(),
+                "`{reference}` is a reference",
+            );
+        }
+        for other in [
+            quote!(WsClient<Self>),
+            quote!(Piped<Trim>),
+            quote!((u8, &str)),
+        ] {
+            assert!(
+                reference_parameter(&ty(other.clone())).is_none(),
+                "`{other}` is no reference",
+            );
+        }
+        let handle = fragment(quote!(WsClient<Self>));
+        for reference in [quote!(&#handle), quote!(&(WsClient<Self>))] {
+            assert!(
+                matches!(
+                    reference_parameter(&ty(reference.clone())),
+                    Some((_, Type::Path(_)))
+                ),
+                "`{reference}` borrows a path",
+            );
+        }
+    }
+
+    #[test]
+    fn a_bare_handle_names_its_gateway_through_whatever_wraps_it() {
+        let handle = fragment(quote!(WsClient));
+        let lent = fragment(quote!(&WsClient));
+        for bare in [
+            quote!(&WsClient),
+            quote!(&#handle),
+            quote!(#lent),
+            quote!(&(WsClient)),
+            quote!((&WsClient)),
+        ] {
+            assert_eq!(
+                named(bare.clone()),
+                Some(written(quote!(&WsClient<Self>))),
+                "`{bare}` names its own gateway",
+            );
+        }
+        assert_eq!(
+            named(quote!(&'a mut nest_rs::ws::WsClient)),
+            Some(written(quote!(&'a mut nest_rs::ws::WsClient<Self>))),
+        );
+    }
+
+    #[test]
+    fn a_handle_naming_a_gateway_is_left_to_its_type() {
+        let gateway = fragment(quote!(WsClient<LobbyGateway>));
+        for left in [
+            quote!(&WsClient<Self>),
+            quote!(&#gateway),
+            quote!(&Handle),
+            quote!(&<Lobby as Served>::WsClient),
+            quote!(WsClient),
+        ] {
+            assert_eq!(named(left.clone()), None, "`{left}` is left to its type");
+        }
+    }
 }

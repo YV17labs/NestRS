@@ -2090,6 +2090,67 @@ async fn a_hook_borrowing_through_the_lifetime_its_receiver_names_runs() {
     );
 }
 
+static FRAGMENT_HANDLE_CONNECTED: std::sync::atomic::AtomicBool =
+    std::sync::atomic::AtomicBool::new(false);
+
+#[gateway(path = "/fragment-handle")]
+pub(crate) struct FragmentHandleGateway;
+
+// The handle comes through `ty` fragments, which reach `#[messages]` inside an
+// invisible group: the reference whole, and the type a reference borrows.
+macro_rules! declare_fragment_handle {
+    ($lent:ty, $handle:ty) => {
+        #[messages]
+        impl FragmentHandleGateway {
+            #[on_connect]
+            fn connected(&self, client: $lent) {
+                let _ = client.id();
+                FRAGMENT_HANDLE_CONNECTED.store(true, std::sync::atomic::Ordering::SeqCst);
+            }
+
+            #[subscribe_message("whole")]
+            #[public]
+            async fn whole(&self, client: $lent) -> u64 {
+                client.id().number()
+            }
+
+            #[subscribe_message("borrowed")]
+            #[public]
+            async fn borrowed(&self, client: &$handle) -> u64 {
+                client.id().number()
+            }
+        }
+    };
+}
+
+declare_fragment_handle!(
+    &WsClient<FragmentHandleGateway>,
+    WsClient<FragmentHandleGateway>
+);
+
+#[tokio::test]
+async fn a_handle_a_macro_fragment_writes_is_lent_as_the_one_written_out() {
+    let client = WsClient::for_test();
+    FragmentHandleGateway.on_connect(&client).await;
+    assert!(
+        FRAGMENT_HANDLE_CONNECTED.load(std::sync::atomic::Ordering::SeqCst),
+        "the hook taking the handle a fragment wrote ran",
+    );
+    for event in ["whole", "borrowed"] {
+        match FragmentHandleGateway
+            .dispatch(&client, event, serde_json::Value::Null)
+            .await
+        {
+            WsReply::Reply(number) => assert_eq!(
+                number.as_u64(),
+                Some(client.id().number()),
+                "`{event}` read the connection it was lent",
+            ),
+            _ => panic!("`{event}` answers the number of the connection it was lent"),
+        }
+    }
+}
+
 /// Every tier a handler's error takes — `anyhow::Result` with `?`, serde's
 /// error itself, an error that is not `Send`, and a `Display`-only one: a
 /// decode failure its chain holds is the server's, answered opaquely and filed

@@ -6,7 +6,7 @@ use nest_rs_guards::{Denial, Guard, GuardFor, GuardPhase};
 use nest_rs_http::{HttpView, StatusCode};
 use nest_rs_testing::TestApp;
 use nest_rs_testing::ws::{WsApp, WsSocket};
-use nest_rs_ws::{WsClient, WsModule, WsServer, gateway, messages};
+use nest_rs_ws::{Registry as _, WsClient, WsModule, WsServer, gateway, messages};
 use serde_json::Value;
 
 /// The room every socket joins, whatever gateway it sits on.
@@ -44,6 +44,11 @@ impl MembersGateway {
     async fn here(&self, client: &WsClient) -> &'static str {
         client.join(STAFF);
         "here"
+    }
+
+    #[subscribe_message("number")]
+    async fn number(&self, client: &WsClient) -> u64 {
+        client.id()
     }
 
     #[subscribe_message("announce")]
@@ -102,6 +107,12 @@ struct NamespacedFeedGateway;
 
 #[messages]
 impl NamespacedFeedGateway {
+    #[subscribe_message("number")]
+    #[public]
+    async fn number(&self, client: &WsClient) -> u64 {
+        client.id()
+    }
+
     #[subscribe_message("here")]
     #[public]
     async fn here(&self, client: &WsClient) -> &'static str {
@@ -202,6 +213,14 @@ async fn as_visitor(app: &WsApp, path: &str) -> WsSocket {
 async fn pushed(socket: &mut WsSocket, event: &str) -> Value {
     assert_eq!(socket.next_envelope().await["event"], event);
     socket.next_envelope().await["data"].take()
+}
+
+/// The number `socket`'s registry gave its connection.
+async fn number(socket: &mut WsSocket) -> u64 {
+    socket.send("number", Value::Null).await;
+    socket.next_envelope().await["data"]
+        .as_u64()
+        .expect("a connection's number is a `u64`")
 }
 
 #[tokio::test]
@@ -334,4 +353,41 @@ async fn a_markers_registry_provided_by_hand_is_a_duplicate_provider() {
         refused.contains("duplicate provider: `WsServer<FeedNs>`"),
         "{refused}",
     );
+}
+
+#[tokio::test]
+async fn a_number_one_registry_gave_names_no_connection_of_another() {
+    let app = served::<NamespacedModule>().await;
+    let mut member = as_member(&app, "/members").await;
+    let mut visitor = as_visitor(&app, "/feed").await;
+    let members_number = number(&mut member).await;
+    let visitors_number = number(&mut visitor).await;
+    let members = app
+        .container()
+        .get::<WsServer>()
+        .expect("`WsModule` provides the default registry");
+    let visitors = app
+        .container()
+        .get::<WsServer<FeedNs>>()
+        .expect("`WsModule` provides the marker's registry");
+
+    let whisper = "for the visitor";
+    for (reached, sent) in [
+        (false, members.emit(visitors_number, "whisper", &whisper)),
+        (true, visitors.emit(visitors_number, "whisper", &whisper)),
+        (false, visitors.emit(members_number, "whisper", &whisper)),
+    ] {
+        assert_eq!(sent.expect("a string serializes"), reached);
+    }
+
+    let mut member = present(member).await;
+    assert_eq!(visitor.next_envelope().await["event"], "whisper");
+
+    members.join(visitors_number, "visitors");
+    let joined = members.emit_to("visitors", "whisper", &whisper);
+    assert_eq!(joined.expect("a string serializes"), 0);
+    members.leave(visitors_number, STAFF);
+    member.send("brief", Value::Null).await;
+    assert_eq!(pushed(&mut member, "briefing").await, 1);
+    app.shutdown().await.expect("shuts down");
 }

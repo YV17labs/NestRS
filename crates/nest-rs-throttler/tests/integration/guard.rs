@@ -1670,7 +1670,7 @@ mod ws {
 
     struct OtherNs;
 
-    /// A gateway of its own registry, whose connections it numbers from `0`.
+    /// A second gateway serving the same event, in a registry of its own.
     #[gateway(path = "/ws/other", namespace = OtherNs)]
     struct OtherGateway;
 

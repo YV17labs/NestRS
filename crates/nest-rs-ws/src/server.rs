@@ -2,6 +2,7 @@
 //! injectable singleton per namespace marker tracking every live connection, and
 //! [`WsClient`], handed to a handler.
 
+use std::any::TypeId;
 use std::collections::{HashMap, HashSet};
 use std::marker::PhantomData;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -16,8 +17,9 @@ use tokio::sync::mpsc::Sender;
 use crate::envelope::WsEnvelope;
 use crate::error::GatewayPostureError;
 
-/// Identifies one live connection within a [`WsServer`]. Allocated on connect;
-/// never reused within a process run.
+/// Identifies one live connection of an app, given when it connects by the registry
+/// its socket sits in: no number is given twice within a process run, by one registry
+/// or by two, so one kept from a registry's connection names none of another's.
 pub type ConnId = u64;
 
 /// Bounded per-connection outbox capacity: a slow consumer sheds further pushes
@@ -30,7 +32,8 @@ pub(crate) const OUTBOX_CAPACITY: usize = 256;
 /// a guard identifying a caller. Give the open one a registry of its own:
 /// `#[gateway(path = "/feed", namespace = FeedNs)]`, `FeedNs` a unit struct every
 /// gateway open to the same visitors may name, and `Arc<WsServer<FeedNs>>` where a
-/// provider pushes to its sockets.
+/// provider pushes to its sockets. A number kept from one of them answers in that
+/// marker's registry alone.
 pub struct Global;
 
 /// An encoded outbound frame, shared so a broadcast hands the same bytes to
@@ -57,6 +60,9 @@ struct WiredGateway {
 pub struct WsServer<N: 'static = Global> {
     conns: Mutex<HashMap<ConnId, Conn>>,
     next: AtomicU64,
+    /// How many registries the binary links: each numbers in steps of it, from a start
+    /// of its own.
+    step: ConnId,
     /// The first gateway wired onto this registry, whose posture every later one shares.
     first: OnceLock<WiredGateway>,
     // `fn() -> N` keeps `WsServer<N>: Send + Sync` without bounding `N`.
@@ -66,16 +72,22 @@ pub struct WsServer<N: 'static = Global> {
 // Manual `Default` so `N: Default` is not required.
 impl<N: 'static> Default for WsServer<N> {
     fn default() -> Self {
-        Self {
-            conns: Mutex::new(HashMap::new()),
-            next: AtomicU64::new(0),
-            first: OnceLock::new(),
-            _ns: PhantomData,
-        }
+        let (start, step) = crate::namespace::numbering(TypeId::of::<Self>());
+        Self::numbered(start, step)
     }
 }
 
 impl<N: 'static> WsServer<N> {
+    fn numbered(start: ConnId, step: ConnId) -> Self {
+        Self {
+            conns: Mutex::new(HashMap::new()),
+            next: AtomicU64::new(start),
+            step,
+            first: OnceLock::new(),
+            _ns: PhantomData,
+        }
+    }
+
     /// Take the gateway at `path` onto this registry, `guard` the one its upgrade
     /// identifies a caller by, `None` where it is open to visitors. A push reaches
     /// every socket held here, so an open gateway and a guarded one never share it.
@@ -101,7 +113,7 @@ impl<N: 'static> WsServer<N> {
     }
 
     pub(crate) fn connect(&self, outbox: Sender<Frame>) -> ConnId {
-        let id = self.next.fetch_add(1, Ordering::Relaxed);
+        let id = self.next.fetch_add(self.step, Ordering::Relaxed);
         self.conns.lock().insert(
             id,
             Conn {
@@ -151,7 +163,7 @@ impl<N: 'static> WsServer<N> {
     }
 
     /// Send `data` under `event` to a single connection. `Ok(false)` if the
-    /// connection is gone.
+    /// connection is gone, sits in another registry, or took no frame.
     pub fn emit<T: Serialize>(
         &self,
         id: ConnId,
@@ -171,16 +183,19 @@ impl<N: 'static> WsServer<N> {
 /// needs without naming the namespace. Payloads cross it pre-encoded as
 /// [`serde_json::Value`] so the trait stays object-safe.
 pub trait Registry: Send + Sync + 'static {
-    /// Add a connection to a room (idempotent; no-op if the id is gone).
+    /// Add a connection to a room (idempotent; no-op if the id is gone or
+    /// another registry's).
     fn join(&self, id: ConnId, room: &str);
-    /// Remove a connection from a room (no-op if absent).
+    /// Remove a connection from a room (no-op if the id is gone or another
+    /// registry's, or the room was not joined).
     fn leave(&self, id: ConnId, room: &str);
     /// Send a pre-encoded frame to every connection; returns the count reached.
     fn broadcast_value(&self, event: &str, data: serde_json::Value) -> usize;
     /// Send a pre-encoded frame to every connection in `room`; returns the count
     /// reached.
     fn emit_to_value(&self, room: &str, event: &str, data: serde_json::Value) -> usize;
-    /// Send a pre-encoded frame to one connection; `false` if it is gone.
+    /// Send a pre-encoded frame to one connection; `false` if it is gone or
+    /// another registry's.
     fn emit_value(&self, id: ConnId, event: &str, data: serde_json::Value) -> bool;
 }
 
@@ -527,6 +542,26 @@ mod tests {
             distinct.len(),
             handed.len(),
             "a registry hands a number out once: {handed:?}",
+        );
+    }
+
+    #[test]
+    fn two_registries_never_give_one_number() {
+        let global = WsServer::<Global>::numbered(0, 2);
+        let other = WsServer::<OtherNs>::numbered(1, 2);
+        let given: Vec<ConnId> = (0..3)
+            .flat_map(|_| {
+                [
+                    global.connect(unbounded_channel().0),
+                    other.connect(unbounded_channel().0),
+                ]
+            })
+            .collect();
+        let distinct: HashSet<ConnId> = given.iter().copied().collect();
+        assert_eq!(
+            distinct.len(),
+            given.len(),
+            "a number is given once: {given:?}"
         );
     }
 

@@ -10,7 +10,7 @@ use std::collections::HashSet;
 
 use nest_rs_core::{ContainerBuilder, Discoverable, inventory};
 
-use crate::server::WsServer;
+use crate::server::{ConnId, WsServer};
 
 /// The registry a linked `#[gateway(namespace = N)]` needs, submitted by each
 /// gateway naming `N`.
@@ -36,6 +36,27 @@ fn beside_the_default<'e>(
 ) -> impl Iterator<Item = &'e WsNamespaceEntry> {
     let mut seen = HashSet::from([TypeId::of::<WsServer>()]);
     entries.filter(move |entry| seen.insert((entry.key)()))
+}
+
+/// Where the registry `key` names starts counting its connections, and its step: the default
+/// from 0, each marker's from its own place after it, in steps of how many registries the
+/// binary links, so no two give one number.
+pub(crate) fn numbering(key: TypeId) -> (ConnId, ConnId) {
+    turn(key, registries())
+}
+
+fn turn<'e>(
+    key: TypeId,
+    registries: impl Iterator<Item = &'e WsNamespaceEntry>,
+) -> (ConnId, ConnId) {
+    let (mut start, mut step) = (0, 1);
+    for entry in registries {
+        if (entry.key)() == key {
+            start = step;
+        }
+        step += 1;
+    }
+    (start, step)
 }
 
 /// Installs every linked namespace's [`WsServer<N>`](crate::WsServer), as a
@@ -87,5 +108,18 @@ mod tests {
             .map(|entry| entry.label)
             .collect();
         assert_eq!(labels, ["WsServer<Feed>", "WsServer<Rooms>"]);
+    }
+
+    #[test]
+    fn each_registry_starts_at_its_own_place_and_steps_over_the_others() {
+        let entries = [
+            entry::<Feed>("WsServer<Feed>"),
+            entry::<Rooms>("WsServer<Rooms>"),
+        ];
+        let turn_of = |key| turn(key, entries.iter());
+        assert_eq!(turn_of(TypeId::of::<WsServer>()), (0, 3));
+        assert_eq!(turn_of(TypeId::of::<WsServer<Feed>>()), (1, 3));
+        assert_eq!(turn_of(TypeId::of::<WsServer<Rooms>>()), (2, 3));
+        assert_eq!(turn(TypeId::of::<WsServer>(), [].iter()), (0, 1));
     }
 }

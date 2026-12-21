@@ -301,6 +301,7 @@ export default defineConfig({
             { label: 'Why not axum?', slug: 'why-not-axum' },
             { label: 'Benchmarks', slug: 'benchmarks' },
             { label: 'Coming from NestJS', slug: 'coming-from-nestjs' },
+            { label: 'Coming from Laravel', slug: 'coming-from-laravel' },
             { label: 'Getting started', slug: 'getting-started' },
             { autogenerate: { directory: 'publish' } },
             { label: 'Semver policy', slug: 'semver' },

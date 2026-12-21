@@ -60,10 +60,10 @@ membership atomically — no stale rows, no cleanup hook to write.
 
 | Method | Reaches |
 |---|---|
-| `client.emit(event, &data)` | This connection only. |
+| `client.emit(event, &data)` | This connection only; a row judged for its caller goes [in its own units alone](/websockets/server-push/#a-push-carries-no-callers-row). |
 | `client.to(room, event, &data)` | Every connection in `room`. |
-| `client.broadcast(event, &data)` | Every live connection, including this one. |
-| `client.registry()` | The underlying [`WsServer`](/websockets/server-push/) — for advanced cases. |
+| `client.broadcast(event, &data)` | Every connection of the gateway's registry, including this one. |
+| `client.registry()` | The underlying [`WsServer`](/websockets/server-push/), type-erased, for advanced cases: it pushes a value [as built](/websockets/server-push/#a-push-carries-no-callers-row). |
 
 Every method but `registry` serializes `data` with `serde` and returns a `Result`: a
 boolean (one connection) or a count of outboxes that accepted the frame, `Err` when
@@ -80,7 +80,7 @@ async fn say(&self, msg: SendMessageDto, client: &WsClient) -> Result<(), WsErro
 ```
 
 `broadcast` reaches every connection on the gateway's registry, any other gateway
-sharing it included; `to` scopes by room.
+[sharing it](/websockets/namespaces/#who-may-share-a-registry) included; `to` scopes by room.
 `client.to(room, ...)` does **not** require the sender to be in
 `room` — a user can post into any room they know the name of, which is
 why authorization belongs in a [guard](/websockets/guards/) and not in

@@ -15,7 +15,7 @@ use nest_rs_guards::{Denial, GlobalGuards, Guard, GuardFor};
 use nest_rs_http::{EndpointGuards, HttpView, Json, StatusCode, controller, routes};
 use nest_rs_mcp::{McpError, mcp, tools};
 use nest_rs_testing::TestApp;
-use nest_rs_ws::{gateway, messages};
+use nest_rs_ws::{Gateway as _, WsClient, WsModule, WsReply, WsServer, gateway, messages};
 
 /// A member of an org: its name every reply reads, its email and nickname a grant
 /// may withhold, its password hash no reply ever holds.
@@ -443,10 +443,94 @@ impl MembersGateway {
 }
 
 #[module(
-    imports = [nest_rs_ws::WsModule],
+    imports = [WsModule],
     providers = [RoleGuard, GlobalGuards<(RoleGuard,)>, MembersGateway],
 )]
 struct MembersWsModule;
+
+/// Every handle its gateway's connections were given, in the order they connected.
+#[injectable]
+#[derive(Default)]
+struct Handles {
+    kept: Mutex<Vec<WsClient>>,
+}
+
+#[gateway(path = "/ws/handles")]
+struct HandlesGateway {
+    #[inject]
+    handles: Arc<Handles>,
+}
+
+#[messages]
+impl HandlesGateway {
+    #[on_connect]
+    async fn joined(&self, client: &WsClient) {
+        self.handles
+            .kept
+            .lock()
+            .expect("no test panics holding it")
+            .push(client.clone());
+        client.emit("joined", &"here").expect("a string serializes");
+    }
+
+    /// The member's row, judged for the caller telling it, through every handle.
+    #[subscribe_message("tell")]
+    #[authorize(Read, member::Entity)]
+    async fn tell(&self) -> Vec<bool> {
+        let told = Member::from(&member::row(1, 1));
+        let kept = self.handles.kept.lock().expect("no test panics holding it");
+        kept.iter()
+            .map(|client| client.emit("told", &told).is_ok())
+            .collect()
+    }
+
+    /// The member's row, judged for whoever runs this, through the client it is given.
+    #[subscribe_message("me")]
+    #[authorize(Read, member::Entity)]
+    async fn me(&self, client: &WsClient) -> bool {
+        client
+            .emit("row", &Member::from(&member::row(1, 1)))
+            .is_ok()
+    }
+}
+
+/// Runs the gateway's `me` for its own caller, on the first connection's handle.
+#[controller(path = "/handles")]
+struct HandlesController {
+    #[inject]
+    handles: Arc<Handles>,
+}
+
+#[routes]
+impl HandlesController {
+    #[get("/me")]
+    #[authorize(Read, member::Entity)]
+    async fn me(&self) -> nest_rs_http::Result<Json<bool>> {
+        let first = self.handles.kept.lock().expect("no test panics holding it")[0].clone();
+        let gateway = HandlesGateway {
+            handles: Arc::clone(&self.handles),
+        };
+        let reply = gateway
+            .dispatch(&first, "me", serde_json::Value::Null)
+            .await;
+        Ok(Json(matches!(
+            reply,
+            WsReply::Reply(serde_json::Value::Bool(true))
+        )))
+    }
+}
+
+#[module(
+    imports = [WsModule],
+    providers = [
+        RoleGuard,
+        GlobalGuards<(RoleGuard,)>,
+        Handles,
+        HandlesGateway,
+        HandlesController,
+    ],
+)]
+struct HandlesModule;
 
 #[mcp(path = "/mcp/members")]
 #[derive(Clone, Default)]
@@ -495,6 +579,101 @@ async fn a_message_reply_the_caller_may_not_read_is_refused_naming_its_message()
     ] {
         assert_eq!(filed[0].field(field).as_deref(), Some(named), "{field}");
     }
+}
+
+/// A socket of the handles' gateway opened as `role`, once its hook greeted it.
+async fn joined(ws: &nest_rs_testing::ws::WsApp, role: &str) -> nest_rs_testing::ws::WsSocket {
+    let mut socket = ws
+        .socket("/ws/handles")
+        .header("x-role", role)
+        .connect()
+        .await;
+    assert_eq!(socket.next_envelope().await["event"], "joined");
+    socket
+}
+
+/// That one row alone was refused, pushed under `event` to others than its caller.
+fn assert_refused_to_others(logs: &nest_rs_testing::LogCapture, event: &str) {
+    let filed = logs.find(
+        nest_rs_authz::TARGET,
+        "a wire row answered a caller it was not judged for",
+    );
+    assert_eq!(filed.len(), 1, "{filed:#?}");
+    for (field, named) in [
+        ("entity", "members"),
+        ("reason", "pushed_to_others"),
+        ("event", event),
+    ] {
+        assert_eq!(filed[0].field(field).as_deref(), Some(named), "{field}");
+    }
+}
+
+/// A caller's row pushed through the handle another connection's hook kept is written
+/// for that connection's caller, whom nothing judged it for, so it refuses.
+#[tokio::test]
+async fn a_row_pushed_through_another_connections_handle_never_reaches_it() {
+    let ws = TestApp::builder()
+        .module::<HandlesModule>()
+        .build_ws()
+        .await
+        .expect("the gateway boots");
+    let logs = nest_rs_testing::LogCapture::install();
+    let mut peer = joined(&ws, "peer").await;
+    let mut admin = joined(&ws, "admin").await;
+
+    admin.send("tell", serde_json::Value::Null).await;
+    let told = admin.next_envelope().await;
+    assert_eq!(told["event"], "told");
+    assert_eq!(told["data"]["email"], "member1@example.test");
+    let reply = admin.next_envelope().await;
+    assert_eq!(reply["data"], serde_json::json!([false, true]), "{reply}");
+
+    let server = ws
+        .container()
+        .get::<WsServer>()
+        .expect("`WsModule` provides the default registry");
+    let reached = server
+        .broadcast("notice", &"for everyone")
+        .expect("a string serializes");
+    assert_eq!(reached, 2);
+    let read = peer.next_envelope().await;
+    assert_eq!(read["event"], "notice", "{read}");
+    ws.shutdown().await.expect("the transport stops cleanly");
+    assert_refused_to_others(&logs, "told");
+}
+
+/// A message a route dispatches on the handle a peer's connection kept runs for the
+/// route's caller: the row it pushes there, judged for that caller, never reaches the peer.
+#[tokio::test]
+async fn a_row_a_route_dispatches_on_a_kept_handle_never_reaches_its_peer() {
+    let ws = TestApp::builder()
+        .module::<HandlesModule>()
+        .build_ws()
+        .await
+        .expect("the gateway boots");
+    let logs = nest_rs_testing::LogCapture::install();
+    let mut peer = joined(&ws, "peer").await;
+
+    // The route answers the handshake as any `GET`: no socket opens there.
+    let answered = ws
+        .socket("/handles/me")
+        .header("x-role", "admin")
+        .expect_refused()
+        .await;
+    assert_eq!(answered, StatusCode::OK);
+
+    let server = ws
+        .container()
+        .get::<WsServer>()
+        .expect("`WsModule` provides the default registry");
+    let reached = server
+        .broadcast("notice", &"for everyone")
+        .expect("a string serializes");
+    assert_eq!(reached, 1);
+    let read = peer.next_envelope().await;
+    assert_eq!(read["event"], "notice", "{read}");
+    ws.shutdown().await.expect("the transport stops cleanly");
+    assert_refused_to_others(&logs, "row");
 }
 
 /// A tool's answer the caller may not read is refused as a route's is, its line

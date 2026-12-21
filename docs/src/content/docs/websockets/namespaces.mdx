@@ -1,19 +1,18 @@
 ---
 title: Namespaces
-description: WsServer<N> markers — multiple gateways with isolated connection registries on the same HTTP transport.
+description: "Which gateways share a connection registry: a namespace marker names one, and the boot holds each to gateways of one posture."
 sidebar:
   order: 5
 ---
 
 import { Aside } from '@astrojs/starlight/components';
 
-By default, every gateway in an app shares the same connection
-registry: one `WsServer`, one pool of `ConnId`s, one set of rooms.
-That's the right answer most of the time — a chat gateway and an
-admin-only gateway sitting on the same transport rarely need each
-other's `broadcast`. When they do need to be isolated — different
-audiences, different room namespaces, different push surfaces — switch
-the gateway to a private registry by giving it a **namespace marker**.
+A **namespace marker** names a connection registry, which one gateway or several
+share. Gateways naming none sit in the default registry, and a push through a
+registry reaches every socket it holds, whichever gateway opened it. So share one
+between gateways meant for the same callers, and give a gateway its own marker
+when its callers differ: one open to visitors beside one whose guard identifies its
+caller [must have one](#who-may-share-a-registry).
 
 ## The marker pattern
 
@@ -23,11 +22,11 @@ the gateway to a private registry by giving it a **namespace marker**.
 pub struct WsServer<N: 'static = Global> { /* ... */ }
 ```
 
-`Global` is the default. The container keys providers by type, so
-`WsServer<Global>` and `WsServer<MyNs>` are wholly separate singletons:
-distinct connection maps, distinct room sets, distinct push surfaces.
-A marker is just a unit struct — no traits, no methods, no runtime
-data:
+`Global` is the default, so `namespace = Global` names the default registry, as
+naming none does, and sets no gateway apart. The container keys providers by type,
+so `WsServer<Global>` and `WsServer<MyNs>` are wholly separate singletons: distinct
+connection maps, distinct room sets, distinct push surfaces. A marker is just a
+unit struct — no traits, no methods, no runtime data:
 
 ```rust title="crates/features/src/notifications/ws/gateway.rs"
 pub struct NotificationsNs;
@@ -58,9 +57,53 @@ impl NotificationsGateway {
 ```
 
 That gateway's `WsClient` holds an `Arc<WsServer<NotificationsNs>>` behind a
-type-erased `Registry` trait. Calls to `client.broadcast(...)` reach
-only `NotificationsGateway` connections; the `ChatGateway` next to it on the
-same HTTP transport stays untouched.
+type-erased `Registry` trait. Calls to `client.broadcast(...)` reach the sockets
+of every gateway naming `NotificationsNs`, here `NotificationsGateway` alone; the
+`ChatGateway` next to it on the same HTTP transport stays untouched.
+
+## Who may share a registry
+
+**One registry holds gateways of one posture.** They are all open to visitors, or
+all behind an upgrade that runs a guard identifying its caller, and
+[Message posture](/websockets/posture/) says which a gateway is. The boot refuses a
+registry holding both, the default one or a marker's: a push from either would reach
+the sockets of both.
+
+The open gateway takes the marker, and a provider pushing to its sockets injects that
+marker's registry:
+
+```rust title="crates/features/src/posts/ws/gateway.rs"
+use nest_rs::ws::gateway;
+
+pub struct FeedNs;
+
+#[gateway(path = "/feed", namespace = FeedNs)]
+pub struct FeedGateway;                 // its messages say `#[public]`
+```
+
+```rust title="crates/features/src/posts/ws/notifier.rs"
+use std::sync::Arc;
+
+use nest_rs::core::injectable;
+use nest_rs::ws::WsServer;
+
+use super::gateway::FeedNs;
+
+#[injectable]
+pub struct FeedNotifier {
+    #[inject]
+    server: Arc<WsServer<FeedNs>>,
+}
+```
+
+Every gateway open to the same visitors may name that marker. A push meant for both
+audiences injects both registries and pushes twice.
+
+**Put the marker on the open gateway, not on the guarded one.** Moved to the guarded
+one, every provider still injecting `Arc<WsServer>` would push to visitors, and every
+id it kept of a guarded socket would name no connection there. Where the open gateway is
+a package's, you cannot edit it: name one marker on your guarded gateways instead, and
+move every provider that pushes to their sockets, by id included, with it.
 
 ## Reaching the namespaced registry
 
@@ -136,19 +179,25 @@ arrives in the wrong client's frame loop. Two namespaces solve it
 structurally: distinct registries mean a broadcast on one is invisible
 to the other, and no handler can leak a frame across by accident.
 
-A `ConnId` is allocated from the namespace's own counter, so the same
-integer can identify two different connections across two registries.
-This is exactly why `WsClient` holds the registry as a type-erased
-`dyn Registry` — the `N` never surfaces on the handler API, but the
-runtime always dispatches to the right pool.
-
 <Aside type="note">
 Don't reach for namespaces to model rooms. A room is a string label on
 a connection in one registry; a namespace is a separate registry
-entirely. If two paths broadcast to the same audience, leave them on
-`Global` and split by rooms. If their broadcasts must not see each
-other, give each its own marker.
+entirely. Gateways with the same audience share a registry and split by
+rooms: `/feed` and `/ticker`, both open to visitors, both name `FeedNs`,
+beside guarded gateways on the default registry. If their broadcasts must
+not see each other, give each its own marker.
 </Aside>
+
+## A connection's number
+
+`client.id()` is a `ConnId`, the number a push by id takes. **No two registries of an
+app give one number**, and none gives a number twice: one kept from a registry's
+connection answers `Ok(false)` in any other, so keep it with the registry it came from.
+
+Read a number as opaque. With no marker linked, the default registry counts 0, 1, 2;
+otherwise each registry counts from a start of its own, in steps of how many registries
+the binary links. A number ends with its process: a restart, or another replica, gives it
+to another connection.
 
 ## The mount itself
 
@@ -165,6 +214,31 @@ Listing both gateways' modules in `LiveModule` is enough: each gateway brings
 `WsModule`, and its registry with it, so the first `broadcast` always has one to
 reach. The `WsModule` import is what a pushing service writes, as `AdminModule`
 does above.
+
+## Limits
+
+- **Two gateways identifying their callers by different guards still share the default
+  registry**, and the boot says nothing: a broadcast from the one reaches the callers of
+  the other. Give each audience its own `namespace`.
+- **A registry answers only for its own numbers**, those of the running process, as
+  [A connection's number](#a-connections-number) says.
+- **A kept `WsClient`** pushes no row judged for a caller outside its connection's own
+  units: see
+  [A push carries no caller's row](/websockets/server-push/#a-push-carries-no-callers-row).
+
+## What fails if you get it wrong
+
+An open `/feed` listed beside the guarded `/ws`, neither naming a marker, stops the boot
+before any transport starts:
+
+```text frame="terminal"
+Error: the `nest_rs::ws::gateways` wiring failed
+
+Caused by:
+    the gateways `FeedGateway` at /feed and `ChatGateway` at /ws share one connection registry, and only `ChatGateway` runs a guard identifying a caller at its upgrade, `AuthnGuard<JwtStrategy<Claims>>`: a broadcast or a room emit from either reaches the sockets of both, so a caller with no credential reads what `ChatGateway` pushes — give `FeedGateway` another registry, `namespace = TheMarker` in its `#[gateway]`, `TheMarker` a unit struct of yours that every gateway open to the same visitors may name, and inject `Arc<WsServer<TheMarker>>` where a provider pushes to its sockets
+```
+
+Take the edit it names, [on the open gateway](#who-may-share-a-registry).
 
 ## Reference
 

@@ -1,5 +1,5 @@
-//! What the boot says of a gateway whose messages declare a posture its guards
-//! contradict.
+//! What the boot says of a gateway whose posture its messages, or another gateway
+//! on its registry, contradict.
 
 use nest_rs_http::__private::NO_GUARD_REMEDY;
 use thiserror::Error;
@@ -48,6 +48,24 @@ pub(crate) enum GatewayPostureError {
     PublicBehindPool {
         path: String,
         messages: String,
+        guard: String,
+    },
+    /// A gateway open to visitors and one whose upgrade identifies a caller, held by
+    /// one registry: a push from either reaches the other's sockets.
+    #[error(
+        "the gateways `{open}` at {open_path} and `{guarded}` at {guarded_path} share one \
+         connection registry, and only `{guarded}` runs a guard identifying a caller at its \
+         upgrade, `{guard}`: a broadcast or a room emit from either reaches the sockets of both, \
+         so a caller with no credential reads what `{guarded}` pushes — give `{open}` another \
+         registry, `namespace = TheMarker` in its `#[gateway]`, `TheMarker` a unit struct of \
+         yours that every gateway open to the same visitors may name, and inject \
+         `Arc<WsServer<TheMarker>>` where a provider pushes to its sockets"
+    )]
+    SharedRegistry {
+        open: &'static str,
+        open_path: String,
+        guarded: &'static str,
+        guarded_path: String,
         guard: String,
     },
 }

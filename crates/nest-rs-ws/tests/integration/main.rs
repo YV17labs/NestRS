@@ -13,4 +13,5 @@ mod gateway;
 mod guard_chain;
 mod message;
 mod module;
+mod server;
 mod unit;

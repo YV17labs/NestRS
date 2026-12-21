@@ -55,7 +55,9 @@ pub trait Gateway: Send + Sync + 'static {
     /// own: the posture's class gate, its parameters, its payload's pipes and
     /// the call, a refusal or an error answered as its frame and filed at once.
     /// No guard and no layer runs here — a message arriving on a socket runs them
-    /// around the handler, the class gate after its guards.
+    /// around the handler, the class gate after its guards. `client` stays the handle it
+    /// is, never made the running connection by this call: [`WsClient::emit`] says which
+    /// caller a push through it is written for. A test passes [`WsClient::for_test`].
     async fn dispatch(&self, client: &WsClient, event: &str, data: serde_json::Value) -> WsReply {
         let (data, attached) = match self.__nestrs_gate(event) {
             Some((handler, gate)) => match crate::guard::gate_alone(client, handler, gate, data) {
@@ -131,20 +133,49 @@ pub fn gateway_endpoint<G: Gateway, N: 'static>(
 }
 
 /// The gateway as its `mounted` lines name it, which every line its sockets
-/// file names too: its host, and the path a client connects to. Ambient for
-/// each socket, so what a message's handler calls — its reply's serializer — names
-/// it as well.
+/// file names too: its host, and the path a client connects to.
 struct ServedGateway {
     host: &'static str,
     path: Arc<str>,
 }
 
-impl AmbientValue for ServedGateway {}
+/// The socket whose unit runs, ambient for its hooks, its messages and what they carry on:
+/// what a handler calls names the gateway by it, and a push through a handle is written for
+/// the caller only where that handle is this socket's.
+pub(crate) struct ServedSocket {
+    gateway: Arc<ServedGateway>,
+    client: WsClient,
+}
+
+impl AmbientValue for ServedSocket {}
+
+#[cfg(test)]
+impl ServedSocket {
+    /// `client`'s socket, its unit running.
+    pub(crate) fn for_test(client: &WsClient) -> Arc<Self> {
+        Arc::new(Self {
+            gateway: Arc::new(ServedGateway {
+                host: "Echo",
+                path: Arc::from("/echo"),
+            }),
+            client: client.clone(),
+        })
+    }
+}
+
+/// Whether the unit running writes through `client` for its caller: `client` is the socket
+/// whose unit it is, or, where no socket's runs, a test's throwaway, which reaches no one.
+pub(crate) fn runs_on(client: &WsClient) -> bool {
+    match nest_rs_core::ambient::<ServedSocket>() {
+        Some(socket) => socket.client.same_connection(client),
+        None => client.is_throwaway(),
+    }
+}
 
 /// The path the gateway running this unit is served at, as its `mounted` lines
 /// name it; `None` off a socket, for a message dispatched as a test calls it.
 pub fn served_path() -> Option<Arc<str>> {
-    nest_rs_core::ambient::<ServedGateway>().map(|served| Arc::clone(&served.path))
+    nest_rs_core::ambient::<ServedSocket>().map(|socket| Arc::clone(&socket.gateway.path))
 }
 
 /// The wiring `#[messages]` attaches for the gateway at `path`: its
@@ -152,9 +183,14 @@ pub fn served_path() -> Option<Arc<str>> {
 /// declare holds against them — one no guard covers says `#[public]`, and one
 /// saying it can be reached with no credential — and each composes over its
 /// `host_pipes` — a layer no imported module provides, or two `#[meta]` values
-/// of one type at one level, fail the boot naming the site.
-pub fn wire_gateway(
+/// of one type at one level, fail the boot naming the site. Its posture is then held
+/// against the gateways already on its `registry` at another address, `host` and `path`
+/// naming it in the refusal; the registry is `None` where a module registering the
+/// gateway by hand imports no `WsModule`, so no socket sits in one.
+pub fn wire_gateway<N: 'static>(
     container: &Container,
+    registry: Option<Arc<WsServer<N>>>,
+    host: &'static str,
     path: &str,
     upgrade: &[GuardSpec],
     host_pipes: &[PipeSpec],
@@ -162,7 +198,10 @@ pub fn wire_gateway(
 ) -> nest_rs_core::anyhow::Result<()> {
     let upgrade = crate::guard::validate_upgrade(container, path, upgrade)?;
     crate::message::compose_declared(container, host_pipes, messages)?;
-    crate::guard::check_posture(container, path, &upgrade, messages)?;
+    let guard = crate::guard::check_posture(container, path, &upgrade, messages)?;
+    if let Some(registry) = registry {
+        registry.wire(host, path, guard)?;
+    }
     Ok(())
 }
 
@@ -221,12 +260,8 @@ impl<G: Gateway, N: 'static> Endpoint for GatewayEndpoint<G, N> {
             let connection = wiring.connection.clone();
             let going_away = sockets.going_away();
             async move {
-                let served = Arc::clone(&wiring.served);
-                let serving = nest_rs_core::with_ambient(
-                    served,
-                    serve_connection(
-                        gateway, server, messages, wiring, limits, socket, going_away,
-                    ),
+                let serving = serve_connection(
+                    gateway, server, messages, wiring, limits, socket, going_away,
                 );
                 let serving = match carried {
                     Some(carried) => Either::Left(carried.scope(serving)),
@@ -349,129 +384,138 @@ async fn serve_connection<G, N, S>(
     let registry: Arc<dyn Registry> = server.clone();
     let client = WsClient::new(conn_id, registry);
 
-    // Two short spans rather than one wrapping the loop: a parent open for the
-    // socket's life would file every message under a span that never closes.
-    let set_up = under_connection(
-        &wiring,
-        Unit::Connect,
-        conn_id,
-        nest_rs_core::operation_span!(
-            crate::unit::CONNECT,
-            &wiring.connection,
-            ws.connection_id = conn_id,
-        ),
-        gateway.on_connect(&client),
-    )
-    .await;
+    let conversation = async {
+        // Two short spans rather than one wrapping the loop: a parent open for the
+        // socket's life would file every message under a span that never closes.
+        let set_up = under_connection(
+            &wiring,
+            Unit::Connect,
+            conn_id,
+            nest_rs_core::operation_span!(
+                crate::unit::CONNECT,
+                &wiring.connection,
+                ws.connection_id = conn_id,
+            ),
+            gateway.on_connect(&client),
+        )
+        .await;
 
-    // The lifetime ceiling bounds a principal captured once at the upgrade;
-    // `None` is an inert `select!` arm.
-    let mut lifetime = limits
-        .max_lifetime
-        .map(|ttl| Box::pin(tokio::time::sleep(ttl)));
-    let mut keep_alive = KeepAlive::new(limits.ping_interval, limits.ping_timeout);
+        // The lifetime ceiling bounds a principal captured once at the upgrade;
+        // `None` is an inert `select!` arm.
+        let mut lifetime = limits
+            .max_lifetime
+            .map(|ttl| Box::pin(tokio::time::sleep(ttl)));
+        let mut keep_alive = KeepAlive::new(limits.ping_interval, limits.ping_timeout);
 
-    let mut going_away = std::pin::pin!(going_away);
-    let closure = loop {
-        if !set_up {
-            break Closure::Server(CloseCode::Error, CONNECT_FAILED);
-        }
-        tokio::select! {
-            // Shutdown wins over another read and over the ceiling.
-            biased;
-            () = &mut going_away => {
-                // `debug`: shutdown is logged once; a line per socket is noise.
-                tracing::debug!(
-                    target: crate::TARGET,
-                    host = served.host,
-                    path = &*served.path,
-                    conn_id,
-                    close_code = u16::from(CloseCode::Away),
-                    "closing socket: the server is going away",
-                );
-                break Closure::Server(CloseCode::Away, GOING_AWAY);
+        let mut going_away = std::pin::pin!(going_away);
+        let closure = loop {
+            if !set_up {
+                break Closure::Server(CloseCode::Error, CONNECT_FAILED);
             }
-            // The deadline is absolute (set at connect), so losing the race does not reset it.
-            () = async {
-                match lifetime.as_mut() {
-                    Some(sleep) => sleep.as_mut().await,
-                    None => std::future::pending::<()>().await,
+            tokio::select! {
+                // Shutdown wins over another read and over the ceiling.
+                biased;
+                () = &mut going_away => {
+                    // `debug`: shutdown is logged once; a line per socket is noise.
+                    tracing::debug!(
+                        target: crate::TARGET,
+                        host = served.host,
+                        path = &*served.path,
+                        conn_id,
+                        close_code = u16::from(CloseCode::Away),
+                        "closing socket: the server is going away",
+                    );
+                    break Closure::Server(CloseCode::Away, GOING_AWAY);
                 }
-            } => {
-                tracing::info!(
-                    target: crate::TARGET,
-                    host = served.host,
-                    path = &*served.path,
-                    conn_id,
-                    close_code = u16::from(CloseCode::Away),
-                    "closing socket: max lifetime reached",
-                );
-                break Closure::Server(CloseCode::Away, LIFETIME_REACHED);
+                // The deadline is absolute (set at connect), so losing the race does not reset it.
+                () = async {
+                    match lifetime.as_mut() {
+                        Some(sleep) => sleep.as_mut().await,
+                        None => std::future::pending::<()>().await,
+                    }
+                } => {
+                    tracing::info!(
+                        target: crate::TARGET,
+                        host = served.host,
+                        path = &*served.path,
+                        conn_id,
+                        close_code = u16::from(CloseCode::Away),
+                        "closing socket: max lifetime reached",
+                    );
+                    break Closure::Server(CloseCode::Away, LIFETIME_REACHED);
+                }
+                // Dropped as the writer ends: nothing more reaches the peer.
+                _ = &mut writer_stopped => break Closure::WriterStopped,
+                message = stream.next() => {
+                    let Some(message) = message else { break Closure::PeerGone };
+                    if message.is_ok() {
+                        keep_alive.heard();
+                    }
+                    let reply = match message {
+                        // The boundary case the protocol-layer cap lets through; framing is
+                        // intact, so the socket survives and the refusal goes in band.
+                        Ok(Message::Text(text)) if text.len() > limits.max_message_bytes => {
+                            refuse_oversize(
+                                &messages,
+                                &wiring,
+                                &client,
+                                text.len(),
+                                limits.max_message_bytes,
+                            )
+                            .await
+                        }
+                        Ok(Message::Text(text)) => {
+                            handle_text(&*gateway, &messages, &wiring, &client, text.as_str()).await
+                        }
+                        // RFC 6455 §7.4.1's 1003 is the other conformant answer; framing is
+                        // intact, so the refusal goes in band.
+                        Ok(Message::Binary(data)) => {
+                            refuse_binary(&messages, &wiring, &client, data.len()).await
+                        }
+                        Ok(Message::Close(_)) => break Closure::Echo,
+                        // tungstenite queues the Pong before a Ping reaches this loop,
+                        // and a raw frame is never read.
+                        Ok(Message::Ping(_) | Message::Pong(_) | Message::Frame(_)) => None,
+                        Err(err) => break read_failed(served, conn_id, &err, limits.max_message_bytes),
+                    };
+                    // The pushes' outbox, so ordering with broadcasts the handler
+                    // triggered is preserved.
+                    if let Some(reply) = reply
+                        && outbox.try_send(reply.into()).is_err()
+                    {
+                        break stalled_outbox(served, conn_id);
+                    }
+                }
+                // Last, so a frame that arrived in the same instant answers the Ping.
+                due = keep_alive.due() => match due {
+                    Due::Ping => ping.raise(),
+                    Due::Silent => break peer_silent(served, conn_id, limits.ping_timeout),
+                },
             }
-            // Dropped as the writer ends: nothing more reaches the peer.
-            _ = &mut writer_stopped => break Closure::WriterStopped,
-            message = stream.next() => {
-                let Some(message) = message else { break Closure::PeerGone };
-                if message.is_ok() {
-                    keep_alive.heard();
-                }
-                let reply = match message {
-                    // The boundary case the protocol-layer cap lets through; framing is
-                    // intact, so the socket survives and the refusal goes in band.
-                    Ok(Message::Text(text)) if text.len() > limits.max_message_bytes => {
-                        refuse_oversize(
-                            &messages,
-                            &wiring,
-                            &client,
-                            text.len(),
-                            limits.max_message_bytes,
-                        )
-                        .await
-                    }
-                    Ok(Message::Text(text)) => {
-                        handle_text(&*gateway, &messages, &wiring, &client, text.as_str()).await
-                    }
-                    // RFC 6455 §7.4.1's 1003 is the other conformant answer; framing is
-                    // intact, so the refusal goes in band.
-                    Ok(Message::Binary(data)) => {
-                        refuse_binary(&messages, &wiring, &client, data.len()).await
-                    }
-                    Ok(Message::Close(_)) => break Closure::Echo,
-                    // tungstenite queues the Pong before a Ping reaches this loop,
-                    // and a raw frame is never read.
-                    Ok(Message::Ping(_) | Message::Pong(_) | Message::Frame(_)) => None,
-                    Err(err) => break read_failed(served, conn_id, &err, limits.max_message_bytes),
-                };
-                // The pushes' outbox, so ordering with broadcasts the handler
-                // triggered is preserved.
-                if let Some(reply) = reply
-                    && outbox.try_send(reply.into()).is_err()
-                {
-                    break stalled_outbox(served, conn_id);
-                }
-            }
-            // Last, so a frame that arrived in the same instant answers the Ping.
-            due = keep_alive.due() => match due {
-                Due::Ping => ping.raise(),
-                Due::Silent => break peer_silent(served, conn_id, limits.ping_timeout),
-            },
-        }
+        };
+
+        under_connection(
+            &wiring,
+            Unit::Disconnect,
+            conn_id,
+            nest_rs_core::operation_span!(
+                crate::unit::DISCONNECT,
+                &wiring.connection,
+                ws.connection_id = conn_id,
+            ),
+            gateway.on_disconnect(&client),
+        )
+        .await;
+        closure
     };
+    let running = ServedSocket {
+        gateway: Arc::clone(&wiring.served),
+        client: client.clone(),
+    };
+    let closure = nest_rs_core::with_ambient(Arc::new(running), conversation).await;
 
     // The registry guard drops before the writer is awaited, releasing the
     // registry's `Sender` clone so the writer observes the channel close.
-    under_connection(
-        &wiring,
-        Unit::Disconnect,
-        conn_id,
-        nest_rs_core::operation_span!(
-            crate::unit::DISCONNECT,
-            &wiring.connection,
-            ws.connection_id = conn_id,
-        ),
-        gateway.on_disconnect(&client),
-    )
-    .await;
     drop(registry_guard);
     drop(outbox);
     // Bounded: a peer that stopped reading parks the writer; past the grace
@@ -1440,6 +1484,114 @@ mod tests {
         fn __nestrs_gate(&self, _event: &str) -> Option<(&'static Handler, ClassGate)> {
             None
         }
+    }
+
+    /// A row judged for the running caller, as `#[expose]` builds one: written for anyone
+    /// else it refuses.
+    struct CallersRow;
+
+    impl serde::Serialize for CallersRow {
+        fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+            match nest_rs_core::__private::audience() {
+                nest_rs_core::__private::Audience::Caller => serializer.serialize_unit(),
+                _ => Err(serde::ser::Error::custom("judged for another")),
+            }
+        }
+    }
+
+    /// Pushes the caller's row through the client each call hands it, and keeps what every
+    /// push answered: `None` where the row refused.
+    #[derive(Default)]
+    struct Telling(parking_lot::Mutex<Vec<Option<bool>>>);
+
+    impl Telling {
+        fn tell(&self, client: &WsClient) {
+            self.0.lock().push(client.emit("told", &CallersRow).ok());
+        }
+    }
+
+    #[async_trait]
+    impl Gateway for Telling {
+        async fn __nestrs_handle(
+            &self,
+            client: &WsClient,
+            _event: &str,
+            _data: serde_json::Value,
+        ) -> Result<WsReply, HandlerFailed> {
+            self.tell(client);
+            Ok(WsReply::None)
+        }
+
+        fn __nestrs_gate(&self, _event: &str) -> Option<(&'static Handler, ClassGate)> {
+            None
+        }
+
+        async fn on_connect(&self, client: &WsClient) {
+            self.tell(client);
+        }
+
+        async fn on_disconnect(&self, client: &WsClient) {
+            self.tell(client);
+        }
+    }
+
+    /// What the caller's row answers pushed through `client` by a dispatched message, by each
+    /// hook called by hand, then by `emit` itself.
+    async fn told(client: &WsClient) -> Vec<Option<bool>> {
+        let telling = Telling::default();
+        telling
+            .dispatch(client, "tell", serde_json::Value::Null)
+            .await;
+        telling.on_connect(client).await;
+        telling.on_disconnect(client).await;
+        telling.tell(client);
+        telling.0.into_inner()
+    }
+
+    /// The first connection of a registry of its own, and what is pushed to it.
+    fn connected() -> (WsClient, tokio::sync::mpsc::Receiver<crate::server::Frame>) {
+        let server = Arc::new(WsServer::<crate::Global>::default());
+        let (outbox, pushed) = tokio::sync::mpsc::channel(crate::server::OUTBOX_CAPACITY);
+        let id = server.connect(outbox);
+        (WsClient::new(id, server), pushed)
+    }
+
+    #[tokio::test]
+    async fn the_callers_row_reaches_the_running_socket_alone_whatever_handle_and_call_push_it() {
+        let (socket, mut pushed) = connected();
+        let tests = WsClient::for_test();
+        assert_eq!(tests.id(), socket.id(), "two registries, one number");
+        let rebuilt = WsClient::new(tests.id(), Arc::clone(tests.registry()));
+
+        for (handle, through, [no_unit, no_socket, the_socket]) in [
+            ("a test's", &tests, [Some(false), Some(false), None]),
+            (
+                "one built over a test's registry",
+                &rebuilt,
+                [None, None, None],
+            ),
+            ("a connection's", &socket, [None, None, Some(true)]),
+        ] {
+            assert_eq!(
+                told(through).await,
+                [no_unit; 4],
+                "{handle}, no unit running"
+            );
+            let unit = nest_rs_core::Correlation::minted(None);
+            assert_eq!(
+                nest_rs_core::with_request_scope(None, unit, told(through)).await,
+                [no_socket; 4],
+                "{handle}, in a unit no socket runs",
+            );
+            let running = ServedSocket::for_test(&socket);
+            assert_eq!(
+                nest_rs_core::with_ambient(running, told(through)).await,
+                [the_socket; 4],
+                "{handle}, in the socket's unit",
+            );
+        }
+        let received = std::iter::from_fn(|| pushed.try_recv().ok()).count();
+        assert_eq!(received, 4, "the running socket's own pushes, and no other");
     }
 
     fn wiring() -> DispatchWiring {

@@ -75,8 +75,9 @@
 //! Each wire row a reply carries was judged for the connection's caller where it
 //! was built: a column its grant withholds reads `null`, and a row it may not read
 //! refuses the message with a `FORBIDDEN` frame. A push to other connections
-//! (`broadcast`, `emit_to`, `WsServer::emit`) carries no row judged for the caller
-//! pushing it: no recipient's ability judged it, so it refuses.
+//! (`broadcast`, `emit_to`, `WsServer::emit`, and `WsClient::emit` outside its
+//! connection's own units) carries no row judged for the caller pushing it: no
+//! recipient's ability judged it, so it refuses.
 //!
 //! # Return-type contract
 //!
@@ -135,8 +136,10 @@
 //! # Per-gateway namespacing
 //!
 //! [`WsServer`] is generic over a zero-sized namespace marker (default
-//! [`Global`]). `#[gateway(namespace = MyNs)]` mounts against its own
-//! `WsServer<MyNs>`, a separate registry also owned by [`WsModule`].
+//! [`Global`]). `#[gateway(namespace = MyNs)]` mounts against `WsServer<MyNs>`,
+//! a registry apart that every gateway naming `MyNs` shares, also owned by
+//! [`WsModule`]. The boot refuses one registry held by a gateway open to visitors
+//! and one whose upgrade runs a guard identifying its caller ([`Global`]).
 //!
 //! # The pipeline, and units of work
 //!

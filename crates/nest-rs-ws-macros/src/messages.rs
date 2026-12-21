@@ -582,6 +582,8 @@ fn expand(args: TokenStream, input: TokenStream) -> TokenStream {
                 #(#declared_messages)*
                 ::nest_rs_ws::__private::wire_gateway(
                     __container,
+                    <#self_ty>::__nestrs_registry(__container),
+                    #gateway_name,
                     &<#self_ty>::__nestrs_mount_path(),
                     &<#self_ty>::__nestrs_edge_guard_specs(),
                     &<#self_ty>::__nestrs_gateway_pipe_specs(),
@@ -655,7 +657,12 @@ fn expand(args: TokenStream, input: TokenStream) -> TokenStream {
                             let __gw = ::std::sync::Arc::new(
                                 <#self_ty>::__nestrs_from_container(__container),
                             );
-                            let __server = <#self_ty>::__nestrs_registry(__container);
+                            // The access graph refuses a missing registry before this, but for a gateway a
+                            // module registers by hand, which it does not see.
+                            let __server = <#self_ty>::__nestrs_registry(__container).expect(
+                                "WebSocket gateway requires its connection registry — add `WsModule` to a \
+                                 module's `imports`; it owns every registry, namespaced or not",
+                            );
                             let __host_pipes = <#self_ty>::__nestrs_gateway_pipe_specs();
                             let mut __messages = ::nest_rs_ws::__private::MessageTable::new(__container);
                             #(#message_mounts)*

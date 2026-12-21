@@ -202,13 +202,21 @@ A missing tool then fails with its install command instead of being fetched.
 `nestrs g`, or `nestrs generate`, writes under `crates/features/src/<name>/`,
 registers it in `lib.rs` and wires it into the app `--app <name>` names, else the
 one your directory is in, else the only one. With several apps and none named it
-wires nothing and lists the imports to write.
+wires nothing and lists the imports to write. An edge's generator adds its
+adapter, `<edge>/module.rs` and its handler's file, to a port that exists
+([Adding an edge to a port](#adding-an-edge-to-a-port)).
 
 | Generator | What it writes |
 |---|---|
 | `nestrs g feature <name>` | a port: its service and module, no transport |
 | `nestrs g resource <name> [<column>:<type>[:nullable]…]` | a database-backed CRUD port, its guarded HTTP adapter, its table's migration and round trip |
-| `nestrs g http\|graphql\|ws\|queue\|schedule\|mcp\|events <name>` | one edge's adapter on a port |
+| `nestrs g http <name>` | a REST controller, `http/controller.rs` |
+| `nestrs g graphql <name>` | a GraphQL resolver, `graphql/resolver.rs` |
+| `nestrs g ws <name>` | a WebSocket gateway, `ws/gateway.rs` |
+| `nestrs g mcp <name>` | an MCP tool, `mcp/tool.rs` |
+| `nestrs g queue <name>` | a queue processor, `queue/processor.rs` |
+| `nestrs g schedule <name>` | scheduled tasks, `schedule/tasks.rs` |
+| `nestrs g events <name>` | an event listener, `events/listener.rs` |
 | `nestrs g entity <feature>[/<name>]` | one `#[expose]` entity in a feature |
 | `nestrs g auth` | the app's authn and authz adapter, once per workspace |
 | `nestrs g migration <name>` | a SeaORM migration, registered in `lib.rs` and `migrator.rs` |

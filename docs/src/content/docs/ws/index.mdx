@@ -1305,6 +1305,11 @@ they overlay. This page is the namespace's home on the
 - **One gateway per path and version.**
 - **A connection hook runs no layer.** It takes no guard, interceptor, filter,
   pipe, `#[meta]` or posture.
+- **A gateway open to visitors shares the default registry.** With no
+  namespace, `FeedGateway`'s sockets sit in `WsServer<Global>` beside
+  `ChatGateway`'s, so each chat broadcast reaches a socket that presented no
+  credential, and the boot says nothing: give such a gateway a
+  [namespace](#isolating-a-gateways-connections).
 - **A push builds no row per recipient.** Every recipient reads the one value
   the push was handed, never narrowed to its own grant: a wire row goes whole or
   is refused ([Pushing from a service](#pushing-from-a-service)).

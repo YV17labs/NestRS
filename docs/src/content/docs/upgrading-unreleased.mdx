@@ -1,6 +1,6 @@
 ---
 title: Upgrading to the unreleased changes
-description: "The order onto the unreleased changes — manifest, GraphQL, errors, drivers, postures, reqwest, caching, data, storage, configuration — and what fails if missed."
+description: "The order onto the unreleased changes — manifest, GraphQL, errors, drivers, postures, reqwest, caching, data, storage, config, WebSockets — and what fails."
 ---
 
 import { Steps } from '@astrojs/starlight/components';
@@ -19,7 +19,8 @@ status alone, and an HTTP response stating no `Cache-Control` is sent
 stamps it, and a value the database refused is `RepoError::Rejected`. An
 upload takes a `Put`, which a presigned `PUT` signs whole. A config loaded by
 hand is read through a reader of its own namespace, a named instance's with
-`read_for`.
+`read_for`. A WebSocket gateway's sockets sit in a registry of its own, which no
+other gateway's push reaches.
 This page is the order to take the changes in; the
 [changelog](https://github.com/YV17labs/NestRS/blob/HEAD/changelog/unreleased.md) says
 why each was made. The release holding them is numbered when it is cut, and
@@ -41,7 +42,9 @@ app on SeaORM takes step 14, mostly compile errors where an entity declares
 `s3://` store reads step 16. An app on storage takes step 17, a compile error
 wherever it uploads, whose refusals of a spaced type change behaviour alone. An
 app or a suite calling `nest_rs::config::read` itself reads step 18, which
-changes behaviour alone.
+changes behaviour alone. An app on WebSockets takes step 19, compile errors but
+for a broadcast that counted on another gateway's sockets, which changes
+behaviour alone.
 
 <Steps>
 
@@ -320,6 +323,30 @@ changes behaviour alone.
     It changes behaviour alone: the boot or the test stops where the config is
     read. `Config::from_env` called directly is unchanged.
 
+19. **Name the gateway whose sockets you push to.** Each gateway's sockets sit
+    in a registry of its own, `WsServer<TheGateway>`, and a connection's handle
+    names its gateway
+    ([Isolating each gateway's sockets](/ws/#isolating-each-gateways-sockets)):
+
+    | The published release | Now |
+    |---|---|
+    | `client: &WsClient` in a `#[messages]` handler or hook | `client: &WsClient<Self>` |
+    | `#[inject] server: Arc<WsServer>`, the default registry every gateway without a namespace shared | `Arc<WsServer<ChatGateway>>`, the gateway whose sockets it reaches, in a provider of the gateway's adapter ([Pushing from a service](/ws/#pushing-from-a-service)) |
+    | `#[gateway(path = "/notify", namespace = NotificationsNs)]`, `struct NotificationsNs;` and `WsServer<NotificationsNs>` | `#[gateway(path = "/notify")]`, no marker, and `WsServer<NotificationsGateway>` |
+    | `nest_rs::ws::Global`, or `WsServer` listed in a module's `providers` | nothing: `WsModule` provides each gateway's registry, and none is shared |
+    | one broadcast reaching the sockets of every gateway on the default registry | one push per gateway, each through its own `WsServer<G>` |
+    | a `ConnId` read as a `u64`, or built from one | `client.id().number()` where a number is read; an id comes from `client.id()` alone, and answers only at its gateway's registry |
+    | `client.clone()`, or `WsClient::new(id, registry)`, to push later | keep `client.id()`, and push through `Arc<WsServer<TheGateway>>`'s `emit` |
+    | `client.registry()`, `nest_rs::ws::Registry` and its `broadcast_value`, `emit_to_value`, `emit_value` | `client.broadcast(event, &value)` for a `serde_json::Value`; `WsServer<TheGateway>`'s `join(id, room)` and `leave(id, room)` by id |
+    | `WsView::client()` in a layer | `cx.peer()` for the connection's number and `respond` to answer: the view holds no connection |
+    | `WsClient::for_test()` handed to `Gateway::dispatch` or a hook | `WsClient::<TheGateway>::for_test()` |
+    | `nest_rs::ws::WsNamespaces` | `nest_rs::ws::WsRegistries` |
+
+    Every row is a compile error but one: a broadcast that counted on another
+    gateway's sockets compiles and reaches its own gateway's alone, its count
+    with it. Add the push through that gateway's registry where its sockets
+    must hear it.
+
 </Steps>
 
 ## What fails if you get it wrong
@@ -407,6 +434,16 @@ changes behaviour alone.
   `` refusing the call: `Put::content_type` holds a space or a comma, which a
   presigned `PUT` cannot bind… ``, a `500` on every edge that does not catch
   it.
+
+- **`#[gateway(namespace = …)]`** is a compile error saying to drop the key and
+  inject `Arc<WsServer<TheGateway>>`; **a bare `&WsClient`, or another
+  gateway's, in a `#[messages]` method** is one naming `&WsClient<Self>`.
+- **A provider injecting `WsServer<T>` for a `T` that is no `#[gateway]`
+  carrying a `#[messages]` block**, a namespace marker among them, refuses the
+  boot saying so, and one in an app reaching no `WsModule` refuses it naming
+  `WsModule`.
+- **A broadcast that counted on another gateway's sockets** reaches its own
+  gateway's alone: those clients hear nothing, and the count it returns drops.
 
 ## Reference
 

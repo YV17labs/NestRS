@@ -834,14 +834,34 @@ mod tests {
         );
     }
 
+    /// Asserts that `logs` holds one shed line, for `tick`, with these values.
+    #[track_caller]
+    fn assert_shed_line(logs: &nest_rs_testing::LogCapture, kind: &str, sent: usize, shed: usize) {
+        let event = logs.expect_one(
+            "nest_rs::ws",
+            "server→client frames shed: recipient outbox full (slow/dead client)",
+        );
+        assert_eq!(event.level, "warn");
+        assert_eq!(event.field("event").as_deref(), Some("tick"));
+        assert_eq!(event.field("kind").as_deref(), Some(kind));
+        assert_eq!(event.field("sent"), Some(sent.to_string()));
+        assert_eq!(event.field("shed"), Some(shed.to_string()));
+    }
+
+    /// An outbox that refuses the next frame, and the receiver keeping it open.
+    fn full_outbox() -> (Sender<Frame>, Receiver<Frame>) {
+        let (tx, rx) = tokio::sync::mpsc::channel(1);
+        tx.try_send(Frame::from("occupied"))
+            .expect("the first frame fits");
+        (tx, rx)
+    }
+
     #[test]
     fn a_full_outbox_reports_the_frames_it_dropped_rather_than_losing_them_silently() {
         let logs = nest_rs_testing::LogCapture::install();
         let server = WsServer::<Detached>::default();
-        let (tx, _rx) = tokio::sync::mpsc::channel::<Frame>(1);
-        let id = server.connect(tx.clone());
-        tx.try_send(Frame::from("occupied"))
-            .expect("the first frame fits");
+        let (tx, _rx) = full_outbox();
+        let id = server.connect(tx);
 
         assert!(
             !server
@@ -849,14 +869,27 @@ mod tests {
                 .expect("the payload serializes"),
             "a full outbox sheds the frame",
         );
+        assert_shed_line(&logs, "direct", 0, 1);
+    }
 
-        let event = logs.expect_one(
-            "nest_rs::ws",
-            "server→client frames shed: recipient outbox full (slow/dead client)",
-        );
-        assert_eq!(event.level, "warn");
-        assert_eq!(event.field("event").as_deref(), Some("tick"));
-        assert_eq!(event.field("kind").as_deref(), Some("direct"));
-        assert_eq!(event.field("shed").as_deref(), Some("1"));
+    #[test]
+    fn a_push_to_several_reports_how_many_took_the_frame_and_how_many_shed_it() {
+        type Push = fn(&WsServer<Detached>) -> Result<usize, serde_json::Error>;
+        let pushes: [(&str, Push); 2] = [
+            ("room", |server| server.emit_to("lobby", "tick", &1)),
+            ("broadcast", |server| server.broadcast("tick", &1)),
+        ];
+
+        for (kind, push) in pushes {
+            let logs = nest_rs_testing::LogCapture::install();
+            let server = WsServer::<Detached>::default();
+            let outboxes = [unbounded_channel(), unbounded_channel(), full_outbox()];
+            for (tx, _) in &outboxes {
+                server.join(server.connect(tx.clone()), "lobby");
+            }
+
+            assert_eq!(push(&server).expect("serializes"), 2, "{kind}");
+            assert_shed_line(&logs, kind, 2, 1);
+        }
     }
 }

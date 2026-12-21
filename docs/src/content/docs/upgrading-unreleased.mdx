@@ -38,7 +38,9 @@ That release's CLI prints this page in your project,
 +#[config(namespace = "upstream")]
 ```
 
-Two types on one namespace fail the boot, naming both.
+Two types on one namespace fail the boot, naming both. Its variables follow it: rename
+`<PREFIX>_RESILIENCE__*` to `<PREFIX>_UPSTREAM__*` in the same change, or list the features
+you use in place of `full`.
 
 **What to search for:** `namespace = "resilience"`
 
@@ -69,8 +71,8 @@ An instrument now covers the method's body alone:
 +#[tracing::instrument(skip_all)]
 ```
 
-The guards and the pipes run before the span. A parameter with no `Debug` that you do not
-skip is `E0277`.
+The guards and the pipes run before the span, inside the request's `graphql.field` one. A
+parameter with no `Debug` that you do not skip is `E0277`.
 
 **What to search for:** `#[tracing::instrument]`
 
@@ -97,7 +99,8 @@ A condition goes on the method, never around the attribute:
 +#[graphql(name = "postCount")]
 ```
 
-The wrapped form is refused, since no macro would read it.
+The wrapped form is refused, since no macro would read it. The condition now covers the whole
+operation: without the feature, the field is gone, where it kept its default name.
 
 **What to search for:** `#[cfg_attr`, `graphql(`
 
@@ -163,24 +166,25 @@ No compile error: the filter's answer reaches the client in place of the edge's.
 An HTTP interceptor failing with the framework's `DecodeError` is the server's failure:
 
 ```diff lang="rust" title="crates/features/src/posts/http/interceptor.rs"
--self.jobs.push(command).await?; // QueueError::Serialize answered 400
-+self.jobs.push(command).await?; // it answers 500
+-self.jobs.push(AudioQueue, command).await?; // `QueueError::Serialize` answered 400
++self.jobs.push(AudioQueue, command).await?; // it answers 500
 ```
 
 No compile error: the client reads the new status.
 
-**What to search for:** `push(`
+**What to search for:** `.push(`, in every interceptor
 
 ### Reading an MCP refusal
 
-A refused argument answers MCP's `invalid_params`:
+A `Problem` a handler returns under `INVALID_ARGUMENT` answers MCP's `invalid_params`:
 
 ```diff lang="json"
 -{ "code": -32600, "message": "limit is at most 100" }
 +{ "code": -32602, "message": "limit is at most 100" }
 ```
 
-A `422` problem answers it too.
+A `422` under that class answers it too. A guard's denial and any other `4xx` keep `-32600`,
+and a refused pipe already answered `-32602`.
 
 **What to search for:** `-32600`, in your clients
 
@@ -307,15 +311,15 @@ Left in the `impl`, it is `E0407`.
 No parameter's type opens a route's reads any more:
 
 ```diff lang="rust" title="crates/features/src/posts/http/controller.rs"
--async fn drafts(&self, _reads: Authorize<Read, PostEntity>) -> …
+-async fn drafts(&self, envelope: PostEnvelope) -> … // the type is a `RouteResponseShaper`
 +#[authorize(Read, PostEntity)]
 +async fn drafts(&self) -> …
 ```
 
-Write `#[public(Read, PostEntity)]` where a visitor is admitted. Undeclared, the reads are
-withheld and `current_ability()` answers `None`.
+Undeclared, the reads are withheld and `current_ability()` answers `None`. Write
+`#[public(Read, PostEntity)]` only where a caller with no credential may read those rows.
 
-**What to search for:** `Authorize<`
+**What to search for:** `RouteResponseShaper`, then each type implementing it
 
 ### Moving a shaper to an interceptor
 
@@ -331,7 +335,8 @@ withheld and `current_ability()` answers `None`.
  }
 ```
 
-The old `impl` is `E0405`.
+The old `impl` is `E0405`. `RouteFuture`, `ShapedEndpoint` and `nest_rs::authz::http::Authorize`
+are gone with it.
 
 **What to search for:** `RouteResponseShaper`, `ResponseShaping`
 
@@ -350,7 +355,8 @@ Say what the client needs in words of your own:
 +Problem::new(400, code::INVALID_ARGUMENT).with_detail("the slug is taken")
 ```
 
-No compile error: the old line answers a `400` with no `detail`.
+No compile error: the old line answers a `400` with no `detail`. No line files the cause of a
+`4xx`, so write one in the handler where the operator needs it.
 
 **What to search for:** `HttpError::new`
 
@@ -548,8 +554,11 @@ A response stating no `Cache-Control` is now sent `no-store`:
 +#[response_header("cache-control", "public, max-age=60")]
 ```
 
+Write `public` only where any visitor may read the same reply: a shared cache hands it to the
+next caller, past your guards. A gated route keeps `no-store`, or takes `private, max-age=60`.
+
 `<PREFIX>_HTTP__SECURITY_HEADERS_CACHE_CONTROL=off` keeps the
-[old behaviour](/http/#setting-the-security-headers).
+[old behaviour](/http/#setting-the-security-headers) for every route, gated ones included.
 
 **What to search for:** `#[get(`
 
@@ -666,8 +675,8 @@ A workload holding an AWS role can drop [its key pair](/storage/#credentials):
 +NESTRS_STORAGE__CREDENTIALS=chain
 ```
 
-A key left beside `chain` fails the boot, as `CREDENTIALS` or `SESSION_TOKEN` does beside
-`memory:///`. Unset, the pair signs as before.
+A key or a `SESSION_TOKEN` left beside `chain` fails the boot, as `CREDENTIALS` or
+`SESSION_TOKEN` does beside `memory:///`. With `CREDENTIALS` unset, the pair signs as before.
 
 **What to search for:** `STORAGE__ACCESS_KEY`, `STORAGE__SECRET_KEY`
 
@@ -824,7 +833,8 @@ Name the gateway whose sockets [a provider](/ws/#pushing-from-a-service) reaches
 +server: Arc<WsServer<ChatGateway>>,
 ```
 
-A type that is no gateway refuses the boot.
+Inject it in a provider of that gateway's own adapter, which imports `WsModule`. An app
+reaching no `WsModule`, or a type that is no gateway, refuses the boot.
 
 **What to search for:** `Arc<WsServer>`
 

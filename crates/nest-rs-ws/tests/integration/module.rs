@@ -180,18 +180,26 @@ struct Stray {
 #[module(imports = [WsModule], providers = [Stray])]
 struct StrayModule;
 
-#[tokio::test]
-async fn a_registry_naming_no_gateway_refuses_the_boot_with_its_remedy() {
-    let refusal = match HeadlessApp::builder()
-        .module::<StrayModule>()
-        .build_headless()
-        .await
-    {
+/// What the boot refuses `M` with, every cause in its chain.
+async fn refusal<M: Module>() -> String {
+    match HeadlessApp::builder().module::<M>().build_headless().await {
         Ok(_) => panic!("the app must not boot"),
         Err(err) => format!("{err:#}"),
-    };
+    }
+}
+
+/// The remedy a registry missing for want of `WsModule` prescribes.
+const IMPORT_WS_MODULE: &str = "Import `nest_rs::ws::WsModule`";
+
+#[tokio::test]
+async fn a_registry_naming_no_gateway_refuses_the_boot_with_its_remedy() {
+    let refusal = refusal::<StrayModule>().await;
     let remedy = <WsServer<NoGateway> as nest_rs_core::CarriesRemedy>::remedy();
     assert!(refusal.contains(&*remedy), "{refusal}");
+    assert!(
+        !remedy.contains(IMPORT_WS_MODULE),
+        "`StrayModule` imports `WsModule` already; the cause is `NoGateway`: {remedy}",
+    );
 }
 
 /// What `App::run` files for a host whose edge nothing in the boot imports.

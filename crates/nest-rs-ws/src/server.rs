@@ -2,6 +2,7 @@
 //! injectable singleton per gateway tracking every live connection, and
 //! [`WsClient`], handed to a handler.
 
+use std::any::TypeId;
 use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
 use std::fmt;
@@ -92,13 +93,22 @@ impl<G: 'static> Default for WsServer<G> {
 }
 
 impl<G: 'static> nest_rs_core::CarriesRemedy for WsServer<G> {
+    /// Says the one cause it reads: `G` links no registry, or `WsModule`, which
+    /// installs each linked one, is not imported.
     fn remedy() -> Cow<'static, str> {
         let g = nest_rs_core::__private::short_type_name::<G>();
-        format!(
-            "Import `nest_rs::ws::WsModule`, which provides each gateway's registry: \
-             `WsServer<{g}>` holds the sockets of `{g}` only where `{g}` is a `#[gateway]` \
-             struct carrying a `#[messages]` block."
-        )
+        if crate::registries::is_linked(TypeId::of::<Self>()) {
+            format!(
+                "Import `nest_rs::ws::WsModule`, which provides each gateway's registry, \
+                 `WsServer<{g}>` among them."
+            )
+        } else {
+            format!(
+                "`WsServer<{g}>` is no gateway's registry: `{g}` is no `#[gateway]` struct \
+                 carrying a `#[messages]` block — name the gateway whose sockets the provider \
+                 pushes to."
+            )
+        }
         .into()
     }
 }

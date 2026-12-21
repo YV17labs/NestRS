@@ -20,6 +20,11 @@ pub struct WsRegistryEntry {
 
 inventory::collect!(WsRegistryEntry);
 
+/// Whether a linked gateway submitted the registry keyed `key`.
+pub(crate) fn is_linked(key: TypeId) -> bool {
+    inventory::iter::<WsRegistryEntry>().any(|entry| (entry.key)() == key)
+}
+
 /// Installs every linked gateway's [`WsServer<G>`](crate::WsServer), as a
 /// provider of [`WsModule`](crate::WsModule).
 ///

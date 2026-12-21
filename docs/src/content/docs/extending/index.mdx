@@ -150,7 +150,7 @@ name spells over `Default`. A value an app pinned is a base the process's
 variables overlay, never a `.env` file's
 ([the dual-path rule](/configuration/#the-dual-path-rule)):
 
-```rust title="crates/nestrs-social-probe/src/config.rs"
+```rust title="from nestrs-social-probe, a package-shaped fixture, abridged"
 #[config(namespace = "social_probe")]
 #[derive(Clone, Debug)]
 pub struct ProbeSocialConfig {
@@ -177,7 +177,7 @@ the imports fall, reading its config with
 [`ConfigModule::resolved`](https://docs.rs/nest-rs-config/latest/nest_rs_config/struct.ConfigModule.html),
 whose refusal names it:
 
-```rust title="crates/nestrs-bucket/src/module.rs"
+```rust title="from nest-rs-config's ConfigModule::resolved example"
 pub struct Bucket(String);
 
 pub struct BucketSetup(BucketConfig);
@@ -206,7 +206,7 @@ The boot holds a resource's wait below each net waiting on it, so a guard giving
 up after 18 seconds never waits on a client giving up after 30. Declare it beside
 the factory:
 
-```rust title="crates/nest-rs-redis/src/connection.rs"
+```rust title="from nest-rs-redis's connection"
 pub(crate) fn declared_budget() -> nest_rs_core::Budget {
     nest_rs_core::Budget::of::<Self>(
         "the Redis connection",
@@ -225,7 +225,7 @@ follow each [driver page](#choosing-the-seam).
 `provide_close` runs once the app ends, after the shutdown hooks, last installed
 first ([the way down](/fundamentals/shutdown/#the-way-down)):
 
-```rust title="crates/nestrs-acme/src/pool/module.rs"
+```rust title="from nest-rs-core's ContainerBuilder::provide_close example"
 impl Module for PoolModule {
     fn register(builder: ContainerBuilder, _: Registering<Self>) -> ContainerBuilder {
         builder
@@ -247,7 +247,7 @@ A resource opened twice is generic over `I: Instance = Unnamed`, imported typed
 `ConfigModule::resolved_for::<I, C>`. No `DependencyRemedy` is filed under the
 app's type, so the type carries the line its unopened injection prints:
 
-```rust title="crates/nestrs-acme/src/pool/module.rs"
+```rust title="from nest-rs-core's CarriesRemedy example"
 impl<I: Instance> CarriesRemedy for Pool<I> {
     fn remedy() -> Cow<'static, str> {
         match I::NAME {
@@ -266,7 +266,7 @@ resource only to pin it.
 A module collecting what the app declares fills its registry once, in a wiring
 step:
 
-```rust title="crates/nestrs-acme/src/recipes/module.rs"
+```rust title="from nest-rs-core's ContainerBuilder::provide_wiring example"
 impl Module for RecipesModule {
     fn register(builder: ContainerBuilder, _: Registering<Self>) -> ContainerBuilder {
         builder.provide_wiring("acme::recipes::catalog", |_container| Ok(()))
@@ -297,7 +297,7 @@ decides no authentication or authorization, so it does one of three things:
 The module attaches the transport, and `App::run` builds it from the assembled
 container and serves it beside the others until the app stops:
 
-```rust title="crates/nestrs-metrics/src/module.rs"
+```rust title="from nest-rs-core's ContainerBuilder::provide_transport example"
 struct MetricsPort;
 
 #[async_trait]
@@ -343,7 +343,7 @@ the transport needs is in the container. An app runs one transport per type
 Each piece of work the transport runs is a **unit**, declared once under your
 crate's name, and every unit files one operation line on `nest_rs::operation`:
 
-```rust title="crates/nestrs-unit-probe/src/unit.rs"
+```rust title="from nestrs-unit-probe, a package-shaped fixture, abridged"
 use nest_rs::core::operation_log::Unit;
 
 /// One piece of the probe's work.
@@ -358,7 +358,7 @@ pub const WORK: Unit = nest_rs::core::unit!(
 `<library name>.<unit>` fails to compile; the framework's macros open its span
 and file its line:
 
-```rust title="crates/nestrs-unit-probe/src/work.rs"
+```rust title="from nestrs-unit-probe, a package-shaped fixture, abridged"
 /// Open [`WORK`]'s span under `correlation`, as an edge opens its unit's.
 pub fn open(correlation: &Correlation) -> Span {
     nest_rs::core::operation_span!(WORK, correlation)
@@ -386,7 +386,7 @@ A surface your package serves over HTTP, a status page or a webhook, is a
 and its requests run as the `Handler` `declare_endpoint` builds, naming the module,
 path and posture. The umbrella's `http` feature alone compiles it:
 
-```rust title="crates/nestrs-hygiene/src/status/module.rs"
+```rust title="from nest-rs-macro-hygiene's self-mount"
 use nest_rs::core::{ContainerBuilder, Handler, Module, Posture, Registering};
 use nest_rs::http::{HttpEndpointMeta, Method, Response, declare_endpoint, endpoint_fn};
 
@@ -464,7 +464,7 @@ NestRS's.
 
 [`Grammar::new(attr, keys)`](https://docs.rs/nest-rs-codegen/latest/nest_rs_codegen/struct.Grammar.html) declares the decorator's name and every key it takes:
 
-```rust title="crates/nestrs-audit-macros/src/lib.rs"
+```rust title="from nest-rs-codegen's crate example, abridged"
 use nest_rs_codegen::{Grammar, reroot};
 use proc_macro2::TokenStream;
 use quote::quote;
@@ -506,7 +506,7 @@ unknown #[audited] argument `topc`; expected `topic`
 The macro compiles against one minor and expands in apps on later ones, so the
 expansion goes through `reroot`:
 
-```rust title="crates/nestrs-audit-macros/src/lib.rs"
+```rust title="from nest-rs-codegen's crate example, abridged"
 fn audited(args: TokenStream, item: TokenStream) -> syn::Result<TokenStream> {
     // …
     Ok(reroot(quote! {
@@ -614,7 +614,7 @@ and a hint naming the module.
 A package serving no HTTP boots headless, which compiles without the `http`
 feature:
 
-```rust title="crates/nestrs-acme/tests/integration/module.rs"
+```rust title="from nest-rs-testing's HeadlessApp::builder example"
 #[injectable]
 struct Transcoder;
 
@@ -637,7 +637,7 @@ uniquely and deletes what it files where nothing drains.
 `spawn_transport` configures the transport, has it listen and serves it on a
 background task, so what it listens on accepts once it returns:
 
-```rust title="crates/nest-rs-schedule/tests/integration/occurrence.rs"
+```rust title="from nest-rs-schedule's occurrence suite"
 let app = HeadlessApp::builder()
     .module::<BoundRoot>()
     .build_headless()
@@ -656,7 +656,7 @@ scheduler.shutdown().await.expect("clean shutdown");
 The expansion is a function from tokens to tokens, so a unit test calls it with
 `quote!` and reads the expansion or the refusal:
 
-```rust title="crates/nestrs-audit-macros/src/lib.rs"
+```rust title="from nest-rs-codegen's crate example"
 let expanded = audited(quote!(), quote!(struct OrderLine;))?;
 assert!(expanded.to_string().contains("\"order_line\""));
 let refused = audited(quote!(topc = "billing"), quote!(struct Invoice;)).unwrap_err();

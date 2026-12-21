@@ -252,6 +252,13 @@ test("a build whose menu names one page by two slugs is refused, in menuOn's sen
   stops(run, sentenceOf(() => menuOn([{ type: 'group', label: 'Start here', entries: [root, root] }], '', 'x')));
 });
 
+test("a build whose menu links a place inside a page is refused, in menuOn's sentence", () => {
+  const item = "{ label: 'Glossary', slug: 'glossary' },";
+  const run = build({}, {}, HELD, (text) => rewritten(text, item, `${item} { label: 'Terms', link: '/glossary/#terms' },`));
+  const inside = { type: 'link', href: '/glossary/#terms', isCurrent: false };
+  stops(run, sentenceOf(() => menuOn([{ type: 'group', label: 'Reference', entries: [inside] }], 'x', 'x')));
+});
+
 // A canary of .claude/upstream/starlight.md: the day Starlight refuses this config itself, this test goes and `menuOn`'s refusal stays.
 test("a build whose menu writes a slug on a group is refused, in menuOn's sentence", () => {
   const run = build({}, {}, HELD, (text) => rewritten(text, "{ label: 'Tutorial', items:", "{ label: 'Tutorial', slug: 'tutorial', items:"));

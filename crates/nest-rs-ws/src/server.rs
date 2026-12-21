@@ -19,7 +19,8 @@ use crate::envelope::WsEnvelope;
 
 /// Identifies one live connection of a [`WsServer`]: issued on connect, never
 /// handed out again, and answered by the registry that issued it alone — any
-/// other finds no connection under it. No number makes one.
+/// other finds no connection under it. No number, text or decoded payload makes
+/// one.
 ///
 /// ```compile_fail,E0277
 /// let id = nest_rs_ws::ConnId::from(7_u64);
@@ -27,6 +28,22 @@ use crate::envelope::WsEnvelope;
 ///
 /// ```compile_fail,E0451
 /// let id = nest_rs_ws::ConnId { registry: 0, number: 7 };
+/// ```
+///
+/// ```compile_fail,E0277
+/// let id = nest_rs_ws::ConnId::try_from(7_u64);
+/// ```
+///
+/// ```compile_fail,E0599
+/// let id = nest_rs_ws::ConnId::default();
+/// ```
+///
+/// ```compile_fail,E0277
+/// let id: Result<nest_rs_ws::ConnId, _> = "7".parse();
+/// ```
+///
+/// ```compile_fail,E0277
+/// let id = nest_rs_ws::serde_json::from_str::<nest_rs_ws::ConnId>(r#"{"registry":0,"number":7}"#);
 /// ```
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct ConnId {

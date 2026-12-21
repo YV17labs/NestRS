@@ -1,8 +1,7 @@
 //! [`OAuthResourceModule`] — turns this app into a conformant OAuth 2.1
 //! resource server.
 //!
-//! Imported bare — or through `for_root`, to pin a base its variables
-//! overlay — it, at boot:
+//! Imported bare — or through `for_root`, to pin its config — it, at boot:
 //!
 //! 1. Validates [`OAuthResourceConfig`] into the served
 //!    [`ProtectedResourceMetadata`] — advertising, when the deployment names
@@ -42,7 +41,7 @@ use crate::metadata::ProtectedResourceMetadata;
 
 /// DI module for the RFC 9728 discovery surface. Imported bare, it reads
 /// `<PREFIX>_OAUTH__RESOURCE__*`; [`OAuthResourceModule::for_root`] declares
-/// the scopes the app's rules gate on, or pins a base those variables overlay.
+/// the scopes the app's rules gate on, or pins its config.
 #[module(
     imports = [
         nest_rs_config::__private::feature::<OAuthResourceConfig>(),
@@ -59,10 +58,11 @@ impl OAuthResourceModule {
     /// [`Scope`]s its rules gate on, which the document and the challenge
     /// advertise as `scopes_supported` (RFC 9728 §2) when the deployment names
     /// none (`<PREFIX>_OAUTH__RESOURCE__SCOPES_SUPPORTED`); an
-    /// [`OAuthResourceConfig`] pinned as the base
-    /// `<PREFIX>_OAUTH__RESOURCE__*` overlays, per field; or both, the scopes
-    /// before the config. The bare import declares no scope and reads those
-    /// variables over [`OAuthResourceConfig`]'s defaults.
+    /// [`OAuthResourceConfig`] pinned as the base the process's
+    /// `<PREFIX>_OAUTH__RESOURCE__*` variables overlay, per field, never a
+    /// `.env` file's ([`Config`](nest_rs_config::Config)); or both, the scopes
+    /// before the config. The bare import declares no scope and reads
+    /// `<PREFIX>_OAUTH__RESOURCE__*` over [`OAuthResourceConfig`]'s defaults.
     ///
     /// ```
     /// use nest_rs_core::module;

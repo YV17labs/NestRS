@@ -17,8 +17,10 @@ use crate::{AuthnConfig, JwtService};
 pub struct AuthnModule;
 
 impl AuthnModule {
-    /// Pin `config` as the base `<PREFIX>_AUTHN__*` overlays, per field; the
-    /// bare import reads those variables over [`AuthnConfig`]'s defaults.
+    /// Pin `config` as the base the process's `<PREFIX>_AUTHN__*` variables
+    /// overlay, per field, never a `.env` file's
+    /// ([`Config`](nest_rs_config::Config)); the bare import reads
+    /// `<PREFIX>_AUTHN__*` over [`AuthnConfig`]'s defaults.
     pub fn for_root(config: AuthnConfig) -> AuthnSetup {
         ConfigModule::setup(config)
     }

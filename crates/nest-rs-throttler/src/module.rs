@@ -49,9 +49,10 @@ nest_rs_core::inventory::submit! {
 pub struct ThrottlerModule;
 
 impl ThrottlerModule {
-    /// Pin `config` as the base `<PREFIX>_THROTTLER__*` overlays, per field;
-    /// the bare import reads those variables over [`ThrottlerConfig`]'s
-    /// defaults.
+    /// Pin `config` as the base the process's `<PREFIX>_THROTTLER__*` variables
+    /// overlay, per field, never a `.env` file's
+    /// ([`Config`](nest_rs_config::Config)); the bare import reads
+    /// `<PREFIX>_THROTTLER__*` over [`ThrottlerConfig`]'s defaults.
     pub fn for_root(config: ThrottlerConfig) -> ThrottlerSetup {
         ConfigModule::setup(config)
     }

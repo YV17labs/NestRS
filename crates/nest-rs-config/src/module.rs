@@ -49,9 +49,9 @@ impl ConfigModule {
     }
 
     /// Queue `config`, the base a module's `for_root` pinned for one instance,
-    /// which the environment overlays per field: the default instance takes
-    /// `x`, a named one `(Marker, x)` ([`ForInstance`]). A pinned base is a
-    /// declaration
+    /// which the process's variables overlay per field ([`Config`]): the
+    /// default instance takes `x`, a named one `(Marker, x)` ([`ForInstance`]).
+    /// A pinned base is a declaration
     /// ([`provide_declared_factory`](ContainerBuilder::provide_declared_factory)):
     /// it supersedes the environment-only factory a bare import of the same
     /// module queues, wherever the two fall in `imports = [..]`, and two
@@ -259,7 +259,7 @@ fn environment(builder: ContainerBuilder) -> ContainerBuilder {
 }
 
 /// The [`DynamicModule`] behind a `for_root` that only pins a config: resolves
-/// `C` for the instance `I` (environment over the pinned base, per field) in
+/// `C` for the instance `I` (the process's variables over the pinned base, per field) in
 /// the factory phase, and imports `M`, its ordinary wiring, in both phases.
 /// Built by [`ConfigModule::setup`].
 pub struct ConfigSetup<M, C, I = Unnamed> {

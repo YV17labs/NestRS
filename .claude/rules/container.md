@@ -164,8 +164,8 @@ private.
 `x` has three shapes and only three, and none is `None` — nothing pinned is
 the bare import:
 
-- **`C`**, the module's `#[config]` — the default: the environment over `c`,
-  per field.
+- **`C`**, the module's `#[config]` — the default: the process's variables
+  over `c`, per field.
 - **`impl Into<ForInstance<I, C>>`** — only for a module whose resource an app
   may open more than once: the default instance takes `x`, a named one
   `(Marker, x)`. A value names the instance at `for_root` because Rust applies

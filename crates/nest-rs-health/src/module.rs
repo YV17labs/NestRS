@@ -30,8 +30,10 @@ use crate::service::HealthService;
 pub struct HealthModule;
 
 impl HealthModule {
-    /// Pin `config` as the base `<PREFIX>_HEALTH__*` overlays, per field; the
-    /// bare import reads those variables over [`HealthConfig`]'s defaults.
+    /// Pin `config` as the base the process's `<PREFIX>_HEALTH__*` variables
+    /// overlay, per field, never a `.env` file's
+    /// ([`Config`](nest_rs_config::Config)); the bare import reads
+    /// `<PREFIX>_HEALTH__*` over [`HealthConfig`]'s defaults.
     pub fn for_root(config: HealthConfig) -> HealthSetup {
         ConfigModule::setup(config)
     }

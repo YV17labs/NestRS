@@ -21,16 +21,18 @@ use crate::server::WsServer;
 pub struct WsModule;
 
 impl WsModule {
-    /// Pin `config` as the base `<PREFIX>_WS__*` overlays, per field; the
-    /// bare import reads those variables over [`WsConfig`]'s defaults.
+    /// Pin `config` as the base the process's `<PREFIX>_WS__*` variables
+    /// overlay, per field, never a `.env` file's
+    /// ([`Config`](nest_rs_config::Config)); the bare import reads
+    /// `<PREFIX>_WS__*` over [`WsConfig`]'s defaults.
     pub fn for_root(config: WsConfig) -> WsSetup {
         ConfigModule::setup(config)
     }
 }
 
 /// [`DynamicModule`](nest_rs_core::DynamicModule) returned by
-/// [`WsModule::for_root`]: resolves [`WsConfig`] (env over the pinned base),
-/// then brings the base [`WsModule`] wiring.
+/// [`WsModule::for_root`]: resolves [`WsConfig`] (the process's variables
+/// over the pinned base), then brings the base [`WsModule`] wiring.
 pub type WsSetup = ConfigSetup<WsModule, WsConfig>;
 
 /// What a gateway runs on, which `#[messages]` brings: the transport it

@@ -39,8 +39,10 @@ nest_rs_core::inventory::submit! {
 pub struct SeaOrmModule;
 
 impl SeaOrmModule {
-    /// Pin `config` as the base `<PREFIX>_SEAORM__*` overlays, per field; the
-    /// bare import reads those variables over [`SeaOrmConfig`]'s defaults.
+    /// Pin `config` as the base the process's `<PREFIX>_SEAORM__*` variables
+    /// overlay, per field, never a `.env` file's
+    /// ([`Config`](nest_rs_config::Config)); the bare import reads
+    /// `<PREFIX>_SEAORM__*` over [`SeaOrmConfig`]'s defaults.
     pub fn for_root(config: SeaOrmConfig) -> SeaOrmSetup {
         ConfigModule::setup(config)
     }

@@ -99,9 +99,9 @@ pub const GATEWAY_LABEL: &str = "ws";
 /// the global prefix, name the gateway as its `mounted` lines do, on every line
 /// its sockets file; a unit deadline the shutdown window cannot hold is said
 /// here at `warn`, naming it so. Called by `#[messages]`-generated mount code.
-pub fn gateway_endpoint<G: Gateway, N: 'static>(
+pub fn gateway_endpoint<G: Gateway>(
     gateway: Arc<G>,
-    server: Arc<WsServer<N>>,
+    server: Arc<WsServer<G>>,
     messages: MessageTable,
     container: &Container,
     sockets: DetachedWork,
@@ -167,10 +167,10 @@ pub fn wire_gateway(
 }
 
 /// The endpoint `#[messages]` mounts a gateway's upgrade at, holding the
-/// gateway's own [`WsServer<N>`].
-struct GatewayEndpoint<G, N: 'static> {
+/// gateway's own [`WsServer`].
+struct GatewayEndpoint<G: 'static> {
     gateway: Arc<G>,
-    server: Arc<WsServer<N>>,
+    server: Arc<WsServer<G>>,
     messages: Arc<MessageTable>,
     /// The binding each message and connection hook runs its unit of work
     /// through; `None` runs them bare.
@@ -184,7 +184,7 @@ struct GatewayEndpoint<G, N: 'static> {
     served: Arc<ServedGateway>,
 }
 
-impl<G: Gateway, N: 'static> Endpoint for GatewayEndpoint<G, N> {
+impl<G: Gateway> Endpoint for GatewayEndpoint<G> {
     async fn call(&self, mut req: Request) -> nest_rs_http::Result<Response> {
         // The transport checked the origin and ran the upgrade's guards in front.
         let upgrade = WebSocketUpgrade::from_request(&mut req)?;
@@ -273,12 +273,12 @@ struct SocketLimits {
 
 /// RAII cleanup for a connection's [`WsServer`] registry entry, so it cannot
 /// outlive the connection task when gateway code panics and unwinds.
-struct RegistryGuard<N: 'static> {
-    server: Arc<WsServer<N>>,
+struct RegistryGuard<G: 'static> {
+    server: Arc<WsServer<G>>,
     conn_id: ConnId,
 }
 
-impl<N: 'static> Drop for RegistryGuard<N> {
+impl<G: 'static> Drop for RegistryGuard<G> {
     fn drop(&mut self) {
         self.server.disconnect(self.conn_id);
     }
@@ -289,9 +289,9 @@ impl<N: 'static> Drop for RegistryGuard<N> {
 ///
 /// `going_away` is the transport's shutdown signal: the socket then closes with
 /// 1001, after the message it is answering.
-async fn serve_connection<G, N, S>(
+async fn serve_connection<G, S>(
     gateway: Arc<G>,
-    server: Arc<WsServer<N>>,
+    server: Arc<WsServer<G>>,
     messages: Arc<MessageTable>,
     wiring: DispatchWiring,
     limits: SocketLimits,
@@ -299,7 +299,6 @@ async fn serve_connection<G, N, S>(
     going_away: impl Future<Output = ()>,
 ) where
     G: Gateway,
-    N: 'static,
     S: Stream<Item = Result<Message, websocket::Error>>
         + Sink<Message, Error = websocket::Error>
         + Send
@@ -1761,7 +1760,7 @@ mod tests {
     async fn a_writer_that_panics_over_a_socket_ends_it_and_the_disconnect_hook_runs() {
         let logs = nest_rs_testing::LogCapture::install();
         let (server_socket, mut client) = socket_pair(64 * 1024).await;
-        let server = Arc::new(WsServer::<crate::server::Global>::default());
+        let server = Arc::new(WsServer::<Echo>::default());
         let serving = tokio::spawn(serve_connection(
             Arc::new(Echo),
             Arc::clone(&server),
@@ -1830,7 +1829,7 @@ mod tests {
 
         let logs = nest_rs_testing::LogCapture::install();
         let (server_socket, mut client) = socket_pair(64 * 1024).await;
-        let server = Arc::new(WsServer::<crate::server::Global>::default());
+        let server = Arc::new(WsServer::<Echo>::default());
         let start = Instant::now();
         let mut serving = tokio::spawn(serve_connection(
             Arc::new(Echo),
@@ -1925,7 +1924,7 @@ mod tests {
 
         let logs = nest_rs_testing::LogCapture::install();
         let (server_socket, mut client) = socket_pair(4 * 1024).await;
-        let server = Arc::new(WsServer::<crate::server::Global>::default());
+        let server = Arc::new(WsServer::<Echo>::default());
         let _serving = tokio::spawn(serve_connection(
             Arc::new(Echo),
             Arc::clone(&server),

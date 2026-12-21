@@ -8,13 +8,14 @@ use parking_lot::Mutex;
 
 use crate::Subject;
 use crate::chat::dtos::{ChatMessageDto, SendMessageDto};
+use crate::chat::ws::ChatGateway;
 
 const HISTORY_CAPACITY: usize = 256;
 
 #[injectable]
 pub struct ChatService {
     #[inject]
-    server: Arc<WsServer>,
+    server: Arc<WsServer<ChatGateway>>,
     history: Mutex<VecDeque<ChatMessageDto>>,
     present: AtomicUsize,
 }

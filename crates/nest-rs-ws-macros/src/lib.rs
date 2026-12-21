@@ -17,8 +17,8 @@ mod messages;
 /// `#[controller]` does. Two gateways may share a `path` under different
 /// versions; two on the same path *and* version fail boot naming both.
 ///
-/// `namespace = MarkerType` mounts against `WsServer<MarkerType>` — a
-/// self-provided isolated registry. Omitted, uses `Global` from `WsModule`.
+/// Its sockets sit in a registry of its own, `WsServer<TheGateway>`, which
+/// `WsModule` provides.
 ///
 /// `#[use_guards(...)]` on the struct = connection-level guards, run on the
 /// HTTP upgrade request so a rejected handshake never opens the socket.

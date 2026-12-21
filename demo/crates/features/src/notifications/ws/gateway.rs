@@ -3,9 +3,7 @@ use nest_rs::ws::{WsClient, gateway, messages};
 
 use crate::authn::AuthnGuard;
 
-pub struct NotificationsNs;
-
-#[gateway(path = "/notify", namespace = NotificationsNs)]
+#[gateway(path = "/notify")]
 #[use_guards(AuthnGuard)]
 pub struct NotificationsGateway;
 

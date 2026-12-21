@@ -565,7 +565,7 @@ const ROOM: &str = "lobby";
 #[gateway(path = "/ws/pushes")]
 struct PushesGateway {
     #[inject]
-    server: Arc<nest_rs_ws::WsServer>,
+    server: Arc<nest_rs_ws::WsServer<PushesGateway>>,
 }
 
 #[messages]
@@ -656,7 +656,7 @@ async fn a_row_serialized_by_hand_is_pushed_as_built() {
         .expect("the gateway boots");
     let server = ws
         .container()
-        .get::<nest_rs_ws::WsServer>()
+        .get::<nest_rs_ws::WsServer<PushesGateway>>()
         .expect("WsModule provides the registry");
     let logs = nest_rs_testing::LogCapture::install();
     let mut peer = ws
@@ -705,7 +705,7 @@ async fn a_jobs_row_is_pushed_whole_to_every_recipient() {
         .expect("the gateway boots");
     let server = ws
         .container()
-        .get::<nest_rs_ws::WsServer>()
+        .get::<nest_rs_ws::WsServer<PushesGateway>>()
         .expect("WsModule provides the registry");
     let logs = nest_rs_testing::LogCapture::install();
     let mut peer = ws
@@ -754,7 +754,7 @@ async fn a_row_nothing_judged_refuses_a_push_naming_its_event() {
         .expect("the gateway boots");
     let server = ws
         .container()
-        .get::<nest_rs_ws::WsServer>()
+        .get::<nest_rs_ws::WsServer<PushesGateway>>()
         .expect("WsModule provides the registry");
     let logs = nest_rs_testing::LogCapture::install();
     let row = Member::from(&member::row(1, 1));
@@ -829,7 +829,7 @@ struct ListenerPushes {
 #[injectable]
 struct JoinedListeners {
     #[inject]
-    server: Arc<nest_rs_ws::WsServer>,
+    server: Arc<nest_rs_ws::WsServer<JoinsGateway>>,
     #[inject]
     pushes: Arc<ListenerPushes>,
 }
@@ -888,7 +888,7 @@ async fn a_listeners_row_is_pushed_as_its_emitters_would_be() {
         .expect("the gateway boots");
     let server = ws
         .container()
-        .get::<nest_rs_ws::WsServer>()
+        .get::<nest_rs_ws::WsServer<JoinsGateway>>()
         .expect("WsModule provides the registry");
     let bus = ws
         .container()

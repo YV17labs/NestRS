@@ -1190,7 +1190,7 @@ async fn a_message_round_trips_over_a_real_upgrade() {
         .expect("a gateway boots on a real port");
     let server = app
         .container()
-        .get::<WsServer>()
+        .get::<WsServer<SocketGateway>>()
         .expect("WsModule provides the registry");
 
     let mut socket = app.socket("/socket").connect().await;

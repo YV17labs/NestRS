@@ -108,9 +108,10 @@
 //!
 //! # Server→client push
 //!
-//! [`WsServer`] is the connection registry provided by [`WsModule`]. A handler
-//! reaches it by declaring a `&`[`WsClient`] parameter (a reference,
-//! distinguished from the owned payload).
+//! Each gateway has its own connection registry, [`WsServer`]`<TheGateway>`,
+//! provided by [`WsModule`]: a handler reaches it through a `&`[`WsClient`]
+//! parameter (a reference, distinguished from the owned payload), a provider
+//! through `#[inject] Arc<WsServer<TheGateway>>`.
 //!
 //! # Guards and lifecycle hooks
 //!
@@ -136,12 +137,6 @@
 //! **A gateway is selected by URI only**: under `<PREFIX>_HTTP__VERSIONING`'s
 //! `header` or `media_type` a versioned gateway is still served at `/v1/ws`, and
 //! `/ws` plus a version header reaches nothing.
-//!
-//! # Per-gateway namespacing
-//!
-//! [`WsServer`] is generic over a zero-sized namespace marker (default
-//! [`Global`]). `#[gateway(namespace = MyNs)]` mounts against its own
-//! `WsServer<MyNs>`, a separate registry also owned by [`WsModule`].
 //!
 //! # The pipeline, and units of work
 //!
@@ -179,8 +174,8 @@ mod gateway;
 mod guard;
 mod message;
 mod module;
-mod namespace;
 mod opaque;
+mod registries;
 mod scope;
 mod server;
 #[cfg(test)]
@@ -193,9 +188,9 @@ pub use envelope::{WsEnvelope, WsError, WsProblemType, WsReply};
 pub use gateway::Gateway;
 pub use guard::denial_to_ws_error;
 pub use module::{WsModule, WsSetup};
-pub use namespace::WsNamespaces;
 pub use opaque::Opaque;
-pub use server::{ConnId, Global, Registry, WsClient, WsServer};
+pub use registries::WsRegistries;
+pub use server::{ConnId, Registry, WsClient, WsServer};
 pub use view::WsView;
 
 #[doc(hidden)]
@@ -212,7 +207,7 @@ pub mod __private {
     pub use crate::guard::{MessageGuards, message_guard_stage, refused_origin};
     pub use crate::message::{DeclaredMessage, MessageTable};
     pub use crate::module::RUNTIME;
-    pub use crate::namespace::WsNamespaceEntry;
+    pub use crate::registries::WsRegistryEntry;
     pub use crate::scope::scoped_parameter;
     pub use nest_rs_pipes::__private::{DeclaredRules, NoRules, PipeSpec, ValidateProbe};
     pub use nest_rs_pipes::GlobalPipe;

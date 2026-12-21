@@ -178,7 +178,7 @@ async fn lifecycle_hooks_track_presence_and_the_posting_gate_refuses_a_token_nam
 }
 
 #[tokio::test]
-async fn namespaced_gateways_isolate_their_broadcasts() {
+async fn gateways_isolate_their_broadcasts() {
     let app = serve().await;
     let mut chat = open(&app, "/ws").await;
     let mut notify = open(&app, "/notify").await;

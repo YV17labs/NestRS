@@ -1,5 +1,7 @@
-//! [`WsModule`] — provides the [`WsServer`] connection registries, namespaced
-//! ones included, and resolves [`WsConfig`].
+//! [`WsModule`] — provides each gateway's [`WsServer`] registry, and resolves
+//! [`WsConfig`].
+//!
+//! [`WsServer`]: crate::WsServer
 
 use nest_rs_config::{ConfigModule, ConfigSetup};
 use nest_rs_core::__private::RuntimeModule;
@@ -7,17 +9,18 @@ use nest_rs_core::module;
 use nest_rs_http::HttpModule;
 
 use crate::config::WsConfig;
-use crate::namespace::WsNamespaces;
-use crate::server::WsServer;
+use crate::registries::WsRegistries;
 
-/// DI module that provides the [`WsServer`] connection registries and resolves
+/// DI module that provides each gateway's [`WsServer`] registry and resolves
 /// [`WsConfig`]. A listed gateway brings it; import it where a service pushes
 /// to clients.
 ///
 /// It attaches no transport: a gateway brings the HTTP transport it upgrades
 /// from itself, and a port pushing to clients opens no listener in a binary
 /// serving no gateway.
-#[module(imports = [nest_rs_config::__private::feature::<WsConfig>()], providers = [WsServer, WsNamespaces])]
+///
+/// [`WsServer`]: crate::WsServer
+#[module(imports = [nest_rs_config::__private::feature::<WsConfig>()], providers = [WsRegistries])]
 pub struct WsModule;
 
 impl WsModule {
@@ -43,8 +46,19 @@ pub const RUNTIME: &[RuntimeModule] = &[
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::server::WsServer;
     use nest_rs_core::Container;
     use std::sync::Arc;
+
+    struct Probe;
+
+    nest_rs_core::inventory::submit! {
+        crate::registries::WsRegistryEntry {
+            key: || std::any::TypeId::of::<WsServer<Probe>>(),
+            label: "WsServer<Probe>",
+            provide: |builder| builder.provide(WsServer::<Probe>::default()),
+        }
+    }
 
     #[test]
     fn provides_the_server_registry() {
@@ -53,7 +67,7 @@ mod tests {
             .import::<WsModule>()
             .build()
             .expect("the container builds");
-        let server: Option<Arc<WsServer>> = container.get();
+        let server: Option<Arc<WsServer<Probe>>> = container.get();
         assert!(server.is_some());
     }
 
@@ -84,7 +98,7 @@ mod tests {
             cfg.expect("pinned WsConfig resolves").max_connection,
             Some(Duration::from_secs(42)),
         );
-        let server: Option<Arc<WsServer>> = app.container().get();
+        let server: Option<Arc<WsServer<Probe>>> = app.container().get();
         assert!(server.is_some(), "for_root still provides the registry");
     }
 }

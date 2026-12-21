@@ -672,7 +672,7 @@ async fn a_disconnect_hook_past_its_deadline_is_cut_and_the_close_goes_on() {
         .expect("a pinned disconnect deadline boots");
     let server = app
         .container()
-        .get::<nest_rs_ws::WsServer>()
+        .get::<nest_rs_ws::WsServer<LingeringGateway>>()
         .expect("WsModule provides the registry");
 
     let socket = app.socket("/lingering").connect().await;

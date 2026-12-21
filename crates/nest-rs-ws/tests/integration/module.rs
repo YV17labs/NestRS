@@ -1,5 +1,6 @@
 //! Wiring a gateway: a listed gateway brings the registry it reads and the HTTP
-//! transport it upgrades from, and a port importing `WsModule` opens nothing.
+//! transport it upgrades from, a port importing `WsModule` opens nothing, and a
+//! registry naming no gateway refuses the boot.
 
 use std::sync::Arc;
 
@@ -9,7 +10,7 @@ use nest_rs_core::{
 };
 use nest_rs_http::{HttpConfig, HttpModule, StatusCode};
 use nest_rs_testing::{HeadlessApp, LogCapture, TestApp};
-use nest_rs_ws::{WsClient, WsConfig, WsModule, WsServer, gateway, messages};
+use nest_rs_ws::{WsConfig, WsModule, WsServer, gateway, messages};
 
 #[gateway(path = "/wired")]
 struct WiredGateway;
@@ -40,7 +41,7 @@ async fn booted<M: Module>() -> HeadlessApp {
 async fn a_listed_gateway_brings_the_registry_and_the_transport_it_upgrades_from() {
     let app = booted::<WiredModule>().await;
 
-    assert!(app.container().get::<WsServer>().is_some());
+    assert!(app.container().get::<WsServer<WiredGateway>>().is_some());
     assert!(
         app.container().get::<WsConfig>().is_some(),
         "the bare import reads the edge's variables",
@@ -53,7 +54,7 @@ async fn a_listed_gateway_brings_the_registry_and_the_transport_it_upgrades_from
 #[injectable]
 struct Pusher {
     #[inject]
-    server: Arc<WsServer>,
+    server: Arc<WsServer<WiredGateway>>,
 }
 
 #[module(imports = [WsModule], providers = [Pusher])]
@@ -104,38 +105,31 @@ async fn a_pinned_transport_serves_a_listed_gateway() {
     logs.expect_one(target::APP, "app ready");
 }
 
-struct Rooms;
-
-#[gateway(path = "/rooms", namespace = Rooms)]
-struct NamespacedGateway;
+#[gateway(path = "/rooms")]
+struct RoomsGateway;
 
 #[messages]
-impl NamespacedGateway {
+impl RoomsGateway {
     #[subscribe_message("ping")]
     #[public]
-    async fn ping(&self, client: &WsClient) -> String {
-        let _ = client;
+    async fn ping(&self) -> String {
         "pong".into()
     }
 }
 
-#[module(providers = [NamespacedGateway])]
-struct NamespacedModule;
+#[module(providers = [RoomsGateway])]
+struct RoomsModule;
 
 #[tokio::test]
-async fn a_listed_namespaced_gateway_brings_its_registry() {
+async fn a_listed_gateway_brings_a_registry_of_its_own() {
     let app = App::builder()
-        .module::<NamespacedModule>()
+        .module::<RoomsModule>()
         .build()
         .await
-        .expect("the gateway's namespaced registry comes with it");
+        .expect("the gateway's registry comes with it");
     assert!(
-        app.container().get::<WsServer<Rooms>>().is_some(),
-        "the marker's registry is installed by WsModule's WsNamespaces provider",
-    );
-    assert!(
-        app.container().get::<WsServer>().is_some(),
-        "and the default one is still there — the two are separate singletons",
+        app.container().get::<WsServer<RoomsGateway>>().is_some(),
+        "the gateway's registry is installed by WsModule's WsRegistries provider",
     );
 }
 
@@ -144,7 +138,7 @@ async fn a_listed_namespaced_gateway_brings_its_registry() {
 #[injectable]
 struct RoomsNotifier {
     #[inject]
-    server: Arc<WsServer<Rooms>>,
+    server: Arc<WsServer<RoomsGateway>>,
 }
 
 impl RoomsNotifier {
@@ -156,7 +150,7 @@ impl RoomsNotifier {
 #[module(imports = [WsModule], providers = [RoomsNotifier])]
 struct RoomsFeatureModule;
 
-#[module(imports = [RoomsFeatureModule], providers = [NamespacedGateway])]
+#[module(imports = [RoomsFeatureModule], providers = [RoomsGateway])]
 struct RoomsAdapterModule;
 
 #[tokio::test]
@@ -171,6 +165,33 @@ async fn a_service_in_a_module_the_gateway_imports_still_resolves_the_registry()
         .get::<RoomsNotifier>()
         .expect("RoomsNotifier is built");
     assert_eq!(notifier.live(), 0, "and it holds a real, empty registry");
+}
+
+/// No `#[gateway]` struct: no registry is linked for it.
+struct NoGateway;
+
+#[injectable]
+struct Stray {
+    #[inject]
+    #[expect(dead_code, reason = "the boot refuses before anything reads it")]
+    server: Arc<WsServer<NoGateway>>,
+}
+
+#[module(imports = [WsModule], providers = [Stray])]
+struct StrayModule;
+
+#[tokio::test]
+async fn a_registry_naming_no_gateway_refuses_the_boot_with_its_remedy() {
+    let refusal = match HeadlessApp::builder()
+        .module::<StrayModule>()
+        .build_headless()
+        .await
+    {
+        Ok(_) => panic!("the app must not boot"),
+        Err(err) => format!("{err:#}"),
+    };
+    let remedy = <WsServer<NoGateway> as nest_rs_core::CarriesRemedy>::remedy();
+    assert!(refusal.contains(&*remedy), "{refusal}");
 }
 
 /// What `App::run` files for a host whose edge nothing in the boot imports.

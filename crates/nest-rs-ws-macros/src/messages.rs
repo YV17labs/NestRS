@@ -96,7 +96,7 @@ const HELPERS: [&str; 3] = ["subscribe_message", "on_connect", "on_disconnect"];
 fn expand(args: TokenStream, input: TokenStream) -> TokenStream {
     if let Err(err) = pair::WS.reject_args(
         &TokenStream2::from(args),
-        "a gateway's `path`, `version` and `namespace` are declared by",
+        "a gateway's `path` and `version` are declared by",
     ) {
         return err.to_compile_error().into();
     }
@@ -627,6 +627,19 @@ fn expand(args: TokenStream, input: TokenStream) -> TokenStream {
         }
 
         #host_runtime
+
+        // Submitted to the registry `WsRegistries` drains, so `WsModule` owns every
+        // `WsServer<G>` and the access graph can name it.
+        ::nest_rs_core::inventory::submit! {
+            ::nest_rs_ws::__private::WsRegistryEntry {
+                key: || ::core::any::TypeId::of::<::nest_rs_ws::WsServer<#self_ty>>(),
+                label: <#self_ty>::__NESTRS_REGISTRY_LABEL,
+                provide: |__builder| ::nest_rs_core::ContainerBuilder::provide(
+                    __builder,
+                    <::nest_rs_ws::WsServer<#self_ty> as ::core::default::Default>::default(),
+                ),
+            }
+        }
 
         impl ::nest_rs_core::Discoverable for #self_ty {
             #injected_methods

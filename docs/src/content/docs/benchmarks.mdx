@@ -35,9 +35,9 @@ shorter. With the access line only NestRS writes turned off, T1 reaches
 **~261k req/s**, ×1.7.
 
 On **four cores**, one NestRS process answers T1 at **~278k req/s**, T2 at **~289k**
-and T4 at **~320k**; a NestJS process stays at ~154k, ~93k and ~93k, ×1.8 to ×3.5.
-Node scales out with one ~100 MB
-process per core.
+and T4 at **~320k**; a NestJS process stays at ~154k, ~93k and ~93k, ×1.8 to ×3.5. These
+are floors: 64 connections cap what a closed-loop load reaches at this latency. Node
+scales out with one ~100 MB process per core.
 
 ### Reading the machine
 
@@ -73,8 +73,12 @@ load       64 connections, 30 s warmup discarded, five timed runs of 30 s per ti
 kept       eight of thirteen launches, runs within 5 % of one another
 ```
 
-All three signals cost **5.8 µs of CPU a request**; T1's p99 is 0.50 to 0.52 ms. The collector took every span and record but in one launch of traces alone,
-99.97 % of the spans: the SDK drops a span rather than make a request wait
+All three signals cost **5.8 µs of CPU a request**; T1's p99 is 0.50 to 0.52 ms. This
+session is later than the first table's, so read the difference between T1 and a
+variant, never a rate of one table against the other's.
+
+The collector took every span and record but in one launch of traces alone, 99.97 % of
+the spans: the SDK drops a span rather than make a request wait
 ([limits](/opentelemetry/#limits)). The
 [runbook](https://github.com/YV17labs/NestRS/blob/HEAD/bench/RUNBOOK.md) says which
 launches are set aside.

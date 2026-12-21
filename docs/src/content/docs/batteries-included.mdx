@@ -59,7 +59,7 @@ impl PostsController {
 
 ## Data
 
-A request is one transaction, and a block inside it can fail alone:
+A mutating request is one transaction, and a block of writes can fail alone:
 
 ```rust title="crates/features/src/users/service.rs (from the demo, abridged)"
 use nest_rs::database::atomic;
@@ -106,12 +106,17 @@ impl AbilityFactory for AuthzAbility {
     type Actor = Claims;
 
     fn define(&self, actor: &Claims, ab: &mut AbilityBuilder) {
-        // …
+        if actor.is_admin() {
+            // …
         } else {
             ab.can(Action::Read, user::Entity)
                 .when(|p| p.eq(user::Column::OrgId, actor.org_id))
                 .fields([user::Column::Id, user::Column::Name]);
+            // …
+        }
         // …
+    }
+}
 ```
 
 | Feature | What you get | Its page |
@@ -267,16 +272,26 @@ pub struct ApiModule;
 
 ### Picking features for a binary
 
-Each app names what it serves, so a worker leaves every client's edge off:
+Cargo only ever adds features, so an app's list joins the workspace's line. Keep that
+line to what every app needs:
+
+```toml title="Cargo.toml"
+[workspace.dependencies]
+nest-rs = { version = "7.0", default-features = false, features = ["config", "seaorm"] }
+```
+
+Each app names the rest:
 
 ```toml title="apps/worker/Cargo.toml"
 [dependencies]
 features.workspace = true
-nest-rs = { workspace = true, features = ["redis-queue", "schedule", "seaorm"] }
+nest-rs = { workspace = true, features = ["redis-queue", "schedule"] }
 anyhow.workspace = true
 ```
 
-| Binary | Its features |
+What `crates/features` asks for joins every app linking it.
+
+| Binary | Its features, both lines together |
 |---|---|
 | REST API | `http`, `openapi`, `config`, `seaorm`, `authn`, `authz`, `health` |
 | GraphQL API | `http`, `graphql`, `config`, `seaorm`, `authn`, `authz` |
@@ -306,6 +321,8 @@ libraries its API is written in](/semver/#third-party-libraries).
   `s3://` store.
 - Your manifest names `nest-rs` alone. A decorator crate of your own also takes
   `nest-rs-codegen` ([Shipping a decorator](/extending/#shipping-a-decorator)).
+- The dependency keeps its name: a renamed `nest-rs` is unsupported, since every
+  decorator writes `::nest_rs` paths.
 
 ## What fails if you get it wrong
 

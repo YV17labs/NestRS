@@ -128,8 +128,10 @@ use features::notifications::{NotificationsQueueModule, NotificationsScheduleMod
 pub struct WorkerModule;
 ```
 
-An edge an app does not import is never mounted. Each workload scales on its own
-signal, and splitting or merging apps edits these lists, never a module.
+An edge an app does not import is never mounted, and each workload scales on its own
+signal. Splitting an app edits these lists, never a module. Merging two is the same
+edit once no two of their edges share a path: the boot refuses a duplicate and names
+both.
 
 ### Drawing the line at the database
 
@@ -152,9 +154,12 @@ pub struct AudioQueue;
 pub const AUDIO_QUEUE: &str = <AudioQueue as Queue>::NAME;
 ```
 
-Binaries sharing a database belong in one workspace, released from one commit. An
-app that needs its own database is simpler as its own project ([Split
-deployment](/security/split-deployment/)).
+Binaries sharing a database belong in one workspace, released from one commit. Each
+connects as its own database user, through its own `<PREFIX>_SEAORM__URL`, and only the
+migration job holds the owner's rights.
+
+An app that needs its own database is simpler as its own project. What the two share
+goes through a library crate both depend on, or through the queue.
 
 ## What it guarantees
 
@@ -195,12 +200,17 @@ impl AbilityFactory for AuthzAbility {
     type Actor = Claims;
 
     fn define(&self, actor: &Claims, ab: &mut AbilityBuilder) {
-        // …
+        if actor.is_admin() {
+            // …
         } else {
             ab.can(Action::Read, user::Entity)
                 .when(|p| p.eq(user::Column::OrgId, actor.org_id))
                 .fields([user::Column::Id, user::Column::Name]);
+            // …
+        }
         // …
+    }
+}
 ```
 
 No query repeats `org_id`, so none can forget it. A route no guard covers refuses

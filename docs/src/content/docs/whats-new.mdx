@@ -27,7 +27,8 @@ async fn publish_post(&self, post: Authorized<Update, PostEntity>) -> Result<Pos
 
 Each loads the post under the caller's `Update` grant, runs the same guard, and
 commits or rolls back on its own answer. A WebSocket message and an MCP tool take
-the same attributes.
+`#[authorize]` and `#[use_guards]` too: they name the subject without `bind`, and load
+the row through the service's `access`.
 
 ## Secure by default, row by row
 
@@ -46,12 +47,17 @@ impl AbilityFactory for AuthzAbility {
     type Actor = Claims;
 
     fn define(&self, actor: &Claims, ab: &mut AbilityBuilder) {
-        // …
+        if actor.is_admin() {
+            // …
         } else {
             ab.can(Action::Read, user::Entity)
                 .when(|p| p.eq(user::Column::OrgId, actor.org_id))
                 .fields([user::Column::Id, user::Column::Name]);
+            // …
+        }
         // …
+    }
+}
 ```
 
 A member reads their own org's users, and `email` reads `null`. A column without

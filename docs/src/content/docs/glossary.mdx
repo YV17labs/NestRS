@@ -35,8 +35,8 @@ Each term of these docs in one line, with a link to the page that holds it.
   that answers a failure of the type it names.
 - **Class gate** — the check a posture naming an action and a subject adds after the
   guards. [Layer order](/fundamentals/request-lifecycle/#the-stages).
-- **Unit** — one piece of dispatched work: a request, a GraphQL field, a message, a job's
-  attempt, a tick.
+- **Unit** — one piece of dispatched work: a request, a GraphQL field, a WebSocket
+  message, an MCP operation, a job's attempt, a tick, a listener's call.
 - **Site** — one place a unit is dispatched, whose layers run in the order of
   [the request lifecycle](/fundamentals/request-lifecycle/#the-stages).
 - **[Unit context](/fundamentals/execution-context/)** — the `UnitContext` every layer is

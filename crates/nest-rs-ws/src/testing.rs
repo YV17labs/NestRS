@@ -1,9 +1,6 @@
-//! Test doubles: the one frame every opaque failure answers, and a value saying
-//! whom it was written for.
+//! Test doubles: the one frame every opaque failure answers.
 
-use nest_rs_core::__private::{Audience, audience};
 use nest_rs_core::{OPAQUE_CLIENT_MESSAGE, code};
-use serde::{Serialize, Serializer};
 
 use crate::envelope::WsError;
 
@@ -17,16 +14,4 @@ pub(crate) fn assert_opaque(frame: &WsError) {
             "code": code::INTERNAL.as_str(),
         }),
     );
-}
-
-/// Says whom it was written for.
-pub(crate) struct WrittenFor;
-
-impl Serialize for WrittenFor {
-    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        serializer.serialize_str(match audience() {
-            Audience::Caller => "the caller",
-            _ => "others",
-        })
-    }
 }

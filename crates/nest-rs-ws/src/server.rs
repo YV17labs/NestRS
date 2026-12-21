@@ -298,27 +298,45 @@ fn warn_if_shed(event: &str, kind: &'static str, sent: usize, shed: usize) {
 pub struct WsClient {
     id: ConnId,
     registry: Arc<dyn Registry>,
+    /// Built by [`for_test`](Self::for_test): its outbox is closed and no socket sits in its
+    /// registry, so what it is sent reaches no one.
+    throwaway: bool,
 }
 
 impl WsClient {
     /// Build a client handle over a connection id and its gateway's registry.
     pub fn new(id: ConnId, registry: Arc<dyn Registry>) -> Self {
-        Self { id, registry }
+        Self {
+            id,
+            registry,
+            throwaway: false,
+        }
     }
 
     /// Throwaway client backed by a fresh [`WsServer`] and a closed outbox, for
-    /// unit-testing `Gateway::dispatch`. Sends drop (return `0` / `false`).
+    /// unit-testing `Gateway::dispatch` or a hook. Sends drop (return `0` / `false`): off
+    /// every socket it stands for the running connection, so [`emit`](Self::emit) writes
+    /// for the caller, as that connection's own unit would, and reaches no one.
     pub fn for_test() -> Self {
         let server: Arc<WsServer> = Arc::new(WsServer::default());
         let (tx, _rx) = tokio::sync::mpsc::channel(1);
         let id = server.connect(tx);
         let registry: Arc<dyn Registry> = server;
-        Self { id, registry }
+        Self {
+            id,
+            registry,
+            throwaway: true,
+        }
     }
 
     /// Whether `other` reaches the connection this handle does.
     pub(crate) fn same_connection(&self, other: &Self) -> bool {
         self.id == other.id && Arc::ptr_eq(&self.registry, &other.registry)
+    }
+
+    /// Whether [`for_test`](Self::for_test) built this client, which reaches no one.
+    pub(crate) fn is_throwaway(&self) -> bool {
+        self.throwaway
     }
 
     /// This connection's stable id, for addressing it later via the registry.
@@ -345,10 +363,10 @@ impl WsClient {
     /// Send `data` under `event` to this connection only.
     ///
     /// Written for the caller in this connection's own units: a message, a hook,
-    /// what either carried on. Anywhere else, another connection's unit included,
-    /// it is written as [`WsServer::emit`] writes, so a row judged for a caller
-    /// refuses. A row that refuses is an `Err`, sends no frame and files one line
-    /// naming the event.
+    /// what either carried on. Anywhere else, another connection's unit and a handler
+    /// [`Gateway::dispatch`](crate::Gateway::dispatch) runs off this socket included, it is
+    /// written as [`WsServer::emit`] writes, so a row judged for a caller refuses. A row
+    /// that refuses is an `Err`, sends no frame and files one line naming the event.
     pub fn emit<T: Serialize>(&self, event: &str, data: &T) -> Result<bool, serde_json::Error> {
         let written = if crate::gateway::runs_on(self) {
             written_for(event, || serde_json::to_value(data))?
@@ -674,7 +692,7 @@ mod tests {
 
         assert!(client.emit("tick", &Refusing).is_err());
         let in_its_own_unit = async { client.emit("tick", &Refusing) };
-        let socket = crate::gateway::ServedSocket::alone(&client);
+        let socket = crate::gateway::ServedSocket::for_test(&client);
         assert!(
             nest_rs_core::with_ambient(socket, in_its_own_unit)
                 .await

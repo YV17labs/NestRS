@@ -55,20 +55,17 @@ pub trait Gateway: Send + Sync + 'static {
     /// own: the posture's class gate, its parameters, its payload's pipes and
     /// the call, a refusal or an error answered as its frame and filed at once.
     /// No guard and no layer runs here — a message arriving on a socket runs them
-    /// around the handler, the class gate after its guards. `client` is taken for the
-    /// connection the message arrived on, unless a socket's unit runs this call.
+    /// around the handler, the class gate after its guards. `client` stays the handle it
+    /// is: a test passes [`WsClient::for_test`], and a row judged for this call's caller
+    /// refuses to be pushed through a handle kept from a socket ([`WsClient::emit`]).
     async fn dispatch(&self, client: &WsClient, event: &str, data: serde_json::Value) -> WsReply {
-        let (data, mut attached) = match self.__nestrs_gate(event) {
+        let (data, attached) = match self.__nestrs_gate(event) {
             Some((handler, gate)) => match crate::guard::gate_alone(client, handler, gate, data) {
                 Ok(passed) => passed,
                 Err(refused) => return WsReply::Error(refused),
             },
             None => (data, Pending::default()),
         };
-        // Nested in a socket's unit, that socket stays the one running: `client` may be another's.
-        if nest_rs_core::ambient::<ServedSocket>().is_none() {
-            attached.attach(ServedSocket::alone(client));
-        }
         match install_pending(attached, self.__nestrs_handle(client, event, data)).await {
             Ok(reply) => reply,
             Err(failed) => failed.into_reply(event),
@@ -146,35 +143,39 @@ struct ServedGateway {
 /// what a handler calls names the gateway by it, and a push through a handle is written for
 /// the caller only where that handle is this socket's.
 pub(crate) struct ServedSocket {
-    /// `None` for a message dispatched as a test calls it, which no gateway serves.
-    gateway: Option<Arc<ServedGateway>>,
+    gateway: Arc<ServedGateway>,
     client: WsClient,
 }
 
 impl AmbientValue for ServedSocket {}
 
+#[cfg(test)]
 impl ServedSocket {
-    /// The socket of a message dispatched on `client` with no gateway serving it.
-    pub(crate) fn alone(client: &WsClient) -> Arc<Self> {
+    /// `client`'s socket, its unit running.
+    pub(crate) fn for_test(client: &WsClient) -> Arc<Self> {
         Arc::new(Self {
-            gateway: None,
+            gateway: Arc::new(ServedGateway {
+                host: "Echo",
+                path: Arc::from("/echo"),
+            }),
             client: client.clone(),
         })
     }
 }
 
-/// Whether the unit running is one of `client`'s own connection.
+/// Whether the unit running writes through `client` for its caller: `client` is the socket
+/// whose unit it is, or, where no socket's runs, a test's throwaway, which reaches no one.
 pub(crate) fn runs_on(client: &WsClient) -> bool {
-    nest_rs_core::ambient::<ServedSocket>()
-        .is_some_and(|socket| socket.client.same_connection(client))
+    match nest_rs_core::ambient::<ServedSocket>() {
+        Some(socket) => socket.client.same_connection(client),
+        None => client.is_throwaway(),
+    }
 }
 
 /// The path the gateway running this unit is served at, as its `mounted` lines
 /// name it; `None` off a socket, for a message dispatched as a test calls it.
 pub fn served_path() -> Option<Arc<str>> {
-    let socket = nest_rs_core::ambient::<ServedSocket>()?;
-    let served = socket.gateway.as_ref()?;
-    Some(Arc::clone(&served.path))
+    nest_rs_core::ambient::<ServedSocket>().map(|socket| Arc::clone(&socket.gateway.path))
 }
 
 /// The wiring `#[messages]` attaches for the gateway at `path`: its
@@ -508,7 +509,7 @@ async fn serve_connection<G, N, S>(
         closure
     };
     let running = ServedSocket {
-        gateway: Some(Arc::clone(&wiring.served)),
+        gateway: Arc::clone(&wiring.served),
         client: client.clone(),
     };
     let closure = nest_rs_core::with_ambient(Arc::new(running), conversation).await;
@@ -1485,7 +1486,21 @@ mod tests {
         }
     }
 
-    /// Pushes on the connection it is given, saying whom each push was written for.
+    /// A row judged for the running caller, as `#[expose]` builds one: written for anyone
+    /// else it refuses.
+    struct CallersRow;
+
+    impl serde::Serialize for CallersRow {
+        fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+            match nest_rs_core::__private::audience() {
+                nest_rs_core::__private::Audience::Caller => serializer.serialize_unit(),
+                _ => Err(serde::ser::Error::custom("judged for another")),
+            }
+        }
+    }
+
+    /// Pushes the caller's row through the client it is given, and replies whether the row
+    /// was written.
     struct Telling;
 
     #[async_trait]
@@ -1496,15 +1511,22 @@ mod tests {
             _event: &str,
             _data: serde_json::Value,
         ) -> Result<WsReply, HandlerFailed> {
-            client
-                .emit("told", &crate::testing::WrittenFor)
-                .expect("a string serializes");
-            Ok(WsReply::None)
+            Ok(WsReply::Reply(
+                client.emit("told", &CallersRow).is_ok().into(),
+            ))
         }
 
         fn __nestrs_gate(&self, _event: &str) -> Option<(&'static Handler, ClassGate)> {
             None
         }
+    }
+
+    /// Whether [`Telling`], dispatched on `client`, wrote the caller's row.
+    async fn told(client: &WsClient) -> bool {
+        let reply = Telling
+            .dispatch(client, "tell", serde_json::Value::Null)
+            .await;
+        matches!(reply, WsReply::Reply(serde_json::Value::Bool(true)))
     }
 
     /// The first connection of a registry of its own, and what is pushed to it.
@@ -1516,24 +1538,25 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn a_dispatch_runs_on_its_client_alone_and_inside_a_sockets_unit_on_that_socket() {
-        let (client, mut pushed) = connected();
-        let (other, _others) = connected();
-        assert_eq!(client.id(), other.id(), "two registries, one number");
-        let mut told = || {
-            let frame = pushed.try_recv().expect("the handler pushed");
-            serde_json::from_str::<serde_json::Value>(&frame).expect("a frame is JSON")["data"]
-                .take()
-        };
+    async fn a_dispatch_writes_the_callers_row_to_no_connection_but_the_running_sockets() {
+        let throwaway = WsClient::for_test();
+        let (peers, mut pushed) = connected();
+        assert_eq!(throwaway.id(), peers.id(), "two registries, one number");
 
-        let _ = Telling
-            .dispatch(&client, "tell", serde_json::Value::Null)
-            .await;
-        assert_eq!(told(), "the caller");
+        assert!(
+            told(&throwaway).await,
+            "a test reads what the connection's own unit would"
+        );
+        assert!(!told(&peers).await, "a connection's handle, off its socket");
+        assert!(pushed.try_recv().is_err(), "a refused row sends no frame");
 
-        let nested = Telling.dispatch(&client, "tell", serde_json::Value::Null);
-        let _ = nest_rs_core::with_ambient(ServedSocket::alone(&other), nested).await;
-        assert_eq!(told(), "others");
+        let socket = ServedSocket::for_test(&peers);
+        assert!(nest_rs_core::with_ambient(Arc::clone(&socket), told(&peers)).await);
+        assert!(pushed.try_recv().is_ok(), "the running socket's own handle");
+        assert!(
+            !nest_rs_core::with_ambient(socket, told(&throwaway)).await,
+            "inside a socket's unit, that socket alone",
+        );
     }
 
     fn wiring() -> DispatchWiring {

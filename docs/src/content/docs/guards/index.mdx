@@ -319,7 +319,7 @@ flowchart TB
 A pool is for what the deployment decides rather than a feature: an API key, an
 IP allow-list. It runs `check_http` wherever a request meets a guard stage: every
 route and the request of every
-[self-mount](/extending/transport/#serving-http-from-a-package) not declared
+[self-mount](/extending/#serving-http-from-a-package) not declared
 public, a gateway's upgrade, `/graphql` and a gated `/mcp` among them. That takes in
 `/health/*`, so a pooled guard turning anonymous callers away answers an
 orchestrator's probes too, unless it [reads the posture](#reading-the-routes-posture).
@@ -796,7 +796,7 @@ the fields of its `mounted` line, with the `reason` of `with_reason` and, as
 - **The pool covers guard stages alone.** An API key there does not cover
   [the static files](/static-files/#limits),
   [the OpenAPI document and UI](/openapi/#configuration), a
-  [self-mount declared `Posture::Public`](/extending/transport/#serving-http-from-a-package),
+  [self-mount declared `Posture::Public`](/extending/#serving-http-from-a-package),
   [a public `/mcp`](/mcp/#opening-an-endpoint-on-purpose), nor
   [the router's own](/fundamentals/request-lifecycle/#what-each-edge-runs) `404`
   and `405`.

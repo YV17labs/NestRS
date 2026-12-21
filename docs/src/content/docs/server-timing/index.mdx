@@ -178,9 +178,10 @@ use nest_rs::server_timing::{ServerTimingConfig, ServerTimingModule};
 pub struct ApiModule;
 ```
 
-The variable still outranks the pin, so `<PREFIX>_SERVER_TIMING__ENABLED=false`
-closes a pinned header in one deployment. A pin over
-`ServerTimingConfig::default()` leaves the header to the profile.
+The process's variable still overlays the pin, never a `.env` file's
+([the dual-path rule](/configuration/#the-dual-path-rule)), so
+`<PREFIX>_SERVER_TIMING__ENABLED=false` closes a pinned header in one deployment.
+A pin over `ServerTimingConfig::default()` leaves the header to the profile.
 
 ## Testing
 
@@ -225,8 +226,8 @@ default follows the profile `<PREFIX>_ENV` declares
 ([the env cascade](/configuration/#declaring-the-active-profile)): open under
 development and test, closed under any other, and production when the process
 declares none. `ServerTimingModule::for_root(ServerTimingConfig { .. })` pins a
-base it overlays; the spellings it reads are on the
-[environment reference](/configuration/env-reference/).
+base the process's variable overlays, never a `.env` file's; the spellings it
+reads are on the [environment reference](/configuration/env-reference/).
 
 ## Limits
 

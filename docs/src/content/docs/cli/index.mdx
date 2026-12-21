@@ -1,23 +1,24 @@
 ---
 title: CLI
-description: Install the nestrs binary, scaffold a workspace or an app, run its tasks and build it — and where each other command is.
+description: "The nestrs binary: create a workspace or an app, run its tasks, generate code, check the project, and read the docs offline."
 sidebar:
   order: 1
 ---
 
-import { Aside, FileTree } from '@astrojs/starlight/components';
+import { FileTree } from '@astrojs/starlight/components';
 
-The **`nestrs`** CLI scaffolds one layout: a workspace — `crates/features/` for
-your domain, `apps/*` for the binaries that serve it. **`nestrs new` reads the
-directory tree** to know whether it is creating that workspace or adding an app
-to one you already have; there are no mode flags and no config file. Generated
-code follows the same decorators as the framework repo (`users/` for features,
-`api/` for composition apps).
+The **`nestrs`** CLI writes one layout, a workspace with `crates/features/` for
+your domain and `apps/*` for the binaries serving it, and drives everything you
+do in it:
 
-<Aside type="caution">
-  The CLI ships on crates.io as **`nest-rs-cli`** (binary name **`nestrs`**),
-  lockstep with the other `nest-rs-*` crates.
-</Aside>
+```bash
+nestrs new hello
+cd hello
+nestrs run dev hello
+```
+
+**http://localhost:3000/** answers `Hello World`. `nestrs new` read the directory
+tree to know it was creating a workspace, with no mode flag and no config file.
 
 ## Install
 
@@ -26,48 +27,31 @@ cargo install --locked nest-rs-cli
 nestrs version
 ```
 
-A binary, so it is the one thing that does not come through the `nest-rs`
-umbrella — there is no `--features cli`.
-
-Requires **Rust 1.100+** (edition 2024). That single install is all you need: the
-first time you call [`nestrs run`](#running-tasks), the CLI installs the dev
-toolchain it drives — `just`, `bacon`, `cargo-nextest`, `cargo-llvm-cov` — once.
-Run **`nestrs doctor`** after install to check the Rust toolchain and list
-optional `<PREFIX>_*` environment variables.
-
-## Layout detection
-
-`nestrs new` infers where you are and what to create. There is **no**
-`nestrs-cli.yaml` — the workspace shape is already declared in the root
-`Cargo.toml` (`members = ["crates/*", "apps/*"]`). The CLI walks up from the
-current directory (or `-o` path) and reads that manifest.
-
-| Where you run | Command | Result |
-|---|---|---|
-| Outside a nestrs workspace | `nestrs new hello` | Monorepo at `./hello/` + `apps/hello/` on port **3000** |
-| Inside a nestrs workspace | `nestrs new blog` | Thin app at `apps/blog/` — **next free port** in `apps/blog/.env` |
-
-If `apps/blog/` already exists, the CLI stops with ``app `blog` already exists at
-<path>``: it does not overwrite.
-
-<Aside type="note">
-  No extra config file to maintain. Cargo's workspace manifest is the single
-  source of truth; the generators use the same discovery as `nestrs new`. If you
-  ever need to tune defaults, an **optional** `[workspace.metadata.nestrs]` table
-  in the root `Cargo.toml` accepts `port-base` — never required, every key has a
-  default.
-</Aside>
-
-## Create a project
+A binary, it is the one piece not reached through the `nest-rs` umbrella: there is
+no `--features cli`. It needs **Rust 1.100+** (edition 2024), ships as
+`nest-rs-cli` in lockstep with the other `nest-rs-*` crates, and `nestrs update`
+reinstalls it from crates.io when a newer one exists (`--force` even when not). A
+contributor in the framework's clone installs the tree's own:
 
 ```bash
-nestrs new hello
-cd hello
-nestrs run dev hello
+cargo install --locked --path crates/nest-rs-cli --force
 ```
 
-Open **http://localhost:3000/** — `Hello World`. Logic in
-`crates/features/src/hello/`; `apps/hello/` composes modules only.
+## Creating a project
+
+`nestrs new` walks up from the current directory, or `-o <path>`, to the root
+`Cargo.toml` and reads `members = ["crates/*", "apps/*"]`: no `nestrs-cli.yaml`
+exists. Outside a workspace it writes one; inside, an app.
+
+### Creating a workspace
+
+Outside a nestrs workspace, `nestrs new` writes the monorepo and its first app on
+port **3000**:
+
+```bash
+nestrs new hello          # ./hello/, with apps/hello/ and crates/features/src/hello/
+nestrs new hello --check  # the same, then cargo check
+```
 
 <FileTree>
 - hello/
@@ -108,65 +92,35 @@ Open **http://localhost:3000/** — `Hello World`. Logic in
         - e2e/main.rs
 </FileTree>
 
-The `e2e` suite is scaffolded **empty**. It has to exist: `nestrs run test integration`
-filters on `not binary(e2e)` and `nestrs run test e2e` on `binary(e2e)`, and
-nextest rejects a filterset naming a binary the workspace does not have.
+Every project starts from one **`hello` module**, a service and a `#[public] GET /`
+returning its greeting, since a `404` proves nothing to someone at a browser:
+there is no template flag and no routeless variant. The `e2e` suite is scaffolded
+empty because nextest refuses the `binary(e2e)` filter of `nestrs run test` on a
+workspace with no such binary. `clippy.toml` makes `nestrs run lint` name raw SQL
+(`Expr::cust`) where it is written ([Writing raw SQL in a filter](/seaorm/#writing-raw-sql-in-a-filter)),
+and `crates/migrations` holds an empty one, so a migration writes raw DDL.
 
-**Grow the workspace** (from the workspace root or any sub-folder):
+### Adding an app to the workspace
+
+Inside a workspace, from its root or any folder of it, the same command adds an
+app:
 
 ```bash
 nestrs new blog
-nestrs g resource posts title:string body:text --app blog
+nestrs run dev blog
 ```
 
+It writes a **thin** app at `apps/blog/`, a composition root with no `service.rs`
+or `controller.rs`, and the `blog` feature it serves at
+`crates/features/src/blog/`, since an app crate holds no business logic. An
+existing app is refused, ``app `blog` already exists at <path>``, as is a feature
+already named `blog`: nothing is overwritten.
 
-**`rust-toolchain.toml`** is what makes every recipe run on a project minutes
-old. It pins Rust 1.100 as the toolchain `channel`, plus three components, each
-because a recipe shells out to it:
+### Giving each app its port
 
-- **`clippy` and `rustfmt`** are what `nestrs run lint` runs. Undeclared, they
-  are present only because rustup's *default* profile happens to install them —
-  so the recipe works on your machine and fails on a `minimal` one.
-- **`llvm-tools-preview`** carries the `llvm-cov` and `llvm-profdata` behind
-  `nestrs run test cov`. Those two read a `.profraw` only when they come from
-  the same LLVM as the rustc that wrote it, so they are pinned here, beside
-  `channel`, rather than installed once per machine: following the channel is
-  what keeps the two versions married.
-
-Rustup is what reads that file. On a toolchain installed any other way it is
-inert — point `LLVM_COV` and `LLVM_PROFDATA` at your own binaries instead.
-
-**`clippy.toml`** names raw SQL (`Expr::cust` and every other call writing text
-unescaped) in `nestrs run lint`, where it is written: no type tells it from a
-condition, and `Repo` refuses a fragment that would read past the ability's filter only
-when the query runs ([Writing raw SQL in a filter](/seaorm/#writing-raw-sql-in-a-filter)).
-`crates/migrations` holds an empty one of its own, which lets a migration write raw DDL.
-
-### One starter, no template flag
-
-There is nothing to choose. Every path out of `nestrs new` writes the same
-**`hello` module** — a service with a greeting and one `#[public] GET /` that
-returns it:
-
-| What you run | What you get | `GET /` |
-|---|---|---|
-| `nestrs new acme` | monorepo + `hello` feature + `apps/hello/` on 3000 | `200 Hello World` |
-| `nestrs new blog` (inside one) | `blog` feature + `apps/blog/` on the next free port | `200 Hello World` |
-
-A freshly created project has to prove it started, and a `404` proves nothing to
-someone looking at a browser — so there is no routeless variant to pick. Delete
-the feature once you have a real one; `nestrs new blog` refuses if a `blog`
-feature already exists, rather than overwriting it.
-
-Ports: the CLI reads the port each existing app listens on — from its `.env`, a
-port pinned in its root, or the default when its root names a module or host
-serving HTTP — and writes the next free one into the new app's own `.env` (same
-pattern as `auth` → 3001, `api` → 3002, …). A root reaching its host through a
-module whose name says no edge counts as not listening, so two apps can land on
-one port; the second to start fails its boot at the listen, naming the address.
-The workspace's root `.env` files do **not** set
-`<PREFIX>_HTTP__PORT`, and no `module.rs` pins it — a pin would take the app's
-whole HTTP namespace off the `.env` cascade:
+The CLI reads the port each app listens on, from its `.env`, a port pinned in its
+root, or the default when its root serves HTTP, and writes the next free one into
+the new app's own `.env`:
 
 ```bash title="apps/api/.env" frame="terminal"
 NESTRS_HTTP__PORT=3002
@@ -174,37 +128,38 @@ NESTRS_AUTHN__ISSUER=http://localhost:3002
 NESTRS_AUTHN__AUDIENCE=http://localhost:3002
 ```
 
-Beside the port, the app's origin is the issuer and the audience of the tokens
-it mints and verifies once it authenticates — `JwtService` does not start
-without them ([Authentication](/authn/#choosing-a-key)) — and the lines sit unread
-until then. An app's own files are read over the root's under the
-`development` and `test` profiles
-([an app's own files](/configuration/#an-apps-own-files)); a
-deployment sets all three on the process.
+The issuer and audience are the app's origin, read once it authenticates
+([Authentication](/authn/#choosing-a-key)); the root `.env` files set no
+`<PREFIX>_HTTP__PORT` and no `module.rs` pins it, which would take the HTTP
+namespace off [the cascade](/configuration/#an-apps-own-files). A root reaching
+its host through a module whose name says no edge reads as not listening, so two
+apps may share a port and the second fails its listen naming the address. An
+optional `[workspace.metadata.nestrs]` table moves the first port with `port-base`.
 
-Optional: **`--check`** runs `cargo check` after generation.
+### Pinning the toolchain
 
-### Add an app to an existing workspace
+`rust-toolchain.toml` is what makes every recipe run on a project minutes old:
 
-From the workspace root (or `apps/`, `crates/features/`, …):
-
-```bash
-nestrs new blog
-nestrs run dev blog
+```toml title="rust-toolchain.toml"
+[toolchain]
+channel = "1.100"
+# `llvm-tools-preview` carries the `llvm-cov` / `llvm-profdata` that
+# `nestrs run test cov` shells out to. It is pinned per toolchain rather than
+# installed once per machine because those binaries only read a `.profraw`
+# written by the LLVM that rustc itself was built with — following `channel` is
+# what marries the two versions.
+components = ["clippy", "rustfmt", "llvm-tools-preview"]
 ```
 
-Creates a **thin** app under `apps/blog/` — composition root only, no
-`service.rs` / `controller.rs` in the app crate — plus the `blog` feature it
-serves under `crates/features/src/blog/`. That split is why the greeting is a
-feature rather than a controller in the app: the layout keeps no business logic
-in an app crate, so the same rule that governs your code governs the starter.
+`clippy` and `rustfmt` are what `nestrs run lint` runs, declared so a `minimal`
+rustup profile has them too. Rustup alone reads the file: on a toolchain
+installed otherwise, point `LLVM_COV` and `LLVM_PROFDATA` at your own binaries.
 
 ## Running tasks
 
-Every project task runs through **`nestrs run <recipe>`** — the single front
-door. It forwards the recipe and its arguments verbatim to
-[`just`](https://github.com/casey/just), which reads the `Justfile` the
-scaffolder wrote:
+Every task runs through **`nestrs run <recipe>`**, which forwards the recipe and
+its arguments verbatim to [`just`](https://github.com/casey/just) over the
+`Justfile` the scaffold wrote:
 
 ```bash
 nestrs run dev               # watch mode (rebuild + restart on save)
@@ -213,23 +168,16 @@ nestrs run db up             # apply migrations
 nestrs run                   # list the available recipes
 ```
 
-The recipes are yours to edit. Add your own to the `Justfile` and they run the
-same way — `nestrs run deploy`, `nestrs run docker-up`, whatever you write. The
-framework owns the recipes it ships; you own the rest.
+The framework owns the recipes it ships, and a recipe you add to the `Justfile`
+runs the same way (`nestrs run deploy`). The first `nestrs run` installs the
+whole toolchain it drives, `just`, `bacon`, `cargo-nextest` and `cargo-llvm-cov`,
+once.
 
-The **first** `nestrs run` installs the toolchain it drives (`just`, `bacon`,
-`cargo-nextest`, `cargo-llvm-cov`) once — all of it, whichever recipe you asked
-for, so no recipe is ever a step behind. On CI, where you provision tools
-yourself, set `NESTRS_NO_BOOTSTRAP=1` or pass `--no-bootstrap` — a missing tool
-then fails with the manual install command instead of fetching anything.
+### Building for release
 
-## Build
-
-Release binaries land in `target/release/`. **`nestrs run start`** compiles and
-starts the server under the production profile, so it reads no
-`.env.development`: the database and queue URLs are the deployment's to set.
-Use **`nestrs run build`** when you only need the artifact (Docker, CI, or
-copying the binary elsewhere).
+`nestrs run start` compiles and starts an app under the production profile, which
+reads no `.env.development`, so its URLs are the deployment's; `nestrs run build`
+only writes the artifact to `target/release/`:
 
 ```bash
 nestrs run build              # default app (hello)
@@ -238,42 +186,378 @@ nestrs run build --all          # every app in the workspace
 nestrs run start hello        # build + run in release
 ```
 
+### Provisioning the tools yourself
 
-## Command reference
+On CI, or offline, skip the bootstrap with the variable or the flag:
 
-| Command | Description |
-|---------|-------------|
-| `nestrs new <name>` | Monorepo at `./<name>/`, or app at `apps/<name>/` when already inside one |
-| `nestrs new <name> --check` | Run `cargo check` after scaffolding |
-| `nestrs doctor` | Toolchain and env sanity check |
-| `nestrs lint` | Every file named for what it declares |
-| `nestrs version` | Print the CLI version |
-| `nestrs about` | Print NestRS metadata (tagline, docs, license, author) |
-| `nestrs info` | Report the project the current directory sits in |
-| `nestrs docs [<page>]` | List the docs this CLI ships, or print one page, at the release the project builds |
-| `nestrs update` | Install latest CLI from crates.io when a newer version exists |
-| `nestrs update --force` | Reinstall from crates.io even when already on the latest version |
-| `nestrs g feature <name>` | Transport-agnostic port in `crates/features/src/` |
-| `nestrs g resource <name> [<column>:<type>[:nullable]…]` | DB-backed CRUD port + guarded HTTP adapter, its table's migration and round trip (deps auto-added) |
-| `nestrs g entity <feature>[/<name>]` | One `#[expose]` entity in an existing feature |
-| `nestrs g auth` | The app's authn/authz adapter — one per workspace |
-| `nestrs g migration <name>` | SeaORM migration, registered in `lib.rs` and `migrator.rs`, its columns an entity's for `create_<table>`; `nestrs_outbox` registers the framework's own |
-| `nestrs run [<recipe> [args…]]` | Run a project task through `just`; bare, list the recipes |
-| `nestrs g http\|graphql\|ws\|queue\|schedule\|mcp\|events <name>` | Add one transport adapter to a port |
+```bash
+NESTRS_NO_BOOTSTRAP=1 nestrs run test
+nestrs run --no-bootstrap test
+```
 
-Every generator accepts **`--dry-run`** and **`-p <path>`**; the ones that wire
-an app (`resource`, `auth` and the adapters) also take **`--app <name>`**.
-Aliases: **`nestrs g`** = **`nestrs generate`**.
-**All of them require a workspace**, which is what `nestrs new` writes.
+A missing tool then fails with its install command instead of being fetched.
 
-Each generator is told on [Generators](/cli/generators/); `doctor`, `lint`,
-`info`, `docs` and `update` on [Doctor, lint, info and docs](/cli/diagnostics/).
+## Generating code
+
+`nestrs g`, or `nestrs generate`, writes under `crates/features/src/<name>/`,
+registers it in `lib.rs` and wires it into the app `--app <name>` names, else the
+one your directory is in, else the only one. With several apps and none named it
+wires nothing and lists the imports to write. An edge's generator adds its
+adapter, `<edge>/mod.rs`, `<edge>/module.rs` and its handler's file, to a port
+that exists ([Adding an edge to a port](#adding-an-edge-to-a-port)).
+
+| Generator | What it writes |
+|---|---|
+| `nestrs g feature <name>` | a port: its service and module, no transport |
+| `nestrs g resource <name> [<column>:<type>[:nullable]…]` | a database-backed CRUD port, its guarded HTTP adapter, its table's migration and round trip |
+| `nestrs g http <name>` | a REST controller, `http/controller.rs` |
+| `nestrs g graphql <name>` | a GraphQL resolver, `graphql/resolver.rs` |
+| `nestrs g ws <name>` | a WebSocket gateway, `ws/gateway.rs` |
+| `nestrs g mcp <name>` | an MCP tool, `mcp/tool.rs` |
+| `nestrs g queue <name>` | a queue processor, `queue/processor.rs` |
+| `nestrs g schedule <name>` | scheduled tasks, `schedule/tasks.rs` |
+| `nestrs g events <name>` | an event listener, `events/listener.rs` |
+| `nestrs g entity <feature>[/<name>]` | one `#[expose]` entity in a feature |
+| `nestrs g auth` | the app's authn and authz adapter, once per workspace |
+| `nestrs g migration <name>` | a SeaORM migration, registered in `lib.rs` and `migrator.rs` |
+
+Each takes `--dry-run`, writing nothing, and `-p <path>`, and each needs a
+workspace. A rerun refuses to overwrite a feature or adapter, and its wiring edits
+are idempotent.
+
+### Generating a resource
+
+The columns after the name write the entity, the migration and the round trip
+from one list, which three hand-typed copies would let disagree:
+
+```bash
+# DB-backed CRUD: #[expose] entity + CrudService + guarded #[crud] controller,
+# its table's migration and, in the app serving it, its round trip — all from
+# the one column list. Bootstraps the auth adapter below when the workspace has
+# none — its routes name AuthnGuard/AuthzGuard, so they would not compile
+# without it.
+nestrs g resource posts title:string body:text published_at:datetime:nullable
+```
+
+| Type | Field | Column | The round trip posts |
+|------|-------|--------|----------------------|
+| `string` | `String`, at least one character | `varchar` | `"Title 1"` |
+| `text` | `String`, `column_type = "Text"`, at least one character | `text` | `"Body 1"` |
+| `integer` | `i32` | `integer` | `1` |
+| `bigint` | `i64` | `bigint` | `1` |
+| `float` | `f64` | `double precision` | `1.5` |
+| `boolean` | `bool` | `boolean` | `true` |
+| `uuid` | `Uuid` | `uuid` | a UUID |
+| `date` | `Date` | `date` | `"2026-01-01"` |
+| `datetime` | `DateTimeWithTimeZone` | `timestamptz` | an instant |
+
+With no column a resource gets `name:string`, and the key and three timestamps
+come with every table. A name the grammar does not read, an unknown type, a column
+named twice or a house column (`id`, `created_at`, `updated_at`, `deleted_at`) is
+refused before anything is written. The run wires the adapter and the bindings its
+handler needs:
+
+```console
+$ nestrs g resource posts --app blog
+…
+  3. PostsHttpModule is wired into `blog`, beside SeaOrmDatabaseModule and AuthnHttpModule.
+```
+
+The controller is `#[crud]` behind `#[use_guards(AuthnGuard, AuthzGuard)]`,
+because `Repo` filters every read by the ambient [`Ability`](/authz/) the guard
+installs. It answers **401** without a token and **403** until `AuthzAbility`
+grants its entity, and a route open to visitors is one
+[`#[public(Read, Entity)]`](/authz/#opening-a-read-to-visitors) and a
+`define_visitor` rule; compare it with the demo's
+[`crates/features/src/orgs/`](https://github.com/YV17labs/NestRS/tree/HEAD/demo/crates/features/src/orgs).
+
+### Adding an edge to a port
+
+An adapter compiles at once over the port it finds, and its handler is the seam
+you fill:
+
+```bash
+# Bolt a transport onto an existing port
+nestrs g http posts        # controller
+nestrs g graphql posts     # resolver
+nestrs g ws posts          # gateway
+nestrs g queue posts       # processor, and the outbox's migration
+nestrs g schedule posts    # scheduled tasks
+nestrs g mcp posts         # MCP tool
+nestrs g events posts      # event listener, with its event at the port
+```
+
+Every adapter's `module.rs` imports the port, and the handler's decorator brings
+its edge's module, so an app importing the adapter imports nothing more. An edge
+a caller reaches, `http`, `graphql`, `ws` or `mcp`, imports the module declaring
+its guards too, and its run writes the `g auth` adapter first when the workspace
+has none. The rest follows the edge, and whether the port's service implements
+`CrudService`, as `g resource`'s does:
+
+| Edge | On either port | Over a `CrudService` port |
+|---|---|---|
+| `g http` | `#[use_guards(AuthnGuard, AuthzGuard)]` on the controller, with `AuthzModule` imported; an opening is a `#[public]` you write | `#[crud(service = …)]` in the route's place, and `SeaOrmDatabaseModule` at the root |
+| `g graphql` | `AuthzGraphqlModule`, written under `crates/features/src/authz/`, without which `/graphql` runs with no ability; one query under `#[authorize(Read, …)]` ([Granting a generated operation](#granting-a-generated-operation)), behind `#[use_guards(AuthzGuard)]` alone, since `AuthnGuard` checks HTTP requests only and a resolver refuses it at compile time | `#[crud(service = …)]` in the query's place, `SeaOrmDatabaseModule` at the root, and the `graphql` flag on the service's entity with the crate features that flag needs ([Leaving GraphQL out](/seaorm/#leaving-graphql-out)) |
+| `g ws` | the same two guards on the gateway, with `AuthzModule` imported and no authz module of its own; they run at the upgrade and cover its messages | a message broadcasting an empty list until you write its read |
+| `g mcp` | `AuthzMcpModule`, written under `crates/features/src/authz/`, without which `/mcp` denies every call; one tool under `#[authorize(Read, …)]`, behind that module's guards alone | a tool answering `[]` until you write its read |
+| `g queue` | the command and its `#[queue]` marker at the port, `RedisQueueModule` at the root, and [the outbox's migration](/queue/#pushing-inside-a-transaction) in `crates/migrations`, where the workspace keeps that crate, which `nestrs run db up` applies | the same |
+| `g schedule` | one `#[every("60s")]` tick | the same |
+| `g events` | the event at the port, and `EventsModule` in the port's module | the same |
+
+A `#[crud]` handler runs each call in the unit of work `SeaOrmDatabaseModule`
+binds, so the root gets it, and `AuthnHttpModule` once a run wrote the auth
+adapter. A root already naming a binding, bare, pinned or by instance, keeps its
+line.
+
+The port's service is read wherever its module tree declares it: `service.rs`,
+`services/` or a provider's file beside them, and a file no `mod` declares is
+not read, as the compiler reads none. When the service leads to no file of the
+port, or that file holds no `#[expose(...)]`, the next steps say so and the
+`graphql` flag is yours to add. A port file that does not parse refuses the run,
+naming its line, and nothing is written.
+
+### Adding an entity
+
+`g entity` writes one `#[expose]` entity, with no controller and no auth:
+
+```bash
+nestrs g entity posts             # → Post, in posts/entity.rs
+nestrs g entity posts/comment     # → Comment
+```
+
+A feature with none gets `posts/entity.rs`, one with `posts/entities/` a file
+there. Growing into the second shape moves `entity.rs` to `entities/post.rs`,
+rewrites `super::` paths, SeaORM's strings included, and keeps
+`crate::posts::Entity` naming it; a reference it cannot rewrite with certainty
+refuses the run, naming its file and line. The entity names no service, whose
+`#[expose(service = …)]` line the next steps spell.
+
+An adapter generated afterwards reads the same shape: `g mcp` and `g graphql`
+gate on `crate::posts::Entity`, the first entity, with no `#[subject]` beside
+it. `g graphql` flags the entity your `CrudService` names, wherever it moved.
+
+### Adding the auth adapter
+
+`g auth` writes `Claims`, `AuthnGuard`, `AuthzAbility` and `AuthzGuard`, before
+the first `g resource` or not at all:
+
+```bash
+# The app's authn/authz adapter — Claims, AuthnGuard, AuthzAbility, AuthzGuard.
+# Run it *before* the first `g resource`, or not at all: it refuses when
+# `crates/features/src/authz/` already exists. It draws a random HS256 secret
+# into the git-ignored `.env.local` and another into `.env.test`, read only by
+# the test suites; the committed `.env` gets no secret. Neither is written where
+# a file of the same runs, `.env` included, already sets a `<PREFIX>_AUTHN__`
+# variable: a secret beside your own key would fail the boot.
+nestrs g auth
+```
+
+### Writing a migration
+
+`g migration` writes a SeaORM migration and registers it:
+
+```bash
+# A SeaORM migration, registered in lib.rs and migrator.rs. `create_<table>`
+# over a table an entity declares creates the columns its Model does, and its
+# key's default; any other name writes the create-table skeleton to fill. A
+# name registered already, or a table a registered `create_` migration creates
+# (`create_post` after `create_posts`), is refused: the next change to a table
+# takes a name of its own. An entity declaring the table in a file that does
+# not parse is refused too, by its line.
+nestrs g migration create_comments
+nestrs g migration add_status_to_posts
+
+# The framework's own migrations, the outbox's table and the schedule's claims:
+# one migrator.rs entry each, no file. The `nestrs_` prefix is the framework's:
+# any other `nestrs_` name, and a resource or an entity whose table would take
+# it, is refused.
+nestrs g migration nestrs_outbox
+nestrs g migration nestrs_schedule_claims
+```
+
+A column added to a resource later goes into its entity and into
+`nestrs g migration add_<column>_to_<table>`.
+
+### Granting a generated operation
+
+Over a port with no entity, `g graphql` and `g mcp` declare its
+[`#[subject]`](/authz/#subjects-no-table-holds) in `subject.rs`, `pub struct Post;`,
+and gate each operation on `#[authorize(Read, Post)]`; a port with an entity but
+no service gates on that entity instead. It answers `FORBIDDEN` until your
+policy grants it, as the printed next step spells:
+
+```rust title="crates/features/src/authz/ability.rs"
+impl AbilityFactory for AuthzAbility {
+    type Actor = Claims;
+
+    fn define(&self, _actor: &Claims, ab: &mut AbilityBuilder) {
+        ab.can(nest_rs::authz::Action::Read, crate::posts::Post);
+    }
+    // …
+}
+```
+
+`g entity posts` later retires `subject.rs` and regates those operations on
+`crate::posts::Entity`, so a caller holding no grant is refused rather than handed
+an empty answer, and prints the grant to write. A subject or operation you edited
+refuses the run, naming the file, and `subject` is a word
+[no module takes](/architecture/#what-a-folder-may-not-be-called).
+
+## Checking a project
+
+These commands look rather than write: `doctor` checks the machine, `lint` the
+names, and `info` reports the project.
+
+### Checking the machine
+
+`nestrs doctor`, run after install and before an app needing a database or
+Valkey, checks `rustc` 1.100 or later and `cargo` on `PATH`, whether you stand in
+a workspace, and the optional variables:
+
+```bash
+nestrs doctor                # as an app started here would read the environment
+nestrs doctor -p apps/blog   # as nestrs run starts that app
+```
+
+It reads `<PREFIX>_SEAORM__URL`, `<PREFIX>_REDIS__URL` and the rest as an app
+would, the environment over the `.env` cascade, inline or through `<NAME>_FILE`,
+and with `-p` the app's own files over the root's under `development` and `test`.
+
+| Doctor reads | It reports |
+|---|---|
+| a `_FILE` naming a file it cannot read, or a variable given both ways | a blocking issue, as the boot would refuse it |
+| a `_FILE` naming an empty file | `not set` |
+
+### Checking the names
+
+`nestrs lint` runs the one rule of your `AGENTS.md` a path cannot derive, a file's
+stem against the types it declares, and refuses a stem reaching nothing the file
+declares:
+
+```
+nestrs lint
+
+  crates/features/src/principal.rs
+    `principal` reaches none of `DeskOperator`
+    name the file from the type, or split it — a stem that reaches nothing
+    is a slot, and a slot fills
+```
+
+A file named for a slot fills with every type about it, and both names read well
+alone. The word may come from the folder or its singular (`throttler/store.rs`
+holding `RedisThrottler`, `cities/subject.rs` holding `City`), an inflection or an
+abbreviation (`Scoped`, `Ctx`), and a file exporting a function owes no pairing
+(`consume::attempt`); role files are their table's. It exits non-zero on a finding
+or an unparsed file, named by line and column, so the scaffold's `lint` recipe,
+and the demo's in CI, run it.
+
+### Reporting on the project
+
+`about` prints the framework, the same on every machine, and `info` the tree you
+stand in:
+
+```bash
+nestrs version
+# → NestRS x.y.z
+
+nestrs about
+# → version, tagline, docs, repository, license, author
+
+nestrs info
+# → layout, name, root, framework pin, apps, features, env prefix, toolchain
+
+nestrs update
+# → checks crates.io; skips when already on the latest version
+
+nestrs update --force
+# → cargo install --force --locked nest-rs-cli (reinstall even at the same version)
+```
+
+`info` names the app a generator would wire into and the root relative to where
+you ran it, and says so outside a project rather than failing. Its `Framework` row
+is the requirement the manifest pins, where `nestrs docs` reads the release the
+lock resolves.
+
+## Reading the docs offline
+
+The CLI ships the pages of the release it was cut from, each as the site's MDX
+source:
+
+```bash
+nestrs docs                        # list every page
+nestrs docs fundamentals/modules   # print one
+```
+
+nestrs.dev serves one line per major at its latest minor, where a project pins
+`<major>.<minor>`, so the `AGENTS.md` a scaffold writes sends a coding agent here.
+
+### Naming a page
+
+A page is named by its path on nestrs.dev, and a link or URL copied from a page
+names it as written:
+
+```bash
+nestrs docs fundamentals/modules
+nestrs docs /fundamentals/modules/#importing-a-module
+nestrs docs https://nestrs.dev/main/fundamentals/modules/
+```
+
+The query and fragment are dropped, the bare site names `index`, and a line's
+prefix (`/main/`, `/8.x/`) names the CLI's own page. A moved route prints the page
+it moved to; another host or scheme, or a name no page holds, is refused, pointing
+at the list.
+
+### Printing the release a project builds
+
+In a project, a page prints only where it builds the CLI's line,
+`<major>.<minor>`; on another line the command prints nothing and names the CLI to
+install:
+
+```bash
+cargo install --locked nest-rs-cli --version '~<major>.<minor>'
+```
+
+It reads `nest-rs` as Cargo does: the nearest `Cargo.toml`'s requirement, or
+`-p <path>`'s, else the workspace root's, then the release the root's `Cargo.lock`
+resolves, since `7.1` admits every later 7.x. Before a first build, or once the
+lock no longer admits it, the requirement decides; a root whose members pin their
+own reads its lock alone, refusing several lines.
+
+### Reading an upgrade guide
+
+On a line below the CLI's, an upgrade guide, `upgrading` or a page starting
+`upgrading-`, prints too, its first step installing the new CLI:
+
+```bash
+nestrs docs upgrading   # in a project on the line before the CLI's
+```
+
+Every other page and the list are refused there, naming the guides that print. A
+guide at another path, as [`queue/upgrading`](/queue/upgrading/), prints once the
+project builds the CLI's line, and above the CLI's line a guide is refused like
+any page.
+
+## What fails if you get it wrong
+
+| Mistake | What the CLI says |
+|---|---|
+| `nestrs new` on an existing app or feature | ``app `blog` already exists at <path>``, and nothing is written |
+| A generator outside a workspace | refused: every generator needs the layout `nestrs new` writes |
+| A reserved name (`apps`, `service`, `oauth`, …) | refused by `nestrs new` and `nestrs generate` ([the reserved vocabulary](/architecture/#what-a-folder-may-not-be-called)) |
+| A `nestrs_` migration other than `nestrs_outbox` and `nestrs_schedule_claims`, or a table taking that prefix | refused: the prefix is the framework's |
+| `nestrs docs` on another line than the project's | empty stdout, naming the CLI to install and the upgrade guides that print |
+| A project on 7.0 or earlier | no CLI ships its line's docs: nestrs.dev's `7.x` line holds them |
+| A requirement naming no one line (`>=7.1, <9`) no lock resolves | refused, asking for a `<major>.<minor>` pin |
+| A tool missing under `NESTRS_NO_BOOTSTRAP` | fails with the tool's install command |
+
+Outside a project, or in one naming `nest-rs` by `path` or `git`, `nestrs docs`
+reads no release and prints the CLI's own pages.
 
 ## Going further
 
-- [Generators](/cli/generators/) — what each `nestrs g` writes and wires, and
-  why every generated unit is guarded.
-- [Getting started](/getting-started/) — first run after `nestrs new`.
-- [Tutorial](/tutorial/) — build `posts` in `apps/blog/`, over HTTP and then GraphQL.
-- [Move an existing crate](/cli/existing-crate/) — bring a crate you already
-  have under `crates/features/`.
+- [Move an existing crate](/cli/existing-crate/): bring a crate you have under
+  `crates/features/`.
+- [Architecture and naming](/architecture/): the layout `nestrs new` writes and the
+  rule `nestrs lint` holds.
+- [Tutorial: scaffold](/tutorial/scaffold/): the generators at work on `posts`.
+- [Migrations](/database/migrations/): what `nestrs g migration` writes, applied.

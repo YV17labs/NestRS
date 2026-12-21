@@ -173,7 +173,7 @@ frame.
 
 ### Pinning the default in code
 
-`for_root` at the root pins the default the variables overlay:
+`for_root` at the root pins the default the process's variables overlay:
 
 ```rust title="apps/api/src/module.rs"
 use nest_rs::core::module;
@@ -183,8 +183,12 @@ use nest_rs::throttler::{ThrottlerConfig, ThrottlerModule};
 pub struct ApiModule;
 ```
 
-The pin supersedes the adapters' bare imports, and `<PREFIX>_THROTTLER__*`
-overlays it field by field.
+The pin supersedes the adapters' bare imports, and the process's variables
+overlay it field by field, never a `.env` file's. Every row of
+[the table](#configuration) is then a field of the pin, a variable the process
+exports, or its default ([the dual-path rule](/configuration/#the-dual-path-rule)).
+A `PSEUDONYM_KEY` a `.env` file alone names is not read: beside a store outside
+the process the boot fails as with no key set, naming the store and the variable.
 
 ## What a bucket counts
 
@@ -336,7 +340,8 @@ another's. Sending the request is on [Testing](/testing/#sending-a-request).
 ## Configuration
 
 A bare import reads these, and `ThrottlerModule::for_root(ThrottlerConfig { .. })`
-pins a base they overlay. Bounds are on the
+pins a base the process's variables overlay, never a `.env` file's
+([the dual-path rule](/configuration/#the-dual-path-rule)). Bounds are on the
 [environment reference](/configuration/env-reference/):
 
 | Variable | Default | What it sets |

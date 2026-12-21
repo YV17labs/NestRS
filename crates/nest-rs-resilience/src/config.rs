@@ -208,11 +208,9 @@ const RATE_WAIT: DurationBounds = DurationBounds::millis(
     ),
 );
 
-/// One policy's settings, read by
-/// [`ResilienceModule`](crate::ResilienceModule) from `<PREFIX>_RESILIENCE__*`
-/// for the default instance and `<PREFIX>_RESILIENCE__<INSTANCE>__*` for a
-/// named one, over a base
-/// [`ResilienceModule::for_root`](crate::ResilienceModule::for_root) may pin.
+/// One policy's settings, set through `<PREFIX>_RESILIENCE__*` for the default
+/// instance and `<PREFIX>_RESILIENCE__<INSTANCE>__*` for a named one, or pinned
+/// through [`ResilienceModule::for_root`](crate::ResilienceModule::for_root).
 ///
 /// Every wait is bounded: an attempt by [`timeout`](Self::timeout), the wait
 /// before a retry by [`backoff_ceiling`](Self::backoff_ceiling), a slot by

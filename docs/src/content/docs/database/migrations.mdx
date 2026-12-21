@@ -17,7 +17,7 @@ the [CLI](/cli/) installed.
 
 1. **Generate a migration.** A table's first one comes with its resource, from
    `nestrs g resource`
-   ([the columns it takes](/cli/generators/#the-columns-g-resource-takes)); any
+   ([the columns it takes](/cli/#generating-a-resource)); any
    other comes from `g migration`:
 
    ```bash
@@ -158,7 +158,7 @@ the [CLI](/cli/) installed.
    With `seaorm-schedule`, a job declared `replicas = "one"` keeps its claims in
    `nestrs_schedule_claims`, which `nest_rs::seaorm::ScheduleClaimsMigration`
    creates, registered the same way by
-   `nestrs g migration nestrs_schedule_claims` ([firing once across replicas](/schedule/once/#postgres)).
+   `nestrs g migration nestrs_schedule_claims` ([Schedule on Postgres](/seaorm-schedule/#registering-the-claims-table)).
 
 5. **Apply it.** Each verb runs the crate's `migrate` binary:
 

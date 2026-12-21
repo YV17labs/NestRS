@@ -19,8 +19,10 @@ pub struct QueueModule;
 pub const RUNTIME: &[RuntimeModule] = &[RuntimeModule::of::<QueueModule>()];
 
 impl QueueModule {
-    /// Pin `config` as the base `<PREFIX>_QUEUE__*` overlays, per field; the
-    /// bare import reads those variables over [`QueueConfig`]'s defaults.
+    /// Pin `config` as the base the process's `<PREFIX>_QUEUE__*` variables
+    /// overlay, per field, never a `.env` file's
+    /// ([`Config`](nest_rs_config::Config)); the bare import reads
+    /// `<PREFIX>_QUEUE__*` over [`QueueConfig`]'s defaults.
     pub fn for_root(config: QueueConfig) -> QueueSetup {
         ConfigModule::setup(config)
     }

@@ -898,7 +898,7 @@ where it was built
 | Any other value: a DTO, a row serialized by hand | Sent as built ([the caution above](#pushing-from-a-handler)) |
 
 A listener builds its row under the scope and the ability its emitter carried
-([The shape of dispatch](/events/dispatch/#the-shape-of-dispatch)).
+([Running a listener in one transaction](/events/#running-a-listener-in-one-transaction)).
 
 A job's row passes because no caller's grant narrowed it, and no recipient's
 does either: a peer reads the columns its own grant withholds. From a job, or a
@@ -978,8 +978,8 @@ the gateway that issued it.
 
 ### Pinning the bounds
 
-`WsModule::for_root(WsConfig { .. })` pins the base the `<PREFIX>_WS__*`
-variables overlay, per field:
+`WsModule::for_root(WsConfig { .. })` pins the base the process's variables
+overlay, per field, never a `.env` file's:
 
 ```rust title="apps/live/src/module.rs"
 use std::time::Duration;
@@ -1277,8 +1277,9 @@ then opens the socket:
 ## Configuration
 
 A bare import reads these, and `WsModule::for_root(WsConfig { .. })` pins a base
-they overlay. This page is the namespace's home on the
-[environment reference](/configuration/env-reference/):
+the process's variables overlay, never a `.env` file's
+([the dual-path rule](/configuration/#the-dual-path-rule)). This page is the
+namespace's home on the [environment reference](/configuration/env-reference/):
 
 | Variable | Default | What it sets |
 |---|---|---|

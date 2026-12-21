@@ -37,18 +37,20 @@ pub struct StaticFilesModule;
 
 impl StaticFilesModule {
     /// What the app declares about its static files, in one value: a
-    /// [`StaticFilesConfig`] pinned as the base `<PREFIX>_STATIC_FILES__*`
-    /// overlays, per field; the [`Embedded`] folder served in place of a
-    /// directory — code, with no variable to set it; or both, the folder
-    /// first, `(Embedded, StaticFilesConfig)`. The bare import reads those
-    /// variables over the defaults and serves the directory they name.
+    /// [`StaticFilesConfig`] pinned as the base the process's
+    /// `<PREFIX>_STATIC_FILES__*` variables overlay, per field, never a `.env`
+    /// file's ([`Config`](nest_rs_config::Config)); the [`Embedded`] folder
+    /// served in place of a directory — code, with no variable to set it; or
+    /// both, the folder first, `(Embedded, StaticFilesConfig)`. The bare import
+    /// reads `<PREFIX>_STATIC_FILES__*` over the defaults and serves the
+    /// directory they name.
     pub fn for_root(declared: impl ForRootValue<StaticFilesSetup>) -> StaticFilesSetup {
         declared.into_setup()
     }
 }
 
 /// [`DynamicModule`] returned by [`StaticFilesModule::for_root`]: resolves
-/// [`StaticFilesConfig`] (environment over the pinned base, when one is) and
+/// [`StaticFilesConfig`] (the process's variables over the pinned base, when one is) and
 /// declares the embedded folder, if any.
 ///
 /// `for_root` is the one way to it:

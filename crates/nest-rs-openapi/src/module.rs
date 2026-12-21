@@ -35,8 +35,10 @@ const VERSIONED_SPEC_PATTERN: &str = "/api-json/{*version}";
 pub struct OpenApiModule;
 
 impl OpenApiModule {
-    /// Pin `config` as the base `<PREFIX>_OPENAPI__*` overlays, per field; the
-    /// bare import reads those variables over [`OpenApiConfig`]'s defaults.
+    /// Pin `config` as the base the process's `<PREFIX>_OPENAPI__*` variables
+    /// overlay, per field, never a `.env` file's
+    /// ([`Config`](nest_rs_config::Config)); the bare import reads
+    /// `<PREFIX>_OPENAPI__*` over [`OpenApiConfig`]'s defaults.
     pub fn for_root(config: OpenApiConfig) -> OpenApiSetup {
         ConfigModule::setup(config)
     }

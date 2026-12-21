@@ -781,7 +781,8 @@ on [Refusing a missing or forged bearer](/testing/#refusing-a-missing-or-forged-
 ## Configuration
 
 A bare import reads these, and `AuthnModule::for_root(AuthnConfig { .. })` pins a
-base they overlay. Bounds are on the
+base the process's variables overlay, never a `.env` file's
+([the dual-path rule](/configuration/#the-dual-path-rule)). Bounds are on the
 [environment reference](/configuration/env-reference/#authn--prefix_authn__):
 
 | Variable | Default | What it sets |

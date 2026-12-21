@@ -341,6 +341,49 @@ mod pseudonym_key {
         assert!(app.container().get::<ThrottlerGuard>().is_some());
     }
 
+    #[module(imports = [
+        ThrottlerModule::for_root(ThrottlerConfig {
+            limit: 120,
+            ..ThrottlerConfig::default()
+        }),
+        ElsewhereModule,
+    ])]
+    struct PinnedLimitModule;
+
+    /// A pin takes the key off the `.env` files with the rest of its
+    /// namespace: the bare import boots on the key a file holds, and the pinned
+    /// policy is refused as keyless beside the same file.
+    #[test]
+    #[expect(
+        clippy::result_large_err,
+        reason = "figment::Jail fixes the closure's error type"
+    )]
+    fn a_key_a_dotenv_file_alone_names_is_read_bare_and_never_under_a_pin() {
+        let key = nest_rs_config::var_name("throttler", "PSEUDONYM_KEY");
+        figment::Jail::expect_with(|jail| {
+            jail.create_file(
+                ".env",
+                &format!("{key}=api-test-throttler-pseudonym-key-0001\n"),
+            )?;
+            tokio::runtime::Builder::new_current_thread()
+                .enable_all()
+                .build()
+                .expect("a runtime")
+                .block_on(async {
+                    if let Err(refused) = App::builder().module::<KeylessModule>().build().await {
+                        panic!("the bare import reads the file's key: {refused:#}");
+                    }
+                    let Err(refused) = App::builder().module::<PinnedLimitModule>().build().await
+                    else {
+                        panic!("a pinned policy must not read the file's key");
+                    };
+                    let said = format!("{refused:#}");
+                    assert!(said.contains(&key) && said.contains("Elsewhere"), "{said}");
+                });
+            Ok(())
+        });
+    }
+
     #[module(providers = [ThrottlerGuard])]
     struct HandWiredModule;
 

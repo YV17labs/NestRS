@@ -381,9 +381,11 @@ its HTTP client are on [Sending a request](/testing/#sending-a-request).
 ## Configuration
 
 A bare import reads these, and `OAuthClientModule::for_root(OAuthClientConfig { .. })`
-pins a base they overlay. `OAuthClientConfig` lives in `nest-rs-oauth-client` and
-reads the `oauth__client` namespace, the client role's own rather than the one
-belonging to the crate that answers *who the caller is*; bounds are on the
+pins a base the process's variables overlay, never a `.env` file's
+([the dual-path rule](/configuration/#the-dual-path-rule)). `OAuthClientConfig`
+lives in `nest-rs-oauth-client` and reads the `oauth__client` namespace, the
+client role's own rather than the one belonging to the crate that answers *who
+the caller is*; bounds are on the
 [environment reference](/configuration/env-reference/#oauth__client--prefix_oauth__client__):
 
 | Variable | Default | What it sets |

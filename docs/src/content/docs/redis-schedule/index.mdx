@@ -1,0 +1,175 @@
+---
+title: Schedule on Valkey
+description: "The schedule's Valkey lock: where a claim's key lives, the ACL rule the scheduler takes, claiming on a second Valkey, and its tests."
+sidebar:
+  order: 1
+---
+
+The `redis-schedule` feature claims each occurrence of a job firing once in
+Valkey, one key per occurrence, written by one `SET … NX PX`. The demo's API,
+after its five-second seed fired three times:
+
+```console
+$ valkey-cli --scan --pattern 'nestrs:schedule:*' | sort
+nestrs:schedule:claims:features:AudioTasks:enqueue_transcode:1797816435000
+nestrs:schedule:claims:features:AudioTasks:enqueue_transcode:1797816440000
+nestrs:schedule:claims:features:AudioTasks:enqueue_transcode:1797816445000
+```
+
+When a job fires and what a skipped occurrence says are the port's on every
+lock ([firing once](/schedule/#firing-once-across-replicas)); this page is what
+Valkey adds.
+
+## Install
+
+```bash
+cargo add nest-rs --features redis-schedule
+```
+
+It compiles the schedule port, the [Valkey connection](/redis/) and the binding
+between them.
+
+## Wire it in
+
+Every app that runs a job firing once imports the binding at its root:
+
+```rust title="apps/worker/src/module.rs (from the demo, abridged)"
+use nest_rs::core::module;
+// …
+use nest_rs::redis::{RedisQueueModule, RedisScheduleModule};
+// …
+
+use features::notifications::{NotificationsQueueModule, NotificationsScheduleModule};
+
+#[module(
+    imports = [
+        // …
+        RedisQueueModule,
+        RedisScheduleModule,
+        // …
+        NotificationsQueueModule,
+        NotificationsScheduleModule,
+    ],
+)]
+pub struct WorkerModule;
+```
+
+[`RedisScheduleModule`](https://docs.rs/nest-rs-redis/latest/nest_rs_redis/struct.RedisScheduleModule.html)
+is a bare import: it owns no configuration and claims over the connection the
+`RedisModule` it imports opens, the one the worker's queue shares. Moving an app
+to another lock is a deploy during which old and new replicas claim in two
+stores, so an occurrence may fire on each side: stop the old replicas before the
+new ones start.
+
+## Where a claim lives
+
+A claim is one key per occurrence, the job's identity a level per `::` (a pinned
+`key`'s levels in its place), then the instant in milliseconds since the epoch:
+
+```text
+nestrs:schedule:claims:<crate>:<host>:<method>:<instant_ms>
+```
+
+Its value names the replica that wrote it, its `HOSTNAME` and process id, and
+the `trace_id` of the run it fired, for an operator during an incident; the lock
+decides on the key's existence alone. `SCAN 0 MATCH nestrs:schedule:claims:features:*`
+lists one crate's claims still held.
+
+### Granting the scheduler its rule
+
+A claim is one `SET … NX PX` and an overrun question one `EXISTS`; with the
+connection's `PING` and the `SELECT` of its URL's database, that is every
+command a scheduler sends:
+
+```text title="Redis ACL — schedule"
+ACL SETUSER <user> reset on ><password> ~nestrs:schedule:* +ping +select +set +exists
+```
+
+Under Sentinel and on a Cluster the rule is created on every node, with what
+[its topology adds](/redis/#acl-on-sentinel-and-cluster). An app that also
+queues or rate-limits gives the same user
+[the queue's](/redis-queue/#granting-each-role-its-rule) and
+[the rate limiter's](/redis-throttler/#granting-the-rate-limiter-its-rule) rules.
+
+## Claiming on a second Valkey
+
+A binding claims on the default instance unless its import names another, a
+[named instance](/redis/#a-second-valkey):
+
+```rust title="apps/worker/src/module.rs"
+use nest_rs::core::{instance, module};
+use nest_rs::redis::{RedisQueueModule, RedisScheduleModule};
+
+#[instance]
+pub struct Locks;
+
+#[module(imports = [
+    RedisQueueModule,
+    RedisScheduleModule<Locks>,
+])]
+pub struct WorkerModule;
+```
+
+The lock then claims on the connection `RedisModule<Locks>` opens from
+`<PREFIX>_REDIS__LOCKS__*`, which the binding imports itself, and that
+instance's budget is held under the scheduler's net like the default one's.
+
+## Testing
+
+### Giving a schedule test its own database
+
+The demo's schedule test fires the five-second seed onto the audio queue and
+drains it with a worker of its own, so both boot on the database it lists for
+itself:
+
+```rust title="crates/features/tests/e2e/audio/schedule.rs (from the demo, abridged)"
+let schedule = HeadlessApp::builder()
+    .module::<ScheduleHarness>()
+    .provide(RedisDatabase::AudioSchedule.config())
+    .provide(AudioConfig {
+        synthetic_seed: Surface::Open,
+    })
+    .build_headless()
+    .await
+    .expect("the schedule harness boots against Redis + storage");
+let schedule_handle = schedule
+    .spawn_transport(Scheduler::new())
+    .await
+    .expect("the Scheduler transport serves the discovered tasks");
+// …
+let _ = schedule_handle.shutdown().await;
+```
+
+`config()` rewrites the suites' URL to that index
+([the suites' database](/redis/#pointing-the-suites-at-their-own-database)),
+and the list of databases is on [Queue on Valkey](/redis-queue/#testing).
+
+## Limits
+
+- **No eviction of a claim.** A claim carries an expiry, so a `volatile-*` or
+  `allkeys-*` policy may evict one before its hold ends, and a replica reaching
+  that occurrence later fires it again: the server runs `noeviction`
+  ([eviction](/redis/#eviction)).
+- **A lost answer costs its occurrence alone.** The lock gives up an answer
+  past the connection's budget, which the boot holds under the scheduler's
+  fifty-second net ([the connection's budget](/redis/#configuration)).
+- **The key prefix is fixed.** Two deployments sharing a server are separated
+  by the logical database in `<PREFIX>_REDIS__URL`.
+
+## What fails if you get it wrong
+
+| Mistake | What you get |
+|---|---|
+| a rule missing `+ping`, or `+select` on a URL naming a database | the boot refuses at once, its source Valkey's `no permissions` answer |
+| a rule missing `+set` | every occurrence skipped at `warn`, `occurrence skipped: its lock could not be claimed`, its `error` Valkey's refusal |
+| a rule missing `+exists` | every occurrence still fires; an overrun's question fails at `warn`, `occurrence lock could not answer whether an overrun occurrence was claimed`, its `error` Valkey's refusal |
+| `<PREFIX>_REDIS__CONNECT_TIMEOUT_SECS` of fifty or more | the boot refuses, naming the variable and the scheduler's net |
+| `SeaOrmScheduleModule` imported beside it | the boot refuses, naming both bindings |
+
+## Going further
+
+- [Schedule](/schedule/#firing-once-across-replicas) — declaring a job firing
+  once, and the at-most-once rule.
+- [Valkey](/redis/) — the connection, its topologies and its TLS.
+- [Writing an occurrence lock](/schedule/writing-a-lock/) — the contract this
+  binding implements.

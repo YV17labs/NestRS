@@ -1126,7 +1126,7 @@ pub struct PostsResolver {
 `PostsService` emits `PostPublishedEvent`, and an item reaches a subscriber once
 the mutation's transaction committed, never for one that rolled back. The stream
 reaches this process, and a reader far behind
-[loses the oldest events](/events/streams/); any `impl Stream` is a source. The
+[loses the oldest events](/events/#limits); any `impl Stream` is a source. The
 event carries the published row, never its id nor its wire type, which was
 [judged for the publisher](/authz/#a-row-answers-the-caller-who-judged-it).
 
@@ -1743,9 +1743,10 @@ A failure says to run the app once under development and commit the diff.
 
 ## Configuration
 
-A bare import reads these, and `GraphqlModule::for_root(GraphqlConfig { .. })`
-pins a base they overlay
-([`GraphqlConfig`](https://docs.rs/nest-rs-graphql/latest/nest_rs_graphql/struct.GraphqlConfig.html)).
+A bare import reads these, and `GraphqlModule::for_root` pins a
+[`GraphqlConfig`](https://docs.rs/nest-rs-graphql/latest/nest_rs_graphql/struct.GraphqlConfig.html)
+as a base the process's variables overlay, never a `.env` file's
+([the dual-path rule](/configuration/#the-dual-path-rule)).
 A surface follows the declared profile unless set. A row's `0` off is `None` in
 code, where a pinned `Some(0)` fails the boot:
 

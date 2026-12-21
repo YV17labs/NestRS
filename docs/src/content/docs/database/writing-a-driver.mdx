@@ -305,7 +305,7 @@ the pool and its config, so the boot builds the unit of work once both exist.
 app names it only to pin its config.
 
 What the substrate opens, it closes with `provide_close`
-([a resource it opens](/extending/package/#a-resource-it-opens)), the value
+([a resource it opens](/extending/#opening-a-resource)), the value
 installed last first: every unit's settle is drained before the pool closes. The
 pool's close then waits `SHUTDOWN_SETTLE_TIMEOUT`, half a second, for what the
 settled units hand back, and says what it leaves at `warn`.

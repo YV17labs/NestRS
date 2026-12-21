@@ -11,8 +11,8 @@ use crate::config::Config;
 /// one instance, the default one unless a marker names another.
 ///
 /// The default instance takes `x`, a named one `(Marker, x)` — `x` a config
-/// the environment overlays, per field. Nothing pinned is the bare import,
-/// `BucketModule` or `BucketModule<Media>`, never a value:
+/// the process's variables overlay, per field ([`Config`]). Nothing pinned is
+/// the bare import, `BucketModule` or `BucketModule<Media>`, never a value:
 ///
 /// ```
 /// # use std::marker::PhantomData;
@@ -88,7 +88,7 @@ impl<I, C> ForInstance<I, C> {
         }
     }
 
-    /// The config pinned in code, the base the environment overlays.
+    /// The config pinned in code, the base the process's variables overlay.
     pub(crate) fn into_pinned(self) -> C {
         self.pinned
     }

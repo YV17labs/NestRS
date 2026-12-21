@@ -285,7 +285,7 @@ assert_eq!(
 );
 ```
 
-Each listener is a [unit of its own](/events/dispatch/), and the response leaves
+Each listener is a [unit of its own](/events/#running-a-listener-in-one-transaction), and the response leaves
 once they ended or at the unit's deadline. A listener that runs past it never
 turns a committed write into a timeout.
 
@@ -432,4 +432,4 @@ Both commit on the body's `Ok`, as an edge does.
   them.
 - [Writing a database driver](/database/writing-a-driver/) — the contract
   another store implements.
-- [Event dispatch](/events/dispatch/) — what a listener runs in.
+- [Events](/events/#running-a-listener-in-one-transaction) — what a listener runs in.

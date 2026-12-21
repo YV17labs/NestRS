@@ -28,8 +28,9 @@ impl<P: Clone + Send + Sync + 'static> OAuthServerModule<P>
 where
     OAuthServerConfig<P>: Config,
 {
-    /// Pin `config` as the base `<PREFIX>_OAUTH__SERVER__*` overlays, per
-    /// field; the bare import, `OAuthServerModule<P>`, reads those variables
+    /// Pin `config` as the base the process's `<PREFIX>_OAUTH__SERVER__*`
+    /// variables overlay, per field, never a `.env` file's ([`Config`]); the
+    /// bare import, `OAuthServerModule<P>`, reads `<PREFIX>_OAUTH__SERVER__*`
     /// over [`OAuthServerConfig<P>`]'s defaults.
     pub fn for_root(config: OAuthServerConfig<P>) -> OAuthServerSetup<P> {
         ConfigModule::setup(config)

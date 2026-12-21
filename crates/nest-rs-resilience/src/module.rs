@@ -43,10 +43,12 @@ use crate::policy::ResiliencePolicy;
 pub struct ResilienceModule<I = Unnamed>(PhantomData<fn() -> I>);
 
 impl ResilienceModule {
-    /// Pin the config of one instance, the base its variables overlay, per
-    /// field: the default instance takes a [`ResilienceConfig`], a named one
-    /// `(Marker, config)`. The bare import, `ResilienceModule` or
-    /// `ResilienceModule<Marker>`, reads those variables over the defaults.
+    /// Pin the config of one instance, the base the process's variables
+    /// overlay, per field, never a `.env` file's
+    /// ([`Config`](nest_rs_config::Config)): the default instance takes a
+    /// [`ResilienceConfig`], a named one `(Marker, config)`. The bare import,
+    /// `ResilienceModule` or `ResilienceModule<Marker>`, reads the instance's variables
+    /// over the defaults.
     pub fn for_root<I: Instance>(
         config: impl Into<ForInstance<I, ResilienceConfig>>,
     ) -> ResilienceSetup<I> {

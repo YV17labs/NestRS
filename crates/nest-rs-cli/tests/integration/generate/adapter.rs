@@ -758,6 +758,34 @@ fn generate_graphql_over_a_resource_emits_the_crud_form_and_its_endpoint_guards(
     assert!(features_cargo.contains("authz"), "{features_cargo}");
 }
 
+/// Over a `g resource` port the tool keeps its one shape: no `#[crud]`, no guard
+/// of its own beside the endpoint's, and an entity left out of GraphQL, its crates
+/// with it, since the `#[crud]` form and the `graphql` flag are `g graphql`'s.
+#[test]
+fn generate_mcp_over_a_resource_writes_one_gated_tool_and_leaves_the_entity_unflagged() {
+    let dir = tempfile::tempdir().unwrap();
+    write_fake_workspace(dir.path());
+    let path = dir.path().to_str().unwrap();
+
+    run_ok(dir.path(), &["g", "resource", "posts", "-p", path]);
+    run_ok(dir.path(), &["g", "mcp", "posts", "-p", path]);
+
+    let src = dir.path().join("crates/features/src");
+    let tool = fs::read_to_string(src.join("posts/mcp/tool.rs")).unwrap();
+    assert_eq!(tool.matches("#[authorize(Read, ").count(), 1, "{tool}");
+    assert!(
+        !tool.contains("#[crud") && !tool.contains("#[use_guards"),
+        "{tool}"
+    );
+    let entity = fs::read_to_string(src.join("posts/entity.rs")).unwrap();
+    assert!(!entity.contains("graphql"), "{entity}");
+    let features_cargo = fs::read_to_string(dir.path().join("crates/features/Cargo.toml")).unwrap();
+    assert!(
+        !features_cargo.contains("async-graphql") && !features_cargo.contains("\"graphql\""),
+        "{features_cargo}"
+    );
+}
+
 /// Over a `#[crud]` port the resolver holds an operation per action, so the next
 /// step grants them all, on the entity's path as `authz/ability.rs` names it.
 #[test]
@@ -1142,6 +1170,50 @@ fn a_crud_adapter_brings_the_data_layer_into_an_app_without_one() {
                 "the run says what it wrote beside the adapter: {printed}"
             );
         }
+    }
+}
+
+/// Over a port whose service is a `CrudService`, the `#[crud]` handler and the
+/// unit of work it runs in are `g http`'s and `g graphql`'s: every other edge
+/// keeps its one handler and brings no data layer.
+#[test]
+fn only_http_and_graphql_take_the_crud_handler_and_its_data_layer_over_a_crud_port() {
+    for (transport, handler, crud) in [
+        ("http", "http/controller.rs", true),
+        ("graphql", "graphql/resolver.rs", true),
+        ("ws", "ws/gateway.rs", false),
+        ("queue", "queue/processor.rs", false),
+        ("schedule", "schedule/tasks.rs", false),
+        ("mcp", "mcp/tool.rs", false),
+        ("events", "events/listener.rs", false),
+    ] {
+        let dir = tempfile::tempdir().unwrap();
+        write_fake_workspace(dir.path());
+        let app = write_fake_app(dir.path(), "api");
+        let path = dir.path().to_str().unwrap();
+        run_ok(dir.path(), &["g", "feature", "posts", "-p", path]);
+        let feature = dir.path().join("crates/features/src/posts");
+        let service = feature.join("service.rs");
+        let crud_service = format!(
+            "{}\nimpl CrudService for PostsService {{}}\n",
+            fs::read_to_string(&service).unwrap()
+        );
+        fs::write(&service, crud_service).unwrap();
+
+        run_ok(&app, &["g", transport, "posts"]);
+
+        let written = fs::read_to_string(feature.join(handler)).unwrap();
+        assert_eq!(
+            written.contains("#[crud(service = PostsService)]"),
+            crud,
+            "`g {transport}`: {written}"
+        );
+        let composed = fs::read_to_string(app.join("src/module.rs")).unwrap();
+        assert_eq!(
+            composed.contains("SeaOrmDatabaseModule"),
+            crud,
+            "`g {transport}`: {composed}"
+        );
     }
 }
 

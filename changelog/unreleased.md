@@ -22,7 +22,7 @@ is the order to take its breaks in.
 - **`ObjectMetadata::user_metadata`**, which `Storage::head` fills, reads them
   back, each value as the store answers it: an uploader tags a file (the
   environment it belongs to, the tenant that sent it) without encoding it into
-  the key. ([User metadata](https://nestrs.dev/main/storage/transfers/#user-metadata))
+  the key. ([Tagging an upload with user metadata](https://nestrs.dev/main/storage/#tagging-an-upload-with-user-metadata))
 
 Thanks to HatemSaadallah, whose pull request (#31) brought user metadata stored
 beside an object and read back by `head`.
@@ -621,7 +621,7 @@ overrun questions are in flight per lock on the app's pool, and a statement the
 pool lends no connection within its connection budget says it was never sent. It
 contests `RedisScheduleModule` as one lock binding, the port's remedy naming
 both, and the umbrella's `full` takes the feature.
-([Firing once across replicas](https://nestrs.dev/main/schedule/once/#postgres),
+([Schedule on Postgres](https://nestrs.dev/main/seaorm-schedule/),
 [Writing an occurrence lock](https://nestrs.dev/main/schedule/writing-a-lock/))
 
 Thanks to HatemSaadallah, whose pull request (#33) brought the Postgres
@@ -640,7 +640,7 @@ before a first build), and refuses another naming the CLI to install; a project
 on 7.0 or earlier is told no CLI ships its line's docs, and an upgrade guide
 prints in a project on an earlier line, the one it is written for. A new
 project's `AGENTS.md` sends a coding agent there.
-([Docs](https://nestrs.dev/main/cli/diagnostics/#docs))
+([Docs](https://nestrs.dev/main/cli/#reading-the-docs-offline))
 
 #### Storage signs as the workload's AWS role where `CREDENTIALS` says `chain`
 
@@ -688,6 +688,19 @@ chain to the store.
   binding shares, each topology and its TLS. Every earlier queue route
   redirects to the section that holds its text now, and `nestrs docs` follows
   the same redirects.
+- **The schedule's, events', storage's, extending's and CLI's documentation is
+  one page per capability.** [Schedule](https://nestrs.dev/main/schedule/)
+  holds the port, from the first job to its tests;
+  [Schedule on Valkey](https://nestrs.dev/main/redis-schedule/) and
+  [Schedule on Postgres](https://nestrs.dev/main/seaorm-schedule/) what each
+  lock adds; [Events](https://nestrs.dev/main/events/) the bus, from the first
+  listener to a stream; [Storage](https://nestrs.dev/main/storage/) the store,
+  from a presigned upload to its credentials;
+  [Extending NestRS](https://nestrs.dev/main/extending/) a package's module,
+  transport and decorator; [CLI](https://nestrs.dev/main/cli/) the binary, from
+  `nestrs new` to `nestrs docs`. Every earlier route of these sections
+  redirects to the page that holds its text now, and `nestrs docs` follows the
+  same redirects.
 - **The WebSocket and MCP documentation is one page per capability.**
   [WebSockets](https://nestrs.dev/main/ws/) holds the gateway from its first
   message to its tests, under the feature's own name;
@@ -775,7 +788,7 @@ chain to the store.
   which all three answer, before anything reaches the store. The pull
   request's `put_bytes_with_metadata` is `put_bytes` with
   `Put::with_user_metadata`.
-  ([Uploads and downloads](https://nestrs.dev/main/storage/transfers/#presigned-uploads))
+  ([Presigning an upload](https://nestrs.dev/main/storage/#presigning-an-upload))
   **Breaking:** pass `&Put::new(content_type)` and match `InvalidArgument`
   (upgrading, step 17).
 - **A soft delete stamps a live row alone, and hands `before_save` the row as
@@ -1020,7 +1033,7 @@ chain to the store.
   signed value: RustFS 1.0.5 then keeps the value as an RFC 2047 encoded-word,
   which `head` returns as is, so an app comparing what it reads with what it
   signed sees a mismatch, never a value of the uploader's choosing.
-  ([User metadata](https://nestrs.dev/main/storage/transfers/#user-metadata))
+  ([Tagging an upload with user metadata](https://nestrs.dev/main/storage/#tagging-an-upload-with-user-metadata))
 - **`presign_put` refuses a type or a user metadata value holding a space or a
   comma.** SigV4's canonical form signs a value with each run of spaces made
   one and a header's lines joined by commas, so a URL signing

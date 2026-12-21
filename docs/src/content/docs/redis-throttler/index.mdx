@@ -147,7 +147,8 @@ profile:
 NESTRS_THROTTLER__PSEUDONYM_KEY=api-test-throttler-pseudonym-key-0001
 ```
 
-The suite then boots the module `main` boots and counts on its own Valkey
+The suite then boots `main`'s module
+([booting the app](/testing/#booting-the-app)) and counts on its own Valkey
 database ([pointing the suites at their own database](/redis/#testing)). Without
 the line, its boot fails as a deployment's would.
 

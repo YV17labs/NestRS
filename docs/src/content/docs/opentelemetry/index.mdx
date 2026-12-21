@@ -122,7 +122,7 @@ fields are the event's attributes, but for
 
 The prefix `log.` is one tracing-opentelemetry keeps for the metadata of a
 record filed through the `log` crate. A field of yours whose name starts with it
-is on no event unless it holds an error value.
+is on no span event unless it holds an error value.
 
 A span keeps as many events as
 [`OTEL_SPAN_EVENT_COUNT_LIMIT`](/configuration/env-reference/#opentelemetry--the-specifications-otel_)
@@ -628,8 +628,8 @@ OTEL_EXPORTER_OTLP_HEADERS=authorization=Bearer%20$COLLECTOR_TOKEN \
 The headers are `key=value` pairs separated by commas, percent-encoded where
 needed, read as the SDK reads them; a signal's own set empty reads as unset, so
 the general headers reach it. Beside an `http://` endpoint on another host a
-header fails the boot, since the credential would cross the network in clear
-(RFC 6750); to this host's loopback both are sent, the client dialling it past
+header, or an endpoint carrying a query, fails the boot: the credential would
+cross the network in clear (RFC 6750). To this host's loopback both are sent, the client dialling it past
 any `HTTP_PROXY`, `HTTPS_PROXY` or `ALL_PROXY`, and every other collector is
 reached through the environment's proxy.
 

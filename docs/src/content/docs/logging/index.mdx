@@ -94,14 +94,14 @@ caller may do is decided in a [guard](/guards/), never by branching on it.
 
 ### Joining lines by their ids
 
-Two lines belong to the same work when their ids match, in both formats. A
-line written as text:
+Lines sharing a `trace_id` belong to the same work, in both formats. A line of
+one request, written as text:
 
 ```text frame="terminal"
 DEBUG features::posts: creating post title="hello" trace_id=01a01569ae687353bc034a9ee8bd8774 span_id=a3f7cc8bac648278 actor_id=01a0112ce24e75509be691162cbbab1f
 ```
 
-Another, written as JSON:
+A line of another request by the same actor, written as JSON:
 
 ```json
 {"timestamp":"2026-08-18T15:07:22.601081Z","level":"DEBUG","fields":{"message":"creating post","title":"hello"},"target":"features::posts","trace_id":"01a01569ae697a718f7e41c79e0eefe6","span_id":"39d4f26e5d048754","trace_flags":"01","actor_id":"01a0112ce24e75509be691162cbbab1f"}

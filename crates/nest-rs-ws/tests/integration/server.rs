@@ -2,11 +2,18 @@
 //! visitors beside one whose upgrade identifies a caller; and what a number or a
 //! handle kept from one connection reaches on another.
 
+use std::any::Any;
+use std::pin::Pin;
 use std::sync::Arc;
+use std::time::Duration;
 
 use nest_rs_core::__private::{Audience, audience};
 use nest_rs_core::{
-    Layer, Module, TaskContext, UnitContext, WiringFailedError, async_trait, injectable, module,
+    Continuation, Layer, Module, RequestContinuation, TaskContext, UnitContext, WiringFailedError,
+    async_trait, injectable, module,
+};
+use nest_rs_database::{
+    Deferred, Executor, OpenUnit, Settlement, Unhonoured, UnitOfWork, UnitSpec,
 };
 use nest_rs_guards::{Denial, Guard, GuardFor, GuardPhase};
 use nest_rs_http::{HttpView, StatusCode};
@@ -301,9 +308,76 @@ impl PeersGateway {
             .await
             .expect("the task ends");
     }
+
+    #[subscribe_message("tell_once_committed")]
+    #[public]
+    async fn tell_once_committed(&self, client: &WsClient) {
+        let client = client.clone();
+        nest_rs_database::after_commit(async move {
+            client.emit("committed", &WrittenFor).expect("serializes");
+        })
+        .await;
+    }
+
+    #[on_disconnect]
+    async fn left(&self, client: &WsClient) {
+        client.emit("left", &WrittenFor).expect("serializes");
+    }
 }
 
-#[module(imports = [WsModule], providers = [Kept, PeersGateway])]
+/// A binding holding what `after_commit` hands its units, as a driver does.
+#[injectable]
+#[derive(Default)]
+struct CommittingUnits;
+
+impl UnitOfWork for CommittingUnits {
+    fn open(&self, _spec: &UnitSpec) -> Result<Box<dyn OpenUnit>, Unhonoured> {
+        Ok(Box::new(HeldWork::default()))
+    }
+
+    fn settle_net(&self) -> Duration {
+        Duration::from_secs(16)
+    }
+}
+
+/// One unit's held work, run once it commits, under what the unit carried there.
+#[derive(Clone, Default)]
+struct HeldWork(Arc<Mutex<Vec<Deferred>>>);
+
+impl Executor for HeldWork {
+    fn as_any(&self) -> &dyn Any {
+        self
+    }
+
+    fn after_commit(&self, work: Deferred) -> Option<Deferred> {
+        let carried = RequestContinuation::capture(Continuation::Commit).expect("a unit runs");
+        self.0.lock().push(Box::pin(carried.scope(work)));
+        None
+    }
+}
+
+impl OpenUnit for HeldWork {
+    fn executor(&self) -> Arc<dyn Executor> {
+        Arc::new(self.clone())
+    }
+
+    fn settle(self: Box<Self>, ok: bool) -> Pin<Box<dyn Future<Output = Settlement> + Send>> {
+        let held = std::mem::take(&mut *self.0.lock());
+        Box::pin(async move {
+            if ok {
+                for work in held {
+                    work.await;
+                }
+            }
+            Settlement::Settled
+        })
+    }
+}
+
+#[module(
+    imports = [WsModule],
+    providers = [Kept, PeersGateway, CommittingUnits as dyn UnitOfWork],
+)]
 struct PeersModule;
 
 async fn served<M: Module + 'static>() -> WsApp {
@@ -629,4 +703,18 @@ async fn a_push_is_written_for_the_caller_in_its_own_connections_units_alone() {
     );
     assert_eq!(written_for(&mut first, "outside").await, "others");
     app.shutdown().await.expect("shuts down");
+}
+
+#[tokio::test]
+async fn work_held_for_its_commit_and_a_disconnect_hook_push_for_their_connections_caller() {
+    let app = served::<PeersModule>().await;
+    let mut socket = app.socket("/peers").connect().await;
+    assert_eq!(written_for(&mut socket, "joined").await, "the caller");
+
+    socket.send("tell_once_committed", Value::Null).await;
+    assert_eq!(written_for(&mut socket, "committed").await, "the caller");
+
+    // A socket the server closes is sent what its disconnect hook pushed, then the Close.
+    app.shutdown().await.expect("shuts down");
+    assert_eq!(written_for(&mut socket, "left").await, "the caller");
 }

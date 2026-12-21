@@ -146,7 +146,8 @@ or a `release/*.x` branch (`decisions/docs-line-per-branch.md`). **A check earns
 by keeping the product from regressing, and a new check is a step of an existing
 job before it is a job**: the benchmarks, an image, the demo's Helm chart and a
 platform the product does not claim are a developer's, on their host — no
-workflow builds, renders, lints, audits or runs them. **A check only a clock can
+workflow builds, renders, lints or runs them; `just audit` alone reads a bench SUT's
+lockfile, since a tree no check reads rots (`decisions/ci-on-change.md`, 2026-12-21). **A check only a clock can
 turn red is a workflow of its own, alone on its `schedule`, and a workflow
 gating a change takes no schedule**: GitHub disables a workflow holding a
 schedule whole, its other triggers with it (`decisions/ci-on-change.md`,
@@ -276,8 +277,15 @@ list.
 
 ## Release
 
-A release ships when the owner tags it: no cadence holds it, and no dependency's
-release candidate (`decisions/public-dependencies.md`, 2026-11-18). A release of
+A release of `main` ships when the owner tags it: no cadence holds it, and no
+dependency's release candidate (`decisions/public-dependencies.md`, 2026-11-18).
+**A patch of a published line is an agent's to cut**: a `chore/release-<version>`
+pull request onto the line numbers and dates it, and once it is merged with CI
+green, `v<version>` is tagged on that merge commit and pushed, which publishes.
+The GitHub release follows once `Publish` is green, its notes read off the
+changelog. A tag is never moved or deleted: a bad release takes the next patch.
+
+A release of
 `main` ships on fresh lockfiles: the root's and `demo/`'s take every package's
 latest compatible version (`cargo update`) in a commit of their own, `just ci`
 green on it. A patch of a published line takes only the bumps `just audit` asks

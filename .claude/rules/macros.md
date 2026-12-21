@@ -211,7 +211,7 @@ reads by name, the `Json<T>` a tool's output schema is read off (`#[tools]` hand
 it to rmcp's `output_schema`, the wrapper writing the answer inside its site), the
 template variable a `#[resource]` parameter's name
 spells, the `Authorized<A, E>` parameter `bind` hands its subject and whose `E`
-names the entity, which `#[subscribe_message]` parameter is the payload (`&WsClient` by its reference, `Scoped<T>` and
+names the entity, which `#[subscribe_message]` parameter is the payload (`&WsClient<Self>` by its reference, a bare `WsClient` refused by its spelling, `Scoped<T>` and
 `Ambient<T>` by their names — each resolved through a function of the edge crate's
 `__private` returning core's type, so a namesake does not compile), the
 `Scoped<T>` and `Ambient<T>` parameters `#[operations]` and `#[tools]` leave out of

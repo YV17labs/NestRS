@@ -41,8 +41,10 @@ impl ChatGateway {
         &self,
         caller: Ambient<Claims>,
         message: SendMessageDto,
+        client: &WsClient<Self>,
     ) -> Result<(), WsError> {
-        self.svc.record(caller.into_inner().sub, message).opaque()?;
+        let stored = self.svc.record(caller.into_inner().sub, message);
+        client.broadcast("message", &stored).opaque()?;
         Ok(())
     }
 
@@ -57,8 +59,9 @@ impl ChatGateway {
 The gateway mounts on the HTTP transport: same port, same CORS, same TLS, no
 second server. Its guards authenticate the upgrade once, and the principal and
 the ability they attach reach every message on the socket. Each frame's
-envelope is decoded into `SendMessageDto`, and `history`'s return is the reply,
-sent on the event it answers.
+envelope is decoded into `SendMessageDto`, the stored message is pushed to every
+socket of this gateway, and `history`'s return is the reply, sent on the event it
+answers.
 
 ## Install
 
@@ -99,8 +102,8 @@ pub struct ChatWsModule;
 
 The gateway brings what it runs on: `HttpModule`, the transport the upgrade
 arrives on, and [`WsModule`](https://docs.rs/nest-rs-ws/latest/nest_rs_ws/struct.WsModule.html),
-the connection registry every handler reaches. Its guards are checked by the
-access graph like any HTTP binding: leave `AuthzModule` out and the boot fails.
+which gives the gateway a connection registry of its own. Its guards are checked
+by the access graph like any HTTP binding: leave `AuthzModule` out and the boot fails.
 
 ### The app
 
@@ -212,12 +215,13 @@ The macro reads each parameter by its shape, in any position:
 | Parameter | What it receives |
 |---|---|
 | one owned value | the payload, decoded from `data` with `serde` |
-| `&WsClient` | the [connection's handle](https://docs.rs/nest-rs-ws/latest/nest_rs_ws/struct.WsClient.html): its rooms and its pushes |
+| `&WsClient<Self>` | the [connection's handle](https://docs.rs/nest-rs-ws/latest/nest_rs_ws/struct.WsClient.html), lent for this message: its rooms and its pushes, on this gateway's sockets |
 | `Scoped<T>` | a request-scoped provider, built for this message |
 | `Ambient<T>` | what the upgrade's guards and the message's own attached, as a route reads it |
 
 It reads tokens, not types, so a `Scoped` or an `Ambient` of another crate does
-not compile. A handler taking no payload accepts `null` or a missing `data`.
+not compile, and neither does a `&WsClient` naming another gateway, or none. A
+handler taking no payload accepts `null` or a missing `data`.
 
 ### Typing the payload
 
@@ -306,7 +310,7 @@ async fn typing(
     &self,
     caller: Ambient<Claims>,
     message: SendMessageDto,
-    client: &WsClient,
+    client: &WsClient<Self>,
 ) -> Result<(), WsError> {
     let typing = ChatMessageDto {
         author: caller.into_inner().sub,
@@ -398,7 +402,8 @@ An exception filter reads the handler's error by its type and answers the
 frame in its place; the message still failed, so what it wrote rolls back. An
 interceptor reads the message through
 [`WsView`](https://docs.rs/nest-rs-ws/latest/nest_rs_ws/struct.WsView.html) — its
-connection, its event, its `data` — and may answer it with `WsView::respond`.
+event, its `data` — and may answer it with `WsView::respond`; the view holds no
+connection, so a layer pushes to no socket.
 
 ## Replies and error frames
 
@@ -438,7 +443,7 @@ A handler returning `()` sends no frame back to the sender:
 #[messages]
 impl NotificationsGateway {
     #[subscribe_message("ping")]
-    async fn ping(&self, client: &WsClient) {
+    async fn ping(&self, client: &WsClient<Self>) {
         if let Err(e) = client.broadcast("pong", &"hi") {
             tracing::warn!(target: crate::notifications::TARGET, error = %error_message(&e), "broadcast failed");
         }
@@ -447,8 +452,8 @@ impl NotificationsGateway {
 ```
 
 A reply and a push are independent: the return value answers the sender on its
-event, and `client.broadcast` sends a frame on another event to every connection
-of the registry. A handler often does both.
+event, and `client.broadcast` sends a frame on another event to every socket of
+this gateway. A handler often does both.
 
 ### Failing with a problem the client reads
 
@@ -514,14 +519,16 @@ async fn on_message(
     &self,
     caller: Ambient<Claims>,
     message: SendMessageDto,
+    client: &WsClient<Self>,
 ) -> Result<(), WsError> {
-    self.svc.record(caller.into_inner().sub, message).opaque()?;
+    let stored = self.svc.record(caller.into_inner().sub, message);
+    client.broadcast("message", &stored).opaque()?;
     Ok(())
 }
 ```
 
 ```json
-{ "event": "send", "data": { "error": "internal error", "code": "INTERNAL" } }
+{ "event": "message", "data": { "error": "internal error", "code": "INTERNAL" } }
 ```
 
 The gateway files the chain at `error` on `nest_rs::ws`, naming the message by
@@ -611,8 +618,10 @@ async fn on_message(
     &self,
     caller: Ambient<Claims>,
     message: SendMessageDto,
+    client: &WsClient<Self>,
 ) -> Result<(), WsError> {
-    self.svc.record(caller.into_inner().sub, message).opaque()?;
+    let stored = self.svc.record(caller.into_inner().sub, message);
+    client.broadcast("message", &stored).opaque()?;
     Ok(())
 }
 ```
@@ -748,7 +757,7 @@ and after the close:
 #[messages]
 impl ChatGateway {
     #[on_connect]
-    async fn joined(&self, client: &WsClient) {
+    async fn joined(&self, client: &WsClient<Self>) {
         client.join("lobby");
         self.svc.connected();
     }
@@ -772,32 +781,33 @@ A room is a label on a connection, joined and left through its `WsClient`:
 
 ```rust title="crates/features/src/chat/ws/gateway.rs"
 #[subscribe_message("join")]
-async fn join_room(&self, room: String, client: &WsClient) {
+async fn join_room(&self, room: String, client: &WsClient<Self>) {
     client.join(&room);
 }
 
 #[subscribe_message("leave")]
-async fn leave_room(&self, room: String, client: &WsClient) {
+async fn leave_room(&self, room: String, client: &WsClient<Self>) {
     client.leave(&room);
 }
 ```
 
 A connection sits in any number of rooms, and a room exists as long as one
 connection holds it. A disconnect drops the membership, with no cleanup to write.
+A room is its gateway's: two gateways joining `lobby` hold two rooms.
 
 ### Pushing from a handler
 
-`WsClient` pushes to one connection, a room, or every connection:
+`WsClient` pushes to one connection, a room, or every connection of its gateway:
 
 | Method | Reaches | Returns |
 |---|---|---|
 | `client.emit(event, &data)` | This connection only. | `Result<bool, _>`, `Ok(true)` when its outbox took the frame |
-| `client.to(room, event, &data)` | Every connection in `room`. | `Result<usize, _>`, how many outboxes took it |
-| `client.broadcast(event, &data)` | Every live connection of the gateway's registry, this one included. | `Result<usize, _>`, how many outboxes took it |
+| `client.to(room, event, &data)` | Every connection of this gateway in `room`. | `Result<usize, _>`, how many outboxes took it |
+| `client.broadcast(event, &data)` | Every live connection of this gateway, this one included. | `Result<usize, _>`, how many outboxes took it |
 
 ```rust title="crates/features/src/chat/ws/gateway.rs"
 #[subscribe_message("say")]
-async fn say(&self, msg: SendMessageDto, client: &WsClient) -> Result<(), WsError> {
+async fn say(&self, msg: SendMessageDto, client: &WsClient<Self>) -> Result<(), WsError> {
     client.broadcast("said", &msg).opaque()?;
     client.to("lobby", "said", &msg).opaque()?;
     Ok(())
@@ -815,74 +825,83 @@ frame, and one `error` line on `nest_rs::authz` names the event. `emit` writes
 to the caller's own socket, so it sends that row as a reply does, a column the
 caller's grant withholds reading `null`
 ([Reading rows under the caller's ability](#reading-rows-under-the-callers-ability)).
+A row that refuses as it is written is `emit`'s `Err` too, its one line naming
+the event.
 
-`client.registry()` is the gateway's registry, type-erased as
-[`Registry`](https://docs.rs/nest-rs-ws/latest/nest_rs_ws/trait.Registry.html):
-its `broadcast_value`, `emit_to_value` and `emit_value` push a
-`serde_json::Value` already built, and `join` and `leave` take a connection id.
+The handle is lent for the message or the hook: it is not `Clone`, and nothing
+outside the crate builds one. What outlives the message is `client.id()`, which
+a provider pushes to through the gateway's registry
+([Pushing from a service](#pushing-from-a-service)).
 
 <Aside type="caution">
 That refusal reads a wire row as it serializes, and nothing else. A row passed
 through `serde_json::to_value` inside the message, or a column copied into a
-DTO, is a value like any other. Every push on this page, typed or `_value`,
-sends it to each recipient as built, the caller's columns included
+DTO, is a value like any other. Every push on this page sends it to each
+recipient as built, the caller's columns included
 ([What stays the body's own line](/authz/#what-stays-the-bodys-own-line)).
 </Aside>
 
 ### Pushing from a service
 
-A service injects the registry,
-[`WsServer`](https://docs.rs/nest-rs-ws/latest/nest_rs_ws/struct.WsServer.html),
-and pushes with no client in hand:
+A provider pushes with no client in hand by injecting the registry of the
+gateway whose sockets it reaches,
+[`WsServer`](https://docs.rs/nest-rs-ws/latest/nest_rs_ws/struct.WsServer.html)`<TheGateway>`:
 
-```rust title="crates/features/src/chat/service.rs (from the demo, abridged)"
+```rust title="crates/features/src/chat/ws/announcer.rs"
+use std::sync::Arc;
+
+use nest_rs::core::injectable;
+use nest_rs::ws::{WsServer, serde_json};
+
+use super::gateway::ChatGateway;
+
 #[injectable]
-pub struct ChatService {
+pub struct Announcer {
     #[inject]
-    server: Arc<WsServer>,
-    history: Mutex<VecDeque<ChatMessageDto>>,
-    // …
+    server: Arc<WsServer<ChatGateway>>,
 }
 
-impl ChatService {
-    // …
-    pub fn record(
-        &self,
-        author: Subject,
-        message: SendMessageDto,
-    ) -> Result<ChatMessageDto, serde_json::Error> {
-        let stored = ChatMessageDto {
-            author,
-            text: message.text,
-        };
-        // …
-        let reached = self.server.broadcast("message", &stored)?;
-        // …
-        Ok(stored)
+impl Announcer {
+    pub fn announce(&self, text: &str) -> Result<usize, serde_json::Error> {
+        self.server.emit_to("lobby", "announcement", &text)
     }
-    // …
 }
 ```
 
-```rust title="crates/features/src/chat/module.rs (from the demo)"
+The type argument is the one road to a gateway's sockets: this push reaches
+`ChatGateway`'s and no other's, and the line naming it is the one a review reads.
+The provider sits in the adapter beside the gateway, whose type is the adapter's
+own:
+
+```rust title="crates/features/src/chat/ws/module.rs"
 use nest_rs::core::module;
 use nest_rs::ws::WsModule;
 
-use super::service::ChatService;
+use super::announcer::Announcer;
+use super::gateway::ChatGateway;
+use super::request_seq::RequestSeq;
+use super::seq_source::SeqSource;
+use crate::authn::AuthnModule;
+use crate::authz::AuthzModule;
+use crate::chat::ChatModule;
 
-#[module(imports = [WsModule], providers = [ChatService])]
-pub struct ChatModule;
+#[module(
+    imports = [ChatModule, AuthnModule, AuthzModule, WsModule],
+    providers = [ChatGateway, SeqSource, RequestSeq, Announcer],
+)]
+pub struct ChatWsModule;
 ```
 
 | `WsServer` method | Reaches | Returns | `WsClient` analog |
 |---|---|---|---|
-| `broadcast(event, &data)` | Every live connection of the registry. | `Result<usize, _>` | `client.broadcast(...)` |
-| `emit_to(room, event, &data)` | Connections joined to `room`. | `Result<usize, _>` | `client.to(room, ...)` |
-| `emit(conn_id, event, &data)` | One specific connection by id. | `Result<bool, _>`, `Ok(false)` when it is gone or its outbox refused the frame | `client.emit(...)` (this connection) |
-| `connection_count()` | Live connection total. | `usize` | — |
+| `broadcast(event, &data)` | Every live connection of the gateway. | `Result<usize, _>` | `client.broadcast(...)` |
+| `emit_to(room, event, &data)` | The gateway's connections joined to `room`. | `Result<usize, _>` | `client.to(room, ...)` |
+| `emit(id, event, &data)` | The one connection `id` names, an id a handler kept from `client.id()`. | `Result<bool, _>`, `Ok(false)` when it is gone, its outbox refused the frame, or another gateway issued the id | `client.emit(...)` (this connection) |
+| `join(id, room)`, `leave(id, room)` | That connection's rooms; nothing for an id it no longer holds or never issued. | `()` | `client.join(room)`, `client.leave(room)` |
+| `connection_count()` | The gateway's live connections. | `usize` | — |
 
-`WsModule` provides the registry and attaches no transport. The registry holds
-the sockets of this process: a scheduled task, a queue processor or a route
+`WsModule` provides each gateway's registry and attaches no transport. A registry
+holds the sockets of this process: a scheduled task, a queue processor or a route
 injects it the same way, and reaches the sockets of the process it runs in.
 
 `broadcast`, `emit_to` and `emit` refuse a caller's wire row as `client.to`
@@ -906,73 +925,36 @@ listener of its event, push a row only where every recipient may read every
 exposed column. Anywhere else push a notice or an id, which each client fetches
 through a gated message its own ability judges.
 
-### Isolating a gateway's connections
+### Isolating each gateway's sockets
 
-Every gateway with no namespace shares one registry, `WsServer<Global>`: in the
-demo, `ChatService`'s broadcast reaches every `/users` socket too. A namespace
-marker gives a gateway a registry of its own:
+Each gateway holds its sockets, its rooms and its connection numbers in a
+registry of its own, keyed by its type, with nothing to declare. A gateway open
+to visitors beside one behind a guard writes nothing more:
 
-```rust title="crates/features/src/notifications/ws/gateway.rs (from the demo, abridged)"
-pub struct NotificationsNs;
+```rust title="crates/features/src/posts/ws/gateway.rs"
+#[gateway(path = "/feed")]
+pub struct FeedGateway;
 
-#[gateway(path = "/notify", namespace = NotificationsNs)]
-#[use_guards(AuthnGuard)]
-pub struct NotificationsGateway;
-```
-
-A provider pushing to that audience injects the typed registry. It sits beside
-the gateway, in the adapter `live` imports, since the registry holds the sockets
-of the process serving `/notify`:
-
-```rust title="crates/features/src/notifications/ws/alerts.rs"
-use std::sync::Arc;
-
-use nest_rs::core::injectable;
-use nest_rs::ws::{WsServer, serde_json};
-
-use super::gateway::NotificationsNs;
-
-#[injectable]
-pub struct Alerts {
-    #[inject]
-    server: Arc<WsServer<NotificationsNs>>,
-}
-
-impl Alerts {
-    pub fn send(&self, text: &str) -> Result<usize, serde_json::Error> {
-        self.server.broadcast("alert", &text)
+#[messages]
+impl FeedGateway {
+    #[subscribe_message("shout")]
+    #[public]
+    async fn shout(&self, client: &WsClient<Self>) -> Result<usize, WsError> {
+        client.broadcast("shouted", &"anyone").opaque()
     }
 }
 ```
 
-```rust title="crates/features/src/notifications/ws/module.rs"
-use nest_rs::core::module;
-use nest_rs::ws::WsModule;
+`shout` reaches every `/feed` socket and none of `/ws`'s, and `ChatGateway`'s
+broadcast reaches no visitor, whatever guards either runs and whatever rooms
+both join. Reaching two gateways' sockets is two pushes, one through each
+registry a provider injects.
 
-use super::alerts::Alerts;
-use super::gateway::NotificationsGateway;
-use crate::authn::AuthnModule;
-
-#[module(
-    imports = [AuthnModule, WsModule],
-    providers = [NotificationsGateway, Alerts],
-)]
-pub struct NotificationsWsModule;
-```
-
-Only a binary serving `/notify` reaches its sockets. A worker injecting
-`WsServer<NotificationsNs>` boots, but its registry is empty, so `broadcast`
-returns `Ok(0)` ([Limits](#limits)).
-
-`WsServer<Global>`, the default, and `WsServer<NotificationsNs>` are two
-singletons: a broadcast on one never reaches the other's sockets, and `ChatGateway`
-beside it stays untouched. One `WsModule` import covers both registries. Reach
-for a room, not a namespace, when two paths broadcast to the same audience.
-
-A connection's id is `client.id()`, which `WsServer::emit`, `join` and `leave`
-take. Each registry numbers its connections from its own counter, so one id
-names two connections in two registries: push to an id through the registry of
-the gateway that issued it.
+A connection's number counts from `0` in each gateway and is never handed out
+twice: it is the `conn_id` its lines carry, read with `client.id().number()`. The
+id itself, a [`ConnId`](https://docs.rs/nest-rs-ws/latest/nest_rs_ws/struct.ConnId.html),
+answers only in the registry that issued it, and no number, text or payload
+builds one.
 
 ## The socket's bounds
 
@@ -1205,11 +1187,11 @@ connection the `101` switches, so `build_ws` binds a free local port and
 
 ### Asserting a broadcast and a silence
 
-`expect_silence` proves a frame did not reach a socket:
+`expect_silence` proves a frame did not reach a socket, here another gateway's:
 
 ```rust title="apps/live/tests/e2e/chat.rs (from the demo, abridged)"
 #[tokio::test]
-async fn namespaced_gateways_isolate_their_broadcasts() {
+async fn gateways_isolate_their_broadcasts() {
     let app = serve().await;
     let mut chat = open(&app, "/ws").await;
     let mut notify = open(&app, "/notify").await;
@@ -1293,9 +1275,10 @@ namespace's home on the [environment reference](/configuration/env-reference/):
 
 ## Limits
 
-- **A push reaches the sockets of the process that pushes.** `WsServer` is the
-  registry of the process holding it: a binary importing `WsModule` with no
-  gateway pushes to no one, and a replica's broadcast stops at its own sockets.
+- **A push reaches the sockets of the process that pushes.** A `WsServer<G>` is
+  the registry of the process holding it: a binary linking `G` without serving
+  it, a worker, boots and pushes to no one, and a replica's broadcast stops at
+  its own sockets. A push across processes is not built.
 - **A socket answers one message at a time.** A slow handler holds its socket
   until the message timeout.
 - **The outbox holds 256 frames.** A push past it is shed with a `warn`, and a
@@ -1305,11 +1288,6 @@ namespace's home on the [environment reference](/configuration/env-reference/):
 - **One gateway per path and version.**
 - **A connection hook runs no layer.** It takes no guard, interceptor, filter,
   pipe, `#[meta]` or posture.
-- **A gateway open to visitors shares the default registry.** With no
-  namespace, `FeedGateway`'s sockets sit in `WsServer<Global>` beside
-  `ChatGateway`'s, so each chat broadcast reaches a socket that presented no
-  credential, and the boot says nothing: give such a gateway a
-  [namespace](#isolating-a-gateways-connections).
 - **A push builds no row per recipient.** Every recipient reads the one value
   the push was handed, never narrowed to its own grant: a wire row goes whole or
   is refused ([Pushing from a service](#pushing-from-a-service)).
@@ -1331,8 +1309,12 @@ namespace's home on the [environment reference](/configuration/env-reference/):
 - An `#[authorize]` message whose upgrade attaches no ability fails the boot:
   bind `AuthzGuard` at the upgrade or in `GlobalGuards`, or declare the message
   `#[public(Action, Subject)]`.
-- `WsServer<N>` injected by a module that does not import `WsModule` fails the
-  boot, naming the key and the module that provides it.
+- `WsServer<TheGateway>` injected by a module that does not import `WsModule`
+  fails the boot, naming the key and `WsModule`; a `WsServer<T>` for a `T` that
+  is no `#[gateway]` carrying a `#[messages]` block fails it saying so.
+- `#[gateway(namespace = …)]` does not compile: `` #[gateway] `namespace` is gone: a gateway's sockets sit in a registry of its own, which no other gateway's push reaches — drop the key, and inject `Arc<WsServer<TheGateway>>` where a provider pushes to them ``.
+- A `#[messages]` method taking `&WsClient` with no gateway, or another gateway's
+  `&WsClient<Other>`, does not compile, naming `&WsClient<Self>`.
 - Two gateways on one path and version fail the boot, naming both.
 - A guard, an interceptor, a filter, a pipe, a `#[meta]` or a posture beside
   `#[on_connect]` or `#[on_disconnect]` is a named compile error.

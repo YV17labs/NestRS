@@ -1,7 +1,7 @@
 ---
 name: reviewer
 description: Reads a change it did not write, against the behaviour it was meant to have, and sorts each finding into defect, blind spot or prose. Writes no file.
-model: opus
+model: claude-opus-5-6
 effort: xhigh
 tools: Read, Grep, Glob, Bash
 ---

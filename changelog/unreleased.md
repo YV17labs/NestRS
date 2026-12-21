@@ -1027,6 +1027,23 @@ chain to the store.
 
 ### Security
 
+- **A WebSocket gateway's sockets sit in a registry of its own, which no other
+  gateway's push reaches.** Every gateway without a namespace shared one
+  registry, so a gateway open to visitors sat beside gateways behind a guard,
+  and a broadcast or a room emit crossed the two postures both ways. Each
+  gateway now holds its sockets, rooms and connection numbers in
+  `WsServer<TheGateway>`, and a provider reaches them only by naming the
+  gateway. A connection's id answers only in the registry that issued it, a
+  handle is typed by its gateway and lent for its unit alone, and
+  `WsClient::emit` files a refused row's line naming its event
+  ([Isolating each gateway's sockets](https://nestrs.dev/main/ws/#isolating-each-gateways-sockets)).
+  **Breaking:** `nest_rs::ws::Global`, `WsServer`'s default type parameter,
+  `#[gateway(namespace = …)]`, `Registry` and `WsClient::registry()` are gone,
+  `WsNamespaces` is `WsRegistries`, a handler takes `&WsClient<Self>`, which is
+  no longer `Clone`, `ConnId` is no longer a `u64` and `WsView::client()` is
+  gone; a broadcast that counted on another gateway's sockets reaches its own
+  gateway's alone (upgrading, step 19).
+
 - **A presigned `PUT` signs a `Put`'s user metadata**, each entry beside its
   type, and `PresignedRequest::headers` lists every one for the uploader to
   send verbatim. A store's verifier may fold Unicode whitespace padding a

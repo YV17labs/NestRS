@@ -1,0 +1,20 @@
+error: a `#[messages]` method's reference parameter is its own gateway's connection handle, `&WsClient<Self>`: a bare `WsClient` names no gateway — a connection's handle is lent to the gateway serving it and to no other, so write `&WsClient<Self>`, and reach another gateway's sockets by injecting `Arc<WsServer<ThatGateway>>`
+  --> tests/integration/diagnostics/ws/messages_client_of_no_gateway_under_an_undeclared_lifetime.rs:13:53
+   |
+13 |     async fn joined(&self, client: &'b nest_rs::ws::WsClient) {
+   |                                                     ^^^^^^^^
+
+error[E0261]: use of undeclared lifetime name `'b`
+  --> tests/integration/diagnostics/ws/messages_client_of_no_gateway_under_an_undeclared_lifetime.rs:13:37
+   |
+13 |     async fn joined(&self, client: &'b nest_rs::ws::WsClient) {
+   |                                     ^^ undeclared lifetime
+   |
+help: consider introducing lifetime `'b` here
+   |
+13 |     async fn joined<'b>(&self, client: &'b nest_rs::ws::WsClient) {
+   |                    ++++
+help: consider introducing lifetime `'b` here
+   |
+11 | impl<'b> LobbyGateway {
+   |     ++++

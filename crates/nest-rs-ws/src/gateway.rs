@@ -26,13 +26,13 @@ use crate::WsReply;
 use crate::config::WsConfig;
 use crate::envelope::{HandlerFailed, WsEnvelope};
 use crate::message::{Answered, DeclaredMessage, MessageTable};
-use crate::server::{ConnId, Registry, WsClient, WsServer};
+use crate::server::{ConnId, WsClient, WsServer};
 
 /// Per-connection message dispatcher a gateway implements, emitted by
 /// `#[messages]`. The gateway is a singleton; hooks take `&self` and the
 /// connecting socket's [`WsClient`].
 #[async_trait]
-pub trait Gateway: Send + Sync + 'static {
+pub trait Gateway: Sized + Send + Sync + 'static {
     /// Run the handler `event` names on `data`: its parameters, its payload's
     /// pipes and the call — what a message's unit runs
     /// last, once its guards and its layers let it. An error comes back
@@ -40,7 +40,7 @@ pub trait Gateway: Send + Sync + 'static {
     #[doc(hidden)]
     async fn __nestrs_handle(
         &self,
-        client: &WsClient,
+        client: &WsClient<Self>,
         event: &str,
         data: serde_json::Value,
     ) -> Result<WsReply, HandlerFailed>;
@@ -55,13 +55,21 @@ pub trait Gateway: Send + Sync + 'static {
     /// own: the posture's class gate, its parameters, its payload's pipes and
     /// the call, a refusal or an error answered as its frame and filed at once.
     /// No guard and no layer runs here — a message arriving on a socket runs them
-    /// around the handler, the class gate after its guards.
-    async fn dispatch(&self, client: &WsClient, event: &str, data: serde_json::Value) -> WsReply {
+    /// around the handler, the class gate after its guards. The handle is this
+    /// gateway's own: a test passes `WsClient::for_test()`.
+    async fn dispatch(
+        &self,
+        client: &WsClient<Self>,
+        event: &str,
+        data: serde_json::Value,
+    ) -> WsReply {
         let (data, attached) = match self.__nestrs_gate(event) {
-            Some((handler, gate)) => match crate::guard::gate_alone(client, handler, gate, data) {
-                Ok(passed) => passed,
-                Err(refused) => return WsReply::Error(refused),
-            },
+            Some((handler, gate)) => {
+                match crate::guard::gate_alone(client.id(), handler, gate, data) {
+                    Ok(passed) => passed,
+                    Err(refused) => return WsReply::Error(refused),
+                }
+            }
             None => (data, Pending::default()),
         };
         match install_pending(attached, self.__nestrs_handle(client, event, data)).await {
@@ -76,14 +84,14 @@ pub trait Gateway: Send + Sync + 'static {
     /// §7.4.1's 1011 Internal Error. A hook states no posture naming what it
     /// reads, so the ability the upgrade attached stays off its reads, as off
     /// [`on_disconnect`](Self::on_disconnect)'s.
-    async fn on_connect(&self, client: &WsClient) {
+    async fn on_connect(&self, client: &WsClient<Self>) {
         let _ = client;
     }
 
     /// Runs while the connection is still registered, so a hook can reach the
     /// leaving client's rooms before they are dropped — after a connect hook
     /// that panicked too, so what it set up can still be taken down.
-    async fn on_disconnect(&self, client: &WsClient) {
+    async fn on_disconnect(&self, client: &WsClient<Self>) {
         let _ = client;
     }
 }
@@ -99,9 +107,9 @@ pub const GATEWAY_LABEL: &str = "ws";
 /// the global prefix, name the gateway as its `mounted` lines do, on every line
 /// its sockets file; a unit deadline the shutdown window cannot hold is said
 /// here at `warn`, naming it so. Called by `#[messages]`-generated mount code.
-pub fn gateway_endpoint<G: Gateway, N: 'static>(
+pub fn gateway_endpoint<G: Gateway>(
     gateway: Arc<G>,
-    server: Arc<WsServer<N>>,
+    server: Arc<WsServer<G>>,
     messages: MessageTable,
     container: &Container,
     sockets: DetachedWork,
@@ -167,10 +175,10 @@ pub fn wire_gateway(
 }
 
 /// The endpoint `#[messages]` mounts a gateway's upgrade at, holding the
-/// gateway's own [`WsServer<N>`].
-struct GatewayEndpoint<G, N: 'static> {
+/// gateway's own [`WsServer`].
+struct GatewayEndpoint<G: 'static> {
     gateway: Arc<G>,
-    server: Arc<WsServer<N>>,
+    server: Arc<WsServer<G>>,
     messages: Arc<MessageTable>,
     /// The binding each message and connection hook runs its unit of work
     /// through; `None` runs them bare.
@@ -184,7 +192,7 @@ struct GatewayEndpoint<G, N: 'static> {
     served: Arc<ServedGateway>,
 }
 
-impl<G: Gateway, N: 'static> Endpoint for GatewayEndpoint<G, N> {
+impl<G: Gateway> Endpoint for GatewayEndpoint<G> {
     async fn call(&self, mut req: Request) -> nest_rs_http::Result<Response> {
         // The transport checked the origin and ran the upgrade's guards in front.
         let upgrade = WebSocketUpgrade::from_request(&mut req)?;
@@ -273,14 +281,14 @@ struct SocketLimits {
 
 /// RAII cleanup for a connection's [`WsServer`] registry entry, so it cannot
 /// outlive the connection task when gateway code panics and unwinds.
-struct RegistryGuard<N: 'static> {
-    server: Arc<WsServer<N>>,
-    conn_id: ConnId,
+struct RegistryGuard<G: 'static> {
+    server: Arc<WsServer<G>>,
+    id: ConnId,
 }
 
-impl<N: 'static> Drop for RegistryGuard<N> {
+impl<G: 'static> Drop for RegistryGuard<G> {
     fn drop(&mut self) {
-        self.server.disconnect(self.conn_id);
+        self.server.disconnect(self.id);
     }
 }
 
@@ -289,9 +297,9 @@ impl<N: 'static> Drop for RegistryGuard<N> {
 ///
 /// `going_away` is the transport's shutdown signal: the socket then closes with
 /// 1001, after the message it is answering.
-async fn serve_connection<G, N, S>(
+async fn serve_connection<G, S>(
     gateway: Arc<G>,
-    server: Arc<WsServer<N>>,
+    server: Arc<WsServer<G>>,
     messages: Arc<MessageTable>,
     wiring: DispatchWiring,
     limits: SocketLimits,
@@ -299,7 +307,6 @@ async fn serve_connection<G, N, S>(
     going_away: impl Future<Output = ()>,
 ) where
     G: Gateway,
-    N: 'static,
     S: Stream<Item = Result<Message, websocket::Error>>
         + Sink<Message, Error = websocket::Error>
         + Send
@@ -308,7 +315,8 @@ async fn serve_connection<G, N, S>(
     let (mut sink, mut stream) = socket.split();
     let (outbox, mut rx) =
         tokio::sync::mpsc::channel::<crate::server::Frame>(crate::server::OUTBOX_CAPACITY);
-    let conn_id = server.connect(outbox.clone());
+    let id = server.connect(outbox.clone());
+    let conn_id = id.number();
     let served = &*wiring.served;
 
     // The `Sink` comes back when the outbox closes, so the Close frame is written
@@ -344,10 +352,9 @@ async fn serve_connection<G, N, S>(
 
     let registry_guard = RegistryGuard {
         server: Arc::clone(&server),
-        conn_id,
+        id,
     };
-    let registry: Arc<dyn Registry> = server.clone();
-    let client = WsClient::new(conn_id, registry);
+    let client = WsClient::new(id, Arc::clone(&server));
 
     // Two short spans rather than one wrapping the loop: a parent open for the
     // socket's life would file every message under a span that never closes.
@@ -422,7 +429,7 @@ async fn serve_connection<G, N, S>(
                         refuse_oversize(
                             &messages,
                             &wiring,
-                            &client,
+                            id,
                             text.len(),
                             limits.max_message_bytes,
                         )
@@ -434,7 +441,7 @@ async fn serve_connection<G, N, S>(
                     // RFC 6455 §7.4.1's 1003 is the other conformant answer; framing is
                     // intact, so the refusal goes in band.
                     Ok(Message::Binary(data)) => {
-                        refuse_binary(&messages, &wiring, &client, data.len()).await
+                        refuse_binary(&messages, &wiring, id, data.len()).await
                     }
                     Ok(Message::Close(_)) => break Closure::Echo,
                     // tungstenite queues the Pong before a Ping reaches this loop,
@@ -538,7 +545,7 @@ fn writer_ended<S>(
 type WsSink<S> = futures_util::stream::SplitSink<S, Message>;
 
 /// The writer could not put a frame on the wire, and the socket ends with it.
-fn stopped_writing(served: &ServedGateway, conn_id: ConnId, error: &websocket::Error) {
+fn stopped_writing(served: &ServedGateway, conn_id: u64, error: &websocket::Error) {
     if matches!(error, websocket::Error::Io(io) if io.kind() == std::io::ErrorKind::TimedOut) {
         tracing::warn!(
             target: crate::TARGET,
@@ -580,7 +587,7 @@ fn stalled_outbox(served: &ServedGateway, conn_id: u64) -> Closure {
 /// connection gone.
 fn read_failed(
     served: &ServedGateway,
-    conn_id: ConnId,
+    conn_id: u64,
     error: &websocket::Error,
     max_message_bytes: usize,
 ) -> Closure {
@@ -611,7 +618,7 @@ fn read_failed(
 }
 
 /// Drop a socket whose peer sent nothing back within the Ping's timeout.
-fn peer_silent(served: &ServedGateway, conn_id: ConnId, ping_timeout: Duration) -> Closure {
+fn peer_silent(served: &ServedGateway, conn_id: u64, ping_timeout: Duration) -> Closure {
     tracing::warn!(
         target: crate::TARGET,
         host = served.host,
@@ -665,7 +672,7 @@ async fn close_socket<S>(
     mut sink: WsSink<S>,
     closure: Closure,
     served: &ServedGateway,
-    conn_id: ConnId,
+    conn_id: u64,
 ) where
     S: Sink<Message, Error = websocket::Error>,
 {
@@ -702,19 +709,19 @@ async fn close_socket<S>(
 async fn refuse_oversize(
     messages: &MessageTable,
     wiring: &DispatchWiring,
-    client: &WsClient,
+    conn: ConnId,
     bytes: usize,
     max_message_bytes: usize,
 ) -> Option<String> {
     refuse_unread(
         messages,
         wiring,
-        client,
+        conn,
         || {
             tracing::debug!(
                 target: crate::TARGET,
                 path = &*wiring.served.path,
-                conn_id = client.id(),
+                conn_id = conn.number(),
                 bytes,
                 max_message_bytes,
                 "websocket message refused: over the per-message cap",
@@ -731,18 +738,18 @@ async fn refuse_oversize(
 async fn refuse_binary(
     messages: &MessageTable,
     wiring: &DispatchWiring,
-    client: &WsClient,
+    conn: ConnId,
     bytes: usize,
 ) -> Option<String> {
     refuse_unread(
         messages,
         wiring,
-        client,
+        conn,
         || {
             tracing::debug!(
                 target: crate::TARGET,
                 path = &*wiring.served.path,
-                conn_id = client.id(),
+                conn_id = conn.number(),
                 bytes,
                 "websocket message refused: binary frames carry no envelope",
             );
@@ -763,20 +770,20 @@ async fn refuse_binary(
 async fn refuse_unread(
     messages: &MessageTable,
     wiring: &DispatchWiring,
-    client: &WsClient,
+    conn: ConnId,
     report: impl FnOnce() + Send,
     refusal: &crate::WsError,
 ) -> Option<String> {
     let reply = in_message_unit(
         wiring,
-        client.id(),
+        conn.number(),
         operation_log::OTHER,
         None,
         |deadline| async move {
             report();
             crate::message::unserved(
                 messages,
-                client,
+                conn,
                 serde_json::Value::Null,
                 &wiring.served.path,
                 refusal,
@@ -798,7 +805,7 @@ async fn refuse_unread(
 async fn under_connection<F: Future<Output = ()> + Send>(
     wiring: &DispatchWiring,
     unit: Unit<'_>,
-    conn_id: ConnId,
+    conn_id: u64,
     span: tracing::Span,
     hook: F,
 ) -> bool {
@@ -944,7 +951,7 @@ struct UnitLine<'a> {
     unit: Unit<'a>,
     /// The path its gateway is served at, every unit's coordinate.
     path: &'a str,
-    conn_id: ConnId,
+    conn_id: u64,
     /// Entered to file the line: a `Drop` runs while the unit's future is torn
     /// down, not reliably inside the scope that future installed.
     correlation: Correlation,
@@ -959,7 +966,7 @@ impl<'a> UnitLine<'a> {
     fn open(
         unit: Unit<'a>,
         path: &'a str,
-        conn_id: ConnId,
+        conn_id: u64,
         correlation: Correlation,
         span: tracing::Span,
     ) -> FiledOnce<Self> {
@@ -1070,17 +1077,17 @@ async fn handle_text<G: Gateway>(
     gateway: &G,
     messages: &MessageTable,
     wiring: &DispatchWiring,
-    client: &WsClient,
+    client: &WsClient<G>,
     text: &str,
 ) -> Option<String> {
-    let conn_id = client.id();
+    let conn_id = client.id().number();
     let WsEnvelope { event, data } = match crate::envelope::decode_envelope(text) {
         Ok(envelope) => envelope,
         Err(refused) => {
             return refuse_unread(
                 messages,
                 wiring,
-                client,
+                client.id(),
                 || {
                     tracing::debug!(
                         target: crate::TARGET,
@@ -1124,7 +1131,7 @@ async fn handle_text<G: Gateway>(
                     let refusal = crate::WsError::unknown_event();
                     crate::message::unserved(
                         messages,
-                        client,
+                        client.id(),
                         data,
                         &wiring.served.path,
                         &refusal,
@@ -1145,7 +1152,7 @@ async fn handle_text<G: Gateway>(
 /// body cut at that deadline.
 async fn in_message_unit<B: Future<Output = Answered> + Send>(
     wiring: &DispatchWiring,
-    conn_id: ConnId,
+    conn_id: u64,
     named: &'static str,
     unit_of_work: Option<&Arc<dyn UnitOfWork>>,
     body: impl FnOnce(Option<tokio::time::Instant>) -> B,
@@ -1228,7 +1235,7 @@ fn reply_frame(reply: WsReply, event: &str, named: &str, path: &str) -> Option<S
 /// class HTTP's request timeout answers (`UNAVAILABLE`), with `timeout` as its
 /// reason, said once at `warn` for the operator, naming the message at `path`;
 /// its span says the class alone, never a cause the message kept before.
-fn timed_out(conn_id: ConnId, path: &str, event: &str, timeout: Duration) -> Answered {
+fn timed_out(conn_id: u64, path: &str, event: &str, timeout: Duration) -> Answered {
     nest_rs_core::__private::forget_cause(&tracing::Span::current());
     tracing::warn!(
         target: crate::TARGET,
@@ -1342,9 +1349,9 @@ mod tests {
         let logs = nest_rs_testing::LogCapture::install();
         let wiring = wiring();
         let trace_id = wiring.connection.trace_id().to_string();
-        let client = WsClient::for_test();
+        let conn = WsClient::<Echo>::for_test().id();
 
-        let frame = refuse_oversize(&no_message(), &wiring, &client, 4096, 1024)
+        let frame = refuse_oversize(&no_message(), &wiring, conn, 4096, 1024)
             .await
             .expect("a frame");
 
@@ -1363,7 +1370,7 @@ mod tests {
             Some(trace_id.as_str()),
             "the refusal joins the connection's conversation: {event:#?}",
         );
-        assert_eq!(event.field("conn_id"), Some(client.id().to_string()));
+        assert_eq!(event.field("conn_id"), Some(conn.to_string()));
         assert_eq!(event.field("bytes").as_deref(), Some("4096"));
         assert_eq!(event.field("max_message_bytes").as_deref(), Some("1024"));
     }
@@ -1430,7 +1437,7 @@ mod tests {
     impl Gateway for Echo {
         async fn __nestrs_handle(
             &self,
-            _client: &WsClient,
+            _client: &WsClient<Self>,
             _event: &str,
             data: serde_json::Value,
         ) -> Result<WsReply, HandlerFailed> {
@@ -1660,7 +1667,8 @@ mod tests {
     #[tokio::test]
     async fn a_binary_frame_is_refused_to_the_client_and_files_its_line() {
         let logs = nest_rs_testing::LogCapture::install();
-        let frame = refuse_binary(&no_message(), &wiring(), &WsClient::for_test(), 3)
+        let conn = WsClient::<Echo>::for_test().id();
+        let frame = refuse_binary(&no_message(), &wiring(), conn, 3)
             .await
             .expect("a frame");
 
@@ -1689,7 +1697,7 @@ mod tests {
     impl<const N: usize> Gateway for Holding<N> {
         async fn __nestrs_handle(
             &self,
-            _client: &WsClient,
+            _client: &WsClient<Self>,
             _event: &str,
             _data: serde_json::Value,
         ) -> Result<WsReply, HandlerFailed> {
@@ -1761,7 +1769,7 @@ mod tests {
     async fn a_writer_that_panics_over_a_socket_ends_it_and_the_disconnect_hook_runs() {
         let logs = nest_rs_testing::LogCapture::install();
         let (server_socket, mut client) = socket_pair(64 * 1024).await;
-        let server = Arc::new(WsServer::<crate::server::Global>::default());
+        let server = Arc::new(WsServer::<Echo>::default());
         let serving = tokio::spawn(serve_connection(
             Arc::new(Echo),
             Arc::clone(&server),
@@ -1830,7 +1838,7 @@ mod tests {
 
         let logs = nest_rs_testing::LogCapture::install();
         let (server_socket, mut client) = socket_pair(64 * 1024).await;
-        let server = Arc::new(WsServer::<crate::server::Global>::default());
+        let server = Arc::new(WsServer::<Echo>::default());
         let start = Instant::now();
         let mut serving = tokio::spawn(serve_connection(
             Arc::new(Echo),
@@ -1925,7 +1933,7 @@ mod tests {
 
         let logs = nest_rs_testing::LogCapture::install();
         let (server_socket, mut client) = socket_pair(4 * 1024).await;
-        let server = Arc::new(WsServer::<crate::server::Global>::default());
+        let server = Arc::new(WsServer::<Echo>::default());
         let _serving = tokio::spawn(serve_connection(
             Arc::new(Echo),
             Arc::clone(&server),

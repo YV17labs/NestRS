@@ -1,9 +1,7 @@
 use std::collections::VecDeque;
-use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use nest_rs::core::injectable;
-use nest_rs::ws::{WsServer, serde_json};
 use parking_lot::Mutex;
 
 use crate::Subject;
@@ -12,9 +10,8 @@ use crate::chat::dtos::{ChatMessageDto, SendMessageDto};
 const HISTORY_CAPACITY: usize = 256;
 
 #[injectable]
+#[derive(Default)]
 pub struct ChatService {
-    #[inject]
-    server: Arc<WsServer>,
     history: Mutex<VecDeque<ChatMessageDto>>,
     present: AtomicUsize,
 }
@@ -32,11 +29,7 @@ impl ChatService {
         self.present.load(Ordering::Relaxed)
     }
 
-    pub fn record(
-        &self,
-        author: Subject,
-        message: SendMessageDto,
-    ) -> Result<ChatMessageDto, serde_json::Error> {
+    pub fn record(&self, author: Subject, message: SendMessageDto) -> ChatMessageDto {
         let stored = ChatMessageDto {
             author,
             text: message.text,
@@ -48,15 +41,8 @@ impl ChatService {
         history.push_back(stored.clone());
         let total = history.len();
         drop(history);
-
-        let reached = self.server.broadcast("message", &stored)?;
-        tracing::debug!(
-            target: crate::chat::TARGET,
-            total,
-            reached,
-            "chat message recorded and broadcast",
-        );
-        Ok(stored)
+        tracing::debug!(target: crate::chat::TARGET, total, "chat message recorded");
+        stored
     }
 
     pub fn history(&self) -> Vec<ChatMessageDto> {
@@ -70,20 +56,14 @@ mod tests {
 
     #[test]
     fn records_and_returns_history() {
-        let svc = ChatService {
-            server: Arc::new(WsServer::default()),
-            history: Mutex::new(VecDeque::new()),
-            present: AtomicUsize::new(0),
-        };
+        let svc = ChatService::default();
         let ada = Subject::User(uuid::Uuid::now_v7());
-        let stored = svc
-            .record(
-                ada.clone(),
-                SendMessageDto {
-                    text: "hello".into(),
-                },
-            )
-            .expect("broadcast serializes a two-field DTO");
+        let stored = svc.record(
+            ada.clone(),
+            SendMessageDto {
+                text: "hello".into(),
+            },
+        );
         assert_eq!(stored.author, ada);
         assert_eq!(stored.text, "hello");
         assert_eq!(svc.history().len(), 1);

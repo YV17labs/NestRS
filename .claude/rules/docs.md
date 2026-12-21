@@ -69,8 +69,7 @@ itself, wherever it is made, reaches every documented line (same section). That 
 nestrs.dev at once, but where the line's `nest-rs-cli` ships `nestrs docs` it
 compiles the page in (`decisions/docs-ship-in-the-cli.md`) and prints the old
 text until a patch ships it: a page correction on such a `release/<major>.x`
-is a fix of that line like any other, and the report proposes the patch to the
-owner, who tags it. A page writes a link
+is a fix of that line like any other, shipped by its next patch. A page writes a link
 root-absolute with no line's name in it, and never links another line; the
 banner, the select and the canonical link are the site's (`docs/src/lines.mjs`),
 never a page's.

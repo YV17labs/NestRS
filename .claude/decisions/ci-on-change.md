@@ -435,3 +435,22 @@ the dev container runs as root. `set -euo pipefail` in its script holds it.
 `.audit-line/install-action` sits untracked in the default branch's checkout,
 where `just audit` reads tracked lockfiles and `crates/*` alone: shown by
 reading the recipe, not by a run.
+
+## 2026-12-21 — the audit reads the bench SUT's lockfile
+
+The owner reversed, for the audit alone, the 2026-10-08 refusal of `just audit`
+reading the benchmarks' lockfiles. Read by no check, `bench/sut/nestrs/Cargo.lock`
+had come to hold url 2.5.8, serde_json 1.0.154 and a yanked pin-project-lite,
+which Dependabot counted against the default branch while the framework's and
+the demo's trees passed. `just audit` now reads every `Cargo.lock` git tracks,
+each but the root's allowed `advisory-not-detected`; `Audit` starts on a change
+under `bench/`, and Dependabot watches `/bench/sut/nestrs`.
+
+**Kept:** the benchmarks are still never built, linted or run in CI. The cost
+taken: a change leaving the SUT's lockfile behind its manifests, or holding an
+advisory, turns `Audit`, the weekly run and `publish.yml`'s whole check red.
+
+**Refused:** hardening the recipe against a hostile lockfile path or an
+annotation forged in cargo-deny's output. A path is a committer's, reviewed in
+the pull request that adds it, and the hardening grew a shell parser the
+recipe's reader must then hold.

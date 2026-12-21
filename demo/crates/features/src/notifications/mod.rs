@@ -18,4 +18,4 @@ pub use service::*;
 pub use http::NotificationsHttpModule;
 pub use queue::NotificationsQueueModule;
 pub use schedule::NotificationsScheduleModule;
-pub use ws::{NotificationsNs, NotificationsWsModule};
+pub use ws::NotificationsWsModule;

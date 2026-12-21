@@ -1,11 +1,10 @@
-# The framework's and the demo's Cargo trees against RustSec through
-# cargo-deny, on a pull request touching one: refused only for an advisory it
-# brings, and warned of one its base holds. A pull request is this file's one
-# trigger, never a schedule beside it (`audit-lines.yml`, at its `schedule:`):
-# that workflow checks the default branch and the published line whole every
-# week, and `publish.yml` runs the whole check before a release. Not audited:
-# the benchmarks' trees (.claude/decisions/ci-on-change.md) and the npm trees
-# (.claude/decisions/npm-lockfile-advisories.md).
+# Every Cargo tree the repository owns against RustSec through cargo-deny, on a
+# pull request touching one: refused only for an advisory it brings, and warned
+# of one its base holds. A pull request is this file's one trigger, never a
+# schedule beside it (`audit-lines.yml`, at its `schedule:`): that workflow
+# checks the default branch and the published line whole every week, and
+# `publish.yml` runs the whole check before a release. Not audited: the npm
+# trees (.claude/decisions/npm-lockfile-advisories.md).
 
 name: Audit
 
@@ -14,7 +13,6 @@ on:
     paths:
       - '**/Cargo.lock'
       - '**/Cargo.toml'
-      - '!bench/**'
       - 'deny.toml'
       - 'Justfile'
       - '.github/workflows/audit.yml'

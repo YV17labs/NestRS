@@ -5,7 +5,7 @@ use nest_rs_codegen::__private::pair;
 use proc_macro::TokenStream;
 use proc_macro2::TokenStream as TokenStream2;
 use quote::quote;
-use syn::{LitStr, Path};
+use syn::LitStr;
 
 use nest_rs_codegen::__private::layers::{LayerScope, Layers, take_layers};
 use nest_rs_codegen::__private::versioning;
@@ -13,15 +13,11 @@ use nest_rs_codegen::__private::{
     InjectableBody, MountPath, build_injectable_body, exception_filter_specs,
     from_container_method, guard_capability_bounds, host_meta_fn, injected_keys_with_layers,
     injected_names_with_layers, injected_optional_fns, injected_remedies_fn, interceptor_specs,
-    layer_deps, missing_argument, reject_path, scoped_specs, takes_value, ungrouped_expr,
+    layer_deps, missing_argument, reject_path, scoped_specs, takes_value,
 };
 
 pub(crate) fn gateway(args: TokenStream, input: TokenStream) -> TokenStream {
-    let GatewayArgs {
-        path,
-        version,
-        namespace,
-    } = match parse_gateway_args(args.into()) {
+    let GatewayArgs { path, version } = match parse_gateway_args(args.into()) {
         Ok(parsed) => parsed,
         Err(err) => return err.to_compile_error().into(),
     };
@@ -85,37 +81,9 @@ pub(crate) fn gateway(args: TokenStream, input: TokenStream) -> TokenStream {
         quote!(::nest_rs_guards::GuardFor<::nest_rs_ws::__private::nest_rs_http::HttpView>),
     );
 
-    let ns_ty = match &namespace {
-        Some(path) => quote! { #path },
-        None => quote! { ::nest_rs_ws::Global },
-    };
     // No field injects the registry: declaring it here builds the gateway after it.
-    let registry_key = quote! { ::core::any::TypeId::of::<::nest_rs_ws::WsServer<#ns_ty>>() };
-    let registry_label: &str = &match &namespace {
-        Some(path) => format!(
-            "WsServer<{}>",
-            path.segments.last().map_or_default(|s| s.ident.to_string()),
-        ),
-        None => "WsServer".to_owned(),
-    };
-
-    // Submitted to the registry `WsNamespaces` drains, so `WsModule` owns every
-    // `WsServer<N>` and the access graph can name it.
-    let namespace_submission = match &namespace {
-        Some(_) => quote! {
-            ::nest_rs_core::inventory::submit! {
-                ::nest_rs_ws::__private::WsNamespaceEntry {
-                    key: || ::core::any::TypeId::of::<::nest_rs_ws::WsServer<#ns_ty>>(),
-                    label: #registry_label,
-                    provide: |__builder| ::nest_rs_core::ContainerBuilder::provide(
-                        __builder,
-                        <::nest_rs_ws::WsServer<#ns_ty>>::default(),
-                    ),
-                }
-            }
-        },
-        None => quote! {},
-    };
+    let registry_key = quote! { ::core::any::TypeId::of::<::nest_rs_ws::WsServer<Self>>() };
+    let registry_label = format!("WsServer<{name}>");
 
     let residency = pair::WS.host_residency(&name, &item.generics);
 
@@ -126,10 +94,12 @@ pub(crate) fn gateway(args: TokenStream, input: TokenStream) -> TokenStream {
 
         #residency
 
-        #namespace_submission
-
         impl #impl_generics #name #ty_generics #where_clause {
             pub const PATH: &'static str = #path_lit;
+
+            /// How the gateway's registry reads in a boot error.
+            #[doc(hidden)]
+            pub const __NESTRS_REGISTRY_LABEL: &'static str = #registry_label;
 
             /// The URI version segment from `#[gateway(version = "…")]`, if any.
             pub const VERSION: ::core::option::Option<&'static str> = #version_opt;
@@ -187,7 +157,7 @@ pub(crate) fn gateway(args: TokenStream, input: TokenStream) -> TokenStream {
             #[doc(hidden)]
             pub fn __nestrs_injected_names() -> ::std::vec::Vec<&'static str> {
                 let mut __names = #injected_names;
-                __names.push(#registry_label);
+                __names.push(Self::__NESTRS_REGISTRY_LABEL);
                 __names
             }
 
@@ -198,11 +168,11 @@ pub(crate) fn gateway(args: TokenStream, input: TokenStream) -> TokenStream {
             #[doc(hidden)]
             pub fn __nestrs_registry(
                 __container: &::nest_rs_core::Container,
-            ) -> ::std::sync::Arc<::nest_rs_ws::WsServer<#ns_ty>> {
+            ) -> ::std::sync::Arc<::nest_rs_ws::WsServer<Self>> {
                 // Unreachable once booted: the access graph refuses a missing registry.
-                ::nest_rs_core::Container::get::<::nest_rs_ws::WsServer<#ns_ty>>(__container).expect(
+                ::nest_rs_core::Container::get::<::nest_rs_ws::WsServer<Self>>(__container).expect(
                     "WebSocket gateway requires its connection registry — add `WsModule` to a \
-                     module's `imports`; it owns every registry, namespaced or not",
+                     module's `imports`; it provides each gateway's",
                 )
             }
         }
@@ -213,21 +183,30 @@ pub(crate) fn gateway(args: TokenStream, input: TokenStream) -> TokenStream {
 struct GatewayArgs {
     path: LitStr,
     version: Option<LitStr>,
-    namespace: Option<Path>,
 }
 
 const GATEWAY: nest_rs_codegen::Grammar =
-    nest_rs_codegen::Grammar::new("gateway", &["path", "version", "namespace"]).with_remedies(&[(
-        "version",
-        "a gateway owns one mount, so it carries one version",
-    )]);
+    nest_rs_codegen::Grammar::new("gateway", &["path", "version"])
+        .with_remedies(&[(
+            "version",
+            "a gateway owns one mount, so it carries one version",
+        )])
+        .elsewhere(retired);
 
-/// Parse `#[gateway(path = "/ws", version = "1", namespace = ChatNs)]`; `path`
-/// is required.
+/// A key `#[gateway]` took once is not misspelled: it is told what replaced it.
+fn retired(key: &str) -> Option<String> {
+    (key == "namespace").then(|| {
+        "#[gateway] `namespace` is gone: a gateway's sockets sit in a registry of its own, \
+         which no other gateway's push reaches — drop the key, and inject \
+         `Arc<WsServer<TheGateway>>` where a provider pushes to them"
+            .to_owned()
+    })
+}
+
+/// Parse `#[gateway(path = "/ws", version = "1")]`; `path` is required.
 fn parse_gateway_args(args: TokenStream2) -> syn::Result<GatewayArgs> {
     let mut path = None;
     let mut version = None;
-    let mut namespace = None;
     GATEWAY.parse2(args, |arg| {
         match arg.key() {
             "path" => path = Some(arg.str_lit("/ws")?),
@@ -243,13 +222,13 @@ fn parse_gateway_args(args: TokenStream2) -> syn::Result<GatewayArgs> {
                             Some("version"),
                             "one version: a gateway owns its mount outright, so there is no \
                              second path for a second version to answer at — declare one \
-                             gateway per version",
+                             gateway per version; each holds its own sockets, and a provider \
+                             injecting each `Arc<WsServer<TheGateway>>` pushes across them",
                         ),
                     ));
                 }
                 version = declared.into_iter().next();
             }
-            "namespace" => namespace = Some(expr_path(&arg.expr()?)?),
             // The grammar hands over only its own keys.
             _ => {}
         }
@@ -262,27 +241,7 @@ fn parse_gateway_args(args: TokenStream2) -> syn::Result<GatewayArgs> {
         )
     })?;
     reject_path("gateway", &path, MountPath::Literal)?;
-    Ok(GatewayArgs {
-        path,
-        version,
-        namespace,
-    })
-}
-
-/// `namespace = ChatNs`'s value, read through the invisible group a
-/// `macro_rules!` forwards it in.
-fn expr_path(expr: &syn::Expr) -> syn::Result<Path> {
-    match ungrouped_expr(expr) {
-        syn::Expr::Path(p) => Ok(p.path.clone()),
-        other => Err(syn::Error::new_spanned(
-            other,
-            takes_value(
-                "gateway",
-                Some("namespace"),
-                "a marker type path, e.g. `namespace = ChatNs`",
-            ),
-        )),
-    }
+    Ok(GatewayArgs { path, version })
 }
 
 #[cfg(test)]
@@ -315,12 +274,11 @@ mod tests {
     }
 
     #[test]
-    fn all_three_keys_parse_in_any_order() {
-        let args = parse(quote! { version = "1", namespace = ChatNs, path = "/ws" })
+    fn both_keys_parse_in_any_order() {
+        let args = parse(quote! { version = "1", path = "/ws" })
             .expect("the keys are order-independent, like #[controller]'s");
         assert_eq!(args.path.value(), "/ws");
         assert_eq!(args.version.map(|v| v.value()).as_deref(), Some("1"));
-        assert!(args.namespace.is_some());
     }
 
     #[test]
@@ -335,13 +293,32 @@ mod tests {
     #[test]
     fn an_unknown_key_names_every_accepted_one() {
         let message = refusal(quote! { path = "/ws", prefix = "/v1" });
-        for key in ["path", "version", "namespace"] {
+        for key in ["path", "version"] {
             assert!(
                 message.contains(key),
                 "the diagnostic must name `{key}`, so a developer learns the whole grammar from \
                  one error: {message}",
             );
         }
+    }
+
+    #[test]
+    fn the_retired_namespace_key_says_what_replaces_it() {
+        let message = refusal(quote! { path = "/ws", namespace = ChatNs });
+        assert!(message.contains("`namespace` is gone"), "{message}");
+        assert!(message.contains("WsServer<"), "{message}");
+        assert!(!message.contains("unknown"), "{message}");
+    }
+
+    #[test]
+    fn a_version_list_says_each_version_holds_its_own_sockets() {
+        let message = refusal(quote! { path = "/ws", version = ["1", "2"] });
+        assert!(
+            message.contains("declare one gateway per version"),
+            "{message}"
+        );
+        assert!(message.contains("each holds its own sockets"), "{message}");
+        assert!(message.contains("Arc<WsServer<TheGateway>>"), "{message}");
     }
 
     #[test]

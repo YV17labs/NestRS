@@ -4,8 +4,7 @@
 # no change, names the branch to settle, by a bump or by an ignore in its
 # `deny.toml` with its reason, and is told by an issue. A pull request answers
 # for what it brings in `audit.yml`, a release for its whole tree in
-# `publish.yml`. Not audited: the benchmarks' trees
-# (.claude/decisions/ci-on-change.md) and the npm trees
+# `publish.yml`. Not audited: the npm trees
 # (.claude/decisions/npm-lockfile-advisories.md).
 
 name: Audit lines

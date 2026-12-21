@@ -1,8 +1,8 @@
 ---
 name: architect
 description: Designs a change before any code is written, and designs again what a review found the plan never covered. Reads and decides; writes no file.
-model: fable
-effort: high
+model: claude-opus-5-6
+effort: max
 tools: Read, Grep, Glob, Bash
 ---
 

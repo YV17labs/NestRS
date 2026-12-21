@@ -17,8 +17,8 @@ mod messages;
 /// `#[controller]` does. Two gateways may share a `path` under different
 /// versions; two on the same path *and* version fail boot naming both.
 ///
-/// `namespace = MarkerType` mounts against `WsServer<MarkerType>` — a
-/// self-provided isolated registry. Omitted, uses `Global` from `WsModule`.
+/// Its sockets sit in a registry of its own, `WsServer<TheGateway>`, which
+/// `WsModule` provides.
 ///
 /// `#[use_guards(...)]` on the struct = connection-level guards, run on the
 /// HTTP upgrade request so a rejected handshake never opens the socket.
@@ -42,9 +42,12 @@ pub fn gateway(args: TokenStream, input: TokenStream) -> TokenStream {
 /// serialized back under the same event (`()` => no reply).
 ///
 /// A handler's parameters are read by their shape, since a macro reads tokens:
-/// a reference is the `&WsClient`, a type named `Scoped` a request-scoped
-/// provider (`nest_rs_core::Scoped`, resolved by a function of `nest_rs_ws`
-/// that returns that type, so a namesake does not compile), a type named
+/// a reference is the `&WsClient<Self>` (a pointee spelled `WsClient` with no
+/// generic argument is refused by that spelling, naming `&WsClient<Self>`; any
+/// other is judged by its type, so another gateway's handle does not compile),
+/// a type named `Scoped` a request-scoped provider (`nest_rs_core::Scoped`,
+/// resolved by a function of `nest_rs_ws` that returns that type, so a namesake
+/// does not compile), a type named
 /// `Ambient` what a guard attached (`nest_rs_core::Ambient`, the upgrade's guards'
 /// or the message's, resolved the same way), and the one other parameter the
 /// payload. A miss of either answers the opaque error frame, the type filed at
@@ -71,7 +74,7 @@ pub fn gateway(args: TokenStream, input: TokenStream) -> TokenStream {
 /// `#[use_pipes(...)]` beside it bind for it, deduped against the gateway's and
 /// the app's.
 /// `#[on_connect]` / `#[on_disconnect]` are the lifecycle hooks — `&self` with
-/// an optional `&WsClient`. `#[meta(EXPR)]` (repeatable) on a handler declares a
+/// an optional `&WsClient<Self>`. `#[meta(EXPR)]` (repeatable) on a handler declares a
 /// value for it, read over the gateway's of the same type; beside a hook, which
 /// runs no layer to read it, it is refused.
 ///

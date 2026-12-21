@@ -185,7 +185,7 @@ pub mod __private {
         path_label, payload_arg_type, piped_input, return_type, returns_unit, shared_receiver,
         spelled, tail_param, type_label,
     };
-    pub use crate::ungrouped::ungrouped_expr;
+    pub use crate::ungrouped::{ungrouped_expr, ungrouped_type};
     pub use crate::unit_of_work::unit_of_work_required;
     pub use crate::validate::validate_argument;
     pub use crate::versioning::{VersionAnswer, VersionedEdge};

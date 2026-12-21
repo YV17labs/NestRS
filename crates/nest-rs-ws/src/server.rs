@@ -28,13 +28,13 @@ pub type ConnId = u64;
 pub(crate) const OUTBOX_CAPACITY: usize = 256;
 
 /// Default namespace marker for [`WsServer`]: the registry of every gateway naming no
-/// `namespace`. A push reaches every socket of the registry it goes through, so the
-/// boot refuses one holding both a gateway open to visitors and one whose upgrade runs
-/// a guard identifying a caller. Give the open one a registry of its own:
-/// `#[gateway(path = "/feed", namespace = FeedNs)]`, `FeedNs` a unit struct every
-/// gateway open to the same visitors may name, and `Arc<WsServer<FeedNs>>` where a
-/// provider pushes to its sockets. A number kept from one of them answers in that
-/// marker's registry alone.
+/// `namespace`, or naming this one, which sets no gateway apart. A push reaches every
+/// socket of the registry it goes through, so the boot refuses one holding both a gateway
+/// open to visitors and one whose upgrade runs a guard identifying a caller. Give the
+/// open one a registry of its own: `#[gateway(path = "/feed", namespace = FeedNs)]`,
+/// `FeedNs` a unit struct every gateway open to the same visitors may name, and
+/// `Arc<WsServer<FeedNs>>` where a provider pushes to its sockets. A number kept from one
+/// of them answers in that marker's registry alone.
 pub struct Global;
 
 /// An encoded outbound frame, shared so a broadcast hands the same bytes to
@@ -296,7 +296,7 @@ fn warn_if_shed(event: &str, kind: &'static str, sent: usize, shed: usize) {
 /// Per-connection handle a `#[subscribe_message]` handler receives by
 /// declaring a `&WsClient` parameter. Holds its gateway's registry as a
 /// type-erased [`Registry`], free of the namespace parameter. A clone kept past
-/// its unit still reaches its connection, written for others ([`emit`](Self::emit)).
+/// its unit still reaches its connection; [`emit`](Self::emit) says whom it writes for.
 #[derive(Clone)]
 pub struct WsClient {
     id: ConnId,

@@ -46,8 +46,8 @@ pub struct NotifyModule;
 
 That's the whole wiring. Any handler that calls
 `NotifyService::announce` reaches every connection of the default registry:
-the sockets of every gateway naming no `namespace`,
-[all open to visitors or all behind a guard](/websockets/namespaces/#who-may-share-a-registry).
+the sockets of every gateway naming no marker of its own,
+[all of one posture](/websockets/namespaces/#who-may-share-a-registry).
 The registry does not care who recorded the message. `WsModule` attaches no transport, so a
 binary that imports this port only to push — a worker — opens no listener; the
 sockets are served by the binary importing a WebSocket adapter, whose gateway
@@ -84,9 +84,9 @@ built, which holds every exposed column for no caller. The framework builds no
 row per recipient.
 
 **`WsClient::emit` alone writes for a caller, and only in its connection's own units**:
-its messages, its hooks, and what either carried on, a task or work held for the commit.
-On a handle kept past them it writes as `WsServer::emit` does, a message run through
-`Gateway::dispatch` included
+its messages, its hooks, and what either carried on, a task or work held for the commit,
+whichever of them the handle was kept from. Anywhere else it writes as `WsServer::emit`
+does, a message a route runs through `Gateway::dispatch` included
 ([`WsClient::emit`](https://docs.rs/nest-rs-ws/7/nest_rs_ws/struct.WsClient.html#method.emit)
 holds the whole rule). The same user's second socket is another connection.
 

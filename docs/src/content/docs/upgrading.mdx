@@ -968,7 +968,7 @@ lists what the boot, a log or the wire shows when one is missed.
     | `#[query]` + `#[graphql(entity)]` | `#[entity]`, with `GraphqlConfig::federation` |
     | `GraphqlContextSeed { owner_type_id: \|\| Some(TypeId::of::<R>()), lifetime, seed }` | `GraphqlContextSeed::new(Some(TypeId::of::<R>), lifetime, seed)` |
     | `ErrorReport(error).into_frame(event)` | `Err(error)` returned from the `#[subscribe_message]` handler: its frame is rendered by the error's type |
-    | `#[gateway(path = "/feed")]` open to visitors beside a gateway behind a guard, neither naming a `namespace`, or both naming one | `#[gateway(path = "/feed", namespace = FeedNs)]` on the open gateways, which may share the marker, and `Arc<WsServer<FeedNs>>` wherever a provider pushes to their sockets, by id included: the boot refuses [one registry holding both](/websockets/namespaces/#who-may-share-a-registry) |
+    | `#[gateway(path = "/feed")]` open to visitors beside a gateway whose upgrade runs a guard identifying its caller, neither naming a `namespace`, or both naming one | `#[gateway(path = "/feed", namespace = FeedNs)]` on the open gateways, which may share the marker, and `Arc<WsServer<FeedNs>>` wherever a provider pushes to their sockets, by id included: the boot refuses [one registry holding both](/websockets/namespaces/#who-may-share-a-registry) |
     | `impl Gateway for X { async fn dispatch(..) }` written by hand | `#[subscribe_message]` methods in a `#[messages]` block: `#[messages]` alone writes a `Gateway` |
     | `WsReply::unknown(event)` | `WsReply::unknown()` |
     | `WsReply::payload_error(event, &error)` with any `Display` | the same with any `Into<DecodeError>` — a `serde_json::Error` among them — reported without the value |
@@ -1462,12 +1462,15 @@ lists what the boot, a log or the wire shows when one is missed.
 ## Taking a later 7.x
 
 `cargo update` takes it, and a patch leaves what compiled and booted running but for
-one case: it may refuse an insecure configuration
-([What a release may change](/semver/#what-a-release-may-change)). Each one refused is
-named here with the secure one to write instead.
+what a security fix turns away: an insecure configuration, which the boot refuses
+([What a release may change](/semver/#what-a-release-may-change)), or a call that
+disclosed a row, which answers `Err`. Each is named here with what to write instead.
 
-**A gateway open to visitors on the registry of a guarded one.** Both name no
-`namespace` here, so what a member's handler broadcasts reaches visitors:
+**A gateway open to visitors on the registry of a guarded one.** Guarded means its
+upgrade runs a guard identifying its caller, the app's pool included: under a rate limit
+alone, or a guard of yours declaring no `phase()`, a gateway is
+[open](/websockets/posture/#what-the-boot-refuses). Both name no `namespace` here, so
+what a member's handler broadcasts reaches visitors:
 
 ```rust title="crates/features/src/posts/ws/gateway.rs"
 #[gateway(path = "/feed")]              // its messages say `#[public]`
@@ -1490,9 +1493,31 @@ pub struct FeedGateway;
 ```
 
 Then inject `Arc<WsServer<FeedNs>>` in each provider that pushed to its sockets or kept
-an id of one. An app whose gateways are all open, or all behind a guard, has nothing to
-edit. [Who may share a registry](/websockets/namespaces/#who-may-share-a-registry) says
-where the marker goes when the open gateway is a package's.
+an id of one. An app whose gateways are all open, or all guarded in that sense, has no
+gateway to edit. [Who may share a registry](/websockets/namespaces/#who-may-share-a-registry)
+says where the marker goes when the open gateway is a package's.
+
+**A caller's row pushed through another connection's `WsClient`.** On a handle kept from
+another socket, `emit` sent the row with every column the pusher may read. It now answers
+`Err`, sends nothing and files one `error` line, from a handler, a route, or a message a
+route runs through `Gateway::dispatch`. Nothing says so at the boot, so look for each
+`WsClient` your code keeps:
+
+```rust title="crates/features/src/users/ws/gateway.rs"
+kept.emit("user.changed", &User::from(&row))?;   // refused: judged for the pusher
+kept.emit("user.changed", &row.id)?;             // the client asks for the row by its id
+```
+
+[A push carries no caller's row](/websockets/server-push/#a-push-carries-no-callers-row)
+holds the rule. A test passes `WsClient::for_test()` to `dispatch` or to a hook.
+
+**A retired key read under a namespace written in uppercase.** This concerns a config
+your code reads by hand, `nest_rs::config::read` over
+`ConfigService::for_namespace("HTTP")`: a 6.x `<PREFIX>_HTTP__HSTS` or
+`<PREFIX>_HTTP__CONTENT_SECURITY_POLICY`, or a `<PREFIX>_GRAPHQL__DISABLE_INTROSPECTION`
+under `"GRAPHQL"`, was dropped in silence, and is now refused as it is under `"http"`. Set
+the key the message names: `<PREFIX>_HTTP__SECURITY_HEADERS_HSTS`, or
+`<PREFIX>_GRAPHQL__INTROSPECTION`, which is the old key's opposite.
 
 ## What fails if you get it wrong
 

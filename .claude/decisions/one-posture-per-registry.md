@@ -81,8 +81,8 @@ written for the caller, and it reaches no one.
 
 **Residuals**, accepted:
 
-- Two gateways behind different guards share the default registry, and the boot says nothing;
-  giving each its `namespace` is the app's to do.
+- Two gateways identifying their callers by different guards share the default registry, and
+  the boot says nothing; giving each its `namespace` is the app's to do.
 - A value a body serialized by hand, and `Registry`'s `*_value` pushes, go as built, checked
   for no recipient.
 - A number means something in its own process alone: another replica, or the next boot, gives it

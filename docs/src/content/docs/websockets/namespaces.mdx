@@ -11,8 +11,8 @@ A **namespace marker** names a connection registry, which one gateway or several
 share. Gateways naming none sit in the default registry, and a push through a
 registry reaches every socket it holds, whichever gateway opened it. So share one
 between gateways meant for the same callers, and give a gateway its own marker
-when its callers differ: one open to visitors beside one behind a guard
-[must have one](#who-may-share-a-registry).
+when its callers differ: one open to visitors beside one whose guard identifies its
+caller [must have one](#who-may-share-a-registry).
 
 ## The marker pattern
 
@@ -22,11 +22,11 @@ when its callers differ: one open to visitors beside one behind a guard
 pub struct WsServer<N: 'static = Global> { /* ... */ }
 ```
 
-`Global` is the default. The container keys providers by type, so
-`WsServer<Global>` and `WsServer<MyNs>` are wholly separate singletons:
-distinct connection maps, distinct room sets, distinct push surfaces.
-A marker is just a unit struct — no traits, no methods, no runtime
-data:
+`Global` is the default, so `namespace = Global` names the default registry, as
+naming none does, and sets no gateway apart. The container keys providers by type,
+so `WsServer<Global>` and `WsServer<MyNs>` are wholly separate singletons: distinct
+connection maps, distinct room sets, distinct push surfaces. A marker is just a
+unit struct — no traits, no methods, no runtime data:
 
 ```rust title="crates/features/src/notifications/ws/gateway.rs"
 pub struct NotificationsNs;
@@ -217,12 +217,13 @@ does above.
 
 ## Limits
 
-- **Two gateways behind different guards still share the default registry**, and the boot
-  says nothing: a broadcast from the one reaches the callers of the other. Give each
-  audience its own `namespace`.
+- **Two gateways identifying their callers by different guards still share the default
+  registry**, and the boot says nothing: a broadcast from the one reaches the callers of
+  the other. Give each audience its own `namespace`.
 - **A registry answers only for its own numbers**, those of the running process, as
   [A connection's number](#a-connections-number) says.
-- **A `WsClient` kept past its message** pushes no row judged for a caller: see
+- **A kept `WsClient`** pushes no row judged for a caller outside its connection's own
+  units: see
   [A push carries no caller's row](/websockets/server-push/#a-push-carries-no-callers-row).
 
 ## What fails if you get it wrong

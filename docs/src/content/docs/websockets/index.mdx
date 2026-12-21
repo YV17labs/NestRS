@@ -181,7 +181,7 @@ well, since a browser cannot set headers on a `WebSocket` handshake.
   return contract, and what an error frame says.
 - [Namespaces](/websockets/namespaces/) — several gateways with isolated
   registries via `WsServer<N>` markers, which a gateway open to visitors
-  needs beside a guarded one.
+  needs beside one whose guard identifies its caller.
 - [Server-side push](/websockets/server-push/) — reaching connected clients
   from a service, a scheduled job, or an HTTP route.
 - [Socket lifecycle](/websockets/socket-lifecycle/) — the handshakes refused,

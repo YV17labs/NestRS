@@ -18,8 +18,9 @@ mod messages;
 /// versions; two on the same path *and* version fail boot naming both.
 ///
 /// `namespace = MarkerType` mounts against `WsServer<MarkerType>`, the registry
-/// of every gateway naming that marker. Omitted, uses `Global` from `WsModule`.
-/// The boot refuses either one to a gateway open to visitors beside a guarded one.
+/// of every gateway naming that marker. Omitted, or `namespace = Global`, is the
+/// default registry. The boot refuses either one to a gateway open to visitors beside
+/// one whose upgrade runs a guard identifying its caller.
 ///
 /// `#[use_guards(...)]` on the struct = connection-level guards, run on the
 /// HTTP upgrade request so a rejected handshake never opens the socket.

@@ -139,7 +139,7 @@
 //! [`Global`]). `#[gateway(namespace = MyNs)]` mounts against `WsServer<MyNs>`,
 //! a registry apart that every gateway naming `MyNs` shares, also owned by
 //! [`WsModule`]. The boot refuses one registry held by a gateway open to visitors
-//! and one behind a guard ([`Global`]).
+//! and one whose upgrade runs a guard identifying its caller ([`Global`]).
 //!
 //! # The pipeline, and units of work
 //!

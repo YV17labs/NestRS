@@ -1514,7 +1514,7 @@ const CONNECTION_PAGE: &str = "redis/index.mdx";
 const THROTTLER_PAGE: &str = "redis-throttler/index.mdx";
 
 /// The page prescribing the scheduler's rule.
-const SCHEDULE_PAGE: &str = "schedule/once.mdx";
+const SCHEDULE_PAGE: &str = "redis-schedule/index.mdx";
 
 /// What the suite's topology adds to every role's rule, as the connection's
 /// page prescribes it: nothing on one server or under Sentinel.

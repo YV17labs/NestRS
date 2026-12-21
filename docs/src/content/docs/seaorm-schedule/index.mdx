@@ -1,0 +1,178 @@
+---
+title: Schedule on Postgres
+description: "The schedule's Postgres lock: the claims table and its migration, the privileges its role takes, what the boot proves, and its tests."
+sidebar:
+  order: 1
+---
+
+The `seaorm-schedule` feature claims each occurrence of a job firing once in
+the app's own Postgres, for replicas that share a database and no Valkey. The
+binding goes where Valkey's would:
+
+```rust title="apps/worker/src/module.rs"
+use nest_rs::core::module;
+use nest_rs::seaorm::{SeaOrmDatabaseModule, SeaOrmScheduleModule};
+// …
+
+#[module(
+    imports = [
+        SeaOrmDatabaseModule,
+        SeaOrmScheduleModule,
+        // …
+        NotificationsScheduleModule,
+    ],
+)]
+pub struct WorkerModule;
+```
+
+When a job fires and what a skipped occurrence says are the port's on every
+lock ([firing once](/schedule/#firing-once-across-replicas)); this page is what
+Postgres adds.
+
+## Install
+
+```bash
+cargo add nest-rs --features seaorm-schedule
+```
+
+## Wire it in
+
+The module above is the whole wiring:
+[`SeaOrmScheduleModule`](https://docs.rs/nest-rs-seaorm/latest/nest_rs_seaorm/struct.SeaOrmScheduleModule.html)
+is a bare import at the app's root, beside the schedule adapters, owning no
+configuration. It claims on the pool `SeaOrmModule` opens, the one
+`SeaOrmDatabaseModule` runs on, and imports that module itself.
+
+### Registering the claims table
+
+Its claims live in a table of the framework's, created by a migration that ships
+with it, registered once as [the outbox's](/database/migrations/) is:
+
+```bash
+nestrs g migration nestrs_schedule_claims
+nestrs run db up
+```
+
+`nest_rs::seaorm::ScheduleClaimsMigration` is the migration. A boot that finds
+no table refuses before the scheduler starts, saying those two commands.
+
+## Where a claim lives
+
+A claim is one row per occurrence:
+
+```sql title="nest_rs::seaorm::ScheduleClaimsMigration"
+CREATE TABLE nestrs_schedule_claims (
+    token text PRIMARY KEY,
+    claimed_by text NOT NULL,
+    run text NOT NULL,
+    claimed_at timestamptz NOT NULL DEFAULT now(),
+    expires_at timestamptz NOT NULL
+);
+CREATE INDEX nestrs_schedule_claims_expiry ON nestrs_schedule_claims (expires_at);
+```
+
+The `token` is the port's (`features:NotificationsTasks:purge_expired:1789002000000`),
+beside the replica that wrote it, its `HOSTNAME` and process id, and the run's
+`trace_id`. The hold ends at `expires_at` on the database's clock, and
+`WHERE starts_with(token, 'features:')` lists one crate's claims.
+
+A claim is one statement, an `INSERT … ON CONFLICT (token) DO UPDATE … WHERE`
+the held row's hold ended, returning a row to the one replica that wrote it. The
+same statement deletes up to a hundred claims whose hold ended, skipping any
+another replica is deleting, so the table never fills; an overrun question is
+one `SELECT EXISTS`.
+
+Both run on the pool, outside every unit's transaction, so a claim commits at
+once. Two deployments sharing a server are separated by their database.
+
+### Granting the role its privileges
+
+The role the app connects as needs four privileges on the table, and nothing
+more for the lock:
+
+```sql title="Postgres grants — schedule"
+GRANT SELECT, INSERT, UPDATE, DELETE ON nestrs_schedule_claims TO <role>;
+```
+
+Where the table's schema is closed to that role (a `public` revoked from
+`PUBLIC`, a schema of the app's own), the role needs `USAGE` on it as well:
+
+```sql title="Postgres schema grant — schedule"
+GRANT USAGE ON SCHEMA <schema> TO <role>;
+```
+
+The boot proves all of it in one statement before the scheduler starts, a
+read-only session included, and refuses naming the remedy
+([what it names](#what-fails-if-you-get-it-wrong)). The suite creates a role
+from these lines and claims through it.
+
+## Testing
+
+### Booting the lock in a test
+
+A suite boots the documented wiring on a database of its own, whose migrator
+holds `ScheduleClaimsMigration`, and spawns the scheduler:
+
+```rust title="apps/worker/tests/e2e/module.rs"
+#[tokio::test]
+async fn the_worker_claims_its_purge_in_postgres() {
+    let worker = HeadlessApp::builder()
+        .module::<WorkerModule>()
+        .ephemeral_database::<migrations::Migrator>()
+        .build_headless()
+        .await
+        .expect("the boot proves the claims table");
+    let scheduler = worker
+        .spawn_transport(Scheduler::new())
+        .await
+        .expect("the purge declared replicas = \"one\" has a lock");
+    scheduler.shutdown().await.expect("the scheduler stops cleanly");
+}
+```
+
+The boot's proof runs inside `build_headless`, so a migrator missing the table
+fails there. The harness is on
+[Testing](/testing/#booting-on-a-throwaway-database).
+
+## Limits
+
+- **Its budget is the sum of the pool's two.** A claim waits for a connection,
+  `<PREFIX>_SEAORM__CONNECT_TIMEOUT_SECS`, then for the statement,
+  `<PREFIX>_SEAORM__STATEMENT_TIMEOUT_SECS`, declared on the lock rather than
+  the pool, which a guard's net reaches too and their defaults' sum, 25 seconds,
+  would pass. A pool with no statement bound the lock can read is counted at the
+  default, fifteen seconds ([their bounds](/configuration/env-reference/)).
+- **A claim given up says which.** One never sent ran nothing, and names what it
+  waited for: a slot, a connection, or a slot that came late. An answer given up
+  past the sum may have run, and costs that occurrence alone; a refusal's
+  `error` names its SQLSTATE.
+- **At most four overrun questions are in flight per lock**, a slot's wait
+  counted in the connection's; a claim and the proof take no slot.
+- **It claims on a connection of its own, closed once an answer is given up**:
+  sqlx asks a connection dropped mid-statement whether it still answers, with no
+  bound, and a silent peer would hold the pool's permit for good.
+- **`40001` and `40P01` are asked again.** A serialization failure, which
+  `REPEATABLE READ` or `SERIALIZABLE` raises for a claim losing a race, or a
+  deadlock Postgres broke, is sent again on the same connection while the
+  budget lasts.
+
+## What fails if you get it wrong
+
+| What the boot reads | What it names |
+|---|---|
+| a read-only session: a hot standby, a reader endpoint, `default_transaction_read_only` | the URL's variable, to point at a primary |
+| no table | the migration, and `nestrs run db up` |
+| a schema closed to the role, the first on its `search_path` holding the table | the schema and its grant, or the `search_path` to change when another such table lies further along |
+| a privilege withheld | each one, and the grant |
+| no connection from the pool within its connection budget | that budget: the statement was never sent |
+| no answer within the lock's budget | the two budgets |
+| the two budgets reaching the scheduler's fifty-second net | both variables, before the proof runs |
+| `RedisScheduleModule` imported beside it | both bindings |
+
+## Going further
+
+- [Schedule](/schedule/#firing-once-across-replicas) — declaring a job firing
+  once, and the at-most-once rule.
+- [Migrations](/database/migrations/) — registering the framework's tables.
+- [Writing an occurrence lock](/schedule/writing-a-lock/) — the contract this
+  binding implements.

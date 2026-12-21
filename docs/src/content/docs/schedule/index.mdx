@@ -1,26 +1,40 @@
 ---
 title: Schedule
-description: In-process cron and interval jobs — declared as methods on any provider, activated by the schedule adapter that lists it.
+description: "Cron and interval jobs declared as methods on any provider: triggers, firing once across replicas, timeouts, layers and tests."
 sidebar:
-  label: Scheduling
   order: 1
 ---
 
 import { Aside } from '@astrojs/starlight/components';
 
-A scheduled job is **a method** on any `#[injectable]` provider, tagged with
-`#[every]`, `#[cron]`, or `#[after]` inside a `#[scheduled]` impl block.
-The decorator brings `ScheduleModule` to the schedule adapter listing the
-provider, which attaches the scheduler at boot, so an app importing the adapter
-runs its ticks.
+A scheduled job is a method on any `#[injectable]` provider, tagged `#[every]`,
+`#[cron]` or `#[after]` inside a `#[scheduled]` block. An app importing the
+schedule adapter that lists the provider runs its ticks:
 
-Triggers are validated **at compile time** (string literals, the IANA
-timezone included) or **at boot** (`CronExpression` presets); a bad preset
-fails the boot naming the offending job.
+```rust title="crates/features/src/notifications/schedule/tasks.rs (from the demo, abridged)"
+use nest_rs::core::injectable;
+use nest_rs::schedule::scheduled;
+// …
 
-`nest-rs-schedule` builds on [croner](https://docs.rs/croner) — the framework
-wraps it for cron expression parsing (5/6/7-field), with
-[`jiff`](https://docs.rs/jiff) for the optional IANA timezone.
+#[injectable]
+pub struct NotificationsTasks {
+    #[inject]
+    svc: Arc<NotificationsService>,
+}
+
+#[scheduled]
+impl NotificationsTasks {
+    #[every("1h", replicas = "one")]
+    async fn purge_expired(&self) -> Result<()> {
+        self.svc.purge_expired().await?;
+        Ok(())
+    }
+}
+```
+
+Each hourly occurrence fires on the one replica whose claim on it succeeds,
+in one transaction under a trace of its own, cut after ten minutes, and a
+failure is logged while the schedule goes on.
 
 ## Install
 
@@ -28,86 +42,108 @@ wraps it for cron expression parsing (5/6/7-field), with
 cargo add nest-rs --features schedule
 ```
 
-Every replica of an app runs its own scheduler, so four pods fire a job four
-times. A job that must fire **once** across them claims each occurrence in
-Redis or in the app's Postgres — a second feature on the same page, one of:
+Every replica runs its own scheduler, so four pods fire a job four times. A job
+that must fire once across them claims each occurrence in Valkey
+([Schedule on Valkey](/redis-schedule/)) or in the app's Postgres
+([Schedule on Postgres](/seaorm-schedule/)), a second feature:
 
 ```bash
 cargo add nest-rs --features redis-schedule
 cargo add nest-rs --features seaorm-schedule
 ```
 
-## A first scheduled method
+## Wire it in
 
-A regular `#[injectable]` service with one decorated method. The `#[scheduled]`
-attribute marks the impl block; `#[every("5s")]` marks the method as a
-recurring job.
+### The schedule adapter
 
-```rust title="crates/features/src/audio/schedule/tasks.rs (from the demo, abridged)"
-use std::sync::Arc;
+The host goes in its feature's schedule adapter like any other provider:
 
-use anyhow::Result;
-use nest_rs::core::injectable;
-use nest_rs::schedule::{CronExpression, scheduled};
+```rust title="crates/features/src/audio/schedule/module.rs (from the demo)"
+use nest_rs::core::module;
 
-use crate::audio::{AUDIO_QUEUE, AudioConfig, AudioService};
+use super::tasks::AudioTasks;
+use crate::audio::AudioModule;
 
-#[injectable]
-pub struct AudioTasks {
-    #[inject]
-    svc: Arc<AudioService>,
-    #[inject]
-    config: Arc<AudioConfig>,
-}
-
-#[scheduled]
-impl AudioTasks {
-    #[every("5s", replicas = "one")]
-    async fn enqueue_transcode(&self) -> Result<()> {
-        if !self.config.seeds() {
-            return Ok(());
-        }
-        self.svc.seed_and_enqueue().await?;
-        Ok(())
-    }
-    // …
-}
+#[module(imports = [AudioModule], providers = [AudioTasks])]
+pub struct AudioScheduleModule;
 ```
 
-- **`#[injectable]`** makes `AudioTasks` a regular DI provider — same
-  `#[inject]` shape as any other service.
-- **`#[scheduled]`** on the impl block orchestrates the per-method trigger
-  attributes and submits one cron entry per decorated method.
-- **`#[every("5s", replicas = "one")]`** runs the method on a fixed
-  interval, **once per occurrence across the app's replicas**. Every
-  replica of the API runs this scheduler, and the method stores a source
-  object and enqueues a transcode of it — work the deployment wants done
-  once, which three replicas left at the default would do three times. So
-  each occurrence is claimed through the app's occurrence lock and fires on
-  the one replica that wins it; see
-  [Firing once across replicas](/schedule/once/). A failure
-  returns `Err`; it is logged and the schedule continues — one failed run
-  never stops the job.
-- **The `Err` may be an error of your own**: a tick's `Result<(), E>` takes any
-  `E` that converts into `anyhow::Error`, so it can carry
-  [`#[resilient]`](/resilience/). That error borrows nothing of the
-  host, since an `anyhow::Error` owns its error. One borrowing it through
-  `&'a self` is refused at `#[scheduled]` in rustc's words, not the framework's:
-  `E0716` for an `async` method, `E0515` for one that is not.
-  A tick its policy refuses is reported failed and the next occurrence fires;
-  [what the line says](/schedule/ticks/#layers-around-a-tick).
-- **The cron method is thin.** Its only job is to decide *when* and
-  *what payload* (here a synthetic file id). The plumbing — the object
-  store, the `Jobs` handle, the queue — lives inside
-  `AudioService::seed_and_enqueue`, which ends in the same
-  `enqueue_transcode` the HTTP producer calls, so there is exactly one
-  place where the "enqueue an audio job" decision lives.
+It imports `AudioModule` because `AudioTasks` injects `Arc<AudioService>`:
+forget it and the boot fails naming `AudioService`. `#[scheduled]` brings
+[`ScheduleModule`](https://docs.rs/nest-rs-schedule/latest/nest_rs_schedule/struct.ScheduleModule.html),
+which attaches the scheduler once however many hosts bring it.
 
-## Several methods on the same provider
+### The app
 
-This is the pattern the framework is built for. A single `#[injectable]`
-owns the deps once, and as many decorated methods as you need share them.
-Mix triggers freely:
+The app imports the adapter and, for a job firing once, the lock it claims
+through:
+
+```rust title="apps/api/src/module.rs (from the demo, abridged)"
+use nest_rs::core::{GlobalInterceptors, module};
+// …
+use nest_rs::redis::{RedisQueueModule, RedisScheduleModule};
+// …
+use features::audio::{AudioHttpModule, AudioScheduleModule};
+// …
+
+#[module(
+    imports = [
+        // …
+        RedisQueueModule,
+        // …
+        RedisScheduleModule,
+        // …
+        AudioHttpModule,
+        AudioScheduleModule,
+    ],
+    // …
+)]
+pub struct ApiModule;
+```
+
+The lock is the app's choice, so it stays at the root: leave it out and the
+boot fails, naming `AudioTasks::enqueue_transcode`. An app ticks only the
+methods its own modules reach.
+
+## Run it
+
+```console
+$ nestrs run dev api
+…
+ INFO nest_rs::app: transport attached transport="schedule"
+ INFO nest_rs::schedule: mounted host="AudioTasks" method="enqueue_transcode" trigger="every" interval_ms=5000 replicas="one" key="features::AudioTasks::enqueue_transcode"
+ INFO nest_rs::schedule: mounted host="AudioTasks" method="warmup_on_boot" trigger="after" delay_ms=3000 replicas="each"
+ INFO nest_rs::schedule: mounted host="AudioTasks" method="heartbeat" trigger="cron" timezone="UTC" replicas="each"
+ INFO features::audio: audio pipeline ready to enqueue phase="warmup" trace_id=01a015a91d527cb1b9d15a8ba7fe8846 span_id=bd824ae7eb1f9e7a
+ INFO nest_rs::operation: schedule.tick host="AudioTasks" method="warmup_on_boot" replicas="each" outcome="ok" duration_ms=0.302 trace_id=01a015a91d527cb1b9d15a8ba7fe8846 span_id=bd824ae7eb1f9e7a
+DEBUG features::audio: enqueued transcode job queue="audio" trace_id=01a015a9252076e399f736a97ae90784 span_id=052e261668035200
+ INFO nest_rs::operation: schedule.tick host="AudioTasks" method="enqueue_transcode" replicas="one" occurrence=1787069800000 outcome="ok" duration_ms=101.901 trace_id=01a015a9252076e399f736a97ae90784 span_id=052e261668035200
+```
+
+One `mounted` line per job, then one `schedule.tick` per tick, with the
+`occurrence` a job firing once claimed: the operation line every edge files,
+which `nest_rs::operation=off` silences.
+
+## Declaring jobs
+
+`#[injectable]` makes the host a regular provider, with the `#[inject]` fields
+of any service. `#[scheduled]` on its impl block reads each method's trigger,
+and submits one entry per decorated method:
+
+| Trigger | What it runs |
+|---|---|
+| `#[every("30s")]` | on a fixed interval, in `ms`, `s`, `m` or `h` |
+| `#[after("10s")]` | once, that long after boot |
+| `#[cron("0 */5 * * * *")]` | at the instants a cron expression names |
+| `#[cron(CronExpression::EVERY_5_SECONDS)]` | at a named preset's instants, checked at boot |
+| `#[cron("0 9 * * MON", tz = "Europe/Paris")]` | in a named time zone, UTC by default |
+| `#[every("5m", replicas = "one")]` | once per occurrence across replicas ([firing once](#firing-once-across-replicas)) |
+| `#[every("1h", timeout = "30m")]` | with its run cut past 30 minutes ([a timeout](#setting-a-timeout)) |
+
+### Sharing one provider between jobs
+
+One provider declares its dependencies once, and each method takes its own
+trigger:
 
 ```rust title="crates/features/src/audio/schedule/tasks.rs (from the demo, abridged)"
 #[scheduled]
@@ -139,18 +175,10 @@ impl AudioTasks {
 }
 ```
 
-Three cron entries land in the scheduler — `AudioTasks::enqueue_transcode`,
-`AudioTasks::warmup_on_boot`, `AudioTasks::heartbeat` — all pointing at the
-same `AudioTasks` instance. Same `Arc<AudioService>`, three triggers, no
-ceremony. Each method calls into the service or logs; none of them
-build a queue payload or reach for a connection.
-
-**Each one declares how many replicas fire it, by what it does.** The seed
-is work the deployment does once, so `replicas = "one"`. The heartbeat says
-*this* process is alive, which is only true if every process says it, so
-`replicas = "each"` — the default, written out so the decision is read
-rather than inferred. And `#[after]` fires once per process by construction:
-it is a process's own warm-up, and takes no `replicas` at all.
+The seed is the deployment's work, so `"one"`; the heartbeat says this process
+is alive, so `"each"`, the default, written out; `#[after]` is a process's own
+warm-up. Each method decides when, and the service holds the work: the seed ends
+in the `enqueue_transcode` the HTTP producer calls.
 
 <Aside type="note">
 Keep every scheduled method of a service in one `#[scheduled]` block, the same
@@ -158,122 +186,271 @@ convention as `#[routes]`: layers a block binds cover the methods in that block
 alone, so one block is one place to read them.
 </Aside>
 
-## Triggers
+### Writing a cron expression
 
-| Form                                          | Meaning                                  |
-|-----------------------------------------------|------------------------------------------|
-| `#[every("30s")]`                             | Fixed interval (`ms`, `s`, `m`, `h`)     |
-| `#[after("10s")]`                             | One-shot — runs N after boot, then never |
-| `#[cron("0 */5 * * * *")]`                    | 6-field cron expression                  |
-| `#[cron(CronExpression::EVERY_5_SECONDS)]`    | Named preset (validated at boot)         |
-| `#[cron("0 9 * * MON", tz = "Europe/Paris")]` | Cron + named timezone (default UTC)      |
-| `#[every("5m", replicas = "one")]`            | Once per occurrence across replicas — see [Firing once across replicas](/schedule/once/) |
-| `#[every("1h", timeout = "30m")]`             | A run lasting past 30 minutes is cut — see [How long a run lasts](/schedule/ticks/#how-long-a-run-lasts) |
+A cron literal takes five, six or seven fields, read by
+[croner](https://docs.rs/croner), and a `tz` an IANA name:
 
-A cron string literal and a `tz` name are validated at **compile time**; a
-`CronExpression` constant when the scheduler configures at boot, which fails
-naming the job and the offending value. An invalid trigger is never
-silently skipped.
-
-A `tz` name is read from one database, the IANA time zone database bundled
-with jiff (`jiff-tzdb`): the compiler checks the name against it and the
-scheduler reads the zone's rules from it, never from the host's
-`/usr/share/zoneinfo`, so an image built `FROM scratch` needs nothing installed.
-That copy is your lockfile's — `cargo update -p jiff-tzdb` brings the latest
-IANA release — and the job's boot line names the release it read
-(`tzdb="2026f"`).
-
-
-## Wire it in
-
-The provider goes in its feature module like any other `#[injectable]`:
-
-```rust title="crates/features/src/audio/schedule/module.rs (from the demo)"
-use nest_rs::core::module;
-
-use super::tasks::AudioTasks;
-use crate::audio::AudioModule;
-
-#[module(imports = [AudioModule], providers = [AudioTasks])]
-pub struct AudioScheduleModule;
+```rust title="crates/features/src/notifications/schedule/tasks.rs"
+#[scheduled]
+impl NotificationsTasks {
+    #[cron("0 9 * * MON", tz = "Europe/Paris", replicas = "one")]
+    async fn weekly_digest(&self) -> Result<()> {
+        self.svc.send_digest().await
+    }
+}
 ```
 
-The module imports `AudioModule` because `AudioTasks` injects
-`Arc<AudioService>`; the `AudioConfig` it injects too loads itself. Forget
-the import and the access graph fails the
-boot with a clear message naming `AudioService` as the missing
-dependency — the same Rust-visibility rule every other adapter follows.
-`#[scheduled]` brings `ScheduleModule`, which runs its ticks: the scheduler
-attaches once however many hosts bring it.
+The literal and the zone are checked at compile time, a `CronExpression`
+preset at boot. The zone is read from the IANA database [jiff](https://docs.rs/jiff)
+bundles, never the host's, so a `FROM scratch` image needs nothing:
+`cargo update -p jiff-tzdb` brings the latest release, which the boot line
+names (`tzdb="2026f"`).
 
-The app imports the adapter and, since the seed fires once across replicas,
-the occurrence lock it claims through: `RedisScheduleModule`, which imports
-the `RedisModule` opening its connection — or, in an app with no Redis,
-`SeaOrmScheduleModule`, claiming in its Postgres
-([Postgres](/schedule/once/#postgres)). The lock is a backend the app chooses, so it
-stays at the root; leave it out and the boot fails, naming
-`AudioTasks::enqueue_transcode` and the binding to import.
+## Firing once across replicas
 
-```rust title="apps/api/src/module.rs (from the demo, abridged)"
-use nest_rs::core::{GlobalInterceptors, module};
-// …
-use nest_rs::redis::{RedisQueueModule, RedisScheduleModule};
-// …
-use features::audio::{AudioHttpModule, AudioScheduleModule};
-// …
+A job fires on every replica by default, `replicas = "each"`, right for
+per-process work. The deployment's work (a purge, a digest) declares
+`replicas = "one"` on `#[every]` or `#[cron]`, and the replicas agree through a
+store they share:
 
-#[module(
-    imports = [
-        // …
-        RedisQueueModule,
-        // …
-        RedisScheduleModule,
-        // …
-        AudioHttpModule,
-        AudioScheduleModule,
-    ],
+| Driver | Feature | Where a claim lives | Page |
+|---|---|---|---|
+| Valkey | `redis-schedule` | a key with an expiry | [Schedule on Valkey](/redis-schedule/) |
+| Postgres | `seaorm-schedule` | a row of `nestrs_schedule_claims` | [Schedule on Postgres](/seaorm-schedule/) |
+| your own store | none | what your lock writes | [Writing an occurrence lock](/schedule/writing-a-lock/) |
+
+Every replica reaches the same instants, an `#[every]` counting its period
+from the Unix epoch rather than its boot. At each one, every replica sends one
+atomic claim, and the one whose claim creates it fires; the others say
+`occurrence claimed by another replica` at `debug`.
+
+A claim is held for twice the job's period (for a cron job, twice the gap to its
+next occurrence), never less than a minute, then forgotten.
+
+The rule is **fail closed**: an occurrence fires only when this replica is
+known to have claimed it. Each failure is said, and the next occurrence is
+claimed as usual:
+
+| What happens | What the scheduler does | Line it files |
+|---|---|---|
+| the lock errs: an outage, a refusal, a spent budget | skips | `occurrence skipped: its lock could not be claimed`, `warn` |
+| the lock panics | skips | `occurrence skipped: its lock panicked while claiming it`, `error` |
+| no answer once the occurrence is stale, ten seconds before its hold ends | abandons the claim | `occurrence skipped: its lock did not answer the claim before the occurrence went stale`, `warn` |
+| shutdown before the answer | abandons it at once | `occurrence skipped: shutdown was asked for before its lock answered the claim`, `warn` |
+| the occurrence, or its answer, reached within those ten seconds | skips: a peer's claim may be gone | `occurrence skipped: reached too near its hold's end, …` or `occurrence skipped: its claim was answered too near its hold's end, …`, `warn` |
+| a claim or a run held the replica past later occurrences | asks which a peer claimed | `occurrences overrun on this replica, each claimed by another`, `debug`, or `occurrences skipped: they fell due while the previous one was claimed or run`, `warn` |
+| the replica stops after claiming | loses that occurrence alone | none |
+
+A lost answer costs its occurrence, which nobody fires. An overrun of one
+occurrence is always answered, a claim outliving the next; work that must not be
+lost is a [queue](/queue/) job the tick pushes.
+
+### Reading the identity of a job
+
+The key an occurrence is claimed under opens with the job's identity: the crate
+that declared it, its host and its method. Its boot line names it:
+
+```text frame="terminal"
+ INFO nest_rs::schedule: mounted host="NotificationsTasks" method="purge_expired" trigger="every" interval_ms=3600000 replicas="one" key="features::NotificationsTasks::purge_expired"
+```
+
+A job in a crate every app links is one job wherever it runs; two apps each
+declaring `MaintenanceTasks::sweep` in their own crates have two. Moving the
+job's module inside its crate keeps it.
+
+### Pinning the identity through a rename
+
+Renaming the type, the method or the crate starts a new job, and through the
+rolling deploy both builds fire every occurrence. Copy the `key` the boot line
+names, and the two claim the same keys:
+
+```rust title="crates/features/src/notifications/schedule/tasks.rs"
+#[every("1h", replicas = "one", key = "features::NotificationsTasks::purge_expired")]
+async fn purge(&self) -> Result<()> {
     // …
-)]
-pub struct ApiModule;
+}
 ```
 
-`main` carries no transport at all — every transport (`HttpModule` and
-`ScheduleModule` here, `QueueModule` in the worker) comes with the host that
-serves on it and attaches itself at boot.
+A `key` is levels joined by `::`, none empty or carrying a `:`, whitespace or a
+control character, so `key = "notifications::purge"` is one too. It is checked
+at compile time, and refused on a job firing on every replica.
 
-**An app ticks the methods its own modules reach, and no others**: an
-HTTP-only app that links the `features` crate imports no schedule adapter, so
-it never runs a worker's schedule.
+## Running a tick
 
-## Run it
+A replica runs one occurrence of a job at a time. Every tick opens its own
+`schedule.tick` span, a fresh `trace_id` and no `actor_id`, since nobody is
+served ([correlation](/fundamentals/correlation/)).
 
-```console
-$ nestrs run dev api
-…
- INFO nest_rs::app: transport attached transport="schedule"
- INFO nest_rs::schedule: mounted host="AudioTasks" method="enqueue_transcode" trigger="every" interval_ms=5000 replicas="one" key="features::AudioTasks::enqueue_transcode"
- INFO nest_rs::schedule: mounted host="AudioTasks" method="warmup_on_boot" trigger="after" delay_ms=3000 replicas="each"
- INFO nest_rs::schedule: mounted host="AudioTasks" method="heartbeat" trigger="cron" timezone="UTC" replicas="each"
- INFO features::audio: audio pipeline ready to enqueue phase="warmup" trace_id=01a015a91d527cb1b9d15a8ba7fe8846 span_id=bd824ae7eb1f9e7a
- INFO nest_rs::operation: schedule.tick host="AudioTasks" method="warmup_on_boot" replicas="each" outcome="ok" duration_ms=0.302 trace_id=01a015a91d527cb1b9d15a8ba7fe8846 span_id=bd824ae7eb1f9e7a
-DEBUG features::audio: enqueued transcode job queue="audio" trace_id=01a015a9252076e399f736a97ae90784 span_id=052e261668035200
- INFO nest_rs::operation: schedule.tick host="AudioTasks" method="enqueue_transcode" replicas="one" occurrence=1787069800000 outcome="ok" duration_ms=101.901 trace_id=01a015a9252076e399f736a97ae90784 span_id=052e261668035200
+No tick starts once the app is asked to stop, and one running gets
+`Scheduler::SHUTDOWN_TIMEOUT`, the hooks' five seconds, before the hooks run.
+Then it is stopped where it waits, files `outcome="cancelled"` and is named at
+`warn` ([the way down](/fundamentals/shutdown/#the-way-down)).
+
+### Setting a timeout
+
+A run lasts at most ten minutes unless its trigger says otherwise, a whole
+number of `ms`, `s`, `m` or `h` up to `"24h"`, on all three triggers:
+
+```rust title="crates/features/src/notifications/schedule/tasks.rs"
+#[every("1h", replicas = "one", timeout = "30m")]
+async fn purge_expired(&self) -> Result<()> {
+    self.svc.purge_expired().await?;
+    Ok(())
+}
 ```
 
-The scheduler logs one `mounted` line per job at boot, its `trigger` the
-decorator that declared it (`every`, `after` or `cron`), then one
-`schedule.tick` line at
-`info` on `nest_rs::operation` for every tick it fires, whatever the tick came
-to — its `host`, `method`, `replicas`, `outcome` and `duration_ms`, and the
-`occurrence` a job firing once claimed. It is the same operation line every edge
-files once per unit of work, so `nest_rs::operation=off` in the log filter
-silences it with the others. A failed run adds one line, and the schedule
-keeps ticking: `scheduled job failed` at `error`, or at `warn` either
-`scheduled job failed; unavailable` for a `503`, what it runs on unable to
-serve it in time, or `scheduled job failed; a layer answered it` for a failure
-a layer answered ([Layers around a tick](/schedule/ticks/#layers-around-a-tick)).
+Past it, the run is cut where it waits and rolled back, and reported failed:
 
-A bad cron **literal** never reaches boot — it fails `cargo build`:
+```text frame="terminal"
+ERROR nest_rs::schedule: scheduled job failed host="AudioTasks" method="heartbeat" error=the attempt did not end within its 600s timeout, and was cut — the `timeout` key on its job decorator sets it retryable=true trace_id=… span_id=…
+```
+
+A body that returned in time is never cut while it commits; a commit unanswered
+in time says `retryable=false`, since it may have landed. `#[process]` takes the
+same key ([a job's timeout](/queue/#setting-a-timeout)).
+
+### Binding layers around a tick
+
+A tick runs through the app's interceptors and exception filters, then the
+block's and the trigger's:
+
+```rust title="crates/features/src/notifications/schedule/tasks.rs"
+#[scheduled]
+#[use_interceptors(PurgeMetrics)]
+impl NotificationsTasks {
+    #[every("1h", replicas = "one")]
+    #[use_exception_filters(PurgeUnavailableFilter)]
+    async fn purge_expired(&self) -> Result<()> {
+        self.svc.purge_expired().await?;
+        Ok(())
+    }
+}
+```
+
+A layer reads the tick through
+[`ScheduleView`](https://docs.rs/nest-rs-schedule/latest/nest_rs_schedule/struct.ScheduleView.html)
+(`job()`, the claimed `occurrence()`, `replicas()`) and its deadline through
+`cx.deadline()`; `Ok(tick.skip())` settles it unrun. A `CronJobMeta` attached by
+hand binds no layer, the app's running all the same.
+
+The scheduler retries no tick, but `#[resilient(upstream, idempotent)]` attempts
+a [failed call](/resilience/#what-counts-as-a-failure) again within the
+occurrence, and its [`fallback`](/resilience/#falling-back) files it `ok`. A
+failed tick rolls back:
+
+| Line | Level | When |
+|---|---|---|
+| `scheduled job failed` | `error` | the method or a layer failed, a filter's `5xx` included |
+| `scheduled job failed; unavailable` | `warn` | a `503`: a filter's, the failure's chain's, or a policy's refusal, each occurrence its breaker stays open |
+| `scheduled job failed; a layer answered it` | `warn` | a filter answered `tick.skip()` or a `4xx` `Problem` |
+| `scheduled job skipped by a layer` | `debug` | an interceptor returned `Ok(tick.skip())` |
+| `scheduled job panicked; the schedule continues` | `error` | the method panicked |
+
+### Running a tick in one transaction
+
+A tick has no caller, so no ability is installed and `Repo` reads are unscoped.
+A transaction opens on the tick's first `Repo` call, commits on `Ok` and rolls
+back otherwise. The demo's purge reaches its rows through `Repo` as a request
+would:
+
+```rust title="crates/features/src/notifications/service.rs (from the demo, abridged)"
+pub async fn purge_expired(&self) -> Result<u64, ServiceError> {
+    let cutoff = chrono::Utc::now().fixed_offset() - RETENTION;
+    let expired = Repo::<Notifications>::scoped(Action::Delete)
+        .filter(entity::Column::CreatedAt.lt(cutoff))
+        .limit(PURGE_BATCH)
+        .all()
+        .await?;
+    let mut purged = 0;
+    for model in expired {
+        purged += Repo::<Notifications>::delete(model).await?.rows_affected;
+    }
+    // …
+    Ok(purged)
+}
+```
+
+On the tick, `scoped(Action::Delete)` adds no filter; from a request carrying
+no ability, it selects nothing. A batch lands whole or not at all, and
+`transactional = false` runs a tick on [the pool](/database/#running-a-job-on-the-pool).
+
+## Testing
+
+### Booting the scheduler in a test
+
+A suite boots the app headless and spawns its scheduler, whose configure refuses
+a job firing once with no lock:
+
+```rust title="apps/worker/tests/e2e/module.rs (from the demo, abridged)"
+#[tokio::test]
+async fn worker_app_binds_the_lock_its_one_replica_purge_claims_through() {
+    let worker = HeadlessApp::builder()
+        .module::<WorkerModule>()
+        .ephemeral_database::<migrations::Migrator>()
+        .build_headless()
+        .await
+        .expect("WorkerModule boots against the throwaway database and Redis");
+    let scheduler = worker
+        .spawn_transport(Scheduler::new())
+        .await
+        .expect("the scheduler configures: the purge declared replicas = \"one\" has a lock");
+    scheduler
+        .shutdown()
+        .await
+        .expect("the scheduler stops cleanly");
+}
+```
+
+The harness is on [Testing](/testing/#booting-an-app-with-no-http-edge), and a
+schedule test's own Valkey database on
+[Schedule on Valkey](/redis-schedule/#testing).
+
+### Asserting what a job declares
+
+A unit test reads the job off the link-time registry, with no app booted:
+
+```rust title="crates/features/src/notifications/schedule/tasks.rs (from the demo, abridged)"
+#[cfg(test)]
+mod tests {
+    // …
+    #[test]
+    fn the_purge_fires_hourly_on_one_replica() {
+        let purge = nest_rs::core::inventory::iter::<ScheduledMethod>()
+            .find(|m| {
+                m.host_type_id() == TypeId::of::<NotificationsTasks>()
+                    && m.method() == "purge_expired"
+            })
+            .expect("NotificationsTasks::purge_expired is discovered");
+        assert_eq!(purge.replicas(), Replicas::One);
+        assert!(matches!(
+            purge.trigger(),
+            Trigger::Interval(period) if period == Duration::from_secs(3600)
+        ));
+    }
+}
+```
+
+## Limits
+
+- **In process.** A replica that is down misses its occurrences, and none is
+  replayed: work that must happen is a [queue](/queue/) job.
+- **At most once, never exactly once.** A job firing once skips an occurrence
+  its lock cannot answer for ([firing once](#firing-once-across-replicas)).
+- **Once per occurrence, not one run at a time.** A run outlasting its period
+  holds nothing, and another replica fires the next occurrence beside it; a lone
+  replica reports what it overran skipped and fires the latest late. Keep the
+  work shorter than its period, or lock the rows it changes.
+- **`#[after]` takes no `replicas`.** A one-shot fires on the replica that
+  booted, with no shared occurrence to claim.
+- **A tick's error borrows nothing of its host.** Any `E` converting into
+  `anyhow::Error` is taken, so one carrying [`#[resilient]`](/resilience/);
+  one borrowing `&'a self` is refused in rustc's words, `E0716` for an `async`
+  method, `E0515` otherwise.
+
+## What fails if you get it wrong
+
+A bad cron literal never reaches boot: it fails the build.
 
 ```console
 $ nestrs run dev api
@@ -284,28 +461,21 @@ error: #[cron]: "every monday" is not a cron expression: Invalid pattern: Patter
    |            ^^^^^^^^^^^^^^
 ```
 
-What bounds and surrounds a run — its deadline, the layers around it, its
-transaction, its trace and its turn at shutdown — is [Running a tick](/schedule/ticks/).
-
-## Reference
-
-- `crates/features/src/audio/schedule/tasks.rs` — the canonical multi-method exemplar.
-- `crates/features/src/notifications/schedule/tasks.rs` — a job firing once
-  across the worker's replicas, and `apps/worker/src/module.rs`, which binds its
-  lock.
-- `crates/nest-rs-schedule/` — `#[scheduled]`, `ScheduleModule`,
-  `Scheduler`, `CronExpression`, `Trigger`, `Replicas`, and the
-  `OccurrenceLock` port a job firing once claims through.
-- `crates/nest-rs-redis/src/schedule/` — `RedisScheduleModule` and
-  `RedisOccurrenceLock`, the Redis binding of that port.
-- `crates/nest-rs-seaorm/src/schedule/` — `SeaOrmScheduleModule`,
-  `SeaOrmOccurrenceLock` and `ScheduleClaimsMigration`, the Postgres binding.
+| Mistake | What you get |
+|---|---|
+| a reachable `replicas = "one"` job with no lock bound | the boot fails, naming the job and the binding to import |
+| two lock bindings | the boot fails, naming the contested lock and the same remedy |
+| two jobs under one `Host::method` in one app | the boot fails, naming where each was declared |
+| two jobs firing once under one `key` in one app | the boot fails, naming both |
+| an invalid cron literal or `tz` name | a compile error |
+| an invalid `CronExpression` | the boot fails, naming the job and the value |
 
 ## Going further
 
-- [Queue](/queue/) — pair a scheduled producer with a durable consumer
-  for distributed work.
-- [OpenTelemetry](/opentelemetry/) — every schedule event is targeted on
-  `nest_rs::schedule`, carrying `host` and `method` fields (plus
-  `interval_ms` / `delay_ms` / `timezone` / `tzdb` on the boot lines, and the `key` a job
-  firing once claims under).
+- [Schedule on Valkey](/redis-schedule/) and
+  [Schedule on Postgres](/seaorm-schedule/) — where each lock keeps its claims.
+- [Writing an occurrence lock](/schedule/writing-a-lock/) — another store behind
+  the same port.
+- [Queue](/queue/) — a scheduled producer and a durable consumer.
+- [OpenTelemetry](/opentelemetry/) — every schedule event on
+  `nest_rs::schedule`, carrying `host` and `method`.

@@ -322,7 +322,7 @@ The twelve groups, and what each gathers:
 | MCP | the MCP edge |
 | Data | SeaORM, the database, the Valkey connection, file storage |
 | Security | the overview, its recipes and threat model, authentication, authorization, the three OAuth 2.0 roles, social login |
-| Background work | the queue, the queue on Valkey, the schedule, events |
+| Background work | the queue, the queue on Valkey, the schedule, the schedule on Valkey, the schedule on Postgres, events |
 | Operations | logging, OpenTelemetry, Server-Timing, health, rate limiting and its Valkey store, calls to another service and their resilience |
 | Reference | the CLI, the packages, the decorators, the glossary, extending |
 

@@ -621,7 +621,7 @@ overrun questions are in flight per lock on the app's pool, and a statement the
 pool lends no connection within its connection budget says it was never sent. It
 contests `RedisScheduleModule` as one lock binding, the port's remedy naming
 both, and the umbrella's `full` takes the feature.
-([Firing once across replicas](https://nestrs.dev/main/schedule/once/#postgres),
+([Schedule on Postgres](https://nestrs.dev/main/seaorm-schedule/),
 [Writing an occurrence lock](https://nestrs.dev/main/schedule/writing-a-lock/))
 
 Thanks to HatemSaadallah, whose pull request (#33) brought the Postgres

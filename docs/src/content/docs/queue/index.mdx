@@ -717,7 +717,7 @@ back:
 The timeout bounds the body, never its `COMMIT`. A commit that does not answer
 in time may have landed, so its job is dead-lettered as
 `outcome="in_doubt"`, never replayed. `#[every]`, `#[cron]` and `#[after]`
-take the same key ([a tick's run](/schedule/ticks/#how-long-a-run-lasts)).
+take the same key ([a tick's run](/schedule/#setting-a-timeout)).
 
 ### Resuming from a checkpoint
 

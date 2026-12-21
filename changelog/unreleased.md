@@ -719,7 +719,7 @@ chain to the store.
   [Authentication](https://nestrs.dev/main/authn/) holds the JWT strategy,
   signing, passwords and their tests;
   [Authorization](https://nestrs.dev/main/authz/) the policy, the row filter,
-  the by-id binding, masking, scopes and every edge; the
+  the by-id binding, masking, scopes, every edge and a policy's tests; the
   [OAuth 2.0 client](https://nestrs.dev/main/oauth-client/),
   [authorization server](https://nestrs.dev/main/oauth-server/) and
   [resource server](https://nestrs.dev/main/oauth-resource/) one role each;
@@ -729,7 +729,7 @@ chain to the store.
   and `nestrs docs` follows the same redirects.
 - **The testing documentation is one page.**
   [Testing](https://nestrs.dev/main/testing/) holds the harness, from the first
-  boot to a policy's tests, and
+  boot to what must be refused, and
   [indexes each capability's own tests](https://nestrs.dev/main/testing/#testing-a-capability).
   Every earlier testing route redirects to it, and `nestrs docs` follows the same
   redirects.
@@ -781,6 +781,17 @@ chain to the store.
   holds the Valkey store. Every earlier `/rate-limiting/…`, `/health/…` and
   `/opentelemetry/…` route redirects to the page that holds its text now, and
   `nestrs docs` follows the same redirects.
+- **The pages a reader starts from are short, an example per idea.**
+  [Coming from Laravel](https://nestrs.dev/main/coming-from-laravel/) is new, and
+  [Coming from NestJS](https://nestrs.dev/main/coming-from-nestjs/) is one page.
+  [Batteries included](https://nestrs.dev/main/batteries-included/) replaces
+  `/packages/`: every umbrella feature once, with its page.
+  [Why NestRS](https://nestrs.dev/main/why/) holds what `/why-not-axum/` said.
+  Each upgrade guide, [from 6.x](https://nestrs.dev/main/upgrading/),
+  [to the unreleased changes](https://nestrs.dev/main/upgrading-unreleased/) and
+  [for the queues](https://nestrs.dev/main/queue/upgrading/), gives every break
+  as a before and after with what to search for. Every earlier route redirects,
+  and `nestrs docs` follows the same redirects.
 - **An upload takes a `Put`.** `Storage::put_bytes(key, bytes, &put)`,
   `put_stream(key, &put, stream)` and `presign_put(key, &put, expires)` take
   one `Put`, where the first two took a content type and the third a

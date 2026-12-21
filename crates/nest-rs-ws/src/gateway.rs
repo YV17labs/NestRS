@@ -1499,9 +1499,16 @@ mod tests {
         }
     }
 
-    /// Pushes the caller's row through the client it is given, and replies whether the row
-    /// was written.
-    struct Telling;
+    /// Pushes the caller's row through the client each call hands it, and keeps what every
+    /// push answered: `None` where the row refused.
+    #[derive(Default)]
+    struct Telling(parking_lot::Mutex<Vec<Option<bool>>>);
+
+    impl Telling {
+        fn tell(&self, client: &WsClient) {
+            self.0.lock().push(client.emit("told", &CallersRow).ok());
+        }
+    }
 
     #[async_trait]
     impl Gateway for Telling {
@@ -1511,22 +1518,34 @@ mod tests {
             _event: &str,
             _data: serde_json::Value,
         ) -> Result<WsReply, HandlerFailed> {
-            Ok(WsReply::Reply(
-                client.emit("told", &CallersRow).is_ok().into(),
-            ))
+            self.tell(client);
+            Ok(WsReply::None)
         }
 
         fn __nestrs_gate(&self, _event: &str) -> Option<(&'static Handler, ClassGate)> {
             None
         }
+
+        async fn on_connect(&self, client: &WsClient) {
+            self.tell(client);
+        }
+
+        async fn on_disconnect(&self, client: &WsClient) {
+            self.tell(client);
+        }
     }
 
-    /// Whether [`Telling`], dispatched on `client`, wrote the caller's row.
-    async fn told(client: &WsClient) -> bool {
-        let reply = Telling
+    /// What the caller's row answers pushed through `client` by a dispatched message, by each
+    /// hook called by hand, then by `emit` itself.
+    async fn told(client: &WsClient) -> Vec<Option<bool>> {
+        let telling = Telling::default();
+        telling
             .dispatch(client, "tell", serde_json::Value::Null)
             .await;
-        matches!(reply, WsReply::Reply(serde_json::Value::Bool(true)))
+        telling.on_connect(client).await;
+        telling.on_disconnect(client).await;
+        telling.tell(client);
+        telling.0.into_inner()
     }
 
     /// The first connection of a registry of its own, and what is pushed to it.
@@ -1538,25 +1557,41 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn a_dispatch_writes_the_callers_row_to_no_connection_but_the_running_sockets() {
-        let throwaway = WsClient::for_test();
-        let (peers, mut pushed) = connected();
-        assert_eq!(throwaway.id(), peers.id(), "two registries, one number");
+    async fn the_callers_row_reaches_the_running_socket_alone_whatever_handle_and_call_push_it() {
+        let (socket, mut pushed) = connected();
+        let tests = WsClient::for_test();
+        assert_eq!(tests.id(), socket.id(), "two registries, one number");
+        let rebuilt = WsClient::new(tests.id(), Arc::clone(tests.registry()));
 
-        assert!(
-            told(&throwaway).await,
-            "a test reads what the connection's own unit would"
-        );
-        assert!(!told(&peers).await, "a connection's handle, off its socket");
-        assert!(pushed.try_recv().is_err(), "a refused row sends no frame");
-
-        let socket = ServedSocket::for_test(&peers);
-        assert!(nest_rs_core::with_ambient(Arc::clone(&socket), told(&peers)).await);
-        assert!(pushed.try_recv().is_ok(), "the running socket's own handle");
-        assert!(
-            !nest_rs_core::with_ambient(socket, told(&throwaway)).await,
-            "inside a socket's unit, that socket alone",
-        );
+        for (handle, through, [no_unit, no_socket, the_socket]) in [
+            ("a test's", &tests, [Some(false), Some(false), None]),
+            (
+                "one built over a test's registry",
+                &rebuilt,
+                [None, None, None],
+            ),
+            ("a connection's", &socket, [None, None, Some(true)]),
+        ] {
+            assert_eq!(
+                told(through).await,
+                [no_unit; 4],
+                "{handle}, no unit running"
+            );
+            let unit = nest_rs_core::Correlation::minted(None);
+            assert_eq!(
+                nest_rs_core::with_request_scope(None, unit, told(through)).await,
+                [no_socket; 4],
+                "{handle}, in a unit no socket runs",
+            );
+            let running = ServedSocket::for_test(&socket);
+            assert_eq!(
+                nest_rs_core::with_ambient(running, told(through)).await,
+                [the_socket; 4],
+                "{handle}, in the socket's unit",
+            );
+        }
+        let received = std::iter::from_fn(|| pushed.try_recv().ok()).count();
+        assert_eq!(received, 4, "the running socket's own pushes, and no other");
     }
 
     fn wiring() -> DispatchWiring {

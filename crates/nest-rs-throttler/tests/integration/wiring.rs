@@ -79,7 +79,7 @@ async fn a_route_under_the_throttler_alone_refuses_the_boot_naming_it() {
     assert!(said.contains("#[public]"), "{said}");
 }
 
-/// The pool the rate-limiting page binds, over a route, a message and an operation
+/// The pool the `/throttler/` page binds, over a route, a message and an operation
 /// each stating no posture, and a route saying what it opens.
 mod under_the_pool {
     use nest_rs_core::module;

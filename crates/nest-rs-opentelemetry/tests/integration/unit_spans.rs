@@ -516,15 +516,16 @@ fn upstream_tracing_opentelemetry_still_exports_no_field_named_under_log() {
     assert_eq!(
         under_log,
         ["log.cause", "log.cause.chain"],
-        "tracing-opentelemetry now exports a field named under `log.`: drop the paragraph \
-         of docs/src/content/docs/opentelemetry/index.mdx (Tracing your own code) and \
-         close .claude/upstream/tracing-opentelemetry.md's entry",
+        "tracing-opentelemetry now exports a field named under `log.`: drop the `log.` \
+         paragraph of docs/src/content/docs/opentelemetry/index.mdx (Tracing your own code) \
+         and its clause in the paragraph before, and close \
+         .claude/upstream/tracing-opentelemetry.md's entry",
     );
 }
 
 /// An app's `info` span, and a library's, under a console filter that quiets
-/// everything to `warn` but names the app's target, as the traces page says to
-/// write it, returned with what the collector read of the traces.
+/// everything to `warn` but names the app's target, as the `/opentelemetry/`
+/// page says to write it, returned with what the collector read of the traces.
 fn spans_under_warn_naming_the_app() -> Vec<Received> {
     let collector = Collector::serving();
     let otel = trusting(

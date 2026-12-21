@@ -501,7 +501,7 @@ async fn every_pages_rule_replaces_what_the_user_held_before() {
         (crate::QUEUE_PAGE, "worker"),
         (crate::QUEUE_PAGE, "KEDA"),
         (crate::QUEUE_PAGE, "operator"),
-        (crate::RATE_LIMITING_PAGE, "rate limiter"),
+        (crate::THROTTLER_PAGE, "rate limiter"),
         (crate::SCHEDULE_PAGE, "schedule"),
     ] {
         let user = crate::acl_user("nestrs-e2e-replaced");

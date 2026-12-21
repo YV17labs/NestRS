@@ -16,6 +16,9 @@ const STAFF: &str = "staff";
 /// The id the members' `keep` handler kept, pushed to once its message is over.
 static KEPT: std::sync::Mutex<Option<ConnId>> = std::sync::Mutex::new(None);
 
+/// The id the lobby's `keep` handler kept, read for its number alone.
+static LOBBY_KEPT: std::sync::Mutex<Option<ConnId>> = std::sync::Mutex::new(None);
+
 /// A room no handler joins.
 const KEPT_ROOM: &str = "kept";
 
@@ -100,6 +103,13 @@ impl LobbyGateway {
         client
             .broadcast("shouted", &"anyone")
             .expect("a string serializes")
+    }
+
+    #[subscribe_message("keep")]
+    #[public]
+    async fn keep(&self, client: &WsClient<Self>) -> &'static str {
+        *LOBBY_KEPT.lock().expect("no test poisons it") = Some(client.id());
+        "kept"
     }
 }
 
@@ -231,11 +241,18 @@ async fn an_id_a_handler_kept_answers_at_its_gateways_registry_and_no_other() {
         .lock()
         .expect("no test poisons it")
         .expect("the handler kept its id");
+    visitor.send("keep", serde_json::Value::Null).await;
+    assert_eq!(visitor.next_envelope().await["data"], "kept");
+    let lobby_kept = LOBBY_KEPT
+        .lock()
+        .expect("no test poisons it")
+        .expect("the lobby's handler kept its id");
     assert_eq!(
+        lobby_kept.number(),
         kept.number(),
-        0,
-        "the lobby's one connection is numbered 0 too"
+        "the lobby's one connection is numbered as the member's",
     );
+    assert_ne!(lobby_kept, kept, "two registries issue two ids");
 
     let members = app
         .container()

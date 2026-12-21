@@ -35,6 +35,10 @@ use crate::envelope::WsEnvelope;
 /// ```
 ///
 /// ```compile_fail,E0277
+/// let id = nest_rs_ws::ConnId::try_from(7.0);
+/// ```
+///
+/// ```compile_fail,E0277
 /// let id = nest_rs_ws::ConnId::try_from("7");
 /// ```
 ///

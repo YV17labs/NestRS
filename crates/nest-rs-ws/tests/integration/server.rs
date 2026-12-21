@@ -5,7 +5,9 @@
 use std::sync::Arc;
 
 use nest_rs_core::__private::{Audience, audience};
-use nest_rs_core::{Layer, Module, TaskContext, UnitContext, async_trait, injectable, module};
+use nest_rs_core::{
+    Layer, Module, TaskContext, UnitContext, WiringFailedError, async_trait, injectable, module,
+};
 use nest_rs_guards::{Denial, Guard, GuardFor, GuardPhase};
 use nest_rs_http::{HttpView, StatusCode};
 use nest_rs_testing::TestApp;
@@ -329,6 +331,33 @@ async fn a_gateway_open_to_visitors_beside_a_guarded_one_refuses_the_boot() {
         "the app boots: a visitor's socket reads {read_by_visitor} and a member's reads \
          {read_by_member}"
     );
+}
+
+/// `App::build` fails, so no transport is attached and no init hook runs: the refusal
+/// holds in an app serving no HTTP, and one that pushes nothing.
+#[tokio::test]
+async fn an_open_gateway_beside_a_guarded_one_fails_the_gateways_wiring_in_a_headless_app() {
+    let Err(refused) = TestApp::builder()
+        .module::<MixedModule>()
+        .build_headless()
+        .await
+    else {
+        panic!("a registry holds a gateway open to visitors beside a guarded one");
+    };
+    let wiring = refused
+        .downcast_ref::<WiringFailedError>()
+        .unwrap_or_else(|| panic!("the wiring step refuses it: {refused:#}"));
+    assert_eq!(wiring.registry, "nest_rs::ws::gateways");
+    let cause = wiring.source.to_string();
+    for said in [
+        "`FeedGateway` at /feed",
+        "`MembersGateway` at /members",
+        "a guard identifying a caller at its upgrade, `MembersOnly`",
+        "give `FeedGateway` another registry, `namespace = TheMarker` in its `#[gateway]`",
+        "inject `Arc<WsServer<TheMarker>>` where a provider pushes to its sockets",
+    ] {
+        assert!(cause.contains(said), "{cause}");
+    }
 }
 
 /// No `namespace` parts two gateways at one address: the transport refuses them, naming

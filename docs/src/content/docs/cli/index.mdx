@@ -283,13 +283,20 @@ nestrs g events posts      # event listener, with its event at the port
 |---|---|
 | any | a `module.rs` importing the port and its guards' module; the handler's decorator brings its edge's module, so an app importing the adapter imports nothing more |
 | `g http`, `g ws` | `#[use_guards(AuthnGuard, AuthzGuard)]`, the `g auth` adapter when none exists; an opening is a `#[public]` you write, and a gateway's guards run at the upgrade |
-| `g graphql`, `g mcp` | the edge's authz module under `crates/features/src/authz/`, without which `/mcp` denies every call and `/graphql` runs with no ability; over a resource, `#[crud]` behind `#[use_guards(AuthzGuard)]` and the `graphql` flag on its entity ([Leaving GraphQL out](/seaorm/#leaving-graphql-out)) |
+| `g graphql`, `g mcp` | the edge's authz module under `crates/features/src/authz/`, without which `/mcp` denies every call and `/graphql` runs with no ability; over a resource, `#[crud]` behind `#[use_guards(AuthzGuard)]` alone, since `AuthnGuard` checks HTTP requests only and a resolver refuses it at compile time, and the `graphql` flag on its entity ([Leaving GraphQL out](/seaorm/#leaving-graphql-out)) |
 | `g queue` | `RedisQueueModule` at the root, and the outbox's migration in `crates/migrations`, which `nestrs run db up` applies |
 | `g events` | `EventsModule` in the emitting port |
 
 A root without a binding gets `SeaOrmDatabaseModule` for a `#[crud]` handler, and
 `AuthnHttpModule` once a run wrote the auth adapter; a root already naming one,
 bare, pinned or by instance, keeps its line.
+
+The port's service is read wherever its module tree declares it: `service.rs`,
+`services/` or a provider's file beside them, and a file no `mod` declares is
+not read, as the compiler reads none. When the service leads to no file of the
+port, or that file holds no `#[expose(...)]`, the next steps say so and the
+`graphql` flag is yours to add. A port file that does not parse refuses the run,
+naming its line, and nothing is written.
 
 ### Adding an entity
 
@@ -306,6 +313,10 @@ rewrites `super::` paths, SeaORM's strings included, and keeps
 `crate::posts::Entity` naming it; a reference it cannot rewrite with certainty
 refuses the run, naming its file and line. The entity names no service, whose
 `#[expose(service = …)]` line the next steps spell.
+
+An adapter generated afterwards reads the same shape: `g mcp` and `g graphql`
+gate on `crate::posts::Entity`, the first entity, with no `#[subject]` beside
+it. `g graphql` flags the entity your `CrudService` names, wherever it moved.
 
 ### Adding the auth adapter
 
@@ -351,8 +362,9 @@ A column added to a resource later goes into its entity and into
 
 Over a port with no entity, `g graphql` and `g mcp` declare its
 [`#[subject]`](/authz/#subjects-no-table-holds) in `subject.rs`, `pub struct Post;`,
-and gate each operation on `#[authorize(Read, Post)]`. It answers `FORBIDDEN`
-until your policy grants it, as the printed next step spells:
+and gate each operation on `#[authorize(Read, Post)]`; a port with an entity but
+no service gates on that entity instead. It answers `FORBIDDEN` until your
+policy grants it, as the printed next step spells:
 
 ```rust title="crates/features/src/authz/ability.rs"
 impl AbilityFactory for AuthzAbility {

@@ -200,13 +200,14 @@ pub(crate) fn validate_upgrade(
 /// before any of its `messages`: one no guard identifying a caller covers says
 /// `#[public]`, and one saying it is reachable with no credential. A connection
 /// is a unit no message guards, so an upgrade no such guard runs at needs a
-/// `#[public]` message to say so.
+/// `#[public]` message to say so. The guard identifying its callers comes back,
+/// `None` for a gateway open to visitors.
 pub(crate) fn check_posture(
     container: &Container,
     path: &str,
     upgrade: &[ResolvedLayer<dyn Guard>],
     messages: &[DeclaredMessage],
-) -> nest_rs_core::anyhow::Result<()> {
+) -> nest_rs_core::anyhow::Result<Option<String>> {
     let path = path.to_owned();
     let Some(entry) = identifying_guard(upgrade) else {
         let mut uncovered = Vec::new();
@@ -222,12 +223,12 @@ pub(crate) fn check_posture(
         if !messages.iter().any(is_public) {
             return Err(GatewayPostureError::Unopened { path }.into());
         }
-        return Ok(());
-    };
-    let Some(messages) = events(messages, is_public) else {
-        return Ok(());
+        return Ok(None);
     };
     let guard = shorten(entry.name);
+    let Some(messages) = events(messages, is_public) else {
+        return Ok(Some(guard));
+    };
     Err(if matches!(entry.source, LayerSite::Global) {
         GatewayPostureError::PublicBehindPool {
             path,

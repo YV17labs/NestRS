@@ -136,7 +136,9 @@
 //!
 //! [`WsServer`] is generic over a zero-sized namespace marker (default
 //! [`Global`]). `#[gateway(namespace = MyNs)]` mounts against its own
-//! `WsServer<MyNs>`, a separate registry also owned by [`WsModule`].
+//! `WsServer<MyNs>`, a separate registry also owned by [`WsModule`]. The boot
+//! refuses one registry held by a gateway open to visitors and one behind a guard
+//! ([`Global`]).
 //!
 //! # The pipeline, and units of work
 //!

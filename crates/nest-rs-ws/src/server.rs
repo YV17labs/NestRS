@@ -4,8 +4,8 @@
 
 use std::collections::{HashMap, HashSet};
 use std::marker::PhantomData;
-use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, OnceLock};
 
 use nest_rs_core::injectable;
 use nest_rs_http::__private::websocket::Utf8Bytes;
@@ -14,6 +14,7 @@ use serde::Serialize;
 use tokio::sync::mpsc::Sender;
 
 use crate::envelope::WsEnvelope;
+use crate::error::GatewayPostureError;
 
 /// Identifies one live connection within a [`WsServer`]. Allocated on connect;
 /// never reused within a process run.
@@ -23,7 +24,12 @@ pub type ConnId = u64;
 /// rather than growing memory without bound.
 pub(crate) const OUTBOX_CAPACITY: usize = 256;
 
-/// Default namespace marker for [`WsServer`].
+/// Default namespace marker for [`WsServer`]: the registry of every gateway naming no
+/// `namespace`. A push reaches every socket of the registry it goes through, so the
+/// boot refuses one holding both a gateway open to visitors and one whose upgrade runs
+/// a guard identifying a caller. Give the open one a registry of its own:
+/// `#[gateway(path = "/feed", namespace = FeedNs)]`, `FeedNs` a unit struct, and
+/// `Arc<WsServer<FeedNs>>` where a provider pushes to its sockets.
 pub struct Global;
 
 /// An encoded outbound frame, shared so a broadcast hands the same bytes to
@@ -35,6 +41,13 @@ struct Conn {
     rooms: HashSet<String>,
 }
 
+/// A gateway whose sockets a registry holds, and the guard its upgrade identifies a
+/// caller by: `None` for one open to visitors.
+struct WiredGateway {
+    path: String,
+    guard: Option<String>,
+}
+
 /// Connection registry shared across every connection of a gateway, provided
 /// by [`WsModule`]; any service can `#[inject] Arc<WsServer>` to push to clients.
 ///
@@ -43,6 +56,8 @@ struct Conn {
 pub struct WsServer<N: 'static = Global> {
     conns: Mutex<HashMap<ConnId, Conn>>,
     next: AtomicU64,
+    /// The first gateway wired onto this registry, whose posture every later one shares.
+    first: OnceLock<WiredGateway>,
     // `fn() -> N` keeps `WsServer<N>: Send + Sync` without bounding `N`.
     _ns: PhantomData<fn() -> N>,
 }
@@ -53,12 +68,37 @@ impl<N: 'static> Default for WsServer<N> {
         Self {
             conns: Mutex::new(HashMap::new()),
             next: AtomicU64::new(0),
+            first: OnceLock::new(),
             _ns: PhantomData,
         }
     }
 }
 
 impl<N: 'static> WsServer<N> {
+    /// Take the gateway at `path` onto this registry, `guard` the one its upgrade
+    /// identifies a caller by, `None` where it is open to visitors. A push reaches
+    /// every socket held here, so an open gateway and a guarded one never share it.
+    pub(crate) fn wire(
+        &self,
+        path: &str,
+        guard: Option<String>,
+    ) -> Result<(), GatewayPostureError> {
+        let first = self.first.get_or_init(|| WiredGateway {
+            path: path.to_owned(),
+            guard: guard.clone(),
+        });
+        let (open, guarded, guard) = match (&first.guard, guard) {
+            (None, Some(guard)) => (first.path.clone(), path.to_owned(), guard),
+            (Some(guard), None) => (path.to_owned(), first.path.clone(), guard.clone()),
+            (None, None) | (Some(_), Some(_)) => return Ok(()),
+        };
+        Err(GatewayPostureError::SharedRegistry {
+            open,
+            guarded,
+            guard,
+        })
+    }
+
     pub(crate) fn connect(&self, outbox: Sender<Frame>) -> ConnId {
         let id = self.next.fetch_add(1, Ordering::Relaxed);
         self.conns.lock().insert(
@@ -375,6 +415,37 @@ mod tests {
         );
         assert_eq!(recv_all(&mut rx).len(), 0);
         assert_eq!(global.broadcast("ping", &1).expect("ok"), 1);
+    }
+
+    #[test]
+    fn a_registry_takes_gateways_of_one_posture_and_refuses_the_other_whichever_comes_first() {
+        let guard = || Some("AuthnGuard".to_owned());
+
+        let guarded = WsServer::<Global>::default();
+        guarded.wire("/ws", guard()).expect("the first is taken");
+        guarded.wire("/notify", guard()).expect("one posture");
+        let open_after = guarded.wire("/feed", None).expect_err("two postures");
+
+        let open = WsServer::<Global>::default();
+        open.wire("/feed", None).expect("the first is taken");
+        open.wire("/ticker", None).expect("one posture");
+        let guarded_after = open.wire("/ws", guard()).expect_err("two postures");
+
+        let refused = open_after.to_string();
+        assert_eq!(refused, guarded_after.to_string());
+        assert!(
+            refused.starts_with(
+                "the gateways at /feed and /ws share one connection registry, and only /ws runs a \
+                 guard identifying a caller at its upgrade, `AuthnGuard`"
+            ),
+            "{refused}",
+        );
+        assert!(
+            refused.contains(
+                "give the gateway at /feed a registry of its own, `namespace = TheMarker`"
+            ),
+            "{refused}",
+        );
     }
 
     #[test]

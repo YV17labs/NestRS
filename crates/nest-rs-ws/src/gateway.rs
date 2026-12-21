@@ -152,9 +152,12 @@ pub fn served_path() -> Option<Arc<str>> {
 /// declare holds against them — one no guard covers says `#[public]`, and one
 /// saying it can be reached with no credential — and each composes over its
 /// `host_pipes` — a layer no imported module provides, or two `#[meta]` values
-/// of one type at one level, fail the boot naming the site.
-pub fn wire_gateway(
+/// of one type at one level, fail the boot naming the site. Its posture is then held
+/// against the gateways already on its `registry`, `None` where a module registering
+/// the gateway by hand imports no `WsModule`, so no socket sits in one.
+pub fn wire_gateway<N: 'static>(
     container: &Container,
+    registry: Option<Arc<WsServer<N>>>,
     path: &str,
     upgrade: &[GuardSpec],
     host_pipes: &[PipeSpec],
@@ -162,7 +165,10 @@ pub fn wire_gateway(
 ) -> nest_rs_core::anyhow::Result<()> {
     let upgrade = crate::guard::validate_upgrade(container, path, upgrade)?;
     crate::message::compose_declared(container, host_pipes, messages)?;
-    crate::guard::check_posture(container, path, &upgrade, messages)?;
+    let guard = crate::guard::check_posture(container, path, &upgrade, messages)?;
+    if let Some(registry) = registry {
+        registry.wire(path, guard)?;
+    }
     Ok(())
 }
 

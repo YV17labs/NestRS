@@ -65,3 +65,25 @@ served gateways of two postures, and the hygiene snapshots of
   guards sharing it, which only this major closes.
 - A value a body serialized by hand from a row is pushed as built, as every value
   is (`mask-provenance.md`).
+
+## 2026-12-22 — the 7.x line's patch lets gateways share a marker, still refused here
+
+That patch lets several gateways name one marker, so that an app with two open
+gateways can take the edit its boot refusal prescribes. One reason given above for
+refusing a sharing key, that two gateways on one marker already failed the boot, no
+longer holds on that line. The refusal stands here on its first, by security: sharing
+is the opening that leaked, and a push to two gateways names each. The upgrading
+guide's step carries such an app over.
+
+**Not brought**, the line's two other checks, each held here by a type:
+
+- **Connection numbers counted in turn across registries.** A `ConnId` here names its
+  registry, so a number two gateways share addresses no connection of the other.
+- **A push judged by the socket whose unit runs.** A handle here is lent for its unit,
+  so none is kept from another connection.
+
+**Residual**, accepted: in an app binding no unit of work, a handler whose unit holds no
+ability, and which re-enters a `TaskContext` kept from another connection, keeps that
+connection's ability, so its `emit` writes that caller's row to its own socket, where
+7.x refuses it. It is the body's own visible line, as a row it serializes by hand is
+(`mask-provenance.md`).

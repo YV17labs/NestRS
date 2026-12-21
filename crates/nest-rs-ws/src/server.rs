@@ -17,10 +17,10 @@ use tokio::sync::mpsc::Sender;
 
 use crate::envelope::WsEnvelope;
 
-/// Identifies one live connection of a [`WsServer`]: issued on connect, never
-/// handed out again, and answered by the registry that issued it alone — any
-/// other finds no connection under it. No number, text or decoded payload makes
-/// one.
+/// Identifies one connection in the [`WsServer`] that issued it: never handed out
+/// again, and answered by that registry alone — any other finds no connection
+/// under it, as its own does once the connection closed, or for the id of a
+/// [`WsClient::for_test`]. No number, text or decoded payload makes one.
 ///
 /// ```compile_fail,E0277
 /// let id = nest_rs_ws::ConnId::from(7);
@@ -64,8 +64,8 @@ pub struct ConnId {
 }
 
 impl ConnId {
-    /// The number its registry gave this connection and no other, counted from
-    /// `0`: what a log line, a span or a client is shown.
+    /// The number its registry gave this id and no other, counted from `0`:
+    /// what a log line, a span or a client is shown.
     pub fn number(self) -> u64 {
         self.number
     }
@@ -289,7 +289,7 @@ impl<G: 'static> WsServer<G> {
         let sent = conns
             .get(&id)
             .is_some_and(|conn| conn.outbox.try_send(frame.into()).is_ok());
-        // A registered connection that couldn't take the frame has a full outbox.
+        // Still registered, so shed: its outbox is full, or its writer closed it.
         if conns.contains_key(&id) && !sent {
             warn_if_shed(event, "direct", 0, 1);
         }

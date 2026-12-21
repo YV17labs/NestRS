@@ -334,8 +334,8 @@ behaviour alone.
     | `#[inject] server: Arc<WsServer>`, the default registry every gateway without a namespace shared | `Arc<WsServer<ChatGateway>>`, the gateway whose sockets it reaches, in a provider of the gateway's adapter ([Pushing from a service](/ws/#pushing-from-a-service)) |
     | `#[gateway(path = "/notify", namespace = NotificationsNs)]`, `struct NotificationsNs;` and `WsServer<NotificationsNs>` | `#[gateway(path = "/notify")]`, no marker, and `WsServer<NotificationsGateway>` |
     | `nest_rs::ws::Global`, or `WsServer` listed in a module's `providers` | nothing: `WsModule` provides each gateway's registry, and none is shared |
-    | one broadcast reaching the sockets of every gateway on the default registry | one push per gateway, each through its own `WsServer<G>` |
-    | a `ConnId` read as a `u64`, or built from one | `client.id().number()` where a number is read; an id comes from `client.id()` alone, and answers only at its gateway's registry |
+    | one broadcast reaching the sockets of every gateway on the default registry, or of every gateway naming one marker, which the 7.x line's patch allows | one push per gateway, each through its own `WsServer<G>` |
+    | a `ConnId` read as a `u64`, or built from one | `client.id().number()` where a number is read; an id comes from `client.id()` alone, and answers only at its gateway's registry. A number counts from `0` in each gateway, so two gateways' connections can share one: key a map spanning gateways by the `ConnId` itself (`Copy`, `Eq`, `Hash`), never by its number |
     | `client.clone()`, or `WsClient::new(id, registry)`, to push later | keep `client.id()`, and push through `Arc<WsServer<TheGateway>>`'s `emit` |
     | `client.registry()`, `nest_rs::ws::Registry` and its `broadcast_value`, `emit_to_value`, `emit_value` | `client.broadcast(event, &value)` for a `serde_json::Value`; `WsServer<TheGateway>`'s `join(id, room)` and `leave(id, room)` by id |
     | `WsView::client()` in a layer | `cx.peer()` for the connection's number and `respond` to answer: the view holds no connection |

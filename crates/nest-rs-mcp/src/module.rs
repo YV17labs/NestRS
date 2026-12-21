@@ -5,8 +5,9 @@
 //! Listing an `#[mcp]` provider mounts the endpoint on the HTTP transport, and
 //! brings this module bare, which reads `<PREFIX>_MCP__*` and imports
 //! `HttpModule` bare in turn, so the app importing the adapter serves it on the
-//! deployment's config; the root's [`McpModule::for_root`] pins it. Identity
-//! and access have no `<PREFIX>_MCP__*` twin, so `for_root` takes
+//! deployment's config. The root's [`McpModule::for_root`] pins a base config
+//! instead, which the process's variables overlay, never a `.env` file's.
+//! Identity and access have no `<PREFIX>_MCP__*` twin, so `for_root` takes
 //! them beside the config, before it.
 
 use std::any::TypeId;

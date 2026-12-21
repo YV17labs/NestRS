@@ -407,6 +407,29 @@ mod tests {
         assert_eq!(status, Status::error("refused"));
     }
 
+    /// The same mapping takes an `error` field formatted with `?` and one
+    /// holding a string: each describes its span as `{:?}` prints the value, a
+    /// string in its quotes.
+    #[test]
+    fn an_error_field_formatted_with_debug_or_holding_a_string_describes_its_span() {
+        use opentelemetry::trace::Status;
+
+        #[derive(Debug)]
+        struct Refused;
+
+        let debugged = exported_status(|span| {
+            span.in_scope(|| tracing::warn!(target: "probe", error = ?Refused));
+            nestrs_unit_probe::settle(span, std::time::Instant::now());
+        });
+        assert_eq!(debugged, Status::error("Refused"));
+
+        let string = exported_status(|span| {
+            span.in_scope(|| tracing::warn!(target: "probe", error = "refused"));
+            nestrs_unit_probe::settle(span, std::time::Instant::now());
+        });
+        assert_eq!(string, Status::error("\"refused\""));
+    }
+
     /// A started span given two descriptions, an `error` field's value and
     /// its unit's cause, exports the one sorting last: the SDK keeps the
     /// greater status, whichever was written last.

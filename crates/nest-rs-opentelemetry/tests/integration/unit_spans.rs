@@ -315,9 +315,9 @@ fn a_line_with_no_message_and_an_error_field_describes_its_span_and_leaves_as_an
     assert!(!holds_key(&event.attributes, "error"), "{event:?}");
 }
 
-/// `init` keeps its mapping of a field holding an error value too: no status,
-/// and `exception.message` and `exception.stacktrace` on the span and on the
-/// event, which keeps the field and its chain.
+/// `init` keeps its mapping of a field holding an error value too: no status
+/// of its own, and `exception.message` and `exception.stacktrace` on the span
+/// and on the event, which keeps the field and its chain.
 #[test]
 fn a_field_holding_an_error_value_leaves_exception_attributes_on_its_event_and_its_span() {
     let failed = std::io::Error::other(REFUSED_BECAUSE);
@@ -359,6 +359,125 @@ fn a_field_holding_an_error_value_leaves_exception_attributes_on_its_event_and_i
     for key in ["exception.stacktrace", "error.chain"] {
         assert!(holds_key(&event.attributes, key), "{key}: {event:?}");
     }
+}
+
+/// The marks add up: a line at `error` holding an error value fails its span
+/// with no description, as its level does alone, and leaves the exception
+/// attributes its field does alone.
+#[test]
+fn a_line_at_error_holding_an_error_value_fails_its_span_and_leaves_its_exception_attributes() {
+    let failed = std::io::Error::other(REFUSED_BECAUSE);
+    let span = probe_unit_filing(&[], || {
+        tracing::error!(
+            target: "probe",
+            error = &failed as &(dyn std::error::Error + 'static),
+            "probe write failed",
+        );
+    });
+
+    let status = span.status.as_ref().expect("a status");
+    assert_eq!(status.code(), StatusCode::Error, "{span:?}");
+    assert_eq!(status.message, "", "{span:?}");
+    assert_eq!(
+        string_under(&span.attributes, "exception.message"),
+        Some(REFUSED_BECAUSE)
+    );
+    assert!(
+        holds_key(&span.attributes, "exception.stacktrace"),
+        "{span:?}"
+    );
+    let event = span
+        .events
+        .iter()
+        .find(|event| event.name == "probe write failed")
+        .unwrap_or_else(|| panic!("the line's event: {:?}", span.events));
+    assert_eq!(
+        string_under(&event.attributes, "error"),
+        Some(REFUSED_BECAUSE)
+    );
+    assert!(holds_key(&event.attributes, "error.chain"), "{event:?}");
+}
+
+/// An error value is no `error` field formatted as text: filed under that
+/// name with no message, it sets no status and its event is not named
+/// `exception`.
+#[test]
+fn a_line_with_no_message_whose_error_field_holds_an_error_value_sets_no_status() {
+    let failed = std::io::Error::other(REFUSED_BECAUSE);
+    let cause: &(dyn std::error::Error + 'static) = &failed;
+    let span = probe_unit_filing(&[], || {
+        tracing::warn!(target: "probe", error = cause);
+    });
+
+    assert!(
+        span.status
+            .as_ref()
+            .is_none_or(|status| status.code() == StatusCode::Unset),
+        "{span:?}"
+    );
+    assert_eq!(
+        string_under(&span.attributes, "exception.message"),
+        Some(REFUSED_BECAUSE)
+    );
+    let [event] = span.events.as_slice() else {
+        panic!("one event: {:?}", span.events)
+    };
+    assert_ne!(event.name, "exception", "{event:?}");
+    assert_eq!(
+        string_under(&event.attributes, "error"),
+        Some(REFUSED_BECAUSE)
+    );
+    assert_eq!(
+        string_under(&event.attributes, "exception.message"),
+        Some(REFUSED_BECAUSE)
+    );
+}
+
+/// A line matching every row takes each one's mark: its `error` field
+/// describes the span its level failed and names the event `exception`, and
+/// its error value leaves its own attributes beside, `exception.message` a
+/// second time on the event.
+#[test]
+fn a_line_at_error_with_no_message_an_error_field_and_an_error_value_takes_every_mark() {
+    let failed = std::io::Error::other(FAILED_BECAUSE);
+    let source: &(dyn std::error::Error + 'static) = &failed;
+    let span = probe_unit_filing(&[], || {
+        tracing::error!(target: "probe", error = %REFUSED_BECAUSE, cause = source);
+    });
+
+    let status = span.status.as_ref().expect("a status");
+    assert_eq!(status.code(), StatusCode::Error, "{span:?}");
+    assert_eq!(status.message, REFUSED_BECAUSE);
+    assert_eq!(
+        string_under(&span.attributes, "exception.message"),
+        Some(FAILED_BECAUSE)
+    );
+    assert!(
+        holds_key(&span.attributes, "exception.stacktrace"),
+        "{span:?}"
+    );
+    let [event] = span.events.as_slice() else {
+        panic!("one event: {:?}", span.events)
+    };
+    assert_eq!(event.name, "exception", "{event:?}");
+    assert_eq!(
+        string_under(&event.attributes, "cause"),
+        Some(FAILED_BECAUSE)
+    );
+    assert!(holds_key(&event.attributes, "cause.chain"), "{event:?}");
+    assert!(!holds_key(&event.attributes, "error"), "{event:?}");
+    let said: Vec<&str> = event
+        .attributes
+        .iter()
+        .filter(|attribute| attribute.key == "exception.message")
+        .filter_map(
+            |attribute| match attribute.value.as_ref()?.value.as_ref()? {
+                Value::StringValue(said) => Some(said.as_str()),
+                _ => None,
+            },
+        )
+        .collect();
+    assert_eq!(said, [REFUSED_BECAUSE, FAILED_BECAUSE], "{event:?}");
 }
 
 /// Fails the day tracing-opentelemetry keeps `log.` for the records of the

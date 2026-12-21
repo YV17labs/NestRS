@@ -1,15 +1,20 @@
 # The docs menu is checked as Starlight renders it
 
 STYLE § H shapes the menu: a group per row, two levels, at most twelve groups,
-each page linked once. **Chosen**: the menu is checked on Starlight's own route
-data, for each page, in the route middleware (`docs/src/routeData.ts` calls
-`menuOn`, `docs/src/menu.mjs`), so what is checked is what the reader sees.
+two pages a group at least, each page linked once. **Chosen**: the menu is
+checked on Starlight's own route data, for each page, in the route middleware
+(`docs/src/routeData.ts` calls `menuOn`, `docs/src/menu.mjs`), so what is
+checked is what the reader sees.
 `menuOn` rests on five fields of each `sidebar` entry Starlight computes —
 `type`, `label`, `href`, `entries` and `isCurrent` — and on the page's `id` for
 the one page left out, `404`. The config keeps a check of its own, `menuIn`,
 for what the route data cannot show: more than twelve groups, a label taken
-twice, a group written inside a group, and a key Starlight drops beside an
-item's `slug` (`.claude/upstream/starlight.md`).
+twice, a group written inside a group, an item writing `link`, since a rendered
+link reads the same whether Starlight resolved a `slug` to it or copied a
+`link`, and a key Starlight drops beside an item's `slug`
+(`.claude/upstream/starlight.md`). A group's pages are counted on the rendered
+menu, since the config writes a folder as one item whether it holds one page or
+fourteen.
 
 The vendor computes the menu and we read its result, never a copy of its logic
 (`docs-vendor-first.md`); a page that is not where the menu puts it is the same
@@ -28,6 +33,22 @@ fault as a page not at its file's path (`docs-page-is-its-path.md`).
   with no sidebar, so the one page every reader opens would be checked by no
   one, and a fault would surface after the whole site was built instead of on
   the page that holds it.
+- **Reading a rendered href for whether it is a page**: three review rounds each
+  found a spelling the pattern missed — a link beside one page passing the
+  two-page count, `/\` and a tab a browser reads as a host, a bare path that is
+  a served file or a redirect — each fix copying one more rule of the URL parser
+  or of the route table. Starlight decides what a page is when it resolves a
+  `slug` or a folder, and the one item bypassing that is refused as written.
 
-**Not held**: under `astro dev` a page is checked when it is opened; the build
-checks every page.
+**Not held**:
+
+- Under `astro dev` a page is checked when it is opened; the build checks every
+  page.
+- The rendered menu shows a group's links and never an item that rendered none,
+  so a short group's sentence names both of its sources, items holding too few
+  pages and a folder holding no page, and cannot say which holds. Closing it
+  takes the group's items as written beside its rendered links in the route
+  middleware, which Starlight's route data does not carry; reading the docs
+  collection's folders at config load is the prediction refused above.
+- A sidebar entry added after config load, by a Starlight plugin or a route
+  middleware, is read as a page; none exists.

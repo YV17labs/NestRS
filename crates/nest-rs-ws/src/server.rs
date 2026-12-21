@@ -4,6 +4,7 @@
 
 use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
+use std::fmt;
 use std::marker::PhantomData;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -15,10 +16,39 @@ use tokio::sync::mpsc::Sender;
 
 use crate::envelope::WsEnvelope;
 
-/// Identifies one live connection within a [`WsServer`]. Allocated on connect;
-/// never reused within a process run. Each `WsServer<G>` counts its own, so an
-/// id names a connection only in the registry that issued it.
-pub type ConnId = u64;
+/// Identifies one live connection of a [`WsServer`]: issued on connect, never
+/// handed out again, and answered by the registry that issued it alone — any
+/// other finds no connection under it. No number makes one.
+///
+/// ```compile_fail
+/// let id = nest_rs_ws::ConnId::from(7_u64);
+/// ```
+///
+/// ```compile_fail
+/// let id = nest_rs_ws::ConnId { registry: 0, number: 7 };
+/// ```
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct ConnId {
+    registry: u64,
+    number: u64,
+}
+
+impl ConnId {
+    /// The number its registry gave this connection and no other, counted from
+    /// `0`: what a log line, a span or a client is shown.
+    pub fn number(self) -> u64 {
+        self.number
+    }
+}
+
+impl fmt::Display for ConnId {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        fmt::Display::fmt(&self.number, f)
+    }
+}
+
+// Each registry's half of the ids it issues, so an id answers in no other.
+static REGISTRIES: AtomicU64 = AtomicU64::new(0);
 
 /// Bounded per-connection outbox capacity: a slow consumer sheds further pushes
 /// rather than growing memory without bound.
@@ -43,6 +73,7 @@ struct Conn {
 /// [`WsModule`]: crate::WsModule
 pub struct WsServer<G: 'static> {
     conns: Mutex<HashMap<ConnId, Conn>>,
+    serial: u64,
     next: AtomicU64,
     // `fn() -> G` keeps `WsServer<G>: Send + Sync` without bounding `G`.
     _gateway: PhantomData<fn() -> G>,
@@ -53,6 +84,7 @@ impl<G: 'static> Default for WsServer<G> {
     fn default() -> Self {
         Self {
             conns: Mutex::new(HashMap::new()),
+            serial: REGISTRIES.fetch_add(1, Ordering::Relaxed),
             next: AtomicU64::new(0),
             _gateway: PhantomData,
         }
@@ -73,7 +105,10 @@ impl<G: 'static> nest_rs_core::CarriesRemedy for WsServer<G> {
 
 impl<G: 'static> WsServer<G> {
     pub(crate) fn connect(&self, outbox: Sender<Frame>) -> ConnId {
-        let id = self.next.fetch_add(1, Ordering::Relaxed);
+        let id = ConnId {
+            registry: self.serial,
+            number: self.next.fetch_add(1, Ordering::Relaxed),
+        };
         self.conns.lock().insert(
             id,
             Conn {
@@ -412,8 +447,31 @@ mod tests {
     #[test]
     fn emit_to_an_unknown_connection_returns_false() {
         let server = WsServer::<Detached>::default();
-        let id: ConnId = 99;
+        let id = server.connect(unbounded_channel().0);
+        server.disconnect(id);
         assert!(!server.emit(id, "x", &"y").expect("serializes"));
+    }
+
+    #[test]
+    fn an_id_reaches_no_connection_of_another_registry() {
+        let first = WsServer::<Detached>::default();
+        let other = WsServer::<Detached>::default();
+        let (tx_first, _rx_first) = unbounded_channel();
+        let (tx_other, mut rx_other) = unbounded_channel();
+        let first_id = first.connect(tx_first);
+        let other_id = other.connect(tx_other);
+
+        assert_eq!(
+            first_id.number(),
+            other_id.number(),
+            "each registry counts from 0, which is what made the ids collide",
+        );
+        assert!(!other.emit(first_id, "x", &1).expect("serializes"));
+        assert!(recv_all(&mut rx_other).is_empty());
+
+        Registry::join(&other, first_id, "room");
+        assert_eq!(other.emit_to("room", "x", &1).expect("serializes"), 0);
+        assert!(recv_all(&mut rx_other).is_empty());
     }
 
     #[test]
@@ -454,13 +512,14 @@ mod tests {
         server.disconnect(second);
         let fourth = open();
 
-        let handed = [first, second, third, fourth];
-        let distinct: HashSet<ConnId> = handed.into_iter().collect();
+        let handed = [first, second, third, fourth].map(ConnId::number);
+        let distinct: HashSet<u64> = handed.into_iter().collect();
         assert_eq!(
             distinct.len(),
             handed.len(),
             "a registry hands a number out once: {handed:?}",
         );
+        assert_eq!(handed, [0, 1, 2, 3], "and counts them from 0");
     }
 
     #[test]
@@ -569,8 +628,9 @@ mod tests {
     #[test]
     fn registry_dyn_dispatch_routes_join_and_leave_through_the_registry() {
         let server: Arc<dyn Registry> = Arc::new(WsServer::<Detached>::default());
-        Registry::join(&*server, 999, "room");
-        Registry::leave(&*server, 999, "room");
+        let unknown = WsServer::<Detached>::default().connect(unbounded_channel().0);
+        Registry::join(&*server, unknown, "room");
+        Registry::leave(&*server, unknown, "room");
         assert_eq!(
             Registry::broadcast_value(&*server, "x", serde_json::json!(1)),
             0,
@@ -582,7 +642,7 @@ mod tests {
             "empty room ⇒ zero frames",
         );
         assert!(
-            !Registry::emit_value(&*server, 999, "x", serde_json::json!(1)),
+            !Registry::emit_value(&*server, unknown, "x", serde_json::json!(1)),
             "unknown connection ⇒ false",
         );
     }

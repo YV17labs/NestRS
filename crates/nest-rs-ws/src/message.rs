@@ -237,7 +237,7 @@ pub(crate) async fn answer<G: Gateway>(
 ) -> Answered {
     let mut view = WsView::new(client.clone(), event, Some(path), data);
     let outcome = {
-        let peer = Peer::new(None, Some(client.id()));
+        let peer = Peer::new(None, Some(client.id().number()));
         let mut cx = new_unit_context(message.handler, &mut view, Some(peer), deadline);
         let mut tail = MessageTail {
             gateway,
@@ -267,7 +267,7 @@ pub(crate) async fn unserved(
     };
     let mut view = WsView::new(client.clone(), operation_log::OTHER, Some(path), data);
     let outcome = {
-        let peer = Peer::new(None, Some(client.id()));
+        let peer = Peer::new(None, Some(client.id().number()));
         let mut cx = new_unit_context(&UNSERVED, &mut view, Some(peer), deadline);
         dispatch(&mut cx, chains, &mut UnservedTail(refusal)).await
     };

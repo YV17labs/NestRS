@@ -1344,7 +1344,8 @@ conflict and answers `500`. One variable tags it:
 NESTRS_SEAORM__OBSERVE_SERIALIZATION_CONFLICTS=true
 ```
 
-or the pinned config:
+or a pin, which takes every other row of [the table](#configuration) off the
+`.env` files, its URL included:
 
 ```rust title="apps/api/src/module.rs"
 SeaOrmModule::for_root(SeaOrmConfig {

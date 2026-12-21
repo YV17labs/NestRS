@@ -48,7 +48,10 @@ NESTRS_STATIC_FILES__ROOT=web/dist nestrs run dev api
 ```
 
 A file changed under it is served as it now is. A root unset, missing or no
-directory fails the boot.
+directory fails the boot. Under a pinned `StaticFilesConfig`, every row of
+[the table](#configuration) is the pin's, the process's or its default
+([the dual-path rule](/configuration/#the-dual-path-rule)): a row a `.env`
+file alone names is not read, and for `ROOT` the boot fails as with none named.
 
 ### Embedding the files in the binary
 

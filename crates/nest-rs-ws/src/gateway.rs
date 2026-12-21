@@ -56,8 +56,8 @@ pub trait Gateway: Send + Sync + 'static {
     /// the call, a refusal or an error answered as its frame and filed at once.
     /// No guard and no layer runs here — a message arriving on a socket runs them
     /// around the handler, the class gate after its guards. `client` stays the handle it
-    /// is: a test passes [`WsClient::for_test`], and a row judged for this call's caller
-    /// refuses to be pushed through a handle kept from a socket ([`WsClient::emit`]).
+    /// is, never made the running connection by this call: [`WsClient::emit`] says which
+    /// caller a push through it is written for. A test passes [`WsClient::for_test`].
     async fn dispatch(&self, client: &WsClient, event: &str, data: serde_json::Value) -> WsReply {
         let (data, attached) = match self.__nestrs_gate(event) {
             Some((handler, gate)) => match crate::guard::gate_alone(client, handler, gate, data) {

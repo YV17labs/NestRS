@@ -364,7 +364,8 @@ impl WsClient {
     /// Written for the caller in this connection's own units: a message, a hook,
     /// what either carried on. Anywhere else, another connection's unit and a handler
     /// [`Gateway::dispatch`](crate::Gateway::dispatch) runs off this socket included, it is
-    /// written as [`WsServer::emit`] writes, so a row judged for a caller refuses. A row
+    /// written as [`WsServer::emit`] writes, so a row judged for a caller refuses; off every
+    /// socket, [`for_test`](Self::for_test)'s client alone is written for the caller. A row
     /// that refuses is an `Err`, sends no frame and files one line naming the event.
     pub fn emit<T: Serialize>(&self, event: &str, data: &T) -> Result<bool, serde_json::Error> {
         let written = if crate::gateway::runs_on(self) {

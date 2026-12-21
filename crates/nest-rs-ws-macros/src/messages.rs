@@ -657,7 +657,8 @@ fn expand(args: TokenStream, input: TokenStream) -> TokenStream {
                             let __gw = ::std::sync::Arc::new(
                                 <#self_ty>::__nestrs_from_container(__container),
                             );
-                            // Unreachable once booted: the access graph refuses a missing registry.
+                            // The access graph refuses a missing registry before this, but for a gateway a
+                            // module registers by hand, which it does not see.
                             let __server = <#self_ty>::__nestrs_registry(__container).expect(
                                 "WebSocket gateway requires its connection registry — add `WsModule` to a \
                                  module's `imports`; it owns every registry, namespaced or not",

@@ -274,19 +274,42 @@ fn warn_if_shed(event: &str, kind: &'static str, sent: usize, shed: usize) {
     }
 }
 
-/// Per-connection handle a `#[subscribe_message]` handler receives by
-/// declaring a `&WsClient` parameter. Holds its gateway's registry as a
-/// type-erased [`Registry`], free of the gateway's type.
-#[derive(Clone)]
+/// Per-connection handle a connection hook or a `#[subscribe_message]` handler
+/// receives by declaring a `&WsClient` parameter: lent for the unit its own
+/// connection runs, neither cloned nor built, so [`emit`](Self::emit) writes for
+/// that unit's caller and no other. What outlives the unit is [`id`](Self::id),
+/// which [`WsServer::emit`] takes. Holds its gateway's registry as a type-erased
+/// [`Registry`], free of the gateway's type.
+///
+/// ```compile_fail
+/// fn kept(client: &nest_rs_ws::WsClient) -> nest_rs_ws::WsClient {
+///     client.clone()
+/// }
+/// ```
+///
+/// ```compile_fail
+/// fn rebuilt(client: &nest_rs_ws::WsClient) -> nest_rs_ws::WsClient {
+///     nest_rs_ws::WsClient::new(client.id(), client.registry().clone())
+/// }
+/// ```
 pub struct WsClient {
     id: ConnId,
     registry: Arc<dyn Registry>,
 }
 
 impl WsClient {
-    /// Build a client handle over a connection id and its gateway's registry.
-    pub fn new(id: ConnId, registry: Arc<dyn Registry>) -> Self {
+    /// The handle of connection `id` of `registry`, built where its connection is served.
+    pub(crate) fn new(id: ConnId, registry: Arc<dyn Registry>) -> Self {
         Self { id, registry }
+    }
+
+    /// This handle again, for the view of a unit its connection runs.
+    // No `Clone`: a handle kept past its unit would `emit` for whoever calls then.
+    pub(crate) fn for_view(&self) -> Self {
+        Self {
+            id: self.id,
+            registry: Arc::clone(&self.registry),
+        }
     }
 
     /// Throwaway client backed by a fresh [`WsServer`] and a closed outbox, for
@@ -321,8 +344,9 @@ impl WsClient {
     }
 
     /// Send `data` under `event` to this connection only, written for the
-    /// caller: a wire row judged for the caller passes, and one that refuses is
-    /// an `Err` whose line names the event.
+    /// caller, who is this connection's since the handle never leaves its unit:
+    /// a wire row judged for the caller passes, and one that refuses is an `Err`
+    /// whose line names the event.
     pub fn emit<T: Serialize>(&self, event: &str, data: &T) -> Result<bool, serde_json::Error> {
         Ok(self.registry.emit_value(
             self.id,

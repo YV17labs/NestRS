@@ -17,6 +17,7 @@ const third = (label, inner, href) => `the menu's group \`${label}\` renders a g
 const thirdEmpty = (label, inner) => `the menu's group \`${label}\` renders a group inside it, \`${inner}\`, holding no page: the menu is two levels, a group and its pages (docs/STYLE.md §H) — a group written among a group's items in docs/astro.config.mjs renders so: remove it`;
 const linkedTwice = (href, first, second) => `the menu links \`${href}\` twice, in \`${first}\` and in \`${second}\`: a page stands in the menu once (docs/STYLE.md §H) — drop one of the two items of docs/astro.config.mjs listing it`;
 const linkedNowhere = (file) => `the menu links the page \`${file}\` nowhere: a page stands in the menu once, named by its slug or in a folder a group autogenerates (docs/STYLE.md §H) — list it in docs/astro.config.mjs, in the group of what its reader does`;
+const tooFew = (label, held) => `the menu's group \`${label}\` holds ${held}, and at least two: a group of one page is a heading over a lone item (docs/STYLE.md §H) — in docs/astro.config.mjs, move its items into the group of what their reader does and drop the group`;
 const rowIsLink = (label, href) => `the menu's entry \`${label}\` renders a link, \`${href}\`, not a group: every row of the menu is a group and its pages (docs/STYLE.md §H) — an entry of docs/astro.config.mjs carrying \`slug\` renders so, its \`items\` dropped: remove the \`slug\`, a group naming a page among its \`items\``;
 const row = (label, href, isCurrent = false) => ({ ...link(href, isCurrent), label });
 const stopsOn = (sidebar, message, id = 'x', file = 'src/content/docs/x.mdx') => assert.throws(() => menuOn(sidebar, id, file), { name: 'Error', message });
@@ -128,18 +129,28 @@ test('a group Starlight renders inside a group and holding no page is refused as
 });
 
 test('a row Starlight renders as a link is refused, naming its label and where it leads, whatever page is rendered', () => {
-  stopsOn([rendered('Start here', [link('/', true)]), row('Reference', '/glossary/')], rowIsLink('Reference', '/glossary/'));
+  stopsOn([rendered('Start here', [link('/', true), link('/why/')]), row('Reference', '/glossary/')], rowIsLink('Reference', '/glossary/'));
   stopsOn([row('Reference', '/glossary/', true)], rowIsLink('Reference', '/glossary/'), 'glossary', 'src/content/docs/glossary.mdx');
   stopsOn([row('Reference', '/glossary/')], rowIsLink('Reference', '/glossary/'), '404', 'src/content/docs/404.md');
 });
 
 test('a place the menu links twice is refused, naming both groups, whatever page is rendered', () => {
   stopsOn(
-    [rendered('Data', [link('/redis/')]), rendered('Background work', [link('/x/', true), link('/redis/')])],
+    [rendered('Data', [link('/redis/'), link('/seaorm/')]), rendered('Background work', [link('/x/', true), link('/redis/')])],
     linkedTwice('/redis/', 'Data', 'Background work'),
   );
   stopsOn([rendered('A', [link('/glossary/', true), link('/glossary')])], linkedTwice('/glossary', 'A', 'A'));
   stopsOn([rendered('Start here', [link('/', true), link('/')])], linkedTwice('/', 'Start here', 'Start here'));
+});
+
+test('a group Starlight renders with fewer than two pages is refused, naming the group and the page it holds, whatever page is rendered', () => {
+  const start = rendered('Start here', [link('/', true), link('/why/')]);
+  stopsOn([start, rendered('GraphQL', [link('/graphql/')])], tooFew('GraphQL', 'one page, `/graphql/`'));
+  stopsOn([rendered('GraphQL', [link('/graphql/', true)])], tooFew('GraphQL', 'one page, `/graphql/`'), 'graphql', 'src/content/docs/graphql/index.mdx');
+  stopsOn([rendered('GraphQL', [link('/graphql/')])], tooFew('GraphQL', 'one page, `/graphql/`'), '404', 'src/content/docs/404.md');
+  stopsOn([start, rendered('MCP', [])], tooFew('MCP', 'no page'));
+  const menu = [start, rendered('Serving clients', [link('/http/'), link('/graphql/')])];
+  assert.equal(menuOn(menu, '', 'src/content/docs/index.mdx'), menu);
 });
 
 test('a page the menu links nowhere is refused by its file, but the error page', () => {
@@ -153,9 +164,13 @@ test('a page the menu links nowhere is refused by its file, but the error page',
 test("the first fault in the menu's order is the one named, ahead of the page linked nowhere", () => {
   stopsOn([rendered('A', [link('/x/'), link('/x/')]), rendered('B', [rendered('g', [link('/b/g/y/')])])], linkedTwice('/x/', 'A', 'A'));
   stopsOn([rendered('A', [link('/x/'), link('/x/'), rendered('g', [link('/a/g/y/')])])], third('A', 'g', '/a/g/y/'));
-  stopsOn([rendered('A', [link('/x/')]), rendered('B', [link('/x/')])], linkedTwice('/x/', 'A', 'B'));
+  stopsOn([rendered('A', [link('/x/'), link('/y/')]), rendered('B', [link('/x/'), link('/z/')])], linkedTwice('/x/', 'A', 'B'));
   stopsOn([rendered('A', [rendered('g', [link('/a/g/y/')])])], third('A', 'g', '/a/g/y/'));
   stopsOn([rendered('A', [link('/x/'), link('/x/')]), row('B', '/y/')], linkedTwice('/x/', 'A', 'A'));
   stopsOn([row('B', '/x/'), rendered('A', [link('/x/'), link('/x/')])], rowIsLink('B', '/x/'));
-  stopsOn([rendered('A', [link('/x/')]), row('B', '/x/')], rowIsLink('B', '/x/'));
+  stopsOn([rendered('A', [link('/x/'), link('/y/')]), row('B', '/x/')], rowIsLink('B', '/x/'));
+  stopsOn([rendered('A', [link('/x/')]), rendered('B', [link('/x/'), link('/z/')])], tooFew('A', 'one page, `/x/`'));
+  stopsOn([rendered('A', [link('/x/'), link('/y/')]), rendered('B', [link('/x/')])], linkedTwice('/x/', 'A', 'B'));
+  stopsOn([rendered('A', [link('/x/')]), row('B', '/y/')], tooFew('A', 'one page, `/x/`'));
+  stopsOn([rendered('A', [link('/y/')])], tooFew('A', 'one page, `/y/`'));
 });

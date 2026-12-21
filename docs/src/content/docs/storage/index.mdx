@@ -506,10 +506,14 @@ StorageModule::for_root(StorageConfig {
 ```
 
 `Default` names no store and no credential, so an unset store fails the boot by
-name in every profile. This pin names the store alone: its pair, and its endpoint
-when the server is not AWS's, are fields you add to it or variables the process
-exports. A pair left in `.env.development` fails the boot, naming `ACCESS_KEY` as
-unset.
+name in every profile. This pin names the store alone and takes every other row of
+the table off the `.env` files: each is a field you add to the pin or a variable
+the process exports, and its default otherwise.
+
+A pair left in `.env.development` fails the boot, naming `ACCESS_KEY` as unset,
+and so does `CREDENTIALS=chain` left there, since the pin's default is `static`. A
+`REGION`, an `ENDPOINT` or a `FORCE_PATH_STYLE` left there is not read either:
+requests go to AWS, signed for `us-east-1`, path-style.
 
 Plain HTTP is a [`Surface`](/configuration/#opening-a-surface-in-development)
 left to the profile. An app whose authentication strategy injects `Storage` keeps

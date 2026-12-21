@@ -277,8 +277,8 @@ wrong, each filed by a reader following a page verbatim — check them on sight:
   OpenTelemetry specification's `OTEL_*`, which belong to the ecosystem.
 - **A pin said to be overlaid by its variables.** A `for_root` pin is a base the process's
   variables overlay, never a `.env` file's: a page says so in those words and links
-  `/configuration/#the-dual-path-rule`, and a pin naming part of a config says where the rest
-  comes from.
+  `/configuration/#the-dual-path-rule`, and a pin naming part of a config says where every other
+  row of its table comes from, never some of them.
 
 Internal links and their anchors are the build's: `starlight-links-validator` fails it on one that
 does not resolve. A route that moved gets an entry in `src/redirects/<section>.json`, the table

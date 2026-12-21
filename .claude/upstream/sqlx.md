@@ -10,7 +10,8 @@
 - **Effect** — of OpenTelemetry's pool metrics, `db.client.connection.count`,
   `.max`, `.idle.min` and `.timeouts` are exported; `.pending_requests`,
   `.wait_time`, `.create_time` and `.use_time` are not.
-- **Our side** — the documented limit, on `opentelemetry/metrics.mdx`, and the
+- **Our side** — the documented limit, on `opentelemetry/index.mdx`, *What the framework
+  records on its own*, and the
   pool's reading in `crates/nest-rs-seaorm/src/pool.rs`.
 - **Canary** — none: a new API is read in the release notes when the version
   moves.

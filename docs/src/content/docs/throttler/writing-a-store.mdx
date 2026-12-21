@@ -9,11 +9,34 @@ import { Aside } from '@astrojs/starlight/components';
 
 The throttler's counter sits behind a `ThrottlerStore`. The port keeps the
 policy — which limit a unit runs under, whose bucket a hit falls in, what a
-failure means — and a store **counts and nothing else**. At the end of this
-page your store counts every edge's hits, shared across replicas, and refuses
-the caller whenever it cannot count. Every excerpt is `nest-rs-redis`'s
-store or the throttler's own suite, compiled and run in the framework's
-tests.
+failure means — and a store counts and nothing else, through three calls:
+
+```rust title="crates/nestrs-<storage>/src/store.rs"
+use nest_rs::core::async_trait;
+use nest_rs::throttler::{Decision, Throttle, ThrottlerStore, ThrottlerStoreError};
+
+pub struct StorageThrottler;
+
+#[async_trait]
+impl ThrottlerStore for StorageThrottler {
+    async fn hit(&self, key: &str, limit: Throttle) -> Result<Decision, ThrottlerStoreError> {
+        todo!()
+    }
+
+    fn name(&self) -> &'static str {
+        todo!()
+    }
+
+    fn in_process(&self) -> bool {
+        todo!()
+    }
+}
+```
+
+At the end of this page your store counts every edge's hits, shared across
+replicas, and refuses the caller whenever it cannot count. Every excerpt is
+`nest-rs-redis`'s store or the throttler's own, compiled and run in the
+framework's tests.
 
 ## Install
 
@@ -31,6 +54,8 @@ settings at that crate. A store whose crate opens its own client adds `config`, 
 `throttler`.
 
 ## The contract
+
+### Counting a hit
 
 `hit` counts one hit for a bucket under a limit, and answers whether it is
 allowed and, when it is not, how long until the window resets — the
@@ -66,15 +91,6 @@ The count and its window move as one step — Redis's is one Lua script, so two
 replicas never both read a count and both write it. `name` is what the guard
 reports your store as, your type's name by default.
 
-**What you are handed.** `in_process` defaults to `false`: a store whose
-counters leave the process is handed each bucket's subject as a pseudonym, an
-HMAC under `<PREFIX>_THROTTLER__PSEUDONYM_KEY`, and the boot refuses it without
-that key — a client's address or identity never reaches your storage. A store
-whose counters never leave the process returns `true` and is handed each
-subject as it is. Who a hit belongs to is the transport's answer
-(`<PREFIX>_HTTP__TRUSTED_PROXIES` among it), never the store's, so the trait
-carries no proxy setting.
-
 <Aside type="note">
 **Fixed-window by design.** `Throttle { limit, window }` maps one-to-one onto
 a counter plus a TTL — the shape every distributed store implements cheaply.
@@ -82,15 +98,27 @@ Sliding-window and token-bucket algorithms need per-key state the trait does
 not carry; implement them in a crate of your own, with their own store type.
 </Aside>
 
-## A table you bound
+### Receiving a pseudonym
 
-A WebSocket connection's bucket comes under a key each reconnect mints anew, so
-a client opens as many buckets as it reconnects, and your store is handed their
-hits through `hit`, like any other caller's, with nothing to tell them apart.
-Hold every live bucket to its window's end, as `RedisThrottler` does: a table
-that refuses a new key once full lets one client refuse every other caller by
-reconnecting. The in-memory store counts connections in a table of their own
-([Rate limiting](/rate-limiting/#alternative-stores--redis-and-anywhere-else)).
+`in_process` defaults to `false`. A store whose counters never leave the
+process says so, as the in-memory store does:
+
+```rust title="from nest-rs-throttler's in-memory store, abridged"
+#[async_trait]
+impl ThrottlerStore for InMemoryThrottler {
+    // …
+    fn in_process(&self) -> bool {
+        true
+    }
+}
+```
+
+It is handed each subject as it is. A store whose counters leave the process
+is handed each bucket's subject as a pseudonym, an HMAC under
+`<PREFIX>_THROTTLER__PSEUDONYM_KEY`, and the boot refuses it without that key,
+so a client's address or identity never reaches your storage. Who a hit belongs
+to is the transport's answer (`<PREFIX>_HTTP__TRUSTED_PROXIES` among it), never
+the store's, so the trait carries no proxy setting.
 
 ## The binding
 
@@ -172,9 +200,9 @@ The connection's readiness check belongs to the module that opens it, never
 to the store's binding: `RedisModule` attaches Redis's, and the module opening
 a client of your crate's attaches an `IndicatorEntry` keyed `nestrs_<storage>`
 from the `register` of the module its `for_root` imports by type —
-[an indicator a module attaches](/health/indicators/#an-indicator-a-module-attaches).
+[a check a module attaches](/health/#attaching-a-check-from-a-module).
 
-## Test it
+## Testing
 
 The throttler's own suite binds its test stores the way a store's module
 does, and proves each failure is refused:
@@ -211,6 +239,7 @@ neighbours for a panic and a silence, and `tests/integration/module.rs`'s
 backend, prove two hits from two app instances share one bucket, and that a
 window resets when its time is up. No behaviour kit ships for stores yet, so
 these cases are yours to write.
+How a suite is laid out is on [Testing](/testing/#laying-out-a-suite).
 
 ## What fails if you get it wrong
 
@@ -225,10 +254,16 @@ these cases are yours to write.
   `Retry-After: 1`, the guard's floor for a wait of zero — and refuses it again.
 - **A second store binding** fails the boot, its message ending in
   `BACKEND_REMEDY`.
+- **A table that refuses a new key once full.** A WebSocket connection's bucket
+  comes under a key each reconnect mints anew, handed to `hit` like any other
+  caller's, so such a table lets one client refuse every other caller by
+  reconnecting: hold every live bucket to its window's end, as `RedisThrottler`
+  does. The in-memory store counts connections in a table of their own
+  ([its limits](/throttler/#limits)).
 
 ## Going further
 
-- [Rate limiting](/rate-limiting/) — the guard, its buckets and the Redis
-  store an app imports.
+- [Rate limiting on Valkey](/redis-throttler/) — the store the framework ships.
+- [Rate limiting](/throttler/) — the guard, its limits and its buckets.
 - [Extending NestRS](/extending/) — every contract a driver's crate may
   implement.

@@ -1,77 +1,29 @@
 ---
 title: OpenTelemetry
-description: Traces, logs and metrics, W3C propagation and OTLP export — wired by one line in main, configured by the specification's own OTEL_* variables.
+description: "Export traces, metrics and logs over OTLP from one line of main, configured by the specification's own OTEL_* variables."
 sidebar:
   order: 1
 ---
 
-`nest-rs-opentelemetry` is the OpenTelemetry layer of the framework. It installs
-a [`tracing`](https://docs.rs/tracing) subscriber, batches traces / logs /
-metrics through the official
-[`opentelemetry`](https://crates.io/crates/opentelemetry) +
-[`opentelemetry_sdk`](https://crates.io/crates/opentelemetry_sdk) +
-[`opentelemetry-otlp`](https://crates.io/crates/opentelemetry-otlp) crates,
-names what it exports after the semantic conventions' 1.42 release, which
-[`opentelemetry-semantic-conventions`](https://crates.io/crates/opentelemetry-semantic-conventions)
-carries, and links the `tracing` span tree to its OTel counterpart through
-[`tracing-opentelemetry`](https://crates.io/crates/tracing-opentelemetry).
+import { Aside } from '@astrojs/starlight/components';
 
-Three signal types ship in one crate, behind one line of `main`:
+The `opentelemetry` feature exports what the app already records, traces,
+metrics and log lines, to any OTLP collector. One line at the top of `main`
+starts it:
 
-- **[Traces](/opentelemetry/traces/)** — every request, job and scheduled tick
-  opens a span, and so does every unit a package declares, exported under the
-  same trace and span ids its log lines carry; each SQL statement, Redis
-  command and HTTP request it sends is a client span beneath it — your own
-  `reqwest` client's through [`ReqwestMiddleware`](/reqwest/),
-  which carries the trace onward; W3C `traceparent` propagation and sampling,
-  seeded onto the framework's span constructor, stitch distributed traces
-  together.
-- **[Logs](/opentelemetry/logs/)** — `tracing::info!` and friends flow to the
-  console **and** to OTel logs (via
-  [`opentelemetry-appender-tracing`](https://crates.io/crates/opentelemetry-appender-tracing))
-  with structured fields, configurable level per layer, and JSON for prod.
-- **[Metrics](/opentelemetry/metrics/)** — every HTTP request, queue job and
-  MCP operation is timed in the histogram its semantic conventions name, and
-  every SQL statement and Redis command in `db.client.operation.duration`,
-  counted whatever the console or the sampler keeps; the process and its tokio
-  runtime report their own load; inject `Arc<Metrics>` and
-  record on counters / histograms / gauges of your own, named as the
-  OpenTelemetry Metrics API names them; metrics batch on a `PeriodicReader` and
-  export through the same OTLP endpoint as the traces.
-
-Each page of this section marks the names it lists stable, in development,
-NestRS's own or the library's, and [Telemetry names](/semver/#telemetry-names)
-says what each mark promises until the next major.
-
-What an export costs a request — 5.8 µs of CPU on one core for the three
-signals, most of it the traces — is
-[measured beside the benchmarks](/benchmarks/#what-exporting-telemetry-costs).
-
-## Install
-
-```bash
-cargo add nest-rs --features opentelemetry
-```
-
-A headless binary (a queue worker) and an app serving HTTP install the same
-line: what this crate adds hangs off the framework's span constructor, which
-every edge opens — see [Feature flags](#feature-flags) below.
-
-## Wire it in
-
-```rust title="apps/auth/src/main.rs (from the demo)"
+```rust title="apps/api/src/main.rs (from the demo)"
 use anyhow::Result;
 use nest_rs::core::App;
 use nest_rs::opentelemetry::OpenTelemetry;
 
-use auth::AuthModule;
+use api::ApiModule;
 
 #[nest_rs::main]
 async fn main() -> Result<()> {
     let _otel = OpenTelemetry::init()?;
 
     App::builder()
-        .module::<AuthModule>()
+        .module::<ApiModule>()
         .build()
         .await?
         .run()
@@ -79,44 +31,51 @@ async fn main() -> Result<()> {
 }
 ```
 
-One line, one rule: there is no module to import for it, and nothing for a
-suite to call. `OpenTelemetry::init()?` installs the global subscriber and
-must run **before** `App::builder()`. It takes no name: the
-service is the binary `#[nest_rs::main]` started, named and versioned from its
-package's manifest. The returned guard flushes batch exporters on Drop, so it
-must live until `main` returns — bind it to `_otel`, never `_`, which drops it
-on the spot. The guard is `#[must_use]`, and `clippy::let_underscore_must_use`
-refuses the discard: a `nestrs new` workspace denies it for every member; a
-project of your own turns it on in its `[workspace.lints.clippy]`, or the
-trap stays open, since clippy leaves that lint off by default. That flush is
-bounded: the three providers export at once, and what is still exporting after
-three seconds (`FLUSH_TIMEOUT`) is abandoned with a line on stderr naming it,
-so a collector that stopped answering delays the exit by three seconds and
-never holds it. Three is the step of
-[the way down](/fundamentals/shutdown/#the-way-down) before the console's last
-second, which sums to 29.5 seconds under a Kubernetes pod's 30-second grace.
-Nothing is mounted per request: what it adds to a span reaches every edge
-through the framework's span constructor. The one module of this crate,
-`OpenTelemetryModule`, provides [`Metrics`](/opentelemetry/metrics/) to the
-module whose provider injects them, and an app recording no metric of its own
-imports it nowhere.
+Every unit's span is now exported under the ids its lines carry, each SQL
+statement, Redis command and outbound request is a client span beneath it, each
+unit is timed in its convention's histogram, the process and its runtime report
+their load, and every line the console admits is bridged to OTel logs. Nothing
+is mounted per request. Without the feature, the request span, the access line
+and the W3C trace context are still there ([correlation](/fundamentals/correlation/)).
 
-`init` stays a line of `main` rather than a `#[nest_rs::main]` key: a pinned
-config goes through `init_with`, and one way to start telemetry beats two.
+## Install
 
-## Configure the exporter
+```bash
+cargo add nest-rs --features opentelemetry
+```
 
-The exporter reads the variables the OpenTelemetry specification names —
-`OTEL_*`, with no prefix — over what `OpenTelemetryConfig` pins. Every one of
-them, and the TLS an export runs over, is on
-[OpenTelemetry configuration](/opentelemetry/configuration/).
+A headless binary, a queue worker, installs the same line: what the crate adds
+hangs off the span constructor every edge opens its unit through.
 
-## See it on your machine
+The umbrella's `opentelemetry` turns on `nest-rs-opentelemetry` with its one
+feature, `otlp`, its default: the OTLP exporters, the bridge of the console's
+lines into OTel logs, and `Metrics` with `OpenTelemetryModule`. A binary
+depending on the crate alone with `default-features = false` links no OTel SDK
+and keeps a console-only subscriber, with neither `Metrics` nor its module; its
+boot line names the service as the exporters' resource would, and of the three
+selectors it honours `none` alone, refusing `otlp` and an endpoint set for a
+signal it leaves on ([what fails](#what-fails-if-you-get-it-wrong)).
 
-The framework builds no dashboard: any OTLP backend reads what it exports, and
-reads it in the conventions' names its own dashboards expect. For a first look,
-Grafana's open-source all-in-one image — Tempo, Prometheus, Loki and Grafana in
-one container — takes the export as it comes:
+## Wire it in
+
+The one line goes before `App::builder()`:
+
+```rust title="apps/api/src/main.rs (from the demo, abridged)"
+let _otel = OpenTelemetry::init()?;
+```
+
+It installs the global subscriber and takes no name: the service is the binary
+`#[nest_rs::main]` started, named and versioned from its manifest. The returned
+guard flushes the exporters on drop, so bind it to `_otel` and never `_`; it is
+`#[must_use]`, and `clippy::let_underscore_must_use`, which a `nestrs new`
+workspace denies, refuses the discard. The flush is bounded by `FLUSH_TIMEOUT`,
+three seconds, after which what is still exporting is abandoned with a line on
+stderr ([the way down](/fundamentals/shutdown/#the-way-down)).
+
+## Run it
+
+Any OTLP backend reads the export, in the conventions' names its dashboards
+expect. For a first look, an all-in-one image takes it as it comes:
 
 ```bash
 docker run --rm -p 3000:3000 -p 4318:4318 grafana/otel-lgtm:0.40.0
@@ -127,68 +86,575 @@ OTEL_EXPORTER_OTLP_ENDPOINT=http://localhost:4318 OTEL_METRIC_EXPORT_INTERVAL=50
 ```
 
 Send the app a few requests, then open `http://localhost:3000`: each request's
-trace, its statements and Redis commands under it, in Tempo; the durations the
-framework records ([Metrics](/opentelemetry/metrics/#what-every-unit-records-on-its-own))
-and the process's own in Prometheus; the log lines in Loki, joined to their trace
-by `trace_id`. The export goes over plain HTTP to this machine's loopback, which
-the boot honours without a word.
+trace with its statements and Redis commands under it, the durations and the
+process's own load, and the log lines joined to their trace by `trace_id`. The
+export goes over plain HTTP to this machine's loopback, which the boot honours
+without a word.
 
-## Feature flags
+## Traces
 
-`nest-rs-opentelemetry` ships one feature of its own, which you never name: the
-umbrella's `opentelemetry` feature turns it on.
+Spans come from `tracing`, and the SDK adopts the trace id the kernel already
+decided, so a log line and the exported span name one request by one value.
+Propagation and the proxies it trusts are the transport's
+([correlation](/fundamentals/correlation/)): any client of your own sends
+`nest_rs::core::current_traceparent()`, and the response carries
+`traceresponse`.
 
-- **`otlp`** (default) — pulls the `opentelemetry-*` crates, installs the OTLP
-  exporters for traces / metrics / logs, bridges `tracing` events into OTel
-  logs, seeds the remote parent link and the sampler's verdict onto the
-  framework's span constructor, and provides `Metrics` through
-  `OpenTelemetryModule`. Without it, the subscriber stays a console-only
-  `tracing` setup, and neither `Metrics` nor its module exists — useful for a
-  tiny binary that should not link the OTel SDK. Its boot line names the service
-  as the exporters' resource would, under the same variables and the same refusals.
-  Such a binary still reads the three selectors: `none` is all it honours, and
-  any other value, `otlp` included, fails the boot naming the variable, since
-  nothing would ship. For the same reason an endpoint set for a signal its
-  selector leaves on — `OTEL_EXPORTER_OTLP_ENDPOINT`, a signal's own, or a
-  pinned `otlp_endpoint` — fails the boot naming it and the feature, unless
-  `OTEL_SDK_DISABLED=true`.
+### Tracing your own code
 
-There is no `http` feature: the remote parent link and the sampling decision
-reach every edge through the span constructor, so a queue worker gets them as
-an HTTP app does, and nothing here compiles the HTTP transport. Without this
-crate you still get the request span, the access log and the whole W3C trace
-context — `trace_id`, `span_id`, `traceparent` across a queue: those are the
-transport's, and they do not wait on it.
+`#[tracing::instrument]` opens a span that stays current for the whole async
+fn:
 
-```toml title="Cargo.toml"
-nest-rs = { workspace = true, features = ["opentelemetry"] }
+```rust title="crates/features/src/users/http/controller.rs"
+#[get("/{id}")]
+#[tracing::instrument(skip(self), fields(user_id = %id.0))]
+async fn read(&self, id: Path<Uuid>) -> Result<Json<User>> {
+    let user = self.svc.find(id.0).await?;
+    Ok(Json(user))
+}
 ```
 
-## Boot-time safety
+A line filed inside it, at a level the console's filter admits, is exported
+with the span as one of its events, the framework's own lines included. Its
+fields are the event's attributes, but for
+[an error field](#a-failed-span-says-why) and a field named under `log.`. Prefer
+`field = %value` to `format!`: a field stays filterable in the backend.
 
-```text frame="terminal"
-Error: OTEL_EXPORTER_OTLP_ENDPOINT sets an OTLP endpoint, but nothing exports to
-it: the process logs through the kernel's console alone — add `let _otel =
-nest_rs::opentelemetry::OpenTelemetry::init()?;` at the top of `main`, with the
-umbrella's `opentelemetry` feature, or set OTEL_SDK_DISABLED=true where this
-binary exports nothing
+The prefix `log.` is one tracing-opentelemetry keeps for the metadata of a
+record filed through the `log` crate. A field of yours whose name starts with it
+is on no span event unless it holds an error value.
+
+A span keeps as many events as
+[`OTEL_SPAN_EVENT_COUNT_LIMIT`](/configuration/env-reference/#opentelemetry--the-specifications-otel_)
+allows. A line past them is dropped from the span, which counts it in
+`dropped_events_count`.
+
+<Aside type="caution">
+A span of your own leaves where the console's filter writes it: under
+`RUST_LOG=warn`, the `info` span above reaches neither the console nor your
+traces. To quiet the console and keep your spans, name their target —
+`RUST_LOG=warn,features=info`. The units the framework opens leave whatever the
+filter says ([Sampling](#sampling)).
+</Aside>
+
+### Sampling
+
+The sampler is `ParentBased(TraceIdRatioBased(ratio))`, so a request samples end
+to end or not at all, and the deployment picks it with the specification's
+variables:
+
+```bash
+OTEL_TRACES_SAMPLER=parentbased_traceidratio
+OTEL_TRACES_SAMPLER_ARG=0.1
 ```
 
-Forgetting `OpenTelemetry::init` is the failure mode that hurts in production:
-the backend stays quiet, the team thinks observability is on, and the first
-time someone needs a trace there's nothing to grep. So the deployment's intent
-decides: `App::run` refuses to start when `OTEL_EXPORTER_OTLP_ENDPOINT`, or a
-signal's own endpoint, is set for a signal the deployment leaves on — no
-`OTEL_SDK_DISABLED=true`, no `OTEL_TRACES_EXPORTER=none` — while the process
-logs through the kernel's console alone, which exports nothing. The check
-lives in the kernel, so it holds in a binary that links no telemetry at all.
-An `init` with no endpoint exports nothing either, so a binary run on your
-machine is never refused; an app that installs a subscriber of its own before
-the boot is its own to judge. The refusal is `App::run`'s alone: a suite boots
-through `App::builder().build()`, never `run`, so a `.env` naming a local
-collector never stops one.
+The same ratio can be pinned in `main`, under those variables:
 
-## Tests
+```rust title="apps/api/src/main.rs"
+let _otel = OpenTelemetry::init_with(OpenTelemetryConfig {
+    trace_sample_ratio: 0.1,
+    ..OpenTelemetryConfig::from_env()?
+})?;
+```
+
+The sampler decides which traces leave, and `RUST_LOG` does not: every unit's
+span is exported whatever the console writes. One trace is the framework's to
+decide: a [health probe](/health/#what-a-probe-leaves-in-your-telemetry) that
+starts a trace starts it unsampled, and the sampler keeps it so.
+
+## The request span
+
+The span and its attributes are the HTTP transport's. This crate adds two things
+nothing else supplies: it links the remote parent when the transport continued
+an upstream trace, never inventing one for a restarted trace, and it writes the
+sampler's decision back onto the trace context, so an outbound `traceparent`
+reports what this deployment kept. The span carries the HTTP conventions'
+attributes:
+
+| Attribute | Holds |
+|---|---|
+| `http.request.method` | the method, spelled exactly when the conventions know it or a route registers it, else `_OTHER` |
+| `http.request.method_original` | the method as sent, for one outside the known set |
+| `url.path` | the addressed path |
+| `url.scheme` | `https` or `http`: the client's own forwarded by a trusted proxy, else the listener's |
+| `http.route` | the matched template, so a backend groups on something low-cardinality |
+| `http.response.status_code`, `http.response.body.size` | the answer's status and size |
+| `network.protocol.version` | `1.1`, `2` |
+| `user_agent.original` | the client's user agent |
+
+Once a guard identified the caller, the span carries `enduser.id`, the identity
+your lines carry as `actor_id`. The conventions flag it as personal data, and it
+leaves on the span of every unit served for that caller, a job it enqueued
+included, to every collector the export reaches; a principal naming no actor
+sends none. No `client.address` is recorded, since an address is personal data
+a collector keeps.
+
+The span keeps the values the client chose that the conventions ask for,
+`url.path`, `user_agent.original` and `http.request.method_original`, a stated
+exception to the rule the [access line](/logging/#reading-the-http-access-line)
+follows. A header recorded beyond them, under `http.request.header.<key>`, is
+one that parsed: a `traceparent` the transport did not continue as its four hex
+fields, and a trusted proxy's `X-Request-Id` only as a UUID or 16 to 64 hex
+digits, which is all the span can check.
+
+It is named `{method} {route}` through `otel.name`, a request dropped before it
+answered included, so a backend groups it with the answered ones; a request the
+fallback answers takes its mount's catch-all, `GET /{*path}`, one nothing claims
+its method alone, and a method outside the known set reads `HTTP`. Size and duration
+are measured at end of body, so a half-streamed answer still makes one complete
+span, and `<PREFIX>_HTTP__ACCESS_LOG=false` changes nothing here.
+
+## A failed span says why
+
+A unit the server failed exports an `Error` status with a description, the
+sentence its failure line carries in `error`, its panic line in `panic`, or a
+dead letter's reason, on every edge. It is described and never quoted, and
+where a convention asks for a finer class the span carries it:
+
+| The unit | The framework records on its span |
+|---|---|
+| a failure of the server's: an HTTP `5xx`, a panic, a job, a tick or a listener call that failed, cut at its `timeout` included | status `Error`, the description, and `error.type` or the finer class: an HTTP `5xx` its status code, an MCP tool call answered in band `tool_error`, a JSON-RPC error its code (`-32603`), also in `rpc.response.status_code` |
+| a failure the caller earned: an HTTP `4xx`, a JSON-RPC code the MCP conventions name the caller's (`-32700`, `-32600`, `-32601`, `-32602`, `-32002`) | that code alone, no status |
+| a WebSocket message, a GraphQL operation or root field the caller's own failure ended (a `4xx` problem, a denial, an undecodable payload, an unknown event, a refused document) | nothing |
+| a request, a GraphQL operation, a WebSocket message or connection hook, or an MCP operation cut at its deadline; any unit stopped before it settled, [`cancelled`](/logging/#reading-an-outcome) on its line | status `Error` and its class in `error.type`, no description |
+| a job, a tick or a listener call a layer settled: a job an exception filter acknowledged, a tick it skipped | status `Error` and the description all the same: the unit has no caller, so it fails whatever a layer answered |
+| a WebSocket message an exception filter answered in a frame of its own | what the failure under it records: a filter's reply changes what the client reads, never who failed |
+| a failure an interceptor raised in place of the handler's | that failure's class, since it is the one the filter answered: a `409` swapped for an error of the server's records, the reverse does not; a problem the filter answers decides by its status |
+
+A unit meeting several failures describes the last, and a failure of the
+server's answered in your own words needs a `5xx`
+[`Problem`](/http/#mapping-a-feature-error) to record. The framework records no
+`exception` event: the failure line already carries it.
+
+The span reads what the unit decided, as its [operation line](/logging/#reading-an-outcome)
+does, so a unit whose work rolls back never says `ok`.
+
+The rest is tracing-opentelemetry's, written on a span as it takes a line as
+one of its [events](#tracing-your-own-code), whatever its unit answered. The
+line is yours or [the framework's](/logging/#setting-a-level-per-target), and
+it takes every row it matches:
+
+| The line | tracing-opentelemetry writes |
+|---|---|
+| at `error` | on the span, status `Error`, with no description of its own |
+| with no message and an `error` field, at any level, whose value is no error value, boolean, float or signed integer up to 64 bits: `error = %e`, `error = ?e`, a string, an unsigned integer (`error = 503_u16`) | on the span, status `Error` described by the value, a string in its quotes; the event leaves named `exception`, the value in `exception.message` and no `error` attribute |
+| with a field holding an error value, `error = &e as &(dyn std::error::Error + 'static)`, at any level | on the span and on the event, `exception.message` and `exception.stacktrace`, the error's source chain, the event keeping the field and its `error.chain`; no status of its own |
+
+So a handler that opens no span of its own, logs a failure at `error` and
+answers `201` exports its request as `Error`. One that answers `404` exports
+that code and `Error`. Each mark is written as the line is filed, so it stands
+where the span's event limit dropped the line.
+
+A line at `error` holding an error value takes the first row and the third:
+its span is `Error` with no description, and holds the exception attributes. A
+field holding an error value is the third row's alone, named `error` and with
+no message included: it sets no status and names no event `exception`.
+
+A span exports one description: of two, a line's value and the framework's or
+another line's, the SDK keeps whichever sorts last. With a message, an
+`error = %e` field is an attribute like any other.
+
+## Statements and commands
+
+Once traces or metrics export, every statement the app's Postgres pool sends and
+every command a Redis connection sends is a client operation: a `client` span
+under the unit that sent it, and a point in `db.client.operation.duration`.
+
+| Sent | Span name | Attributes |
+|---|---|---|
+| a Postgres statement | its summary, `SELECT posts` | `db.system.name` (`postgresql`, a stable value), `db.namespace`, `db.operation.name`, `db.collection.name`, `db.query.summary`, `server.address`, `server.port` |
+| a Redis command | the command, `GET` | `db.system.name` (`redis`, a value still in development), `db.namespace` (the database index), `db.operation.name`, `server.address` and `server.port` on one server |
+| a Redis pipeline or transaction of two commands or more | `BATCH`, or `BATCH GET` when every command is one | the same, and `db.operation.batch.size` |
+
+| Rule | What it means |
+|---|---|
+| named by what it does | the summary is the SQL's operation and first table, lexed as Postgres lexes it; one it cannot read with certainty is named `postgresql` with no summary; `db.query.text` is not exported; a Redis command is named by its first word, never a key |
+| a failure says its class | a Redis refusal its code (`ERR`, `NOSCRIPT`, `WRONGTYPE`), a statement the driver times its SQLSTATE (`40001`), as `error.type` and `db.response.status_code`; a wait that ran out `timeout`; a statement sea-orm times `_OTHER`, since sea-orm reports a failure without its error |
+| a span only under a unit | an operation outside every traced unit, a worker's poll or the outbox relay's claim, records its duration and no span |
+| at most 512 spans a unit | past them, whatever `OTEL_BSP_MAX_EXPORT_BATCH_SIZE` says, an operation counts in its duration and makes no span, and the unit says how many in `dropped_client_spans_count`; a unit it causes counts its own |
+| nothing timed where nothing records | with traces and metrics both off, no driver reads the clock |
+
+| Sent | Recorded |
+|---|---|
+| what sea-orm times: every statement `Repo` sends, a block's `SAVEPOINT` | once it answered: a statement dropped mid-flight is not seen |
+| what the driver times: a unit's `BEGIN`, `COMMIT` and `ROLLBACK`, a block's `RELEASE` and `ROLLBACK TO`, the outbox relay's statements, text sent through the unit's `execute_unprepared` | always; a `BEGIN` counts the wait for a connection, which sea-orm takes from the pool inside the same call |
+| a Redis command, or a statement the driver times, its caller gave up on | all the same, with no `error.type` |
+| a transaction an app opens itself on the injected `DatabaseConnection`, its `begin`, `commit` and `rollback`, and its `execute_unprepared` | nothing: sea-orm times neither, and the driver does not see them |
+| a stream an app reads itself | once it drops, for the time spent polling it, never as failed |
+| the pool's boot proof and health probe | nothing: the framework asking, not the app's work |
+| a blocking Redis read (`XREADGROUP … BLOCK`) | for as long as it waited: read its `db.operation.name` apart |
+
+## Outbound HTTP requests
+
+Every request the framework sends, the JWK Set fetch, the OAuth client's,
+object storage's, and every request your reqwest client sends through
+[`ReqwestMiddleware`](/reqwest/) is a `client` span and a point in
+`http.client.request.duration`:
+
+| Recorded | Value |
+|---|---|
+| span name | the method, `GET`; `HTTP` for a method the conventions do not know |
+| `http.request.method` | the method, or `_OTHER` |
+| `server.address`, `server.port` | the server and port the request went to |
+| `http.response.status_code`, `network.protocol.version` | the status and HTTP version it was answered with |
+| `url.scheme` | `http` or `https`, on the span |
+| `http.request.resend_count` | on the span of a storage request object_store sends again after it failed: `1` for its first retry |
+| `error.type` | the status from `400` up; `timeout` or `_OTHER` for a request that never answered |
+
+The `traceparent` a request carries names its span, so the service it called
+hangs under it, even when the caller gave up, which records no status and no
+`error.type` ([its limits](/reqwest/#limits)). The OTLP export records nothing,
+since an export recorded would be exported in turn.
+
+Neither the path nor the query is recorded, where the conventions ask for
+`url.full`: a webhook's secret sits in its path, a signed URL's in its query.
+
+## Every name a span exports
+
+Each span exports the names in its row, and
+[Telemetry names](/semver/#telemetry-names) says what each column promises:
+
+| Span | Stable, or NestRS's own | In development |
+|---|---|---|
+| every unit's | `trace_id`, `span_id`, `parent_span_id`, `error.type`, `dropped_client_spans_count` | `enduser.id` |
+| `http.request` | `http.request.method`, `http.request.method_original`, `url.path`, `url.scheme`, `http.route`, `http.response.status_code`, `network.protocol.version`, `user_agent.original`, `http.request.header.traceparent`, `http.request.header.x-request-id` | `http.response.body.size`, and `QUERY` as a value of `http.request.method` |
+| `ws.connect`, `ws.disconnect`, `ws.message` | `ws.connection_id`, and on a message `ws.event` | — |
+| `graphql.operation` | — | `graphql.operation.type`, `graphql.operation.name` |
+| `graphql.field` | — | `graphql.operation.role`, `graphql.field.name`: NestRS's own, under the GraphQL conventions' namespace |
+| `mcp.operation` | `network.transport`, `network.protocol.name` | `mcp.method.name`, `jsonrpc.request.id`, `gen_ai.tool.name`, `gen_ai.prompt.name`, `gen_ai.operation.name`, `mcp.resource.uri`, `mcp.protocol.version`, `rpc.response.status_code` |
+| `queue.job` | `backend_id`, `host`, `method`, `attempt`, `continued_trace` | `messaging.system`, `messaging.operation.name`, `messaging.operation.type`, `messaging.destination.name`, `messaging.message.id` |
+| `schedule.tick` | `host`, `method`, `occurrence` | — |
+| `events.dispatch` | `event`, `host`, `method` | — |
+| `lifecycle.hook` | `phase`, `host`, `method`, `origin` | — |
+| a statement, a command, an outbound request | every name [Statements and commands](#statements-and-commands) and [Outbound HTTP requests](#outbound-http-requests) list | `redis` as a value of `db.system.name`, and `QUERY` as a value of `http.request.method` |
+
+A span's name is stable for `{method} {route}`, a statement's summary and an
+outbound request's method; in development for a job's `process <queue>` and an
+MCP operation's method, then its tool or prompt; and NestRS's own for every
+other span, named for its unit. What tracing-opentelemetry writes on every span,
+`code.file.path`, `code.line.number`, `code.module.name`, `thread.id`,
+`thread.name`, `busy_ns`, `idle_ns`, and `level` and `target` on an event, is
+the library's, as is what it writes for
+[an error field](#a-failed-span-says-why).
+
+## Metrics
+
+### Recording a counter
+
+Ask `Metrics` for an instrument by name, then record on it:
+
+```rust title="crates/features/src/users/metrics.rs"
+use std::sync::Arc;
+
+use nest_rs::core::injectable;
+use nest_rs::opentelemetry::{Attribute, Metrics};
+
+#[injectable]
+pub struct SignupMetrics {
+    #[inject]
+    metrics: Arc<Metrics>,
+}
+
+impl SignupMetrics {
+    pub fn record_signup(&self, source: &'static str) {
+        self.metrics
+            .counter("users.created")
+            .add(1, &[Attribute::new("source", source)]);
+    }
+}
+```
+
+The module whose provider injects `Metrics` imports `OpenTelemetryModule`:
+
+```rust title="crates/features/src/users/module.rs"
+use nest_rs::core::module;
+use nest_rs::opentelemetry::OpenTelemetryModule;
+
+use crate::users::SignupMetrics;
+
+#[module(imports = [OpenTelemetryModule], providers = [SignupMetrics])]
+pub struct UsersModule;
+```
+
+The first call makes the instrument and every later one hands back the same, so
+asking at the call site costs a lookup. The module installs
+[`Metrics`](https://docs.rs/nest-rs-opentelemetry/latest/nest_rs_opentelemetry/struct.Metrics.html)
+in its own `register`, ungated ([what is global](/fundamentals/modules/#what-is-global)):
+an app in which nothing imports it fails the boot naming it, and the import beside
+each injection is what registers it first. The instruments are the four
+synchronous kinds of the
+[Metrics API](https://opentelemetry.io/docs/specs/otel/metrics/api/), each a
+cheap `Clone`:
+
+| Instrument | Asked for with | Records | For |
+|---|---|---|---|
+| `Counter` | `metrics.counter(name)` | `add(u64, …)` | what only grows — signups, failed jobs |
+| `UpDownCounter` | `metrics.up_down_counter(name)` | `add(i64, …)`, negative too | what is in flight — open sockets, queued jobs |
+| `Histogram` | `metrics.histogram(name)` | `record(f64, …)` | what is measured per event — a latency, a size |
+| `Gauge` | `metrics.gauge(name)` | `record(f64, …)` | what is sampled — a pool's idle connections |
+
+### Declaring a unit, a description and buckets
+
+The `_with` call that makes an instrument declares its unit, what it measures
+and a histogram's buckets, once:
+
+```rust title="crates/features/src/posts/metrics.rs"
+use nest_rs::opentelemetry::Describe;
+
+let latency = self.metrics.histogram_with(
+    "posts.publish.latency",
+    Describe::default()
+        .with_unit("ms")
+        .with_description("time to publish a post"),
+    &[5.0, 25.0, 100.0, 500.0],
+);
+latency.record(elapsed_ms, &[]);
+```
+
+`counter_with`, `up_down_counter_with` and `gauge_with` take the same
+`Describe`. A later call by the same name returns the instrument already made,
+whatever it declares.
+
+### Labelling a record
+
+The second argument to `add` and `record` is a slice of `Attribute`s, a value
+being a `bool`, an `i64`, an `f64` or a string:
+
+```rust title="crates/features/src/users/metrics.rs"
+use nest_rs::opentelemetry::Attribute;
+
+self.metrics.counter("users.created").add(1, &[
+    Attribute::new("org_id", org_id.to_string()),
+    Attribute::new("source", "api"),
+]);
+```
+
+Keep the label set's cardinality small and bounded: every distinct combination
+is a separate time series.
+
+### Shortening the export interval
+
+Metrics batch on a `PeriodicReader` and export through the traces' endpoint,
+every 60 seconds by default, so a first check shows spans with no metric for a
+minute. Shorten it for a local run:
+
+```bash
+OTEL_METRIC_EXPORT_INTERVAL=5000 nestrs run dev api
+```
+
+Or pin it in code, as any other field:
+
+```rust title="apps/api/src/main.rs"
+let _otel = OpenTelemetry::init_with(OpenTelemetryConfig {
+    metric_interval: Duration::from_secs(5),
+    ..OpenTelemetryConfig::from_env()?
+})?;
+```
+
+The variable, in milliseconds, wins over the pin, and either is held to a second
+to an hour. Without an endpoint, or under `OTEL_METRICS_EXPORTER=none`, the
+instruments still work but the meter is a `NoopMeterProvider`, which drops every
+reading and says so once at `debug`: `Meter was obtained from a
+NoopMeterProvider. No metrics will be recorded.`
+
+## What the framework records on its own
+
+Each unit whose edge's conventions name a duration histogram is timed with
+nothing written, so a backend's ready-made dashboards light up:
+
+| Unit | Histogram | Keyed by | Convention |
+|---|---|---|---|
+| `http.request` | `http.server.request.duration` | `http.request.method`, `url.scheme`, `http.route`, `http.response.status_code`, `network.protocol.version`, `error.type` | HTTP, stable; the method `QUERY` in development |
+| `queue.job` | `messaging.process.duration` | `messaging.system`, `messaging.operation.name`, `messaging.destination.name`, `error.type` | messaging, in development; `error.type` stable |
+| `mcp.operation` | `mcp.server.operation.duration` | `mcp.method.name`, `gen_ai.tool.name`, `gen_ai.prompt.name`, `gen_ai.operation.name`, `network.transport`, `network.protocol.name`, `mcp.protocol.version`, `rpc.response.status_code`, `error.type` | MCP, in development; `network.transport`, `network.protocol.name` and `error.type` stable |
+
+One histogram is the rate, the errors and the latency at once, read off the
+buckets each convention advises: `[0.005, 0.01, … 10]` seconds for HTTP and
+messaging, up to 300 for an MCP operation. [Telemetry names](/semver/#telemetry-names)
+says what each status promises:
+
+| Rule | What it means |
+|---|---|
+| every unit is counted | the durations come from the unit's span under a filter of their own, so `RUST_LOG=warn` and a sampler keeping one trace in a hundred count every request |
+| a duration ends with the answer | it stops where the edge records the outcome, the instant of its line's `duration_ms`; work handed off past the answer keeps the span open, never the clock |
+| every key is the server's | `http.route` is the template; a method outside the known set, an MCP method only the client named, and a tool or prompt no host declares read `_OTHER`: a client cannot mint a series |
+| a binary exporting no metric pays nothing | the layer is installed only when metrics export, under the instrumentation scope `nest-rs` and the framework's version |
+
+Each statement and Redis command is timed the same way in
+`db.client.operation.duration` (stable; Redis's `db.system.name` in development),
+keyed by its database and what it did, into `[0.001, 0.005, … 10]` seconds
+([statements and commands](#statements-and-commands)). A package's unit declares
+its own histogram with `unit!`'s `duration:` ([declaring a unit](/logging/#declaring-a-unit-in-a-package)).
+
+The process and its runtime report their load, read at each export and never
+between:
+
+| Instrument | What it reads |
+|---|---|
+| `process.cpu.time` | CPU seconds, by `cpu.mode`: `user`, `system` — Unix |
+| `process.uptime` | seconds since the process started, as `#[nest_rs::main]` marks it |
+| `process.unix.file_descriptor.count` | descriptors held open — Unix |
+| `process.memory.usage`, `process.memory.virtual` | resident and virtual bytes — Linux |
+| `process.thread.count` | threads — Linux |
+| `tokio.worker.count` | the runtime's worker threads |
+| `tokio.task.count` | tasks alive on it |
+| `tokio.global_queue.length` | tasks waiting in the queue every worker takes from |
+| `tokio.worker.busy_time` | seconds the workers spent running tasks |
+
+The `process.*` names and `cpu.mode` are the process conventions', in
+development; the four `tokio.*`, NestRS's own, follow the conventions' runtime
+metrics. Saturation reads as `rate(tokio.worker.busy_time) / tokio.worker.count`,
+and a growing `tokio.global_queue.length` as work waiting for a worker; the
+scheduling latency tokio counts only under `tokio_unstable` is not exported.
+
+The pool `SeaOrmModule` opens reports its connections, each keyed by
+`db.client.connection.pool.name`, `server.address:server.port/db.namespace`
+(`db.internal:5432/publish`):
+
+| Instrument | What it reads |
+|---|---|
+| `db.client.connection.count` | connections open, by `db.client.connection.state`: `idle`, `used` |
+| `db.client.connection.max` | the most the pool opens, its `max_connections` |
+| `db.client.connection.idle.min` | the fewest it keeps open, its `min_connections` |
+| `db.client.connection.timeouts` | callers that waited the pool's whole acquire timeout for a connection |
+
+A saturated pool reads as `used` at `max` while `timeouts` climbs; a caller its
+own deadline cut short is not counted. sqlx counts no caller still waiting and
+times no acquire, so `pending_requests`, `wait_time`, `create_time`, `use_time`
+and `idle.max` are not exported, and a unit's `BEGIN` carries that wait in
+`db.client.operation.duration`. The names are in development, and a Redis
+connection, one multiplexed socket, reports none.
+
+Every export carries the service's resource attributes, under what
+`OTEL_SERVICE_NAME` and `OTEL_RESOURCE_ATTRIBUTES` set:
+
+| Attribute | Holds |
+|---|---|
+| `service.name` | the binary's package name, read off its manifest by `#[nest_rs::main]` |
+| `service.version` | the binary's package version |
+| `deployment.environment.name` | none unless set |
+| `service.instance.id` | a fresh UUIDv7 per process, so restarts get distinct identities |
+
+All four are stable; beside them the SDK writes `telemetry.sdk.name`,
+`telemetry.sdk.language` and `telemetry.sdk.version`, the library's own.
+
+## Resilience policies
+
+A [resilience policy](/resilience/) counts what it does on four counters, each
+by `nestrs.resilience.instance`, which the default instance's series carry none
+of:
+
+| Instrument | One per |
+|---|---|
+| `nestrs.resilience.breaker.transitions` (`{transition}`) | transition of its breaker, by `nestrs.resilience.breaker.state`, the state entered: `open`, `half_open`, `closed`; a switch by hand, counted even into the state it found, also carries `nestrs.resilience.breaker.manual`, `true` |
+| `nestrs.resilience.retries` (`{retry}`) | call it sent again |
+| `nestrs.resilience.refusals` (`{refusal}`) | run it ended on its own refusal, by `nestrs.resilience.refusal`: `timed_out`, `open`, `full`, `limited` |
+| `nestrs.resilience.fallbacks` (`{fallback}`) | run a fallback answered in place of its error |
+
+An unmarked transition to `open` is failures opening the breaker or a probe
+failing, a probe its caller dropped unanswered counting
+[as a timeout](/resilience/#how-it-opens-and-closes). `refusals` counts a run
+the policy ended whether a `503` or the fallback answers, which `fallbacks` then
+counts too, and a last attempt given up at its bound counts `timed_out` even
+where the run answers `Unsettled`. `limited` is the rate a dependency allows,
+reached.
+
+What a policy holds is read at each export, on up-down counters keyed the same
+way, for a mechanism the policy has on:
+
+| Instrument | What it reads |
+|---|---|
+| `nestrs.resilience.breaker.status` (`1`) | the breaker's state as a call arriving now meets it, by `nestrs.resilience.breaker.state`: `1` on the state it is in, `0` on the two others |
+| `nestrs.resilience.breaker.outcomes` (`{outcome}`) | the outcomes its window counts, by `nestrs.resilience.breaker.outcome`: `failure` and `success`, both read off the window at one instant |
+| `nestrs.resilience.concurrency.running` (`{call}`) | calls holding a slot of the bulkhead |
+| `nestrs.resilience.concurrency.waiting` (`{call}`) | calls waiting for a slot |
+| `nestrs.resilience.rate.available` (`{token}`) | tokens of the rate limit free |
+
+Each is the read of that name on `ResiliencePolicy`, and `failure` over the two
+`outcomes` is `BreakerStats::failure_rate`; `status` reads `half_open` once the
+open time passed, where `transitions` counts it once a probe is sent, and both
+`outcomes` read `0` while the breaker is open. Nothing a policy records after
+`init()` is lost, whenever it was built; what a call records before goes
+nowhere. No convention names a breaker or a retry, so these names are NestRS's
+own, and API: they change only in a major.
+
+## Logs
+
+Once an endpoint is set, every event the console's filter admits becomes an OTel
+log record through
+[`OpenTelemetryTracingBridge`](https://crates.io/crates/opentelemetry-appender-tracing),
+with the same target, level and fields. A record names its unit by `trace_id`
+and `span_id` whether or not traces export, and where they do, a line filed in a
+span of your own names that span. Its body is the line's message and its
+attributes the other fields: an operation line's event name and fields are kept
+until the next major, any other line's are not
+([Telemetry names](/semver/#telemetry-names)). Without an endpoint the bridge is
+skipped, and what the console writes is on [Logging](/logging/).
+
+## Encrypting the export
+
+### Exporting over TLS
+
+The endpoint's scheme decides: `http://` exports in plaintext, the common case
+for a collector beside the app, and `https://` over TLS alone:
+
+```bash
+OTEL_EXPORTER_OTLP_ENDPOINT=https://otel-collector.internal:4318 \
+OTEL_EXPORTER_OTLP_CERTIFICATE=/run/secrets/collector-ca.pem \
+  nestrs run start api
+```
+
+The certificate is verified against the system's authorities, or the ones
+`OTEL_EXPORTER_OTLP_CERTIFICATE` names, which replace them;
+`OTEL_EXPORTER_OTLP_CLIENT_CERTIFICATE` and `OTEL_EXPORTER_OTLP_CLIENT_KEY` go
+together, each with its per-signal spelling read first, and the files are read
+at start, so rotate them with a rolling restart. The clients are this crate's
+own: they follow no redirect, give up reaching the collector after 3 s, and cut
+each export where the SDK stops waiting for it. Off this machine's loopback, a
+deployed profile says a plaintext export once per signal at `warn` on
+`nest_rs::opentelemetry`, `a signal is exported over plain HTTP outside a dev
+profile`, and exports it.
+
+### Sending a credential
+
+A collector's credential travels in a header, never in the endpoint's userinfo:
+
+```bash
+OTEL_EXPORTER_OTLP_ENDPOINT=https://otel-collector.internal:4318 \
+OTEL_EXPORTER_OTLP_HEADERS=authorization=Bearer%20$COLLECTOR_TOKEN \
+  nestrs run start api
+```
+
+The headers are `key=value` pairs separated by commas, percent-encoded where
+needed, read as the SDK reads them; a signal's own set empty reads as unset, so
+the general headers reach it. Beside an `http://` endpoint on another host a
+header, or an endpoint carrying a query, fails the boot: the credential would
+cross the network in clear (RFC 6750). To this host's loopback both are sent, the client dialling it past
+any `HTTP_PROXY`, `HTTPS_PROXY` or `ALL_PROXY`, and every other collector is
+reached through the environment's proxy.
+
+### Switching a signal off
+
+A selector switches a signal off whatever endpoint names it:
+
+```bash
+OTEL_EXPORTER_OTLP_ENDPOINT=http://otel-collector:4318 \
+OTEL_TRACES_EXPORTER=none \
+  nestrs run start api
+```
+
+The boot line, `OpenTelemetry initialised` on `nest_rs::opentelemetry`, says
+where each signal goes: its `traces`, `metrics` and `logs` hold the endpoint or
+why nothing is exported, `off (OTEL_TRACES_EXPORTER=none)`,
+`off (OTEL_SDK_DISABLED=true)` or `off (no endpoint)`, quoted on a text console.
+Its `sampler` is the sampler's name, `sampler_source` what chose it,
+`sample_ratio` the share it samples, and `log_format` what the console writes.
+
+## Testing
+
+### Booting a suite without telemetry
+
+A suite boots the module `main` boots and never runs `main`:
 
 ```rust title="apps/api/tests/e2e/users.rs"
 use api::ApiModule;
@@ -217,42 +683,176 @@ async fn users_list_returns_a_page() {
 }
 ```
 
-A suite boots the module `main` boots and never runs `main`, so it asks
-nothing of telemetry: it logs through the console the boot installs, under
-`RUST_LOG` and `<PREFIX>_LOG_*`, and exports nothing. A provider injecting
-`Metrics` gets them all the same, recording on a meter nothing exports.
+It asks nothing of telemetry: it logs through the console the boot installs,
+under `RUST_LOG` and `<PREFIX>_LOG_*`, and exports nothing. Booting the app is on
+[Testing](/testing/#booting-the-app).
 
-## In this section
+### Recording a metric in a suite
 
-### Basics
+A provider injecting `Metrics` gets them in a suite all the same:
 
-- [Traces](/opentelemetry/traces/) — the span every request, job and tick
-  opens, W3C propagation and sampling.
-- [Logs](/opentelemetry/logs/) — the record shape, the ids every line
-  carries, a level per layer and JSON for prod.
+```rust title="from nest-rs-opentelemetry's suite, abridged"
+#[tokio::test]
+async fn the_module_boots_without_init_and_provides_metrics() {
+    let app = App::builder()
+        .module::<Recording>()
+        .build()
+        .await
+        .expect("a suite boots the module with no init");
+    let signup = app
+        .container()
+        .get::<SignupMetrics>()
+        .expect("the provider injecting `Metrics` is built");
+    signup.metrics.counter("users.created").add(1, &[]);
+}
+```
 
-### All options
+The meter exports nothing, so there is nothing to read back: a test asserting
+on an increment holds its own counter.
 
-- [The operation log](/opentelemetry/operation-log/) — one line per unit of
-  work, what each edge's line names, and the HTTP access log.
-- [Metrics](/opentelemetry/metrics/) — counters, histograms and gauges a
-  provider records through `Arc<Metrics>`.
-- [OpenTelemetry configuration](/opentelemetry/configuration/) — the
-  `OTEL_*` variables, and the TLS, timeouts and headers an encrypted export
-  runs on.
+## Configuration
 
-## Reference
+The exporter reads the variables the
+[OpenTelemetry specification](https://opentelemetry.io/docs/specs/otel/configuration/sdk-environment-variables/)
+names, with no prefix, over what `OpenTelemetry::init_with` pins, field by field.
+Bounds are on the
+[environment reference](/configuration/env-reference/#opentelemetry--the-specifications-otel_),
+and the console's own variables on [Logging](/logging/#configuration):
 
-- `crates/nest-rs-opentelemetry/` — `OpenTelemetry::init`,
-  `OpenTelemetryConfig`, `OpenTelemetryModule`, and the metrics
-  vocabulary: `Metrics`, `Counter`, `UpDownCounter`, `Histogram`, `Gauge`,
-  `Attribute`, `AttributeValue`, `Describe`. The console's format,
-  `OpenTelemetryConfig::log_format`, is `nest_rs::core::logging::LogFormat`.
-- `crates/nest-rs-server-timing/` — the `Server-Timing` header middleware.
+| Variable | Default | What it sets |
+|---|---|---|
+| `OTEL_SERVICE_NAME` | the binary's package name, or `unknown_service:<executable>` outside `#[nest_rs::main]` | the service name; empty reads as unset |
+| `OTEL_RESOURCE_ATTRIBUTES` | `service.version` the package version, `service.instance.id` a fresh UUIDv7 | resource attributes, `key=value` pairs percent-decoded, `service.name` among them |
+| `OTEL_SDK_DISABLED` | `false` | `true`, in any case, switches every signal off |
+| `OTEL_TRACES_EXPORTER`, `OTEL_METRICS_EXPORTER`, `OTEL_LOGS_EXPORTER` | `otlp` | `otlp` or `none`, in any case, per signal |
+| `OTEL_EXPORTER_OTLP_ENDPOINT` | none: console only | the base each signal appends `/v1/traces`, `/v1/metrics`, `/v1/logs` to |
+| `OTEL_EXPORTER_OTLP_TRACES_ENDPOINT`, `_METRICS_`, `_LOGS_` | the base's | one signal's endpoint, used as given |
+| `OTEL_EXPORTER_OTLP_HEADERS`, and per signal | none | headers each export sends |
+| `OTEL_EXPORTER_OTLP_CERTIFICATE`, and per signal | the system's authorities | the authorities the collector chains to |
+| `OTEL_EXPORTER_OTLP_CLIENT_CERTIFICATE`, `OTEL_EXPORTER_OTLP_CLIENT_KEY`, and per signal | none | the client certificate, both or neither |
+| `OTEL_EXPORTER_OTLP_TIMEOUT`, and per signal | `10000` | milliseconds the SDK waits on an export; `0` is no limit |
+| `OTEL_EXPORTER_OTLP_COMPRESSION`, and per signal | `none` | `gzip` or `none` |
+| `OTEL_EXPORTER_OTLP_PROTOCOL`, and per signal | `http/protobuf` | the protocol, which may only say that |
+| `OTEL_EXPORTER_OTLP_METRICS_TEMPORALITY_PREFERENCE` | `cumulative` | `cumulative`, `delta` or `lowmemory`, in any case |
+| `OTEL_TRACES_SAMPLER`, `OTEL_TRACES_SAMPLER_ARG` | parent-based, ratio `1.0` | the sampler and its ratio |
+| `OTEL_PROPAGATORS` | `tracecontext,baggage` | may only name those two |
+| `OTEL_METRIC_EXPORT_INTERVAL` | `60000` | milliseconds between metric exports, a second to an hour |
+| `OTEL_METRIC_EXPORT_TIMEOUT` | `30000` | the metric reader's bound on an export |
+| `OTEL_BSP_SCHEDULE_DELAY`, `OTEL_BSP_EXPORT_TIMEOUT`, `OTEL_BSP_MAX_QUEUE_SIZE`, `OTEL_BSP_MAX_EXPORT_BATCH_SIZE` | the SDK's; the queue `2048`, the batch `512`, the timeout `30000` | the span batch processor |
+| `OTEL_BLRP_SCHEDULE_DELAY`, `OTEL_BLRP_EXPORT_TIMEOUT`, `OTEL_BLRP_MAX_QUEUE_SIZE`, `OTEL_BLRP_MAX_EXPORT_BATCH_SIZE` | the SDK's; the queue `2048`, the timeout `30000` | the log batch processor |
+| `OTEL_SPAN_ATTRIBUTE_COUNT_LIMIT`, `OTEL_SPAN_EVENT_COUNT_LIMIT`, `OTEL_SPAN_LINK_COUNT_LIMIT`, `OTEL_EVENT_ATTRIBUTE_COUNT_LIMIT`, `OTEL_LINK_ATTRIBUTE_COUNT_LIMIT` | the SDK's | the span limits, handed to the tracer |
+| `OTEL_ATTRIBUTE_COUNT_LIMIT` | the SDK's | the fallback of the three attribute counts |
+
+Every variable is read from the process environment, which `#[nest_rs::main]`
+fills with the [`.env` cascade](/configuration/#the-env-files) before `main`
+runs, so a `.env` file's value overrides a pin as the deployment's does. The
+exporter speaks HTTP/protobuf through a blocking `reqwest` client on the batch
+processors' own thread.
+
+### Pinning a config in code
+
+`init_with` takes a pinned `OpenTelemetryConfig`:
+
+```rust title="apps/api/src/main.rs"
+let _otel = OpenTelemetry::init_with(OpenTelemetryConfig {
+    trace_sample_ratio: 0.1,
+    ..OpenTelemetryConfig::from_env()?
+})?;
+```
+
+The variables still override it, `OTEL_*` and the console's alike, so a
+deployment's `RUST_LOG=debug` raises a filter pinned at `warn`. The config is set
+one way, its fields over `OpenTelemetryConfig::default()` or `from_env()`, and
+`init` stays a line of `main` rather than a `#[nest_rs::main]` key.
+
+## Limits
+
+- **A full export queue drops.** A span that finds the queue full, 2048 by
+  default (`OTEL_BSP_MAX_QUEUE_SIZE`), is dropped so no request waits; the SDK
+  says the first drop at `warn` on `opentelemetry_sdk`
+  (`BatchSpanProcessor.SpanDroppingStarted`) and the count at shutdown
+  (`BatchSpanProcessor.SpansDropped`, `dropped_span_count`). A log record does
+  the same at `OTEL_BLRP_MAX_QUEUE_SIZE` (`BatchLogProcessor.LogDroppingStarted`,
+  `BatchLogProcessor.LogsDropped`, `dropped_logs_count`), and the console still
+  writes its line.
+- **A span of your own follows the console's filter**; the units the framework
+  opens do not.
+- **A client instrumented through the OpenTelemetry API propagates only where
+  traces export**: elsewhere `opentelemetry::Context::current()` holds no span,
+  and such a client sends no `traceparent`.
+- **GraphQL, WebSocket, scheduled and event units record no duration**: no
+  convention names one, and their spans carry their timings.
+- **A macOS host exports neither memory nor threads**, which are read off
+  `/proc`.
+- **HTTP/protobuf alone.** An `OTEL_EXPORTER_OTLP_PROTOCOL` naming gRPC is
+  refused rather than protobuf sent to a port expecting gRPC.
+- **W3C Baggage reaches the queue alone**: a job carries its `baggage` onto
+  every push it makes, and no HTTP, WebSocket, GraphQL or MCP request reads or
+  answers one.
+- **No dashboard is built.** Operating the backend is its own tooling's.
+
+## What fails if you get it wrong
+
+Forgetting `OpenTelemetry::init` leaves a backend quiet while the team believes
+observability is on, so `App::run` refuses to start when an endpoint is set for a
+signal the deployment leaves on while the process logs through the kernel's
+console alone:
+
+```text frame="terminal"
+Error: OTEL_EXPORTER_OTLP_ENDPOINT sets an OTLP endpoint, but nothing exports to
+it: the process logs through the kernel's console alone — add `let _otel =
+nest_rs::opentelemetry::OpenTelemetry::init()?;` at the top of `main`, with the
+umbrella's `opentelemetry` feature, or set OTEL_SDK_DISABLED=true where this
+binary exports nothing
+```
+
+The check lives in the kernel, so it holds in a binary that links no telemetry.
+It is `App::run`'s alone, so a suite, which boots through `build()`, never meets
+it. Every other refusal names the variable, never its value:
+
+| What the deployment wrote | The boot's answer |
+|---|---|
+| a number the SDK would pass over, a batch setting, a span limit, a timeout or the metric period, that is no whole number its type holds (` 512` included) | fails |
+| a batch processor's queue or batch size of zero, or a batch above its queue | fails |
+| a schedule delay under 1 ms, or a queue above 1,048,576, which the linked SDK allocates whole at start | fails, saying what the SDK takes |
+| a blank `OTEL_SERVICE_NAME`, an empty or blank `service.name`, or a pinned `service_name` of either | fails |
+| an `OTEL_RESOURCE_ATTRIBUTES` member with no `=` or an empty key, or an escape that does not decode | fails |
+| a compression other than `gzip` or `none`, a protocol other than `http/protobuf` | fails |
+| a sampler the SDK does not build (`jaeger_remote`, `xray`, `Always_On`), an argument that is no number between 0 and 1, a pinned ratio outside `[0.0, 1.0]` | fails, naming the variable or `OpenTelemetryConfig::trace_sample_ratio` |
+| a temporality other than `cumulative`, `delta` or `lowmemory` | fails |
+| a propagator other than `tracecontext` and `baggage`, a list leaving one out, or `none` | fails |
+| `OTEL_CONFIG_FILE` | fails: the Rust SDK has no file configuration |
+| an exporter other than `otlp` or `none` (`console`, `zipkin`, `prometheus`), `none` beside `otlp`, or `otlp` for a signal no endpoint reaches | fails |
+| an endpoint set in a binary built without the `otlp` feature, unless `OTEL_SDK_DISABLED=true` | fails, naming it and the feature |
+| a query on the base endpoint | fails: set each signal's own, or move it to a header |
+| an endpoint of another scheme, one that does not parse, or one with userinfo | fails, naming what set it |
+| a header pair with no `=`, an empty key or value, or a name no header carries | fails |
+| a header, or an endpoint carrying a query, beside an `http://` endpoint on another host | fails, naming both variables |
+| a certificate variable beside an `http://` endpoint | fails |
+| both an export's timeouts at zero | fails: every wait the framework owns is bounded |
+| a metric interval outside a second to an hour, from the variable or the pin | fails with `OpenTelemetryError::Config` |
+| a `RUST_LOG`, `<PREFIX>_LOG_FORMAT` or `<PREFIX>_LOG_SOURCE_LOCATION` that does not parse, or a pinned `log_filter` | fails with `OpenTelemetryError::LogSettings` |
+
+Some values are honoured or passed over, and said once at `warn` on
+`nest_rs::opentelemetry`:
+
+| What the deployment wrote | What is said |
+|---|---|
+| a variable no linked crate reads (`OTEL_ATTRIBUTE_VALUE_LENGTH_LIMIT` and its span and log spellings, `OTEL_LOGRECORD_ATTRIBUTE_COUNT_LIMIT`, `OTEL_ATTRIBUTE_COUNT_LIMIT` while logs export, `OTEL_METRICS_EXEMPLAR_FILTER`, `OTEL_EXPORTER_OTLP_METRICS_DEFAULT_HISTOGRAM_AGGREGATION`, `OTEL_BSP_MAX_CONCURRENT_EXPORTS`, `OTEL_EXPORTER_OTLP_INSECURE` and its signals', `OTEL_LOG_LEVEL`) | `an OpenTelemetry variable is passed over`, its `variable` and `reason`, unless its value names what the build does (`always_off`, `explicit_bucket_histogram`, one export, `INSECURE=false`) |
+| an `OTEL_SDK_DISABLED` neither `true` nor `false` | the SDK stays on, as the specification orders |
+| a sampler argument beside a sampler that takes none | the argument is ignored |
+| an `http://` endpoint off this machine's loopback, in a deployed profile | `a signal is exported over plain HTTP outside a dev profile`, once per signal |
+
+The SDK's own lines follow the console's filter, as every library's
+(`RUST_LOG=info,opentelemetry_sdk=debug`). And never hold an entered span guard
+across an `.await` (`let _g = span.enter(); something.await`): the guard is
+thread-local and the span goes wrong when the future resumes on another worker,
+so use `#[tracing::instrument]` or `future.instrument(span).await`.
 
 ## Going further
 
-- [Correlation](/fundamentals/correlation/) — the trace context underneath,
-  which waits on no crate.
-- [Server-Timing](/server-timing/) — the companion header summarising a
-  request's main spans.
+- [Logging](/logging/) — what the console writes, and the operation line.
+- [Correlation](/fundamentals/correlation/) — the trace context underneath.
+- [Server-Timing](/server-timing/) — a request's timings in the browser.
+- [What exporting costs](/benchmarks/#what-exporting-telemetry-costs) — 5.8 µs
+  of CPU a request for the three signals.

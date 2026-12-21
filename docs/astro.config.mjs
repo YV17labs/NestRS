@@ -367,10 +367,12 @@ export default defineConfig({
         {
           label: 'Operations',
           items: [
+            { autogenerate: { directory: 'logging' } },
             { autogenerate: { directory: 'opentelemetry' } },
             { autogenerate: { directory: 'server-timing' } },
             { autogenerate: { directory: 'health' } },
-            { autogenerate: { directory: 'rate-limiting' } },
+            { autogenerate: { directory: 'throttler' } },
+            { autogenerate: { directory: 'redis-throttler' } },
             { autogenerate: { directory: 'reqwest' } },
             { autogenerate: { directory: 'resilience' } },
           ],

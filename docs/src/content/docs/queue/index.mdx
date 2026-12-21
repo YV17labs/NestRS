@@ -689,7 +689,7 @@ ERROR nest_rs::queue: job dead-lettered: handler panicked panic=transcoder state
 The worker keeps running, and the attempt's `queue.job` line says
 `outcome="panic"` under the same `span_id`. Under `#[nest_rs::main]` no raw
 `thread … panicked` line reaches stderr
-([a panic is said once](/opentelemetry/operation-log/#a-panic-is-said-once-without-its-value)).
+([a panic is said once](/logging/#a-panic-is-said-once-without-its-value)).
 A conflict, a deadlock or a dropped connection before `COMMIT` retries.
 
 ## Long-running jobs
@@ -821,7 +821,7 @@ counts as a start. Reach for a throttle when a provider imposes a rate, and for
 `concurrency` for what a job holds while it runs.
 
 On Valkey the window is fixed and opens with its first start, as the
-[HTTP rate limiter's](/rate-limiting/) does, counted on the server's clock in
+[HTTP rate limiter's](/throttler/) does, counted on the server's clock in
 milliseconds. Starts on either side of its end can reach twice the limit in a
 short span. A backend lacking `Capability::Throttle` fails the worker's boot.
 
@@ -928,7 +928,7 @@ Every queue event targets `nest_rs::queue`, and each attempt runs in one span:
 | `features::<feature>` | what your service logs inside the method | yours |
 
 The span is `queue.job`, of kind `consumer`, exported as `process <queue>` with
-the messaging attributes ([every name a span exports](/opentelemetry/traces/#every-name-a-span-exports)):
+the messaging attributes ([every name a span exports](/opentelemetry/#every-name-a-span-exports)):
 `messaging.message.id` is the job's id, `backend_id` the backend's record,
 `attempt` the number, and `enduser.id` who the push was served for.
 

@@ -1511,7 +1511,7 @@ const QUEUE_PAGE: &str = "redis-queue/index.mdx";
 const CONNECTION_PAGE: &str = "redis/index.mdx";
 
 /// The page prescribing the rate limiter's rule.
-const RATE_LIMITING_PAGE: &str = "rate-limiting/index.mdx";
+const THROTTLER_PAGE: &str = "redis-throttler/index.mdx";
 
 /// The page prescribing the scheduler's rule.
 const SCHEDULE_PAGE: &str = "schedule/once.mdx";

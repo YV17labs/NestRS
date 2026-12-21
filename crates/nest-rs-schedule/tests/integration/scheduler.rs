@@ -866,6 +866,20 @@ async fn a_tick_past_its_timeout_is_cut_reported_and_the_schedule_goes_on() {
         Some("true"),
         "a cut says nothing about what the next occurrence reads: {event:?}",
     );
+    let span = logs
+        .spans()
+        .into_iter()
+        .find(|span| {
+            span.name == nest_rs_schedule::unit::TICK.name()
+                && span.field("host").as_deref() == Some("HungHost")
+        })
+        .expect("the cut tick opened its unit");
+    assert_eq!(
+        span.field("otel.status_description"),
+        event.field("error"),
+        "the cut's own sentence describes its span: {:?}",
+        span.fields,
+    );
 }
 
 fn tick_never(_: &Container) -> RunFuture<'_> {

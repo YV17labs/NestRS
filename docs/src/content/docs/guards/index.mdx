@@ -723,7 +723,7 @@ route never runs `check`, and `Posture::InBand` leaves the decision to each oper
 
 The framework's own write both entries. `ThrottlerGuard` counts the `/mcp` request
 by its client, then each operation `#[tools]` declares, a prompt or a resource as
-much as a tool, by [its own caller](/rate-limiting/buckets/).
+much as a tool, by [its own caller](/throttler/#what-a-bucket-counts).
 `AuthnGuard` authenticates the request, then refuses with a `401` each gated
 operation no principal reached.
 

@@ -304,12 +304,11 @@ on every edge, red before the change: each failed unit's span held no
     describes the last; the others are on their lines, and the span's events. Each cause
     replaces the one before, so the export never chooses among them. Written as they
     came, they left the choice to the SDK, which keeps the greater status, so the
-    description sorting last in the alphabet went out whichever came last: seen by a
+    description sorting last byte by byte went out whichever came last: seen by a
     test before the change, the first of two exported over the second.
   - Without `nest-rs-core`'s `logging` feature, which reads the subscriber's registry,
     nothing is kept; no OpenTelemetry export runs without it.
-  - `tracing-opentelemetry` sets the status of the span an `error` line is filed in to
-    `Error` with no description, whatever the unit's line says: a `2xx` request whose
-    handler rendered a `5xx` by hand, a socket whose subscription item failed, an MCP
-    operation whose tool handled a failure, export `Error` all the same. The library's,
-    not worked around (`.claude/upstream/tracing-opentelemetry.md`).
+  - A span that takes an `error` line as one of its events, kept or dropped by its event
+    limit, is `Error` whatever its unit answered: `tracing-opentelemetry`'s, not worked around
+    (`.claude/upstream/tracing-opentelemetry.md`; `docs/src/content/docs/opentelemetry/index.mdx`,
+    *A failed span says why*).

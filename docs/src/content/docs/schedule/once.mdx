@@ -234,7 +234,7 @@ what its topology's connection adds — see
 
 An app that also queues or rate-limits gives the same user the rules of
 [the queue](/redis-queue/#where-a-queue-lives) and
-[the rate limiter](/rate-limiting/#redis-shipped) as well.
+[the rate limiter](/redis-throttler/#granting-the-rate-limiter-its-rule) as well.
 
 **The server runs `maxmemory-policy noeviction`.** A claim carries an expiry, so
 a `volatile-*` or `allkeys-*` policy may evict one before its hold ends once the

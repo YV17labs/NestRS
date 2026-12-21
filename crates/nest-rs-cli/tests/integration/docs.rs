@@ -732,16 +732,16 @@ fn a_route_the_site_moved_prints_the_page_it_leads_to() {
     let dir = tempfile::tempdir().unwrap();
 
     assert_eq!(
-        printed(dir.path(), &["docs", "throttler"]),
-        shipped("rate-limiting/index.mdx")
+        printed(dir.path(), &["docs", "rate-limiting"]),
+        shipped("throttler/index.mdx")
     );
-    let url = format!("{}/throttler/#limits", env!("CARGO_PKG_HOMEPAGE"));
+    let url = format!("{}/rate-limiting/#limits", env!("CARGO_PKG_HOMEPAGE"));
     assert_eq!(
         printed(dir.path(), &["docs", &url]),
-        shipped("rate-limiting/index.mdx")
+        shipped("throttler/index.mdx")
     );
     let output = Command::new(env!("CARGO_BIN_EXE_nestrs"))
-        .args(["docs", "throttler"])
+        .args(["docs", "rate-limiting"])
         .current_dir(dir.path())
         .output()
         .unwrap();
@@ -754,7 +754,7 @@ fn a_route_the_site_moved_prints_the_page_it_leads_to() {
     assert!(
         !index
             .lines()
-            .any(|line| line.split_whitespace().next() == Some("throttler")),
+            .any(|line| line.split_whitespace().next() == Some("rate-limiting")),
         "{index}"
     );
 }

@@ -769,7 +769,7 @@ nestrs.resilience.fallbacks            nestrs.resilience.concurrency.waiting
 ```
 
 The left column counts, the right one reads, each by the policy's instance ([every
-instrument](/opentelemetry/metrics/#resilience-policies)). A counter says its own
+instrument](/opentelemetry/#resilience-policies)). A counter says its own
 fact: a retry is counted once sent, where its line and its event are told as it is
 decided, and a timeout the run retries is an event that no counter counts.
 
@@ -1008,6 +1008,6 @@ other variable starts at `1`, and its `0` fails the boot.
 ## Going further
 
 - [Calling another service](/reqwest/) — the client, its trace and the error of a call.
-- [Metrics](/opentelemetry/metrics/#resilience-policies) — every instrument an alert
+- [Metrics](/opentelemetry/#resilience-policies) — every instrument an alert
   reads.
-- [Rate limiting](/rate-limiting/) — the inbound limit on what your own clients send.
+- [Rate limiting](/throttler/) — the inbound limit on what your own clients send.

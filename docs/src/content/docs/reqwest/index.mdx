@@ -68,7 +68,7 @@ POST  http.client.request.duration
 
 A request answered from `400` up adds `error.type`, its status, and one that
 timed out `timeout` ([every
-attribute](/opentelemetry/traces/#outbound-http-requests)). The clients the
+attribute](/opentelemetry/#outbound-http-requests)). The clients the
 framework opens itself, the JWK Set fetch, the OAuth client and object storage,
 carry the trace and record their requests the same way.
 
@@ -196,5 +196,5 @@ production. `peer.requests()` keeps every request's head, and
 
 - [Guarding a reqwest client](/resilience/#guarding-a-reqwest-client) — a timeout per
   attempt, retries, a breaker and a rate limit on the same client.
-- [Traces](/opentelemetry/traces/) and [Metrics](/opentelemetry/metrics/) — the
+- [Traces](/opentelemetry/#traces) and [Metrics](/opentelemetry/#metrics) — the
   client spans and durations a request records.

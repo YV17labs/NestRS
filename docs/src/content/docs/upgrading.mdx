@@ -1337,7 +1337,7 @@ lists what the boot, a log or the wire shows when one is missed.
       and each page gives its rule whole — the commands a binding sends, those
       inside its Lua scripts included, since Redis checks them against the
       caller's ACL as well: [the queue](/redis-queue/#where-a-queue-lives)
-      under `~nestrs:queue:*`, [the rate limiter](/rate-limiting/#redis-shipped)
+      under `~nestrs:queue:*`, [the rate limiter](/redis-throttler/#granting-the-rate-limiter-its-rule)
       under `~nestrs:throttler:*` and [a schedule's claims](/schedule/once/#the-keys)
       under `~nestrs:schedule:*`; an app running several gives one user each rule.
       A dashboard or an ACL written for the rate limiter's 6.x keys
@@ -1346,7 +1346,7 @@ lists what the boot, a log or the wire shows when one is missed.
       `<PREFIX>_THROTTLER__PSEUDONYM_KEY`: set it, the same 32 bytes or more on
       every replica, or the boot refuses. 6.x's buckets, named by the client's
       address, expire with their window; see
-      [Redis, shipped](/rate-limiting/#redis-shipped).
+      [Rate limiting on Valkey](/redis-throttler/).
     - **TLS**: `rediss://` is verified against the URL's host, and a Valkey whose
       certificate chains to an authority only Mozilla's roots held needs it in
       the system's store or in `<PREFIX>_REDIS__TLS_CA_CERT`;
@@ -1411,18 +1411,21 @@ lists what the boot, a log or the wire shows when one is missed.
       lifecycle hook `lifecycle.hook`. A `5xx` is filed once, by the edge:
       `service error surfaced as 500` and `token request failed` read
       `request failed` / `request unavailable` on `nest_rs::http`, a handler's
-      `503` at `warn`. See the table in [Logs](/opentelemetry/logs/).
+      `503` at `warn`. See the table in [Logging](/logging/#setting-a-level-per-target).
     - **A span says `Error` for the server's own failure alone.** A `ws.message`,
       a `graphql.operation`, a `graphql.field` and a `graphql.subscription` record
       no `error.type` and no status for a failure their caller earned, as an HTTP
       `4xx` does not; their line still files `outcome="error"`. An alert counting
       those spans in `Error` reads the server's failures alone, and one meant to
-      count every failure reads the line. No compile error says so.
+      count every failure reads the line. A span that takes an `error` line as
+      one of its events is `Error` all the same, by
+      [tracing-opentelemetry's rule](/opentelemetry/#a-failed-span-says-why).
+      No compile error says so.
     - **A library's own lines are clamped.** rmcp's, h2's, rustls's,
       tungstenite's, sqlx-postgres's and the OTLP exporter's lines are written
       only once `RUST_LOG` names the library (`info,rmcp=info`), and that
       directive writes what the library quotes; see
-      [the libraries the framework wires](/opentelemetry/logs/#the-libraries-the-framework-wires).
+      [the libraries the framework wires](/logging/#opening-a-librarys-lines).
     - **Every duration has a range**, checked at boot whether it comes from the
       environment or is pinned in code, and a value outside it fails the boot
       naming the variable — the [env-var reference](/configuration/env-reference/)

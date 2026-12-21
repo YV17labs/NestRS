@@ -898,6 +898,7 @@ async fn an_attempt_whose_body_answered_in_time_is_never_cut_while_it_commits() 
 
 #[tokio::test(start_paused = true)]
 async fn an_attempt_whose_body_outran_its_timeout_is_cut_rolled_back_and_retried() {
+    let logs = nest_rs_testing::LogCapture::install();
     let started = tokio::time::Instant::now();
     let (outcome, settled) = timed_attempt(
         "slow.wav",
@@ -914,6 +915,22 @@ async fn an_attempt_whose_body_outran_its_timeout_is_cut_rolled_back_and_retried
         started.elapsed(),
         Duration::from_secs(1),
         "answered at the timeout, its rollback left to the driver"
+    );
+    let line = logs.expect_one(
+        nest_rs_queue::TARGET,
+        "job failed; will retry within the budget",
+    );
+    let span = logs.expect_span(nest_rs_queue::TARGET, nest_rs_queue::unit::JOB.name());
+    assert!(
+        line.field("error")
+            .is_some_and(|error| error.contains("1s timeout")),
+        "{line:?}"
+    );
+    assert_eq!(
+        span.field("otel.status_description"),
+        line.field("error"),
+        "the cut's own sentence describes its span: {:?}",
+        span.fields,
     );
 }
 

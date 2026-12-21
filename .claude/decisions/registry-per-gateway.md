@@ -82,8 +82,9 @@ guide's step carries such an app over.
 - **A push judged by the socket whose unit runs.** A handle here is lent for its unit,
   so none is kept from another connection.
 
-**Residual**, accepted: in an app binding no unit of work, a handler whose unit holds no
-ability, and which re-enters a `TaskContext` kept from another connection, keeps that
-connection's ability, so its `emit` writes that caller's row to its own socket, where
-7.x refuses it. It is the body's own visible line, as a row it serializes by hand is
-(`mask-provenance.md`).
+**Residual**, accepted: in an app binding no unit of work, a handler or a hook whose unit
+reads under no ability (`current_ability()` answers `None`: the unit holds none, or its
+posture or the edge withholds the one it holds), and which re-enters a `TaskContext` kept
+from another connection, keeps that connection's ability whole, so its `emit` writes that
+caller's row to its own socket, where 7.x refuses it. It is the body's own visible line,
+as a row it serializes by hand is (`mask-provenance.md`).

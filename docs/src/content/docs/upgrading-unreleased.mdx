@@ -43,8 +43,8 @@ app on SeaORM takes step 14, mostly compile errors where an entity declares
 wherever it uploads, whose refusals of a spaced type change behaviour alone. An
 app or a suite calling `nest_rs::config::read` itself reads step 18, which
 changes behaviour alone. An app on WebSockets takes step 19, compile errors but
-for a broadcast that counted on another gateway's sockets, which changes
-behaviour alone.
+for a broadcast that counted on another gateway's sockets and a connection's
+number read as text or off `cx.peer()`, which change behaviour alone.
 
 <Steps>
 
@@ -335,17 +335,23 @@ behaviour alone.
     | `#[gateway(path = "/notify", namespace = NotificationsNs)]`, `struct NotificationsNs;` and `WsServer<NotificationsNs>` | `#[gateway(path = "/notify")]`, no marker, and `WsServer<NotificationsGateway>` |
     | `nest_rs::ws::Global`, or `WsServer` listed in a module's `providers` | nothing: `WsModule` provides each gateway's registry, and none is shared |
     | one broadcast reaching the sockets of every gateway on the default registry, or of every gateway naming one marker, which the 7.x line's patch allows | one push per gateway, each through its own `WsServer<G>` |
-    | a `ConnId` read as a `u64`, or built from one | `client.id().number()` where a number is read; an id comes from `client.id()` alone, and answers only at its gateway's registry. A number counts from `0` in each gateway, so two gateways' connections can share one: key a map spanning gateways by the `ConnId` itself (`Copy`, `Eq`, `Hash`), never by its number |
+    | a `ConnId` read as a `u64`, or built from one | `client.id().number()` where a number is read; an id comes from `client.id()` alone, and answers only at its gateway's registry. A number counts from `0` in each gateway, so two gateways' connections can share one: key a map spanning gateways by the `ConnId` itself (`Copy`, `Eq`, `Hash`), never by its number or its text |
     | `client.clone()`, or `WsClient::new(id, registry)`, to push later | keep `client.id()`, and push through `Arc<WsServer<TheGateway>>`'s `emit` |
     | `client.registry()`, `nest_rs::ws::Registry` and its `broadcast_value`, `emit_to_value`, `emit_value` | `client.broadcast(event, &value)` for a `serde_json::Value`; `WsServer<TheGateway>`'s `join(id, room)` and `leave(id, room)` by id |
     | `WsView::client()` in a layer | `cx.peer()` for the connection's number and `respond` to answer: the view holds no connection |
     | `WsClient::for_test()` handed to `Gateway::dispatch` or a hook | `WsClient::<TheGateway>::for_test()` |
     | `nest_rs::ws::WsNamespaces` | `nest_rs::ws::WsRegistries` |
 
-    Every row is a compile error but one: a broadcast that counted on another
-    gateway's sockets compiles and reaches its own gateway's alone, its count
-    with it. Add the push through that gateway's registry where its sockets
-    must hear it.
+    Two changes compile as they are and change behaviour alone, so look for them:
+
+    - **A broadcast that counted on another gateway's sockets** reaches its own
+      gateway's alone, its count with it. Add the push through that gateway's
+      registry where its sockets must hear it.
+    - **A connection's number read as text or in a layer**, by
+      `client.id().to_string()`, `format!("{}", client.id())` or `cx.peer()`'s
+      `connection`, was unique across the gateways sharing a registry and is now
+      unique in its gateway alone. Key what spans gateways by the `ConnId`, or in
+      a layer by the path `cx.served_address()` names, beside the number.
 
 </Steps>
 
@@ -444,6 +450,9 @@ behaviour alone.
   `WsModule`.
 - **A broadcast that counted on another gateway's sockets** reaches its own
   gateway's alone: those clients hear nothing, and the count it returns drops.
+- **A map spanning gateways keyed by a connection's number or its text** says
+  nothing: the first connection of each gateway is `0`, so one's entry
+  overwrites the other's, or is read as its own.
 
 ## Reference
 

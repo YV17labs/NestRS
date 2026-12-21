@@ -1044,7 +1044,9 @@ chain to the store.
   `WsNamespaces` is `WsRegistries`, a handler takes `&WsClient<Self>`, which is
   no longer `Clone`, `ConnId` is no longer a `u64` and `WsView::client()` is
   gone; a broadcast that counted on another gateway's sockets reaches its own
-  gateway's alone (upgrading, step 19).
+  gateway's alone, and a connection's number, its text and `Peer::connection`
+  included, no longer tells apart the connections of gateways that shared a
+  registry (upgrading, step 19).
 
 - **A presigned `PUT` signs a `Put`'s user metadata**, each entry beside its
   type, and `PresignedRequest::headers` lists every one for the uploader to

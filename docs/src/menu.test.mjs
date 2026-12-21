@@ -20,7 +20,6 @@ const linkedTwice = (href, first, second) => `the menu links \`${href}\` twice, 
 const linkedNowhere = (file) => `the menu links the page \`${file}\` nowhere: a page stands in the menu once, named by its slug or in a folder a group autogenerates (docs/STYLE.md §H) — list it in docs/astro.config.mjs, in the group of what its reader does`;
 const tooFew = (label, href) => `the menu's group \`${label}\` holds one page, \`${href}\`, and at least two: a group of one page is a heading over a lone item (docs/STYLE.md §H) — in docs/astro.config.mjs, a group whose items hold one page in all renders so: move them into the group of what their reader does and drop the group; so does a group autogenerating a folder that holds no page: write the folder as it stands under docs/src/content/docs`;
 const tooFewEmpty = (label) => `the menu's group \`${label}\` holds no page, and at least two: a group of no page is a heading over nothing (docs/STYLE.md §H) — in docs/astro.config.mjs, a group whose \`items\` are empty renders so: drop it; so does a group autogenerating only folders that hold no page: write each folder as it stands under docs/src/content/docs`;
-const notAPage = (label, href) => `the menu's group \`${label}\` links \`${href}\`, which is not a page: a group's items are pages, never a place inside a page nor off the site (docs/STYLE.md §H) — an item of docs/astro.config.mjs writing \`link\` renders so: name a page by its \`slug\`, or drop the item`;
 const rowIsLink = (label, href) => `the menu's entry \`${label}\` renders a link, \`${href}\`, not a group: every row of the menu is a group and its pages (docs/STYLE.md §H) — an entry of docs/astro.config.mjs carrying \`slug\` renders so, its \`items\` dropped: remove the \`slug\`, a group naming a page among its \`items\``;
 const row = (label, href, isCurrent = false) => ({ ...link(href, isCurrent), label });
 const stopsOn = (sidebar, message, id = 'x', file = 'src/content/docs/x.mdx') => assert.throws(() => menuOn(sidebar, id, file), { name: 'Error', message });
@@ -128,7 +127,7 @@ test('a menu linking the page once is returned as Starlight computed it', () => 
   const sidebar = [
     rendered('Start here', [link('/', true), link('/why/')]),
     rendered('Data', [link('/redis/'), link('/redis-queue/')]),
-    rendered('A', [link('/glossary'), link('/7.x/glossary/')]),
+    rendered('A', [link('/glossary/'), link('/glossary/#terms')]),
   ];
   assert.equal(menuOn(sidebar, '', 'src/content/docs/index.mdx'), sidebar);
 });
@@ -159,32 +158,6 @@ test('a place the menu links twice is refused, naming both groups, whatever page
   );
   stopsOn([rendered('A', [link('/glossary/', true), link('/glossary')])], linkedTwice('/glossary', 'A', 'A'));
   stopsOn([rendered('Start here', [link('/', true), link('/')])], linkedTwice('/', 'Start here', 'Start here'));
-});
-
-test('a link that is not a page is refused, naming its group and the href as rendered, whatever page is rendered', () => {
-  const start = rendered('Start here', [link('/', true), link('/why/')]);
-  for (const href of [
-    '/glossary/#terms',
-    '/glossary/?tab=terms',
-    '/#top',
-    'https://example.com/releases/',
-    'mailto:docs@example.com',
-    '//example.com/glossary/',
-  ]) {
-    stopsOn([start, rendered('Reference', [link('/cli/'), link('/glossary/'), link(href)])], notAPage('Reference', href));
-  }
-  stopsOn(
-    [rendered('Reference', [link('/glossary/', true), link('/glossary/#terms')])],
-    notAPage('Reference', '/glossary/#terms'),
-    'glossary',
-    'src/content/docs/glossary.mdx',
-  );
-  stopsOn(
-    [rendered('Reference', [link('/glossary/'), link('https://example.com/releases/')])],
-    notAPage('Reference', 'https://example.com/releases/'),
-    '404',
-    'src/content/docs/404.md',
-  );
 });
 
 test('a group Starlight renders with fewer than two pages is refused, naming the group and the page it holds or that it holds none, whatever page is rendered', () => {
@@ -218,11 +191,4 @@ test("the first fault in the menu's order is the one named, ahead of the page li
   stopsOn([rendered('A', [link('/x/'), link('/y/')]), rendered('B', [link('/x/')])], linkedTwice('/x/', 'A', 'B'));
   stopsOn([rendered('A', [link('/x/')]), row('B', '/y/')], tooFew('A', '/x/'));
   stopsOn([rendered('A', [link('/y/')])], tooFew('A', '/y/'));
-  stopsOn([rendered('A', [link('/x/#a'), rendered('g', [link('/a/g/y/')])])], third('A', 'g', '/a/g/y/'));
-  stopsOn([rendered('A', [link('/x/'), link('/x/'), link('/y/#a')])], linkedTwice('/x/', 'A', 'A'));
-  stopsOn([rendered('A', [link('/x/'), link('/y/#a'), link('/x/')])], notAPage('A', '/y/#a'));
-  stopsOn([rendered('A', [link('/x/'), link('https://example.com/'), link('https://example.com/')])], notAPage('A', 'https://example.com/'));
-  stopsOn([rendered('A', [link('/x/#a')])], notAPage('A', '/x/#a'));
-  stopsOn([rendered('A', [link('/x/')]), rendered('B', [link('/y/#a'), link('/z/')])], tooFew('A', '/x/'));
-  stopsOn([rendered('A', [link('/x/'), link('/y/#a')]), row('B', '/z/')], notAPage('A', '/y/#a'));
 });

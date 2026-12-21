@@ -1,7 +1,7 @@
 // The menu of nestrs.dev, twice read (docs/STYLE.md §H): as astro.config.mjs declares it (`menuIn`: at most twelve
 // groups, never a group written inside a group, never an item writing `link`, never a key beside an item's `slug` that
-// Starlight would drop) and as Starlight computed it for a page (`menuOn`: a group per row, two levels, each link a
-// page, each page linked once, two pages a group at least). This file imports nothing and reads no file.
+// Starlight would drop) and as Starlight computed it for a page (`menuOn`: a group per row, two levels, each page
+// linked once, two pages a group at least). This file imports nothing and reads no file.
 
 /** The most groups the menu holds. */
 export const GROUPS_AT_MOST = 12;
@@ -68,17 +68,14 @@ export function menuIn(groups) {
 // Where a link leads, as Starlight matches a page to its link (`getSidebarCurrentEntry`): a trailing slash aside.
 const placeOf = (href) => href.replace(/\/$/, '');
 const linksUnder = (entries) => entries.flatMap((entry) => (entry.type === 'group' ? linksUnder(entry.entries) : [entry]));
-// A page's link as the site renders one: a path from the root and nothing after it. A `?` or a `#` leads inside a page
-// (RFC 3986 §3.4, §3.5), a scheme or a leading `//` off the site (§3.1, §4.2).
-const PAGE_HREF = /^\/(?!\/)[^?#]*$/;
 
 /**
  * The `sidebar` as given: the route data Starlight computed for the page being rendered, whose id is `id` and entry's
  * file `file`. Entry by entry in the menu's order, it throws on a top-level entry rendered as a link, whatever `menuIn`
- * returned; then on a group rendered inside the group; then, link by link, on a link that is not a page's, its href
- * anything but `PAGE_HREF`, and on one leading where an earlier link of the menu leads, a trailing slash aside; then on
- * a group holding fewer than two links, none included; then, after the walk, when no link is the page's (`isCurrent`,
- * Starlight's own mark), but on the error page, `404`.
+ * returned; then on a group rendered inside the group, then on the first of its links leading where an earlier link of
+ * the menu leads, a trailing slash aside; then on a group holding fewer than two links, none included; then, after the
+ * walk, when no link is the page's (`isCurrent`, Starlight's own mark), but on the error page, `404`. No href is read
+ * for what it names: a link is a page's because `menuIn` refuses the one item, `link`, that Starlight resolves to none.
  */
 export function menuOn(sidebar, id, file) {
   // Each place a link leads: the label of the group linking it.
@@ -105,11 +102,6 @@ export function menuOn(sidebar, id, file) {
       );
     }
     for (const { href, isCurrent } of entries) {
-      if (!PAGE_HREF.test(href)) {
-        throw new Error(
-          `the menu's group \`${label}\` links \`${href}\`, which is not a page: a group's items are pages, never a place inside a page nor off the site (docs/STYLE.md §H) — an item of docs/astro.config.mjs writing \`link\` renders so: name a page by its \`slug\`, or drop the item`,
-        );
-      }
       const place = placeOf(href);
       const first = linked.get(place);
       if (first !== undefined) {

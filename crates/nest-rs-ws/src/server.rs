@@ -306,11 +306,15 @@ impl WsClient {
         self.registry.leave(self.id, room);
     }
 
-    /// Send `data` under `event` to this connection only.
+    /// Send `data` under `event` to this connection only, written for the
+    /// caller: a wire row judged for the caller passes, and one that refuses is
+    /// an `Err` whose line names the event.
     pub fn emit<T: Serialize>(&self, event: &str, data: &T) -> Result<bool, serde_json::Error> {
-        Ok(self
-            .registry
-            .emit_value(self.id, event, serde_json::to_value(data)?))
+        Ok(self.registry.emit_value(
+            self.id,
+            event,
+            written_for(event, || serde_json::to_value(data))?,
+        ))
     }
 
     /// Send `data` under `event` to a room.
@@ -337,17 +341,27 @@ impl WsClient {
     }
 }
 
-/// `data` as a push of `event` to other connections writes it: a wire row judged
-/// for the caller pushing it refuses, since no recipient's ability judged it, and
-/// files its line naming the event.
-fn for_others<T: Serialize>(event: &str, data: &T) -> Result<serde_json::Value, serde_json::Error> {
-    let (written, refused) = nest_rs_core::__private::answering(|| {
-        nest_rs_core::__private::for_others(|| serde_json::to_value(data))
-    });
+/// What `write` serialized for a push of `event`: a wire row that refuses is
+/// claimed here and files its line naming the event, never at once with no unit
+/// named.
+fn written_for<T>(
+    event: &str,
+    write: impl FnOnce() -> Result<T, serde_json::Error>,
+) -> Result<T, serde_json::Error> {
+    let (written, refused) = nest_rs_core::__private::answering(write);
     if let Some(refused) = refused {
         refused.file_at(None, nest_rs_core::ServedAddress::event(event));
     }
     written
+}
+
+/// `data` as a push of `event` to other connections writes it: a wire row judged
+/// for the caller pushing it refuses, since no recipient's ability judged it,
+/// and files its line through [`written_for`].
+fn for_others<T: Serialize>(event: &str, data: &T) -> Result<serde_json::Value, serde_json::Error> {
+    written_for(event, || {
+        nest_rs_core::__private::for_others(|| serde_json::to_value(data))
+    })
 }
 
 #[cfg(test)]
@@ -533,6 +547,44 @@ mod tests {
 
         client.leave("lobby");
         assert_eq!(server.emit_to("lobby", "msg", &2).expect("ok"), 0);
+    }
+
+    /// The address each refusal [`Refusing`] meets is filed at.
+    static RECORDED: Mutex<Vec<Option<String>>> = Mutex::new(Vec::new());
+
+    fn recorded(
+        _: &nest_rs_core::__private::RefusedAnswer,
+        _: Option<&nest_rs_core::Handler>,
+        served: nest_rs_core::ServedAddress<'_>,
+    ) {
+        RECORDED.lock().push(served.event.map(str::to_owned));
+    }
+
+    /// A wire row the caller's grants refuse, as one refuses while it is written.
+    struct Refusing;
+
+    impl Serialize for Refusing {
+        fn serialize<S: serde::Serializer>(&self, _: S) -> Result<S::Ok, S::Error> {
+            nest_rs_core::__private::refuse_answer(nest_rs_core::__private::RefusedAnswer::new(
+                nest_rs_core::__private::AnswerRefusal::Withheld,
+                "widgets",
+                "row_not_granted",
+                recorded,
+            ));
+            Err(serde::ser::Error::custom("refused"))
+        }
+    }
+
+    #[test]
+    fn an_emit_whose_row_refuses_files_its_line_naming_the_event() {
+        let server = Arc::new(WsServer::<Global>::default());
+        let (tx, mut rx) = unbounded_channel();
+        let id = server.connect(tx);
+        let client = WsClient::new(id, server);
+
+        assert!(client.emit("tick", &Refusing).is_err());
+        assert!(recv_all(&mut rx).is_empty(), "a refused row sends no frame");
+        assert_eq!(*RECORDED.lock(), [Some("tick".to_owned())]);
     }
 
     #[test]

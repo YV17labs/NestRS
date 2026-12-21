@@ -9,6 +9,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, OnceLock};
 
 use nest_rs_core::injectable;
+use nest_rs_http::__private::normalize_mount_path;
 use nest_rs_http::__private::websocket::Utf8Bytes;
 use parking_lot::Mutex;
 use serde::Serialize;
@@ -47,7 +48,9 @@ struct Conn {
 
 /// A gateway whose sockets a registry holds, and the guard its upgrade identifies a
 /// caller by: `None` for one open to visitors.
+#[derive(Clone)]
 struct WiredGateway {
+    host: &'static str,
     path: String,
     guard: Option<String>,
 }
@@ -88,27 +91,36 @@ impl<N: 'static> WsServer<N> {
         }
     }
 
-    /// Take the gateway at `path` onto this registry, `guard` the one its upgrade
+    /// Take the gateway `host` at `path` onto this registry, `guard` the one its upgrade
     /// identifies a caller by, `None` where it is open to visitors. A push reaches
     /// every socket held here, so an open gateway and a guarded one never share it.
     pub(crate) fn wire(
         &self,
+        host: &'static str,
         path: &str,
         guard: Option<String>,
     ) -> Result<(), GatewayPostureError> {
-        let first = self.first.get_or_init(|| WiredGateway {
-            path: path.to_owned(),
-            guard: guard.clone(),
-        });
-        let (open, guarded, guard) = match (&first.guard, guard) {
-            (None, Some(guard)) => (first.path.clone(), path.to_owned(), guard),
-            (Some(guard), None) => (path.to_owned(), first.path.clone(), guard.clone()),
+        let wired = WiredGateway {
+            host,
+            path: normalize_mount_path(path),
+            guard,
+        };
+        let first = self.first.get_or_init(|| wired.clone());
+        // Two gateways at one address are the transport's to refuse: no `namespace` parts them.
+        if first.path == wired.path {
+            return Ok(());
+        }
+        let (open, guarded, guard) = match (&first.guard, &wired.guard) {
+            (None, Some(guard)) => (first, &wired, guard),
+            (Some(guard), None) => (&wired, first, guard),
             (None, None) | (Some(_), Some(_)) => return Ok(()),
         };
         Err(GatewayPostureError::SharedRegistry {
-            open,
-            guarded,
-            guard,
+            open: open.host,
+            open_path: open.path.clone(),
+            guarded: guarded.host,
+            guarded_path: guarded.path.clone(),
+            guard: guard.clone(),
         })
     }
 
@@ -465,30 +477,55 @@ mod tests {
         let guard = || Some("AuthnGuard".to_owned());
 
         let guarded = WsServer::<Global>::default();
-        guarded.wire("/ws", guard()).expect("the first is taken");
-        guarded.wire("/notify", guard()).expect("one posture");
-        let open_after = guarded.wire("/feed", None).expect_err("two postures");
+        guarded
+            .wire("ChatGateway", "/ws", guard())
+            .expect("the first is taken");
+        guarded
+            .wire("NotifyGateway", "/notify", guard())
+            .expect("one posture");
+        let open_after = guarded
+            .wire("FeedGateway", "/feed", None)
+            .expect_err("two postures");
 
         let open = WsServer::<Global>::default();
-        open.wire("/feed", None).expect("the first is taken");
-        open.wire("/ticker", None).expect("one posture");
-        let guarded_after = open.wire("/ws", guard()).expect_err("two postures");
+        open.wire("FeedGateway", "/feed", None)
+            .expect("the first is taken");
+        open.wire("TickerGateway", "/ticker", None)
+            .expect("one posture");
+        let guarded_after = open
+            .wire("ChatGateway", "/ws", guard())
+            .expect_err("two postures");
 
         let refused = open_after.to_string();
         assert_eq!(refused, guarded_after.to_string());
         assert!(
             refused.starts_with(
-                "the gateways at /feed and /ws share one connection registry, and only /ws runs a \
-                 guard identifying a caller at its upgrade, `AuthnGuard`"
+                "the gateways `FeedGateway` at /feed and `ChatGateway` at /ws share one \
+                 connection registry, and only `ChatGateway` runs a guard identifying a caller \
+                 at its upgrade, `AuthnGuard`"
             ),
             "{refused}",
         );
         assert!(
-            refused.contains(
-                "give the gateway at /feed a registry of its own, `namespace = TheMarker`"
-            ),
+            refused.contains("give `FeedGateway` another registry, `namespace = TheMarker`"),
             "{refused}",
         );
+    }
+
+    #[test]
+    fn two_gateways_at_one_address_are_left_to_the_transport() {
+        let guard = || Some("AuthnGuard".to_owned());
+        for path in ["/ws", "/ws/"] {
+            for (first, second) in [(guard(), None), (None, guard())] {
+                let server = WsServer::<Global>::default();
+                server
+                    .wire("ChatGateway", "/ws", first)
+                    .expect("the first is taken");
+                server
+                    .wire("FeedGateway", path, second)
+                    .expect("the transport's to refuse");
+            }
+        }
     }
 
     #[test]

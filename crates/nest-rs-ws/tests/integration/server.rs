@@ -72,6 +72,19 @@ impl MembersGateway {
     }
 }
 
+#[gateway(path = "/members")]
+struct VisitorsGateway;
+
+#[messages]
+impl VisitorsGateway {
+    #[subscribe_message("here")]
+    #[public]
+    async fn here(&self, client: &WsClient) -> &'static str {
+        client.join(STAFF);
+        "here"
+    }
+}
+
 #[gateway(path = "/staff")]
 #[use_guards(MembersOnly)]
 struct StaffGateway;
@@ -137,6 +150,9 @@ impl NamespacedFeedGateway {
 
 #[module(imports = [WsModule], providers = [MembersOnly, MembersGateway, FeedGateway])]
 struct MixedModule;
+
+#[module(imports = [WsModule], providers = [MembersOnly, MembersGateway, VisitorsGateway])]
+struct OnePathModule;
 
 #[module(
     imports = [WsModule],
@@ -291,8 +307,10 @@ async fn a_gateway_open_to_visitors_beside_a_guarded_one_refuses_the_boot() {
         Err(refused) => {
             let refused = format!("{refused:#}");
             assert!(
-                refused
-                    .contains("the gateways at /feed and /members share one connection registry"),
+                refused.contains(
+                    "the gateways `FeedGateway` at /feed and `MembersGateway` at /members share \
+                     one connection registry"
+                ),
                 "{refused}",
             );
             assert!(refused.contains("`MembersOnly`"), "{refused}");
@@ -311,6 +329,38 @@ async fn a_gateway_open_to_visitors_beside_a_guarded_one_refuses_the_boot() {
         "the app boots: a visitor's socket reads {read_by_visitor} and a member's reads \
          {read_by_member}"
     );
+}
+
+/// No `namespace` parts two gateways at one address: the transport refuses them, naming
+/// both, whatever their postures.
+#[tokio::test]
+async fn two_gateways_of_two_postures_on_one_path_are_refused_by_that_path() {
+    let Err(refused) = TestApp::builder()
+        .module::<OnePathModule>()
+        .build_ws()
+        .await
+    else {
+        panic!("two gateways are served at one path");
+    };
+    let refused = format!("{refused:#}");
+    for said in [
+        "duplicate self-mounted endpoint path \"/members\"",
+        "MembersGateway",
+        "VisitorsGateway",
+    ] {
+        assert!(refused.contains(said), "{refused}");
+    }
+    assert!(!refused.contains("connection registry"), "{refused}");
+}
+
+#[tokio::test]
+async fn two_gateways_on_one_path_boot_where_no_transport_serves_them() {
+    let app = TestApp::builder()
+        .module::<OnePathModule>()
+        .build_headless()
+        .await
+        .expect("nothing serves the path the two gateways name");
+    app.close().await;
 }
 
 #[tokio::test]

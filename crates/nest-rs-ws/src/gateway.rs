@@ -183,11 +183,13 @@ pub fn served_path() -> Option<Arc<str>> {
 /// saying it can be reached with no credential — and each composes over its
 /// `host_pipes` — a layer no imported module provides, or two `#[meta]` values
 /// of one type at one level, fail the boot naming the site. Its posture is then held
-/// against the gateways already on its `registry`, `None` where a module registering
-/// the gateway by hand imports no `WsModule`, so no socket sits in one.
+/// against the gateways already on its `registry` at another address, `host` and `path`
+/// naming it in the refusal; the registry is `None` where a module registering the
+/// gateway by hand imports no `WsModule`, so no socket sits in one.
 pub fn wire_gateway<N: 'static>(
     container: &Container,
     registry: Option<Arc<WsServer<N>>>,
+    host: &'static str,
     path: &str,
     upgrade: &[GuardSpec],
     host_pipes: &[PipeSpec],
@@ -197,7 +199,7 @@ pub fn wire_gateway<N: 'static>(
     crate::message::compose_declared(container, host_pipes, messages)?;
     let guard = crate::guard::check_posture(container, path, &upgrade, messages)?;
     if let Some(registry) = registry {
-        registry.wire(path, guard)?;
+        registry.wire(host, path, guard)?;
     }
     Ok(())
 }

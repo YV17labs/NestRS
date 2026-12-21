@@ -53,16 +53,19 @@ pub(crate) enum GatewayPostureError {
     /// A gateway open to visitors and one whose upgrade identifies a caller, held by
     /// one registry: a push from either reaches the other's sockets.
     #[error(
-        "the gateways at {open} and {guarded} share one connection registry, and only {guarded} \
-         runs a guard identifying a caller at its upgrade, `{guard}`: a broadcast or a room emit \
-         from either reaches the sockets of both, so a caller with no credential reads what \
-         {guarded} pushes — give the gateway at {open} a registry of its own, \
-         `namespace = TheMarker` in its `#[gateway]`, `TheMarker` a unit struct of yours, and \
-         inject `Arc<WsServer<TheMarker>>` where a provider pushes to its sockets"
+        "the gateways `{open}` at {open_path} and `{guarded}` at {guarded_path} share one \
+         connection registry, and only `{guarded}` runs a guard identifying a caller at its \
+         upgrade, `{guard}`: a broadcast or a room emit from either reaches the sockets of both, \
+         so a caller with no credential reads what `{guarded}` pushes — give `{open}` another \
+         registry, `namespace = TheMarker` in its `#[gateway]`, `TheMarker` a unit struct of \
+         yours that every gateway open to the same visitors may name, and inject \
+         `Arc<WsServer<TheMarker>>` where a provider pushes to its sockets"
     )]
     SharedRegistry {
-        open: String,
-        guarded: String,
+        open: &'static str,
+        open_path: String,
+        guarded: &'static str,
+        guarded_path: String,
         guard: String,
     },
 }

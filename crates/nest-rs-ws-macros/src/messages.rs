@@ -583,6 +583,7 @@ fn expand(args: TokenStream, input: TokenStream) -> TokenStream {
                 ::nest_rs_ws::__private::wire_gateway(
                     __container,
                     <#self_ty>::__nestrs_registry(__container),
+                    #gateway_name,
                     &<#self_ty>::__nestrs_mount_path(),
                     &<#self_ty>::__nestrs_edge_guard_specs(),
                     &<#self_ty>::__nestrs_gateway_pipe_specs(),

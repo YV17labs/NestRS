@@ -237,7 +237,7 @@ it takes every row it matches:
 | The line | tracing-opentelemetry writes |
 |---|---|
 | at `error` | on the span, status `Error`, with no description of its own |
-| with no message and an `error` field formatted with `%` or `?` (`error = %e`) or holding a string, at any level | on the span, status `Error` described by the value, a string in its quotes; the event leaves named `exception`, the value in `exception.message` and no `error` attribute |
+| with no message and an `error` field, at any level, whose value is no error value, boolean, float or signed integer up to 64 bits: `error = %e`, `error = ?e`, a string, an unsigned integer (`error = 503_u16`) | on the span, status `Error` described by the value, a string in its quotes; the event leaves named `exception`, the value in `exception.message` and no `error` attribute |
 | with a field holding an error value, `error = &e as &(dyn std::error::Error + 'static)`, at any level | on the span and on the event, `exception.message` and `exception.stacktrace`, the error's source chain, the event keeping the field and its `error.chain`; no status of its own |
 
 So a handler that opens no span of its own, logs a failure at `error` and

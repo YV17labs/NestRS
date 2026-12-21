@@ -172,11 +172,15 @@ impl<G: 'static> nest_rs_core::CarriesRemedy for WsServer<G> {
 }
 
 impl<G: 'static> WsServer<G> {
-    pub(crate) fn connect(&self, outbox: Sender<Frame>) -> ConnId {
-        let id = ConnId {
+    fn issue(&self) -> ConnId {
+        ConnId {
             registry: self.serial,
             number: self.next.fetch_add(1, Ordering::Relaxed),
-        };
+        }
+    }
+
+    pub(crate) fn connect(&self, outbox: Sender<Frame>) -> ConnId {
+        let id = self.issue();
         self.conns.lock().insert(
             id,
             Conn {
@@ -377,14 +381,12 @@ impl<G: 'static> WsClient<G> {
         Self { id, server }
     }
 
-    /// A handle on a connection of a registry of `G` made here, which no
-    /// container holds and no socket is served from, for calling
-    /// [`Gateway::dispatch`](crate::Gateway::dispatch) or a hook in a test.
-    /// Sends drop (return `0` / `false`).
+    /// A handle for calling [`Gateway::dispatch`](crate::Gateway::dispatch) or a
+    /// hook in a test, on a registry of `G` made here, which no container holds and
+    /// no connection sits in: what it sends reaches no one (`0` / `false`).
     pub fn for_test() -> Self {
         let server = Arc::new(WsServer::<G>::default());
-        let (tx, _rx) = tokio::sync::mpsc::channel(1);
-        let id = server.connect(tx);
+        let id = server.issue();
         Self { id, server }
     }
 
@@ -786,14 +788,16 @@ mod tests {
     }
 
     #[test]
-    #[expect(
-        clippy::let_underscore_must_use,
-        reason = "the test proves an emit into a dropped outbox does not panic; its result is not the point"
-    )]
-    fn ws_client_for_test_yields_a_dropable_outbox() {
+    fn what_a_tests_client_sends_reaches_no_one_and_files_no_line() {
+        let logs = nest_rs_testing::LogCapture::install();
         let client = WsClient::<Detached>::for_test();
-        let _ = client.emit("hello", &"world");
-        let _ = client.id();
+        client.join("lobby");
+
+        let sent = "for no one";
+        assert!(!client.emit("hello", &sent).expect("serializes"));
+        assert_eq!(client.to("lobby", "hello", &sent).expect("serializes"), 0);
+        assert_eq!(client.broadcast("hello", &sent).expect("serializes"), 0);
+        assert!(logs.events().is_empty(), "{:#?}", logs.events());
     }
 
     #[test]

@@ -106,7 +106,7 @@ fn own_gateway_named(ty: &Type) -> Option<(Span, Type)> {
         return None;
     };
     let word = borrowed.path.segments.last()?;
-    if borrowed.qself.is_some() || word.ident != "WsClient" || !word.arguments.is_none() {
+    if borrowed.qself.is_some() || word.ident != "WsClient" || !word.arguments.is_empty() {
         return None;
     }
     let at = word.ident.span();
@@ -1019,6 +1019,8 @@ mod tests {
             quote!(#lent),
             quote!(&(WsClient)),
             quote!((&WsClient)),
+            quote!(&WsClient),
+            quote!(&WsClient),
         ] {
             assert_eq!(
                 named(bare.clone()),

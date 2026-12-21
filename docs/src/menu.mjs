@@ -103,10 +103,22 @@ export function menuOn(sidebar, id, file) {
       linked.set(place, label);
       here ||= isCurrent === true;
     }
+    // The rendered menu shows no item that rendered nothing: a short group's two sources read alike here, so the sentence names both.
     if (entries.length < 2) {
-      const held = entries.length === 0 ? 'no page' : `one page, \`${entries[0].href}\``;
+      const [held, premise, hint] =
+        entries.length === 0
+          ? [
+              'no page',
+              'a group of no page is a heading over nothing',
+              'a group whose `items` are empty renders so: drop it; so does a group autogenerating only folders that hold no page: write each folder as it stands under docs/src/content/docs',
+            ]
+          : [
+              `one page, \`${entries[0].href}\``,
+              'a group of one page is a heading over a lone item',
+              'a group whose items hold one page in all renders so: move them into the group of what their reader does and drop the group; so does a group autogenerating a folder that holds no page: write the folder as it stands under docs/src/content/docs',
+            ];
       throw new Error(
-        `the menu's group \`${label}\` holds ${held}, and at least two: a group of one page is a heading over a lone item (docs/STYLE.md §H) — in docs/astro.config.mjs, move its items into the group of what their reader does and drop the group`,
+        `the menu's group \`${label}\` holds ${held}, and at least two: ${premise} (docs/STYLE.md §H) — in docs/astro.config.mjs, ${hint}`,
       );
     }
   }

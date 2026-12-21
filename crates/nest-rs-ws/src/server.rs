@@ -178,6 +178,21 @@ impl<G: 'static> WsServer<G> {
         Ok(self.emit_value(id, event, for_others(event, data)?))
     }
 
+    /// Add connection `id` to `room`, so a later [`emit_to`](Self::emit_to) reaches it;
+    /// nothing for an id this registry did not issue or no longer holds.
+    pub fn join(&self, id: ConnId, room: &str) {
+        if let Some(conn) = self.conns.lock().get_mut(&id) {
+            conn.rooms.insert(room.to_owned());
+        }
+    }
+
+    /// Remove connection `id` from `room`; nothing when it is not in it.
+    pub fn leave(&self, id: ConnId, room: &str) {
+        if let Some(conn) = self.conns.lock().get_mut(&id) {
+            conn.rooms.remove(room);
+        }
+    }
+
     /// Number of live connections currently registered — for health/metrics.
     pub fn connection_count(&self) -> usize {
         self.conns.lock().len()
@@ -192,7 +207,7 @@ impl<G: 'static> WsServer<G> {
 /// for the caller pushing it is the typed pushes' ([`WsServer::broadcast`],
 /// [`WsClient::to`]), which read the row as they serialize it: a value a body
 /// built from such a row reaches every recipient with the caller's columns.
-pub trait Registry: Send + Sync + 'static {
+pub(crate) trait Registry: Send + Sync + 'static {
     /// Add a connection to a room (idempotent; no-op if the id is gone).
     fn join(&self, id: ConnId, room: &str);
     /// Remove a connection from a room (no-op if absent).
@@ -209,15 +224,11 @@ pub trait Registry: Send + Sync + 'static {
 
 impl<G: 'static> Registry for WsServer<G> {
     fn join(&self, id: ConnId, room: &str) {
-        if let Some(conn) = self.conns.lock().get_mut(&id) {
-            conn.rooms.insert(room.to_owned());
-        }
+        WsServer::join(self, id, room);
     }
 
     fn leave(&self, id: ConnId, room: &str) {
-        if let Some(conn) = self.conns.lock().get_mut(&id) {
-            conn.rooms.remove(room);
-        }
+        WsServer::leave(self, id, room);
     }
 
     fn broadcast_value(&self, event: &str, data: serde_json::Value) -> usize {
@@ -289,7 +300,8 @@ fn warn_if_shed(event: &str, kind: &'static str, sent: usize, shed: usize) {
 /// connection runs, neither cloned nor built, so [`emit`](Self::emit) writes for
 /// that unit's caller and no other. What outlives the unit is [`id`](Self::id),
 /// which [`WsServer::emit`] takes. Holds its gateway's registry as a type-erased
-/// [`Registry`], free of the gateway's type.
+/// `Registry`, free of the gateway's type. It hands out no registry: a
+/// provider reaches the gateway's sockets by injecting `Arc<WsServer<TheGateway>>`.
 ///
 /// ```compile_fail
 /// fn kept(client: &nest_rs_ws::WsClient) -> nest_rs_ws::WsClient {
@@ -298,9 +310,17 @@ fn warn_if_shed(event: &str, kind: &'static str, sent: usize, shed: usize) {
 /// ```
 ///
 /// ```compile_fail
-/// fn rebuilt(client: &nest_rs_ws::WsClient) -> nest_rs_ws::WsClient {
-///     nest_rs_ws::WsClient::new(client.id(), client.registry().clone())
+/// let built: fn(nest_rs_ws::ConnId, _) -> nest_rs_ws::WsClient = nest_rs_ws::WsClient::new;
+/// ```
+///
+/// ```compile_fail
+/// fn reached(client: &nest_rs_ws::WsClient) {
+///     let _ = client.registry();
 /// }
+/// ```
+///
+/// ```compile_fail
+/// fn erased(registry: &dyn nest_rs_ws::Registry) {}
 /// ```
 pub struct WsClient {
     id: ConnId,
@@ -335,12 +355,6 @@ impl WsClient {
     /// This connection's stable id, for addressing it later via the registry.
     pub fn id(&self) -> ConnId {
         self.id
-    }
-
-    /// The type-erased [`Registry`] backing this client — for broadcasts or
-    /// room fan-out beyond this single connection.
-    pub fn registry(&self) -> &Arc<dyn Registry> {
-        &self.registry
     }
 
     /// Add this connection to `room`, so a later `emit_to`/`to` reaches it.
@@ -659,21 +673,6 @@ mod tests {
     }
 
     #[test]
-    fn ws_client_registry_accessor_returns_the_underlying_registry() {
-        let server = Arc::new(WsServer::<Detached>::default());
-        let (tx, mut rx) = unbounded_channel();
-        let id = server.connect(tx);
-        let registry: Arc<dyn Registry> = server.clone();
-        let client = WsClient::new(id, registry);
-
-        let sent = client
-            .registry()
-            .broadcast_value("evt", serde_json::json!({"k": 1}));
-        assert_eq!(sent, 1);
-        assert_eq!(recv_all(&mut rx).len(), 1);
-    }
-
-    #[test]
     fn registry_dyn_dispatch_routes_join_and_leave_through_the_registry() {
         let server: Arc<dyn Registry> = Arc::new(WsServer::<Detached>::default());
         let unknown = WsServer::<Detached>::default().connect(unbounded_channel().0);
@@ -742,7 +741,6 @@ mod tests {
         let client = WsClient::for_test();
         let _ = client.emit("hello", &"world");
         let _ = client.id();
-        let _ = client.registry();
     }
 
     #[test]

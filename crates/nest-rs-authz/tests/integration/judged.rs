@@ -588,7 +588,9 @@ impl PushesGateway {
     async fn by_hand(&self, client: &WsClient) -> usize {
         let built = serde_json::to_value(Member::from(&member::row(1, 1)))
             .expect("a row serializes for the caller it was judged for");
-        client.registry().broadcast_value(PUSHED, built)
+        client
+            .broadcast(PUSHED, &built)
+            .expect("a value serializes as built")
     }
 
     #[subscribe_message("own")]

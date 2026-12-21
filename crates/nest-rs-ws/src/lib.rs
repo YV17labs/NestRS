@@ -79,7 +79,7 @@
 //! connection included) refuses a row judged for the caller pushing it, since no
 //! recipient's ability judged it, and a row nothing judged. It sends a row a job
 //! built whole, every exposed column to every recipient, and a value a body built
-//! from a row as built ([`Registry`]). A listener's row is judged as its emitter's
+//! from a row as built. A listener's row is judged as its emitter's
 //! would be: a job's after a job's emit, a caller's after a message's.
 //!
 //! # Return-type contract
@@ -190,7 +190,7 @@ pub use guard::denial_to_ws_error;
 pub use module::{WsModule, WsSetup};
 pub use opaque::Opaque;
 pub use registries::WsRegistries;
-pub use server::{ConnId, Registry, WsClient, WsServer};
+pub use server::{ConnId, WsClient, WsServer};
 pub use view::WsView;
 
 #[doc(hidden)]

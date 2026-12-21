@@ -105,9 +105,8 @@ compile. No decorator ever asks you to declare a second crate:
 cargo add nest-rs --features http,seaorm
 ```
 
-→ [Why not axum?](https://nestrs.dev/why-not-axum/) ·
-[Coming from NestJS](https://nestrs.dev/coming-from-nestjs/) ·
-[Why NestRS](https://nestrs.dev/why/)
+→ [Why NestRS](https://nestrs.dev/why/) ·
+[Coming from NestJS](https://nestrs.dev/coming-from-nestjs/)
 
 ## What ships
 
@@ -156,9 +155,8 @@ lists every change with its reason.
 ## Documentation
 
 **Using NestRS?** Head to **[nestrs.dev](https://nestrs.dev)** — getting started,
-tutorial, [why NestRS](https://nestrs.dev/why/), the
-[axum comparison](https://nestrs.dev/why-not-axum/), and one section per
-capability crate.
+tutorial, [why NestRS](https://nestrs.dev/why/), and one section per capability
+crate.
 
 **Contributing to the framework?** This README is your entry point. For the
 layout and conventions, read [`AGENTS.md`](AGENTS.md) and

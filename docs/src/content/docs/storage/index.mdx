@@ -423,12 +423,20 @@ async fn memory_boots_with_no_network() {
 }
 ```
 
-The seed stands in for the config the import would read, so the S3 store
-`.env.test` names is never read ([seeding a config](/testing/#seeding-a-config)).
-A base pinned with `StorageModule::for_root` does not keep a test off it: the
-environment overlays that base, its URL included. A staging or production
-profile refuses `memory:///`, as does a process naming no `<PREFIX>_ENV`, and a
-config read from the environment refuses any S3 variable set beside it.
+The seed stands in for the config the import would read, so no store the
+environment names is read, the process's included
+([seeding a config](/testing/#seeding-a-config)). A pin,
+`StorageModule::for_root(StorageConfig { url: "memory:///".into(), ..Default::default() })`,
+keeps off the S3 store `.env.test` names too: it cuts its namespace off every
+`.env` file, and the boot says each key it shadows at `warn`
+([the dual-path rule](/configuration/#the-dual-path-rule)). A variable the
+process exports still overlays a pin, its URL included.
+
+A bare import opens memory once `.env.test` names `memory:///` and blanks each
+S3 key `.env` sets beside it, since an empty value is unset. A staging or
+production profile refuses `memory:///`, as does a process naming no
+`<PREFIX>_ENV`, and a config read from the environment refuses any S3 variable
+set beside it.
 
 ### Replacing the client in a test
 

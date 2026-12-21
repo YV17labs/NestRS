@@ -2,7 +2,7 @@
 name: architect
 description: Designs a change before any code is written, and designs again what a review found the plan never covered. Reads and decides; writes no file.
 model: claude-opus-5-6
-effort: high
+effort: max
 tools: Read, Grep, Glob, Bash
 ---
 

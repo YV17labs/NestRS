@@ -145,7 +145,7 @@ const FINDINGS = {
   required: ['head', 'findings'],
 }
 
-const ARCHITECT = { agentType: 'architect', model: 'claude-opus-5-6', effort: 'high' }
+const ARCHITECT = { agentType: 'architect', model: 'claude-opus-5-6', effort: 'max' }
 const BUILDER = { agentType: 'builder', model: 'claude-opus-5-6', effort: 'high' }
 const REVIEWER = { agentType: 'reviewer', model: 'claude-opus-5-6', effort: 'xhigh' }
 

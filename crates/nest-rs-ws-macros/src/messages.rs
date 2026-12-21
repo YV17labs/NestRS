@@ -6,7 +6,7 @@
 use nest_rs_codegen::__private::pair;
 use proc_macro::TokenStream;
 use proc_macro2::{Span, TokenStream as TokenStream2};
-use quote::{format_ident, quote, quote_spanned};
+use quote::{ToTokens, format_ident, quote, quote_spanned};
 use syn::ext::IdentExt;
 use syn::spanned::Spanned;
 use syn::{FnArg, ImplItem, ImplItemFn, LitStr, Path, ReturnType, Type};
@@ -22,7 +22,7 @@ use nest_rs_codegen::__private::{
     scoped_specs, shared_receiver, site_items, site_ref, tail_param, takes_value, ungrouped_expr,
     validate_argument,
 };
-use nest_rs_codegen::take_flag_attr;
+use nest_rs_codegen::{Refusals, take_flag_attr};
 
 /// WS's half of the shared posture grammar: optional per message, the guards at
 /// the upgrade deciding one that states none.
@@ -87,23 +87,73 @@ fn ws_pipe_binding(ty: &Type) -> (Type, Option<&Type>) {
     }
 }
 
+/// The sentence a bare `WsClient` is refused with, `LentClient`'s for the one
+/// spelling rustc cannot hand its bound.
+const BARE_CLIENT: &str = "a `#[messages]` method's reference parameter is its own gateway's connection handle, `&WsClient<Self>`: a bare `WsClient` names no gateway — a connection's handle is lent to the gateway serving it and to no other, so write `&WsClient<Self>`, and reach another gateway's sockets by injecting `Arc<WsServer<ThatGateway>>`";
+
+/// A bare `WsClient` is no type for `lend`'s bound to refuse, so it is refused here
+/// by its spelling and written `WsClient<Self>` in what the block goes on as, which
+/// keeps the refusal its one error.
+fn name_own_gateway(input: TokenStream2) -> (TokenStream2, Option<syn::Error>) {
+    let Ok(mut item) = syn::parse2::<syn::ItemImpl>(input.clone()) else {
+        return (input, None);
+    };
+    let mut refusals = Refusals::default();
+    for impl_item in &mut item.items {
+        let ImplItem::Fn(method) = impl_item else {
+            continue;
+        };
+        if !method
+            .attrs
+            .iter()
+            .any(|attr| HELPERS.iter().any(|role| attr.path().is_ident(role)))
+        {
+            continue;
+        }
+        for arg in &mut method.sig.inputs {
+            let FnArg::Typed(typed) = arg else { continue };
+            let Type::Reference(reference) = typed.ty.as_mut() else {
+                continue;
+            };
+            let Type::Path(borrowed) = reference.elem.as_mut() else {
+                continue;
+            };
+            if borrowed.qself.is_some() {
+                continue;
+            }
+            let Some(named) = borrowed.path.segments.last_mut() else {
+                continue;
+            };
+            if named.ident != "WsClient" || !named.arguments.is_none() {
+                continue;
+            }
+            refusals.push(syn::Error::new(named.ident.span(), BARE_CLIENT));
+            named.arguments = syn::PathArguments::AngleBracketed(syn::parse_quote!(<Self>));
+        }
+    }
+    match refusals.finish() {
+        Ok(()) => (input, None),
+        Err(refused) => (item.into_token_stream(), Some(refused)),
+    }
+}
+
 pub(crate) fn messages(args: TokenStream, input: TokenStream) -> TokenStream {
-    let written = TokenStream2::from(input.clone());
-    let expansion = expand(args, input).into();
-    pair::WS
-        .keep_item_on_refusal(written, expansion, &HELPERS, |item| {
-            let self_ty = &item.self_ty;
-            quote! {
-                impl ::nest_rs_core::Discoverable for #self_ty {
-                    fn register(
-                        builder: ::nest_rs_core::ContainerBuilder,
-                    ) -> ::nest_rs_core::ContainerBuilder {
-                        builder
-                    }
+    let (written, bare_clients) = name_own_gateway(input.into());
+    let expansion = expand(args, written.clone().into()).into();
+    let kept = pair::WS.keep_item_on_refusal(written, expansion, &HELPERS, |item| {
+        let self_ty = &item.self_ty;
+        quote! {
+            impl ::nest_rs_core::Discoverable for #self_ty {
+                fn register(
+                    builder: ::nest_rs_core::ContainerBuilder,
+                ) -> ::nest_rs_core::ContainerBuilder {
+                    builder
                 }
             }
-        })
-        .into()
+        }
+    });
+    let bare_clients = bare_clients.map(|refused| refused.to_compile_error());
+    quote!(#kept #bare_clients).into()
 }
 
 /// What `#[messages]` consumes off a method beside the layers and the posture.

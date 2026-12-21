@@ -1,8 +1,9 @@
 //! A bare `WsClient` earns its one sentence whatever is written around it — a
-//! mutable reference, `'static`, a path before the word, or a type of the app's
-//! own named `WsClient` — and the block goes on as if the parameter read
-//! `&WsClient<Self>`, keeping a lifetime the method declares: no second error, and
-//! each body is checked against the handle, the one naming that lifetime included.
+//! mutable reference, `'static`, a path or `Self` before the word, or a type of
+//! the app's own named `WsClient` — and the block goes on as if the parameter
+//! read `&WsClient<Self>`, keeping a lifetime the method declares: no second
+//! error, and each body is checked against the handle, the one naming that
+//! lifetime included.
 
 use nest_rs::ws::{gateway, messages};
 
@@ -61,6 +62,21 @@ mod owned {
         #[public]
         async fn count(&self, client: &WsClient) -> u64 {
             client.id().number()
+        }
+    }
+}
+
+mod through_self {
+    use nest_rs::ws::{gateway, messages};
+
+    #[gateway(path = "/guests")]
+    pub struct GuestsGateway;
+
+    #[messages]
+    impl GuestsGateway {
+        #[on_connect]
+        async fn joined(&self, client: &Self::WsClient) {
+            client.join("guests");
         }
     }
 }

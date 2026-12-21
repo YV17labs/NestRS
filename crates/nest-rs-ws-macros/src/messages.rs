@@ -126,13 +126,17 @@ fn own_gateway_named(ty: &Type) -> Option<(Span, Type, Path)> {
 
 /// A `use` of the path a refused parameter wrote, so the import naming it is not
 /// reported unused once the parameter reads the framework's handle; a path no
-/// `use` can name (generic arguments before the word) gets none.
+/// `use` can name (generic arguments before the word, `Self` at its head) gets none.
 fn keep_used(written: &Path) -> Option<TokenStream2> {
-    written
+    let importable = written
         .segments
-        .iter()
-        .all(|segment| segment.arguments.is_none())
-        .then(|| quote! { const _: () = { #[expect(unused_imports)] use #written as _; }; })
+        .first()
+        .is_some_and(|head| head.ident != "Self")
+        && written
+            .segments
+            .iter()
+            .all(|segment| segment.arguments.is_none());
+    importable.then(|| quote! { const _: () = { #[expect(unused_imports)] use #written as _; }; })
 }
 
 /// A bare `WsClient` is no type for `lend`'s bound to refuse, so it is refused here
@@ -1088,6 +1092,28 @@ mod tests {
                     "`{bare}` goes on as `{goes_on_as}`",
                 );
             }
+        }
+    }
+
+    #[test]
+    fn a_use_is_kept_only_for_a_path_an_import_can_name() {
+        let path = |tokens: TokenStream2| syn::parse2::<Path>(tokens).expect("a path");
+        for importable in [
+            quote!(WsClient),
+            quote!(nest_rs::ws::WsClient),
+            quote!(crate::ws::WsClient),
+            quote!(::nest_rs::ws::WsClient),
+        ] {
+            assert!(
+                keep_used(&path(importable.clone())).is_some(),
+                "`{importable}` is kept used",
+            );
+        }
+        for unimportable in [quote!(Self::WsClient), quote!(Outer<u8>::WsClient)] {
+            assert!(
+                keep_used(&path(unimportable.clone())).is_none(),
+                "`{unimportable}` names no import",
+            );
         }
     }
 

@@ -37,9 +37,8 @@ const LIMIT: CountBounds = CountBounds::new(
     ),
 );
 
-/// Rate-limit settings, read by [`ThrottlerModule`](crate::ThrottlerModule)
-/// from `<PREFIX>_THROTTLER__*` over a base
-/// [`ThrottlerModule::for_root`](crate::ThrottlerModule::for_root) may pin.
+/// Rate-limit settings, set through `<PREFIX>_THROTTLER__*` or pinned through
+/// [`ThrottlerModule::for_root`](crate::ThrottlerModule::for_root).
 #[config(namespace = "throttler")]
 #[derive(Clone, Debug)]
 pub struct ThrottlerConfig {

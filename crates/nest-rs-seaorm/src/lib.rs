@@ -55,7 +55,7 @@
 //! # }
 //! ```
 //!
-//! Pin a base those variables overlay with
+//! Pin the pool's config with
 //! [`SeaOrmModule::for_root`]`(SeaOrmConfig { .. })`, the one reason an app
 //! running on the binding names the pool.
 

@@ -95,8 +95,8 @@ pub struct ApiModule;
 [`SeaOrmDatabaseModule`](https://docs.rs/nest-rs-seaorm/latest/nest_rs_seaorm/struct.SeaOrmDatabaseModule.html)
 binds the [unit of work](/database/) over the one pool, and imports
 `SeaOrmModule`, which opens it. Name that one only to set its values in code,
-`SeaOrmModule::for_root(SeaOrmConfig { .. })`: the real environment still
-overlays it per field, a `.env` file no longer does ([the dual-path
+`SeaOrmModule::for_root(SeaOrmConfig { .. })`, a base the process's variables
+overlay per field, never a `.env` file's ([the dual-path
 rule](/configuration/#the-dual-path-rule)). An app that only injects the
 pool, a strategy reading a table of its own, imports `SeaOrmModule` alone.
 
@@ -1344,7 +1344,7 @@ conflict and answers `500`. One variable tags it:
 NESTRS_SEAORM__OBSERVE_SERIALIZATION_CONFLICTS=true
 ```
 
-or the pinned config:
+or a pin:
 
 ```rust title="apps/api/src/module.rs"
 SeaOrmModule::for_root(SeaOrmConfig {
@@ -1352,6 +1352,11 @@ SeaOrmModule::for_root(SeaOrmConfig {
     ..Default::default()
 })
 ```
+
+The process's variables overlay it, never a `.env` file's: every other row of
+[the table](#configuration) is a variable the process exports or its default
+([the dual-path rule](/configuration/#the-dual-path-rule)), and a URL a `.env`
+file alone names fails the boot as unset.
 
 The conflict met at the commit is then a `warn` on `nest_rs::orm`, told apart
 from any other commit error. The flag never retries: that is the service's
@@ -1583,8 +1588,9 @@ v7 keys are time-ordered, so pages come back in creation order.
 ## Configuration
 
 A bare import reads these, and `SeaOrmModule::for_root(SeaOrmConfig { .. })`
-pins a base they overlay. Bounds are on the [environment
-reference](/configuration/env-reference/#seaorm--prefix_seaorm__):
+pins a base the process's variables overlay, never a `.env` file's
+([the dual-path rule](/configuration/#the-dual-path-rule)). Bounds are on the
+[environment reference](/configuration/env-reference/#seaorm--prefix_seaorm__):
 
 | Variable | Default | What it sets |
 |---|---|---|

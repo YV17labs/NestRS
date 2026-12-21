@@ -468,7 +468,7 @@ NESTRS_AUTHN__AUDIENCE=http://localhost:3002
 
 An app's committed `.env` outranks the root's `.env.local`, so change one app's
 key on your machine in that app's own `.env.local`. `nestrs doctor -p apps/<app>`
-reports what the app reads ([diagnostics](/cli/diagnostics/)).
+reports what the app reads ([checking the machine](/cli/#checking-the-machine)).
 
 A deployed profile reads the root's files alone, the root being the directory the
 process starts in. A process started in `apps/auth/` therefore reads that
@@ -632,7 +632,7 @@ wherever both fall in `imports`, and two pins of one config fail the boot.
 A module owning no config has no `for_root`, as `SocialModule`, whose providers
 each carry their own. Your own feature writes none either: you own the struct, so
 its `impl Default` is the in-code path. A package other apps import does offer
-one ([writing a package](/extending/package/)).
+one ([writing a package](/extending/#shipping-a-module)).
 
 ### Pinning beside a declaration
 
@@ -1247,5 +1247,5 @@ Error: invalid value for NESTRS_POSTS__PAGE_SIZE: does not parse as u32
   parameter store behind `ConfigSource`.
 - [Modules](/fundamentals/modules/) — where `for_root` sits in a composition
   root.
-- [Writing a package](/extending/package/) — a `for_root` of your own, for the
+- [Writing a package](/extending/#shipping-a-module) — a `for_root` of your own, for the
   apps that import your crate.

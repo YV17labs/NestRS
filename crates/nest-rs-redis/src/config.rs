@@ -27,9 +27,8 @@ const CONNECT_TIMEOUT: DurationBounds = DurationBounds::secs(
     ),
 );
 
-/// Redis settings, read by [`RedisModule`](crate::RedisModule) from
-/// `<PREFIX>_REDIS__*` over a base
-/// [`RedisModule::for_root`](crate::RedisModule::for_root) may pin.
+/// Redis settings, set through `<PREFIX>_REDIS__*` or pinned through
+/// [`RedisModule::for_root`](crate::RedisModule::for_root).
 ///
 /// No profile names a Redis: the boot refuses an unset `<PREFIX>_REDIS__URL`
 /// by name in every one, and the deployment — or the profile's `.env` file,

@@ -60,7 +60,7 @@ impl AudioService {
 ```
 
 A bare `RedisModule` reads `<PREFIX>_REDIS__*`, and `for_root` pins a base the
-environment overlays, field by field:
+process's variables overlay, field by field:
 
 ```rust title="apps/api/src/module.rs"
 use std::time::Duration;
@@ -82,8 +82,15 @@ pub struct ApiModule;
 
 No profile names a Valkey: an unset `<PREFIX>_REDIS__URL` fails the boot by
 name. A bare import reads development's from `.env.development`, as
-`nestrs new` writes it; pinned as above, the URL is the process's or the pin's
-([the dual-path rule](/configuration/#the-dual-path-rule)).
+`nestrs new` writes it.
+
+Pinned as above, every row of [the table](#configuration) is a field of the
+pin, a variable the process exports, or its default, never a `.env` file's
+([the dual-path rule](/configuration/#the-dual-path-rule)). A URL a `.env`
+file alone names fails the boot as unset, and TLS material left there is not
+read: the connection trusts the system's authorities and presents no
+certificate.
+
 [`RedisModule`](https://docs.rs/nest-rs-redis/latest/nest_rs_redis/struct.RedisModule.html)
 also attaches each instance's readiness check beside `HealthModule`.
 
@@ -239,7 +246,7 @@ maxmemory-policy noeviction
 | Binding | Keys with an expiry | What an eviction costs |
 |---|---|---|
 | [The rate limiter](/redis-throttler/#limits) | every window | a full window gone, so the client it denied is let through: the limit fails open |
-| [The schedule](/schedule/once/#the-keys) | every claim | a claim gone before its hold ends, so another replica fires the occurrence twice |
+| [The schedule](/redis-schedule/#where-a-claim-lives) | every claim | a claim gone before its hold ends, so another replica fires the occurrence twice |
 | [The queue](/redis-queue/#limits) | its throttle window alone | a window that starts early; an `allkeys-*` policy evicts jobs |
 
 A server holding the queue alone tolerates a `volatile-*` policy. The boot
@@ -251,9 +258,9 @@ it is the deployment's to set.
 A Valkey user is kept per server, so each binding's rule
 ([the queue's](/redis-queue/#granting-each-role-its-rule),
 [the rate limiter's](/redis-throttler/#granting-the-rate-limiter-its-rule),
-[the schedule's](/schedule/once/)) is created on every node, with what its
-topology adds. Under Sentinel, the connection asks sentinels holding users one
-question:
+[the schedule's](/redis-schedule/#granting-the-scheduler-its-rule)) is created
+on every node, with what its topology adds. Under Sentinel, the connection asks
+sentinels holding users one question:
 
 ```text title="Redis ACL — sentinels"
 ACL SETUSER <user> reset on ><password> +sentinel|get-master-addr-by-name
@@ -345,6 +352,7 @@ TLS material beside a `redis://` URL fails the boot, since it would go unused.
 ## Going further
 
 - [Queue on Valkey](/redis-queue/) — the queue's keys, leases and dead letters.
+- [Schedule on Valkey](/redis-schedule/) — the occurrence lock's claims on this connection.
 - [Rate limiting](/throttler/) — the throttler's store on this connection.
 - [Environment variables](/configuration/env-reference/) — every
   `<PREFIX>_REDIS__*`, with its bounds.

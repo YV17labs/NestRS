@@ -18,8 +18,10 @@ pub struct HttpModule;
 pub const RUNTIME: &[RuntimeModule] = &[RuntimeModule::of::<HttpModule>()];
 
 impl HttpModule {
-    /// Pin `config` as the base `<PREFIX>_HTTP__*` overlays, per field; the
-    /// bare import reads those variables over [`HttpConfig`]'s defaults.
+    /// Pin `config` as the base the process's `<PREFIX>_HTTP__*` variables
+    /// overlay, per field, never a `.env` file's
+    /// ([`Config`](nest_rs_config::Config)); the bare import reads
+    /// `<PREFIX>_HTTP__*` over [`HttpConfig`]'s defaults.
     pub fn for_root(config: HttpConfig) -> HttpSetup {
         ConfigModule::setup(config)
     }

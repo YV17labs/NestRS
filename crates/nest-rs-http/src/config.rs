@@ -274,9 +274,10 @@ const CONNECTIONS: CountBounds = CountBounds::new(
 
 /// HTTP transport options resolved at boot.
 ///
-/// `<PREFIX>_HTTP__*` overlays the struct pinned in
-/// [`HttpModule::for_root`](crate::HttpModule::for_root) per field; see
-/// [`Config`](nest_rs_config::Config) for the precedence chain.
+/// The process's `<PREFIX>_HTTP__*` variables overlay the struct pinned in
+/// [`HttpModule::for_root`](crate::HttpModule::for_root) per field, never a
+/// `.env` file's; see [`Config`](nest_rs_config::Config) for the precedence
+/// chain.
 #[config(namespace = "http")]
 #[derive(Clone, Debug)]
 pub struct HttpConfig {

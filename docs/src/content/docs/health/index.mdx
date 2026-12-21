@@ -507,7 +507,8 @@ opens no store and probes none. Reading the reply is on
 ## Configuration
 
 A bare import reads these, and `HealthModule::for_root(HealthConfig { .. })`
-pins a base they overlay. Bounds are on the
+pins a base the process's variables overlay, never a `.env` file's
+([the dual-path rule](/configuration/#the-dual-path-rule)). Bounds are on the
 [environment reference](/configuration/env-reference/):
 
 | Variable | Default | What it sets |
@@ -538,7 +539,8 @@ use nest_rs::health::{HealthConfig, HealthModule};
 pub struct ApiModule;
 ```
 
-The variables still overlay the pin, field by field.
+The process's variables still overlay the pin, field by field, never a `.env`
+file's.
 
 ## Limits
 

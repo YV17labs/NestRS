@@ -20,7 +20,7 @@ thin apps under `apps/*`. Run every command from **your** workspace root
 fresh one). Once `blog` joins `hello` there, the workspace has two apps, so a
 generator wiring one is told which: `--app blog`. This repository hosts
 **Publish** only — use
-[`nestrs new blog`](/cli/#add-an-app-to-an-existing-workspace) to create
+[`nestrs new blog`](/cli/#adding-an-app-to-the-workspace) to create
 `apps/blog/`.
 </Aside>
 
@@ -38,7 +38,7 @@ From the workspace root:
 
    Inside an existing workspace this writes `apps/blog/` and the
    **next free HTTP port** into `apps/blog/.env` (see
-   [`nestrs new blog`](/cli/#add-an-app-to-an-existing-workspace) in the CLI
+   [`nestrs new blog`](/cli/#adding-an-app-to-the-workspace) in the CLI
    docs). The command refuses to overwrite if the folder already exists.
 
 2. Start it under `bacon` (restarts on save).

@@ -106,8 +106,10 @@ holds none.
 
 ## Configuration
 
-A bare import reads these; `<Capability>Module::for_root(cfg)` pins a base they
-overlay. Bounds are on the [environment reference](/configuration/env-reference/):
+A bare import reads these; `<Capability>Module::for_root(cfg)` pins a base the
+process's variables overlay, never a `.env` file's
+([the dual-path rule](/configuration/#the-dual-path-rule)). Bounds are on the
+[environment reference](/configuration/env-reference/):
 
 | Variable | Default | What it sets |
 |---|---|---|

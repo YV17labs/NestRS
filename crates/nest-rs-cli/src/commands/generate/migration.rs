@@ -6,11 +6,11 @@
 //! registered already, or a table a registered `create_` migration creates, is
 //! refused, the next change to a table taking a name of its own.
 //!
-//! The `nestrs_` prefix is the framework's: `g migration nestrs_outbox`
-//! registers a migration `nest_rs` ships — one `migrator.rs` entry, no file —
-//! and regenerating `migrator.rs` keeps every such entry it lists. Any other
-//! name or table under it is refused, here and in `g resource` and `g entity`
-//! ([`refuse_reserved`]).
+//! The `nestrs_` prefix is the framework's: `g migration nestrs_outbox` and
+//! `g migration nestrs_schedule_claims` each register a migration `nest_rs`
+//! ships ([`FRAMEWORK`]) — one `migrator.rs` entry, no file — and regenerating
+//! `migrator.rs` keeps every such entry it lists. Any other name or table under
+//! it is refused, here and in `g resource` and `g entity` ([`refuse_reserved`]).
 
 use std::path::{Path, PathBuf};
 

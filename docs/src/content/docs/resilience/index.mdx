@@ -65,10 +65,12 @@ use crate::posts::upstream::Upstream;
 pub struct PostsModule;
 ```
 
-It reads `<PREFIX>_RESILIENCE__UPSTREAM__*`, which overlay a base a root may pin
-with `ResilienceModule::for_root((Upstream, ResilienceConfig { .. }))`. Every
-module importing one instance shares its one policy, so one breaker counts the
-failures of every caller.
+It reads `<PREFIX>_RESILIENCE__UPSTREAM__*`. A root may pin a base with
+`ResilienceModule::for_root((Upstream, ResilienceConfig { .. }))`, which the
+process's variables overlay, never a `.env` file's
+([the dual-path rule](/configuration/#the-dual-path-rule)). Every module importing
+one instance shares its one policy, so one breaker counts the failures of every
+caller.
 
 ## Running a call
 

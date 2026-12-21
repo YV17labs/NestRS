@@ -16,7 +16,7 @@ of any crate.
   value in Unicode whitespace: `head` returns an encoded-word the app never
   signed. It cannot choose the value, only make it differ.
 - **Our side** — the documented limit: `Put`'s and `Storage::head`'s rustdoc,
-  `docs/src/content/docs/storage/transfers.mdx`, and
+  `docs/src/content/docs/storage/index.mdx`, and
   `.claude/decisions/storage-port-by-url.md` (2026-12-10). `head` returns the
   value as the store answers it, never decoded.
 - **Canary** — the row `a signed user metadata value padded with a no-break

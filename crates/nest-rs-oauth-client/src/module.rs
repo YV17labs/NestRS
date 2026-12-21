@@ -11,9 +11,10 @@ use crate::config::OAuthClientConfig;
 pub struct OAuthClientModule;
 
 impl OAuthClientModule {
-    /// Pin `config` as the base `<PREFIX>_OAUTH__CLIENT__*` overlays, per
-    /// field; the bare import reads those variables over
-    /// [`OAuthClientConfig`]'s defaults.
+    /// Pin `config` as the base the process's `<PREFIX>_OAUTH__CLIENT__*` variables
+    /// overlay, per field, never a `.env` file's
+    /// ([`Config`](nest_rs_config::Config)); the bare import reads
+    /// `<PREFIX>_OAUTH__CLIENT__*` over [`OAuthClientConfig`]'s defaults.
     pub fn for_root(config: OAuthClientConfig) -> OAuthClientSetup {
         ConfigModule::setup(config)
     }

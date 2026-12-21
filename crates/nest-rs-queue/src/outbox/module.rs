@@ -15,8 +15,10 @@ use super::{OutboxConfig, OutboxRelay};
 pub struct OutboxModule;
 
 impl OutboxModule {
-    /// Pin `config` as the base `<PREFIX>_QUEUE__OUTBOX__*` overlays, per field; the
-    /// bare import reads those variables over [`OutboxConfig`]'s defaults.
+    /// Pin `config` as the base the process's `<PREFIX>_QUEUE__OUTBOX__*` variables
+    /// overlay, per field, never a `.env` file's
+    /// ([`Config`](nest_rs_config::Config)); the bare import reads
+    /// `<PREFIX>_QUEUE__OUTBOX__*` over [`OutboxConfig`]'s defaults.
     pub fn for_root(config: OutboxConfig) -> OutboxSetup {
         ConfigModule::setup(config)
     }

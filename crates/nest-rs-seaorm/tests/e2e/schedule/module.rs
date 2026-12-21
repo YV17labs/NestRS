@@ -851,10 +851,10 @@ async fn a_claim_whose_answer_is_lost_costs_that_occurrence_alone() {
 
 // --- the grants its page prescribes ---------------------------------------------
 
-/// The line of `schedule/once.mdx`'s one `` ```sql title="{title}" `` block.
+/// The line of `seaorm-schedule/index.mdx`'s one `` ```sql title="{title}" `` block.
 fn documented_block(title: &str) -> String {
     let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../../docs/src/content/docs/schedule/once.mdx");
+        .join("../../docs/src/content/docs/seaorm-schedule/index.mdx");
     let text = std::fs::read_to_string(&path)
         .unwrap_or_else(|error| panic!("the page {} reads: {error}", path.display()));
     let fence = format!("```sql title=\"{title}\"");
@@ -865,20 +865,20 @@ fn documented_block(title: &str) -> String {
         .map(|(_, grant)| grant.trim().to_owned());
     let grant = blocks
         .next()
-        .unwrap_or_else(|| panic!("schedule/once.mdx holds a block titled `{title}`"));
+        .unwrap_or_else(|| panic!("seaorm-schedule/index.mdx holds a block titled `{title}`"));
     assert!(
         blocks.next().is_none(),
-        "schedule/once.mdx holds one block titled `{title}`"
+        "seaorm-schedule/index.mdx holds one block titled `{title}`"
     );
     grant
 }
 
-/// The grant `schedule/once.mdx` prescribes on the lock's table.
+/// The grant `seaorm-schedule/index.mdx` prescribes on the lock's table.
 fn documented_grants() -> String {
     documented_block("Postgres grants — schedule")
 }
 
-/// The grant `schedule/once.mdx` prescribes on a schema closed to the role.
+/// The grant `seaorm-schedule/index.mdx` prescribes on a schema closed to the role.
 fn documented_schema_grant() -> String {
     documented_block("Postgres schema grant — schedule")
 }

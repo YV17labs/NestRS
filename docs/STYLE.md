@@ -256,6 +256,9 @@ wrong, each filed by a reader following a page verbatim — check them on sight:
   install line.
 - **A table claiming to be complete.** A `## Configuration` table lists every variable of its
   namespace, and names the profile when a field is a `Surface`.
+- **A command's table whose rows group.** A table saying what each command of a family writes
+  has one row per command, never one for several or for `any`: what every member shares is the
+  sentence above it, and what an input changes is a column of its own.
 - **A figure.** A count the landing or `/why/` states is one the repo still holds.
 - **A door of the landing.** A door is a link to a page of this site in the landing's hero or
   bands, written in `index.mdx`, body or frontmatter, or in a component drawing either
@@ -272,6 +275,24 @@ wrong, each filed by a reader following a page verbatim — check them on sight:
   Rust builds a name (`var_name("seaorm", "URL")`). `NESTRS_ENV_PREFIX` and
   `NESTRS_NO_BOOTSTRAP` keep their names everywhere, and so do `RUST_LOG` and the
   OpenTelemetry specification's `OTEL_*`, which belong to the ecosystem.
+- **A pin said to be overlaid by its variables.** A `for_root` pin is a base the process's
+  variables overlay, never a `.env` file's: a page says so in those words and links
+  `/configuration/#the-dual-path-rule`, and a pin naming part of a config says where every other
+  row of its table comes from, never some of them. A table's cell says it as prose does, whatever
+  verb it used (`reads its own variables over its own base`). Where that table holds a row the boot
+  refuses unset, `required` or `required beside one` (a row another import requires), the paragraph
+  at the snippet says it, whatever the page says elsewhere: the boot fails on such a row a `.env`
+  file alone names. A row is refused unset when a composition the page shows fails the boot without
+  it, whatever its `Default` cell reads; an optional row with no default is not.
+- **A `.env` fence under the page's own pin.** What a reader wires is the page's opener and its
+  `## Wire it in`. Where the first fence there setting a module's config is a `for_root` pinning
+  it, the page is read under that pin, and no fence titled for a `.env` file sets a variable of
+  that namespace: the app the reader wired no longer reads it there. The variable is shown as the
+  pin's field, or set on the process, written as a command
+  (`<PREFIX>_STATIC_FILES__PATH=/app nestrs run dev api`, the fence keeping `NESTRS_`). Where a
+  `.env` line or a bare import comes first, the module's own or that of what brings it, a pin
+  further down is an alternative, and the class above holds it. A `for_root` taking a
+  declaration alone pins no config (`Embedded::of::<T>()`, `McpAccess::Public`, a scope list).
 
 Internal links and their anchors are the build's: `starlight-links-validator` fails it on one that
 does not resolve. A route that moved gets an entry in `src/redirects/<section>.json`, the table
@@ -321,7 +342,7 @@ The groups, and what each gathers:
 | Serving clients | what a client reaches on the HTTP port: the HTTP edge, its OpenAPI document and typed clients, static files, and the GraphQL, WebSocket and MCP edges |
 | Data | SeaORM, the database, the Valkey connection, file storage |
 | Security | the overview, its recipes and threat model, authentication, authorization, the three OAuth 2.0 roles, social login |
-| Background work | the queue, the queue on Valkey, the schedule, events |
+| Background work | the queue, the queue on Valkey, the schedule, the schedule on Valkey, the schedule on Postgres, events |
 | Operations | logging, OpenTelemetry, Server-Timing, health, rate limiting and its Valkey store, calls to another service and their resilience |
 | Reference | the CLI, the packages, the decorators, the glossary, extending |
 

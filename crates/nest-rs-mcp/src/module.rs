@@ -5,8 +5,9 @@
 //! Listing an `#[mcp]` provider mounts the endpoint on the HTTP transport, and
 //! brings this module bare, which reads `<PREFIX>_MCP__*` and imports
 //! `HttpModule` bare in turn, so the app importing the adapter serves it on the
-//! deployment's config; the root's [`McpModule::for_root`] pins a base over
-//! it. Identity and access have no `<PREFIX>_MCP__*` twin, so `for_root` takes
+//! deployment's config. The root's [`McpModule::for_root`] pins a base config
+//! instead, which the process's variables overlay, never a `.env` file's.
+//! Identity and access have no `<PREFIX>_MCP__*` twin, so `for_root` takes
 //! them beside the config, before it.
 
 use std::any::TypeId;
@@ -33,7 +34,9 @@ pub struct McpModule;
 
 impl McpModule {
     /// What the app declares about MCP, in one value: an [`McpConfig`] pinned
-    /// as the base `<PREFIX>_MCP__*` overlays, per field; the identity every
+    /// as the base the process's `<PREFIX>_MCP__*` variables overlay, per
+    /// field, never a `.env` file's ([`Config`](nest_rs_config::Config)); the
+    /// identity every
     /// endpoint reports unless one of its hosts says otherwise, over the
     /// binary's name, version and description ([`McpIdentity`]); who may call
     /// the endpoints ([`McpAccess`]); or the declarations before the config,
@@ -98,7 +101,7 @@ impl McpModule {
 }
 
 /// [`DynamicModule`] returned by [`McpModule::for_root`]: resolves
-/// [`McpConfig`] (env over the pinned base, when one is), and declares the
+/// [`McpConfig`] (the process's variables over the pinned base, when one is), and declares the
 /// app's [`McpIdentity`] and its opening.
 ///
 /// `for_root` is the one way to it:

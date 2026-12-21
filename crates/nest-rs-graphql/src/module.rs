@@ -55,8 +55,10 @@ use crate::view::GraphqlView;
 pub struct GraphqlModule;
 
 impl GraphqlModule {
-    /// Pin `config` as the base `<PREFIX>_GRAPHQL__*` overlays, per field; the
-    /// bare import reads those variables over [`GraphqlConfig`]'s defaults.
+    /// Pin `config` as the base the process's `<PREFIX>_GRAPHQL__*` variables
+    /// overlay, per field, never a `.env` file's
+    /// ([`Config`](nest_rs_config::Config)); the bare import reads
+    /// `<PREFIX>_GRAPHQL__*` over [`GraphqlConfig`]'s defaults.
     pub fn for_root(config: GraphqlConfig) -> GraphqlSetup {
         ConfigModule::setup(config)
     }

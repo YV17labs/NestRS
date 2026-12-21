@@ -10,7 +10,8 @@ const KEEP_SVC_LIVE: &str = "        let _ = &self.svc;";
 /// The handler a transport adapter renders, as `{{op}}` / `{{op_body}}` /
 /// `{{op_value}}` / `{{op_description}}`.
 ///
-/// Over a `g feature` port the handler delegates to the service's `count()`;
+/// Over a `g feature` port a handler rendering `{{op_value}}` delegates to the
+/// service's `count()`, and the schedule tick renders none;
 /// over a `g resource` port the body is a placeholder naming the call to write,
 /// since a `CrudService` has no `count()` and its rows need an ambient ability
 /// a skeleton must not fabricate.

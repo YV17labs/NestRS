@@ -26,8 +26,10 @@ use crate::interceptor::ServerTiming;
 pub struct ServerTimingModule;
 
 impl ServerTimingModule {
-    /// Pin `config` as the base `<PREFIX>_SERVER_TIMING__*` overlays, per field; the
-    /// bare import reads those variables over [`ServerTimingConfig`]'s defaults.
+    /// Pin `config` as the base the process's `<PREFIX>_SERVER_TIMING__*` variables
+    /// overlay, per field, never a `.env` file's
+    /// ([`Config`](nest_rs_config::Config)); the bare import reads
+    /// `<PREFIX>_SERVER_TIMING__*` over [`ServerTimingConfig`]'s defaults.
     pub fn for_root(config: ServerTimingConfig) -> ServerTimingSetup {
         ConfigModule::setup(config)
     }

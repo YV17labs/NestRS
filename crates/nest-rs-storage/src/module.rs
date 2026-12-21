@@ -20,8 +20,10 @@ use crate::store::Store;
 pub struct StorageModule;
 
 impl StorageModule {
-    /// Pin `config` as the base `<PREFIX>_STORAGE__*` overlays, per field; the
-    /// bare import reads those variables over [`StorageConfig`]'s defaults.
+    /// Pin `config` as the base the process's `<PREFIX>_STORAGE__*` variables
+    /// overlay, per field, never a `.env` file's
+    /// ([`Config`](nest_rs_config::Config)); the bare import reads
+    /// `<PREFIX>_STORAGE__*` over [`StorageConfig`]'s defaults.
     pub fn for_root(config: StorageConfig) -> StorageSetup {
         ConfigModule::setup(config)
     }
@@ -29,7 +31,7 @@ impl StorageModule {
 
 /// [`DynamicModule`] returned by
 /// [`StorageModule::for_root`]: resolves
-/// [`StorageConfig`] (env over the pinned base), then brings the base
+/// [`StorageConfig`] (the process's variables over the pinned base), then brings the base
 /// [`StorageModule`] wiring.
 pub type StorageSetup = ConfigSetup<StorageModule, StorageConfig>;
 

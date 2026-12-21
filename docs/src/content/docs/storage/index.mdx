@@ -1,6 +1,6 @@
 ---
 title: Storage
-description: Object storage — an injectable Storage client whose URL picks the backend, s3:// or memory://, proved at boot, with presigned URLs.
+description: "Object storage behind one injectable client: a URL picks the backend, presigned uploads and downloads, credentials, and tests on a store in memory."
 sidebar:
   label: File storage
   order: 1
@@ -8,24 +8,41 @@ sidebar:
 
 import { Aside } from '@astrojs/starlight/components';
 
-Object storage shares the rest of the framework's shape. `Storage` is a
-regular provider: inject it, call a handful of async methods. One URL names the
-store — `s3://media` in production, `memory:///` in your tests — and the boot
-proves the bucket answers before your app serves a request. The client hands
-out short-lived **presigned URLs**, so bytes never transit your API, and reads
-or writes objects server-side for workers that transform them.
+A feature injects [`Storage`](https://docs.rs/nest-rs-storage/latest/nest_rs_storage/struct.Storage.html)
+like any provider. Here the audio slice hands a client a signed upload, so the
+bytes never cross the API:
 
-The client ships in **`nest-rs-storage`**, built on
-[`object_store`](https://docs.rs/object_store) — the object-store library
-maintained under Apache Arrow. object_store already abstracts the vendor, so
-nestrs adds no driver trait over it: the URL's scheme picks the object_store
-backend, the way a Redis URL's scheme picks its topology.
+```rust title="crates/features/src/audio/service.rs (from the demo, abridged)"
+use nest_rs::storage::{Put, Storage, StorageError};
+// …
 
-<Aside type="note">
-`object_store` is reqwest/rustls-based — no `aws-runtime` / `aws-sdk-*`
-in the tree — so it builds on the pinned toolchain where the official
-AWS SDK currently does not.
-</Aside>
+#[injectable]
+pub struct AudioService {
+    // …
+    #[inject]
+    storage: Arc<Storage>,
+    // …
+}
+
+impl AudioService {
+    // …
+    pub async fn presign_upload(&self) -> Result<PresignedUrlDto, AudioError> {
+        let key = Uuid::now_v7().to_string();
+        let upload = self
+            .storage
+            .presign_put(&key, &Put::new(AUDIO_CONTENT_TYPE), PRESIGN_TTL)
+            .await?;
+        // …
+        Ok(PresignedUrlDto::signed(key, upload))
+    }
+    // …
+}
+```
+
+One URL names the store, `s3://` in production and `memory:///` in a test, and
+the boot proves it answers before the app serves. The client is
+[object_store](https://docs.rs/object_store)'s, which already abstracts the
+vendor, so the URL's scheme picks its backend and no driver trait sits over it.
 
 ## Install
 
@@ -35,169 +52,451 @@ cargo add nest-rs --features storage
 
 ## Wire it in
 
-`StorageModule` owns its `StorageConfig` (namespace `storage`, loaded
-from `<PREFIX>_STORAGE__*`), opens the store at boot and registers `Storage`
-as a singleton provider. Import it where a feature needs storage:
+### Importing the store in the feature
 
-```rust title="crates/features/src/audio/module.rs"
+`StorageModule` opens the store at boot and provides `Storage`, a singleton,
+to the feature importing it:
+
+```rust title="crates/features/src/audio/module.rs (from the demo, abridged)"
 use nest_rs::core::module;
+use nest_rs::redis::RedisModule;
 use nest_rs::storage::StorageModule;
+// …
 
-use crate::audio::AudioService;
-
-#[module(imports = [StorageModule], providers = [AudioService])]
+#[module(
+    imports = [StorageModule, RedisModule<Transcodes>],
+    providers = [AudioService],
+)]
 pub struct AudioModule;
 ```
 
-Then name the store, in the file of the profile that runs beside it — the
-demo's names the dev container's RustFS:
+### Naming the store
 
-```bash title=".env.development"
+The store is named in the file of the profile that runs beside it, here the dev
+container's RustFS:
+
+```bash title=".env.development (from the demo, abridged)"
+# …
 NESTRS_STORAGE__URL=s3://nestrs
+NESTRS_STORAGE__ENDPOINT=https://rustfs:9000
+NESTRS_STORAGE__ACCESS_KEY=nestrs
+NESTRS_STORAGE__SECRET_KEY=nestrs
+# …
+```
+
+| Scheme | Backend | Used for |
+|---|---|---|
+| `s3://<bucket>[/<prefix>]` | AWS S3, or a server speaking its API at `ENDPOINT` | every profile; presigns |
+| `memory:///[<prefix>]` | a store in the process's memory | development and tests; presigns nothing |
+
+A path after the bucket confines every key: `s3://media/tenants/acme` stores
+`covers/a.png` at `tenants/acme/covers/a.png` and lists it back as
+`covers/a.png`. A workspace `nestrs new` wrote has these lines, and its
+`compose.yml` runs RustFS on `localhost:9000` with the buckets `.env.development`
+and `.env.test` name, over plain HTTP a development or test profile accepts.
+
+## Run it
+
+```bash
+nestrs run dev api
+```
+
+```text frame="terminal"
+ INFO nest_rs::storage: opening the object store store=s3://nestrs at https://rustfs:9000/ backend="s3" signing="static"
+```
+
+The bucket answers one page of its listing before any provider is built, and
+`signing` names what signs. An app importing `HealthModule` gates
+`/health/ready` and `/health/startup` on the same proof under the key `storage`,
+one listing per probe ([checks the framework ships](/health/#checks-the-framework-ships)).
+
+## Uploading
+
+### Presigning an upload
+
+The service mints the key and signs a `PUT`, so
+[a client names no path](/http/#accepting-a-file-upload). The client sends the
+`PresignedRequest` whole, its `url`, `method` and `headers`, before `expires_at`:
+
+```bash
+curl -X PUT --upload-file track.mp3 -H 'Content-Type: audio/mpeg' "$URL"
+```
+
+`Put::new(content_type)` folds the type into the signature, so the store refuses
+another `Content-Type`, or none, with a `403`, and nobody stores `text/html`
+under a key you serve. The type is required: accepting any is
+`Put::new("application/octet-stream")`, an opening in sight.
+
+A presigned type or value holds no space or comma
+(`text/plain;charset=utf-8`), since SigV4 would bind values you never signed.
+`expires` runs from one second to seven days, for `presign_get` too.
+
+<Aside type="caution">
+A presigned `PUT` does not bound the upload's size. `object_store` refuses
+to sign `Content-Length`, so `Put` has no length to bind: read
+`byte_size` back with `head` once the upload lands and delete what exceeds
+your bound. S3 caps a single `PUT` at 5 GiB.
+</Aside>
+
+### Confirming an upload
+
+`head` reads back what was stored, its `byte_size`, `content_type`, `etag`,
+`last_modified` and `user_metadata`, or `None` while nothing landed:
+
+```rust title="crates/features/src/audio/service.rs (from the demo)"
+pub async fn result_ready(&self, file: Uuid) -> Result<bool, AudioError> {
+    let key = Self::derived_key(file);
+    Ok(self.storage.head(&key).await?.is_some())
+}
+```
+
+<Aside type="caution">
+A presigned `PUT` cannot forbid an entity header it did not sign. Its uploader
+can add `Content-Disposition`, `Cache-Control`, `Content-Encoding` or
+`Content-Language`, which the store keeps and your app's presigned `GET` then
+serves as sent — an `attachment` turned `inline`, a cache lifetime of the
+uploader's choosing. Treat what an upload's `GET` serves as the uploader's.
+</Aside>
+
+### Tagging an upload with user metadata
+
+A `Put` carries pairs stored beside the object, S3's `x-amz-meta-<name>`, so an
+upload is tagged without encoding it into the key:
+
+```rust title="crates/features/src/audio/service.rs"
+let put = Put::new("text/csv").with_user_metadata([("Workspace-Id", "42")]);
+storage.put_bytes(&key, bytes, &put).await?;
+
+let stored = storage.head(&key).await?.expect("just stored");
+assert_eq!(stored.user_metadata["workspace-id"], "42");
+```
+
+Each call refuses, with `StorageError::InvalidArgument` naming the argument and
+never the value, before anything reaches the store:
+
+| Part | Refused unless |
+|---|---|
+| a name | an HTTP token, and no two differing only by case: S3 lowercases each |
+| a value, or the type | printable ASCII, not blank, not padded, no two spaces in a row |
+| the whole | within S3's 2 KB, each entry its header name, `x-amz-meta-` included, plus its value |
+
+`head` returns a value as the store answers it, an RFC 2047 encoded-word
+included, and one another writer set outside visible ASCII fails `head` as
+`StorageError::Head`. A presigned `PUT` lists each entry in `headers`, so a
+browser's CORS rule lists each `x-amz-meta-<name>` in `AllowedHeaders`.
+
+A signed value binds up to the Unicode whitespace a verifier may fold: RustFS
+1.0.5 then keeps it as an encoded-word, so a comparison with what you signed
+sees a mismatch, never a value of the uploader's choosing.
+
+### Uploading from the server
+
+A route that receives the bytes itself streams them in as a multipart upload,
+one 5 MiB part at a time:
+
+```rust title="crates/features/src/audio/service.rs (from the demo, abridged)"
+pub async fn store_upload(
+    &self,
+    part: impl Stream<Item = std::io::Result<Bytes>> + Send,
+) -> Result<PresignedUrlDto, AudioError> {
+    let key = Uuid::now_v7().to_string();
+    self.storage
+        .put_stream(&key, &Put::new(AUDIO_CONTENT_TYPE), part)
+        .await?;
+    let download = self.storage.presign_get(&key, PRESIGN_TTL).await?;
+    // …
+    Ok(PresignedUrlDto::signed(key, download))
+}
+```
+
+`put_stream` aborts its upload on any failure, the store's or the stream's, so
+no billable part is left. `put_bytes` takes anything `Into<Bytes>`, and stores a
+type or a value with a space as written.
+
+## Downloading
+
+### Presigning a download
+
+A short-lived signed `GET` serves a private original straight from the store:
+
+```rust title="crates/features/src/audio/service.rs (from the demo)"
+pub async fn presign_result(&self, file: Uuid) -> Result<Option<PresignedUrlDto>, AudioError> {
+    let key = Self::derived_key(file);
+    if self.storage.head(&key).await?.is_none() {
+        return Ok(None);
+    }
+    let download = self.storage.presign_get(&key, PRESIGN_TTL).await?;
+    Ok(Some(PresignedUrlDto::signed(key, download)))
+}
+```
+
+### Streaming an object
+
+`get_stream` reads chunk by chunk, never buffering the object, and a
+`StorageError` converts into `std::io::Error`, so it feeds a response body:
+
+```rust title="crates/features/src/audio/service.rs (from the demo)"
+pub async fn open_result(
+    &self,
+    file: Uuid,
+) -> Result<
+    Option<impl Stream<Item = std::io::Result<Bytes>> + Send + 'static + use<>>,
+    AudioError,
+> {
+    match self.storage.get_stream(&Self::derived_key(file)).await {
+        Ok(stream) => Ok(Some(
+            stream.map(|chunk| chunk.map_err(std::io::Error::other)),
+        )),
+        Err(StorageError::NotFound { .. }) => Ok(None),
+        Err(failed) => Err(failed.into()),
+    }
+}
+```
+
+A key holding nothing answers `StorageError::NotFound`, the one failure a
+caller decides on, where `head` answers `None` and `delete` succeeds.
+
+### Reading and writing in a worker
+
+A worker transforms an object through its own process, streaming one into the
+other:
+
+```rust title="crates/features/src/audio/service.rs (from the demo, abridged)"
+pub async fn transcode(&self, file: Uuid) -> Result<String, AudioError> {
+    let derived = Self::derived_key(file);
+    let source = self
+        .storage
+        .get_stream(&file.to_string())
+        .await?
+        .map(|chunk| chunk.map_err(std::io::Error::other));
+    self.storage
+        .put_stream(&derived, &Put::new(AUDIO_CONTENT_TYPE), source)
+        .await?;
+    // …
+    Ok(derived)
+}
+```
+
+`get_bytes` reads a whole object as `Bytes`, which `put_bytes` takes without a
+copy.
+
+### Listing and deleting
+
+`list` streams the keys under a prefix page by page, `""` listing every key the
+URL reaches:
+
+```rust title="crates/features/src/audio/service.rs"
+let mut stale = storage.list("transcoded/");
+while let Some(entry) = stale.next().await {
+    storage.delete(&entry?.key).await?;
+}
+```
+
+`list` matches whole path segments, so `posts/cover` lists `posts/cover/a.png`,
+never `posts/cover-2.png`. An absent key deletes, so a retention sweep runs
+again safely.
+
+## Errors and waits
+
+### Wrapping a storage error
+
+`StorageError` answers no client: wrap it in the feature's error, which decides
+what a client reads:
+
+```rust title="crates/features/src/audio/error.rs (from the demo)"
+use nest_rs::queue::QueueError;
+use nest_rs::storage::StorageError;
+
+#[derive(Debug, thiserror::Error)]
+pub enum AudioError {
+    #[error("audio storage operation failed")]
+    Storage(#[from] StorageError),
+    #[error("audio queue operation failed")]
+    Queue(#[from] QueueError),
+    #[error("audio transcode record operation failed")]
+    Transcodes(#[from] redis::RedisError),
+}
+```
+
+Answered with `.opaque()?`, its chain is filed at `error`. Its sentences name
+the store and the operation, never a key, which often carries user input, nor
+what object_store's errors quote; a `{:?}` prints no more than
+`error_message` says.
+
+### Bounding how long a call waits
+
+Two budgets bound a call:
+
+```bash title=".env"
+NESTRS_STORAGE__OPERATION_TIMEOUT_SECS=15
+NESTRS_STORAGE__READ_TIMEOUT_SECS=30
+```
+
+A call, its retries and an upload's body included, ends within the first, under
+the HTTP edge's 20-second timeout, naming the variable and how its last attempt
+failed; retries stop once half of it is spent. A download that sends nothing for
+the second is resumed where it stopped while the object is the same version,
+each resume a `warn`, `download resumed where its body stopped`, naming the
+store and what stopped it, and fails naming the variable when it
+stalls again. A `put_stream` completion S3 answers `200` with an error body is
+the one cut that names no cause.
+
+## Credentials
+
+`<PREFIX>_STORAGE__CREDENTIALS` says what signs an `s3://` store, and no
+credential is ever a default.
+
+### Signing with a static pair
+
+`static`, the default, signs with the pair, and `SESSION_TOKEN` beside it for
+temporary credentials:
+
+```bash title=".env"
+NESTRS_STORAGE__ACCESS_KEY=AKIAIOSFODNN7EXAMPLE
+NESTRS_STORAGE__SECRET_KEY=wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY
+```
+
+An unset pair fails the boot naming `ACCESS_KEY`, so a secret left unmounted
+never signs as something else; half a pair, or a token beside none, names what
+is missing.
+
+### Signing with the AWS chain
+
+A workload with a role on ECS, EKS or EC2 sets `chain` and no key:
+
+```bash title=".env"
+NESTRS_STORAGE__CREDENTIALS=chain
+```
+
+A static credential beside it fails the boot naming it. The chain takes the
+first source the process's own variables name, never a `.env` file's, in the
+order of AWS's SDKs, and refuses a source named by half:
+
+| Source | `signing` | Variables |
+|---|---|---|
+| a pair | `env` | `AWS_ACCESS_KEY_ID` and `AWS_SECRET_ACCESS_KEY`, with `AWS_SESSION_TOKEN` |
+| a web identity (EKS's IRSA) | `web_identity` | `AWS_WEB_IDENTITY_TOKEN_FILE` and `AWS_ROLE_ARN`, with `AWS_ROLE_SESSION_NAME`; exchanged at `AWS_ENDPOINT_URL_STS`, `https://` alone, or `https://sts.<REGION>.amazonaws.com` |
+| a container's role | `container` | `AWS_CONTAINER_CREDENTIALS_RELATIVE_URI` on ECS's `169.254.170.2`, or `AWS_CONTAINER_CREDENTIALS_FULL_URI` with `AWS_CONTAINER_AUTHORIZATION_TOKEN_FILE` (EKS Pod Identity), `https://`, or `http://` to loopback, `169.254.170.2`, `169.254.170.23` or `[fd00:ec2::23]` |
+| the EC2 instance's role | `instance_metadata` | none: IMDSv2 alone at `169.254.169.254`, or `[fd00:ec2::254]` under `AWS_EC2_METADATA_SERVICE_ENDPOINT_MODE=IPv6` or `AWS_EC2_METADATA_SERVICE_ENDPOINT`, anything else refused; `AWS_EC2_METADATA_DISABLED=true` fails the boot |
+
+No other `AWS_*` variable is read (`AWS_METADATA_ENDPOINT`, `AWS_IMDSV1_FALLBACK`,
+`AWS_REGION`, `AWS_ALLOW_INVALID_CERTIFICATES`). A plaintext fetch dials its
+link-local or loopback address straight, through no proxy and no redirect,
+within a second; one over `https://` is verified as the store is.
+
+`instance_metadata`, a role any process on the instance holds, opens at `warn`.
+Credentials are fetched again five minutes before they lapse, and a URL
+presigned with them expires no later than they do; ones naming no readable
+expiry are said at `warn`.
+
+A fetch that obtains nothing is `StorageError::Credentials`, naming the source
+and never its address or document, the store never asked. At boot it fails at
+once on what every attempt would meet (a `4xx`, STS's `InvalidIdentityToken`, a
+redirect, an unreadable answer, an untrusted certificate, an unreadable token
+file), and retries within `OPERATION_TIMEOUT_SECS` on what may clear: no answer,
+a `5xx`, a `408`, a `429`, STS's `Throttling`, `ThrottlingException` and
+`IDPCommunicationError`, each a `warn`. Calls waiting on one fetch share its
+outcome.
+
+## Testing
+
+### Booting on a store in memory
+
+`memory:///` needs no server, and every call runs as in production but presigning,
+which answers `StorageError::Unsupported`. A test seeds it under a module whose
+service injects `Storage` alone:
+
+```rust title="crates/features/tests/integration/uploads.rs"
+#[module(imports = [StorageModule], providers = [UploadsService])]
+struct UploadsModule;
+
+#[tokio::test]
+async fn memory_boots_with_no_network() {
+    let app = HeadlessApp::builder()
+        .module::<UploadsModule>()
+        .provide(StorageConfig {
+            url: "memory:///uploads".into(),
+            ..StorageConfig::default()
+        })
+        .build_headless()
+        .await
+        .expect("memory boots with no server");
+    // …
+}
+```
+
+The seed stands in for the config the import would read, so no store the
+environment names is read, the process's included
+([seeding a config](/testing/#seeding-a-config)). A pin,
+`StorageModule::for_root(StorageConfig { url: "memory:///".into(), ..Default::default() })`,
+keeps off the S3 store `.env.test` names too: it cuts its namespace off every
+`.env` file, and the boot says each key it shadows at `warn`
+([the dual-path rule](/configuration/#the-dual-path-rule)). A variable the
+process exports still overlays a pin, its URL included.
+
+A bare import opens memory once `.env.test` names `memory:///` and blanks each
+S3 key `.env` sets beside it, since an empty value is unset. A staging or
+production profile refuses `memory:///`, as does a process naming no
+`<PREFIX>_ENV`, and a config read from the environment refuses any S3 variable
+set beside it.
+
+### Replacing the client in a test
+
+A test overriding `Storage` never opens the store it replaces:
+
+```rust title="crates/features/tests/integration/uploads.rs"
+let double = Storage::connect(&StorageConfig {
+    url: "memory:///double".into(),
+    ..StorageConfig::default()
+})
+.await
+.expect("memory opens with no network");
+let app = HeadlessApp::builder()
+    .override_value(double)
+    .module::<UploadsModule>()
+    .build_headless()
+    .await
+    .expect("an overridden client's store is never opened");
+```
+
+`Storage::connect` opens and proves a store outside the container, for a tool or
+a test ([replacing a provider](/testing/#replacing-a-provider)).
+
+### Filing into the suites' bucket
+
+An e2e suite on a live store files into a bucket of its own:
+
+```bash title=".env.test (from the demo, abridged)"
+# …
+NESTRS_STORAGE__URL=s3://nestrs-test
 NESTRS_STORAGE__ENDPOINT=https://rustfs:9000
 NESTRS_STORAGE__ACCESS_KEY=nestrs
 NESTRS_STORAGE__SECRET_KEY=nestrs
 ```
 
-A workspace `nestrs new` wrote has these lines already. Its `compose.yml` runs
-a RustFS store on `localhost:9000` and creates two buckets: the one
-`.env.development` names (`s3://<workspace>`) and the one `.env.test` names
-(`s3://<workspace>-test`), so what a test uploads never sits among what a
-running app lists. It speaks plain HTTP there, which storage accepts under a
-declared development or test profile only.
-
-## Name the store
-
-The URL's scheme picks the backend, and a path after the bucket confines every
-key under it:
-
-| URL | Backend | Presigns |
-|---|---|---|
-| `s3://<bucket>[/<prefix>]` | AWS S3, or a server speaking its API at `ENDPOINT` | yes |
-| `memory:///[<prefix>]` | a store in this process's memory — development and tests | no |
-
-`s3://media/tenants/acme` stores `covers/a.png` at `tenants/acme/covers/a.png`
-in the bucket, and lists it back as `covers/a.png`. A prefix a URL would have to
-encode — a space, `%`, a letter beyond ASCII — fails the boot, since keys would
-land beside it. Any other scheme — `file`,
-`gs`, `az` — fails the boot naming the scheme and what this release opens; the
-URL itself is never quoted, since a pasted one may carry a credential.
-
-`memory:///` is the cheapest level to test storage at: a `TestApp` booting it
-needs no server, and every call runs as in production but presigning, which
-answers `StorageError::Unsupported`. A staging or production profile refuses
-it, since a restart loses every object — and so does a process that declares
-no `<PREFIX>_ENV`. Beside it, every S3 setting the deployment sets (`ENDPOINT`,
-`REGION`, the keys, `TLS_CA_CERT`…) fails the boot naming that variable,
-rather than being read by nothing — `.env` included, which a test reads too.
-So a test whose `.env` names an S3 store opens memory either by blanking, in
-`.env.test`, each S3 key `.env` sets (an empty value is unset), or by pinning
-it: `StorageModule::for_root(StorageConfig { url: "memory:///".into(),
-..Default::default() })`.
-
-### At boot
-
-The store is proved before any provider is built. An `s3://` bucket answers one
-page of its listing under the URL's prefix, within `OPERATION_TIMEOUT_SECS`:
-
-- a bucket that does not exist fails the boot at once, naming
-  `<PREFIX>_STORAGE__URL`;
-- a certificate the client does not trust fails it at once, saying which
-  authority to install or name in `TLS_CA_CERT`; one naming another host than
-  the one dialed names what decides that host — `ENDPOINT` when set, `REGION`
-  otherwise, or `FORCE_PATH_STYLE` for a virtual-hosted bucket whose name holds
-  a dot, a host AWS's wildcard certificate cannot name;
-- a status every attempt would meet — a redirect, the sign of a wrong region,
-  or a `400` — fails it at once, naming the status and the variables that shape
-  the request: `REGION`, `ENDPOINT`, `FORCE_PATH_STYLE`;
-- a store that rejects the key — a `401`, or S3's `InvalidAccessKeyId`,
-  `SignatureDoesNotMatch`, `InvalidSecurity`, or for a session token
-  `ExpiredToken`, `InvalidToken` or `TokenRefreshRequired` — fails it at once,
-  naming what signed: `ACCESS_KEY` and `SECRET_KEY`, or the variables of the
-  chain's source, since every call would fail the same way;
-- credentials the chain could not fetch fail it as
-  `StorageError::Credentials`, the store never asked: at once when every
-  attempt would meet the same refusal, within the budget otherwise
-  ([When a fetch fails](#when-a-fetch-fails));
-- any other `403` boots on with one `warn` on `nest_rs::storage` naming the
-  credential variables. It is most often a policy without `s3:ListBucket` on the
-  prefix: a least-privilege policy is no reason to stop an app, and granting it
-  silences the line. The line's `code` says what S3 answered when it is
-  `AccessDenied`, `AccountProblem`, `AllAccessDisabled` or
-  `RequestTimeTooSkewed`, so a skewed clock or a suspended account reads there;
-  those last three fail every call. A valid key whose policies were all removed
-  answers `AccessDenied` too, so this line is all it gets until its first call
-  fails;
-- anything else — no whole answer, a `5xx`, a `408` or a `429` — is retried
-  within the budget, each attempt a `warn`, then fails the boot as unreachable
-  with its last cause.
-
-`memory:///` proves at once. The suite runs against RustFS 1.0 over TLS; AWS S3
-and the other servers speaking its API answer the same requests, but no test of
-ours runs against them.
-
-### On every readiness probe
-
-`StorageModule` attaches the store's indicator, so an app importing
-`HealthModule` gates `/health/ready` and `/health/startup` on one attempt of
-that proof, under the key `storage`, with no import of its own:
-what the boot refuses reads `down`, a key the store rejects and a credential
-fetch that fails included; what it
-boots on reads `up` — a policy refusing the listing included, with the boot's
-`warn` filed by the probe that first meets the refusal, never by every probe —
-and what it would retry reads `down` until the store answers again. One listing request per
-probe; see
-[Checks the framework ships](/health/#checks-the-framework-ships).
-
-## Uploads and downloads
-
-A presigned URL keeps an upload's bytes off your API, and a worker reads and
-writes objects itself, within a bound: [Uploads and downloads](/storage/transfers/).
-
-## API
-
-| Method | Purpose |
-|---|---|
-| `connect(&config)` | open and prove a store outside the container — a tool, a test |
-| `url() -> &str` | the store's URL, shown without what a URL may carry beside its bucket and prefix |
-| `presign_put(key, &put, expires) -> PresignedRequest` | a signed `PUT` for direct client upload, binding `put`'s content type and user metadata |
-| `presign_get(key, expires) -> PresignedRequest` | a signed `GET` for serving private originals |
-| `head(key) -> Option<ObjectMetadata>` | the object's size, content type, ETag, last write and user metadata; `None` if absent |
-| `get_bytes(key) -> Bytes` | download full bytes (server-side) |
-| `get_stream(key) -> impl Stream<Item = Result<Bytes>>` | download chunk by chunk, never buffering the whole object |
-| `list(prefix) -> impl Stream<Item = Result<ObjectEntry>>` | the keys under a prefix, streamed page by page; `""` lists every key the URL reaches |
-| `put_bytes(key, bytes, &put)` | upload bytes with `put`'s content type and user metadata — takes anything `Into<Bytes>`, so the `Bytes` from `get_bytes` composes without a copy |
-| `put_stream(key, &put, stream)` | upload from a stream of `std::io::Result<Bytes>` as a multipart upload, one 5 MiB part at a time |
-| `delete(key)` | remove an object; an absent key succeeds, so retention sweeps and failed-upload cleanup are idempotent |
-
-`list` matches on path segments, so `posts/cover` returns `posts/cover/a.png`
-and never `posts/cover-2.png`. `put_stream` aborts its multipart upload on any
-failure — the store's or your stream's — so an interrupted upload leaves no
-billable parts behind. A [`Put`](/storage/transfers/#presigned-uploads) is
-what each upload stores beside its bytes, refused at the call when the store
-would not hold it as written.
-
-`StorageError` says no problem of its own: an infrastructure error does not
-get to pick what a client reads, so wrap it in the feature's own error, which is
-where that is decided — see
-[`audio/error.rs`](https://github.com/YV17labs/NestRS/blob/HEAD/demo/crates/features/src/audio/error.rs),
-an error the client is owed no word of, answered with `.opaque()?` and its
-chain filed at `error`. Its sentences
-name the store and the operation, never a key: a key often carries user input,
-so what object_store's own errors add is said by their kind, without the key,
-the URL or the store's document they quote. The error holds that sentence and
-nothing below it, so a `{:?}`, an `anyhow` report or a `main` returning it prints
-no more than `error_message` says, and no line on `nest_rs::storage` names a key:
-each names the store, and the trace names the call. The one failure a caller
-decides on is its own variant: a download of a key holding nothing answers
-`StorageError::NotFound`, where `head` answers `None` and `delete` succeeds. A
-`StorageError` converts into
-`std::io::Error`, so a `get_stream` feeds a streamed response body directly.
+What a test uploads never sits among what a running app lists.
 
 ## Configuration
 
-Every field is settable via `<PREFIX>_STORAGE__*` env **or** a pinned
-`StorageConfig` — the framework-wide dual-path config rule:
+A bare import reads these, and `StorageModule::for_root(StorageConfig { .. })`
+pins a base the process's variables overlay, never a `.env` file's
+([the dual-path rule](/configuration/#the-dual-path-rule)). Bounds are on the
+[environment reference](/configuration/env-reference/):
+
+| Variable | Default | What it sets |
+|---|---|---|
+| `<PREFIX>_STORAGE__URL` | none | the store, whose scheme picks the backend |
+| `<PREFIX>_STORAGE__ENDPOINT` | AWS | S3 only: the server's endpoint |
+| `<PREFIX>_STORAGE__TLS_CA_CERT` | the system's | S3 only: the authorities the endpoint chains to (`TLS_CA_CERT_FILE` for a path), read at the start |
+| `<PREFIX>_STORAGE__TLS_CERT`, `__TLS_KEY` | refused | object_store presents no client certificate |
+| `<PREFIX>_STORAGE__REGION` | `us-east-1` | S3 only: the region requests are signed for |
+| `<PREFIX>_STORAGE__CREDENTIALS` | `static` | S3 only: what signs, `static` or `chain` |
+| `<PREFIX>_STORAGE__ACCESS_KEY`, `__SECRET_KEY` | none | S3 only, under `static`: the pair |
+| `<PREFIX>_STORAGE__SESSION_TOKEN` | unset | S3 only, under `static`: a temporary credential's token |
+| `<PREFIX>_STORAGE__FORCE_PATH_STYLE` | `true` | S3 only: `endpoint/bucket/key`, or virtual-hosted when `false` |
+| `<PREFIX>_STORAGE__ALLOW_HTTP` | a `Surface` by profile: open in development and test | S3 only: a plain `http://` endpoint |
+| `<PREFIX>_STORAGE__OPERATION_TIMEOUT_SECS` | `15` | the most a call and the boot's proof wait |
+| `<PREFIX>_STORAGE__READ_TIMEOUT_SECS` | `30` | the most a download waits for its next bytes |
 
 ```rust title="apps/api/src/module.rs"
 use nest_rs::storage::{StorageConfig, StorageModule};
@@ -208,90 +507,19 @@ StorageModule::for_root(StorageConfig {
 }),
 ```
 
-`Default` is the one base, the bare import's and a pin's — no store, the static
-pair with no credential in it, and plain HTTP a
-[`Surface`](/configuration/#opening-a-surface-in-development) left to the profile.
-A declared development or test profile allows plain HTTP and names nothing more:
-the store, its endpoint and its pair are the deployment's, or the profile's
-`.env` file's, in every profile, so an unset store fails the boot by name instead
-of reaching a default.
+`Default` names no store and no credential, so an unset store fails the boot by
+name in every profile. This pin names the store alone and takes every other row of
+the table off the `.env` files: each is a field you add to the pin or a variable
+the process exports, and its default otherwise.
 
-| Key | Default | Meaning |
-|---|---|---|
-| `URL` | **none** | the store, whose scheme picks the backend |
-| `ENDPOINT` | unset | S3 only: the server's endpoint; unset ⇒ AWS |
-| `TLS_CA_CERT` | unset | S3 only: the authorities the endpoint's certificate must chain to, replacing the system's (`TLS_CA_CERT_FILE` for a path), read at the start: a renewed file takes effect at the next one |
-| `TLS_CERT` / `TLS_KEY` | unset | refused: `object_store` presents no client certificate, so setting one fails the boot |
-| `REGION` | `us-east-1` | S3 only: the region requests are signed for |
-| `CREDENTIALS` | `static` | S3 only: what signs — `static`, the pair below, or `chain`, the AWS default chain: see [Credentials](#credentials) |
-| `ACCESS_KEY` / `SECRET_KEY` | **none** | S3 only, under `static`: the pair, both required — unset, the boot fails naming `ACCESS_KEY`; refused under `chain` |
-| `SESSION_TOKEN` | unset | S3 only, under `static`: the session token of temporary credentials, beside the pair alone; refused under `chain` |
-| `FORCE_PATH_STYLE` | `true` | S3 only: `true` ⇒ `endpoint/bucket/key`; `false` ⇒ virtual-hosted |
-| `ALLOW_HTTP` | `Surface::ByProfile`: open in dev/test, **closed otherwise** | S3 only: reach the endpoint over plain `http://` — see the caution below |
-| `OPERATION_TIMEOUT_SECS` | `15` | the most a call, and the boot's proof, wait for the store, retries included |
-| `READ_TIMEOUT_SECS` | `30` | the most a download waits for its next bytes while it is read |
+A pair left in `.env.development` fails the boot, naming `ACCESS_KEY` as unset,
+and so does `CREDENTIALS=chain` left there, since the pin's default is `static`. A
+`REGION`, an `ENDPOINT` or a `FORCE_PATH_STYLE` left there is not read either:
+requests go to AWS, signed for `us-east-1`, path-style.
 
-So an `s3://` store sets `URL` and what signs — `ACCESS_KEY` and `SECRET_KEY`,
-or `CREDENTIALS=chain` for a workload with an AWS role — and `ENDPOINT` unless
-it is AWS; `memory:///` sets `URL` alone.
-
-### Credentials
-
-`CREDENTIALS` says what signs an `s3://` store's requests, and the deployment
-says it: no credential is ever a default.
-
-- **`static`**, the default, signs with `ACCESS_KEY` and `SECRET_KEY`, with
-  `SESSION_TOKEN` beside them for temporary credentials. An unset pair fails
-  the boot naming `ACCESS_KEY`, so a secret that was not mounted never signs as
-  something else; half a pair, or a token beside none, fails it naming what is
-  missing.
-- **`chain`** signs with what the AWS default chain resolves, and with no
-  static credential: `ACCESS_KEY`, `SECRET_KEY` or `SESSION_TOKEN` set beside
-  it fails the boot naming it. A workload with a role on ECS, EKS or EC2 sets
-  `<PREFIX>_STORAGE__CREDENTIALS=chain` and no key.
-
-The chain takes the first source the deployment's own variables name — the
-process's, never a `.env` file's — in the order of AWS's SDKs, and a source
-named by half is refused naming the variable missing, never completed by the
-next:
-
-| Source | `signing` | Variables |
-|---|---|---|
-| a pair | `env` | `AWS_ACCESS_KEY_ID` and `AWS_SECRET_ACCESS_KEY`, with `AWS_SESSION_TOKEN` |
-| a web identity (EKS's IRSA) | `web_identity` | `AWS_WEB_IDENTITY_TOKEN_FILE` and `AWS_ROLE_ARN`, with `AWS_ROLE_SESSION_NAME`; the token is exchanged at `AWS_ENDPOINT_URL_STS`, `https://` alone, or at `https://sts.<REGION>.amazonaws.com`, whose host `REGION` must leave whole |
-| a container's role | `container` | `AWS_CONTAINER_CREDENTIALS_RELATIVE_URI`, a path on ECS's `169.254.170.2`; or `AWS_CONTAINER_CREDENTIALS_FULL_URI` with `AWS_CONTAINER_AUTHORIZATION_TOKEN_FILE` (EKS Pod Identity among them), `https://`, or `http://` to loopback, `169.254.170.2`, `169.254.170.23` or `[fd00:ec2::23]` |
-| the EC2 instance's role | `instance_metadata` | none: IMDSv2 alone, never v1, at `169.254.169.254`, or `[fd00:ec2::254]` where `AWS_EC2_METADATA_SERVICE_ENDPOINT_MODE` is `IPv6` (`IPv4` or `IPv6`, anything else refused) or `AWS_EC2_METADATA_SERVICE_ENDPOINT` names it (`http://169.254.169.254` or `http://[fd00:ec2::254]`, anything else refused, as is naming the other address than the mode); `AWS_EC2_METADATA_DISABLED=true` fails the boot instead |
-
-Of the `AWS_*` variables, the chain reads those and no other — never
-`AWS_METADATA_ENDPOINT`, `AWS_IMDSV1_FALLBACK`, `AWS_REGION` or
-`AWS_ALLOW_INVALID_CERTIFICATES`, which would move a credential request or the
-store past `<PREFIX>_STORAGE__*`. A fetch in plaintext dials its link-local or
-loopback address straight, through no proxy the process names and following no
-redirect, within a second to connect; one over `https://` is verified as the
-store is, against the system's authorities or `TLS_CA_CERT`'s, which replace
-them — a bundle there holds the authority of each endpoint.
-
-The store's opening line on `nest_rs::storage` names what signs in its
-`signing` field: `static`, or the chain source's word above. It says it at
-`warn` for `instance_metadata`, a role any process on the instance holds.
-Fetched credentials are fetched again five minutes before they lapse, and a
-URL presigned with them answers an `expires_at` no later than their own expiry,
-since the URL stops working with them; credentials naming no expiry, or one
-that does not read, are said at `warn` and leave `expires_at` the URL's own.
-
-#### When a fetch fails
-
-A fetch that obtains no credentials is `StorageError::Credentials`, naming the
-source and what its endpoint did, never its address or its document; the store
-is never asked. At boot it fails at once when every attempt would meet it — a
-`4xx` but those below, STS's `InvalidIdentityToken` among them; a redirect; an
-answer that does not read as credentials; a certificate the client does not
-trust; a token file that cannot be read — and is retried within
-`OPERATION_TIMEOUT_SECS` when it may clear: no answer, a `5xx`, a `408`, a
-`429`, or STS's `Throttling`, `ThrottlingException` and
-`IDPCommunicationError`, each attempt a `warn`, then said as `Credentials` once
-the budget is spent. A call meeting one fails with it, and a
-call waiting on a fetch under way shares its outcome rather than asking again.
+Plain HTTP is a [`Surface`](/configuration/#opening-a-surface-in-development)
+left to the profile. An app whose authentication strategy injects `Storage` keeps
+`OPERATION_TIMEOUT_SECS` under the guard's 18 seconds.
 
 <Aside type="caution">
 `ALLOW_HTTP` closed — `false`, or unset outside a declared development or test
@@ -307,38 +535,41 @@ boot says at `warn` once it opens the store, naming the endpoint.
 
 - **Two backends.** `s3` and `memory` open in this release; `file`, `gs` and
   `az` are refused until someone needs them.
-- **The chain reads no shared profile.** `~/.aws/credentials`, `AWS_PROFILE`,
-  an SSO session and a `credential_process`, which the AWS SDK's chain reads,
-  are not: a laptop signing as a profile exports its `AWS_*` pair under
-  `CREDENTIALS=chain`, or sets `ACCESS_KEY` and `SECRET_KEY`.
-- **The chain is proved against doubles.** STS, the container endpoints and
-  the instance metadata service are stood in for in process; no test of ours
-  reaches AWS's own.
 - **One store per app.** Named stores, `Storage<I>` beside the default, wait
   for a seam that keeps a generic module's providers in the access graph
-  ([instances](/fundamentals/providers/#instances)); the default store's spelling
-  stays when they arrive.
-- **An upload is bound by its type and user metadata, not its size.**
-  `object_store` signs no `Content-Length`, so a presigned `PUT` takes any size
-  up to S3's 5 GiB: check `head`'s `byte_size` once it lands. Nor does it
-  forbid an entity header it did not sign
-  ([Uploads and downloads](/storage/transfers/#presigned-uploads)).
-- **Redirects are object_store's.** The framework's outbound clients follow no
-  redirect; object_store follows S3's, and offers no option to refuse them.
+  ([instances](/fundamentals/providers/#instances)).
+- **The chain reads no shared profile.** `~/.aws/credentials`, `AWS_PROFILE`,
+  an SSO session and a `credential_process` are not read: a laptop exports its
+  `AWS_*` pair under `chain`, or sets the static pair.
+- **Proved against RustFS and doubles.** The suite runs RustFS 1.0 over TLS,
+  and stands STS, the container endpoints and instance metadata in, in process.
+  RustFS refuses a type or value other than the signed one, left out or on a
+  second line (`403 SignatureDoesNotMatch`), and an unsigned `x-amz-meta-*`,
+  `x-amz-acl` or `x-amz-tagging` (`403 AccessDenied`). AWS S3 checks every signed
+  header as SigV4 defines; prove another server with the same request first.
+- **Redirects are object_store's.** It follows S3's, with no option to refuse
+  them, where the framework's own clients follow none.
 
-## Reference
+## What fails if you get it wrong
 
-- `crates/nest-rs-storage/` — `Storage`, `Put`, `PresignedRequest`,
-  `ObjectMetadata`, `ObjectEntry`, `StorageConfig`, `StorageModule`, and
-  `StorageError`; the store's indicator under the `health` feature.
-- [`audio` in the demo](https://github.com/YV17labs/NestRS/tree/HEAD/demo/crates/features/src/audio)
-  — mints the key, presigns an upload bound to `audio/mpeg`, and the worker
-  reads the stored object and writes a derived one.
+| What the boot reads | What it says |
+|---|---|
+| another scheme (`file`, `gs`, `az`) | the scheme and what this release opens, never quoting the URL |
+| a prefix a URL would encode: a space, `%`, a letter beyond ASCII | that keys would land beside it |
+| `memory:///` beside an S3 variable, or in staging or production | the variable, or the profile |
+| a bucket that does not exist | `<PREFIX>_STORAGE__URL`, at once |
+| a certificate the client does not trust, or naming another host | the authority to install or name in `TLS_CA_CERT`, or what decides the host: `ENDPOINT`, `REGION` or `FORCE_PATH_STYLE` |
+| a redirect or a `400` every attempt meets | the status, with `REGION`, `ENDPOINT` and `FORCE_PATH_STYLE` |
+| a key the store rejects: a `401`, `InvalidAccessKeyId`, `SignatureDoesNotMatch`, `InvalidSecurity`, `ExpiredToken`, `InvalidToken`, `TokenRefreshRequired` | what signed, at once, and `down` on a probe |
+| credentials the chain could not fetch | `StorageError::Credentials`, the store never asked |
+| any other `403`, most often a policy without `s3:ListBucket` | boots on with one `warn` naming the credential variables, filed by the first probe meeting it, never by every probe; its `code` is S3's when that is `AccessDenied`, `AccountProblem`, `AllAccessDisabled` or `RequestTimeTooSkewed` |
+| a `403` coded `AccountProblem`, `AllAccessDisabled` or `RequestTimeTooSkewed`: a suspended account, a skewed clock | that `warn`, then every call failing |
+| a valid key whose every policy was removed | `AccessDenied`, so that `warn` alone until its first call fails |
+| no whole answer, a `5xx`, a `408` or a `429` | each attempt a `warn`, then unreachable with its last cause |
 
 ## Going further
 
-- [Uploads and downloads](/storage/transfers/) — presigned `PUT` and `GET`,
-  server-side reads and writes, and how long a call waits.
-- [Queue](/queue/) — background workers that read and transform stored objects.
-- [SeaORM](/seaorm/) — persist the record a presigned upload finalizes.
-- [Configuration](/configuration/) — the dual-path rule behind `StorageConfig`.
+- [HTTP uploads](/http/#accepting-a-file-upload) — a route taking a file.
+- [Health](/health/#checks-the-framework-ships) — the store's readiness check.
+- [Environment variables](/configuration/env-reference/) — every
+  `<PREFIX>_STORAGE__*`, with its bounds.

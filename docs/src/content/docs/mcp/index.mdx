@@ -1230,10 +1230,12 @@ McpModule::for_root((
 ```
 
 `McpAccess::Public`, when the app opens the endpoint, leads the tuple:
-`(McpAccess::Public, identity, config)`. A bare import reads these, and
+`(McpAccess::Public, identity, config)`.
+
+A bare import reads these, and
 [`McpConfig`](https://docs.rs/nest-rs-mcp/latest/nest_rs_mcp/struct.McpConfig.html)
-pins a base they overlay. Bounds are on the
-[environment reference](/configuration/env-reference/#mcp--prefix_mcp__):
+pins a base the process's variables overlay, never a `.env` file's
+([the dual-path rule](/configuration/#the-dual-path-rule)):
 
 | Variable | Default | What it sets |
 |---|---|---|
@@ -1249,6 +1251,8 @@ pins a base they overlay. Bounds are on the
 | `<PREFIX>_MCP__SESSION_IDLE_TIMEOUT_SECS` | `300` | how long a session may go unused |
 | `<PREFIX>_MCP__PING_INTERVAL_SECS` | `20` | the silence before a session's client is sent `ping` |
 | `<PREFIX>_MCP__PING_TIMEOUT_SECS` | `20` | the wait for an answer to that `ping` |
+
+Bounds are on the [environment reference](/configuration/env-reference/#mcp--prefix_mcp__).
 
 ## Limits
 

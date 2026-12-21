@@ -19,17 +19,19 @@ use crate::{RedisConnection, RedisError, RedisModule};
 /// The Redis queue binding: an app pushing jobs injects the port's `Arc<Jobs>`,
 /// and an app running them imports a queue adapter beside it. A bare import
 /// reads `<PREFIX>_REDIS__QUEUE__*`; [`for_root`](RedisQueueModule::for_root)
-/// pins the base those variables overlay. It queues on the default instance's
+/// pins its config. It queues on the default instance's
 /// connection, or on a named one's — `RedisQueueModule<Background>` reading
 /// `<PREFIX>_REDIS__BACKGROUND__QUEUE__*` — and imports the
 /// [`RedisModule`] opening it, which an app names only to pin it.
 pub struct RedisQueueModule<I = Unnamed>(PhantomData<fn() -> I>);
 
 impl RedisQueueModule {
-    /// Pin `config` as the base `<PREFIX>_REDIS__QUEUE__*` overlays, per
-    /// field; a queue on a named instance takes `(Marker, config)` and reads
-    /// `<PREFIX>_REDIS__<INSTANCE>__QUEUE__*`. The bare import reads those
-    /// variables over [`RedisQueueConfig`]'s defaults.
+    /// Pin `config` as the base the process's `<PREFIX>_REDIS__QUEUE__*`
+    /// variables overlay, per field, never a `.env` file's
+    /// ([`Config`](nest_rs_config::Config)); a queue on a named instance takes
+    /// `(Marker, config)` and reads `<PREFIX>_REDIS__<INSTANCE>__QUEUE__*`. The
+    /// bare import reads the instance's variables over [`RedisQueueConfig`]'s
+    /// defaults.
     pub fn for_root<I: Instance>(
         config: impl Into<ForInstance<I, RedisQueueConfig>>,
     ) -> RedisQueueSetup<I> {

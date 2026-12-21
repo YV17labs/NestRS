@@ -4852,10 +4852,8 @@ A listing no host on the path serves is an unknown method:
 +{ "method": "prompts/list" } // answers `{ "error": { "code": -32601, "message": "prompts/list" } }`
 ```
 
-An unknown tool answers `-32602` under `NOT_FOUND`. Before `2026-07-28`, a tool's result that
-is no object arrives as text.
-
-`resources/list` and `tools/list` do the same.
+`resources/list` and `tools/list` do the same, and an unknown tool answers `-32602` under
+`NOT_FOUND`. Before `2026-07-28`, a tool's result that is no object arrives as text.
 
 **What to search for:** `prompts/list`, in your clients
 
@@ -4930,8 +4928,9 @@ NESTRS_HTTP__MAX_CONCURRENT_CONNECTIONS=20000
 NESTRS_HTTP__IDLE_TIMEOUT_SECS=620
 ```
 
-Set the idle deadline above your load balancer's keep-alive, or it answers `502`. A
-connection with no complete head after 30 seconds is closed.
+Raise the cap with the file limit, `ulimit -n`, and keep it at or above your proxy's own. Set
+the idle deadline above your load balancer's keep-alive, or it answers `502`. A connection
+with no complete head after 30 seconds is closed.
 
 **What to search for:** `ulimit`, `keepalive`, in your deployment
 
@@ -4944,8 +4943,9 @@ NESTRS_HTTP__REQUEST_TIMEOUT_SECS=60
 NESTRS_HTTP__SHUTDOWN_TIMEOUT_SECS=60
 ```
 
-A body that stalls for 10 seconds answers `408`. Raise the pod's grace with both. WebSocket
-messages and MCP operations have 20 seconds too, each in a variable of its own.
+A body that stalls for 10 seconds answers `408`. Raise the pod's grace with both, as in
+[Giving the shutdown its grace](#giving-the-shutdown-its-grace). WebSocket messages and MCP
+operations have 20 seconds too, each in a variable of its own.
 
 **What to search for:** `HTTP__REQUEST_TIMEOUT_SECS`, in your deployment
 
@@ -4986,8 +4986,9 @@ NESTRS_WS__PING_INTERVAL_SECS=0
 NESTRS_GRAPHQL__PING_INTERVAL_SECS=0
 ```
 
-Every client that reads answers a Ping, so only one that never reads needs the `0`. An MCP
-stream is pinged the same way, under `<PREFIX>_MCP__`.
+Keep the default unless a client holds a socket without reading it: every other one answers a
+Ping, a browser included, and `0` leaves a dead peer connected. An MCP stream is pinged the
+same way, under `<PREFIX>_MCP__`.
 
 **What to search for:** a client that opens a socket and never reads it, in your deployment
 
@@ -5001,7 +5002,11 @@ Both WebSocket upgrades and `/mcp` check a browser's `Origin`, whether CORS is o
 ```
 
 List the server's own origin too. A path, a trailing `/`, `null` or a Unicode host fails the
-boot, naming the entry's place.
+boot, naming the entry's place, and `*` admits every site.
+
+Behind a proxy that ends TLS or rewrites `Host`, your own pages answer `403` until the proxy
+is listed in `<PREFIX>_HTTP__TRUSTED_PROXIES`. It sends `Forwarded`, or `X-Forwarded-Proto`
+and `X-Forwarded-Host`.
 
 **What to search for:** `HTTP__CORS_ORIGINS`, in your deployment
 
@@ -5133,11 +5138,13 @@ Every key sits under `nestrs:`, one prefix a binding:
 
 ```diff lang="text"
 -ACL SETUSER worker on ><password> ~audio:* <commands>
-+ACL SETUSER worker on ><password> ~nestrs:queue:* ~nestrs:throttler:* ~nestrs:schedule:* <commands>
++ACL SETUSER worker-7 reset on ><password> ~nestrs:queue:* <commands>
 ```
 
-Each binding's page lists the commands it sends, as
-[the queue's](/redis-queue/#where-a-queue-lives) does.
+Each binding's page lists its keys and the commands it sends, as
+[the queue's](/redis-queue/#where-a-queue-lives) does. A user serving several bindings takes
+the keys and commands of each in one line, since `reset` clears the last. Keep the 6.x user
+until its queues are drained, then delete it.
 
 **What to search for:** `ACL SETUSER`, `user` lines of `users.acl`, in your deployment
 
@@ -5149,10 +5156,10 @@ A bucket is filed under a pseudonym of its caller, so the limiter on Valkey need
 NESTRS_THROTTLER__PSEUDONYM_KEY_FILE=/run/secrets/throttler-pseudonym-key
 ```
 
-Give every replica the same 32 bytes or more, or the boot refuses. The 6.x buckets expire on
-their own.
+Give every replica the same 32 bytes or more, or the boot refuses. The keys move from
+`nestrs:throttle:*` to `nestrs:throttler:buckets:*`, and 6.x's expire on their own.
 
-**What to search for:** a dashboard over the rate limiter's keys, in your deployment
+**What to search for:** `nestrs:throttle:`, in your dashboards and your ACLs
 
 ### Verifying Valkey's certificate
 
@@ -5173,12 +5180,13 @@ A URL ending in `#insecure` fails the boot. `TLS_CERT` and `TLS_KEY` beside it n
 A connection is verified unless its URL turns TLS off:
 
 ```diff lang="bash" title=".env"
--NESTRS_DATABASE__URL=postgres://app@db.internal/app?sslmode=require
+-NESTRS_SEAORM__URL=postgres://app@db.internal/app?sslmode=require
 +NESTRS_SEAORM__URL=postgres://app@db.internal/app?sslrootcert=/etc/ssl/db-ca.pem
 ```
 
-Only `verify-full` and `disable` are read. `PGSSLROOTCERT` is the root of verification, so
-it names the server's own authority.
+Only `verify-full` and `disable` are read, and a server without TLS needs `sslmode=disable`
+written. `PGSSLROOTCERT` is the root of verification, so it names the server's own authority. A
+certificate file that cannot be read fails the boot.
 
 **What to search for:** `sslmode=`, `PGSSLMODE`, `PGSSLROOTCERT`, in your deployment
 
@@ -5193,7 +5201,8 @@ env:
     value: "45"
 ```
 
-6.x drained a worker for 30, and waited for every HTTP request. See
+6.x drained a worker for 30, and waited for every HTTP request. The grace is the widest window
+plus 9.5 seconds and any `preStop` delay, and a job gets its window less a Redis budget. See
 [The way down](/fundamentals/shutdown/#the-way-down).
 
 **What to search for:** `REDIS__WORKER__SHUTDOWN_TIMEOUT_SECS`, `terminationGracePeriodSeconds`, in your deployment
@@ -5314,8 +5323,9 @@ A library's own lines are written once `RUST_LOG` names it:
 +RUST_LOG=info,rmcp=info
 ```
 
-It holds rmcp, h2, rustls, tungstenite, sqlx and the OTLP exporter. A `text` console colours
-a terminal alone.
+It holds rmcp, h2, rustls, tungstenite, sqlx and the OTLP exporter. Name one while you debug,
+and never by default: its lines quote what it was given, a client's values included. A `text`
+console colours a terminal alone.
 
 **What to search for:** `RUST_LOG`, in your deployment
 
@@ -5324,12 +5334,12 @@ a terminal alone.
 Every duration has a range, and one outside it fails the boot, naming the variable:
 
 ```diff lang="bash" title=".env"
--NESTRS_QUEUE__SHUTDOWN_TIMEOUT_SECS=0
+-NESTRS_REDIS__WORKER__SHUTDOWN_TIMEOUT_SECS=0
 +NESTRS_QUEUE__SHUTDOWN_TIMEOUT_SECS=20
 ```
 
-In code, off is `None`, never a zero. The [env-var reference](/configuration/env-reference/)
-gives each range.
+Where `0` turned something off, as for a request's timeout, it still does. In code, off is
+`None`, never a zero. The [env-var reference](/configuration/env-reference/) gives each range.
 
 **What to search for:** `_SECS=0`, in your deployment
 
@@ -5343,7 +5353,7 @@ NESTRS_AUTHN__AUDIENCE=http://localhost:3000
 ```
 
 A deployment sets its public URLs. An app under `OAuthResourceModule` reads both off its
-resource.
+resource, and names its `ISSUER` where it also signs access tokens.
 
 **What to search for:** `AUTHN__`, in your deployment
 
@@ -5356,8 +5366,8 @@ The server is Valkey 9.1, and the URL's scheme declares its topology:
 +NESTRS_REDIS__URL=rediss-cluster://node-1:6379,node-2:6379
 ```
 
-`rediss-sentinel://` names the sentinels. A scheme the server does not match fails the boot.
-See [Valkey](/redis/).
+One server keeps `rediss://`, and `rediss-sentinel://` names the sentinels. A scheme the
+server does not match fails the boot: see [Valkey](/redis/).
 
 **What to search for:** `REDIS__URL`, in your deployment
 
@@ -5377,7 +5387,8 @@ policy: see [Eviction](/redis/#eviction).
 
 ### Installing the demo chart
 
-Each app has a Secret of its own, holding what its `reads` names:
+6.1 shipped no chart. One installed from an earlier copy than 0.7.0 moves its Secret, each app
+having its own now, with what its `reads` names:
 
 ```diff lang="yaml" title="values.yaml"
 -existingSecret: demo-env
@@ -5396,15 +5407,16 @@ that Secret, set `SOCIAL__GITHUB__REDIRECT_URL` in `config`.
 
 ### Draining a queue
 
-7.0 reads nothing 6.x left at the root of the keyspace, so a job left there never runs:
+7.0 reads nothing 6.x left at the root of the keyspace. A 6.x job still waits or runs while
+this prints a key:
 
-```diff lang="bash" frame="terminal"
--redis-cli -u "$NESTRS_REDIS__URL" --scan --pattern 'audio:*'
-+redis-cli -u "$NESTRS_REDIS__URL" --scan --pattern 'nestrs:queue:{audio}:*'
+```bash frame="terminal"
+redis-cli -u "$NESTRS_REDIS__URL" --scan --pattern 'audio:*' | grep -E ':(active|scheduled|inflight:.*)$'
 ```
 
-Keep the 6.x workers running until the first prints nothing, as
-[Upgrading queues from 6.x](/queue/upgrading/) lays out.
+Stop every 6.x producer, then keep the 6.x workers running until it prints nothing, as
+[Upgrading queues from 6.x](/queue/upgrading/) lays out. The other `audio:` keys hold finished
+jobs and stay.
 
 **What to search for:** each `#[queue(name` of your app, in your deployment
 

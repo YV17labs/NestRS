@@ -17,17 +17,18 @@ In each block, `-` is 6.x and `+` is 7.0.
 
 <Steps>
 
-1. **Deploy the 7.0 producers.** What they push waits for the last step, since a 6.x
-   worker never reads the stream.
+1. **Replace every 6.x producer with a 7.0 one.** What it pushes waits for the last step,
+   since a 6.x worker never reads the stream. A binary that also runs the worker keeps one
+   6.x replica out of the load balancer until step 3.
 
-2. **Keep the 6.x workers running** until the queue holds no 6.x key:
+2. **Keep the 6.x workers running** until no 6.x job waits or runs, on the server they use:
 
    ```bash
-   redis-cli -u "$NESTRS_REDIS__URL" --scan --pattern 'audio:*'
+   redis-cli -u "$NESTRS_REDIS__URL" --scan --pattern 'audio:*' | grep -E ':(active|scheduled|inflight:.*)$'
    ```
 
-   It lists `audio:active`, `audio:scheduled` and `audio:inflight:*`. Done, it prints
-   nothing.
+   Done, it prints nothing. The keys it leaves out, `audio:data`, `audio:done` and
+   `audio:dead` among them, hold finished jobs and stay.
 
 3. **Replace them with 7.0 workers.** They read the stream, what step 1 pushed included.
 
@@ -99,11 +100,12 @@ The drain window is the port's, and the lease is Redis's:
 
 ```diff lang="rust" title="apps/worker/src/module.rs"
 -RedisWorkerModule::for_root(RedisWorkerConfig { shutdown_timeout }),
-+QueueModule::for_root(QueueConfig { shutdown_timeout }),
-+RedisQueueModule::for_root(RedisQueueConfig { lease }),
++QueueModule::for_root(QueueConfig { shutdown_timeout, ..Default::default() }),
++RedisQueueModule::for_root(RedisQueueConfig { lease, ..Default::default() }),
 ```
 
-Import either bare unless you pin it.
+Import either bare unless you pin it. The window is 20 seconds by default, down from 30, and a
+running attempt gets it less a Redis budget, 10 seconds by default.
 
 **What to search for:** `RedisWorkerConfig`
 
@@ -169,6 +171,8 @@ What a consumer declares also reads differently: see
 
 - **A 6.x job left at the root never runs.** Start a 6.x worker again until the listing
   above is empty.
+- **A job runs twice.** Delivery is [at least once](/redis-queue/#at-least-once-and-the-fence),
+  a second one coming once a lease lapses: keep each handler idempotent.
 - **A KEDA trigger on the 6.x list reads zero forever**, and holds the deployment at
   `minReplicaCount`. Point it at [the 7.0 stream](/redis-queue/#scaling-on-queue-depth).
 

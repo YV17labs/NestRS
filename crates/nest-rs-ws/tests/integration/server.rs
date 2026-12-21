@@ -8,10 +8,16 @@ use nest_rs_guards::{Denial, Guard, GuardFor, GuardPhase};
 use nest_rs_http::{HttpView, StatusCode};
 use nest_rs_testing::TestApp;
 use nest_rs_testing::ws::{WsApp, WsSocket};
-use nest_rs_ws::{Gateway, WsClient, WsReply, WsServer, WsView, gateway, messages};
+use nest_rs_ws::{ConnId, Gateway, WsClient, WsReply, WsServer, WsView, gateway, messages};
 
 /// The room both gateways' sockets join.
 const STAFF: &str = "staff";
+
+/// The id the members' `keep` handler kept, pushed to once its message is over.
+static KEPT: std::sync::Mutex<Option<ConnId>> = std::sync::Mutex::new(None);
+
+/// A room no handler joins.
+const KEPT_ROOM: &str = "kept";
 
 /// What a socket waits for a frame that must not come.
 const QUIET: Duration = Duration::from_millis(150);
@@ -67,6 +73,12 @@ impl MembersGateway {
         client
             .to(STAFF, "briefing", &"members only")
             .expect("a string serializes")
+    }
+
+    #[subscribe_message("keep")]
+    async fn keep(&self, client: &WsClient<Self>) -> &'static str {
+        *KEPT.lock().expect("no test poisons it") = Some(client.id());
+        "kept"
     }
 }
 
@@ -197,5 +209,83 @@ async fn a_handle_made_outside_a_connection_reaches_no_socket_of_its_gateway() {
 
     member.expect_silence(QUIET).await;
     visitor.expect_silence(QUIET).await;
+    app.shutdown().await.expect("shuts down");
+}
+
+/// What outlives a message is the id its handler kept: its gateway's registry
+/// answers it on the socket it names, and another gateway's does not, though that
+/// one holds a connection numbered the same.
+#[tokio::test]
+async fn an_id_a_handler_kept_answers_at_its_gateways_registry_and_no_other() {
+    let app = served().await;
+    let (mut member, mut visitor) = present(&app).await;
+    let mut other_member = app
+        .socket("/members")
+        .header("x-member", "1")
+        .connect()
+        .await;
+
+    member.send("keep", serde_json::Value::Null).await;
+    assert_eq!(member.next_envelope().await["data"], "kept");
+    let kept = KEPT
+        .lock()
+        .expect("no test poisons it")
+        .expect("the handler kept its id");
+    assert_eq!(
+        kept.number(),
+        0,
+        "the lobby's one connection is numbered 0 too"
+    );
+
+    let members = app
+        .container()
+        .get::<WsServer<MembersGateway>>()
+        .expect("the members' gateway has a registry of its own");
+    let lobby = app
+        .container()
+        .get::<WsServer<LobbyGateway>>()
+        .expect("the lobby's gateway has a registry of its own");
+
+    assert!(
+        !lobby
+            .emit(kept, "direct", &"x")
+            .expect("a string serializes"),
+        "another gateway's registry did not issue the id"
+    );
+    lobby.join(kept, KEPT_ROOM);
+    assert_eq!(
+        lobby
+            .emit_to(KEPT_ROOM, "roomed", &"x")
+            .expect("a string serializes"),
+        0,
+        "joining by an id it did not issue puts no socket in its room"
+    );
+
+    assert!(
+        members
+            .emit(kept, "direct", &"x")
+            .expect("a string serializes")
+    );
+    assert_eq!(member.next_envelope().await["event"], "direct");
+    members.join(kept, KEPT_ROOM);
+    assert_eq!(
+        members
+            .emit_to(KEPT_ROOM, "roomed", &"x")
+            .expect("a string serializes"),
+        1
+    );
+    assert_eq!(member.next_envelope().await["event"], "roomed");
+    members.leave(kept, KEPT_ROOM);
+    assert_eq!(
+        members
+            .emit_to(KEPT_ROOM, "roomed", &"x")
+            .expect("a string serializes"),
+        0
+    );
+
+    tokio::join!(
+        visitor.expect_silence(QUIET),
+        other_member.expect_silence(QUIET)
+    );
     app.shutdown().await.expect("shuts down");
 }

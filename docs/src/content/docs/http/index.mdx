@@ -1047,7 +1047,7 @@ address; elsewhere `version` is a compile error naming that edge's own answer:
 | Edge | `version = "…"` |
 |---|---|
 | `#[controller]` | three strategies, several versions, per route |
-| [WebSocket](/websockets/) `#[gateway]` | the socket URL, `/v1/ws` |
+| [WebSocket](/ws/#versioning-a-gateway) `#[gateway]` | the socket URL, `/v1/ws` |
 | [GraphQL](/graphql/) `#[resolver]` | refused: one schema evolves its fields |
 | [MCP](/mcp/) `#[mcp]` | refused: write the path, `#[mcp(path = "/mcp/v1")]` |
 | [Queue](/queue/) `#[processor]` | refused: a queue is addressed by its name |
@@ -1458,8 +1458,8 @@ the shutdown window`.
 The default equals the window, so a request admitted before a stop is answered
 inside it, and the framework's own waits under a request stop at 18 seconds. A
 WebSocket message and an MCP operation take their own
-([WebSocket](/websockets/socket-lifecycle/#what-bounds-a-socket),
-[MCP](/mcp/configuration/#the-operation-timeout)).
+([WebSocket](/ws/#the-sockets-bounds),
+[MCP](/mcp/#the-operation-timeout)).
 
 ### Capping connections
 
@@ -1792,7 +1792,7 @@ pins: its bare `HttpModule` reads the same variables, and the app runs one serve
   and a `boundary` missing, repeated or outside RFC 2046's 1 to 70 characters `400`,
   saying which and never the value.
 - **Server-sent events are one-way and HTTP only.** Two-way traffic is a
-  [WebSocket](/websockets/).
+  [WebSocket](/ws/).
 - **A head the server cannot read carries no default header.** hyper answers a
   malformed head's `400` and a `431` before any request exists.
 - **Compression and integrity checks do not mix.** A weak tag never matches

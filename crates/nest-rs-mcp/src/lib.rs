@@ -58,8 +58,8 @@
 //!   `nest_rs_database::UnitOfWork`, row-filtered by the caller's ability where
 //!   its posture names what it reads, and reading nothing a grant guards where
 //!   it names nothing; a hand-written `ServerHandler`, which writes no posture,
-//!   reads under a principal's ability, each wire row it answers judged where it
-//!   is built.
+//!   reads under a principal's ability, a visitor's reading nothing, each wire
+//!   row it answers judged where it is built.
 //!
 //! Notifications and `subscriptions/listen` run no unit of work, documented
 //! on [`PropagatingHandler`].

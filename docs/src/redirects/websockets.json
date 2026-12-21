@@ -1,0 +1,11 @@
+{
+  "/websockets/": "/ws/",
+  "/websockets/guards/": "/ws/",
+  "/websockets/messages/": "/ws/",
+  "/websockets/namespaces/": "/ws/",
+  "/websockets/posture/": "/ws/",
+  "/websockets/replies/": "/ws/",
+  "/websockets/rooms/": "/ws/",
+  "/websockets/server-push/": "/ws/",
+  "/websockets/socket-lifecycle/": "/ws/"
+}

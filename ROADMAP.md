@@ -148,7 +148,7 @@ Its docs hold 67 pages in eleven categories. These map to what NestRS already sh
 | Redis | `nest-rs-redis`: Valkey standalone, Sentinel and Cluster, each over TLS |
 | Queues | `nest-rs-queue`, at least once, with the transactional outbox |
 | Task scheduling, events | `nest-rs-schedule`, `nest-rs-events` |
-| WebSockets, broadcasting | `nest-rs-ws`: gateways, rooms and a push across instances; event streams over SSE |
+| WebSockets, broadcasting | `nest-rs-ws`: gateways, rooms and a push to the sockets of the process holding them; event streams over SSE |
 | File storage | `nest-rs-storage` on `s3://` and `memory:///`; item 3 adds `file://` |
 | HTTP client | the app's own `reqwest` with `ReqwestMiddleware` and `ResilienceMiddleware` |
 | Rate limiting | `nest-rs-throttler`, with its Valkey binding |

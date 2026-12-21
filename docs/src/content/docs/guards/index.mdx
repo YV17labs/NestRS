@@ -338,9 +338,9 @@ setting](/graphql/#opening-the-playground-and-introspection) is what closes
 `__schema` and `__type`.
 
 Your code that has no guard stage of its own runs none either: a gateway's
-[`#[on_connect]` and `#[on_disconnect]` hooks](/websockets/messages/#interceptors-filters-and-pipes),
+[`#[on_connect]` and `#[on_disconnect]` hooks](/ws/#running-code-at-connect-and-disconnect),
 and whatever an MCP host [writing rmcp's handler by
-hand](/mcp/resources-and-prompts/#what-stays-hand-written) serves, its tools
+hand](/mcp/#writing-the-handler-by-hand) serves, its tools
 included.
 
 At what an edge answers itself and at that code alike, only the guards the
@@ -621,7 +621,7 @@ A job, a tick and a listener call have no caller, so no guard runs there: guard
 where the work is produced. The guards that build the caller's ability at the
 `/graphql` and `/mcp` requests are declared by a module
 ([endpoint guards](/authz/#authorizing-the-other-edges)), and a gateway
-binds them on its struct ([WebSocket guards](/websockets/guards/)).
+binds them on its struct ([Guarding the upgrade](/ws/#guarding-the-upgrade)).
 
 ### Declaring the edges a guard checks
 
@@ -797,7 +797,7 @@ the fields of its `mounted` line, with the `reason` of `with_reason` and, as
   [the static files](/static-files/#limits),
   [the OpenAPI document and UI](/openapi/#configuration), a
   [self-mount declared `Posture::Public`](/extending/transport/#serving-http-from-a-package),
-  [a public `/mcp`](/mcp/#the-smallest-possible-tool), nor
+  [a public `/mcp`](/mcp/#opening-an-endpoint-on-purpose), nor
   [the router's own](/fundamentals/request-lifecycle/#what-each-edge-runs) `404`
   and `405`.
 - **The boot reads the phase a guard declares, never what it checks.** A route
@@ -808,7 +808,7 @@ the fields of its `mounted` line, with the `reason` of `with_reason` and, as
 | What you wrote | What refuses it |
 |---|---|
 | A route or a gateway message with neither a guard identifying or authorizing a caller nor `#[public]` ([binding](#declaring-on-the-provider)) | the boot, naming every such site in one error with each remedy |
-| An MCP operation with neither, behind request guards identifying no one | the boot; with no guard at all and no `#[public]`, `/mcp` boots and [denies every call](/mcp/#the-smallest-possible-tool) |
+| An MCP operation with neither, behind request guards identifying no one | the boot; with no guard at all and no `#[public]`, `/mcp` boots and [denies every call](/mcp/#guarding-the-endpoint) |
 | A guard bound on an edge it does not declare ([the edges](#declaring-the-edges-a-guard-checks)) | the compiler, naming the view and the line to write |
 | `impl Guard` with no `check`, or with `check_http` alone | the compiler: no guard admits by default |
 | `GlobalGuards` in a module the app imports, or declared twice | the boot |

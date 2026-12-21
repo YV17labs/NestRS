@@ -332,7 +332,7 @@ export default defineConfig({
           ],
         },
         { label: 'GraphQL', items: [{ autogenerate: { directory: 'graphql' } }] },
-        { label: 'WebSockets', items: [{ autogenerate: { directory: 'websockets' } }] },
+        { label: 'WebSockets', items: [{ autogenerate: { directory: 'ws' } }] },
         { label: 'MCP', items: [{ autogenerate: { directory: 'mcp' } }] },
         {
           label: 'Data',

@@ -797,7 +797,41 @@ mod tests {
         assert!(!client.emit("hello", &sent).expect("serializes"));
         assert_eq!(client.to("lobby", "hello", &sent).expect("serializes"), 0);
         assert_eq!(client.broadcast("hello", &sent).expect("serializes"), 0);
+        client.leave("lobby");
         assert!(logs.events().is_empty(), "{:#?}", logs.events());
+    }
+
+    #[test]
+    fn a_tests_client_is_the_first_of_a_registry_of_its_own() {
+        let client = WsClient::<Detached>::for_test();
+
+        assert_eq!(client.id().number(), 0);
+        assert_ne!(client.id(), WsClient::<Detached>::for_test().id());
+    }
+
+    #[test]
+    fn a_tests_client_still_refuses_what_does_not_serialize() {
+        let logs = nest_rs_testing::LogCapture::install();
+        let client = WsClient::<Detached>::for_test();
+        let unwritable = HashMap::from([((1, 2), "a JSON key is a string")]);
+
+        assert!(client.emit("tick", &unwritable).is_err());
+        assert!(client.to("lobby", "tick", &unwritable).is_err());
+        assert!(client.broadcast("tick", &unwritable).is_err());
+        assert!(logs.events().is_empty(), "{:#?}", logs.events());
+    }
+
+    #[test]
+    fn a_tests_client_files_the_line_of_a_row_that_refuses_naming_the_event() {
+        let client = WsClient::<Detached>::for_test();
+
+        assert!(client.emit("direct", &Refusing).is_err());
+        assert!(client.to("lobby", "room", &Refusing).is_err());
+        assert!(client.broadcast("broadcast", &Refusing).is_err());
+        assert_eq!(
+            *RECORDED.lock(),
+            ["direct", "room", "broadcast"].map(|event| Some(event.to_owned())),
+        );
     }
 
     #[test]

@@ -1,12 +1,18 @@
 //! Whose sockets one registry holds: gateways of one posture, never one open to
-//! visitors beside one whose upgrade identifies a caller.
+//! visitors beside one whose upgrade identifies a caller; and what a number or a
+//! handle kept from one connection reaches on another.
 
-use nest_rs_core::{Layer, Module, UnitContext, async_trait, injectable, module};
+use std::sync::Arc;
+
+use nest_rs_core::__private::{Audience, audience};
+use nest_rs_core::{Layer, Module, TaskContext, UnitContext, async_trait, injectable, module};
 use nest_rs_guards::{Denial, Guard, GuardFor, GuardPhase};
 use nest_rs_http::{HttpView, StatusCode};
 use nest_rs_testing::TestApp;
 use nest_rs_testing::ws::{WsApp, WsSocket};
 use nest_rs_ws::{Registry as _, WsClient, WsModule, WsServer, gateway, messages};
+use parking_lot::Mutex;
+use serde::{Serialize, Serializer};
 use serde_json::Value;
 
 /// The room every socket joins, whatever gateway it sits on.
@@ -184,6 +190,61 @@ struct MixedMarkerModule;
 
 #[module(imports = [WsModule], providers = [WsServer<FeedNs>, NamespacedFeedGateway])]
 struct HandProvidedModule;
+
+/// Says whom it was written for.
+struct WrittenFor;
+
+impl Serialize for WrittenFor {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.serialize_str(match audience() {
+            Audience::Caller => "the caller",
+            _ => "others",
+        })
+    }
+}
+
+/// Every handle the peers' connections were given, in the order they connected.
+#[injectable]
+#[derive(Default)]
+struct Kept {
+    clients: Mutex<Vec<WsClient>>,
+}
+
+#[gateway(path = "/peers")]
+struct PeersGateway {
+    #[inject]
+    kept: Arc<Kept>,
+}
+
+#[messages]
+impl PeersGateway {
+    #[on_connect]
+    async fn joined(&self, client: &WsClient) {
+        self.kept.clients.lock().push(client.clone());
+        client.emit("joined", &WrittenFor).expect("serializes");
+    }
+
+    #[subscribe_message("tell")]
+    #[public]
+    async fn tell(&self) {
+        for client in &*self.kept.clients.lock() {
+            client.emit("told", &WrittenFor).expect("serializes");
+        }
+    }
+
+    #[subscribe_message("tell_later")]
+    #[public]
+    async fn tell_later(&self, client: &WsClient) {
+        let client = client.clone();
+        let later = async move { client.emit("later", &WrittenFor).expect("serializes") };
+        tokio::spawn(TaskContext::current().carry(later))
+            .await
+            .expect("the task ends");
+    }
+}
+
+#[module(imports = [WsModule], providers = [Kept, PeersGateway])]
+struct PeersModule;
 
 async fn served<M: Module + 'static>() -> WsApp {
     TestApp::builder()
@@ -389,5 +450,38 @@ async fn a_number_one_registry_gave_names_no_connection_of_another() {
     members.leave(visitors_number, STAFF);
     member.send("brief", Value::Null).await;
     assert_eq!(pushed(&mut member, "briefing").await, 1);
+    app.shutdown().await.expect("shuts down");
+}
+
+/// Whom the push of `event` this socket reads next was written for.
+async fn written_for(socket: &mut WsSocket, event: &str) -> Value {
+    let mut frame = socket.next_envelope().await;
+    assert_eq!(frame["event"], event, "{frame}");
+    frame["data"].take()
+}
+
+#[tokio::test]
+async fn a_push_is_written_for_the_caller_in_its_own_connections_units_alone() {
+    let app = served::<PeersModule>().await;
+    let mut first = app.socket("/peers").connect().await;
+    assert_eq!(written_for(&mut first, "joined").await, "the caller");
+    let mut second = app.socket("/peers").connect().await;
+    assert_eq!(written_for(&mut second, "joined").await, "the caller");
+
+    first.send("tell", Value::Null).await;
+    assert_eq!(written_for(&mut first, "told").await, "the caller");
+    assert_eq!(written_for(&mut second, "told").await, "others");
+
+    second.send("tell_later", Value::Null).await;
+    assert_eq!(written_for(&mut second, "later").await, "the caller");
+
+    let kept = app.container().get::<Kept>().expect("the module's own");
+    let of_the_first = kept.clients.lock()[0].clone();
+    assert!(
+        of_the_first
+            .emit("outside", &WrittenFor)
+            .expect("serializes")
+    );
+    assert_eq!(written_for(&mut first, "outside").await, "others");
     app.shutdown().await.expect("shuts down");
 }

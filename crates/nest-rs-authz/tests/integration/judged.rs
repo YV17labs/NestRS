@@ -15,7 +15,7 @@ use nest_rs_guards::{Denial, GlobalGuards, Guard, GuardFor};
 use nest_rs_http::{EndpointGuards, HttpView, Json, StatusCode, controller, routes};
 use nest_rs_mcp::{McpError, mcp, tools};
 use nest_rs_testing::TestApp;
-use nest_rs_ws::{gateway, messages};
+use nest_rs_ws::{WsClient, WsModule, WsServer, gateway, messages};
 
 /// A member of an org: its name every reply reads, its email and nickname a grant
 /// may withhold, its password hash no reply ever holds.
@@ -443,10 +443,53 @@ impl MembersGateway {
 }
 
 #[module(
-    imports = [nest_rs_ws::WsModule],
+    imports = [WsModule],
     providers = [RoleGuard, GlobalGuards<(RoleGuard,)>, MembersGateway],
 )]
 struct MembersWsModule;
+
+/// Every handle its gateway's connections were given, in the order they connected.
+#[injectable]
+#[derive(Default)]
+struct Handles {
+    kept: Mutex<Vec<WsClient>>,
+}
+
+#[gateway(path = "/ws/handles")]
+struct HandlesGateway {
+    #[inject]
+    handles: Arc<Handles>,
+}
+
+#[messages]
+impl HandlesGateway {
+    #[on_connect]
+    async fn joined(&self, client: &WsClient) {
+        self.handles
+            .kept
+            .lock()
+            .expect("no test panics holding it")
+            .push(client.clone());
+        client.emit("joined", &"here").expect("a string serializes");
+    }
+
+    /// The member's row, judged for the caller telling it, through every handle.
+    #[subscribe_message("tell")]
+    #[authorize(Read, member::Entity)]
+    async fn tell(&self) -> Vec<bool> {
+        let told = Member::from(&member::row(1, 1));
+        let kept = self.handles.kept.lock().expect("no test panics holding it");
+        kept.iter()
+            .map(|client| client.emit("told", &told).is_ok())
+            .collect()
+    }
+}
+
+#[module(
+    imports = [WsModule],
+    providers = [RoleGuard, GlobalGuards<(RoleGuard,)>, Handles, HandlesGateway],
+)]
+struct HandlesWsModule;
 
 #[mcp(path = "/mcp/members")]
 #[derive(Clone, Default)]
@@ -492,6 +535,61 @@ async fn a_message_reply_the_caller_may_not_read_is_refused_naming_its_message()
         ("method", "written"),
         ("path", "/ws/members"),
         ("event", "written"),
+    ] {
+        assert_eq!(filed[0].field(field).as_deref(), Some(named), "{field}");
+    }
+}
+
+/// A caller's row pushed through the handle another connection's hook kept is written
+/// for that connection's caller, whom nothing judged it for, so it refuses.
+#[tokio::test]
+async fn a_row_pushed_through_another_connections_handle_never_reaches_it() {
+    let ws = TestApp::builder()
+        .module::<HandlesWsModule>()
+        .build_ws()
+        .await
+        .expect("the gateway boots");
+    let logs = nest_rs_testing::LogCapture::install();
+    let connect = async |role: &str| {
+        let mut socket = ws
+            .socket("/ws/handles")
+            .header("x-role", role)
+            .connect()
+            .await;
+        assert_eq!(socket.next_envelope().await["event"], "joined");
+        socket
+    };
+    let mut peer = connect("peer").await;
+    let mut admin = connect("admin").await;
+
+    admin.send("tell", serde_json::Value::Null).await;
+    let told = admin.next_envelope().await;
+    assert_eq!(told["event"], "told");
+    assert_eq!(told["data"]["email"], "member1@example.test");
+    let reply = admin.next_envelope().await;
+    assert_eq!(reply["data"], serde_json::json!([false, true]), "{reply}");
+
+    let server = ws
+        .container()
+        .get::<WsServer>()
+        .expect("`WsModule` provides the default registry");
+    let reached = server
+        .broadcast("notice", &"for everyone")
+        .expect("a string serializes");
+    assert_eq!(reached, 2);
+    let read = peer.next_envelope().await;
+    assert_eq!(read["event"], "notice", "{read}");
+    ws.shutdown().await.expect("the transport stops cleanly");
+
+    let filed = logs.find(
+        nest_rs_authz::TARGET,
+        "a wire row answered a caller it was not judged for",
+    );
+    assert_eq!(filed.len(), 1, "{filed:#?}");
+    for (field, named) in [
+        ("entity", "members"),
+        ("reason", "pushed_to_others"),
+        ("event", "told"),
     ] {
         assert_eq!(filed[0].field(field).as_deref(), Some(named), "{field}");
     }

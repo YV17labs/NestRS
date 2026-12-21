@@ -181,7 +181,9 @@ impl<N: 'static> WsServer<N> {
 
 /// Object-safe face of a [`WsServer`] — the push/room surface a [`WsClient`]
 /// needs without naming the namespace. Payloads cross it pre-encoded as
-/// [`serde_json::Value`] so the trait stays object-safe.
+/// [`serde_json::Value`] so the trait stays object-safe. A value crosses it as
+/// built: a wire row encoded by hand was judged for whoever encoded it, and is
+/// checked for no recipient.
 pub trait Registry: Send + Sync + 'static {
     /// Add a connection to a room (idempotent; no-op if the id is gone or
     /// another registry's).
@@ -278,7 +280,8 @@ fn warn_if_shed(event: &str, kind: &'static str, sent: usize, shed: usize) {
 
 /// Per-connection handle a `#[subscribe_message]` handler receives by
 /// declaring a `&WsClient` parameter. Holds its gateway's registry as a
-/// type-erased [`Registry`], free of the namespace parameter.
+/// type-erased [`Registry`], free of the namespace parameter. A clone kept past
+/// its unit still reaches its connection, written for others ([`emit`](Self::emit)).
 #[derive(Clone)]
 pub struct WsClient {
     id: ConnId,
@@ -299,6 +302,11 @@ impl WsClient {
         let id = server.connect(tx);
         let registry: Arc<dyn Registry> = server;
         Self { id, registry }
+    }
+
+    /// Whether `other` reaches the connection this handle does.
+    pub(crate) fn same_connection(&self, other: &Self) -> bool {
+        self.id == other.id && Arc::ptr_eq(&self.registry, &other.registry)
     }
 
     /// This connection's stable id, for addressing it later via the registry.
@@ -322,15 +330,20 @@ impl WsClient {
         self.registry.leave(self.id, room);
     }
 
-    /// Send `data` under `event` to this connection only, written for the
-    /// caller: a wire row judged for the caller passes, and one that refuses is
-    /// an `Err` whose line names the event.
+    /// Send `data` under `event` to this connection only.
+    ///
+    /// Written for the caller in this connection's own units: a message, a hook,
+    /// what either carried on. Anywhere else, another connection's unit included,
+    /// it is written as [`WsServer::emit`] writes, so a row judged for a caller
+    /// refuses. A row that refuses is an `Err`, sends no frame and files one line
+    /// naming the event.
     pub fn emit<T: Serialize>(&self, event: &str, data: &T) -> Result<bool, serde_json::Error> {
-        Ok(self.registry.emit_value(
-            self.id,
-            event,
-            written_for(event, || serde_json::to_value(data))?,
-        ))
+        let written = if crate::gateway::runs_on(self) {
+            written_for(event, || serde_json::to_value(data))?
+        } else {
+            for_others(event, data)?
+        };
+        Ok(self.registry.emit_value(self.id, event, written))
     }
 
     /// Send `data` under `event` to a room.
@@ -611,16 +624,24 @@ mod tests {
         }
     }
 
-    #[test]
-    fn an_emit_whose_row_refuses_files_its_line_naming_the_event() {
+    #[tokio::test]
+    async fn an_emit_whose_row_refuses_files_its_line_naming_the_event() {
         let server = Arc::new(WsServer::<Global>::default());
         let (tx, mut rx) = unbounded_channel();
         let id = server.connect(tx);
         let client = WsClient::new(id, server);
 
         assert!(client.emit("tick", &Refusing).is_err());
+        let in_its_own_unit = async { client.emit("tick", &Refusing) };
+        let socket = crate::gateway::ServedSocket::alone(&client);
+        assert!(
+            nest_rs_core::with_ambient(socket, in_its_own_unit)
+                .await
+                .is_err()
+        );
         assert!(recv_all(&mut rx).is_empty(), "a refused row sends no frame");
-        assert_eq!(*RECORDED.lock(), [Some("tick".to_owned())]);
+        let tick = Some("tick".to_owned());
+        assert_eq!(*RECORDED.lock(), [tick.clone(), tick]);
     }
 
     #[test]

@@ -38,8 +38,10 @@ impl ChatGateway {
         &self,
         caller: Ambient<Claims>,
         message: SendMessageDto,
+        client: &WsClient,
     ) -> Result<(), WsError> {
-        self.svc.record(caller.into_inner().sub, message).opaque()?;
+        let stored = self.svc.record(caller.into_inner().sub, message);
+        client.broadcast("message", &stored).opaque()?;
         Ok(())
     }
 

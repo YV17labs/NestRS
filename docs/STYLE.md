@@ -279,11 +279,11 @@ wrong, each filed by a reader following a page verbatim — check them on sight:
   variables overlay, never a `.env` file's: a page says so in those words and links
   `/configuration/#the-dual-path-rule`, and a pin naming part of a config says where every other
   row of its table comes from, never some of them. A table's cell says it as prose does, whatever
-  verb it used (`reads its own variables over its own base`). Where that table holds a row with
-  no default, the paragraph at the snippet says it, whatever the page says elsewhere: the boot
-  fails on a row a `.env` file alone names. A row has no default when a composition the page shows
-  fails the boot without it, whatever its `Default` cell reads: one required only beside another
-  import (`required beside one`), or for want of another source, counts.
+  verb it used (`reads its own variables over its own base`). Where that table holds a row the boot
+  refuses unset, `required` or `required beside one` (a row another import requires), the paragraph
+  at the snippet says it, whatever the page says elsewhere: the boot fails on such a row a `.env`
+  file alone names. A row is refused unset when a composition the page shows fails the boot without
+  it, whatever its `Default` cell reads; an optional row with no default is not.
 - **A `.env` fence under the page's own pin.** What a reader wires is the page's opener and its
   `## Wire it in`. Where the first fence there setting a module's config is a `for_root` pinning
   it, the page is read under that pin, and no fence titled for a `.env` file sets a variable of

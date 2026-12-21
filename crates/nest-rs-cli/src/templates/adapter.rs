@@ -1,8 +1,11 @@
 //! **Adapter** skeletons — one transport bolted onto an existing port
 //! (`g http|graphql|ws|queue|schedule|mcp|events <feature>`).
 //!
-//! Each skeleton delegates to the port service's `count()` (the method
-//! `g feature` emits). A `g resource` port's `CrudService` has none, so each
+//! Over a `g feature` port, the HTTP, GraphQL, WebSocket and MCP skeletons
+//! call the port service's `count()` (the method `g feature` emits), the
+//! schedule tick injects the service without calling it, and the queue
+//! processor and the events listener inject none. A `g resource` port's
+//! `CrudService` has no `count()`, so each
 //! transport takes the differing handler as `{{op}}` / `{{op_body}}` /
 //! `{{op_value}}` ([`crud_vars`](super::crud::crud_vars)); GraphQL gets a
 //! second template here ([`GRAPHQL_RESOLVER_CRUD`]) and HTTP takes

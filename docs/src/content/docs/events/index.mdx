@@ -1,49 +1,20 @@
 ---
 title: Events
-description: A typed in-process event bus — emit any Clone event, listeners declared as methods on any provider, activated by importing one module.
+description: "A typed in-process event bus: any Clone event, listeners declared as methods on any provider, dispatch after commit, streams and tests."
 sidebar:
   order: 1
 ---
 
 import { Aside } from '@astrojs/starlight/components';
 
-An event listener is **a method** on any `#[injectable]` provider, tagged
-with `#[on_event]` inside a `#[listeners]` impl block. `EventsModule`, which
-the port emitting the event imports to inject the bus, subscribes every
-discovered listener
-from the fully-assembled container as the boot ends, before the first
-lifecycle hook — so an event an `#[on_module_init]` hook emits reaches its
-listeners.
-
-An event is any `Clone + Send + 'static` type. Dispatch is in-process and
-awaited: `bus.emit(event)` clones the event for each listener registered
-on that type and runs them in registration order — **once the emitter's
-transaction has committed** when it emits inside one, and never for a write
-that rolled back. What stays open, a GraphQL subscription among them, reads
-the same events at the same commit through
-[`bus.stream()`](/events/streams/). There is no broker, no retries — for
-cross-process or durable work, push a job on the [Queue](/queue/) instead.
-
-## Install
-
-```bash
-cargo add nest-rs --features events
-```
-
-## A first listener
-
-A regular `#[injectable]` provider with one decorated method. The
-`#[listeners]` attribute marks the impl block; `#[on_event]` marks the
-method as a listener for the event type read from its parameter. Here the
-`posts` slice indexes a post it published for search:
+An event listener is a method on any `#[injectable]` provider, tagged
+`#[on_event]` inside a `#[listeners]` block. Its parameter names the event it
+reads; here `posts` indexes a post it published:
 
 ```rust title="crates/features/src/posts/events/listener.rs"
-use std::sync::Arc;
-
 use nest_rs::core::injectable;
 use nest_rs::events::listeners;
-
-use crate::posts::{PostPublishedEvent, SearchIndex};
+// …
 
 #[injectable]
 pub struct PostsListener {
@@ -56,78 +27,81 @@ impl PostsListener {
     #[on_event]
     async fn on_post_published(&self, event: PostPublishedEvent) -> anyhow::Result<()> {
         self.search.index(&event.post).await?;
-        tracing::debug!(
-            target: crate::posts::TARGET,
-            post_id = %event.post.id,
-            "indexed a published post",
-        );
         Ok(())
     }
 }
 ```
 
-- **`#[injectable]`** makes `PostsListener` a regular DI provider.
-  It is a plain provider, not a service: it reacts to a fact, it is not an
-  entity's DB gateway.
-- **`#[listeners]`** on the impl block orchestrates the per-method
-  `#[on_event]` attributes and submits one listener per decorated method.
-- **`#[on_event]`** reads the event type from the method's first parameter
-  after `&self`. The bus enforces `Clone + Send + 'static` on it through the
-  call site. The method returns `()` or, as here, a `Result<(), E>` whose
-  error converts into `Box<dyn Error + Send + Sync>` — `anyhow::Result<()>` or
-  a crate's own error type. Its two keys, `timeout` and `transactional`, shape
-  the call's unit of work: [Event dispatch](/events/dispatch/).
+The bus runs it once the emitter's transaction has committed, never for a write
+that rolled back, in a unit of work of its own under the emitter's trace. A
+failure is logged and the next listener runs: there is no broker and no retry.
 
-A listener reacts in process, and a reaction lost to a crash is lost. Work
-that must survive one — the org's notification of the same publish — is a
-[queue](/queue/) job, and the service pushes it inside its own transaction
-rather than from a listener: the job is
-[written into that transaction](/queue/#pushing-inside-a-transaction)
-and filed once it commits, so a crash after the commit loses nothing and a
-refused push fails the request that made it.
+## Install
 
-## Several listeners on the same provider
-
-The pattern the framework is built for: one `#[injectable]` declares the
-deps once, multiple decorated methods share them. Two methods can even
-listen to the *same* event; both run, in registration order:
-
-```rust title="crates/features/src/posts/events/listener.rs"
-#[injectable]
-pub struct PostsListener {
-    #[inject]
-    search: Arc<SearchIndex>,
-}
-
-#[listeners]
-impl PostsListener {
-    #[on_event]
-    async fn on_post_published(&self, event: PostPublishedEvent) -> anyhow::Result<()> {
-        self.search.index(&event.post).await
-    }
-
-    #[on_event]
-    async fn refresh_suggestions(&self, event: PostPublishedEvent) {
-        // refresh what search suggests for `event.post.title`
-    }
-}
+```bash
+cargo add nest-rs --features events
 ```
 
-Two inventory entries — `PostsListener::on_post_published` and
-`PostsListener::refresh_suggestions` — both pointing at the same instance. Same
-`Arc<SearchIndex>`, two subscriptions to `PostPublishedEvent`; both run, in
-registration order.
+## Wire it in
 
-<Aside type="caution">
-A single `#[listeners]` impl block per struct. Put every listener of a
-provider in the same block — same convention as `#[routes]`,
-`#[scheduled]`, and `#[processor]`.
-</Aside>
+### The events adapter
 
-## Define an event
+The producer's `PostsModule` imports `EventsModule` to inject `Arc<EventBus>`,
+and the listener's `events/` adapter imports that port, so the bus arrives with
+it:
 
-The payload is a plain `Clone` struct at the producer's port
-(`event.rs`) — the same feature that emits it owns its definition:
+```rust title="crates/features/src/posts/events/module.rs"
+use nest_rs::core::module;
+
+use super::listener::PostsListener;
+use crate::posts::PostsModule;
+
+#[module(
+    imports = [PostsModule],
+    providers = [PostsListener],
+)]
+pub struct PostsEventsModule;
+```
+
+[`EventsModule`](https://docs.rs/nest-rs-events/latest/nest_rs_events/struct.EventsModule.html)
+is a shared singleton, built once however many modules import it. It subscribes
+every reachable listener as the boot ends, before the first lifecycle hook, so
+an event an `#[on_module_init]` hook emits reaches its listeners.
+
+### The app
+
+The app lists the adapter beside the edges it serves, so its imports say which
+reactions the binary runs:
+
+```rust title="apps/api/src/module.rs"
+#[module(imports = [PostsHttpModule, PostsEventsModule])]
+pub struct ApiModule;
+```
+
+A worker linking `features` that imports `PostsModule` alone keeps
+`PostsListener` inert, and the boot says so once on `nest_rs::events`: at
+`debug` for a shared crate's listener, at `warn` with a `hint` for the app's
+own.
+
+## Run it
+
+As the boot ends, each wired listener files one `mounted` line:
+
+```text frame="terminal"
+INFO nest_rs::events: mounted host="PostsListener" method="on_post_published" event="PostPublishedEvent"
+```
+
+Each call then runs as the unit of work `events.dispatch`, a child of what
+emitted the event: its lines carry that request's `trace_id` and `actor_id`
+under a `span_id` of their own, and it files one
+[operation line](/logging/#the-operation-line) naming the listener and the event.
+
+## Defining and emitting events
+
+### Defining an event
+
+An event is any `Clone + Send + 'static` type, at the port of the feature that
+emits it:
 
 ```rust title="crates/features/src/posts/event.rs (from the demo)"
 use super::entities::post::Model;
@@ -138,14 +112,12 @@ pub struct PostPublishedEvent {
 }
 ```
 
-That is the whole event surface — any plain `Clone + Send + 'static`
-type. No trait, no derive macro beyond `Clone`. Any listener method whose
-parameter is `PostPublishedEvent` subscribes to it.
+No trait and no derive beyond `Clone`: every listener whose parameter is
+`PostPublishedEvent` subscribes to it.
 
-## Emit an event
+### Emitting from a service
 
-The emitter injects `Arc<EventBus>` like any other dep and calls `emit`
-once the work is done:
+The emitter injects `Arc<EventBus>` and calls `emit` once the work is done:
 
 ```rust title="crates/features/src/posts/service.rs (from the demo, abridged)"
 #[injectable]
@@ -169,100 +141,270 @@ impl PostsService {
 }
 ```
 
-`publish` writes the post, its notification job and its publication row
-inside the request's transaction, so the listeners wait for it: `emit` hands
-the dispatch to the unit of work, which runs it once the transaction has
-committed and drops it if the transaction rolls back. Subscribers hear of a
-post that is published, never of one a failed request un-published — and the
-service did not have to say so. The job takes the same road through the
-outbox: filed after the commit, never after a rollback. Where nothing is
-waiting to commit — a safe request, a job running on the pool, an app with
-no database — `emit` returns once every listener has run. Emitting an event
-with no subscriber is a no-op (not an error), so adding a listener later does
-not require touching the emitter.
+`publish` writes inside the request's transaction, so `emit` hands the dispatch
+to the unit of work, which runs it after the commit and drops it on a rollback.
+Where nothing waits to commit (a safe request, a job on the pool, an app with no
+database), `emit` returns once every listener ran, and one with no listener is
+no error. Work that must survive a crash is the [queue](/queue/) job pushed
+[inside the transaction](/queue/#pushing-inside-a-transaction), never a
+listener's.
 
-A GraphQL subscription or a server-sent stream reads the same events as a
-stream: [Event streams](/events/streams/).
+### Emitting after a transaction of your own
 
-## Wire it in
+A transaction you open yourself commits out of the framework's sight, so nothing
+waits for it: emit after your own `commit`:
 
-The producer's `PostsModule` lists `imports = [EventsModule]` to inject
-`Arc<EventBus>`, and the listener's `events/` adapter imports its port, so the
-bus arrives with it — a shared singleton, built once however many modules
-import it:
-
-```rust title="crates/features/src/posts/events/module.rs"
-use nest_rs::core::module;
-
-use super::listener::PostsListener;
-use crate::posts::PostsModule;
-
-#[module(
-    imports = [PostsModule],
-    providers = [PostsListener],
-)]
-pub struct PostsEventsModule;
+```rust title="crates/features/src/posts/service.rs"
+pub async fn publish(&self, id: Uuid) -> Result<post::Model, ServiceError> {
+    let db = self.db.clone();
+    let published = retry_on_conflict(DEFAULT_RETRY_ATTEMPTS, DEFAULT_INITIAL_BACKOFF, || {
+        let db = db.clone();
+        async move {
+            let txn = db.begin().await?;
+            let published = read_update_insert(&txn, id).await?;
+            txn.commit().await?;
+            Ok::<_, sea_orm::DbErr>(published)
+        }
+    })
+    .await
+    .map_err(ServiceError::from)?;
+    self.bus.emit(PostPublishedEvent { post: published.clone() }).await;
+    Ok(published)
+}
 ```
 
-The app lists the adapter beside the edges it serves, so its imports say which
-reactions the binary runs:
+An emit before the commit follows the unit around you, never your transaction.
+On the pool, the listener runs at once on another connection: it sees none of
+your uncommitted rows, waits on a row you locked until its budget cuts it, and
+its commit stands if you roll back ([retrying a conflict](/seaorm/#retrying-a-serialization-conflict)).
 
-```rust title="apps/api/src/module.rs"
-#[module(imports = [PostsHttpModule, PostsEventsModule])]
-pub struct ApiModule;
+## Listening
+
+`#[on_event]` reads the event type from the method's first parameter after
+`&self`. The method returns `()` or a `Result<(), E>` whose error converts into
+`Box<dyn Error + Send + Sync>`, `anyhow::Result<()>` or a crate's own.
+
+### Sharing one provider between listeners
+
+One provider declares its dependencies once, and two methods may read the same
+event:
+
+```rust title="crates/features/src/posts/events/listener.rs"
+#[injectable]
+pub struct PostsListener {
+    #[inject]
+    search: Arc<SearchIndex>,
+}
+
+#[listeners]
+impl PostsListener {
+    #[on_event]
+    async fn on_post_published(&self, event: PostPublishedEvent) -> anyhow::Result<()> {
+        self.search.index(&event.post).await
+    }
+
+    #[on_event]
+    async fn refresh_suggestions(&self, event: PostPublishedEvent) {
+        // refresh what search suggests for `event.post.title`
+    }
+}
 ```
 
-## Run it
-
-As the boot ends, each wired listener files one `mounted` line, target
-`nest_rs::events`, as every edge's unit does:
-
-```text frame="terminal"
-INFO nest_rs::events: mounted host="PostsListener" method="on_post_published" event="PostPublishedEvent"
-```
-
-Each listener call then runs as a unit of work of its own, `events.dispatch`,
-and files one operation line naming the listener and the event, by the same
-value.
-[Event dispatch](/events/dispatch/) covers that unit — its transaction, its
-deadline, the order the bus keeps and what a failure changes.
+Both subscribe to `PostPublishedEvent` on one instance, and run in registration
+order. A listener host is a plain provider, not a service: it reacts to a fact.
 
 <Aside type="caution">
-Without `EventsModule` anywhere in the tree, the `EventBus` is absent —
-every `#[listeners]` provider compiles in but stays inert (no
-subscription is wired), and the boot names each one at `warn`. This is the same "linked but unreachable"
-property the rest of the framework relies on: an app that does not want
-the bus omits the module.
+A single `#[listeners]` impl block per struct. Put every listener of a
+provider in the same block — same convention as `#[routes]`,
+`#[scheduled]`, and `#[processor]`.
 </Aside>
 
-## Module-gated, even when the crate is shared
+### Setting a timeout
 
-A worker app that links `features` for the data layer but only imports
-`PostsModule` keeps `PostsListener` inert: the inventory entry is
-present in the binary but skipped at boot because the provider is not reachable
-from the worker's module tree. The skip is said once on `nest_rs::events` — at
-`debug`, since a listener in a shared crate whose module this app does not import
-is another binary's, and at `warn` with a `hint` naming the remedy when it is the
-app's own code. Same property as queue processors and scheduled jobs.
+Two keys shape a call's unit of work:
 
-## Reference
+```rust title="crates/features/src/posts/events/listener.rs"
+#[on_event(timeout = "30s", transactional = false)]
+async fn on_post_published(&self, event: PostPublishedEvent) -> anyhow::Result<()> {
+    // …
+}
+```
 
-- `crates/nest-rs-events/` — `EventBus`, `EventsModule`, `#[listeners]`,
-  `#[on_event]`.
-- `crates/features/src/posts/event.rs` + `service.rs` — the producer:
-  payload at the port, emitted from the service.
-- `crates/nest-rs-events/tests/integration/bus.rs` — listener hosts driven end
-  to end.
+`timeout` counts from the call's own start, so a listener queued behind a slow
+one is not charged for the wait. Past it the body is cut, its transaction rolled
+back and the call reported at `error`; ten minutes unless declared, at most
+`"24h"`, never off, and a commit is never cut.
+
+### Running a listener in one transaction
+
+A call opens one lazy transaction, commits on `Ok` and rolls back on `Err`, so a
+listener writing two rows never leaves one. One bracketing long work that is not
+the database's runs on the pool:
+
+```rust title="crates/features/src/posts/events/listener.rs"
+#[on_event(transactional = false)]
+async fn refresh_suggestions(&self, event: PostPublishedEvent) -> anyhow::Result<()> {
+    self.search.suggest_from(&event.post.title).await
+}
+```
+
+It runs with the scope and ability its emitter had, and an event it emits waits
+for its own commit. A task you spawned gets the same unit from the app's
+binding, reading by the ability it carried; in an app with no database binding,
+a listener runs bare, and a `Repo` call in it fails closed
+([units of work](/database/#units-of-work)).
+
+### Binding layers around a listener call
+
+A call runs through the app's interceptors and exception filters, then the
+block's and the method's:
+
+```rust title="crates/features/src/posts/events/listener.rs"
+#[listeners]
+#[use_interceptors(IndexingMetrics)]
+impl PostsListener {
+    #[on_event]
+    #[use_exception_filters(SearchUnavailableFilter)]
+    async fn on_post_published(&self, event: PostPublishedEvent) -> anyhow::Result<()> {
+        self.search.index(&event.post).await
+    }
+}
+```
+
+A layer reads the call through
+[`EventsView`](https://docs.rs/nest-rs-events/latest/nest_rs_events/struct.EventsView.html),
+its `event()` and `listener()`, and `Ok(call.skip())` settles it unrun. An event
+has no caller, so `#[use_guards]` there is a compile error naming why. Each
+failure rolls the call back, and dispatch goes on:
+
+| Line | Level | When |
+|---|---|---|
+| `event listener failed — dispatch continues with the next listener` | `error` | an `Err`, a timeout, a failed commit, a filter's `5xx` |
+| `event listener failed; unavailable — dispatch continues with the next listener` | `warn` | a `503`, a filter's or the failure's chain's |
+| `event listener failed; a layer answered it — dispatch continues with the next listener` | `warn` | a filter answered `call.skip()` or a `4xx` `Problem` |
+| `event listener panicked — dispatch continues with the next listener` | `error` | the listener panicked |
+| `event listener skipped by a layer` | `debug` | an interceptor returned `Ok(call.skip())` |
+
+## Dispatch order and failure
+
+`emit` reads the listener list once, then awaits each listener in turn with its
+own clone of the event. Listeners run in the order their providers appear in
+`providers = [...]`, then their methods in the block.
+
+A listener's failure rolls back its own unit alone, and `emit` returns normally:
+the emitter's work stands. There is no retry and no dead letter, and a listener
+is dropped with its emitter, a request the shutdown cut or an operation its
+client cancelled, its line saying `cancelled`.
+
+An event is a fact, so a dispatch emitted inside a transaction (a request, a
+WebSocket message, an MCP operation, a job, a tick) waits for its commit. A
+listener runs outside it, so a write atomic with the emitter's is no reaction:
+call it from the service.
+
+## Reading events as a stream
+
+What stays open, a GraphQL subscription or a server-sent stream, reads the same
+events through `bus.stream::<E>()`, with nothing to import beyond the bus:
+
+```rust title="crates/features/src/posts/graphql/resolver.rs (from the demo, abridged)"
+#[subscription]
+#[authorize(Read, PostEntity)]
+async fn post_published(&self) -> impl Stream<Item = Post> {
+    self.bus
+        .stream::<PostPublishedEvent>()
+        .map(|event| Post::from(&event.post))
+}
+```
+
+It reads an event after the commit, ahead of the listeners, and opens no unit of
+work, ending with the app. `Stream` and `StreamExt` are `futures-util`'s, a
+[library NestRS holds public](/semver/#third-party-libraries):
+`nest_rs::http::futures_util` beside `graphql`, or `cargo add futures-util`
+([the subscription](/graphql/#feeding-it-from-the-event-bus)).
+
+## Testing
+
+### Emitting in a test
+
+A test boots the listener with the bus and emits; with no unit waiting to
+commit, `emit` returns once the listener ran:
+
+```rust title="crates/features/tests/integration/events.rs"
+#[module(imports = [EventsModule], providers = [SearchIndex, PostsListener])]
+struct IndexingModule;
+
+#[tokio::test]
+async fn a_published_post_is_indexed() {
+    let app = App::builder()
+        .module::<IndexingModule>()
+        .build()
+        .await
+        .expect("boots");
+    let bus = app.container().get::<EventBus>().expect("EventBus is provided");
+    bus.emit(PostPublishedEvent { post: draft() }).await;
+
+    let search = app.container().get::<SearchIndex>().expect("SearchIndex is provided");
+    assert!(search.holds(draft().id));
+}
+```
+
+### Reading a subscription in a test
+
+A suite serves the app, subscribes, and reads what a mutation published:
+
+```rust title="apps/api/tests/e2e/subscription.rs (from the demo, abridged)"
+#[tokio::test]
+async fn a_subscriber_reads_only_the_published_posts_its_ability_allows() {
+    let app = serve().await;
+    // …
+    let mut reader = subscribe(&app, Some(&author), "in").await;
+    let mut outsider = subscribe(&app, Some(&stranger), "out").await;
+    tokio::time::sleep(Duration::from_millis(200)).await;
+
+    graphql(
+        &app,
+        &author,
+        format!("mutation {{ publishPost(id: \"{post}\") {{ id status }} }}"),
+    )
+    .await;
+
+    let item = next_item(&mut reader, Duration::from_secs(5))
+        .await
+        .expect("the subscriber in the org receives the published post");
+    // …
+    let seen = next_item(&mut outsider, Duration::from_millis(700)).await;
+    // …
+}
+```
+
+The socket is driven as [Testing](/testing/#driving-a-graphql-subscription)
+shows.
+
+## Limits
+
+- **In process, one binary, nothing durable.** A reaction lost to a crash is
+  lost: work that must survive it is a [queue](/queue/) job.
+- **A stream starts when it opens.** An event committed before is not read, nor,
+  reliably, one emitted before and committing after.
+- **A stream reaches this process.** Several replicas that must tell every
+  reader need a backend of their own.
+- **A slow reader loses events.** A reader more than 64 events behind the newest
+  of its type loses the oldest, said at `warn` as
+  `an event stream's reader fell behind`.
+
+## What fails if you get it wrong
+
+| Mistake | What you get |
+|---|---|
+| no `EventsModule` anywhere in the tree | no bus: every `#[listeners]` provider stays inert, each named at `warn` |
+| a listener whose module the app does not import | inert, said at `debug` or `warn` |
+| `#[use_guards]` beside `#[on_event]` | a compile error naming why |
+| an event emitted from a factory's task before the listeners are wired | dropped, said at `warn`: `event emitted before the listeners were wired: dropped` |
+| emitting before your own transaction commits | the dispatch follows the unit around you, never your transaction |
 
 ## Going further
 
-- [Event dispatch](/events/dispatch/) — each listener's unit of work, its
-  deadline, the order of dispatch and what a failure changes.
-- [Queue](/queue/) — durable, distributed, retried; the right tool when
-  the work must outlive the request or run on another binary. A bus event
-  shares the past-tense `…Event` naming; the difference is delivery
-  (in-process best-effort vs durable cross-process).
-- [Schedule](/schedule/) — for recurring system work, no event needed.
-- [Providers](/fundamentals/providers/) — the `#[injectable]` model
-  `#[listeners]` builds on (same `#[inject]` fields, same boot-time
-  access graph).
+- [Queue](/queue/) — durable, retried work, on another binary if need be.
+- [GraphQL subscriptions](/graphql/#streaming-with-subscriptions) — what a
+  stream answers.
+- [OpenTelemetry](/opentelemetry/) — the `events.dispatch` spans.

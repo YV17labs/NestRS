@@ -1,0 +1,4 @@
+{
+  "/events/dispatch/": "/events/",
+  "/events/streams/": "/events/"
+}

@@ -1127,7 +1127,7 @@ pub struct PostsResolver {
 `PostsService` emits `PostPublishedEvent`, and an item reaches a subscriber once
 the mutation's transaction committed, never for one that rolled back. The stream
 reaches this process, and a reader far behind
-[loses the oldest events](/events/streams/); any `impl Stream` is a source. The
+[loses the oldest events](/events/#limits); any `impl Stream` is a source. The
 event carries the published row, never its id nor its wire type, which was
 [judged for the publisher](/authz/#a-row-answers-the-caller-who-judged-it).
 

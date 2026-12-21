@@ -4250,1062 +4250,1133 @@ No compile error says so: `_OTHER` is the event of a frame that names none serve
 
 ## 13. Push through the queue's type
 
-A feature injects
-`Arc<nest_rs::queue::Jobs>`, which the backend's binding registers, where it
-injected the backend's producer. `push_to::<Q>(job)` and the string-taking
-`push(name, job)` are gone: a push names the queue's `#[queue]` marker and
-answers with a `PushReceipt` naming the job's id; `push_with` takes
-`PushOptions` for a delay or a unique key:
+### Pushing through the marker
 
-```rust title="crates/features/src/audio/service.rs" del={1,4} ins={2,5}
-queue: Arc<dyn JobProducer>,
-jobs: Arc<Jobs>,
-// …
-self.queue.push_to::<AudioQueue>(TranscodeCommand { file }).await?;
-self.jobs.push(AudioQueue, TranscodeCommand { file }).await?;
+A push names the queue's `#[queue]` marker, on a handle every backend registers:
+
+```diff lang="rust" title="crates/features/src/audio/service.rs"
+-queue: Arc<dyn JobProducer>,
+-self.queue.push_to::<AudioQueue>(TranscodeCommand { file }).await?;
++jobs: Arc<Jobs>,
++self.jobs.push(AudioQueue, TranscodeCommand { file }).await?;
 ```
 
-The queue section lists every call a producer changes, `push_many` and
-`push_json` included, under
-[Your code](/queue/upgrading/#your-code). `QueueName` is now the checked name a
-backend receives, so a queue's type is `Queue`:
-`<AudioQueue as QueueName>::NAME` becomes `<AudioQueue as Queue>::NAME`. A
-`push_many` that fails after the backend accepted part of it answers
-`QueueError::PartiallyQueued`, carrying the receipts of the jobs already
-queued: a caller that retries the whole batch on any error leaves those out.
+A provider left on `JobProducer` fails the boot. Every call is in
+[Your code](/queue/upgrading/#your-code).
 
-**A push inside a transaction is filed after its commit.** On an app binding
-`seaorm` and a queue backend, a push in a mutating request, a GraphQL
-mutation, a message or an attempt is written into the transaction and filed
-once it commits — never lost, never left behind by a rollback. That table,
-`nestrs_outbox`, is the framework's migration, created by
-`nestrs g migration nestrs_outbox` then `nestrs run db up` (or
-`Box::new(nest_rs::seaorm::queue::OutboxMigration)` in your migrator's
-`migrations()`). An event whose listener pushed only to wait for the commit
-pushes in the service, inside the transaction. A push meeting a unique key
-another job holds answers `Ok` and is dropped at `info` after the commit,
-where it answered `UniqueKeyHeld`. See
-[Pushing jobs](/queue/#pushing-jobs).
+**What to search for:** `JobProducer`, `push_to`
+
+### Reading a queue's name
+
+`Queue` is the marker's trait now, and `QueueName` the checked name a backend receives:
+
+```diff lang="rust" title="crates/features/src/audio/service.rs"
+-<AudioQueue as QueueName>::NAME
++<AudioQueue as Queue>::NAME
+```
+
+**What to search for:** `as QueueName`
+
+### Creating the outbox's table
+
+With SeaORM and a queue backend bound, a push made in a transaction is filed once it
+commits, through a table:
+
+```text frame="terminal"
+Error: the outbox table `nestrs_outbox` is missing: run `nestrs g migration nestrs_outbox`, then `nestrs run db up`
+```
+
+A listener that pushed only to wait for the commit pushes in the service instead.
+
+**What to search for:** `nestrs_outbox`
 
 ## 14. Check what each consumer declares
 
-A `#[process]` method compiles as it
-did, and these read differently now:
+A `#[process]` method compiles as it did. No compile error says what changed.
 
-- `retries = N` runs a failed attempt again **after a backoff** — one second
-  after the first failure, doubling, at most five minutes — where 6.x ran it
-  again at once. A `Problem` carrying `with_retry_after(n)` holds it back at
-  least `n` seconds when that is longer, stretched by up to a fifth, what it
-  asks counted up to an hour, where 6.x read no such wait.
-  See [Retries and failure](/queue/#retries-and-failure).
-- **A job failing with a client's error dead-letters at once.** A
-  `JobError::abort(…)`, or a `ServiceError` or a `Problem` with a `4xx`,
-  dead-letters on its first attempt, where 6.x retried it until the budget
-  was spent; return `JobError::retry` where a later attempt may succeed — a
-  row the producer has not committed yet.
-- **A delivery whose process died has a limit of its own.** An OOM kill or a
-  pod killed mid-job still spends no retry: the job runs again at the same
-  attempt, as in 6.x. But a job whose deliveries end that way three times in
-  a row is dead-lettered without running, where 6.x ran it again every
-  time. See
-  [Crashes, and the stall limit](/redis-queue/#crashes-and-the-stall-limit).
-- **A job a newer release pushed is handed back, not failed.** During a
-  rolling deploy, a 7.0 worker meeting a job sealed by a later wire format
-  runs nothing, spends no attempt and puts it back as stored, due a minute
-  later, with a `warn`; 6.x failed such a job and spent its retries. A job
-  still unread a day after its first hand-back — a rollout that stopped — is
-  dead-lettered, naming both versions.
-- **A job ends within its `timeout`**, ten minutes by default: a
-  `#[process]`, `#[every]`, `#[cron]` or `#[after]` method running longer
-  declares `timeout = "…"` covering its longest run, up to `"24h"`. An attempt
-  past its timeout is cut and fails retryably; a job whose commit does not
-  answer within the database's statement budget plus a second is
-  dead-lettered rather than retried, since its writes may have landed.
-- `concurrency = N` is accepted again, per method and per replica, and so are
-  `throttle(limit, window)` and a `Checkpoint<S>` parameter; see
-  [Concurrency and throttling](/queue/#concurrency-and-throttling). A `#[process]` method may take
-  an `Attempt` — the job's id and attempt — beside its job.
-- **The tenant travels with every job**, like the actor: a tenant id threaded
-  by hand into every payload becomes `fn tenant_id(&self) -> Option<String>`
-  on the claims' `PrincipalIdentity`, read with
-  `nest_rs::core::current_tenant_id()` in the service, in the request and in
-  every job it pushes.
-- **Delivery is at least once, so a handler stays idempotent.** On Redis a
-  job runs again only once a delivery's lease lapses — its worker crashed,
-  froze, or was cut off past the lease — and what the first delivery writes
-  after that lands nowhere. See
-  [At least once, and the fence](/redis-queue/#at-least-once-and-the-fence).
-- A queue name is checked: 1 to 128 of `[A-Za-z0-9_.-]`. A name holding `:`
-  or whitespace no longer compiles, so that queue takes a new name, and its
-  6.x jobs are drained in step 18 under the old one.
+### Retrying after a backoff
 
-A scheduled job that should fire on one replica rather than all of them can
-now say so with `replicas = "one"`, beside `RedisScheduleModule`: each
-occurrence fires once across the replicas, and a run that outlasts its period
-overlaps the next one, fired by another replica. A job is its crate, its type
-and its method, so renaming one of them starts a new job — two, for the
-rolling deploy that ships the rename — unless `key = "…"` pins the identity
-its boot line names. See
-[Firing once across replicas](/schedule/#firing-once-across-replicas).
+A failed attempt runs again after one second, then two, then four, up to five minutes:
 
-**An event emitted inside a transaction waits for it.** `EventBus::emit` in a
-mutating request, a GraphQL mutation, a WebSocket message, an MCP operation, a
-queue attempt, a scheduled tick or a lifecycle hook runs its listeners once
-the transaction commits — outside it, each listener in a transaction of its
-own, under the emitter's scope and ability — and never when it rolls back;
-6.x ran them inline, inside it. A listener that relied on writing inside the
-emitter's transaction now writes in its own, and code that opens a
-transaction itself emits after its own commit. See
+```diff lang="rust" title="crates/features/src/audio/queue/processor.rs"
+-#[process(queue = AudioQueue, retries = 3)] // each retry at once
++#[process(queue = AudioQueue, retries = 3)] // retries after about 1, 2 and 4 seconds
+```
+
+A `Problem` carrying `with_retry_after(n)` waits longer. See
+[Retries and failure](/queue/#retries-and-failure).
+
+**What to search for:** `retries =`
+
+### Dead-lettering a client's error
+
+A `4xx`, from a `ServiceError` or a `Problem`, is dead-lettered on its first attempt:
+
+```diff lang="rust" title="crates/features/src/audio/queue/processor.rs"
+-let post = self.posts.find(job.post).await?; // `NotFound` was retried
++let post = self.posts.find(job.post).await.map_err(JobError::retry)?;
+```
+
+Write `JobError::retry` where a later attempt may succeed, as over a row not committed yet.
+
+**What to search for:** `.await?`, in every processor
+
+### Limiting the deliveries that die
+
+A job whose worker is killed three times in a row is dead-lettered without running:
+
+```text frame="terminal"
+ERROR nest_rs::queue: job dead-lettered: its deliveries ended without an answer past the stall limit
+```
+
+6.x ran it again every time. A crash still spends no retry.
+
+**What to search for:** `past the stall limit`, in your alerts
+
+### Handing back a newer job
+
+A 7.0 worker leaves a job of a later wire format for a newer one, a minute at a time:
+
+```text frame="terminal"
+ WARN nest_rs::queue: job sealed by a newer release handed back unread
+```
+
+6.x failed it and spent its retries. Unread for a day, it is dead-lettered.
+
+**What to search for:** `handed back unread`, in your alerts
+
+### Declaring a timeout
+
+A job or a tick is cut at ten minutes unless it declares more:
+
+```diff lang="rust" title="crates/features/src/audio/queue/processor.rs"
+-#[process(queue = AudioQueue, retries = 3)]
+-#[cron("0 3 * * *")]
+-#[every("1h")]
++#[process(queue = AudioQueue, retries = 3, timeout = "2h")]
++#[cron("0 3 * * *", timeout = "2h")]
++#[every("1h", timeout = "45m")]
+```
+
+An attempt cut there fails and is retried. `#[after]` takes it too, and `"24h"` is the ceiling.
+
+**What to search for:** `#[process(`, `#[every(`, `#[cron(`
+
+### Naming a queue
+
+A name takes 1 to 128 letters, digits, `_`, `.` or `-`:
+
+```diff lang="rust" title="crates/features/src/audio/command.rs"
+-#[queue(name = "audio:transcode", job = TranscodeCommand)]
++#[queue(name = "audio-transcode", job = TranscodeCommand)]
+```
+
+A `:` or a space is a compile error. Drain the old name's jobs in
+[step 18](#18-drain-each-redis-queues-6x-jobs).
+
+**What to search for:** `#[queue(name`
+
+### Emitting inside a transaction
+
+A listener runs after the emitter's transaction commits, in one of its own:
+
+```diff lang="rust" title="crates/features/src/posts/service.rs"
+-self.bus.emit(PostPublishedEvent { post_id }).await; // its listeners wrote in this transaction
++self.bus.emit(PostPublishedEvent { post_id }).await; // they run once it commits, never if it rolls back
+```
+
+Under a transaction you open yourself, emit after your own commit. See
 [What waits for the commit](/database/#what-waits-for-the-commit).
 
-| 6.x | 7.0 |
-|---|---|
-| an `#[on_event]` method logging its own failure and returning `()` | return `Result<(), E>`: the bus rolls the call back and reports the error with its chain |
-| a listener relying on its writes landing one statement at a time | `#[on_event(transactional = false)]` |
-| a listener running past ten minutes | `#[on_event(timeout = "…")]`, at most `"24h"`, or a queue job it pushes |
-| a cross-cutting concern around jobs written inside every `#[process]` method | an interceptor bound with `#[use_interceptors]` on the `#[processor]` block, reading `QueueView` (step 10) |
-| `ListenerMethod::wire(container, bus)` | none: only the boot runs a discovered entry |
+**What to search for:** `.emit(`
 
-A GraphQL operation returning a bare value — `i32`, `Vec<T>`, an
-`impl Stream` subscription — now runs its resolver's guards and the app-wide
-ones, where 6.x served it past a deny-all `#[use_guards]`. An operation that
-answered only because of that gap now needs the posture its guards ask for.
-An operation returning a renamed `Result` — `use async_graphql::Result as
-GqlResult`, or a type alias — is read as one, so its error is a field error
-where 6.x served it as data.
+### Returning a listener's failure
+
+The bus rolls a failed listener back and logs the error with its chain:
+
+```diff lang="rust" title="crates/features/src/posts/events/listener.rs"
+-#[on_event]
+-async fn on_post_published(&self, event: PostPublishedEvent) { … }
++#[on_event(timeout = "30m")]
++async fn on_post_published(&self, event: PostPublishedEvent) -> Result<(), ServiceError> { … }
+```
+
+Past ten minutes a listener is cut without `timeout`. `transactional = false` lands each
+statement alone.
+
+**What to search for:** `#[on_event]`
+
+### Wrapping every job
+
+A concern written inside each `#[process]` method is an interceptor on the block:
+
+```diff lang="rust" title="crates/features/src/audio/queue/processor.rs"
+-async fn transcode(&self, job: TranscodeCommand) -> Result<()> { let started = Instant::now(); … }
+ #[processor]
++#[use_interceptors(TranscodeMetrics)]
+ impl AudioProcessor { … }
+```
+
+It reads the job through `QueueView`, as in
+[step 10](#10-move-every-layer-onto-the-unit-context).
+
+**What to search for:** `Instant::now()`, in every processor
+
+### Guarding an operation that returns a bare value
+
+An operation returning `i32`, `Vec<T>` or a stream runs its resolver's guards now:
+
+```diff lang="rust" title="crates/features/src/posts/graphql/resolver.rs"
+-async fn count(&self) -> i32 { … } // served past `#[use_guards]`
+-async fn tags(&self) -> Vec<String> { … }
++async fn count(&self) -> i32 { … } // refused where the guards refuse
++async fn tags(&self) -> Vec<String> { … }
+```
+
+One that answered only through that gap declares the posture it needs.
+
+**What to search for:** `-> i32`, `-> Vec<`, in every resolver
+
+### Aliasing `Result`
+
+A renamed `Result` is read as one:
+
+```diff lang="rust" title="crates/features/src/posts/graphql/resolver.rs"
+-use async_graphql::Result as GqlResult;
+-async fn motd(&self) -> GqlResult<String> { … } // its `Err` was served as data
++use nest_rs::graphql::async_graphql::Result as GqlResult;
++async fn motd(&self) -> GqlResult<String> { … } // its `Err` is a field error
+```
+
+A `type` alias of one is read the same way.
+
+**What to search for:** `Result as`
 
 ## 15. Boot every app, and read its first lines
 
-A 7.0 boot names what it cannot
-use rather than falling back in silence. No `nest_rs::config` warning means
-no variable under a namespace the app reads went unread, none sits in a
-`.env` file beside a config the app pins in code, and none spells such
-a namespace with other separators, in another case or one misspelled segment
-away; a namespace nowhere near any the app reads is taken for another
-binary's and stays silent, so check the names the app should read against
-the [env-var reference](/configuration/env-reference/). Every resource the
-framework opens is proved at boot, each attempt a `warn`: a Postgres not
-listening yet, starting or full is waited for within
-`<PREFIX>_SEAORM__CONNECT_TIMEOUT_SECS`, a refused login fails at once naming
-the host and the SQLSTATE; a bucket that does not exist fails the boot
-naming `<PREFIX>_STORAGE__URL`, a key the store rejects fails it naming the
-credential variables, and any other `403`, most often a policy refusing the
-listing, leaves one `warn`. A deployed profile reaching a backend in plaintext off
-this machine is one `warn` per opening and the connection opens all the same: `Redis
-is reached in plaintext outside a dev profile`, `Postgres is reached in plaintext
-outside a dev profile` and `a signal is exported over plain HTTP outside a dev
-profile`; write `rediss://`, `sslmode=verify-full` or `https://` to close it. A
-provider declaring a `#[liveness]`, `#[readiness]` or `#[startup]`
-indicator in an app that does not import `HealthModule` is a `warn` too —
-`host not served: the health probes are not mounted`, with the host, its
-module and the import that serves it, and so is a host seeded or registered by a
-hand-written module with nothing importing what its edge runs on — `host not served:
-its edge's transport is not attached`, with the host and the import — or an instance
-of a controller, gateway or MCP host, which those edges do not mount whatever is
-imported — `host not served: its edge does not mount an instance`, with the host and
-a hint to list it. A host the app links but never reaches — a scheduled method, a
-`#[process]` method, a listener, a lifecycle hook, a health indicator — is a
-`warn` naming its `cause` and the remedy when it is this app's own code, and
-a `debug` line when it belongs to a dependency (`cause="dependency"`). A
-configuration refusal's first line names the variable it refuses —
-``invalid value for <PREFIX>_HTTP__PORT: …`` — and a validation failure lists
-each field beside its variable.
-The boot's last line is `app ready` at `info`, naming the addresses bound.
-An HTTP route no guard covers and no `#[public]` opens, which 6.x served
-after one `unguarded routes detected` warning, now stops the boot naming
-every such route: bind a guard on its controller, the route or the app's
-global pool, or mark it `#[public]` where it is open on purpose. A guard counts
-only if it identifies or authorizes, by its `phase()`. A WebSocket message and an MCP
-operation take the same rule, and a `#[public]` message or MCP operation behind
-a guard that authenticates stops the boot, the word having nothing to open.
+A 7.0 boot names what it cannot use. A good one ends on `app ready`, at `info`, with the
+addresses it bound.
+
+### Reading the variables nothing reads
+
+The boot names a variable no config reads, and the nearest one that is:
+
+```text frame="terminal"
+ WARN nest_rs::config: config variable read by no config variable="NESTRS_HTTP__PROT" namespace="http" suggestion="NESTRS_HTTP__PORT"
+```
+
+[Step 3](#3-rename-the-variables-that-moved) shows the renamed ones. A namespace no config
+reads is taken for another binary's and stays silent.
+
+**What to search for:** `nest_rs::config`
+
+### Proving every resource
+
+A database, a Valkey or a bucket that does not answer fails the boot, once its budget is
+spent:
+
+```text frame="terminal"
+ WARN nest_rs::orm: database unreachable — retrying within the connect budget
+```
+
+A refused login or a missing bucket fails at once, naming the variable.
+
+**What to search for:** `retrying within the`
+
+### Reading a plaintext opening
+
+A deployed profile that reaches a backend in plaintext connects, and says so:
+
+```text frame="terminal"
+ WARN nest_rs::redis: Redis is reached in plaintext outside a dev profile: its credentials and its data travel unencrypted
+ WARN nest_rs::orm: Postgres is reached in plaintext outside a dev profile: its queries and their results travel unencrypted
+```
+
+Write `rediss://` or `sslmode=verify-full` to close it, and `https://` for a collector.
+
+**What to search for:** `in plaintext outside a dev profile`
+
+### Reading a host not served
+
+A host whose edge no import mounts is named, with the import that serves it:
+
+```text frame="terminal"
+ WARN nest_rs::app: host not served: its edge's transport is not attached host="PingGateway" import="WsModule"
+ WARN nest_rs::app: host not served: the health probes are not mounted host="AudioHealth" module="AudioModule" import="HealthModule"
+```
+
+A method, a listener or a hook of your own the app never reaches is one `warn` too.
+
+**What to search for:** `host not served`
+
+### Reading a configuration refusal
+
+A failed validation lists each field beside its variable, and never a value:
+
+```text frame="terminal"
+Error: configuration validation failed for `NESTRS_OAUTH__SERVER__*`
+  - clients (NESTRS_OAUTH__SERVER__CLIENTS): at_least_one_client
+```
+
+A value that does not parse reads `invalid value for` and the variable. A log setting that
+does not parse stops the boot, where 6.x took the default.
+
+**What to search for:** `configuration validation failed`
+
+### Guarding every route
+
+A route no guard covers stops the boot, where 6.x served it after a warning:
+
+```text frame="terminal"
+Error: routes no guard identifying a caller covers and none marks `#[public]`: POST /thing (create), GET /thing (read)
+```
+
+A rate limit identifies no one: bind a guard that does, or write `#[public]`. A WebSocket
+message and an MCP operation take the same rule.
+
+**What to search for:** `routes no guard identifying`
 
 ## 16. Regenerate every client
 
-Move what it read off
-the wire:
+Regenerate each client from the 7.0 document, then move what it read off the wire. No
+compile error reaches a client you wrote by hand.
 
-- **Every problem document names its class** in `code` — `INVALID_ARGUMENT`,
-  `UNAUTHENTICATED`, `FORBIDDEN`, `INSUFFICIENT_SCOPE`, `NOT_FOUND`, `CONFLICT`,
-  `RATE_LIMITED`, `UNAVAILABLE`, `INTERNAL` and the classes of `405` to `426` — and its
-  `type` is `about:blank`. An opaque `5xx` carries `code` and no `detail`,
-  where it said `"internal error"`; read the code. On WebSocket, the class
-  sits beside the field map: `data.code`, `data.reason`,
-  `data.requiredScopes`, `data.retryAfterSeconds` where they were under
-  `data.errors`, which is now the field map alone; on MCP, a pipe's field
-  map is under `error.data.errors`, its class at `error.data.code`; GraphQL
-  reads `extensions.code`.
-- **A GraphQL field error names a field as the schema spells it**:
-  `extensions.errors.orgId`, where it read `org_id`, at every depth, under
-  the rename rule the input declares. HTTP, WebSocket and MCP keep the name
-  serde reads.
-- **A value that does not decode is answered naming where**, never what was
-  sent: ``query parameter `p`: …``, ``form field `p`: …``,
-  ``JSON body at `p`: …``, and the same place in a WebSocket frame, an MCP
-  argument refusal and a job's dead-letter reason. A client matching poem's
-  or serde's sentence meets the framework's.
-- **A failed GraphQL field is present as `null`** beside its error, whose
-  `path` names it; a Non-Null field's `null` climbs to its nearest nullable
-  parent, `data` itself from a root field. A client branching on a missing
-  key reads `null`.
-- **A refusal never hands a client's value back**: a GraphQL error names the
-  argument and the type, an MCP `unknown task` names no id.
-- **A paginated `#[crud]` list links its next page** in
-  `Link: </posts?first=20&after=…>; rel="next"` (RFC 8288), where 6.x sent
-  the cursor alone in `x-next-cursor`; follow the link, or read `after` off
-  its query. The last page has no `Link`. A stale or mangled cursor answers
-  `400` (a field error on GraphQL) instead of the first page.
-- **A `#[crud]` update is `PUT /{id}`**, where it was `PATCH`.
-- **A route's document lists what its guards answer**: `401` and `503` on an
-  authenticated route, `403` where an ability can refuse, `429` under a rate
-  limit, and `security` read off the guards.
-- **A route's default tag is its controller's token** — `posts`, not
-  `PostsController` — and a `#[crud]` route no longer takes its entity's
-  name (`Post`). A generator grouping by tag renames its classes or files;
-  keep a name with `tags("…")`.
-- **An `#[expose]`d timestamp reads `…Z` at UTC on every edge**, where an
-  unmasked route and GraphQL wrote `+00:00`: one instant, now spelled as a
-  masked route already spelled it. A client parsing RFC 3339 sees no change;
-  one comparing strings does. On GraphQL it is the `DateTime` scalar whether
-  its column is nullable or not, where a non-null one read `String!`: map
-  `DateTime` in your code generator.
-- **Every id is GraphQL's `ID`**: a reply's id and foreign key, a create or
-  update input's id, and the `id` argument of a `#[crud]` or bound
-  operation, where they read `String!` (`UUID` for a nullable column and in
-  an input). Declare `$id: ID!` in a document, and type `ID` as a string in
-  your code generator. An input takes an id of any UUID version, as 6.x did;
-  a `#[crud]` id argument stays a UUID v7.
-- **Sockets close by their standard**: a frame past the cap closes `1009
-  Message Too Big` on a gateway and on graphql-ws, where it closed `1011`; an
-  admitted upgrade an in-process test drives answers `426`; a handshake
-  offering no graphql-ws subprotocol answers `400` naming the two it accepts.
-  A WebSocket envelope is the object `{ "event": …, "data": … }`; an array is
-  refused as no envelope.
-- **The GraphQL path answers `405` with `Allow`** — `POST` for a plain `GET`
-  with the playground off, `POST, GET, HEAD` for another method — and a
-  sub-path of it is `404`.
-- **MCP**: a session shared across principals answers `404`, as does a
-  `DELETE` of a session the endpoint does not hold; sessions stored before
-  7.0 are refused on restore, so their clients open new ones once; a body
-  that is no JSON-RPC message answers `400` with `-32700` or `-32600`, where
-  it answered `415`, a message carrying a stray `result` or `error`, or a
-  repeated `id`, among them; an unknown tool answers `-32602` under
-  `NOT_FOUND`. A listing whose capability no host on the path advertises —
-  `tools/list`, `prompts/list`, `resources/list`, `resources/templates/list`,
-  `completion/complete` — answers `-32601`, where it answered an empty list,
-  as does a `prompts/get` on a shared path no host serves prompts on, where
-  it answered `-32602`. A tool's `Json<T>` that is no JSON object reaches a
-  session below `2026-07-28` as the call's text, with no output schema in
-  `tools/list`, as those revisions require (SEP-2106): a list wrapped in an
-  object stays structured there. A request naming no session that is no
-  `initialize` answers `400`, where it answered `422`; a JSON-RPC response
-  sent with no session answers `400` with `-32600`, where it was accepted
-  `202`. A tool or prompt asking its client for input at `2026-07-28`
-  answers an `InputRequiredResult`: the peer's `elicit` and `create_message`
-  are refused at that revision.
-- **A token endpoint answers RFC 6749 §5.2's JSON**: `401 invalid_client`
-  with a `Basic` challenge for a client refused over the `Authorization`
-  header, `400 invalid_client` for one that sent its credentials in the body
-  or none, `400 invalid_request` for a request that does not parse, and
-  `400 invalid_grant` for a rejected password; a `503` authentication answer
-  carries `Retry-After: 1` at least.
+### Reading the class in `code`
+
+Every problem document names its class in `code`, on every edge:
+
+```diff lang="json"
+-{ "type": "https://www.rfc-editor.org/rfc/rfc9110#status.404", "title": "Not Found", "status": 404 }
+-{ "title": "Internal Server Error", "status": 500, "detail": "internal error" }
++{ "type": "about:blank", "title": "Not Found", "status": 404, "code": "NOT_FOUND" }
++{ "type": "about:blank", "title": "Internal Server Error", "status": 500, "code": "INTERNAL" }
+```
+
+WebSocket and MCP say it at `data.code`, GraphQL at `extensions.code`, and each keeps the
+field map alone under `errors`.
+
+**What to search for:** `rfc9110#status`, `internal error`, in your clients
+
+### Naming a field as the schema spells it
+
+A GraphQL field error uses the schema's name, at every depth:
+
+```diff lang="json"
+-{ "extensions": { "errors": { "org_id": [{ "code": "length" }] } } }
++{ "extensions": { "errors": { "orgId": [{ "code": "length" }] } } }
+```
+
+A `FORBIDDEN`'s `extensions.fields` does too. The other edges keep the name serde reads.
+
+**What to search for:** `org_id`, and each other snake-case field, in your clients
+
+### Reading where a value did not decode
+
+A refusal says where the value sat and what was expected, never what was sent:
+
+```diff lang="json"
+-{ "status": 400, "detail": "parse error: invalid type: string \"two\", expected u32" }
++{ "status": 400, "detail": "JSON body at `quantity`: invalid type: a string, expected u32" }
+```
+
+A GraphQL argument, a WebSocket frame and an MCP argument read the same way.
+
+**What to search for:** `parse error`, in your clients
+
+### Reading a failed field as `null`
+
+A failed GraphQL field is present beside its error, so a client tests for `null`:
+
+```diff lang="json"
+-{ "data": { "users": [] }, "errors": [{ "path": ["bad"] }] }
++{ "data": { "users": [], "bad": null }, "errors": [{ "path": ["bad"] }] }
+```
+
+A Non-Null field's `null` climbs to its nearest nullable parent, `data` itself from the root.
+
+**What to search for:** a test for a missing key of `data`, in your clients
+
+### Following the next page's link
+
+A paginated `#[crud]` list links its next page, as RFC 8288 writes it:
+
+```diff lang="http"
+-x-next-cursor: 0192f0c1
++link: </posts?first=20&after=0192f0c1>; rel="next"
+```
+
+The last page has no `Link`. A mangled cursor answers `400` instead of the first page.
+
+**What to search for:** `x-next-cursor`, in your clients
+
+### Sending `PUT` for an update
+
+A `#[crud]` update changed its method:
+
+```diff lang="http"
+-PATCH /posts/0192f0c1 HTTP/1.1
++PUT /posts/0192f0c1 HTTP/1.1
+```
+
+**What to search for:** `PATCH`, in your clients
+
+### Reading the statuses a route answers
+
+The document lists what a route's guards answer, and `2XX` where the handler picks the status:
+
+```diff lang="json"
+-{ "info": { "title": "nestrs API" }, "responses": { "200": {} } }
++{ "info": { "title": "api" }, "responses": { "2XX": {}, "401": {}, "403": {}, "503": {} } }
+```
+
+`info` holds the binary's name and version. `#[http_code(200)]` pins the status.
+
+**What to search for:** `200` in a generated type, `nestrs API`, in your clients
+
+### Grouping by a tag
+
+A route's default tag is its controller's short name:
+
+```diff lang="json"
+-"tags": ["PostsController"]
++"tags": ["posts"]
+```
+
+A generator that groups by tag renames its classes. `tags("…")` keeps the old one.
+
+**What to search for:** the class your generator named for a tag, in your clients
+
+### Reading a timestamp in UTC
+
+Every edge writes an `#[expose]`d timestamp with `Z`:
+
+```diff lang="json"
+-{ "createdAt": "2026-06-03T10:14:22+00:00" }
++{ "createdAt": "2026-06-03T10:14:22Z" }
+```
+
+GraphQL types it `DateTime`, nullable or not: map the scalar in your code generator.
+
+**What to search for:** `+00:00`, in your clients
+
+### Typing an id as `ID`
+
+Every id is GraphQL's `ID`, in a reply, an input or an argument:
+
+```diff lang="graphql" title="a client's document"
+-query Post($id: String!) { post(id: $id) { title } }
+-mutation Move($org: UUID) { move(org: $org) { id } }
++query Post($id: ID!) { post(id: $id) { title } }
++mutation Move($org: ID) { move(org: $org) { id } }
+```
+
+Type `ID` as a string in your code generator.
+
+**What to search for:** `$id: String!`, `: UUID`, in your clients
+
+### Sending every variable a document requires
+
+An operation whose required variable is missing, or `null`, runs nothing:
+
+```diff lang="json"
+-{ "query": "query Post($id: ID!) { post(id: $id) { title } }", "variables": {} }
++{ "query": "query Post($id: ID!) { post(id: $id) { title } }", "variables": { "id": "0192f0c1" } }
+```
+
+It answers `Variable "$id" of required type "ID!" was not provided.` 6.x ran the rest of the
+document.
+
+**What to search for:** `"variables"`, in your clients
+
+### Selecting one key once
+
+One key selected twice in two shapes is refused, where 6.x answered one of them:
+
+```diff lang="graphql" title="a client's document"
+-{ search { ... on User { x: name } ... on Org { x: size } } }
++{ search { ... on User { userName: name } ... on Org { orgSize: size } } }
+```
+
+Two copies of one field merge what each selects. An object with nothing to answer reads
+`{}`, where it read `null`.
+
+**What to search for:** an alias used twice in one document, in your clients
+
+### Opening one subscription per field
+
+A subscription selects one root field, as GraphQL §5.2.3.1 asks:
+
+```diff lang="graphql" title="a client's document"
+-subscription { postPublished { id } postRemoved { id } }
++subscription { postPublished { id } }
+```
+
+Open the second one beside it, on the same socket. `@skip` and `@include` are refused there.
+
+**What to search for:** `subscription {`, in your clients
+
+### Keeping a document within its cost
+
+A document that spreads its fragments again and again, or repeats a large argument on each
+row, runs nothing:
+
+```json
+{ "errors": [{ "message": "Query is too complex." }], "data": null }
+```
+
+Spread less, or raise `max_complexity` or `max_list_argument_bytes`. An unused fragment is
+refused as before.
+
+**What to search for:** `Query is too complex`, in your clients
+
+### Closing a socket by its standard
+
+A frame past the size cap closes the socket with the code of its cause:
+
+```diff lang="text"
+-1011 Internal Error
++1009 Message Too Big
+```
+
+A handshake with no graphql-ws subprotocol answers `400`. A WebSocket envelope is an object,
+never an array.
+
+**What to search for:** `1011`, in your clients
+
+### Calling the GraphQL path
+
+A sub-path of the endpoint answers `404`:
+
+```diff lang="http"
+-POST /graphql/query HTTP/1.1
++POST /graphql HTTP/1.1
+```
+
+Another method answers `405` with an `Allow`, as a plain `GET` does with the playground off.
+
+**What to search for:** `/graphql/`, in your clients
+
+### Reopening an MCP session
+
+A session is served to the principal that opened it, and one stored by 6.x is refused:
+
+```http
+HTTP/1.1 404 Not Found
+content-type: application/problem+json
+
+{"type":"about:blank","title":"Not Found","status":404,"detail":"Not Found: Session not found","code":"NOT_FOUND"}
+```
+
+Send `initialize` again. A body that is no JSON-RPC message, or that names no session,
+answers `400`.
+
+**What to search for:** `Session not found`, in your clients
+
+### Listing what a path advertises
+
+A listing no host on the path serves is an unknown method:
+
+```diff lang="json"
+-{ "method": "prompts/list" } // answers `{ "result": { "prompts": [] } }`
++{ "method": "prompts/list" } // answers `{ "error": { "code": -32601, "message": "prompts/list" } }`
+```
+
+An unknown tool answers `-32602` under `NOT_FOUND`. Before `2026-07-28`, a tool's result that
+is no object arrives as text.
+
+`resources/list` and `tools/list` do the same.
+
+**What to search for:** `prompts/list`, in your clients
+
+### Asking an MCP client for input
+
+From protocol `2026-07-28`, a server asks in its answer and sends no request:
+
+```diff lang="rust" title="crates/features/src/posts/mcp/tool.rs"
+-let answer = peer.elicit::<Confirmation>("Publish it?").await?;
+-let draft = peer.create_message(params).await?;
++return Ok(InputRequiredResult::from_input_requests(requests));
+```
+
+`elicit` and `create_message` still work on an older session.
+
+**What to search for:** `.elicit`, `.create_message`
+
+### Reading a token endpoint's refusal
+
+A client refused outside the `Authorization` header answers `400`, as RFC 6749 §5.2 asks:
+
+```diff lang="http"
+-HTTP/1.1 401 Unauthorized
+-{"error":"invalid_client"}
++HTTP/1.1 400 Bad Request
++{"error":"invalid_client"}
+```
+
+Refused over that header, it stays `401`, with a `Basic` challenge. A `503` says when to
+retry.
+
+**What to search for:** `invalid_client`, in your clients
+
+### Reading a visitor's refusal
+
+A visitor refused by a guard that needs a principal is unauthenticated:
+
+```diff lang="json"
+-{ "message": "forbidden", "extensions": { "code": "FORBIDDEN" } }
++{ "message": "unauthenticated", "extensions": { "code": "UNAUTHENTICATED" } }
+```
+
+On HTTP, such a `#[public]` route answers `401`, where it answered `500`.
+
+**What to search for:** `FORBIDDEN`, in your clients
+
+### Sending a multipart boundary
+
+A boundary RFC 2046 does not admit is refused, saying what is wrong with it:
+
+```diff lang="http"
+-content-type: multipart/form-data; boundary="part#1!"
++content-type: multipart/form-data; boundary=part-1
+```
+
+Browsers, curl and the common HTTP libraries already write a valid one.
+
+**What to search for:** `boundary=`, in your clients
 
 ## 17. Update the deployment
 
-- **HTTP has bounds of its own.** A replica holds at most
-  `<PREFIX>_HTTP__MAX_CONCURRENT_CONNECTIONS` open connections, 10 000 by
-  default — WebSockets included: raise it, with the file limit (`ulimit -n`),
-  for a replica holding more, and keep it at or above a proxy's upstream
-  cap. An HTTP/2 connection runs at most 200 streams and a header list of at most
-  16 KiB; on HTTP/1, a head past 64 KiB answers `431`. A connection that sends no complete head within
-  `<PREFIX>_HTTP__HEADER_READ_TIMEOUT_SECS` (30 s) is closed; a kept-alive one
-  idle past `<PREFIX>_HTTP__IDLE_TIMEOUT_SECS` (75 s) is closed — **behind a
-  load balancer whose backend keep-alive is longer** (Google Cloud's is
-  600 s), set it above the balancer's (`620`), or the balancer reuses a
-  connection as it closes and answers `502`; a peer that stops reading is
-  dropped after `<PREFIX>_HTTP__SEND_TIMEOUT_SECS` (60 s).
-- **A request runs 20 seconds by default**, down from 30
-  (`<PREFIX>_HTTP__REQUEST_TIMEOUT_SECS`), counted from its arrival, its
-  body's reading included; a body that stops arriving answers `408` after
-  `<PREFIX>_HTTP__BODY_READ_TIMEOUT_SECS` (10 s), or that budget's `503` when
-  it stops within the budget's last gap. A WebSocket message and an
-  MCP operation are cut at 20 s too (`<PREFIX>_WS__MESSAGE_TIMEOUT_SECS`,
-  `<PREFIX>_MCP__OPERATION_TIMEOUT_SECS`), and a WebSocket connection hook
-  has `<PREFIX>_WS__CONNECT_TIMEOUT_SECS` and `DISCONNECT_TIMEOUT_SECS`.
-  **Handlers longer than 20 s** raise their timeout, the window and the pod's
-  grace period together. A Redis budget, a statement bound or a storage
-  operation set at 18 s or more under an authentication guard, a queue or a
-  rate limiter is refused at boot: keep it under the 18-second net.
-- **MCP sessions are capped**: 1 024 per endpoint
-  (`<PREFIX>_MCP__MAX_CONCURRENT_SESSIONS`, about 110 KiB each), idling out
-  after `<PREFIX>_MCP__SESSION_IDLE_TIMEOUT_SECS` (five minutes) unused — what
-  the server writes to a session no stream carries is no use, a call waiting
-  on its answer is; a session is served to the principal that opened it
-  alone, and a principal naming no subject opens none on a gated endpoint
-  (`initialize` answered `403`). The
-  graphql-ws socket waits 3 s for `connection_init`
-  (`<PREFIX>_GRAPHQL__CONNECTION_INIT_TIMEOUT_SECS`, up to 60, for a client
-  fetching a token first), and caps a message at 64 KiB and a socket at 100
-  operations (`<PREFIX>_GRAPHQL__MAX_MESSAGE_BYTES`,
-  `<PREFIX>_GRAPHQL__MAX_SOCKET_OPERATIONS`).
-- **A socket pings a silent peer**: a gateway's and a graphql-ws one send a
-  Ping once the peer has sent nothing for 20 s, and drop a peer that sends
-  nothing back within 20 s more (`<PREFIX>_WS__PING_INTERVAL_SECS`,
-  `PING_TIMEOUT_SECS`, and the same under `<PREFIX>_GRAPHQL__`). Every
-  client answers a Ping as it reads, a browser included; a client that holds
-  a socket without reading it turns the Pings off with `0`. An MCP session's
-  client holding its stream is sent MCP's `ping` on it the same way, its
-  session closed when nothing comes back
-  (`<PREFIX>_MCP__PING_INTERVAL_SECS`, `PING_TIMEOUT_SECS`).
-- **A browser's `Origin` is checked** at both WebSocket upgrades and at
-  `/mcp`, CORS on or off: a browser app on another origin is listed in
-  `<PREFIX>_HTTP__CORS_ORIGINS`, and behind a proxy that terminates TLS or
-  rewrites `Host`, a same-origin browser is refused until the proxy is
-  listed in `<PREFIX>_HTTP__TRUSTED_PROXIES` and sends `Forwarded` or
-  `X-Forwarded-Proto` and `X-Forwarded-Host`. With CORS origins set, the
-  server's own origin is listed too. A `*` admits every origin; the list is
-  read as origins, so `null`, a path, a trailing `/` or a Unicode host fails
-  the boot at that entry — write the ASCII form, `https://xn--9ca.example`.
-- **Server-Timing is off outside development and test**: a staging dashboard or a
-  synthetic check reading it sets `<PREFIX>_SERVER_TIMING__ENABLED=true`.
-- **OAuth and OpenTelemetry follow the outbound policy**: every
-  `<PREFIX>_OAUTH__CLIENT__*_URL` of a provider is `https`, and
-  `REDIRECT_URL` `https` — loopback `http` in a declared development or test
-  profile alone; a provider or an `https://` collector signed by a private
-  authority is trusted through `<PREFIX>_OAUTH__CLIENT__TLS_CA_CERT` or
-  the file `OTEL_EXPORTER_OTLP_CERTIFICATE` names. A flow begun before the deploy that
-  renames the OAuth transaction cookie to `__Host-oauth_tx` fails its
-  callback once; the user signs in again.
-- **KEDA** reads the stream's length now: a `redis-streams` trigger on
-  `nestrs:queue:{<queue>}:jobs`, with `streamLength` where a list trigger had
-  `listLength`, counting the jobs waiting and running. A trigger
-  naming the 6.x list reads zero forever. Keep `minReplicaCount: 1` on a queue
-  that takes delayed pushes or retries — they wait off the stream, and only a
-  running worker files them back; see
-  [Scaling on queue depth](/redis-queue/#scaling-on-queue-depth).
-- **An ACL** confined to the framework's prefix now runs every Redis binding,
-  and each page gives its rule whole — the commands a binding sends, those
-  inside its Lua scripts included, since Redis checks them against the
-  caller's ACL as well: [the queue](/redis-queue/#where-a-queue-lives)
-  under `~nestrs:queue:*`, [the rate limiter](/redis-throttler/#granting-the-rate-limiter-its-rule)
-  under `~nestrs:throttler:*` and [a schedule's claims](/redis-schedule/#where-a-claim-lives)
-  under `~nestrs:schedule:*`; an app running several gives one user each rule.
-  A dashboard or an ACL written for the rate limiter's 6.x keys
-  follows it to `nestrs:throttler:buckets:*`.
-- **The rate limiter on Redis** counts each bucket under a pseudonym keyed by
-  `<PREFIX>_THROTTLER__PSEUDONYM_KEY`: set it, the same 32 bytes or more on
-  every replica, or the boot refuses. 6.x's buckets, named by the client's
-  address, expire with their window; see
-  [Rate limiting on Valkey](/redis-throttler/).
-- **TLS**: `rediss://` is verified against the URL's host, and a Valkey whose
-  certificate chains to an authority only Mozilla's roots held needs it in
-  the system's store or in `<PREFIX>_REDIS__TLS_CA_CERT`;
-  `TLS_CERT` and `TLS_KEY` name a client certificate, each with its `_FILE`
-  form, and `#insecure` fails the boot — see the
-  [Redis variables](/configuration/env-reference/#redis--prefix_redis__).
-  Postgres connects with `sslmode=verify-full` unless `sslmode=disable` in the
-  URL, or libpq's `PGSSLMODE=disable` beside a URL naming no mode, turns it
-  off: `allow`, `prefer`, `require` and `verify-ca` fail the boot, naming
-  `PGSSLMODE` where it set one, and a server without TLS needs one of those two
-  written. An authority named in libpq's `PGSSLROOTCERT`, which 6.x read, is
-  read as libpq reads it — the root of verification beside a URL naming no
-  `sslrootcert` — so a server only the system's store vouches for fails the
-  boot, and a certificate file one of them names that cannot be read fails it
-  at once, naming where it is set.
-- **Shutdown** ends within bounds you can read. HTTP stops waiting for open
-  connections once `<PREFIX>_HTTP__SHUTDOWN_TIMEOUT_SECS` runs out, 20
-  seconds by default, where 6.x waited for every one: a request still running
-  is dropped unanswered and a download is cut, while a stream with no end of
-  its own — an `#[sse]` stream, an MCP session's `GET` stream — ends at the
-  signal, a gateway's WebSocket closes with `1001 Going Away` after the
-  message it is answering, and a graphql-ws socket completes each
-  subscription, then closes the same way. A socket a hand-built self-mount
-  upgraded ends with its handler or the process; half a second more lets
-  what it stopped unwind. The worker hands back what still runs before its
-  drain window closes — **20 by default, down from 30**, read from
-  `<PREFIX>_QUEUE__SHUTDOWN_TIMEOUT_SECS` where 6.x read
-  `<PREFIX>_REDIS__WORKER__SHUTDOWN_TIMEOUT_SECS`: the window is the queue
-  port's now, so it survives a backend swap. A running attempt gets all of it
-  but a reserve of one connection budget, so 10 seconds by default to finish
-  where 6.x let it run the whole 30. A scheduled tick still running gets 5
-  seconds and is then stopped. The shutdown hooks — `OnModuleDestroy`,
-  `BeforeApplicationShutdown`, `OnApplicationShutdown` — then share one
-  5-second budget, OpenTelemetry's final flush takes 3 seconds at most, and
-  the console's 1: **29.5 seconds**, inside the 30 Kubernetes grants by
-  default. A window you widen — HTTP's or the worker's — needs
-  `terminationGracePeriodSeconds` at least 9.5 seconds above it **plus any
-  `preStop` delay**, which Kubernetes counts inside the grace; a worker pod
-  you gave 45 seconds for the old 30-second drain can keep its drain and its
-  grace, or drop both to the defaults. See
-  [the way down](/fundamentals/shutdown/#the-way-down).
-- **Deregistration** is the platform's: on Kubernetes, give each serving
-  container a `preStop` hook with the `sleep` action (Kubernetes 1.30 or
-  later) and raise its grace by as much, since the HTTP transport stops
-  accepting at the signal and Kubernetes removes the endpoint at the same
-  time. See
-  [leaving the load balancer first](/fundamentals/shutdown/#leaving-the-load-balancer-first).
-- **Operation lines say how each unit ended.** A request dropped at the
-  window, or by a client that reset its connection, files its `http.request`
-  line with `outcome="cancelled"` and no `status` or `bytes`, a handler that
-  panics `outcome="panic"` with `status=500`, and a stream ended at the
-  signal `outcome="cancelled"` beside its `status`; every other edge files
-  both words too, and an MCP tool that answered `isError: true` files
-  `outcome="error"`. The request line names its `path` template
-  (`/posts/{id}`), not the path; a method outside RFC 9110's is `_OTHER`; a
-  WebSocket event no handler serves is `_OTHER`; `user_agent`,
-  `operation_name` and an MCP operation's name moved to the spans
-  (`user_agent.original`, `graphql.operation.name`, and the MCP
-  conventions' `gen_ai.tool.name`, `gen_ai.prompt.name` and
-  `mcp.resource.uri`, which replace 6.x's `mcp.operation.name`). A
-  root field files `graphql.field`, an operation `graphql.operation`, a
-  lifecycle hook `lifecycle.hook`. A `5xx` is filed once, by the edge:
-  `service error surfaced as 500` and `token request failed` read
-  `request failed` / `request unavailable` on `nest_rs::http`, a handler's
-  `503` at `warn`. See the table in [Logging](/logging/#setting-a-level-per-target).
-- **A span says `Error` for the server's own failure alone.** A `ws.message`,
-  a `graphql.operation`, a `graphql.field` and a `graphql.subscription` record
-  no `error.type` and no status for a failure their caller earned, as an HTTP
-  `4xx` does not; their line still files `outcome="error"`. An alert counting
-  those spans in `Error` reads the server's failures alone, and one meant to
-  count every failure reads the line. A span that takes an `error` line as
-  one of its events is `Error` all the same, by
-  [tracing-opentelemetry's rule](/opentelemetry/#a-failed-span-says-why).
-  No compile error says so.
-- **A library's own lines are clamped.** rmcp's, h2's, rustls's,
-  tungstenite's, sqlx-postgres's and the OTLP exporter's lines are written
-  only once `RUST_LOG` names the library (`info,rmcp=info`), and that
-  directive writes what the library quotes; see
-  [the libraries the framework wires](/logging/#opening-a-librarys-lines).
-- **Every duration has a range**, checked at boot whether it comes from the
-  environment or is pinned in code, and a value outside it fails the boot
-  naming the variable — the [env-var reference](/configuration/env-reference/)
-  gives each one. Where `0` is off it still is; in code, off is `None`, and
-  a pinned `Some(Duration::ZERO)` fails the boot. A value 6.x accepted — a
-  worker drain window of `0` or above an hour, a zero connect timeout or
-  window, a token lifetime past thirty days, a connection ceiling past a day
-  — has to move.
-- **Every app that authenticates names its issuer and its audience**:
-  `<PREFIX>_AUTHN__ISSUER`, the issuer its tokens name, and
-  `<PREFIX>_AUTHN__AUDIENCE`, its own canonical URI — an app that mints and
-  verifies its own tokens names its origin as both. A resource server under
-  `OAuthResourceModule` reads both off its resource and sets neither, but
-  names its `ISSUER` when it mints access tokens too. A scaffolded app holds
-  them in `apps/<app>/.env` for the development and test profiles alone: add
-  `<PREFIX>_AUTHN__ISSUER=http://localhost:<port>` and
-  `<PREFIX>_AUTHN__AUDIENCE=http://localhost:<port>` beside an app's port when
-  it was scaffolded before 7.0, and `client_id: "dev-token".to_owned()` to the
-  claims its `/auth/dev-token` route builds.
-- **Valkey 9.1, on one server, Sentinel or Cluster** — Redis is no longer a
-  supported server, and the scheme of `<PREFIX>_REDIS__URL` declares the
-  topology: `rediss://`, `rediss-sentinel://` or `rediss-cluster://` (see
-  [Valkey](/redis/)). Run `noeviction` on a server
-  holding the rate limiter or the schedule, whose keys carry an expiry; a
-  server holding the queue alone may run a `volatile-*` policy, never
-  `allkeys-*`, which can evict a job — see
-  [Eviction](/redis/#eviction).
+No compile error says any of this: the boot refuses what it can, and the rest shows in
+traffic, in your dashboards and in your alerts.
+
+### Capping connections
+
+A replica holds 10 000 connections, WebSockets included, and closes an idle one after 75
+seconds:
+
+```bash title=".env"
+NESTRS_HTTP__MAX_CONCURRENT_CONNECTIONS=20000
+NESTRS_HTTP__IDLE_TIMEOUT_SECS=620
+```
+
+Set the idle deadline above your load balancer's keep-alive, or it answers `502`. A
+connection with no complete head after 30 seconds is closed.
+
+**What to search for:** `ulimit`, `keepalive`, in your deployment
+
+### Bounding a request
+
+A request has 20 seconds, down from 30, its body included:
+
+```bash title=".env"
+NESTRS_HTTP__REQUEST_TIMEOUT_SECS=60
+NESTRS_HTTP__SHUTDOWN_TIMEOUT_SECS=60
+```
+
+A body that stalls for 10 seconds answers `408`. Raise the pod's grace with both. WebSocket
+messages and MCP operations have 20 seconds too, each in a variable of its own.
+
+**What to search for:** `HTTP__REQUEST_TIMEOUT_SECS`, in your deployment
+
+### Capping MCP sessions
+
+An endpoint holds 1 024 sessions, each closed after five minutes unused:
+
+```bash title=".env"
+NESTRS_MCP__MAX_CONCURRENT_SESSIONS=4096
+NESTRS_MCP__SESSION_IDLE_TIMEOUT_SECS=900
+```
+
+Past the cap, `initialize` answers `503` with `Retry-After: 5`. A client opening a session a
+call reuses it instead.
+
+**What to search for:** an MCP client that opens a session a call, in your deployment
+
+### Bounding a graphql-ws socket
+
+A socket waits 3 seconds for `connection_init`, and holds 100 operations of 64 KiB a message:
+
+```bash title=".env"
+NESTRS_GRAPHQL__CONNECTION_INIT_TIMEOUT_SECS=10
+NESTRS_GRAPHQL__MAX_MESSAGE_BYTES=262144
+NESTRS_GRAPHQL__MAX_SOCKET_OPERATIONS=200
+```
+
+Raise the wait, up to 60, for a client that fetches a token first.
+
+**What to search for:** `connection_init`, in your deployment
+
+### Answering a Ping
+
+A socket pings a peer silent for 20 seconds, and drops it 20 seconds later:
+
+```bash title=".env"
+NESTRS_WS__PING_INTERVAL_SECS=0
+NESTRS_GRAPHQL__PING_INTERVAL_SECS=0
+```
+
+Every client that reads answers a Ping, so only one that never reads needs the `0`. An MCP
+stream is pinged the same way, under `<PREFIX>_MCP__`.
+
+**What to search for:** a client that opens a socket and never reads it, in your deployment
+
+### Listing a browser's origin
+
+Both WebSocket upgrades and `/mcp` check a browser's `Origin`, whether CORS is on or off:
+
+```diff lang="bash" title=".env"
+-NESTRS_HTTP__CORS_ORIGINS=https://app.example.com/
++NESTRS_HTTP__CORS_ORIGINS=https://app.example.com,https://api.example.com
+```
+
+List the server's own origin too. A path, a trailing `/`, `null` or a Unicode host fails the
+boot, naming the entry's place.
+
+**What to search for:** `HTTP__CORS_ORIGINS`, in your deployment
+
+### Listing a proxy
+
+A range starts at its first address, and no list covers every address:
+
+```diff lang="bash" title=".env"
+-NESTRS_HTTP__TRUSTED_PROXIES=10.0.0.1/8
++NESTRS_HTTP__TRUSTED_PROXIES=10.0.0.0/8
+```
+
+A proxy whose headers do not parse, or name two clients, has every caller behind it read as
+the proxy: one rate-limit bucket. Have it append to `X-Forwarded-For`.
+
+**What to search for:** `HTTP__TRUSTED_PROXIES`, in your deployment
+
+### Turning Server-Timing on
+
+The header is sent in development and test alone:
+
+```bash title=".env"
+NESTRS_SERVER_TIMING__ENABLED=true
+```
+
+Set it where a staging dashboard or a synthetic check reads the header.
+
+**What to search for:** a check that reads `Server-Timing`, in your deployment
+
+### Reaching an OAuth provider
+
+Every provider endpoint and redirect is `https`, loopback excepted in development and test:
+
+```diff lang="bash" title=".env"
+-NESTRS_OAUTH_CLIENT__AUTH_URL=http://idp.internal/authorize
++NESTRS_OAUTH__CLIENT__AUTH_URL=https://idp.internal/authorize
++NESTRS_OAUTH__CLIENT__TLS_CA_CERT=/etc/ssl/idp-ca.pem
+```
+
+A sign-in started before the deploy fails its callback once, the cookie being
+`__Host-oauth_tx` now.
+
+**What to search for:** `http://` in a provider's variables, in your deployment
+
+### Choosing an exporter
+
+An exporter nestrs does not build fails the boot:
+
+```diff lang="bash" title="the process's environment"
+-OTEL_TRACES_EXPORTER=console
++OTEL_TRACES_EXPORTER=otlp
+```
+
+`none` turns a signal off, and `OTEL_SDK_DISABLED=true` all three. An endpoint set on a
+binary built without the `opentelemetry` feature fails the boot too.
+
+**What to search for:** `OTEL_TRACES_EXPORTER`, `OTEL_METRICS_EXPORTER`, `OTEL_LOGS_EXPORTER`, in your deployment
+
+### Exporting to an OTLP endpoint
+
+A credential or a query travels in the variable made for it, over `https`:
+
+```diff lang="bash" title="the process's environment"
+-OTEL_EXPORTER_OTLP_ENDPOINT=http://key@collector.internal:4318
++OTEL_EXPORTER_OTLP_ENDPOINT=https://collector.internal:4318
++OTEL_EXPORTER_OTLP_HEADERS=authorization=Basic%20a2V5
+```
+
+Each other shape fails the boot, naming the variable. A query goes on each signal's own
+endpoint.
+
+**What to search for:** `OTEL_EXPORTER_OTLP_`, in your deployment
+
+### Setting the SDK's numbers
+
+A number, a sampler or a codec the SDK cannot honour fails the boot, where it kept a default:
+
+```diff lang="bash" title="the process's environment"
+-OTEL_BSP_SCHEDULE_DELAY=5s
+-OTEL_EXPORTER_OTLP_COMPRESSION=zstd
+-OTEL_PROPAGATORS=b3
++OTEL_BSP_SCHEDULE_DELAY=5000
++OTEL_EXPORTER_OTLP_COMPRESSION=gzip
++OTEL_PROPAGATORS=tracecontext,baggage
+```
+
+Durations are whole milliseconds, a batch is at most its queue, and a zero timeout is none.
+
+**What to search for:** `OTEL_BSP_`, `OTEL_BLRP_`, `OTEL_TRACES_SAMPLER`, `OTEL_PROPAGATORS`, in your deployment
+
+### Naming the telemetry's service
+
+A blank name fails the boot, and resource attributes are percent-decoded:
+
+```diff lang="bash" title="the process's environment"
+-OTEL_SERVICE_NAME=
+-OTEL_RESOURCE_ATTRIBUTES=team=r%d
++OTEL_SERVICE_NAME=api
++OTEL_RESOURCE_ATTRIBUTES=team=r%25d
+```
+
+Unset, the name is the binary's. A variable nestrs reads nowhere is said once, as `an
+OpenTelemetry variable is passed over`.
+
+**What to search for:** `OTEL_SERVICE_NAME`, `OTEL_RESOURCE_ATTRIBUTES`, in your deployment
+
+### Scaling a queue worker
+
+KEDA reads the stream's length, since the 6.x list stays at zero:
+
+```diff lang="yaml" title="worker-scaledobject.yaml"
+-    - type: redis
++    - type: redis-streams
+       metadata:
+-        listName: audio:active
+-        listLength: "20"
++        stream: "nestrs:queue:{audio}:jobs"
++        streamLength: "20"
+```
+
+Keep `minReplicaCount: 1` where jobs are delayed or retried. See
+[Scaling on queue depth](/redis-queue/#scaling-on-queue-depth).
+
+**What to search for:** `listName`, `listLength`, in your deployment
+
+### Granting an ACL
+
+Every key sits under `nestrs:`, one prefix a binding:
+
+```diff lang="text"
+-ACL SETUSER worker on ><password> ~audio:* <commands>
++ACL SETUSER worker on ><password> ~nestrs:queue:* ~nestrs:throttler:* ~nestrs:schedule:* <commands>
+```
+
+Each binding's page lists the commands it sends, as
+[the queue's](/redis-queue/#where-a-queue-lives) does.
+
+**What to search for:** `ACL SETUSER`, `user` lines of `users.acl`, in your deployment
+
+### Setting the rate limiter's key
+
+A bucket is filed under a pseudonym of its caller, so the limiter on Valkey needs a key:
+
+```bash title=".env"
+NESTRS_THROTTLER__PSEUDONYM_KEY_FILE=/run/secrets/throttler-pseudonym-key
+```
+
+Give every replica the same 32 bytes or more, or the boot refuses. The 6.x buckets expire on
+their own.
+
+**What to search for:** a dashboard over the rate limiter's keys, in your deployment
+
+### Verifying Valkey's certificate
+
+`rediss://` is verified, against the system's authorities and one you name:
+
+```diff lang="bash" title=".env"
+-NESTRS_REDIS__URL=redis://cache.internal:6379
++NESTRS_REDIS__URL=rediss://cache.internal:6379
++NESTRS_REDIS__TLS_CA_CERT=/etc/ssl/valkey-ca.pem
+```
+
+A URL ending in `#insecure` fails the boot. `TLS_CERT` and `TLS_KEY` beside it name a client certificate.
+
+**What to search for:** `redis://`, `#insecure`, in your deployment
+
+### Verifying Postgres's certificate
+
+A connection is verified unless its URL turns TLS off:
+
+```diff lang="bash" title=".env"
+-NESTRS_DATABASE__URL=postgres://app@db.internal/app?sslmode=require
++NESTRS_SEAORM__URL=postgres://app@db.internal/app?sslrootcert=/etc/ssl/db-ca.pem
+```
+
+Only `verify-full` and `disable` are read. `PGSSLROOTCERT` is the root of verification, so
+it names the server's own authority.
+
+**What to search for:** `sslmode=`, `PGSSLMODE`, `PGSSLROOTCERT`, in your deployment
+
+### Giving the shutdown its grace
+
+HTTP and the worker each drain for 20 seconds, inside 29.5 for the whole way down:
+
+```yaml title="worker.yaml"
+terminationGracePeriodSeconds: 55 # a 45-second drain, plus 9.5
+env:
+  - name: NESTRS_QUEUE__SHUTDOWN_TIMEOUT_SECS
+    value: "45"
+```
+
+6.x drained a worker for 30, and waited for every HTTP request. See
+[The way down](/fundamentals/shutdown/#the-way-down).
+
+**What to search for:** `REDIS__WORKER__SHUTDOWN_TIMEOUT_SECS`, `terminationGracePeriodSeconds`, in your deployment
+
+### Leaving the load balancer first
+
+HTTP stops accepting at the signal, so the pod leaves its endpoints before:
+
+```yaml title="api.yaml"
+terminationGracePeriodSeconds: 35
+containers:
+  - name: api
+    lifecycle:
+      preStop:
+        sleep: { seconds: 5 }
+```
+
+The `sleep` action needs Kubernetes 1.30. Its seconds count inside the grace.
+
+**What to search for:** `preStop`, in your deployment
+
+### Reading an operation's outcome
+
+`http.request` names the route's template, and says how a request ended with no answer:
+
+```diff lang="text"
+-INFO nest_rs::operation: http.request method=GET path="/posts/42" status=200 user_agent="curl/8.14.1"
++INFO nest_rs::operation: http.request verb=GET path="/posts/{id}" status=200
++INFO nest_rs::operation: http.request verb=GET path="/posts/{id}" outcome="cancelled"
+```
+
+A panic says `outcome="panic"`, and the user agent moved to the span.
+
+**What to search for:** `method=`, `user_agent`, in your dashboards
+
+### Filtering on a boot line
+
+Every edge says a unit it serves in one line, `mounted`:
+
+```diff lang="text"
+-INFO nest_rs::routes: mounted route controller="PostsController" method="GET" path="/posts" handler="list"
+-INFO nest_rs::queue: registered queue processor processor="AudioProcessor::transcode" queue="audio"
+-INFO nest_rs::schedule: scheduled job (cron) provider="AudioTasks" method="heartbeat"
+-INFO nest_rs::app: shutdown signal received signal="SIGTERM"
++INFO nest_rs::routes: mounted host="PostsController" method="list" verb="GET" path="/posts"
++INFO nest_rs::queue: mounted host="AudioProcessor" method="transcode" queue="audio"
++INFO nest_rs::schedule: mounted host="AudioTasks" method="heartbeat" trigger="cron"
++INFO nest_rs::app: app draining signal="SIGTERM"
+```
+
+`transport listening` at `info` is `app ready`, with the addresses bound.
+
+**What to search for:** `mounted route`, `registered queue`, `scheduled job`, `shutdown signal received`, in your dashboards
+
+### Filtering on an operation line
+
+`method` is the Rust method everywhere, and a protocol's own word has its field:
+
+```diff lang="text"
+-INFO nest_rs::operation: graphql.operation role="query" operation="posts"
+-INFO nest_rs::operation: schedule.tick provider="AudioTasks" method="heartbeat"
++INFO nest_rs::operation: graphql.field kind="query" field="posts" host="PostsResolver" method="posts"
++INFO nest_rs::operation: schedule.tick host="AudioTasks" method="heartbeat"
+```
+
+HTTP's is `verb`, MCP's `mcp_method`. A duration ends in `_ms`, and a table or a type reads by
+its short name.
+
+**What to search for:** `role=`, `operation=`, `provider=`, in your dashboards
+
+### Filtering on a denial
+
+A guard's denial names the unit it refused, field by field:
+
+```diff lang="text"
+-WARN nest_rs::layers: guard denied the request guard="…AuthnGuard<…>" status=401
+-WARN nest_rs::authz: response masking failed
++WARN nest_rs::authn: guard denied the request guard="AuthnGuard<JwtStrategy<Claims>>" host="PostsController" method="list" verb="GET" path="/posts" status=401
++WARN nest_rs::authz: a reply's row is withheld from its caller entity="posts" host="PostsController" method="list"
+```
+
+A guard, an entity and a subject read by their short names, as your code writes them.
+
+**What to search for:** `guard denied`, `response masking failed`, in your dashboards
+
+### Filtering on a failure line
+
+A `5xx` is filed once, by the edge, with the unit beside the error:
+
+```diff lang="text"
+-ERROR nest_rs::orm: service error surfaced as 500 kind="db" detail=…
++ERROR nest_rs::http: request failed verb="GET" path="/posts" error=…
+```
+
+A `503` is `request unavailable`, at `warn`. A failure a filter answers as a `4xx` files none.
+
+**What to search for:** `service error surfaced as 500`, in your dashboards
+
+### Counting a span in error
+
+A span is `Error` for the server's own failure alone. A caller's failure shows on the line:
+
+```text
+INFO nest_rs::operation: ws.message event=message outcome="error"
+```
+
+An alert meant to count every failure reads the operation line. A span that holds an `error`
+line is `Error` all the same.
+
+**What to search for:** an alert that counts spans in error, in your dashboards
+
+### Opening a library's lines
+
+A library's own lines are written once `RUST_LOG` names it:
+
+```diff lang="bash" title="the process's environment"
+-RUST_LOG=info
++RUST_LOG=info,rmcp=info
+```
+
+It holds rmcp, h2, rustls, tungstenite, sqlx and the OTLP exporter. A `text` console colours
+a terminal alone.
+
+**What to search for:** `RUST_LOG`, in your deployment
+
+### Keeping a duration in its range
+
+Every duration has a range, and one outside it fails the boot, naming the variable:
+
+```diff lang="bash" title=".env"
+-NESTRS_QUEUE__SHUTDOWN_TIMEOUT_SECS=0
++NESTRS_QUEUE__SHUTDOWN_TIMEOUT_SECS=20
+```
+
+In code, off is `None`, never a zero. The [env-var reference](/configuration/env-reference/)
+gives each range.
+
+**What to search for:** `_SECS=0`, in your deployment
+
+### Naming the app's origin
+
+An app that authenticates names who signs its tokens and who they are for:
+
+```bash title="apps/api/.env"
+NESTRS_AUTHN__ISSUER=http://localhost:3000
+NESTRS_AUTHN__AUDIENCE=http://localhost:3000
+```
+
+A deployment sets its public URLs. An app under `OAuthResourceModule` reads both off its
+resource.
+
+**What to search for:** `AUTHN__`, in your deployment
+
+### Choosing Valkey's topology
+
+The server is Valkey 9.1, and the URL's scheme declares its topology:
+
+```diff lang="bash" title=".env"
+-NESTRS_REDIS__URL=redis://node-1:6379
++NESTRS_REDIS__URL=rediss-cluster://node-1:6379,node-2:6379
+```
+
+`rediss-sentinel://` names the sentinels. A scheme the server does not match fails the boot.
+See [Valkey](/redis/).
+
+**What to search for:** `REDIS__URL`, in your deployment
+
+### Choosing an eviction policy
+
+A server holding the rate limiter or the schedule evicts nothing:
+
+```diff lang="text"
+-maxmemory-policy allkeys-lru
++maxmemory-policy noeviction
+```
+
+Under `allkeys-*`, a job can be evicted. A server holding queues alone may run a `volatile-*`
+policy: see [Eviction](/redis/#eviction).
+
+**What to search for:** `maxmemory-policy`, in your deployment
+
+### Installing the demo chart
+
+Each app has a Secret of its own, holding what its `reads` names:
+
+```diff lang="yaml" title="values.yaml"
+-existingSecret: demo-env
++defaults:
++  existingSecret: demo-env
++apps:
++  api: { host: api.example.com }
+```
+
+The chart refuses an install missing a hostname, or a key no app reads. With GitHub's id in
+that Secret, set `SOCIAL__GITHUB__REDIRECT_URL` in `config`.
+
+**What to search for:** `existingSecret`, `-env`, in your deployment
 
 ## 18. Drain each Redis queue's 6.x jobs
 
-6.x kept a queue's jobs at the root of
-the keyspace; 7.0 keeps them on a stream under `nestrs:queue:{<queue>}` and
-reads nothing 6.x left, so keep the 6.x workers running until those keys are
-empty — [Upgrading queues from 6.x](/queue/upgrading/).
+### Draining a queue
+
+7.0 reads nothing 6.x left at the root of the keyspace, so a job left there never runs:
+
+```diff lang="bash" frame="terminal"
+-redis-cli -u "$NESTRS_REDIS__URL" --scan --pattern 'audio:*'
++redis-cli -u "$NESTRS_REDIS__URL" --scan --pattern 'nestrs:queue:{audio}:*'
+```
+
+Keep the 6.x workers running until the first prints nothing, as
+[Upgrading queues from 6.x](/queue/upgrading/) lays out.
+
+**What to search for:** each `#[queue(name` of your app, in your deployment
 
 ## What fails if you get it wrong
 
-- **A GraphQL client leaving a required variable out**, `$id: ID!` with no default,
-  reads `Variable "$id" of required type "ID!" was not provided.`, and the operation
-  runs nothing: it used to run, `@skip(if: $x)` keeping its selection,
-  `@include(if: $x)` dropping it, and an argument's root field alone failing. Send the
-  variable, or declare it a default. A client relying on `@skip` or `@include` ignoring
-  a default now reads what its document says.
-- **A GraphQL client sending `null` for a variable its type declares Non-Null**,
-  `$hint: String!` sent `null`, or `[1, null]` for `$ids: [ID!]`, reads
-  `Variable "$hint" of non-null type "String!" must not be null.` (or `… must not hold
-  null at "ids[1]".`), and the operation runs nothing: a nullable argument read the
-  `null`, and a mutation ran its root fields. Declare the variable nullable, or send a
-  value.
-- **A GraphQL object with no key to answer reads `{}`**, where it read `null`:
-  `{ org { name @skip(if: true) } }`, or a type condition applying to nothing the value
-  is, `{ node { ... on Post { title } } }` over a `Comment`. An object selected twice at
-  one place, `{ org { name @skip(if: true) } org { id } }` or two copies one of whose
-  every field failed, reads what each copy selects, where whichever finished first hid
-  the other. A client reading that `null` as "no object" reads the value's `None`
-  alone now.
-- **A GraphQL document selecting a list of lists twice at one place with different
-  selections**, `{ grid { a } grid { b } }` with `grid: [[Cell!]!]!`, or two fragments
-  each selecting `grid` otherwise, answers each cell's `a` and `b`, where it answered one
-  copy's cells and lost the other's.
-- **A GraphQL type condition on a union spread where a member of it is resolved**,
-  `{ user { ... on SearchResult { ... on User { name } } } }` with `SearchResult` a union
-  holding `User`, answers the member's fields, where it answered `{}`. Spread where a
-  member is resolved among types the union does not hold, it is copied once per member,
-  and nested deep enough reads `Query is too complex.` once its copies would pass
-  `max_complexity`.
-- **A GraphQL document selecting one key twice at one place with different fields or
-  arguments under different type conditions**, `{ a: user { id } ... on Query { a: org {
-  id } } }`, reads an `INVALID_ARGUMENT` refusal at the copy that differs and runs
-  nothing, where it answered both fields under one key. Give each copy its own alias.
-- **A GraphQL document selecting one key twice at one place in two shapes**, whichever
-  types its copies are selected on, `{ search { ... on User { x: name } ... on Org { x:
-  size } } }` with `name: String!` and `size: Int!`, reads an `INVALID_ARGUMENT` refusal,
-  `the operation selects "x" more than once at one place with different response
-  shapes`, at the copy that differs, and runs nothing, where it answered a string for one
-  row and a number for the next. Give each copy its own alias.
-- **A GraphQL subscription whose root names other than one field** — a second root
-  field, `subscription { a b }`, one twice, one through a fragment, or one under `@skip`
-  or `@include` — reads an `INVALID_ARGUMENT` refusal
-  [saying which](/graphql/#what-fails-if-you-get-it-wrong), `the subscription selects "b"
-  beside "a" at its root` for the first, and opens nothing, where it streamed each root
-  field's items beside the other's, each copy's twice, and nothing for a fragment
-  (GraphQL §5.2.3.1). Open one subscription per root field, on one socket.
-- **A GraphQL document spreading its fragments again past `max_complexity`** reads `Query
-  is too complex.` before anything walks it, a `__typename` at the end of them included,
-  which was answered; so does one whose arguments copy or scan more than twice what the
-  request may carry, `max_body_bytes` on a `POST` and `max_message_bytes` on a graphql-ws
-  socket, a key repeated with thousands of arguments among them. `max_complexity: None`
-  leaves a fragment's repeats at ten million. Spread less, or raise the limit, which also
-  holds a score under one that its repeats pass.
-- **A GraphQL document whose fields below a list read more than 4 KiB of arguments**,
-  which each row reads again, `query($v: String) { rows { f(x: $v) } }` with a large
-  `$v`, reads `Query is too complex.` and runs nothing, where every row copied the value.
-  Read the value once, on a root field or one only objects stand above, or raise
-  `max_list_argument_bytes` (`<PREFIX>_GRAPHQL__MAX_LIST_ARGUMENT_BYTES`), `None` or `0`
-  to turn it off.
-- **A GraphQL document holding a fragment no operation spreads** reads `Fragment "F" is
-  never used` for the first in its text alone, where validation listed each beside the
-  document's other errors. It was refused either way.
-- **A client generated from `/api-json`** reads `2XX` where it read `200` on a route whose
-  status the handler computes, new responses on every operation, and a text or bytes body where
-  it read none: a generated type naming `200` for one moves, or the route says
-  `#[http_code(200)]` where its status never varies.
-- **An `OTEL_TRACES_EXPORTER`, `OTEL_METRICS_EXPORTER` or `OTEL_LOGS_EXPORTER`
-  naming an exporter nestrs does not build** — `console`, `zipkin`,
-  `prometheus`, a misspelling — fails `OpenTelemetry::init` with `invalid value
-  for OTEL_TRACES_EXPORTER: must name otlp, …`, naming the variable and never
-  its value; so do `none` beside `otlp`, `otlp` named for a signal no
-  endpoint reaches, and, in a binary built without the `otlp` feature, any
-  value but `none`. 6.x read none of them: a deployment that set one for
-  another service's sake unsets it, or sets `none`. `none` and
-  `OTEL_SDK_DISABLED=true` are honoured, so a signal they switch off exports
-  nothing, and the boot line says `off (OTEL_TRACES_EXPORTER=none)`.
-- **An OpenTelemetry variable nestrs cannot honour** fails `OpenTelemetry::init`
-  naming it and never its value: `OTEL_EXPORTER_OTLP_COMPRESSION` other than
-  `gzip` or `none` (`zstd` included), `OTEL_PROPAGATORS` other than
-  `tracecontext,baggage` (`b3`, `jaeger`, `none`, or one of the two alone),
-  `OTEL_TRACES_SAMPLER` naming a sampler the SDK does not build (`xray`,
-  `jaeger_remote`, a name not in lowercase), `OTEL_TRACES_SAMPLER_ARG` outside
-  0 to 1, an `OTEL_EXPORTER_OTLP_METRICS_TEMPORALITY_PREFERENCE` other than
-  `cumulative`, `delta` or `lowmemory`, and `OTEL_CONFIG_FILE`. 6.x read none
-  of them: unset it, or set what the sentence accepts.
-- **`OTEL_EXPORTER_OTLP_HEADERS` beside an `http://` endpoint on another
-  host** fails the boot naming both variables, since the collector's
-  credential would cross the network in clear; so does such an endpoint
-  carrying a query, naming the variable that set it. Export over
-  `https://`, or to a collector on loopback (`localhost`, `127.0.0.1`,
-  `[::1]`), which keeps receiving both, dialled past any proxy the
-  environment names.
-- **A number the SDK reads that is not a whole number** — an
-  `OTEL_BSP_*` or `OTEL_BLRP_*` setting (digits alone, as the SDK reads
-  them), a span limit or `OTEL_ATTRIBUTE_COUNT_LIMIT`, an export timeout or
-  `OTEL_METRIC_EXPORT_INTERVAL` — fails `OpenTelemetry::init` naming the
-  variable, where the SDK kept its default in silence. Write it in
-  milliseconds, or as a count, or unset it.
-- **Userinfo in an OTLP endpoint** (`https://key@collector:4318`), which no
-  request carries, fails the boot naming the variable or the pinned
-  `otlp_endpoint`, over `https://` and to loopback too: the collector never
-  saw the credential, and answered 401. Move it to
-  `OTEL_EXPORTER_OTLP_HEADERS` (`authorization=Basic%20…`).
-- **A query on `OTEL_EXPORTER_OTLP_ENDPOINT`** (or the pinned
-  `otlp_endpoint`) fails the boot naming it: the signal's path landed inside
-  the query, and the export at the collector's root. Set each signal's
-  own endpoint with its query (`OTEL_EXPORTER_OTLP_TRACES_ENDPOINT`, …), used
-  as given, or move the parameter to a header.
-- **A headers pair the SDK dropped in silence** — no `=`, an empty key or
-  value, a name no header may carry — fails the boot naming the variable;
-  and a signal's own headers variable set empty now reads as unset, so the
-  general `OTEL_EXPORTER_OTLP_HEADERS` reach that signal too, as the
-  specification orders.
-- **`OTEL_RESOURCE_ATTRIBUTES` is percent-decoded**, as the resource
-  specification writes it: a `%` meant literally is written `%25`, and a
-  member with no `=`, an empty key or an escape that does not decode fails
-  the boot naming the variable, where the SDK dropped the member or exported
-  the escape as written.
-- **A batch processor's queue or batch size of `0`, or a batch above its
-  queue** (`OTEL_BSP_MAX_EXPORT_BATCH_SIZE` above `OTEL_BSP_MAX_QUEUE_SIZE`,
-  2048 when unset; the `OTEL_BLRP_*` pair alike), fails the boot naming the
-  variable: a queue of none dropped every span or log record, and the SDK
-  lowered the batch to the queue in silence. Write a positive size, the
-  batch at most the queue.
-- **An `OTEL_BSP_SCHEDULE_DELAY` or `OTEL_BLRP_SCHEDULE_DELAY` of `0`**, on
-  which the SDK's worker polled its channel without pause, a core per
-  processor, or an **`OTEL_BSP_MAX_QUEUE_SIZE` or `OTEL_BLRP_MAX_QUEUE_SIZE`
-  above 1,048,576**, which the SDK allocates whole when the processor starts,
-  fails the boot naming the variable, the queue's sentence saying what the
-  ceiling costs. Write a delay of 1 ms or more, and a queue within the
-  ceiling.
-- **A zero export timeout** is no limit now, as the specification reads it:
-  the processor's bound (`OTEL_BSP_EXPORT_TIMEOUT`,
-  `OTEL_METRIC_EXPORT_TIMEOUT`, `OTEL_BLRP_EXPORT_TIMEOUT`, 30 s by default)
-  cuts the export, where a zero cut every export before it was sent. Both
-  at zero fail the boot naming them: set one to a bound in milliseconds.
-- **A blank `OTEL_SERVICE_NAME`**, an empty or blank `service.name` in
-  `OTEL_RESOURCE_ATTRIBUTES`, or an empty or blank pinned `service_name`
-  fails the boot naming it, where the app exported under the blank name.
-  Write the service's name, or leave it unset for the binary's.
-  A binary built without the `otlp` feature holds to it too, and fails on an
-  `OTEL_RESOURCE_ATTRIBUTES` that does not read.
-- **A filter on `an OpenTelemetry variable does not hold what it must`**
-  reads `an OpenTelemetry variable is passed over` now, its `expected` field
-  `reason`; it names, too, each specification variable this build serves
-  nowhere (`OTEL_LOG_LEVEL`, `OTEL_ATTRIBUTE_VALUE_LENGTH_LIMIT`, …).
-- **A pipeline stripping colour escapes from a `text` console** finds none:
-  the console colours a terminal alone, and `NO_COLOR` off one.
-- **A binary built without the `otlp` feature with an endpoint set** —
-  `OTEL_EXPORTER_OTLP_ENDPOINT`, a signal's own, or a pinned `otlp_endpoint` —
-  fails the boot naming it and the feature, rather than export nothing in
-  silence. Build it with the umbrella's `opentelemetry` feature, or switch the
-  signal off (`OTEL_TRACES_EXPORTER=none`, or `OTEL_SDK_DISABLED=true`).
-- **A filter matching the boot line's `traces=off (no endpoint)`** reads
-  `traces="off (no endpoint)"` on a text console now; JSON is unchanged.
-- **A client comparing the OpenAPI document's `info`** reads the binary's
-  package name and version in `info.title` and `info.version`, where 6.x
-  published `nestrs API` and `0.1.0`; pin `<PREFIX>_OPENAPI__TITLE` and
-  `VERSION` to keep others. An MCP endpoint nobody named reports the binary's
-  name and version where it reported `rmcp`'s.
-- **`<PREFIX>_SEAORM__MIN_CONNECTIONS` above `MAX_CONNECTIONS`** fails the boot
-  naming both, where sqlx clamped it in silence and kept fewer idle than asked
-  for.
-- **A provider still injecting `Arc<dyn JobProducer>`** fails the boot: no
-  binding registers a backend's contract any more, and the refusal names the
-  handle to inject, `Arc<nest_rs::queue::Jobs>`. A `push` still passing a third
-  argument, `JobProducerExt` imported, or `push_json` fails to compile: the
-  handle's `push` takes the marker and the job, `push_with` the options too.
-- **A route 6.x served unguarded** stops the boot:
+| What you see | What to do |
+|---|---|
+| `FactoryCycleError` at boot | Drop one of the two `_after` declarations it names |
+| `UnregisteredModuleError` at boot | Import the module in `register` too, through `ContainerBuilder::import` |
+| `ContainerError::LateFactory`, or `SeedRefused` | Queue the factory in `collect`; seed a value that passes its check |
+| `UnboundedTransportError` at boot | Give your transport a stop bound under a day |
+| `InitFailedError` from `init` or `run` | Build a new app: a failed one does not run again |
+| `BudgetPastNetError` at boot | Lower the setting it names |
+| `ConfigError::ContestedVariable` at boot | Give one of the two configs its own key or namespace |
+| `ConfigError::SharedInstance` at boot | Rename the named instance |
+| `ConfigError::UnboundedDuration` at boot | Declare the field with `#[config(bounds = …)]` |
+| The boot refuses `protocol=resp3` in a Valkey URL | Remove it: nestrs does not speak RESP3 |
+| `scheduled jobs share one name` at boot | Rename one host, or fold the two methods |
+| The boot refuses several `#[process]` methods at once | Fix each one it lists, in [step 14](#14-check-what-each-consumer-declares) |
+| The boot refuses an entity key without `federation` | Set `<PREFIX>_GRAPHQL__FEDERATION=true`, or drop the key |
+| The boot refuses an `McpIdentity`, or one prompt declared twice | Name a served host; give each prompt one |
+| The boot refuses what a hand-built `HttpTransport` holds | Pin a value its variable would accept |
+| The boot refuses a protected resource's URI | Drop its userinfo, and use `https` in production |
+| The boot refuses a credential or a missing database | Fix the variable it names |
+| An MCP session answers `404` after the upgrade | Open a new one: [step 16](#reopening-an-mcp-session) |
+| An interceptor or a filter runs around jobs and messages | Read the edge from `cx.edge()`: [step 10](#10-move-every-layer-onto-the-unit-context) |
+| An operation line reads `error` where it read `ok` | Nothing: an aliased `Result` counts now |
+| A handler answers `500` where it answered `400` | Match `Path<T>` to the route's parameters |
+| A long report answers `503` after 15 seconds | Raise `<PREFIX>_SEAORM__STATEMENT_TIMEOUT_SECS`, or run it as a job |
+| A sign-in fails on its provider's answer | Reach it over `https`; keep the answer under 64 KiB |
+| `requiredScopes` lists fewer scopes | Ask for those: they are the narrowest grant's |
+| A daily job runs twice on a fall-back day | Read its `#[cron]` beside its time zone |
+| A suite prints far more lines | Set `RUST_LOG=warn` in `.env.test` |
+| An outbound call carries no `traceparent` | Send it through `ReqwestMiddleware`, or read `current_traceparent()` |
+| The dependency policy refuses `ring` | Take `runtime-tokio` and `tls-rustls-aws-lc-rs` in your own `sea-orm` line |
 
-  ```text frame="terminal"
-  Error: routes no guard identifying a caller covers and none marks `#[public]`: POST /thing (create), GET /thing (read) — a route runs such a guard or is open on purpose; list `GlobalGuards<(...)>` in the providers of the module the app boots, bind `#[use_guards(...)]` on a controller or a gateway, `EndpointGuards<View, (...)>` on an endpoint carrying units, or open it on purpose: `#[public]` on a route, a message or a GraphQL operation, `McpModule::for_root(McpAccess::Public)` on an MCP endpoint. A guard that identifies no one, a rate limit or one of your own declaring no `phase()`, covers nothing: declare its `GuardPhase::Authentication` or `Authorization`, or write `#[public]`
-  ```
-
-  Bind a guard where the route should be closed, and write `#[public]` where it
-  is open on purpose.
-- **A route under a rate limit alone**, or under a guard of your own declaring no
-  `phase()`, stops the boot the same way, as does a message under an upgrade running no
-  other guard, an operation under such a `/mcp`, a hand-written MCP handler there and a
-  gated self-mount:
-
-  | Edge | What stops | What boots |
-  |---|---|---|
-  | HTTP | `#[use_guards(ThrottlerGuard)]` or `GlobalGuards<(ThrottlerGuard,)>` and no posture | `#[public]` on the route, or an authentication guard beside it |
-  | WebSocket | a message under `ThrottlerGuard` alone, at the upgrade or beside it | `#[public]` on the message, or an authentication guard at the upgrade |
-  | MCP | an operation of a gated `/mcp` under `ThrottlerGuard` alone | `#[public]`, a guard of its own declaring its phase, or an authentication guard at the request |
-  | GraphQL | nothing new: its posture is already mandatory | — |
-
-  Write `GuardPhase::Authentication` or `Authorization` on a guard of your own that does
-  gate.
-- **A client branching on `FORBIDDEN` for a visitor's call to a field whose guard reads
-  the principal** now reads `UNAUTHENTICATED`, the class a missing credential answers
-  everywhere. On HTTP, a `#[public]` route with such a guard answers `401`, not `500`.
-- **A GraphQL client reading a `FORBIDDEN`'s `extensions.fields`** reads each as the schema
-  spells it, `workStatus` where it read `work_status`. A scalar's keys stay what it reads
-  in the scalar.
-- **A configuration refusal** opens on the variable it refuses —
-  ``invalid value for <PREFIX>_HTTP__PORT: …`` — and a validation failure lists
-  each field beside its variable, ``client_id (<PREFIX>_ISSUER__CLIENT_ID):
-  length``, never the value; code downcasting the boot's error to
-  `FactoryFailedError` to read a config failure finds the `ConfigError` itself.
-  A log setting that does not parse — `<PREFIX>_LOG_FORMAT=jsno`, a
-  `RUST_LOG` directive with a wrong level — stops the boot naming the
-  variable, where 6.x took the default in silence.
-- **A log filter or a dashboard keyed on a unit's boot line** — `mounted route`,
-  `mounted operation`, `mounted message`, `mounted mcp host`,
-  `registered queue processor`, `scheduled job (…)` — or on its `controller`,
-  `handler`, `resolver`, `gateway` or `processor` field, the schedule's
-  `provider`, or MCP's `kind` and `tools`, reads nothing: every edge says a
-  unit it serves as one `mounted` line with `host` and `method` and its
-  address (`verb` and `path`, `field`, `event`, `tool`, `prompt` or
-  `resource`, `queue`, `trigger`), and the module line at register reads
-  `module registered`. On HTTP's mount line `method` is now the Rust method
-  and the HTTP method is `verb`, so a filter on `method="GET"` there reads
-  nothing.
-- **A log filter or a dashboard on an operation line's protocol fields** reads
-  nothing under its old word; `method` is the Rust method wherever a line says it.
-  `http.request`'s `method` and `route` are `verb` and `path`. `mcp.operation`'s
-  `method` is `mcp_method`, and its `operation` is `tool`, beside a new `prompt` and
-  `resource`. `graphql.field`'s `role` and `operation` are `kind` and `field`, with
-  `host` and `method` beside them; `role="entity"` and `role="federation"` read
-  `kind="query"`, their `host` and `method` saying which. `graphql.operation`'s
-  `operation_type` is `kind`. `subscription item withheld` says `host`, `method`,
-  `kind` and `field` where `operation` held `subscription ticks`. OpenAPI's duplicate
-  warnings say `verb` and `conflicting_verb`, and three lines naming a site say `site`
-  where they said `route`. OpenAPI's lines omitting a route say `host` and `method` where
-  they said `controller` and `handler`, HTTP's warning on a route at the fallback's path
-  `host` where it said `controller`, and GraphQL's unreachable resolver `host` where it said
-  `resolver`. Spans keep their conventions' names.
-- **A log filter or a dashboard keyed on a line naming a unit** reads nothing under
-  its old field: a guard's denial says `method` and the unit's coordinates (`verb`
-  and `path`, `kind` and `field`, `path` and `event`, or `path` and the `tool`,
-  `prompt` or `resource`) where it said `address`, and `ws.message` and
-  `mcp.operation` say `path` beside them, as `ws.connect`, `ws.disconnect`,
-  `graphql.subscription` and every line naming a message or a socket do — under a
-  global prefix the path a client calls, prefix included — and its `guard` is the short name (`AuthnGuard<JwtStrategy<Claims>>`);
-  a scheduled job's or a lifecycle hook's lines say `host` where they said `provider`;
-  a job's and a listener's say `host` and `method` where `processor` and `listener`
-  held `Type::method`; `wired event listener` is `mounted`, at `info`.
-- **A log filter or an alert on a withheld chain's line** finds the unit's fields
-  beside `error`: `request failed` and `request unavailable` say `verb` and
-  `path`, as the `http.request` line does; `graphql operation failed` and
-  `unavailable` say `kind` and the root `field` the failure was met under, as
-  the `graphql.field` line does, whatever alias the document wrote;
-  `websocket message failed` from `.opaque()` says `path` and `event` as the
-  gateway's own always did, and `mcp operation failed` and `unavailable` say
-  `path` and the `tool`, `prompt` or `resource`. Each is filed once the answer
-  goes out, not at the `.opaque()` call — nor at `problem_error`'s on GraphQL: a
-  failure an exception filter answers as the caller's `4xx` files none, and a
-  chain kept in an error a handler then discards is lost with it.
-- **A log filter on what the boot says** reads nothing under its old word: `nestrs
-  starting` is `app starting`, whose `version` is your app's beside `framework`;
-  `attached module-contributed transport` is `transport attached`; a transport reads
-  `http`, `queue`, `schedule` or `outbox`, on every line and in a refusal's sentence,
-  where it read its type, so a `BootStep`'s `transport` and
-  `TransportContribution::name` hold that word; `cause` reads `sigint`, `sigterm`,
-  `transport_failed`, `no_transport`, `boot_failed` or `closed`; `log_format` reads `text`
-  or `json`; `max_connections` is a number; `sampler` is a sampler's name, what chose it in
-  `sampler_source`. A transport of yours keeps its short type name until it declares a
-  word, `fn name()`.
-- **A log filter on a surface no guard runs at** — `a gated endpoint runs no guard at
-  its request; it denies every request`, `no guard runs at the /graphql request —
-  graphql operations run unguarded` — reads `no guard at the request` on
-  `nest_rs::layers`, with `surface`, `path`, `then` and `hint`; GraphQL's sat on
-  `nest_rs::graphql`, and `graphql operations gated` is gone. `mounted endpoint` says
-  `surface` where it said `kind`, adds `host`, and is filed once per template a surface
-  registers, so a filter expecting one line per surface or a surface's bare path reads
-  the template instead.
-- **A log filter or an alert on a line's value** reads the operator's word where it read a
-  `Debug` or a type path. `phase="on_module_destroy"` for `OnModuleDestroy`, `action="read"`
-  for `Read`, a probe's `kind="liveness"` for `Liveness`, `scope="request"` for
-  `Some(Request)`, `shape="bare"` for `Bare`; `timeout_ms=1000` for `timeout=1s`, and every
-  other duration in `_ms` where it read `_secs` (`max_connection_ms`, `fresh_ms`,
-  `request_timeout_ms`, `shutdown_timeout_ms`, `body_read_timeout_ms`,
-  `operation_timeout_ms`, `idle_timeout_ms`), and a guard's denial `retry_after_ms` where
-  `retry_after` read seconds. `id` reads
-  the key's bare value, and `allowed_hosts`, `columns` and `scopes` a joined string. `entity` is the table
-  name on every line, `entity="posts"` where `no ambient Ability … denying all rows` said
-  `my_app::posts::Entity`. `subject` is the table or a `#[subject]`'s ident, `event` the
-  type's last segment (`PostPublishedEvent`), `related` the table, and `provider`,
-  `context_type`, `strategy`, `store`, a bound `service`, a stop's `type_name` and an unresolved
-  `layer` a short name.
-- **A log filter on `response masking failed`** matches nothing: a wire row refusing
-  where it is written says `a reply's row is withheld from its caller` at `warn`, or `a wire
-  row answered a caller it was not judged for` at `error`, with `entity`, `reason`, `host`,
-  `method` and the unit's coordinates on every edge, and
-  `authorization denied` does on a field grant's refusal, so a filter on `tool` or `method`
-  finds them.
-- **A log filter on a versioned route's `mounted` line** under `header` or `media_type`
-  versioning reads where the route mounts: `path="/v2/users"` where it read `/users`, as
-  a denial and the request's line do. `version` is on the line under the URI strategy too.
-- **A bounded duration outside its range** — a zero lease, a drain window
-  above an hour, a body-read gap at `0`, a request or message timeout past 3600
-  — fails the boot naming the variable and why the bound is there, whether the
-  value came from the environment or was pinned in code (then naming the field
-  too). A timeout past the shutdown window boots, and says so once at `warn`.
-- **A 6.x job left at the root never runs**: 7.0 does not read it. Finish
-  step 18.
-- **An app binding SeaORM and a queue backend over a database without
-  `nestrs_outbox`** refuses to boot: ``the outbox table `nestrs_outbox` is
-  missing: run `nestrs g migration nestrs_outbox`, then `nestrs run db up` ``.
-- **A listener running past its timeout** — ten minutes unless
-  `#[on_event(timeout = "…")]` declares one, where 6.x set none — is cut inside
-  its unit, which rolls back, so nothing it wrote stands. The bus logs `event
-  listener failed — dispatch continues with the next listener` at `error` on
-  `nest_rs::events`, its `error` reading ``the listener did not end within its
-  600s timeout, and was cut — `#[on_event(timeout = …)]` sets it``, and the next
-  listener runs. Declare a longer `timeout`, at most `"24h"`, or push a queue
-  job.
-- **A job firing once, renamed without `key`**, is a new job: through the
-  rolling deploy that ships the rename, the old build and the new one claim each
-  occurrence under two identities, and both fire it. Pin the old identity with
-  `key = "…"`, copied from the `key` its boot line names.
-- **A Redis URL ending in `#insecure`** fails the boot — it
-  ``asks to skip certificate verification (`#insecure`), which is refused`` —
-  where 6.x never spoke TLS to Redis at all. Trust the authority that signed
-  Redis's certificate with `<PREFIX>_REDIS__TLS_CA_CERT` instead. TLS material
-  no handshake could use fails the boot naming its variable.
-- **A Valkey Cluster named with `rediss://`**, the one scheme 6.x read, fails the
-  boot: ``the Redis URL declares the … topology, but … serves the … one``, naming the
-  three schemes and the variable. Name the Cluster's nodes with `rediss-cluster://`,
-  and a Sentinel deployment's sentinels with `rediss-sentinel://` — see
-  [Valkey](/redis/).
-- **A Postgres URL** with an unverified `sslmode`, an OAuth provider endpoint
-  over plain `http`, a non-loopback `http` redirect, or a loopback one outside a
-  development or test profile, fails the boot naming its variable and the RFC.
-- **A Postgres server only the system's store vouches for, beside libpq's
-  `PGSSLROOTCERT` naming another authority**, fails the boot ``TLS failed — name
-  the authority that signed its certificate in libpq's `PGSSLROOTCERT`, which this
-  process sets, …``: the variable is the root of verification, as libpq reads it.
-  Name the right authority there, or unset it. A certificate file `sslrootcert`,
-  `sslcert`, `sslkey` or a libpq variable names that the process cannot read fails
-  the boot at once naming where it is set, where it was retried until the connect
-  budget ran out.
-- **A CORS list** with `null`, a path, a trailing `/`, a Unicode host or a
-  forbidden method (`CONNECT`, `TRACE`, `TRACK`) fails the boot naming the list
-  and the entry's place, never the entry. A preflight for a method no route
-  serves is refused `403`, and each refused cross-origin request files one
-  `warn` on `nest_rs::http`. A scheme the URL standard does not call special
-  (`tauri://`, `chrome-extension://`) is compared byte for byte, its host's case
-  included: list it as the browser sends it.
-- **`<PREFIX>_HTTP__TRUSTED_PROXIES`** with a `/0` (`0.0.0.0/0`, `::/0`) or a
-  range with address bits set past its prefix (`10.0.0.1/8`) fails the boot
-  naming the entry's place, and ranges holding between them every address of a
-  family a caller connects from (`0.0.0.0/1,128.0.0.0/1`, or
-  `0.0.0.0/1,128.0.0.0/2,192.0.0.0/3`, short only of multicast and reserved
-  space) fail it naming the variable, as a list pinned in
-  code does. Name your proxies' own range, written from its first address; in
-  code, a `trusted_proxy!` literal the type refuses does not compile.
-- **A listed proxy writing a forwarding header the parser cannot read** — a
-  hostname or an IPv6 zone (`%eth0`) as a hop, a quote it left open — has every
-  caller behind it read as the proxy, one throttler bucket for all, and files
-  `forwarding header unreadable — no client is believed` naming the header.
-  Write each hop as RFC 7239 §6 spells a node (`for="[2001:db8::1]:4711"`).
-- **A listed proxy whose headers name two clients** — `X-Real-IP` written from
-  its peer beside an `X-Forwarded-For` a hop off the list wrote before it — has
-  every caller behind it read as the proxy, and files `forwarding headers
-  disagree about the client — neither is believed`. List that hop, or have the
-  proxy append to `X-Forwarded-For` (nginx's `$proxy_add_x_forwarded_for`).
-- **A multipart client whose boundary RFC 2046 does not admit** — longer than
-  70 characters, holding a character outside its set (`!`, `#`, `%`), ending in
-  a space, empty — or whose type names `boundary` twice, reads `400` with `the
-  multipart body is malformed: …` saying which, on a route reading `Multipart`
-  and on `/graphql`, where the body was read. Browsers, curl and the common
-  HTTP libraries write a boundary RFC 2046 admits.
-- **A cap or a deadline of `0`** — `<PREFIX>_HTTP__MAX_CONCURRENT_CONNECTIONS`,
-  `<PREFIX>_MCP__MAX_CONCURRENT_SESSIONS`, an idle or send timeout — fails the
-  boot naming the variable. A replica at its connection cap files
-  `connection cap reached; new connections wait in the listen backlog` once.
-  Intermittent `502`s from a balancer are an idle deadline below its own: the
-  `transport listening` line, at `debug` on `nest_rs::http`, names the value in
-  `idle_timeout_ms`.
-- **An MCP `initialize` past `<PREFIX>_MCP__MAX_CONCURRENT_SESSIONS`** — 1 024
-  live sessions per endpoint, where 6.x opened every one it was asked for — is
-  refused `503` with `Retry-After: 5` and the `UNAVAILABLE` class, and
-  `nest_rs::mcp` files `mcp session refused: the mount holds its maximum` at
-  `warn`, naming the cap. A client opening a session per call fills it within
-  `<PREFIX>_MCP__SESSION_IDLE_TIMEOUT_SECS`: reuse the session, or raise the
-  cap.
-- **The demo run under the production profile**: no file production reads names a
-  client, a sign-in resource or a key, from the workspace's root or from an app's own
-  directory. Once `nestrs run start <app>` names its database and what else comes
-  first, an app verifying tokens, every app but the worker, refuses `no JWT key
-  configured`, and `auth` the client registry above and `resources
-  (<PREFIX>_SIGN_IN__RESOURCES): at_least_one_resource`. Name your own on the
-  process, or declare `<PREFIX>_ENV=development` against the dev container. An app
-  of yours modelled on those files moves what authenticates anyone to its
-  `.env.development` and `.env.test` the same way.
-- **The demo chart with a social provider's client id in `auth`'s `existingSecret`**:
-  since 0.6.0 the chart derives a provider's redirect only from a client id it sees, in
-  `secrets`, `config` or `apps.auth.config` (since 0.7.0 in `auth`'s `extraEnv` too, and
-  as `<KEY>_FILE`), so `auth` refuses
-  ``social provider `github` is linked but misconfigured``, naming
-  `<PREFIX>_SOCIAL__GITHUB__REDIRECT_URL`. Set `SOCIAL__GITHUB__REDIRECT_URL` in the
-  chart's `config`.
-- **The demo chart's `existingSecret`** refuses the install since 0.7.0, naming
-  `defaults.existingSecret`: every app has a Secret of its own, `<release>-<app>`, holding
-  only what its `reads` names, where one Secret, `<release>-env`, handed every app all of
-  `secrets`. `defaults.existingSecret: <yours>` keeps one Secret for every app; an
-  `apps.<app>.existingSecret` per app keeps each to its own keys. A key of `secrets` no
-  app reads, a required one an app is not handed, and one an app is handed both as
-  `<KEY>` and as `<KEY>_FILE` now refuse the install, naming the key and the apps that
-  read it: add a key your own module reads under that app's `reads`. A tool reading
-  `<release>-env` or `<release>-issuer` as a Secret reads `<release>-<app>`.
-- **The demo chart without the hostname of `api` or `live`** refuses the install since
-  0.8.0, naming `AUTHN__AUDIENCE` and the app: each app verifying a token requires its
-  own audience, derived from its `host`, where the install went through and the app
-  refused its boot. An app kept off the Ingress pins it in `apps.<app>.config`.
-- **A log query on a renamed line or field** finds nothing: the 6.x line
-  `shutdown signal received` is `app draining`, `transport listening` at `info`
-  is `app ready`, `running lifecycle hook` is the `lifecycle.hook` line, a
-  WebSocket deadline's `message_timeout_secs` is `timeout_ms`, `cause="framework"`
-  or `cause="another_app"` is `cause="dependency"`, and an authentication line's
-  `detail` is `error`, the whole chain.
-**At boot, the refusals not named above**, each a sentence ending on its remedy:
-
-- **Two factories waiting on each other** fail the boot with `FactoryCycleError`:
-  `factory cycle: … — each waits on a factory output that a member of this set …
-  would provide`. Drop one `_after` declaration.
-- **A module imported in a `collect` alone**, the shape a hand-written `impl Module`
-  takes, fails with `UnregisteredModuleError`: `` `…` was imported in a collect phase
-  alone, so none of its providers registered``. Import it through
-  `ContainerBuilder::import` in its importer's `register` too.
-- **A factory queued in `register`, or a seed its module's check refuses**, answers
-  `ContainerError::LateFactory` or `ContainerError::SeedRefused` from a container built by
-  hand: queue it in `collect`, and seed a value that passes the check a read one passes.
-- **A transport of your own stating a stop bound past a day** fails with
-  `UnboundedTransportError`: `a transport's stop is bounded: declare its drain window`.
-- **`App::init` or `App::run` called again after an init that failed** answers
-  `InitFailedError`, `the app's init failed earlier: it does not run again`: build a new
-  app.
-- **A resource's budget at or past the net of a port waiting on it** fails with
-  `BudgetPastNetError`: ``…'s budget (…) must be shorter than …'s net (…)``, naming the
-  setting to lower.
-- **One variable read by two configuration types** fails with `ConfigError::ContestedVariable`:
-  `` `…` is read by two configuration types``. Give one its own key or namespace.
-- **A named instance reading a namespace another declaration holds** fails with
-  `ConfigError::SharedInstance`: ``the instance `…` reads the namespace `…`, which … also
-  claims``. Rename the instance.
-- **A `ClientTls` or other shared vocabulary under a field of another name** fails with
-  `ConfigError::MisnamedField`, ``name the field `…` ``: its refusals name its variables by
-  that field's key.
-- **A duration read through a `ConfigService` reader** fails with
-  `ConfigError::UnboundedDuration`: `` … is a duration, and a duration is read through the
-  `DurationBounds` its field names``. Declare the field with `#[config(bounds = …)]`.
-- **A Redis URL asking for RESP3 (`protocol=resp3`)** fails the boot naming the variable to
-  remove it from: nestrs does not speak RESP3 to Redis.
-- **A queue lease not above one and a half times the Redis budget** fails the boot: ``the
-  Redis queue lease (…) must be more than one and a half times the Redis budget (…)``, since a
-  renewal sent a third into the lease may wait out the whole budget. Raise the lease or lower
-  the budget.
-- **`replicas = "one"` with no occurrence lock bound** fails the boot naming the job: import
-  `RedisScheduleModule`. A job attached by hand as a `CronJobMeta` fails it too for a `key`
-  without `replicas = "one"`, or a one-shot declaring it, the two mistakes a decorator refuses
-  at compile time.
-- **Two scheduled jobs sharing one name** fail the boot (`scheduled jobs share one name: …`):
-  rename one host, or fold the two methods. **Two jobs firing once under one identity** fail
-  it too (`scheduled jobs firing once claim under one identity: …`): give each its own `key`.
-- **A `#[process]` declaration its backend cannot honour, a throttle window under a
-  millisecond, or two methods draining one queue** fail the boot, one error naming every
-  offender at once.
-- **`memory:///` in a deployed or undeclared profile** fails the boot: `names memory, a store
-  in this process that loses every object at a restart`. Name an `s3://` store. **An S3 setting
-  beside `memory:///`** fails it too (`is set beside …, which names memory`): unset it.
-- **A GraphQL schema keying an entity without `GraphqlConfig::federation`** fails the boot:
-  `` `…` keys an entity … but this schema is not configured as a subgraph``. Set
-  `<PREFIX>_GRAPHQL__FEDERATION=true` and serve it behind the router it names, or drop the key.
-- **An `McpIdentity` naming a server no `#[mcp]` host serves** fails the boot, as do two hosts
-  on one path declaring one prompt.
-- **`HttpTransport::from_config` refuses values a transport built in code passed**: a duration
-  or a `version_header` outside what its variable accepts, naming the variable and the field; a
-  body-read gap at or past the request timeout files one boot `warn`.
-- **A protected resource's URI carrying userinfo**, or loopback `http` in production, fails the
-  boot.
-- **A refused credential or a missing database fails the boot**, where the first request met
-  it: the sentence names the resource and the variable.
-
-**At run time, what now answers differently:**
-
-- **An MCP session an earlier release stored** is refused: the client opens a new one. A
-  session stays its principal's, and a principal naming no subject answers `403`.
-- **The app's interceptors and exception filters now run around every job, tick, listener
-  call, GraphQL root field, MCP operation and WebSocket message**, and the class gate runs
-  before a message's pipes. One written for a request reads the edge from `cx.edge()`.
-- **A `Result` renamed on import or behind an alias fails as a `Result` does**, on the line and
-  to the client, where its error reached the client as data and its line filed `ok`.
-- **`/graphql/anything` answers `404`**, and the graphql-ws handshake's `HEAD` answers `400`.
-  Point a client at `/graphql` itself.
-- **A `Path<T>` signature mistake answers `500`**, where it answered `400`: a route template's
-  parameters and the handler's type are a programmer's, never a client's.
-- **A statement past 15 s is cancelled by Postgres**, answering `503` with its wait. A long
-  report raises `<PREFIX>_SEAORM__STATEMENT_TIMEOUT_SECS`, or runs as a job with its own `timeout`.
-- **The OAuth client refuses a plain `http` endpoint**, and an answer past 64 KiB fails as the
-  provider's.
-- **`requiredScopes`, and a challenge's `scope`**, name the narrowest grant's scopes alone: a
-  client reading the whole list reads that one.
-- **A fall-back day fires more** under a zone that repeats the hour: read a daily job's `#[cron]`
-  beside the zone.
-- **A suite logs what its console allows**: `with_test_telemetry` kept it to `warn`, and a
-  project scaffolded before sets `RUST_LOG=warn` in `.env.test`, as `nestrs new` now writes.
-- **A client instrumented through the OpenTelemetry API sends no `traceparent`** where the
-  process exports no trace: `opentelemetry::Context::current()` holds no span inside a unit
-  there. Send the unit's through `ReqwestMiddleware` or `nest_rs::core::current_traceparent()`,
-  which carry it whatever the process exports.
-
-**At build, what your own lines meet:**
-
-- **`runtime-tokio-rustls` on a `sea-orm` line of yours** compiles `ring` again, beside the
-  dependency policy's ban: take `runtime-tokio`, with sqlx's `tls-rustls-aws-lc-rs`, as
-  `nest-rs-seaorm` does.
-
-**At compile time, each decorator's own grammar.** Every sentence below is pinned in
-`crates/nest-rs-macro-hygiene/tests/integration/diagnostics/`, one fixture per refusal, by
-folder; what a 6.1 project most often meets:
-
-- **Any impl-half decorator** (`#[routes]`, `#[operations]`, `#[messages]`, `#[tools]`,
-  `#[processor]`, `#[scheduled]`, `#[listeners]`, `#[indicators]`, `#[hooks]`) written on a
-  struct, on a trait impl, or with arguments; a method taking `&mut self` or `self` by value, or
-  generic; a method declaring two roles or one role twice; two methods claiming one route, field,
-  event, tool or prompt, whether spelled apart or under two true `cfg`s; `#[use_guards]` on the
-  block rather than the struct beside `#[controller]`, `#[resolver]`, `#[gateway]` or `#[mcp]`.
-  Each names the form it accepts.
-- **A host with no caller** (`#[processor]`, `#[scheduled]`, `#[listeners]`, `#[indicators]`,
-  `#[hooks]`) on a request-scoped or transient provider, or one stating no singleton: `` runs on a
-  provider built once for the app``. Its layers: `#[use_guards]`, `#[force_guards]` or a
-  `version` there has no caller, and is refused naming why. `#[meta]` twice with one type
-  refuses every site.
-- **`#[controller]`, `#[gateway]`, `#[mcp]`, `#[resolver]`:** a missing `path`, a path that is no
-  mount path, a 6.x `:param`, a version that is no path segment or listed twice, or a `version` on
-  an edge with none to select (`#[resolver]`, `#[mcp]`, `#[gateway]` takes one).
-- **A route:** a path that is no template (`route_path_is_not_a_template`), a parameter
-  named two ways, a catch-all not last, a pattern on a parameter, two verbs on one method, one
-  route spelled two ways or twice across a shared version, a `version` the controller does not
-  declare, `#[http_code]` with no status, a shaper's parameter left unread, or a handler parameter
-  that is no extractor, whose sentence says what reads one.
-- **`#[api]`:** a key it does not take, a `deprecated` that is no RFC 3339 full-date, an `error`
-  status outside 4xx and 5xx, a `response_content_type` that is no media type, a `multipart` beside
-  a `Json` body, and any response decorator on an `#[sse]` route.
-- **`#[crud]`:** a key, op or `paginate` it does not take, an empty `ops`, an `api` for an op it
-  does not generate, a service the host does not inject or spelled as its field, an op the service
-  does not offer (`` `NotesService` offers no create``), or a parameterised prefix.
-- **A posture** (`#[authorize]`, `#[public]`): twice, both at once, of the wrong shape, an unknown
-  key, or `bind` naming another entity, no resource service, no `Authorized<A, E>` parameter or
-  more than one route parameter; `id_arg` off GraphQL; `unmasked` on any edge; a type that is no
-  `#[subject]`; an `#[sse]` route naming an entity.
-- **A guard** bound where it declares no `GuardFor` for that edge's view: `` `HttpOnlyGuard` does
-  not declare that it checks `GraphqlView` units``; one writing `check_http` alone is rustc's
-  `E0046`. `#[use_pipes]` on a GraphQL operation, a tool, a connection hook or a processor is
-  refused naming where that edge takes its pipe.
-- **`#[entity]` and `#[subscription]`:** an entity with no key, a posture missing, arguments, or
-  a `#[graphql(...)]` of its own; a subscription whose `Result` is spelled another way;
-  `#[graphql(entity)]` beside a `#[query]`; a `&Context` that is not first; a foreign error through `?`.
-- **`#[tool]`, `#[prompt]`, `#[resource]`:** no description, or a blank one; a tool with no result;
-  a resource with no template or description, one with an RFC 6570 operator, a variable no parameter
-  takes, a parameter no variable names, two templates; `#[resources]` twice or with an argument; a
-  server identity on a host, which goes in `McpIdentity`. A host written by hand meets rmcp's own:
-  an empty `#[tool_router]`, which takes `#[tool_router(allow_empty)]`.
-- **`#[subscribe_message]`, `#[on_connect]`:** an event that is no string literal, a hook repeated,
-  a hook returning a value, a reply that does not serialize under `#[authorize]`, and any layer or
-  `#[meta]` on a connection hook.
-- **`#[queue]`, `#[process]`:** `#[queue]` on anything but a unit struct, no `name` or `job`, a name
-  outside the rule; `#[process]` with no queue, a queue that is no marker, a job that is not the
-  queue's, keys outside a list, `concurrency` or `throttle` below one, a `timeout` past `"24h"`,
-  `transactional` without a bool, a `Checkpoint` on a transactional method (`a Checkpoint<_>
-  parameter needs transactional = false`), a return that is no `Result`.
-- **`#[every]`, `#[cron]`, `#[after]`:** a duration with no unit, or signed; a cron step shortcut
-  (`5/5`) or no cron at all; a `tz` the IANA database lacks; `retries`, since a tick's retry is the
-  next occurrence; a `key` that is no job key or without `replicas = "one"`; two triggers on one
-  method.
-- **`#[on_event]`:** a job's key (`retries`), a `timeout` of zero, a return other than `()` or
-  `Result<(), E>`.
-- **`#[config]`:** no `namespace`, a tuple struct, a field holding `__` or naming a unit
-  (`window_secs`), a `Duration` with no bounds, bounds no range of that type holds, a field read two
-  ways, a struct's key on a field and a field's on the struct.
-- **`#[expose]`, `#[sea_orm]`:** a tuple struct or an enum, no `name` or one that is no identifier,
-  a `Secret` exposed, a hidden column with no placeholder, a hidden key, a `default` on a key or a
-  stamped column, serde on the `Model`, `soft_delete` with no `deleted_at`, `timestamps` with no
-  columns, a relation with no service, or `from` and `via` naming no column.
-- **`#[module]`:** a key other than `imports` and `providers`, generics, a provider listed twice or
-  beside its `dyn` binding, or a `dyn` binding of a request-scoped or transient provider.
-  **`#[injectable]`, `#[inject]`, `#[input]`, `#[output]`, `#[wire_enum]`, `#[instance]`,
-  `#[subject]`, `#[derive(PrincipalIdentity)]`, `#[nest_rs::main]`:** an `Arc` field with no
-  `#[inject]`; an instance with fields, generics, a reserved word or the name `Unnamed`; a subject with
-  fields, generics or arguments, or a rule that denies or narrows it (`has no rows to deny or
-  narrow`); a claims type with no `actor`, or two; `main` on a sync function.
+A decorator the compiler refuses names its own fix, and [Decorators](/decorators/) lists what
+each one takes.
 
 ## Going further
 
-- [Changelog 7.0](https://github.com/YV17labs/NestRS/blob/HEAD/changelog/7.0.md)
-  — why each change was made, grouped by what it makes true.
-- [Upgrading queues from 6.x](/queue/upgrading/) — draining a queue's 6.x jobs.
-- [Execution context](/fundamentals/execution-context/) — what every layer
-  reads, on every edge.
-- [Env-var reference](/configuration/env-reference/) — every variable 7.0 reads.
-- [Queue on Valkey](/redis-queue/) — where a 7.0 queue keeps what, and what
-  it guarantees.
+- [Changelog 7.0](https://github.com/YV17labs/NestRS/blob/HEAD/changelog/7.0.md) — why each
+  change was made.
+- [Upgrading queues from 6.x](/queue/upgrading/) — draining a queue's jobs, call by call.
+- [Env-var reference](/configuration/env-reference/) — every variable 7.0 reads, and its range.
 - [Semver policy](/semver/) — what every 7.x release keeps from here on.

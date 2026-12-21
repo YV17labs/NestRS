@@ -899,7 +899,7 @@ where it was built
 | Any other value: a DTO, a row serialized by hand | Sent as built ([the caution above](#pushing-from-a-handler)) |
 
 A listener builds its row under the scope and the ability its emitter carried
-([The shape of dispatch](/events/dispatch/#the-shape-of-dispatch)).
+([Running a listener in one transaction](/events/#running-a-listener-in-one-transaction)).
 
 A job's row passes because no caller's grant narrowed it, and no recipient's
 does either: a peer reads the columns its own grant withholds. From a job, or a

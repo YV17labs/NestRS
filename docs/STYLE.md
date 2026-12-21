@@ -341,10 +341,10 @@ of the breadcrumb, in a search result. Two rules follow, and both are absolute.
   `Serving clients › GraphQL`, `Data › Database`, `Background work › Queue`,
   `Operations › OpenTelemetry`.
 - **No two items share a label.** A short label is legible only under its header, and the
-  pagination prints it without one. `Configuration` under MCP — with the `Configuration` page
-  of Fundamentals in the same menu — is two pages wearing one word. The page's own qualified
-  `title` is the fix: `MCP configuration`, `MCP errors`, `WebSocket guards`. A short
-  `sidebar.label` is for a name nothing else in the menu claims.
+  pagination prints it without one. A `Configuration` page under Data, beside the
+  `Configuration` page of Fundamentals, would be two pages wearing one word. The page's own
+  qualified `title` is the fix: `Database configuration`. A short `sidebar.label` is for a
+  name nothing else in the menu claims.
 
 **A page has one navigation name, and the breadcrumb uses it too.** The trail is read out of the
 hydrated sidebar, so its last segment is the page's menu label rather than its `title`. They

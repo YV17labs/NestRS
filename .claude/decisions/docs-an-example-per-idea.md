@@ -223,8 +223,9 @@ split-deployment, external-identity-provider) and two concept pages
 ## 2026-12-20 — no menu group holds a single page
 
 The owner decided on 2026-12-20 that no menu group holds a single page. It
-replaces the twelve groups set above, and the refusal of GraphQL, WebSockets
-and MCP under one label: each edge, compressed to one page by its section's
+replaces the twelve groups this decision first set, HTTP, GraphQL, WebSockets
+and MCP among them, and its refusal of those three edges under one label, both
+since rewritten above. Each edge, compressed to one page by its section's
 rewrite, left three groups of one page, a heading over a lone sub-item. A
 reader still opens one edge, and now finds it in a group holding its siblings.
 

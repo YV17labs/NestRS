@@ -632,7 +632,7 @@ wherever both fall in `imports`, and two pins of one config fail the boot.
 A module owning no config has no `for_root`, as `SocialModule`, whose providers
 each carry their own. Your own feature writes none either: you own the struct, so
 its `impl Default` is the in-code path. A package other apps import does offer
-one ([writing a package](/extending/package/)).
+one ([writing a package](/extending/#shipping-a-module)).
 
 ### Pinning beside a declaration
 
@@ -1247,5 +1247,5 @@ Error: invalid value for NESTRS_POSTS__PAGE_SIZE: does not parse as u32
   parameter store behind `ConfigSource`.
 - [Modules](/fundamentals/modules/) — where `for_root` sits in a composition
   root.
-- [Writing a package](/extending/package/) — a `for_root` of your own, for the
+- [Writing a package](/extending/#shipping-a-module) — a `for_root` of your own, for the
   apps that import your crate.

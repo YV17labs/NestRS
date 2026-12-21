@@ -1,22 +1,88 @@
 ---
 title: Extending NestRS
-description: "What you can plug into NestRS, how the framework picks your implementation, and where each contract a package or a driver implements is written."
+description: "Ship a package on NestRS: a module with its configuration and resource, a transport, a decorator, and the tests that prove each."
 sidebar:
   order: 1
 ---
 
-import { CardGrid, LinkCard } from '@astrojs/starlight/components';
+A package is a crate an app imports as a module: its providers, its
+configuration under its own namespace, the resources it opens and closes. A
+module owning a configuration reads it from its bare import, and offers one
+`for_root` pinning a value:
 
-Some parts of NestRS are meant to be replaced — the database, the queue
-backend, the rate-limit and lock stores, a social provider — and a crate of
-your own can add to the rest: a module with its own configuration, a
-transport, a decorator. This section is the contract for that crate's
-author: what each seam asks of you, how the framework picks your
-implementation, and where your configuration lives.
+```rust title="crates/nestrs-acme/src/module.rs"
+#[module(providers = [AcmeClient])]
+pub struct AcmeModule;
+pub type AcmeSetup = ConfigSetup<AcmeModule, AcmeConfig>;
 
-Replacing a backend is one import at the composition root. The port keeps
-its policy and its guard, which the adapter binding the guard imports; the
-binding at the root moves the work elsewhere, and imports what it runs on:
+impl AcmeModule {
+    pub fn for_root(config: AcmeConfig) -> AcmeSetup {
+        ConfigModule::setup(config)
+    }
+}
+```
+
+`AcmeClient` injects `Arc<AcmeConfig>`, which loads the config, and `for_root`
+pins the base its variables overlay, field by field. It takes no `None`, since
+nothing pinned is the bare import.
+
+## Install
+
+Your crate depends on the umbrella alone, at its minor, default features off and
+its capabilities named:
+
+```toml title="crates/nestrs-acme/Cargo.toml"
+[package]
+name = "nestrs-acme"
+
+[dependencies]
+nest-rs = { version = "7.0", default-features = false, features = ["http"] }
+
+[dev-dependencies]
+nest-rs = { version = "7.0", default-features = false, features = ["http", "testing"] }
+```
+
+[The manifest rules](/semver/#writing-a-package) give each line its reason, and
+[every name the crate owns](/semver/#naming-a-package) is rooted at
+`nestrs-<subject>`: `nestrs-acme` reads `<PREFIX>_ACME__*` and logs on
+`nestrs_acme`, which `nest_rs=off` never silences.
+
+## Choosing the seam
+
+A swappable concern ships an **extension contract**, the trait, the seam
+reaching your implementation and the sentence for more than one, written beside
+the concern; one with no contract says so in its module docs:
+
+| You write | Its contract |
+|---|---|
+| A module, its configuration, the resources it opens | [Shipping a module](#shipping-a-module) |
+| A transport, or a surface your package serves over HTTP | [Shipping a transport](#shipping-a-transport) |
+| A decorator | [Shipping a decorator](#shipping-a-decorator) |
+| A queue backend: `JobProducer`, `JobConsumer` | [Writing a queue driver](/queue/writing-a-driver/) |
+| A rate-limit store: `ThrottlerStore` | [Writing a rate-limit store](/throttler/writing-a-store/) |
+| An occurrence lock: `OccurrenceLock` | [Writing an occurrence lock](/schedule/writing-a-lock/) |
+| A database driver: `UnitOfWork`, `Executor` | [Writing a database driver](/database/writing-a-driver/) |
+| An authentication `Strategy` | [Writing a strategy](/authn/writing-a-strategy/) |
+| A social provider: `SocialProvider` | [Writing a social provider](/social/writing-a-provider/) |
+| The health check of a resource you open | [Attaching a check from a module](/health/#attaching-a-check-from-a-module) |
+
+A driver page reads in one order: contract, binding, budget, backend failure,
+TLS, boot proof, health, test; a strategy's and a provider's keep contract,
+binding and test, opening no backend.
+The crate binding a port, never the one declaring it, owns the driver problem:
+
+| | Delegated | Owned |
+|---|---|---|
+| Abstracted by | a library: `sea-orm` (PostgreSQL alone), `object_store` | NestRS: `ThrottlerStore`, `JobProducer`, `JobConsumer`, `OccurrenceLock`, `SocialProvider`, `Strategy` |
+| The NestRS crate | a thin adapter keeping the vendor's types in: `nest-rs-seaorm`, `nest-rs-storage` | the trait, the seam and the arbitration sentence |
+| Its contract | thin: `nest-rs-database` declares no configuration, `<PREFIX>_STORAGE__*` configures the wrapped library | the semantics: retries, backoff, trace and the consume loop are `nest-rs-queue`'s |
+| A new backend | the library's: `object_store`'s `gs://`, `az://` or `file://` is a scheme `nest-rs-storage` learns in a minor, asked on the issue tracker | an adapter carrying only its transport, as `nest-rs-redis` moves jobs and keeps leases |
+
+### Swapping a backend by import
+
+One implementation is active, chosen by the binding the app imports. The port
+keeps its policy and its guard; the binding moves the work elsewhere, and imports
+what it runs on:
 
 ```rust title="apps/api/src/module.rs"
 use nest_rs::core::module;
@@ -31,156 +97,596 @@ use features::posts::PostsHttpModule;
 pub struct ApiModule;
 ```
 
-## What a swappable concern owes you
+Consumers inject `dyn Port`, and a vendor binding supersedes the port's default
+anywhere in `imports`. Two fail the boot naming both and the port's
+`BACKEND_REMEDY`, which an app importing none hears as its `DependencyRemedy`.
 
-A concern you can plug into ships an **extension contract**: the trait you
-implement, the seam that makes your implementation reachable from the
-container, and the sentence describing what happens when there is more than
-one.
+### Naming an implementation by type
 
-If that contract cannot be written, the concern is **not** swappable, and the
-crate says so in its module docs. A trait with no contract beside it would be
-an extension you have to reverse-engineer; a client with no trait at all is a
-closed door that looks open. Neither is left to inference.
-
-## Two questions decide the shape
-
-### Who owns the driver problem?
-
-**Delegated.** A third-party library is *already* the multi-driver
-abstraction, and the NestRS crate is a thin adapter over it that does not let
-the vendor's types leak.
-
-| the crate that *binds* the port | delegates to | which already drives |
-|---|---|---|
-| `nest-rs-seaorm` | `sea-orm` | PostgreSQL, the one engine nestrs builds it for |
-| `nest-rs-storage` | `object_store` | S3, GCS, Azure, local filesystem, in-memory — of which the store's URL opens `s3` and `memory` |
-
-The question is answered by whoever **binds** the port, never by the crate
-that declares it: `nest-rs-database` names no database library, and
-`nest-rs-queue` no Redis client. A delegated port exists for one move —
-swapping the **vendor** — so its contract is thin: `nest-rs-database` declares no configuration of its own, and
-what `<PREFIX>_STORAGE__*` sets configures the library `nest-rs-storage` wraps. If you want a different object store, you do not
-write a NestRS driver: you point `object_store` at it.
-
-**Owned.** Nothing abstracts the concern, so NestRS defines the trait, the
-registration seam and the arbitration sentence itself — `ThrottlerStore`,
-`JobProducer` and `JobConsumer`, `OccurrenceLock`, `SocialProvider`,
-`Strategy`. An adapter then carries only its transport:
-`nest-rs-redis` moves jobs and keeps their leases, while what a job attempt
-*is* — its retries and their backoff, its trace, the capabilities a backend
-declares, the consume loop — is `nest-rs-queue`'s. A second queue backend
-implements the port's two traits and inherits the rest.
-
-### What selects the active implementation?
-
-Three modes. They are not interchangeable, and which one a concern uses tells
-you where your configuration goes.
-
-**By import.** Exactly one implementation, chosen by which binding the app
-imports — the snippet above. Consumers inject
-`dyn Port` and never name the backend, so swapping it edits the composition
-root alone. The port's own default is an ordinary factory, so a vendor
-binding supersedes it wherever it sits in `imports`; two vendor bindings
-contest, and the boot fails naming both and the port's `BACKEND_REMEDY`, the
-sentence each port words once. The port submits the same sentence as the
-`DependencyRemedy` of its trait object, so a consumer injecting `dyn Port` in
-an app that imports no binding is refused with it too, rather than with the
-kernel's generic sentence.
-
-**By type parameter.** You name the implementation in an alias, and the
-generic host is instantiated with it. Two instantiations are two distinct
-types, so nothing can be contested and no arbitration is owed:
+The implementation is named in an alias, and the generic host is instantiated
+with it:
 
 ```rust title="crates/features/src/authn/strategy.rs"
 pub type AuthnStrategy = JwtStrategy<Claims>;
 pub type AuthnGuard = nest_rs::authn::AuthnGuard<AuthnStrategy>;
 ```
 
-The same shape carries `AbilityGuard<F: AbilityFactory>` and
-`EndpointGuards<V, G>`. This is the mode NestRS uses most.
+Two instantiations are two types, so nothing is contested and no namespace is
+needed: the mode NestRS uses most, as `AbilityGuard<F>` and `EndpointGuards<V, G>`.
 
-**By configuration.** The import only **opens the gate** — for a social
-provider, the provider's own module beside `SocialModule` — and configuration
-decides which opened members are active, from zero to all of them.
-Registering a provider is not activating it:
+### Activating a member by configuration
 
-| `<PREFIX>_SOCIAL__<KEY>__*` | outcome |
+The import only opens the gate, for a social provider its own module beside
+`SocialModule`, and configuration decides which opened members are active:
+
+```bash title=".env"
+NESTRS_SOCIAL__GITHUB__CLIENT_ID=…
+NESTRS_SOCIAL__GITHUB__CLIENT_SECRET=…
+NESTRS_SOCIAL__GITHUB__REDIRECT_URL=https://auth.example/social/github/callback
+```
+
+| `<PREFIX>_SOCIAL__<KEY>__*` | Outcome |
 |---|---|
 | complete | the provider is active |
-| absent entirely | inert, with one boot `warn` — its routes 404 |
+| absent entirely | inert, with one boot `warn`: its routes 404 |
 | partial, or invalid | **the boot fails**, naming the provider |
 
-## Where your configuration lives
+Registering a provider is not activating it. Each member is a folder of its
+crate, hence two segments: `<PREFIX>_SOCIAL__GITHUB__*` beside
+`<PREFIX>_SOCIAL__GOOGLE__*`.
 
-It follows from the contract; nothing is arbitrated.
+## Shipping a module
 
-**A port owns a config namespace if and only if its contract requires you to
-honour one.** The throttler's does, so `<PREFIX>_THROTTLER__LIMIT` and
-`<PREFIX>_THROTTLER__WINDOW_SECS` survive a backend swap unchanged: they are
-the policy every store honours. The queue's does too: its worker is the
-port's, so the drain window, `<PREFIX>_QUEUE__SHUTDOWN_TIMEOUT_SECS`, is the
-same on every backend.
+A port owns a namespace only when every backend must honour it, so
+`<PREFIX>_THROTTLER__LIMIT` and `<PREFIX>_QUEUE__SHUTDOWN_TIMEOUT_SECS` survive a
+backend swap. Yours is read off its path: your crate's word, then the binding
+folder's.
 
-Your own settings take their namespace from where they are declared — **read
-off the path, exactly as a type name is**: your crate's word (`nestrs-kafka` →
-`<PREFIX>_KAFKA__*`, by the [naming rule](/semver/#naming-a-package)), then
-the binding folder's when the config sits in one, joined by `__`. The
-resource your crate opens is its own subject, so its config sits at the crate
-root: `nest-rs-redis/src/config.rs` → `RedisConfig` → `<PREFIX>_REDIS__*`. A
-setting one binding owns sits in that binding's folder and wears both words —
-`nest-rs-redis/src/queue/config.rs` → `RedisQueueConfig` →
-`<PREFIX>_REDIS__QUEUE__*`. From the variable an operator can name your crate
-and your type; from your module a developer can name the variable.
+### Declaring its configuration
 
-Selection by configuration is the case where the member is a folder of your
-crate, hence two segments — `<PREFIX>_SOCIAL__GITHUB__*` beside
-`<PREFIX>_SOCIAL__GOOGLE__*`. Selection by type parameter needs no namespace
-at all.
+A `#[config]` struct names its namespace, and each field reads the variable its
+name spells over the base it is handed, `Default` or the value an app pinned:
 
-## Where each contract is written
+```rust title="crates/nestrs-social-probe/src/config.rs"
+#[config(namespace = "social_probe")]
+#[derive(Clone, Debug)]
+pub struct ProbeSocialConfig {
+    /// The OAuth client id.
+    #[validate(length(min = 1))]
+    pub client_id: String,
+    /// The OAuth client secret.
+    #[validate(length(min = 1))]
+    pub client_secret: Secret<String>,
+}
+```
 
-Each contract lives on one page, beside the concern it extends. A backend's
-driver page follows one order — the contract, how the binding is selected, the
-budget it declares under the port's net, what a failure of its backend
-becomes, TLS, the proof it passes at boot, its health check, and the test
-that holds it — so the four read alike; a strategy's and a social provider's
-keep the contract, the binding and the test, since they open no backend:
+A [`Secret`](https://docs.rs/nest-rs-core/latest/nest_rs_core/struct.Secret.html)
+prints `<redacted>` under `Debug` until `expose_secret()`. Each field is settable
+from `<PREFIX>_SOCIAL_PROBE__CLIENT_ID` and from a pinned struct, and one added in
+a minor stays a minor for users building it [as it grows](/semver/#build-a-config-the-way-it-grows).
+A resource's config sits at the crate root (`RedisConfig`, `<PREFIX>_REDIS__*`), a
+binding's in its folder (`RedisQueueConfig`, `<PREFIX>_REDIS__QUEUE__*`).
 
-| You write | Its contract |
+### Opening a resource
+
+A client or a pool is a factory naming its inputs, run once they exist wherever
+the imports fall, reading its config with
+[`ConfigModule::resolved`](https://docs.rs/nest-rs-config/latest/nest_rs_config/struct.ConfigModule.html),
+whose refusal names it:
+
+```rust title="crates/nestrs-bucket/src/module.rs"
+pub struct Bucket(String);
+
+pub struct BucketSetup(BucketConfig);
+
+impl DynamicModule for BucketSetup {
+    fn module() -> TypeId {
+        TypeId::of::<Self>()
+    }
+
+    fn collect(&self, builder: ContainerBuilder, _: Collecting<Self>) -> ContainerBuilder {
+        ConfigModule::provide_root(self.0.clone(), builder)
+            .provide_factory_after::<Bucket, (BucketConfig,), _, _>(|container| async move {
+                let config = ConfigModule::resolved::<BucketConfig>(&container)?;
+                Ok(Bucket(config.name.clone()))
+            })
+    }
+}
+```
+
+`provide_root` pins a hand-written setup's config; a module reading its config in
+`register` alone queues it in `collect` with `ConfigModule::provide_feature`.
+
+### Declaring how long it waits
+
+The boot holds a resource's wait below each net waiting on it, so a guard giving
+up after 18 seconds never waits on a client giving up after 30. Declare it beside
+the factory:
+
+```rust title="crates/nest-rs-redis/src/connection.rs"
+pub(crate) fn declared_budget() -> nest_rs_core::Budget {
+    nest_rs_core::Budget::of::<Self>(
+        "the Redis connection",
+        RedisConfig::CONNECT_TIMEOUT.var_or_field(RedisInstance::of::<I>().namespace()),
+        |conn| Some(conn.budget()),
+    )
+}
+```
+
+A budget at or past a net fails the boot with `BudgetPastNetError`, naming the
+resource, the port and the setting lowering it. A port's net, TLS and boot proof
+follow each [driver page](#choosing-the-seam).
+
+### Closing what it opened
+
+`provide_close` runs once the app ends, after the shutdown hooks, last installed
+first ([the way down](/fundamentals/shutdown/#the-way-down)):
+
+```rust title="crates/nestrs-acme/src/pool/module.rs"
+impl Module for PoolModule {
+    fn register(builder: ContainerBuilder, _: Registering<Self>) -> ContainerBuilder {
+        builder
+            .provide(Pool)
+            .provide_close::<Pool, _, _>(|pool| async move { pool.goodbye().await })
+    }
+}
+```
+
+A factory's output takes its close in `collect`, so a boot failing later closes
+it. The kernel skips a value the app was handed, a seed or a test's override, and
+[a database driver](/database/writing-a-driver/#the-binding) closes its pool once
+its units settle.
+
+### Opening a resource more than once
+
+A resource opened twice is generic over `I: Instance = Unnamed`, imported typed
+(`AcmeModule<Cache>`) as `RedisModule<Cache>` is, its config read with
+`ConfigModule::resolved_for::<I, C>`. No `DependencyRemedy` is filed under the
+app's type, so the type carries the line its unopened injection prints:
+
+```rust title="crates/nestrs-acme/src/pool/module.rs"
+impl<I: Instance> CarriesRemedy for Pool<I> {
+    fn remedy() -> Cow<'static, str> {
+        match I::NAME {
+            "" => "Import `acme::PoolModule`, which opens the default pool.".into(),
+            name => format!("Import `acme::PoolModule` for the `{name}` instance.").into(),
+        }
+    }
+}
+```
+
+A binding over it imports its module bare, by its instance, so an app names the
+resource only to pin it.
+
+### Filling a registry
+
+A module collecting what the app declares fills its registry once, in a wiring
+step:
+
+```rust title="crates/nestrs-acme/src/recipes/module.rs"
+impl Module for RecipesModule {
+    fn register(builder: ContainerBuilder, _: Registering<Self>) -> ContainerBuilder {
+        builder.provide_wiring("acme::recipes::catalog", |_container| Ok(()))
+    }
+}
+```
+
+It runs synchronously, sealed and before transports and hooks, and a failure
+ends the boot with `WiringFailedError` naming its string. A per-unit value is
+[ambient](/fundamentals/execution-context/#what-a-unit-carries) through
+`AmbientValue` and `cx.attach(..)`, deciding no authorization.
+
+## Shipping a transport
+
+What serves an app, the HTTP server, the queue worker, the scheduler, is a
+[`Transport`](https://docs.rs/nest-rs-core/latest/nest_rs_core/trait.Transport.html):
+a package's may be a metrics port or a broker's consumer. It adds no edge and
+decides no authentication or authorization, so it does one of three things:
+
+| It | How |
 |---|---|
-| A package: a module, its configuration, the resources it opens | [Writing a package](/extending/package/) |
-| A transport, or a surface your package serves over HTTP | [Writing a transport](/extending/transport/) |
-| A decorator | [Writing a decorator](/extending/decorator/) |
-| A queue backend: `JobProducer`, `JobConsumer` | [Writing a queue driver](/queue/writing-a-driver/) |
-| A rate-limit store: `ThrottlerStore` | [Writing a rate-limit store](/throttler/writing-a-store/) |
-| An occurrence lock: `OccurrenceLock` | [Writing an occurrence lock](/schedule/writing-a-lock/) |
-| A database driver: `UnitOfWork`, `Executor` | [Writing a database driver](/database/writing-a-driver/) |
-| An authentication `Strategy` | [Writing a strategy](/authn/writing-a-strategy/) |
-| A social provider: `SocialProvider` | [Writing a social provider](/social/writing-a-provider/) |
-| The health check of a resource you open | [Attaching a check from a module](/health/#attaching-a-check-from-a-module) |
+| serves infrastructure no caller identifies | a metrics scrape, a readiness socket |
+| carries system work into an edge | an event or a job, under `Correlation::minted`, or `Correlation::continued` for a trace from a source it trusts |
+| serves a request that must authenticate | as a [self-mount](#serving-http-from-a-package) on HTTP, whose guards decide |
 
-**`nest-rs-storage` is the delegated case at its plainest.** There is no
-driver trait to implement: the store's URL picks the `object_store` backend —
-`s3://` for AWS S3 and the servers speaking its API, `memory:///` for
-development and tests — as a Redis URL's scheme picks its topology. This
-release opens those two. Another backend `object_store` drives (`gs://`,
-`az://`, `file://`) is a scheme the crate learns, added in a minor without an
-API change for the features that inject `Storage`; if you need one, say so on
-the issue tracker — that is the signal that decides it.
+### Answering the four steps
 
-## In this section
+The module attaches the transport, and `App::run` builds it from the assembled
+container and serves it beside the others until the app stops:
 
-<CardGrid>
-  <LinkCard title="Writing a package" href="/extending/package/" description="The manifest and names, a module that owns its configuration, the resources it opens and closes, and its tests." />
-  <LinkCard title="Writing a transport" href="/extending/transport/" description="Serve beside HTTP and the workers, open your own units, or mount a surface on HTTP." />
-  <LinkCard title="Writing a decorator" href="/extending/decorator/" description="An attribute macro on nest-rs-codegen's kit, and discovery gated on the app's imports." />
-</CardGrid>
+```rust title="crates/nestrs-metrics/src/module.rs"
+struct MetricsPort;
+
+#[async_trait]
+impl Transport for MetricsPort {
+    async fn configure(&mut self, _: &Container) -> anyhow::Result<()> {
+        Ok(())
+    }
+
+    async fn serve(self: Box<Self>, cancel: CancellationToken) -> anyhow::Result<()> {
+        cancel.cancelled().await;
+        Ok(())
+    }
+
+    fn stop_bound(&self) -> Duration {
+        Duration::from_secs(1)
+    }
+}
+
+struct MetricsModule;
+
+impl Module for MetricsModule {
+    fn register(builder: ContainerBuilder, _: Registering<Self>) -> ContainerBuilder {
+        builder.provide_transport(|_| Ok(MetricsPort))
+    }
+}
+```
+
+| Step | When the kernel calls it | What it must do |
+|---|---|---|
+| `configure` | before the init hooks | wire what it serves from the container; a failure fails the boot |
+| `listen` | after the init hooks | bind, check TLS, subscribe, and return `Listening::on(addresses)` for the `app ready` line; a port taken fails the boot |
+| `serve` | once every transport listened | work until `cancel`, never bind; a return before it, `Ok` included, stops the app |
+| `stop_bound` | at boot | the drain window, at most `MAX_STOP_BOUND`, a day; past it and the settle, `App::run` errs ([Shutdown](/fundamentals/shutdown/#the-way-down)) |
+
+`CancellationToken` is `tokio-util`'s, a [library whose major NestRS holds](/semver/#third-party-libraries).
+`provide_transport` takes a function, never a closure holding a value, since what
+the transport needs is in the container. An app runs one transport per type
+(`Consumer<AudioQueue>` is one per marker), named in boot lines by its type until
+`fn name()` returns an operator's word, as `HttpTransport` returns `http`.
+
+### Declaring a unit and filing its line
+
+Each piece of work the transport runs is a **unit**, declared once under your
+crate's name, and every unit files one operation line on `nest_rs::operation`:
+
+```rust title="crates/nestrs-unit-probe/src/unit.rs"
+use nest_rs::core::operation_log::Unit;
+
+/// One piece of the probe's work.
+pub const WORK: Unit = nest_rs::core::unit!(
+    "nestrs_unit_probe.work",
+    target: crate::TARGET,
+    kind: Internal
+);
+```
+
+`unit!` reads the declaring crate off the build, so a name off
+`<library name>.<unit>` fails to compile; the framework's macros open its span
+and file its line:
+
+```rust title="crates/nestrs-unit-probe/src/work.rs"
+/// Open [`WORK`]'s span under `correlation`, as an edge opens its unit's.
+pub fn open(correlation: &Correlation) -> Span {
+    nest_rs::core::operation_span!(WORK, correlation)
+}
+
+/// File [`WORK`]'s operation line for a unit opened at `started`.
+pub fn settle(span: &Span, started: Instant) {
+    nest_rs::core::operation_line!(WORK, span: span, outcome: OK, started: started);
+}
+```
+
+Run the work in `continuation.scope(work)` of a
+`RequestContinuation::new(None, correlation)`, so what it emits continues the
+trace, and file the line in `continuation.enter(|| settle(&span, started))`, so it
+carries the unit's ids outside its span. The outcome is `OK`, `ERROR`, `PANIC`
+(`nest_rs::core::panic::contain`) or `CANCELLED`, which a line held in an
+`operation_log::FiledOnce` files when the unit is dropped
+([the operation line](/logging/#the-operation-line)).
+
+## Serving HTTP from a package
+
+A surface your package serves over HTTP, a status page or a webhook, is a
+**self-mount**: a module attaches an
+[`HttpEndpointMeta`](https://docs.rs/nest-rs-http/latest/nest_rs_http/struct.HttpEndpointMeta.html),
+and its requests run as the `Handler` `declare_endpoint` builds, naming the module,
+path and posture. The umbrella's `http` feature alone compiles it:
+
+```rust title="crates/nestrs-hygiene/src/status/module.rs"
+use nest_rs::core::{ContainerBuilder, Handler, Module, Posture, Registering};
+use nest_rs::http::{HttpEndpointMeta, Method, Response, declare_endpoint, endpoint_fn};
+
+/// A package's module, serving its status page beside the app's routes.
+pub struct HygieneStatusModule;
+
+static STATUS: Handler =
+    declare_endpoint::<HygieneStatusModule>("HygieneStatusModule", "/status", Posture::Public);
+
+impl Module for HygieneStatusModule {
+    fn register(builder: ContainerBuilder, _: Registering<Self>) -> ContainerBuilder {
+        builder.provide_meta(HttpEndpointMeta::new(
+            &STATUS,
+            "/status",
+            "status",
+            |_, routes| {
+                routes.route(
+                    Method::GET,
+                    "/status",
+                    endpoint_fn(|_req| async { Ok(Response::builder().body("up")) }),
+                );
+            },
+        ))
+    }
+}
+```
+
+**The posture decides who calls it.** `Posture::Public` runs no guard;
+`Posture::Gated` runs the app's [global guard pool](/guards/#binding-a-guard)
+first, and a boot whose pool identifies no caller fails naming the surface. A
+surface carrying units, as `/graphql` does, declares their view with
+`HttpEndpointMeta::carries::<V>()`, joining the app's
+[`EndpointGuards<V, _>`](/authz/#endpointguards--guards-a-module-adds-to-an-endpoints-request)
+to its pool, which denies every request when empty, and each unit passes
+[the class gate](/authz/#one-class-gate-on-every-edge), never a check of yours.
+
+**Its entries read their own requests**, since nothing decodes ahead of an
+endpoint: `req.split()`, then `Json::<T>::from_request(&head, &mut body)` answers
+`415`, `413` or `400`, and `validate()` applies the rules. OpenAPI lists none of
+it, and a `Created` or `Paginated` reply gets its header on the path the caller
+addressed.
+
+**It registers its own paths** on `&mut HttpRoutes` (`/status/{*rest}`), and one
+outside them through `also_mounts`, or the boot fails naming both. A catch-all
+never matches its bare prefix, and an entry ignores the API version a request
+states.
+
+## Shipping a decorator
+
+A decorator, `#[audited]` on a struct, expands into a trait implementation or a
+registry entry. NestRS writes its own on the kit it publishes, `nest-rs-codegen`,
+so yours reads keys, words refusals and roots paths as they do.
+
+### Splitting the macro crate
+
+A `proc-macro` crate exports macros alone, so `nestrs-audit` holds the trait and
+re-exports the macro of `nestrs-audit-macros`, which depends on
+`nest-rs-codegen` rather than the umbrella:
+
+```toml title="crates/nestrs-audit-macros/Cargo.toml"
+[lib]
+proc-macro = true
+
+[dependencies]
+nest-rs-codegen = "7.0"
+proc-macro2 = "1.0"
+quote = "1.0"
+syn = { version = "3.0", features = ["full"] }
+```
+
+The kit's root names `syn` 3 and `proc-macro2` 1 types, so their majors move with
+NestRS's.
+
+### Reading its keys
+
+[`Grammar::new(attr, keys)`](https://docs.rs/nest-rs-codegen/latest/nest_rs_codegen/struct.Grammar.html) declares the decorator's name and every key it takes:
+
+```rust title="crates/nestrs-audit-macros/src/lib.rs"
+const AUDITED: Grammar = Grammar::new("audited", &["topic"]);
+
+fn audited(args: TokenStream, item: TokenStream) -> syn::Result<TokenStream> {
+    let mut topic = None;
+    AUDITED.parse2(args, |arg| {
+        topic = Some(arg.str_lit("billing")?.value());
+        Ok(())
+    })?;
+    let item: syn::ItemStruct = syn::parse2(item)?;
+    let ident = &item.ident;
+    let topic = topic.unwrap_or_else(|| nest_rs_codegen::snake_case(&ident.to_string()));
+```
+
+`parse2` hands the closure each key past two refusals, a key the grammar does not
+take and a key written twice, and an `Arg` refuses a bare key whose value you
+read. Each refusal is the sentence every framework decorator words, so
+`#[audited(topc = "billing")]` fails to compile with:
+
+```text
+unknown #[audited] argument `topc`; expected `topic`
+```
+
+| Helper | What it reads |
+|---|---|
+| `Arg::str_lit(example)`, `Arg::expr()`, `Arg::input()` | a string, an expression, a key taking a list or nothing |
+| `duration_millis` | a duration written `"30s"` |
+| `snake_case`, `pascal_case` | a name derived from the item's |
+| `take_flag_attr`, `take_single_attr`, `take_path_list`, `repeated_attribute` | a marker attribute taken off a method, and a second copy worded |
+| `Refusals` | every refusal an item holds, reported at once |
+
+### Emitting paths that hold
+
+The macro compiles against one minor and expands in apps on later ones, so the
+expansion goes through `reroot`:
+
+```rust title="crates/nestrs-audit-macros/src/lib.rs"
+    Ok(reroot(quote! {
+        #item
+        impl ::nestrs_audit::Audited for #ident {
+            const TOPIC: &'static str = #topic;
+        }
+    }))
+```
+
+A framework path is emitted as a documented `::nest_rs_<concern>::<item>`, which
+`reroot` rewrites to what the call site resolves, `::nest_rs::<concern>::` behind
+the umbrella, and never as a `__private` one. Your items, `::<your_crate>::…`,
+stay as written.
+
+### Registering what it declares
+
+A decorator declaring what the app discovers submits one entry per item to a
+link-time registry, which your package defines and collects through the
+umbrella's `inventory`:
+
+```rust title="crates/nestrs-audit/src/entry.rs"
+use std::any::TypeId;
+
+/// One `#[audited]` struct, as the expansion submits it.
+pub struct AuditedEntry {
+    pub topic: &'static str,
+    pub origin: &'static str,
+    pub host_type_id: fn() -> TypeId,
+}
+
+nest_rs::core::inventory::collect!(AuditedEntry);
+```
+
+The expansion writes `::nest_rs_core::inventory::submit! { ::nestrs_audit::AuditedEntry { … } }`,
+with `module_path!()` as its origin. An entry your package submits itself, as a
+social provider does, reaches an app only through the app's import of your
+module, since a crate no code names is not linked.
+
+### Discovering it where the app imports it
+
+An entry is linked into every binary linking its crate, so your module reads the
+registry in its [wiring step](#filling-a-registry), gated on what the app imports:
+
+```rust title="crates/nestrs-audit/src/module.rs"
+use nest_rs::core::anyhow;
+use nest_rs::core::{Container, ContainerBuilder, Module, ReachableProviders, Registering, inventory};
+
+use crate::{AuditRegistry, AuditedEntry};
+
+pub struct AuditModule;
+
+impl Module for AuditModule {
+    fn register(builder: ContainerBuilder, _: Registering<Self>) -> ContainerBuilder {
+        builder
+            .provide(AuditRegistry::default())
+            .provide_wiring("nestrs_audit::registry", wire)
+    }
+}
+
+fn wire(container: &Container) -> anyhow::Result<()> {
+    let reachable = ReachableProviders::of(container, "#[audited] struct")?;
+    let Some(registry) = container.get::<AuditRegistry>() else {
+        return Ok(());
+    };
+    for entry in inventory::iter::<AuditedEntry>() {
+        let host = (entry.host_type_id)();
+        if !reachable.reaches(host) {
+            nest_rs::core::report_inert_host!(
+                target: crate::TARGET,
+                what: "#[audited] struct",
+                origin: entry.origin,
+                host: host,
+                container: container,
+                topic = entry.topic,
+            );
+            continue;
+        }
+        registry.add(entry);
+    }
+    Ok(())
+}
+```
+
+[`ReachableProviders::of`](https://docs.rs/nest-rs-core/latest/nest_rs_core/struct.ReachableProviders.html) answers the set the boot sealed, or
+`UngatedDiscoveryError` naming your word on a container built by hand, and
+`reaches` is the gate. `report_inert_host!` says a refused entry at `warn` when it
+is the app's and at `debug` when a dependency's, with a hint naming the module,
+and the same `what` in both calls names one population. Every framework registry
+filled from decorators is read this way, and both items carry a compiled example
+on docs.rs.
+
+## Testing
+
+Your suite boots your module the way an app does: `TestApp`, `HeadlessApp` and
+`App::builder` seal the composition as `App::run` does, so what your module
+discovers is gated in the test as in production. `nestrs-hooks-probe`, a fixture
+of `nest-rs-core`'s suite, declares a `#[hooks]` host that an app without its
+`HooksProbeModule` never runs, saying so once at `debug` with `cause="dependency"`
+and a hint naming the module.
+
+### Booting the module in a test
+
+A package serving no HTTP boots headless, which compiles without the `http`
+feature:
+
+```rust title="crates/nestrs-acme/tests/integration/module.rs"
+#[injectable]
+struct Transcoder;
+
+#[module(providers = [Transcoder])]
+struct WorkerModule;
+
+let app = HeadlessApp::builder().module::<WorkerModule>().build_headless().await?;
+assert!(app.container().get::<Transcoder>().is_some());
+app.close().await;
+```
+
+`TestApp::for_module::<M>()` boots one with HTTP, and a self-mount is tested
+through it, `app.http().get("/status")`, as `declare_endpoint`'s example does. A
+test against live services takes a database, a Valkey database and a bucket of its
+own as [end-to-end tests](/testing/#booting-on-a-throwaway-database) do, and names
+uniquely and deletes what it files where nothing drains.
+
+### Serving the transport in a test
+
+`spawn_transport` configures the transport, has it listen and serves it on a
+background task, so what it listens on accepts once it returns:
+
+```rust title="crates/nest-rs-schedule/tests/integration/occurrence.rs"
+let app = HeadlessApp::builder()
+    .module::<BoundRoot>()
+    .build_headless()
+    .await
+    .expect("an app importing one lock binding boots");
+let scheduler = app
+    .spawn_transport(Scheduler::new())
+    .await
+    .expect("the scheduler configures: a lock is bound");
+tokio::time::sleep(Duration::from_millis(450)).await;
+scheduler.shutdown().await.expect("clean shutdown");
+```
+
+### Testing an expansion
+
+The expansion is a function from tokens to tokens, so a unit test calls it with
+`quote!` and reads the expansion or the refusal:
+
+```rust title="crates/nestrs-audit-macros/src/lib.rs"
+let expanded = audited(quote!(), quote!(struct OrderLine;))?;
+assert!(expanded.to_string().contains("\"order_line\""));
+let refused = audited(quote!(topc = "billing"), quote!(struct Invoice;)).unwrap_err();
+assert_eq!(refused.to_string(), "unknown #[audited] argument `topc`; expected `topic`");
+```
+
+What the expansion does in an app, the entry discovered or reported inert, is
+your module's integration test.
+
+## Limits
+
+- **No `nest-rs-*` crate but the umbrella is API**: their `__private` tiers move
+  between releases, and a `proc-macro` crate uses `nest-rs-codegen`'s root items
+  alone.
+- **A new edge is a framework change**: a transport carries work into the edges
+  NestRS ships.
+- **Your public items, keys, variables, target, units and datastore keys** are a
+  major of your crate to change ([what a major keeps](/semver/#what-a-major-keeps)).
+
+## What fails if you get it wrong
+
+| Mistake | What you get |
+|---|---|
+| Two `for_root` pins of one config, or two transports of one type | `ContestedDeclarationError`, naming both imports |
+| A namespace two crates read | the boot fails, naming the pair |
+| A budget at or past a net | `BudgetPastNetError` |
+| A close attached in `register` for a factory's output | it never runs when a later factory fails, and the client stays open |
+| A request-scoped or transient layer on a job, tick or listener | `ScopedLayerError`: make it a singleton |
+| A seed your module's check refuses | `build` fails with `ContainerError::SeedRefused` |
+| A `stop_bound` past a day | `UnboundedTransportError` |
+| A panic in `configure` or `listen` | the boot fails; hooks that ran and closes still run |
+| A `serve` returning before its stop | the app stops |
+| A transport binding in `serve` | `app ready` names no address of yours, and a client may meet a closed port |
+| A key the grammar does not take, or written twice | the build fails with the framework's sentence |
+| Discovery on a container built by hand | `UngatedDiscoveryError`, naming your word |
 
 ## Going further
 
-- [Semver policy](/semver/) — what a major keeps for the crate you build, and how
-  it depends on NestRS.
-- [Modules](/fundamentals/modules/) — how an import registers what you ship.
-- [Configuration](/configuration/) — the `.env` cascade, namespaces, and the
-  dual path between a pinned struct and an environment variable.
+- [Writing a queue driver](/queue/writing-a-driver/),
+  [an occurrence lock](/schedule/writing-a-lock/),
+  [a database driver](/database/writing-a-driver/) and
+  [a social provider](/social/writing-a-provider/): the contracts an owned port
+  writes.
+- [Packages](/packages/): every crate the umbrella re-exports.
+- [Semver policy](/semver/): what a major keeps for the crate you build.

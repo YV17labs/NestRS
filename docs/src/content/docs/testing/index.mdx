@@ -440,7 +440,7 @@ run those; a `HeadlessApp` runs them
 `close()` closes the resources the app's modules opened. A module's close never
 runs on what the test handed the app: a double, a seed, or the connection
 [`ephemeral_database`](#booting-on-a-throwaway-database) seeds
-([the close a module attaches](/extending/package/#a-resource-it-opens)). To prove
+([the close a module attaches](/extending/#closing-what-it-opened)). To prove
 a close, boot the provider its module opens.
 
 ## Driving the app
@@ -1084,6 +1084,7 @@ tests start from:
 | Rate limiting | [Rate limiting](/throttler/#testing) | [Sending a request](#sending-a-request) |
 | Rate limiting on Valkey | [Rate limiting on Valkey](/redis-throttler/#testing) | [Booting the app](#booting-the-app) |
 | Rate-limit stores | [Writing a rate-limit store](/throttler/writing-a-store/#testing) | [Laying out a suite](#laying-out-a-suite) |
+| Packages | [Extending NestRS](/extending/#testing) | [Booting an app with no HTTP edge](#booting-an-app-with-no-http-edge), [Laying out a suite](#laying-out-a-suite) |
 
 ## Limits
 

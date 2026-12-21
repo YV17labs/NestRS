@@ -222,18 +222,24 @@ does, so a unit whose work rolls back never says `ok`.
 
 The rest is tracing-opentelemetry's, written on a span as it takes a line as
 one of its [events](#tracing-your-own-code), whatever its unit answered. The
-line is yours or [the framework's](/logging/#setting-a-level-per-target):
+line is yours or [the framework's](/logging/#setting-a-level-per-target), and
+it takes every row it matches:
 
 | The line | tracing-opentelemetry writes |
 |---|---|
 | at `error` | on the span, status `Error`, with no description of its own |
-| with no message and an `error = %e` field, at any level | on the span, status `Error` described by the value; the event leaves named `exception`, the value in `exception.message` and no `error` attribute |
-| with a field holding an error value, `error = &e as &(dyn std::error::Error + 'static)`, at any level | no status; on the span and on the event, `exception.message` and `exception.stacktrace`, the error's source chain, the event keeping the field and its `error.chain` |
+| with no message and an `error` field formatted with `%` or `?` (`error = %e`) or holding a string, at any level | on the span, status `Error` described by the value, a string in its quotes; the event leaves named `exception`, the value in `exception.message` and no `error` attribute |
+| with a field holding an error value, `error = &e as &(dyn std::error::Error + 'static)`, at any level | on the span and on the event, `exception.message` and `exception.stacktrace`, the error's source chain, the event keeping the field and its `error.chain`; no status of its own |
 
 So a handler that opens no span of its own, logs a failure at `error` and
 answers `201` exports its request as `Error`. One that answers `404` exports
 that code and `Error`. Each mark is written as the line is filed, so it stands
 where the span's event limit dropped the line.
+
+A line at `error` holding an error value takes the first row and the third:
+its span is `Error` with no description, and holds the exception attributes. A
+field holding an error value is the third row's alone, named `error` and with
+no message included: it sets no status and names no event `exception`.
 
 A span exports one description: of two, a line's value and the framework's or
 another line's, the SDK keeps whichever sorts last. With a message, an

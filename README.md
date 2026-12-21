@@ -110,8 +110,8 @@ cargo add nest-rs --features http,seaorm
 
 ## What ships
 
-Every concern below is a module you import and a Cargo feature you can leave
-off — a headless worker compiles no HTTP stack. Each has a reference section on
+Every concern below is a module you import behind a Cargo feature, and a feature
+you leave off is code you never compile. Each has a reference section on
 [nestrs.dev](https://nestrs.dev).
 
 | Concern | What ships |

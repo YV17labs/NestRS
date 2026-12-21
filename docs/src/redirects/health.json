@@ -1,0 +1,4 @@
+{
+  "/health/discovery/": "/health/",
+  "/health/indicators/": "/health/"
+}

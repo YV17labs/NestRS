@@ -974,6 +974,20 @@ async fn a_listener_running_past_its_timeout_is_cut_there_and_the_next_one_runs(
              `#[on_event(timeout = …)]` sets it"
         ),
     );
+    let span = logs
+        .spans()
+        .into_iter()
+        .find(|span| {
+            span.name == nest_rs_events::unit::DISPATCH.name()
+                && span.field("method").as_deref() == Some("stalls")
+        })
+        .expect("the cut call opened its unit");
+    assert_eq!(
+        span.field("otel.status_description"),
+        cut.field("error"),
+        "the cut's own sentence describes its span: {:?}",
+        span.fields,
+    );
 }
 
 /// How a unit the recording binding opened ended.

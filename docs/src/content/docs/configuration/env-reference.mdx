@@ -36,7 +36,7 @@ import, no config struct. It reads three process-level variables:
 
 | Key | Meaning |
 |---|---|
-| `RUST_LOG` | tracing filter (e.g. `info`, `debug,hyper=warn`), the ecosystem's variable, so no prefix renames it; default `info`. A library that quotes a client's payload or a secret is [clamped](/opentelemetry/logs/#the-libraries-the-framework-wires) until a directive names it |
+| `RUST_LOG` | tracing filter (e.g. `info`, `debug,hyper=warn`), the ecosystem's variable, so no prefix renames it; default `info`. A library that quotes a client's payload or a secret is [clamped](/logging/#opening-a-librarys-lines) until a directive names it |
 | `<PREFIX>_LOG_FORMAT` | `text` or `json`; defaults to `text` under a declared development or test profile, `json` otherwise — a deployment and an undeclared process alike, whatever the cargo build profile |
 | `<PREFIX>_LOG_SOURCE_LOCATION` | append the emitting `file:line` to each event — default `false` |
 
@@ -66,7 +66,7 @@ config survives adopting or dropping the observability stack.
 OpenTelemetry reads the variables its
 [specification](https://opentelemetry.io/docs/specs/otel/configuration/sdk-environment-variables/)
 names, unprefixed like `RUST_LOG`, over what `OpenTelemetryConfig` pins
-([OpenTelemetry configuration](/opentelemetry/configuration/)).
+([OpenTelemetry configuration](/opentelemetry/#configuration)).
 
 | Variable | Meaning |
 |---|---|
@@ -74,7 +74,7 @@ names, unprefixed like `RUST_LOG`, over what `OpenTelemetryConfig` pins
 | `OTEL_RESOURCE_ATTRIBUTES` | resource attributes, `key=value` comma-separated, each key and value percent-decoded (`%2C` for a comma, `%3D` for `=`): `service.version` (default the binary's package version), `deployment.environment.name`, `service.instance.id` (default a fresh UUIDv7); a member with no `=`, an empty key, an escape that does not decode or an empty or blank `service.name` fails the boot |
 | `OTEL_SDK_DISABLED` | `true`, in any case, switches every signal off whatever the endpoints and selectors say; anything else leaves the SDK on, a value neither `true` nor `false` said at `warn` |
 | `OTEL_TRACES_EXPORTER` · `OTEL_METRICS_EXPORTER` · `OTEL_LOGS_EXPORTER` | `otlp` (default) or `none`, in any case, or a comma-separated list of `otlp`: `none` switches the signal off whatever endpoint names it. Any exporter this crate does not build (`console`, `zipkin`, `prometheus`), `none` beside `otlp`, or `otlp` named with no endpoint for the signal fails the boot |
-| `OTEL_EXPORTER_OTLP_ENDPOINT` | collector base endpoint, each signal appending `/v1/traces`, `/v1/metrics`, `/v1/logs` (unset ⇒ no export): `http://` exports in plaintext, which a deployed profile says once per signal at `warn` off the loopback, `https://` over TLS alone, a loopback host dialled past any proxy the environment names; another scheme, a value that does not parse as a URL, userinfo (a credential goes in `OTEL_EXPORTER_OTLP_HEADERS`), a query on this base, or a query in an `http://` endpoint on a host other than loopback fails the boot, and so does any endpoint, a pinned one included, for a signal not switched off in a binary built without the `otlp` feature |
+| `OTEL_EXPORTER_OTLP_ENDPOINT` | collector base endpoint, each signal appending `/v1/traces`, `/v1/metrics`, `/v1/logs` (unset ⇒ no export): `http://` exports in plaintext, which a deployed profile says once per signal at `warn` off the loopback, `https://` over TLS alone, a loopback host dialled past any proxy the environment names; another scheme, a value that does not parse as a URL, userinfo (a credential goes in `OTEL_EXPORTER_OTLP_HEADERS`), a query on this base, or a query in an `http://` endpoint on a host other than loopback fails the boot, and so does any endpoint, a pinned one included, for a signal not switched off in a binary built without the [`otlp` feature](/opentelemetry/#install) |
 | `OTEL_EXPORTER_OTLP_TRACES_ENDPOINT` · `_METRICS_ENDPOINT` · `_LOGS_ENDPOINT` | one signal's endpoint, used as given, its query kept, over the base |
 | `OTEL_EXPORTER_OTLP_PROTOCOL` (and per signal) | `http/protobuf`, the one protocol exported; any other fails the boot |
 | `OTEL_EXPORTER_OTLP_COMPRESSION` (and per signal) | `gzip` or `none` (default), in any case; `zstd` or any other fails the boot |
@@ -131,7 +131,7 @@ OTel-specific log variables.
 | `SSE_MAX_CONNECTION_SECS` | how long an [`#[sse]` stream](/http/#sending-server-sent-events) may stay open before the server ends it and the client reconnects — default `14400` (4 h); from `1` to `86400` (a day), or `0` ⇒ unlimited. A security control: the stream authenticates once, at the request |
 | `SSE_KEEP_ALIVE_SECS` | keep-alive comment interval on an `#[sse]` stream, so an idle feed is not dropped by an intermediary — default `15`; from `1` to `3600`, or `0` ⇒ none sent |
 | `ACCESS_LOG` | emit one access-log event per request on `nest_rs::operation` — default `true`. Owned by the HTTP transport, so it needs no observability crate; `trace_id` joins the line only when one is mounted |
-| `TRUSTED_PROXIES` | comma-separated reverse-proxy addresses and CIDR ranges (`10.0.0.1,10.0.0.0/8`) whose `Forwarded` (RFC 7239) / `X-Forwarded-For` / `X-Real-IP` / `traceparent` / `X-Request-Id` are believed. Empty (the default) ⇒ none is read, every caller is its transport peer, and every inbound trace is [restarted](/fundamentals/correlation/). Shared by [`ClientIp`](/http/#reading-the-client-address), the [throttler](/rate-limiting/), the trace context and the browser-origin check, which reads `Forwarded` / `X-Forwarded-Proto` / `X-Forwarded-Host` for the origin the browser was on; an entry that is neither, a `/0`, a range with address bits set past its prefix, or ranges holding between them every address of a family a caller connects from (`0.0.0.0/1,128.0.0.0/1`, or `0.0.0.0/1,128.0.0.0/2,192.0.0.0/3`, short only of multicast and reserved space) abort the boot |
+| `TRUSTED_PROXIES` | comma-separated reverse-proxy addresses and CIDR ranges (`10.0.0.1,10.0.0.0/8`) whose `Forwarded` (RFC 7239) / `X-Forwarded-For` / `X-Real-IP` / `traceparent` / `X-Request-Id` are believed. Empty (the default) ⇒ none is read, every caller is its transport peer, and every inbound trace is [restarted](/fundamentals/correlation/). Shared by [`ClientIp`](/http/#reading-the-client-address), the [throttler](/throttler/), the trace context and the browser-origin check, which reads `Forwarded` / `X-Forwarded-Proto` / `X-Forwarded-Host` for the origin the browser was on; an entry that is neither, a `/0`, a range with address bits set past its prefix, or ranges holding between them every address of a family a caller connects from (`0.0.0.0/1,128.0.0.0/1`, or `0.0.0.0/1,128.0.0.0/2,192.0.0.0/3`, short only of multicast and reserved space) abort the boot |
 
 ## `seaorm` — `<PREFIX>_SEAORM__*`
 
@@ -339,8 +339,8 @@ way their section is, so the page is named rather than left to a search:
 | `openapi` | [OpenAPI](/openapi/) |
 | `queue__outbox` | [Queue](/queue/#configuration) |
 | `resilience` | [Resilience](/resilience/#configuration), `resilience__<instance>` for a named policy |
-| `server_timing` | [Server-Timing](/server-timing/#turn-it-on-in-production) |
-| `health` | [Health](/health/) |
-| `throttler` | [Rate limiting](/rate-limiting/) |
+| `server_timing` | [Server-Timing](/server-timing/#configuration) |
+| `health` | [Health](/health/#configuration) |
+| `throttler` | [Rate limiting](/throttler/#configuration) |
 | `ws` | [WebSockets](/websockets/) |
 | `sign_in` | the demo feature library — [the Publish workspace](/publish/) |

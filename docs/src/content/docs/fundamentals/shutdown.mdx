@@ -32,7 +32,7 @@ run and the telemetry flush. So the steps sum under it, 29.5 seconds by default:
 | The resources close, then the container drops | what the hooks left of their budget | inside the 5 s |
 | [Telemetry](/opentelemetry/) flushes | every provider at once | 3 s |
 | The runtime is torn down | what the hooks and the flush left of their budget | nothing past it |
-| [The console](/opentelemetry/logs/#a-console-that-stalls) writes what it still queues | its own second | 1 s |
+| [The console](/logging/#a-console-that-stalls) writes what it still queues | its own second | 1 s |
 
 A transport's window is its own. The [HTTP transport](/http/#shutting-down) and
 the [queue worker](/redis-queue/#shutdown) each take twenty seconds. A running

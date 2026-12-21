@@ -806,7 +806,7 @@ base they overlay. Bounds are on the
   stays valid until its `exp`
   ([Threat model](/security/threat-model/#what-the-framework-does-not-do)).
 - **No lockouts or rate limiting.** Pair signin with
-  [`ThrottlerGuard`](/rate-limiting/) at the controller.
+  [`ThrottlerGuard`](/throttler/) at the controller.
 - **No password policy.** Validate the input with [`validator`](/pipes/) before
   calling `hash_password`.
 - **No account lookup.** The service decides what to load; the helpers only hash.

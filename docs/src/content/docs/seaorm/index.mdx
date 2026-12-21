@@ -1489,7 +1489,7 @@ $ curl -s http://localhost:3000/health/ready
 
 A failed ping answers `503` with the fixed reason `"check failed"`, never a DSN
 or a hostname, and its error goes to the log, `warn` on `nest_rs::health`
-([indicators](/health/indicators/)).
+([reading a failed probe](/health/#reading-a-failed-probe)).
 
 ## Testing
 

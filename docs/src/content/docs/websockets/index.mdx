@@ -135,7 +135,7 @@ answered on the event it sent.
 Same `trace_id` throughout, a fresh `span_id` per message — because a connection
 inherits identity, never resources: it takes the upgrade's trace and actor, and
 opens its own request scope per message. Your own handler's events carry the
-message's ids without naming them; see [Logs](/opentelemetry/logs/).
+message's ids without naming them; see [Logging](/logging/#reading-the-ids-in-code).
 
 ## A socket's bounds
 

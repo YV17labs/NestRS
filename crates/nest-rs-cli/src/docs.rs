@@ -473,8 +473,8 @@ mod tests {
         let redirects = redirects().unwrap();
 
         assert_eq!(
-            redirects.get("throttler").map(String::as_str),
-            Some("rate-limiting")
+            redirects.get("rate-limiting").map(String::as_str),
+            Some("throttler")
         );
         assert_eq!(
             redirects.get("graphql/dataloader").map(String::as_str),

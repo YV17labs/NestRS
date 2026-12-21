@@ -97,7 +97,7 @@ Three pieces, two of which you already have:
    but wrong password" oracle), filed once at `warn` with its reason and never
    with the email or the password. Note the route is `#[public]` and
    binds a **throttler**, not an auth guard: login is the one route that must
-   accept anonymous callers, and rate-limiting is its protection.
+   accept anonymous callers, and rate limiting is its protection.
 
    For signing to work the app needs a key, and the issuer and the audience
    every token names (RFC 9068 §2.2) — the app does not start without them. The

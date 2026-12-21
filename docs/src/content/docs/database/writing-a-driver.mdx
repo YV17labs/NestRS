@@ -475,7 +475,7 @@ pub(crate) fn register<M: Module>(builder: ContainerBuilder) -> ContainerBuilder
 An app importing `HealthModule` checks it once, however many modules open the
 connection. Yours is keyed `nestrs_<storage>` and runs on readiness and startup,
 never liveness
-([an indicator a module attaches](/health/indicators/#an-indicator-a-module-attaches)).
+([a check a module attaches](/health/#attaching-a-check-from-a-module)).
 
 ## Testing
 

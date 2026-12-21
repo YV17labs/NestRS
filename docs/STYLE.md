@@ -95,7 +95,9 @@ points at the next step only, so one door is right there.
 - **T-RECIPE** (how-to, add-login shape): problem statement → prerequisites (one line) → numbered
   steps with checkpoints → `What fails if you get it wrong` → `Going further`.
 
-A one-page section is a capability page. Skeletons live in `docs/templates/`.
+A one-page section is a capability page. One the kernel ships, with no feature to type, takes
+its module's name for its slug (`/logging/`, for `nest_rs::core::logging`) and has no `Install`,
+`Wire it in` or `Run it`. Skeletons live in `docs/templates/`.
 
 ## C. Component conventions
 
@@ -321,7 +323,7 @@ The twelve groups, and what each gathers:
 | Data | SeaORM, the database, the Valkey connection, file storage |
 | Security | the overview, its recipes and threat model, authentication, authorization, the three OAuth 2.0 roles, social login |
 | Background work | the queue, the queue on Valkey, the schedule, events |
-| Operations | OpenTelemetry, Server-Timing, health, rate limiting, calls to another service and their resilience |
+| Operations | logging, OpenTelemetry, Server-Timing, health, rate limiting and its Valkey store, calls to another service and their resilience |
 | Reference | the CLI, the packages, the decorators, the glossary, extending |
 
 **The next page joins the group of what its reader does with it**: a capability's folder is

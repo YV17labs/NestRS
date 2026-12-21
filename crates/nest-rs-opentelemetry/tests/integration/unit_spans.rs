@@ -7,6 +7,12 @@ use nest_rs_core::__private::field;
 use nest_rs_core::{AmbientValue, Correlation, async_trait, injectable, module};
 use nest_rs_http::{HttpModule, Request, controller, routes};
 use nest_rs_testing::TestApp;
+use opentelemetry_proto::tonic::collector::trace::v1::ExportTraceServiceRequest;
+use opentelemetry_proto::tonic::common::v1::KeyValue;
+use opentelemetry_proto::tonic::common::v1::any_value::Value;
+use opentelemetry_proto::tonic::trace::v1::Span;
+use opentelemetry_proto::tonic::trace::v1::status::StatusCode;
+use prost::Message as _;
 
 use crate::otlp::{Collector, Received, trace_exports, trusting};
 
@@ -179,9 +185,347 @@ fn a_line_the_console_filter_closes_leaves_no_event_on_its_units_span() {
     );
 }
 
+/// The probe's unit as the collector decoded it: traces exported alone under
+/// a console filtered to `warn`, `vars` over that, `file` run inside the unit.
+fn probe_unit_filing(vars: &[(&str, &str)], file: impl FnOnce()) -> Span {
+    let collector = Collector::serving();
+    let mut set = vec![
+        ("RUST_LOG", "warn"),
+        ("OTEL_METRICS_EXPORTER", "none"),
+        ("OTEL_LOGS_EXPORTER", "none"),
+    ];
+    set.extend_from_slice(vars);
+    let otel = trusting(&collector, &set);
+
+    let unit = nestrs_unit_probe::open(&Correlation::minted(None));
+    unit.in_scope(file);
+    drop(unit);
+    drop(otel);
+
+    let exports = trace_exports(&collector);
+    exports
+        .iter()
+        .flat_map(|export| {
+            ExportTraceServiceRequest::decode(export.body.as_slice())
+                .expect("an OTLP/protobuf trace export")
+                .resource_spans
+        })
+        .flat_map(|resource| resource.scope_spans)
+        .flat_map(|scope| scope.spans)
+        .find(|span| span.name == nestrs_unit_probe::WORK.name())
+        .unwrap_or_else(|| panic!("the unit's span was exported: {exports:?}"))
+}
+
+/// The string `attributes` hold under `key`.
+fn string_under<'a>(attributes: &'a [KeyValue], key: &str) -> Option<&'a str> {
+    let held = attributes.iter().find(|attribute| attribute.key == key)?;
+    match held.value.as_ref()?.value.as_ref()? {
+        Value::StringValue(said) => Some(said),
+        _ => None,
+    }
+}
+
+/// Whether `attributes` hold `key`, whatever its value.
+fn holds_key(attributes: &[KeyValue], key: &str) -> bool {
+    attributes.iter().any(|attribute| attribute.key == key)
+}
+
+/// The words a line carries in `error` with no message, or as an error value,
+/// which nothing else the export holds says.
+const REFUSED_BECAUSE: &str = "the ledger at the ap-south warehouse refused";
+
+/// tracing-opentelemetry sets the status as the line is filed, before the SDK
+/// applies the span's event limit: the span exports `Error` and counts the
+/// line it dropped.
+#[test]
+fn a_span_whose_event_limit_dropped_its_error_line_still_exports_error() {
+    let span = probe_unit_filing(&[("OTEL_SPAN_EVENT_COUNT_LIMIT", "0")], || {
+        tracing::error!(target: "probe", error = FAILED_BECAUSE, "probe work failed");
+    });
+
+    let status = span.status.as_ref().expect("a status");
+    assert_eq!(status.code(), StatusCode::Error, "{span:?}");
+    assert_eq!(status.message, "", "{span:?}");
+    assert!(span.events.is_empty(), "{:?}", span.events);
+    assert_eq!(span.dropped_events_count, 1);
+}
+
+/// The description a line with no message and an `error` field gives its span
+/// is written as the line is filed too, so it stands where the limit dropped
+/// the line.
+#[test]
+fn a_span_whose_event_limit_dropped_its_error_field_line_is_still_described_by_it() {
+    let span = probe_unit_filing(&[("OTEL_SPAN_EVENT_COUNT_LIMIT", "0")], || {
+        tracing::warn!(target: "probe", error = %REFUSED_BECAUSE);
+    });
+
+    let status = span.status.as_ref().expect("a status");
+    assert_eq!(status.code(), StatusCode::Error, "{span:?}");
+    assert_eq!(status.message, REFUSED_BECAUSE);
+    assert!(span.events.is_empty(), "{:?}", span.events);
+    assert_eq!(span.dropped_events_count, 1);
+}
+
+/// So are the `exception.*` attributes a field holding an error value writes
+/// on its span.
+#[test]
+fn a_span_whose_event_limit_dropped_its_error_value_line_still_holds_its_exception_attributes() {
+    let failed = std::io::Error::other(REFUSED_BECAUSE);
+    let span = probe_unit_filing(&[("OTEL_SPAN_EVENT_COUNT_LIMIT", "0")], || {
+        tracing::warn!(
+            target: "probe",
+            error = &failed as &(dyn std::error::Error + 'static),
+            "probe write failed",
+        );
+    });
+
+    assert_eq!(
+        string_under(&span.attributes, "exception.message"),
+        Some(REFUSED_BECAUSE)
+    );
+    assert!(
+        holds_key(&span.attributes, "exception.stacktrace"),
+        "{span:?}"
+    );
+    assert!(span.events.is_empty(), "{:?}", span.events);
+    assert_eq!(span.dropped_events_count, 1);
+}
+
+/// `init` keeps tracing-opentelemetry's mapping of a line with no message and
+/// an `error` field: its span is `Error`, described by the value, and the line
+/// leaves as an `exception` event, the value under `exception.message` alone.
+#[test]
+fn a_line_with_no_message_and_an_error_field_describes_its_span_and_leaves_as_an_exception_event() {
+    let span = probe_unit_filing(&[], || {
+        tracing::warn!(target: "probe", error = %REFUSED_BECAUSE);
+    });
+
+    let status = span.status.as_ref().expect("a status");
+    assert_eq!(status.code(), StatusCode::Error, "{span:?}");
+    assert_eq!(status.message, REFUSED_BECAUSE);
+    let event = span
+        .events
+        .iter()
+        .find(|event| event.name == "exception")
+        .unwrap_or_else(|| panic!("an `exception` event: {:?}", span.events));
+    assert_eq!(
+        string_under(&event.attributes, "exception.message"),
+        Some(REFUSED_BECAUSE)
+    );
+    assert!(!holds_key(&event.attributes, "error"), "{event:?}");
+}
+
+/// `init` keeps its mapping of a field holding an error value too: no status
+/// of its own, and `exception.message` and `exception.stacktrace` on the span
+/// and on the event, which keeps the field and its chain.
+#[test]
+fn a_field_holding_an_error_value_leaves_exception_attributes_on_its_event_and_its_span() {
+    let failed = std::io::Error::other(REFUSED_BECAUSE);
+    let span = probe_unit_filing(&[], || {
+        tracing::warn!(
+            target: "probe",
+            error = &failed as &(dyn std::error::Error + 'static),
+            "probe write failed",
+        );
+    });
+
+    assert!(
+        span.status
+            .as_ref()
+            .is_none_or(|status| status.code() == StatusCode::Unset),
+        "{span:?}"
+    );
+    assert_eq!(
+        string_under(&span.attributes, "exception.message"),
+        Some(REFUSED_BECAUSE)
+    );
+    assert!(
+        holds_key(&span.attributes, "exception.stacktrace"),
+        "{span:?}"
+    );
+    let event = span
+        .events
+        .iter()
+        .find(|event| event.name == "probe write failed")
+        .unwrap_or_else(|| panic!("the line's event: {:?}", span.events));
+    assert_eq!(
+        string_under(&event.attributes, "exception.message"),
+        Some(REFUSED_BECAUSE)
+    );
+    assert_eq!(
+        string_under(&event.attributes, "error"),
+        Some(REFUSED_BECAUSE)
+    );
+    for key in ["exception.stacktrace", "error.chain"] {
+        assert!(holds_key(&event.attributes, key), "{key}: {event:?}");
+    }
+}
+
+/// The marks add up: a line at `error` holding an error value fails its span
+/// with no description, as its level does alone, and leaves the exception
+/// attributes its field does alone.
+#[test]
+fn a_line_at_error_holding_an_error_value_fails_its_span_and_leaves_its_exception_attributes() {
+    let failed = std::io::Error::other(REFUSED_BECAUSE);
+    let span = probe_unit_filing(&[], || {
+        tracing::error!(
+            target: "probe",
+            error = &failed as &(dyn std::error::Error + 'static),
+            "probe write failed",
+        );
+    });
+
+    let status = span.status.as_ref().expect("a status");
+    assert_eq!(status.code(), StatusCode::Error, "{span:?}");
+    assert_eq!(status.message, "", "{span:?}");
+    assert_eq!(
+        string_under(&span.attributes, "exception.message"),
+        Some(REFUSED_BECAUSE)
+    );
+    assert!(
+        holds_key(&span.attributes, "exception.stacktrace"),
+        "{span:?}"
+    );
+    let event = span
+        .events
+        .iter()
+        .find(|event| event.name == "probe write failed")
+        .unwrap_or_else(|| panic!("the line's event: {:?}", span.events));
+    assert_eq!(
+        string_under(&event.attributes, "error"),
+        Some(REFUSED_BECAUSE)
+    );
+    assert!(holds_key(&event.attributes, "error.chain"), "{event:?}");
+}
+
+/// An error value is no `error` field formatted as text: filed under that
+/// name with no message, it sets no status and its event is not named
+/// `exception`.
+#[test]
+fn a_line_with_no_message_whose_error_field_holds_an_error_value_sets_no_status() {
+    let failed = std::io::Error::other(REFUSED_BECAUSE);
+    let cause: &(dyn std::error::Error + 'static) = &failed;
+    let span = probe_unit_filing(&[], || {
+        tracing::warn!(target: "probe", error = cause);
+    });
+
+    assert!(
+        span.status
+            .as_ref()
+            .is_none_or(|status| status.code() == StatusCode::Unset),
+        "{span:?}"
+    );
+    assert_eq!(
+        string_under(&span.attributes, "exception.message"),
+        Some(REFUSED_BECAUSE)
+    );
+    let [event] = span.events.as_slice() else {
+        panic!("one event: {:?}", span.events)
+    };
+    assert_ne!(event.name, "exception", "{event:?}");
+    assert_eq!(
+        string_under(&event.attributes, "error"),
+        Some(REFUSED_BECAUSE)
+    );
+    assert_eq!(
+        string_under(&event.attributes, "exception.message"),
+        Some(REFUSED_BECAUSE)
+    );
+}
+
+/// A line matching every row takes each one's mark: its `error` field
+/// describes the span its level failed and names the event `exception`, and
+/// its error value leaves its own attributes beside, `exception.message` a
+/// second time on the event.
+#[test]
+fn a_line_at_error_with_no_message_an_error_field_and_an_error_value_takes_every_mark() {
+    let failed = std::io::Error::other(FAILED_BECAUSE);
+    let source: &(dyn std::error::Error + 'static) = &failed;
+    let span = probe_unit_filing(&[], || {
+        tracing::error!(target: "probe", error = %REFUSED_BECAUSE, cause = source);
+    });
+
+    let status = span.status.as_ref().expect("a status");
+    assert_eq!(status.code(), StatusCode::Error, "{span:?}");
+    assert_eq!(status.message, REFUSED_BECAUSE);
+    assert_eq!(
+        string_under(&span.attributes, "exception.message"),
+        Some(FAILED_BECAUSE)
+    );
+    assert!(
+        holds_key(&span.attributes, "exception.stacktrace"),
+        "{span:?}"
+    );
+    let [event] = span.events.as_slice() else {
+        panic!("one event: {:?}", span.events)
+    };
+    assert_eq!(event.name, "exception", "{event:?}");
+    assert_eq!(
+        string_under(&event.attributes, "cause"),
+        Some(FAILED_BECAUSE)
+    );
+    assert!(holds_key(&event.attributes, "cause.chain"), "{event:?}");
+    assert!(!holds_key(&event.attributes, "error"), "{event:?}");
+    let said: Vec<&str> = event
+        .attributes
+        .iter()
+        .filter(|attribute| attribute.key == "exception.message")
+        .filter_map(
+            |attribute| match attribute.value.as_ref()?.value.as_ref()? {
+                Value::StringValue(said) => Some(said.as_str()),
+                _ => None,
+            },
+        )
+        .collect();
+    assert_eq!(said, [REFUSED_BECAUSE, FAILED_BECAUSE], "{event:?}");
+}
+
+/// Fails the day tracing-opentelemetry keeps `log.` for the records of the
+/// `log` crate alone: it exports no field of a line named under it, whatever
+/// the value's kind, an error value aside.
+#[test]
+fn upstream_tracing_opentelemetry_still_exports_no_field_named_under_log() {
+    let failed = std::io::Error::other(REFUSED_BECAUSE);
+    let span = probe_unit_filing(&[], || {
+        tracing::warn!(
+            target: "probe",
+            shard = "eu-west",
+            log.record.uid = "01ARZ3NDEKTSV4RRFFQ69G5FAV",
+            log.attempt = 3_i64,
+            log.share = 0.5_f64,
+            log.retried = true,
+            log.rows = 3_u64,
+            log.cause = &failed as &(dyn std::error::Error + 'static),
+            "probe read",
+        );
+    });
+
+    let event = span
+        .events
+        .iter()
+        .find(|event| event.name == "probe read")
+        .unwrap_or_else(|| panic!("the line's event: {:?}", span.events));
+    assert_eq!(string_under(&event.attributes, "shard"), Some("eu-west"));
+    let mut under_log: Vec<&str> = event
+        .attributes
+        .iter()
+        .map(|attribute| attribute.key.as_str())
+        .filter(|key| key.starts_with("log."))
+        .collect();
+    under_log.sort_unstable();
+    assert_eq!(
+        under_log,
+        ["log.cause", "log.cause.chain"],
+        "tracing-opentelemetry now exports a field named under `log.`: drop the `log.` \
+         paragraph of docs/src/content/docs/opentelemetry/index.mdx (Tracing your own code) \
+         and its clause in the paragraph before, and close \
+         .claude/upstream/tracing-opentelemetry.md's entry",
+    );
+}
+
 /// An app's `info` span, and a library's, under a console filter that quiets
-/// everything to `warn` but names the app's target, as the traces page says to
-/// write it, returned with what the collector read of the traces.
+/// everything to `warn` but names the app's target, as the `/opentelemetry/`
+/// page says to write it, returned with what the collector read of the traces.
 fn spans_under_warn_naming_the_app() -> Vec<Received> {
     let collector = Collector::serving();
     let otel = trusting(

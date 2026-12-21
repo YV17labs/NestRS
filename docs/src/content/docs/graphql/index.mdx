@@ -1283,7 +1283,7 @@ NESTRS_GRAPHQL__MAX_COMPLEXITY=5000
 
 In production, depth usually sits between 10 and 20, real queries rarely nesting
 past 6, and complexity between 1000 and 5000. A query or a mutation either ceiling
-refuses files one [`graphql.operation` line](/opentelemetry/operation-log/) with
+refuses files one [`graphql.operation` line](/logging/#the-operation-line) with
 `outcome="error"` and no `graphql.field` line. So do these two, which neither
 refuses:
 

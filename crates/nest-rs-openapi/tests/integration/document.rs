@@ -452,7 +452,7 @@ mod guards {
     #[module(imports = [RatedApp], providers = [nest_rs_guards::GlobalGuards<(ThrottlerGuard,)>])]
     struct ThrottledGloballyApp;
 
-    /// The throttler as the rate-limiting page binds it: in the pool alone.
+    /// The throttler as the `/throttler/` page binds it: in the pool alone.
     async fn throttled_globally() -> Value {
         let app = TestApp::builder()
             .module::<ThrottledGloballyApp>()

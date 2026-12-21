@@ -172,7 +172,7 @@ another number of parameters than its route declares answers `500` and files
 ### Writing a route template
 
 A path is written in OpenAPI's path templating, so the attribute, the document,
-the span's `http.route` and the [rate limiter's](/rate-limiting/) bucket all read
+the span's `http.route` and the [rate limiter's](/throttler/) bucket all read
 `/posts/{id}`:
 
 ```rust title="crates/features/src/posts/http/controller.rs"
@@ -1414,7 +1414,7 @@ on no line and no span, and a line of yours holding it holds personal data. The 
 it is only as trustworthy as the proxy that wrote it — list an ingress here only
 if it strips and rewrites the client's own forwarding headers.
 
-The [throttler](/rate-limiting/) resolves the client through this same
+The [throttler](/throttler/) resolves the client through this same
 mechanism, from this same list, so a request is never rate-limited as one
 address and handed to a handler as another.
 </Aside>
@@ -1754,7 +1754,7 @@ field by field, each in
 | `<PREFIX>_HTTP__SECURITY_HEADERS_CONTENT_SECURITY_POLICY` | off | `Content-Security-Policy` |
 | `<PREFIX>_HTTP__SERVER_HEADER` | `false` | `Server: nestrs/<version>`, the framework crate's; off leaves no fingerprint |
 | `<PREFIX>_HTTP__COMPRESSION` | `false` | [response compression](#compressing-responses) |
-| `<PREFIX>_HTTP__ACCESS_LOG` | `true` | the `http.request` line on `nest_rs::operation` ([The operation log](/opentelemetry/operation-log/)) |
+| `<PREFIX>_HTTP__ACCESS_LOG` | `true` | the `http.request` line on `nest_rs::operation` ([the operation line](/logging/#reading-the-http-access-line)) |
 | `<PREFIX>_HTTP__TRUSTED_PROXIES` | none | [the proxies whose headers are believed](#trusting-a-proxy) |
 
 Bounds are on the
@@ -1828,5 +1828,5 @@ error: #[get] `/{*rest}/meta`: `{*rest}` comes last — a catch-all takes the re
 - [OpenAPI](/openapi/) — the document these routes compose, and how an operation
   says more.
 - [Static files](/static-files/) — a front end served beside the routes.
-- [Rate limiting](/rate-limiting/) — the throttler keyed on the client address.
+- [Rate limiting](/throttler/) — the throttler keyed on the client address.
 - [Testing](/testing/) — what a suite boots, drives and replaces.

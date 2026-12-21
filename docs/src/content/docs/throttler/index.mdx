@@ -1,0 +1,392 @@
+---
+title: Rate limiting
+description: "Cap how often a caller reaches a unit: ThrottlerGuard, a default limit from the environment, and #[meta(Throttle::…)] on the units that need another."
+sidebar:
+  order: 1
+---
+
+import { Aside } from '@astrojs/starlight/components';
+
+A rate limit is a guard. Bind `ThrottlerGuard` where the route's other guards
+bind, and set a route's own limit beside it:
+
+```rust title="crates/features/src/audio/http/controller.rs (from the demo, abridged)"
+// …
+use nest_rs::throttler::{Throttle, ThrottlerGuard};
+// …
+
+#[controller(path = "/audio")]
+#[use_guards(AuthnGuard, AuthzGuard, ThrottlerGuard)]
+pub struct AudioController {
+    #[inject]
+    svc: Arc<AudioService>,
+}
+
+#[routes]
+impl AudioController {
+    #[post("/uploads")]
+    #[authorize(Manage, Transcoding)]
+    #[meta(Throttle::per_minute(20))]
+    // … #[api(…)]
+    async fn create_upload(&self) -> Result<Json<PresignedUrlDto>> {
+        Ok(Json(self.svc.presign_upload().await.opaque()?))
+    }
+    // …
+}
+```
+
+The framework counts each caller's network apart, answers the twenty-first call
+of a minute `429 Too Many Requests` with a `Retry-After`, lists that `429` in the
+route's [OpenAPI document](/openapi/), and refuses the caller when the store
+cannot count. A rate limit identifies no one, so a unit under `ThrottlerGuard`
+alone says `#[public]` or fails the boot, which names each.
+
+## Install
+
+```bash
+cargo add nest-rs --features throttler
+```
+
+One replica, one counter: four pods would let four times the rate through. The
+store shared across replicas is [Rate limiting on Valkey](/redis-throttler/).
+
+## Wire it in
+
+The adapter whose controller binds the guard imports the port, as it imports
+the module serving its edge:
+
+```rust title="crates/features/src/audio/http/module.rs (from the demo)"
+use nest_rs::core::module;
+use nest_rs::throttler::ThrottlerModule;
+
+use super::controller::AudioController;
+use crate::audio::AudioModule;
+use crate::authz::AuthzModule;
+
+#[module(
+    imports = [AudioModule, AuthzModule, ThrottlerModule],
+    providers = [AudioController],
+)]
+pub struct AudioHttpModule;
+```
+
+That import registers the shared store and the `ThrottlerGuard` reading it as
+global infrastructure, so the guard resolves wherever it is bound and nothing
+joins a controller module's `providers`. Several adapters importing it share one
+store and one policy, and the app's root imports nothing for them.
+
+## Setting limits
+
+### Setting the default
+
+A unit that pins no limit counts against the module's default:
+
+```bash
+NESTRS_THROTTLER__LIMIT=120
+NESTRS_THROTTLER__WINDOW_SECS=60
+```
+
+With nothing set, the default is 60 requests per 60-second window.
+
+### Overriding the limit on a route
+
+`#[meta(Throttle::…)]` beside a route sets its own limit:
+
+```rust title="crates/features/src/posts/http/controller.rs"
+use std::sync::Arc;
+
+use nest_rs::http::{Json, Opaque, Result, controller, routes};
+use nest_rs::throttler::{Throttle, ThrottlerGuard};
+
+use crate::authn::AuthnGuard;
+use crate::posts::{CreatePostDto, Post, PostsService};
+
+#[controller(path = "/posts")]
+#[use_guards(AuthnGuard, ThrottlerGuard)]
+pub struct PostsController {
+    #[inject]
+    svc: Arc<PostsService>,
+}
+
+#[routes]
+impl PostsController {
+    #[post("/")]
+    #[meta(Throttle::per_minute(10))]
+    async fn create(&self, Json(input): Json<CreatePostDto>) -> Result<Json<Post>> {
+        Ok(Json(self.svc.create(input).await.opaque()?))
+    }
+
+    #[get("/")]
+    async fn list(&self) -> Result<Json<Vec<Post>>> {
+        Ok(Json(self.svc.feed().await.opaque()?))
+    }
+}
+```
+
+`create` is capped at ten a minute and `list` keeps the default; the guard reads
+the limit back at request time. `create` answers its eleventh call of a minute
+`429 Too Many Requests` with `Retry-After`, the time until the window resets,
+so a client respecting it resumes on the next window. A limit takes one of
+three forms:
+
+| Form | Meaning |
+|---|---|
+| `Throttle::per_second(n)` | `n` requests per second |
+| `Throttle::per_minute(n)` | `n` requests per minute |
+| `Throttle::new(n, Duration::from_secs(s))` | `n` requests per `s` seconds |
+
+### Overriding the limit on another edge
+
+The guard checks all four request-carrying edges, and the same key sets a
+GraphQL field's limit:
+
+```rust title="crates/features/src/users/graphql/resolver.rs"
+use std::sync::Arc;
+
+use nest_rs::graphql::async_graphql::Result;
+use nest_rs::graphql::{operations, resolver};
+use nest_rs::throttler::{Throttle, ThrottlerGuard};
+
+use crate::authn::AuthnGuard;
+use crate::users::{User, UsersService};
+
+#[resolver]
+#[use_guards(AuthnGuard, ThrottlerGuard)]
+pub struct UsersResolver {
+    #[inject]
+    svc: Arc<UsersService>,
+}
+
+#[operations]
+impl UsersResolver {
+    #[query]
+    #[meta(Throttle::per_minute(30))]
+    async fn users(&self) -> Result<Vec<User>> {
+        Ok(self.svc.list().await?)
+    }
+}
+```
+
+It goes beside a `#[subscribe_message]` or a `#[tool]` the same way, or on the
+host for all its units. Over the limit, each edge answers through its own error
+frame.
+
+### Pinning the default in code
+
+`for_root` at the root pins the default the variables overlay:
+
+```rust title="apps/api/src/module.rs"
+use nest_rs::core::module;
+use nest_rs::throttler::{ThrottlerConfig, ThrottlerModule};
+
+#[module(imports = [ThrottlerModule::for_root(ThrottlerConfig { limit: 120, ..Default::default() })])]
+pub struct ApiModule;
+```
+
+The pin supersedes the adapters' bare imports, and `<PREFIX>_THROTTLER__*`
+overlays it field by field.
+
+## What a bucket counts
+
+Each edge keys a bucket on the unit as its `mounted` line names it, its host and
+method then the edge's coordinates, joined with the caller it can see. A host is
+counted by its type, so a feature's `PostsResolver` and an app's are two units:
+
+| Edge | Unit | Caller |
+|---|---|---|
+| HTTP | the verb and template as registered (`GET /users/{id}`, one bucket for every id); a `HEAD` its `GET` serves counts as that `GET`; an entry answering every method, or a surface mounted whole (`/files/{*path}`), on its template alone | the client's network |
+| GraphQL | the field, by the resolver method serving it, under a query, a mutation or a subscription alike; a `#[field_resolver]` is apart from a root field of its name | the actor |
+| MCP | the endpoint's path and the tool, the prompt or the resource by its template | the actor, carried across the task rmcp spawns |
+| WS | the gateway's path and the event | the connection, a bucket no other connection shares |
+
+The full keying is on [`ThrottlerGuard`](https://docs.rs/nest-rs-throttler/latest/nest_rs_throttler/struct.ThrottlerGuard.html).
+
+### Metering the request that carries an operation
+
+`/graphql` and `/mcp` run their guards in band, and a WS message runs after the
+upgrade, so a route-level binding meters none of them per address. Bind the
+guard globally as well where those mounts are public:
+
+```rust title="apps/api/src/module.rs"
+use nest_rs::core::module;
+use nest_rs::guards::GlobalGuards;
+use nest_rs::throttler::{ThrottlerGuard, ThrottlerModule};
+
+#[module(imports = [ThrottlerModule], providers = [GlobalGuards<(ThrottlerGuard,)>])]
+pub struct ApiModule;
+```
+
+The pool runs post-routing ([the request lifecycle](/fundamentals/request-lifecycle/))
+and meters every route it reaches at the default, so a root listing it imports
+`ThrottlerModule` itself. An anonymous operation has no actor and shares its
+unit's bucket with every anonymous caller, which the guard says once at `warn`,
+`rate-limit keying degraded to a shared bucket`. On an endpoint
+`McpAccess::Public` opens no guard runs at the request, so no throttler meters
+its sessions: `<PREFIX>_MCP__LEGACY_SESSION_MODE=false` or a proxy's limit does.
+
+## Who the client is
+
+### Trusting a proxy
+
+By default the client is the direct peer. Behind a reverse proxy you list, it is
+the rightmost hop no trusted proxy wrote, read from `Forwarded` (RFC 7239) and
+`X-Forwarded-For`, else `X-Real-IP`:
+
+```bash
+NESTRS_HTTP__TRUSTED_PROXIES=10.0.0.1,10.0.0.2
+```
+
+A proxy appends the address it received the request from, and a caller can
+only prepend, so a forged entry lands left of the genuine one and can neither
+mint a bucket nor drain a victim's. The list is the transport's, shared with
+[`ClientIp`](/http/#reading-the-client-address), so the two never attribute a
+request to different callers ([trusting a proxy](/http/#trusting-a-proxy)).
+
+<Aside type="caution">
+Trust the proxy header **only** when the request arrived through a proxy you
+control. Behind an ingress, list its addresses or the range its pods move
+within; exposed directly, leave `TRUSTED_PROXIES` empty.
+</Aside>
+
+### Reading a forwarded chain
+
+A request from the trusted peer `10.0.0.1` carrying a chain:
+
+```http
+POST /posts HTTP/1.1
+Host: api.example.com
+X-Forwarded-For: 198.51.100.9, 203.0.113.7
+```
+
+counts as `203.0.113.7`, the rightmost hop. A chain over several field lines is
+one list in order, and `X-Real-IP` names one hop, so its last line is read:
+
+| What arrives | Counted as |
+|---|---|
+| a forwarding header from a peer that is not a listed proxy | the peer: the header is ignored |
+| an unreadable header (a hop that is no address, bytes no text holds, an unclosed quote), `unknown` where the client stands, or two headers naming different clients | the proxy's own bucket, whatever the other headers say |
+| no peer address (synthetic, in process) | a literal `"global"` bucket |
+| an IPv4 address | that address (`/32`) |
+| an IPv6 address | its `/64` (RFC 4291 §2.5.4), since a host rotates the rest itself (RFC 8981) |
+| an IPv4-mapped address (`::ffff:203.0.113.7`) | the IPv4 address, `203.0.113.7` |
+
+Every host on one IPv6 link then shares a bucket, as every host behind one IPv4
+NAT does. A refusal's line, `guard denied the request` on `nest_rs::throttler`
+with `reason = "limit_exceeded"`, carries the route template and the wait, never
+the path a client sent nor its address.
+
+## Counting across replicas
+
+The binding on Valkey goes at the root, one line, and the adapters keep their
+`ThrottlerModule` import:
+
+```rust title="apps/api/src/module.rs"
+use nest_rs::core::module;
+use nest_rs::redis::RedisThrottlerModule;
+
+use features::posts::PostsHttpModule;
+
+#[module(imports = [
+    PostsHttpModule,
+    RedisThrottlerModule,
+])]
+pub struct ApiModule;
+```
+
+The policy and the guard stay this page's, whatever store counts. Its key, its
+rule and its failures are on [Rate limiting on Valkey](/redis-throttler/).
+
+## Testing
+
+### Asserting a limit in a test
+
+A suite spends a route's window and reads the refusal:
+
+```rust title="apps/api/tests/e2e/audio.rs (from the demo, abridged)"
+#[tokio::test]
+async fn audio_transcode_rate_limit_answers_429_with_retry_after() {
+    let app = boot().await;
+    let bearer = sign(&app, ORG_ID, Role::Admin);
+
+    let file = Uuid::now_v7();
+    for _ in 0..20 {
+        app.http()
+            .post("/audio/transcode")
+            .header(header::AUTHORIZATION, &bearer)
+            .body_json(&json!({ "file": file }))
+            .send()
+            .await
+            .assert_status(StatusCode::ACCEPTED);
+    }
+    let denied = app
+        .http()
+        .post("/audio/transcode")
+        .header(header::AUTHORIZATION, &bearer)
+        .body_json(&json!({ "file": file }))
+        .send()
+        .await;
+    denied.assert_status(StatusCode::TOO_MANY_REQUESTS);
+    denied.assert_header_exist("retry-after");
+}
+```
+
+Each boot counts in a store of its own, so one test's window never spends
+another's. Sending the request is on [Testing](/testing/#sending-a-request).
+
+## Configuration
+
+A bare import reads these, and `ThrottlerModule::for_root(ThrottlerConfig { .. })`
+pins a base they overlay. Bounds are on the
+[environment reference](/configuration/env-reference/):
+
+| Variable | Default | What it sets |
+|---|---|---|
+| `<PREFIX>_THROTTLER__LIMIT` | `60` | the requests allowed per window, 1 to a billion |
+| `<PREFIX>_THROTTLER__WINDOW_SECS` | `60` | the window a bucket counts over, a second to a day |
+| `<PREFIX>_THROTTLER__PSEUDONYM_KEY`, or its `_FILE` | none | the HMAC key a store outside the process counts under, 32 bytes or more, required beside one |
+
+The proxies are `<PREFIX>_HTTP__TRUSTED_PROXIES`, the transport's.
+
+## Limits
+
+- **A fixed window, by design.** `Throttle { limit, window }` maps onto a
+  counter and a TTL; a sliding window or a token bucket is a store of your own.
+- **The in-process store holds two tables of ten thousand buckets**, one for
+  WebSocket connections and one for every other caller, each cut into sixteen
+  shards. A full shard drops the buckets whose window ended, then its oldest that
+  never refused, and a shard of refusals alone refuses a new caller for the
+  window, so no flood of fresh addresses resets a denial
+  ([`InMemoryThrottler`](https://docs.rs/nest-rs-throttler/latest/nest_rs_throttler/struct.InMemoryThrottler.html)).
+- **A reconnecting socket starts a bucket afresh.** The limit bounds one
+  connection; the upgrade, under the global binding, meters reconnections.
+- **A moved or renamed host starts its buckets afresh** at the deploy, as does a
+  toolchain spelling type names otherwise, and replicas of two builds count apart
+  until the rollout ends.
+
+## What fails if you get it wrong
+
+- A unit under `ThrottlerGuard` alone with no `#[public]` fails the boot, which
+  names each such route, message and operation.
+- `ThrottlerGuard` listed in a module's `providers` as well is a duplicate
+  registration, and the boot names it.
+- A window under a millisecond is refused by `Throttle::new`: a compile error in
+  a `const`, a boot failure at the route in `#[meta]`.
+- `<PREFIX>_THROTTLER__WINDOW_SECS=0`, a pinned `window: Duration::ZERO`, or a
+  limit or window out of range fails the boot naming its variable: a zero window
+  would reset every bucket on every hit.
+- An entry of `<PREFIX>_HTTP__TRUSTED_PROXIES` that is no address or CIDR range, a
+  `/0`, a range with bits set past its prefix (`10.0.0.1/8`), or ranges covering
+  every address of a family (`0.0.0.0/1,128.0.0.0/1`) fails the boot, naming the
+  variable and the entry's place, never its value.
+- A second store binding fails the boot, naming both.
+- A machine whose random source gives no bytes fails the boot naming
+  `ThrottlerGuard`, which draws each connection's bucket id from it.
+
+## Going further
+
+- [Rate limiting on Valkey](/redis-throttler/) — one budget across replicas.
+- [Writing a rate-limit store](/throttler/writing-a-store/) — the contract
+  another backend implements.
+- [Trusting a proxy](/http/#trusting-a-proxy) — the list every request's client
+  is read through.
+- [Guards](/guards/) — what `#[use_guards]` binds, and where.

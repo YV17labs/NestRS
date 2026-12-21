@@ -1709,9 +1709,10 @@ client trusts that authority alone
 
 ## Configuration
 
-A bare import reads these, and `HttpModule::for_root(cfg)` pins a base they overlay
-field by field, each in
-[`HttpConfig`](https://docs.rs/nest-rs-http/latest/nest_rs_http/struct.HttpConfig.html):
+A bare import reads these, each in
+[`HttpConfig`](https://docs.rs/nest-rs-http/latest/nest_rs_http/struct.HttpConfig.html),
+and `HttpModule::for_root(cfg)` pins a base the process's variables overlay field
+by field, never a `.env` file's:
 
 | Variable | Default | What it sets |
 |---|---|---|

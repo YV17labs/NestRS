@@ -60,7 +60,7 @@ impl AudioService {
 ```
 
 A bare `RedisModule` reads `<PREFIX>_REDIS__*`, and `for_root` pins a base the
-environment overlays, field by field:
+process's variables overlay, field by field:
 
 ```rust title="apps/api/src/module.rs"
 use std::time::Duration;

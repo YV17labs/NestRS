@@ -1744,9 +1744,10 @@ A failure says to run the app once under development and commit the diff.
 
 ## Configuration
 
-A bare import reads these, and `GraphqlModule::for_root(GraphqlConfig { .. })`
-pins a base they overlay
-([`GraphqlConfig`](https://docs.rs/nest-rs-graphql/latest/nest_rs_graphql/struct.GraphqlConfig.html)).
+A bare import reads these, and `GraphqlModule::for_root` pins a
+[`GraphqlConfig`](https://docs.rs/nest-rs-graphql/latest/nest_rs_graphql/struct.GraphqlConfig.html)
+as a base the process's variables overlay, never a `.env` file's
+([the dual-path rule](/configuration/#the-dual-path-rule)).
 A surface follows the declared profile unless set. A row's `0` off is `None` in
 code, where a pinned `Some(0)` fails the boot:
 

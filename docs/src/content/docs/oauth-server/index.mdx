@@ -367,8 +367,9 @@ status, the JSON body and §5.1's two headers; the request builder is on
 ## Configuration
 
 A bare import of `OAuthServerModule<P>` reads these, and
-`OAuthServerModule::for_root(cfg)` pins a base they overlay. Bounds are on the
-[environment reference](/configuration/env-reference/#oauth__server--prefix_oauth__server__):
+`OAuthServerModule::for_root(cfg)` pins a base the process's variables overlay,
+never a `.env` file's ([the dual-path rule](/configuration/#the-dual-path-rule)).
+Bounds are on the [environment reference](/configuration/env-reference/#oauth__server--prefix_oauth__server__):
 
 | Variable | Default | What it sets |
 |---|---|---|

@@ -404,9 +404,9 @@ from a route fails the security assertion.
 
 ## Configuration
 
-A bare import reads these, and `OpenApiModule::for_root(cfg)` pins a base they
-overlay field by field. `ENABLED` and `EMIT` are a `Surface`, left by default to the
-profile (`Surface::ByProfile`):
+A bare import reads these, and `OpenApiModule::for_root(cfg)` pins a base the
+process's variables overlay field by field, never a `.env` file's. `ENABLED` and
+`EMIT` are a `Surface`, left by default to the profile (`Surface::ByProfile`):
 
 | Variable | Default | What it sets |
 |---|---|---|
@@ -442,9 +442,9 @@ OpenApiModule::for_root(OpenApiConfig {
 })
 ```
 
-The pin is the base the variables overlay, so a deployment overrides any field, one
-contact or license key included ([the dual-path
-rule](/configuration/#the-dual-path-rule)). With nothing set the block names the
+The pin is the base the process's variables overlay, never a `.env` file's, so a
+deployment overrides any field, one contact or license key included ([the
+dual-path rule](/configuration/#the-dual-path-rule)). With nothing set the block names the
 binary, so a release bumps the document's version with the crate's.
 
 ### Opening the document outside development

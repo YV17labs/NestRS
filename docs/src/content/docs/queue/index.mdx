@@ -1037,8 +1037,10 @@ answers `409` leaves no job, and the one that committed runs once.
 ## Configuration
 
 A bare import reads these, and `QueueModule::for_root(QueueConfig { .. })` and
-`OutboxModule::for_root(OutboxConfig { .. })` pin a base they overlay. Bounds are
-on the [environment reference](/configuration/env-reference/#queue--prefix_queue__):
+`OutboxModule::for_root(OutboxConfig { .. })` pin a base the process's variables
+overlay, never a `.env` file's
+([the dual-path rule](/configuration/#the-dual-path-rule)). Bounds are on the
+[environment reference](/configuration/env-reference/#queue--prefix_queue__):
 
 | Variable | Default | What it sets |
 |---|---|---|

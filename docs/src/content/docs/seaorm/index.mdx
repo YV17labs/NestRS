@@ -1583,8 +1583,9 @@ v7 keys are time-ordered, so pages come back in creation order.
 ## Configuration
 
 A bare import reads these, and `SeaOrmModule::for_root(SeaOrmConfig { .. })`
-pins a base they overlay. Bounds are on the [environment
-reference](/configuration/env-reference/#seaorm--prefix_seaorm__):
+pins a base the process's variables overlay, never a `.env` file's
+([the dual-path rule](/configuration/#the-dual-path-rule)). Bounds are on the
+[environment reference](/configuration/env-reference/#seaorm--prefix_seaorm__):
 
 | Variable | Default | What it sets |
 |---|---|---|

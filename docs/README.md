@@ -62,9 +62,11 @@ wrong first.
 §H, and which folders and pages a group lists is `astro.config.mjs`'s
 `sidebar`.
 
-A folder is `autogenerate`d from each page's frontmatter `sidebar.order`, so
-adding a page to one touches no config; a page anywhere else is named by slug
-in the group of what its reader does.
+A folder holding pages alone is `autogenerate`d from each page's frontmatter
+`sidebar.order`, so adding a page to one touches no config; a page anywhere
+else — a root page, or one of `security/`'s own, a folder holding folders of
+pages — is named by slug in `astro.config.mjs`, in the group of what its
+reader does.
 
 A section of **five or more non-index pages** presents two lists — **Basics**
 then **All options** — in its index's "In this section" list. That split is

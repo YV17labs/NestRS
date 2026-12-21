@@ -2099,244 +2099,1053 @@ A transport says how long it drains, and binds its socket before it serves:
 
 ## 8. Write HTTP code on nestrs's HTTP vocabulary
 
-6.x's HTTP surface was
-poem's; 7.0's is `nest_rs::http` — `Request`, `Response`, `Body`,
-`HttpError`, `Endpoint`, the extractors — over the `http` crate's head
-types, which it re-exports, and the server underneath is nestrs's own on
-hyper. A route's path is OpenAPI's path templating. Each row is a compile
-error unless it says otherwise:
+6.1's HTTP surface was poem's, and 7.0's is `nest_rs::http`, over the `http` crate's types and
+a server of its own. Each entry is a compile error unless it says otherwise.
 
-**Routes and handlers**
+### Writing a route template
 
-| 6.x | 7.0 |
-|---|---|
-| `#[get("/:id")]` | `#[get("/{id}")]` |
-| `#[get("/files/*rest")]` | `#[get("/files/{*rest}")]` |
-| `#[get("/@:handle")]` | `#[get("/@{handle}")]` |
-| `#[get("/:id<\\d+>")]` | `#[get("/{id}")]` with `Path<u64>`, or a pipe |
-| `#[controller(path = "/orgs/:org")]` | `#[controller(path = "/orgs/{org}")]` |
-| a root catch-all (`/*rest`) that also served `/` | the catch-all (`/{*rest}`) and a route at `/` beside it (`#[get("/")]`) — not a compile error: `/` otherwise answers the fallback's `404` |
-| a handler reading an empty parameter: `/a//b` matched `/a/{x}/b` with `x` empty | nothing reaches it — `/a//b` answers the fallback's `404`; a value that may be absent travels in the query string |
-| `use poem::web::{Json, Path, Query}` in a controller | `use nest_rs::http::{Json, Path, Query}` — and `Form`, `Multipart`, `Header<T>`, `ClientIp`, `RawBody` |
-| `-> poem::Result<T>`, `poem::Error::from_status(s)` | `-> nest_rs::http::Result<T>`, `HttpError::from_status(s)` |
-| `impl poem::error::ResponseError for MyError` | a domain error: `impl nest_rs::core::ToProblem for MyError` (step 9); an answer that is no problem document: `impl nest_rs::http::ResponseError for MyError` — `status()`, and `as_response()` for a body of its own; render only, since the edge files a `5xx`'s chain |
-| `req: &poem::Request` as a handler parameter | `req: &nest_rs::http::Request`, or the extractor for what it reads |
-| `poem::web::Data<&T>` | an `#[inject]` field on the controller, or `Scoped<T>` for a request-scoped provider |
-| `use nest_rs::http::poem::…` | `nest_rs::http::{Request, Response, Json, IntoResponse}`; `ProblemDetails` answers through `nest_rs::http::ResponseError` / `IntoResponse` |
-| `field.into_byte_stream()` through `nest_rs::http::PartExt` | `Field::into_byte_stream()` on `nest_rs::http::Multipart`'s field |
-| `RawBody::extract_with_limit(&mut poem_body, n)` in an extractor of your own | the extractor implements `nest_rs::http::FromRequest`, whose `RequestBody` `extract_with_limit` takes; a handler reads `body.into_bytes_limit(n)` |
-| `body: Valid<Json<T>>`, `Valid(input): Valid<Json<T>>` — and over `Query`, `Form`, `Path`, `Header` | `Json(input): Json<T>`: every extracted value is held to the rules its type declares, with nothing to wrap |
-| `nest_rs::http::Piped<P, E>`, read through `into_inner()` or `Deref` | `nest_rs::pipes::Piped<P, E>` spelled out in the handler's signature, bound `Piped(value)` — `into_inner()` and `Deref` still read it |
-| `Piped<P, E>` behind a type alias, or read with `FromRequest` on a route registered on `HttpRoutes` | the carrier spelled out where `#[routes]` reads it; by hand, extract `E`, then `Piped::<P, E>::apply(extracted.into_inner())` — `Piped` is no extractor |
-| `impl nest_rs::http::IntoInner for MyExtractor<T>` | `impl nest_rs::pipes::Source for MyExtractor<T>` (`type Value`, `into_value`), and `nest_rs::pipes::validator::Validate` when `T` declares rules |
-| `SseEvent::retry(ms)` | `SseEvent::message("").retry(Duration::from_millis(ms))` |
-| `match event { SseEvent::Message { .. } => … }` | none: an event is written, never read back |
-| `SseEvent::message(serde_json::to_string(&payload)…)`, with a fallback body when it fails | `SseEvent::json(&payload)`: a payload that does not serialize sends no event — its chain is filed and the stream ends there |
-| `SseSettings::respond(stream)`, answering poem's `SSE` | the same, answering a `Response` marked to end at the shutdown signal |
-| `PATCH /<resource>/{id}` on a `#[crud]` controller | `PUT /<resource>/{id}` — a wire change, no compile error |
-| `impl RouteResponseShaper` / `ResponseShaping` on `poem::Request`, `poem::Response`, `poem::Result` | the same impl on `nest_rs::http::{Request, Response, Result}` |
-| `challenge::stamp_bearer_error` on a `poem::Response` | the same call on `nest_rs::http::Response` |
-| `set_created_location(&mut res, caller_path(req), id)` beside `#[http_code(201)]` and `#[api(response = T)]` | return `Created<Json<T>>`: `Ok(Created::at(id, Json(dto)))` — the `Location` is written on the path the caller addressed, and the document reads the `201`, the `Location` and `T` off the return type, an alias included |
-| `set_next_link(&mut res, caller_path(req), first, cursor)` | return `Paginated<Json<Vec<T>>>`: `Ok(Paginated::new(Json(items), first, page.next_cursor))` — the `Link` is written on the path the caller addressed, and the document declares it and `T` |
-| `ClientOrigin::of(&poem::Request)` | `ClientOrigin::of(&nest_rs::http::Request)` |
-| Rust's `#[deprecated]` on a `#[routes]` handler or a `#[controller]` struct | `#[api(deprecated = "YYYY-MM-DD")]` on each route's handler, the date its `Deprecation` header states — see [Deprecating a route](/openapi/#deprecating-a-route) |
+A path is an OpenAPI path template, and a pattern becomes a type:
 
-**Route records, self-mounts and the fallback**
+```diff lang="rust" title="crates/features/src/posts/http/controller.rs"
+-#[controller(path = "/orgs/:org")]
+-#[get("/:id<\\d+>")]
+-#[get("/files/*rest")]
++#[controller(path = "/orgs/{org}")]
++#[get("/{id}")] // read as `Path<u64>`
++#[get("/files/{*rest}")]
+```
 
-| 6.x | 7.0 |
-|---|---|
-| `HttpVerb::Get`, `HttpVerb::Post`, … | `Method::GET`, `Method::POST`, … (`nest_rs::http::Method`) |
-| `route.verb`, `route.path`, `route.handler`, any field of an `HttpRouteMeta` | the accessor of the same name: `route.method()`, `route.path()`, `route.handler()` |
-| `route.masked` on an `HttpRouteMeta` | `route.names_an_entity()`: the route's posture names an entity, a subject a table holds. Which properties a grant may withhold is no route's to say: every route answers judged rows, and each `#[expose]`d type's schema says it on the property, its description reading *Field-level authorization applies: reads `null` where the caller's ability withholds it* |
-| `meta.routes`, `meta.path`, `meta.controller`, `meta.token`, `meta.versions` on an `HttpControllerMeta` | `meta.routes()`, `meta.path()`, `meta.controller()`, `meta.token()`, `meta.versions()` |
-| an `HttpRouteMeta { … }` or `HttpControllerMeta::new(…)` built by hand | none: a `#[controller]` struct and a `#[routes]` block record each route |
-| `route.throttled` on an `HttpRouteMeta` | none: a guard declares the `429` it answers in `Guard::denial_statuses`, and the route's OpenAPI document lists it |
-| `route.success_status() == 200`, a `u16` | `route.success_status() == Some(200)`; `None` is a status only the handler knows, a `(StatusCode, B)` pair, a bare `StatusCode` or a built `Response`, which the document lists under `2XX` |
-| `fn mount(c: &Container, route: poem::Route) -> poem::Route` on a hand-written `Controller` | a `#[controller]` struct and a `#[routes]` block; a surface registering entries of its own is a self-mount, below |
-| `HttpEndpointMeta::new(path, label, mount)`, with `.exempt()` | `HttpEndpointMeta::new(&SITE, path, label, \|c, routes\| { routes.route(Method::GET, &path, ep); })` over `static SITE: Handler = nest_rs::http::declare_endpoint::<M>("M", path, posture)`, `M` the type that mounts it: `.exempt()` becomes `Posture::Public`, a mount the global pool gates `Posture::Gated`; `meta.handler().posture()` reads a mount's posture |
-| `route.nest(path, ep)` in a self-mount | `routes.route_any(&path, ep)`, at exactly `path`; its subtree is registered as `{path}/{*rest}` |
-| `HttpFallbackMeta::new(path, owner, \|c, route\| route.at(…))` | `HttpFallbackMeta::new(path, owner, \|c\| BoxEndpoint::new(ep))` |
-| `MethodTable::new().get(ep).into_endpoint()` | `routes.route(Method::GET, &path, ep)`; the table answers `405` with `Allow` and `HEAD` |
-| `nest_rs::http::matched(ep)` | nothing: every entry records its template |
-| `view.route()` as a `Cow<str>` | `view.route()`, an `Option<&str>` |
-| `nest_rs::graphql::async_graphql_poem::…` | gone: `GraphqlModule` mounts the schema; an app serving a schema of its own over poem depends on async-graphql-poem itself |
-| `nest_rs::ws::poem::…`, `nest_rs::ws::GatewayEndpoint` | gone: a gateway names no poem type, and `#[messages]` mounts it |
-| `nest_rs::ws::CloseCode` matched exhaustively | the same with a `_` arm: it is nestrs's own `#[non_exhaustive]` enum, with the same variants |
+**What to search for:** `"/:`, `/*`, in every route path
 
-**The transport and its tests**
+### Serving `/` beside a catch-all
 
-| 6.x | 7.0 |
-|---|---|
-| `TestApp::builder().http(HttpTransport::new().compression(true))` | `TestApp::builder().provide(HttpConfig { compression: true, ..Default::default() })`, or nothing when the app's `HttpModule::for_root` already pins the value |
-| `HttpTransport::new().bind(addr)` handed to `HeadlessApp::spawn_transport` | `HttpTransport::from_config(&HttpConfig { host, port, ..config })?`, `config` read from the app's container |
-| `HttpTransport::new().mount(path, \|container\| endpoint)` | an `HttpEndpointMeta` attached by the providing module's `Discoverable::register`, as above |
-| `VersionSelector::new(strategy, header, default)` | `HttpConfig { versioning, version_header, default_version, .. }` |
-| `Box::new(http_transport).serve(cancel)` driven by hand | `http_transport.listen().await?` first; the port it bound is in `Listening::addresses` |
-| `TestClient::new(transport.take_endpoint()?)` on a hand-booted transport | `transport.take_endpoint()?.call(request)`, or `TestApp` |
-| `HttpCors { .. }.into_middleware()` | nothing: set `HttpConfig::cors`, which the transport checks at boot |
-| `HttpConfig { trusted_proxies: vec![ip], .. }` | `vec![ip.into()]`, or `vec![trusted_proxy!("10.42.0.0/16")]` for a literal, checked as the program compiles (`"…".parse()?` for a value read at run time): an entry is a `TrustedProxy` |
-| `ClientOrigin::resolve(forwarded, forwarded_for, real_ip, peer, &[ip])` | `&[ip.into()]` for the last argument |
-| `ClientIp`'s `ip` compared with `::ffff:a.b.c.d` on a listener on `[::]` | `a.b.c.d`: a mapped address is the IPv4 address it carries — not a compile error |
-| an `OPTIONS` from a listed origin that relied on the CORS layer's `403` | nothing, or a guard: it reaches its route now, `405` with `Allow` where none answers — not a compile error |
-| `HttpCors { methods: vec!["TRACE".into()], .. }` | drop the forbidden method; list the methods a page sends (`PUT`, `DELETE`, …) |
-| a CORS policy without `max_age`, whose preflight a browser kept a day | `max_age: Some(Duration::from_secs(86_400))`, or `<PREFIX>_HTTP__CORS_MAX_AGE_SECS=86400` — not a compile error: a preflight otherwise carries no `Access-Control-Max-Age` |
-| a write guarded by `If-Match` against the `ETag` of a read `compression` encoded | read the tag the write sends from an unencoded answer (a request without `Accept-Encoding`) — not a compile error: an encoded answer's strong tag is now sent weak (`W/"…"`, RFC 9110 §8.8.3), and a weak tag matches no `If-Match` |
-| `current_body_limit().unwrap_or(RawBody::DEFAULT_LIMIT)` | `current_body_limit()` |
-| `normalize_error_response(poem_response)` | `normalize_error_response(response)`, with a `nest_rs::http::Response` |
-| `use poem::test::{TestClient, TestForm, TestFormField, TestResponse, TestJson};` | `use nest_rs::testing::{TestClient, TestForm, TestFormField, TestResponse, TestJson};` |
-| `use poem::http::{StatusCode, header};` in a suite | `use nest_rs::http::{StatusCode, header};` |
-| `TestClient<BoxEndpoint<'static, poem::Response>>`, `TestClient::new(poem_endpoint)` | `TestClient`, `TestClient::new(endpoint)` over a `nest_rs::http::Endpoint` |
-| `resp.0.into_body().into_vec().await?` | `resp.0.into_body().into_bytes().await?` |
-| `resp.0.into_body().into_json::<T>().await?` | `resp.json().await.value().deserialize::<T>()` |
-| `resp.0.header("x-name")` | `resp.0.headers().get("x-name")` |
-| `.filter(\|event\| event.level == "error")` over `logs.events()` | `logs.events_at(tracing::Level::ERROR)` |
-| a test catching a request's unwind (`catch_unwind` around `TestApp::http()…send()`) | the `500` the request now answers: a handler that panics is answered and its connection serves on |
+A catch-all at the root no longer matches `/` itself:
 
-A response header a route sets — a `#[response_header]`, a handler, a
-surface setting a security header or `Server` — now wins over the
-deployment's `<PREFIX>_HTTP__*` default, which fills only a response that
-sets none: a deployment relying on its global value to override a route's
-removes the route's header. A `Scoped<T>` or a service `bind = S` loads
-through whose module the app does not import fails the boot.
+```diff lang="rust" title="crates/features/src/site/http/controller.rs"
+-#[get("/*rest")]
++#[get("/")]
++#[get("/{*rest}")] // a handler each
+```
+
+No compile error: `/` answers `404`, and so does an empty segment, as in `/a//b`.
+
+**What to search for:** `#[get("/*`
+
+### Importing the extractors
+
+Extractors, requests and results come from `nest_rs::http`:
+
+```diff lang="rust" title="crates/features/src/posts/http/controller.rs"
+-use poem::web::{Json, Path, Query};
+-async fn list(&self, req: &poem::Request) -> poem::Result<Json<Vec<Post>>>
+-poem::Error::from_status(StatusCode::GONE)
++use nest_rs::http::{HttpError, Json, Path, Query, Request, Result};
++async fn list(&self, req: &Request) -> Result<Json<Vec<Post>>>
++HttpError::from_status(StatusCode::GONE)
+```
+
+`Form`, `Multipart`, `Header<T>` and `ClientIp` sit beside them.
+
+**What to search for:** `poem::`
+
+### Answering an error of your own
+
+An error whose body is no problem document answers through nestrs's trait:
+
+```diff lang="rust" title="crates/features/src/posts/http/error.rs"
+-impl poem::error::ResponseError for FeedError {
+-    fn as_response(&self) -> poem::Response { … }
++impl nest_rs::http::ResponseError for FeedError {
++    fn as_response(&self) -> Response { … }
+```
+
+A domain error takes `ToProblem` instead:
+[step 9](#9-follow-the-error-and-authentication-types).
+
+**What to search for:** `poem::error::ResponseError`
+
+### Injecting instead of `Data`
+
+A handler reads a provider from its controller:
+
+```diff lang="rust" title="crates/features/src/posts/http/controller.rs"
+-async fn list(&self, svc: poem::web::Data<&PostsService>) -> …
+-use nest_rs::http::poem::IntoResponse;
++#[inject] svc: Arc<PostsService>, // a field
++use nest_rs::http::IntoResponse;
+```
+
+A request-scoped provider is a `Scoped<T>` parameter.
+
+**What to search for:** `web::Data`, `http::poem`
+
+### Reading an upload's stream
+
+A part streams by a method of its own, and a body is read under a limit you name:
+
+```diff lang="rust" title="crates/features/src/audio/http/controller.rs"
+-use nest_rs::http::{PartExt, poem::web::Multipart};
+-RawBody::extract_with_limit(&mut body, limit).await?
++use nest_rs::http::Multipart; // `field.into_byte_stream()`
++body.into_bytes_limit(limit).await?
+```
+
+An extractor of yours implements `nest_rs::http::FromRequest`.
+
+**What to search for:** `PartExt`, `extract_with_limit`
+
+### Dropping `Valid`
+
+Every extracted value is held to the rules its type declares:
+
+```diff lang="rust" title="crates/features/src/posts/http/controller.rs"
+-async fn create(&self, Valid(input): Valid<Json<CreatePost>>) -> …
++async fn create(&self, Json(input): Json<CreatePost>) -> …
+```
+
+A value 6.1 let through unwrapped is now `400`, an `INVALID_ARGUMENT`, an error frame, or a
+job dead-lettered at once.
+
+**What to search for:** `Valid(`, `Valid<`
+
+### Binding a `Piped`
+
+The carrier lives in `nest_rs::pipes`, spelled out where the handler reads it:
+
+```diff lang="rust" title="crates/features/src/posts/http/controller.rs"
+-use nest_rs::http::{IntoInner, Piped};
+-type Slug = Piped<SlugPipe, Path<String>>;
+-async fn read(&self, slug: Slug) -> …
++use nest_rs::pipes::Piped;
++async fn read(&self, Piped(slug): Piped<SlugPipe, Path<String>>) -> …
+```
+
+An extractor of your own implements `nest_rs::pipes::Source` in place of `IntoInner`.
+
+**What to search for:** `http::{IntoInner`, `Piped<`
+
+### Building an SSE event
+
+An event is written from a payload, and never read back:
+
+```diff lang="rust" title="crates/features/src/posts/http/controller.rs"
+-SseEvent::message(serde_json::to_string(&payload).unwrap_or_default())
+-SseEvent::retry(3000)
++SseEvent::json(&payload)
++SseEvent::message("").retry(Duration::from_secs(3))
+```
+
+A payload that does not serialize ends the stream there, its cause logged.
+
+**What to search for:** `SseEvent::message`, `SseEvent::retry`
+
+### Updating with `PUT`
+
+A `#[crud]` update moved to the verb that replaces:
+
+```diff lang="http"
+-PATCH /users/018f2c1e HTTP/1.1
++PUT /users/018f2c1e HTTP/1.1
+```
+
+No compile error: a client sending `PATCH` reads `405`.
+
+**What to search for:** `PATCH`, in your clients
+
+### Keeping a shaper on nestrs's types
+
+A shaper, a challenge and an origin read nestrs's request and response:
+
+```diff lang="rust" title="crates/features/src/posts/http/shaper.rs"
+-use poem::{Request, Response, Result};
++use nest_rs::http::{Request, Response, Result};
+ impl RouteResponseShaper for TimedShaper { … }
+```
+
+`stamp_bearer_error` and `ClientOrigin::of` take them too.
+
+**What to search for:** `use poem::`
+
+### Answering `Created`
+
+The return type carries the status, the `Location` and its document:
+
+```diff lang="rust" title="crates/features/src/posts/http/controller.rs"
+-#[http_code(201)]
+-#[api(response = Post)]
+-set_created_location(&mut response, caller_path(req), id);
++async fn create(&self, …) -> Result<Created<Json<Post>>> {
++    Ok(Created::at(id, Json(post)))
+```
+
+**What to search for:** `set_created_location`, `caller_path`
+
+### Deprecating a route by its date
+
+A deprecation states its day, which the route's `Deprecation` header sends:
+
+```diff lang="rust" title="crates/features/src/posts/http/controller.rs"
+-#[deprecated]
+ #[get("/legacy")]
++#[api(deprecated = "2026-11-30")]
+```
+
+It goes on each route, never on the struct: see
+[Deprecating a route](/openapi/#deprecating-a-route).
+
+**What to search for:** `#[deprecated]`
+
+### Reading a route's record
+
+A discovered route answers through accessors, in the `http` crate's types:
+
+```diff lang="rust" title="crates/features/src/audit/service.rs"
+-route.verb == HttpVerb::Get
+-route.success_status == 200
+-route.masked
+-controller.routes
++route.method() == Method::GET
++route.success_status() == Some(200)
++route.names_an_entity()
++controller.routes()
+```
+
+`None` is a status the handler computes, `2XX` in the document your clients are generated from.
+`throttled` is gone.
+
+**What to search for:** `HttpVerb`, `.success_status`, `.masked`
+
+### Mounting an endpoint of your own
+
+A surface registers its routes under a handler that says its posture:
+
+```diff lang="rust" title="crates/acme/src/http.rs"
+-HttpEndpointMeta::new(path, "Acme", |_, route| route.nest(path, endpoint)).exempt()
++static SITE: Handler = declare_endpoint::<AcmeMount>("AcmeMount", "/acme", Posture::Public);
++HttpEndpointMeta::new(&SITE, "/acme", "Acme", |_, routes| {
++    routes.route(Method::GET, "/acme", endpoint());
++})
+```
+
+A route is one exact path: add `/acme/{*rest}` for what is beneath. A hand-written `Controller`
+becomes a `#[controller]`.
+
+**What to search for:** `HttpEndpointMeta::new`, `.exempt()`
+
+### Leaving poem's GraphQL and WebSocket endpoints
+
+The module mounts the schema, and `#[messages]` the gateway:
+
+```diff lang="rust" title="crates/features/src/chat/ws/gateway.rs"
+-use nest_rs::graphql::async_graphql_poem::GraphQL;
+-use nest_rs::ws::{GatewayEndpoint, poem};
+```
+
+`CloseCode` is nestrs's own enum, so a `match` on it keeps a `_` arm.
+
+**What to search for:** `async_graphql_poem`, `GatewayEndpoint`, `ws::poem`
+
+### Configuring a test's transport
+
+A test pins the config rather than a transport:
+
+```diff lang="rust" title="apps/api/tests/e2e/posts.rs"
+-TestApp::builder().http(HttpTransport::new().compression(true))
+-HttpTransport::new().bind(address)
+-VersionSelector::new(versioning, header, default)
++TestApp::builder().provide(HttpConfig { compression: true, ..Default::default() })
++HttpTransport::from_config(&HttpConfig { host, port, ..config })?
++HttpConfig { versioning, version_header, default_version, ..config }
+```
+
+A transport driven by hand calls `listen()` before `serve`.
+
+**What to search for:** `HttpTransport::new()`, `VersionSelector::new`
+
+### Naming a trusted proxy's range
+
+A trusted proxy is a range, checked as the program compiles:
+
+```diff lang="rust" title="apps/api/src/module.rs"
+-HttpConfig { trusted_proxies: vec![address], … }
++HttpConfig { trusted_proxies: vec![trusted_proxy!("10.42.0.0/16")], … }
+```
+
+`address.into()` still names one. A client on a dual-stack listener reads `a.b.c.d`, never
+`::ffff:a.b.c.d`, with no compile error.
+
+**What to search for:** `trusted_proxies: vec!`
+
+### Setting CORS in the config
+
+The transport applies the policy, checked at boot:
+
+```diff lang="rust" title="apps/api/src/module.rs"
+-CorsConfig { methods: vec!["TRACE".into()], … }.into_middleware()?
++HttpCors { methods: vec!["PUT".into()], max_age: Some(Duration::from_secs(86_400)), … }
+```
+
+No compile error: without `max_age` a preflight is no longer kept a day, and an `OPTIONS` that
+is no preflight reaches your route.
+
+**What to search for:** `CorsConfig`, `into_middleware`
+
+### Sending `If-Match` an unencoded tag
+
+A compressed answer's tag is now weak, and a weak tag matches no `If-Match`:
+
+```diff lang="http"
+-ETag: "5d41402a"
++ETag: W/"5d41402a"
+```
+
+No compile error: a write guarded by it answers `412`. Read the tag without `Accept-Encoding`.
+
+**What to search for:** `ETag`, in your clients
+
+### Reading the body limit
+
+The limit is always set, so reading it needs no fallback:
+
+```diff lang="rust" title="crates/features/src/audio/http/extractor.rs"
+-current_body_limit().unwrap_or(RawBody::DEFAULT_LIMIT)
++current_body_limit()
+```
+
+`normalize_error_response` takes a `nest_rs::http::Response`.
+
+**What to search for:** `current_body_limit().unwrap_or`
+
+### Testing on nestrs's client
+
+The test client is nestrs's, over the `http` crate's types:
+
+```diff lang="rust" title="apps/api/tests/e2e/posts.rs"
+-use poem::{http::StatusCode, test::{TestClient, TestResponse}};
+-response.0.into_body().into_vec().await?
+-response.0.header("location")
++use nest_rs::{http::StatusCode, testing::{TestClient, TestResponse}};
++response.0.into_body().into_bytes().await?
++response.0.headers().get("location")
+```
+
+A panicking handler answers `500`, so nothing unwinds into the test.
+
+**What to search for:** `poem::test`, `into_vec()`, `.0.header(`
+
+### Letting a route's header win
+
+A deployment's default fills only what no route set:
+
+```diff lang="rust" title="crates/features/src/posts/http/controller.rs"
+-#[response_header("x-frame-options", "SAMEORIGIN")] // the config's `DENY` was sent
++// no line: the config's `DENY` is sent
+```
+
+No compile error: left in, `SAMEORIGIN` is what a client reads. Remove it where the deployment
+must decide.
+
+**What to search for:** `#[response_header(`
 
 ## 9. Follow the error and authentication types
 
-An error nobody meant for
-the client is answered opaquely and its chain logged, on every edge: a
-client reads a sentence only from a deliberate client error — a
-`ToProblem` type, `WsError`, a `Problem` — and every failure names its class
-by one `code`. An error carries its cause as a source chain rather than a
-`format!`ted string.
+An error nobody meant for the client is answered opaquely on every edge, its chain logged.
+Each entry is a compile error unless it says otherwise.
 
-| 6.x | 7.0 |
-|---|---|
-| `async fn f(&self) -> async_graphql::Result<T> { Ok(self.svc.f().await?) }` over a foreign error | return the error, `-> Result<T, MyError>`, and implement `nest_rs::core::ToProblem` for what the client may read; or convert explicitly: `async_graphql::Error::new(..)`, `nest_rs::graphql::problem_error(&e)` |
-| a `Result` alias over a foreign error as a resolver's return | spell `Result<T, MyError>` |
-| a GraphQL client reading the parser's rendering out of a syntax error's `message`, ` --> 1:46` and the source line | `locations` for the place, and the `message`, `Syntax error at line 1 column 46: expected name`, for what the grammar expected: it no longer holds the document |
-| a WebSocket client reading a handler error's text | the handler returns `WsError::new(..)` or an error implementing `ToProblem`; anything else answers `"internal error"` |
-| `McpError::internal_error(e.to_string(), None)` over an error you did not build | `nest_rs::mcp::problem_error(&e)` (a `ToProblem` error), `.opaque()?`, or the `ToProblem` error returned from an operation spelled `Result<T, E>` |
-| `impl nest_rs::http::ResponseError for MyError` beside its `impl ToProblem`, two `match`es over one enum | the `ToProblem` impl alone, which makes `MyError` a `ResponseError` answering the problem it says, its type and title included: a route spelled `Result<T, MyError>` and `?` in a body answering `nest_rs::http::Result<T>` both answer it |
-| `?` on an `anyhow::Error` in a body answering `nest_rs::http::Result<T>`, `HttpError::from(anyhow_error)` | `.opaque()?`, or the route spelled `anyhow::Result<T>`: either answers the opaque `500`, the chain filed |
-| `HttpError::from(StatusCode::NOT_FOUND)`, `StatusCode::NOT_FOUND.into()`, a route returning `Result<T, StatusCode>` | `HttpError::from_status(StatusCode::NOT_FOUND)`, the route returning `nest_rs::http::Result<T>` |
-| `impl nest_rs::http::ResponseError for MyError` alone, its `status()` a `match` | `impl nest_rs::core::ToProblem for MyError`: `Some(Problem::new(status, code))` per variant, `None` for one the client is owed no word of — or no impl and `.opaque()?` where every variant is one |
-| an `ExceptionFilter` answering a domain error with `ProblemDetails::…().with_type(uri).with_title(t)` through `HttpView` | `Problem::new(status, code).with_type(uri, title)` in the error's `ToProblem`, best in a `const`: every edge answers the type — `extensions.type` and `extensions.title` on GraphQL, `data.type` and `data.title` on WebSocket and MCP — and the filter goes |
-| `service_error.status()`, `service_error.as_response()` on a `ServiceError` | `HttpError::from(service_error).status()`, `.into_response()`, or `service_error.to_problem()`: `ServiceError` is a `ToProblem` error, no longer a `ResponseError`, and `?` on it into an `HttpError` is unchanged |
-| `.opaque()` over a borrowed error, or one that is only `Display` | an owned `std::error::Error` that converts into `Box<dyn Error + Send + Sync>`: it logs the whole chain; `JobError::retry` / `abort`, `WsReply::from_handler_error` and `OccurrenceLockError::new` take the same |
-| `ServiceError::internal(format!("password hashing failed: {e}"))` | `ServiceError::internal_because("password hashing failed", e)` |
-| `ServiceError::internal(&reason)`, `reason` a local `String` or a borrowed `&str` | `ServiceError::internal(reason.clone())` or `.to_owned()`: the detail is `'static`; a `String` or a `&'static str` passes unchanged |
-| `ServiceError::Internal(msg)` built or matched | `ServiceError::internal(msg)`; match `ServiceError::Internal { .. }`, the detail, then the cause's chain, read as `err.source()`'s `Display` |
-| `err.source()` of a `ServiceError::Validation` or a `ServiceError::Db`, downcast to `ValidationErrors` or `DbErr` | the variant's own field: `ServiceError::Validation(errors)`, and `ServiceError::Db(err)`, a `RepoError` to `match` on; `source()` says the failure as `error_message` does |
-| `err.source()` of a `ServiceError::Internal`, walked to the cause `internal_because` was given and downcast | a variant of your own error holding it, for a failure a caller decides on: `source()` is one sentence, what `error_message` says of the detail and the cause's chain, with nothing beneath it |
-| `ServiceError::Masking(msg)` built or matched | nothing: the variant is gone, as no path built it. A wire row's refusal is the edge's own answer, and a failure of your own is `ServiceError::internal(msg)` |
-| `AuthError::Failed(format!("…: {e}"))`, `AuthError::Failed(msg)` | `AuthError::failed_because("…", e)`, `AuthError::failed(msg)` |
-| `AuthError::Unavailable(detail)` or `AuthError::Unavailable { detail, retry_after }` built | `AuthError::unavailable(detail, retry_after)`, or `AuthError::unavailable_because(detail, retry_after, e)` |
-| `match err { AuthError::Failed(msg) => … }`, `AuthError::Unavailable { detail, retry_after }` matched | `AuthError::Failed { .. }`, `AuthError::Unavailable { retry_after, .. }`, the detail read as `err.source()`'s `Display` or the chain as `nest_rs::core::error_message(&err)` |
-| `err.to_string()` on an `AuthError::Failed` or `Unavailable`, read for its detail | `nest_rs::core::error_message(&err)`: the `Display` is `"authentication failed"` or `"authentication unavailable"` alone |
-| `async fn authenticate(&self, req: &mut poem::Request)` in a `Strategy` | `async fn authenticate(&self, req: &mut nest_rs::http::Request)` |
-| `req.raw_path_param("provider")`, `req.params::<Q>()` in a strategy | `req.path_param("provider")`, and `Query::<Q>::from_request(req, &mut RequestBody::new(Body::empty())).await` |
-| `bearer_token(req)`, `basic_credentials(req)` | `bearer_token(req.headers())`, `basic_credentials(req.headers())` |
-| `jwt.verify(token)?` | the same with `.await` before the `?` — a verification may fetch an issuer's JWK Set; `verify_handshake` stays synchronous |
-| `JwtConfig`, from the authn crate | `nest_rs::authn::AuthnConfig`, with the same fields and variables |
-| `JwtOptions { algorithm: …, ..JwtOptions::new(secret) }`, or `options.algorithm = …` | `let mut options = JwtOptions::new(secret);` then `options.algorithms = vec![…]` |
-| `jsonwebtoken::Algorithm` passed to `JwtOptions::algorithms` or `AuthnConfig::algorithms` | `nest_rs::authn::Algorithm`, the same variants; `"RS256".parse::<Algorithm>()` fails with `UnknownAlgorithmError` |
-| `Algorithm::default()`; `#[derive(Serialize, Deserialize)]` over a field holding an `Algorithm`; `algorithm.family()` | name the algorithm (`Algorithm::HS256`); store `algorithm.as_str()` and read it back with `parse::<Algorithm>()`; match the variants |
-| a `match` on `JwtKey` naming every variant | the same with a `_` arm: it gains `Jwks` |
-| `PasswordError::InvalidHash(e)` with `e: argon2::password_hash::Error`; `error == other` | `e: Arc<dyn Error + Send + Sync>` — downcast it, or read the chain; match with a pattern |
-| `#[inject] meter: Arc<OpenTelemetryMeter>` | `#[inject] metrics: Arc<Metrics>` |
-| `meter.u64_counter("x").build().add(1, &[KeyValue::new("k", "v")])` | `metrics.counter("x").add(1, &[Attribute::new("k", "v")])` |
-| `meter.f64_histogram("x").with_unit("ms").with_boundaries(b).build()` | `metrics.histogram_with("x", Describe::default().with_unit("ms"), &B)`, `B` a `&'static [f64]` |
-| `AccessTokenResponse { access_token, token_type: "Bearer".into(), expires_in }` | `AccessTokenResponse::bearer(access_token, expires_in)`, plus `.with_scope(granted)` when the issuer grants another scope than the one requested |
-| a token handler returning `Result<Json<AccessTokenResponse>>`, `Ok(Json(…))` | `Result<AccessTokenResponse>`, `Ok(…)`: it answers `Cache-Control: no-store`, and the document reads the body off the return type |
-| a token endpoint authenticating its clients through `AuthnGuard<S>` | `ClientAuthenticationGuard<S>` over the same strategy: §5.2's `invalid_client`, `401` with the `Basic` challenge over the `Authorization` header, `400` without |
-| a token route reading `Form<AccessTokenRequest>`, or code decoding it with serde | `request: AccessTokenRequest`, the handler parameter: the type derives no `Deserialize`, and its refusals are `invalid_request` |
-| `if request.grant_type != "client_credentials" { return Err(TokenError::UnsupportedGrant) }` | nothing: `request.grant_type` is a `GrantType` (`GrantType::ClientCredentials`), and a grant the endpoint does not serve is refused `unsupported_grant_type` before the handler runs |
-| `request.scope` read as an `Option<String>` and narrowed to the client's scopes by hand | `client.scope_for(&request.scope)?`: `scope` is §3.3's `Vec<String>`, and the grant is strict — none asked is the whole registration, an unregistered scope `invalid_scope` |
-| a client registry in a config of your own, checked by a strategy calling `authenticate_against_registry` | `OAuthServerModule<P>` in the module's `imports`, `P` your payload, read from `<PREFIX>_OAUTH__SERVER__CLIENTS`; the token route binds `#[use_guards(ClientGuard<P>)]`, which the module provides with its strategy, and `Arc<OAuthServerConfig<P>>` is injectable where you read the registry |
-| `ClientSecretBasicStrategy<P>` and `ClientAuthenticationGuard<ClientSecretBasicStrategy<P>>` in a module's `providers`, behind a guard alias of your own | delete both lines and the alias: `OAuthServerModule<P>` provides them, and the route binds `nest_rs::oauth::server::ClientGuard<P>` |
-| `<OAuthServerConfig<P> as Namespaced>::NAMESPACE` | `OAuthServerConfig::<P>::NAMESPACE`, with `Namespaced` in scope |
-| `exp: jwt.expiry()` in a claims literal, `pub exp: u64` on a claims type the app signs | delete both: the signer stamps `exp`, its `expires_in` after `iat`; a token living another time names it with `exp: jwt.expiry_in(secs)`, as a `sign_handshake`'s claims must |
-| `.requires_scope("posts:read")` | `pub const POSTS_READ: Scope = Scope::new("posts:read");` (`nest_rs::guards::Scope`) once, then `.requires_scope(POSTS_READ)` |
-| `<PREFIX>_OAUTH__RESOURCE__SCOPES_SUPPORTED` repeating the scopes your rules gate on | `OAuthResourceModule::for_root([POSTS_READ, …])` (or `([…], config)` beside a pinned config), and delete the variable; a deployment still setting it advertises its list instead |
-| a social authorize handler building its `302` from `provider.authorize(&jwt, resource)` — `Set-Cookie`, `Location`, a `404` for an unknown provider | `Ok(providers.authorize(&provider, &jwt, resource)?)`: a `SocialRedirect`, the `302` with the cookie and `Cache-Control: no-store`, or the `404` |
-| a `nestrs g auth` dev-token handler returning `Json<DevTokenResponseDto>` with two `#[response_header]` lines | `Result<AccessTokenResponse>`, `Ok(AccessTokenResponse::bearer(self.jwt.sign(&claims)?, self.jwt.ttl_secs()))`, with `oauth-server` among the features crate's `nest-rs` features; delete the DTO — the old one still compiles |
-| `hash_password(p)?` stored or compared as a `String` | a `Secret<String>`: store it as is, and pass `hash.expose_secret()` to `verify_password` |
-| the development-token route's `DevOnlyGuard` and `DevTokenAudit`, written by an earlier `nestrs g auth` | `nest_rs::authn::DevelopmentOnlyGuard`, bound with `#[use_guards]` on the controller and listed in its module's `providers`; delete `authn/http/guard.rs` and `authn/http/audit.rs` |
-| `TokenError::InvalidClient` built or matched | `TokenError::InvalidClient(TokenEndpointAuthMethod::ClientSecretBasic)` for a client refused over the `Authorization` header, `ClientSecretPost` for credentials in the body, `None` for none; matched as `InvalidClient(_)` |
-| `TokenError::InvalidClient` answered for a rejected resource-owner password | `TokenError::InvalidGrant` (`400 invalid_grant`) |
-| `RegisteredClient { client_id, client_secret, scopes, payload }` / `AuthenticatedClient { payload, scopes }` | `RegisteredClient::new(client_id, client_secret, scopes, resources, payload)` / `AuthenticatedClient::new(client_id, scopes, resources, payload)`: the RFC 8707 resources the client's tokens may be minted for |
-| `response.access_token`, `tokens.access_token` / `id_token` / `refresh_token`, `JwtKey::Hmac(secret)` or `JwtKey::Pem { private_pem, .. }` read as a string | `.expose_secret()` on each: they are `nest_rs::core::Secret<String>` |
-| `profile.email.as_deref()`, `profile.name.clone()` on a `SocialProfile` | `profile.email.as_ref().map(\|e\| e.expose_secret().as_str())`: a provider's email and name are `Option<Secret<String>>`, which `Debug` prints as `Some(<redacted>)` |
-| a client registry in configuration, `[{"client_id": …, "scopes": […], "payload": …}]` | each client lists `"resources": [...]`, the URIs of the resource servers it calls; a registry without it fails the boot |
-| `jwt.sign(&claims)` minting an access token another app verifies | `jwt.sign_for(audience, &claims)`, `audience` the resource it is for — at a token endpoint `client.audience_for(&request.resource)?`, which answers RFC 8707's `invalid_target` for a resource the client is not registered for; `sign` stamps this app's own audience, for what it mints for itself |
-| `<PREFIX>_AUTHN__AUDIENCE` set to `<PREFIX>_OAUTH__RESOURCE__RESOURCE` beside `OAuthResourceModule` | delete it: the resource is the audience. Keep it only for an audience your authorization server mints by policy |
-| `<PREFIX>_AUTHN__ISSUER` beside `OAuthResourceModule` naming anything but an entry of `<PREFIX>_OAUTH__RESOURCE__AUTHORIZATION_SERVERS` | that entry, exactly, or no `ISSUER`: a token's `iss` must then be one of them |
-| `AuthnModule` imported at the root beside `OAuthResourceModule` | delete the line: the module imports the verifier it binds. Keep `AuthnModule::for_root(cfg)` only to pin a configuration in code — not a compile error, the bare line is merely redundant |
-| `AuthenticatedClient::actor_id()` read as `None` | it is the client's `client_id` — not a compile error; code keying "a machine caller" on `None` reads the principal's type |
-| `PrincipalIdentity::actor_id` returning `None` for a machine principal | its subject — the client id when it acts for itself (RFC 9068 §2.2) |
-| an OAuth authorize handler building its `302` from `authorization.url` and `authorization.transaction` — `Location`, a hand-written `Set-Cookie` | `Ok(client.authorize(&jwt, provider, resource)?)`, under `Result<AuthorizationRedirect>`: the `302` with the cookie and `Cache-Control: no-store`, documented by the type; behind a social provider, the `SocialRedirect` `SocialRegistry::authorize` answers |
-| the callback's own parsing of the transaction cookie | `OAuthClient::transaction_from(req.headers().get_all(header::COOKIE).iter().filter_map(\|field\| field.to_str().ok()))` |
-| `impl SocialSignIn for S` with `async fn sign_in(&self, profile, resource)` (`E0050`) | `async fn sign_in(&self, profile: SocialProfile, tokens: TokenSet, resource: Option<&str>)`, `TokenSet` from `nest_rs::oauth::client`: the provider's access token and the refresh token it issued; `_tokens` when you keep neither |
-| an `OAuthClientConfig { … }`, `GithubSocialConfig { … }` or `GoogleSocialConfig { … }` literal listing every field (`E0063`) | add `authorization_parameters: AuthorizationParameters::default()`, or end the literal with `..Default::default()` |
-| a social callback strategy of your own reading `provider`, `code`, `state` and the cookie | `AuthnGuard<SocialStrategy<S>>` on the callback route, `SocialStrategy<S>` and the guard in the module's `providers`, and `impl SocialSignIn for S` saying who a `SocialProfile` is — the rest, §4.1.2.1's `error` included, is the strategy's |
-| `jwt.sign(&serde_json::json!({ … }))`, or `sign`/`sign_for` on claims with no `PrincipalIdentity` (`E0277`) | `#[derive(PrincipalIdentity)]` on the claims struct, `#[principal(actor)]` on the field naming the subject: claims with no `sub` field are stamped it. A test forging a token hands it to `app.bearer(&claims)`, which signs what it is given |
-| claims `sign` or `sign_for` mints naming no `client_id` | `pub client_id: String` on the claims, the client the token is issued to — the one a user signed in through, a machine client's own — set in each literal; a test's claims name one too (`client_id: "e2e".into()`). Not a compile error: `sign` answers a `SignError` naming the claim |
-| `JwtOptions` built in code with no `issuer` or no `audience` | set both: `options.issuer = Some(…)` and `options.audience = Some(…)`; `JwtService::new` refuses naming each it lacks |
-| `jwt.sign(&claims)?`, `sign_for` or `sign_handshake` in a `Result<_, AuthError>` (`E0277`) | a handler answers `nest_rs::http::Result`, into which `SignError` and `AuthError` each convert on their own status; a service holds `#[from] SignError` in its own error. `TokenError` does already, so `?` needs no `map_err` |
-| `.map_err(\|e\| TokenError::Sign(e.into()))` over `sign_for` or `authorize`, `TokenError::Sign(anyhow!(…))` built | `?` for the first; `TokenError::Sign(SignError::new("…"))` for the second: the variant holds a `SignError` |
-| `.opaque()` over `sign`, `sign_for`, `client.authorize` or `providers.authorize` | delete it — not a compile error: `?` answers the same opaque `500` |
-| `impl SocialProvider` overriding `authorize` to return `Result<AuthorizationRedirect, AuthError>`, or matching `AuthError::Failed { .. }` from `sign`, `authorize` | `Result<AuthorizationRedirect, SignError>`, built with `SignError::new` or `SignError::because`; `nest_rs::core::error_message(&error)` reads what failed |
-| `redirect.url` read, `redirect.url.push_str(…)` in a provider's override | `redirect.url()`: read-only, and no setter appends to it |
-| `redirect.transaction`, `redirect.set_cookie()` | delete them: return the redirect, whose answer alone carries the cookie, with `Cache-Control: no-store`. A test reads `Set-Cookie` off `redirect.into_response()` |
-| a `RegisteredClient`'s `client_secret` read | nothing outside the crate reads it (`E0616`): it is the registry's to compare |
-| `client.authorize(&jwt, provider)`, `provider.authorize(&jwt)` | `client.authorize(&jwt, provider, resource)`, `provider.authorize(&jwt, resource)`: the RFC 8707 resource the sign-in asks for, or `None`, signed into the transaction |
-| `client.exchange(&jwt, provider, transaction, state, code).await?` | `let response = OAuthClient::callback(&jwt, provider, transaction, req.uri().query().unwrap_or_default())?;` then `client.exchange(response).await?` — `callback` reads `state`, `code` and §4.1.2.1's `error` off the query itself; `response.resource()` reads the resource back |
-| a `SocialProvider::exchange` override taking the transaction, `state` and `code` | the same override taking the matched `AuthorizationResponse`, and building its answer with `TokenSet::new(access_token)`, `.with_id_token(…)`, `.with_refresh_token(…)` |
-| `#[module(imports = [SocialModule, …])]`, providers enabled by their credentials | import each provider's module in its place: `GithubSocialModule, GoogleSocialModule`, each importing `SocialModule` |
-| a `SocialProviderEntry { … }` of your own | `SocialProviderEntry::new::<AcmeProvider, AcmeSocialModule>(key, AcmeSocialConfig::NAMESPACE, build)`, and a `#[module(imports = [SocialModule])] pub struct AcmeSocialModule;` the app imports |
-| `Ability::can(action, &model)` under a grant resting on a relation, which answered `true` | `false`: `Repo::<E>::can(action, &model).await?` asks SQL, one indexed query |
-| `Predicate::matches` on a relational predicate | `false`: `Ability::can` is the instance check |
-| `nest_rs::authz::graphql::ability(ctx)?`, `ctx.data::<Arc<Ability>>()` | `nest_rs::authz::graphql::ability()?`, `nest_rs::authz::current_ability()` |
-| `with_ability(ability, fut)` in a request, running the body under an ability the service built | the caller's rules in the `AbilityFactory`: `with_ability` only narrows — what both allow inside a unit holding an ability, nothing installed in a request no ability guard authorized |
-| `with_ability(ability, fut)` in a job, to act for a principal | unchanged: in a job, which holds none, the body runs under `ability` |
-| an `Ability` attached by a guard of your own (`cx.attach(ability)`), or installed with `with_ambient(Arc::new(ability), fut)` | `AbilityGuard<F>` over an `AbilityFactory`, after the authentication guard: the ability guard is the one place an ability comes from |
-| `ab.cannot(action, E).requires_scope(scope)` | `ab.cannot(action, E)`: a denial holds whatever the token carries. To let a narrower token through, gate the grant with `requires_scope` instead |
-| `ab.cannot(action, E).fields([...])` | drop `.fields`: a denial hides rows, never columns. Narrow what a grant exposes with the grant's own `.fields` |
-| `ab.can(Action::Update, E).fields([...])`, on `Create` or on `Manage`, written to narrow the write's reply | the list is both what the write sets and what its reply shows, so a reply narrower than the write cannot be declared. List each column the write chooses, and its reply shows them. Dropping the list answers every exposed column on that write, whose reply reads its own grant, never `Read`'s. A column a service sets by itself goes on the list or in `before_save` |
-| `FieldSet::Only(cols)` read against a wire key | the set holds `Column::as_str()`, the table's name: `fields.permits(column.as_str())`. Only a `column_name` tells the two apart |
-| `RuleSpec<'_, E>` naming what `cannot` returns, a helper's return type or a binding's | `RuleSpec<'_, E, Cannot>`, `Cannot` from `nest_rs::authz`; a grant's stays `RuleSpec<'_, E>` |
-| `masked_item_for::<A, E, _>(ctx, item)` on a subscription's item | nothing: build the wire row in the stream, `.map(\|event\| Post::from(&event.post))`, and the posture judges each item for its subscriber where the socket polls it, an item its grants refuse leaving the stream |
-| `model_attrs(derive(PartialEq, Serialize, Deserialize))` — or a `Serialize` or `Deserialize` in the entity's `#[derive]` — and `use serde::{Deserialize, Serialize}` on an `#[expose]`d entity | refused at the derive: delete both, and the features crate's `serde` line if nothing else names serde. `#[expose]` writes the wire type's serde, so the `Model` derives none. Keep `model_attrs(derive(PartialEq))` only where your code compares rows |
-| `Json(model)`, `WsReply::reply(&model)` answering a row | its exposed type, `Json(User::from(&model))`: once the derive goes, a raw `Model` answers nowhere, and its hidden columns with it |
-| a route, message, GraphQL field, tool or resource answering a `Model` no `#[expose]` decorates, deriving `Serialize`, `JsonSchema` or `SimpleObject` itself — `Json<secret::Model>`, `Vec<…>`, `Option<…>`, a stream's items, `#[api(response = secret::Model)]` | refused at the type, ``a row crosses no wire``: `#[expose]` the entity and answer its exposed type, or answer a DTO naming the columns it answers; the derive on the row then goes too |
-| a `Serialize` or `Deserialize` written by hand on an `#[expose]`d `Model` or `ModelEx`, or derived above `#[expose]`; `#[output]` or `#[input]` on one; a `JsonSchema` on one; with the `graphql` feature, a `SimpleObject`, `InputObject` or `#[Object]` on one | refused, each writing or reading columns no mask shapes: answer the exposed type, `User::from(&model)`, and take the inputs `#[expose(input(..))]` declares. A row kept in a cache or a queue payload is its exposed type too, or a DTO of its own that lists what it holds |
-| a blanket of your own over one of those traits, `impl<T: Serialize> Audited for T`, beside a specific impl on an `#[expose]`d `Model` or `ModelEx`, `impl Audited for Model` | `E0119`, since rustc reads what `#[expose]` emits on the row as an impl upstream could make hold. Delete the row's impl: the exposed type already meets the blanket, `User::from(&model).audit()`, and an impl on it would overlap the same way. A row that keeps its own bounds the blanket on a trait of yours, implemented on the exposed types |
-| `#[derive(Default)]` and `#[wire_enum]` on an enum a hidden column alone holds, there for the mask | optional: drop both — a hidden column's type needs no serde, and no reply rebuilds it |
-| a hand-written `impl WireModelDefaults`, or `use nest_rs::authz::WireModelDefaults` | `#[expose(name = "…")]` on the entity: the trait is gone, and the wire type is the decorator's alone |
-| `Ability::mask`, `mask_many` or `masked_reply` on a row or a value, and `masked_reply`'s `MaskReplyError` | gone: build the exposed type from the row, `User::from(&row)`, which judges it for the caller whose ability is installed there |
-| a subscription pushing the wire row its publisher built (`PostPublishedEvent { post: Post }`) | carry the row, `post: Model`, and build the wire row in the stream: a wire row answers only the caller whose ability judged it, so the publisher's answers no subscriber and leaves the stream, one `error` line each |
-| `ab.can(Action::Read, E).fields([...])`, or on `Manage`, leaving out a column the reply cannot answer `null` | `#[expose(nullable)]` on each column the grant may withhold, or an `Option` column: the grant fails `build()` otherwise, naming the column. The field reads `null` for that caller, nullable in every edge's schema, its key still required |
-| a GraphQL client of a member selecting a column the member's grant withholds, which answered `FORBIDDEN` refusing the selection (or `data: null` over a list) | the column reads `null` on each row and nothing is refused, since the schema now says it is nullable |
-| `#[authorize(Action, Entity, unmasked)]` or `#[public(Action, Entity, unmasked)]`, on any edge | `#[authorize(Action, Entity)]`: no reply mask is left to leave to the body, so the key is refused naming why |
-| `unmasked` beside a posture on a `#[subject]` (`#[authorize(Manage, Transcoding, unmasked)]`) whose body reads rows through `Repo` | `#[authorize(Manage, Transcoding)]`: a posture naming a capability opens its unit's reads to the caller's ability as an entity's does, each row it answers judged for that caller. A visitor's reads stay withheld there |
-| `#[wire_default]` or `#[wire_default(expr)]` on a hidden column | delete it: no reply rebuilds a row, so the attribute is refused naming why |
-| a wire type built by struct literal (`User { id, name, .. }`) or read back with serde (`serde_json::from_*::<User>`) | `User::from(&row)`: a wire row carries a private proof of its judgement and has no `Deserialize`. A test reading a reply decodes `serde_json::Value`, or a type of its own |
-| a wire row handed to `WsServer::broadcast`, `emit_to` or `emit` from a request | a DTO every recipient may read, or a row a job built: a row judged for the caller pushing it refuses on a push to other connections |
-| a route under `#[authorize(Update, E)]` answering the row it wrote to a caller whose `Read` grants refuse that row | `403`, the write rolled back, where the reply was masked at `Update`'s fields; in a GraphQL mutation's reply the row answers its key alone. A write-only client answers `204` or the key |
-| a GraphQL query or subscription answering a row its caller's grants refuse, built by hand (`{ members { id } }` over a list the body put a stranger's row in) | `FORBIDDEN`, the key included: a refused row answers its key in a mutation's reply alone. A list fails closed whole, and a subscription item holding such a row bare, in a list, an `Option` or a `Result` leaves the stream. A `Repo` read never hands a body such a row |
-| a wire row a job built kept past the job (a cache, a static) and answered by a route, a message or a tool | `500` and an `error` line: a row a job built answers inside a job and on a push to other connections alone. Build the row where it answers, from the `Model` the job kept |
-| a client reading a write's reply as `Update`'s `.fields` cut it (`{ "id", "title" }` under `.fields([Id, Title])`) | the reply holds what the caller may read, every column its `Read` grants permit, whatever the write's own list: `.fields` on a write names what it may set. A column `Read` withholds reads `null` there as on any reply, where a write grant with no list answered every exposed column |
+### Answering a domain error
 
-A project scaffolded by an earlier `nestrs g auth` keeps
-`sub: Option<Uuid>` in its claims, which cannot hold a client's own id; the
-[Authentication page](/authn/#claims--your-shape-your-business-rules) shows the claims a 7.0 scaffold
-writes, whose subject is always present. Optionally, the claims' two
-hand-written impls may be derived: `#[derive(PrincipalIdentity)]` on the
-struct, `#[principal(actor)]` on the field `actor_id` returned, and
-`#[principal(tenant)]` and `#[principal(scopes)]` on those `tenant_id` and
-`scopes` read, then delete `impl AmbientValue` and `impl PrincipalIdentity`.
-Kept, they compile as before. An `http://localhost` OAuth or
-social-login redirect, a protected resource's or an issuer's loopback
-`http` URI, serve a declared development or test profile alone.
+One `ToProblem` impl says what a client may read, on every edge:
+
+```diff lang="rust" title="crates/features/src/posts/error.rs"
+-impl poem::error::ResponseError for PostError {
+-    fn status(&self) -> StatusCode { StatusCode::CONFLICT }
++impl ToProblem for PostError {
++    fn to_problem(&self) -> Option<Problem> { Some(Problem::new(409, Code::CONFLICT)) }
+```
+
+`None` answers opaquely. Beside `ToProblem`, a `ResponseError` impl is `E0119`: delete it. A
+resolver or a tool returns `Result<T, PostError>`.
+
+**What to search for:** `ResponseError for`
+
+### Reading a GraphQL syntax error
+
+A syntax error no longer quotes the document:
+
+```diff lang="json"
+-{ "message": " --> 1:46\n  |\n1 | query { users { …" }
++{ "message": "Syntax error at line 1 column 46: expected name", "locations": […] }
+```
+
+No compile error. `locations` holds the place.
+
+**What to search for:** ` --> `, in your clients
+
+### Answering a WebSocket error
+
+A client reads a sentence from a `WsError`, or from an error that answers `ToProblem`:
+
+```diff lang="rust" title="crates/features/src/chat/ws/gateway.rs"
+-async fn send(&self, body: SendMessageDto) -> anyhow::Result<()> {
+-    anyhow::bail!("the room is closed");
++async fn send(&self, body: SendMessageDto) -> Result<(), WsError> {
++    return Err(WsError::new("the room is closed"));
+```
+
+No compile error: anything else answers `internal error`.
+
+**What to search for:** `anyhow::Result` in a gateway
+
+### Answering an opaque failure
+
+A foreign error becomes an opaque answer by a visible call:
+
+```diff lang="rust" title="crates/features/src/posts/http/controller.rs"
+-async fn export(&self) -> poem::Result<String> {
+-    Ok(self.svc.export().await?) // an `anyhow::Error`
++async fn export(&self) -> Result<String> {
++    Ok(self.svc.export().await.opaque()?)
+```
+
+A route spelled `anyhow::Result<T>` answers the same. `.opaque()` takes an owned error.
+
+**What to search for:** `poem::Result`
+
+### Answering a bare status
+
+An answer with no body names its status through `HttpError`:
+
+```diff lang="rust" title="crates/features/src/posts/http/controller.rs"
+-return Err(poem::Error::from_status(StatusCode::NOT_FOUND));
++return Err(HttpError::from_status(StatusCode::NOT_FOUND));
+```
+
+A `StatusCode` converts into nothing by itself, so `?` on one is `E0277`.
+
+**What to search for:** `Error::from_status`
+
+### Naming a problem's type
+
+The type URI and its title sit in the error, not in a filter:
+
+```diff lang="rust" title="crates/features/src/posts/error.rs"
+-async fn catch(&self, exception: Self::Exception) -> Response { … } // in a filter
++const SLUG_TAKEN: Problem = Problem::new(409, Code::CONFLICT)
++    .with_type("https://acme.dev/problems/slug-taken", "Slug taken");
+```
+
+Return it from `to_problem`, and every edge answers it: delete the filter.
+
+**What to search for:** `async fn catch(`
+
+### Reading a `ServiceError`
+
+Its variants hold their cause, and a constructor takes it:
+
+```diff lang="rust" title="crates/features/src/posts/service.rs"
+-ServiceError::Internal(format!("hashing failed: {error}"))
+-error.status()
+-ServiceError::Masking(message) => …
++ServiceError::internal_because("hashing failed", error)
++HttpError::from(error).status()
++ServiceError::Internal { .. } => …
+```
+
+`Db` holds a `RepoError`. `internal` takes a `&'static str` or an owned `String`.
+
+**What to search for:** `ServiceError::Internal(`, `ServiceError::Masking`
+
+### Reading an `AuthError`
+
+A failure keeps its detail for the log, never for its message:
+
+```diff lang="rust" title="crates/features/src/authn/strategy.rs"
+-AuthError::Failed(msg)
+-AuthError::Unavailable(detail)
++AuthError::failed(msg) // or `failed_because(msg, error)`
++AuthError::unavailable(detail, retry_after)
+```
+
+Match `Failed { .. }`. `to_string()` reads `authentication failed` alone, and
+`error_message(&error)` the whole chain.
+
+**What to search for:** `AuthError::Failed(`, `AuthError::Unavailable(`
+
+### Reading the request in a strategy
+
+A strategy takes nestrs's request, and a helper its headers:
+
+```diff lang="rust" title="crates/features/src/authn/strategy.rs"
+-async fn authenticate(&self, req: &mut poem::Request) -> …
+-req.raw_path_param("provider")
+-bearer_token(req)
++async fn authenticate(&self, req: &mut nest_rs::http::Request) -> …
++req.path_param("provider")
++bearer_token(req.headers())
+```
+
+`basic_credentials` takes the headers too.
+
+**What to search for:** `poem::Request`, `raw_path_param`, `bearer_token(req)`
+
+### Awaiting `verify`
+
+Verifying a token may fetch its issuer's keys:
+
+```diff lang="rust" title="crates/features/src/authn/strategy.rs"
+-let claims: Claims = self.jwt.verify(token)?;
++let claims: Claims = self.jwt.verify(token).await?;
+```
+
+`verify_handshake` stays synchronous.
+
+**What to search for:** `.verify(`
+
+### Renaming `JwtConfig`
+
+The config takes its module's name:
+
+```diff lang="rust" title="apps/api/src/module.rs"
+-use nest_rs::authn::JwtConfig;
++use nest_rs::authn::AuthnConfig;
+```
+
+Its variables moved with it, in [step 3](#3-rename-the-variables-that-moved).
+
+**What to search for:** `JwtConfig`
+
+### Choosing algorithms
+
+A verifier accepts a list:
+
+```diff lang="rust" title="crates/features/src/authn/strategy.rs"
+-JwtOptions { algorithm: Algorithm::RS256, ..JwtOptions::new(secret) }
++let mut options = JwtOptions::new(secret);
++options.algorithms = vec![Algorithm::RS256];
+```
+
+`Algorithm` is `nest_rs::authn`'s own, stored as its `as_str()`. A `match` on `JwtKey` keeps a
+`_` arm.
+
+**What to search for:** `algorithm:`, `Algorithm::`
+
+### Reading a password error
+
+A password failure holds its cause, and a hash is a secret:
+
+```diff lang="rust" title="crates/features/src/users/service.rs"
+-Err(PasswordError::InvalidHash) => …
+-let hash: String = hash_password(password)?;
++Err(PasswordError::InvalidHash(_)) => …
++let hash: Secret<String> = hash_password(password)?;
+```
+
+Pass `hash.expose_secret()` to `verify_password`.
+
+**What to search for:** `PasswordError::`, `hash_password(`
+
+### Recording a metric
+
+A provider injects `Metrics`, and names the instrument as it records:
+
+```diff lang="rust" title="crates/features/src/audio/service.rs"
+-#[inject] meter: Arc<OpenTelemetryMeter>,
+-meter.u64_counter("audio.jobs").build().add(1, &[KeyValue::new("kind", "mp3")]);
++#[inject] metrics: Arc<Metrics>,
++metrics.counter("audio.jobs").add(1, &[Attribute::new("kind", "mp3")]);
+```
+
+`histogram_with` takes the unit and the boundaries.
+
+**What to search for:** `OpenTelemetryMeter`, `u64_counter`
+
+### Answering an access token
+
+The answer writes its own cache headers:
+
+```diff lang="rust" title="crates/features/src/sign_in/http/controller.rs"
+-async fn token(&self, …) -> Result<Json<AccessTokenResponse>> {
+-    Ok(Json(AccessTokenResponse { access_token, token_type: "Bearer".into(), expires_in }))
++async fn token(&self, …) -> Result<AccessTokenResponse> {
++    Ok(AccessTokenResponse::bearer(access_token, expires_in))
+```
+
+Add `.with_scope(granted)` where it grants another scope than the one asked.
+
+**What to search for:** `Json<AccessTokenResponse>`
+
+### Authenticating a token endpoint's clients
+
+The module holds the registry, read from `<PREFIX>_OAUTH__SERVER__CLIENTS`, with its strategy
+and its guard:
+
+```diff lang="rust" title="crates/features/src/sign_in/module.rs"
+-authenticate_against_registry(&self.config.clients, id, secret) // your own strategy
++imports = [OAuthServerModule::<ClientClaims>],
++#[use_guards(ClientGuard<ClientClaims>)] // on the token route
+```
+
+An empty registry, or a scope with a space, fails the boot. Listing its strategy again is a
+duplicate provider.
+
+**What to search for:** `authenticate_against_registry`
+
+### Taking the token request as a parameter
+
+The handler takes the request itself, its grant already served:
+
+```diff lang="rust" title="crates/features/src/sign_in/http/controller.rs"
+-async fn token(&self, Form(request): Form<AccessTokenRequest>) -> … {
+-    if request.grant_type != "client_credentials" { return Err(TokenError::UnsupportedGrant); }
++async fn token(&self, request: AccessTokenRequest) -> … {
+```
+
+Any other grant answers `unsupported_grant_type` before your code runs.
+
+**What to search for:** `Form<AccessTokenRequest>`, `grant_type`
+
+### Narrowing a requested scope
+
+The client answers for what it may be granted:
+
+```diff lang="rust" title="crates/features/src/sign_in/service.rs"
+-let scopes = narrow(request.scope.as_deref(), &client.scopes);
++let scopes = client.scope_for(&request.scope)?;
+```
+
+An unregistered scope is `400 invalid_scope`, never a narrower token.
+
+**What to search for:** `request.scope`
+
+### Leaving `exp` to the signer
+
+The signer stamps the expiry of an access token:
+
+```diff lang="rust" title="crates/features/src/authn/claims.rs"
+-pub exp: u64,
+-exp: jwt.expiry(),
+```
+
+A token living another time names it, `exp: jwt.expiry_in(secs)`, as `sign_handshake`'s claims
+must.
+
+**What to search for:** `jwt.expiry()`, `pub exp`
+
+### Declaring a scope once
+
+A scope is a constant, checked against the standard's grammar:
+
+```diff lang="rust" title="crates/features/src/authz/ability.rs"
+-ab.can(Action::Read, PostEntity).requires_scope("posts:read");
+-// NESTRS_OAUTH_RESOURCE__SCOPES_SUPPORTED=posts:read
++pub const POSTS_READ: Scope = Scope::new("posts:read");
++ab.can(Action::Read, PostEntity).requires_scope(POSTS_READ);
+```
+
+`OAuthResourceModule::for_root([POSTS_READ])` advertises it, so delete the variable. A client's
+`SCOPES` are separated by commas.
+
+**What to search for:** `requires_scope("`, `SCOPES_SUPPORTED`
+
+### Redirecting a sign-in
+
+The redirect answers for itself, its cookie included:
+
+```diff lang="rust" title="crates/features/src/sign_in/http/controller.rs"
+-let redirect = provider.authorize(&jwt)?;
+-Response::builder().header("location", redirect.url).header("set-cookie", …)
+-redirect.transaction
++async fn authorize(&self, …) -> Result<SocialRedirect> {
++    Ok(self.providers.authorize(&provider, &self.jwt, None)?)
+```
+
+An `OAuthClient` answers an `AuthorizationRedirect` the same way.
+
+**What to search for:** `redirect.url`, `redirect.transaction`
+
+### Answering the development token
+
+The guard is the framework's, and the answer is a token response:
+
+```diff lang="rust" title="crates/features/src/authn/http/controller.rs"
+-#[use_guards(DevOnlyGuard)]
+-async fn dev_token(&self, body: Json<DevTokenDto>) -> Result<Json<DevTokenResponseDto>> { … }
+-use super::audit::DevTokenAudit;
++#[use_guards(DevelopmentOnlyGuard)]
++async fn dev_token(&self, body: Json<DevTokenDto>) -> Result<AccessTokenResponse> { … }
+```
+
+Delete `guard.rs`, `audit.rs` and the DTO. An app listing the guard refuses to boot in a
+deployment.
+
+**What to search for:** `DevOnlyGuard`, `DevTokenResponseDto`, `DevTokenAudit`
+
+### Refusing a client or a password
+
+A refused client says how it authenticated:
+
+```diff lang="rust" title="crates/features/src/sign_in/service.rs"
+-TokenError::InvalidClient // a client
+-TokenError::InvalidClient // a wrong password
++TokenError::InvalidClient(TokenEndpointAuthMethod::ClientSecretBasic)
++TokenError::InvalidGrant
+```
+
+Match it as `InvalidClient(_)`.
+
+**What to search for:** `TokenError::InvalidClient`
+
+### Registering a client's resources
+
+A client names the resource servers its tokens are for:
+
+```diff lang="rust" title="apps/auth/src/module.rs"
+-RegisteredClient { client_id, client_secret, scopes, payload }
+-AuthenticatedClient { payload, scopes }
++RegisteredClient::new(client_id, client_secret, scopes, resources, payload)
++AuthenticatedClient::new(client_id, scopes, resources, payload)
+```
+
+In `CLIENTS`, each entry gains `"resources": ["https://api.acme.dev"]`, or the boot is refused.
+
+**What to search for:** `RegisteredClient {`, `AuthenticatedClient {`
+
+### Reading a token or a profile
+
+Tokens, keys and a person's details are secrets:
+
+```diff lang="rust" title="crates/features/src/sign_in/service.rs"
+-tokens.access_token.as_str()
+-profile.email.as_deref()
+-JwtKey::Hmac(secret) => secret.as_str()
++tokens.access_token.expose_secret()
++profile.email.as_ref().map(|email| email.expose_secret().as_str())
++JwtKey::Hmac(secret) => secret.expose_secret()
+```
+
+`refresh_token` and `profile.name` read the same way.
+
+**What to search for:** `.access_token`, `profile.email`, `JwtKey::Hmac`
+
+### Signing for a resource
+
+A token another app verifies names that app:
+
+```diff lang="rust" title="crates/features/src/sign_in/service.rs"
+-let token = self.jwt.sign(&claims)?;
++let audience = client.audience_for(&request.resource)?;
++let token = self.jwt.sign_for(audience, &claims)?;
+```
+
+No compile error: `sign` stamps this app's own audience, which the other refuses. An
+unregistered resource is `400 invalid_target`.
+
+**What to search for:** `.sign(&`
+
+### Naming the issuer and the audience
+
+Every signer and verifier names both, and a resource server reads them off its resource:
+
+```diff lang="bash" title=".env"
+-NESTRS_OAUTH_RESOURCE__RESOURCE=https://api.acme.dev
+-NESTRS_OAUTH_RESOURCE__AUTHORIZATION_SERVERS=https://auth.acme.dev
++NESTRS_OAUTH__RESOURCE__RESOURCE=https://api.acme.dev
++NESTRS_OAUTH__RESOURCE__AUTHORIZATION_SERVERS=https://auth.acme.dev
+```
+
+Delete its `AUTHN` twins. Elsewhere, an unset issuer or audience fails the boot. A token whose
+`iss` differs by a slash is `401`.
+
+**What to search for:** `OAUTH_RESOURCE__`, in your deployment
+
+### Naming a machine caller
+
+A client acting for itself is its own subject:
+
+```diff lang="rust" title="crates/features/src/authn/claims.rs"
+-fn actor_id(&self) -> Option<String> { None } // a machine caller
++fn actor_id(&self) -> Option<String> { Some(self.client_id.clone()) }
+```
+
+No compile error: code reading `None` as "a machine" reads the principal's type instead.
+
+**What to search for:** `actor_id()`
+
+### Signing claims that name their subject and client
+
+An access token holds the claims RFC 9068 requires:
+
+```diff lang="rust" title="crates/features/src/authn/claims.rs"
+-jwt.sign(&serde_json::json!({ "sub": id }))
+-jwt.sign_handshake("invite", &claims)
++#[derive(Serialize, Deserialize, PrincipalIdentity)]
++pub struct Claims { #[principal(actor)] pub sub: String, pub client_id: String }
+```
+
+No compile error for a missing or mistyped claim: `sign` and `sign_handshake` answer a
+`SignError` naming it.
+
+**What to search for:** `.sign(&`, `.sign_handshake(`
+
+### Answering a signing failure
+
+A failed signature is the server's fault, and has its own type:
+
+```diff lang="rust" title="crates/features/src/sign_in/service.rs"
+-fn token(&self, claims: &Claims) -> Result<String, AuthError> { self.jwt.sign(claims) }
+-self.jwt.sign_handshake("invite", claims).map_err(|e| TokenError::Sign(e.into()))
++fn token(&self, claims: &Claims) -> Result<String, SignError> { self.jwt.sign(claims) }
++self.jwt.sign_handshake("invite", claims)? // into `TokenError`
+```
+
+It answers an opaque `500`, where it was `401`.
+
+**What to search for:** `TokenError::Sign(`
+
+### Carrying the resource through a sign-in
+
+The callback reads the query itself, and hands back what the provider answered:
+
+```diff lang="rust" title="crates/features/src/sign_in/service.rs"
+-client.authorize(&jwt, provider)?
+-client.exchange(&jwt, provider, transaction, state, code).await?
++client.authorize(&jwt, provider, resource)?
++let response = OAuthClient::callback(&jwt, provider, transaction, query)?;
++client.exchange(response).await?
+```
+
+`OAuthClient::transaction_from` reads the cookie. Pass `None` for no resource.
+
+**What to search for:** `.exchange(&`, `.authorize(&`
+
+### Writing a social provider
+
+The callback's strategy is the framework's, and each provider has a module:
+
+```diff lang="rust" title="crates/features/src/sign_in/module.rs"
+-imports = [SocialModule],
+-SocialProviderEntry { key, provider_type_name, config_namespace, build }
++imports = [GithubSocialModule, GoogleSocialModule],
++SocialProviderEntry::new::<AcmeProvider, AcmeSocialModule>(key, namespace, build)
+```
+
+Implement `SocialSignIn` to say who a profile is, behind
+`AuthnGuard<SocialStrategy<S>>`. A provider left out answers `404`.
+
+**What to search for:** `SocialModule`, `SocialProviderEntry {`
+
+### Asking SQL for a relational grant
+
+A grant resting on a relation is SQL's to judge:
+
+```diff lang="rust" title="crates/features/src/posts/service.rs"
+-if ability.can::<PostEntity>(Action::Update, &post) { … }
++if Repo::<PostEntity>::can(Action::Update, &post).await? { … }
+```
+
+No compile error: `Ability::can` answers `false` for it, and so does a subscription's item.
+
+**What to search for:** `ability.can::<`
+
+### Reading the ability
+
+The ability is ambient on every edge:
+
+```diff lang="rust" title="crates/features/src/posts/graphql/resolver.rs"
+-let ability = nest_rs::authz::graphql::ability(ctx)?;
++let ability = nest_rs::authz::graphql::ability()?;
+```
+
+`current_ability()` reads it outside GraphQL.
+
+**What to search for:** `graphql::ability(ctx)`
+
+### Narrowing with `with_ability`
+
+An ability comes from the guard alone, and `with_ability` only narrows it:
+
+```diff lang="rust" title="crates/features/src/authz/guard.rs"
+-req.extensions_mut().insert(Arc::new(ability));
++#[use_guards(AuthnGuard<BearerStrategy>, AbilityGuard<AuthzAbility>)]
+```
+
+No compile error: in a request no guard authorized, its reads match no row, with
+`denying all rows` at `warn`. A job keeps its `with_ability`.
+
+**What to search for:** `extensions_mut().insert(`
+
+### Denying a whole row
+
+A denial holds for the row, whatever the token carries:
+
+```diff lang="rust" title="crates/features/src/authz/ability.rs"
+-ab.cannot(Action::Delete, PostEntity).requires_scope("posts:delete");
+-ab.cannot(Action::Read, UserEntity).fields([user::Column::Email]);
++ab.can(Action::Delete, PostEntity).requires_scope(POSTS_DELETE);
++ab.can(Action::Read, UserEntity).fields([user::Column::Id, user::Column::Name]);
+```
+
+A `cannot` with no `when` is `403` at the class gate. `RuleSpec<'_, E>` it returned is
+`RuleSpec<'_, E, Cannot>`.
+
+**What to search for:** `.cannot(`
+
+### Holding a write to its list
+
+A write's list is what it may set, and its reply shows it:
+
+```diff lang="rust" title="crates/features/src/authz/ability.rs"
+-ab.can(Action::Update, PostEntity).fields([post::Column::Title]); // the reply alone
++ab.can(Action::Update, PostEntity).fields([post::Column::Title, post::Column::Body]);
+```
+
+No compile error: a column off the list is `403`. `FieldSet` holds the table's column names,
+never the wire's.
+
+**What to search for:** `.fields([`
+
+### Gating on `Manage`
+
+`Manage` means every action, so a denial on one closes it:
+
+```diff lang="rust" title="crates/features/src/posts/http/controller.rs"
+-#[authorize(Manage, PostEntity)]
++#[authorize(Update, PostEntity)]
+```
+
+No compile error: beside a `cannot` on any action, the first answers `403`,
+`reason=class_denied`. Name the action the body runs.
+
+**What to search for:** `Manage`
+
+### Judging a subscription's items
+
+A stream answers rows, judged for each subscriber as they leave:
+
+```diff lang="rust" title="crates/features/src/posts/graphql/resolver.rs"
+-stream.filter_map(|event| masked_item_for::<Read, PostEntity, _>(ctx, event.post))
++stream.map(|event| Post::from(&event.post)) // the event carries the `Model`
+```
+
+Publish the `Model`: a wire row judged for its publisher reaches no one.
+
+**What to search for:** `masked_item_for`
+
+### Leaving serde off the entity
+
+`#[expose]` writes the wire type's serde, and a row has none:
+
+```diff lang="rust" title="crates/features/src/posts/entities/post.rs"
+-#[expose(name = "Post", model_attrs(derive(PartialEq, Serialize, Deserialize)))]
++#[expose(name = "Post")]
+```
+
+A hand-written impl on the row, `JsonSchema` and `SimpleObject` included, is `E0119`. Keep
+`derive(PartialEq)` where you compare rows.
+
+**What to search for:** `model_attrs(`
+
+### Answering the exposed type
+
+A row crosses no wire, so a handler builds the type that does:
+
+```diff lang="rust" title="crates/features/src/users/http/controller.rs"
+-Ok(Json(model))
+-ability.mask::<UserEntity>(Action::Read, &model) // or `mask_many`
+-masked_reply::<UserEntity>(Action::Read, body)
++Ok(Json(User::from(&model)))
+```
+
+An entity with no `#[expose]` answers through a DTO. The wire type has no literal and no
+`Deserialize`: a test reads `serde_json::Value`.
+
+**What to search for:** `Json(model)`, `.mask::<`, `mask_many`, `masked_reply`
+
+### Withholding a nullable column
+
+A column a grant withholds is `null`, and its schema says so:
+
+```diff lang="rust" title="crates/features/src/users/entities/user.rs"
+-pub email: String, // left out of a grant's `.fields`
++#[expose(nullable)]
++pub email: String,
+```
+
+No compile error: without it, each request of that principal answers `500`, naming the column.
+GraphQL answered `FORBIDDEN`, and now `null`.
+
+**What to search for:** `.fields`
+
+### Dropping `unmasked` and `#[wire_default]`
+
+No reply mask is left to opt out of:
+
+```diff lang="rust" title="crates/features/src/users/http/controller.rs"
+-#[authorize(Read, UserEntity, unmasked)]
+-#[wire_default] // on a hidden column
++#[authorize(Read, UserEntity)]
+```
+
+Each key is refused, naming why.
+
+**What to search for:** `unmasked`, `wire_default`
+
+### Pushing a row to other connections
+
+A row judged for one caller answers no other:
+
+```diff lang="rust" title="crates/features/src/chat/ws/gateway.rs"
+-self.server.broadcast("user.updated", &User::from(model))?;
++self.server.broadcast("user.updated", &UserUpdatedDto { id: model.id })?;
+```
+
+No compile error: it is dropped, with `a wire row answered a caller it was not judged for` at
+`error`. A cached wire row answers `500`.
+
+**What to search for:** `.broadcast(`
+
+### Reading a write's reply
+
+A write answers what the caller may read:
+
+```diff lang="json"
+-{ "id": "018f2c1e", "title": "Hello" }
++{ "id": "018f2c1e", "title": "Hello", "body": "…" }
+```
+
+No compile error. A row the caller may not read rolls the write back, `403`: a write-only client
+answers `204`. In a GraphQL list it is `FORBIDDEN`.
+
+**What to search for:** every write whose reply is read, in your clients
+
+### Keeping claims from an earlier scaffold
+
+The scaffold's optional subject cannot hold a client's id:
+
+```diff lang="rust" title="crates/features/src/authn/claims.rs"
+-pub sub: Option<Uuid>,
++#[principal(actor)]
++pub sub: String,
+```
+
+No compile error, and the impls you kept still work. [Authentication](/authn/) shows the claims a
+new project gets. A loopback `http` redirect serves development alone.
+
+**What to search for:** `sub: Option<Uuid>`
+
+### Refusing a token bound to a key
+
+A token that needs a proof nestrs does not check is refused:
+
+```http
+HTTP/1.1 401 Unauthorized
+WWW-Authenticate: Bearer error="invalid_token"
+```
+
+6.1 took one carrying `cnf`, or a `crit` header naming anything but `b64`, as a plain bearer. Ask
+the issuer for plain tokens.
+
+**What to search for:** `cnf`, `crit`, in the tokens issued in your deployment
 
 ## 10. Move every layer onto the unit context
 
@@ -3150,8 +3959,6 @@ empty — [Upgrading queues from 6.x](/queue/upgrading/).
   moves to a `&DataLoader<L>` parameter, and its boot says which import.
 - **A guard declaring a status outside `400` to `599` in `denial_statuses`** refuses the
   boot, naming the guard and the status: list what its `Err` paths answer, an error each.
-- **A `(StatusCode, Json<T>)` route whose `T` has no schema** does not compile (`E0277`), as a
-  bare `Json<T>` route does not: derive it with `#[output]`.
 - **A client generated from `/api-json`** reads `2XX` where it read `200` on a route whose
   status the handler computes, new responses on every operation, and a text or bytes body where
   it read none: a generated type naming `200` for one moves, or the route says
@@ -3276,18 +4083,6 @@ empty — [Upgrading queues from 6.x](/queue/upgrading/).
   handle to inject, `Arc<nest_rs::queue::Jobs>`. A `push` still passing a third
   argument, `JobProducerExt` imported, or `push_json` fails to compile: the
   handle's `push` takes the marker and the job, `push_with` the options too.
-- **A value breaking its type's rules that 6.x let through**, because no
-  `Valid` wrapped its parameter, is now refused at the edge that decodes it:
-  `400 validation failed` with its `errors` on HTTP, a field error under
-  `INVALID_ARGUMENT` on GraphQL, an error frame on WebSockets, `invalid_params`
-  on MCP, and a job dead-lettered at once. A service that validated such an
-  input itself no longer sees it, and its `ServiceError::Validation`, which
-  6.x answered `422`, answers `400` wherever it is still raised: one mistake,
-  one status, whoever checks it. `422` stays `ServiceError::Invalid`'s, a
-  well-formed value the service refuses on business grounds. Keep `validate()`
-  only where the service builds the input — from a provider's profile, a
-  seed.
-
 - **A `Create` grant the create cannot complete** — an org-wide `Manage` that
   lets a caller who authors nothing reach an insert whose author no grant pins
   — answers the insert's NOT NULL violation as a `500`, filed at `error` on
@@ -3315,18 +4110,6 @@ empty — [Upgrading queues from 6.x](/queue/upgrading/).
   request does not have), filed once on the guard's target. Admit the request in
   its `check_http` (`Ok(())`) where its decision is the unit's alone, or write
   its decision so it holds for a request too.
-- **A domain error keeping its `ResponseError` beside its `ToProblem`** fails
-  to compile:
-
-  ```text frame="terminal"
-  error[E0119]: conflicting implementations of trait `ResponseError` for type `PostError`
-  ```
-
-  Delete the `ResponseError` impl: the `ToProblem` one answers on HTTP too, by
-  `?` as from a route. **A `?` on an `anyhow` error or a `StatusCode`** in a
-  body answering `nest_rs::http::Result<T>` fails to compile with E0277 (`?`
-  couldn't convert the error): write `.opaque()?`, or
-  `HttpError::from_status(status)`.
 - **A route 6.x served unguarded** stops the boot:
 
   ```text frame="terminal"
@@ -3419,16 +4202,6 @@ empty — [Upgrading queues from 6.x](/queue/upgrading/).
 - **A GraphQL client reading a `FORBIDDEN`'s `extensions.fields`** reads each as the schema
   spells it, `workStatus` where it read `work_status`. A scalar's keys stay what it reads
   in the scalar.
-- **A `#[field_resolver]` answering an `#[expose]`d wire type**, whatever holds its rows,
-  reads `null` in each column the caller's `.fields` grant withholds, where 6.x served it,
-  and a row judged for another caller, or built where no ability is attached, answers
-  `INTERNAL` with one line per operation, as a root and a relation do. A body reading a row
-  out of a loader reads `None` where the grant withholds a column: a loader answers judged
-  rows. **A `#[field_resolver]` whose parent answers no one** — a row kept from another
-  request, one the caller may not read — refuses before it runs, `INTERNAL` or
-  `FORBIDDEN`, where it derived a scalar from the parent's columns.
-- **A subscription item that is a list** keeps the rows that answer the subscriber,
-  where it passed whole.
 - **A WebSocket `#[on_connect]` or `#[on_disconnect]` going through `Repo`** fails closed,
   a read and a by-id write alike, and `current_ability()` answers `None` there: no posture
   stands before a hook, so the ability the upgrade attached stays off its reads. The
@@ -3681,26 +4454,6 @@ empty — [Upgrading queues from 6.x](/queue/upgrading/).
   `warn`, naming the cap. A client opening a session per call fills it within
   `<PREFIX>_MCP__SESSION_IDLE_TIMEOUT_SECS`: reuse the session, or raise the
   cap.
-- **An app serving a resource under `OAuthResourceModule`** refuses, `401`
-  `invalid_token`, a token whose `iss` is not one of
-  `<PREFIX>_OAUTH__RESOURCE__AUTHORIZATION_SERVERS`, compared exactly — trailing
-  slash included — or that names none, where 6.x checked no issuer unless
-  `ISSUER` was set; and a token whose `aud` is not its resource. An `ISSUER`
-  none of them names fails the boot naming both variables, and so does
-  `ALLOW_ANY_AUDIENCE` beside the module. An issuer of your own that minted
-  every token with one shared audience has every client's token refused by the
-  resource servers that require their own: mint each with `sign_for`.
-- **A token request for a resource the client is not registered for** — or
-  naming none from a client registered for several, or two at once — answers
-  `400 invalid_target`. One naming a scope the client is not registered for
-  answers `400 invalid_scope` whole, never a narrower token, and one naming a
-  grant the endpoint does not serve — `password`, a URN, `Client_Credentials` —
-  `400 unsupported_grant_type`.
-- **A client registry the boot refuses**: `<PREFIX>_OAUTH__SERVER__CLIENTS`
-  unset or empty, a client with no resource, a duplicate or empty id, an empty
-  secret — ``configuration validation failed for `<PREFIX>_OAUTH__SERVER__*` ``, each client
-  named by its id — which is what a deployment still setting
-  `<PREFIX>_OAUTH__CLIENTS` alone meets, since nothing reads that name now.
 - **The demo run under the production profile**: no file production reads names a
   client, a sign-in resource or a key, from the workspace's root or from an app's own
   directory. Once `nestrs run start <app>` names its database and what else comes
@@ -3730,18 +4483,6 @@ empty — [Upgrading queues from 6.x](/queue/upgrading/).
   0.8.0, naming `AUTHN__AUDIENCE` and the app: each app verifying a token requires its
   own audience, derived from its `host`, where the install went through and the app
   refused its boot. An app kept off the Ingress pins it in `apps.<app>.config`.
-- **A development-only route kept in a deployment**: an app listing
-  `DevelopmentOnlyGuard` refuses its boot unless `<PREFIX>_ENV` declares
-  `development` or `test` — `DevelopmentOnlyGuard guards a route only
-  development and test serve, and <PREFIX>_ENV declares production`.
-- **A social provider whose module the app does not import** is closed: its
-  `/social/<provider>/…` routes answer `404`, said at `debug` only, since a
-  provider left out on purpose is not a fault.
-- **A relation-gated `Ability::can`** answers `false`: a service guarding a
-  write with it refuses until the check moves to `Repo::can`. A subscriber stops
-  receiving the items a relation or a hidden column alone admitted, and
-  `nest_rs::authz` logs `an ability rule cannot be decided on a pushed value`
-  once per entity and action.
 - **A `Repo` read that relied on seeing deleted rows** compiles and returns
   fewer rows; read them through `with_tombstones`.
 - **A SeaORM builder method on a `Repo` select** answers `E0599`, `no method named
@@ -3771,110 +4512,10 @@ empty — [Upgrading queues from 6.x](/queue/upgrading/).
   executor** compiles and answers `None`: the handle a unit installs is private
   to `nest-rs-seaorm`. Run the statement through `Repo`, which filters it, or
   a named escape whose bar it clears.
-- **`with_ability` in a request no ability guard authorized** installs
-  nothing, so the body's `Repo` reads match no row, and `nest_rs::orm` says
-  `no ambient Ability outside a worker job — denying all rows` at `warn`.
-  Inside a unit holding an ability it runs the body under what both allow, so
-  a read the caller's rules refuse stays refused. Put the rule in the
-  `AbilityFactory`; a job acting for a principal keeps its `with_ability`.
-- **A `cannot` no `when` narrows, beside a broader grant** — CASL's
-  `can(Manage, E)` plus `cannot(Create, E)` — refuses its action at the class
-  gate on every edge: `403`, `forbidden`, with no `insufficient_scope`
-  challenge, and `nest_rs::authz` files `authorization denied` at `warn` with
-  `reason=class_denied`. A list that answered `200 []`, a create that drew the
-  database's `409` or `500`, and a hand-written handler body now answer that
-  `403` before anything runs. A denial meant for some rows alone takes a
-  `.when`.
-- **A `cannot` whose `when` holds for every row by its shape** —
-  `p.all([])`, `Predicate::Always`, a disjunction holding one — refuses the
-  same way, at the class gate, where its rows used to decide it. A denial
-  meant for some rows alone reads a column in its `.when`.
-- **A site gated on `Manage`** — `#[authorize(Manage, E)]`, `#[public(Manage, E)]`,
-  `Ability::can_class(Action::Manage, ..)` — means every action, and no longer reads
-  `Manage`'s rules alone. A `cannot` no `when` narrows on any one action, beside
-  `can(Manage, E)`, now answers it `403`, `forbidden`, with `reason=class_denied`,
-  where the request ran; a `cannot` a `when` narrows takes its rows out of
-  `Repo::scoped(Action::Manage)`, `Ability::can` and a `bind` under it. Gate the body
-  on the action it runs (`#[authorize(Update, E)]`), or drop the denial. Four separate
-  grants now pass such a site, where they answered `403`. What it answers shows
-  `Read`'s columns and rows, not `Manage`'s: a `.fields` grant on `Read` beside
-  `can(Manage, E).fields(..)` widens the reply, a `cannot(Read, E)` narrows it.
-  `missing_scopes` names what each refused action lacks, so a scope challenge may
-  appear where the answer was a plain `403`.
-- **A module listing `ClientSecretBasicStrategy<P>` or
-  `ClientAuthenticationGuard<ClientSecretBasicStrategy<P>>` beside
-  `OAuthServerModule<P>`** fails the boot: `duplicate provider:
-  ClientSecretBasicStrategy<P> is registered by … and again by …`. Delete the
-  line; the module provides it.
-- **`JwtService::expiry()`** no longer resolves (`E0599`), nor does a claims
-  literal once its type loses `exp` (`E0560`): the signer stamps it.
-- **`sign_handshake` with claims carrying no `exp`** answers a `SignError`,
-  naming `expiry_in`, where such a token used to fail at
-  `verify_handshake`: a handshake never inherits the access-token lifetime.
-- **`sign` or `sign_for` on claims naming no subject**, their `actor_id()` `None` or
-  blank and no `sub` of their own, answers a `SignError`, where it minted an access
-  token with no `sub` no verifier could attribute. So does a `sub` that is no string
-  (`sub: u64`, RFC 7519 §4.1.2), where it minted one a verifier reading a string
-  refuses: hold the id as a string, or under another name with `#[principal(actor)]`.
-- **A `JwtService` naming no issuer or no audience** — `<PREFIX>_AUTHN__ISSUER` or
-  `<PREFIX>_AUTHN__AUDIENCE` unset or blank, or a `JwtOptions` built in code without
-  them — fails the boot naming each it lacks, whether the app signs or only verifies,
-  where 6.x minted tokens naming neither and verified a token naming neither (RFC 9068
-  §2.2, §4). Under `OAuthResourceModule` both are read off the resource, and a service
-  there naming no `ISSUER` of its own boots but mints no access token: `sign` and
-  `sign_for` answer a `SignError` naming the variable. `ALLOW_ANY_AUDIENCE` stands in
-  for the audience, and `sign` then answers a `SignError` too: mint with `sign_for`.
-- **`sign` or `sign_for` on claims naming no `client_id`** — absent, `null` or blank —
-  answers a `SignError` naming the claim, where it minted an access token naming no
-  client, which RFC 9068 §2.2 requires.
-- **`sign`, `sign_for` or `sign_handshake` on claims holding a registered claim of
-  another JSON type** — `client_id: u64`, `iss: u64`, an `exp` that is a string or
-  negative, an `aud` of numbers, an `amr` that is no array of strings, a `scope` that is
-  an array or breaks RFC 6749 §3.3's grammar — answers a `SignError` naming the claim,
-  where it minted a token a verifier reading that claim refuses. Hold a client id as a
-  string; write `scope` with `nest_rs::authn::scope::space_delimited`. A registered
-  claim serialized as `null` is now left out of the token, where it went out `null`.
-- **A signing failure** answers the opaque `500`, where it answered `401` with a
-  `Bearer` challenge: a client retrying with another credential now stops, and the
-  chain is on `nest_rs::http` at `error`.
-- **A token carrying `cnf`** is refused, `401 invalid_token`, reason
-  `sender_constrained`, where it passed as a bearer with no proof of the key it is
-  bound to. An external issuer minting bound tokens mints this audience plain ones.
-- **A token whose header lists in `crit` a parameter other than `b64`** is refused,
-  `401 invalid_token`, where it passed (RFC 7515 §4.1.11). An issuer marking an
-  extension critical mints this audience's tokens without it.
-- **`<PREFIX>_OAUTH__SERVER__CLIENTS` with a scope outside RFC 6749 §3.3's grammar**
-  — a space, a `"`, an empty string — fails the boot on `clients[<id>].scopes`, where
-  `"a b"` was granted whole when no scope was asked and refused when asked by name.
-  List the two scopes.
-- **`<PREFIX>_OAUTH__CLIENT__SCOPES`, `<PREFIX>_SOCIAL__GITHUB__SCOPES` or
-  `<PREFIX>_SOCIAL__GOOGLE__SCOPES` holding an entry outside RFC 6749 §3.3's grammar**
-  — `"openid email"`, one entry with a space, or a `"` — fails the boot on `scopes`
-  with `not_a_scope_token`, as does an `OAuthClientConfig` pinned with one, where it was
-  sent as written. Separate the scopes with commas.
-- **`requires_scope("…")`** no longer compiles (`E0308`, expected `Scope`,
-  found `&str`): declare the scope as a `Scope` constant.
-- **A `.fields` on `Update`, `Create` or `Manage`** now holds a write to its list. A write
-  setting another column answers `403`, `FORBIDDEN`, where it wrote the column: under `errors`
-  by the input's field on a `#[crud]` operation, in `detail` by the table's name through
-  `ServiceError`, and `RepoError::Forbidden { columns }` to a service reading `Repo` itself.
-  `nest_rs::orm` files `access denied — a column the caller's grants withhold` at `warn`. A
-  `PUT` carrying a column back as it stands passes where the caller may read it; one it may
-  not read refuses whatever the value, so grant the read, take the column out of
-  `input(update)`, or give that caller a route of its own. A `.fields` on `Manage` holds every
-  action's writes, so an `Update` grant of its own beside it widens them. A row whose grants do
-  not permit each column answers `404`, as any row outside the scope.
-- **`.fields([Headline])` on a `#[sea_orm(column_name = …)]` column** keeps `headline` in the
-  reply, where 6.x stripped it: a client reading its absence reads the value.
 - **`Repo::update` of an active model setting nothing** answers `RepoError::NotFound`, a
   `404`, for a row outside the caller's `Update` scope or a tombstone, where it handed the row
   back, and for a key no row holds, where it said `RecordNotFound`. A service using it to read
   reads with `Repo::find_by_id`.
-- **`cannot(..).requires_scope(..)` or `cannot(..).fields(..)`** no longer
-  compiles (`E0599`, `no method named requires_scope found for struct
-  RuleSpec<'_, E, Cannot>`), nor does a `RuleSpec<'_, E>` written for what
-  `cannot` returns (`E0308`, `mismatched types`, expected `RuleSpec<'_, E>`,
-  found `RuleSpec<'_, E, Cannot>`).
 - **`nest_rs::database::with_request_executor` or `with_job_executor`** no
   longer resolves (`E0425`), nor does an `Ability` passed to `with_ambient` or
   `cx.attach` (`the trait bound Ability: AmbientValue is not satisfied`). Run a
@@ -3909,34 +4550,6 @@ empty — [Upgrading queues from 6.x](/queue/upgrading/).
   WebSocket deadline's `message_timeout_secs` is `timeout_ms`, `cause="framework"`
   or `cause="another_app"` is `cause="dependency"`, and an authentication line's
   `detail` is `error`, the whole chain.
-- **A serde derive left on an `#[expose]`d entity** fails to compile at the
-  derive: ``#[expose]: `Model` derives `Serialize`, which writes every column,
-  hidden ones included, onto a wire — a reply answers `User`
-  (`Json(User::from(&model))`): drop the derive``, and the same for
-  `Deserialize`, naming the entity's inputs. Once it goes, a handler answering
-  the row — `Json(model)`, `WsReply::reply(&model)`, a `Vec<Model>` in a DTO — fails
-  with `E0277`, ``a row crosses no wire: `fn(Model) -> User` builds what a reply
-  answers, and a write takes the input `#[expose(input(..))]` declares``: answer
-  `Json(User::from(&model))` (step 9).
-- **A serde impl written by hand on an `#[expose]`d row, or a derive above the
-  decorator**, fails with `E0119`, `conflicting implementations of trait
-  Serialize for type Model`, its note naming `AModelCrossesNoWire`: the same goes
-  for `Deserialize`, `JsonSchema`, `#[output]`, `#[input]`, and with the `graphql`
-  feature for async-graphql's `SimpleObject`, `InputObject` and `#[Object]`, which
-  write or read every column. Delete it and answer the exposed type
-  (step 9). A blanket of your own over one of those traits reports the same beside
-  a specific impl on the row: the row's impl goes (step 9).
-- **A grant on `Read` withholding a column no `null` answers** fails when the
-  ability builds, so every request of that principal answers `500` with the
-  ability guard's `rules_misconfigured` line: ``malformed authorization rule: the
-  grant for `Read` on `users::Entity` withholds `email` in `.fields`, which a reply
-  cannot answer null — declare the column `#[expose(nullable)]` on `email`, or name
-  it in `.fields` ``. A unit test building each role's ability sees it first.
-- **A wire row kept and answered elsewhere** — a cache, a row carried into another
-  request, a publisher's push — answers `500` on HTTP, `INTERNAL` on GraphQL, a
-  dropped item on a subscription, and files `a wire row answered a caller it was not
-  judged for` at `error` on `nest_rs::authz`. Build the row where it answers.
-
 **At boot, the refusals not named above**, each a sentence ending on its remedy:
 
 - **Two factories waiting on each other** fail the boot with `FactoryCycleError`:

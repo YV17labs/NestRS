@@ -256,6 +256,9 @@ wrong, each filed by a reader following a page verbatim — check them on sight:
   install line.
 - **A table claiming to be complete.** A `## Configuration` table lists every variable of its
   namespace, and names the profile when a field is a `Surface`.
+- **A command's table whose rows group.** A table saying what each command of a family writes
+  has one row per command, never one for several or for `any`: what every member shares is the
+  sentence above it, and what an input changes is a column of its own.
 - **A figure.** A count the landing or `/why/` states is one the repo still holds.
 - **A door of the landing.** A door is a link to a page of this site in the landing's hero or
   bands, written in `index.mdx`, body or frontmatter, or in a component drawing either

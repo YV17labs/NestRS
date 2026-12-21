@@ -6,6 +6,7 @@ use std::sync::{Arc, Mutex, OnceLock};
 
 use nest_rs_authz::{AbilityBuilder, Action, Read, Update};
 use nest_rs_core::{Layer, async_trait, injectable, module};
+use nest_rs_events::{EventBus, EventsModule, listeners};
 use nest_rs_graphql::async_graphql::futures_util::stream::{self, Stream, StreamExt};
 use nest_rs_graphql::async_graphql::{
     Executor as _, Json as GqlJson, Request as GqlRequest, Result as GqlResult, SimpleObject,
@@ -809,6 +810,156 @@ async fn client_emit_sends_its_caller_the_row_judged_for_it() {
         )
         .is_empty(),
         "the caller's own row answers it"
+    );
+}
+
+/// A member joined: its whole `Model`, as an event carries a row to a listener.
+#[derive(Clone)]
+struct MemberJoined(member::Model);
+
+/// Whether each listener call's push was refused, in the order the calls ran.
+#[injectable]
+#[derive(Default)]
+struct ListenerPushes {
+    refused: Mutex<Vec<bool>>,
+}
+
+/// Builds the joined member's wire row where the listener runs, and pushes it to
+/// every connection.
+#[injectable]
+struct JoinedListeners {
+    #[inject]
+    server: Arc<nest_rs_ws::WsServer>,
+    #[inject]
+    pushes: Arc<ListenerPushes>,
+}
+
+#[listeners]
+impl JoinedListeners {
+    #[on_event]
+    async fn on_member_joined(&self, event: MemberJoined) {
+        let refused = self
+            .server
+            .broadcast(PUSHED, &Member::from(&event.0))
+            .is_err();
+        self.pushes.refused.lock().expect("pushes").push(refused);
+    }
+}
+
+/// Emits [`MemberJoined`] from a message, under its caller's ability.
+#[gateway(path = "/ws/joins")]
+struct JoinsGateway {
+    #[inject]
+    bus: Arc<EventBus>,
+}
+
+#[messages]
+impl JoinsGateway {
+    #[subscribe_message("join")]
+    #[authorize(Read, member::Entity)]
+    async fn join(&self) -> bool {
+        self.bus.emit(MemberJoined(member::row(1, 1))).await;
+        true
+    }
+}
+
+#[module(
+    imports = [nest_rs_ws::WsModule, EventsModule],
+    providers = [
+        RoleGuard,
+        GlobalGuards<(RoleGuard,)>,
+        JoinsGateway,
+        ListenerPushes,
+        JoinedListeners,
+    ],
+)]
+struct JoinsWsModule;
+
+/// A listener call runs under what its emitter carried, so the row it builds is
+/// judged as its emitter's would be: by nothing outside every unit, as system work a
+/// push sends whole after a job's emit, and for its caller, which a push refuses,
+/// after a request's.
+#[tokio::test]
+async fn a_listeners_row_is_pushed_as_its_emitters_would_be() {
+    let ws = TestApp::builder()
+        .module::<JoinsWsModule>()
+        .build_ws()
+        .await
+        .expect("the gateway boots");
+    let server = ws
+        .container()
+        .get::<nest_rs_ws::WsServer>()
+        .expect("WsModule provides the registry");
+    let bus = ws
+        .container()
+        .get::<EventBus>()
+        .expect("EventsModule provides the bus");
+    let pushes = ws
+        .container()
+        .get::<ListenerPushes>()
+        .expect("the probe is provided");
+    let logs = nest_rs_testing::LogCapture::install();
+    let mut peer = ws
+        .socket("/ws/joins")
+        .header(crate::ws::ROLE, "peer")
+        .connect()
+        .await;
+    nest_rs_testing::wait_until(std::time::Duration::from_secs(5), || {
+        server.connection_count() == 1
+    })
+    .await;
+
+    bus.emit(MemberJoined(member::row(1, 1))).await;
+    nest_rs_database::__private::with_job_executor(
+        Arc::new(NoDatabase),
+        bus.emit(MemberJoined(member::row(1, 1))),
+    )
+    .await;
+    let pushed = peer.next_envelope().await;
+    let reply = crate::ws::message_as(&ws, "/ws/joins", Some("admin"), "join").await;
+    drop(peer);
+    ws.shutdown().await.expect("the transport stops cleanly");
+
+    assert_eq!(
+        *pushes.refused.lock().expect("pushes"),
+        [true, false, true],
+        "outside every unit, after a job's emit, after an admin's message"
+    );
+    assert_eq!(pushed["event"], PUSHED, "{pushed}");
+    assert_eq!(
+        pushed["data"]["email"],
+        member::row(1, 1).email.as_str(),
+        "built by a job's listener, read by a peer whose grant withholds it: {pushed}"
+    );
+    assert_eq!(
+        reply["event"], "join",
+        "the admin's socket read its reply and no push: {reply}"
+    );
+    let filed = logs.find(
+        nest_rs_authz::TARGET,
+        "a wire row answered a caller it was not judged for",
+    );
+    let reasons: Vec<_> = filed.iter().map(|line| line.field("reason")).collect();
+    assert_eq!(
+        reasons,
+        [
+            Some("judged_by_nothing".to_owned()),
+            Some("pushed_to_others".to_owned()),
+        ],
+        "{filed:#?}"
+    );
+    for line in &filed {
+        for (field, named) in [("entity", "members"), ("event", PUSHED)] {
+            assert_eq!(line.field(field).as_deref(), Some(named), "{field}");
+        }
+    }
+    assert!(
+        logs.find(
+            nest_rs_authz::TARGET,
+            "a reply's row is withheld from its caller",
+        )
+        .is_empty(),
+        "a job's listener files nothing"
     );
 }
 

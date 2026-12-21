@@ -221,3 +221,14 @@ split-deployment, external-identity-provider) and two concept pages
   `/testing/`, closes the item the testing entry left.
 - The crate READMEs link the 7.x line's routes, which that line still serves:
   the cut numbering the next line points them at the new ones.
+
+## 2026-12-21 — the schedule, events, storage, extending and CLI sections
+
+Seventeen pages became nine: `/schedule/`, `/schedule/writing-a-lock/`,
+`/redis-schedule/`, `/seaorm-schedule/`, `/events/`, `/storage/`, `/extending/`,
+`/cli/` and `/cli/existing-crate/`.
+
+- **A lock binding's page is named for its feature**, as the queue's is
+  (`/redis-schedule/`, `/seaorm-schedule/`), and holds the ACL or grants a test
+  reads off it.
+- **Extending is one page**, because one reader, the package author, opens it.

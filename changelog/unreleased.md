@@ -688,6 +688,19 @@ chain to the store.
   binding shares, each topology and its TLS. Every earlier queue route
   redirects to the section that holds its text now, and `nestrs docs` follows
   the same redirects.
+- **The schedule's, events', storage's, extending's and CLI's documentation is
+  one page per capability.** [Schedule](https://nestrs.dev/main/schedule/)
+  holds the port, from the first job to its tests;
+  [Schedule on Valkey](https://nestrs.dev/main/redis-schedule/) and
+  [Schedule on Postgres](https://nestrs.dev/main/seaorm-schedule/) what each
+  lock adds; [Events](https://nestrs.dev/main/events/) the bus, from the first
+  listener to a stream; [Storage](https://nestrs.dev/main/storage/) the store,
+  from a presigned upload to its credentials;
+  [Extending NestRS](https://nestrs.dev/main/extending/) a package's module,
+  transport and decorator; [CLI](https://nestrs.dev/main/cli/) the binary, from
+  `nestrs new` to `nestrs docs`. Every earlier route of these sections
+  redirects to the page that holds its text now, and `nestrs docs` follows the
+  same redirects.
 - **The WebSocket and MCP documentation is one page per capability.**
   [WebSockets](https://nestrs.dev/main/ws/) holds the gateway from its first
   message to its tests, under the feature's own name;

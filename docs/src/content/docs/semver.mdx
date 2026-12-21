@@ -46,21 +46,22 @@ message may change, in a patch.
   `OpenTelemetryConfig` or to `McpIdentity`;
 - a name to `nest_rs::prelude`;
 - a third-party library's minor;
-- the minimum supported Rust version.
+- the minimum supported Rust version, named in the changelog.
 
-A minor may deprecate a spelling: the old one compiles and warns, listed under
-**Deprecated**, and the next major refuses it.
+A minor may deprecate a spelling: the old one compiles and warns, naming what to write
+instead, and the changelog lists it under **Deprecated**. The next major refuses it.
 
 **A patch fixes.** It corrects behaviour that disagrees with these docs, may change
 the `__private` tier, and never raises the minimum Rust version.
 
 One break ships in a patch: a security fix refusing a configuration a standard, an RFC
-or OWASP calls insecure. The changelog lists it under **Security**, and the
-upgrading guide names the secure one.
+or OWASP calls insecure, never one merely unusual. The changelog lists it under
+**Security**, and the upgrading guide names the secure one.
 
 ## Telemetry names
 
-A name a span, a metric or the resource carries promises what its namer does:
+A name a span, a metric or the resource carries, a span's own name included, promises
+what its namer does:
 
 ```text
 http.route           stable convention            kept until the next major
@@ -69,13 +70,16 @@ tokio.worker.count   NestRS's own                 kept until the next major
 ```
 
 A status is the one the conventions' 1.42 release gives, and the changelog names each
-rename. A listed value has its own: `db.system.name` is stable, its `redis` in
-development. `graphql.operation.role` and `graphql.field.name` follow the convention
-they sit under.
+rename. `graphql.operation.role` and `graphql.field.name` follow the convention they
+sit under. What a library adds, such as `telemetry.sdk.*`, moves with that library.
+
+A value a convention lists has a status of its own: `db.system.name` is stable, its
+`redis` in development. A value NestRS chooses for a convention's name, such as
+`error.type`'s `timeout`, is NestRS's own, so it is kept.
 
 On a log line, an operation's event name, its fields and the words of `cause` are
-kept; another line's fields are not. What a library adds, such as `telemetry.sdk.*`,
-moves with that library.
+kept; another line's event name and fields are not. A log record, and a line a span
+carries as an event, keep what that line keeps on the console.
 
 ## Build a config the way it grows
 
@@ -116,7 +120,7 @@ McpModule::for_root(McpIdentity {
 
 ## Match and build the rest the way it grows
 
-Every other public enum leaves room for a variant, so a `match` ends in a `_` arm:
+A public enum leaves room for a variant, so a `match` ends in a `_` arm:
 
 ```rust title="crates/features/src/posts/service.rs"
 use nest_rs::seaorm::{RepoError, ServiceError};
@@ -130,16 +134,17 @@ fn refused(error: RepoError) -> ServiceError {
 }
 ```
 
-The few a standard closes, such as `ProbeKind`, are matched whole. A struct is built
-through its constructor:
+The few a standard or their own definition closes, such as `ProbeKind` and `Delay`, are
+matched whole, and their docs say so. A struct is built through its constructor:
 
 ```rust title="crates/features/src/posts/service.rs"
 let page = Page::new(items, next_cursor, has_more);
 ```
 
 Two kinds never grow: a wrapper of one value, `Json(value)`, and a shape a standard
-closes, `TraceParent`. A registry entry, such as `ScheduledMethod`, is built by its
-decorator and read through its accessors.
+closes, `TraceParent`. A registry entry a decorator submits, such as `ScheduledMethod`,
+is read through its accessors; one you submit, such as `SocialProviderEntry`, is built
+through its constructor.
 
 ## The `__private` tier
 
@@ -231,6 +236,10 @@ The two spellings part at their fifth character, so a filter tells them apart:
 ```bash
 RUST_LOG=info,nest_rs=off,nestrs_kafka=debug nestrs run dev api
 ```
+
+`SCAN nestrs:*` never matches your package's keys either. Two packages whose names
+prefix each other, `nestrs_kafka` and `nestrs_kafka_streams`, do share a log filter. A
+namespace two crates both read fails the boot, naming the pair.
 
 Check a package's publisher: crates.io has no namespaces.
 

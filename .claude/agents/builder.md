@@ -1,7 +1,7 @@
 ---
 name: builder
 description: Applies an architect's plan in the change's own worktree — code, tests, and the documentation once the code is clean — one commit per lot.
-model: opus
+model: claude-opus-5-6
 effort: high
 ---
 

@@ -4,13 +4,13 @@ export const meta = {
   whenToUse: "One or several changes to build, run side by side. Args: the asks in plain words, or { features: [{ slug, type, ask }], base }; base 'origin/release/<major>.x' patches a published line, and each change then reaches main as far as main still needs it; a fix on main for a security or data defect the published line holds reaches that line the same way, and a change to the docs site every documented line. A feat never starts on a line.",
   phases: [
     { title: 'Intake', detail: 'the asks become one named change each' },
-    { title: 'Plan', detail: 'the architect designs each change and edits nothing', model: 'fable' },
-    { title: 'Build', detail: 'a builder applies each plan in a worktree of its own', model: 'opus' },
-    { title: 'Review', detail: 'a reviewer reads each diff; a blind spot returns to the architect', model: 'opus' },
-    { title: 'Close', detail: 'the architect model reads the whole branch once the review is clean', model: 'fable' },
-    { title: 'Document', detail: 'written once from the plan, read once for accuracy', model: 'opus' },
-    { title: 'Gate', detail: 'just ci, one checkout at a time', model: 'opus' },
-    { title: 'Port', detail: "a change to a release line reaches main, a security fix on main reaches the line, a change to the docs site every documented line: the architect judges each commit against the target's code, and the same circuit builds what it still needs", model: 'fable' },
+    { title: 'Plan', detail: 'the architect designs each change and edits nothing', model: 'claude-opus-5-6' },
+    { title: 'Build', detail: 'a builder applies each plan in a worktree of its own', model: 'claude-opus-5-6' },
+    { title: 'Review', detail: 'a reviewer reads each diff; a blind spot returns to the architect', model: 'claude-opus-5-6' },
+    { title: 'Close', detail: 'a reviewer reads the whole branch once the review is clean', model: 'claude-opus-5-6' },
+    { title: 'Document', detail: 'written once from the plan, read once for accuracy', model: 'claude-opus-5-6' },
+    { title: 'Gate', detail: 'just ci, one checkout at a time', model: 'claude-opus-5-6' },
+    { title: 'Port', detail: "a change to a release line reaches main, a security fix on main reaches the line, a change to the docs site every documented line: the architect judges each commit against the target's code, and the same circuit builds what it still needs", model: 'claude-opus-5-6' },
   ],
 }
 
@@ -145,9 +145,9 @@ const FINDINGS = {
   required: ['head', 'findings'],
 }
 
-const ARCHITECT = { agentType: 'architect', model: 'fable', effort: 'high' }
-const BUILDER = { agentType: 'builder', model: 'opus', effort: 'high' }
-const REVIEWER = { agentType: 'reviewer', model: 'opus', effort: 'xhigh' }
+const ARCHITECT = { agentType: 'architect', model: 'claude-opus-5-6', effort: 'high' }
+const BUILDER = { agentType: 'builder', model: 'claude-opus-5-6', effort: 'high' }
+const REVIEWER = { agentType: 'reviewer', model: 'claude-opus-5-6', effort: 'xhigh' }
 
 // The stem of a path, so two plans naming one file in two spellings still meet.
 const source = file => file.replace(/^\.\//, '').replace(/:.*$/, '')
@@ -171,7 +171,7 @@ if (!features) {
   const intake = await agent(`Split the owner's message into the changes it asks for, one entry each, without adding, merging or interpreting any: two asks that cannot ship apart are one change. Keep each ask whole, in the owner's words. When the message names a published line to patch (7.x, release/7.x), base is origin/release/<major>.x; otherwise it is empty. Read nothing and edit nothing.
 
 The message:
-${args}`, { label: 'intake', phase: 'Intake', schema: FEATURES, model: 'opus', effort: 'low' })
+${args}`, { label: 'intake', phase: 'Intake', schema: FEATURES, model: 'claude-opus-5-6', effort: 'low' })
   if (!intake) throw new Error('the asks could not be read')
   features = intake.features
   named = intake.base
@@ -271,7 +271,7 @@ Write no page under docs/, no changelog entry, no rule and no decision: they are
 What the change must do:
 ${behaviour}`,
       closing
-        ? { label: `close:${slug}:${outcome.rounds}`, phase: 'Close', schema: FINDINGS, agentType: 'reviewer', model: 'fable', effort: 'high' }
+        ? { label: `close:${slug}:${outcome.rounds}`, phase: 'Close', schema: FINDINGS, agentType: 'reviewer', model: 'claude-opus-5-6', effort: 'high' }
         : { label: `review:${slug}:${outcome.rounds}`, phase: 'Review', schema: FINDINGS, ...REVIEWER })
     if (!review) return { ...outcome, notes: [...outcome.notes, `review round ${outcome.rounds} returned nothing`] }
     if (closing) closedOnce = true

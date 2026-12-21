@@ -283,7 +283,8 @@ nestrs g events posts      # event listener, with its event at the port
 |---|---|
 | any | a `module.rs` importing the port and its guards' module; the handler's decorator brings its edge's module, so an app importing the adapter imports nothing more |
 | `g http`, `g ws` | `#[use_guards(AuthnGuard, AuthzGuard)]`, the `g auth` adapter when none exists; an opening is a `#[public]` you write, and a gateway's guards run at the upgrade |
-| `g graphql`, `g mcp` | the edge's authz module under `crates/features/src/authz/`, without which `/mcp` denies every call and `/graphql` runs with no ability; over a resource, `#[crud]` behind `#[use_guards(AuthzGuard)]` alone, since `AuthnGuard` checks HTTP requests only and a resolver refuses it at compile time, and the `graphql` flag on its entity ([Leaving GraphQL out](/seaorm/#leaving-graphql-out)) |
+| `g graphql`, `g mcp` | the edge's authz module under `crates/features/src/authz/`, without which `/mcp` denies every call and `/graphql` runs with no ability, and one operation under `#[authorize(Read, …)]` ([Granting a generated operation](#granting-a-generated-operation)); a tool runs behind that module's guards alone, a resolver behind `#[use_guards(AuthzGuard)]` too, since `AuthnGuard` checks HTTP requests only and a resolver refuses it at compile time |
+| `g graphql` over a resource | the `#[crud]` resolver in that operation's place, and the `graphql` flag on its entity with the crate features that flag needs ([Leaving GraphQL out](/seaorm/#leaving-graphql-out)) |
 | `g queue` | `RedisQueueModule` at the root, and the outbox's migration in `crates/migrations`, which `nestrs run db up` applies |
 | `g events` | `EventsModule` in the emitting port |
 

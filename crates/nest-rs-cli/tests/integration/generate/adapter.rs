@@ -758,6 +758,34 @@ fn generate_graphql_over_a_resource_emits_the_crud_form_and_its_endpoint_guards(
     assert!(features_cargo.contains("authz"), "{features_cargo}");
 }
 
+/// Over a `g resource` port the tool keeps its one shape: no `#[crud]`, no guard
+/// of its own beside the endpoint's, and an entity left out of GraphQL, its crates
+/// with it, since the `#[crud]` form and the `graphql` flag are `g graphql`'s.
+#[test]
+fn generate_mcp_over_a_resource_writes_one_gated_tool_and_leaves_the_entity_unflagged() {
+    let dir = tempfile::tempdir().unwrap();
+    write_fake_workspace(dir.path());
+    let path = dir.path().to_str().unwrap();
+
+    run_ok(dir.path(), &["g", "resource", "posts", "-p", path]);
+    run_ok(dir.path(), &["g", "mcp", "posts", "-p", path]);
+
+    let src = dir.path().join("crates/features/src");
+    let tool = fs::read_to_string(src.join("posts/mcp/tool.rs")).unwrap();
+    assert_eq!(tool.matches("#[authorize(Read, ").count(), 1, "{tool}");
+    assert!(
+        !tool.contains("#[crud") && !tool.contains("#[use_guards"),
+        "{tool}"
+    );
+    let entity = fs::read_to_string(src.join("posts/entity.rs")).unwrap();
+    assert!(!entity.contains("graphql"), "{entity}");
+    let features_cargo = fs::read_to_string(dir.path().join("crates/features/Cargo.toml")).unwrap();
+    assert!(
+        !features_cargo.contains("async-graphql") && !features_cargo.contains("\"graphql\""),
+        "{features_cargo}"
+    );
+}
+
 /// Over a `#[crud]` port the resolver holds an operation per action, so the next
 /// step grants them all, on the entity's path as `authz/ability.rs` names it.
 #[test]

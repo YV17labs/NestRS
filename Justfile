@@ -109,11 +109,11 @@ _site-links +paths:
 # base, each tree is judged at the base by the base's own deny.toml, and read
 # after the change's: an advisory published between the two reads lands at the
 # base, never on the change.
-# Every Cargo lockfile the repository owns but the benchmarks' against RustSec; given a base revision, fails only on what the tree adds to it
+# Every Cargo lockfile the repository owns against RustSec; given a base revision, fails only on what the tree adds to it
 audit $base="":
     #!/usr/bin/env bash
     set -euo pipefail
-    locks=$(git ls-files Cargo.lock '*/Cargo.lock' ':(exclude)bench/')
+    locks=$(git ls-files Cargo.lock '*/Cargo.lock')
     deny() {
         local manifest=$1/${2%Cargo.lock}Cargo.toml allow=
         [ "$2" = Cargo.lock ] || allow=advisory-not-detected

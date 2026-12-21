@@ -174,8 +174,9 @@ A resource now writes its table's migration, from the columns it takes:
 +nestrs g resource posts title:string body:text
 ```
 
-In either order, the second command writes nothing and names the migration it met. Over a
-migration you keep, run `nestrs g feature` then `nestrs g entity`.
+In either order, the second command writes nothing and names the migration it met. Over one
+you keep, run `nestrs g feature` then `nestrs g entity`; a later change is a migration of its
+own, `add_<column>_to_<table>`.
 
 **What to search for:** `nestrs g migration`
 
@@ -222,7 +223,8 @@ A run outside `nestrs run dev` declares its profile, and `.env` cannot hold it:
 ```
 
 No compile error: undeclared, the process reads `.env.production` and refuses each
-development convenience. Its boot files `no environment declared; running as production`.
+development convenience. Its boot files `no environment declared; running as production`, so a
+deployment declares `production`.
 
 **What to search for:** `cargo run`
 
@@ -348,7 +350,8 @@ A crate in a family puts the family first, so a namespace reads as its path does
 deployment sets it: the `.env` files, the chart's values, the platform's secrets.
 
 A name you miss is read by nothing, and the boot
-[says so](/configuration/#variables-nothing-reads):
+[says so](/configuration/#variables-nothing-reads), or refuses it where its entry says it
+does:
 
 ```text frame="terminal"
  WARN nest_rs::config: variable read by nothing since 7.0 variable="NESTRS_OAUTH_RESOURCE__AUTHORIZATION_SERVERS" namespace="oauth__resource" read_as="NESTRS_OAUTH__RESOURCE__AUTHORIZATION_SERVERS"
@@ -412,13 +415,13 @@ Without its new name, the resource is missing and the boot fails.
 An app's own config held its registered clients, and the framework's now does:
 
 ```diff lang="bash" title=".env"
--NESTRS_OAUTH__CLIENTS=[{"client_id":"reports","scopes":["posts:read"]}]
+-NESTRS_OAUTH__CLIENTS=[…]
 -NESTRS_ISSUER__CLIENTS=[…] # the name in 6.1's demo
-+NESTRS_OAUTH__SERVER__CLIENTS=[{"client_id":"reports","scopes":["posts:read"]}]
++NESTRS_OAUTH__SERVER__CLIENTS=[…]
 ```
 
-`OAuthServerConfig<P>` reads it, and the
-rest of that config moves under your module's own word.
+`OAuthServerConfig<P>` reads it, and the rest of that config moves under your module's own
+word. [Step 9](#9-follow-the-error-and-authentication-types) gives each entry its `resources`.
 
 **What to search for:** `OAUTH__CLIENTS`, `ISSUER__CLIENTS`, in your deployment
 
@@ -478,8 +481,9 @@ Each header's key sits under the field that holds them:
 +NESTRS_HTTP__SECURITY_HEADERS_CONTENT_SECURITY_POLICY=default-src 'self'
 ```
 
-`FRAME_OPTIONS`, `REFERRER_POLICY` and the others move the same way. An old one fails the
-boot, naming its new name.
+`FRAME_OPTIONS`, `REFERRER_POLICY` and the others move the same way. A header's old key fails
+the boot, naming the new one; `HTTP__SECURITY_HEADERS` alone is read by nothing, said once at
+`warn`, and the default headers are sent.
 
 **What to search for:** `HTTP__HSTS`, `HTTP__CONTENT_SECURITY_POLICY`, `HTTP__SECURITY_HEADERS`
 
@@ -963,8 +967,9 @@ A constructor takes what every job has, and a method each option:
 +let _otel = OpenTelemetry::init()?;
 ```
 
-Delete `OpenTelemetryModule` from the root, and `.with_test_telemetry()` from a suite. A
-binary that starts none where an OTLP endpoint is set refuses to serve.
+Delete `OpenTelemetryModule` from the root unless a provider injects `Arc<Metrics>`, and
+`.with_test_telemetry()` from a suite. A binary that starts none where an OTLP endpoint is
+set refuses to serve.
 
 **What to search for:** `OpenTelemetry::init(`, `OpenTelemetryModule`
 
@@ -974,11 +979,11 @@ Every `with_*` setter is a field over its base:
 
 ```diff lang="rust" title="apps/api/src/main.rs"
 -OpenTelemetryConfig::from_env("api").with_trace_sample_ratio(0.1).with_log_filter(filter)
-+OpenTelemetryConfig { trace_sample_ratio: 0.1, ..OpenTelemetryConfig::from_env()? }
++OpenTelemetryConfig { trace_sample_ratio: 0.1, log_filter: filter, ..OpenTelemetryConfig::from_env()? }
 ```
 
-A ratio outside `[0, 1]` fails the start. The console's settings belong to the console, so
-a pin of one is refused once another set it.
+A ratio outside `[0, 1]` fails the start. A pinned log setting gives way to its variable,
+`RUST_LOG` for the filter.
 
 **What to search for:** `OpenTelemetryConfig::from_env(`, `with_trace_sample_ratio`, `with_log_filter`
 
@@ -1069,7 +1074,7 @@ Beside `#[public]`, write `#[public(Read, PostEntity)]`. A parameter left on is 
 
 ### Declaring a visitor's read
 
-A bare `#[public]` opens a unit, and no read:
+A bare `#[public]` opens a unit, and no read, so a unit that reads rows names them:
 
 ```diff lang="rust" title="crates/features/src/posts/graphql/resolver.rs"
 -#[public]
@@ -1084,18 +1089,20 @@ root field that names it.
 
 ### Stating a guard's phase
 
-The boot reads which guard identifies a caller:
+The boot reads which guard identifies a caller, beside the decision the guard keeps:
 
 ```diff lang="rust" title="crates/features/src/authn/guard.rs"
- impl Guard for ApiKeyGuard {
--    async fn check_http(&self, req: &mut Request) -> Result<(), Denial> { … }
+-impl Guard for ApiKeyGuard { … } // its `phase()` left at the default
++impl Guard for ApiKeyGuard {
++    …
 +    fn phase(&self) -> GuardPhase { GuardPhase::Authentication }
++}
 ```
 
-No compile error: the boot refuses a unit whose guards identify no one. Mark it
-`#[public]`, or add the guard that does.
+No compile error: the boot refuses a unit whose guards identify no one. A guard judging a
+known caller says `Authorization`; a rate limit declares none, and covers nothing.
 
-**What to search for:** `check_http`
+**What to search for:** `impl Guard for`
 
 ### Dropping `AbilityShaping`
 
@@ -1114,7 +1121,7 @@ Nothing replaces the import.
 An override kept for its description moves into the decorator:
 
 ```diff lang="rust" title="crates/features/src/users/http/controller.rs"
--#[get("/{id}")]
+-#[get("/:id")]
 -#[api(summary = "Read a user")]
 -async fn get(&self, …) -> … { … }
 +#[crud(service = UsersService, api(get(summary = "Read a user")))]
@@ -1130,11 +1137,11 @@ One type names the entity, the wire types and the operations:
 
 ```diff lang="rust" title="crates/features/src/users/http/controller.rs"
 -#[crud(service = svc, entity = Entity, output = User, create = CreateUser)]
-+#[crud(service = UsersService, ops = [list, get, create])]
++#[crud(service = UsersService, ops = [list, get, create, delete])]
 ```
 
-List `ops`, or every write the service implements is served, with no compile error. GraphQL
-names come off the resolver, plural: `UsersResolver` serves `users`.
+6.1 always served `delete`. Without `ops`, every write the service implements is served, with
+no compile error. GraphQL names come off the resolver, plural: `UsersResolver` serves `users`.
 
 **What to search for:** `#[crud(service = svc`
 
@@ -1143,13 +1150,13 @@ names come off the resolver, plural: `UsersResolver` serves `users`.
 A generated `get`, `update` or `delete` reads one path parameter, the id:
 
 ```diff lang="rust" title="crates/features/src/users/http/controller.rs"
--#[controller(path = "/orgs/{org}/users")]
+-#[controller(path = "/orgs/:org/users")]
 +#[controller(path = "/users")]
 ```
 
-Keep the nested path by writing those operations yourself.
+That moves the URL. To keep the nested one, write those operations by hand.
 
-**What to search for:** `#[controller(path = "/orgs/{org}`
+**What to search for:** `#[controller(path = "/orgs/:org`
 
 ### Injecting a type in one field
 
@@ -1178,7 +1185,8 @@ A feature declares its log target, and an error is filed with its whole chain:
 +tracing::warn!(target: crate::chat::TARGET, error = %error_message(&e), "broadcast failed");
 ```
 
-No compile error: the old line still files, its cause missing.
+`TARGET` is a `pub const` of the feature's `mod.rs`. No compile error: the old line still
+files, its cause missing.
 
 **What to search for:** `target: "`, `error = %e`
 
@@ -1241,8 +1249,9 @@ The decorator reads each field from the variable of its name:
 -}
 ```
 
-Left in, it is `E0119`. Fields that depend on each other keep it under
-`from_env = "manual"`. A constant of yours named for a field is refused: rename it.
+Left in, it is `E0119`; `from_env = "manual"` keeps it for fields that depend on each other.
+Rename a field it read under another key, or that key in the deployment: no compile error, and
+the old key is read by nothing.
 
 **What to search for:** `impl Config for`
 
@@ -1281,7 +1290,8 @@ everything:
 +NESTRS_SEAORM__MAX_CONNECTIONS=262143
 ```
 
-The boot refuses a value past it, naming the variable and the range.
+The boot refuses a value past it, naming the variable and the range. The new lines are the
+ceilings, never a setting to copy: keep the lowest number your clients need.
 
 **What to search for:** `MAX_BODY_BYTES`, `MAX_REQUEST_BODY_BYTES`, `MAX_MESSAGE_BYTES`, `MAX_DEPTH`, `MAX_COMPLEXITY`, `MAX_BATCH_SIZE`, `MAX_REPRESENTATIONS`, `THROTTLER__LIMIT`, `MAX_CONNECTIONS`, `MIN_CONNECTIONS`, in your deployment
 
@@ -1312,7 +1322,9 @@ The provider that injects a config is what loads it:
  providers = [AudioService], // injects `Arc<AudioConfig>`
 ```
 
-A config no reached provider injects is no longer loaded, so nothing checks it.
+A config no reached provider injects is no longer loaded, so nothing checks it. A module
+reading one in its own `register` queues it from `collect`, with
+`ConfigModule::provide_feature::<Unnamed, AudioConfig>(builder)`.
 
 **What to search for:** `ConfigModule::for_feature`
 
@@ -1368,7 +1380,9 @@ shadows, `config variable from the .env cascade shadowed by a config pinned in c
 -HttpModule::for_root(HttpConfig { port: 3002, ..Default::default() }),
 ```
 
-Write `<PREFIX>_HTTP__PORT=3002` in the app's own `apps/api/.env`.
+Write `<PREFIX>_HTTP__PORT=3002` in the app's own `apps/api/.env`, which development and test
+read, and set it on the process in a deployment: unset there, the app listens on the default
+port.
 
 **What to search for:** `HttpModule::for_root(`
 
@@ -1418,8 +1432,9 @@ default:
 +impl Default for AudioConfig { … }
 ```
 
-A test asserting one closed pins
-`Surface::Closed`.
+What yours opened by profile becomes a `Surface` field, `ByProfile` in `Default`; a value
+differing by profile goes in `.env.development`, never in a `Default` reading the profile. A
+test asserting one closed pins `Surface::Closed`.
 
 **What to search for:** `playground: true`, `enabled: true`, `allow_http: true`, `::defaults()`, `fn defaults()`
 
@@ -1430,11 +1445,11 @@ Every config gained fields, so a literal written out whole is `E0063`:
 ```diff lang="rust" title="apps/api/src/module.rs"
 -JwtConfig { secret, private_key, public_key, leeway_secs, audience, issuer, … }
 -WsConfig { max_connection, max_message_bytes }
-+AuthnConfig { secret, audience, issuer, ..Default::default() }
-+WsConfig { max_connection, ..Default::default() }
++AuthnConfig { secret, private_key, public_key, leeway, audience, issuer, ..Default::default() }
++WsConfig { max_connection, max_message_bytes, ..Default::default() }
 ```
 
-End each one this way, and the next minor release adds nothing to it.
+Keep each field you set: one dropped falls back to its default, with no compile error.
 
 **What to search for:** `JwtConfig {`, `WsConfig {`
 
@@ -1499,7 +1514,7 @@ A connection is opened from its config, and is itself the client:
 
 `connect(url)` is a type mismatch: the budget and TLS live in the config.
 
-**What to search for:** `RedisConnection::connect(`, `connect_within`, `.manager()`
+**What to search for:** `connect_within`, `.manager()`
 
 ### Building a throttle
 
@@ -1628,8 +1643,8 @@ A trait is bound to one instance, so the provider bound is a singleton:
  pub struct HttpUpstream { … } // bound `as dyn Upstream`
 ```
 
-An edge host is refused there as well. Reach a scoped provider through a `Scoped<T>`
-parameter.
+An edge host is refused there as well. A provider holding one request's state keeps its scope
+and loses the binding: read it through a `Scoped<T>` parameter.
 
 **What to search for:** `scope = request`, `scope = transient`
 
@@ -1761,9 +1776,24 @@ A module listing a controller, a gateway, a resolver or a tool brings what serve
 ```
 
 No compile error. A binary importing an adapter now listens for it, so import one only where
-it is served. A root keeps `for_root` to pin.
+it is served. Keep the line that pins with `for_root`, the one of a module listing no host, an
+interceptor's, and `RedisQueueModule`.
 
 **What to search for:** `HttpModule`, `GraphqlModule`, `ScheduleModule`, `WsModule`, `McpModule`
+
+### Importing the throttler beside its guard
+
+The module holding the controller that binds `ThrottlerGuard` imports `ThrottlerModule`:
+
+```diff lang="rust" title="crates/features/src/posts/http/module.rs"
+-#[module(imports = [PostsModule], providers = [PostsController])] // binds `ThrottlerGuard`
++#[module(imports = [PostsModule, ThrottlerModule], providers = [PostsController])]
+```
+
+The root drops its bare line, and keeps one that pins a policy. Its `RedisThrottlerModule`
+still replaces the in-process store.
+
+**What to search for:** `ThrottlerGuard`, in every controller
 
 ### Letting a binding open its resource
 
@@ -1774,8 +1804,8 @@ A binding imports the resource it runs on:
 +imports = [SeaOrmDatabaseModule, RedisQueueModule],
 ```
 
-The pair still boots. A test seeding a `RedisConnection` seeds the `RedisConfig` beside it,
-or its boot names the URL's variable.
+The pair still boots. Keep the resource's line to pin it, or for a connection no binding runs
+on. A test seeding a `RedisConnection` seeds the `RedisConfig` beside it.
 
 **What to search for:** `SeaOrmModule`, `RedisModule`
 
@@ -1819,8 +1849,8 @@ Each phase takes a token, and an import goes through the builder:
 +fn register(builder: ContainerBuilder, _: Registering<Self>) -> ContainerBuilder { … }
 ```
 
-`builder.import::<M>()` reaches another module in both, so `mark_collected` and
-`mark_registered` go.
+`builder.import::<M>()` reaches another module in both, so `mark_collected`,
+`mark_registered` and a leading `Self::collect` go.
 
 **What to search for:** `fn collect(`, `fn register(`
 
@@ -1892,8 +1922,8 @@ An override nothing reads is refused, so it takes the type its consumers name:
 +.override_dyn::<dyn Upstream>(upstream.clone())
 ```
 
-A type nothing provides is a seed: `provide_arc`. A controller is no override either:
-replace what it injects.
+A type nothing provides is a seed: `provide_arc`. A controller is no override either: replace
+what it injects. A seeded config is held to its ranges.
 
 **What to search for:** `override_arc`
 
@@ -1950,7 +1980,8 @@ The harness opens the unit of work an edge would:
 +app.system_unit(|| service.list()).await
 ```
 
-`unit` commits on `Ok`, on a `TestApp` whose root binds the database.
+`unit` commits on `Ok`, on a `TestApp` whose root binds the database. It takes the `authz` and
+`database` features beside `testing`.
 
 **What to search for:** `with_request_executor`, `with_job_executor`
 
@@ -1979,8 +2010,8 @@ The harness signs with a key of its own, and the app verifies it:
 +let token = app.bearer(&claims);
 ```
 
-`bearer` panics without the builder's call. A socket takes the token as an `authorization`
-header.
+It takes the `authn` feature beside `testing`, and `bearer` panics without the builder's call.
+A socket takes the token as an `authorization` header.
 
 **What to search for:** `JwtConfig {`, `get::<JwtService>()`
 
@@ -2044,17 +2075,17 @@ event emitted from a constructor's task now arrives.
 A command that serves nothing runs its hooks, then closes:
 
 ```diff lang="rust" title="apps/api/src/main.rs"
--let app = App::builder().module::<AppModule>().build().await?;
-+let app = App::builder().module::<AppModule>().build().await?;
+ let app = App::builder().module::<AppModule>().build().await?;
+-reindex(app.container()).await?; // and `main` returned
 +app.init().await?;
-+app.container().get::<ReindexService>().context("listed")?.run().await?;
++reindex(app.container()).await?;
 +app.close().await;
 ```
 
 It needs the runtime `#[nest_rs::main]` builds. `AppLifecycle::stopping()` tells it a stop was
 asked for.
 
-**What to search for:** `App::builder()`
+**What to search for:** `app.container()`
 
 ### Closing a resource
 
@@ -2323,12 +2354,12 @@ A surface registers its routes under a handler that says its posture:
 -HttpEndpointMeta::new(path, "Acme", |_, route| route.nest(path, endpoint)).exempt()
 +static SITE: Handler = declare_endpoint::<AcmeMount>("AcmeMount", "/acme", Posture::Public);
 +HttpEndpointMeta::new(&SITE, "/acme", "Acme", |_, routes| {
-+    routes.route(Method::GET, "/acme", endpoint());
++    routes.route_any("/acme", endpoint());
 +})
 ```
 
-A route is one exact path: add `/acme/{*rest}` for what is beneath. A hand-written `Controller`
-becomes a `#[controller]`.
+A mount that did not say `.exempt()` ran the app's guards, so it takes `Posture::Gated`. A
+route is one exact path: add `/acme/{*rest}` for what is beneath.
 
 **What to search for:** `HttpEndpointMeta::new`, `.exempt()`
 
@@ -2343,7 +2374,7 @@ The module mounts the schema, and `#[messages]` the gateway:
 
 `CloseCode` is nestrs's own enum, so a `match` on it keeps a `_` arm.
 
-**What to search for:** `async_graphql_poem`, `GatewayEndpoint`, `ws::poem`
+**What to search for:** `async_graphql_poem`, `GatewayEndpoint`
 
 ### Configuring a test's transport
 
@@ -2364,15 +2395,16 @@ A transport driven by hand calls `listen()` before `serve`.
 
 ### Naming a trusted proxy's range
 
-A trusted proxy is a range, checked as the program compiles:
+An entry is a `TrustedProxy`, one address or a range:
 
 ```diff lang="rust" title="apps/api/src/module.rs"
 -HttpConfig { trusted_proxies: vec![address], … }
-+HttpConfig { trusted_proxies: vec![trusted_proxy!("10.42.0.0/16")], … }
++HttpConfig { trusted_proxies: vec![address.into()], … }
 ```
 
-`address.into()` still names one. A client on a dual-stack listener reads `a.b.c.d`, never
-`::ffff:a.b.c.d`, with no compile error.
+`trusted_proxy!("10.42.0.0/16")` names a range, and every address in it may then say who the
+client is. On a dual-stack listener a client reads `a.b.c.d`, never `::ffff:a.b.c.d`, with no
+compile error.
 
 **What to search for:** `trusted_proxies: vec!`
 
@@ -2381,12 +2413,13 @@ A trusted proxy is a range, checked as the program compiles:
 The transport applies the policy, checked at boot:
 
 ```diff lang="rust" title="apps/api/src/module.rs"
--CorsConfig { methods: vec!["TRACE".into()], … }.into_middleware()?
-+HttpCors { methods: vec!["PUT".into()], max_age: Some(Duration::from_secs(86_400)), … }
+-CorsConfig { methods: vec!["GET".into(), "TRACE".into()], … }.into_middleware()?
++HttpCors { methods: vec!["GET".into()], max_age: Some(Duration::from_secs(86_400)), … }
 ```
 
-No compile error: without `max_age` a preflight is no longer kept a day, and an `OPTIONS` that
-is no preflight reaches your route.
+The boot refuses a method no page can send, such as `TRACE`. No compile error: without
+`max_age` a preflight is no longer kept a day, and an `OPTIONS` that is no preflight reaches
+your route.
 
 **What to search for:** `CorsConfig`, `into_middleware`
 
@@ -2431,7 +2464,7 @@ The test client is nestrs's, over the `http` crate's types:
 
 A panicking handler answers `500`, so nothing unwinds into the test.
 
-**What to search for:** `poem::test`, `into_vec()`, `.0.header(`
+**What to search for:** `use poem::`, `into_vec()`, `.0.header(`
 
 ### Letting a route's header win
 
@@ -2460,7 +2493,7 @@ One `ToProblem` impl says what a client may read, on every edge:
 -impl poem::error::ResponseError for PostError {
 -    fn status(&self) -> StatusCode { StatusCode::CONFLICT }
 +impl ToProblem for PostError {
-+    fn to_problem(&self) -> Option<Problem> { Some(Problem::new(409, Code::CONFLICT)) }
++    fn to_problem(&self) -> Option<Problem> { Some(Problem::new(409, code::CONFLICT)) }
 ```
 
 `None` answers opaquely. Beside `ToProblem`, a `ResponseError` impl is `E0119`: delete it. A
@@ -2530,7 +2563,7 @@ The type URI and its title sit in the error, not in a filter:
 
 ```diff lang="rust" title="crates/features/src/posts/error.rs"
 -async fn catch(&self, exception: Self::Exception) -> Response { … } // in a filter
-+const SLUG_TAKEN: Problem = Problem::new(409, Code::CONFLICT)
++const SLUG_TAKEN: Problem = Problem::new(409, code::CONFLICT)
 +    .with_type("https://acme.dev/problems/slug-taken", "Slug taken");
 ```
 
@@ -2610,7 +2643,7 @@ The config takes its module's name:
 +use nest_rs::authn::AuthnConfig;
 ```
 
-Its variables moved with it, in [step 3](#3-rename-the-variables-that-moved).
+Its variables keep their names, `<PREFIX>_AUTHN__*`.
 
 **What to search for:** `JwtConfig`
 
@@ -2619,13 +2652,13 @@ Its variables moved with it, in [step 3](#3-rename-the-variables-that-moved).
 A verifier accepts a list:
 
 ```diff lang="rust" title="crates/features/src/authn/strategy.rs"
--JwtOptions { algorithm: Algorithm::RS256, ..JwtOptions::new(secret) }
+-JwtOptions { algorithm: Algorithm::HS512, ..JwtOptions::new(secret) }
 +let mut options = JwtOptions::new(secret);
-+options.algorithms = vec![Algorithm::RS256];
++options.algorithms = vec![Algorithm::HS512];
 ```
 
-`Algorithm` is `nest_rs::authn`'s own, stored as its `as_str()`. A `match` on `JwtKey` keeps a
-`_` arm.
+Set its `issuer` and `audience` the same way: `JwtService::new` refuses one it lacks. `Algorithm`
+is `nest_rs::authn`'s own, stored as its `as_str()`, and a `match` on `JwtKey` keeps a `_` arm.
 
 **What to search for:** `algorithm:`, `Algorithm::`
 
@@ -2655,7 +2688,8 @@ A provider injects `Metrics`, and names the instrument as it records:
 +metrics.counter("audio.jobs").add(1, &[Attribute::new("kind", "mp3")]);
 ```
 
-`histogram_with` takes the unit and the boundaries.
+The module listing that provider imports `OpenTelemetryModule`. `histogram_with` takes the unit
+and the boundaries.
 
 **What to search for:** `OpenTelemetryMeter`, `u64_counter`
 
@@ -2713,7 +2747,8 @@ The client answers for what it may be granted:
 +let scopes = client.scope_for(&request.scope)?;
 ```
 
-An unregistered scope is `400 invalid_scope`, never a narrower token.
+An unregistered scope is `400 invalid_scope`, never a narrower token, and a request naming none
+is granted the client's whole registration.
 
 **What to search for:** `request.scope`
 
@@ -2775,8 +2810,8 @@ The guard is the framework's, and the answer is a token response:
 +async fn dev_token(&self, body: Json<DevTokenDto>) -> Result<AccessTokenResponse> { … }
 ```
 
-Delete `guard.rs`, `audit.rs` and the DTO. An app listing the guard refuses to boot in a
-deployment.
+List the guard in the module's `providers`, and delete `guard.rs`, `audit.rs` and the DTO. An
+app listing it refuses to boot in a deployment.
 
 **What to search for:** `DevOnlyGuard`, `DevTokenResponseDto`, `DevTokenAudit`
 
@@ -2853,8 +2888,9 @@ Every signer and verifier names both, and a resource server reads them off its r
 +NESTRS_OAUTH__RESOURCE__AUTHORIZATION_SERVERS=https://auth.acme.dev
 ```
 
-Delete its `AUTHN` twins. Elsewhere, an unset issuer or audience fails the boot. A token whose
-`iss` differs by a slash is `401`.
+The resource is the audience, so delete an `<PREFIX>_AUTHN__AUDIENCE` naming it; an
+`<PREFIX>_AUTHN__ISSUER` kept there is one of those servers. Elsewhere, an unset issuer or
+audience fails the boot. A token whose `iss` differs by a slash is `401`.
 
 **What to search for:** `OAUTH_RESOURCE__`, in your deployment
 
@@ -2869,7 +2905,7 @@ A client acting for itself is its own subject:
 
 No compile error: code reading `None` as "a machine" reads the principal's type instead.
 
-**What to search for:** `actor_id()`
+**What to search for:** `fn actor_id`, and each call of it
 
 ### Signing claims that name their subject and client
 
@@ -2877,15 +2913,14 @@ An access token holds the claims RFC 9068 requires:
 
 ```diff lang="rust" title="crates/features/src/authn/claims.rs"
 -jwt.sign(&serde_json::json!({ "sub": id }))
--jwt.sign_handshake("invite", &claims)
 +#[derive(Serialize, Deserialize, PrincipalIdentity)]
 +pub struct Claims { #[principal(actor)] pub sub: String, pub client_id: String }
++jwt.sign(&Claims { sub: id, client_id })
 ```
 
-No compile error for a missing or mistyped claim: `sign` and `sign_handshake` answer a
-`SignError` naming it.
+No compile error for a claim left out or mistyped: `sign` answers a `SignError` naming it.
 
-**What to search for:** `.sign(&`, `.sign_handshake(`
+**What to search for:** `.sign(&`
 
 ### Answering a signing failure
 
@@ -2929,8 +2964,8 @@ The callback's strategy is the framework's, and each provider has a module:
 +SocialProviderEntry::new::<AcmeProvider, AcmeSocialModule>(key, namespace, build)
 ```
 
-Implement `SocialSignIn` to say who a profile is, behind
-`AuthnGuard<SocialStrategy<S>>`. A provider left out answers `404`.
+Import the ones you use: a provider left out answers `404`. Implement `SocialSignIn` to say who
+a profile is, behind `AuthnGuard<SocialStrategy<S>>`.
 
 **What to search for:** `SocialModule`, `SocialProviderEntry {`
 
@@ -2979,14 +3014,14 @@ No compile error: in a request no guard authorized, its reads match no row, with
 A denial holds for the row, whatever the token carries:
 
 ```diff lang="rust" title="crates/features/src/authz/ability.rs"
+-ab.can(Action::Delete, PostEntity).when(|p| p.eq(post::Column::OrgId, actor.org_id));
 -ab.cannot(Action::Delete, PostEntity).requires_scope("posts:delete");
--ab.cannot(Action::Read, UserEntity).fields([user::Column::Email]);
-+ab.can(Action::Delete, PostEntity).requires_scope(POSTS_DELETE);
-+ab.can(Action::Read, UserEntity).fields([user::Column::Id, user::Column::Name]);
++ab.can(Action::Delete, PostEntity).when(|p| p.eq(post::Column::OrgId, actor.org_id))
++    .requires_scope(POSTS_DELETE);
 ```
 
-A `cannot` with no `when` is `403` at the class gate. `RuleSpec<'_, E>` it returned is
-`RuleSpec<'_, E, Cannot>`.
+Edit the grant you have, its `.when` kept: a second one widens it to every row. A denial's
+`.fields` is the grant's own list the same way. A `cannot` returns `RuleSpec<'_, E, Cannot>`.
 
 **What to search for:** `.cannot(`
 
@@ -2999,22 +3034,22 @@ A write's list is what it may set, and its reply shows it:
 +ab.can(Action::Update, PostEntity).fields([post::Column::Title, post::Column::Body]);
 ```
 
-No compile error: a column off the list is `403`. `FieldSet` holds the table's column names,
-never the wire's.
+List the columns the write sets, and no other. No compile error: a column off the list is
+`403`. `FieldSet` holds the table's column names, never the wire's.
 
 **What to search for:** `.fields([`
 
 ### Gating on `Manage`
 
-`Manage` means every action, so a denial on one closes it:
+`Manage` means every action, so a denial on one closes it, `403` with `reason=class_denied`:
 
 ```diff lang="rust" title="crates/features/src/posts/http/controller.rs"
--#[authorize(Manage, PostEntity)]
-+#[authorize(Update, PostEntity)]
+-#[authorize(Manage, PostEntity)] // beside a `cannot(Delete, …)` with no `when`
++#[authorize(Update, PostEntity)] // the one action the body runs
 ```
 
-No compile error: beside a `cannot` on any action, the first answers `403`,
-`reason=class_denied`. Name the action the body runs.
+No compile error. A caller granted that action alone now passes, so change only a route the
+denial closes; where the body does more, drop the denial.
 
 **What to search for:** `Manage`
 
@@ -3113,8 +3148,8 @@ A write answers what the caller may read:
 +{ "id": "018f2c1e", "title": "Hello", "body": "…" }
 ```
 
-No compile error. A row the caller may not read rolls the write back, `403`: a write-only client
-answers `204`. In a GraphQL list it is `FORBIDDEN`.
+No compile error. A row the caller may not read rolls the write back, `403`: the route of a
+write-only client answers `204`, or the key. In a GraphQL list it is `FORBIDDEN`.
 
 **What to search for:** every write whose reply is read, in your clients
 
@@ -3124,12 +3159,14 @@ The scaffold's optional subject cannot hold a client's id:
 
 ```diff lang="rust" title="crates/features/src/authn/claims.rs"
 -pub sub: Option<Uuid>,
-+#[principal(actor)]
+-self.sub.map(|sub| sub.to_string()) // in `actor_id`
 +pub sub: String,
++Some(self.sub.clone())
 ```
 
-No compile error, and the impls you kept still work. [Authentication](/authn/) shows the claims a
-new project gets. A loopback `http` redirect serves development alone.
+No compile error: left as it was, a client's own token no longer reads.
+`#[derive(PrincipalIdentity)]` replaces both impls you wrote, as [Authentication](/authn/)
+shows. A loopback `http` redirect serves development alone.
 
 **What to search for:** `sub: Option<Uuid>`
 
@@ -3172,16 +3209,22 @@ One `check` replaces a method per edge, and reads its edge's view:
 
 ### Deciding in `check`
 
-`check` has no default, and an app-wide guard's runs for each request, field and message:
+`check_http` runs `check`, the one decision, so only a guard authenticating the request keeps
+both:
 
 ```diff lang="rust" title="crates/features/src/authn/guard.rs"
--async fn check_http(&self, req: &mut Request) -> Result<(), Denial> { … } // the request's alone
+-async fn check_http(&self, req: &mut Request) -> Result<(), Denial> { … }
 +async fn check_http(&self, cx: &mut UnitContext<'_>) -> Result<(), Denial> { … }
-+async fn check(&self, _cx: &mut UnitContext<'_>) -> Result<(), Denial> { Ok(()) }
++async fn check(&self, cx: &mut UnitContext<'_>) -> Result<(), Denial> {
++    match cx.reflector().posture() {
++        Posture::Gated if cx.ambient::<Claims>().is_none() => Err(Denial::unauthorized("sign in")),
++        _ => Ok(()),
++    }
++}
 ```
 
-A guard deciding for a message alone writes the `Ok(())` in `check_http`. Read in the wrong
-one, a view answers `500`.
+In any other guard, `Ok(())` in `check` admits every field and message. One deciding for a
+message alone overrides `check_http` with `Ok(())`.
 
 **What to search for:** `check_http`
 
@@ -3288,7 +3331,8 @@ An authentication guard reads what the site declared:
 +if matches!(cx.reflector().posture(), Posture::Public | Posture::InBand) { return Ok(()); }
 ```
 
-`/graphql` is `InBand`: each operation declares its own.
+`/graphql` is `InBand`: each operation declares its own, so the guard's `check` refuses a gated
+one with no principal, as [above](#deciding-in-check).
 
 **What to search for:** `Reflector::new(req)`
 
@@ -3398,15 +3442,27 @@ The guards in front of an endpoint are a declaration:
 ```diff lang="rust" title="crates/features/src/authz/graphql/module.rs"
 -GraphqlAbilityBridge<AuthnGuard, AuthzGuard> as dyn GraphqlOperationGuard,
 -McpAbilityBridge<AuthnGuard, AuthzGuard> as dyn McpOperationGuard,
--AllowAllMcpGuard as dyn McpOperationGuard,
 +EndpointGuards<GraphqlView, (AuthnGuard, AuthzGuard)>,
 +EndpointGuards<McpView, (AuthnGuard, AuthzGuard)>,
-+McpModule::for_root(McpAccess::Public), // in the root's `imports`
 ```
 
 The app's pool runs there already.
 
-**What to search for:** `GraphqlOperationGuard`, `McpOperationGuard`, `AllowAllMcpGuard`
+**What to search for:** `GraphqlOperationGuard`, `McpOperationGuard`
+
+### Opening an MCP endpoint
+
+An endpoint open to everyone is said once, at the root:
+
+```diff lang="rust" title="apps/assistant/src/module.rs"
+-providers = [AllowAllMcpGuard as dyn McpOperationGuard],
++imports = [McpModule::for_root(McpAccess::Public)],
+```
+
+It opens every MCP endpoint of the app, and the boot refuses it beside `EndpointGuards` for one.
+Each operation then states its posture.
+
+**What to search for:** `AllowAllMcpGuard`
 
 ### Taking the caller as a parameter
 
@@ -3472,7 +3528,8 @@ An app-wide pipe has one method, told what it reads:
 +fn transform(&self, cx: &UnitContext<'_>, argument: ArgumentKind, value: &mut Value) -> Result<(), PipeError> { … }
 ```
 
-`ArgumentKind` is `Body`, `Variables` or `Data`.
+`ArgumentKind` is `Body`, `Variables` or `Data`: a pipe that had one of the three acts on that
+kind alone.
 
 **What to search for:** `transform_body`, `transform_graphql_variables`, `transform_ws_data`
 
@@ -3502,9 +3559,11 @@ An interceptor wraps any unit, and is bound on any host:
 -async fn intercept(&self, req: Request, next: Next<'_>) -> Result<Response> { next.run(req).await }
 +#[injectable]
 +async fn intercept(&self, cx: &mut UnitContext<'_>, next: Next<'_>) -> Outcome { next.run(cx).await }
++GlobalInterceptors<(AuditInterceptor,)>, // in the root's `providers`
 ```
 
-`#[interceptor(stage = unit)]` runs one around the guards. See
+`#[interceptor]` was global by itself, and `#[injectable]` alone runs nowhere.
+`#[interceptor(stage = unit)]` runs one around the guards: see
 [Interceptors](/fundamentals/interceptors/).
 
 **What to search for:** `fn intercept(`, `#[interceptor]`
@@ -3572,14 +3631,14 @@ On HTTP a guard returns its `Denial`, and an extractor a `ProblemDetails`.
 
 ### Serving a visitor
 
-A gated route refuses a caller with no credential, whatever the visitor's rules allow:
+A gated route refuses a caller with no credential, so one a visitor is meant to read says it:
 
 ```diff lang="rust" title="crates/features/src/posts/http/controller.rs"
 -#[authorize(Read, PostEntity)]
 +#[public(Read, PostEntity)]
 ```
 
-No compile error: a visitor answers `401`.
+No compile error: left gated, a visitor answers `401`. Every other route keeps `#[authorize]`.
 
 **What to search for:** `#[authorize(Read`
 
@@ -3663,7 +3722,8 @@ downcasting the executor to SeaORM's answers `None`.
 +Err(RepoError::UniqueViolation(key)) if key.constraint() == Some("users_email_key") => …
 ```
 
-A `DbErr` of your own converts through `RepoError::from`, a migration's too. Keep a `_` arm.
+A `DbErr` of your own converts through `RepoError::from`, a migration's too: under `anyhow` it
+prints the row it refused. Keep a `_` arm.
 
 **What to search for:** `DbErr`, `SqlErr`
 
@@ -3746,7 +3806,8 @@ Writes that stand or fall together share a block:
 +nest_rs::database::atomic(work).await
 ```
 
-`CommitError` is gone: `retry_on_conflict` answers `RepoError::SerializationFailure`.
+A `begin()` you keep is one `Repo` never joins. `CommitError` is gone: `retry_on_conflict`
+answers `RepoError::SerializationFailure`.
 
 **What to search for:** `Executor::Txn`, `CommitError`, `.begin()`
 
@@ -3773,16 +3834,18 @@ A failed insert aborts its transaction, so ask for the row that holds the key:
 ```diff lang="rust" title="crates/features/src/orgs/service.rs"
 -match Repo::<OrgEntity>::insert_unscoped(active, &conn).await { Err(_) => self.find(slug).await?, … }
 +match Repo::<OrgEntity>::insert_unscoped_or_existing(active, [org::Column::Slug]).await? {
-+    Insertion::New(org) | Insertion::Existing(org) => org,
++    Insertion::New(org) => org,
++    Insertion::Existing(_) => self.find(slug).await?,
 ```
 
-Any other statement runs in `atomic`, matched on `UniqueViolation`.
+`Existing` holds the row whoever owns it, so answer it through a read the caller is granted. Any
+other statement runs in `atomic`, matched on `UniqueViolation`.
 
 **What to search for:** `insert_unscoped(`
 
 ### Soft-deleting through `#[expose]`
 
-The entity says it, and every read hides the row:
+The entity says it, and `Repo`'s reads hide the row:
 
 ```diff lang="rust" title="crates/features/src/posts/service.rs"
 -fn soft_delete_column() -> Option<Column> { Some(Column::DeletedAt) }
@@ -3791,7 +3854,8 @@ The entity says it, and every read hides the row:
 +#[expose(name = "Post", soft_delete)] // on the entity
 ```
 
-`live_condition` stays for a query outside `Repo`.
+A read scoped to `Delete` or `Create` still sees it: keep `live_condition` there, and in a query
+outside `Repo`.
 
 **What to search for:** `soft_delete_column`, `SoftDeletable for`, `live_condition`
 
@@ -3815,11 +3879,12 @@ The grant writes the column a create must hold:
 
 ```diff lang="rust" title="crates/features/src/authz/ability.rs"
 -active.org_id = Set(actor.org_id); // in the service
+-ab.can(Action::Create, PostEntity);
 +ab.can(Action::Create, PostEntity).when(|p| p.eq(post::Column::OrgId, actor.org_id));
 ```
 
-`#[crud]`'s own create then serves. A `Create` grant pinning too little answers a `500`, on
-`nest_rs::orm`.
+Edit the grant you have: a second one lets a create name any tenant. `#[crud]`'s own create then
+serves. A `Create` grant pinning too little answers a `500`, on `nest_rs::orm`.
 
 **What to search for:** `org_id = Set(`
 
@@ -3833,6 +3898,9 @@ The entity holds the default, and the insert fills the key and the stamps:
 +#[expose(default = Status::Draft)]
 +..Default::default()
 ```
+
+The key is filled on an `#[expose]`d entity alone, and `created_at` under `timestamps`. A table no
+transport exposes takes `DEFAULT uuidv7()` in a migration, or keeps its line.
 
 **What to search for:** `Uuid::now_v7()`, `created_at: Set(`
 
@@ -3853,16 +3921,19 @@ A wire row's id and instant are types of the framework's:
 
 ### Making a unique key partial
 
-A deleted row keeps its key, so the index covers the live ones:
+A deleted row keeps its key, so the index covers the live ones, in a new migration:
 
-```diff lang="rust" title="crates/migrations/src/m20261221_000001_users.rs"
--.col(ColumnDef::new(User::Email).string().not_null().unique_key())
-+CREATE UNIQUE INDEX users_email_key ON users (email) WHERE deleted_at IS NULL
+```diff lang="rust" title="crates/migrations/src/m20261221_000001_users_email_live.rs"
+ // the applied migration keeps its `.unique_key()`
++manager.get_connection().execute_unprepared(
++    "ALTER TABLE users DROP CONSTRAINT users_email_key;
++     CREATE UNIQUE INDEX users_email_key ON users (email) WHERE deleted_at IS NULL",
++).await?;
 ```
 
 No compile error: without it, a deleted user's email stays taken.
 
-**What to search for:** `unique_key()`
+**What to search for:** `.unique_key()`
 
 ### Paging by cursor
 
@@ -3915,7 +3986,7 @@ An update that sets no column still answers for the row:
 
 ```diff lang="rust" title="crates/features/src/posts/service.rs"
 -let post = Repo::<PostEntity>::update(untouched).await?; // read the row back
-+let post = Repo::<PostEntity>::find_by_id(id).await?;
++let post = Repo::<PostEntity>::find_by_id(id).await?.ok_or(RepoError::NotFound)?;
 ```
 
 No compile error: outside the caller's grant, or deleted, it is `RepoError::NotFound`.
@@ -4055,7 +4126,8 @@ A subscription reads the bus, with no channel of your own:
 +self.bus.stream::<PostPublishedEvent>()
 ```
 
-No compile error: a channel you keep still works.
+No compile error: a channel you keep still works where it carries the `Model`. A wire row built
+by its publisher [reaches no subscriber](#judging-a-subscriptions-items).
 
 **What to search for:** `broadcast::Sender`
 
@@ -4198,13 +4270,12 @@ A word that opens nothing refuses the boot:
 ```diff lang="rust" title="crates/features/src/chat/ws/gateway.rs"
 -#[public] // under `#[use_guards(AuthnGuard)]` on the gateway
  #[subscribe_message("send")]
--HttpEndpointMeta::new(path, label, mount) // with no guard in the app
-+declare_endpoint::<AcmeMount>("AcmeMount", "/acme", Posture::Public)
 ```
 
-A gateway or a mount no guard covers is refused too, unless it says `#[public]`, or `Public`.
+A gateway or a mount no guard covers is refused too: list `GlobalGuards`, or open it on purpose,
+with `#[public]`, or `Posture::Public` on a mount.
 
-**What to search for:** `#[public]`, `HttpEndpointMeta::new`
+**What to search for:** `#[public]`
 
 ### Dropping `unmasked` on a message
 

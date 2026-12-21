@@ -299,7 +299,6 @@ export default defineConfig({
             { label: "What's new in 7.0", slug: 'whats-new' },
             { label: 'Why NestRS', slug: 'why' },
             { label: 'Batteries included', slug: 'batteries-included' },
-            { label: 'Why not axum?', slug: 'why-not-axum' },
             { label: 'Benchmarks', slug: 'benchmarks' },
             { label: 'Coming from NestJS', slug: 'coming-from-nestjs' },
             { label: 'Coming from Laravel', slug: 'coming-from-laravel' },

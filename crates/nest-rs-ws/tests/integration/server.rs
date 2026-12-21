@@ -127,8 +127,52 @@ struct MixedModule;
 )]
 struct NamespacedModule;
 
+#[gateway(path = "/ticker", namespace = FeedNs)]
+struct TickerGateway;
+
+#[messages]
+impl TickerGateway {
+    #[subscribe_message("here")]
+    #[public]
+    async fn here(&self, client: &WsClient) -> &'static str {
+        client.join(STAFF);
+        "here"
+    }
+}
+
+#[gateway(path = "/vip", namespace = FeedNs)]
+#[use_guards(MembersOnly)]
+struct VipGateway;
+
+#[messages]
+impl VipGateway {
+    #[subscribe_message("here")]
+    async fn here(&self, client: &WsClient) -> &'static str {
+        client.join(STAFF);
+        "here"
+    }
+}
+
 #[module(imports = [WsModule], providers = [MembersOnly, MembersGateway, StaffGateway])]
 struct GuardedModule;
+
+#[module(
+    imports = [WsModule],
+    providers = [
+        MembersOnly,
+        MembersGateway,
+        StaffGateway,
+        NamespacedFeedGateway,
+        TickerGateway,
+    ],
+)]
+struct TwoPairsModule;
+
+#[module(imports = [WsModule], providers = [MembersOnly, NamespacedFeedGateway, VipGateway])]
+struct MixedMarkerModule;
+
+#[module(imports = [WsModule], providers = [WsServer<FeedNs>, NamespacedFeedGateway])]
+struct HandProvidedModule;
 
 async fn served<M: Module + 'static>() -> WsApp {
     TestApp::builder()
@@ -231,4 +275,63 @@ async fn two_guarded_gateways_still_share_the_default_registry() {
     assert_eq!(staff.next_envelope().await["event"], "announcement");
     assert_eq!(staff.next_envelope().await["event"], "briefing");
     app.shutdown().await.expect("shuts down");
+}
+
+#[tokio::test]
+async fn two_gateways_open_to_visitors_share_a_marker_beside_two_guarded_ones() {
+    let app = served::<TwoPairsModule>().await;
+    let mut member = as_member(&app, "/members").await;
+    let mut staff = as_member(&app, "/staff").await;
+    let mut visitor = as_visitor(&app, "/feed").await;
+    let mut ticker = as_visitor(&app, "/ticker").await;
+
+    visitor.send("shout", Value::Null).await;
+    assert_eq!(pushed(&mut visitor, "shouted").await, 2);
+    assert_eq!(ticker.next_envelope().await["event"], "shouted");
+    member.send("announce", Value::Null).await;
+    assert_eq!(pushed(&mut member, "announcement").await, 2);
+    assert_eq!(staff.next_envelope().await["event"], "announcement");
+
+    let feed = app
+        .container()
+        .get::<WsServer<FeedNs>>()
+        .expect("`WsModule` provides the marker's registry");
+    let reached = feed
+        .broadcast("notice", &"open to anyone")
+        .expect("a string serializes");
+    assert_eq!(reached, 2);
+    app.shutdown().await.expect("shuts down");
+}
+
+#[tokio::test]
+async fn a_marker_holds_gateways_of_one_posture_alone() {
+    let Err(refused) = TestApp::builder()
+        .module::<MixedMarkerModule>()
+        .build_ws()
+        .await
+    else {
+        panic!("a marker's registry holds a gateway open to visitors beside a guarded one");
+    };
+    let refused = format!("{refused:#}");
+    assert!(
+        refused.contains("share one connection registry"),
+        "{refused}",
+    );
+    assert!(refused.contains("`MembersOnly`"), "{refused}");
+}
+
+#[tokio::test]
+async fn a_markers_registry_provided_by_hand_is_a_duplicate_provider() {
+    let Err(refused) = TestApp::builder()
+        .module::<HandProvidedModule>()
+        .build_headless()
+        .await
+    else {
+        panic!("a marker's registry is provided twice");
+    };
+    let refused = format!("{refused:#}");
+    assert!(
+        refused.contains("duplicate provider: `WsServer<FeedNs>`"),
+        "{refused}",
+    );
 }

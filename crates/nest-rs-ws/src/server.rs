@@ -28,8 +28,9 @@ pub(crate) const OUTBOX_CAPACITY: usize = 256;
 /// `namespace`. A push reaches every socket of the registry it goes through, so the
 /// boot refuses one holding both a gateway open to visitors and one whose upgrade runs
 /// a guard identifying a caller. Give the open one a registry of its own:
-/// `#[gateway(path = "/feed", namespace = FeedNs)]`, `FeedNs` a unit struct, and
-/// `Arc<WsServer<FeedNs>>` where a provider pushes to its sockets.
+/// `#[gateway(path = "/feed", namespace = FeedNs)]`, `FeedNs` a unit struct every
+/// gateway open to the same visitors may name, and `Arc<WsServer<FeedNs>>` where a
+/// provider pushes to its sockets.
 pub struct Global;
 
 /// An encoded outbound frame, shared so a broadcast hands the same bytes to

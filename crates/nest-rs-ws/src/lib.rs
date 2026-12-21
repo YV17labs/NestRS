@@ -135,10 +135,10 @@
 //! # Per-gateway namespacing
 //!
 //! [`WsServer`] is generic over a zero-sized namespace marker (default
-//! [`Global`]). `#[gateway(namespace = MyNs)]` mounts against its own
-//! `WsServer<MyNs>`, a separate registry also owned by [`WsModule`]. The boot
-//! refuses one registry held by a gateway open to visitors and one behind a guard
-//! ([`Global`]).
+//! [`Global`]). `#[gateway(namespace = MyNs)]` mounts against `WsServer<MyNs>`,
+//! a registry apart that every gateway naming `MyNs` shares, also owned by
+//! [`WsModule`]. The boot refuses one registry held by a gateway open to visitors
+//! and one behind a guard ([`Global`]).
 //!
 //! # The pipeline, and units of work
 //!

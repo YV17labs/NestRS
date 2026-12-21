@@ -8,11 +8,13 @@
   so two `Error`s compare by their description. The API's own doc says only the
   last call is recorded.
 - **Effect** — a span given two descriptions, an `error = %e` line's value and
-  the framework's cause, or two such lines, exports the one sorting last in the
-  alphabet, whichever was written last.
+  the framework's cause, or two such lines, exports the one sorting last byte
+  by byte (a capitalised one before every lowercase one), whichever was
+  written last.
 - **Our side** — the framework writes one description per unit, the last cause
-  its linker kept (`.claude/decisions/client-error-is-its-line.md`); a line's
-  value beside it is a documented limit, in
+  kept on the unit's span (`nest-rs-core`'s `operation_log::record_cause`,
+  written by `record_error`; `.claude/decisions/client-error-is-its-line.md`);
+  a line's value beside it is a documented limit, in
   `docs/src/content/docs/opentelemetry/index.mdx` (*A failed span says why*).
 - **Canary** — `nest-rs-opentelemetry`'s unit test
   `linker::tests::a_units_description_and_an_error_fields_value_export_whichever_sorts_last`.
@@ -25,7 +27,7 @@
   > `Span::set_status` replaces the status only when `status > data.status`,
   > and `Status` derives `PartialOrd`, so `Error { description }` values
   > compare by their description: of two errors set on one span, the one
-  > sorting last in the alphabet is exported, whichever was set last. The
+  > sorting last byte by byte is exported, whichever was set last. The
   > API's documentation of `Status` says only the value of the last call is
   > recorded. Could `set_status` rank the variants alone (`Ok > Error >
   > Unset`), so a later `Error` replaces an earlier one?

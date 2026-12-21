@@ -874,6 +874,28 @@ mod tests {
     }
 
     #[test]
+    fn an_outbox_closed_under_a_registered_connection_files_the_shed_line_for_every_push() {
+        type Push = fn(&WsServer<Detached>, ConnId) -> Result<usize, serde_json::Error>;
+        let pushes: [(&str, Push); 3] = [
+            ("direct", |server, id| {
+                server.emit(id, "tick", &1).map(usize::from)
+            }),
+            ("room", |server, _| server.emit_to("lobby", "tick", &1)),
+            ("broadcast", |server, _| server.broadcast("tick", &1)),
+        ];
+
+        for (kind, push) in pushes {
+            let logs = nest_rs_testing::LogCapture::install();
+            let server = WsServer::<Detached>::default();
+            let id = server.connect(unbounded_channel().0);
+            server.join(id, "lobby");
+
+            assert_eq!(push(&server, id).expect("serializes"), 0, "{kind}");
+            assert_shed_line(&logs, kind, 0, 1);
+        }
+    }
+
+    #[test]
     fn a_push_to_several_reports_how_many_took_the_frame_and_how_many_shed_it() {
         type Push = fn(&WsServer<Detached>) -> Result<usize, serde_json::Error>;
         let pushes: [(&str, Push); 2] = [

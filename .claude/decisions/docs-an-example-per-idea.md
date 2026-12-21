@@ -21,10 +21,10 @@ seam.
   (T-INDEX), a tutorial step and a recipe. A capability page is named for the
   feature a developer types after `--features`, so the slug is read off the
   manifest, never chosen (`docs-page-is-its-path.md`).
-- **Twelve menu groups**, read off what the reader is doing (Start here,
-  Tutorial, Fundamentals, HTTP, GraphQL, WebSockets, MCP, Data, Security,
-  Background work, Operations, Reference); a new page joins one, never a group
-  of its own. `menuIn` and `menuOn` hold the shape
+- **At most twelve menu groups, each of two pages or more**, read off what the
+  reader is doing (Start here, Tutorial, Fundamentals, Serving clients, Data,
+  Security, Background work, Operations, Reference); a new page joins one, never
+  a group of its own. `menuIn` and `menuOn` hold the shape
   (`docs-menu-is-read-as-rendered.md`).
 
 ## What it retired
@@ -54,8 +54,6 @@ seam.
   (`naming.md`, *Say what it refuses*).
 - **A "Communication" group** before any page exists to fill it.
 - **A "Testing" group** of one page: testing joins Fundamentals.
-- **GraphQL, WebSockets and MCP under one label**: a reader opens one edge, and
-  each is a group of its own.
 - **A page of its own for federation, for the subscription socket or for the query
   limits**: each is read by the resolver's author, on the one feature `graphql`,
   and a page is split by reader, never by size (STYLE § B).
@@ -221,6 +219,52 @@ split-deployment, external-identity-provider) and two concept pages
   `/testing/`, closes the item the testing entry left.
 - The crate READMEs link the 7.x line's routes, which that line still serves:
   the cut numbering the next line points them at the new ones.
+
+## 2026-12-20 — no menu group holds a single page
+
+The owner decided on 2026-12-20 that no menu group holds a single page. It
+replaces the twelve groups this decision first set, HTTP, GraphQL, WebSockets
+and MCP among them, and its refusal of those three edges under one label, both
+since rewritten above. Each edge, compressed to one page by its section's
+rewrite, left three groups of one page, a heading over a lone sub-item. A
+reader still opens one edge, and now finds it in a group holding its siblings.
+
+**Serving clients** is the group. The set is the menu's group labels, each read
+off what the reader is doing; this one is read off the word every standard
+behind its pages uses for whoever calls the app, *client* (RFC 9110, RFC 6455,
+the GraphQL and MCP specifications), and off the glossary: GraphQL, WebSockets,
+MCP and OpenAPI mount on the HTTP transport, as static files do. Its members, in
+the menu's order: HTTP, OpenAPI, Typed TypeScript clients, Static files,
+GraphQL, WebSockets, MCP; coming: idempotency keys (`ROADMAP.md`, item 5) and
+front ends in the workspace (item 18). **The rule placing the next member**: a
+capability a client reaches on the HTTP port joins Serving clients, one whose
+work no client waits for joins Background work. It refuses the queue, the
+schedule and events, which no client waits for, and `/reqwest/`, where the app
+is the client.
+
+The `http`, `graphql`, `ws` and `mcp` indexes read by their title in the menu,
+the pagination and the breadcrumb, their group no longer being named after them.
+`menuOn` holds the count (`docs/src/menu.mjs`).
+
+**Refused:**
+
+- **A group per edge once each is one page**: a heading over a lone item, which
+  this entry refuses.
+- **Edges, or Client edges**: the closed edge vocabulary holds the queue, the
+  schedule and events, and neither `openapi` nor `static-files`.
+- **Transports**: the glossary's transports are the HTTP server, the queue
+  worker and the scheduler.
+- **APIs**: static files are none, and the word already means the Rust surface
+  on `/semver/`.
+- **HTTP kept as the group's label**: a reader looking for GraphQL does not open
+  it, and its index could be neither `HTTP` nor an overview of the group.
+- **The refusal written in `menuIn`**: only the rendered menu shows how many
+  pages a folder holds (`docs-menu-is-read-as-rendered.md`).
+
+**Left out:**
+
+- Fundamentals and Security stay named after their section, their index labelled
+  `Overview`.
 
 ## 2026-12-21 — the schedule, events, storage, extending and CLI sections
 

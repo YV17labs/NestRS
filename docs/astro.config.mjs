@@ -324,16 +324,16 @@ export default defineConfig({
           ],
         },
         {
-          label: 'HTTP',
+          label: 'Serving clients',
           items: [
             { autogenerate: { directory: 'http' } },
             { autogenerate: { directory: 'openapi' } },
             { autogenerate: { directory: 'static-files' } },
+            { autogenerate: { directory: 'graphql' } },
+            { autogenerate: { directory: 'ws' } },
+            { autogenerate: { directory: 'mcp' } },
           ],
         },
-        { label: 'GraphQL', items: [{ autogenerate: { directory: 'graphql' } }] },
-        { label: 'WebSockets', items: [{ autogenerate: { directory: 'ws' } }] },
-        { label: 'MCP', items: [{ autogenerate: { directory: 'mcp' } }] },
         {
           label: 'Data',
           items: [

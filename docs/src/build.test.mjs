@@ -112,27 +112,31 @@ function sentenceOf(refusal) {
 const menuOf = (page) =>
   elementsOf(page).find((element) => element.tagName === 'ul' && wordsOf(attributeOf(element, 'class')).includes('top-level'));
 
-/** The label of each group of the menu a built page renders, in its order: a `<summary>` the menu's list holds. */
-function groupsOf(page) {
-  const child = (node, tagName) => node?.childNodes?.find((element) => element.tagName === tagName);
-  return menuOf(page).childNodes
-    .map((item) => child(child(item, 'details'), 'summary'))
-    .filter(Boolean)
-    .map((summary) => summary.childNodes.filter((node) => node.nodeName === '#text').map((node) => node.value).join('').trim());
-}
+const childOf = (node, tagName) => node?.childNodes?.find((element) => element.tagName === tagName);
+/** Each group of the menu a built page renders, in its order: a `<details>` the menu's list holds. */
+const groupElementsOf = (page) => menuOf(page).childNodes.map((item) => childOf(item, 'details')).filter(Boolean);
+/** A group's label: the text of its `<summary>`. */
+const labelOf = (group) =>
+  childOf(group, 'summary').childNodes.filter((node) => node.nodeName === '#text').map((node) => node.value).join('').trim();
 
-/** The route each link of the menu a built page renders leads to. */
-function menuLinksOf(page) {
+/** The label of each group of the menu a built page renders, in its order. */
+const groupsOf = (page) => groupElementsOf(page).map(labelOf);
+
+/** The route each link below `node` leads to, in its order. */
+function linksOf(node) {
   const links = [];
-  const walk = (node) => {
-    for (const child of node.childNodes ?? []) {
+  const walk = (parent) => {
+    for (const child of parent.childNodes ?? []) {
       if (child.tagName === 'a') links.push(attributeOf(child, 'href'));
       walk(child);
     }
   };
-  walk(menuOf(page));
+  walk(node);
   return links;
 }
+
+/** The route each link of the menu's group `label`, on a built page, leads to. */
+const groupLinksOf = (page, label) => linksOf(groupElementsOf(page).find((group) => labelOf(group) === label));
 
 function refuses({ status, stderr, site }, sentence) {
   assert.equal(status, 1, stderr);
@@ -183,7 +187,7 @@ test('a page is added to each folder of pages, but a folder holding a folder of 
 
 const ADDED = addedTo(HELD);
 
-test("a copy holding a page and a redirect to it builds, the redirect's page refreshing to it, its menu the config's groups in their order, a page added to a folder in it", () => {
+test("a copy holding a page and a redirect to it builds, the redirect's page refreshing to it, its menu the config's groups in their order, Serving clients linking its pages in its folders' order, a page added to a folder in it", () => {
   const { status, stderr, site, page, moved } = build(
     { tutorial: { '/tutorial/moved/': '/tutorial/old/' } },
     {
@@ -213,8 +217,13 @@ test("a copy holding a page and a redirect to it builds, the redirect's page ref
     'Operations',
     'Reference',
   ]);
-  const links = menuLinksOf(page);
-  const absent = ADDED.map((added) => `/${added.replace(/\.mdx$/, '')}/`).filter((route) => !links.includes(route));
+  const added = ADDED.map((file) => `/${file.replace(/\.mdx$/, '')}/`);
+  assert.deepEqual(
+    groupLinksOf(page, 'Serving clients').filter((route) => !added.includes(route)),
+    ['/http/', '/openapi/', '/openapi/clients/', '/static-files/', '/graphql/', '/ws/', '/mcp/'],
+  );
+  const links = linksOf(menuOf(page));
+  const absent = added.filter((route) => !links.includes(route));
   assert.deepEqual(absent, [], 'a folder of pages alone is named by slug in the menu: a group autogenerates each');
 });
 

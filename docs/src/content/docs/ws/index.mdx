@@ -1,6 +1,6 @@
 ---
 title: WebSockets
-description: "Real-time gateways: a #[gateway] struct on the HTTP port, one JSON envelope, a method per event, and the upgrade's guards on every message."
+description: "Real-time gateways: a #[gateway] struct on the HTTP port, one JSON envelope, a method per event, and the upgrade's guards run once per socket."
 sidebar:
   label: Overview
   order: 1
@@ -166,7 +166,7 @@ payload states.
 Every frame in and out of a gateway rides one envelope:
 
 ```json
-{ "event": "history", "data": [{ "author": "ada", "text": "hi" }] }
+{ "event": "history", "data": [{ "author": "0192b6f0-7c1e-7a40-9d3e-5f1c2a8b4d61", "text": "hi" }] }
 ```
 
 `event` is a string, and `data` is whatever JSON the handler reads. The envelope
@@ -425,7 +425,7 @@ async fn history(&self) -> Vec<ChatMessageDto> {
 
 ```text frame="terminal"
 > {"event":"history","data":null}
-< {"event":"history","data":[{"author":"ada","text":"hi"}]}
+< {"event":"history","data":[{"author":"0192b6f0-7c1e-7a40-9d3e-5f1c2a8b4d61","text":"hi"}]}
 ```
 
 A client correlates replies by event name. For several requests of one kind in

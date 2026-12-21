@@ -105,6 +105,10 @@ both, even when the two agree.
 nestrs run dev assistant
 ```
 
+The demo's `assistant` composes its features' adapters on a guarded endpoint,
+not `hello` on an opened one. Each operation is one `mounted` line on
+`nest_rs::routes`:
+
 ```text frame="terminal"
  INFO nest_rs::routes: mounted host="AudioTool" method="transcode_status" path="/mcp" tool="transcode_status"
  INFO nest_rs::routes: mounted host="UsersTool" method="list_people" path="/mcp" tool="list_people"

@@ -1344,8 +1344,7 @@ conflict and answers `500`. One variable tags it:
 NESTRS_SEAORM__OBSERVE_SERIALIZATION_CONFLICTS=true
 ```
 
-or a pin, which takes every other row of [the table](#configuration) off the
-`.env` files, its URL included:
+or a pin:
 
 ```rust title="apps/api/src/module.rs"
 SeaOrmModule::for_root(SeaOrmConfig {
@@ -1354,8 +1353,9 @@ SeaOrmModule::for_root(SeaOrmConfig {
 })
 ```
 
-Every other row is a variable the process exports or its default
-([the dual-path rule](/configuration/#the-dual-path-rule)): a URL a `.env`
+The process's variables overlay it, never a `.env` file's: every other row of
+[the table](#configuration) is a variable the process exports or its default
+([the dual-path rule](/configuration/#the-dual-path-rule)), and a URL a `.env`
 file alone names fails the boot as unset.
 
 The conflict met at the commit is then a `warn` on `nest_rs::orm`, told apart

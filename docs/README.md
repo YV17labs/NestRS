@@ -29,7 +29,7 @@ search index, and the `llms.txt` family). `npm run preview` serves it.
 |---|---|
 | `src/content/docs/` | every page — one directory per section |
 | `STYLE.md` | **the law** for docs prose and structure; read it before editing a page |
-| `templates/` | the six skeletons `STYLE.md` §B names — T-CAPABILITY, T-DRIVER, T-CONCEPT, T-INDEX, T-TUTORIAL, T-RECIPE |
+| `templates/` | the seven skeletons `STYLE.md` §B names — T-CAPABILITY, T-DRIVER, T-CONCEPT, T-INDEX, T-TUTORIAL, T-RECIPE, T-UPGRADE |
 | `src/components/Sidebar.astro` | the menu: two levels, one row per section, the reader's own section open |
 | `src/redirects/` | one table per section, named for the first segment of the routes it moves: one entry per route a release served and that moved, old route to live route, each written `/like/this/`; `nestrs docs` follows them offline, and no page stands at a redirected route |
 | `src/base.mjs` | a page's URLs under the build's base, and the build's check on them |

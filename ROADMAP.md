@@ -216,7 +216,7 @@ Effort is in engineering hours, review and gates included. It is a guess calibra
 | 10 | Durable workflows | `nest-rs-workflows` | 100–180 h | item 2 helps | Proposed |
 | 11 | An ORM of our own | `nest-rs-orm`, `nest-rs-orm-macros`; `nest-rs-database` gains the connection and the engines | 250–400 h | — | Accepted |
 | 12 | A second engine: MySQL and MariaDB | `nest-rs-database` | 80–130 h | item 11 | Accepted |
-| 14 | Docs: one page per capability, an example per idea | `docs/` | 80–140 h | — | In progress, `docs/docs-style-is-an-example-per-idea` |
+| 14 | Docs: the decorators page and the Publish page take an example per idea | `docs/` | 3–6 h | — | In progress |
 | 15 | The benchmark races Laravel Rust | `bench/` | 15–25 h | — | Proposed |
 | 16 | Notifications | `nest-rs-notifications` | 40–70 h | item 4; item 11 for its in-app channel | Proposed |
 | 17 | Cache | `nest-rs-cache`, plus a Valkey binding | 30–50 h | — | Proposed |
@@ -231,7 +231,7 @@ questions their sections list are answered.
 
 The items are numbered as they were written down, and built in this order:
 
-1. **The docs first** (14): every later item writes its page into the shape it fixes.
+1. **The docs' last two pages** (14): every other page has the shape a later item writes its own into.
 2. **The benchmark** (15): no number exists against Laravel Rust, and none may be claimed before one is measured
    (`AGENTS.md`, *How we work*).
 3. **What keeps no row**: mail (4), notifications but for its in-app channel (16), cache (17), front ends (18). None
@@ -466,7 +466,7 @@ move. Ours is held to semver from its first release: each design is settled befo
   compile time of an app with many entities; and how each of today's tests is carried over.
 - **Constraints**:
   - a major: `nest-rs-seaorm` and sea-orm leave whole in one change, with no alias, an upgrading entry that rewrites an
-    entity and a migration, and the demo and `nestrs g` moved in the same change;
+    entity and a migration, and the demo, `nestrs g` and the docs' `Data` pages moved in the same change;
   - a rewrite that keeps the work: every guarantee of today keeps its test, carried over first, and the rewrite is done
     when they pass;
   - `Repo` stays the one door to the database (`AGENTS.md`);
@@ -497,20 +497,15 @@ move. Ours is held to semver from its first release: each design is settled befo
     so.
 - **History**: the owner said yes on 2026-12-02.
 
-### 14. Docs: one page per capability, an example per idea — `docs/`
+### 14. Docs: the decorators page and the Publish page take an example per idea — `docs/`
 
-- **Laravel Rust**: 67 pages in eleven categories on two levels; a sentence, a colon, an example, then the consequence;
-  a `## Testing` section on 38 of its pages; variables in tables. Measured on 2026-12-03: 78 words of prose for one
-  code block.
-- **Today**: 227 pages, and 317 words of prose for one code block; 31 pages hold one block or none.
-- **What it serves**: a reader finds a capability on one page and an example under every heading.
+- **Today**: every other page holds one capability or one subject and shows an example per idea
+  (`docs-an-example-per-idea.md`). `/decorators/` and `/publish/` keep the text they had before.
+- **What it serves**: a reader finds a decorator beside the snippet using it, and runs then deploys the demo a command
+  at a time.
 - **Constraints**:
-  - `docs/STYLE.md` changes first: its page budget (§ D.1) gives way to an example budget, and its two reading tiers
-    (§ G) become the order inside one page;
-  - under a hundred pages, at most twelve groups, two levels;
-  - every moved URL redirects, and every snippet keeps its counterpart in `demo/` or a suite;
-  - "Coming from Laravel" joins "Coming from NestJS";
-  - the `database/` pages take the new shape now and their examples item 11's grammar later.
+  - `/decorators/` names all 78 decorators and opens each family on a snippet;
+  - `/publish/` keeps its `#deploy-it` anchor, and holds one row per command.
 - **History**: the owner said yes on 2026-12-03, and named Laravel's docs the model.
 
 ### 15. The benchmark races Laravel Rust — `bench/`

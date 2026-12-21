@@ -38,10 +38,10 @@ capability it serves (`graphql_socket` as much as `bearer`); a port's driver pag
 a driver to that port's contract (`queue_kit!` on `/queue/writing-a-driver/`); docs.rs alone
 until a page shows a test using it. `/testing/`, the harness's own page, closes its own
 sections on `Testing a capability` instead, the index of every page's `Testing`: a page gaining
-the section gains its row there, in the same commit, the row's link naming `#testing`, and a row
-leads page-level while its page holds none. No build checks the table against the pages: each
-template's `Testing` says it, and review holds it. Structural blocks use only the controlled
-names; the page's own headings are free, within two shapes:
+the section gains its row there, in the same commit, the row's link naming `#testing`. No build
+checks the table against the pages: each template's `Testing` says it, and review holds it.
+Structural blocks use only the controlled names; the page's own headings are free, within two
+shapes:
 
 - **An H2 names a family of tasks** — `Pushing jobs`, `Retries and failure`.
 - **An H3 names one task**, verb first in `-ing` — `Holding a job back` — or a noun only where the
@@ -83,8 +83,16 @@ points at the next step only, so one door is right there.
 - **A second page exists only when another reader opens it for another reason**, never for
   size: **T-DRIVER** for whoever writes a driver of a port (the trait skeleton first, then
   `Install`, `The contract` with one H3 per call the port makes, `The binding`, `Testing` with
-  the port's `<subject>_kit!`, `What fails if you get it wrong`, `Going further`); an upgrade
-  guide for whoever moves a major; **T-RECIPE** for a task across capabilities.
+  the port's `<subject>_kit!`, `What fails if you get it wrong`, `Going further`); **T-UPGRADE**
+  for whoever moves a major; **T-RECIPE** for a task across capabilities.
+- **T-UPGRADE** (an upgrade guide): an opener saying which release each side of a block is, then
+  one numbered H2 per step, in the order to take them; a changelog cites a step by its number, so a
+  released guide's numbers never move. **Each break is one H3**: one or two sentences, one `diff`
+  before and after, the consequence, then a `**What to search for:**` line naming what stands on
+  the old side. Where the old release said nothing, the fence is what the new one prints. The old
+  side is read at the old release and the new side at the new one, and what no published release
+  held gets no entry. It closes on `What fails if you get it wrong`, one table, and its table of
+  contents stops at the steps.
 - **T-CONCEPT**: a kernel concept no feature names (`/fundamentals/modules/`), in the same
   rhythm, `Testing` where the concept has its own.
 - **T-INDEX**: the landing of a group of concept pages — opening paragraph → minimal end-to-end
@@ -107,11 +115,13 @@ its module's name for its slug (`/logging/`, for `nest_rs::core::logging`) and h
 - `<Steps>` for any numbered procedure.
 - `<Tabs syncKey=…>` only for genuine alternatives (workspace/standalone).
 - **Every fence of file content carries a `title=`** — `rust`, `toml`, `sql`, `graphql`, `ts`,
-  `yaml`. Code with no file name is code the reader cannot place. A `bash`
+  `php`, `yaml`. Code with no file name is code the reader cannot place. A `bash`
   block is a command, written bare so its copy runs; a `console` block is a session — `$ `
   before each command, `> ` before each line continuing one, then what it printed. A
   `json`/`http`/`text` block is a payload or an output, `mermaid` is a picture: none is a file,
-  so none takes one.
+  so none takes one. A before and after is a `diff` block naming its language with `lang=`, titled
+  when it is file content and bare when it is a command, a wire body or a log line; it is never
+  `del=` and `ins=` marks, which `nestrs docs` prints as plain text.
 
   The title is **one of three shapes, and there is no fourth**:
 
@@ -161,6 +171,8 @@ its module's name for its slug (`/logging/`, for `nest_rs::core::logging`) and h
    - **At most about 100 prose words per block**, over a page. Prose is every word outside a
      fence, the frontmatter and the imports left out, tables and Asides counted.
    - **A paragraph of more than three sentences** is cut, or becomes an example.
+   - **A lookup page takes no block budget**: the glossary, the env-var reference and the landing
+     are read by the entry.
    - **No length budget**: a page is as long as its capability, and is split by reader (§ B),
      never by size.
    - **The first screen is one working snippet** of about 15 lines, with no Aside above it.
@@ -178,12 +190,13 @@ its module's name for its slug (`/logging/`, for `nest_rs::core::logging`) and h
    reader's first success. Boot/compile errors live under `What fails if you get it wrong` *after*
    the 80% case. Verbatim outputs are real (run it once, paste it), trimmed to ≤ ~8 lines. **Each
    evidence artifact appears once site-wide** — every other page links to it.
-3. **Competitor mentions.** Named competitors (NestJS, BullMQ, Socket.IO, Sidekiq, Hasura…) appear
-   **only** on the landing, `why.mdx`, `whats-new.mdx`, and the comparison pages under
-   `coming-from-nestjs/`. Reference pages sell by demonstration. Where one is named, nestrs is
-   described on its own terms: no page is set against a competitor or one of its products, and
-   `coming-from-nestjs/` maps vocabulary and reflexes with no dig at NestJS, whose community is
-   the audience we court.
+3. **Competitor mentions.** Named competitors (NestJS, Laravel, BullMQ, Socket.IO, Sidekiq,
+   Hasura…) appear **only** on the landing, `why.mdx`, `whats-new.mdx`, `benchmarks.mdx`,
+   `coming-from-nestjs.mdx` and `coming-from-laravel.mdx`. Reference pages sell by demonstration.
+   Where one is named, nestrs is described on its own terms: no page is set against a competitor
+   or one of its products, and a coming-from page maps vocabulary and reflexes with no dig at the
+   framework it names, whose community is the audience we court. What it says of that framework is
+   read in its own docs, at its latest release.
 4. **Prose style charter.** Second person, present tense, active voice. Average sentence ≤ ~22
    words. **Banned words**: *blazing(ly), powerful, seamless(ly), simply, effortless(ly), easy,
    magic(al)*, and the fillers *you may, feel free to, check out, out of the box, note that*.
@@ -247,7 +260,8 @@ wrong, each filed by a reader following a page verbatim — check them on sight:
   method it lacks; `#[authorize(Action, bind = Service)]` takes the action first; a queue is named
   by its `Queue` type on both sides; a handler never `?`s a `CrudService` read, whose `RepoError`
   converts into no edge's error; a `?` on an `anyhow` error or a bare `StatusCode` never sits in
-  a body answering `HttpError` (`.opaque()?`, `HttpError::from_status`).
+  a body answering `HttpError` (`.opaque()?`, `HttpError::from_status`). An upgrade guide's `diff`
+  holds its changed lines alone, and an import only where the import is what moved.
 - **An excerpt that drifted.** A `(from the demo)` title names a file that exists, and every line
   not elided with `// …` is in it, in order.
 - **An install line that installs the wrong thing.** A pin is the workspace's `major.minor`; a
@@ -265,7 +279,8 @@ wrong, each filed by a reader following a page verbatim — check them on sight:
   (`Hero.astro`, `Capabilities.astro`). Its words are its own text and, where it ends a
   paragraph, that paragraph, and its `href` is read first. Ending on a heading, the words name
   only what stands under that heading (`TLS everywhere`, `The architecture`). Ending on none,
-  they name only what that route holds, the page and those under it (`HTTP`, `Packages`), but
+  they name only what that route holds, the page and those under it (`HTTP`, `Batteries
+  included`), but
   a card (an `rs-cap` link) whose name is no page's title names several pages and opens the
   first (`Queue & Schedule`). The build reads no words: a change moving text to another route or
   heading rereads each door naming it.
@@ -336,7 +351,7 @@ The groups, and what each gathers:
 
 | Group | Gathers |
 |---|---|
-| Start here | the orientation: the landing, what's new, why, benchmarks, coming from NestJS, getting started, the Publish demo, semver, the upgrade guides |
+| Start here | the orientation: the landing, what's new, why, the batteries, benchmarks, coming from NestJS and from Laravel, getting started, the Publish demo, semver, the upgrade guides |
 | Tutorial | the path that builds a `posts` feature end to end |
 | Fundamentals | the kernel's concepts, guards and pipes, architecture and naming, configuration, testing |
 | Serving clients | what a client reaches on the HTTP port: the HTTP edge, its OpenAPI document and typed clients, static files, and the GraphQL, WebSocket and MCP edges |
@@ -344,7 +359,7 @@ The groups, and what each gathers:
 | Security | the overview, its recipes and threat model, authentication, authorization, the three OAuth 2.0 roles, social login |
 | Background work | the queue, the queue on Valkey, the schedule, the schedule on Valkey, the schedule on Postgres, events |
 | Operations | logging, OpenTelemetry, Server-Timing, health, rate limiting and its Valkey store, calls to another service and their resilience |
-| Reference | the CLI, the packages, the decorators, the glossary, extending |
+| Reference | the CLI, the decorators, the glossary, extending |
 
 **The next page joins the group of what its reader does with it**: a capability's folder is
 autogenerated into that group, a thirteenth group is refused by `menuIn`, and a group of one page

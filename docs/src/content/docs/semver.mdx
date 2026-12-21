@@ -3,26 +3,25 @@ title: Semver policy
 description: "What every minor and patch keeps until the next major — the code, names and formats you build on — and how a package of your own depends on NestRS."
 ---
 
-Every `nest-rs-*` crate ships at one version, and no minor or patch breaks
-what you build on: your code compiles, your configuration boots, and your log
-filters and alerts keep matching — but on a name an OpenTelemetry convention
-still has in development, which a minor may rename, named in the changelog
-([Telemetry names](#telemetry-names)). A minor adds, a patch fixes, and a break
-makes its release the next major. This page is that contract — what it covers, what it leaves
-out, and how a package of your own depends on NestRS.
+Every `nest-rs-*` crate ships at one version, and no minor or patch breaks what you
+build on. A minor adds, a patch fixes, and a break waits for the next major:
 
 ```toml title="Cargo.toml"
 [workspace.dependencies]
 nest-rs = { version = "7.0", features = ["http", "config", "seaorm"] }
 ```
 
-`7.0` is the oldest release the workspace accepts, and every later minor and
-patch of its major builds it unchanged; `cargo update` takes the newest.
+`7.0` is the oldest release accepted, and every later 7.x builds it unchanged.
 
 ## What a major keeps
 
-A break is a change to something a program or an operator matches. Everything
-in the middle column holds until the next major:
+Take the newest release of your major:
+
+```bash
+cargo update
+```
+
+The middle column holds until the next major:
 
 | What you build on | Kept until the next major | Not covered |
 |---|---|---|
@@ -33,124 +32,141 @@ in the middle column holds until the next major:
 | Observability | span targets, unit names, the operation line's field names and its outcome words, the words a field such as `cause` takes, and every name a stable OpenTelemetry convention or NestRS gives a span, a metric or the resource ([Telemetry names](#telemetry-names)) | the prose of a log message, the fields of any other line, and a name from a convention still in development |
 | Features and the CLI | the umbrella's feature names, and every `nestrs` command and flag | what `nestrs new` and `nestrs generate` write, which follows the release |
 
-A new refusal is a break too: a program that compiled keeps compiling, and an
-app or a configuration that booted keeps booting. Only its message stays
-outside, on purpose: a refusal that misleads is reworded in a patch, never kept
-for the whole line.
+A new refusal is a break too: what compiled or booted still does. Only a refusal's
+message may change, in a patch.
 
 ## What a release may change
 
-**A minor adds.** It may add:
+**A minor adds:**
 
 - a public item, a decorator key, a variable, a feature or a unit;
-- a variant to a `#[non_exhaustive]` enum, or a field to a `#[non_exhaustive]`
-  struct or to one with a private field;
-- a field to a `#[config]` struct, to a `Default` struct nested in one, to
+- a variant to a `#[non_exhaustive]` enum, or a field to such a struct or to one with
+  a private field;
+- a field to a `#[config]` struct or a `Default` struct nested in one, to
   `OpenTelemetryConfig` or to `McpIdentity`;
 - a name to `nest_rs::prelude`;
 - a third-party library's minor;
 - the minimum supported Rust version, named in the changelog.
 
-It also takes the rename of a name, or of a value, that an OpenTelemetry
-convention still in development makes, named in the changelog
-([Telemetry names](#telemetry-names)).
+A minor may deprecate a spelling: the old one compiles and warns, naming what to write
+instead, and the changelog lists it under **Deprecated**. The next major refuses it.
 
-A minor may deprecate a spelling it replaces. The old one keeps compiling and
-warns you at its line, naming what to write instead, and the changelog lists it
-under **Deprecated**. The next major refuses it.
+**A patch fixes.** It corrects behaviour that disagrees with these docs, may change
+the `__private` tier, and never raises the minimum Rust version.
 
-**A patch fixes.** It corrects behaviour that disagrees with these docs, and
-may change anything in the `__private` tier. It never raises the minimum Rust
-version: a project held to its toolchain takes a patch without reading it.
-
-One fix is a patch although it refuses what used to boot: a security fix that
-turns away an insecure configuration — insecure by a standard, an RFC or
-OWASP, never merely unusual. Safe by default cannot wait for a major, so it ships
-under the changelog's **Security** heading, and the upgrading guide names the
-configuration refused and the secure one to write instead. Nothing else that
-used to compile or boot is refused before the next major.
+One break ships in a patch: a security fix refusing a configuration a standard, an RFC
+or OWASP calls insecure, never one merely unusual. The changelog lists it under
+**Security**, and the upgrading guide names the secure one.
 
 ## Telemetry names
 
-Every name a span, a metric or the resource carries through NestRS's
-[OpenTelemetry](/opentelemetry/) export, a span's own name included, promises
-what its namer does. A name from a stable
-semantic convention, or one NestRS gives itself, is kept until the next major; a name from
-a convention still in development follows its convention, and its rename comes
-in a minor, named in the changelog. If an alert of yours matches a name in
-development, read the changelog of each minor you take.
+A name a span, a metric or the resource carries, a span's own name included, promises
+what its namer does:
 
-A value a convention lists for a name carries the status the convention gives
-that value, not its name's: `db.system.name` is stable, its `redis` still in
-development. A value NestRS chooses for a convention's name, such as
-`error.type`'s `timeout`, is NestRS's own.
+```text
+http.route           stable convention            kept until the next major
+enduser.id           convention in development    a minor may rename it
+tokio.worker.count   NestRS's own                 kept until the next major
+```
 
-A log record, and a line a span carries as an event, promise what the line
-does on the console: an operation line's event name — its unit's — and its
-fields are kept, as are the words `cause` takes. Any other line's event name,
-`event <file>:<line>` unless the line names one, and its fields are outside the
-contract, like its prose.
+A status is the one the conventions' 1.42 release gives, and the changelog names each
+rename. `graphql.operation.role` and `graphql.field.name` follow the convention they
+sit under. What a library adds, such as `telemetry.sdk.*`, moves with that library.
 
-Each OpenTelemetry page marks the names it lists: `http.route` stable,
-`enduser.id` in development, `tokio.worker.count` NestRS's own. A convention's
-status is the one its 1.42 release gives, the schema every export declares. Two
-of NestRS's own sit under a convention in development, `graphql.operation.role`
-and `graphql.field.name`, and follow it as its names do. What a library adds on
-its own is the library's, and moves with it the same way: the code location and
-thread `tracing-opentelemetry` writes on every span, the SDK's
-`telemetry.sdk.*` on the resource.
+A value a convention lists has a status of its own: `db.system.name` is stable, its
+`redis` in development. A value NestRS chooses for a convention's name, such as
+`error.type`'s `timeout`, is NestRS's own, so it is kept.
+
+On a log line, an operation's event name, its fields and the words of `cause` are
+kept; another line's event name and fields are not. A log record, and a line a span
+carries as an event, keep what that line keeps on the console.
 
 ## Build a config the way it grows
 
-A `#[config]` struct gains fields in a minor, so name the fields you set and
-end on `..Default::default()`:
+A `#[config]` struct gains fields in a minor, so end a literal on its default:
 
 ```rust title="apps/api/src/module.rs"
-HttpModule::for_root(HttpConfig { compression: true, ..Default::default() }),
+use nest_rs::core::module;
+use nest_rs::http::{HttpConfig, HttpModule};
+
+#[module(imports = [
+    HttpModule::for_root(HttpConfig { compression: true, ..Default::default() }),
+    // …
+])]
+pub struct ApiModule;
 ```
 
-A literal naming every field stops compiling when a field arrives, and a
-minor does not cover it. This is the one place the policy departs from Cargo's
-SemVer reference, which counts a new public field as a break: a config is the
-one struct you write as a literal, and freezing it would freeze every module's
-settings for the whole line.
+The pin is a base the process's variables overlay, never a `.env` file's
+([the dual-path rule](/configuration/#the-dual-path-rule)). A literal naming every
+field stops compiling when one arrives.
 
-`OpenTelemetryConfig` is read before the container exists, so it is no
-`#[config]`, but it grows the same way: start from
-`OpenTelemetryConfig::default()` or `from_env()`, and set what you change in a
-literal over that value. `McpIdentity`, which travels in `McpModule::for_root`'s
-value, grows the same way, in a literal over `Default`.
+`OpenTelemetryConfig` grows the same way:
+
+```rust title="apps/api/src/main.rs"
+let _otel = OpenTelemetry::init_with(OpenTelemetryConfig {
+    trace_sample_ratio: 0.1,
+    ..OpenTelemetryConfig::from_env()?
+})?;
+```
+
+So does the identity an MCP app declares:
+
+```rust title="apps/assistant/src/module.rs"
+McpModule::for_root(McpIdentity {
+    title: Some("Publish assistant".into()),
+    ..Default::default()
+}),
+```
 
 ## Match and build the rest the way it grows
 
-Every other public enum leaves room for a variant, so a `match` on one ends in
-a `_` arm. The few a standard or their own definition closes are matched
-whole, and their docs say so — Kubernetes' three probes (`ProbeKind`), for
-example, or a delay that is relative or absolute (`Delay`).
+A public enum leaves room for a variant, so a `match` ends in a `_` arm:
 
-Every other public struct leaves room for a field: read its fields, and build
-one through its constructor — `Page::new`, `CronJobMeta::new`,
-`SocialProviderEntry::new`. Two kinds never grow, so you build them as
-written: a wrapper around its one value, such as `Json(value)`, and a shape a
-standard closes, such as W3C Trace Context's `TraceParent`. A registry entry a
-decorator submits, such as `ScheduledMethod`, is read through its accessors
-and built only by its decorator.
+```rust title="crates/features/src/posts/service.rs"
+use nest_rs::seaorm::{RepoError, ServiceError};
+
+fn refused(error: RepoError) -> ServiceError {
+    match error {
+        RepoError::NotFound => ServiceError::not_found("post"),
+        RepoError::UniqueViolation(_) => ServiceError::conflict("that title is taken"),
+        other => other.into(),
+    }
+}
+```
+
+The few a standard or their own definition closes, such as `ProbeKind` and `Delay`, are
+matched whole, and their docs say so. A struct is built through its constructor:
+
+```rust title="crates/features/src/posts/service.rs"
+let page = Page::new(items, next_cursor, has_more);
+```
+
+Two kinds never grow: a wrapper of one value, `Json(value)`, and a shape a standard
+closes, `TraceParent`. A registry entry a decorator submits, such as `ScheduledMethod`,
+is read through its accessors; one you submit, such as `SocialProviderEntry`, is built
+through its constructor.
 
 ## The `__private` tier
 
-A framework crate whose items its macro expansions or its sibling crates call
-holds them in a hidden module named `__private`. It is not API, and it may
-change in any release. It stays safe only because every `nest-rs-*` crate
-requires its siblings at exactly its own version. Never name it — not
-directly, and not as `nest_rs::<concern>::__private` either.
+The hidden `__private` modules, which macro expansions and sibling crates call, are not
+API and may change in any release. Never name one, not even as
+`nest_rs::<concern>::__private`.
 
 ## Third-party libraries
 
-Some libraries are part of what you write: you derive their traits, write
-their attributes and name their types in your own signatures. In Cargo's
-words, they are NestRS's public dependencies. Their majors are NestRS's — no
-minor or patch moves one — and you may name each in your manifest, at a
-requirement compatible with the framework's:
+The libraries you write your own code in keep their majors. Name each at a requirement
+compatible with the framework's:
+
+```toml title="Cargo.toml (from the demo, abridged)"
+[workspace.dependencies]
+# …
+serde = { version = "1.0", features = ["derive"] }
+# …
+uuid = { version = "1.29", features = ["v7", "serde"] }
+# …
+schemars = { version = "1.2", features = ["uuid1"] }
+chrono = { version = "0.4", default-features = false, features = ["clock"] }
+```
 
 | Library, at the major NestRS holds | Where you write it |
 |---|---|
@@ -169,19 +185,15 @@ requirement compatible with the framework's:
 | `syn` 3, `proc-macro2` 1 | a decorator crate built on `nest-rs-codegen` |
 | `tokio-rustls` 0.26, `rustls` 0.23 | a test dialing a `nest_rs::testing` double |
 
-For a `0.x` library the minor is the major: `validator` stays on 0.21 for the
-whole line. Every other library NestRS builds on is a private dependency, and
-NestRS wraps it: none of its types appears in a public signature, so its next
-major reaches you as a NestRS minor or patch.
+For a `0.x` library the minor is the major. Any other library is private: no public
+signature names it, so its majors reach you in a minor or patch.
 
-A vulnerability fixed only in one of these libraries' next major ships with
-NestRS's next major. Until then, the page you would reach the affected API from
-says what not to build, as [Reading a loader](/seaorm/#reading-a-loader) does.
+A vulnerability fixed only in a library's next major waits for NestRS's next, and the
+page says what not to build ([an example](/seaorm/#reading-a-loader)).
 
 ## Writing a package
 
-A package — a driver, a guard, a decorator crate — depends on the umbrella, at
-the minor it builds against, with the default features off:
+A package depends on the umbrella at the minor it builds against, defaults off:
 
 ```toml title="crates/yourpackage/Cargo.toml"
 [dependencies]
@@ -191,23 +203,22 @@ nest-rs = { version = "7.0", default-features = false, features = ["http"] }
 nest-rs = { version = "7.0", default-features = false, features = ["http", "testing"] }
 ```
 
-- **Name the capabilities your code uses.** The umbrella's defaults are `http`
-  and `config`, and Cargo only ever adds features: a package taking them
-  compiles HTTP into every app that links it, a headless worker included.
-- **Depend on no `nest-rs-*` crate but the umbrella.** The others are
-  compilation units, and their `__private` tiers are what moves between
-  releases.
-- **A decorator crate is the one exception.** A `proc-macro` crate depends on
-  `nest-rs-codegen` and uses its root items alone. The code it emits names
-  public paths only: your package, built against one minor, runs in an app on a
-  later one, where `__private` may differ.
+- **Name the capabilities your code uses.** The defaults compile HTTP into every app.
+- **Depend on no `nest-rs-*` crate but the umbrella.**
+- **A decorator crate also takes `nest-rs-codegen`**, uses its root items alone, and
+  emits public paths only.
 
 ### Naming a package
 
-`nest-rs-*` is the framework's: the crates the umbrella re-exports, and no
-other. A package you publish is `nestrs-<subject>` — NestJS's split, where
-official packages are `@nestjs/*` and community ones `nestjs-*` — and every
-name it owns is rooted at its own crate:
+`nest-rs-*` is the framework's. Yours is `nestrs-<subject>`:
+
+```toml title="crates/nestrs-kafka/Cargo.toml"
+[package]
+name = "nestrs-kafka"
+keywords = ["nestrs"]
+```
+
+Every name it owns is rooted at its own crate:
 
 | Surface | The framework's | Your package's |
 |---|---|---|
@@ -220,18 +231,21 @@ name it owns is rooted at its own crate:
 | health indicator | `<concern>`, `<concern>:<instance>` | `nestrs_<subject>`, `nestrs_<subject>:<instance>` |
 | crates.io keyword | `nestrs` | `nestrs` |
 
-The two spellings part at their fifth character, so `nest_rs=off` never
-silences your package's events and `SCAN nestrs:*` never matches its keys. Two
-packages whose names prefix each other — `nestrs_kafka` and
-`nestrs_kafka_streams` — do share a log filter, as `tokio` and `tokio_util`
-do. A namespace two crates both read fails the boot, naming the pair.
+The two spellings part at their fifth character, so a filter tells them apart:
 
-No prefix proves who published a crate: crates.io has no namespaces, so check
-a package's publisher before you add it.
+```bash
+RUST_LOG=info,nest_rs=off,nestrs_kafka=debug nestrs run dev api
+```
+
+`SCAN nestrs:*` never matches your package's keys either. Two packages whose names
+prefix each other, `nestrs_kafka` and `nestrs_kafka_streams`, do share a log filter. A
+namespace two crates both read fails the boot, naming the pair.
+
+Check a package's publisher: crates.io has no namespaces.
 
 ## Going further
 
 - [Upgrading to the unreleased changes](/upgrading-unreleased/) and
-  [from 6.x](/upgrading/) — each major's breaks, in the order to take them.
-- [Packages](/packages/) — every capability an umbrella feature turns on.
-- [Decorator reference](/decorators/) — every key this page keeps.
+  [from 6.x](/upgrading/).
+- [Batteries included](/batteries-included/): every feature.
+- [Decorator reference](/decorators/): every key.

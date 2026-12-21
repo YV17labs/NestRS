@@ -3,10 +3,8 @@ title: What's new in 7.0
 description: "What NestRS 7.0 brings, part by part, and why every minor and patch builds on it without breaking what you wrote."
 ---
 
-NestRS 7.0 is the foundation the next versions build on. Each concern a backend
-repeats has one way to be declared, one contract on every edge, and a boot that
-refuses it when it is wired wrong. What you write stays business logic, and no
-minor or patch breaks it.
+NestRS 7.0 is the foundation the next versions build on: each concern has one way to
+be declared, on every edge. Here one operation is served over HTTP, then over GraphQL:
 
 ```rust title="crates/features/src/posts/http/controller.rs (from the demo, abridged)"
 #[post("/{id}/publish")]
@@ -27,197 +25,235 @@ async fn publish_post(&self, post: Authorized<Update, PostEntity>) -> Result<Pos
 }
 ```
 
-One operation, two edges, the same posture and guard. Each loads the post under
-the caller's `Update` grant, runs the same guard, and commits or rolls back on
-its own answer. A WebSocket message and an MCP tool take `#[authorize]` and
-`#[use_guards]` too; taking one payload rather than an id, they name the
-subject without `bind` and load the row through the service's `access`.
+Each loads the post under the caller's `Update` grant, runs the same guard, and
+commits or rolls back on its own answer. A WebSocket message and an MCP tool take
+`#[authorize]` and `#[use_guards]` too: they name the subject without `bind`, and load
+the row through the service's `access`.
 
 ## Secure by default, row by row
 
-Security is what you do not write. Once the [security modules](/security/) are
-imported, every `Repo` read is filtered in SQL by the caller's ability, and
-every by-id write checks access first. An HTTP route or a WebSocket message no
-guard covers refuses the boot unless it says `#[public]`, and a GraphQL
-operation declaring no posture does not compile.
+One policy filters every query in SQL and judges every row a reply carries:
 
-Each row a reply carries is judged where `#[expose]`'s conversion builds it:
-a column the caller's grant withholds reads `null`, a row their grants refuse
-answers no one, and only the columns `#[expose]` lists exist on the wire. A
-handler answering a raw `Model` does not compile, and a value your body copies
-out of a column is its own visible line. [Response
-masking](/authz/#masking-a-reply) shows the judged row on
-every edge.
+```rust title="crates/features/src/authz/ability.rs (from the demo, abridged)"
+use nest_rs::authz::{AbilityBuilder, AbilityFactory, Action};
+use nest_rs::core::injectable;
+// …
+use crate::users as user;
 
-What fails stays quiet about what it saw. A value held as `Secret` prints and
-serializes `<redacted>`, an error nobody meant for the client is answered
-opaquely while its whole chain is logged, and no refusal quotes what the client
-sent. A process that declares no environment runs as production.
+#[injectable]
+pub struct AuthzAbility;
+
+impl AbilityFactory for AuthzAbility {
+    type Actor = Claims;
+
+    fn define(&self, actor: &Claims, ab: &mut AbilityBuilder) {
+        if actor.is_admin() {
+            // …
+        } else {
+            ab.can(Action::Read, user::Entity)
+                .when(|p| p.eq(user::Column::OrgId, actor.org_id))
+                .fields([user::Column::Id, user::Column::Name]);
+            // …
+        }
+        // …
+    }
+}
+```
+
+A member reads their own org's users, and `email` reads `null`. A column without
+`#[expose]` never leaves, and a `Secret` prints `<redacted>`
+([Response masking](/authz/#masking-a-reply)).
 
 ## A boot that refuses what would fail later
 
-A wiring mistake fails the start, never the first request. A provider
-injecting what its module cannot reach stops the boot, and so does a listed
-provider that cannot be built. So does a queue with no backend, or a GraphQL
-field whose resolver or loader the app does not reach. A `#[crud]` host, and a
-route, field or MCP resource loading a bound subject, stop the boot too when
-nothing binds the unit of work their `Repo` calls need. Each refusal names
-what is missing and the line that fixes it. The
-[access graph](/fundamentals/providers/#the-access-graph)
-is that check.
+The root module lists what the app runs, and the boot proves it:
 
-Configuration is read the same way. A duration outside its range fails the
-boot, whether the environment or your code set it, and a variable nothing reads
-is named at boot, beside the nearest name the binary does read. Every resource
-the framework opens — the pool, each Valkey, the store — is proved before
-anything serves, and the app turns ready only once every transport listens.
+```rust title="apps/api/src/module.rs (from the demo, abridged)"
+use nest_rs::core::{GlobalInterceptors, module};
+// …
+use nest_rs::redis::{RedisQueueModule, RedisScheduleModule};
+use nest_rs::seaorm::SeaOrmDatabaseModule;
+// …
+use features::posts::{PostsGraphqlModule, PostsHttpModule};
+// …
+
+#[module(
+    imports = [
+        SeaOrmDatabaseModule,
+        RedisQueueModule,
+        // …
+        PostsHttpModule,
+        PostsGraphqlModule,
+        // …
+    ],
+    providers = [GlobalInterceptors<(AuditInterceptor,)>],
+)]
+pub struct ApiModule;
+```
+
+Without `RedisQueueModule`, the start fails naming the queue that has no backend.
+Each pool, Valkey and store answers before anything serves ([the access
+graph](/fundamentals/providers/#the-access-graph)).
 
 ## One way to declare each thing
 
-Each concern has one spelling, so a reader knows where to look and a reviewer
-has one thing to check. A module is imported bare to read its environment, and
-`for_root` only pins a value; a config's keys are its fields, and every
-variable can also be read from a file, the `_FILE` spelling secrets use.
-[Pinning a config](/configuration/#pinning-a-framework-module) holds that seam.
+A module is imported bare to read its variables, and `for_root` only pins:
 
-Layers bind with the same attributes on every decorator pair —
-`#[use_guards]`, `#[use_pipes]`, `#[use_interceptors]`,
-`#[use_exception_filters]` — and one a site would never run is a compile error
-saying why. `#[authorize]` is one class gate on every edge, and a
-domain error maps to the wire once, through `ToProblem`. A second Valkey is a
-type of its own, `RedisConnection<Cache>`, never a string key. The
-[architecture page](/architecture/) gives every module, file and type its one
-name.
+```rust title="apps/api/src/module.rs"
+use nest_rs::core::module;
+use nest_rs::http::{HttpConfig, HttpModule};
+use nest_rs::seaorm::SeaOrmDatabaseModule;
+
+#[module(imports = [
+    SeaOrmDatabaseModule,
+    HttpModule::for_root(HttpConfig { compression: true, ..Default::default() }),
+])]
+pub struct ApiModule;
+```
+
+The pin is a base the process's variables overlay, never a `.env` file's
+([the dual-path rule](/configuration/#the-dual-path-rule)).
 
 ## Every edge and every backend, whole
 
-One pipeline dispatches every unit: an HTTP request, a GraphQL field, a
-WebSocket message, an MCP tool call, a job's attempt, a scheduled tick and an
-event listener call. Each runs the same stages — the guards where a caller
-exists, then pipes, interceptors and exception filters, each layer once —
-inside a unit of work that commits on its own outcome. [The request
-lifecycle](/fundamentals/request-lifecycle/) is that contract, stage by stage.
+Valkey runs in each shape production uses, and the scheme of one URL picks it:
 
-A backend NestRS supports, it supports in every shape its latest version runs
-in production. Valkey runs standalone, under Sentinel or as a Cluster, and the
-queue, the rate limiter and the schedule lock each run on all three, each on
-TLS — [Valkey](/redis/). Postgres is reached through
-SeaORM, and object storage through one URL whose scheme picks the store.
+```bash title=".env"
+# One server
+NESTRS_REDIS__URL=rediss://app:s3cret@valkey:6379/2
+# Sentinel
+NESTRS_REDIS__URL=rediss-sentinel://app:s3cret@sentinel-a:26379/2?node=sentinel-b:26379&node=sentinel-c:26379&sentinelServiceName=orders
+# Cluster
+NESTRS_REDIS__URL=rediss-cluster://app:s3cret@node-a:6379/2?node=node-b:6379&node=node-c:6379
+```
+
+The queue, the rate limiter and the schedule lock run on all three
+([Redis](/redis/)). A job, a tick and an event run the stages a request does
+([the request lifecycle](/fundamentals/request-lifecycle/)).
 
 ## Telemetry in the standards' own names
 
-Every unit of work carries a W3C trace context from the edge that accepted it
-and files one line naming it. One line of `main` exports its span, its logs and
-its duration over OTLP. A request, a job and an MCP operation are timed in the
-histogram their semantic conventions name, whatever `RUST_LOG` or the sampler
-keeps. Each SQL statement and Redis command is a client span under its unit
-and a `db.client.operation.duration`, and each HTTP request the framework sends
-— a JWK Set fetch, an OAuth exchange, an object storage call — carries the
-unit's trace and is a client span and an `http.client.request.duration`. Your
-own `reqwest` client does the same through one middleware, and the process and
-its tokio runtime report their CPU time, open files, workers and queue depth.
+One line of `main` exports the app's traces, logs and metrics:
 
-Nothing a client sent becomes a series: a path is read as its route template,
-an unknown method as `_OTHER`, and a statement by its summary, never its
-values. Any OTLP backend reads it in the names its dashboards expect, and
-[OpenTelemetry](/opentelemetry/) shows the one container that opens it on your
-machine.
+```rust title="apps/api/src/main.rs (from the demo)"
+use anyhow::Result;
+use nest_rs::core::App;
+use nest_rs::opentelemetry::OpenTelemetry;
+
+use api::ApiModule;
+
+#[nest_rs::main]
+async fn main() -> Result<()> {
+    let _otel = OpenTelemetry::init()?;
+
+    App::builder()
+        .module::<ApiModule>()
+        .build()
+        .await?
+        .run()
+        .await
+}
+```
+
+Requests, jobs, SQL statements and Valkey commands are named by the semantic
+conventions, so any OTLP backend reads them ([OpenTelemetry](/opentelemetry/)).
 
 ## TLS on every connection
 
-A connection the framework opens is TLS it verifies, or plaintext you wrote on
-purpose — never encrypted without checking. Postgres connects `verify-full`
-unless its URL says `sslmode=disable`, a `rediss://` URL checks the server's
-certificate for its host, and a setting that would encrypt without verifying —
-`sslmode=require`, `#insecure` — fails the boot. A deployed profile says each
-plaintext opening at `warn`.
+A connection is TLS the framework verifies, or plaintext you wrote on purpose:
 
-Each client trusts the system's authorities, or a private one you name in its
-own setting: `TLS_CA_CERT` for Valkey, storage, the JWK Set and the OAuth
-client, the URL's `sslrootcert` for Postgres, which keeps the public
-authorities sqlx compiles in beside either. Valkey, the JWK Set client and the
-OAuth client present a certificate of their own from `TLS_CERT` and
-`TLS_KEY`, and Postgres from the URL's `sslcert` and `sslkey`. The HTTP server
-serves TLS itself and picks up a renewed certificate file without a restart.
-The
-[threat model](/security/threat-model/#every-client-the-framework-opens-verifies-tls)
-lists every client and what it trusts; each has a test that dials a server it
-must not trust and sees it refused.
+```bash title=".env"
+NESTRS_REDIS__URL_FILE=/run/secrets/valkey-url
+NESTRS_REDIS__TLS_CA_CERT_FILE=/run/secrets/valkey-ca.pem
+NESTRS_REDIS__TLS_CERT_FILE=/run/secrets/valkey-client.pem
+NESTRS_REDIS__TLS_KEY_FILE=/run/secrets/valkey-client.key
+```
+
+A setting that would encrypt without verifying fails the boot. The [threat
+model](/security/threat-model/#every-client-the-framework-opens-verifies-tls) lists
+every client and what it trusts.
 
 ## Guards and the authorization model
 
-Posture is a visible line. `#[use_guards]` names what runs, and
-`#[authorize(Action, Subject)]` or `#[public]` says what a unit opens — never a
-parameter type, a service method or a helper. A guard is written once and bound
-wherever a caller reaches a unit; it declares the units it checks, and binding
-it on a site whose units it does not declare does not compile — [On every
-edge](/guards/#on-every-edge).
+A guard is written once and bound wherever a caller reaches a unit:
 
-Authorization is one policy. You write one `AbilityFactory`, and the framework
-reads the ability it builds per request in three places: the query filter, the
-by-id binding, and each row a reply carries. One predicate serves all three, so
-the SQL and the in-memory check never disagree. A scope is declared once, as a
-`Scope`; a capability no table holds is a `#[subject]`; and a refusal reads the
-same on every edge, in RFC 6750's words when a token lacks a scope.
-[Authorization](/authz/) starts there.
+```rust title="crates/features/src/posts/guard.rs (from the demo)"
+use nest_rs::core::{Layer, UnitContext, UnitView, async_trait, injectable};
+use nest_rs::guards::{Denial, Guard, GuardFor, GuardPhase, PrincipalClaim};
+
+use crate::Claims;
+
+#[injectable]
+#[derive(Layer)]
+pub struct PostAuthorGuard;
+
+#[async_trait]
+impl Guard for PostAuthorGuard {
+    async fn check(&self, cx: &mut UnitContext<'_>) -> Result<(), Denial> {
+        let claims = cx.require::<Claims>()?;
+        match claims.sub.user_id() {
+            Some(_) => Ok(()),
+            None => Err(
+                Denial::forbidden("writing a post takes a token naming a user")
+                    .with_reason("not_a_user"),
+            ),
+        }
+    }
+
+    fn phase(&self) -> GuardPhase {
+        GuardPhase::Authorization
+    }
+
+    fn expected_principal(&self) -> Option<PrincipalClaim> {
+        Some(PrincipalClaim::of::<Claims>())
+    }
+
+    fn target(&self) -> &'static str {
+        crate::posts::TARGET
+    }
+}
+
+impl<V: UnitView> GuardFor<V> for PostAuthorGuard {}
+```
+
+`GuardFor` says which edges it checks, and binding it elsewhere does not compile
+([on every edge](/guards/#on-every-edge)). `#[authorize]` and `#[public]` say what a
+unit opens ([Authorization](/authz/)).
 
 ## Generators that wire what they write
 
-`nestrs new` scaffolds a workspace — your domain in a shared `features` crate,
-thin apps under `apps/`. `nestrs g` adds to it: a resource from its columns,
-an entity, a migration, the auth adapter, or one more edge on a port you
-already have.
+`nestrs g` writes a resource from its columns, with its migration and its tests:
 
 ```bash
 nestrs g resource posts title:string body:text published_at:datetime:nullable
 ```
 
-Each generator wires what it wrote into the app that serves it, and every
-route, operation and socket it writes is guarded: `#[public]` is a line you
-add. The CLI's own suite replays the tutorial's commands as the pages print
-them, so what the docs tell you to type runs. [Generating code](/cli/#generating-code)
-lists each one.
+What it writes is wired into the app and guarded; `#[public]` is a line you add
+([Generating code](/cli/#generating-code)).
 
 ## Performance, measured
-
-HTTP runs on nestrs's own accept loop over hyper, with a cap on connections and
-on HTTP/2 streams. Decorators expand at compile time into plain Rust, and a
-capability you leave off is code you never compile: a headless worker links no
-HTTP stack.
 
 Against NestJS 12.4 on `node:http`, its fastest adapter, the same service on
 NestRS answers twice the requests on a guarded route, one core each. Its p99 is
 nearly three times lower, it idles in 6 MB where Node takes about 100, and it
 answers its first request about 10 ms after it starts. The
-[benchmarks](/benchmarks/) hold every tier, the protocol, and the one command
-that replays it on your hardware.
+[benchmarks](/benchmarks/) hold every tier and the command that replays them.
 
 ## What a major keeps
 
-The foundation comes with a promise: no minor or patch breaks what you build on.
-Your code compiles, your configuration boots, and your log filters and alerts
-keep matching. The libraries you write in your own code — `sea-orm`,
-`async-graphql`, `rmcp`, `validator` — keep their majors for the whole line.
-A minor adds, a patch fixes, and a break waits for the next major. The one exception is a
-security fix refusing an insecure configuration, which the upgrading guide
-names with the secure one to write.
-
-What comes next builds on the same seams. A driver for another backend, a
-transport or a package of your own plugs in where the framework's own modules
-do — [Extending NestRS](/extending/) is that contract, and the [semver
-policy](/semver/) says exactly what a major covers.
+No minor or patch breaks what you build on: your code compiles, your configuration
+boots, and your alerts keep matching. A security fix refusing an insecure
+configuration is the one exception. The [semver policy](/semver/) says what a major
+covers.
 
 ## Limits
 
-7.0 supports the most-used backends whole, not every backend: Postgres for the
-database, Valkey for queues, shared rate limits and schedule locks, and S3 or a
-server speaking its API for files. CI proves Linux on x86_64; macOS runs as a
+7.0 supports Postgres for the database, Valkey for the shared stores, and S3 or a
+server speaking its API for files. CI proves Linux on x86_64, macOS runs as a
 development host, and no job builds or runs Windows.
 
 ## Going further
 
-- [Upgrading from 6.x](/upgrading/) — the order that moves a 6.1 project to
-  7.0.
-- [Getting started](/getting-started/) — install the CLI and run your first
-  app.
-- [Why NestRS](/why/) — the thesis this foundation serves.
+- [Upgrading from 6.x](/upgrading/): the order that moves a 6.1 project to 7.0.
+- [Getting started](/getting-started/): install the CLI and run your first app.
+- [Why NestRS](/why/): the thesis this foundation serves.

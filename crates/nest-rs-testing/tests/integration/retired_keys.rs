@@ -1,4 +1,4 @@
-//! Every key 7.0 renamed, walked off the upgrading guide's table and read by
+//! Every key 7.0 renamed, walked off step 3 of the upgrading guide and read by
 //! the config that now reads it: said retired, naming what reads it now, and
 //! never read — a value under a retired key lands nowhere.
 #![expect(

@@ -1,0 +1,366 @@
+---
+title: Batteries included
+description: Every capability NestRS ships, the feature that turns it on, and the page that documents it.
+---
+
+NestRS ships 33 capabilities behind one dependency. Each is a Cargo feature you
+name on the same line:
+
+```toml title="apps/api/Cargo.toml"
+[dependencies]
+nest-rs = { workspace = true, features = [
+    "http", "config", "seaorm", "graphql", "openapi", "authn", "authz", "health",
+] }
+```
+
+`http` and `config` are the defaults. `full` turns on every feature but
+`testing`, a dev dependency, and a feature left off is code you never compile.
+
+## Serving clients
+
+One feature crate answers over every protocol, each on its own thin host:
+
+```rust title="crates/features/src/posts/http/controller.rs (from the demo, abridged)"
+use std::sync::Arc;
+
+use nest_rs::authz::Update;
+use nest_rs::http::{Json, Result, controller, crud};
+use nest_rs::seaorm::Authorized;
+// …
+use crate::authn::AuthnGuard;
+use crate::authz::AuthzGuard;
+use crate::posts::{Entity as PostEntity, Post, PostAuthorGuard, PostError, PostsService};
+
+#[controller(path = "/posts")]
+#[use_guards(AuthnGuard, AuthzGuard)]
+// …
+pub struct PostsController {
+    #[inject]
+    svc: Arc<PostsService>,
+}
+
+#[crud(
+    service = PostsService,
+    // …
+)]
+impl PostsController {
+    // …
+}
+```
+
+| Feature | What you get | Its page |
+|---|---|---|
+| `http` | controllers, extractors, streaming, TLS | [HTTP](/http/) |
+| `openapi` | the document and Swagger UI, from your routes | [OpenAPI](/openapi/) |
+| `static-files` | a built front end, from a folder or embedded | [Static files](/static-files/) |
+| `graphql` | resolvers, dataloaders, subscriptions, federation | [GraphQL](/graphql/) |
+| `ws` | WebSocket gateways, rooms and pushes | [WebSockets](/ws/) |
+| `mcp` | tools, prompts and resources for AI clients | [MCP](/mcp/) |
+
+## Data
+
+A mutating request is one transaction, and a block of writes can fail alone:
+
+```rust title="crates/features/src/users/service.rs (from the demo, abridged)"
+use nest_rs::database::atomic;
+// …
+let provisioned: Result<entity::Model, ServiceError> = atomic(async {
+    let user = match Repo::<Users>::insert_unscoped_or_existing(
+        active,
+        [entity::Column::Email],
+    )
+    .await?
+    {
+        // …
+        Insertion::Existing(user) => user,
+    };
+    self.link_identity(user.id, identity).await?;
+    Ok(user)
+})
+.await;
+```
+
+| Feature | What you get | Its page |
+|---|---|---|
+| `database` | the unit of work every edge runs in | [Database](/database/) |
+| `seaorm` | entities, `Repo`, CRUD and relations on Postgres | [SeaORM](/seaorm/) |
+| `redis` | the Valkey connection, one per instance | [Redis](/redis/) |
+| `storage` | object storage and presigned URLs | [Storage](/storage/) |
+
+## Security
+
+One policy filters the query, gates the write and masks the reply:
+
+```rust title="crates/features/src/authz/ability.rs (from the demo, abridged)"
+use nest_rs::authz::{AbilityBuilder, AbilityFactory, Action};
+use nest_rs::core::injectable;
+// …
+use crate::Claims;
+// …
+use crate::users as user;
+
+#[injectable]
+pub struct AuthzAbility;
+
+impl AbilityFactory for AuthzAbility {
+    type Actor = Claims;
+
+    fn define(&self, actor: &Claims, ab: &mut AbilityBuilder) {
+        if actor.is_admin() {
+            // …
+        } else {
+            ab.can(Action::Read, user::Entity)
+                .when(|p| p.eq(user::Column::OrgId, actor.org_id))
+                .fields([user::Column::Id, user::Column::Name]);
+            // …
+        }
+        // …
+    }
+}
+```
+
+| Feature | What you get | Its page |
+|---|---|---|
+| `authn` | strategies, JWT, password hashing | [Authentication](/authn/) |
+| `authz` | abilities, row filters, field masking | [Authorization](/authz/) |
+| `oauth-client` | sign-in at someone else's server, with PKCE | [OAuth 2.0 client](/oauth-client/) |
+| `oauth-server` | a token endpoint that authenticates its clients | [OAuth 2.0 authorization server](/oauth-server/) |
+| `oauth-resource` | protected-resource metadata and the `401` challenge | [OAuth 2.0 resource server](/oauth-resource/) |
+| `social` | GitHub, Google and your own provider | [Social login](/social/) |
+
+## Background work
+
+A job, a tick and an event run through the pipeline a request does:
+
+```rust title="crates/features/src/audio/queue/processor.rs (from the demo)"
+use std::sync::Arc;
+
+use anyhow::Result;
+use nest_rs::core::injectable;
+use nest_rs::queue::processor;
+
+use crate::audio::{AudioQueue, AudioService, TranscodeCommand};
+
+#[injectable]
+pub struct AudioProcessor {
+    #[inject]
+    svc: Arc<AudioService>,
+}
+
+#[processor]
+impl AudioProcessor {
+    #[process(queue = AudioQueue, retries = 3, concurrency = 4)]
+    async fn transcode(&self, job: TranscodeCommand) -> Result<()> {
+        self.svc.transcode(job.file).await?;
+        Ok(())
+    }
+}
+```
+
+| Feature | What you get | Its page |
+|---|---|---|
+| `queue` | typed jobs, retries, dead letters | [Queue](/queue/) |
+| `redis-queue` | the queue on Valkey streams | [Redis queue](/redis-queue/) |
+| `schedule` | cron and interval jobs | [Schedule](/schedule/) |
+| `redis-schedule` | one firing across replicas, on Valkey | [Redis schedule](/redis-schedule/) |
+| `seaorm-schedule` | one firing across replicas, on Postgres | [SeaORM schedule](/seaorm-schedule/) |
+| `events` | typed events inside the process | [Events](/events/) |
+
+## Operations
+
+`main` installs telemetry, then boots the module:
+
+```rust title="apps/api/src/main.rs (from the demo)"
+use anyhow::Result;
+use nest_rs::core::App;
+use nest_rs::opentelemetry::OpenTelemetry;
+
+use api::ApiModule;
+
+#[nest_rs::main]
+async fn main() -> Result<()> {
+    let _otel = OpenTelemetry::init()?;
+
+    App::builder()
+        .module::<ApiModule>()
+        .build()
+        .await?
+        .run()
+        .await
+}
+```
+
+| Feature | What you get | Its page |
+|---|---|---|
+| `opentelemetry` | logs, traces and metrics over OTLP | [OpenTelemetry](/opentelemetry/) |
+| `server-timing` | the `Server-Timing` response header | [Server-Timing](/server-timing/) |
+| `health` | liveness, readiness and startup probes | [Health](/health/) |
+| `throttler` | a rate limit per route | [Throttler](/throttler/) |
+| `redis-throttler` | the limit's buckets shared on Valkey | [Redis throttler](/redis-throttler/) |
+| `reqwest` | trace and telemetry on your HTTP client | [Calling another service](/reqwest/) |
+| `resilience` | retries, breaker, bulkhead and fallback | [Resilience](/resilience/) |
+
+## The kernel
+
+Your own settings are a struct, read from the environment:
+
+```rust title="crates/features/src/audio/config.rs (from the demo, abridged)"
+use nest_rs::config::{Surface, config};
+// …
+#[config(namespace = "audio")]
+#[derive(Clone, Default)]
+pub struct AudioConfig {
+    pub synthetic_seed: Surface,
+}
+```
+
+| Feature | What you get | Its page |
+|---|---|---|
+| `config` | typed settings from the environment | [Configuration](/configuration/) |
+| `guards` | who may call, before the handler | [Guards](/guards/) |
+| `pipes` | validation and transformation of input | [Pipes](/pipes/) |
+| `testing` | your real app, booted in a test | [Testing](/testing/) |
+
+[Interceptors](/fundamentals/interceptors/) and [exception
+filters](/fundamentals/exception-filters/) take no feature: they are part of the
+core.
+
+The `nestrs` binary is installed apart ([CLI](/cli/)).
+
+## Adding a battery
+
+### Turning a feature on
+
+Add its name to the one `nest-rs` line:
+
+```diff lang="toml" title="Cargo.toml"
+-nest-rs = { version = "7.0", features = ["http", "seaorm"] }
++nest-rs = { version = "7.0", features = ["http", "seaorm", "graphql"] }
+```
+
+No second `nest-rs-*` crate joins the manifest, whatever the app grows into.
+
+### Importing its module
+
+Listing a host brings its edge. A binding to a backend is imported at the root:
+
+```rust title="apps/api/src/module.rs (from the demo, abridged)"
+use nest_rs::core::{GlobalInterceptors, module};
+use nest_rs::health::HealthModule;
+// …
+use nest_rs::seaorm::SeaOrmDatabaseModule;
+// …
+use features::posts::{PostsGraphqlModule, PostsHttpModule};
+// …
+
+#[module(
+    imports = [
+        SeaOrmDatabaseModule,
+        // …
+        HealthModule,
+        // …
+        PostsHttpModule,
+        PostsGraphqlModule,
+        // …
+    ],
+    providers = [GlobalInterceptors<(AuditInterceptor,)>],
+)]
+pub struct ApiModule;
+```
+
+`PostsGraphqlModule` mounts `/graphql` on the port HTTP already serves.
+
+### Picking features for a binary
+
+Cargo only ever adds features, so an app's list joins the workspace's line. Keep that
+line to what every app needs:
+
+```toml title="Cargo.toml"
+[workspace.dependencies]
+nest-rs = { version = "7.0", default-features = false, features = ["config", "seaorm"] }
+```
+
+Each app names the rest:
+
+```toml title="apps/worker/Cargo.toml"
+[dependencies]
+features.workspace = true
+nest-rs = { workspace = true, features = ["redis-queue", "schedule"] }
+anyhow.workspace = true
+```
+
+What `crates/features` asks for joins every app linking it.
+
+| Binary | Its features, both lines together |
+|---|---|
+| REST API | `http`, `openapi`, `config`, `seaorm`, `authn`, `authz`, `health` |
+| GraphQL API | `http`, `graphql`, `config`, `seaorm`, `authn`, `authz` |
+| WebSocket service | `http`, `ws`, `config`, `seaorm`, `authn`, `authz` |
+| Queue worker | `redis-queue`, `schedule`, `seaorm`, `config` |
+| MCP assistant | `http`, `mcp`, `config`, `authn`, `authz`, `oauth-resource` |
+| Token issuer | `http`, `config`, `seaorm`, `authn`, `oauth-server` |
+
+### Naming the crates your code uses
+
+A crate your own code names stays in your manifest:
+
+```toml title="crates/features/Cargo.toml"
+[dependencies]
+nest-rs.workspace = true
+serde.workspace = true
+uuid.workspace = true
+sea-orm.workspace = true
+```
+
+Name each at a version compatible with the framework's; a major keeps [the
+libraries its API is written in](/semver/#third-party-libraries).
+
+## Limits
+
+- The database is Postgres, the shared stores are Valkey, and files go to an
+  `s3://` store.
+- Your manifest names `nest-rs` alone. A decorator crate of your own also takes
+  `nest-rs-codegen` ([Shipping a decorator](/extending/#shipping-a-decorator)).
+- The dependency keeps its name: a renamed `nest-rs` is unsupported, since every
+  decorator writes `::nest_rs` paths.
+
+## What fails if you get it wrong
+
+### Leaving the framework out of a manifest
+
+A decorator that cannot reach the framework says so, then prints the line to
+paste:
+
+```text frame="terminal"
+error: this nestrs decorator expands into the framework, which this crate
+       cannot reach. Add to Cargo.toml:
+```
+
+### Leaving a feature off
+
+A path of a feature you left off is the compiler's own error, whose note names
+the feature:
+
+```text frame="terminal"
+error[E0433]: failed to resolve: could not find `seaorm` in `nest_rs`
+   |
+   = note: found an item that was configured out
+   = note: the item is gated behind the `seaorm` feature
+```
+
+### Writing an attribute whose feature is off
+
+A decorator names every feature its attribute needs:
+
+```text frame="terminal"
+error: `#[authorize]` expands into `nest_rs::authz`, which this build does not
+       enable. Add the feature to Cargo.toml:
+
+           nest-rs = { version = "…", features = ["authz"] }
+```
+
+## Going further
+
+- [Getting started](/getting-started/): scaffold an app and write a route.
+- [The Publish workspace](/publish/): five apps composed from these features.
+- [Fundamentals](/fundamentals/): the container every capability wires into.

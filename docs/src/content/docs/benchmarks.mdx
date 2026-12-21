@@ -1,15 +1,11 @@
 ---
 title: Benchmarks
-description: "How NestRS 7.0 measures against NestJS 12.4 on node:http, its fastest adapter — the results, the contract, the protocol, and how to run them."
+description: "How NestRS 7.0 measures against NestJS 12.4 on node:http, its fastest adapter: the results, the contract, the protocol, and how to run them."
 ---
 
-NestRS is measured against **idiomatic NestJS 12.4 on its `NodeAdapter`**
-(`@nestjs/platform-node`), which runs Nest straight on Node's `node:http`. NestJS
-recommends it since 12.3, makes it the default in 13, and measures it ahead of
-both Express and Fastify — so it is the one contestant worth racing, and the
-slower adapters are not run. Both sides serve a **byte-identical HTTP contract**
-at the same stack depth; the harness ships in the repository, and one command
-runs its protocol on your hardware.
+NestRS is measured against **idiomatic NestJS 12.4 on its `NodeAdapter`**, the one
+NestJS recommends since 12.3 and makes the default in 13. Both serve a byte-identical
+contract, and one command replays it:
 
 ```bash
 git clone https://github.com/YV17labs/NestRS && cd NestRS/bench
@@ -18,9 +14,8 @@ just bench
 
 ## Results
 
-Each server pinned to **one core** — the regime that favours Node, whose event
-loop loses nothing to pinning — and the load generator on separate cores;
-medians of two rounds of five timed runs.
+Each server has one core, the regime that favours Node; medians of two rounds of five
+timed runs:
 
 | 1 pinned core | NestRS 7.0 | NestJS 12.4 · node:http | NestRS ahead |
 |---|---|---|---|
@@ -34,45 +29,35 @@ medians of two rounds of five timed runs.
 | Memory under load | **8–11 MB** | 87–186 MB | ×10–17 |
 | Cold start → first 200 | **~10 ms** | ~220 ms | ×22 |
 
-On a bare hello world, `node:http` keeps NestJS within a third of NestRS. The gap
-opens as soon as the framework does a framework's work — a guard and an
-interceptor on the route, a request body decoded into a DTO, a streamed reply —
-and the tail stays two to thirteen times shorter on every tier. NestRS writes its
-access line on every request and NestJS writes none; with that line off (the
-`quiet` variant), T1 reaches **~261k req/s**, ×1.7.
+On a bare hello world, NestJS stays within a third of NestRS. The gap opens with a
+guard, a decoded body or a streamed reply, and the tail is two to thirteen times
+shorter. With the access line only NestRS writes turned off, T1 reaches
+**~261k req/s**, ×1.7.
 
-Given **four cores**, one NestRS process takes all of them: T1 **~278k req/s**,
-T2 **~289k**, T4 **~320k**, while a NestJS process stays on its one event loop at
-~154k, ~93k and ~93k — ×1.8 to ×3.5 for one process each. These are floors: 64
-connections cap what a closed-loop load reaches at this latency. Node scales out
-by running one ~100 MB process per core; NestRS by giving its one process the
-cores.
+On **four cores**, one NestRS process answers T1 at **~278k req/s**, T2 at **~289k**
+and T4 at **~320k**; a NestJS process stays at ~154k, ~93k and ~93k, ×1.8 to ×3.5. These
+are floors: 64 connections cap what a closed-loop load reaches at this latency. Node
+scales out with one ~100 MB process per core.
 
-Measured 2026-11-11 on a 14-core Apple-silicon host, in a Linux VM (OrbStack,
-kernel 7.2) — rustc 1.97.1, Node 26.13.0, `@nestjs/core` 12.4.2, [oha](https://github.com/hatoo/oha) 1.16; 64
-connections, a discarded 10 s warmup, five timed runs of 15 s per tier; cold start
-is the median of the boots. That session's NestRS server called no
-`OpenTelemetry::init()`. The harness's server has called it since 2026-11-13, as
-`nestrs new` writes it, and builds on rustc 1.100, as 7.0 does: the command above
-measures a later binary than this table. Absolute figures move with hardware,
-and a virtualized host is a floor: the **ratios are the claim** — every run
-embeds its machine fingerprint, and the one command above replays the full
-protocol on yours.
+### Reading the machine
+
+Each run records its host:
+
+```text
+measured   2026-11-11, 14-core Apple-silicon host, Linux VM (OrbStack, kernel 7.2)
+toolchain  rustc 1.97.1, Node 26.13.0, @nestjs/core 12.4.2, oha 1.16
+load       64 connections, 10 s warmup discarded, five timed runs of 15 s per tier
+cold start median of the boots
+telemetry  no OpenTelemetry::init() in that session's server
+since      2026-11-13 the server calls it, and builds on rustc 1.100
+```
+
+Absolute figures move with hardware: the **ratios are the claim**.
 
 ### What exporting telemetry costs
 
-With an OTLP endpoint set, every request exports its span, its access line as a
-log record and a point in its duration histogram. The `exported` variant
-measures that against T1 on the same build, which calls
-`OpenTelemetry::init()` as `nestrs new` writes it, the collector on the load's
-cores discarding what it takes. Each launch measures T1, then the variant with
-all three signals or with one alone, the other two set to `none` through
-`OTEL_TRACES_EXPORTER`, `OTEL_LOGS_EXPORTER` and `OTEL_METRICS_EXPORTER`. A
-variant's cost is `1/rps(variant) − 1/rps(T1)` on one pinned core, read against
-its own launch's T1.
-
-All three signals cost **5.8 µs of CPU a request**, about half of T1's
-requests a second, and traces carry most of it:
+The `exported` variant sends each request's span, log record and duration over OTLP.
+Its cost is `1/rps(variant) − 1/rps(T1)`, against its own launch's T1:
 
 | Exported | CPU a request | Of T1's requests a second | p99 | Memory under load, over T1 |
 |---|---|---|---|---|
@@ -81,45 +66,34 @@ requests a second, and traces carry most of it:
 | logs alone | 1.0 to 1.1 µs | 84 to 86 % | 0.87 to 0.89 ms | 2.1 to 2.6 MB |
 | metrics alone | 0.6 to 0.9 µs | 87 to 91 % | 0.55 to 0.57 ms | 1.0 to 1.4 MB |
 
-T1 itself answers at a p99 of 0.50 to 0.52 ms in those launches, and each
-launch reads its variant's memory against its own T1's, which moves from one
-sitting to the next. Metrics leave on the periodic export, once a minute, so
-what a request pays for them is recording its point. Of each signal exported, the collector took a span
-or a log record for every request sent, except in one launch of traces alone,
-where it took 99.97 % of the spans. The SDK drops a span that finds its export
-queue full rather than make a request wait, and says so on the console
-([OpenTelemetry's limits](/opentelemetry/#limits)); that launch's console was not kept.
+```text
+measured   2026-11-16, same host, Linux VM (OrbStack, kernel 7.2.12)
+toolchain  rustc 1.100.0, oha 1.16.0, otelcol 0.165.0, the SDK's batch defaults
+load       64 connections, 30 s warmup discarded, five timed runs of 30 s per tier
+kept       eight of thirteen launches, runs within 5 % of one another
+```
 
-Measured 2026-11-16 on the same host, in the same Linux VM (OrbStack, kernel
-7.2.12) — rustc 1.100.0, oha 1.16.0, otelcol 0.165.0, the batch processor at the
-SDK's defaults; 64 connections, a discarded 30 s warmup, five timed runs of 30 s
-per tier, in two sittings. Of thirteen launches, the table keeps eight: those
-whose T1 and variant each held their five runs within 5 % of one another, as the
-[runbook](https://github.com/YV17labs/NestRS/blob/HEAD/bench/RUNBOOK.md) asks.
-Each of the five set aside had a run far from the others. It is a later session
-than the table above, so the difference between T1 and a variant is the figure,
-never their absolute rates.
+All three signals cost **5.8 µs of CPU a request**; T1's p99 is 0.50 to 0.52 ms. This
+session is later than the first table's, so read the difference between T1 and a
+variant, never a rate of one table against the other's.
+
+The collector took every span and record but in one launch of traces alone, 99.97 % of
+the spans: the SDK drops a span rather than make a request wait
+([limits](/opentelemetry/#limits)). The
+[runbook](https://github.com/YV17labs/NestRS/blob/HEAD/bench/RUNBOOK.md) says which
+launches are set aside.
 
 ## The contract
 
-Every contestant serves the exact same surface, verified before anything is
-measured:
+A gate first compares each answer with a golden file:
 
-- **Same bytes.** Status, media type, and body compared **byte for byte**
-  against golden files by a conformance gate. A contestant that fails the
-  gate is never benchmarked.
-- **Same depth.** The measured route must traverse router → DI-built
-  controller → **injected** service → the framework's standard JSON path.
-  Inlining the response, bypassing DI, or hand-rolling serialization
-  disqualifies the contestant — enforced by review, and the sources are
-  deliberately small enough to read.
-- **Same posture.** Each side is written the way its own CLI scaffolds it —
-  release build vs `NODE_ENV=production`, framework defaults untouched but
-  NestJS's adapter, swapped for `NodeAdapter` as its HTTP adapters page shows, no
-  per-request telemetry on either side, no reverse proxy, no TLS. Logging
-  stays as each ships it: NestRS writes its one access line per request.
+```json
+{"message":"Hello World"}
+```
 
-## The tiers
+- **Same bytes**, or the contestant is not run.
+- **Same depth**: router, DI-built controller, injected service, the framework's JSON.
+- **Same posture**: each side as its CLI scaffolds it, built for release.
 
 | Tier | Route | What it adds |
 |---|---|---|
@@ -130,42 +104,43 @@ measured:
 | T4 | `POST /echo` | a JSON request body read and decoded |
 | T5 | `GET /large` | a 35 KB JSON body |
 
-A contestant may declare variants of its own, measured in a boot of their own
-and never compared with a contestant that lacks them: NestRS declares T1 over
-HTTP/2 with prior knowledge, T1 with its access line off, T5 compressed, and T1
-exporting its telemetry over OTLP.
+T2 on NestRS's side:
+
+```rust title="bench/sut/nestrs/src/controller.rs"
+// …
+#[get("/layered")]
+#[use_guards(BearerGuard)]
+#[use_interceptors(PassInterceptor)]
+async fn layered(&self) -> Json<HelloDto> {
+    Json(HelloDto {
+        message: self.svc.greeting(),
+    })
+}
+// …
+```
 
 ## The protocol
 
-- Server and load generator pinned to **disjoint CPU sets** — they never
-  share a core.
-- Per tier: a discarded warmup, then repeated timed runs; **medians**
-  reported, raw output kept.
-- Headline figures use the single-core regime — Node's best case. A
-  multi-core regime is reported beside it, where tokio's multi-threaded
-  runtime pulls further ahead.
-- Every result embeds its **fingerprint**: CPU, kernel, toolchains, resolved
-  dependency versions, and the exact protocol parameters.
+One contestant alone:
+
+```bash
+just bench-one nestrs
+```
+
+- Server and load generator are pinned to disjoint CPU sets.
+- Each tier discards a warmup, then reports its medians.
+- Headline figures use one core.
+- Each result embeds its machine, versions and parameters.
 
 ## Limits
 
-- The harness compares **framework overhead** on a hello-world contract. It
-  does not claim your domain logic gets 1.5× faster — it claims the floor
-  under it is lower and the ceiling higher.
-- The race exports no telemetry on either side: an export raced against
-  NestJS would compare features, not frameworks. NestRS's export is measured
-  against its own T1, in its `exported` variant; its access line is measured
-  on, as it ships, and off in its `quiet` variant.
-- No database route, GraphQL, WebSocket, MCP or queue throughput, no TLS,
-  and no PHP or Go contestant yet.
-- Adding a contestant is a directory with a manifest — the harness knows no
-  framework. The contract, the gate, and the how-to live in
+- It measures framework overhead, never your domain logic.
+- The race exports no telemetry on either side.
+- No database, GraphQL, WebSocket, MCP, queue or TLS route is measured.
+- A contestant is a directory in
   [`bench/`](https://github.com/YV17labs/NestRS/tree/HEAD/bench).
 
 ## Going further
 
-- [Why NestRS](/why/) — what the framework carries beyond the numbers.
-- [Why not axum?](/why-not-axum/) — same native core; the comparison that
-  actually matters.
-- [Getting started](/getting-started/) — scaffold the same hello and measure
-  it yourself.
+- [Why NestRS](/why/): what the framework carries.
+- [Getting started](/getting-started/): run the same hello.

@@ -41,7 +41,8 @@ crates
 ```
 
 An app is named for what it serves, a module for its domain. Nothing below the
-composition root carries the project's name or the app's.
+composition root carries the project's name or the app's, though a single-app project
+may name its app after itself.
 
 ### Naming a module
 
@@ -63,8 +64,8 @@ It writes `crates/features/src/cities/` and the entity `City`.
 
 ### Exporting from a feature
 
-`mod.rs` is the export list: a type it does not re-export is one no other crate can
-inject.
+`mod.rs` is the export list. What it does not re-export stays `pub(crate)` or private,
+and no other crate can inject it:
 
 ```rust title="crates/features/src/users/mod.rs (from the demo, abridged)"
 mod dto;
@@ -107,7 +108,6 @@ There is never a `*_module.rs`: a second module is a second folder.
 
 The first question that answers settles the name:
 
-
 ```mermaid
 flowchart TD
   Q1{"Listed in<br/>providers = [..] ?"} -->|no| V["Consumed or vocabulary<br/>entity.rs, config.rs, dto.rs"]
@@ -118,8 +118,8 @@ flowchart TD
   Q3 -->|no| C["Named for what it is<br/>ability.rs, request_seq.rs"]
 ```
 
-
-- **Is it in `providers`?** If not, it is an entity, a config, a DTO or vocabulary.
+- **Is it in `providers`?** If not, it is an entity, a config, a DTO or vocabulary, and
+  needs no module: only what is injected by type does.
 - **Who calls it?** The framework calls a primitive, whose role word is in the table
   below.
 - **Does it own domain logic?** Then it is a `Service`; otherwise it is named for what
@@ -160,7 +160,8 @@ policy, in `ability.rs`, named for what it is.
 | Guard / Strategy / Pipe | `guard.rs` / `strategy.rs` / `pipe.rs` |
 | Interceptor / Exception filter | `interceptor.rs` / `exception_filter.rs` |
 | Module config | `config.rs` |
-| An edge's view of its unit | `view.rs`, at the edge crate's root |
+| An edge's view of its unit, `<Edge>View` | `view.rs`, at the edge crate's root |
+| Shared test doubles | `testing.rs`, at the crate's root, under `#[cfg(test)]` or a `test-support` feature |
 | Error types / Constants | `error.rs` / `constants.rs` |
 
 ### Placing an adapter's role
@@ -172,8 +173,11 @@ nestrs g schedule audio
 ```
 
 It writes `audio/schedule/tasks.rs`, never `tasks.rs` at the module's root. A layer
-that serves several edges stays at the root. A role name wins over `Service` only when
-the framework is the sole caller and the file holds no domain logic.
+that serves several edges stays at the module's root, and a crate whose subject is one
+layer keeps it at the crate's.
+
+A role name wins over `Service` only when the framework is the sole caller and the file
+holds no domain logic. A lifecycle hook never renames a service.
 
 ## The name everything else takes
 
@@ -189,14 +193,21 @@ authn/src/strategies/jwt.rs      JwtStrategy
 throttler/store.rs               RedisThrottler
 audio/transcoding.rs             Transcoding
 cities/subject.rs                City
+core/src/scope.rs                Scoped
+queue/src/consume.rs             consume::attempt, a function
 ```
 
-`nestrs lint` refuses one shape: a stem that appears nowhere in what the file declares.
-Such a file is named for a slot, and the next type about that slot lands there too.
+The shared word may stand in the folder or its singular, or be an inflection. A file
+whose main export is a function is a namespace, and owes no pairing. `nestrs lint`
+refuses one shape: a stem that appears nowhere in what the file declares.
+
+A [`#[subject]`](/authz/#subjects-no-table-holds) named for what it grants is a file of
+its own, as `Transcoding` is. One named for its port is `subject.rs`, as `City` is.
 
 ## When a role repeats
 
-A plural folder carries several of a role, and one of a kind is a file, `dto.rs`:
+A plural folder carries several of a role, and one of a kind is a file, `dto.rs`. The
+singular trait file stays at the parent:
 
 | Folder | File | Type |
 |---|---|---|
@@ -204,13 +215,17 @@ A plural folder carries several of a role, and one of a kind is a file, `dto.rs`
 | `entities/` | bare: `user.rs` | `User` |
 | `dtos/`, `commands/` | suffixed: `login_dto.rs` | `LoginDto` |
 
-Events take no plural folder, since `events/` is an edge: several sit at the port as
-`<fact>_event.rs`.
+Events take no plural folder, since `events/` is an edge: one payload is `event.rs` at
+the port, and several are `<fact>_event.rs`. A second service is a last resort, once a
+factory, a client or an enum has been taken out of the first.
 
 ## What a folder may not be called
 
 A module's sub-folders are edges and plural role folders, never a third kind such as
-`types/` or `shared/`. No crate is `shared` or `common`: it is named for what it holds.
+`types/` or `shared/`; a folder too full means the module is too big. No crate is
+`shared` or `common`: it is named for what it holds. `core` alone is named for its
+place: every crate composes on it, and it composes on none.
+
 A module takes none of these words, nor a family's:
 
 ```
@@ -230,8 +245,12 @@ A module about desktop applications is `programs/`; the one signing your users i
 
 ## The rules travel with your code
 
-`nestrs new` writes these rules into your project as `AGENTS.md`, beside a `CLAUDE.md`
-importing it. Every contributor and coding agent works under them. An existing project
+This page holds the rules for placing a file. Your project's `AGENTS.md`, which
+`nestrs new` writes beside a `CLAUDE.md` importing it, holds the full list, built from
+the source the framework works under itself.
+
+Every contributor and coding agent works under it, and it says where the framework's
+docs are read ([`nestrs docs`](/cli/#reading-the-docs-offline)). An existing project
 copies the file in.
 
 ## What fails if you get it wrong
@@ -245,18 +264,8 @@ $ nestrs g resource queue
 error: `queue` is reserved — the layout already spends it as the name of a transport adapter folder (`queue/`), so a module of that name makes every path that mentions it ambiguous. Pick the domain word instead: a module about desktop applications is `programs`, not `apps`.
 ```
 
-### Naming a file for nothing it declares
-
-The linter names the file and what it holds:
-
-```console
-$ nestrs lint
-  crates/features/src/posts/actor.rs
-    `actor` reaches none of `UploadTicket`
-    name the file from the type, or split it — a stem that reaches nothing is a slot, and a slot fills
-
-error: 1 of 1 files is named for a slot rather than a subject
-```
+A file named for nothing it declares is refused by `nestrs lint`, which prints the file
+and what it holds ([Checking the names](/cli/#checking-the-names)).
 
 ## Going further
 

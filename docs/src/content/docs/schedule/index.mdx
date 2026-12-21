@@ -54,7 +54,7 @@ cargo add nest-rs --features seaorm-schedule
 
 ## Wire it in
 
-### The schedule adapter
+### Adding the schedule adapter
 
 The host goes in its feature's schedule adapter like any other provider:
 
@@ -73,7 +73,7 @@ forget it and the boot fails naming `AudioService`. `#[scheduled]` brings
 [`ScheduleModule`](https://docs.rs/nest-rs-schedule/latest/nest_rs_schedule/struct.ScheduleModule.html),
 which attaches the scheduler once however many hosts bring it.
 
-### The app
+### Importing the adapter in the app
 
 The app imports the adapter and, for a job firing once, the lock it claims
 through:

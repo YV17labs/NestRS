@@ -44,7 +44,7 @@ cargo add nest-rs --features events
 
 ## Wire it in
 
-### The events adapter
+### Adding the events adapter
 
 The producer's `PostsModule` imports `EventsModule` to inject `Arc<EventBus>`,
 and the listener's `events/` adapter imports that port, so the bus arrives with
@@ -68,7 +68,7 @@ is a shared singleton, built once however many modules import it. It subscribes
 every reachable listener as the boot ends, before the first lifecycle hook, so
 an event an `#[on_module_init]` hook emits reaches its listeners.
 
-### The app
+### Importing the adapter in the app
 
 The app lists the adapter beside the edges it serves, so its imports say which
 reactions the binary runs:

@@ -254,20 +254,19 @@ test("a build whose menu autogenerates a folder Starlight reads as another is re
   stops(run, sentenceOf(() => menuOn([], 'queue', 'src/content/docs/queue/index.mdx')));
 });
 
+// No group is added: `menuIn` refuses one past its bound at config load, ahead of any page.
+test("a build whose menu autogenerates a folder holding no page, alone in its group, is refused, in menuOn's sentence", () => {
+  const run = build({}, {}, HELD, (text) =>
+    rewritten(text, "{ autogenerate: { directory: 'tutorial' } }", "{ autogenerate: { directory: 'tutorials' } }"),
+  );
+  stops(run, sentenceOf(() => menuOn([{ type: 'group', label: 'Tutorial', entries: [] }], 'x', 'x')));
+});
+
 test("a build whose menu names one page by two slugs is refused, in menuOn's sentence", () => {
   const item = "{ label: 'Introduction', slug: 'index' },";
   const run = build({}, {}, HELD, (text) => rewritten(text, item, `${item} { label: 'Home', slug: '' },`));
   const root = { type: 'link', href: '/', isCurrent: false };
   stops(run, sentenceOf(() => menuOn([{ type: 'group', label: 'Start here', entries: [root, root] }], '', 'x')));
-});
-
-test("a build whose menu holds a group of one page is refused, in menuOn's sentence", () => {
-  const group = "{ label: 'Lone', items: [{ autogenerate: { directory: 'lone' } }] }, ";
-  const run = build({}, {}, [...HELD, 'lone/index.mdx'], (text) =>
-    rewritten(text, "{ label: 'Tutorial', items:", `${group}{ label: 'Tutorial', items:`),
-  );
-  const menu = [{ type: 'group', label: 'Lone', entries: [{ type: 'link', href: '/lone/', isCurrent: false }] }];
-  stops(run, sentenceOf(() => menuOn(menu, 'x', 'x')));
 });
 
 // A canary of .claude/upstream/starlight.md: the day Starlight refuses this config itself, this test goes and `menuOn`'s refusal stays.

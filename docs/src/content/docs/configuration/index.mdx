@@ -979,7 +979,7 @@ at `warn` on `nest_rs::config`, by name and never by value:
 | Message | When | Fields |
 |---|---|---|
 | `config variable read by no config` | a config of this binary read the variable's namespace, and none read its key | `variable`, `namespace`, and `suggestion` — the nearest key that was read, when one is close enough, or the one key it names once renamed (`HSTS` for `SECURITY_HEADERS_HSTS`) |
-| `variable read by nothing since 7.0` | the key is one 7.0 retired, every row of [the upgrading guide's table](/upgrading/), which the crate that retired it declares and the namespace that reads it now was read (`<PREFIX>_HTTP__CORS_EXPOSED`, `<PREFIX>_OAUTH_RESOURCE__RESOURCE`, `<PREFIX>_REDIS__WORKER__SHUTDOWN_TIMEOUT_SECS`) — the words OpenTelemetry's retired namespace and the console's `<PREFIX>_LOG` are said in too | `variable`, `namespace` — the one reading it now — and `read_as`, the variable it became, when it became one |
+| `variable read by nothing since 7.0` | the key is one 7.0 retired, among those [step 3 of the upgrading guide](/upgrading/#3-rename-the-variables-that-moved) renames; the crate that retired it declares it, and the namespace that reads it now was read (`<PREFIX>_HTTP__CORS_EXPOSED`, `<PREFIX>_OAUTH_RESOURCE__RESOURCE`, `<PREFIX>_REDIS__WORKER__SHUTDOWN_TIMEOUT_SECS`) — the words OpenTelemetry's retired namespace and the console's `<PREFIX>_LOG` are said in too | `variable`, `namespace` — the one reading it now — and `read_as`, the variable it became, when it became one |
 | `config variable from the .env cascade shadowed by a config pinned in code; export it into the real environment, or set it in the pin` | a `.env` file sets a key a config reads, but the app pinned that config in code (`Module::for_root(cfg)`), which cuts its whole namespace off the cascade | `variable`, `namespace`, and `pinned_by` — the import that pinned it, `` `HttpModule::for_root(..)` at `imports[4]` of `ApiModule` `` |
 | `config variable under a misspelled namespace` | the variable's namespace is a near miss of one this binary read — other separators (`<PREFIX>_REDIS_QUEUE__LEASE_SECS` for `redis__queue`, `<PREFIX>_SEAORM_URL` for `seaorm`), another case, the prefix's included, since the loader folds none (`<PREFIX>_Seaorm__URL`, `nestrs_seaorm__url`), or one misspelled segment of six letters or more, a family member's included (`<PREFIX>_SEAROM__URL`, `<PREFIX>_OAUTH__RESOURSE__RESOURCE`) — **and its key is one that namespace reads**, or one edit from one | `variable`, `namespace` (the linked spelling), and `suggestion` — the name that is read |
 
@@ -998,7 +998,7 @@ The check runs where each config is read, against the keys it asked for, so a
 renamed required variable is named before the error its absence causes. A key read
 only behind a branch, as the other CORS keys behind `CORS_ORIGINS`, is reported
 when the branch was not taken. The upgrade guide shows
-[what a boot prints](/upgrading/#what-fails-if-you-get-it-wrong).
+[what a boot prints](/upgrading/#3-rename-the-variables-that-moved).
 
 The check belongs to a read of the environment. A config
 [seeded](#seeding-a-config), or loaded through

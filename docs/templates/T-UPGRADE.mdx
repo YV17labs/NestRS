@@ -1,0 +1,71 @@
+---
+title: Upgrading from <old>
+description: "The breaks between <old> and <new>, one before and after each: the parts of an app they touch (≤160 chars)."
+tableOfContents:
+  maxHeadingLevel: 2
+---
+
+One to three sentences: who this guide is for, and that its steps are in the order to
+take them.
+
+In each block, `-` is <old>'s code and `+` is <new>'s. Say which steps change behaviour
+alone, since no compiler sends a reader there.
+
+## 1. A family of breaks, verb first
+
+### Making the first change
+
+One or two sentences, ending on a colon:
+
+```diff lang="rust" title="crates/features/src/<module>/<role>.rs"
+-// The old line, as <old> compiles it.
++// The new line, as <new> compiles it. Changed lines alone: an import only where it moved.
+```
+
+One to three sentences on the consequence: what the compiler or the boot says, or what
+changes with nobody told.
+
+**What to search for:** `each_identifier`, `of_the_old_line`
+
+## 2. Another family of breaks
+
+A step keeps its number once released: the changelogs cite it.
+
+### Renaming a variable
+
+One or two sentences, ending on a colon:
+
+```diff lang="bash" title=".env"
+-NESTRS_<NAMESPACE>__<OLD_KEY>=…
++NESTRS_<NAMESPACE>__<NEW_KEY>=…
+```
+
+One sentence on what the boot says of the old name.
+
+**What to search for:** `<OLD_KEY>`
+
+### Reading an output the old release did not print
+
+One or two sentences saying the old release said nothing, ending on a colon:
+
+```text frame="terminal"
+ WARN … the line the new release prints, run once and pasted …
+```
+
+One sentence on what to do about it.
+
+**What to search for:** `the code that now prints it`
+
+## What fails if you get it wrong
+
+One row per symptom, the entry above it telling the rest:
+
+| What you see | What to do |
+|---|---|
+| the error or the behaviour a missed step leaves | the fix, or a link to its step |
+| another symptom | its fix |
+
+## Going further
+
+- [The changelog of <new>](https://github.com/YV17labs/NestRS/blob/HEAD/changelog/<new>.md): why each change was made.
+- [Semver policy](/semver/): what the next releases keep.

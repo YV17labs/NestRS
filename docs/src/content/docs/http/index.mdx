@@ -268,13 +268,13 @@ use nest_rs::http::{Json, Path, Result};
 use uuid::Uuid;
 
 #[input]
-struct RenamePost { title: String }
+struct RenamePostDto { title: String }
 
 #[output]
 struct Post { id: Uuid, title: String }
 
 #[put("/posts/{id}/title")]
-async fn rename(&self, id: Path<Uuid>, Json(body): Json<RenamePost>) -> Result<Json<Post>> {
+async fn rename(&self, id: Path<Uuid>, Json(body): Json<RenamePostDto>) -> Result<Json<Post>> {
     Ok(Json(self.svc.rename(*id, body.title).await?))
 }
 ```

@@ -276,3 +276,55 @@ Seventeen pages became nine: `/schedule/`, `/schedule/writing-a-lock/`,
   (`/redis-schedule/`, `/seaorm-schedule/`), and holds the ACL or grants a test
   reads off it.
 - **Extending is one page**, because one reader, the package author, opens it.
+
+## 2026-12-21 — start here, short
+
+Fifteen root and guide pages became fourteen, and the site holds 91 pages.
+`/packages/` became `/batteries-included/`, which lists each umbrella feature
+once with its page; `/why-not-axum/` joined `/why/`, which says when a bare
+router is enough; the NestJS guide is one page; and Laravel has its own, in the
+same shape: one controller on both sides, an equivalence table, a section per
+habit that changes, what fails. `/decorators/` and `/publish/` keep their earlier
+text: `ROADMAP.md`, item 14, holds the two.
+
+- **An upgrade guide is numbered H2 steps, one H3 a break**, each a before and
+  after with what to search for (`docs/STYLE.md` § B, T-UPGRADE). They replace
+  `<Steps>` and its tables: the released changelogs cite a step by its number,
+  and a table's row hides the name a reader searches for.
+- **Each side of a guide is read at its own release.** Checked against v6.1.0,
+  thirteen entries and some seventy rows of the 6.x guide named what only an
+  unreleased 7.0 had held: they left.
+- **A promise outranks a page's word budget.** The first cut of `/semver/` and
+  `/architecture/` met its budget by dropping promises and placing rules. They
+  came back, a sentence each. `/architecture/` holds what a reader placing a file
+  needs, and says a project's `AGENTS.md` holds the full list.
+- **What a coming-from page says of the other framework is read in its docs, at
+  its latest release.** NestJS 12.7 and Laravel 13 were, on 2026-12-22.
+
+**The measure**, taken on 2026-12-22: 187,000 words in 1,784 blocks, 105 words
+between two blocks, where the first measure read 295.
+
+**What it closes of the entries above**: the testing entry's policy tests and
+page-level rows, and the security entry's `#testing-a-policy`. The policy's tests
+stand on `/authz/#testing`, and each of the 45 pages holding a `Testing` has its
+row.
+
+**Refused:**
+
+- **A page set against axum**: it made `/why/`'s argument twice, and STYLE § D.3
+  sets no page against another project.
+- **`/packages/` kept beside the batteries**: two lists of one set drift.
+- **Naming Laravel Rust, or saying what Laravel lacks**: neither was run.
+- **`del=` and `ins=` marks in place of a `diff`**: `nestrs docs` prints the
+  source, where they tell a reader nothing.
+- **A fence written for the figure, or a script measuring prose**: padding, and
+  review holds the rhythm.
+- **The four refusals moved to `/authz/`**: a refusal crosses several
+  capabilities, so its home is the harness's page.
+
+**Left out, each with what closes it:**
+
+- About fifty untouched pages stay over 110 words a block alone, the threat model
+  and the security index first: a change of its own on each.
+- An entry's old side is held by the names it searches for, not compiled: a 6.1
+  project built entry by entry closes it.

@@ -1,475 +1,1008 @@
 ---
 title: Upgrading to the unreleased changes
-description: "The order onto the unreleased changes — manifest, GraphQL, errors, drivers, postures, reqwest, caching, data, storage, config, WebSockets — and what fails."
+description: "The breaks since the last release, one before and after each: manifest, GraphQL, errors, drivers, reqwest, data, storage, config and WebSockets."
+tableOfContents:
+  maxHeadingLevel: 2
 ---
 
-import { Steps } from '@astrojs/starlight/components';
+The changes not yet released make a major, numbered when it is cut. This guide holds its
+breaks so far, in the order to take them, and starts from a project building on the
+published release.
 
-The changes not yet released make a major: they take the designs the
-published release's compatibility held back, whatever they break. An attribute
-on a GraphQL operation applies to the method you wrote, a `Problem` is the one thing an edge reads in a handler's error, a
-`SafeLink` names the type it says, a data driver says what each handle holds,
-only a route's decorator opens its reads, an HTTP reply's `detail` is a
-sentence written for the client, a tick or listener failing with a `503`
-is filed at `warn`, a Redis line of the default instance names none, and,
-under the `reqwest` feature, a reqwest middleware's own failure says each URL by
-its origin and answers no client its problem. `#[http_code]` takes a final
-status alone, and an HTTP response stating no `Cache-Control` is sent
-`no-store`. A soft delete takes the row as loaded and is the one write that
-stamps it, and a value the database refused is `RepoError::Rejected`. An
-upload takes a `Put`, which a presigned `PUT` signs whole. A config loaded by
-hand is read through a reader of its own namespace, a named instance's with
-`read_for`. A WebSocket gateway's sockets sit in a registry of its own, which no
-other gateway's push reaches.
-This page is the order to take the changes in; the
-[changelog](https://github.com/YV17labs/NestRS/blob/HEAD/changelog/unreleased.md) says
-why each was made. The release holding them is numbered when it is cut, and
-this page holds its breaks so far.
+In each block, `-` is the published 7.x and `+` the unreleased changes. Most entries are
+compile errors. Steps 7 to 11, 13, 15, 16 and 18, part of step 3 and one entry each of
+steps 14 and 17 and two of step 19 change behaviour alone, so no compiler sends you there.
 
-You need the project building on the published release. Most steps are
-compile errors, so the compiler finds every site; a step that changes behaviour alone says so, and
-[What fails if you get it wrong](#what-fails-if-you-get-it-wrong) lists what the
-boot, a log or the wire shows when one is missed. An app on SeaORM with no
-`SafeLink` of its own takes steps 1 to 3, then reads steps 6 to 8: step 6 is a
-compile error only where a route read through one of the types it names, and
-steps 7 and 8 change behaviour alone, so no compiler sends you back to them; an
-app on Redis reads step 9 too, and one calling through reqwest-middleware
-under the `reqwest` feature reads steps 10 and 11, each of which changes
-behaviour alone. Every app serving HTTP reads step 13, which changes behaviour
-alone; step 12 is a compile error where a route declares an interim status. An
-app on SeaORM takes step 14, mostly compile errors where an entity declares
-`soft_delete`, and reads step 15, which changes behaviour alone; an app on an
-`s3://` store reads step 16. An app on storage takes step 17, a compile error
-wherever it uploads, whose refusals of a spaced type change behaviour alone. An
-app or a suite calling `nest_rs::config::read` itself reads step 18, which
-changes behaviour alone. An app on WebSockets takes step 19, compile errors but
-for a broadcast that counted on another gateway's sockets and a connection's
-number read as text or off `cx.peer()`, which change behaviour alone.
+## 1. Move the manifest
 
-<Steps>
+### Raising the requirement
 
-1. **Move the manifest.** In the root `Cargo.toml`, the `nest-rs` requirement
-   under `[workspace.dependencies]` moves from the published major to the one
-   holding these changes, at the number its changelog gives when it is cut; the
-   features you list stay as they are. Once that release's CLI is installed, it
-   prints this page offline in the project as it stands: `nestrs docs` there
-   refuses the rest and names the command
-   ([upgrade guides](/cli/#reading-an-upgrade-guide)).
+Name the major holding these changes, and keep your features:
 
-   The umbrella's `full` now takes `resilience`, so an app on `full` declaring a
-   `#[config]` of its own in the `resilience` namespace fails its boot, its type
-   and the framework's both claiming it: give yours another `namespace`, or list
-   the features you use in place of `full`. A module of a named instance is
-   written as its type, `RedisModule<Cache>`: `RedisModule::<Cache>`, the
-   spelling the published release taught, is refused at its `::`, naming the
-   type to write.
+```diff lang="toml" title="Cargo.toml"
+-nest-rs = { version = "7.0", features = ["http", "seaorm"] }
++nest-rs = { version = "<the major holding these changes>", features = ["http", "seaorm"] }
+```
 
-2. **Read each attribute on a GraphQL operation as the method's.**
-   `#[operations]` takes off a method only what it consumes — its role, its
-   posture, its layers, `#[meta]` and async-graphql's `#[graphql(…)]` — and
-   leaves every other attribute on the method you wrote, as a route's handler
-   does ([Keeping your own attributes on an operation](/graphql/#keeping-your-own-attributes-on-an-operation)):
+That release's CLI prints this page in your project,
+[offline](/cli/#reading-an-upgrade-guide).
 
-   | On an operation before | Now |
-   |---|---|
-   | `#[tracing::instrument]` naming the field's parameters, spanning the guards and the pipes | it spans the method's body, after the guards, the gate and the pipes, which the request's `graphql.field` span covers; skip the method's own parameters with no `Debug` — `skip_all`, or its `Scoped<T>`, `Piped<P>` and `&Context` by name — and its `err` records the method's own error |
-   | Rust's `#[deprecated]` | `#[graphql(deprecation = "…")]`, which the schema and its introspection show |
-   | `#[graphql(…)]` inside a `#[cfg_attr]` | written plain, the condition on the method as a `#[cfg]` |
-   | a `deny` or `warn` lint level, plain or under a `#[cfg_attr]`, which held the field | it holds the method's body, so a lint it denies there fails the build |
+**What to search for:** `nest-rs`
 
-   `cargo check` then compiles every operation, an instrument reading the
-   method's own `self` included.
+### Renaming a `resilience` namespace of your own
 
-3. **Say which decode failures are your client's.** A handler whose error
-   chain holds a serde error now answers `INTERNAL`, its chain filed at
-   `error`, on every edge: GraphQL, WebSocket and MCP answered
-   `INVALID_ARGUMENT` and filed nothing, so a partner's answer that did not
-   decode was blamed on the client. A handler decoding its client's own text
-   says so where it decodes,
-   `serde_json::from_str(&text).map_err(|e| Problem::from(DecodeError::from(e)))?`,
-   which answers `400` under `INVALID_ARGUMENT` without the value.
-   `DecodeError::in_chain` is gone. The rest of this step changes behaviour
-   alone:
+`full` now takes `resilience`, whose config claims that namespace:
 
-   - a `PipeError` a handler returns, bare or wrapped in its own error,
-     answers `400` `INVALID_ARGUMENT` on HTTP too, where an `anyhow` handler
-     answered `500`;
-   - a queue job whose method returns a `PipeError` dead-letters at its first
-     attempt, as any client error does, where it was retried within its budget;
-   - an exception filter on `Problem` catches a pipe's refusal it finds in a
-     chain — a per-argument one on GraphQL and MCP, a global data pipe's on
-     WebSocket — which the edge answered itself;
-   - an HTTP interceptor failing with the framework's `DecodeError` — a
-     `QueueError::Serialize` — answers `500`, where it answered `400`;
-   - on MCP, a `Problem` under `INVALID_ARGUMENT`, a `422` included, answers
-     `invalid_params` (`-32602`), where it answered `invalid_request`
-     (`-32600`).
+```diff lang="rust" title="crates/features/src/upstream/config.rs"
+-#[config(namespace = "resilience")]
++#[config(namespace = "upstream")]
+```
 
-   A test asserting `INVALID_ARGUMENT` for an upstream's unreadable answer
-   now reads `INTERNAL`.
+Two types on one namespace fail the boot, naming both. Its variables follow it: rename
+`<PREFIX>_RESILIENCE__*` to `<PREFIX>_UPSTREAM__*` in the same change, or list the features
+you use in place of `full`.
 
-4. **Name the type a `SafeLink` says.** `SafeLink::new(say)` over
-   `fn(&dyn Error) -> Option<String>` is gone: a sayer takes its own type,
-   `fn say(error: &AcmeError) -> Option<String>`, and is submitted by
-   reference, `nest_rs_core::inventory::submit! { nest_rs_core::SafeLink::of(&say) }`
-   — one entry per type, with no downcast and no `link_as`, since the
-   framework reads your type behind every pointer for you
-   ([Writing a database driver](/database/writing-a-driver/#when-the-backend-fails)).
-   A type has one sayer: an app that submitted its own over `reqwest::Error`
-   drops it, or claims an error type of its own holding reqwest's as its
-   `#[source]`.
+**What to search for:** `namespace = "resilience"`
 
-5. **A data driver of your own answers what each handle holds.**
-   `nest_rs::database::Executor` is one method, `holds()`: `Holds::Pool` over a
-   type implementing `HeldPool`, or `Holds::Transaction` over one implementing
-   `HeldTransaction`, every method required
-   ([Writing a database driver](/database/writing-a-driver/#the-executor)):
+### Writing an instance as a type
 
-   | The published `Executor` | Now |
-   |---|---|
-   | `as_any` | `executor.holds().downcast_ref::<T>()`, through every wrapper |
-   | `after_commit(work) -> Option<Deferred>` | `HeldTransaction::after_commit(work)`, which holds the work; on the pool the port runs it at once |
-   | `atomic` | `HeldPool::transaction` and `HeldTransaction::savepoint`, which a resilience policy's attempt runs in too |
-   | `write_outbox` | `Outbox::write`, the outbox `HeldTransaction::outbox` answers |
-   | `remove_outbox`, `remove_outbox_unique` | `OutboxKept::remove`, `remove_unique`, on what either handle's `outbox` answers |
-   | `non_transactional` | nothing: a subscription socket, like every continuation, runs on a pool unit of your binding |
+A named instance's module is a type, with no turbofish:
 
-   An app changes nothing here: `atomic`, `after_commit`, `Jobs::push` and
-   `cancel`, `#[resilient]` and `Repo` keep their signatures.
+```diff lang="rust" title="apps/api/src/module.rs"
+-#[module(imports = [RedisModule::<Cache>])]
++#[module(imports = [RedisModule<Cache>])]
+```
 
-6. **Declare a route's reads with its posture.** No parameter's type opens a
-   route's reads any more: `nest_rs::http::RouteResponseShaper`,
-   `ResponseShaping`, `RouteFuture`, `ShapedEndpoint` and
-   `nest_rs::authz::http::Authorize` are gone. A route that read scoped rows
-   because a parameter's type implemented `RouteResponseShaper` now reads
-   withheld until it declares `#[authorize(Action, Subject)]`, or
-   `#[public(Action, Subject)]` where a caller with no credential is admitted;
-   code that shaped a response through the trait moves to an
-   [interceptor](/fundamentals/interceptors/).
+`#[module]` refuses the `::` and names the type to write.
 
-7. **Write the sentence a client reads.** An error's `Display` is no longer an
-   HTTP reply's `detail`: `HttpError::new(e, status)` answers `status`'s
-   problem with no `detail`, whatever the status, and so does a
-   `ResponseError` that writes no `as_response`. `ProblemDetails::from_error`
-   is gone ([HTTP errors](/http/#errors)):
+**What to search for:** `::<`
 
-   | Before | Now |
-   |---|---|
-   | `HttpError::new(e, StatusCode::BAD_REQUEST)` for `e`'s sentence | `Problem::new(400, code::INVALID_ARGUMENT).with_detail("…")`, in words of your own |
-   | `HttpError::new(serde_err, StatusCode::BAD_REQUEST)` for a decode of the client's text | `Problem::from(DecodeError::from(serde_err))` |
-   | `ProblemDetails::from_error(status, title, &err)` | `ProblemDetails::from_problem(&problem)`, or `ProblemDetails::from_status(status).with_detail("…")` |
-   | `impl ResponseError` with no `as_response`, its `Display` the client's | `impl ToProblem`, its `Problem` carrying the sentence |
+## 2. Read each attribute on a GraphQL operation as the method's
 
-   This step changes behaviour alone: status, `title` and `code` are unchanged.
-   Behind a `5xx` the edge files the cause for the operator, at `error` (`warn`
-   behind a `503`). Behind a `4xx` nothing files it and only an [exception
-   filter](/fundamentals/exception-filters/) reads it: a reason the operator
-   needs there is a line the handler writes, and one the client needs is its
-   `with_detail`.
+`#[operations]` takes only its own attributes and leaves
+[every other one](/graphql/#keeping-your-own-attributes-on-an-operation) on your method.
 
-8. **Move an alert on a `503` tick or listener to `warn`.** A scheduled job or
-   an event listener failing with a `503` — a resilience policy's refusal, a
-   filter's, any `Problem` its error's chain carries — is filed at `warn` as
-   `scheduled job failed; unavailable` or `event listener failed; unavailable —
-   dispatch continues with the next listener`, where it was `scheduled job
-   failed` or `event listener failed — dispatch continues with the next
-   listener` at `error`. A `503` an error states through `ToProblem` alone — a
-   `ServiceError` for a statement cancelled at its bound — is read by neither
-   edge, and stays at `error` unless a filter answers it. This step changes
-   behaviour alone: a log filter or an alert reading the old level or message
-   reads the new pair.
+### Instrumenting the method's body
 
-9. **Match the default Redis instance by its field's absence.** A line on
-   `nest_rs::redis` of the default instance carries no `instance`, where it
-   carried `instance = ""`; a named instance's still says it,
-   `instance = "cache"`. This step changes behaviour alone: a log filter, a
-   query or an alert matching `instance=""` matches a line with no `instance`.
+An instrument now covers the method's body alone:
 
-10. **Match a reqwest middleware's own failure by its origin.** Under the
-    `reqwest` feature, a line filing a failure of a reqwest client's middlewares
-    — a token fetch's, a signing middleware's own — cuts each URL its sentence
-    writes whole to its scheme, host and port. The published release said that
-    sentence whole. A URL whose userinfo holds a whitespace, a control
-    character, a double quote or an angle bracket unencoded, and no `/`, `?`,
-    `#` or `\`, is said by its scheme alone, its userinfo read on to its `@`. So
-    is one with an `@` past its authority's end — the first `/`, `?`, `#` or `\`
-    — whose host could be a userinfo's. So is one whose IPv6 literal does not
-    close, whose host cannot be told from its port. An alert on the host matches
-    nothing on such a line. A URL written in parts, as a request's `{:?}` prints
-    one, is said as it reads, and so is what follows such a character in a path,
-    a query, a fragment, or a userinfo holding a `/`, `?`, `#` or `\` beside it.
-    A status reqwest's own sentence says is told by its code, and nothing after
-    it: neither that request's URL nor any cause after it. A reason phrase
-    reqwest's `{:?}` quotes is told `ReasonPhrase(..)`, and the rest of the
-    sentence is said on. This step changes behaviour alone. A query or an alert
-    matching a path or a query string there matches the origin. One matching a
-    reason phrase matches the status's code, or `ReasonPhrase(..)` where the
-    sentence quoted reqwest's `{:?}`. One matching what followed reqwest's own
-    sentence for a status matches nothing.
+```diff lang="rust" title="crates/features/src/posts/graphql/resolver.rs"
+-#[tracing::instrument]
++#[tracing::instrument(skip_all)]
+```
 
-11. **Expect a reqwest middleware's own problem answered as the server's
-    failure.** Under the `reqwest` feature, beneath a failure of a reqwest
-    client's middlewares, an edge, a job and every reader of an error's chain
-    answer a resilience policy's refusal alone. A problem a middleware's own
-    request was answered — a token fetch's `401` — is the server's outbound
-    failure: it is answered opaquely, and a job failing on it is retried. The
-    published release answered it as the client's own and dead-lettered the job.
-    This step changes behaviour alone. A client branching on that status reads
-    `500` `INTERNAL`. The edge files that request's chain once at `error` on its
-    target, as it files any opaque failure, where the published release filed
-    nothing, and the unit's line says it failed, a `500` on HTTP. A job's line
-    says it is retried where it said it was dead-lettered. An alert on an edge's
-    `error` lines or its `5xx` rate counts those requests.
-    `nest_rs::core::Failure::find` finds no type beneath that error — reqwest's
-    own, an I/O error, a `Problem` but a policy's refusal — so an interceptor or
-    a layer reading one there reads `None`, and an exception filter whose
-    `Exception` is one is no longer reached; a job waits its queue's backoff,
-    never a `Retry-After` such a problem asks. An error holding
-    reqwest-middleware's behind `#[error(transparent)]` hides it from every
-    reader and still answers that problem: hold it as the `#[source]`.
+The guards and the pipes run before the span, inside the request's `graphql.field` one. A
+parameter with no `Debug` that you do not skip is `E0277`.
 
-12. **Declare the final status a route answers.** `#[http_code(N)]` takes
-    `200..=999`: a `1xx` is an interim status (RFC 9110 §15.2), never an
-    answer a route ends on, and it is refused at compile time where the
-    published release took `100..=999`. Write the status the route answers in
-    its place ([Fixing the status on the route](/http/#fixing-the-status-on-the-route)).
+**What to search for:** `#[tracing::instrument]`
 
-13. **State the `Cache-Control` of a route meant to be cached.** Every HTTP
-    response stating no `Cache-Control` is now sent `no-store`, where the
-    published release sent none and left it to a cache's heuristics. Give a
-    route meant to be cached its own,
-    `#[response_header("cache-control", "public, max-age=60")]`, or set
-    `<PREFIX>_HTTP__SECURITY_HEADERS_CACHE_CONTROL=off` (`cache_control: None`
-    pinned) to keep the published behaviour for every response
-    ([Setting the security headers](/http/#setting-the-security-headers)).
+### Deprecating a field in the schema
 
-14. **Hand a soft delete the row as loaded, and stamp a row with it alone.**
-    On an entity declared `soft_delete`
-    ([Soft-deleting rows](/seaorm/#soft-deleting-rows)):
+Deprecate a field for its clients, in async-graphql's word:
 
-    | Before | Now |
-    |---|---|
-    | `Repo::soft_delete(model, Column::DeletedAt)`, or an active model rewritten first | `Repo::soft_delete(model)`, the loaded `Model`: the entity's declared `deleted_at` is stamped |
-    | `deleted_at: Option<DateTimeUtc>`, or another time type | `deleted_at: Option<DateTimeWithTimeZone>`, the same `timestamptz`: no migration |
-    | `#[expose(input(create, update))]` on `deleted_at` | `input(create)`, or no input: a delete alone writes the stamp |
-    | `Repo::update` setting `deleted_at` to a value | `Repo::soft_delete` or `Deletable::delete` |
-    | `insert_unscoped_or_existing` of a row already deleted | `insert_unscoped`, which meets no key |
+```diff lang="rust" title="crates/features/src/posts/graphql/resolver.rs"
+-#[deprecated(note = "ask `posts`")]
++#[graphql(deprecation = "ask `posts`")]
+```
 
-    The last two are refused at run time, before anything is sent. A hook
-    changes behaviour alone: `before_save` sees `deleted_at` unset, and a repeat
-    delete on a tombstone runs no `after_save`.
+The old attribute is a compile error naming the new one.
 
-15. **Match a refused value as `RepoError::Rejected`.** A data exception
-    (SQLSTATE class `22`, a malformed UUID among them), a `NOT NULL` or a
-    `CHECK` refusal is `RepoError::Rejected`, where it was `RepoError::Other`
-    ([When the database refuses](/seaorm/#when-the-database-refuses)). This step
-    changes behaviour alone: every edge still answers it `500`.
+**What to search for:** `#[deprecated`
 
-16. **Say what signs your store.** An `s3://` store signs as
-    `<PREFIX>_STORAGE__CREDENTIALS` says, `static` unless set: `ACCESS_KEY`
-    and `SECRET_KEY` as before, an unset pair still failing the boot. A
-    workload holding an AWS role — on ECS, EKS or EC2 — can drop its pair: set
-    `<PREFIX>_STORAGE__CREDENTIALS=chain` and remove `ACCESS_KEY`, `SECRET_KEY`
-    and `SESSION_TOKEN`, each of which fails the boot beside it
-    ([Credentials](/storage/#credentials)). This step changes behaviour alone,
-    and only where a deployment sets a variable the store now reads:
-    `<PREFIX>_STORAGE__CREDENTIALS` or `<PREFIX>_STORAGE__SESSION_TOKEN` beside
-    `memory:///` fails the boot naming it, as every S3 setting there does;
-    under `chain`, the chain's `AWS_*` variables are read from the deployment —
-    `AWS_ACCESS_KEY_ID` and its pair, a web identity's, a container's,
-    `AWS_EC2_METADATA_DISABLED`, `AWS_EC2_METADATA_SERVICE_ENDPOINT` and its
-    `_MODE` —
-    each failing the boot naming it where it cannot be used.
+### Writing `#[graphql(…)]` plain
 
-17. **Upload with a `Put`.** The three upload calls take one `Put`, what an
-    upload stores beside its bytes
-    ([Presigning an upload](/storage/#presigning-an-upload)):
+A condition goes on the method, never around the attribute:
 
-    | Before | Now |
-    |---|---|
-    | `presign_put(key, &SignedPut::new(t), expires)` | `presign_put(key, &Put::new(t), expires)` |
-    | `put_bytes(key, bytes, t)` | `put_bytes(key, bytes, &Put::new(t))` |
-    | `put_stream(key, t, stream)` | `put_stream(key, &Put::new(t), stream)` |
-    | `StorageError::Unsignable { argument, reason }` | `StorageError::InvalidArgument { argument, reason }`, answered by all three calls |
+```diff lang="rust" title="crates/features/src/posts/graphql/resolver.rs"
+-#[cfg_attr(feature = "beta", graphql(name = "postCount"))]
++#[cfg(feature = "beta")]
++#[graphql(name = "postCount")]
+```
 
-    Three refusals change behaviour alone, each answered at the call before
-    anything is sent: `presign_put` refuses a type holding a space or a comma,
-    so `text/plain; charset=utf-8` is written `text/plain;charset=utf-8`; every
-    call refuses a type holding two spaces in a row; and `put_bytes` and
-    `put_stream` refuse a type no header carries — a control character, a byte
-    beyond ASCII, a blank or padded value — which `presign_put` already
-    refused.
+The wrapped form is refused, since no macro would read it. The condition now covers the whole
+operation: without the feature, the field is gone, where it kept its default name.
 
-18. **Build a hand reader for the namespace it fills.**
-    `nest_rs::config::read` fills a config's default instance, and refuses a
-    `ConfigService` built for another namespace than the one the config
-    declares. `read_for::<Marker, _>` fills a named instance, through a reader
-    of that instance's namespace, and answers `Instanced<Marker, C>`
-    ([Writing a config source](/configuration/writing-a-source/#seeding-a-named-instance)):
+**What to search for:** `#[cfg_attr`, `graphql(`
 
-    | Before | Now |
-    |---|---|
-    | `read(&ConfigService::with_source("database", source), SeaOrmConfig::default())`, which loaded what the source held under `database`, `Default` where it held nothing | `ConfigService::with_source("seaorm", source)`, the namespace `SeaOrmConfig` declares |
-    | `read(&ConfigService::with_vars("fixture", vars), RedisConfig::default())` in a test, which read `vars` under names no deployment sets | `ConfigService::with_vars("redis", vars)` |
-    | `read(&ConfigService::for_namespace("redis__cache"), RedisConfig::default())`, which read the instance's variables into a bare `RedisConfig` | `read_for::<Cache, _>(&ConfigService::for_namespace("redis__cache"), RedisConfig::default())`, its value seeded as it is, or taken out with `into_inner()` |
+### Denying a lint on an operation
 
-    A second resource read under a namespace of your own, with no marker, read
-    its variables too and is refused now. For `redis__analytics`, declare
-    `#[instance] pub struct Analytics;` and read it as the last row does: its
-    variables keep their names. Where the namespace does not hold the marker's
-    name right after the vendor, rename its variables to the one
-    [an instance reads](/configuration/#naming-an-instances-variables).
+A lint level now holds your method's body, not the generated field:
 
-    It changes behaviour alone: the boot or the test stops where the config is
-    read. `Config::from_env` called directly is unchanged.
+```diff lang="rust" title="crates/features/src/posts/graphql/resolver.rs"
+-#[deny(unused_variables)] // held the generated field
++#[deny(unused_variables)] // holds the body you wrote
+```
 
-19. **Name the gateway whose sockets you push to.** Each gateway's sockets sit
-    in a registry of its own, `WsServer<TheGateway>`, and a connection's handle
-    names its gateway
-    ([Isolating each gateway's sockets](/ws/#isolating-each-gateways-sockets)):
+A lint it denies there fails the build.
 
-    | The published release | Now |
-    |---|---|
-    | `client: &WsClient` in a `#[messages]` handler or hook | `client: &WsClient<Self>` |
-    | `#[inject] server: Arc<WsServer>`, the default registry every gateway without a namespace shared | `Arc<WsServer<ChatGateway>>`, the gateway whose sockets it reaches, in a provider of the gateway's adapter ([Pushing from a service](/ws/#pushing-from-a-service)) |
-    | `#[gateway(path = "/notify", namespace = NotificationsNs)]`, `struct NotificationsNs;` and `WsServer<NotificationsNs>` | `#[gateway(path = "/notify")]`, no marker, and `WsServer<NotificationsGateway>` |
-    | `nest_rs::ws::Global`, or `WsServer` listed in a module's `providers` | nothing: `WsModule` provides each gateway's registry, and none is shared |
-    | one broadcast reaching the sockets of every gateway on the default registry, or of every gateway naming one marker, which the 7.x line's patch allows | one push per gateway, each through its own `WsServer<G>` |
-    | a `ConnId` read as a `u64`, or built from one | `client.id().number()` where a number is read; an id comes from `client.id()` alone, and answers only at its gateway's registry. A number counts from `0` in each gateway, so two gateways' connections can share one: key a map spanning gateways by the `ConnId` itself (`Copy`, `Eq`, `Hash`), never by its number or its text |
-    | `client.clone()`, or `WsClient::new(id, registry)`, to push later | keep `client.id()`, and push through `Arc<WsServer<TheGateway>>`'s `emit` |
-    | `client.registry()`, `nest_rs::ws::Registry` and its `broadcast_value`, `emit_to_value`, `emit_value` | `client.broadcast(event, &value)` for a `serde_json::Value`; `WsServer<TheGateway>`'s `join(id, room)` and `leave(id, room)` by id |
-    | `WsView::client()` in a layer | `cx.peer()` for the connection's number and `respond` to answer: the view holds no connection |
-    | `WsClient::for_test()` handed to `Gateway::dispatch` or a hook | `WsClient::<TheGateway>::for_test()` |
-    | `nest_rs::ws::WsNamespaces` | `nest_rs::ws::WsRegistries` |
+**What to search for:** `#[deny(`
 
-    Two changes compile as they are and change behaviour alone, so look for them:
+## 3. Say which decode failures are your client's
 
-    - **A broadcast that counted on another gateway's sockets** reaches its own
-      gateway's alone, its count with it. Add the push through that gateway's
-      registry where its sockets must hear it.
-    - **A connection's number read as text or in a layer**, by
-      `client.id().to_string()`, `format!("{}", client.id())` or `cx.peer()`'s
-      `connection`, was unique across the gateways sharing a registry and is now
-      unique in its gateway alone. Key what spans gateways by the `ConnId`, or in
-      a layer by the path `cx.served_address()` names, beside the number.
+### Decoding your client's own text
 
-</Steps>
+A serde error in a handler's chain now answers `INTERNAL`, so claim your client's where
+you decode it:
+
+```diff lang="rust" title="crates/features/src/posts/service.rs"
+-let filter: Filter = serde_json::from_str(&text)?;
+-let report = DecodeError::in_chain(&error);
++let filter: Filter =
++    serde_json::from_str(&text).map_err(|e| Problem::from(DecodeError::from(e)))?;
+```
+
+It answers `400` without the value. `DecodeError::in_chain` is gone.
+
+**What to search for:** `serde_json::from_str`, `DecodeError::in_chain`
+
+### Returning a `PipeError`
+
+A `PipeError` in a handler's error is the client's on every edge:
+
+```diff lang="rust" title="crates/features/src/posts/http/controller.rs"
+-Err(anyhow::Error::from(PipeError::new("must be a cursor"))) // 500 on HTTP
++Err(anyhow::Error::from(PipeError::new("must be a cursor"))) // 400 INVALID_ARGUMENT
+```
+
+No compile error: a queue job returning one dead-letters at its first attempt.
+
+**What to search for:** `PipeError`
+
+### Catching a pipe's refusal
+
+A filter on `Problem` now catches the refusal of a pipe:
+
+```diff lang="rust" title="crates/features/src/posts/graphql/exception_filter.rs"
+-type Exception = Problem; // the edge answered a pipe's refusal itself
++type Exception = Problem; // called for it, on GraphQL, MCP and WebSocket
+```
+
+No compile error: the filter's answer reaches the client in place of the edge's.
+
+**What to search for:** `type Exception = Problem`
+
+### Failing an interceptor on a decode
+
+An HTTP interceptor failing with the framework's `DecodeError` is the server's failure:
+
+```diff lang="rust" title="crates/features/src/posts/http/interceptor.rs"
+-self.jobs.push(AudioQueue, command).await?; // `QueueError::Serialize` answered 400
++self.jobs.push(AudioQueue, command).await?; // it answers 500
+```
+
+No compile error: the client reads the new status.
+
+**What to search for:** `.push(`, in every interceptor
+
+### Reading an MCP refusal
+
+A `Problem` a handler returns under `INVALID_ARGUMENT` answers MCP's `invalid_params`:
+
+```diff lang="json"
+-{ "code": -32600, "message": "limit is at most 100" }
++{ "code": -32602, "message": "limit is at most 100" }
+```
+
+A `422` under that class answers it too. A guard's denial and any other `4xx` keep `-32600`,
+and a refused pipe already answered `-32602`.
+
+**What to search for:** `-32600`, in your clients
+
+### Asserting an upstream's unreadable answer
+
+A partner's answer that does not decode is no longer the client's fault:
+
+```diff lang="rust" title="apps/api/tests/e2e/posts.rs"
+-assert_eq!(body["code"], "INVALID_ARGUMENT");
++assert_eq!(body["code"], "INTERNAL");
+```
+
+The operator's log gains its chain at `error`.
+
+**What to search for:** `INVALID_ARGUMENT`
+
+## 4. Name the type a `SafeLink` says
+
+### Saying your own error type
+
+A sayer takes your type and is submitted by reference:
+
+```diff lang="rust" title="crates/acme/src/error.rs"
+-fn say(error: &(dyn Error + 'static)) -> Option<String> {
+-    error.downcast_ref::<AcmeError>().map(AcmeError::to_string)
++fn say(error: &AcmeError) -> Option<String> {
++    Some(error.to_string())
+ }
+-nest_rs_core::inventory::submit! { nest_rs_core::SafeLink::new(say) }
++nest_rs_core::inventory::submit! { nest_rs_core::SafeLink::of(&say) }
+```
+
+The old call is `E0599`, and a sayer over `&dyn Error` is `E0277`.
+
+**What to search for:** `SafeLink::new`, `downcast_ref`
+
+### Keeping one sayer per type
+
+The framework may say a library's error already, so claim one of your own:
+
+```diff lang="rust" title="crates/acme/src/error.rs"
+-fn say(error: &(dyn Error + 'static)) -> Option<String> {
+-    error.downcast_ref::<reqwest::Error>().map(host_of)
++#[derive(Debug, thiserror::Error)]
++#[error("the parcel service failed")]
++pub struct ParcelError(#[source] reqwest::Error);
+```
+
+Two sayers of one type refuse the boot: `contested safe link: … is claimed by two sayers`.
+
+**What to search for:** `downcast_ref::<reqwest::Error>`
+
+## 5. A data driver of your own answers what each handle holds
+
+An app changes nothing here: `atomic`, `after_commit`, `Jobs::push`, `#[resilient]` and
+`Repo` keep their signatures.
+
+### Answering `holds()`
+
+`Executor` is one method, saying whether a handle is a
+[pool or a transaction](/database/writing-a-driver/#the-executor):
+
+```diff lang="rust" title="crates/acme/src/executor.rs"
+-fn as_any(&self) -> &dyn Any { self }
++fn holds(&self) -> Holds<'_> { Holds::Pool(&self.pool) }
+
+-executor.as_any().downcast_ref::<AcmeExecutor>()
++executor.holds().downcast_ref::<AcmePool>()
+```
+
+A handle leaving it out is `E0046`, naming `holds`.
+
+**What to search for:** `as_any`
+
+### Holding the work until the commit
+
+A transaction implements `HeldTransaction`, every method required:
+
+```diff lang="rust" title="crates/acme/src/executor.rs"
+-fn after_commit(&self, work: Deferred) -> Option<Deferred> { … }
+-fn atomic(&self) -> Option<Arc<dyn AtomicBlock>> { … }
++fn after_commit(&self, work: Deferred) { … }
++fn savepoint(&self) -> Arc<dyn AtomicBlock> { … }
+```
+
+A pool opens its block through `HeldPool::transaction`, and the port runs its deferred
+work at once.
+
+**What to search for:** `after_commit`, `atomic`
+
+### Writing the outbox
+
+The outbox is a value a handle's `outbox()` answers:
+
+```diff lang="rust" title="crates/acme/src/outbox.rs"
+-fn write_outbox(&self, records: &mut dyn Iterator<Item = OutboxRecord>) -> …
+-fn remove_outbox<'a>(&'a self, queue: &'a str, id: Uuid) -> …
+-fn remove_outbox_unique<'a>(&'a self, queue: &'a str, key: &'a str) -> …
++fn write(&self, records: Vec<OutboxRecord>) -> …
++fn remove<'a>(&'a self, queue: &'a str, id: Uuid) -> …
++fn remove_unique<'a>(&'a self, queue: &'a str, key: &'a str) -> …
+```
+
+`Outbox` holds the first, `OutboxKept` the two others.
+
+**What to search for:** `write_outbox`, `remove_outbox`, `remove_outbox_unique`
+
+### Dropping `non_transactional`
+
+A subscription's socket opens a pool unit of your binding, so nothing replaces it:
+
+```diff lang="rust" title="crates/acme/src/executor.rs"
+-fn non_transactional(&self) -> Option<Arc<dyn Executor>> { … }
+```
+
+Left in the `impl`, it is `E0407`.
+
+**What to search for:** `non_transactional`
+
+## 6. Declare a route's reads with its posture
+
+### Declaring a route's reads
+
+No parameter's type opens a route's reads any more:
+
+```diff lang="rust" title="crates/features/src/posts/http/controller.rs"
+-async fn drafts(&self, envelope: PostEnvelope) -> … // the type is a `RouteResponseShaper`
++#[authorize(Read, PostEntity)]
++async fn drafts(&self) -> …
+```
+
+Undeclared, the reads are withheld and `current_ability()` answers `None`. Write
+`#[public(Read, PostEntity)]` only where a caller with no credential may read those rows.
+
+**What to search for:** `RouteResponseShaper`, then each type implementing it
+
+### Moving a shaper to an interceptor
+
+`RouteResponseShaper` is gone, so an
+[interceptor](/fundamentals/interceptors/) shapes the response:
+
+```diff lang="rust" title="crates/features/src/posts/http/interceptor.rs"
+-impl RouteResponseShaper for PostEnvelope {
+-    fn capture(req: &Request) -> Option<Box<dyn ResponseShaping>> { … }
++#[async_trait]
++impl Interceptor for PostEnvelope {
++    async fn intercept(&self, cx: &mut UnitContext<'_>, next: Next<'_>) -> Outcome { … }
+ }
+```
+
+The old `impl` is `E0405`. `RouteFuture`, `ShapedEndpoint` and `nest_rs::authz::http::Authorize`
+are gone with it.
+
+**What to search for:** `RouteResponseShaper`, `ResponseShaping`
+
+## 7. Write the sentence a client reads
+
+An error's `Display` is no longer an HTTP reply's `detail`. Status, `title` and `code` are
+unchanged, and only an [exception filter](/fundamentals/exception-filters/) reads the cause
+of a `4xx`.
+
+### Writing a `4xx`'s sentence
+
+Say what the client needs in words of your own:
+
+```diff lang="rust" title="crates/features/src/posts/http/controller.rs"
+-HttpError::new(err, StatusCode::BAD_REQUEST)
++Problem::new(400, code::INVALID_ARGUMENT).with_detail("the slug is taken")
+```
+
+No compile error: the old line answers a `400` with no `detail`. No line files the cause of a
+`4xx`, so write one in the handler where the operator needs it.
+
+**What to search for:** `HttpError::new`
+
+### Answering a decode
+
+A decode of the client's text has its own problem:
+
+```diff lang="rust" title="crates/features/src/posts/http/controller.rs"
+-.map_err(|err| HttpError::new(err, StatusCode::BAD_REQUEST))?;
++.map_err(|err| Problem::from(DecodeError::from(err)))?;
+```
+
+The reply says where and what kind, never the value.
+
+**What to search for:** `StatusCode::BAD_REQUEST`
+
+### Building a problem document
+
+`ProblemDetails::from_error` is gone, since it sent the error's own sentence:
+
+```diff lang="rust" title="crates/features/src/posts/http/exception_filter.rs"
+-ProblemDetails::from_error(status, "Conflict", &err)
++ProblemDetails::from_status(status).with_detail("the slug is taken")
+```
+
+`ProblemDetails::from_problem(&problem)` builds one from a `Problem`.
+
+**What to search for:** `ProblemDetails::from_error`
+
+### Replacing a bare `ResponseError`
+
+A `ResponseError` with no `as_response` no longer sends its `Display`:
+
+```diff lang="rust" title="crates/features/src/posts/error.rs"
+-impl ResponseError for PostError {
+-    fn status(&self) -> StatusCode { StatusCode::CONFLICT }
++impl ToProblem for PostError {
++    fn to_problem(&self) -> Option<Problem> {
++        Some(Problem::new(409, code::CONFLICT).with_detail("the slug is taken"))
++    }
+ }
+```
+
+No compile error: its reply loses the `detail`.
+
+**What to search for:** `impl ResponseError`
+
+## 8. Move an alert on a `503` tick or listener to `warn`
+
+### Reading a `503` tick or listener at `warn`
+
+A tick or a listener failing on an unavailable dependency has a line of its own:
+
+```diff lang="text"
+-ERROR nest_rs::schedule: scheduled job failed
+-ERROR nest_rs::events: event listener failed — dispatch continues with the next listener
++ WARN nest_rs::schedule: scheduled job failed; unavailable
++ WARN nest_rs::events: event listener failed; unavailable — dispatch continues with the next listener
+```
+
+No compile error: an alert on the old pair stays silent. A `503` said through `ToProblem`
+alone stays at `error`.
+
+**What to search for:** `scheduled job failed`, `event listener failed`, in your dashboards
+
+## 9. Match the default Redis instance by its field's absence
+
+### Matching the default instance by its field's absence
+
+Only a named instance's line says `instance`:
+
+```diff lang="text"
+- WARN nest_rs::redis: redis connect timed out instance="" endpoint=cache:6379 attempt=3 timeout_ms=5000
++ WARN nest_rs::redis: redis connect timed out endpoint=cache:6379 attempt=3 timeout_ms=5000
+```
+
+No compile error: a query on the empty value matches nothing.
+
+**What to search for:** `instance=""`, in your dashboards
+
+## 10. Match a reqwest middleware's own failure by its origin
+
+Both entries hold under the `reqwest` feature, for a failure raised by a client's
+middleware.
+
+### Reading a URL by its origin
+
+A URL such a sentence writes is cut to its scheme, host and port:
+
+```diff lang="text"
+-error sending request for url (https://idp.example/token?tenant=acme)
++error sending request for url (https://idp.example)
+```
+
+No compile error: an alert on a path or a query matches nothing.
+
+**What to search for:** `/token?`, in your dashboards
+
+### Reading a status by its code
+
+A status reqwest says is told by its code, and nothing after it:
+
+```diff lang="text"
+-HTTP status client error (401 Unauthorized) for url (https://idp.example/token)
++HTTP status client error (401)
+```
+
+No compile error: match the code, never its phrase.
+
+**What to search for:** `401 Unauthorized`, in your dashboards
+
+## 11. Expect a reqwest middleware's own problem answered as the server's failure
+
+These hold under the `reqwest` feature too. A resilience policy's refusal alone is still
+read there.
+
+### Reading a middleware's refusal as the server's
+
+A token fetch answered `401` is no longer your client's `401`:
+
+```diff lang="http"
+-HTTP/1.1 401 Unauthorized
++HTTP/1.1 500 Internal Server Error
+```
+
+The edge files the chain at `error`, so an alert on `5xx` counts it.
+
+**What to search for:** `401`, in your clients
+
+### Retrying its job
+
+A job failing on it is retried in place of dead-lettered:
+
+```diff lang="text"
+-job dead-lettered: non-retryable failure
++job failed; will retry within the budget
+```
+
+It waits its queue's backoff, whatever `Retry-After` the answer asked.
+
+**What to search for:** `job dead-lettered`, in your dashboards
+
+### Finding nothing beneath it
+
+`Failure::find` reads no type beneath a middleware's failure:
+
+```diff lang="rust" title="crates/features/src/posts/http/interceptor.rs"
+-failure.find::<reqwest::Error>() // Some
++failure.find::<reqwest::Error>() // None
+```
+
+No compile error: a filter whose `Exception` is one is not reached either.
+
+**What to search for:** `find::<reqwest::Error>`
+
+### Holding the error as the source
+
+A transparent wrapper hides the failure from every reader:
+
+```diff lang="rust" title="crates/features/src/posts/error.rs"
+-#[error(transparent)]
+-Upstream(#[from] reqwest_middleware::Error),
++#[error("the parcel service failed")]
++Upstream(#[source] reqwest_middleware::Error),
+```
+
+No compile error: left transparent, it still answers the middleware's problem.
+
+**What to search for:** `#[error(transparent)]`, `reqwest_middleware::Error`
+
+## 12. Declare the final status a route answers
+
+### Answering a final status
+
+[`#[http_code]`](/http/#fixing-the-status-on-the-route) no longer takes an interim `1xx`:
+
+```diff lang="rust" title="crates/features/src/posts/http/controller.rs"
+-#[http_code(102)]
++#[http_code(202)]
+```
+
+The macro names the range it takes, `200` to `999`.
+
+**What to search for:** `#[http_code(1`
+
+## 13. State the `Cache-Control` of a route meant to be cached
+
+### Caching a route
+
+A response stating no `Cache-Control` is now sent `no-store`:
+
+```diff lang="rust" title="crates/features/src/posts/http/controller.rs"
+-#[get("/feed")]
++#[get("/feed")]
++#[response_header("cache-control", "public, max-age=60")]
+```
+
+Write `public` only where any visitor may read the same reply: a shared cache hands it to the
+next caller, past your guards. A gated route keeps `no-store`, or takes `private, max-age=60`.
+
+`<PREFIX>_HTTP__SECURITY_HEADERS_CACHE_CONTROL=off` keeps the
+[old behaviour](/http/#setting-the-security-headers) for every route, gated ones included.
+
+**What to search for:** `#[get(`
+
+## 14. Hand a soft delete the row as loaded, and stamp a row with it alone
+
+These concern an entity declared
+[`soft_delete`](/seaorm/#soft-deleting-rows).
+
+### Handing over the loaded row
+
+`Repo::soft_delete` takes the `Model` alone:
+
+```diff lang="rust" title="crates/features/src/posts/service.rs"
+-Repo::<PostEntity>::soft_delete(post, Column::DeletedAt).await?;
++Repo::<PostEntity>::soft_delete(post).await?;
+```
+
+The old call is `E0061`, and an active model `E0308`.
+
+**What to search for:** `soft_delete(`
+
+### Typing `deleted_at`
+
+The stamp has one type, the same `timestamptz`:
+
+```diff lang="rust" title="crates/features/src/posts/entities/post.rs"
+-pub deleted_at: Option<DateTimeUtc>,
++pub deleted_at: Option<DateTimeWithTimeZone>,
+```
+
+Another type is `E0277`, and no migration is needed.
+
+**What to search for:** `Option<DateTimeUtc>`
+
+### Leaving the stamp off the update input
+
+A delete alone writes the stamp:
+
+```diff lang="rust" title="crates/features/src/posts/entities/post.rs"
+-#[expose(input(create, update))]
++#[expose(input(create))]
+ pub deleted_at: Option<DateTimeWithTimeZone>,
+```
+
+`#[expose]` refuses `update` on it.
+
+**What to search for:** `input(create, update)`
+
+### Deleting instead of updating
+
+An update setting the stamp is refused before anything is sent:
+
+```diff lang="rust" title="crates/features/src/posts/service.rs"
+-active.deleted_at = Set(Some(now));
+-Repo::<PostEntity>::update(active).await?;
++Repo::<PostEntity>::soft_delete(post).await?;
+```
+
+It answers `500`: `an update sets posts.deleted_at, the soft-delete stamp`.
+
+**What to search for:** `deleted_at = Set(`
+
+### Inserting over a deleted row
+
+A row inserted already deleted meets no key:
+
+```diff lang="rust" title="crates/features/src/posts/service.rs"
+-Repo::<PostEntity>::insert_unscoped_or_existing(deleted, key).await?;
++Repo::<PostEntity>::insert_unscoped(deleted).await?;
+```
+
+The old call is refused at run time.
+
+**What to search for:** `insert_unscoped_or_existing`
+
+### Reading the stamp in a hook
+
+`before_save` sees `deleted_at` unset on a delete, so act where you delete:
+
+```diff lang="rust" title="crates/features/src/posts/service.rs"
+-if let Set(Some(at)) = self.deleted_at { … } // in `before_save`
++Repo::<PostEntity>::soft_delete(post).await?; // then your own work
+```
+
+No compile error: deleting a deleted row also runs no `after_save`.
+
+**What to search for:** `self.deleted_at`
+
+## 15. Match a refused value as `RepoError::Rejected`
+
+### Matching `RepoError::Rejected`
+
+A malformed value, a `NOT NULL` or a `CHECK` refusal has
+[a variant](/seaorm/#when-the-database-refuses):
+
+```diff lang="rust" title="crates/features/src/posts/service.rs"
+-Err(RepoError::Other { .. }) => Err(PostError::Unpriced),
++Err(RepoError::Rejected(_)) => Err(PostError::Unpriced),
+```
+
+No compile error: the old arm is no longer reached.
+
+**What to search for:** `RepoError::Other`
+
+## 16. Say what signs your store
+
+### Signing with a role
+
+A workload holding an AWS role can drop [its key pair](/storage/#credentials):
+
+```diff lang="bash" title=".env"
+-NESTRS_STORAGE__ACCESS_KEY=AKIA…
+-NESTRS_STORAGE__SECRET_KEY=…
++NESTRS_STORAGE__CREDENTIALS=chain
+```
+
+A key or a `SESSION_TOKEN` left beside `chain` fails the boot, as `CREDENTIALS` or
+`SESSION_TOKEN` does beside `memory:///`. With `CREDENTIALS` unset, the pair signs as before.
+
+**What to search for:** `STORAGE__ACCESS_KEY`, `STORAGE__SECRET_KEY`
+
+### Naming the chain's source
+
+Under `chain`, the store reads the deployment's `AWS_*` variables, whole:
+
+```diff lang="bash"
+-AWS_WEB_IDENTITY_TOKEN_FILE=/var/run/secrets/token
++AWS_WEB_IDENTITY_TOKEN_FILE=/var/run/secrets/token
++AWS_ROLE_ARN=arn:aws:iam::123456789012:role/publish
+```
+
+A source named by half fails the boot naming the variable missing. So does
+`AWS_EC2_METADATA_DISABLED=true` with no other source.
+
+**What to search for:** `AWS_WEB_IDENTITY_TOKEN_FILE`, in your deployment
+
+## 17. Upload with a `Put`
+
+Every upload call takes [one value](/storage/#presigning-an-upload), what it stores beside
+the bytes.
+
+### Uploading with a `Put`
+
+The three calls name their content type in a `Put`:
+
+```diff lang="rust" title="crates/features/src/audio/service.rs"
+-storage.presign_put(key, &SignedPut::new("audio/ogg"), expires).await?;
+-storage.put_bytes(key, bytes, "audio/ogg").await?;
+-storage.put_stream(key, "audio/ogg", stream).await?;
++storage.presign_put(key, &Put::new("audio/ogg"), expires).await?;
++storage.put_bytes(key, bytes, &Put::new("audio/ogg")).await?;
++storage.put_stream(key, &Put::new("audio/ogg"), stream).await?;
+```
+
+`SignedPut` is `E0432`, and a bare type `E0308`.
+
+**What to search for:** `SignedPut`, `put_bytes`, `put_stream`
+
+### Matching `InvalidArgument`
+
+The refusal of an upload's argument is renamed:
+
+```diff lang="rust" title="crates/features/src/audio/service.rs"
+-Err(StorageError::Unsignable { argument, .. }) => refuse(argument),
++Err(StorageError::InvalidArgument { argument, .. }) => refuse(argument),
+```
+
+All three calls answer it, and the old name is `E0599`.
+
+**What to search for:** `StorageError::Unsignable`
+
+### Spelling a content type
+
+A presigned type holds no space and no comma:
+
+```diff lang="rust" title="crates/features/src/audio/service.rs"
+-SignedPut::new("text/plain; charset=utf-8")
++Put::new("text/plain;charset=utf-8")
+```
+
+No compile error: `InvalidArgument`, a `500` unless you catch it. Every call also refuses
+two spaces in a row and a value no header carries.
+
+**What to search for:** `; charset=`
+
+## 18. Build a hand reader for the namespace it fills
+
+`nest_rs::config::read` refuses a reader built for another namespace than its config's, at
+the boot or in the test. `Config::from_env` is unchanged.
+
+### Reading the declared namespace
+
+Name the namespace the config declares:
+
+```diff lang="rust" title="apps/api/src/main.rs"
+-read(&ConfigService::with_source("database", source), SeaOrmConfig::default())?;
++read(&ConfigService::with_source("seaorm", source), SeaOrmConfig::default())?;
+```
+
+The refusal is `ConfigError::ForeignNamespace`, naming both.
+
+**What to search for:** `ConfigService::with_source`
+
+### Reading a fixture
+
+A test's reader is held to the same rule:
+
+```diff lang="rust" title="apps/api/tests/e2e/posts.rs"
+-read(&ConfigService::with_vars("fixture", vars), RedisConfig::default())?;
++read(&ConfigService::with_vars("redis", vars), RedisConfig::default())?;
+```
+
+The test stops where it reads.
+
+**What to search for:** `ConfigService::with_vars`
+
+### Reading a named instance
+
+`read_for` fills [an instance](/configuration/writing-a-source/#seeding-a-named-instance),
+named by its marker:
+
+```diff lang="rust" title="apps/api/src/main.rs"
+-read(&ConfigService::for_namespace("redis__cache"), RedisConfig::default())?;
++read_for::<Cache, _>(&ConfigService::for_namespace("redis__cache"), RedisConfig::default())?;
+```
+
+It answers an `Instanced<Cache, _>`: seed it as it is, or take the config with
+`into_inner()`.
+
+**What to search for:** `ConfigService::for_namespace`
+
+### Marking a second resource of your own
+
+A second resource read under a namespace of your own needs a marker:
+
+```diff lang="rust" title="apps/api/src/main.rs"
+-read(&ConfigService::for_namespace("redis__analytics"), RedisConfig::default())?;
++#[instance]
++pub struct Analytics;
++read_for::<Analytics, _>(&ConfigService::for_namespace("redis__analytics"), RedisConfig::default())?;
+```
+
+Its variables keep their names where the marker's follows the vendor. Rename them
+[otherwise](/configuration/#naming-an-instances-variables).
+
+**What to search for:** `for_namespace(`
+
+## 19. Name the gateway whose sockets you push to
+
+Each gateway's sockets sit in [a registry of its own](/ws/#isolating-each-gateways-sockets),
+`WsServer<TheGateway>`.
+
+### Taking the gateway's own client
+
+A connection's handle names its gateway:
+
+```diff lang="rust" title="crates/features/src/chat/ws/gateway.rs"
+-async fn joined(&self, client: &WsClient) {
++async fn joined(&self, client: &WsClient<Self>) {
+```
+
+`#[messages]` refuses a bare one, naming this type.
+
+**What to search for:** `&WsClient`
+
+### Injecting a gateway's registry
+
+Name the gateway whose sockets [a provider](/ws/#pushing-from-a-service) reaches:
+
+```diff lang="rust" title="crates/features/src/chat/ws/gateway.rs"
+-server: Arc<WsServer>,
++server: Arc<WsServer<ChatGateway>>,
+```
+
+Inject it in a provider of that gateway's own adapter, which imports `WsModule`. An app
+reaching no `WsModule`, or a type that is no gateway, refuses the boot.
+
+**What to search for:** `Arc<WsServer>`
+
+### Dropping the namespace marker
+
+The gateway's own type replaces its marker:
+
+```diff lang="rust" title="crates/features/src/notifications/ws/gateway.rs"
+-#[gateway(path = "/notify", namespace = NotificationsNs)]
++#[gateway(path = "/notify")]
+```
+
+The macro refuses the key. `WsServer<NotificationsNs>` becomes
+`WsServer<NotificationsGateway>`.
+
+**What to search for:** `namespace = NotificationsNs`
+
+### Dropping `Global`
+
+No registry is shared, and `WsModule` provides each gateway's:
+
+```diff lang="rust" title="crates/features/src/chat/ws/module.rs"
+-use nest_rs::ws::Global;
+-providers = [ChatGateway, WsServer],
++providers = [ChatGateway],
+```
+
+The import is `E0432`.
+
+**What to search for:** `Global`, `WsServer]`
+
+### Broadcasting to each gateway
+
+One push reaches one gateway, so push once through each:
+
+```diff lang="rust" title="crates/features/src/notifications/ws/gateway.rs"
+-self.server.broadcast("notice", &notice)?;
++self.chat.broadcast("notice", &notice)?;
++self.notifications.broadcast("notice", &notice)?;
+```
+
+No compile error: a single push reaches fewer sockets, and its count drops. Gateways that
+named one marker are each pushed to as well.
+
+**What to search for:** `broadcast(`
+
+### Reading a connection's number
+
+A `ConnId` is a type of its own, answered by its gateway alone:
+
+```diff lang="rust" title="crates/features/src/chat/ws/gateway.rs"
+-let number: u64 = client.id();
++let number: u64 = client.id().number();
+```
+
+Nothing builds one from a number.
+
+**What to search for:** `client.id()`
+
+### Keying a map by a connection
+
+A number counts from `0` in each gateway, so key what spans gateways by the id itself:
+
+```diff lang="rust" title="crates/features/src/chat/ws/sessions.rs"
+-sessions: HashMap<String, Session>, // by client.id().to_string()
++sessions: HashMap<ConnId, Session>, // by client.id()
+```
+
+No compile error: the first connection of each gateway is `0`, so one's entry overwrites the
+other's. In a layer, put the path `cx.served_address()` names beside `cx.peer()`'s `connection`.
+
+**What to search for:** `client.id().to_string()`, `cx.peer()`
+
+### Pushing later by its id
+
+A handle is lent for the call, so keep its id:
+
+```diff lang="rust" title="crates/features/src/chat/ws/gateway.rs"
+-let later = client.clone();
+-later.emit("typing", &typing)?;
++let later = client.id();
++self.server.emit(later, "typing", &typing)?;
+```
+
+`WsClient::new` is gone with it.
+
+**What to search for:** `client.clone()`
+
+### Pushing a raw value
+
+The untyped `Registry` is gone, and a `serde_json::Value` goes through the typed calls:
+
+```diff lang="rust" title="crates/features/src/chat/ws/gateway.rs"
+-client.registry().broadcast_value("typing", value);
+-client.registry().join(id, "lobby");
++client.broadcast("typing", &value)?;
++self.server.join(id, "lobby");
+```
+
+`emit_to_value` and `emit_value` move the same way.
+
+**What to search for:** `registry()`, `broadcast_value`
+
+### Answering from a layer
+
+A layer's view holds no connection:
+
+```diff lang="rust" title="crates/features/src/chat/ws/interceptor.rs"
+-let id = view.client().id();
++let id = cx.peer().and_then(|peer| peer.connection);
+```
+
+Answer the message through the view's `respond`.
+
+**What to search for:** `view.client()`
+
+### Building a test's client
+
+A test names its gateway too:
+
+```diff lang="rust" title="apps/live/tests/e2e/chat.rs"
+-let client = WsClient::for_test();
++let client = WsClient::<ChatGateway>::for_test();
+```
+
+Another gateway's client does not type-check.
+
+**What to search for:** `WsClient::for_test`
+
+### Renaming `WsNamespaces`
+
+The type listing every gateway's registry is renamed:
+
+```diff lang="rust" title="crates/acme/src/sockets.rs"
+-use nest_rs::ws::WsNamespaces;
++use nest_rs::ws::WsRegistries;
+```
+
+The old name is `E0432`.
+
+**What to search for:** `WsNamespaces`
 
 ## What fails if you get it wrong
 
-- **A data driver's handle that does not say what it holds** does not compile:
-  `E0046` names `holds`, and a `HeldPool` or `HeldTransaction` leaving out a
-  method names that one.
-- **`SafeLink::new`** is rustc's `E0599`, a function `SafeLink` no longer has, and a
-  sayer over `&dyn Error` is `E0277` at `SafeLink::of`.
-- **Two sayers of one error type** refuse the boot, naming the type and both
-  functions: `contested safe link: … is claimed by two sayers`.
-- **Rust's `#[deprecated]` on an operation** is refused where it is written,
-  as Rust code whose only caller is the framework, the error naming
-  `#[graphql(deprecation = "…")]`. So is a `#[graphql(…)]` inside a
-  `#[cfg_attr]`, which no macro would read.
-- **An instrument on an operation naming a parameter with no `Debug`** is
-  rustc's `E0277` at that parameter.
-- **A `#[config]` of your own in the `resilience` namespace, on `full`**,
-  refuses the boot, naming the namespace and both types that declare it
-  (`ConfigError::SharedNamespace`).
-- **A config read by hand through a reader of another namespace** stops where
-  `read` or `read_for` is called, a named instance's handed to `read` included,
-  naming the config, the namespace it is filled from and the reader's
-  (`ConfigError::ForeignNamespace`).
-- **A client branching on `INVALID_ARGUMENT` for an upstream's unreadable
-  answer** reads `INTERNAL`, and the operator's log gains its chain at `error`;
-  **an MCP client reading `-32600`** for an argument refused reads `-32602`.
-
-- **A parameter whose type implemented `RouteResponseShaper`** is rustc's
-  `E0405` at the `impl`, and the route it sat on reads withheld:
-  `current_ability()` answers `None` in its handler.
-- **A client reading an HTTP `4xx`'s `detail` built from an error** finds none.
-- **An alert on `scheduled job failed` or `event listener failed` at `error`**
-  stays silent while a dependency refuses with a `503`: those occurrences are
-  filed at `warn`, under the `; unavailable` pair.
-- **A filter on `instance=""` over `nest_rs::redis`** matches nothing: the
-  default instance's lines carry no `instance`.
-- **Under the `reqwest` feature, a query matching a path in a reqwest
-  middleware's own failure** matches nothing where the sentence wrote the URL
-  whole: the line says that URL's origin alone, and nothing after a status
-  reqwest's sentence says with its phrase.
-- **Under the `reqwest` feature, a client branching on a token fetch's `401`**
-  that a reqwest middleware's own failure held reads `500` `INTERNAL`, and a job
-  dead-lettered on it is retried on its backoff; an alert on an edge's `error`
-  lines counts each such request, its chain filed there as any opaque failure's
-  is. **An exception filter catching a type beneath reqwest-middleware's error**
-  is not reached under that feature, the request answering as if it were absent,
-  and **`Failure::find`** of such a type reads `None`, but for the `Problem` of
-  a policy's refusal, the one link read there.
-
-- **`#[http_code(1xx)]`** is a compile error naming the range it takes:
-  `#[http_code] takes a final status code from 200 to 999`.
-- **A route a cache kept by heuristic under the published release** reaches
-  the server on every request: it states no `Cache-Control`, so it is sent
-  `no-store`, which no browser, proxy or CDN keeps.
-- **`Repo::soft_delete(model, column)`** is rustc's `E0061`, and one handed an
-  active model `E0308`; on an entity not declared `soft_delete`, its
-  `SoftDeletable` bound is unmet.
-- **A `deleted_at` of another type** is `E0277` at the column:
-  `` `soft_delete` stamps `deleted_at` with a `DateTimeWithTimeZone` on a delete
-  and leaves it null on a live row ``, and **`input(update)` on it** is refused
-  at `update`:
-  `` `soft_delete` stamps this column on a delete, which alone writes it ``.
-- **An update setting `deleted_at`** answers an error naming its table and
-  column — `an update sets posts.deleted_at, the soft-delete stamp` — a `500`
-  on every edge.
-- **A `match` arm on `RepoError::Other` for a `CHECK` or `NOT NULL` failure**
-  is no longer reached: the failure is `RepoError::Rejected`.
-- **`<PREFIX>_STORAGE__CREDENTIALS=chain` beside `ACCESS_KEY`, `SECRET_KEY`
-  or `SESSION_TOKEN`**, set in the deployment or pinned in code, refuses the
-  boot naming the first one set; **`static` with no pair** refuses it naming
-  `ACCESS_KEY`, as the published release did.
-- **`CREDENTIALS` or `SESSION_TOKEN` beside `memory:///`** refuses the boot
-  naming the variable.
-- **A source of the chain named by half** — a web identity's token file with no
-  role, a container's full URI with no token file — refuses the boot naming the
-  variable missing; so does `AWS_EC2_METADATA_DISABLED=true` with no other
-  source named, an `AWS_EC2_METADATA_SERVICE_ENDPOINT_MODE` other than
-  `IPv4` or `IPv6`, and an `AWS_EC2_METADATA_SERVICE_ENDPOINT` naming neither of
-  EC2's two metadata addresses, or the other one than the mode.
-- **`SignedPut`** is rustc's `E0432`, **a content type passed where a `Put` is
-  taken** `E0308`, and **`StorageError::Unsignable`** `E0599`.
-- **A presigned upload typed `text/plain; charset=utf-8`**, or any type
-  holding two spaces in a row, answers `StorageError::InvalidArgument`:
-  `` refusing the call: `Put::content_type` holds a space or a comma, which a
-  presigned `PUT` cannot bind… ``, a `500` on every edge that does not catch
-  it.
-
-- **`#[gateway(namespace = …)]`** is a compile error saying to drop the key and
-  inject `Arc<WsServer<TheGateway>>`; **a bare `&WsClient`, or another
-  gateway's, in a `#[messages]` method** is one naming `&WsClient<Self>`.
-- **A provider injecting `WsServer<T>` for a `T` that is no `#[gateway]`
-  carrying a `#[messages]` block**, a namespace marker among them, refuses the
-  boot saying so, and one in an app reaching no `WsModule` refuses it naming
-  `WsModule`.
-- **A broadcast that counted on another gateway's sockets** reaches its own
-  gateway's alone: those clients hear nothing, and the count it returns drops.
-- **A map spanning gateways keyed by a connection's number or its text** says
-  nothing: the first connection of each gateway is `0`, so one's entry
-  overwrites the other's, or is read as its own.
-
-## Reference
-
-- `crates/nest-rs-testing/tests/integration/chain_answers.rs` — one chain
-  answered on the four edges: an upstream's unreadable answer, a handler's own
-  decode, a pipe's refusal.
-- `crates/nest-rs-database/src/executor.rs` — the driver's contract, and the
-  `compile_fail` examples of a handle that leaves a method out.
-- `crates/nest-rs-macro-hygiene/tests/integration/diagnostics/graphql/` —
-  `deprecated_on_an_operation` and `lint_levels_on_an_operation`, worded as the
-  compiler prints them.
+| What you see | Step |
+|---|---|
+| The boot refuses the namespace `resilience`, declared twice | [Step 1](#1-move-the-manifest) |
+| A client reads `INTERNAL` where it read `INVALID_ARGUMENT` | [Step 3](#3-say-which-decode-failures-are-your-clients) |
+| The boot refuses a contested safe link | [Step 4](#4-name-the-type-a-safelink-says) |
+| A route's scoped read finds no ability | [Step 6](#6-declare-a-routes-reads-with-its-posture) |
+| An HTTP `4xx` carries no `detail` | [Step 7](#7-write-the-sentence-a-client-reads) |
+| An alert on a failed tick or listener falls silent | [Step 8](#8-move-an-alert-on-a-503-tick-or-listener-to-warn) |
+| A query on `instance=""` matches nothing | [Step 9](#9-match-the-default-redis-instance-by-its-fields-absence) |
+| A query on an upstream's path matches nothing | [Step 10](#10-match-a-reqwest-middlewares-own-failure-by-its-origin) |
+| A token fetch's `401` answers `500` | [Step 11](#11-expect-a-reqwest-middlewares-own-problem-answered-as-the-servers-failure) |
+| A route a CDN kept reaches the server each time | [Step 13](#13-state-the-cache-control-of-a-route-meant-to-be-cached) |
+| An update of `deleted_at` answers `500` | [Step 14](#14-hand-a-soft-delete-the-row-as-loaded-and-stamp-a-row-with-it-alone) |
+| A `CHECK` failure leaves its `match` arm | [Step 15](#15-match-a-refused-value-as-repoerrorrejected) |
+| The boot refuses a storage credential | [Step 16](#16-say-what-signs-your-store) |
+| A presigned upload answers `500` | [Step 17](#17-upload-with-a-put) |
+| The boot stops at a config read by hand | [Step 18](#18-build-a-hand-reader-for-the-namespace-it-fills) |
+| One connection reads another gateway's session | [Step 19](#19-name-the-gateway-whose-sockets-you-push-to) |
+| A broadcast reaches fewer sockets | [Step 19](#19-name-the-gateway-whose-sockets-you-push-to) |
 
 ## Going further
 
 - [Unreleased changelog](https://github.com/YV17labs/NestRS/blob/HEAD/changelog/unreleased.md)
   — why each change was made.
 - [GraphQL errors](/graphql/#answering-errors) — which error answers which envelope.
-- [Writing a database driver](/database/writing-a-driver/) — the contract a
-  driver implements, on SeaORM's code.
+- [Writing a database driver](/database/writing-a-driver/) — the contract, on SeaORM's code.
 - [Semver policy](/semver/) — what a release number promises.

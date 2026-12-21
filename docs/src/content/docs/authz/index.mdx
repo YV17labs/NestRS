@@ -1692,11 +1692,122 @@ conditions, and a wire row and `permitted_fields` read `Read`'s.
 
 ## Testing
 
-### Testing the policy
+`Ability` decides which rows the data layer accepts and which fields a caller
+reads, so a regression there is a silent leak. Its answers are pure functions: a
+policy test builds one from claims, as the guard does, and asserts on it with no
+app and no database.
 
-`Ability`'s answers are pure functions, so a policy test builds one from claims, as
-the guard does, and asserts on it with no app and no database; the helpers it
-starts from are on [Testing a policy](/testing/#testing-a-policy):
+### Building an ability from claims
+
+Build it as the guard does, from the scopes the token grants and your policy's
+`define`:
+
+```rust title="crates/features/src/authz/ability.rs (from the demo, abridged)"
+use nest_rs::authz::{Ability, AbilityBuilder, FieldSet};
+use sea_orm::{DatabaseBackend, EntityTrait, IdenStatic, QueryFilter, QueryTrait};
+// …
+
+fn ability_for(roles: Vec<Role>, org_id: Uuid) -> Ability {
+    ability_scoped(roles, org_id, constants::all())
+}
+
+fn ability_scoped(roles: Vec<Role>, org_id: Uuid, scopes: Vec<String>) -> Ability {
+    ability_of(roles, org_id, scopes, Subject::User(Uuid::nil()))
+}
+
+fn ability_of(roles: Vec<Role>, org_id: Uuid, scopes: Vec<String>, sub: Subject) -> Ability {
+    let claims = Claims {
+        sub,
+        client_id: "publish-web".into(),
+        org_id,
+        roles,
+        scopes: scopes.clone(),
+    };
+    let mut b = AbilityBuilder::new().with_granted_scopes(Some(scopes.into()));
+    AuthzAbility.define(&claims, &mut b);
+    b.build().expect("valid test ability")
+}
+
+fn admin(org_id: Uuid) -> Ability {
+    ability_for(vec![Role::Admin], org_id)
+}
+
+fn member(org_id: Uuid) -> Ability {
+    ability_for(vec![Role::User], org_id)
+}
+```
+
+`build` returns a `Result`: it refuses a malformed rule rather than building it.
+The role-shaped helpers keep each assertion to one line.
+
+### Asserting the fields a grant leaves
+
+`permitted_fields::<E>(action, &model)` answers the columns a grant leaves a row.
+Assert the ones that survive and the ones that must not:
+
+```rust title="crates/features/src/authz/ability.rs (from the demo, abridged)"
+#[test]
+fn member_read_users_scopes_to_own_org_and_strips_email() {
+    let org = Uuid::now_v7();
+    // …
+    let fields = member(org)
+        .permitted_fields::<user::Entity>(Action::Read, &user_model(Uuid::now_v7(), org));
+    match fields {
+        FieldSet::Only(cols) => {
+            assert!(cols.contains("id"));
+            assert!(cols.contains("name"));
+            assert!(!cols.contains("email"), "email is admin-only");
+        }
+        _ => panic!("members must have a restricted field set"),
+    }
+}
+```
+
+A wire row built under that ability holds the same set, its withheld fields
+`null` ([response masking](#masking-a-reply)). A grant on
+`Read` withholding a column that cannot be `null` fails `build()`.
+
+### Asserting the rows a grant reaches
+
+`condition_for::<E>(action)` returns the filter `Repo` puts on every read and
+by-id write. Render it and assert on the SQL:
+
+```rust title="crates/features/src/authz/ability.rs (from the demo, abridged)"
+#[test]
+fn member_read_users_scopes_to_own_org_and_strips_email() {
+    let org = Uuid::now_v7();
+    let sql = user::Entity::find()
+        .filter(member(org).condition_for::<user::Entity>(Action::Read))
+        .build(DatabaseBackend::Postgres)
+        .to_string();
+    assert!(sql.contains("org_id"), "member must scope by org_id: {sql}");
+    // …
+}
+
+#[test]
+fn member_cannot_delete_users() {
+    let org = Uuid::now_v7();
+    assert!(!member(org).can::<user::Entity>(Action::Delete, &user_model(Uuid::now_v7(), org)));
+    let sql = user::Entity::find()
+        .filter(member(org).condition_for::<user::Entity>(Action::Delete))
+        .build(DatabaseBackend::Postgres)
+        .to_string();
+    assert!(
+        sql.contains("1 = 0"),
+        "no Delete grant for members ⇒ pre-filter matches nothing: {sql}",
+    );
+}
+```
+
+A missing grant filters to `1 = 0`: zero rows, never every row. `can::<E>` and
+`can_class` answer the per-row and per-class decisions. A rule on a relation is
+pinned through `condition_for`, since `can` sees the model alone.
+
+A missing grant is not a missing ability: a `Repo` running system work, such as a `#[scheduled]` job, holds no ability at all and reads every row by design ([Units of work](/database/#units-of-work)).
+
+### Asserting the scope a refusal names
+
+A scope a grant requires is asserted the same way, on the ability a narrow token builds:
 
 ```rust title="crates/features/src/authz/ability.rs (from the demo, abridged)"
 #[test]

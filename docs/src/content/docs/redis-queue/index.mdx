@@ -34,20 +34,15 @@ between them.
 
 ## Wire it in
 
-An app that pushes or runs jobs imports the binding, bare, or pinning its lease:
+An app that pushes or runs jobs imports the binding:
 
 ```rust title="apps/worker/src/module.rs"
-use std::time::Duration;
-
 use nest_rs::core::module;
-use nest_rs::redis::{RedisQueueConfig, RedisQueueModule};
+use nest_rs::redis::RedisQueueModule;
 
 use features::audio::AudioQueueModule;
 
-#[module(imports = [
-    RedisQueueModule::for_root(RedisQueueConfig { lease: Duration::from_secs(60) }),
-    AudioQueueModule,
-])]
+#[module(imports = [RedisQueueModule, AudioQueueModule])]
 pub struct WorkerModule;
 ```
 
@@ -391,6 +386,12 @@ renewal sent a third in may wait out whole:
 ```bash title=".env"
 NESTRS_REDIS__QUEUE__LEASE_SECS=60
 ```
+
+`RedisQueueModule::for_root(RedisQueueConfig { lease: Duration::from_secs(60) })`
+pins it in code instead:
+[`RedisQueueConfig`](https://docs.rs/nest-rs-redis/latest/nest_rs_redis/struct.RedisQueueConfig.html)
+is then a base the process's variable overlays, never a `.env` file's
+([the dual-path rule](/configuration/#the-dual-path-rule)).
 
 A queue on a named instance reads `<PREFIX>_REDIS__<INSTANCE>__QUEUE__LEASE_SECS`.
 The port's variables are on [the queue's page](/queue/#configuration).

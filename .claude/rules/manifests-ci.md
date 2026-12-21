@@ -277,8 +277,15 @@ list.
 
 ## Release
 
-A release ships when the owner tags it: no cadence holds it, and no dependency's
-release candidate (`decisions/public-dependencies.md`, 2026-11-18). A release of
+A release of `main` ships when the owner tags it: no cadence holds it, and no
+dependency's release candidate (`decisions/public-dependencies.md`, 2026-11-18).
+**A patch of a published line is an agent's to cut**: a `chore/release-<version>`
+pull request onto the line numbers and dates it, and once it is merged with CI
+green, `v<version>` is tagged on that merge commit and pushed, which publishes.
+The GitHub release follows once `Publish` is green, its notes read off the
+changelog. A tag is never moved or deleted: a bad release takes the next patch.
+
+A release of
 `main` ships on fresh lockfiles: the root's and `demo/`'s take every package's
 latest compatible version (`cargo update`) in a commit of their own, `just ci`
 green on it. A patch of a published line takes only the bumps `just audit` asks

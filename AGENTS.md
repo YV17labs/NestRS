@@ -114,10 +114,11 @@ scratch goes to the container's `/tmp`, removed once read.
   true. Once `just ci` is green an agent pushes its own branch, opens its pull
   request and writes on it and on the issue it answers; once CI is green and the
   review clean it merges that pull request, by its branch, as a merge commit,
-  and closes the issue. A tag (its push publishes), a release, a push onto
-  `main` or `release/*`, a force push, a deletion and any other pull request's
-  merge are the owner's, held by `.claude/settings.json`, which only the owner
-  edits.
+  and closes the issue. It cuts a published line's patch the same way, tag and
+  GitHub release included (`manifests-ci.md`, *Release*). A release of `main`, a
+  push onto `main` or `release/*`, a force push, a deletion and any other pull
+  request's merge are the owner's; `.claude/settings.json`, which only the owner
+  edits, holds the pushes and the deletions.
 - **Ask the owner only for** a hard "no", a decision recorded here, a migration
   dropping or rewriting data, or anything else leaving the machine. Decide other
   trade-offs on performance, security and the standards, with the evidence. **A

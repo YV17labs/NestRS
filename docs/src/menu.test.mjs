@@ -17,7 +17,8 @@ const third = (label, inner, href) => `the menu's group \`${label}\` renders a g
 const thirdEmpty = (label, inner) => `the menu's group \`${label}\` renders a group inside it, \`${inner}\`, holding no page: the menu is two levels, a group and its pages (docs/STYLE.md §H) — a group written among a group's items in docs/astro.config.mjs renders so: remove it`;
 const linkedTwice = (href, first, second) => `the menu links \`${href}\` twice, in \`${first}\` and in \`${second}\`: a page stands in the menu once (docs/STYLE.md §H) — drop one of the two items of docs/astro.config.mjs listing it`;
 const linkedNowhere = (file) => `the menu links the page \`${file}\` nowhere: a page stands in the menu once, named by its slug or in a folder a group autogenerates (docs/STYLE.md §H) — list it in docs/astro.config.mjs, in the group of what its reader does`;
-const tooFew = (label, held) => `the menu's group \`${label}\` holds ${held}, and at least two: a group of one page is a heading over a lone item (docs/STYLE.md §H) — in docs/astro.config.mjs, move its items into the group of what their reader does and drop the group`;
+const tooFew = (label, href) => `the menu's group \`${label}\` holds one page, \`${href}\`, and at least two: a group of one page is a heading over a lone item (docs/STYLE.md §H) — in docs/astro.config.mjs, a group whose items hold one page in all renders so: move them into the group of what their reader does and drop the group; so does a group autogenerating a folder that holds no page: write the folder as it stands under docs/src/content/docs`;
+const tooFewEmpty = (label) => `the menu's group \`${label}\` holds no page, and at least two: a group of no page is a heading over nothing (docs/STYLE.md §H) — in docs/astro.config.mjs, a group whose \`items\` are empty renders so: drop it; so does a group autogenerating only folders that hold no page: write each folder as it stands under docs/src/content/docs`;
 const rowIsLink = (label, href) => `the menu's entry \`${label}\` renders a link, \`${href}\`, not a group: every row of the menu is a group and its pages (docs/STYLE.md §H) — an entry of docs/astro.config.mjs carrying \`slug\` renders so, its \`items\` dropped: remove the \`slug\`, a group naming a page among its \`items\``;
 const row = (label, href, isCurrent = false) => ({ ...link(href, isCurrent), label });
 const stopsOn = (sidebar, message, id = 'x', file = 'src/content/docs/x.mdx') => assert.throws(() => menuOn(sidebar, id, file), { name: 'Error', message });
@@ -143,12 +144,13 @@ test('a place the menu links twice is refused, naming both groups, whatever page
   stopsOn([rendered('Start here', [link('/', true), link('/')])], linkedTwice('/', 'Start here', 'Start here'));
 });
 
-test('a group Starlight renders with fewer than two pages is refused, naming the group and the page it holds, whatever page is rendered', () => {
+test('a group Starlight renders with fewer than two pages is refused, naming the group and the page it holds or that it holds none, whatever page is rendered', () => {
   const start = rendered('Start here', [link('/', true), link('/why/')]);
-  stopsOn([start, rendered('GraphQL', [link('/graphql/')])], tooFew('GraphQL', 'one page, `/graphql/`'));
-  stopsOn([rendered('GraphQL', [link('/graphql/', true)])], tooFew('GraphQL', 'one page, `/graphql/`'), 'graphql', 'src/content/docs/graphql/index.mdx');
-  stopsOn([rendered('GraphQL', [link('/graphql/')])], tooFew('GraphQL', 'one page, `/graphql/`'), '404', 'src/content/docs/404.md');
-  stopsOn([start, rendered('MCP', [])], tooFew('MCP', 'no page'));
+  stopsOn([start, rendered('GraphQL', [link('/graphql/')])], tooFew('GraphQL', '/graphql/'));
+  stopsOn([rendered('GraphQL', [link('/graphql/', true)])], tooFew('GraphQL', '/graphql/'), 'graphql', 'src/content/docs/graphql/index.mdx');
+  stopsOn([rendered('GraphQL', [link('/graphql/')])], tooFew('GraphQL', '/graphql/'), '404', 'src/content/docs/404.md');
+  stopsOn([start, rendered('MCP', [])], tooFewEmpty('MCP'));
+  stopsOn([start, rendered('Tutorial', [])], tooFewEmpty('Tutorial'), 'tutorial', 'src/content/docs/tutorial/index.mdx');
   const menu = [start, rendered('Serving clients', [link('/http/'), link('/graphql/')])];
   assert.equal(menuOn(menu, '', 'src/content/docs/index.mdx'), menu);
 });
@@ -169,8 +171,8 @@ test("the first fault in the menu's order is the one named, ahead of the page li
   stopsOn([rendered('A', [link('/x/'), link('/x/')]), row('B', '/y/')], linkedTwice('/x/', 'A', 'A'));
   stopsOn([row('B', '/x/'), rendered('A', [link('/x/'), link('/x/')])], rowIsLink('B', '/x/'));
   stopsOn([rendered('A', [link('/x/'), link('/y/')]), row('B', '/x/')], rowIsLink('B', '/x/'));
-  stopsOn([rendered('A', [link('/x/')]), rendered('B', [link('/x/'), link('/z/')])], tooFew('A', 'one page, `/x/`'));
+  stopsOn([rendered('A', [link('/x/')]), rendered('B', [link('/x/'), link('/z/')])], tooFew('A', '/x/'));
   stopsOn([rendered('A', [link('/x/'), link('/y/')]), rendered('B', [link('/x/')])], linkedTwice('/x/', 'A', 'B'));
-  stopsOn([rendered('A', [link('/x/')]), row('B', '/y/')], tooFew('A', 'one page, `/x/`'));
-  stopsOn([rendered('A', [link('/y/')])], tooFew('A', 'one page, `/y/`'));
+  stopsOn([rendered('A', [link('/x/')]), row('B', '/y/')], tooFew('A', '/x/'));
+  stopsOn([rendered('A', [link('/y/')])], tooFew('A', '/y/'));
 });

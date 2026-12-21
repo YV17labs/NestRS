@@ -284,6 +284,15 @@ wrong, each filed by a reader following a page verbatim — check them on sight:
   fails on a row a `.env` file alone names. A row has no default when a composition the page shows
   fails the boot without it, whatever its `Default` cell reads: one required only beside another
   import (`required beside one`), or for want of another source, counts.
+- **A `.env` fence under the page's own pin.** What a reader wires is the page's opener and its
+  `## Wire it in`. Where the first fence there setting a module's config is a `for_root` pinning
+  it, the page is read under that pin, and no fence titled for a `.env` file sets a variable of
+  that namespace: the app the reader wired no longer reads it there. The variable is shown as the
+  pin's field, or set on the process, written as a command
+  (`<PREFIX>_STATIC_FILES__PATH=/app nestrs run dev api`, the fence keeping `NESTRS_`). Where a
+  `.env` line or a bare import comes first, the module's own or that of what brings it, a pin
+  further down is an alternative, and the class above holds it. A `for_root` taking a
+  declaration alone pins no config (`Embedded::of::<T>()`, `McpAccess::Public`, a scope list).
 
 Internal links and their anchors are the build's: `starlight-links-validator` fails it on one that
 does not resolve. A route that moved gets an entry in `src/redirects/<section>.json`, the table

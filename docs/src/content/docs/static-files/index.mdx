@@ -88,10 +88,11 @@ release serves; serve the directory while the front end is rebuilt often.
 
 ### Choosing where the files answer
 
-The files answer under `PATH`, `/` by default, and only what nothing else claims:
+The files answer under `PATH`, `/` by default, and only what nothing else claims.
+Write it as `path` in the pin, or set it on the process:
 
-```bash title=".env" frame="terminal"
-NESTRS_STATIC_FILES__PATH=/app
+```bash
+NESTRS_STATIC_FILES__PATH=/app nestrs run dev api
 ```
 
 A route wins on its own path, and a controller's prefix, a self-mount's path
@@ -109,11 +110,12 @@ says so at `warn`; drop the route, or mount the files elsewhere.
 
 ### Answering the navigation of a single-page app
 
-`SPA_FALLBACK` answers a client-side route no file matches with the root's
-`index.html`:
+`SPA_FALLBACK`, the pin's `spa_fallback`, answers a client-side route no file
+matches with the root's `index.html`. A pin leaving it out takes it from the
+process:
 
-```bash title=".env" frame="terminal"
-NESTRS_STATIC_FILES__SPA_FALLBACK=true
+```bash
+NESTRS_STATIC_FILES__SPA_FALLBACK=true nestrs run dev api
 ```
 
 | The request | The answer |

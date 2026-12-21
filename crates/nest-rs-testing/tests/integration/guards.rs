@@ -1217,13 +1217,13 @@ mod required_principal {
     impl UnwiredGateway {
         #[subscribe_message("ping")]
         #[use_guards(NeedsClaims)]
-        async fn ping(&self, _client: &WsClient) -> String {
+        async fn ping(&self, _client: &WsClient<Self>) -> String {
             "unreachable".into()
         }
 
         #[subscribe_message("open")]
         #[public]
-        async fn open(&self, _client: &WsClient) -> String {
+        async fn open(&self, _client: &WsClient<Self>) -> String {
             "the line opening the connection".into()
         }
     }
@@ -1244,7 +1244,7 @@ mod required_principal {
     impl WiredGateway {
         #[subscribe_message("ping")]
         #[use_guards(NeedsClaims)]
-        async fn ping(&self, _client: &WsClient) -> String {
+        async fn ping(&self, _client: &WsClient<Self>) -> String {
             "served".into()
         }
     }

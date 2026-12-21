@@ -1895,7 +1895,7 @@ mod ws {
             #[subscribe_message("tick")]
             #[use_guards(ThrottlerGuard)]
             #[public]
-            async fn tick(&self, client: &WsClient) -> String {
+            async fn tick(&self, client: &WsClient<Self>) -> String {
                 client.id().to_string()
             }
         }

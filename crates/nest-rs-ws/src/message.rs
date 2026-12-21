@@ -24,7 +24,7 @@ use nest_rs_pipes::{ArgumentKind, GlobalPipe};
 use crate::envelope::{Rendered, WsError, WsReply, chain_rendered, problem_rendered};
 use crate::gateway::Gateway;
 use crate::guard::denial_to_ws_error;
-use crate::server::WsClient;
+use crate::server::{ConnId, WsClient};
 use crate::view::WsView;
 
 /// What a message's site is named in boot logs and refusals.
@@ -229,13 +229,13 @@ impl Answered {
 pub(crate) async fn answer<G: Gateway>(
     gateway: &G,
     message: &Message,
-    client: &WsClient,
+    client: &WsClient<G>,
     event: &'static str,
     path: &Arc<str>,
     data: serde_json::Value,
     deadline: Option<tokio::time::Instant>,
 ) -> Answered {
-    let mut view = WsView::new(client.for_view(), event, Some(path), data);
+    let mut view = WsView::new(client.id(), event, Some(path), data);
     let outcome = {
         let peer = Peer::new(None, Some(client.id().number()));
         let mut cx = new_unit_context(message.handler, &mut view, Some(peer), deadline);
@@ -256,7 +256,7 @@ pub(crate) async fn answer<G: Gateway>(
 /// came to as a message's is.
 pub(crate) async fn unserved(
     messages: &MessageTable,
-    client: &WsClient,
+    conn: ConnId,
     data: serde_json::Value,
     path: &Arc<str>,
     refusal: &WsError,
@@ -265,9 +265,9 @@ pub(crate) async fn unserved(
     let Some(chains) = &messages.unserved else {
         return refused();
     };
-    let mut view = WsView::new(client.for_view(), operation_log::OTHER, Some(path), data);
+    let mut view = WsView::new(conn, operation_log::OTHER, Some(path), data);
     let outcome = {
-        let peer = Peer::new(None, Some(client.id().number()));
+        let peer = Peer::new(None, Some(conn.number()));
         let mut cx = new_unit_context(&UNSERVED, &mut view, Some(peer), deadline);
         dispatch(&mut cx, chains, &mut UnservedTail(refusal)).await
     };
@@ -337,9 +337,9 @@ fn failure_rendered(failure: &Failure) -> Rendered {
 /// What a message runs last: its data pipes over `data`, then its handler's
 /// own call, written into the message's view. An error frame fails the unit,
 /// answered: the exception filters still see it.
-struct MessageTail<'a, G> {
+struct MessageTail<'a, G: 'static> {
     gateway: &'a G,
-    client: &'a WsClient,
+    client: &'a WsClient<G>,
     event: &'static str,
     pipes: &'a MessagePipes,
 }
@@ -438,7 +438,7 @@ mod tests {
         let logs = nest_rs_testing::LogCapture::install();
         let path: Arc<str> = Arc::from("/chat");
         let view = WsView::new(
-            WsClient::for_test(),
+            WsClient::<()>::for_test().id(),
             "send",
             Some(&path),
             serde_json::Value::Null,

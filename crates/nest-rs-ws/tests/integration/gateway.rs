@@ -1968,7 +1968,7 @@ macro_rules! declare_fragment_hooks {
 
 declare_fragment_hooks! {
     #[on_connect]
-    async fn connected(&self, client: &WsClient) {
+    async fn connected(&self, client: &WsClient<Self>) {
         let _ = client;
         FRAGMENT_HOOKS_RAN.lock().expect("unpoisoned").push("connected");
     }
@@ -2009,7 +2009,7 @@ pub(crate) struct BorrowingHookGateway {
 #[messages]
 impl BorrowingHookGateway {
     #[on_connect]
-    async fn connected<'a>(&'a self, client: &'a WsClient) {
+    async fn connected<'a>(&'a self, client: &'a WsClient<Self>) {
         let _ = client;
         let lobby: &'a str = &self.lobby.0;
         BORROWING_HOOKS_RAN
@@ -2045,7 +2045,7 @@ macro_rules! declare_fragment_borrowing_hooks {
 
 declare_fragment_borrowing_hooks! {
     #[on_connect]
-    async fn connected<'a>(&'a self, client: &'a WsClient) {
+    async fn connected<'a>(&'a self, client: &'a WsClient<Self>) {
         let _ = client;
         let lobby: &'a str = &self.lobby.0;
         BORROWING_HOOKS_RAN
@@ -2066,17 +2066,18 @@ declare_fragment_borrowing_hooks! {
 
 #[tokio::test]
 async fn a_hook_borrowing_through_the_lifetime_its_receiver_names_runs() {
-    let client = WsClient::for_test();
+    let written_client = WsClient::for_test();
     let written = BorrowingHookGateway {
         lobby: Lobby("the written lobby".to_owned()),
     };
-    written.on_connect(&client).await;
-    written.on_disconnect(&client).await;
+    written.on_connect(&written_client).await;
+    written.on_disconnect(&written_client).await;
+    let fragment_client = WsClient::for_test();
     let fragment = FragmentBorrowingHookGateway {
         lobby: Lobby("the fragment's lobby".to_owned()),
     };
-    fragment.on_connect(&client).await;
-    fragment.on_disconnect(&client).await;
+    fragment.on_connect(&fragment_client).await;
+    fragment.on_disconnect(&fragment_client).await;
     assert_eq!(
         *BORROWING_HOOKS_RAN.lock().expect("unpoisoned"),
         [
@@ -2301,7 +2302,7 @@ impl LeavingGateway {
     /// read it: the writer parks on the first frame the kernel cannot take.
     #[subscribe_message("flood")]
     #[public]
-    async fn flood(&self, client: &WsClient) {
+    async fn flood(&self, client: &WsClient<Self>) {
         let chunk = "x".repeat(128 * 1024);
         for _ in 0..256 {
             let _ = client.emit("chunk", &chunk);

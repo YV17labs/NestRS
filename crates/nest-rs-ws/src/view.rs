@@ -6,7 +6,7 @@ use nest_rs_core::__private::{Withheld, is_same_failure, kept};
 use nest_rs_core::{Failure, ServedAddress, Settled, UnitContext, UnitView};
 
 use crate::envelope::{Rendered, WsReply};
-use crate::server::WsClient;
+use crate::server::ConnId;
 
 /// The WebSocket edge's view of one message: the connection it arrived on,
 /// its event, its `data` until the handler takes it, and what the message
@@ -35,7 +35,7 @@ use crate::server::WsClient;
 /// }
 /// ```
 pub struct WsView {
-    client: WsClient,
+    connection: ConnId,
     event: &'static str,
     /// The path the message's gateway is mounted at; `None` for a message
     /// dispatched as a test calls it, which no gateway mounts.
@@ -60,16 +60,16 @@ impl UnitView for WsView {
 }
 
 impl WsView {
-    /// The view of `event`'s message `data`, arrived on `client` at the
+    /// The view of `event`'s message `data`, arrived on `connection` at the
     /// gateway mounted at `path`, when one mounts it.
     pub(crate) fn new(
-        client: WsClient,
+        connection: ConnId,
         event: &'static str,
         path: Option<&Arc<str>>,
         data: serde_json::Value,
     ) -> Self {
         Self {
-            client,
+            connection,
             event,
             path: path.cloned(),
             data: Some(data),
@@ -93,9 +93,9 @@ impl WsView {
         self.data.take().unwrap_or_default()
     }
 
-    /// The connection the message arrived on.
-    pub fn client(&self) -> &WsClient {
-        &self.client
+    /// The connection the message arrived on: the id [`WsServer::emit`](crate::WsServer::emit) takes.
+    pub fn connection(&self) -> ConnId {
+        self.connection
     }
 
     /// The message's event, as its `#[subscribe_message]` declares it; the

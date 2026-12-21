@@ -1,6 +1,6 @@
 //! Connection registry and the two handles that read it: [`WsServer`], an
 //! injectable singleton per gateway tracking every live connection, and
-//! [`WsClient`], handed to a handler.
+//! [`WsClient`], handed to a handler of its gateway.
 
 use std::any::TypeId;
 use std::borrow::Cow;
@@ -55,10 +55,6 @@ static REGISTRIES: AtomicU64 = AtomicU64::new(0);
 /// rather than growing memory without bound.
 pub(crate) const OUTBOX_CAPACITY: usize = 256;
 
-/// The gateway of a registry no gateway is mounted on: [`WsClient::for_test`]'s,
-/// and this crate's unit tests'.
-pub(crate) struct Detached;
-
 /// An encoded outbound frame, shared so a broadcast hands the same bytes to
 /// every recipient and on to the wire.
 pub(crate) type Frame = Utf8Bytes;
@@ -72,6 +68,12 @@ struct Conn {
 /// provider pushes to that gateway's sockets through `#[inject] Arc<WsServer<G>>`.
 ///
 /// [`WsModule`]: crate::WsModule
+///
+/// ```compile_fail
+/// fn raw<G: 'static>(server: &nest_rs_ws::WsServer<G>) {
+///     server.broadcast_value("x", nest_rs_ws::serde_json::Value::Null);
+/// }
+/// ```
 pub struct WsServer<G: 'static> {
     conns: Mutex<HashMap<ConnId, Conn>>,
     serial: u64,
@@ -197,40 +199,8 @@ impl<G: 'static> WsServer<G> {
     pub fn connection_count(&self) -> usize {
         self.conns.lock().len()
     }
-}
 
-/// Object-safe face of a [`WsServer`] — the push/room surface a [`WsClient`]
-/// needs without naming the gateway's type. Payloads cross it pre-encoded as
-/// [`serde_json::Value`] so the trait stays object-safe.
-///
-/// A `*_value` push sends its value as built. The refusal of a wire row judged
-/// for the caller pushing it is the typed pushes' ([`WsServer::broadcast`],
-/// [`WsClient::to`]), which read the row as they serialize it: a value a body
-/// built from such a row reaches every recipient with the caller's columns.
-pub(crate) trait Registry: Send + Sync + 'static {
-    /// Add a connection to a room (idempotent; no-op if the id is gone).
-    fn join(&self, id: ConnId, room: &str);
-    /// Remove a connection from a room (no-op if absent).
-    fn leave(&self, id: ConnId, room: &str);
-    /// Send a pre-encoded frame to every connection; returns the count reached.
-    fn broadcast_value(&self, event: &str, data: serde_json::Value) -> usize;
-    /// Send a pre-encoded frame to every connection in `room`; returns the count
-    /// reached.
-    fn emit_to_value(&self, room: &str, event: &str, data: serde_json::Value) -> usize;
-    /// Send a pre-encoded frame to one connection; `false` if it is gone or its
-    /// outbox refused the frame.
-    fn emit_value(&self, id: ConnId, event: &str, data: serde_json::Value) -> bool;
-}
-
-impl<G: 'static> Registry for WsServer<G> {
-    fn join(&self, id: ConnId, room: &str) {
-        WsServer::join(self, id, room);
-    }
-
-    fn leave(&self, id: ConnId, room: &str) {
-        WsServer::leave(self, id, room);
-    }
-
+    // Private: every push outside this file serializes its payload under `written_for`.
     fn broadcast_value(&self, event: &str, data: serde_json::Value) -> usize {
         let Ok(frame) = WsEnvelope::encode(event, &data) else {
             return 0;
@@ -295,26 +265,27 @@ fn warn_if_shed(event: &str, kind: &'static str, sent: usize, shed: usize) {
     }
 }
 
-/// Per-connection handle a connection hook or a `#[subscribe_message]` handler
-/// receives by declaring a `&WsClient` parameter: lent for the unit its own
-/// connection runs, neither cloned nor built, so [`emit`](Self::emit) writes for
-/// that unit's caller and no other. What outlives the unit is [`id`](Self::id),
-/// which [`WsServer::emit`] takes. Holds its gateway's registry as a type-erased
-/// `Registry`, free of the gateway's type. It hands out no registry: a
-/// provider reaches the gateway's sockets by injecting `Arc<WsServer<TheGateway>>`.
+/// The handle on one connection of the gateway `G`, which a connection hook or a
+/// `#[subscribe_message]` handler of `G` receives by declaring a `&WsClient<Self>`
+/// parameter. Lent for the unit its own connection runs, neither cloned nor
+/// built, so [`emit`](Self::emit) writes for that unit's caller and no other;
+/// typed by its gateway, so nothing of another gateway — a handler, a hook,
+/// [`Gateway::dispatch`](crate::Gateway::dispatch) — takes it, and it hands out
+/// no registry. What outlives the unit is [`id`](Self::id), which
+/// [`WsServer::emit`] takes.
 ///
 /// ```compile_fail
-/// fn kept(client: &nest_rs_ws::WsClient) -> nest_rs_ws::WsClient {
+/// fn kept<G: Clone + 'static>(client: &nest_rs_ws::WsClient<G>) -> nest_rs_ws::WsClient<G> {
 ///     client.clone()
 /// }
 /// ```
 ///
 /// ```compile_fail
-/// let built: fn(nest_rs_ws::ConnId, _) -> nest_rs_ws::WsClient = nest_rs_ws::WsClient::new;
+/// let built: fn(nest_rs_ws::ConnId, _) -> nest_rs_ws::WsClient<()> = nest_rs_ws::WsClient::new;
 /// ```
 ///
 /// ```compile_fail
-/// fn reached(client: &nest_rs_ws::WsClient) {
+/// fn reached<G: 'static>(client: &nest_rs_ws::WsClient<G>) {
 ///     let _ = client.registry();
 /// }
 /// ```
@@ -322,34 +293,35 @@ fn warn_if_shed(event: &str, kind: &'static str, sent: usize, shed: usize) {
 /// ```compile_fail
 /// fn erased(registry: &dyn nest_rs_ws::Registry) {}
 /// ```
-pub struct WsClient {
+///
+/// ```compile_fail
+/// struct Lobby;
+/// struct Members;
+///
+/// fn lent(client: &nest_rs_ws::WsClient<Lobby>) -> &nest_rs_ws::WsClient<Members> {
+///     client
+/// }
+/// ```
+pub struct WsClient<G: 'static> {
     id: ConnId,
-    registry: Arc<dyn Registry>,
+    server: Arc<WsServer<G>>,
 }
 
-impl WsClient {
-    /// The handle of connection `id` of `registry`, built where its connection is served.
-    pub(crate) fn new(id: ConnId, registry: Arc<dyn Registry>) -> Self {
-        Self { id, registry }
+impl<G: 'static> WsClient<G> {
+    /// The handle of connection `id` of `server`, built where its connection is served.
+    pub(crate) fn new(id: ConnId, server: Arc<WsServer<G>>) -> Self {
+        Self { id, server }
     }
 
-    /// This handle again, for the view of a unit its connection runs.
-    // No `Clone`: a handle kept past its unit would `emit` for whoever calls then.
-    pub(crate) fn for_view(&self) -> Self {
-        Self {
-            id: self.id,
-            registry: Arc::clone(&self.registry),
-        }
-    }
-
-    /// Throwaway client backed by a fresh [`WsServer`] and a closed outbox, for
-    /// unit-testing `Gateway::dispatch`. Sends drop (return `0` / `false`).
+    /// A handle on a connection of a registry of `G` made here, which no
+    /// container holds and no socket is served from, for calling
+    /// [`Gateway::dispatch`](crate::Gateway::dispatch) or a hook in a test.
+    /// Sends drop (return `0` / `false`).
     pub fn for_test() -> Self {
-        let server: Arc<WsServer<Detached>> = Arc::new(WsServer::default());
+        let server = Arc::new(WsServer::<G>::default());
         let (tx, _rx) = tokio::sync::mpsc::channel(1);
         let id = server.connect(tx);
-        let registry: Arc<dyn Registry> = server;
-        Self { id, registry }
+        Self { id, server }
     }
 
     /// This connection's stable id, for addressing it later via the registry.
@@ -359,12 +331,12 @@ impl WsClient {
 
     /// Add this connection to `room`, so a later `emit_to`/`to` reaches it.
     pub fn join(&self, room: impl AsRef<str>) {
-        self.registry.join(self.id, room.as_ref());
+        self.server.join(self.id, room.as_ref());
     }
 
     /// Remove this connection from `room`.
     pub fn leave(&self, room: &str) {
-        self.registry.leave(self.id, room);
+        self.server.leave(self.id, room);
     }
 
     /// Send `data` under `event` to this connection only, written for the
@@ -372,7 +344,7 @@ impl WsClient {
     /// a wire row judged for the caller passes, and one that refuses is an `Err`
     /// whose line names the event.
     pub fn emit<T: Serialize>(&self, event: &str, data: &T) -> Result<bool, serde_json::Error> {
-        Ok(self.registry.emit_value(
+        Ok(self.server.emit_value(
             self.id,
             event,
             written_for(event, || serde_json::to_value(data))?,
@@ -387,7 +359,7 @@ impl WsClient {
         data: &T,
     ) -> Result<usize, serde_json::Error> {
         Ok(self
-            .registry
+            .server
             .emit_to_value(room, event, for_others(event, data)?))
     }
 
@@ -397,10 +369,32 @@ impl WsClient {
         event: &str,
         data: &T,
     ) -> Result<usize, serde_json::Error> {
-        Ok(self
-            .registry
-            .broadcast_value(event, for_others(event, data)?))
+        Ok(self.server.broadcast_value(event, for_others(event, data)?))
     }
+}
+
+/// The parameter a `#[messages]` method declares for its connection's handle:
+/// `&WsClient<G>` on the gateway `G`, and nothing else.
+#[diagnostic::on_unimplemented(
+    message = "a `#[messages]` method's reference parameter is its own gateway's connection handle, `&WsClient<Self>`",
+    label = "not `&WsClient<{G}>`",
+    note = "a connection's handle is lent to the gateway serving it and to no other — write `&WsClient<Self>`, and reach another gateway's sockets by injecting `Arc<WsServer<ThatGateway>>`"
+)]
+pub trait LentClient<'a, G: 'static>: Sized {
+    /// `client`, as the method takes it.
+    fn lent(client: &'a WsClient<G>) -> Self;
+}
+
+impl<'a, G: 'static> LentClient<'a, G> for &'a WsClient<G> {
+    fn lent(client: &'a WsClient<G>) -> Self {
+        client
+    }
+}
+
+/// The handle `#[messages]` lends a handler or a hook of `G`, as the parameter it
+/// declares: one typed for another gateway does not compile.
+pub fn lend<'a, G: 'static, C: LentClient<'a, G>>(client: &'a WsClient<G>) -> C {
+    C::lent(client)
 }
 
 /// What `write` serialized for a push of `event`: a wire row that refuses is
@@ -430,6 +424,9 @@ fn for_others<T: Serialize>(event: &str, data: &T) -> Result<serde_json::Value, 
 mod tests {
     use super::*;
     use tokio::sync::mpsc::Receiver;
+
+    /// A gateway no socket is served for.
+    struct Detached;
 
     /// Test outbox: matches the production bounded channel.
     fn unbounded_channel() -> (Sender<Frame>, Receiver<Frame>) {
@@ -485,10 +482,7 @@ mod tests {
         let (tx, mut rx) = unbounded_channel();
         global.connect(tx);
 
-        assert_eq!(
-            Registry::broadcast_value(&other, "ping", serde_json::json!(1)),
-            0
-        );
+        assert_eq!(other.broadcast_value("ping", serde_json::json!(1)), 0);
         assert_eq!(recv_all(&mut rx).len(), 0);
         assert_eq!(global.broadcast("ping", &1).expect("ok"), 1);
     }
@@ -531,7 +525,7 @@ mod tests {
         assert!(!other.emit(first_id, "x", &1).expect("serializes"));
         assert!(recv_all(&mut rx_other).is_empty());
 
-        Registry::join(&other, first_id, "room");
+        other.join(first_id, "room");
         assert_eq!(other.emit_to("room", "x", &1).expect("serializes"), 0);
         assert!(recv_all(&mut rx_other).is_empty());
     }
@@ -592,8 +586,7 @@ mod tests {
         let a = server.connect(tx_a);
         let _b = server.connect(tx_b);
 
-        let registry: Arc<dyn Registry> = server.clone();
-        let client = WsClient::new(a, registry);
+        let client = WsClient::new(a, Arc::clone(&server));
         client.join("lobby");
 
         assert_eq!(server.emit_to("lobby", "msg", &1).expect("ok"), 1);
@@ -612,8 +605,7 @@ mod tests {
         let a = server.connect(tx_a);
         let _b = server.connect(tx_b);
 
-        let registry: Arc<dyn Registry> = server;
-        let client = WsClient::new(a, registry);
+        let client = WsClient::new(a, server);
         assert!(client.emit("ping", &"hi").expect("serializes"));
         assert_eq!(recv_all(&mut rx_a).len(), 1);
         assert!(recv_all(&mut rx_b).is_empty());
@@ -627,8 +619,7 @@ mod tests {
         let a = server.connect(tx_a);
         let _b = server.connect(tx_b);
 
-        let registry: Arc<dyn Registry> = server;
-        let client = WsClient::new(a, registry);
+        let client = WsClient::new(a, server);
         assert_eq!(client.broadcast("hi", &"all").expect("serializes"), 2);
         assert_eq!(recv_all(&mut rx_a).len(), 1);
         assert_eq!(recv_all(&mut rx_b).len(), 1);
@@ -643,8 +634,7 @@ mod tests {
         let b = server.connect(tx_b);
         server.join(b, "lobby");
 
-        let registry: Arc<dyn Registry> = server.clone();
-        let client = WsClient::new(a, registry);
+        let client = WsClient::new(a, Arc::clone(&server));
         let count = client.to("lobby", "msg", &"hi").expect("serializes");
 
         assert_eq!(count, 1, "only the room member receives the frame");
@@ -657,8 +647,7 @@ mod tests {
         let server = Arc::new(WsServer::<Detached>::default());
         let (tx, _rx) = unbounded_channel();
         let id = server.connect(tx);
-        let registry: Arc<dyn Registry> = server;
-        let client = WsClient::new(id, registry);
+        let client = WsClient::new(id, server);
         assert_eq!(client.to("ghost", "msg", &"hi").expect("serializes"), 0);
     }
 
@@ -667,29 +656,28 @@ mod tests {
         let server = Arc::new(WsServer::<Detached>::default());
         let (tx, _rx) = unbounded_channel();
         let assigned = server.connect(tx);
-        let registry: Arc<dyn Registry> = server;
-        let client = WsClient::new(assigned, registry);
+        let client = WsClient::new(assigned, server);
         assert_eq!(client.id(), assigned);
     }
 
     #[test]
-    fn registry_dyn_dispatch_routes_join_and_leave_through_the_registry() {
-        let server: Arc<dyn Registry> = Arc::new(WsServer::<Detached>::default());
+    fn a_registry_holding_no_connection_reaches_nothing() {
+        let server = WsServer::<Detached>::default();
         let unknown = WsServer::<Detached>::default().connect(unbounded_channel().0);
-        Registry::join(&*server, unknown, "room");
-        Registry::leave(&*server, unknown, "room");
+        server.join(unknown, "room");
+        server.leave(unknown, "room");
         assert_eq!(
-            Registry::broadcast_value(&*server, "x", serde_json::json!(1)),
+            server.broadcast_value("x", serde_json::json!(1)),
             0,
             "no connections ⇒ zero frames",
         );
         assert_eq!(
-            Registry::emit_to_value(&*server, "room", "x", serde_json::json!(1)),
+            server.emit_to_value("room", "x", serde_json::json!(1)),
             0,
             "empty room ⇒ zero frames",
         );
         assert!(
-            !Registry::emit_value(&*server, unknown, "x", serde_json::json!(1)),
+            !server.emit_value(unknown, "x", serde_json::json!(1)),
             "unknown connection ⇒ false",
         );
     }
@@ -738,7 +726,7 @@ mod tests {
         reason = "the test proves an emit into a dropped outbox does not panic; its result is not the point"
     )]
     fn ws_client_for_test_yields_a_dropable_outbox() {
-        let client = WsClient::for_test();
+        let client = WsClient::<Detached>::for_test();
         let _ = client.emit("hello", &"world");
         let _ = client.id();
     }

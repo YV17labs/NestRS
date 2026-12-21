@@ -17,7 +17,7 @@ use nest_rs_codegen::__private::{
     PostureGate, PostureRules, SiteGuards, SiteItems, SitePosture, TailParam, ambient_type_ids,
     await_if_async, cfg_attrs, concrete_signature, declared_handler, force_guard_typeids,
     guard_capability_bounds, handler_const, handler_ref, host_runtime_entry, impl_self_ident,
-    injected_methods_with_layers, layer_deps, no_row_answered, no_tail_decoded,
+    injected_methods_with_layers, last_segment_ident, layer_deps, no_row_answered, no_tail_decoded,
     one_role_per_method, piped_input, reject_meta_on_operations, return_type, returns_unit,
     scoped_specs, shared_receiver, site_items, site_ref, tail_param, takes_value, ungrouped_expr,
     validate_argument,
@@ -60,6 +60,22 @@ fn event_name(attr: &syn::Attribute) -> syn::Result<LitStr> {
         }) => Ok(event.clone()),
         other => Err(refused(other)),
     }
+}
+
+/// The handle as the method's reference parameter `ty` takes it, through `lend`, so
+/// one that is not this gateway's `&WsClient<Self>` is refused at the type the
+/// developer wrote.
+fn lent_client(ty: &Type) -> TokenStream2 {
+    let at = match ty {
+        Type::Reference(reference) => match reference.elem.as_ref() {
+            Type::Path(borrowed) => last_segment_ident(&borrowed.path).span(),
+            other => other.span(),
+        },
+        other => other.span(),
+    };
+    // `__client` keeps the call site's span, where the wrapper declares it.
+    let client = quote!(__client);
+    quote_spanned! {at=> ::nest_rs_ws::__private::lend(#client) }
 }
 
 /// Split a `#[subscribe_message]` payload argument into the wire type and,
@@ -337,12 +353,12 @@ fn expand(args: TokenStream, input: TokenStream) -> TokenStream {
                 if takes_client {
                     arity_error = Some(syn::Error::new_spanned(
                         &pt.ty,
-                        "a #[subscribe_message] handler takes at most one `&WsClient` parameter",
+                        "a #[subscribe_message] handler takes at most one `&WsClient<Self>` parameter",
                     ));
                     break;
                 }
                 takes_client = true;
-                call_args.push(quote! { __client });
+                call_args.push(lent_client(pt.ty.as_ref()));
             } else if let Some(kind) = tail_param(pt.ty.as_ref()) {
                 // Read by spelling, so each resolves through a function
                 // returning the framework's own type: a namesake does not compile.
@@ -598,7 +614,7 @@ fn expand(args: TokenStream, input: TokenStream) -> TokenStream {
         impl ::nest_rs_ws::Gateway for #self_ty {
             async fn __nestrs_handle(
                 &self,
-                __client: &::nest_rs_ws::WsClient,
+                __client: &::nest_rs_ws::WsClient<Self>,
                 __event: &str,
                 __data: ::nest_rs_ws::serde_json::Value,
             ) -> ::core::result::Result<::nest_rs_ws::WsReply, ::nest_rs_ws::__private::HandlerFailed> {
@@ -826,37 +842,41 @@ fn hook_override(hook: &str, method: &ImplItemFn, at: Span) -> syn::Result<Token
         ));
     }
 
-    let mut takes_client = false;
+    let mut client_ty: Option<&Type> = None;
     for arg in method.sig.inputs.iter().skip(1) {
         let FnArg::Typed(pt) = arg else { continue };
         if !matches!(pt.ty.as_ref(), Type::Reference(_)) {
             return Err(syn::Error::new_spanned(
                 &pt.ty,
-                format!("a #[{hook}] hook takes only an optional `&WsClient` parameter"),
+                format!("a #[{hook}] hook takes only an optional `&WsClient<Self>` parameter"),
             ));
         }
-        if takes_client {
+        if client_ty.is_some() {
             return Err(syn::Error::new_spanned(
                 &pt.ty,
-                format!("a #[{hook}] hook takes at most one `&WsClient` parameter"),
+                format!("a #[{hook}] hook takes at most one `&WsClient<Self>` parameter"),
             ));
         }
-        takes_client = true;
+        client_ty = Some(pt.ty.as_ref());
     }
 
-    let body = if takes_client {
-        let call = await_if_async(&method.sig, quote!(Self::#method_name(self, __client)));
-        quote! { #call; }
-    } else {
-        let call = await_if_async(&method.sig, quote!(Self::#method_name(self)));
-        quote! {
-            let _ = __client;
-            #call;
+    let body = match client_ty {
+        Some(ty) => {
+            let lent = lent_client(ty);
+            let call = await_if_async(&method.sig, quote!(Self::#method_name(self, #lent)));
+            quote! { #call; }
+        }
+        None => {
+            let call = await_if_async(&method.sig, quote!(Self::#method_name(self)));
+            quote! {
+                let _ = __client;
+                #call;
+            }
         }
     };
     // The receiver and the client take the call site's span, where the body reads
     // them: at `at` they do not resolve when `tt` fragments wrote the hook.
-    let inputs = quote!(&self, __client: &::nest_rs_ws::WsClient);
+    let inputs = quote!(&self, __client: &::nest_rs_ws::WsClient<Self>);
     Ok(quote_spanned! {at=>
         async fn #hook_ident(#inputs) {
             #body

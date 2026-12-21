@@ -109,7 +109,7 @@
 //! # Server→client push
 //!
 //! Each gateway has its own connection registry, [`WsServer`]`<TheGateway>`,
-//! provided by [`WsModule`]: a handler reaches it through a `&`[`WsClient`]
+//! provided by [`WsModule`]: a handler reaches it through a `&`[`WsClient`]`<Self>`
 //! parameter (a reference, distinguished from the owned payload), a provider
 //! through `#[inject] Arc<WsServer<TheGateway>>`.
 //!
@@ -209,6 +209,7 @@ pub mod __private {
     pub use crate::module::RUNTIME;
     pub use crate::registries::WsRegistryEntry;
     pub use crate::scope::scoped_parameter;
+    pub use crate::server::{LentClient, lend};
     pub use nest_rs_pipes::__private::{DeclaredRules, NoRules, PipeSpec, ValidateProbe};
     pub use nest_rs_pipes::GlobalPipe;
 
@@ -244,7 +245,7 @@ pub use nest_rs_http::__private::websocket::CloseCode;
 /// Bind a `#[gateway]` impl block's message handlers.
 ///
 /// A handler's parameters are read by their shape: a reference is the
-/// `&`[`WsClient`], a [`Scoped<T>`](nest_rs_core::Scoped) a request-scoped
+/// `&`[`WsClient`]`<Self>`, a [`Scoped<T>`](nest_rs_core::Scoped) a request-scoped
 /// provider the boot checks, and the one other parameter the payload `data` is
 /// decoded into. [`Gateway::dispatch`] calls a handler on its own, behind its
 /// posture's class gate — no guard, no layer — as a test does; on a socket each

@@ -10,7 +10,7 @@ pub struct NotificationsGateway;
 #[messages]
 impl NotificationsGateway {
     #[subscribe_message("ping")]
-    async fn ping(&self, client: &WsClient) {
+    async fn ping(&self, client: &WsClient<Self>) {
         if let Err(e) = client.broadcast("pong", &"hi") {
             tracing::warn!(target: crate::notifications::TARGET, error = %error_message(&e), "broadcast failed");
         }

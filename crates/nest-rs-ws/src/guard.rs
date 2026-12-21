@@ -24,7 +24,7 @@ use nest_rs_http::__private::OriginRefused;
 use crate::envelope::{WsError, WsReply};
 use crate::error::GatewayPostureError;
 use crate::message::{DeclaredMessage, message_site};
-use crate::server::WsClient;
+use crate::server::ConnId;
 use crate::view::WsView;
 
 /// What a gateway's upgrade chain is named in boot logs and refusals.
@@ -162,17 +162,17 @@ pub fn denial_to_ws_error(denial: Denial) -> WsError {
 }
 
 /// The posture's class `gate` the message `handler` declares, run alone on
-/// `data`, arrived on `client` — no guard runs — as `Gateway::dispatch` runs
+/// `data`, arrived on connection `conn` — no guard runs — as `Gateway::dispatch` runs
 /// it: `data` back and what the gate attached for the handler, or the frame its
 /// refusal answers, the gate filing its own.
 pub(crate) fn gate_alone(
-    client: &WsClient,
+    conn: ConnId,
     handler: &'static Handler,
     gate: ClassGate,
     data: serde_json::Value,
 ) -> Result<(serde_json::Value, Pending), WsError> {
-    let mut view = WsView::new(client.for_view(), handler.address(), None, data);
-    let peer = Peer::new(None, Some(client.id().number()));
+    let mut view = WsView::new(conn, handler.address(), None, data);
+    let peer = Peer::new(None, Some(conn.number()));
     let mut cx = new_unit_context(handler, &mut view, Some(peer), None);
     let gated = gate(&mut cx);
     let attached = take_pending(&mut cx);
@@ -273,6 +273,7 @@ mod tests {
     use serde_json::json;
 
     use super::*;
+    use crate::server::WsClient;
 
     struct Gateway;
 
@@ -335,11 +336,11 @@ mod tests {
     /// Run `stage` on a message of `data`: what it came to, and the view.
     async fn checked(
         stage: &MessageGuardStage,
-        client: &WsClient,
+        conn: ConnId,
         data: serde_json::Value,
     ) -> (Result<(), Failure>, WsView, Option<std::sync::Arc<Seen>>) {
-        let mut view = WsView::new(client.for_view(), "send", None, data);
-        let peer = nest_rs_core::Peer::new(None, Some(client.id().number()));
+        let mut view = WsView::new(conn, "send", None, data);
+        let peer = nest_rs_core::Peer::new(None, Some(conn.number()));
         let (checked, seen) = {
             let mut cx = new_unit_context(&SEND, &mut view, Some(peer), None);
             let checked = stage.check(&mut cx).await;
@@ -371,22 +372,27 @@ mod tests {
 
     #[tokio::test]
     async fn a_guard_reads_the_message_and_its_connection_and_attaches_for_the_handler() {
-        let client = WsClient::for_test();
-        let (checked, view, seen) = checked(&stage_of(Numbers), &client, json!(7)).await;
+        let conn = WsClient::<Gateway>::for_test().id();
+        let (checked, view, seen) = checked(&stage_of(Numbers), conn, json!(7)).await;
         assert!(checked.is_ok());
         assert_eq!(
             view.data(),
             Some(&json!(7)),
             "the handler gets the data back"
         );
-        assert_eq!(seen.as_deref(), Some(&Seen("send", client.id().number())));
+        assert_eq!(seen.as_deref(), Some(&Seen("send", conn.number())));
+        assert_eq!(view.connection(), conn);
     }
 
     #[tokio::test]
     async fn a_denial_answers_the_frame_and_is_filed() {
         let logs = nest_rs_testing::LogCapture::install();
-        let (checked, view, _) =
-            checked(&stage_of(Numbers), &WsClient::for_test(), json!("text")).await;
+        let (checked, view, _) = checked(
+            &stage_of(Numbers),
+            WsClient::<Gateway>::for_test().id(),
+            json!("text"),
+        )
+        .await;
         let failure = checked.expect_err("text is refused");
         assert!(failure.is_answered(), "the stage answered it");
         let (reply, line, _) = view.into_answer();
@@ -434,8 +440,12 @@ mod tests {
     #[tokio::test]
     async fn a_denial_keeping_its_cause_files_the_chain_and_answers_without_it() {
         let logs = nest_rs_testing::LogCapture::install();
-        let (checked, view, _) =
-            checked(&stage_of(StoreDown), &WsClient::for_test(), json!(1)).await;
+        let (checked, view, _) = checked(
+            &stage_of(StoreDown),
+            WsClient::<Gateway>::for_test().id(),
+            json!(1),
+        )
+        .await;
         assert!(checked.is_err(), "a store that is down refuses the message");
         let Some(crate::WsReply::Error(refused)) = view.into_answer().0 else {
             panic!("a refusal answers an error frame");

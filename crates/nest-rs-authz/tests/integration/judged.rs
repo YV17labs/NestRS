@@ -572,7 +572,7 @@ struct PushesGateway {
 impl PushesGateway {
     #[subscribe_message("typed")]
     #[authorize(Read, member::Entity)]
-    async fn typed(&self, client: &WsClient) -> Vec<bool> {
+    async fn typed(&self, client: &WsClient<Self>) -> Vec<bool> {
         let row = Member::from(&member::row(1, 1));
         vec![
             client.to(ROOM, PUSHED, &row).is_err(),
@@ -585,7 +585,7 @@ impl PushesGateway {
 
     #[subscribe_message("by_hand")]
     #[authorize(Read, member::Entity)]
-    async fn by_hand(&self, client: &WsClient) -> usize {
+    async fn by_hand(&self, client: &WsClient<Self>) -> usize {
         let built = serde_json::to_value(Member::from(&member::row(1, 1)))
             .expect("a row serializes for the caller it was judged for");
         client
@@ -595,7 +595,7 @@ impl PushesGateway {
 
     #[subscribe_message("own")]
     #[authorize(Read, member::Entity)]
-    async fn own(&self, client: &WsClient) -> bool {
+    async fn own(&self, client: &WsClient<Self>) -> bool {
         client
             .emit(PUSHED, &Member::from(&member::row(1, 1)))
             .expect("a row serializes for the caller it was judged for")

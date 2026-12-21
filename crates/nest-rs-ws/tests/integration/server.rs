@@ -8,7 +8,7 @@ use nest_rs_guards::{Denial, Guard, GuardFor, GuardPhase};
 use nest_rs_http::{HttpView, StatusCode};
 use nest_rs_testing::TestApp;
 use nest_rs_testing::ws::{WsApp, WsSocket};
-use nest_rs_ws::{WsClient, WsServer, WsView, gateway, messages};
+use nest_rs_ws::{Gateway, WsClient, WsReply, WsServer, WsView, gateway, messages};
 
 /// The room both gateways' sockets join.
 const STAFF: &str = "staff";
@@ -50,20 +50,20 @@ struct MembersGateway;
 #[messages]
 impl MembersGateway {
     #[subscribe_message("here")]
-    async fn here(&self, client: &WsClient) -> &'static str {
+    async fn here(&self, client: &WsClient<Self>) -> &'static str {
         client.join(STAFF);
         "here"
     }
 
     #[subscribe_message("announce")]
-    async fn announce(&self, client: &WsClient) -> usize {
+    async fn announce(&self, client: &WsClient<Self>) -> usize {
         client
             .broadcast("announcement", &"members only")
             .expect("a string serializes")
     }
 
     #[subscribe_message("brief")]
-    async fn brief(&self, client: &WsClient) -> usize {
+    async fn brief(&self, client: &WsClient<Self>) -> usize {
         client
             .to(STAFF, "briefing", &"members only")
             .expect("a string serializes")
@@ -77,14 +77,14 @@ struct LobbyGateway;
 impl LobbyGateway {
     #[subscribe_message("here")]
     #[public]
-    async fn here(&self, client: &WsClient) -> &'static str {
+    async fn here(&self, client: &WsClient<Self>) -> &'static str {
         client.join(STAFF);
         "here"
     }
 
     #[subscribe_message("shout")]
     #[public]
-    async fn shout(&self, client: &WsClient) -> usize {
+    async fn shout(&self, client: &WsClient<Self>) -> usize {
         client
             .broadcast("shouted", &"anyone")
             .expect("a string serializes")
@@ -177,5 +177,25 @@ async fn a_provider_reaches_the_sockets_of_the_gateway_it_names_and_no_other() {
         .get::<WsServer<LobbyGateway>>()
         .expect("the lobby's gateway has a registry of its own");
     assert_eq!(lobby.connection_count(), 1);
+    app.shutdown().await.expect("shuts down");
+}
+
+/// A handle made outside a connection holds a registry of its own: a gateway's
+/// broadcast through it reaches no socket of that gateway, nor of another.
+#[tokio::test]
+async fn a_handle_made_outside_a_connection_reaches_no_socket_of_its_gateway() {
+    let app = served().await;
+    let (mut member, mut visitor) = present(&app).await;
+
+    let reply = MembersGateway
+        .dispatch(&WsClient::for_test(), "announce", serde_json::Value::Null)
+        .await;
+    assert!(
+        matches!(reply, WsReply::Reply(ref sent) if *sent == 0),
+        "the handle's registry holds its own connection alone, which drops: {reply:?}",
+    );
+
+    member.expect_silence(QUIET).await;
+    visitor.expect_silence(QUIET).await;
     app.shutdown().await.expect("shuts down");
 }

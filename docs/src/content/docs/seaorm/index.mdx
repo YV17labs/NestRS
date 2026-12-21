@@ -1354,6 +1354,10 @@ SeaOrmModule::for_root(SeaOrmConfig {
 })
 ```
 
+Every other row is a variable the process exports or its default
+([the dual-path rule](/configuration/#the-dual-path-rule)): a URL a `.env`
+file alone names fails the boot as unset.
+
 The conflict met at the commit is then a `warn` on `nest_rs::orm`, told apart
 from any other commit error. The flag never retries: that is the service's
 decision, at a boundary it knows is replayable:

@@ -183,7 +183,7 @@ test('a page is added to each folder of pages, but a folder holding a folder of 
 
 const ADDED = addedTo(HELD);
 
-test("a copy holding a page and a redirect to it builds, the redirect's page refreshing to it, its menu the config's twelve groups in their order, a page added to a folder in it", () => {
+test("a copy holding a page and a redirect to it builds, the redirect's page refreshing to it, its menu the config's groups in their order, a page added to a folder in it", () => {
   const { status, stderr, site, page, moved } = build(
     { tutorial: { '/tutorial/moved/': '/tutorial/old/' } },
     {
@@ -206,10 +206,7 @@ test("a copy holding a page and a redirect to it builds, the redirect's page ref
     'Start here',
     'Tutorial',
     'Fundamentals',
-    'HTTP',
-    'GraphQL',
-    'WebSockets',
-    'MCP',
+    'Serving clients',
     'Data',
     'Security',
     'Background work',

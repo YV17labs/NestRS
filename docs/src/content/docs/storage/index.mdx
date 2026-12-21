@@ -398,22 +398,21 @@ outcome.
 ### Booting on a store in memory
 
 `memory:///` needs no server, and every call runs as in production but presigning,
-which answers `StorageError::Unsupported`:
+which answers `StorageError::Unsupported`. A test seeds it under a module whose
+service injects `Storage` alone:
 
-```rust title="crates/features/tests/integration/audio.rs"
-#[module(
-    imports = [StorageModule::for_root(StorageConfig {
-        url: "memory:///uploads".into(),
-        ..StorageConfig::default()
-    })],
-    providers = [AudioService],
-)]
-struct AudioStorageModule;
+```rust title="crates/features/tests/integration/uploads.rs"
+#[module(imports = [StorageModule], providers = [UploadsService])]
+struct UploadsModule;
 
 #[tokio::test]
 async fn memory_boots_with_no_network() {
     let app = HeadlessApp::builder()
-        .module::<AudioStorageModule>()
+        .module::<UploadsModule>()
+        .provide(StorageConfig {
+            url: "memory:///uploads".into(),
+            ..StorageConfig::default()
+        })
         .build_headless()
         .await
         .expect("memory boots with no server");
@@ -421,15 +420,18 @@ async fn memory_boots_with_no_network() {
 }
 ```
 
-A staging or production profile refuses `memory:///`, as does a process naming no
-`<PREFIX>_ENV`, and so does any S3 variable set beside it, `.env` included: blank
-each in `.env.test`, or pin the URL as above.
+The seed stands in for the config the import would read, so the S3 store
+`.env.test` names is never read ([seeding a config](/testing/#seeding-a-config)).
+A base pinned with `StorageModule::for_root` does not keep a test off it: the
+environment overlays that base, its URL included. A staging or production
+profile refuses `memory:///`, as does a process naming no `<PREFIX>_ENV`, and a
+config read from the environment refuses any S3 variable set beside it.
 
 ### Replacing the client in a test
 
 A test overriding `Storage` never opens the store it replaces:
 
-```rust title="crates/features/tests/integration/audio.rs"
+```rust title="crates/features/tests/integration/uploads.rs"
 let double = Storage::connect(&StorageConfig {
     url: "memory:///double".into(),
     ..StorageConfig::default()
@@ -438,7 +440,7 @@ let double = Storage::connect(&StorageConfig {
 .expect("memory opens with no network");
 let app = HeadlessApp::builder()
     .override_value(double)
-    .module::<AudioModule>()
+    .module::<UploadsModule>()
     .build_headless()
     .await
     .expect("an overridden client's store is never opened");

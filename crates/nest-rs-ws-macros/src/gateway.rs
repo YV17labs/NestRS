@@ -222,7 +222,8 @@ fn parse_gateway_args(args: TokenStream2) -> syn::Result<GatewayArgs> {
                             Some("version"),
                             "one version: a gateway owns its mount outright, so there is no \
                              second path for a second version to answer at — declare one \
-                             gateway per version",
+                             gateway per version; each holds its own sockets, and a provider \
+                             injecting each `Arc<WsServer<TheGateway>>` pushes across them",
                         ),
                     ));
                 }
@@ -307,6 +308,17 @@ mod tests {
         assert!(message.contains("`namespace` is gone"), "{message}");
         assert!(message.contains("WsServer<"), "{message}");
         assert!(!message.contains("unknown"), "{message}");
+    }
+
+    #[test]
+    fn a_version_list_says_each_version_holds_its_own_sockets() {
+        let message = refusal(quote! { path = "/ws", version = ["1", "2"] });
+        assert!(
+            message.contains("declare one gateway per version"),
+            "{message}"
+        );
+        assert!(message.contains("each holds its own sockets"), "{message}");
+        assert!(message.contains("Arc<WsServer<TheGateway>>"), "{message}");
     }
 
     #[test]

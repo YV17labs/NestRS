@@ -462,6 +462,10 @@ NestRS's.
 [`Grammar::new(attr, keys)`](https://docs.rs/nest-rs-codegen/latest/nest_rs_codegen/struct.Grammar.html) declares the decorator's name and every key it takes:
 
 ```rust title="crates/nestrs-audit-macros/src/lib.rs"
+use nest_rs_codegen::{Grammar, reroot};
+use proc_macro2::TokenStream;
+use quote::quote;
+
 const AUDITED: Grammar = Grammar::new("audited", &["topic"]);
 
 fn audited(args: TokenStream, item: TokenStream) -> syn::Result<TokenStream> {
@@ -473,6 +477,8 @@ fn audited(args: TokenStream, item: TokenStream) -> syn::Result<TokenStream> {
     let item: syn::ItemStruct = syn::parse2(item)?;
     let ident = &item.ident;
     let topic = topic.unwrap_or_else(|| nest_rs_codegen::snake_case(&ident.to_string()));
+    // …
+}
 ```
 
 `parse2` hands the closure each key past two refusals, a key the grammar does not
@@ -498,12 +504,15 @@ The macro compiles against one minor and expands in apps on later ones, so the
 expansion goes through `reroot`:
 
 ```rust title="crates/nestrs-audit-macros/src/lib.rs"
+fn audited(args: TokenStream, item: TokenStream) -> syn::Result<TokenStream> {
+    // …
     Ok(reroot(quote! {
         #item
         impl ::nestrs_audit::Audited for #ident {
             const TOPIC: &'static str = #topic;
         }
     }))
+}
 ```
 
 A framework path is emitted as a documented `::nest_rs_<concern>::<item>`, which

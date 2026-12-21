@@ -47,16 +47,21 @@ be said. A rate limit identifies no one, so it covers nothing, and a guard of yo
 declaring no `phase()` is read the same way. A gateway running no such guard at its
 upgrade and with no `#[public]` message fails the same way, whatever guards its
 messages bind: a message's guard runs on that message, while any caller connects, its
-hooks run and what the server emits reaches the socket.
+hooks run and what the server emits reaches the socket. Nor may a gateway open to
+visitors share its connection registry with one behind such a guard: see
+[Who may share a registry](/websockets/namespaces/#who-may-share-a-registry).
 
 ## `#[public]`
 
 **`#[public]` means a caller with no credential is admitted**, the word's one
 meaning on every edge. It is the line a gateway open on purpose writes, and a
-reviewer greps for:
+reviewer greps for. The `namespace` gives the gateway a registry of its own, which one
+open to visitors needs beside a guarded gateway:
 
 ```rust title="crates/features/src/ticker/ws/gateway.rs"
-#[gateway(path = "/ticker")]
+pub struct TickerNs;
+
+#[gateway(path = "/ticker", namespace = TickerNs)]
 pub struct TickerGateway;
 
 #[messages]
@@ -80,7 +85,9 @@ pays nothing for it. A message serving rows to a visitor names them, with
 `#[authorize]`'s arguments, its gate and its reads:
 
 ```rust title="crates/features/src/posts/ws/gateway.rs"
-#[gateway(path = "/feed")]
+pub struct FeedNs;
+
+#[gateway(path = "/feed", namespace = FeedNs)]
 pub struct FeedGateway;
 
 #[messages]

@@ -5,8 +5,8 @@ sidebar:
   order: 6
 ---
 
-A `WsClient` exists only inside a `#[subscribe_message]` (or a
-lifecycle hook). Anything that fires *without* a client message — a
+A `WsClient` is handed to a `#[subscribe_message]` (or a lifecycle
+hook) alone. Anything that fires *without* a client message — a
 cron job, a queue processor, an HTTP route, a service reacting to a
 domain event — has nothing to call `client.broadcast(...)` on. The
 answer is `WsServer`: the connection registry itself, injected as a
@@ -45,9 +45,10 @@ pub struct NotifyModule;
 ```
 
 That's the whole wiring. Any handler that calls
-`NotifyService::announce` reaches every live WebSocket connection, even
-the connections held by an entirely different gateway. The registry
-does not care who recorded the message. `WsModule` attaches no transport, so a
+`NotifyService::announce` reaches every connection of the default registry:
+the sockets of every gateway naming no `namespace`,
+[all open to visitors or all behind a guard](/websockets/namespaces/#who-may-share-a-registry).
+The registry does not care who recorded the message. `WsModule` attaches no transport, so a
 binary that imports this port only to push — a worker — opens no listener; the
 sockets are served by the binary importing a WebSocket adapter, whose gateway
 brings `HttpModule`.
@@ -55,20 +56,21 @@ brings `HttpModule`.
 ## What the server exposes
 
 `WsServer` and `WsClient` share the same push verbs, named slightly
-differently to reflect the missing per-connection context:
+differently to reflect the missing per-connection context. Each acts on the
+one registry it is called on:
 
 | `WsServer` method | Reaches | `WsClient` analog |
 |---|---|---|
-| `broadcast(event, &data)` | Every live connection. | `client.broadcast(...)` |
+| `broadcast(event, &data)` | Every live connection of that registry. | `client.broadcast(...)` |
 | `emit_to(room, event, &data)` | Connections joined to `room`. | `client.to(room, ...)` |
-| `emit(conn_id, event, &data)` | One specific connection by id. | `client.emit(...)` (this connection) |
-| `connection_count()` | Live connection total. | — |
+| `emit(conn_id, event, &data)` | One specific connection, by the id that registry gave it. | `client.emit(...)` (this connection) |
+| `connection_count()` | Live connection total of that registry. | — |
 
 Each method serializes `data` with `serde`, and returns the number of outboxes that
 accepted the frame (`usize`) or whether this connection's did (`bool`: `false` when it
-is gone or its outbox refused the frame). A serializer failure surfaces as
-`Err(serde_json::Error)`; a frame an outbox refuses is shed, with one `warn` on
-`nest_rs::ws` — see [Backpressure](#backpressure).
+is gone, its number is another registry's or its outbox refused the frame). A
+serializer failure surfaces as `Err(serde_json::Error)`; a frame an outbox refuses is
+shed, with one `warn` on `nest_rs::ws` — see [Backpressure](#backpressure).
 
 ## A push carries no caller's row
 
@@ -80,6 +82,17 @@ Push only what every recipient may read — a notice that something changed, an
 id the client then fetches through a gated message or route — or a row a job
 built, which holds every exposed column for no caller. The framework builds no
 row per recipient.
+
+**`WsClient::emit` alone writes for a caller, and only in its connection's own units**:
+its messages, its hooks, and what either carried on, a task or work held for the commit.
+On a handle kept past them it writes as `WsServer::emit` does, a message run through
+`Gateway::dispatch` included
+([`WsClient::emit`](https://docs.rs/nest-rs-ws/7/nest_rs_ws/struct.WsClient.html#method.emit)
+holds the whole rule). The same user's second socket is another connection.
+
+A row refused as someone else's is an `Err`: nothing is sent, and one `error` line names
+the event. A value you serialized yourself, `serde_json::to_value(&row)?`, is pushed as
+built and checked for no recipient.
 
 ## A scheduled push
 
@@ -123,9 +136,10 @@ The question is "do I have a `WsClient` already?":
   `WsClient` the handler asks for. It already holds a registry
   reference and adds `emit(...)` for "this connection only," which
   `WsServer` cannot offer without a `ConnId` you tracked yourself.
-- **Outside any handler** — inject `WsServer`. There is no client to
-  thread through, and capturing one across an `await` boundary in some
-  external task is exactly the kind of escape hatch this avoids.
+- **Outside any handler** — inject `WsServer`. A `WsClient` a hook kept
+  still reaches its connection, but as a push to someone else's: send a
+  notice or an id through it, which its client fetches through a gated
+  message or route ([why](#a-push-carries-no-callers-row)).
 
 A common pattern is to do both in one feature: handlers route messages
 into a service that records state, and the service holds the registry

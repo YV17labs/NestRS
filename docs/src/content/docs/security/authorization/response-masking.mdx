@@ -125,7 +125,9 @@ that the ability installed where it answers is that one, so:
   where the request carried none — and so do the field resolvers below it, the
   batches its relations read and a subscription's items: `AbilityGuard` bound on the
   field answers as it does bound at `/graphql`'s request;
-- a push to other connections (`WsServer`'s `broadcast`, `emit_to`, `emit`)
+- a push to other connections (`WsServer`'s `broadcast`, `emit_to`, `emit`, and
+  `WsClient::emit` on
+  [another connection's handle](/websockets/server-push/#a-push-carries-no-callers-row))
   refuses a row judged for the caller pushing it — no recipient's ability judged
   it — and takes a row a job built, which holds every exposed column for no caller
   and answers nowhere else outside a job: kept in a cache and answered by a route,

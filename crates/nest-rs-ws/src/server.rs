@@ -21,11 +21,11 @@ use crate::envelope::WsEnvelope;
 /// handed out again, and answered by the registry that issued it alone — any
 /// other finds no connection under it. No number makes one.
 ///
-/// ```compile_fail
+/// ```compile_fail,E0277
 /// let id = nest_rs_ws::ConnId::from(7_u64);
 /// ```
 ///
-/// ```compile_fail
+/// ```compile_fail,E0451
 /// let id = nest_rs_ws::ConnId { registry: 0, number: 7 };
 /// ```
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -69,22 +69,16 @@ struct Conn {
 ///
 /// [`WsModule`]: crate::WsModule
 ///
-/// ```compile_fail
-/// fn raw<G: 'static>(server: &nest_rs_ws::WsServer<G>) {
-///     server.broadcast_value("x", nest_rs_ws::serde_json::Value::Null);
-/// }
+/// ```compile_fail,E0624
+/// let _ = nest_rs_ws::WsServer::<()>::broadcast_value;
 /// ```
 ///
-/// ```compile_fail
-/// fn raw<G: 'static>(server: &nest_rs_ws::WsServer<G>) {
-///     server.emit_to_value("room", "x", nest_rs_ws::serde_json::Value::Null);
-/// }
+/// ```compile_fail,E0624
+/// let _ = nest_rs_ws::WsServer::<()>::emit_to_value;
 /// ```
 ///
-/// ```compile_fail
-/// fn raw<G: 'static>(server: &nest_rs_ws::WsServer<G>, id: nest_rs_ws::ConnId) {
-///     server.emit_value(id, "x", nest_rs_ws::serde_json::Value::Null);
-/// }
+/// ```compile_fail,E0624
+/// let _ = nest_rs_ws::WsServer::<()>::emit_value;
 /// ```
 pub struct WsServer<G: 'static> {
     conns: Mutex<HashMap<ConnId, Conn>>,
@@ -286,27 +280,25 @@ fn warn_if_shed(event: &str, kind: &'static str, sent: usize, shed: usize) {
 /// no registry. What outlives the unit is [`id`](Self::id), which
 /// [`WsServer::emit`] takes.
 ///
-/// ```compile_fail
+/// ```compile_fail,E0308
 /// fn kept<G: Clone + 'static>(client: &nest_rs_ws::WsClient<G>) -> nest_rs_ws::WsClient<G> {
 ///     client.clone()
 /// }
 /// ```
 ///
-/// ```compile_fail
-/// let built: fn(nest_rs_ws::ConnId, _) -> nest_rs_ws::WsClient<()> = nest_rs_ws::WsClient::new;
+/// ```compile_fail,E0624
+/// let _ = nest_rs_ws::WsClient::<()>::new;
 /// ```
 ///
-/// ```compile_fail
-/// fn reached<G: 'static>(client: &nest_rs_ws::WsClient<G>) {
-///     let _ = client.registry();
-/// }
+/// ```compile_fail,E0599
+/// let _ = nest_rs_ws::WsClient::<()>::registry;
 /// ```
 ///
-/// ```compile_fail
-/// fn erased(registry: &dyn nest_rs_ws::Registry) {}
+/// ```compile_fail,E0432
+/// use nest_rs_ws::Registry as _;
 /// ```
 ///
-/// ```compile_fail
+/// ```compile_fail,E0308
 /// struct Lobby;
 /// struct Members;
 ///

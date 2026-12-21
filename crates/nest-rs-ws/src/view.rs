@@ -36,10 +36,8 @@ use crate::envelope::{Rendered, WsReply};
 /// }
 /// ```
 ///
-/// ```compile_fail
-/// fn kept(view: &nest_rs_ws::WsView) {
-///     let _ = view.connection();
-/// }
+/// ```compile_fail,E0599
+/// let _ = nest_rs_ws::WsView::connection;
 /// ```
 pub struct WsView {
     event: &'static str,

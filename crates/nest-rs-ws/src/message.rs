@@ -235,7 +235,7 @@ pub(crate) async fn answer<G: Gateway>(
     data: serde_json::Value,
     deadline: Option<tokio::time::Instant>,
 ) -> Answered {
-    let mut view = WsView::new(client.id(), event, Some(path), data);
+    let mut view = WsView::new(event, Some(path), data);
     let outcome = {
         let peer = Peer::new(None, Some(client.id().number()));
         let mut cx = new_unit_context(message.handler, &mut view, Some(peer), deadline);
@@ -265,7 +265,7 @@ pub(crate) async fn unserved(
     let Some(chains) = &messages.unserved else {
         return refused();
     };
-    let mut view = WsView::new(conn, operation_log::OTHER, Some(path), data);
+    let mut view = WsView::new(operation_log::OTHER, Some(path), data);
     let outcome = {
         let peer = Peer::new(None, Some(conn.number()));
         let mut cx = new_unit_context(&UNSERVED, &mut view, Some(peer), deadline);
@@ -437,12 +437,7 @@ mod tests {
     fn a_message_settled_without_a_reply_names_it_at_its_gateway() {
         let logs = nest_rs_testing::LogCapture::install();
         let path: Arc<str> = Arc::from("/chat");
-        let view = WsView::new(
-            WsClient::<()>::for_test().id(),
-            "send",
-            Some(&path),
-            serde_json::Value::Null,
-        );
+        let view = WsView::new("send", Some(&path), serde_json::Value::Null);
 
         let answered = rendered(view, Ok(nest_rs_core::__private::settled()), "send");
 

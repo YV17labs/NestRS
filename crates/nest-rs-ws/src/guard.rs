@@ -171,7 +171,7 @@ pub(crate) fn gate_alone(
     gate: ClassGate,
     data: serde_json::Value,
 ) -> Result<(serde_json::Value, Pending), WsError> {
-    let mut view = WsView::new(conn, handler.address(), None, data);
+    let mut view = WsView::new(handler.address(), None, data);
     let peer = Peer::new(None, Some(conn.number()));
     let mut cx = new_unit_context(handler, &mut view, Some(peer), None);
     let gated = gate(&mut cx);
@@ -339,7 +339,7 @@ mod tests {
         conn: ConnId,
         data: serde_json::Value,
     ) -> (Result<(), Failure>, WsView, Option<std::sync::Arc<Seen>>) {
-        let mut view = WsView::new(conn, "send", None, data);
+        let mut view = WsView::new("send", None, data);
         let peer = nest_rs_core::Peer::new(None, Some(conn.number()));
         let (checked, seen) = {
             let mut cx = new_unit_context(&SEND, &mut view, Some(peer), None);
@@ -381,7 +381,6 @@ mod tests {
             "the handler gets the data back"
         );
         assert_eq!(seen.as_deref(), Some(&Seen("send", conn.number())));
-        assert_eq!(view.connection(), conn);
     }
 
     #[tokio::test]

@@ -58,38 +58,13 @@ wrong first.
 
 ## Sections
 
-**The menu is two deep and never three**: a group is a section, its items are
-that section's pages. Eighteen doors, read as a path — and the CLI and the
-tutorial follow the orientation because the fastest way into the framework is
-to build something.
+**The menu is two deep and never three**: its rules are [`STYLE.md`](STYLE.md)
+§H, and which folders and pages a group lists is `astro.config.mjs`'s
+`sidebar`.
 
-```
-Start here      index, whats-new, why, why-not-axum, benchmarks,
-                coming-from-nestjs/, getting-started, publish, semver, upgrading
-CLI             cli/
-Tutorial        build a posts feature end to end
-Fundamentals    architecture, fundamentals/
-Configuration   configuration/
-HTTP            http/, openapi
-GraphQL         graphql/
-WebSockets      websockets/
-MCP             mcp/
-Data            database/, storage
-Security        overview, two guides, threat-model
-Authentication  security/authentication/
-Authorization   security/authorization/
-Background work queue/, schedule, events
-Testing         testing/
-Operations      opentelemetry/, server-timing, health/, rate-limiting
-Extending NestRS extending/
-Reference       packages, decorators, glossary
-```
-
-A group whose pages are one directory is `autogenerate`d from each page's
-frontmatter `sidebar.order`, so adding a page touches no config. A group
-gathering several directories lists them in reading order, and `Security` names
-its four pages by slug — autogenerating it would nest `authentication/` under it,
-which is the third level again.
+A folder is `autogenerate`d from each page's frontmatter `sidebar.order`, so
+adding a page to one touches no config; a page anywhere else is named by slug
+in the group of what its reader does.
 
 A section of **five or more non-index pages** presents two lists — **Basics**
 then **All options** — in its index's "In this section" list. That split is

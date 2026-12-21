@@ -385,6 +385,7 @@ pub trait LentClient<'a, G: 'static>: Sized {
     fn lent(client: &'a WsClient<G>) -> Self;
 }
 
+#[diagnostic::do_not_recommend]
 impl<'a, G: 'static> LentClient<'a, G> for &'a WsClient<G> {
     fn lent(client: &'a WsClient<G>) -> Self {
         client

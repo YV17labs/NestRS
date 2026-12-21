@@ -146,7 +146,8 @@ or a `release/*.x` branch (`decisions/docs-line-per-branch.md`). **A check earns
 by keeping the product from regressing, and a new check is a step of an existing
 job before it is a job**: the benchmarks, an image, the demo's Helm chart and a
 platform the product does not claim are a developer's, on their host — no
-workflow builds, renders, lints, audits or runs them. **A check only a clock can
+workflow builds, renders, lints or runs them; `just audit` alone reads a bench SUT's
+lockfile, since a tree no check reads rots (`decisions/ci-on-change.md`, 2026-12-21). **A check only a clock can
 turn red is a workflow of its own, alone on its `schedule`, and a workflow
 gating a change takes no schedule**: GitHub disables a workflow holding a
 schedule whole, its other triggers with it (`decisions/ci-on-change.md`,

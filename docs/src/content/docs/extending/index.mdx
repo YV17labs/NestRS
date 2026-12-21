@@ -146,7 +146,9 @@ folder's.
 ### Declaring its configuration
 
 A `#[config]` struct names its namespace, and each field reads the variable its
-name spells over the base it is handed, `Default` or the value an app pinned:
+name spells over `Default`. A value an app pinned is a base the process's
+variables overlay, never a `.env` file's
+([the dual-path rule](/configuration/#the-dual-path-rule)):
 
 ```rust title="crates/nestrs-social-probe/src/config.rs"
 #[config(namespace = "social_probe")]

@@ -430,6 +430,80 @@ mod tests {
         assert_eq!(string, Status::error("\"refused\""));
     }
 
+    /// Fails the day tracing-opentelemetry visits an unsigned integer as a
+    /// number: it visits none, so an `error` field holding one, with no
+    /// message, reaches it as text and describes its span, where its signed
+    /// twin is an attribute.
+    #[test]
+    fn upstream_tracing_opentelemetry_still_reads_an_unsigned_error_field_as_text() {
+        use opentelemetry::trace::Status;
+
+        let status = exported_status(|span| {
+            span.in_scope(|| tracing::warn!(target: "probe", error = 503_u16));
+            nestrs_unit_probe::settle(span, std::time::Instant::now());
+        });
+        assert_eq!(
+            status,
+            Status::error("503"),
+            "tracing-opentelemetry no longer reads an unsigned `error` field as text: fix the \
+             second row of its table in docs/src/content/docs/opentelemetry/index.mdx (A failed \
+             span says why) and close .claude/upstream/tracing-opentelemetry.md's entry"
+        );
+    }
+
+    /// So is every other kind the library has no visit for: a 128-bit
+    /// integer, signed or not, and bytes, each describing its span as `{:?}`
+    /// prints it.
+    #[test]
+    fn an_error_field_holding_a_128_bit_integer_or_bytes_describes_its_span() {
+        use opentelemetry::trace::Status;
+
+        let unsigned = exported_status(|span| {
+            span.in_scope(|| tracing::warn!(target: "probe", error = 7_u128));
+            nestrs_unit_probe::settle(span, std::time::Instant::now());
+        });
+        assert_eq!(unsigned, Status::error("7"));
+
+        let signed = exported_status(|span| {
+            span.in_scope(|| tracing::warn!(target: "probe", error = -7_i128));
+            nestrs_unit_probe::settle(span, std::time::Instant::now());
+        });
+        assert_eq!(signed, Status::error("-7"));
+
+        let held: &[u8] = &[0x0a, 0xff];
+        let bytes = exported_status(|span| {
+            span.in_scope(|| tracing::warn!(target: "probe", error = held));
+            nestrs_unit_probe::settle(span, std::time::Instant::now());
+        });
+        assert_eq!(bytes, Status::error("[0a ff]"));
+    }
+
+    /// The kinds the library visits as themselves are attributes under any
+    /// name: an `error` field holding a signed integer up to 64 bits, a
+    /// boolean or a float sets no status, with no message beside it.
+    #[test]
+    fn an_error_field_holding_a_signed_integer_a_boolean_or_a_float_sets_no_status() {
+        use opentelemetry::trace::Status;
+
+        let integer = exported_status(|span| {
+            span.in_scope(|| tracing::warn!(target: "probe", error = 503_i32));
+            nestrs_unit_probe::settle(span, std::time::Instant::now());
+        });
+        assert_eq!(integer, Status::Unset);
+
+        let boolean = exported_status(|span| {
+            span.in_scope(|| tracing::warn!(target: "probe", error = true));
+            nestrs_unit_probe::settle(span, std::time::Instant::now());
+        });
+        assert_eq!(boolean, Status::Unset);
+
+        let float = exported_status(|span| {
+            span.in_scope(|| tracing::warn!(target: "probe", error = 0.5_f64));
+            nestrs_unit_probe::settle(span, std::time::Instant::now());
+        });
+        assert_eq!(float, Status::Unset);
+    }
+
     /// A started span given two descriptions, an `error` field's value and
     /// its unit's cause, exports the one sorting last: the SDK keeps the
     /// greater status, whichever was written last.

@@ -349,10 +349,12 @@ nestrs g auth
 nestrs g migration create_comments
 nestrs g migration add_status_to_posts
 
-# The framework's own migration, the outbox's table: one migrator.rs entry, no
-# file. The `nestrs_` prefix is the framework's: any other `nestrs_` name, and a
-# resource or an entity whose table would take it, is refused.
+# The framework's own migrations, the outbox's table and the schedule's claims:
+# one migrator.rs entry each, no file. The `nestrs_` prefix is the framework's:
+# any other `nestrs_` name, and a resource or an entity whose table would take
+# it, is refused.
 nestrs g migration nestrs_outbox
+nestrs g migration nestrs_schedule_claims
 ```
 
 A column added to a resource later goes into its entity and into
@@ -524,7 +526,7 @@ any page.
 | `nestrs new` on an existing app or feature | ``app `blog` already exists at <path>``, and nothing is written |
 | A generator outside a workspace | refused: every generator needs the layout `nestrs new` writes |
 | A reserved name (`apps`, `service`, `oauth`, …) | refused by `nestrs new` and `nestrs generate` ([the reserved vocabulary](/architecture/#what-a-folder-may-not-be-called)) |
-| A `nestrs_` migration other than `nestrs_outbox`, or a table taking that prefix | refused: the prefix is the framework's |
+| A `nestrs_` migration other than `nestrs_outbox` and `nestrs_schedule_claims`, or a table taking that prefix | refused: the prefix is the framework's |
 | `nestrs docs` on another line than the project's | empty stdout, naming the CLI to install and the upgrade guides that print |
 | A project on 7.0 or earlier | no CLI ships its line's docs: nestrs.dev's `7.x` line holds them |
 | A requirement naming no one line (`>=7.1, <9`) no lock resolves | refused, asking for a `<major>.<minor>` pin |

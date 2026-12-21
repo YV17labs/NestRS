@@ -21,11 +21,12 @@ type Entry = { type: string; label: string; isCurrent?: boolean; entries?: Entry
  * The current page's place in the menu: the groups above it, outermost first,
  * and **its own menu label** — not its title.
  *
- * The two differ on every section index, and the trail is navigation: it says
- * where the reader is, in the words the menu just used. Reading `entry.data.title`
- * instead printed the section's name twice in a row — `HTTP / HTTP` — because the
- * group is named after the section and the index page carries the section's
- * title. One page, one name, wherever the site is pointing at it.
+ * The two differ on the index of a group named after its section, and the trail
+ * is navigation: it says where the reader is, in the words the menu just used.
+ * Reading `entry.data.title` instead printed the section's name twice in a row —
+ * `HTTP / HTTP` — because the group was named after the section and the index
+ * page carried the section's title. One page, one name, wherever the site is
+ * pointing at it.
  */
 function trail(entries: Entry[], above: string[] = []): { above: string[]; label: string } | null {
   for (const entry of entries) {

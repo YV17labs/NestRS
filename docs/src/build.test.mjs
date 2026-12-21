@@ -237,6 +237,14 @@ test("a build whose menu autogenerates a folder Starlight reads as another is re
   stops(run, sentenceOf(() => menuOn([], 'queue', 'src/content/docs/queue/index.mdx')));
 });
 
+// No group is added: `menuIn` refuses one past its bound at config load, ahead of any page.
+test("a build whose menu autogenerates a folder holding no page, alone in its group, is refused, in menuOn's sentence", () => {
+  const run = build({}, {}, HELD, (text) =>
+    rewritten(text, "{ autogenerate: { directory: 'tutorial' } }", "{ autogenerate: { directory: 'tutorials' } }"),
+  );
+  stops(run, sentenceOf(() => menuOn([{ type: 'group', label: 'Tutorial', entries: [] }], 'x', 'x')));
+});
+
 test("a build whose menu names one page by two slugs is refused, in menuOn's sentence", () => {
   const item = "{ label: 'Introduction', slug: 'index' },";
   const run = build({}, {}, HELD, (text) => rewritten(text, item, `${item} { label: 'Home', slug: '' },`));

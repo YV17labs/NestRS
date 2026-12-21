@@ -122,7 +122,10 @@ curl -X PUT --upload-file track.mp3 -H 'Content-Type: audio/mpeg' "$URL"
 
 `Put::new(content_type)` folds the type into the signature, so the store refuses
 another `Content-Type`, or none, with a `403`, and nobody stores `text/html`
-under a key you serve. A presigned type or value holds no space or comma
+under a key you serve. The type is required: accepting any is
+`Put::new("application/octet-stream")`, an opening in sight.
+
+A presigned type or value holds no space or comma
 (`text/plain;charset=utf-8`), since SigV4 would bind values you never signed.
 `expires` runs from one second to seven days, for `presign_get` too.
 
@@ -540,7 +543,9 @@ boot says at `warn` once it opens the store, naming the endpoint.
 | a redirect or a `400` every attempt meets | the status, with `REGION`, `ENDPOINT` and `FORCE_PATH_STYLE` |
 | a key the store rejects: a `401`, `InvalidAccessKeyId`, `SignatureDoesNotMatch`, `InvalidSecurity`, `ExpiredToken`, `InvalidToken`, `TokenRefreshRequired` | what signed, at once, and `down` on a probe |
 | credentials the chain could not fetch | `StorageError::Credentials`, the store never asked |
-| any other `403`, most often a policy without `s3:ListBucket` | boots on with one `warn` naming the credential variables and S3's `code`, filed by the first probe meeting it, never by every probe |
+| any other `403`, most often a policy without `s3:ListBucket` | boots on with one `warn` naming the credential variables, filed by the first probe meeting it, never by every probe; its `code` is S3's when that is `AccessDenied`, `AccountProblem`, `AllAccessDisabled` or `RequestTimeTooSkewed` |
+| a `403` coded `AccountProblem`, `AllAccessDisabled` or `RequestTimeTooSkewed`: a suspended account, a skewed clock | that `warn`, then every call failing |
+| a valid key whose every policy was removed | `AccessDenied`, so that `warn` alone until its first call fails |
 | no whole answer, a `5xx`, a `408` or a `429` | each attempt a `warn`, then unreachable with its last cause |
 
 ## Going further

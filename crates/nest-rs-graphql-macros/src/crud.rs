@@ -6,14 +6,16 @@ use nest_rs_codegen::__private::pair;
 use std::collections::HashSet;
 
 use proc_macro::TokenStream;
-use proc_macro2::TokenStream as TokenStream2;
-use quote::{format_ident, quote};
-use syn::{ImplItem, ItemImpl, parse_quote};
+use proc_macro2::{Span, TokenStream as TokenStream2};
+use quote::{format_ident, quote, quote_spanned};
+use syn::{ImplItem, ItemImpl, Type, parse_quote};
 
 use nest_rs_codegen::__private::{
     CHECKED_BY_CRUD, CrudOp, CrudTypes, Paginate, cfg_attrs, impl_self_ident, parse_crud_args,
     resolver_singular, unit_of_work_required,
 };
+
+use crate::resolver::resolver_host;
 
 pub(crate) fn entry(args: TokenStream, input: TokenStream) -> TokenStream {
     let item = match pair::GRAPHQL.parse_operations(input.into()) {
@@ -27,17 +29,10 @@ pub(crate) fn entry(args: TokenStream, input: TokenStream) -> TokenStream {
 }
 
 fn crud(args: TokenStream2, mut item: ItemImpl) -> syn::Result<TokenStream2> {
-    let cfg = parse_crud_args(args)?;
-    if let Some(written) = cfg.api_written() {
-        return Err(syn::Error::new(
-            written,
-            format!(
-                "{} documents the generated routes' OpenAPI operations, and a resolver serves \
-                 none — write the operation by hand, with its doc comment as its description",
-                nest_rs_codegen::__private::site("crud", Some("api")),
-            ),
-        ));
-    }
+    let mut cfg = parse_crud_args(args)?;
+    let api_refused = cfg
+        .take_api()
+        .map(|written| api_refusal(&item.self_ty, written));
     let existing: HashSet<String> = item
         .items
         .iter()
@@ -250,7 +245,23 @@ fn crud(args: TokenStream2, mut item: ItemImpl) -> syn::Result<TokenStream2> {
         #item
 
         #unit_of_work
+
+        #api_refused
     })
+}
+
+/// The refusal of `api(…)` at `written`, an assertion the block's struct decides: one
+/// that is no resolver is told so instead, its `api` being the other edge's to read.
+fn api_refusal(self_ty: &Type, written: Span) -> TokenStream2 {
+    let message = format!(
+        "{} documents the generated routes' OpenAPI operations, and a resolver serves none — \
+         write the operation by hand, with its doc comment as its description",
+        nest_rs_codegen::__private::site("crud", Some("api")),
+    );
+    let host = resolver_host(self_ty);
+    quote_spanned! {written=>
+        const _: () = ::core::assert!(#host::SERVES_ROUTES, #message);
+    }
 }
 
 #[cfg(test)]
@@ -285,6 +296,24 @@ mod tests {
             out.contains("Result < __NestrsCrudThingsResolverOutput >"),
             "the answer is the entity's wire type: {out}"
         );
+    }
+
+    #[test]
+    fn an_api_is_refused_by_what_its_host_is() {
+        let item: ItemImpl = parse_quote! { impl ThingsController {} };
+        let out = generated(
+            quote! { service = ThingsService, ops = [list], api(get(summary = "Get a thing")) },
+            item,
+        )
+        .expect("expands");
+        assert!(
+            out.contains(
+                "< ThingsController as :: nest_rs_graphql :: __private :: ResolverHost > :: \
+                 SERVES_ROUTES"
+            ),
+            "the struct decides: {out}"
+        );
+        assert!(out.contains("a resolver serves none"), "{out}");
     }
 
     #[test]

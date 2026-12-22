@@ -221,6 +221,12 @@ fn resolver_struct(mut item: ItemStruct) -> TokenStream {
     .into()
 }
 
+/// `self_ty`, an impl block's own tokens, read through the trait `#[resolver]`
+/// implements on it: a host that is no resolver is refused at the type written.
+pub(crate) fn resolver_host(self_ty: &Type) -> TokenStream2 {
+    quote!(<#self_ty as ::nest_rs_graphql::__private::ResolverHost>)
+}
+
 /// `#[authorize(Action, Subject)]` or `#[public(Action, Subject)]` parsed off an
 /// operation: what its declared access posture gates on.
 struct AuthorizeSpec {
@@ -632,9 +638,7 @@ fn field_site(site: &FieldSite<'_>) -> TokenStream2 {
         ambient,
     } = site;
     let class_gated = gate.is_some();
-    // Over the block's own tokens: a host that is no resolver is refused at the type
-    // written.
-    let host = quote!(<#self_ty as ::nest_rs_graphql::__private::ResolverHost>);
+    let host = resolver_host(self_ty);
     let (host_interceptors, host_exception_filters, global) = match kind {
         ChainSite::Field => (
             quote!(::std::vec::Vec::new()),
@@ -2126,6 +2130,35 @@ mod tests {
             }
         };
         resolver_impl_inner(item).expect("a #[public] query expands");
+    }
+
+    /// It compiles on any host, and a patch refuses nothing that compiled
+    /// (`decisions/semver-7x.md`).
+    #[test]
+    fn a_block_declaring_no_operation_asks_its_struct_nothing() {
+        let empty = resolver_impl_inner(parse_quote! { impl DemoController {} })
+            .expect("a block declaring no operation expands")
+            .to_string();
+        assert!(!empty.contains("ResolverHost"), "{empty}");
+
+        let declaring = resolver_impl_inner(parse_quote! {
+            impl DemoController {
+                #[query]
+                #[public]
+                async fn ping(&self) -> i32 {
+                    0
+                }
+            }
+        })
+        .expect("a #[public] query expands")
+        .to_string();
+        assert!(
+            declaring.contains(
+                "< DemoController as :: nest_rs_graphql :: __private :: ResolverHost > :: \
+                 guard_specs"
+            ),
+            "an operation asks the struct: {declaring}"
+        );
     }
 
     #[test]

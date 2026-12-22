@@ -39,14 +39,17 @@ use crate::config::GraphqlConfig;
 /// What the resolver registry holds, as a refusal to read it ungated names it.
 pub(crate) const RESOLVERS: &str = "GraphQL resolver";
 
-/// What `#[resolver]` says of its struct, read back by `#[operations]`: its own
-/// layers.
+/// What `#[resolver]` says of its struct, read back by `#[operations]` and GraphQL's
+/// `#[crud]`: its own layers, and that it serves no route.
 #[diagnostic::on_unimplemented(
     message = "`{Self}` is no `#[resolver]` struct, which `#[operations]` and `nest_rs::graphql::crud` generate fields for: on a `#[controller]`, write `use nest_rs::http::crud;`",
     label = "the host of these fields is no `#[resolver]`",
     note = "an edge's two halves go together: `#[controller]` on the struct with `#[routes]` or HTTP's `#[crud]` on its impl block, `#[resolver]` with `#[operations]` or GraphQL's `#[crud]`"
 )]
 pub trait ResolverHost {
+    /// Whether its operations are routes, which `#[crud]`'s `api` documents: a
+    /// resolver's never are.
+    const SERVES_ROUTES: bool = false;
     /// Its `#[use_guards(...)]`.
     fn guard_specs() -> Vec<GuardSpec>;
     /// Its `#[use_interceptors(...)]`.

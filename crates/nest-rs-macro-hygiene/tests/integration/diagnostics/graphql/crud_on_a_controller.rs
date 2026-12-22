@@ -1,5 +1,7 @@
 //! GraphQL's `#[crud]` generates fields, which a `#[controller]` struct cannot
-//! answer: refused at the impl block's type, naming HTTP's `#[crud]`.
+//! answer: refused at the impl block's type, naming HTTP's `#[crud]`, and in the
+//! same words beside an `api`, which only HTTP's reads, whichever operations it
+//! documents.
 
 use std::sync::Arc;
 
@@ -43,5 +45,18 @@ struct NotesController {
 
 #[crud(service = NotesService, ops = [get])]
 impl NotesController {}
+
+#[controller(path = "/documented-notes")]
+struct DocumentedNotesController {
+    #[inject]
+    svc: Arc<NotesService>,
+}
+
+#[crud(
+    service = NotesService,
+    ops = [get],
+    api(get(summary = "Read a note"), create(summary = "Write a note"))
+)]
+impl DocumentedNotesController {}
 
 fn main() {}

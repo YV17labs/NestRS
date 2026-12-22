@@ -645,9 +645,49 @@ impl Named<'_> {
         Answer::new(right, here)
     }
 
+    /// The name a struct nested in a module's config takes, `None` for any other type: the
+    /// module's singular then its word, `Options` behind it where that would say an edge
+    /// or is declared beside it.
+    fn nested(&self) -> Option<String> {
+        if self.role != Role::Config || self.beside.decorated || self.core.is_empty() {
+            return None;
+        }
+        let module = self.words.first()?;
+        let core = match self.place.says(self.core, self.role) {
+            (rest, Some(edge), version) if Some(edge) == self.place.edge => {
+                format!("{rest}{version}")
+            }
+            _ => self.core.to_owned(),
+        };
+        if self.is_the_module(&core) {
+            return None;
+        }
+        let core = if core.is_empty() {
+            self.core
+        } else {
+            core.as_str()
+        };
+        let subject = singular(module);
+        let opened = norm(core).starts_with(&norm(&subject)) || opens(core, &self.words);
+        let name = if opened {
+            core.to_owned()
+        } else {
+            format!("{}{core}", pascal(&subject))
+        };
+        let says_an_edge = self.place.says(&name, self.role).1.is_some();
+        let options = format!("{name}Options");
+        [(!says_an_edge).then_some(name), Some(options)]
+            .into_iter()
+            .flatten()
+            .find(|name| !self.taken(name))
+    }
+
     /// A role several edges may hold: a module, a config, an indicator, a
     /// service, or a layer.
     fn own(self) -> Answer {
+        if let Some(name) = self.nested() {
+            return Answer::new(name, self.place.below.clone());
+        }
         let (place, role, word) = (self.place, self.role, self.role.word());
         let layer = role.shape() == Shape::Layer;
         let mut core = self.core.to_owned();
@@ -688,22 +728,6 @@ impl Named<'_> {
         }
 
         let mine = !core.is_empty() && self.is_the_module(&core);
-        if role == Role::Config
-            && !self.beside.decorated
-            && let Some(module) = self.words.first()
-            && !core.is_empty()
-            && !mine
-        {
-            let subject = singular(module);
-            let opened = norm(&core).starts_with(&norm(&subject)) || opens(&core, &self.words);
-            let bare = if opened {
-                core
-            } else {
-                format!("{}{core}", pascal(&subject))
-            };
-            return Answer::new(bare, place.below.clone());
-        }
-
         let in_role_file = place.at(place.edge, &[&role.file()]);
         let in_a_file_of_its_own = |core: &str| {
             let folder = role.plural().unwrap_or_default();

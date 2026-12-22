@@ -432,6 +432,16 @@ impl Place {
         }
     }
 
+    /// A host's `core` and the version it says, which none does where that version ends the
+    /// name of a module it may be named for: `api_v2` holds `ApiV2Controller`.
+    fn versioned<'a>(&self, core: &'a str, role: Role) -> (&'a str, &'a str) {
+        let a_module = self.words(role).iter().any(|word| norm(word) == norm(core));
+        if a_module || self.outer(core).is_some() {
+            return (core, "");
+        }
+        split_version(core)
+    }
+
     /// `core` read for an edge's word at its end: what stands before it, the
     /// edge, and the version that followed it. A word that ends the module's or
     /// the crate's own name is no edge's; nor, but for the edge the file stands
@@ -460,12 +470,18 @@ impl Place {
                 let Some(rest) = word.strip_suffix(edge.module_infix()) else {
                     continue;
                 };
+                let ends_a_name = |spelled: &str, end: &str| {
+                    names.iter().any(|name| {
+                        name.ends_with(end)
+                            && (norm(spelled) == *name
+                                || self.edge != Some(edge)
+                                    && norm(spelled).ends_with(name.as_str()))
+                    })
+                };
                 let its_own = named_by_its_file && self.edge != Some(edge)
-                    || names.iter().any(|name| {
-                        name.ends_with(edge.folder())
-                            && (norm(word) == *name
-                                || self.edge != Some(edge) && norm(word).ends_with(name.as_str()))
-                    });
+                    || ends_a_name(word, edge.folder())
+                    // `print_queue_v2` ends in its version, and its word before it.
+                    || ends_a_name(core, &format!("{}{}", edge.folder(), norm(version)));
                 if !its_own {
                     return (rest, Some(edge), version);
                 }
@@ -624,13 +640,13 @@ impl Named<'_> {
 
     fn host(self, edge: Transport) -> Answer {
         let (place, word) = (self.place, self.role.word());
-        let (mut core, mut version) = split_version(self.core);
+        let (mut core, mut version) = place.versioned(self.core, self.role);
         while let (rest, Some(said), _) = place.says(core, self.role)
             && said == edge
         {
             core = rest;
             if version.is_empty() {
-                (core, version) = split_version(core);
+                (core, version) = place.versioned(core, self.role);
             }
         }
         let folder = (!place.flat()).then_some(edge);
@@ -872,7 +888,11 @@ fn fact(name: &str, role: Role, place: &Place, mark: Option<&str>, home: &Home) 
     let shape = role.shape();
     let noun = role.noun();
     let host = matches!(shape, Shape::Host(_));
-    let mut core = if host { split_version(core).0 } else { core };
+    let mut core = if host {
+        place.versioned(core, role).0
+    } else {
+        core
+    };
     let named_whole =
         (shape == Shape::Provider || role == Role::Event) && norm(&place.stem) == norm(name);
     let its_file = place.stem == role.stem() && place.plural.is_none()

@@ -1062,7 +1062,7 @@ fn every_adapter_passes_the_lint_whatever_the_port_s_name() {
     write_fake_workspace(dir.path());
     let path = dir.path().to_str().unwrap();
 
-    for port in ["cities", "audit_queue"] {
+    for port in ["cities", "audit_queue", "print_queue_v2"] {
         run_ok(dir.path(), &["g", "feature", port, "-p", path]);
         for transport in [
             "http", "graphql", "ws", "queue", "schedule", "mcp", "events",

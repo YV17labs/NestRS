@@ -465,6 +465,18 @@ mod tests {
         ("@crates/nestrs-foo/src/queue/processor.rs", &["pub struct FooQueueProcessor; #[processor] impl FooQueueProcessor {}"], "`FooQueueProcessor` says its edge twice => name it `FooProcessor` — a processor is the `queue` edge's alone"),
         ("@crates/nestrs-foo/src/http/service.rs", &["#[injectable] pub struct FooService;"], "`FooService` stands in `http/` and does not say so => name it `FooHttpService` — any edge may hold a service, so its name says which"),
         ("statuses/service.rs", &["#[injectable] pub struct StatusService;"], "`StatusService` does not open with `Statuses`, its module's word => move it to `statuses/services/status.rs`, or name it `StatusesService` — a word of its own takes a file of its own"),
+        ("api_v2/http/controller.rs", &["#[controller] pub struct ApiV2Controller;"], ""),
+        ("api_v2/http/controller.rs", &["#[controller] pub struct ApiV2HttpController;"], "`ApiV2HttpController` says its edge twice => name it `ApiV2Controller` — a controller is the `http` edge's alone"),
+        ("api_v2/http/controller.rs", &["#[controller] pub struct ApiV3Controller;"], "`ApiV3Controller` does not open with `ApiV2`, its module's word => name it `ApiV2V3Controller`, or move it to a module of its own, `api/http/controller.rs` — a name's first word is its module"),
+        ("posts/v2/http/controller.rs", &["#[controller] pub struct PostsV2Controller;"], ""),
+        ("posts/v2/http/controller.rs", &["#[controller] pub struct V2Controller;"], ""),
+        ("posts_v2/comments/http/controller.rs", &["#[controller] pub struct PostsV2Controller;"], "`PostsV2Controller` does not open with `Comments`, its module's word => move it to `posts_v2/http/controller.rs`, or name it `CommentsController` — a name's first word is its module"),
+        ("print_queue_v2/module.rs", &["#[module] pub struct PrintQueueV2Module;"], ""),
+        ("print_queue_v2/guard.rs", &["pub struct PrintQueueV2Guard; impl Guard for PrintQueueV2Guard {}"], ""),
+        ("print_queue_v2/queue/processor.rs", &["pub struct PrintQueueV2Processor; #[processor] impl PrintQueueV2Processor {}"], ""),
+        ("print_queue_v2/queue/module.rs", &["#[module] pub struct PrintQueueV2QueueModule;"], ""),
+        ("print_queue_v2/queue/module.rs", &["#[module] pub struct PrintQueueV2Module;"], "`PrintQueueV2Module` stands in `queue/` and does not say so => name it `PrintQueueV2QueueModule` — any edge may hold a module, so its name says which"),
+        ("print_queue/http/guard.rs", &["pub struct PrintQueueV2HttpGuard; impl Guard for PrintQueueV2HttpGuard {}"], ""),
         ("posts/queue/processor.rs", &["pub struct AuditProcessor; #[processor] impl AuditProcessor {}", "pub struct PostsProcessor; #[processor] impl PostsProcessor {}"], "`AuditProcessor` does not open with `Posts`, its module's word => name it `PostsAuditProcessor`, or move it to a module of its own, `audit/queue/processor.rs` — a name's first word is its module"),
     ];
 

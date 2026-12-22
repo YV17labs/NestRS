@@ -26,7 +26,7 @@ use std::collections::HashMap;
 use std::str::FromStr as _;
 use std::time::Duration;
 
-use nest_rs_config::__private::is_loopback;
+use nest_rs_config::__private::{carries_userinfo, is_loopback};
 use nest_rs_config::{
     ClientTls, ConfigError, Material, TlsIdentity, TlsNames, TlsSetting, endpoint_shown,
 };
@@ -793,7 +793,7 @@ fn export(
             ));
         }
     };
-    if !url.username().is_empty() || url.password().is_some() {
+    if carries_userinfo(&url) {
         return Err(ConfigError::parse(
             set_by,
             format!(

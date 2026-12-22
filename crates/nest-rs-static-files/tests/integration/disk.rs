@@ -261,3 +261,35 @@ async fn a_directory_that_may_be_entered_but_not_listed_answers_its_index() {
     resp.assert_status_is_ok();
     assert!(text(resp).await.contains("<title>Publish docs</title>"));
 }
+
+#[cfg(unix)]
+#[tokio::test]
+async fn what_the_deployment_got_wrong_answers_500_and_is_reported() {
+    use std::fs::{Permissions, set_permissions};
+    use std::os::unix::fs::{PermissionsExt, symlink};
+
+    let dir = site();
+    write(dir.path(), "shut/index.html", "<p>shut</p>\n");
+    for file in ["assets/app.js", "shut/index.html"] {
+        set_permissions(dir.path().join(file), Permissions::from_mode(0o000)).unwrap();
+        assert!(
+            std::fs::File::open(dir.path().join(file)).is_err(),
+            "{file} must refuse the process: this test cannot run as root"
+        );
+    }
+    symlink(dir.path().join("there"), dir.path().join("back")).unwrap();
+    symlink(dir.path().join("back"), dir.path().join("there")).unwrap();
+    let app = serve(dir.path(), StaticFilesConfig::default()).await;
+
+    for path in ["/assets/app.js", "/shut", "/back"] {
+        let logs = LogCapture::install();
+        let answered = app.http().get(path).send().await.0.status();
+        assert_eq!(
+            answered,
+            nest_rs_http::StatusCode::INTERNAL_SERVER_ERROR,
+            "{path}"
+        );
+        let line = logs.expect_one(nest_rs_http::target::HTTP, "request failed");
+        assert_eq!(line.level, "error", "{path}");
+    }
+}

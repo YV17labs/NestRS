@@ -48,7 +48,8 @@ pub(crate) const RESOLVERS: &str = "GraphQL resolver";
 )]
 pub trait ResolverHost {
     /// Whether its operations are routes, which `#[crud]`'s `api` documents: a
-    /// resolver's never are.
+    /// resolver's never are. `#[crud]` reads its service's type through it too, so a
+    /// struct that is no resolver is refused for that alone.
     const SERVES_ROUTES: bool = false;
     /// Its `#[use_guards(...)]`.
     fn guard_specs() -> Vec<GuardSpec>;

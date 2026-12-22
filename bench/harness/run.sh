@@ -16,7 +16,8 @@
 # scaling; needs a host with enough cores to also isolate the load generator).
 # Tunables (defaults are the quick local protocol; published runs use
 # BENCH_WARMUP=30 BENCH_RUNS=5 BENCH_DURATION=30):
-#   BENCH_WARMUP=10 BENCH_RUNS=3 BENCH_DURATION=15 BENCH_CONNECTIONS=64
+#   BENCH_WARMUP=10 BENCH_DURATION=15        (whole seconds)
+#   BENCH_RUNS=3 BENCH_CONNECTIONS=64        (whole numbers)
 #   BENCH_SUT_CPUS=0 BENCH_LOAD_CPUS=1-3     ("all" = no pinning)
 #   BENCH_LABEL=base                         (the result's label, in its name
 #                                             and its report row, to keep two
@@ -68,6 +69,13 @@ DB_SERVER="${BENCH_DB_SERVER:-postgres://nestrs:nestrs@postgres:5432}"
 DB_CA="${BENCH_DB_CA:-/usr/local/share/ca-certificates/nestrs-development.crt}"
 DB_POOL="${BENCH_DB_POOL:-10}"
 DB_CPUS="${BENCH_DB_CPUS:-all}"
+# Digits alone: `load` writes the unit after them, so `1m` would be measured as
+# `1ms`, and refused only by the result's JSON, once everything is measured.
+whole_number='^[1-9][0-9]*$'
+for setting in WARMUP RUNS DURATION CONNECTIONS DB_POOL; do
+  [[ ${!setting} =~ $whole_number ]] \
+    || { echo "FAIL BENCH_$setting — write a whole number, 1 or more, with no unit: a warmup and a duration are in seconds"; exit 1; }
+done
 # Not tunables: the run's own database, and the one way any client here reaches
 # the server, its certificate and its name verified.
 DB_NAME=bench
@@ -418,12 +426,15 @@ for tier in "${measured[@]}"; do tier_json "$tier"; done | jq -s add >"$tmp/tier
 jq -n \
   --arg name "$name" --arg variant "$variant" --arg label "${BENCH_LABEL:-}" --arg runtime "$runtime" \
   --argjson fingerprint "$fingerprint" \
-  --argjson params "{\"warmup_s\":$WARMUP,\"runs\":$RUNS,\"duration_s\":$DURATION,\"connections\":$CONNECTIONS,\"sut_cpus\":\"$SUT_CPUS\",\"load_cpus\":\"$LOAD_CPUS\"}" \
+  --argjson warmup "$WARMUP" --argjson runs "$RUNS" --argjson duration "$DURATION" \
+  --argjson connections "$CONNECTIONS" --arg sut_cpus "$SUT_CPUS" --arg load_cpus "$LOAD_CPUS" \
   --argjson cold "$cold_ms" --argjson rss_idle "$rss_idle" --argjson rss_loaded "$rss_loaded" \
   --slurpfile tiers "$tmp/tiers.json" \
   '{provider: $name, variant: $variant, label: (if $label == "" then null else $label end),
     runtime: $runtime, fingerprint: $fingerprint,
-    params: $params, cold_start_ms: $cold, rss_idle_kb: $rss_idle, rss_loaded_kb: $rss_loaded,
+    params: {warmup_s: $warmup, runs: $runs, duration_s: $duration, connections: $connections,
+      sut_cpus: $sut_cpus, load_cpus: $load_cpus},
+    cold_start_ms: $cold, rss_idle_kb: $rss_idle, rss_loaded_kb: $rss_loaded,
     tiers: $tiers[0]}' \
   >"$result.partial"
 # A rename, so a write cut short leaves the earlier result whole. The report goes

@@ -1,6 +1,8 @@
 #!/usr/bin/env bash
 # Emit the environment fingerprint as JSON on stdout. A number without its
 # environment is not a result — every provider result embeds this object.
+#   usage: fingerprint.sh [database-json]
+# The argument is the database the run read, `null` where it read none.
 set -euo pipefail
 
 BENCH_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -17,6 +19,11 @@ nest_version() { # resolved @nestjs/core from a SUT's lockfile, if present
   local lock="$BENCH_DIR/sut/$1/package-lock.json"
   [ -f "$lock" ] && jq -r '.packages["node_modules/@nestjs/core"].version // "unresolved"' "$lock" || echo "unresolved"
 }
+crate_version() { # crate_version <sut> <crate> — what the SUT's Cargo.lock resolves it to
+  local lock="$BENCH_DIR/sut/$1/Cargo.lock" found=""
+  [ -f "$lock" ] && found=$(sed -n "/^name = \"$2\"\$/{n;s/^version = \"\(.*\)\"\$/\1/p;q;}" "$lock")
+  echo "${found:-unresolved}"
+}
 
 jq -n \
   --arg date "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
@@ -29,6 +36,9 @@ jq -n \
   --arg oha "$(oha --version 2>/dev/null || echo absent)" \
   --arg nestrs "$nestrs_version" \
   --arg nestjs "$(nest_version nestjs-node)" \
+  --arg sea_orm "$(crate_version nestrs sea-orm)" \
+  --argjson database "${1:-null}" \
   '{date: $date, host: $host, cpu: $cpu, cores: $cores, kernel: $kernel,
     toolchain: {rustc: $rustc, node: $node, oha: $oha},
-    versions: {nestrs: $nestrs, nestjs: $nestjs}}'
+    versions: {nestrs: $nestrs, nestjs: $nestjs, sea_orm: $sea_orm},
+    database: $database}'

@@ -104,6 +104,7 @@ wanted() { [ -z "${BENCH_TIERS:-}" ] || [[ ",$BENCH_TIERS," == *",${1%%-*},"* ]]
 # Whether this run covers a tier that reads the database.
 reads_database=""
 if [ ${#database_env[@]} -gt 0 ] && { wanted t6 || wanted t7; }; then reads_database=1; fi
+database=null
 id="$name-$variant${BENCH_LABEL:+-$BENCH_LABEL}"
 base="http://127.0.0.1:$port"
 
@@ -199,6 +200,11 @@ measure_tier() {
   for i in $(seq 1 "$RUNS"); do
     pin "$LOAD_CPUS" oha -z "${DURATION}s" -c "$CONNECTIONS" --no-tui --output-format json "$@" "$base$path" \
       >"$tmp/$tier-run$i.json"
+    # A fast refusal, a pool that ran out, would read as throughput.
+    jq -e '(.statusCodeDistribution | keys) == ["200"]' "$tmp/$tier-run$i.json" >/dev/null || {
+      echo "FAIL $tier $path — under load, answered $(jq -c .statusCodeDistribution "$tmp/$tier-run$i.json") (want 200 alone)"
+      exit 1
+    }
     sleep 1
   done
   rss >"$tmp/$tier.rss"
@@ -228,14 +234,22 @@ if [ -n "$reads_database" ]; then
     -w '%{http_code}\n' "$base/chirps?n=[1-256]" >"$tmp/burst" || true
   [ "$(sort -u "$tmp/burst")" = "200" ] \
     || { echo "FAIL database /chirps — 256 requests, $CONNECTIONS at once, were not all answered 200"; exit 1; }
-  held=$(sql postgres -c "SELECT count(*), count(*) FILTER (WHERE ssl), max(version)
+  held=$(sql postgres -c "SELECT count(*), count(*) FILTER (WHERE ssl), max(version), max(cipher)
     FROM pg_stat_activity JOIN pg_stat_ssl USING (pid)
     WHERE datname = '$DB_NAME' AND backend_type = 'client backend'")
-  IFS='|' read -r open encrypted tls_protocol <<<"$held"
+  IFS='|' read -r open encrypted tls_protocol tls_cipher <<<"$held"
   if [ "$open" -lt 1 ] || [ "$encrypted" != "$open" ] || [ "$open" -gt "$DB_POOL" ]; then
     echo "FAIL database — $open connection(s) for a pool of $DB_POOL, $encrypted over TLS"; exit 1
   fi
   echo "PASS database — $open connection(s) for a pool of $DB_POOL, each over $tls_protocol"
+  database=$(jq -n --arg server "$(sql "$DB_NAME" -c 'SHOW server_version')" --arg cpus "$server_cpus" \
+    --argjson pool "$DB_POOL" --arg protocol "$tls_protocol" --arg cipher "$tls_cipher" \
+    --argjson authors "$(sql "$DB_NAME" -c 'SELECT count(*) FROM authors')" \
+    --argjson chirps "$(sql "$DB_NAME" -c 'SELECT count(*) FROM chirps')" \
+    --arg sha256 "$(sha256sum "$BENCH_DIR/contract/dataset.sql" | cut -d' ' -f1)" \
+    '{server: $server, cpus: $cpus, pool: $pool,
+      tls: {mode: "verify-full", protocol: $protocol, cipher: $cipher},
+      dataset: {authors: $authors, chirps: $chirps, sha256: $sha256}}')
 fi
 if [ "$h2c" = "true" ]; then
   [ "$(curl -s --http2-prior-knowledge -o /dev/null -w '%{http_version}' "$base/hello")" = "2" ] \
@@ -369,7 +383,7 @@ tier_json() { # runs[] + medians, straight from oha's own JSON, and the tier's R
 for tier in "${measured[@]}"; do tier_json "$tier"; done | jq -s 'add // {}' >"$tmp/tiers.json"
 jq -n \
   --arg name "$name" --arg variant "$variant" --arg label "${BENCH_LABEL:-}" --arg runtime "$runtime" \
-  --argjson fingerprint "$(bash "$BENCH_DIR/harness/fingerprint.sh")" \
+  --argjson fingerprint "$(bash "$BENCH_DIR/harness/fingerprint.sh" "$database")" \
   --argjson params "{\"warmup_s\":$WARMUP,\"runs\":$RUNS,\"duration_s\":$DURATION,\"connections\":$CONNECTIONS,\"sut_cpus\":\"$SUT_CPUS\",\"load_cpus\":\"$LOAD_CPUS\"}" \
   --argjson cold "$cold_ms" --argjson rss_idle "$rss_idle" --argjson rss_loaded "$rss_loaded" \
   --slurpfile tiers "$tmp/tiers.json" \

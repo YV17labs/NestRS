@@ -8,16 +8,27 @@ out="$DIR/REPORT.md"
 
 files=("$DIR"/*.json)
 [ -e "${files[0]}" ] || { echo "no provider results in $DIR"; exit 1; }
+# One report, one database: two figures read from two databases compare nothing.
+# What each client negotiated is its own.
+if [ "$(jq -s '[.[].fingerprint.database // empty | del(.tls.protocol, .tls.cipher)] | unique | length' "${files[@]}")" -gt 1 ]; then
+  echo "the results in $DIR read different databases, so they make no report:"
+  jq -r '"  \([.provider, .variant, .label // empty] | join("-")): \(.fingerprint.database)"' "${files[@]}"
+  exit 1
+fi
 
 {
   echo "# Bench report — $(basename "$DIR")"
   echo
   jq -r '.fingerprint |
-    "- **Date**: \(.date)\n- **Host**: \(.host) — \(.cpu), \(.cores) cores, kernel \(.kernel)\n- **Toolchain**: \(.toolchain.rustc) · node \(.toolchain.node) · \(.toolchain.oha)\n- **Versions**: nestrs \(.versions.nestrs) · @nestjs/core \(.versions.nestjs) (node adapter)"' \
+    "- **Date**: \(.date)\n- **Host**: \(.host) — \(.cpu), \(.cores) cores, kernel \(.kernel)\n- **Toolchain**: \(.toolchain.rustc) · node \(.toolchain.node) · \(.toolchain.oha)\n- **Versions**: nestrs \(.versions.nestrs) · sea-orm \(.versions.sea_orm // "unresolved") · @nestjs/core \(.versions.nestjs) (node adapter)"' \
     "${files[0]}"
   jq -r '.params |
     "- **Protocol**: warmup \(.warmup_s)s · \(.runs) runs × \(.duration_s)s · \(.connections) connections · SUT on core(s) \(.sut_cpus), load on \(.load_cpus) — medians across runs"' \
     "${files[0]}"
+  jq -rs '[.[].fingerprint.database // empty] | if length == 0 then empty else
+    .[0] as $read | ([.[].tls | "\(.protocol) \(.cipher)"] | unique | join(" / ")) as $negotiated |
+    "- **Database**: Postgres \($read.server) on core(s) \($read.cpus) · pool of \($read.pool) · TLS \($read.tls.mode) (\($negotiated)) · \($read.dataset.authors) authors, \($read.dataset.chirps) chirps (`dataset.sql` \($read.dataset.sha256[0:12]))"
+    end' "${files[@]}"
   echo
   echo "| Provider | Tier | RPS | p50 | p90 | p99 | p99.9 | RSS idle | RSS loaded | Cold start |"
   echo "|---|---|---|---|---|---|---|---|---|---|"

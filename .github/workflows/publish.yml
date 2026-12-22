@@ -76,13 +76,16 @@ jobs:
       - name: Publish to crates.io
         env:
           CARGO_REGISTRY_TOKEN: ${{ secrets.CARGO_REGISTRY_TOKEN }} # zizmor: ignore[use-trusted-publishing]
-        # Retried: a crate that times out on index confirmation is resumed, not lost.
+        # crates.io takes 30 updates in a burst, then one a minute
+        # (https://crates.io/docs/rate-limits): 25 s apart keeps 50 crates under it.
+        # Retried past a minute, which gives one update back: a crate refused for the
+        # limit, or timing out on index confirmation, is resumed, not lost.
         run: |
-          for attempt in 1 2 3; do
+          for attempt in 1 2 3 4 5 6 7 8 9 10; do
             echo "::group::publish attempt $attempt"
             if cargo workspaces publish \
                  --from-git \
-                 --publish-interval 15 \
+                 --publish-interval 25 \
                  --allow-branch '*' \
                  --no-verify \
                  --yes; then
@@ -91,8 +94,8 @@ jobs:
               exit 0
             fi
             echo "::endgroup::"
-            echo "attempt $attempt did not finish (likely a single index-confirmation timeout) — resuming in 30s"
-            sleep 30
+            echo "attempt $attempt did not finish (crates.io's rate limit, or an index confirmation timing out) — resuming in 70s"
+            sleep 70
           done
-          echo "::error::publish still incomplete after 3 attempts"
+          echo "::error::publish still incomplete after 10 attempts"
           exit 1

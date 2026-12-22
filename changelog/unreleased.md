@@ -1246,6 +1246,14 @@ chain to the store.
   that replaces it; under a config pinned in code, one only a `.env` file sets is
   said retired at `warn`. No module of the framework opens a config with such a
   key per instance.
+- **A password holding a `/` is no longer shown with its endpoint.** Written with its
+  `/`, `?`, `#` or `\` unencoded, `https://svc:2024/s3cr3t@idp.example/token` reads as
+  the host `svc`, a port and a path, and a line showed the rest of the password as that
+  path. A URL holding an `@` after its host is now shown by its scheme alone, `a https:
+  URL`. A deployment that set such a URL, which never reached its host, looks in its logs
+  for an endpoint holding an `@` — the OAuth client's, the JWK Set's and storage's failure
+  lines, and the OTLP boot line, at `info` on each start — and rotates what it finds.
+  ([Writing a reader of your own](https://nestrs.dev/main/configuration/#writing-a-reader-of-your-own))
 
 ### Fixed
 

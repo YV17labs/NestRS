@@ -318,11 +318,10 @@ clock skew between the two servers enters it. A provider that answers and refuse
 a §5.2 error on the exchange, any other status on a read — is the caller's failure,
 `AuthError::Failed`, a `401`.
 
-A refused connection, like every failure the client reports, names the endpoint the
-same way: as its scheme, host, port and path only (`nest_rs::config::endpoint_shown`).
-A query string or credentials in the URL never reach the sentence, and neither does
-anything the call carried — the client secret, the code, the PKCE verifier, the
-access token.
+A refused connection, like every failure the client reports, names the endpoint
+[as every URL is shown](/configuration/#writing-a-reader-of-your-own), its credentials left out. Nothing the
+call carried reaches the sentence either: the client secret, the code, the PKCE
+verifier, the access token.
 
 The bounds sit under the two nets above them. A callback makes at most three calls
 through the client (GitHub: the exchange, `/user`, `/user/emails`), so a login spends

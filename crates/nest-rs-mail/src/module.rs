@@ -12,7 +12,7 @@ use nest_rs_core::{
 };
 
 use crate::backend::Backend;
-use crate::transports::MemoryTransport;
+use crate::transports::{MemoryTransport, SmtpTransport};
 use crate::{MailConfig, MailTransport, Mailer};
 
 nest_rs_core::inventory::submit! {
@@ -59,6 +59,7 @@ impl Module for MailModule {
                     let config = ConfigModule::resolved::<MailConfig>(&container)?;
                     Ok(match config.backend()? {
                         Backend::Memory => Arc::new(MemoryTransport) as Arc<dyn MailTransport>,
+                        Backend::Smtp(server) => Arc::new(SmtpTransport::new(server, &config)?),
                     })
                 },
             )

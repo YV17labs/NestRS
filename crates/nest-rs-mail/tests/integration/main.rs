@@ -11,6 +11,8 @@
 mod mail;
 mod mailer;
 mod module;
+#[path = "../harness/smtp_peer.rs"]
+mod smtp_peer;
 mod transports;
 
 use std::sync::{Arc, Mutex};

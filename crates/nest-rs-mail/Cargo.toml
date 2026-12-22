@@ -23,10 +23,14 @@ nest-rs-core.workspace = true
 nest-rs-mail-macros.workspace = true
 # `MailModule` owns its `#[config]`, `MailConfig` (namespace `mail`), loaded from
 # `<PREFIX>_MAIL__*`.
-nest-rs-config.workspace = true
+nest-rs-config = { workspace = true, features = ["tls"] }
 # The address grammar, the RFC 5322 message and the SMTP exchanges. Private: none
 # of its types stands in this crate's API.
 lettre.workspace = true
+# The connection the framework dials itself, so its certificate is verified
+# through `ClientTls` as every client's is.
+tokio.workspace = true
+tokio-rustls.workspace = true
 # An address's domain is read with the host parser of a URL, which keeps it in
 # ASCII and tells a name from an IP address.
 url.workspace = true
@@ -41,8 +45,9 @@ uuid.workspace = true
 [dev-dependencies]
 # A stored mail is read back from the JSON the queue keeps.
 serde_json.workspace = true
-# `printed`: what a failure holds back, read however it is printed.
-nest-rs-testing = { path = "../nest-rs-testing" }
+# `printed`: what a failure holds back, read however it is printed; and the
+# authority issuing what the suites' mail server presents.
+nest-rs-testing = { path = "../nest-rs-testing", features = ["tls"] }
 # `test-util` pauses time, so a transport that never answers meets the send's
 # bound without the suite waiting it.
 tokio = { workspace = true, features = ["test-util"] }

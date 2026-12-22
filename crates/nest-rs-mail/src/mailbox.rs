@@ -70,6 +70,16 @@ impl Mailbox {
         self.address.domain()
     }
 
+    /// The address as an SMTP envelope holds it.
+    pub(crate) const fn envelope(&self) -> &Address {
+        &self.address
+    }
+
+    /// The mailbox as a header names it.
+    pub(crate) fn header(&self) -> Parsed {
+        Parsed::new(self.name.clone(), self.address.clone())
+    }
+
     /// `address`, already parsed, with its domain read as a host name.
     fn checked(name: Option<&str>, address: &Address) -> Result<Self, MailError> {
         let Ok(host) = Host::parse(address.domain()) else {

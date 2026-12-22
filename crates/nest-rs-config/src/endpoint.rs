@@ -1,6 +1,6 @@
 //! What the framework reads off a configured endpoint: [`endpoint_shown`], a
-//! URL as a sentence may show it, and whether its host is this machine's
-//! loopback.
+//! URL as a sentence may show it, whether it carries a credential, and whether
+//! its host is this machine's loopback.
 
 /// `url` as a sentence may show it: scheme, host, port and path — never
 /// userinfo, query or fragment, where a credential travels; a value that does
@@ -33,6 +33,23 @@ pub fn endpoint_shown(url: &str) -> String {
     match parsed.port() {
         Some(port) => format!("{scheme}://{host}:{port}{path}"),
         None => format!("{scheme}://{host}{path}"),
+    }
+}
+
+/// Whether `url` carries a credential in its userinfo.
+pub fn carries_userinfo(url: &url::Url) -> bool {
+    !url.username().is_empty() || url.password().is_some()
+}
+
+/// Whether `value`, handed on as written, is a URL carrying a credential. What
+/// the parser reads is taken at its word; a URL it cannot read counts when it
+/// holds an `@`, as a password's unencoded `/` leaves it; a value with no
+/// scheme is no URL.
+pub fn value_carries_userinfo(value: &str) -> bool {
+    match url::Url::parse(value) {
+        Ok(url) => carries_userinfo(&url),
+        Err(url::ParseError::RelativeUrlWithoutBase) => false,
+        Err(_) => value.contains('@'),
     }
 }
 
@@ -114,6 +131,45 @@ mod tests {
             "https://discord.com/api/users/@me",
         ] {
             assert_eq!(endpoint_shown(url), "a https: URL", "{url}");
+        }
+    }
+
+    #[test]
+    fn userinfo_is_a_user_or_a_password_either_alone_included() {
+        for (url, carries) in [
+            ("https://user:s3cr3t@minio:9000", true),
+            ("https://user@minio", true),
+            ("https://:s3cr3t@minio", true),
+            ("https://minio:9000", false),
+            ("https://minio/a@b", false),
+            ("https://minio/?to=a@b", false),
+            ("https://@minio", false),
+        ] {
+            let parsed = url::Url::parse(url).expect(url);
+            assert_eq!(carries_userinfo(&parsed), carries, "{url}");
+        }
+    }
+
+    /// An `@` the parser places in a path or a query is no credential: guessing
+    /// at one refuses correct URLs
+    /// (`.claude/decisions/handed-url-carries-no-credential.md`).
+    #[test]
+    fn a_value_carries_a_credential_where_the_parser_says_so_or_cannot_read_it() {
+        for (value, carries) in [
+            ("https://admin:s3cr3t@auth.example", true),
+            ("https://s3cr3t@auth.example/realms/acme", true),
+            ("https://admin:s3/cr3t@auth.example", true),
+            ("https://admin:s3cr3t@auth.example:99999", true),
+            ("https://hub.example:8443/@acme", false),
+            ("https://auth.example/x?login_hint=ada@example.com", false),
+            ("https://auth.example:99999", false),
+            ("svc@acme.iam.gserviceaccount.com", false),
+            ("mailto:legal@example.com", false),
+            ("urn:acme:auth", false),
+            ("/terms", false),
+            ("", false),
+        ] {
+            assert_eq!(value_carries_userinfo(value), carries, "{value}");
         }
     }
 

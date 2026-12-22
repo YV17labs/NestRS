@@ -210,8 +210,9 @@ pub(crate) const LOGS_ALONE: [(&str, &str); 2] = [
     ("OTEL_METRICS_EXPORTER", "none"),
 ];
 
-/// The record `collector` received for the line whose body is `line`.
-pub(crate) fn record_of(collector: &Collector, line: &str) -> LogRecord {
+/// The record `collector` received for the line whose body is `line`, under
+/// the name of the instrumentation scope it left in.
+pub(crate) fn scoped_record_of(collector: &Collector, line: &str) -> (String, LogRecord) {
     let exports = log_exports(collector);
     exports
         .iter()
@@ -221,14 +222,25 @@ pub(crate) fn record_of(collector: &Collector, line: &str) -> LogRecord {
                 .resource_logs
         })
         .flat_map(|resource| resource.scope_logs)
-        .flat_map(|scope| scope.log_records)
-        .find(|record| {
+        .flat_map(|scoped| {
+            let scope = scoped.scope.map(|scope| scope.name).unwrap_or_default();
+            scoped
+                .log_records
+                .into_iter()
+                .map(move |record| (scope.clone(), record))
+        })
+        .find(|(_, record)| {
             matches!(
                 record.body.as_ref().and_then(|body| body.value.as_ref()),
                 Some(Value::StringValue(body)) if body == line
             )
         })
         .unwrap_or_else(|| panic!("the line was exported: {exports:?}"))
+}
+
+/// [`scoped_record_of`]'s record alone.
+pub(crate) fn record_of(collector: &Collector, line: &str) -> LogRecord {
+    scoped_record_of(collector, line).1
 }
 
 /// Every export `collector` read on `path`.

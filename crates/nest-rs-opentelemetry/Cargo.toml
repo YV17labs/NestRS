@@ -91,15 +91,16 @@ tokio.workspace = true
 # process env; the tests isolate them with `figment::Jail`, matching how
 # `nest-rs-config` tests its env reads.
 figment = { workspace = true, features = ["test"] }
-# The SDK's in-memory span and metric exporters, which the ids and metrics
-# tests read what was exported from.
+# The SDK's in-memory exporters, which the ids, the metrics and the
+# bridged-record tests read what was exported from.
 opentelemetry_sdk = { workspace = true, features = ["testing"] }
 # A child process's JSON console lines, read back by its parent test.
 serde_json.workspace = true
 # A package declaring its own unit, whose exported span must carry the ids its
 # operation line carries.
 nestrs-unit-probe = { path = "tests/unit-probe" }
-# A `log` logger set before `init`, which keeps the `log` records.
+# A `log` logger set before `init`, which keeps the `log` records, and the
+# records of that crate whose exported scope is read.
 log.workspace = true
 # The log records and the spans a collector double received, decoded to read
 # the ids each record carries and what each span says.

@@ -642,9 +642,20 @@ pub(crate) mod __private {
         super::say_retired_filter();
         true
     }
+
+    /// The field `tracing-log` keeps a `log` record's own target in.
+    pub const BRIDGED_TARGET: &str = "log.target";
+
+    /// Whether an event under `target` and `name` is one `tracing-log` files a
+    /// record of the `log` crate as, its own target in [`BRIDGED_TARGET`].
+    pub fn is_bridged(target: &str, name: &str) -> bool {
+        target == "log" && name == "log event"
+    }
 }
 
-use __private::{ConsoleLayer, LibraryClamp, ProfileSource, TextFormat, log_filter};
+use __private::{
+    BRIDGED_TARGET, ConsoleLayer, LibraryClamp, ProfileSource, TextFormat, is_bridged, log_filter,
+};
 
 inventory::collect!(LibraryClamp);
 
@@ -1460,7 +1471,7 @@ impl EventSource {
             line: meta.line(),
             want_location: source_location,
         };
-        if meta.target() == "log" && meta.name() == "log event" {
+        if is_bridged(meta.target(), meta.name()) {
             event.record(&mut source);
         }
         source
@@ -1482,7 +1493,7 @@ impl EventSource {
 impl Visit for EventSource {
     fn record_str(&mut self, field: &Field, value: &str) {
         match field.name() {
-            "log.target" => self.target = Cow::Owned(value.to_owned()),
+            BRIDGED_TARGET => self.target = Cow::Owned(value.to_owned()),
             "log.file" if self.want_location => {
                 self.file = Some(Cow::Owned(value.to_owned()));
             }

@@ -303,8 +303,8 @@ pub mod __private {
     pub use crate::lifecycle::__private::{HookFuture, LifecycleHook, LifecycleUnitOfWork};
     #[cfg(feature = "logging")]
     pub use crate::logging::__private::{
-        ConsoleLayer, LibraryClamp, LogFilter, ProfileSource, TextFormat, filter_dispatch,
-        install_global_subscriber, log_filter,
+        BRIDGED_TARGET, ConsoleLayer, LibraryClamp, LogFilter, ProfileSource, TextFormat,
+        filter_dispatch, install_global_subscriber, is_bridged, log_filter,
     };
     pub use crate::meter_seat::__private::{meter_provider_seated, meter_providers_seated};
     pub use crate::millis::millis;

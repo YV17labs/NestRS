@@ -8,6 +8,7 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use nest_rs_testing::TestCertificate;
 use tokio::io::{AsyncBufReadExt, AsyncRead, AsyncWrite, AsyncWriteExt, BufReader};
 use tokio::net::{TcpListener, TcpStream};
+use tokio::sync::Semaphore;
 use tokio_rustls::TlsAcceptor;
 
 /// What a session is asked before its first command: the greeting.
@@ -42,6 +43,10 @@ enum Step {
 
 struct State {
     script: Mutex<HashMap<String, VecDeque<Step>>>,
+    held: Mutex<Vec<String>>,
+    /// Closed once released: a closed semaphore wakes every answer waiting on
+    /// it, and each one that comes after.
+    released: Semaphore,
     extensions: Mutex<Vec<String>>,
     offers_starttls: bool,
     sessions: Mutex<Vec<Vec<String>>>,
@@ -75,6 +80,8 @@ impl SmtpPeer {
         let port = listener.local_addr().expect("its address").port();
         let state = Arc::new(State {
             script: Mutex::default(),
+            held: Mutex::default(),
+            released: Semaphore::new(0),
             extensions: Mutex::new(
                 ["8BITMIME", "SMTPUTF8", "AUTH PLAIN LOGIN"]
                     .map(str::to_owned)
@@ -129,6 +136,16 @@ impl SmtpPeer {
         self.next(verb, Step::HangUp);
     }
 
+    /// Hold every answer to `verb` back until the peer is released.
+    pub(crate) fn hold(&self, verb: &str) {
+        lock(&self.state.held).push(verb.to_owned());
+    }
+
+    /// Let go of every answer held back, those already waiting and those to come.
+    pub(crate) fn release(&self) {
+        self.state.released.close();
+    }
+
     /// Offer `extensions` alone, STARTTLS aside.
     pub(crate) fn extensions(&self, extensions: &[&str]) {
         *lock(&self.state.extensions) = extensions.iter().map(|it| (*it).to_owned()).collect();
@@ -161,6 +178,10 @@ impl State {
     /// What to answer `verb`: its next scripted reply, else `usual`. `None`
     /// closes the connection.
     async fn answer(&self, verb: &str, usual: &str) -> Option<String> {
+        if lock(&self.held).iter().any(|held| held == verb) {
+            // Closed, never handed a permit: its one answer is the release.
+            self.released.acquire().await.map(drop).ok();
+        }
         let step = lock(&self.script)
             .get_mut(verb)
             .and_then(VecDeque::pop_front);

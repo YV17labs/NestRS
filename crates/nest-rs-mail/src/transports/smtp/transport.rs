@@ -35,10 +35,13 @@ impl SmtpTransport {
 
     async fn hand_over(&self, mail: &Message) -> Result<(), SmtpError> {
         let mut session = SmtpSession::open(&self.dialer).await?;
-        session.send(mail).await?;
-        // The mail is accepted: a goodbye left unanswered takes nothing back.
-        session.quit().await.ok();
-        Ok(())
+        let sent = session.send(mail).await;
+        if session.is_usable() {
+            // The mail's own outcome is known: a goodbye left unanswered changes
+            // nothing of it.
+            session.quit().await.ok();
+        }
+        sent
     }
 }
 
@@ -46,7 +49,7 @@ impl SmtpTransport {
 impl MailTransport for SmtpTransport {
     async fn deliver(&self, delivery: &MailDelivery) -> Result<(), MailError> {
         let mail = rendered(delivery)?;
-        self.hand_over(&mail).await.map_err(MailError::transient)
+        Ok(self.hand_over(&mail).await?)
     }
 
     fn name(&self) -> &'static str {

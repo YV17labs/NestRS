@@ -1,16 +1,16 @@
 use std::time::Duration;
 
+use lettre::Message;
 use lettre::transport::smtp::authentication::Mechanism;
 use lettre::transport::smtp::client::AsyncSmtpConnection;
-use lettre::transport::smtp::commands::{Data, Ehlo, Mail, Rcpt, Starttls};
-use lettre::transport::smtp::extension::{Extension, ServerInfo};
-use lettre::transport::smtp::response::Response;
-use lettre::{Message, address::Envelope};
+use lettre::transport::smtp::commands::{Data, Ehlo, Mail, Rcpt, Rset, Starttls};
+use lettre::transport::smtp::extension::{Extension, MailBodyParameter, MailParameter, ServerInfo};
+use lettre::transport::smtp::response::{Response, Severity};
 use tokio::io::{AsyncBufReadExt as _, AsyncReadExt as _, AsyncWriteExt as _, BufReader};
 use tokio::net::TcpStream;
 
 use super::dialer::{SmtpDialer, within};
-use super::error::{SmtpError, Step};
+use super::error::{Refusal, SmtpError, Step};
 use super::stream::SmtpStream;
 use crate::backend::Security;
 
@@ -25,6 +25,8 @@ const GREETING: &[u8] = b"220 ready\r\n";
 pub(super) struct SmtpSession {
     connection: AsyncSmtpConnection,
     command_timeout: Duration,
+    /// Whether the last transaction ended with the server awaiting another.
+    usable: bool,
 }
 
 impl SmtpSession {
@@ -64,24 +66,101 @@ impl SmtpSession {
         Ok(Self {
             connection,
             command_timeout: dialer.command_timeout,
+            usable: true,
         })
     }
 
-    /// Hand `mail` over to every recipient its envelope names.
+    /// Hand `mail` over to every recipient its envelope names, or to none: one
+    /// refused resets the transaction before any is mailed, so the mail sent
+    /// again reaches no one twice.
     pub(super) async fn send(&mut self, mail: &Message) -> Result<(), SmtpError> {
-        let envelope: &Envelope = mail.envelope();
-        self.ask(Step::Mail, Mail::new(envelope.from().cloned(), vec![]))
-            .await?;
-        for recipient in envelope.to() {
-            self.ask(Step::Rcpt, Rcpt::new(recipient.clone(), vec![]))
-                .await?;
+        let sent = self.transact(mail).await;
+        if let Err(refused) = &sent {
+            self.usable = match refused {
+                SmtpError::NonAscii => true,
+                SmtpError::Refused { refusal, .. } | SmtpError::Recipients { refusal, .. } => {
+                    !refusal.closes() && self.ask(Step::Reset, Rset).await.is_ok()
+                }
+                _ => false,
+            };
         }
+        sent
+    }
+
+    /// Whether another mail may be handed over on this connection.
+    pub(super) const fn is_usable(&self) -> bool {
+        self.usable
+    }
+
+    async fn transact(&mut self, mail: &Message) -> Result<(), SmtpError> {
+        let (envelope, written) = (mail.envelope(), mail.formatted());
+        let parameters = self.parameters(mail, &written)?;
+        self.ask(Step::Mail, Mail::new(envelope.from().cloned(), parameters))
+            .await?;
+        self.name_recipients(mail).await?;
         self.ask(Step::Data, Data).await?;
-        self.connection
-            .message(&mail.formatted())
-            .await
-            .map_err(|error| SmtpError::at(Step::Message, &error))?;
-        Ok(())
+        // Under the whole send's bound alone: a server scans a mail before it
+        // answers, and one cut here may have been accepted.
+        let answered = self.connection.message(&written).await;
+        in_step(Step::Message, answered)
+    }
+
+    /// What `MAIL` asks of the server for an address outside ASCII, wherever the
+    /// mail holds it: in its envelope or, whole, in a header.
+    fn parameters(&self, mail: &Message, written: &[u8]) -> Result<Vec<MailParameter>, SmtpError> {
+        let envelope = mail.envelope();
+        let ascii = |address: &lettre::Address| AsRef::<str>::as_ref(address).is_ascii();
+        if written.is_ascii()
+            && envelope.from().is_none_or(ascii)
+            && envelope.to().iter().all(ascii)
+        {
+            return Ok(vec![]);
+        }
+        let offered = self.connection.server_info();
+        if offered.supports_feature(Extension::SmtpUtfEight)
+            && offered.supports_feature(Extension::EightBitMime)
+        {
+            Ok(vec![
+                MailParameter::SmtpUtfEight,
+                MailParameter::Body(MailBodyParameter::EightBitMime),
+            ])
+        } else {
+            Err(SmtpError::NonAscii)
+        }
+    }
+
+    /// Name every recipient, whichever is refused, so the failure says how many
+    /// were.
+    async fn name_recipients(&mut self, mail: &Message) -> Result<(), SmtpError> {
+        let recipients = mail.envelope().to();
+        let mut refused = 0;
+        let mut kept: Option<Refusal> = None;
+        for recipient in recipients {
+            match self
+                .ask(Step::Rcpt, Rcpt::new(recipient.clone(), vec![]))
+                .await
+            {
+                Ok(()) => {}
+                Err(SmtpError::Refused { refusal, .. }) if !refusal.closes() => {
+                    refused += 1;
+                    if kept
+                        .as_ref()
+                        .is_none_or(|kept| refusal.is_permanent() && !kept.is_permanent())
+                    {
+                        kept = Some(refusal);
+                    }
+                }
+                Err(failed) => return Err(failed),
+            }
+        }
+        match kept {
+            None => Ok(()),
+            Some(refusal) => Err(SmtpError::Recipients {
+                refused,
+                of: recipients.len(),
+                refusal,
+            }),
+        }
     }
 
     /// Say goodbye, and wait no longer than one command for the answer.
@@ -96,18 +175,34 @@ impl SmtpSession {
         Ok(())
     }
 
-    async fn ask(
-        &mut self,
-        step: Step,
-        command: impl std::fmt::Display,
-    ) -> Result<Response, SmtpError> {
+    async fn ask(&mut self, step: Step, command: impl std::fmt::Display) -> Result<(), SmtpError> {
         within(step, self.command_timeout, async {
-            self.connection
-                .command(command)
-                .await
-                .map_err(|error| SmtpError::at(step, &error))
+            in_step(step, self.connection.command(command).await)
         })
         .await
+    }
+}
+
+/// The answer to `step`, of the one class it takes: another positive one answers
+/// some other command, and going on would hand the mail to whatever reads next.
+fn in_step(
+    step: Step,
+    answered: Result<Response, lettre::transport::smtp::Error>,
+) -> Result<(), SmtpError> {
+    let code = answered
+        .map_err(|error| SmtpError::at(step, &error))?
+        .code();
+    let taken = match step {
+        Step::Data => Severity::PositiveIntermediate,
+        _ => Severity::PositiveCompletion,
+    };
+    if code.severity == taken {
+        Ok(())
+    } else {
+        Err(SmtpError::OutOfStep {
+            step,
+            code: code.into(),
+        })
     }
 }
 
@@ -181,7 +276,7 @@ async fn reply(stream: &mut BufReader<TcpStream>, step: Step) -> Result<Response
     } else {
         Err(SmtpError::Refused {
             step,
-            code: answer.code().into(),
+            refusal: Refusal::of(&answer),
         })
     }
 }

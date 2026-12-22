@@ -1,8 +1,9 @@
+use std::any::TypeId;
 use std::sync::Arc;
 
 use http::Method;
-use nest_rs_core::__private::{ExceptionFilterSpec, InterceptorSpec, Site};
-use nest_rs_core::{Container, DenialDocument};
+use nest_rs_core::__private::{ExceptionFilterSpec, InterceptorSpec, MetaValue, Site};
+use nest_rs_core::{Container, DenialDocument, InjectedRemedy};
 use nest_rs_guards::__private::GuardSpec;
 use nest_rs_pipes::__private::PipeSpec;
 
@@ -10,13 +11,13 @@ use crate::deprecation::DeprecationMeta;
 use crate::routes::HttpRoutes;
 
 /// What `#[controller]` says of its struct, read back by `#[routes]`: its path,
-/// its versions and its own layers.
+/// its versions, its own layers, and how it is built and what that injects.
 #[diagnostic::on_unimplemented(
     message = "`{Self}` is no `#[controller]` struct, which `#[routes]` and `nest_rs::http::crud` generate routes for: on a `#[resolver]`, write `use nest_rs::graphql::crud;`",
     label = "the host of these routes is no `#[controller]`",
     note = "an edge's two halves go together: `#[controller]` on the struct with `#[routes]` or HTTP's `#[crud]` on its impl block, `#[resolver]` with `#[operations]` or GraphQL's `#[crud]`"
 )]
-pub trait ControllerHost {
+pub trait ControllerHost: Sized {
     /// The controller's route prefix.
     const PATH: &'static str;
     /// The versions it serves, empty when unversioned.
@@ -31,6 +32,20 @@ pub trait ControllerHost {
     fn pipe_specs() -> Vec<PipeSpec>;
     /// Its `#[use_exception_filters(...)]`.
     fn exception_filter_specs() -> Vec<ExceptionFilterSpec>;
+    /// The host, its `#[inject]` fields resolved.
+    fn __nestrs_from_container(container: &Container) -> Self;
+    /// Its `#[meta(...)]` values.
+    fn __nestrs_host_meta() -> Vec<MetaValue>;
+    /// The key of each provider its fields and its own layers resolve.
+    fn __nestrs_injected() -> Vec<TypeId>;
+    /// The label of each of those keys, in the same order.
+    fn __nestrs_injected_names() -> Vec<&'static str>;
+    /// The key of each provider its `Option` fields resolve.
+    fn __nestrs_injected_optional() -> Vec<TypeId>;
+    /// The label of each of those keys, in the same order.
+    fn __nestrs_injected_optional_names() -> Vec<&'static str>;
+    /// The remedy each field's type carries.
+    fn __nestrs_injected_remedies() -> Vec<InjectedRemedy>;
 }
 
 /// Builds the schema for a request body or response, recording named component

@@ -250,7 +250,7 @@ fn expand(args: TokenStream, input: TokenStream) -> TokenStream {
             method: &method.sig.ident,
             address: quote!(#identity),
             posture: posture.site_posture(),
-            host_meta: HostMeta::Struct,
+            host_meta: HostMeta::Struct(&quote!(<#self_ty>)),
             method_meta: &metas,
             cfgs: &cfgs,
         }));
@@ -524,7 +524,7 @@ fn expand(args: TokenStream, input: TokenStream) -> TokenStream {
     // A provider a parameter resolves per message is checked like an `#[inject]`
     // one: an unimported `Scoped<T>` target fails the boot.
     let injected_methods = injected_methods_with_layers(
-        &self_ty,
+        &quote!(<#self_ty>),
         &layers,
         conditional(&message_params),
         std::iter::empty(),

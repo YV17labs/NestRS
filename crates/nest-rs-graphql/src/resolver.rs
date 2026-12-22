@@ -29,9 +29,11 @@ use async_graphql::{
     CacheControl, ContainerType, Context, ContextSelectionSet, ObjectType, OutputType, Positioned,
     Response, SDLExportOptions, Schema, ServerResult, SubscriptionType, Value,
 };
-use nest_rs_core::__private::{ExceptionFilterSpec, InterceptorSpec, Site};
+use nest_rs_core::__private::{ExceptionFilterSpec, InterceptorSpec, MetaValue, Site};
 use nest_rs_core::anyhow;
-use nest_rs_core::{Container, InertHost, ReachableProviders, UngatedDiscoveryError};
+use nest_rs_core::{
+    Container, InertHost, InjectedRemedy, ReachableProviders, UngatedDiscoveryError,
+};
 use nest_rs_guards::__private::GuardSpec;
 
 use crate::config::GraphqlConfig;
@@ -40,13 +42,14 @@ use crate::config::GraphqlConfig;
 pub(crate) const RESOLVERS: &str = "GraphQL resolver";
 
 /// What `#[resolver]` says of its struct, read back by `#[operations]` and GraphQL's
-/// `#[crud]`: its own layers, and that it serves no route.
+/// `#[crud]`: its own layers, how it is built and what that injects, and that it
+/// serves no route.
 #[diagnostic::on_unimplemented(
     message = "`{Self}` is no `#[resolver]` struct, which `#[operations]` and `nest_rs::graphql::crud` generate fields for: on a `#[controller]`, write `use nest_rs::http::crud;`",
     label = "the host of these fields is no `#[resolver]`",
     note = "an edge's two halves go together: `#[controller]` on the struct with `#[routes]` or HTTP's `#[crud]` on its impl block, `#[resolver]` with `#[operations]` or GraphQL's `#[crud]`"
 )]
-pub trait ResolverHost {
+pub trait ResolverHost: Sized {
     /// Whether its operations are routes, which `#[crud]`'s `api` documents: a
     /// resolver's never are. `#[crud]` reads its service's type through it too, so a
     /// struct that is no resolver is refused for that alone.
@@ -57,6 +60,20 @@ pub trait ResolverHost {
     fn interceptor_specs() -> Vec<InterceptorSpec>;
     /// Its `#[use_exception_filters(...)]`.
     fn exception_filter_specs() -> Vec<ExceptionFilterSpec>;
+    /// The host, its `#[inject]` fields resolved.
+    fn __nestrs_from_container(container: &Container) -> Self;
+    /// Its `#[meta(...)]` values.
+    fn __nestrs_host_meta() -> Vec<MetaValue>;
+    /// The key of each provider its fields and its own layers resolve.
+    fn __nestrs_injected() -> Vec<TypeId>;
+    /// The label of each of those keys, in the same order.
+    fn __nestrs_injected_names() -> Vec<&'static str>;
+    /// The key of each provider its `Option` fields resolve.
+    fn __nestrs_injected_optional() -> Vec<TypeId>;
+    /// The label of each of those keys, in the same order.
+    fn __nestrs_injected_optional_names() -> Vec<&'static str>;
+    /// The remedy each field's type carries.
+    fn __nestrs_injected_remedies() -> Vec<InjectedRemedy>;
 }
 
 /// Which root a resolver's methods contribute to.

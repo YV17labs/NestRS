@@ -134,7 +134,7 @@ pub mod __private {
     pub use crate::inject::{
         InjectableBody, LayerDeps, build_injectable_body, dependencies_method,
         dependency_names_method, forwarded_arg_idents, forwarded_idents, from_container_method,
-        from_scope_method, injected_keys_with_layers, injected_method,
+        from_scope_method, host_trait_fns, injected_keys_with_layers, injected_method,
         injected_methods_with_layers, injected_names_method, injected_names_with_layers,
         injected_optional_fns, injected_optional_method, injected_optional_names_method,
         injected_remedies_fn, injected_remedies_method, injects_impls, layer_deps,

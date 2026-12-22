@@ -12,10 +12,10 @@ use nest_rs_codegen::__private::layers::{LayerScope, Layers, take_layers};
 use nest_rs_codegen::__private::versioning;
 use nest_rs_codegen::__private::{
     InjectableBody, MountPath, RoutePath, build_injectable_body, exception_filter_specs,
-    from_container_method, guard_capability_bounds, host_meta_fn, injected_keys_with_layers,
-    injected_names_with_layers, injected_optional_fns, injected_remedies_fn, injects_impls,
-    interceptor_specs, layer_deps, missing_argument, refuse_rust_deprecated, reject_path,
-    scoped_specs,
+    from_container_method, guard_capability_bounds, host_meta_fn, host_trait_fns,
+    injected_keys_with_layers, injected_names_with_layers, injected_optional_fns,
+    injected_remedies_fn, injects_impls, interceptor_specs, layer_deps, missing_argument,
+    refuse_rust_deprecated, reject_path, scoped_specs,
 };
 
 pub(crate) fn controller(args: TokenStream, input: TokenStream) -> TokenStream {
@@ -89,6 +89,7 @@ pub(crate) fn controller(args: TokenStream, input: TokenStream) -> TokenStream {
     let exception_filter_specs = exception_filter_specs(&exception_filters);
 
     let residency = pair::HTTP.host_residency(&name, &item.generics);
+    let host_fns = host_trait_fns();
 
     quote! {
         #item
@@ -150,6 +151,8 @@ pub(crate) fn controller(args: TokenStream, input: TokenStream) -> TokenStream {
             {
                 #exception_filter_specs
             }
+
+            #host_fns
         }
     }
     .into()

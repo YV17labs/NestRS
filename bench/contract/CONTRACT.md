@@ -125,7 +125,10 @@ two routes: a route without one is open.
   - **Its API prefix is emptied**, so that it answers the contract's paths, and
     its CORS paths follow, `api/*` becoming `*`. Each route therefore writes the
     two CORS headers the starter's API routes write, which neither other
-    scaffold turns on.
+    scaffold turns on. The gate does not read them: `tests/api.rs` holds them, and
+    no recipe runs it. After a change to this SUT, run `cargo test --locked` in its
+    folder, `DATABASE_URL` naming a database on a Postgres where its role may create
+    others: the suite leaves its numbered copies there, `<database>_1` on.
   - **In production it answers `400` to a host `APP_URL` does not name.** That
     host is `127.0.0.1` here, as in the harness: a gate run by hand uses that
     address, not `localhost`.

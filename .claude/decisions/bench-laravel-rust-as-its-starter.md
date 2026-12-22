@@ -23,7 +23,7 @@ Settled on 2026-12-22, for the provider the race against Laravel Rust needs
 - **Route model binding in place of the service** on T7: another depth than the other
   providers'.
 - **A committed key**: a secret in the repository, though it guards nothing here.
-- **`env K=V …` in front of `start`**, in place of the `.env`: a run removes an older
-  binary by the path `start` opens with, and would leave this one.
+- **`env K=V …` in front of `migrate` and `start`**, in place of the `.env` both read: a
+  run removes an older binary by the path either opens with, and would leave this one.
 - **Their agent instructions**: an agent working in that folder would load another
   project's rules.

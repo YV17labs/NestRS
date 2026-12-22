@@ -97,8 +97,9 @@ That is the whole interface — the harness globs `sut/*/provider.toml`.
   artifact — also what makes image size and cold start comparable).
   The Dockerfiles are authored but not yet exercised in the
   devcontainer (no Docker daemon inside); the docker-mode runner comes
-  with the first published run. What an image takes from its run is said in its
-  Dockerfile, Laravel Rust's naming the host it is reached at.
+  with the first published run. An image takes its database from its run,
+  through the variables its `provider.toml` names. Laravel Rust's also takes a key
+  and the host it is reached at, as its Dockerfile says.
 - Load generator is **oha** (Rust). For published numbers, cross-check
   with **k6** (Go, neutral) so the tool choice isn't an attack surface.
 - The database runs on the SUT's host, and no tier writes to it. Every tier runs

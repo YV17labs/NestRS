@@ -238,6 +238,13 @@ pub mod storage {
     pub use nest_rs_storage::*;
 }
 
+/// Mail declared by its type and sent by SMTP over verified TLS, at once or from the unit that decided it.
+#[cfg(feature = "mail")]
+pub mod mail {
+    #[doc(no_inline)]
+    pub use nest_rs_mail::*;
+}
+
 // What codegen appends after an expansion reaching a feature an attribute
 // pulls in (`#[authorize]`, `#[crud]`): one chain per expansion, each link
 // adding its feature when this build lacks it, the last saying one sentence

@@ -1,0 +1,37 @@
+[package]
+name = "nest-rs-mail"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+repository.workspace = true
+homepage.workspace = true
+description = "Mail for NestRS: a mail declared by its type with `#[mail]`, its subject and its text checked against its fields, an injectable Mailer sending it by SMTP over verified TLS through a transport an app may replace, and the queued send, which commits with the unit of work that decided it (feature `queue`)."
+keywords = ["framework", "nestrs", "mail", "smtp", "email"]
+categories = ["web-programming", "email"]
+
+# docs.rs builds default features only, so the queued send, and every link naming
+# it, would be missing from the published page. The CI rustdoc gate builds the
+# same set: `cargo doc --workspace --all-features`.
+[package.metadata.docs.rs]
+all-features = true
+
+[dependencies]
+# The address grammar, the RFC 5322 message and the SMTP exchanges. Private: none
+# of its types stands in this crate's API.
+lettre.workspace = true
+# An address's domain is read with the host parser of a URL, which keeps it in
+# ASCII and tells a name from an IP address.
+url.workspace = true
+# What the stored job holds of a mail.
+serde.workspace = true
+thiserror.workspace = true
+
+[dev-dependencies]
+# A stored mail is read back from the JSON the queue keeps.
+serde_json.workspace = true
+# `printed`: what a failure holds back, read however it is printed.
+nest-rs-testing = { path = "../nest-rs-testing" }
+
+[lints]
+workspace = true

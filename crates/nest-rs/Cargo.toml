@@ -56,7 +56,7 @@ full = [
     "schedule", "events", "authn", "authz",
     "oauth-client", "oauth-server", "oauth-resource", "social", "opentelemetry",
     "openapi", "health", "throttler", "server-timing", "guards", "pipes",
-    "storage", "static-files", "reqwest", "resilience",
+    "storage", "mail", "static-files", "reqwest", "resilience",
 ]
 
 # `#[controller]` / `#[routes]` expand to the per-route layer chain — guard
@@ -254,6 +254,7 @@ testing = ["dep:nest-rs-testing", "nest-rs-testing/tls"]
 guards = ["dep:nest-rs-guards"]
 pipes = ["dep:nest-rs-pipes"]
 storage = ["dep:nest-rs-storage"]
+mail = ["dep:nest-rs-mail"]
 
 [dependencies]
 nest-rs-core.workspace = true
@@ -287,6 +288,7 @@ nest-rs-testing = { workspace = true, optional = true }
 nest-rs-guards = { workspace = true, optional = true }
 nest-rs-pipes = { workspace = true, optional = true }
 nest-rs-storage = { workspace = true, optional = true }
+nest-rs-mail = { workspace = true, optional = true }
 
 [lints]
 workspace = true

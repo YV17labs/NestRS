@@ -145,6 +145,7 @@ const FRAMEWORK: &[FrameworkCrate] = &[
     row("nest_rs_guards", "guards", "guards"),
     row("nest_rs_pipes", "pipes", "pipes"),
     row("nest_rs_storage", "storage", "storage"),
+    row("nest_rs_mail", "mail", "mail"),
 ];
 
 fn umbrella() -> Option<&'static Umbrella> {

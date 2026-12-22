@@ -44,9 +44,12 @@ kubectl create secret tls publish-tls --cert=publish.crt --key=publish.key
 
 With cert-manager, leave `ingress.tls.secretName` out and name your issuer in
 `ingress.annotations`, as `cert-manager.io/cluster-issuer`: it fills one Secret per app,
-`<release>-<app>-tls`. `HTTP__TRUSTED_PROXIES` lists the addresses the controller's pods
-take: left out, every caller has the controller's address, so all share one rate limit.
-On AWS, leave `STORAGE__ENDPOINT` out and set `config.STORAGE__REGION`.
+`<release>-<app>-tls`. With neither a Secret nor an issuer named, the install
+is refused.
+
+`HTTP__TRUSTED_PROXIES` lists the addresses the controller's pods take: left out, every
+caller has the controller's address, so all share one rate limit. On AWS, leave
+`STORAGE__ENDPOINT` out and set `config.STORAGE__REGION`.
 
 The secrets are the *Required* list in [`values.yaml`](values.yaml): a cluster's own services, the
 object store's credentials, the signing keypair, and `clients.json`, the array of clients

@@ -314,6 +314,12 @@ whose apps would refuse to boot on what it renders (`demo.validateReads`).
 {{- if not .Values.image.repository -}}
 {{- fail "demo: `image.repository` is empty, and nothing publishes this image: build it from the repository's root with `docker build -f demo/Dockerfile -t registry.example.com/publish:1.0.0 .`, push it, and set `image.repository=registry.example.com/publish` and `image.tag=1.0.0`." -}}
 {{- end -}}
+{{- if and .Values.ingress.enabled .Values.ingress.tls.enabled (not .Values.ingress.tls.secretName) -}}
+{{- $annotations := default dict .Values.ingress.annotations -}}
+{{- if not (or (index $annotations "cert-manager.io/issuer") (index $annotations "cert-manager.io/cluster-issuer")) -}}
+{{- fail "demo: `ingress.tls.enabled` serves each hostname with a certificate, and nothing here provides one, so the controller would answer with its own, which browsers refuse. Name the TLS Secret you created in `ingress.tls.secretName`, or have cert-manager create one per app by naming your issuer in `ingress.annotations`, as `cert-manager.io/issuer` or `cert-manager.io/cluster-issuer`." -}}
+{{- end -}}
+{{- end -}}
 {{- range $app, $_ := .Values.apps -}}
 {{- $cfg := fromYaml (include "demo.appConfig" (dict "ctx" $ "app" $app)) -}}
 {{- if not (has $cfg.kind (list "deployment" "job")) -}}

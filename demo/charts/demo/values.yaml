@@ -96,7 +96,9 @@ ingress:
   annotations: {}
   tls:
     enabled: true
-    # Empty ⇒ one secret per exposed app, named <release>-<app>-tls.
+    # The TLS Secret you created, covering every hostname. Empty ⇒ one per exposed
+    # app, <release>-<app>-tls, which the cert-manager issuer named in `annotations`
+    # fills; with neither, the render is refused.
     secretName: ""
 
 # Merged under every entry of `apps`; an app's own value wins.

@@ -156,6 +156,14 @@ ingresses() {
   yq 'select(.kind == "Ingress") | .spec.rules[0].host + "=" + (.spec.ingressClassName // "") + "/" + (.spec.tls[0].secretName // "")' "$work/out.yaml" | words
 }
 
+# ingresses_are <host=class/Secret…>: the last render's Ingresses are exactly these.
+ingresses_are() {
+  local want got
+  want="$(printf '%s\n' "$@" | words)"
+  got="$(ingresses)"
+  [ "$got" = "$want" ] || fail "Ingresses [$got], expected [$want]"
+}
+
 # needs <key> <app>: the pattern of the refusal's line naming a setting an app cannot run without.
 needs() {
   echo "- $1, which [a-z., ]*apps\\.$2[ ,]"
@@ -193,9 +201,7 @@ if renders "the install line renders" "${install[@]}"; then
   done
   image="$(yq ea 'select(.kind == "Deployment" or .kind == "Job") | .spec.template.spec.containers[0].image' "$work/out.yaml" | words | tr ' ' '\n' | uniq)"
   [ "$image" = registry.example.com/publish:1.0.0 ] || fail "the workloads run [$image], expected the one image named"
-  got="$(ingresses)"
-  want="$(printf '%s.example.com=nginx/publish-tls\n' api assistant auth live | words)"
-  [ "$got" = "$want" ] || fail "Ingresses [$got], expected [$want]"
+  ingresses_are {api,assistant,auth,live}.example.com=nginx/publish-tls
   # Every Deployment reads the ConfigMap (`reads` above), so each app trusts the same proxies.
   [ "$(configmap HTTP__TRUSTED_PROXIES)" = 10.42.0.0/16 ] || fail "no app is handed the trusted proxies"
   [ "$(configmap STORAGE__URL)" = s3://publish ] || fail "the bucket is not the one named"
@@ -204,9 +210,8 @@ fi
 
 if renders "an issuer's annotation leaves each app its own TLS Secret" "${install[@]}" --set ingress.tls.secretName= \
   --set 'ingress.annotations.cert-manager\.io/cluster-issuer=letsencrypt'; then
-  got="$(ingresses)"
-  want="$(for app in api assistant auth live; do echo "$app.example.com=nginx/demo-$app-tls"; done | words)"
-  [ "$got" = "$want" ] || fail "Ingresses [$got], expected [$want]"
+  ingresses_are api.example.com=nginx/demo-api-tls assistant.example.com=nginx/demo-assistant-tls \
+    auth.example.com=nginx/demo-auth-tls live.example.com=nginx/demo-live-tls
   [ "$(yq ea 'select(.kind == "Ingress") | .metadata.annotations["cert-manager.io/cluster-issuer"]' "$work/out.yaml" | words)" \
     = "letsencrypt letsencrypt letsencrypt letsencrypt " ] || fail "an Ingress names no issuer"
 fi
@@ -227,6 +232,18 @@ fi
 refuses "no image refuses, saying how to build it" \
   'demo: `image\.repository` is empty.*`docker build -f demo/Dockerfile -t registry\.example\.com/publish:1\.0\.0 \.`.*`image\.repository=registry\.example\.com/publish`' \
   "${hosts[@]}" "${line_secrets[@]}"
+
+# --- an Ingress over TLS with no certificate behind it ------------------------------
+no_certificate='demo: `ingress\.tls\.enabled` .*`ingress\.tls\.secretName`.*`cert-manager\.io/issuer` or `cert-manager\.io/cluster-issuer`'
+refuses "neither a TLS Secret nor an issuer refuses" "$no_certificate" "${install[@]}" --set ingress.tls.secretName=
+refuses "an annotation naming no issuer refuses" "$no_certificate" "${install[@]}" --set ingress.tls.secretName= \
+  --set-string 'ingress.annotations.nginx\.ingress\.kubernetes\.io/ssl-redirect=true' \
+  --set 'ingress.annotations.cert-manager\.io/issuer='
+renders "a namespaced issuer's annotation stands for the TLS Secret" "${install[@]}" --set ingress.tls.secretName= \
+  --set 'ingress.annotations.cert-manager\.io/issuer=letsencrypt' || true
+if renders "an Ingress without TLS needs no certificate" "${install[@]}" --set ingress.tls.secretName= --set ingress.tls.enabled=false; then
+  ingresses_are {api,assistant,auth,live}.example.com=nginx/
+fi
 
 # --- each key an app requires refuses the install --------------------------------
 for entry in \

@@ -106,7 +106,8 @@ fn resolve(root: &Path, candidate: &Path) -> io::Result<Found> {
 }
 
 /// `candidate` with every link resolved, opened if it stays under `root` on a
-/// name the root serves; what it is, the open handle's own metadata says.
+/// name the root serves and is a regular file; what is served, the open
+/// handle's own metadata says.
 fn open(root: &Path, candidate: &Path) -> io::Result<Opened> {
     let Some(canonical) = or_missing(std::fs::canonicalize(candidate))? else {
         return Ok(Opened::Missing);
@@ -115,21 +116,30 @@ fn open(root: &Path, candidate: &Path) -> io::Result<Opened> {
         Ok(relative) if !hides(relative) => {}
         _ => return Ok(Opened::Escaped),
     }
+    let Some(found) = or_missing(std::fs::metadata(&canonical))? else {
+        return Ok(Opened::Missing);
+    };
+    if found.is_dir() {
+        return Ok(Opened::Directory(canonical));
+    }
+    // Never opened: a FIFO's open releases the writer waiting on it, a socket
+    // has none, and a device may act on one.
+    if !found.is_file() {
+        return Ok(Opened::Missing);
+    }
     let Some(file) = or_missing(read_only().open(&canonical))? else {
         return Ok(Opened::Missing);
     };
+    // The path may name something else by now: what is served is what the handle holds.
     let metadata = file.metadata()?;
-    Ok(if metadata.is_file() {
-        Opened::File {
-            path: canonical,
-            file,
-            len: metadata.len(),
-            modified: metadata.modified().ok(),
-        }
-    } else if metadata.is_dir() {
-        Opened::Directory(canonical)
-    } else {
-        Opened::Missing
+    if !metadata.is_file() {
+        return Ok(Opened::Missing);
+    }
+    Ok(Opened::File {
+        path: canonical,
+        file,
+        len: metadata.len(),
+        modified: metadata.modified().ok(),
     })
 }
 
@@ -137,8 +147,9 @@ fn open(root: &Path, candidate: &Path) -> io::Result<Opened> {
 fn read_only() -> std::fs::OpenOptions {
     use std::os::unix::fs::OpenOptionsExt;
 
-    // Opening a FIFO blocks until a writer appears; non-blocking, it opens and
-    // its metadata refuses it. A regular file reads the same either way.
+    // A FIFO put at the path once it was judged would block the open until a
+    // writer appears; non-blocking, it opens and its metadata refuses it. A
+    // regular file reads the same either way.
     let mut options = std::fs::OpenOptions::new();
     options.read(true).custom_flags(libc::O_NONBLOCK);
     options

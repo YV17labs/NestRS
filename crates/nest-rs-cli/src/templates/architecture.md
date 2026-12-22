@@ -53,9 +53,10 @@ trait, no `<Vendor><Port>Module`.
 
 **Every module is imported bare, and a bare import reads its variables**; a
 module owning a `#[config]` also offers a `for_root(cfg)`, which only pins a
-base those variables overlay. An adapter crate's root holds the resource and **one folder per port
-it binds** (`queue/`, `throttler/`); a binding never names a sibling's type, and
-a port crate with nothing to register holds no module. **A binding imports the
+base the process's variables overlay, field by field, never a `.env` file's. An
+adapter crate's root holds the resource and **one folder per port it binds**
+(`queue/`, `throttler/`); a binding never names a sibling's type, and a port
+crate with nothing to register holds no module. **A binding imports the
 resource it runs on**, bare and by its instance, so a root names that resource
 only to pin it; the resource alone is the shape of one reached by injection.
 **Swapping a backend edits the composition root alone**: a vendor binding
@@ -120,23 +121,23 @@ everything cancels the encapsulation. **No `*_module.rs`, ever**: one
 
 | Whose config | Seam | In-code path |
 |---|---|---|
-| a **library** module's, in its own namespace | `Module::for_root(cfg)` | `for_root` — the base the env overlays, per field |
+| a **library** module's, in its own namespace | `Module::for_root(cfg)` | `for_root` — a base the process's variables overlay, per field, never a `.env` file's |
 | **yours**, declared by your own module | none — a provider injecting it loads it | `impl Default` — you own the struct, so you edit it |
 | nobody's (a discovered plugin) | its registry entry reads its own namespace | none — credentials are deployment data |
 
 Who can edit the struct decides: `HttpModule::for_root(cfg)` sets a config you
 cannot touch, your own config's `impl Default` is its in-code path, and it gets
 a `for_root` only once an app must pin it from outside. The `.env` cascade
-needs no import: the loader reads it, and the first config a boot loads
-registers the active environment. **The bare import reads; `for_root` only
-pins; nothing registers**: a reached provider's `#[inject] Arc<C>` loads `C`,
-a library module's bare import queues its config (`ConfigModule::provide_feature`
-in a hand-written `collect`, or its own imports when it reads it in
-`register`), and its `for_root(c: C)` returns `ConfigModule::setup(c)` as a
-`ConfigSetup<M, C>` alias (a hand-rolled `*Setup` only for a declaration the
-environment has no twin for). `None` is never a `for_root` value: nothing
-pinned is the bare import. **A module owning no config gets no `for_root`**
-(`SocialModule` discovers providers that carry their own).
+needs no import: the loader reads it for every namespace no `for_root` pins, and
+the first config a boot loads registers the active environment. **The bare import
+reads; `for_root` only pins; nothing registers**: a reached provider's
+`#[inject] Arc<C>` loads `C`, a library module's bare import queues its config
+(`ConfigModule::provide_feature` in a hand-written `collect`, or its own imports
+when it reads it in `register`), and its `for_root(c: C)` returns
+`ConfigModule::setup(c)` as a `ConfigSetup<M, C>` alias (a hand-rolled `*Setup`
+only for a declaration the environment has no twin for). `None` is never a
+`for_root` value: nothing pinned is the bare import. **A module owning no config
+gets no `for_root`** (`SocialModule` discovers providers that carry their own).
 
 **A `#[config]`'s keys are its fields' names**, the overlay derived from the
 struct (`from_env = "manual"` only where fields depend on each other, or on a

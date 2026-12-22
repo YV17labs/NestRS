@@ -117,7 +117,9 @@ pub mod __private {
         duplicate_argument, key_as_written, missing_argument, needs_a_value, one_role_per_method,
         require_str_lit, site, takes_value, unknown_argument, unknown_value,
     };
-    pub use crate::attrs::{Conditional, cfg_attrs, delegated_attrs};
+    pub use crate::attrs::{
+        Conditional, cfg_attrs, cfg_predicate, delegated_attrs, joined_predicates,
+    };
     pub use crate::capability::guard_capability_bounds;
     pub use crate::casing::{camel_case, singular};
     pub use crate::crud::{
@@ -132,9 +134,9 @@ pub mod __private {
         KEY, invalid_job_key, is_valid_job_key, key_value, key_without_replicas_one,
     };
     pub use crate::inject::{
-        InjectableBody, LayerDeps, build_injectable_body, dependencies_method,
+        HostFns, InjectableBody, LayerDeps, build_injectable_body, dependencies_method,
         dependency_names_method, forwarded_arg_idents, forwarded_idents, from_container_method,
-        from_scope_method, injected_keys_with_layers, injected_method,
+        from_scope_method, host_trait_fns, injected_keys_with_layers, injected_method,
         injected_methods_with_layers, injected_names_method, injected_names_with_layers,
         injected_optional_fns, injected_optional_method, injected_optional_names_method,
         injected_remedies_fn, injected_remedies_method, injects_impls, layer_deps,

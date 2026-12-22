@@ -114,7 +114,7 @@ pub mod __private {
     pub use crate::resolver::{
         GraphqlFieldRegistration, GraphqlResolverKind, GraphqlResolverObject,
         GraphqlResolverRegistration, GraphqlRootMember, GraphqlSiteRegistration,
-        GraphqlSubscriptionObject, ResolverDescriptor,
+        GraphqlSubscriptionObject, ResolverDescriptor, ResolverHost,
     };
     pub use crate::root_fields::{file_below_root, root_site};
     pub use crate::scope::{scoped_parameter, unprovided};

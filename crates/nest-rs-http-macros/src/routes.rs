@@ -15,7 +15,7 @@ use nest_rs_codegen::__private::layers::{LayerScope, Layers, take_layers};
 use nest_rs_codegen::__private::versioning;
 use nest_rs_codegen::__private::{
     AUTHORIZED_NEEDS_BIND, BIND_NEEDS_AUTHORIZED, BIND_TAKES, Conditional, DispatchKeys,
-    HandlerSite, HostBorrow, HostMeta, HostMount, ID_ARG_UNSUPPORTED_BECAUSE, RoutePath,
+    HandlerSite, HostBorrow, HostFns, HostMeta, HostMount, ID_ARG_UNSUPPORTED_BECAUSE, RoutePath,
     SiteGuards, SiteItems, SitePosture, ambient_type_ids, authorized_entity, await_if_async,
     cfg_attrs, concrete_signature, deprecation_header, force_guard_typeids,
     guard_capability_bounds, handler_const, host_runtime_entry, impl_self_ident,
@@ -28,6 +28,7 @@ use nest_rs_codegen::__private::{
 use nest_rs_codegen::take_flag_attr;
 
 use crate::attr::opt_str;
+use crate::controller::controller_host;
 
 /// One route handler.
 struct RouteHandler {
@@ -142,6 +143,8 @@ fn expand(args: TokenStream, input: TokenStream) -> TokenStream {
         return err.to_compile_error().into();
     }
     let self_ty = item.self_ty.clone();
+    let host = controller_host(&self_ty);
+    let host_fns = HostFns::Edge(host.clone());
 
     // Default OpenAPI tag, unless `#[api(tags(...))]` overrides.
     let ctrl_name = match impl_self_ident(&self_ty, "#[routes]") {
@@ -553,7 +556,7 @@ fn expand(args: TokenStream, input: TokenStream) -> TokenStream {
             } else {
                 SitePosture::Gated
             },
-            host_meta: HostMeta::Struct,
+            host_meta: HostMeta::Struct(&host_fns),
             method_meta: &metas,
             cfgs: &cfgs,
         }));
@@ -811,7 +814,7 @@ fn expand(args: TokenStream, input: TokenStream) -> TokenStream {
             wrappers.push(quote_spanned! {span=>
                 #(#cfgs)*
                 const _: () = ::core::assert!(
-                    ::nest_rs_http::__private::versions_declare(<#self_ty>::VERSIONS, #route_versions),
+                    ::nest_rs_http::__private::versions_declare(#host::VERSIONS, #route_versions),
                     #message,
                 );
             });
@@ -889,7 +892,7 @@ fn expand(args: TokenStream, input: TokenStream) -> TokenStream {
     // A provider a parameter resolves per request is checked like an `#[inject]`
     // one: an unimported `Scoped<T>` or bound service fails the boot.
     let injected_methods = injected_methods_with_layers(
-        &self_ty,
+        &host_fns,
         &route_layers,
         routes_by_path
             .iter()
@@ -1003,32 +1006,32 @@ fn expand(args: TokenStream, input: TokenStream) -> TokenStream {
                 let __meta = ::nest_rs_http::__private::http_controller_meta(
                     #ctrl_tag,
                     #ctrl_token,
-                    <#self_ty>::PATH,
-                    <#self_ty>::VERSIONS,
+                    #host::PREFIX,
+                    #host::VERSIONS,
                     ::std::vec![#(#route_metas),*],
                     |container, __routes| {
                         ::nest_rs_http::__private::mount_controller(
                             container,
                             __routes,
                             #ctrl_tag,
-                            &<#self_ty>::__nestrs_controller_guard_specs(),
+                            &#host::guard_specs(),
                         );
                         let __ctrl =
-                            ::std::sync::Arc::new(<#self_ty>::__nestrs_from_container(container));
+                            ::std::sync::Arc::new(#host::from_container(container));
                         #sse_resolve
                         // `[None]` for an unversioned controller: an empty list would unmount it.
                         let __versions: ::std::vec::Vec<::core::option::Option<&'static str>> =
-                            if <#self_ty>::VERSIONS.is_empty() {
+                            if #host::VERSIONS.is_empty() {
                                 ::std::vec![::core::option::Option::None]
                             } else {
-                                <#self_ty>::VERSIONS
+                                #host::VERSIONS
                                     .iter()
                                     .map(|__v| ::core::option::Option::Some(*__v))
                                     .collect()
                             };
                         for __version in __versions {
                             let __prefix =
-                                ::nest_rs_http::__private::version_path(__version, <#self_ty>::PATH);
+                                ::nest_rs_http::__private::version_path(__version, #host::PREFIX);
                             #(#route_entries)*
                         }
                     },
@@ -1134,10 +1137,11 @@ fn bound_path_check(
     );
     // A literal message is a format string: its braces are the template's.
     let message = LitStr::new(&message.replace('{', "{{").replace('}', "}}"), path.span());
+    let host = controller_host(self_ty);
     quote_spanned! {path.span()=>
         #(#cfgs)*
         const _: () = ::core::assert!(
-            <#self_ty>::__nestrs_controller_path_parameters() + #parameters == 1,
+            #host::PATH_PARAMETERS + #parameters == 1,
             #message,
         );
     }
@@ -1398,6 +1402,7 @@ fn emitted_route(handler: &RouteHandler, self_ty: &Type) -> EmittedRoute {
         },
         None => quote! {},
     };
+    let host = controller_host(self_ty);
     let method_guard_specs = scoped_specs(guards, quote!(dyn ::nest_rs_guards::Guard));
     let ambient = ambient_type_ids(param_types);
     let force_guard_typeids = force_guard_typeids(force_guards);
@@ -1411,8 +1416,8 @@ fn emitted_route(handler: &RouteHandler, self_ty: &Type) -> EmittedRoute {
         self_ty,
         method: method_name,
         cfgs,
-        host_interceptors: quote!(<#self_ty>::__nestrs_controller_interceptor_specs()),
-        host_exception_filters: quote!(<#self_ty>::__nestrs_controller_exception_filter_specs()),
+        host_interceptors: quote!(#host::interceptor_specs()),
+        host_exception_filters: quote!(#host::exception_filter_specs()),
         interceptors,
         exception_filters: method_exception_filters,
         global: quote!(::nest_rs_core::__private::GlobalLayers::ALL),
@@ -1420,7 +1425,7 @@ fn emitted_route(handler: &RouteHandler, self_ty: &Type) -> EmittedRoute {
             build: quote!(::nest_rs_http::__private::route_guard_stage),
             declaration: quote! {
                 ::nest_rs_http::__private::RouteGuards {
-                    host: <#self_ty>::__nestrs_controller_guard_specs(),
+                    host: #host::guard_specs(),
                     method: #method_guard_specs,
                     force: #force_guard_typeids,
                     gates: #gate_selection,
@@ -1453,7 +1458,7 @@ fn emitted_route(handler: &RouteHandler, self_ty: &Type) -> EmittedRoute {
             &__path,
             #site,
             ::nest_rs_http::__private::RoutePipes {
-                host: <#self_ty>::__nestrs_controller_pipe_specs(),
+                host: #host::pipe_specs(),
                 method: #method_pipe_specs,
                 none: #no_pipes_flag,
             },

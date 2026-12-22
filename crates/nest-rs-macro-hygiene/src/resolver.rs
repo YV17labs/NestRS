@@ -166,6 +166,45 @@ impl ParcelResolver {
     }
 }
 
+/// Another edge's struct under a block whose operations are compiled out, which
+/// asks it to be no resolver.
+#[cfg(feature = "http")]
+#[nest_rs::http::controller(path = "/parcels")]
+pub struct ParcelController;
+
+#[cfg(feature = "http")]
+#[operations]
+impl ParcelController {
+    #[cfg(any())]
+    #[query]
+    #[public]
+    fn parcels(&self) -> i32 {
+        0
+    }
+}
+
+#[cfg(feature = "ws")]
+#[nest_rs::ws::gateway(path = "/parcels")]
+pub struct ParcelGateway;
+
+#[cfg(feature = "ws")]
+#[operations]
+impl ParcelGateway {
+    #[cfg(any())]
+    #[mutation]
+    #[public]
+    fn send(&self) -> i32 {
+        0
+    }
+
+    #[cfg_attr(all(), cfg(any()))]
+    #[subscription]
+    #[public]
+    async fn sent(&self) -> impl Stream<Item = i32> {
+        stream::empty()
+    }
+}
+
 #[derive(SimpleObject)]
 #[graphql(complex, crate = "::nest_rs::graphql::async_graphql")]
 pub struct Shelf {

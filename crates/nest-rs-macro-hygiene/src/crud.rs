@@ -1,8 +1,8 @@
 //! `#[crud]` on a controller, and under `graphql` on a resolver, whose source
 //! names `std`, the umbrella and `crate::`, and nothing else; every generated
 //! operation's emission compiles here, its types read off the service — a
-//! crate-private one, which each public host injects — and its field reached
-//! by its type, whatever path the block names the host by.
+//! crate-private one, which each public host injects, or a trait object — and
+//! its field reached by its type, whatever path the block names the host by.
 
 use std::sync::Arc;
 
@@ -106,6 +106,25 @@ mod elsewhere {
     impl super::host::HygieneElsewhereCrudController {}
 }
 
+/// A port a host injects as a trait object, which its `Arc` answers for.
+pub(crate) trait HygieneNotesPort: Send + Sync {}
+
+impl<T: HygieneNotesPort + ?Sized> HygieneNotesPort for Arc<T> {}
+
+impl CrudService for dyn HygieneNotesPort + '_ {
+    type Entity = HygieneNoteEntity;
+}
+
+/// A host whose service is a trait object.
+#[controller(path = "/notes/port")]
+pub struct HygienePortCrudController {
+    #[inject]
+    svc: Arc<dyn HygieneNotesPort>,
+}
+
+#[crud(service = dyn HygieneNotesPort, ops = [get])]
+impl HygienePortCrudController {}
+
 /// The GraphQL member of the pair, generating every operation.
 #[cfg(feature = "graphql")]
 pub mod graphql {
@@ -135,4 +154,19 @@ pub mod graphql {
 
     #[crud(service = HygieneCrudService, ops = [get])]
     impl HygieneAliasedNotes {}
+
+    /// Another edge's struct under a block whose one operation, written by hand, is
+    /// compiled out.
+    #[nest_rs::http::controller(path = "/notes/written")]
+    pub struct HygieneWrittenNotes;
+
+    #[crud(service = HygieneCrudService, ops = [create])]
+    impl HygieneWrittenNotes {
+        #[cfg(any())]
+        #[mutation]
+        #[public]
+        fn create_hygiene_written_note(&self) -> i32 {
+            0
+        }
+    }
 }

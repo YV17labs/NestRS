@@ -26,8 +26,10 @@ mod trusted_proxy;
 ///
 /// # Expands to
 ///
-/// The item unchanged, plus an inherent `impl` carrying the consts, a hidden
-/// constructor and the `#[doc(hidden)]` helpers `#[routes]` reads.
+/// The item unchanged, an inherent `impl` carrying the consts and the hidden
+/// constructor and helpers, and a hidden trait impl `#[routes]` and `#[crud]` read
+/// the struct through: its path, its versions, its layers, its `#[meta]` values,
+/// how it is built and what that injects.
 #[proc_macro_attribute]
 pub fn controller(args: TokenStream, input: TokenStream) -> TokenStream {
     ::nest_rs_codegen::reroot(controller::controller(args, input).into()).into()
@@ -144,15 +146,15 @@ pub fn routes(args: TokenStream, input: TokenStream) -> TokenStream {
 ///
 /// # Expands to
 ///
-/// A hidden alias per type the generated methods name, read off the service,
-/// and a hidden function reaching it through the controller's field;
-/// the missing CRUD methods synthesized onto the impl block (each delegating
-/// to `CrudService` behind `#[authorize(Action, Entity)]`, with its own verb
-/// and `#[api]` attrs — the create answering `Created<Json<T>>`, the cursor
-/// list `Paginated<Json<Vec<T>>>`), the whole block re-emitted under
-/// `#[routes]`. A write
-/// failure maps to 409/403/404; any other `RepoError` is logged and answers an
-/// empty-bodied 500.
+/// A hidden alias of the service, read off the block's host so that one no
+/// `#[controller]` decorates is refused there; one per type the generated methods
+/// name, read off that alias; a hidden function reaching the service through the
+/// controller's field; and the missing CRUD methods synthesized onto the impl
+/// block (each delegating to `CrudService` behind `#[authorize(Action, Entity)]`,
+/// with its own verb and `#[api]` attrs — the create answering
+/// `Created<Json<T>>`, the cursor list `Paginated<Json<Vec<T>>>`), the whole
+/// block re-emitted under `#[routes]`. A write failure maps to 409/403/404; any
+/// other `RepoError` is logged and answers an empty-bodied 500.
 #[proc_macro_attribute]
 pub fn crud(args: TokenStream, input: TokenStream) -> TokenStream {
     ::nest_rs_codegen::__private::reroot_as("`#[crud]`", crud::entry(args, input).into()).into()

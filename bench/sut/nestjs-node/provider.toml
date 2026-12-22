@@ -3,4 +3,7 @@ variant = "node"
 runtime = "node"
 port = 3110
 build = "npm ci && npm run build"
+migrate = "npm run db:migrate"
+database_url_var = "DATABASE_URL"
+database_pool_var = "DATABASE_POOL_SIZE"
 start = "env PORT=3110 node dist/main"

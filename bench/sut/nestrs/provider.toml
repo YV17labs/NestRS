@@ -2,7 +2,13 @@ name = "nestrs"
 variant = "hyper"
 runtime = "rust"
 port = 3100
-build = "cargo build --release --locked"
+build = "cargo build --release --locked --workspace"
+# Its own migrations make the tables. The two names are the variables the run
+# hands its database and its pool through, whose values are the harness's
+# (CONTRACT.md, "The database").
+migrate = "target/release/migrate up"
+database_url_var = "NESTRS_SEAORM__URL"
+database_pool_var = "NESTRS_SEAORM__MAX_CONNECTIONS"
 start = "target/release/sut-nestrs"
 # Variants (CONTRACT.md): the transport serves HTTP/2 with prior knowledge on a
 # cleartext port; the access line is on by default and `quiet_env` turns it

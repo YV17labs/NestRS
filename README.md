@@ -85,8 +85,8 @@ to ×4, with a tail two to thirteen times shorter. Given four cores, one NestRS
 process takes them all (×1.8 to ×3.5), where Node runs one ~100 MB process per
 core. Measured on a 14-core Apple-silicon host in a Linux VM, so a floor, not a
 ceiling; the [benchmarks page](https://nestrs.dev/benchmarks/) has every tier and
-the protocol, the harness lives in [`bench/`](bench/), and `cd bench && just
-bench` runs it on your own hardware.
+the protocol, the harness lives in [`bench/`](bench/), and its
+[runbook](bench/RUNBOOK.md) runs it on your own hardware.
 
 Try it on your machine:
 

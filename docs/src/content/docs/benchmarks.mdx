@@ -5,7 +5,9 @@ description: "How NestRS 7.0 measures against NestJS 12.4 on node:http, its fast
 
 NestRS is measured against **idiomatic NestJS 12.4 on its `NodeAdapter`**, the one
 NestJS recommends since 12.3 and makes the default in 13. Both serve a byte-identical
-contract, and one command replays it:
+contract, and one command replays it, once the
+[runbook](https://github.com/YV17labs/NestRS/blob/HEAD/bench/RUNBOOK.md) has set the
+host up:
 
 ```bash
 git clone https://github.com/YV17labs/NestRS && cd NestRS/bench
@@ -136,7 +138,10 @@ just bench-one nestrs
 
 - It measures framework overhead, never your domain logic.
 - The race exports no telemetry on either side.
-- No database, GraphQL, WebSocket, MCP, queue or TLS route is measured.
+- No GraphQL, WebSocket, MCP, queue or TLS route is measured.
+- These figures predate T6 and T7, the two tiers of
+  [the contract](https://github.com/YV17labs/NestRS/blob/HEAD/bench/contract/CONTRACT.md)
+  that read Postgres.
 - A contestant is a directory in
   [`bench/`](https://github.com/YV17labs/NestRS/tree/HEAD/bench).
 

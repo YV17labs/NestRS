@@ -1,3 +1,7 @@
+pub mod authors;
+pub mod authz;
+pub mod chirps;
+
 mod controller;
 mod dto;
 mod guard;

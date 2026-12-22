@@ -15,7 +15,7 @@ use nest_rs_codegen::__private::layers::{LayerScope, Layers, take_layers};
 use nest_rs_codegen::__private::versioning;
 use nest_rs_codegen::__private::{
     AUTHORIZED_NEEDS_BIND, BIND_NEEDS_AUTHORIZED, BIND_TAKES, Conditional, DispatchKeys,
-    HandlerSite, HostBorrow, HostMeta, HostMount, ID_ARG_UNSUPPORTED_BECAUSE, RoutePath,
+    HandlerSite, HostBorrow, HostFns, HostMeta, HostMount, ID_ARG_UNSUPPORTED_BECAUSE, RoutePath,
     SiteGuards, SiteItems, SitePosture, ambient_type_ids, authorized_entity, await_if_async,
     cfg_attrs, concrete_signature, deprecation_header, force_guard_typeids,
     guard_capability_bounds, handler_const, host_runtime_entry, impl_self_ident,
@@ -140,6 +140,7 @@ fn expand(args: TokenStream, input: TokenStream) -> TokenStream {
     }
     let self_ty = item.self_ty.clone();
     let host = controller_host(&self_ty);
+    let host_fns = HostFns::Edge(host.clone());
 
     // Default OpenAPI tag, unless `#[api(tags(...))]` overrides.
     let ctrl_name = match impl_self_ident(&self_ty, "#[routes]") {
@@ -539,7 +540,7 @@ fn expand(args: TokenStream, input: TokenStream) -> TokenStream {
             } else {
                 SitePosture::Gated
             },
-            host_meta: HostMeta::Struct(&host),
+            host_meta: HostMeta::Struct(&host_fns),
             method_meta: &metas,
             cfgs: &cfgs,
         }));
@@ -858,7 +859,7 @@ fn expand(args: TokenStream, input: TokenStream) -> TokenStream {
     // A provider a parameter resolves per request is checked like an `#[inject]`
     // one: an unimported `Scoped<T>` or bound service fails the boot.
     let injected_methods = injected_methods_with_layers(
-        &host,
+        &host_fns,
         &route_layers,
         routes_by_path
             .iter()
@@ -972,7 +973,7 @@ fn expand(args: TokenStream, input: TokenStream) -> TokenStream {
                 let __meta = ::nest_rs_http::__private::http_controller_meta(
                     #ctrl_tag,
                     #ctrl_token,
-                    #host::PATH,
+                    #host::PREFIX,
                     #host::VERSIONS,
                     ::std::vec![#(#route_metas),*],
                     |container, __routes| {
@@ -983,7 +984,7 @@ fn expand(args: TokenStream, input: TokenStream) -> TokenStream {
                             &#host::guard_specs(),
                         );
                         let __ctrl =
-                            ::std::sync::Arc::new(#host::__nestrs_from_container(container));
+                            ::std::sync::Arc::new(#host::from_container(container));
                         #sse_resolve
                         // `[None]` for an unversioned controller: an empty list would unmount it.
                         let __versions: ::std::vec::Vec<::core::option::Option<&'static str>> =
@@ -997,7 +998,7 @@ fn expand(args: TokenStream, input: TokenStream) -> TokenStream {
                             };
                         for __version in __versions {
                             let __prefix =
-                                ::nest_rs_http::__private::version_path(__version, #host::PATH);
+                                ::nest_rs_http::__private::version_path(__version, #host::PREFIX);
                             #(#route_entries)*
                         }
                     },

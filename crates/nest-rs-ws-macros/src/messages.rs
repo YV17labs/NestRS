@@ -13,14 +13,14 @@ use syn::{FnArg, ImplItem, ImplItemFn, LitStr, Path, ReturnType, Type};
 
 use nest_rs_codegen::__private::layers::{LayerScope, Layers, take_layers};
 use nest_rs_codegen::__private::{
-    Conditional, DispatchKeys, HandlerDeclaration, HandlerSite, HostBorrow, HostMeta, HostMount,
-    PostureGate, PostureRules, SiteGuards, SiteItems, SitePosture, TailParam, ambient_type_ids,
-    await_if_async, cfg_attrs, concrete_signature, declared_handler, force_guard_typeids,
-    guard_capability_bounds, handler_const, handler_ref, host_runtime_entry, impl_self_ident,
-    injected_methods_with_layers, last_segment_ident, layer_deps, no_row_answered, no_tail_decoded,
-    one_role_per_method, piped_input, reject_meta_on_operations, return_type, returns_unit,
-    scoped_specs, shared_receiver, site_items, site_ref, tail_param, takes_value, ungrouped_expr,
-    ungrouped_type, validate_argument,
+    Conditional, DispatchKeys, HandlerDeclaration, HandlerSite, HostBorrow, HostFns, HostMeta,
+    HostMount, PostureGate, PostureRules, SiteGuards, SiteItems, SitePosture, TailParam,
+    ambient_type_ids, await_if_async, cfg_attrs, concrete_signature, declared_handler,
+    force_guard_typeids, guard_capability_bounds, handler_const, handler_ref, host_runtime_entry,
+    impl_self_ident, injected_methods_with_layers, last_segment_ident, layer_deps, no_row_answered,
+    no_tail_decoded, one_role_per_method, piped_input, reject_meta_on_operations, return_type,
+    returns_unit, scoped_specs, shared_receiver, site_items, site_ref, tail_param, takes_value,
+    ungrouped_expr, ungrouped_type, validate_argument,
 };
 use nest_rs_codegen::{Refusals, take_flag_attr};
 
@@ -222,6 +222,7 @@ fn expand(args: TokenStream, input: TokenStream) -> TokenStream {
         return err.to_compile_error().into();
     }
     let self_ty = item.self_ty.clone();
+    let host_fns = HostFns::Own(quote!(<#self_ty>));
 
     let host = match impl_self_ident(&self_ty, "#[messages]") {
         Ok(name) => name,
@@ -361,7 +362,7 @@ fn expand(args: TokenStream, input: TokenStream) -> TokenStream {
             method: &method.sig.ident,
             address: quote!(#identity),
             posture: posture.site_posture(),
-            host_meta: HostMeta::Struct(&quote!(<#self_ty>)),
+            host_meta: HostMeta::Struct(&host_fns),
             method_meta: &metas,
             cfgs: &cfgs,
         }));
@@ -635,7 +636,7 @@ fn expand(args: TokenStream, input: TokenStream) -> TokenStream {
     // A provider a parameter resolves per message is checked like an `#[inject]`
     // one: an unimported `Scoped<T>` target fails the boot.
     let injected_methods = injected_methods_with_layers(
-        &quote!(<#self_ty>),
+        &host_fns,
         &layers,
         conditional(&message_params),
         std::iter::empty(),

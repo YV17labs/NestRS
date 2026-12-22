@@ -26,7 +26,7 @@ use syn::{
 
 use nest_rs_codegen::__private::layers::{LayerScope, Layers, take_layers};
 use nest_rs_codegen::__private::{
-    Conditional, DispatchKeys, HandlerSite, HostBorrow, HostMeta, Posture, PostureGate,
+    Conditional, DispatchKeys, HandlerSite, HostBorrow, HostFns, HostMeta, Posture, PostureGate,
     PostureRules, SiteGuards, SiteItems, TailParam, ambient_type_ids, answer_span, await_if_async,
     cfg_attrs, concrete_signature, force_guard_typeids, forwarded_arg_idents, generic_args,
     guard_capability_bounds, handler_const, handler_ref, impl_self_ident, layer_deps,
@@ -1164,6 +1164,7 @@ fn tail_args(sig: &Signature) -> Vec<TailArg> {
 /// gate — plus the list of sites the boot composes and the providers its
 /// `Scoped<T>` parameters resolve, which the access graph checks.
 fn operation_sites(self_ty: &Type, base: &syn::Ident, operations: &Operations) -> TokenStream2 {
+    let host_fns = HostFns::Own(quote!(<#self_ty>));
     let items = operations.all().map(|op| {
         let wire_name = &op.wire_name;
         let method = op.name();
@@ -1175,7 +1176,7 @@ fn operation_sites(self_ty: &Type, base: &syn::Ident, operations: &Operations) -
             method,
             address: quote!(#wire_name),
             posture: op.posture.site_posture(),
-            host_meta: HostMeta::Struct(&quote!(<#self_ty>)),
+            host_meta: HostMeta::Struct(&host_fns),
             method_meta: &op.metas,
             cfgs,
         });

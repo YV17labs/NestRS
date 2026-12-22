@@ -4,38 +4,32 @@ error: #[expose] `service`: the entity's dataloaders are emitted on it, and only
 8 |     #[expose(name = "Thing", service = ThingsService)]
   |                                        ^^^^^^^^^^^^^
 
-error: #[expose] `complexity`: it weighs the field in the GraphQL schema, which only `graphql` on the `Model` emits — add `graphql` there, or drop `complexity`
-  --> tests/integration/diagnostics/seaorm/expose_key_nothing_reads.rs:19:31
-   |
-19 |         #[expose(complexity = 5)]
-   |                               ^
-
 error: #[expose] `input`: the primary key is seeded on insert — a `Uuid` key with a v7 UUID, any other by the database — and names its row on an update, so no generated input sets it: drop `input`, and take a key the caller chooses through a `CreateModel` of your own
-  --> tests/integration/diagnostics/seaorm/expose_key_nothing_reads.rs:30:18
+  --> tests/integration/diagnostics/seaorm/expose_key_nothing_reads.rs:20:18
    |
-30 |         #[expose(input(create))]
+20 |         #[expose(input(create))]
    |                  ^^^^^
 
 error: #[expose] `input`: `timestamps` stamps this column with the save's instant, over what an input carries — drop `create`, or drop `timestamps`
-  --> tests/integration/diagnostics/seaorm/expose_key_nothing_reads.rs:40:24
+  --> tests/integration/diagnostics/seaorm/expose_key_nothing_reads.rs:30:24
    |
-40 |         #[expose(input(create))]
+30 |         #[expose(input(create))]
    |                        ^^^^^^
 
 error: #[expose] `input`: an `ignore`d field is no column, so no write stores it — drop `input`
-  --> tests/integration/diagnostics/seaorm/expose_key_nothing_reads.rs:51:18
+  --> tests/integration/diagnostics/seaorm/expose_key_nothing_reads.rs:41:18
    |
-51 |         #[expose(input(create))]
+41 |         #[expose(input(create))]
    |                  ^^^^^
 
 error: #[expose] `validate`: a rule is checked on an input, and no input carries this column — drop `validate`, or add the column to one with `input(...)`
-  --> tests/integration/diagnostics/seaorm/expose_key_nothing_reads.rs:61:18
+  --> tests/integration/diagnostics/seaorm/expose_key_nothing_reads.rs:51:18
    |
-61 |         #[expose(validate(email))]
+51 |         #[expose(validate(email))]
    |                  ^^^^^^^^
 
 error: #[expose] `input()` declares nothing — drop it for a column the client only reads, or list `create` and `update`
-  --> tests/integration/diagnostics/seaorm/expose_key_nothing_reads.rs:71:18
+  --> tests/integration/diagnostics/seaorm/expose_key_nothing_reads.rs:61:18
    |
-71 |         #[expose(input())]
+61 |         #[expose(input())]
    |                  ^^^^^

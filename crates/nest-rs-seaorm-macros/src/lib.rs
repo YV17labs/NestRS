@@ -40,9 +40,12 @@ mod relations;
 /// DTOs *and* implies read.
 ///
 /// **A key nothing would read is refused**, naming what to add or drop:
-/// `service`, `complex` and a field's `complexity` without `graphql`, `input` on
-/// the primary key or on a column `timestamps` stamps, `validate` on a column no
-/// input carries, and `input`, `default` or `nullable` on an `ignore`d field.
+/// `service` and `complex` without `graphql`, `input` on the primary key or on a
+/// column `timestamps` stamps, `validate` on a column no input carries, and
+/// `input`, `default` or `nullable` on an `ignore`d field. A field's `complexity`
+/// weighs it wherever `graphql` is on and is accepted where it is not: an entity
+/// whose flag sits behind a Cargo feature writes its header twice, each under a
+/// `#[cfg_attr]`, and its fields once.
 ///
 /// **The wire row is judged where it is built.** `From<&Model> for User` reads
 /// the row under the ability installed there, at `Read`: a column the caller's

@@ -11,16 +11,6 @@ mod service_without_graphql {
     }
 }
 
-mod complexity_without_graphql {
-    use nest_rs::seaorm::expose;
-
-    #[expose(name = "Thing")]
-    pub struct Model {
-        #[expose(complexity = 5)]
-        pub name: String,
-    }
-}
-
 mod input_on_the_primary_key {
     use nest_rs::seaorm::expose;
 

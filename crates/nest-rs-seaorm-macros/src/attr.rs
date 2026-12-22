@@ -62,6 +62,7 @@ pub(crate) struct ResourceField {
     pub relation: Option<RelationKind>,
     /// Override async-graphql's per-field complexity for the auto-emitted
     /// field resolver; `None` ⇒ a default per relation kind (`relations::emit`).
+    /// Read under `graphql` alone.
     pub complexity: Option<Expr>,
     /// `#[expose(nullable)]`: a column of a type with no null that a reply's grant
     /// may withhold, so its wire field is an `Option` and its schema nullable on
@@ -158,7 +159,10 @@ impl ResourceModel {
         self.complex.is_some() || self.has_auto_relations()
     }
 
-    /// Refuse what only `graphql` reads, on an entity without it.
+    /// Refuse what only `graphql` reads, on an entity without it: an exposed relation, and
+    /// the header's own keys. A field's `complexity` is none of them: the flag may be
+    /// another build's, in a second header behind a `#[cfg_attr]`, and a field's `#[expose]`
+    /// has no such spelling.
     fn refuse_graphql_keys(&self) -> syn::Result<()> {
         if self.has_auto_relations() {
             return Err(syn::Error::new_spanned(
@@ -182,15 +186,7 @@ impl ResourceModel {
                  add `graphql`, or drop `complex`",
             ));
         }
-        match self.fields.iter().find_map(|f| f.complexity.as_ref()) {
-            Some(complexity) => Err(refusal(
-                complexity,
-                "complexity",
-                "it weighs the field in the GraphQL schema, which only `graphql` on the `Model` \
-                 emits — add `graphql` there, or drop `complexity`",
-            )),
-            None => Ok(()),
-        }
+        Ok(())
     }
 }
 
@@ -959,12 +955,6 @@ mod tests {
             ),
             (
                 quote!(name = "Thing"),
-                quote! { #[expose(complexity = 5)] pub name: String, },
-                "#[expose] `complexity`: it weighs the field in the GraphQL schema, which only \
-                 `graphql` on the `Model` emits — add `graphql` there, or drop `complexity`",
-            ),
-            (
-                quote!(name = "Thing"),
                 quote! { #[sea_orm(primary_key)] #[expose(input(create))] pub id: i32, },
                 "#[expose] `input`: the primary key is seeded on insert — a `Uuid` key with a v7 \
                  UUID, any other by the database — and names its row on an update, so no \
@@ -1071,6 +1061,19 @@ mod tests {
                 Err(refused) => assert_eq!(refused.to_string(), sentence, "{site}"),
             }
         }
+    }
+
+    #[test]
+    fn a_complexity_is_built_without_the_flag_that_reads_it() {
+        let model = exposed(
+            quote!(name = "Thing"),
+            quote! { #[expose(complexity = 5)] pub name: String, },
+        )
+        .expect("a weight another build's `graphql` reads is built");
+
+        assert!(model.fields[0].complexity.is_some());
+        let emitted = crate::dto::emit(&model).to_string();
+        assert!(!emitted.contains("complexity"), "{emitted}");
     }
 
     #[test]

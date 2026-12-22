@@ -51,6 +51,8 @@ mod otlp;
 mod process_metrics;
 mod propagators;
 #[cfg(feature = "otlp")]
+mod said_errors;
+#[cfg(feature = "otlp")]
 mod sampler;
 mod signal;
 #[cfg(test)]

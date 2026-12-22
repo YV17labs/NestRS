@@ -207,6 +207,7 @@ Effort is in engineering hours, review and gates included. It is a guess calibra
 | 17 | Cache | `nest-rs-cache`, plus a Valkey binding | 30–50 h | — | Proposed |
 | 18 | Front ends in the workspace | `nest-rs-static-files`, `nest-rs-cli` | 30–50 h | — | Proposed |
 | 19 | A key ring and encrypted columns | `nest-rs-core`, `nest-rs-orm` | 25–40 h | item 11 | Proposed |
+| 20 | Speed, tier by tier | `bench/`, and the crates it points at | — | item 11 | Accepted |
 
 Items 16 and 18 were asked for by the owner on 2026-12-03, and stay `Proposed` until the questions their sections list are
 answered.
@@ -216,8 +217,8 @@ answered.
 The items are numbered as they were written down, and built in this order:
 
 1. **Mail** (4), which keeps no row.
-2. **The ORM** (11), whose investigation is read-only and runs beside mail, then **MySQL and MariaDB** (12). The owner
-   moved it up on 2026-12-22: every item that keeps rows waits for it.
+2. **The ORM** (11), whose investigation is read-only and runs beside mail, then **speed, tier by tier** (20), then
+   **MySQL and MariaDB** (12). The owner moved the ORM up on 2026-12-22: every item that keeps rows waits for it.
 3. **What keeps no row either**: notifications but for its in-app channel (16), cache (17), front ends (18).
 4. **What keeps rows**, each writing its store once, on item 11: the key ring (19), locks (2), idempotency keys (5),
    webhooks (6), authentication flows (8), the in-app notification channel (16), workflows (10).
@@ -548,6 +549,21 @@ Ours are held to semver from their first release: each design is settled before 
   - an encrypted column cannot be serialized, logged or filtered on;
   - built once, before the first of items 5, 6 and 8.
 - **Open**: it answers the yes item 5 asks for, on encryption at rest.
+
+### 20. Speed, tier by tier — `bench/`
+
+- **References**: NestJS and Laravel Rust, each a provider of the benchmark.
+- **Today**: three providers serve one contract (`bench/contract/CONTRACT.md`), and nothing says where a request's time
+  goes in NestRS, tier by tier.
+- **What it serves**: the third value of `AGENTS.md`, performance, held by a measurement on each tier.
+- **Builds on**: item 11, which rewrites what a database tier spends.
+- **Constraints**:
+  - a gain is judged by the same provider built from two commits, in one session (`bench/RUNBOOK.md`, *Two commits, one
+    session*);
+  - no guarantee is dropped for a figure: the row filter, the access line, verified TLS and every bound stay;
+  - the benchmark runs on a developer's machine, never in CI, and only the owner publishes a figure.
+- **Open**: its size, known once the tiers are measured with the ORM in.
+- **History**: the owner asked for it on 2026-12-22, to start once item 11 is in.
 
 ### Candidates
 

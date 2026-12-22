@@ -303,6 +303,23 @@ fn new_app_refuses_to_reuse_an_existing_feature_name() {
 }
 
 #[test]
+fn new_app_never_writes_its_feature_beside_a_file_of_its_name() {
+    let dir = tempfile::tempdir().unwrap();
+    write_fake_workspace(dir.path());
+    fs::write(dir.path().join("crates/features/src/posts.rs"), "").unwrap();
+    let before = files_under(dir.path());
+
+    let refused = run_err(dir.path(), &["new", "posts"]);
+
+    assert!(
+        refused.contains("module `posts` already exists at")
+            && refused.contains("crates/features/src/posts.rs"),
+        "{refused}"
+    );
+    assert_eq!(files_under(dir.path()), before, "a refusal writes nothing");
+}
+
+#[test]
 fn new_app_refuses_a_name_rust_gives_a_file_of_its_own() {
     let dir = tempfile::tempdir().unwrap();
     write_fake_workspace(dir.path());

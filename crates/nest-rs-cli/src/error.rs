@@ -39,6 +39,15 @@ pub enum CliError {
     #[error("path already exists: {}", .0.display())]
     AlreadyExists(PathBuf),
 
+    /// A module's file a run writes, where that module stands already in either form
+    /// rustc reads it by.
+    #[error(
+        "module `{name}` already exists at {}, and this run writes it — declare yours if no \
+         `mod` line does yet, else rename it or delete it, then re-run",
+        path.display()
+    )]
+    ModuleExists { name: String, path: PathBuf },
+
     #[error("app `{name}` already exists at {path}")]
     AppExists { name: String, path: PathBuf },
 
@@ -211,7 +220,8 @@ pub enum CliError {
     InvalidManifest { path: PathBuf, reason: String },
 
     /// A Rust source a generator edits that `syn` does not read: a line added over a
-    /// guess could land inside a declaration.
+    /// guess could land inside a declaration; or one that makes a line the run adds in a
+    /// form serving none of it.
     #[error("cannot edit the source `{}`, line {line}", path.display())]
     InvalidSource {
         path: PathBuf,

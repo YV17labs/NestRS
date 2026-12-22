@@ -10,7 +10,9 @@
 use std::mem::discriminant;
 
 use syn::spanned::Spanned;
-use syn::{Ident, Item, UseTree};
+use syn::{Ident, Item, ItemMod, UseTree};
+
+use crate::lint::is_cfg_test;
 
 /// A pure, idempotent rewrite of a file's contents, refused where it edits a
 /// source that does not parse.
@@ -32,6 +34,7 @@ pub(crate) fn ensure_lines(new_lines: Vec<String>) -> Transform {
         .collect();
     Box::new(move |content: &str| {
         let mut lines: Vec<String> = content.lines().map(str::to_string).collect();
+        refuse_unserved(&lines, new_lines.iter().map(String::as_str))?;
         let mut changed = false;
         for line in &new_lines {
             let file = parse(&lines)?;
@@ -42,7 +45,7 @@ pub(crate) fn ensure_lines(new_lines: Vec<String>) -> Transform {
             })
             .or_else(|| end_of_last(&file, is_declaration))
             .unwrap_or(lines.len());
-            for (below, declaration) in lacking(&file, line, &new).into_iter().enumerate() {
+            for (below, declaration) in lacking(&file, line, &new)?.into_iter().enumerate() {
                 lines.insert(at + below, declaration);
                 changed = true;
             }
@@ -64,6 +67,10 @@ pub(crate) fn ensure_module_imports(imports: &[(&str, &str)]) -> Transform {
         .collect();
     Box::new(move |content: &str| {
         let mut lines: Vec<String> = content.lines().map(str::to_string).collect();
+        refuse_unserved(
+            &lines,
+            imports.iter().map(|(use_line, _)| use_line.as_str()),
+        )?;
         let mut changed = false;
         for (use_line, ident) in &imports {
             changed |= insert_module_import(&mut lines, use_line, ident)?;
@@ -83,7 +90,7 @@ fn insert_module_import(lines: &mut Vec<String>, use_line: &str, ident: &str) ->
     let at = end_of_last(&file, of_its_crate)
         .or_else(|| end_of_last(&file, |item| matches!(item, Item::Use(_))))
         .unwrap_or_else(|| top(&file));
-    for import in lacking(&file, use_line, &new) {
+    for import in lacking(&file, use_line, &new)? {
         lines.insert(at, import);
         changed = true;
     }
@@ -114,23 +121,73 @@ fn parse(lines: &[String]) -> syn::Result<syn::File> {
     syn::parse_file(&lines.join("\n"))
 }
 
+/// Refuse the file one of `new` cannot join, before any of them is inserted: a
+/// refusal's line is then the file's own.
+fn refuse_unserved<'a>(lines: &[String], new: impl Iterator<Item = &'a str>) -> syn::Result<()> {
+    let file = parse(lines)?;
+    for line in new {
+        lacking(&file, line, &syn::parse_str(line)?)?;
+    }
+    Ok(())
+}
+
+/// Whether the build reads the module from a file of its own name, the only form a run
+/// writes files for.
+fn in_its_own_file(module: &ItemMod) -> bool {
+    module.content.is_none()
+        && !module
+            .attrs
+            .iter()
+            .any(|attribute| attribute.path().is_ident("path") || is_cfg_test(attribute))
+}
+
 /// What of `new`, the declaration `line` spells, `file` does not make already:
-/// nothing for a module of its name, whatever the visibility, and for a `use` the
-/// paths no `use` names yet, `line` itself where that is all of them.
-fn lacking(file: &syn::File, line: &str, new: &Item) -> Vec<String> {
+/// nothing for a module of its name in a file of its own, whatever the visibility, and
+/// for a `use` the paths no `use` names yet, `line` itself where that is all of them.
+/// Refused where the file makes it in a form the build, or the run's files, get nothing
+/// from.
+fn lacking(file: &syn::File, line: &str, new: &Item) -> syn::Result<Vec<String>> {
     let whole = || vec![line.to_owned()];
-    match new {
+    Ok(match new {
         Item::Mod(new) => {
-            let made = file
-                .items
-                .iter()
-                .any(|item| matches!(item, Item::Mod(held) if held.ident == new.ident));
-            if made { Vec::new() } else { whole() }
+            let of_its_name = || {
+                file.items.iter().filter_map(|item| match item {
+                    Item::Mod(held) if held.ident == new.ident => Some(held),
+                    _ => None,
+                })
+            };
+            if of_its_name().any(in_its_own_file) {
+                return Ok(Vec::new());
+            }
+            if let Some(held) = of_its_name().next() {
+                let name = &held.ident;
+                let how = if held.attrs.iter().any(is_cfg_test) {
+                    "under `#[cfg(test)]`"
+                } else if held.content.is_some() {
+                    "inline"
+                } else {
+                    "under a `#[path]`"
+                };
+                return Err(syn::Error::new(
+                    name.span(),
+                    format!(
+                        "`{name}` is declared here {how}, so the build reads none of the files \
+                         this run writes for it: declare it `mod {name};`, its items in its own \
+                         file, or rename it, then re-run"
+                    ),
+                ));
+            }
+            whole()
         }
         Item::Use(new) => {
-            let mut held = Vec::new();
+            let (mut held, mut in_tests) = (Vec::new(), Vec::new());
             for item in &file.items {
-                if let Item::Use(item) = item {
+                let Item::Use(item) = item else { continue };
+                if item.attrs.iter().any(is_cfg_test) {
+                    let mut named = Vec::new();
+                    paths(&item.tree, "", &mut named);
+                    in_tests.extend(named.into_iter().map(|path| (path, item.use_token.span)));
+                } else {
                     paths(&item.tree, "", &mut held);
                 }
             }
@@ -138,8 +195,17 @@ fn lacking(file: &syn::File, line: &str, new: &Item) -> Vec<String> {
             paths(&new.tree, "", &mut named);
             let all = named.len();
             named.retain(|path| !held.contains(path));
+            if let Some((path, at)) = in_tests.iter().find(|(path, _)| named.contains(path)) {
+                return Err(syn::Error::new(
+                    *at,
+                    format!(
+                        "`{path}` is imported here under `#[cfg(test)]` alone, and this run needs \
+                         it in every build: drop that `#[cfg(test)]`, then re-run"
+                    ),
+                ));
+            }
             if named.len() == all {
-                return whole();
+                return Ok(whole());
             }
             let visibility = line.split("use ").next().unwrap_or_default();
             named
@@ -148,7 +214,7 @@ fn lacking(file: &syn::File, line: &str, new: &Item) -> Vec<String> {
                 .collect()
         }
         _ => whole(),
-    }
+    })
 }
 
 /// Each path a `use` tree names, spelled whole, a leading `self::` read as the
@@ -414,7 +480,14 @@ mod tests {
         for (line, source) in [
             ("mod commands;", "pub(crate) mod commands;\n"),
             ("mod entities;", "pub mod entities;\n"),
-            ("pub mod queue;", "mod queue {}\n"),
+            (
+                "pub mod queue;",
+                "#[cfg(feature = \"queue\")]\nmod queue;\n",
+            ),
+            (
+                "pub mod queue;",
+                "#[cfg(test)]\nmod queue {}\n#[cfg(not(test))]\nmod queue;\n",
+            ),
             (
                 "pub use commands::{PostsQueue, ProcessPostCommand};",
                 "pub use commands::{\n    ArchivePostCommand,\n    PostsQueue,\n    ProcessPostCommand,\n};\n",
@@ -445,6 +518,48 @@ mod tests {
             ),
             "the rest of a group made in part"
         );
+    }
+
+    #[test]
+    fn a_declaration_the_build_does_not_read_is_refused_at_its_line() {
+        for (lines, source, line, said) in [
+            (
+                &["pub mod queue;"][..],
+                "mod service;\n\nmod queue {}\n",
+                3,
+                "inline",
+            ),
+            (
+                &["mod commands;"][..],
+                "#[path = \"jobs.rs\"]\nmod commands;\n",
+                2,
+                "`#[path]`",
+            ),
+            (
+                &["pub mod queue;"][..],
+                "#[cfg(test)]\nmod queue;\n",
+                2,
+                "`#[cfg(test)]`",
+            ),
+            (
+                &["pub use queue::PostsQueueModule;"][..],
+                "mod queue;\n#[cfg(test)]\nuse queue::PostsQueueModule;\n",
+                3,
+                "`#[cfg(test)]`",
+            ),
+            // The line is the file's own, whatever the run writes above it.
+            (
+                &["mod entity;", "pub mod queue;"][..],
+                "mod service;\nmod queue {}\n",
+                2,
+                "inline",
+            ),
+        ] {
+            let lines = lines.iter().map(|line| (*line).to_owned()).collect();
+            let refused = ensure_lines(lines)(source).expect_err(source);
+            assert_eq!(refused.span().start().line, line, "{source}: {refused}");
+            assert!(refused.to_string().contains(said), "{source}: {refused}");
+        }
     }
 
     #[test]

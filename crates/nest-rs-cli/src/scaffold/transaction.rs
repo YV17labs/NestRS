@@ -2,8 +2,9 @@
 //!
 //! A [`Scaffold`] collects every file a command wants to create, move, edit or
 //! remove, then commits them **all-or-nothing**: validation runs first (no
-//! `create` or move may clobber an existing file, every `edit` target, move
-//! source and removed file must exist), and a write the system refuses
+//! `create` or move may clobber an existing file, nor write a module beside its
+//! other form, every `edit` target, move source and removed file must exist),
+//! and a write the system refuses
 //! mid-commit rolls back every one before it, so a failure never leaves a
 //! half-written tree.
 //! `--dry-run` runs the exact same pipeline but writes nothing and returns
@@ -75,7 +76,8 @@ impl Scaffold {
         Self::default()
     }
 
-    /// Queue a brand-new file. Fails at `apply` time if it already exists.
+    /// Queue a brand-new file. Fails at `apply` time if it already exists, or, for a
+    /// module's, if that module stands in its other form.
     pub(crate) fn create(
         &mut self,
         path: impl Into<PathBuf>,
@@ -143,7 +145,7 @@ impl Scaffold {
     }
 
     /// Queue a move of `from` to `to`, rewritten by `transform` on the way.
-    /// Fails at `apply` time if `to` exists.
+    /// Fails at `apply` time where [`create`](Self::create) would for `to`.
     pub(crate) fn move_to(
         &mut self,
         from: impl Into<PathBuf>,
@@ -181,8 +183,11 @@ impl Scaffold {
                     continue;
                 }
             };
-            if target.exists() {
-                return Err(CliError::AlreadyExists(target.clone()));
+            if let Some(path) = standing(target) {
+                return Err(match module_at(target) {
+                    Some(name) => CliError::ModuleExists { name, path },
+                    None => CliError::AlreadyExists(path),
+                });
             }
         }
 
@@ -269,6 +274,36 @@ impl Scaffold {
 
         Ok(report)
     }
+}
+
+/// The file a module written at `target` would meet: `target` itself, or the other form
+/// rustc reads that module by, `<name>.rs` beside `<name>/mod.rs`.
+fn standing(target: &Path) -> Option<PathBuf> {
+    if target.exists() {
+        return Some(target.to_path_buf());
+    }
+    if target.extension()? != "rs" {
+        return None;
+    }
+    let other = if target.file_name()? == "mod.rs" {
+        target.parent()?.with_extension("rs")
+    } else {
+        target.with_extension("").join("mod.rs")
+    };
+    other.is_file().then_some(other)
+}
+
+/// The module a file at `path` holds, `None` for a file of another kind.
+fn module_at(path: &Path) -> Option<String> {
+    if path.extension()? != "rs" {
+        return None;
+    }
+    let name = if path.file_name()? == "mod.rs" {
+        path.parent()?.file_name()?
+    } else {
+        path.file_stem()?
+    };
+    Some(name.to_string_lossy().into_owned())
 }
 
 enum PlannedWrite {
@@ -612,10 +647,47 @@ mod tests {
         s.move_to(&from, &to, Box::new(|_| Ok(None)));
         assert!(matches!(
             s.apply(false).unwrap_err(),
-            CliError::AlreadyExists(_)
+            CliError::ModuleExists { .. }
         ));
         assert!(!dir.path().join("new.rs").exists());
         assert_eq!(fs::read_to_string(&to).unwrap(), "b");
+    }
+
+    /// rustc reads a module from `<name>.rs` or from `<name>/mod.rs`, and refuses both.
+    #[test]
+    fn a_module_is_never_written_beside_its_other_form() {
+        for (standing, target, module) in [
+            ("queue.rs", "queue/mod.rs", "queue"),
+            ("event/mod.rs", "event.rs", "event"),
+            ("event.rs", "event.rs", "event"),
+        ] {
+            for (moves, dry_run) in [(false, true), (false, false), (true, true), (true, false)] {
+                let dir = tempfile::tempdir().unwrap();
+                let at = |file: &str| dir.path().join(file);
+                fs::create_dir_all(at(standing).parent().unwrap()).unwrap();
+                fs::write(at(standing), "keep").unwrap();
+                fs::write(at("from.rs"), "moved").unwrap();
+
+                let mut s = Scaffold::new();
+                s.create(at("beside.rs"), "x");
+                if moves {
+                    s.move_to(at("from.rs"), at(target), Box::new(|_| Ok(None)));
+                } else {
+                    s.create(at(target), "overwrite");
+                }
+                let refused = s.apply(dry_run).unwrap_err();
+
+                assert!(
+                    matches!(&refused, CliError::ModuleExists { name, path }
+                        if name == module && *path == at(standing)),
+                    "{standing} under {target}: {refused}"
+                );
+                assert!(!at("beside.rs").exists());
+                assert!(standing == target || !at(target).exists());
+                assert_eq!(fs::read_to_string(at(standing)).unwrap(), "keep");
+                assert_eq!(fs::read_to_string(at("from.rs")).unwrap(), "moved");
+            }
+        }
     }
 
     #[test]

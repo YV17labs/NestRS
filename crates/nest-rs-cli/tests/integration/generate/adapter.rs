@@ -640,6 +640,68 @@ fn an_adapter_over_an_edge_the_port_holds_in_a_file_is_refused() {
     }
 }
 
+#[test]
+fn an_adapter_never_writes_a_module_its_port_holds_another_way() {
+    for (generator, files, lines, said) in [
+        (
+            "queue",
+            &[][..],
+            "pub mod commands {\n    pub struct ArchivePostCommand;\n}\n",
+            &["posts/mod.rs", "`commands` is declared here inline"][..],
+        ),
+        (
+            "queue",
+            &[("queue.rs", "")][..],
+            "",
+            &["module `queue` already exists at", "posts/queue.rs"][..],
+        ),
+        (
+            "queue",
+            &[("queue.rs", "")][..],
+            "#[cfg(test)]\nmod queue;\n",
+            &["module `queue` already exists at", "posts/queue.rs"][..],
+        ),
+        (
+            "queue",
+            &[][..],
+            "#[cfg(test)]\nmod queue {}\n",
+            &[
+                "posts/mod.rs",
+                "`queue` is declared here under `#[cfg(test)]`",
+            ][..],
+        ),
+        (
+            "events",
+            &[("event/mod.rs", "")][..],
+            "",
+            &["module `event` already exists at", "posts/event/mod.rs"][..],
+        ),
+    ] {
+        let dir = tempfile::tempdir().unwrap();
+        let port = port_holding(dir.path(), files, lines);
+        let index = fs::read_to_string(port.join("mod.rs")).unwrap();
+        let before = files_under(dir.path());
+
+        let refused = run_err(dir.path(), &["g", generator, "posts"]);
+
+        for said in said {
+            assert!(refused.contains(said), "`{said}`: {refused}");
+        }
+        if said.contains(&"posts/mod.rs") {
+            let at = index
+                .lines()
+                .position(|line| {
+                    lines
+                        .lines()
+                        .any(|held| held == line && line.contains("mod "))
+                })
+                .unwrap();
+            assert!(refused.contains(&format!("line {}", at + 1)), "{refused}");
+        }
+        assert_eq!(files_under(dir.path()), before, "a refusal writes nothing");
+    }
+}
+
 /// What a `use` of a deleted module names is nothing, so the port takes its adapter
 /// again without a line moving.
 #[test]

@@ -87,6 +87,18 @@ impl From<Infallible> for MailError {
     }
 }
 
+/// A mail refused for good is dead at once, and any other failure is tried again.
+#[cfg(feature = "queue")]
+impl From<MailError> for nest_rs_queue::JobError {
+    fn from(error: MailError) -> Self {
+        if error.is_permanent() {
+            Self::abort(error)
+        } else {
+            Self::retry(error)
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use std::io;
@@ -116,6 +128,13 @@ mod tests {
             (MailError::NewerFormat, false),
         ] {
             assert_eq!(error.is_permanent(), permanent, "{error}");
+            #[cfg(feature = "queue")]
+            {
+                let said = error.to_string();
+                let job = nest_rs_queue::JobError::from(error);
+                assert_eq!(job.retryable, !permanent, "{said}");
+                assert_eq!(job.source.to_string(), said);
+            }
         }
     }
 

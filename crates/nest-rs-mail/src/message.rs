@@ -229,6 +229,46 @@ impl fmt::Debug for MailMessage {
     }
 }
 
+/// The queue every pushed mail rides.
+///
+/// ```
+/// use std::sync::Arc;
+/// use nest_rs_core::injectable;
+/// use nest_rs_mail::{MailError, MailQueue, mail};
+/// use nest_rs_queue::{Jobs, QueueError};
+///
+/// #[mail(subject = "Your invoice {number}", text = "It is due in thirty days.")]
+/// pub struct InvoiceMail {
+///     pub number: u32,
+/// }
+///
+/// #[derive(Debug, thiserror::Error)]
+/// pub enum IssueError {
+///     #[error("the invoice's mail could not be written")]
+///     Mail(#[from] MailError),
+///     #[error("the invoice's mail could not be queued")]
+///     Queue(#[from] QueueError),
+/// }
+///
+/// #[injectable]
+/// pub struct InvoicesService {
+///     #[inject]
+///     jobs: Arc<Jobs>,
+/// }
+///
+/// impl InvoicesService {
+///     /// In a transaction, the mail leaves once it commits, and never otherwise.
+///     pub async fn issue(&self, email: &str, number: u32) -> Result<(), IssueError> {
+///         let mail = InvoiceMail { number }.to(email)?;
+///         self.jobs.push(MailQueue, mail).await?;
+///         Ok(())
+///     }
+/// }
+/// ```
+#[cfg(feature = "queue")]
+#[nest_rs_queue::queue(name = "nestrs_mail", job = MailMessage)]
+pub struct MailQueue;
+
 #[cfg(test)]
 mod tests {
     use nest_rs_testing::printed;

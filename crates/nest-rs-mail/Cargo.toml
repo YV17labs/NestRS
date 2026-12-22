@@ -16,6 +16,11 @@ categories = ["web-programming", "email"]
 [package.metadata.docs.rs]
 all-features = true
 
+[features]
+# The queued send: `MailQueue`, the job every pushed mail is, and
+# `MailQueueModule`, which drains it. An app sending at once compiles no queue.
+queue = ["dep:nest-rs-queue"]
+
 [dependencies]
 # `Secret`, what a mail revealing one is handed as.
 nest-rs-core.workspace = true
@@ -41,8 +46,13 @@ thiserror.workspace = true
 tracing.workspace = true
 # The Message-ID of a mail sent at once: a UUID v7.
 uuid.workspace = true
+# Behind `queue`: the port a pushed mail rides and is drained by.
+nest-rs-queue = { workspace = true, optional = true }
 
 [dev-dependencies]
+# Self dev-dependency: the suite drains the mail queue whatever features a caller
+# builds with.
+nest-rs-mail = { path = ".", features = ["queue"] }
 # A stored mail is read back from the JSON the queue keeps.
 serde_json.workspace = true
 # `printed`: what a failure holds back, read however it is printed; and the

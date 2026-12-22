@@ -11,6 +11,7 @@
 mod mail;
 mod mailer;
 mod module;
+mod queue;
 #[path = "../harness/smtp_peer.rs"]
 mod smtp_peer;
 mod transports;

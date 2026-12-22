@@ -151,6 +151,8 @@ queue = [
     # Beside `seaorm`, the database binding keeps the outbox a push inside a
     # transaction is written to, with no import of the app's.
     "nest-rs-seaorm?/queue",
+    # Beside `mail`, a mail is pushed on the queue the port drains.
+    "nest-rs-mail?/queue",
 ]
 # The one Redis connection (`RedisModule`, `RedisConnection`) and nothing else:
 # an app that sends its own commands compiles no port. Beside `health`, each

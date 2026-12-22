@@ -8,6 +8,10 @@
 //! [`MailModule`] provides the [`Mailer`], which sends one at once through the
 //! one [`MailTransport`] the app is bound to: the one its URL names, or a
 //! vendor's, declared by a module of its own with [`BACKEND_REMEDY`].
+//!
+//! With the feature `queue`, a mail pushed on `MailQueue` inside a unit of work
+//! commits with it, and `MailQueueModule` sends it, each attempt under the same
+//! Message-ID.
 
 #![warn(missing_docs)]
 #![doc(test(attr(deny(warnings), allow(dead_code, unused_variables))))]
@@ -25,6 +29,8 @@ mod mailer;
 mod message;
 mod message_id;
 mod module;
+#[cfg(feature = "queue")]
+mod queue;
 mod transport;
 mod transports;
 
@@ -35,8 +41,12 @@ pub use mail::Mail;
 pub use mailbox::Mailbox;
 pub use mailer::Mailer;
 pub use message::MailMessage;
+#[cfg(feature = "queue")]
+pub use message::MailQueue;
 pub use message_id::MessageId;
 pub use module::{MailModule, MailSetup};
+#[cfg(feature = "queue")]
+pub use queue::MailQueueModule;
 pub use transport::{BACKEND_REMEDY, MailTransport};
 
 #[doc(hidden)]

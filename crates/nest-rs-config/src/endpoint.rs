@@ -6,7 +6,9 @@
 /// userinfo, query or fragment, where a credential travels; a value that does
 /// not parse is shown as "an unparsable URL". A URL written with an `@` after
 /// its host is shown by its scheme alone: a password whose `/` is not
-/// percent-encoded reads as a host and a path.
+/// percent-encoded reads as a host and a path. One with no host, whose scheme
+/// may be the credential itself, is shown as "a URL naming no host", but where
+/// its authority is written empty, `memory:///uploads`.
 ///
 /// ```
 /// use nest_rs_config::endpoint_shown;
@@ -17,6 +19,7 @@
 /// );
 /// assert_eq!(endpoint_shown("http://user:s3cr3t@[::1"), "an unparsable URL");
 /// assert_eq!(endpoint_shown("https://svc:2024/s3cr3t@idp.example"), "a https: URL");
+/// assert_eq!(endpoint_shown("s3cr3t:@idp.example/token"), "a URL naming no host");
 /// ```
 pub fn endpoint_shown(url: &str) -> String {
     match url::Url::parse(url.trim()) {
@@ -30,15 +33,19 @@ pub fn endpoint_shown(url: &str) -> String {
 /// shown: the parser resolves a dot segment and drops what stood before it, a
 /// password's `@` included.
 pub fn endpoint_shown_as_written(written: &str, read: &url::Url) -> String {
-    let scheme = read.scheme();
     // Any `@` but the one ending the userinfo the parser read may end a password
-    // holding the `/`, `?`, `#` or `\` it stopped at. `mailto:user@host`: the
-    // whole address is the path.
+    // holding the `/`, `?`, `#` or `\` it stopped at.
     let stray = written.matches('@').count() > usize::from(carries_userinfo(read));
-    if stray || read.cannot_be_a_base() {
+    let host = read.host_str().unwrap_or_default();
+    // `token:@host`: what reads as a scheme may be the credential. An authority
+    // written empty is a file's, or a store's in memory.
+    if !read.has_authority() || (stray && host.is_empty()) {
+        return "a URL naming no host".to_owned();
+    }
+    let (scheme, path) = (read.scheme(), read.path());
+    if stray {
         return format!("a {scheme}: URL");
     }
-    let (host, path) = (read.host_str().unwrap_or_default(), read.path());
     match read.port() {
         Some(port) => format!("{scheme}://{host}:{port}{path}"),
         None => format!("{scheme}://{host}{path}"),
@@ -118,9 +125,22 @@ mod tests {
         }
     }
 
+    /// With no `://`, or no host before an `@`, what reads as a scheme may be the
+    /// credential. An authority written empty names a file or a store in memory.
     #[test]
-    fn an_address_with_no_hierarchy_is_named_by_its_scheme_alone() {
-        assert_eq!(endpoint_shown("mailto:s3cr3t@example.com"), "a mailto: URL");
+    fn a_url_naming_no_host_is_shown_with_no_part_of_the_value() {
+        for url in [
+            "s3cr3t:@idp.example/token",
+            "s3cr3t:x@idp.example/token",
+            "s3cr3t:/x@idp.example/token",
+            "s3cr3t:///x@idp.example/token",
+            "s3cr3t:/token",
+            "mailto:s3cr3t@example.com",
+            "localhost:4318",
+        ] {
+            assert_eq!(endpoint_shown(url), "a URL naming no host", "{url}");
+        }
+        assert_eq!(endpoint_shown("memory:///uploads"), "memory:///uploads");
     }
 
     /// A password written unencoded: the parser ends the authority at its first

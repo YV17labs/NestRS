@@ -87,7 +87,8 @@ pub(crate) fn run(transport: Transport, opts: AdapterOptions) -> CliResult<()> {
     // Named for its kind, never its type: a port named by its own singular would
     // hold `blog/blog.rs`, a module of its own name.
     let subject_file = feature_root.join("subject.rs");
-    let writes_subject = gated_operation && !port.has_entity && !subject_file.exists();
+    let writes_subject =
+        gated_operation && !port.has_entity && !port.holds_subject(&names.entity());
     // A type of this run's own never takes a name the port holds: beside a declaration or
     // a `use` it does not compile, and over a glob's it changes in silence what the name
     // means.
@@ -99,6 +100,7 @@ pub(crate) fn run(transport: Transport, opts: AdapterOptions) -> CliResult<()> {
         }),
         None => Ok(()),
     };
+    unheld(&[], tmodule.clone())?;
     if writes_subject {
         unheld(&[], names.entity())?;
     }
@@ -142,9 +144,13 @@ pub(crate) fn run(transport: Transport, opts: AdapterOptions) -> CliResult<()> {
     // The transport's authz adapter, whenever the workspace has a policy to enforce:
     // without it `/graphql` installs no ability and `/mcp` is deny-all.
     let scaffolded_auth = guarded.is_some() && !auth::exists(&ws);
-    let authz = guarded.filter(|b| {
-        !b.written_by_g_auth && (scaffolded_auth || auth::exists(&ws)) && !b.exists(&ws)
-    });
+    let mut authz = guarded.filter(|b| !b.written_by_g_auth);
+    if let Some(b) = authz
+        && !scaffolded_auth
+        && b.exists(&ws)?
+    {
+        authz = None;
+    }
     let decls = authz.map_or_default(auth::AuthzAdapter::decls);
     if let Some(authz) = authz {
         authz.queue(&mut s, &ws);
@@ -175,11 +181,7 @@ pub(crate) fn run(transport: Transport, opts: AdapterOptions) -> CliResult<()> {
             commands.join(format!("{module}.rs")),
             r.render(adapter::QUEUE_COMMAND),
         );
-        let folder_index = commands.join("mod.rs");
-        let held = [folder_index.clone(), feature_root.join("commands.rs")]
-            .into_iter()
-            .find(|index| index.is_file());
-        match held {
+        match port.index("commands") {
             Some(index) => {
                 s.edit(
                     index,
@@ -190,7 +192,7 @@ pub(crate) fn run(transport: Transport, opts: AdapterOptions) -> CliResult<()> {
                 );
             }
             None => {
-                s.create(folder_index, r.render(adapter::COMMANDS_MOD));
+                s.create(commands.join("mod.rs"), r.render(adapter::COMMANDS_MOD));
             }
         }
         port_lines.push("mod commands;".to_string());
@@ -248,12 +250,16 @@ pub(crate) fn run(transport: Transport, opts: AdapterOptions) -> CliResult<()> {
     if !deps.is_empty() {
         s.edit_manifest(ws.features_cargo(), ensure_features_deps(deps));
     }
-    if scaffolded_auth {
-        s.edit(ws.features_lib(), ensure_lines(auth::lib_decls()));
-    }
 
-    // One edit per file: each `s.edit` re-reads the file from disk. A handler
-    // that logs names its feature's target, declared here when the port has none.
+    // One edit per file: each `s.edit` re-reads the file from disk.
+    let mut lib_lines = vec![format!("pub mod {};", names.snake)];
+    if scaffolded_auth {
+        lib_lines.extend(auth::lib_decls());
+    }
+    s.edit(ws.features_lib(), ensure_lines(lib_lines));
+
+    // A handler that logs names its feature's target, declared here when the port has
+    // none.
     port_lines.push(format!("pub mod {};", transport.folder()));
     port_lines.push(format!("pub use {}::{};", transport.folder(), tmodule));
     let log_target = (transport.logs() && port.holder(&[], "TARGET").is_none())

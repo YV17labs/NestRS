@@ -11,11 +11,12 @@ use std::path::{Path, PathBuf};
 use anyhow::Context as _;
 
 use super::cargo::{auth_deps, ensure_features_deps, ensure_workspace_deps};
+use super::port::Port;
 use super::support::{Import, Wiring, finish, wire_into_app, wiring_lines};
 use crate::commands::resolve_start;
 use crate::context::{Context, NestrsWorkspace};
 use crate::error::{CliError, CliResult};
-use crate::naming::Transport;
+use crate::naming::{Names, Transport};
 use crate::scaffold::{Scaffold, ensure_lines};
 use crate::templates::auth;
 
@@ -330,9 +331,10 @@ pub(super) struct AuthzAdapter {
 }
 
 impl AuthzAdapter {
-    /// Already on disk — a second `g <transport>` must not re-create it.
-    pub(super) fn exists(&self, ws: &NestrsWorkspace) -> bool {
-        ws.features_root().join("authz").join(self.dir).is_dir()
+    /// Whether `authz/mod.rs` names this adapter's module, from whatever file declares it.
+    pub(super) fn exists(&self, ws: &NestrsWorkspace) -> CliResult<bool> {
+        let policy = Port::read(&ws.features_root().join("authz"), &Names::parse("authz"))?;
+        Ok(policy.holder(&[], self.module).is_some())
     }
 
     /// The `authz/mod.rs` index lines this adapter adds, for a caller to fold into

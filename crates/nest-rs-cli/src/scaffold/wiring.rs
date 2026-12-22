@@ -133,7 +133,7 @@ fn refuse_unserved<'a>(lines: &[String], new: impl Iterator<Item = &'a str>) -> 
 
 /// Whether the build reads the module from a file of its own name, the only form a run
 /// writes files for.
-fn in_its_own_file(module: &ItemMod) -> bool {
+pub(crate) fn in_its_own_file(module: &ItemMod) -> bool {
     module.content.is_none()
         && !module
             .attrs

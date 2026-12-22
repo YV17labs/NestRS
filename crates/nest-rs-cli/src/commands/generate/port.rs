@@ -1,9 +1,9 @@
 //! What a port's source says an adapter over it may name: its `CrudService`, the
-//! entity that service reads, whether `crate::<port>::Entity` resolves, the queue
-//! the port declares and the names its indexes hold. Read with `syn` over every file
-//! the port's module tree declares, as the compiler reads it, since a `use` tree names
-//! a file by more spellings than a text search follows. An item under `#[cfg(test)]`
-//! is not in it.
+//! entity that service reads, whether `crate::<port>::Entity` resolves, the subject
+//! and the queue the port declares, its indexes and the names they hold. Read with
+//! `syn` over every file the port's module tree declares, as the compiler reads it,
+//! since a `use` tree names a file by more spellings than a text search follows. An
+//! item under `#[cfg(test)]` is not in it.
 
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
@@ -17,6 +17,7 @@ use syn::{
 use crate::error::{CliError, CliResult, read_if_exists};
 use crate::lint::{is_cfg_test, is_test_only};
 use crate::naming::{Names, Transport};
+use crate::scaffold::in_its_own_file;
 
 /// A port's `CrudService`, whose API decides what an adapter may call.
 pub(super) struct CrudPort {
@@ -74,7 +75,8 @@ impl Port {
         let named = names.service();
         let at = found.iter().position(|crud| crud.service == named);
         let crud = found.into_iter().nth(at.unwrap_or(0));
-        let has_entity = crud.is_some() || flat.is_some() || root.join("entity.rs").is_file();
+        let declares_entity = modules.iter().any(|module| module.path == ["entity"]);
+        let has_entity = crud.is_some() || flat.is_some() || declares_entity;
         Ok(Self {
             crud,
             has_entity,
@@ -128,6 +130,21 @@ impl Port {
     pub(super) fn child(&self, name: &str) -> Option<&Path> {
         self.module(&[name.to_owned()])
             .map(|module| module.file.as_path())
+    }
+
+    /// The file of the module `name` the port's `mod.rs` declares in a file of its own,
+    /// which a run may add lines to; `None` where it declares none so, or its file is gone.
+    pub(super) fn index(&self, name: &str) -> Option<&Path> {
+        let declares = |item: &Item| matches!(item, Item::Mod(child) if child.ident == name && in_its_own_file(child));
+        let declared = self.modules.first()?.items.iter().any(declares);
+        declared.then(|| self.child(name))?
+    }
+
+    /// Whether the port's `mod.rs` names `name` from the module `subject`, where a run
+    /// writes a capability.
+    pub(super) fn holds_subject(&self, name: &str) -> bool {
+        let written = Named::Here(vec!["subject".to_owned()], name.to_owned());
+        self.named(name, &[], &[]) == Some(written)
     }
 
     /// The file holding what `name` names in the port's module `index`: the one
@@ -1217,6 +1234,78 @@ mod tests {
                 expected.map(|file| dir.path().join(file)).as_deref(),
                 "`{name}` in {files:?}"
             );
+        }
+    }
+
+    #[test]
+    fn a_module_s_index_is_a_file_of_its_own_the_port_declares() {
+        const COMMAND: &str = "pub struct ArchivePostCommand;\n";
+        for (files, expected) in [
+            (
+                &[("mod.rs", "mod commands;\n"), ("commands.rs", COMMAND)][..],
+                Some("commands.rs"),
+            ),
+            (
+                &[("mod.rs", "mod commands;\n"), ("commands/mod.rs", COMMAND)][..],
+                Some("commands/mod.rs"),
+            ),
+            (
+                &[("mod.rs", "mod commands {\n    mod archive;\n}\n")][..],
+                None,
+            ),
+            (
+                &[
+                    ("mod.rs", "#[path = \"jobs.rs\"]\nmod commands;\n"),
+                    ("jobs.rs", COMMAND),
+                ][..],
+                None,
+            ),
+            (
+                &[
+                    ("mod.rs", "#[cfg(test)]\nmod commands;\n"),
+                    ("commands.rs", COMMAND),
+                ][..],
+                None,
+            ),
+            (
+                &[("mod.rs", "mod service;\n"), ("commands.rs", COMMAND)][..],
+                None,
+            ),
+            (&[("mod.rs", "mod commands;\n")][..], None),
+        ] {
+            let (dir, port) = port(files);
+            assert_eq!(
+                port.index("commands"),
+                expected.map(|file| dir.path().join(file)).as_deref(),
+                "{files:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_subject_is_the_one_the_port_names_from_its_module() {
+        const POST: &str = "pub struct Post;\n";
+        for (index, file, held) in [
+            ("mod subject;\npub use subject::Post;\n", "subject.rs", true),
+            ("mod subject;\npub use subject::*;\n", "subject.rs", true),
+            ("mod subject;\n", "subject.rs", false),
+            ("mod service;\n", "subject.rs", false),
+            ("mod author;\npub use author::Post;\n", "author.rs", false),
+        ] {
+            let (_dir, port) = port(&[("mod.rs", index), (file, POST)]);
+            assert_eq!(port.holds_subject("Post"), held, "{index}");
+        }
+    }
+
+    #[test]
+    fn an_entity_is_the_port_s_where_a_mod_declares_it() {
+        for (index, file, held) in [
+            ("mod entity;\n", "entity.rs", true),
+            ("mod entity;\n", "entity/mod.rs", true),
+            ("mod service;\n", "entity.rs", false),
+        ] {
+            let (_dir, port) = port(&[("mod.rs", index), (file, "pub struct Model;\n")]);
+            assert_eq!(port.has_entity, held, "{index}");
         }
     }
 

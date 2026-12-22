@@ -580,6 +580,13 @@ fn an_adapter_never_declares_at_the_port_a_type_it_names_already() {
             "Post",
             "posts/author.rs",
         ),
+        (
+            "http",
+            &[("web.rs", "pub struct PostsHttpModule;\n")][..],
+            "mod web;\npub use web::PostsHttpModule;\n",
+            "PostsHttpModule",
+            "posts/web.rs",
+        ),
     ] {
         let dir = tempfile::tempdir().unwrap();
         port_holding(dir.path(), files, lines);
@@ -676,6 +683,21 @@ fn an_adapter_never_writes_a_module_its_port_holds_another_way() {
             "",
             &["module `event` already exists at", "posts/event/mod.rs"][..],
         ),
+        (
+            "queue",
+            &[("commands/mod.rs", "")][..],
+            "",
+            &[
+                "module `commands` already exists at",
+                "posts/commands/mod.rs",
+            ][..],
+        ),
+        (
+            "mcp",
+            &[("subject.rs", "pub struct Draft;\n")][..],
+            "mod subject;\npub use subject::Draft;\n",
+            &["module `subject` already exists at", "posts/subject.rs"][..],
+        ),
     ] {
         let dir = tempfile::tempdir().unwrap();
         let port = port_holding(dir.path(), files, lines);
@@ -700,6 +722,116 @@ fn an_adapter_never_writes_a_module_its_port_holds_another_way() {
         }
         assert_eq!(files_under(dir.path()), before, "a refusal writes nothing");
     }
+}
+
+/// What a refusal says to do, done, is refused no more.
+#[test]
+fn a_type_renamed_with_its_file_lets_g_queue_write_its_own() {
+    let dir = tempfile::tempdir().unwrap();
+    let port = port_holding(
+        dir.path(),
+        &[
+            (
+                "commands/mod.rs",
+                "mod process_post;\n\npub use process_post::ProcessPostCommand;\n",
+            ),
+            (
+                "commands/process_post.rs",
+                "pub struct ProcessPostCommand;\n",
+            ),
+        ],
+        "mod commands;\npub use commands::ProcessPostCommand;\n",
+    );
+    let rename = |from: &str, to: &str| {
+        for (file, bytes) in files_under(&port) {
+            let renamed = String::from_utf8(bytes).unwrap().replace(from, to);
+            fs::write(port.join(file), renamed).unwrap();
+        }
+    };
+
+    let refused = run_err(dir.path(), &["g", "queue", "posts"]);
+    assert!(
+        refused.contains("already names `ProcessPostCommand`") && refused.contains("its file"),
+        "{refused}"
+    );
+
+    rename("ProcessPostCommand", "PublishPostCommand");
+    let refused = run_err(dir.path(), &["g", "queue", "posts"]);
+    assert!(
+        refused.contains("module `process_post` already exists at"),
+        "{refused}"
+    );
+
+    rename("process_post", "publish_post");
+    fs::rename(
+        port.join("commands/process_post.rs"),
+        port.join("commands/publish_post.rs"),
+    )
+    .unwrap();
+    run_ok(dir.path(), &["g", "queue", "posts"]);
+    run_ok(dir.path(), &["lint"]);
+}
+
+/// The policy's own `mod.rs` says whether a transport's authz adapter is written, from
+/// whatever file it names it.
+#[test]
+fn an_authz_adapter_is_read_off_the_policy_s_index() {
+    let dir = tempfile::tempdir().unwrap();
+    write_fake_workspace(dir.path());
+    run_ok(dir.path(), &["g", "resource", "posts"]);
+    let authz = dir.path().join("crates/features/src/authz");
+    let index = authz.join("mod.rs");
+    let written = fs::read_to_string(&index).unwrap();
+
+    fs::create_dir_all(authz.join("graphql")).unwrap();
+    fs::write(authz.join("graphql/mod.rs"), "").unwrap();
+    let before = files_under(dir.path());
+    let refused = run_err(dir.path(), &["g", "graphql", "posts"]);
+    assert!(
+        refused.contains("module `graphql` already exists at")
+            && refused.contains("authz/graphql/mod.rs"),
+        "{refused}"
+    );
+    assert_eq!(files_under(dir.path()), before, "a refusal writes nothing");
+    fs::remove_dir_all(authz.join("graphql")).unwrap();
+
+    let held = "pub struct AuthzGraphqlModule;\n";
+    fs::write(authz.join("graphql.rs"), held).unwrap();
+    let declared = format!("{written}pub mod graphql;\npub use graphql::AuthzGraphqlModule;\n");
+    fs::write(&index, &declared).unwrap();
+    run_ok(dir.path(), &["g", "graphql", "posts"]);
+    assert_eq!(fs::read_to_string(authz.join("graphql.rs")).unwrap(), held);
+    assert_eq!(fs::read_to_string(&index).unwrap(), declared);
+    assert!(!authz.join("graphql").exists());
+}
+
+/// A port its crate does not declare is one no build reads.
+#[test]
+fn an_adapter_declares_its_port_in_the_features_crate() {
+    let dir = tempfile::tempdir().unwrap();
+    port_holding(dir.path(), &[], "");
+    let lib = dir.path().join("crates/features/src/lib.rs");
+    let declared = fs::read_to_string(&lib).unwrap();
+    assert!(declared.contains("pub mod posts;\n"), "{declared}");
+
+    let tested = declared.replace("pub mod posts;", "#[cfg(test)]\npub mod posts;");
+    fs::write(&lib, &tested).unwrap();
+    let before = files_under(dir.path());
+    let refused = run_err(dir.path(), &["g", "schedule", "posts"]);
+    let line = 1 + tested
+        .lines()
+        .position(|line| line == "pub mod posts;")
+        .unwrap();
+    assert!(
+        refused.contains("crates/features/src/lib.rs") && refused.contains(&format!("line {line}")),
+        "{refused}"
+    );
+    assert_eq!(files_under(dir.path()), before, "a refusal writes nothing");
+
+    fs::write(&lib, declared.replace("pub mod posts;\n", "")).unwrap();
+    run_ok(dir.path(), &["g", "schedule", "posts"]);
+    let wired = fs::read_to_string(&lib).unwrap();
+    assert_eq!(wired.matches("pub mod posts;").count(), 1, "{wired}");
 }
 
 /// What a `use` of a deleted module names is nothing, so the port takes its adapter

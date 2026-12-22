@@ -106,12 +106,12 @@ type Check<'fut> = Pin<Box<dyn Future<Output = Result<(), Denial>> + Send + 'fut
 /// use nest_rs_guards::{Denial, Guard};
 ///
 /// #[derive(Layer)]
-/// struct Maintenance {
+/// struct MaintenanceGuard {
 ///     closed: bool,
 /// }
 ///
 /// #[async_trait]
-/// impl Guard for Maintenance {
+/// impl Guard for MaintenanceGuard {
 ///     async fn check(&self, cx: &mut UnitContext<'_>) -> Result<(), Denial> {
 ///         if self.closed {
 ///             return Err(Denial::forbidden("closed for maintenance"));
@@ -207,10 +207,10 @@ pub trait Guard: Layer {
     /// # use nest_rs_core::{Layer, UnitContext, async_trait};
     /// # use nest_rs_guards::{Denial, Guard};
     /// #[derive(Layer)]
-    /// struct OfficeOnly;
+    /// struct OfficeOnlyGuard;
     ///
     /// #[async_trait]
-    /// impl Guard for OfficeOnly {
+    /// impl Guard for OfficeOnlyGuard {
     ///     # async fn check(&self, _cx: &mut UnitContext<'_>) -> Result<(), Denial> {
     ///     #     Err(Denial::forbidden("outside the office network"))
     ///     # }

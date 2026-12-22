@@ -50,10 +50,10 @@
 //!
 //! #[mcp]
 //! #[derive(Default)]
-//! struct WhoHost;
+//! struct WhoTool;
 //!
 //! #[tools]
-//! impl WhoHost {
+//! impl WhoTool {
 //!     #[tool(description = "Say who is calling.")]
 //!     #[public]
 //!     async fn whoami(&self, caller: Ambient<Caller>) -> Result<String, McpError> {
@@ -63,7 +63,7 @@
 //! #
 //! # #[module(
 //! #     imports = [McpModule],
-//! #     providers = [NameGuard, WhoHost, EndpointGuards<McpView, (NameGuard,)>],
+//! #     providers = [NameGuard, WhoTool, EndpointGuards<McpView, (NameGuard,)>],
 //! # )]
 //! # struct AppModule;
 //! #

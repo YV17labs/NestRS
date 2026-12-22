@@ -22,10 +22,10 @@
 //! #
 //! # #[mcp]
 //! # #[derive(Default)]
-//! # struct CacheHost;
+//! # struct CacheTool;
 //! #
 //! # #[tools]
-//! # impl CacheHost {
+//! # impl CacheTool {
 //! #[tool(description = "Read this operation's cache.")]
 //! #[public]
 //! async fn do_it(&self, cache: Scoped<RequestCache>) -> Result<String, McpError> {
@@ -33,7 +33,7 @@
 //! }
 //! # }
 //! #
-//! # #[module(imports = [McpModule::for_root(McpAccess::Public)], providers = [RequestCache, CacheHost])]
+//! # #[module(imports = [McpModule::for_root(McpAccess::Public)], providers = [RequestCache, CacheTool])]
 //! # struct AppModule;
 //! #
 //! # #[nest_rs_core::main]

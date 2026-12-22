@@ -631,20 +631,20 @@ pub use nest_rs_core_macros::wire_enum;
 ///
 /// #[interceptor(stage = unit)]
 /// #[derive(Layer)]
-/// struct CountUnits {
+/// struct UnitCountInterceptor {
 ///     #[inject]
 ///     metrics: Arc<Metrics>,
 /// }
 ///
 /// #[async_trait]
-/// impl Interceptor for CountUnits {
+/// impl Interceptor for UnitCountInterceptor {
 ///     async fn intercept(&self, cx: &mut UnitContext<'_>, next: Next<'_>) -> Outcome {
 ///         self.metrics.units.fetch_add(1, Ordering::Relaxed);
 ///         next.run(cx).await
 ///     }
 /// }
 ///
-/// #[module(providers = [Metrics, CountUnits])]
+/// #[module(providers = [Metrics, UnitCountInterceptor])]
 /// struct MetricsModule;
 /// # use nest_rs_core::__private::{
 /// #     GlobalLayers, HandlerDeclaration, MetaLevels, Site, SiteDeclaration, SiteLayers, Tail,
@@ -699,22 +699,22 @@ pub use nest_rs_core_macros::interceptor;
 ///
 /// #[injectable]
 /// #[derive(Layer)]
-/// struct Timed;
+/// struct TimingInterceptor;
 ///
 /// #[injectable]
 /// #[derive(Layer)]
 /// #[layer(priority = -10)]
-/// struct TimedFirst;
+/// struct EarlyTimingInterceptor;
 ///
 /// #[async_trait]
-/// impl Interceptor for Timed {
+/// impl Interceptor for TimingInterceptor {
 ///     async fn intercept(&self, cx: &mut UnitContext<'_>, next: Next<'_>) -> Outcome {
 ///         next.run(cx).await
 ///     }
 /// }
 ///
-/// assert_eq!(Layer::priority(&Timed), 0);
-/// assert_eq!(Layer::priority(&TimedFirst), -10);
+/// assert_eq!(Layer::priority(&TimingInterceptor), 0);
+/// assert_eq!(Layer::priority(&EarlyTimingInterceptor), -10);
 /// ```
 ///
 /// It takes one key:

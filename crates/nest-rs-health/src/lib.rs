@@ -64,10 +64,10 @@ pub mod __private {
 /// # use nest_rs_health::{HealthIndicator, HealthModule, HealthService, IndicatorStatus, ProbeKind, indicators};
 /// #[injectable]
 /// #[derive(Default)]
-/// pub struct AppHealth;
+/// pub struct AppHealthIndicator;
 ///
 /// #[indicators]
-/// impl AppHealth {
+/// impl AppHealthIndicator {
 ///     #[readiness]
 ///     async fn db_ping(&self) -> anyhow::Result<()> {
 ///         Ok(())
@@ -76,7 +76,7 @@ pub mod __private {
 ///     #[liveness]
 ///     async fn process_responsive(&self) {}
 /// }
-/// # #[module(imports = [HealthModule], providers = [AppHealth])]
+/// # #[module(imports = [HealthModule], providers = [AppHealthIndicator])]
 /// # struct AppModule;
 /// # #[nest_rs_core::main]
 /// # async fn main() -> anyhow::Result<()> {

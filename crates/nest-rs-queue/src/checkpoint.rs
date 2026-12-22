@@ -98,13 +98,13 @@ impl CheckpointCell {
 /// # #[derive(Clone)]
 /// # pub struct ImportProgress { pub row: u32 }
 /// # #[queue(name = "imports", job = ImportCommand)]
-/// # pub struct ImportQueue;
+/// # pub struct ImportsQueue;
 /// # #[injectable]
 /// # #[derive(Default)]
-/// # pub struct ImportProcessor;
+/// # pub struct ImportsProcessor;
 /// # #[processor]
-/// # impl ImportProcessor {
-/// #[process(queue = ImportQueue, transactional = false)]
+/// # impl ImportsProcessor {
+/// #[process(queue = ImportsQueue, transactional = false)]
 /// async fn import(&self, job: ImportCommand, mut checkpoint: Checkpoint<ImportProgress>) -> Result<()> {
 ///     let start = checkpoint.get().map_or(0, |progress| progress.row);
 ///     // … import rows from `start`, saving every batch:
@@ -114,7 +114,7 @@ impl CheckpointCell {
 /// }
 /// # }
 /// # let import = nest_rs_core::inventory::iter::<ProcessMethod>()
-/// #     .find(|method| method.name() == "ImportProcessor::import");
+/// #     .find(|method| method.name() == "ImportsProcessor::import");
 /// # assert_eq!(import.map(|method| method.options().checkpoint()), Some(true));
 /// ```
 ///

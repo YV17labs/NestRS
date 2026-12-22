@@ -65,10 +65,10 @@ impl McpModule {
     /// #
     /// # #[mcp]
     /// # #[derive(Default)]
-    /// # struct PingHost;
+    /// # struct PingTool;
     /// #
     /// # #[tools]
-    /// # impl PingHost {
+    /// # impl PingTool {
     /// #     #[tool(description = "Answer a ping.")]
     /// #     #[public]
     /// #     async fn ping(&self) -> Result<String, McpError> {
@@ -76,7 +76,7 @@ impl McpModule {
     /// #     }
     /// # }
     /// #
-    /// # #[module(imports = [AppModule], providers = [PingHost])]
+    /// # #[module(imports = [AppModule], providers = [PingTool])]
     /// # struct ServedModule;
     /// #
     /// # #[nest_rs_core::main]

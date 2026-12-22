@@ -54,10 +54,10 @@ use crate::error::{ClientRefusedError, TokenEndpointAuthMethod, TokenError};
 ///
 /// #[injectable]
 /// #[derive(Default)]
-/// struct ClientCredentials;
+/// struct ClientCredentialsStrategy;
 ///
 /// #[async_trait]
-/// impl Strategy for ClientCredentials {
+/// impl Strategy for ClientCredentialsStrategy {
 ///     type Principal = AuthenticatedClient<()>;
 ///
 ///     async fn authenticate(&self, req: &mut Request) -> Result<Self::Principal, AuthError> {
@@ -73,7 +73,7 @@ use crate::error::{ClientRefusedError, TokenEndpointAuthMethod, TokenError};
 ///     }
 /// }
 ///
-/// type ClientGuard = ClientAuthenticationGuard<ClientCredentials>;
+/// type ClientGuard = ClientAuthenticationGuard<ClientCredentialsStrategy>;
 ///
 /// #[controller(path = "/")]
 /// struct TokenController;

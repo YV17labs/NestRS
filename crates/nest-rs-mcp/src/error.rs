@@ -22,13 +22,13 @@
 //! # }
 //! #
 //! # #[mcp]
-//! # struct RowsHost {
+//! # struct RowsTool {
 //! #     #[inject]
 //! #     svc: Arc<RowsService>,
 //! # }
 //! #
 //! # #[tools]
-//! # impl RowsHost {
+//! # impl RowsTool {
 //! #     #[tool(description = "List the rows.")]
 //! #     #[public]
 //! #     async fn list_rows(&self) -> Result<String, McpError> {
@@ -37,7 +37,7 @@
 //! #     }
 //! # }
 //! #
-//! # #[module(imports = [McpModule::for_root(McpAccess::Public)], providers = [RowsService, RowsHost])]
+//! # #[module(imports = [McpModule::for_root(McpAccess::Public)], providers = [RowsService, RowsTool])]
 //! # struct AppModule;
 //! #
 //! # #[nest_rs_core::main]

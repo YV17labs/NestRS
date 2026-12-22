@@ -50,9 +50,9 @@
 //! # impl GuardFor<nest_rs_http::HttpView> for PassGuard {}
 //! # #[injectable]
 //! # #[derive(Default, Layer)]
-//! # struct Grants;
+//! # struct GrantsGuard;
 //! # #[async_trait]
-//! # impl Guard for Grants {
+//! # impl Guard for GrantsGuard {
 //! #     fn __attaches_ability(&self) -> bool {
 //! #         true
 //! #     }
@@ -69,7 +69,7 @@
 //! #         Ok(())
 //! #     }
 //! # }
-//! # impl GuardFor<nest_rs_http::HttpView> for Grants {}
+//! # impl GuardFor<nest_rs_http::HttpView> for GrantsGuard {}
 //! #[resolver]
 //! struct UsersResolver;
 //!
@@ -86,8 +86,8 @@
 //! #     imports = [GraphqlModule],
 //! #     providers = [
 //! #         PassGuard,
-//! #         Grants,
-//! #         EndpointGuards<GraphqlView, (PassGuard, Grants)>,
+//! #         GrantsGuard,
+//! #         EndpointGuards<GraphqlView, (PassGuard, GrantsGuard)>,
 //! #         UsersResolver,
 //! #     ],
 //! # )]

@@ -15,13 +15,13 @@ use nest_rs_core::{Settled, UnitView};
 ///
 /// /// Keeps the audit listeners quiet while a backfill replays history.
 /// #[derive(Layer)]
-/// struct Backfilling;
+/// struct BackfillingInterceptor;
 ///
 /// #[async_trait]
-/// impl Interceptor for Backfilling {
+/// impl Interceptor for BackfillingInterceptor {
 ///     async fn intercept(&self, cx: &mut UnitContext<'_>, next: Next<'_>) -> Outcome {
 ///         if let Some(call) = cx.switch_to_mut::<EventsView>()
-///             && call.listener().starts_with("AuditListeners::")
+///             && call.listener().starts_with("AuditListener::")
 ///         {
 ///             return Ok(call.skip());
 ///         }

@@ -59,14 +59,14 @@ pub fn guard<G: Guard + 'static>() -> GuardSpec {
 /// # use nest_rs_guards::{Denial, GlobalGuards, Guard};
 /// # #[injectable]
 /// # #[derive(Default, Layer)]
-/// # struct RequireApiKey;
+/// # struct ApiKeyGuard;
 /// # #[async_trait]
-/// # impl Guard for RequireApiKey {
+/// # impl Guard for ApiKeyGuard {
 /// #     async fn check(&self, _cx: &mut UnitContext<'_>) -> Result<(), Denial> {
 /// #         Ok(())
 /// #     }
 /// # }
-/// #[module(providers = [GlobalGuards<(RequireApiKey,)>])]
+/// #[module(providers = [GlobalGuards<(ApiKeyGuard,)>])]
 /// struct AppModule;
 /// # #[nest_rs_core::main]
 /// # async fn main() -> nest_rs_core::anyhow::Result<()> {
@@ -77,7 +77,7 @@ pub fn guard<G: Guard + 'static>() -> GuardSpec {
 /// ```
 pub struct GlobalGuards<G: GlobalGuardList>(PhantomData<fn() -> G>);
 
-/// A tuple of guards — `(RequireApiKey,)` to eight of them — run in the order
+/// A tuple of guards — `(ApiKeyGuard,)` to eight of them — run in the order
 /// written. Sealed: only tuples are lists.
 pub trait GlobalGuardList: listed::Listed + 'static {
     /// Each guard's spec, in order.

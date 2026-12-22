@@ -229,7 +229,12 @@ async fn a_request_for_a_fifo_never_opens_it() {
     });
 
     for _ in 0..20 {
-        assert!(is_problem_404(app.http().get("/assets/pipe").send().await).await);
+        for request in [
+            app.http().get("/assets/pipe"),
+            app.http().head("/assets/pipe"),
+        ] {
+            assert!(is_problem_404(request.send().await).await);
+        }
     }
     assert!(
         released.recv_timeout(Duration::from_millis(50)).is_err(),

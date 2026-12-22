@@ -1,5 +1,11 @@
 error: `#[deprecated]` on a `#[controller]` deprecates Rust code, whose only caller is the framework: a route is deprecated for its clients with `#[api(deprecated = "2026-10-08")]` on its handler, which the document and the `Deprecation` header (RFC 9745) follow
- --> tests/integration/diagnostics/http/deprecated_controller.rs:8:1
-  |
-8 | #[deprecated(since = "2.1.0")]
-  | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  --> tests/integration/diagnostics/http/deprecated_controller.rs:10:1
+   |
+10 | #[deprecated(since = "2.1.0")]
+   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+error: `#[deprecated]` on a `#[controller]` deprecates Rust code, whose only caller is the framework: a route is deprecated for its clients with `#[api(deprecated = "2026-10-08")]` on its handler, which the document and the `Deprecation` header (RFC 9745) follow
+  --> tests/integration/diagnostics/http/deprecated_controller.rs:23:1
+   |
+23 | #[cfg_attr(all(), deprecated)]
+   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^

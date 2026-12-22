@@ -1,0 +1,38 @@
+error[E0277]: `GatedResolver` is no `#[resolver]` struct, which `#[operations]` and `nest_rs::graphql::crud` generate fields for: on a `#[controller]`, write `use nest_rs::http::crud;`
+  --> tests/integration/diagnostics/graphql/operations_under_a_cfg_on_a_struct_of_no_edge.rs:45:6
+   |
+45 | impl GatedResolver {
+   |      ^^^^^^^^^^^^^ the host of these fields is no `#[resolver]`
+   |
+help: the trait `nest_rs::graphql::__private::ResolverHost` is not implemented for `GatedResolver`
+  --> tests/integration/diagnostics/graphql/operations_under_a_cfg_on_a_struct_of_no_edge.rs:42:1
+   |
+42 | struct GatedResolver;
+   | ^^^^^^^^^^^^^^^^^^^^
+   = note: an edge's two halves go together: `#[controller]` on the struct with `#[routes]` or HTTP's `#[crud]` on its impl block, `#[resolver]` with `#[operations]` or GraphQL's `#[crud]`
+
+error[E0277]: `AttributedResolver` is no `#[resolver]` struct, which `#[operations]` and `nest_rs::graphql::crud` generate fields for: on a `#[controller]`, write `use nest_rs::http::crud;`
+  --> tests/integration/diagnostics/graphql/operations_under_a_cfg_on_a_struct_of_no_edge.rs:64:6
+   |
+64 | impl AttributedResolver {
+   |      ^^^^^^^^^^^^^^^^^^ the host of these fields is no `#[resolver]`
+   |
+help: the trait `nest_rs::graphql::__private::ResolverHost` is not implemented for `AttributedResolver`
+  --> tests/integration/diagnostics/graphql/operations_under_a_cfg_on_a_struct_of_no_edge.rs:61:1
+   |
+61 | struct AttributedResolver;
+   | ^^^^^^^^^^^^^^^^^^^^^^^^^
+   = note: an edge's two halves go together: `#[controller]` on the struct with `#[routes]` or HTTP's `#[crud]` on its impl block, `#[resolver]` with `#[operations]` or GraphQL's `#[crud]`
+
+error[E0277]: `HandWrittenResolver` is no `#[resolver]` struct, which `#[operations]` and `nest_rs::graphql::crud` generate fields for: on a `#[controller]`, write `use nest_rs::http::crud;`
+  --> tests/integration/diagnostics/graphql/operations_under_a_cfg_on_a_struct_of_no_edge.rs:76:6
+   |
+76 | impl HandWrittenResolver {
+   |      ^^^^^^^^^^^^^^^^^^^ the host of these fields is no `#[resolver]`
+   |
+help: the trait `nest_rs::graphql::__private::ResolverHost` is not implemented for `HandWrittenResolver`
+  --> tests/integration/diagnostics/graphql/operations_under_a_cfg_on_a_struct_of_no_edge.rs:73:1
+   |
+73 | struct HandWrittenResolver;
+   | ^^^^^^^^^^^^^^^^^^^^^^^^^^
+   = note: an edge's two halves go together: `#[controller]` on the struct with `#[routes]` or HTTP's `#[crud]` on its impl block, `#[resolver]` with `#[operations]` or GraphQL's `#[crud]`

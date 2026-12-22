@@ -5,7 +5,7 @@
 use proc_macro2::{Delimiter, TokenStream, TokenTree};
 
 use crate::ungrouped::ungrouped_tokens;
-use quote::quote;
+use quote::{format_ident, quote};
 use syn::punctuated::Punctuated;
 use syn::{Attribute, Path, Token};
 
@@ -67,6 +67,30 @@ pub fn delegated_attrs(attrs: &[Attribute]) -> Vec<Attribute> {
         }
     }
     delegated
+}
+
+/// The predicate of the builds compiling an item under `attrs`, the conditions
+/// [`cfg_attrs`] reads off them in one; `None` when it is under none.
+pub fn cfg_predicate(attrs: &[Attribute]) -> Option<TokenStream> {
+    let conditions = delegated_attrs(attrs)
+        .iter()
+        .filter(|attr| attr.path().is_ident("cfg"))
+        .filter_map(|attr| attr.meta.require_list().ok())
+        .filter_map(|list| split_at_commas(list.tokens.clone()).into_iter().next())
+        .collect();
+    joined_predicates("all", conditions)
+}
+
+/// `predicates` under `operator`, `all` or `any`, or the one there is by itself:
+/// clippy refuses an operator over one alone, in the developer's build.
+pub fn joined_predicates(operator: &str, mut predicates: Vec<TokenStream>) -> Option<TokenStream> {
+    match predicates.len() {
+        0 | 1 => predicates.pop(),
+        _ => {
+            let operator = format_ident!("{operator}");
+            Some(quote!(#operator(#(#predicates),*)))
+        }
+    }
 }
 
 /// The attributes one `cfg_attr(predicate, ..)` holds, under every enclosing
@@ -391,6 +415,37 @@ mod tests {
                 quote!(#[cfg_attr(all(test), must_use)]).to_string(),
                 quote!(#[cfg(any(not(all(a, b)), c))]).to_string(),
             ]
+        );
+    }
+
+    #[test]
+    fn the_conditions_of_an_item_are_one_predicate() {
+        let predicate = |method: syn::ImplItemFn| {
+            cfg_predicate(&method.attrs).map(|predicate| predicate.to_string())
+        };
+        assert_eq!(
+            predicate(parse_quote! {
+                #[cfg_attr(test, must_use)]
+                fn run(&self) {}
+            }),
+            None,
+            "no condition compiles it out",
+        );
+        assert_eq!(
+            predicate(parse_quote! {
+                #[cfg(unix,)]
+                fn run(&self) {}
+            }),
+            Some(quote!(unix).to_string()),
+            "one stands alone",
+        );
+        assert_eq!(
+            predicate(parse_quote! {
+                #[cfg(unix)]
+                #[cfg_attr(test, cfg(a), cfg(b))]
+                fn run(&self) {}
+            }),
+            Some(quote!(all(unix, any(not(all(test)), a), any(not(all(test)), b))).to_string()),
         );
     }
 

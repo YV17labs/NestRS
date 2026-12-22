@@ -18,16 +18,17 @@ use nest_rs_codegen::__private::{
     AUTHORIZED_NEEDS_BIND, BIND_NEEDS_AUTHORIZED, BIND_TAKES, Conditional, DispatchKeys,
     HandlerSite, HostBorrow, HostFns, HostMeta, HostMount, InjectableBody, SiteGuards, SiteItems,
     SitePosture, TailParam, VersionedEdge, ambient_type_ids, answer_span, authorized_entity,
-    await_if_async, build_injectable_body, camel_case, cfg_attrs, concrete_signature,
-    delegated_attrs, exception_filter_specs, force_guard_typeids, forwarded_arg_idents,
-    forwarded_idents, from_container_method, guard_capability_bounds, handler_const, host_meta_fn,
-    host_runtime_entry, host_trait_fns, impl_self_ident, injected_keys_with_layers,
-    injected_methods_with_layers, injected_names_with_layers, injected_optional_fns,
-    injected_remedies_fn, injects_impls, interceptor_specs, key_as_written, layer_deps,
-    mixed_site_ident, no_row_answered, no_tail_decoded, normalize_forwarded_args, nth_generic_type,
-    one_role_per_method, piped_input, reject_meta_on_operations, return_type, scoped_specs,
-    shared_receiver, site_items, site_ref, spelled, tail_param, take_posture, takes_value,
-    type_label, unit_of_work_required, unknown_argument, validate_argument, withheld,
+    await_if_async, build_injectable_body, camel_case, cfg_attrs, cfg_predicate,
+    concrete_signature, delegated_attrs, exception_filter_specs, force_guard_typeids,
+    forwarded_arg_idents, forwarded_idents, from_container_method, guard_capability_bounds,
+    handler_const, host_meta_fn, host_runtime_entry, host_trait_fns, impl_self_ident,
+    injected_keys_with_layers, injected_methods_with_layers, injected_names_with_layers,
+    injected_optional_fns, injected_remedies_fn, injects_impls, interceptor_specs,
+    joined_predicates, key_as_written, layer_deps, mixed_site_ident, no_row_answered,
+    no_tail_decoded, normalize_forwarded_args, nth_generic_type, one_role_per_method, piped_input,
+    reject_meta_on_operations, return_type, scoped_specs, shared_receiver, site_items, site_ref,
+    spelled, tail_param, take_posture, takes_value, type_label, unit_of_work_required,
+    unknown_argument, validate_argument, withheld,
 };
 
 pub(crate) fn resolver(args: TokenStream, input: TokenStream) -> TokenStream {
@@ -937,7 +938,7 @@ fn resolver_impl_inner(mut item: ItemImpl) -> syn::Result<TokenStream2> {
     let self_ty = item.self_ty.clone();
 
     let base = impl_self_ident(&self_ty, "#[operations]")?;
-    let host = HostFns::Edge(resolver_host(&self_ty));
+    let resolver = HostFns::Edge(resolver_host(&self_ty));
 
     if !item.generics.params.is_empty() {
         return Err(syn::Error::new_spanned(
@@ -983,9 +984,8 @@ fn resolver_impl_inner(mut item: ItemImpl) -> syn::Result<TokenStream2> {
          one and the dispatch run the other — give one a distinct name",
     );
 
-    // Whether an operation is declared whatever the build. A block declaring none
-    // compiles on another edge's struct, so what every block emits asks no resolver then.
-    let mut serves = false;
+    // The builds each operation is compiled in, `None` for all of them.
+    let mut served: Vec<Option<TokenStream2>> = Vec::new();
 
     for impl_item in item.items.iter_mut() {
         let ImplItem::Fn(method) = impl_item else {
@@ -1012,7 +1012,7 @@ fn resolver_impl_inner(mut item: ItemImpl) -> syn::Result<TokenStream2> {
         shared_receiver(method, "#[operations]", &base, HostBorrow::Host)?;
         concrete_signature(method, "#[operations]")?;
         let cfgs = cfg_attrs(&method.attrs);
-        serves |= cfgs.is_empty();
+        served.push(cfg_predicate(&method.attrs));
 
         let verb_attr = method.attrs.remove(idx);
         // A `#[field_resolver]`'s position 1 is the parent; its `&Context` comes second.
@@ -1122,7 +1122,7 @@ fn resolver_impl_inner(mut item: ItemImpl) -> syn::Result<TokenStream2> {
                 method: &method_name,
                 address: quote!(#field),
                 posture: SitePosture::Gated,
-                host_meta: HostMeta::Struct(&host),
+                host_meta: HostMeta::Struct(&resolver),
                 method_meta: &[],
                 cfgs: &cfgs,
             }));
@@ -1146,7 +1146,7 @@ fn resolver_impl_inner(mut item: ItemImpl) -> syn::Result<TokenStream2> {
                 method: deleg,
                 injected,
                 loaders,
-            } = field_method(&self_ty, &host, &deleg_attrs, &sig)?;
+            } = field_method(&self_ty, &resolver, &deleg_attrs, &sig)?;
             field_dep_types.extend(injected.into_iter().map(|dep| (cfgs.clone(), dep)));
             field_needs.push(field_served(&self_ty, &parent_ty, &field, &cfgs));
             field_needs.extend(
@@ -1206,7 +1206,7 @@ fn resolver_impl_inner(mut item: ItemImpl) -> syn::Result<TokenStream2> {
                 } else {
                     SitePosture::Gated
                 },
-                host_meta: HostMeta::Struct(&host),
+                host_meta: HostMeta::Struct(&resolver),
                 method_meta: &metas,
                 cfgs: &cfgs,
             }));
@@ -1552,11 +1552,7 @@ fn resolver_impl_inner(mut item: ItemImpl) -> syn::Result<TokenStream2> {
         }
     }
 
-    let host = if serves {
-        host
-    } else {
-        HostFns::Own(quote!(<#self_ty>))
-    };
+    let host = block_host(&self_ty, served);
 
     let query_block = root_object(
         &query_obj,
@@ -1690,6 +1686,25 @@ fn resolver_impl_inner(mut item: ItemImpl) -> syn::Result<TokenStream2> {
             }
         }
     })
+}
+
+/// Where what every block emits calls its host, over the builds each operation is
+/// `served` in: a build compiling none in asks for no resolver, which another edge's
+/// struct under such a block is not.
+fn block_host(self_ty: &Type, served: Vec<Option<TokenStream2>>) -> HostFns {
+    let edge = resolver_host(self_ty);
+    let own = quote!(<#self_ty>);
+    let Some(gated) = served.into_iter().collect::<Option<Vec<_>>>() else {
+        return HostFns::Edge(edge);
+    };
+    match joined_predicates("any", gated) {
+        Some(predicate) => HostFns::EdgeWhere {
+            predicate,
+            edge,
+            own,
+        },
+        None => HostFns::Own(own),
+    }
 }
 
 /// A field resolver's `#[ComplexObject]` method, and what it reads.

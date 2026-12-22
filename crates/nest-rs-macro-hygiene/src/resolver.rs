@@ -183,6 +183,28 @@ impl ParcelController {
     }
 }
 
+#[cfg(feature = "ws")]
+#[nest_rs::ws::gateway(path = "/parcels")]
+pub struct ParcelGateway;
+
+#[cfg(feature = "ws")]
+#[operations]
+impl ParcelGateway {
+    #[cfg(any())]
+    #[mutation]
+    #[public]
+    fn send(&self) -> i32 {
+        0
+    }
+
+    #[cfg_attr(all(), cfg(any()))]
+    #[subscription]
+    #[public]
+    async fn sent(&self) -> impl Stream<Item = i32> {
+        stream::empty()
+    }
+}
+
 #[derive(SimpleObject)]
 #[graphql(complex, crate = "::nest_rs::graphql::async_graphql")]
 pub struct Shelf {

@@ -154,4 +154,19 @@ pub mod graphql {
 
     #[crud(service = HygieneCrudService, ops = [get])]
     impl HygieneAliasedNotes {}
+
+    /// Another edge's struct under a block whose one operation, written by hand, is
+    /// compiled out.
+    #[nest_rs::http::controller(path = "/notes/written")]
+    pub struct HygieneWrittenNotes;
+
+    #[crud(service = HygieneCrudService, ops = [create])]
+    impl HygieneWrittenNotes {
+        #[cfg(any())]
+        #[mutation]
+        #[public]
+        fn create_hygiene_written_note(&self) -> i32 {
+            0
+        }
+    }
 }

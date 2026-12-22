@@ -648,16 +648,41 @@ pub enum HostFns {
     Own(TokenStream2),
     /// Through its edge's host trait, `<Host as ControllerHost>` ([`host_trait_fns`]).
     Edge(TokenStream2),
+    /// Through the trait in a build `predicate` holds in, on the struct in any other:
+    /// a block whose every operation is compiled out asks its struct for no edge.
+    EdgeWhere {
+        /// The `#[cfg]` predicate deciding.
+        predicate: TokenStream2,
+        /// The path [`Self::Edge`] takes.
+        edge: TokenStream2,
+        /// The path [`Self::Own`] takes.
+        own: TokenStream2,
+    },
 }
 
 impl HostFns {
     /// The call of `function`, named without its `__nestrs_`, on `argument`.
     pub fn call(&self, function: &str, argument: Option<TokenStream2>) -> TokenStream2 {
-        let (host, function) = match self {
-            Self::Own(host) => (host, format_ident!("__nestrs_{function}")),
-            Self::Edge(host) => (host, format_ident!("{function}")),
-        };
-        quote!(#host::#function(#argument))
+        let on = |host: &TokenStream2, function| quote!(#host::#function(#argument));
+        let own = |host| on(host, format_ident!("__nestrs_{function}"));
+        let edge = |host| on(host, format_ident!("{function}"));
+        match self {
+            Self::Own(host) => own(host),
+            Self::Edge(host) => edge(host),
+            Self::EdgeWhere {
+                predicate,
+                edge: edge_path,
+                own: own_path,
+            } => {
+                let (edge, own) = (edge(edge_path), own(own_path));
+                quote!({
+                    #[cfg(#predicate)]
+                    { #edge }
+                    #[cfg(not(#predicate))]
+                    { #own }
+                })
+            }
+        }
     }
 }
 

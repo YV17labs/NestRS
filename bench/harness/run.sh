@@ -12,6 +12,8 @@
 # A result takes its name once whole, in place of the provider's earlier one: a
 # run that ends before that, by a signal too, leaves every file of <results-dir> as
 # it was.
+# Ctrl-Z suspends nothing from the first boot on: start the run with `&` to keep the
+# terminal.
 # The SUT is pinned to BENCH_SUT_CPUS, the load generator to BENCH_LOAD_CPUS —
 # they never share a core. Two regimes are published: per-core (SUT pinned to
 # one core — apples-to-apples efficiency) and all-cores (BENCH_SUT_CPUS=all —
@@ -151,6 +153,16 @@ pin() { # pin <cpuset> <cmd...> — "all" means no pinning
   if [ "$cpus" = "all" ]; then "$@"; else taskset -c "$cpus" "$@"; fi
 }
 
+# detach <cpuset> <cmd...> — the command in place of the subshell calling it, so `$!`
+# is the command: pinned as `pin` does, and in a session of its own, where no signal of
+# the terminal comes, since Node takes one it was started ignoring. Killed outright,
+# this script runs no trap: the kernel then kills the command with it.
+detach() {
+  local cpus="$1"; shift
+  [ "$cpus" = "all" ] || set -- taskset -c "$cpus" "$@"
+  exec setsid setpriv --pdeathsig KILL "$@"
+}
+
 # sql <database> -c <statement> | -f <file> — what the run itself asks the server,
 # rows unaligned; it never prompts, and is given up on past ANSWER_WITHIN. `timeout`
 # runs psql in a process group of its own, which Ctrl-C does not reach: interrupted,
@@ -235,11 +247,7 @@ rss() { awk '/VmRSS/{print $2}' "/proc/$pid/status"; }
 boot() {
   local t0 i
   t0=$(date +%s%N)
-  if [ "$SUT_CPUS" = "all" ]; then
-    (cd "$PROVIDER_DIR" && exec env NODE_ENV=production "${database_env[@]}" "$@" sh -c "exec $start_cmd") >"$tmp/sut.log" 2>&1 &
-  else
-    (cd "$PROVIDER_DIR" && exec taskset -c "$SUT_CPUS" env NODE_ENV=production "${database_env[@]}" "$@" sh -c "exec $start_cmd") >"$tmp/sut.log" 2>&1 &
-  fi
+  (cd "$PROVIDER_DIR" && detach "$SUT_CPUS" env NODE_ENV=production "${database_env[@]}" "$@" sh -c "exec $start_cmd") >"$tmp/sut.log" 2>&1 &
   pid=$!
   booted_ms=""
   for i in $(seq 1 3000); do
@@ -299,6 +307,11 @@ measure_tier() {
 }
 
 # ── Cold start: spawn → first 200 on /ping ───────────────────────────────────
+# From here Ctrl-Z suspends nothing, nor do the terminal's two other stops: a load
+# stopped and resumed ends on time all the same, at a part of its rate, and a boot
+# counts the pause. No sooner: npm, which a build runs, takes them whatever it was
+# started ignoring, and would stay stopped under a script that goes on.
+trap '' TSTP TTIN TTOU
 echo "=== $id — cold start + boot"
 boot
 cold_ms="$booted_ms"
@@ -411,14 +424,7 @@ if [ -n "$exported_env" ]; then
   command -v otelcol >/dev/null \
     || { echo "FAIL t1-exported — no otelcol on PATH (RUNBOOK.md, Prerequisites)"; exit 1; }
   echo "=== $id — exported boot ($exported_env)"
-  # Under `exec`, as `boot` starts the SUT: `$!` is then the collector itself,
-  # where `pin … &` would leave it a subshell's child that `kill` misses.
-  if [ "$LOAD_CPUS" = "all" ]; then
-    (exec otelcol --config "$BENCH_DIR/harness/otelcol.yaml") >"$tmp/otelcol.log" 2>&1 &
-  else
-    (exec taskset -c "$LOAD_CPUS" otelcol --config "$BENCH_DIR/harness/otelcol.yaml") \
-      >"$tmp/otelcol.log" 2>&1 &
-  fi
+  (detach "$LOAD_CPUS" otelcol --config "$BENCH_DIR/harness/otelcol.yaml") >"$tmp/otelcol.log" 2>&1 &
   collector=$!
   for i in $(seq 1 1000); do
     curl -sf -o /dev/null http://127.0.0.1:8888/metrics && break

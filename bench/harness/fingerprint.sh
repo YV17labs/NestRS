@@ -33,6 +33,8 @@ npm_version() { # npm_version <package> — the one `npm ci` installs, empty whe
   jq -r --arg key "node_modules/$1" '.[$key].version // ""' <<<"$locked"
 }
 
+# `node` runs in a session of its own: it takes Ctrl-Z whatever it was started ignoring,
+# and stopped it would hold the run.
 jq -n \
   --arg date "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
   --arg host "$host" \
@@ -40,7 +42,7 @@ jq -n \
   --argjson cores "$(nproc)" \
   --arg kernel "$(uname -r)" \
   --arg rustc "$(rustc --version 2>/dev/null || echo absent)" \
-  --arg node "$(node --version 2>/dev/null || echo absent)" \
+  --arg node "$(setsid node --version 2>/dev/null || echo absent)" \
   --arg oha "$(oha --version 2>/dev/null || echo absent)" \
   --arg nestrs "$(crate_version nest-rs)" \
   --arg sea_orm "$(crate_version sea-orm)" \

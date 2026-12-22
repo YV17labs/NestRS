@@ -403,7 +403,8 @@ impl Place {
             _ if matches!(role, Role::Module | Role::Config) => vec![joined, inner],
             Shape::Host(_) | Shape::Stem | Shape::Service => vec![inner, joined],
             Shape::Layer | Shape::Payload | Shape::Input | Shape::Provider => {
-                vec![singular(&inner), inner, singular(&joined), joined]
+                let read = singular(&inner);
+                vec![subject(&inner), inner, read, singular(&joined), joined]
             }
         }
     }
@@ -506,8 +507,48 @@ fn pascal(name: &str) -> String {
     Names::parse(name).pascal
 }
 
+/// `folder` in the singular a generator names a port's types with, which drops the `s`
+/// of a word that is no plural too: read, and written only as [`subject`] says.
 fn singular(folder: &str) -> String {
     Names::parse(folder).table()
+}
+
+/// The word a remedy opens a name with: `folder`'s singular, or `folder` itself where
+/// the generator's reading of it may be no word (`statu`, `analytic`, `cours`).
+fn subject(folder: &str) -> String {
+    const NO_PLURAL: [&str; 21] = [
+        "alias",
+        "analytics",
+        "atlas",
+        "bias",
+        "canvas",
+        "chaos",
+        "dns",
+        "economics",
+        "gas",
+        "graphics",
+        "https",
+        "kudos",
+        "lens",
+        "logistics",
+        "news",
+        "physics",
+        "series",
+        "sms",
+        "species",
+        "statistics",
+        "tls",
+    ];
+    let last = folder.rsplit('_').next().unwrap_or(folder);
+    let ends = |endings: &[&str]| endings.iter().any(|ending| last.ends_with(ending));
+    let misread = NO_PLURAL.contains(&last)
+        || ends(&["us", "is"])
+        || ends(&["ses", "zes", "ches"]) && !ends(&["sses", "tches", "nches", "rches"]);
+    if misread {
+        folder.to_owned()
+    } else {
+        singular(folder)
+    }
 }
 
 /// `PostsV2` is `Posts` and `V2`.
@@ -717,7 +758,7 @@ impl Named<'_> {
         } else {
             core.as_str()
         };
-        let subject = singular(module);
+        let subject = subject(module);
         let opened = opens(core, std::slice::from_ref(&subject)) || opens(core, &self.words);
         let name = if opened {
             core.to_owned()

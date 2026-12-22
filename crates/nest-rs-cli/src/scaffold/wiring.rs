@@ -116,8 +116,9 @@ fn insert_module_import(lines: &mut Vec<String>, use_line: &str, ident: &str) ->
 struct ExposeAttribute {
     /// What stands between its parentheses.
     inner: Range<usize>,
-    /// Each argument's key, and its text up to the comma closing it.
-    arguments: Vec<(String, Range<usize>)>,
+    /// The whole of that text, cut at its commas: each argument with its key, and what
+    /// follows the last comma, a comment or nothing, with none.
+    pieces: Vec<(Option<String>, Range<usize>)>,
 }
 
 impl ExposeAttribute {
@@ -130,7 +131,7 @@ impl ExposeAttribute {
             _ => None,
         })?;
         let inner = list.span_open().byte_range().end..list.span_close().byte_range().start;
-        let mut arguments = Vec::new();
+        let mut pieces = Vec::new();
         let mut from = inner.start;
         let mut key = None;
         // A path's generics are no group of their own, so their commas are told by depth,
@@ -141,7 +142,7 @@ impl ExposeAttribute {
             match &token {
                 TokenTree::Punct(p) if p.as_char() == ',' && depth == 0 => {
                     let comma = p.span().byte_range();
-                    arguments.extend(key.take().map(|key| (key, from..comma.start)));
+                    pieces.push((key.take(), from..comma.start));
                     from = comma.end;
                     continue;
                 }
@@ -152,13 +153,15 @@ impl ExposeAttribute {
             after_dash = matches!(&token, TokenTree::Punct(p) if p.as_char() == '-');
             key.get_or_insert_with(|| token.to_string());
         }
-        arguments.extend(key.map(|key| (key, from..inner.end)));
-        Some(Self { inner, arguments })
+        pieces.push((key, from..inner.end));
+        Some(Self { inner, pieces })
     }
 
     /// Where the argument `key` stands among them, when it is written.
     fn position(&self, key: &str) -> Option<usize> {
-        self.arguments.iter().position(|(named, _)| named == key)
+        self.pieces
+            .iter()
+            .position(|(named, _)| named.as_deref() == Some(key))
     }
 }
 
@@ -209,14 +212,24 @@ pub(crate) fn ensure_expose_graphql(service: String) -> Transform {
                 format!("{opening}\n{opened}{lines}")
             }
             None if !names_service => {
-                let mut arguments: Vec<String> = attribute
-                    .arguments
+                let mut lines: Vec<String> = attribute
+                    .pieces
                     .iter()
-                    .map(|(_, text)| content[text.clone()].trim().to_string())
+                    .map(|(key, text)| {
+                        let comma = if key.is_some() { "," } else { "" };
+                        format!("{}{comma}", content[text.clone()].trim())
+                    })
                     .collect();
                 let after_name = attribute.position("name").map_or(0, |name| name + 1);
-                arguments.splice(after_name..after_name, added);
-                let opened: String = arguments.iter().map(|a| format!("    {a},\n")).collect();
+                lines.splice(
+                    after_name..after_name,
+                    added.iter().map(|a| format!("{a},")),
+                );
+                let opened: String = lines
+                    .iter()
+                    .filter(|line| !line.is_empty())
+                    .map(|line| format!("    {line}\n"))
+                    .collect();
                 format!("\n{opened}")
             }
             _ => format!("{}, {written}", added.join(", ")),
@@ -471,6 +484,26 @@ mod tests {
                 "#[expose(\n    soft_delete,\n    name = \"Post\",\n    service = crate::posts::PostsService,\n    graphql,\n    timestamps,\n)]\npub struct Model;\n"
             )
         );
+    }
+
+    #[test]
+    fn ensure_expose_graphql_keeps_every_comment_of_the_line_it_opens() {
+        for (src, flagged) in [
+            (
+                "#[expose(name = \"Post\", soft_delete, /* timestamps: once the column exists */)]\npub struct Model;\n",
+                "#[expose(\n    name = \"Post\",\n    service = crate::posts::PostsService,\n    graphql,\n    soft_delete,\n    /* timestamps: once the column exists */\n)]\npub struct Model;\n",
+            ),
+            (
+                "#[expose(/* on the wire */ name = \"Post\" /* its DTO */, soft_delete /* for now */)]\npub struct Model;\n",
+                "#[expose(\n    /* on the wire */ name = \"Post\" /* its DTO */,\n    service = crate::posts::PostsService,\n    graphql,\n    soft_delete /* for now */,\n)]\npub struct Model;\n",
+            ),
+            (
+                "#[expose(name = \"Post\", soft_delete, )]\npub struct Model;\n",
+                "#[expose(\n    name = \"Post\",\n    service = crate::posts::PostsService,\n    graphql,\n    soft_delete,\n)]\npub struct Model;\n",
+            ),
+        ] {
+            assert_eq!(over_posts()(src).as_deref(), Some(flagged), "{src}");
+        }
     }
 
     #[test]

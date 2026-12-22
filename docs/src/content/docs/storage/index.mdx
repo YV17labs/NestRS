@@ -486,7 +486,7 @@ pins a base the process's variables overlay, never a `.env` file's
 | Variable | Default | What it sets |
 |---|---|---|
 | `<PREFIX>_STORAGE__URL` | none | the store, whose scheme picks the backend |
-| `<PREFIX>_STORAGE__ENDPOINT` | AWS | S3 only: the server's endpoint |
+| `<PREFIX>_STORAGE__ENDPOINT` | AWS | S3 only: the server's endpoint, with no userinfo, which every presigned URL would hand on |
 | `<PREFIX>_STORAGE__TLS_CA_CERT` | the system's | S3 only: the authorities the endpoint chains to (`TLS_CA_CERT_FILE` for a path), read at the start |
 | `<PREFIX>_STORAGE__TLS_CERT`, `__TLS_KEY` | refused | object_store presents no client certificate |
 | `<PREFIX>_STORAGE__REGION` | `us-east-1` | S3 only: the region requests are signed for |
@@ -557,6 +557,7 @@ boot says at `warn` once it opens the store, naming the endpoint.
 | another scheme (`file`, `gs`, `az`) | the scheme and what this release opens, never quoting the URL |
 | a prefix a URL would encode: a space, `%`, a letter beyond ASCII | that keys would land beside it |
 | `memory:///` beside an S3 variable, or in staging or production | the variable, or the profile |
+| an endpoint carrying userinfo | `<PREFIX>_STORAGE__ENDPOINT`, never quoted |
 | a bucket that does not exist | `<PREFIX>_STORAGE__URL`, at once |
 | a certificate the client does not trust, or naming another host | the authority to install or name in `TLS_CA_CERT`, or what decides the host: `ENDPOINT`, `REGION` or `FORCE_PATH_STYLE` |
 | a redirect or a `400` every attempt meets | the status, with `REGION`, `ENDPOINT` and `FORCE_PATH_STYLE` |

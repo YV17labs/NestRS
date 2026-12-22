@@ -79,8 +79,9 @@ pub struct SignInModule;
 
 The boot refuses a registry that could serve no token or the wrong one — none, a
 client with no resource, a duplicate or empty id, an empty secret, a scope outside
-[§3.3's grammar](https://datatracker.ietf.org/doc/html/rfc6749#section-3.3) — naming
-each client by its id and never quoting its secret. A module listing
+[§3.3's grammar](https://datatracker.ietf.org/doc/html/rfc6749#section-3.3), a resource
+carrying userinfo, which its tokens would name — naming each client by its id and never
+quoting its secret. A module listing
 `ClientSecretBasicStrategy<P>` or `ClientGuard<P>` beside the import registers it
 twice, and the boot names both registrations.
 

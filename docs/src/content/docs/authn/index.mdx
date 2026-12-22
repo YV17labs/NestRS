@@ -829,6 +829,9 @@ base the process's variables overlay, never a `.env` file's
   HS256; got <n>``. HS384 and HS512 take 48 and 64 bytes, their hash's size (RFC 7518 §3.2).
 - **No issuer or no audience.** Unset or blank, the boot fails naming each
   setting it lacks ([Choosing a key](#choosing-a-key)).
+- **An issuer or an audience carrying a credential.** Every token names both, so an app
+  that signs refuses one written `https://user:password@…`, naming the setting. One that
+  only verifies is judged as before.
 - **Two key sources.** A `secret` beside either key, or a `jwks_uri` beside a
   secret or a key, fails the boot, two modes and nothing saying which is meant —
   whether both come from the environment, from `.env`, from code, or the

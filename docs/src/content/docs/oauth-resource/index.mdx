@@ -97,8 +97,9 @@ NESTRS_OAUTH__RESOURCE__RESOURCE_DOCUMENTATION=https://docs.example.com/api
 | `<PREFIX>_OAUTH__RESOURCE__RESOURCE_TOS_URI` | `resource_tos_uri` | the terms of service |
 | `<PREFIX>_OAUTH__RESOURCE__BEARER_METHODS_SUPPORTED` | `bearer_methods_supported` | how a token may be presented. §2's defined values are `header`, `body` and `query`; the framework reads a bearer token only from the `Authorization` header, so anything but `header` **fails the boot** rather than advertising a form this server refuses |
 
-The documentation, policy and terms URLs are published as they are set, so one
-carrying userinfo fails the boot as the resource does. §2 defines fourteen members
+The documentation, policy and terms URLs are published as they are set, so each is an
+`https` or `http` URL a client opens: one carrying userinfo, written without its scheme
+or holding a port that is no number fails the boot, as in the resource. §2 defines fourteen members
 and the framework serves eight. The rest are not advertised, because nothing here
 implements them: nothing signs a response, so no `jwks_uri`; no `cnf`-claim
 handling, so no DPoP binding; a `Strategy` never sees the TLS handshake, so no mTLS
@@ -283,6 +284,9 @@ scope set they advertise when `SCOPES_SUPPORTED` is unset. Bounds are on the
 - **One holding a character RFC 3986 gives no URI**, a `%` that opens no escape or a
   percent-encoded host fails it the same way, as does a resource whose path's escapes
   are not UTF-8.
+- **A URL a client's parser refuses**, an unfilled `https://api.example.com:$PORT`
+  among them, fails it for each of the five, as does a documentation, policy or terms
+  URL with no `https://` or `http://`.
 - **An `<PREFIX>_AUTHN__ISSUER` the document does not advertise** fails the boot
   naming both variables.
 - **`ALLOW_ANY_AUDIENCE` beside the module** fails the boot.

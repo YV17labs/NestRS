@@ -4,7 +4,9 @@
 
 /// `url` as a sentence may show it: scheme, host, port and path — never
 /// userinfo, query or fragment, where a credential travels; a value that does
-/// not parse is shown as "an unparsable URL".
+/// not parse is shown as "an unparsable URL". A URL holding an `@` after its
+/// host is shown by its scheme alone: a password whose `/` is not
+/// percent-encoded reads as a host and a path.
 ///
 /// ```
 /// use nest_rs_config::endpoint_shown;
@@ -14,13 +16,16 @@
 ///     "https://idp.example:8443/token",
 /// );
 /// assert_eq!(endpoint_shown("http://user:s3cr3t@[::1"), "an unparsable URL");
+/// assert_eq!(endpoint_shown("https://svc:2024/s3cr3t@idp.example"), "a https: URL");
 /// ```
 pub fn endpoint_shown(url: &str) -> String {
     let Ok(parsed) = url::Url::parse(url.trim()) else {
         return "an unparsable URL".to_owned();
     };
-    // `mailto:user@host`: the whole address is the path.
-    if parsed.cannot_be_a_base() {
+    // `mailto:user@host`: the whole address is the path. An `@` past the
+    // authority may end a password holding the `/`, `?`, `#` or `\` the parser
+    // stopped at.
+    if parsed.cannot_be_a_base() || parsed[url::Position::BeforePath..].contains('@') {
         return format!("a {}: URL", parsed.scheme());
     }
     let (scheme, path) = (parsed.scheme(), parsed.path());
@@ -90,6 +95,26 @@ mod tests {
     #[test]
     fn an_address_with_no_hierarchy_is_named_by_its_scheme_alone() {
         assert_eq!(endpoint_shown("mailto:s3cr3t@example.com"), "a mailto: URL");
+    }
+
+    /// A password written unencoded: the parser ends the authority at its first
+    /// `/`, `?`, `#` or `\\`, so its rest and the real host read as a path.
+    #[test]
+    fn an_at_sign_past_the_authority_leaves_the_scheme_alone() {
+        for url in [
+            "https://svc:2024/s3cr3t@idp.example/token",
+            "https://svc:/s3cr3t@idp.example/token",
+            "https://svc:443/s3cr3t@idp.example/token",
+            "https://svc:2024?s3cr3t@idp.example/token",
+            "https://svc:2024#s3cr3t@idp.example/token",
+            "https://svc:2024\\s3cr3t@idp.example/token",
+            "https://s3/cr3t@idp.example",
+            "https://user:pa@s3/cr3t@idp.example",
+            "https://svc/s3cr3t@collector.internal/v1/traces",
+            "https://discord.com/api/users/@me",
+        ] {
+            assert_eq!(endpoint_shown(url), "a https: URL", "{url}");
+        }
     }
 
     #[test]

@@ -58,6 +58,7 @@ use std::error::Error;
 use std::fmt;
 
 use crate::opaque::{OPAQUE_CLIENT_MESSAGE, UNAVAILABLE_CLIENT_MESSAGE};
+use crate::uri::is_uri_byte;
 
 /// A stable, machine-readable outcome class a client branches on:
 /// SCREAMING_SNAKE ASCII, checked when it is declared.
@@ -456,40 +457,6 @@ impl From<crate::DecodeError> for Problem {
         };
         Self::new(400, code::INVALID_ARGUMENT).with_detail(detail)
     }
-}
-
-/// Whether `byte` may appear in a URI reference (RFC 3986 §2): unreserved,
-/// reserved, or the `%` of a percent-encoded octet.
-const fn is_uri_byte(byte: u8) -> bool {
-    matches!(
-        byte,
-        b'A'..=b'Z'
-            | b'a'..=b'z'
-            | b'0'..=b'9'
-            | b'-'
-            | b'.'
-            | b'_'
-            | b'~'
-            | b':'
-            | b'/'
-            | b'?'
-            | b'#'
-            | b'['
-            | b']'
-            | b'@'
-            | b'!'
-            | b'$'
-            | b'&'
-            | b'\''
-            | b'('
-            | b')'
-            | b'*'
-            | b'+'
-            | b','
-            | b';'
-            | b'='
-            | b'%'
-    )
 }
 
 /// An error that says what its client may read, implemented once by a domain

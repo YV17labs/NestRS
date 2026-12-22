@@ -3,6 +3,7 @@
 
 use nest_rs_config::__private::{RetiredKey, RetiredKeys, is_loopback};
 use nest_rs_config::{Environment, Namespaced, config};
+use nest_rs_core::__private::is_uri_byte;
 use nest_rs_guards::__private::is_scope_token;
 
 use crate::metadata::ProtectedResourceMetadata;
@@ -39,14 +40,16 @@ nest_rs_core::inventory::submit! {
 #[derive(Clone, Debug, Default)]
 pub struct OAuthResourceConfig {
     /// The canonical URI clients name in their RFC 8707 `resource` parameter, and
-    /// the `aud` tokens must carry. Required, and refused at boot unless absolute
-    /// with a host, free of userinfo and fragment, and `https` — plain `http` only
-    /// on loopback under a declared development or test `<PREFIX>_ENV`; a
-    /// trailing slash is legal, and warned.
+    /// the `aud` tokens must carry, compared as written. Required, and refused at
+    /// boot unless absolute with a host, free of userinfo and fragment, written in
+    /// RFC 3986's characters (any other percent-encoded, as UTF-8 in the path, a
+    /// host in its `xn--` form) and `https`: plain `http` only on loopback under a
+    /// declared development or test `<PREFIX>_ENV`. A trailing slash is legal, and
+    /// warned.
     pub resource: Option<String>,
     /// Issuers of the authorization servers that mint tokens for this resource; at
     /// least one is required (RFC 9728 §2), each held to
-    /// [`resource`](Self::resource)'s rules.
+    /// [`resource`](Self::resource)'s rules, what its path's escapes decode to aside.
     pub authorization_servers: Vec<String>,
     /// The minimal scope set, advertised in the metadata document and the
     /// `WWW-Authenticate` challenge; empty, the [`Scope`](nest_rs_guards::Scope)s
@@ -259,13 +262,12 @@ fn validate_canonical_uri(
     if uri.contains('#') {
         return Err(refused("a fragment is not allowed"));
     }
-    // These end up inside a quoted `WWW-Authenticate` parameter.
-    if uri
-        .chars()
-        .any(|c| c.is_ascii_control() || matches!(c, '"' | '\\' | ' '))
-    {
+    // The document publishes the URI, and the challenge quotes the resource's.
+    if !uri.bytes().all(is_uri_byte) {
         return Err(refused(
-            "it contains a space, a quote or a control character",
+            "it holds a character RFC 3986 gives no URI (a space, a quote, a control character, \
+             one outside ASCII): percent-encode it, or write an internationalized host in its \
+             `xn--` form",
         ));
     }
     if uri.len() > 1 && uri.ends_with('/') {
@@ -647,15 +649,48 @@ mod tests {
         );
     }
 
+    /// RFC 9728 §1.2 and RFC 8707 §2 name a URI, which RFC 3986 §2 writes in a
+    /// closed set of ASCII: a quote would also end the challenge's parameter
+    /// early. Refused by setting, for the resource and an issuer alike.
     #[test]
-    fn a_quote_in_the_resource_cannot_escape_the_challenge_parameter() {
-        let err = resource("https://api.example.com/\"")
-            .into_metadata()
-            .expect_err("quote in the resource");
-        assert!(
-            nest_rs_core::error_message(&err).contains("quote"),
-            "got: {err:?}"
-        );
+    fn a_character_no_uri_holds_is_refused_and_its_percent_encoded_form_accepted() {
+        const TRUSTED: &str = "https://auth.example.com";
+        for uri in [
+            "https://api.example.com/café",
+            "https://café.example.com",
+            "https://api.example.com/mcp?tenant=é",
+            "https://api.example.com/{tenant}",
+            "https://api.example.com/a b",
+            "https://api.example.com/a\\b",
+            "https://api.example.com/\"",
+        ] {
+            for (config, setting) in [
+                (resource(uri), "RESOURCE"),
+                (issuers(&[TRUSTED, uri]), "AUTHORIZATION_SERVERS"),
+            ] {
+                let refused = config
+                    .into_metadata()
+                    .map_err(|e| nest_rs_core::error_message(&e))
+                    .expect_err(uri);
+                assert!(
+                    refused.contains(&nest_rs_config::var_name(
+                        OAuthResourceConfig::NAMESPACE,
+                        setting
+                    )),
+                    "{uri}: {refused}"
+                );
+                assert!(refused.contains("RFC 3986"), "{uri}: {refused}");
+                assert!(!refused.contains(uri), "{refused}");
+            }
+        }
+        for uri in [
+            "https://api.example.com/caf%C3%A9",
+            "https://xn--caf-dma.example.com",
+            "https://[2001:db8::1]:8443/mcp?tenant=a&b=(c)",
+        ] {
+            resource(uri).into_metadata().expect(uri);
+            issuers(&[TRUSTED, uri]).into_metadata().expect(uri);
+        }
     }
 
     /// The router answers `400` to a path decoding to no UTF-8, so no request

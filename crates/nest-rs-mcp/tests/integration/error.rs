@@ -157,10 +157,10 @@ const WITHHELD: &str = "/mcp/withheld";
 
 #[mcp(path = "/mcp/withheld")]
 #[derive(Clone, Default)]
-struct WithheldTools;
+struct WithheldTool;
 
 #[tools]
-impl WithheldTools {
+impl WithheldTool {
     /// Settle the ledger, through `.opaque()`.
     #[tool]
     #[public]
@@ -218,10 +218,10 @@ const CAUGHT: &str = "/mcp/withheld-and-caught";
 
 #[mcp(path = "/mcp/withheld-and-caught")]
 #[derive(Clone, Default)]
-struct CaughtTools;
+struct CaughtTool;
 
 #[tools]
-impl CaughtTools {
+impl CaughtTool {
     /// Settle the ledger, through `.opaque()`, a filter answering it.
     #[tool]
     #[public]
@@ -260,10 +260,10 @@ const KEPT: &str = "/mcp/withheld-and-kept";
 
 #[mcp(path = "/mcp/withheld-and-kept")]
 #[derive(Clone, Default)]
-struct KeptTools;
+struct KeptTool;
 
 #[tools]
-impl KeptTools {
+impl KeptTool {
     /// Settle the ledger, its `.opaque()` failure reported in band, as the
     /// specification reports a tool's.
     #[tool]
@@ -303,7 +303,7 @@ impl KeptTools {
 
 #[module(
     imports = [crate::open_mcp()],
-    providers = [WithheldTools, CaughtTools, KeptTools, AsConflict, AsUnavailable],
+    providers = [WithheldTool, CaughtTool, KeptTool, AsConflict, AsUnavailable],
 )]
 struct WithheldModule;
 

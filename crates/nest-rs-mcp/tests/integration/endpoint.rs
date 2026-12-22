@@ -68,10 +68,10 @@ const LISTENING: &str = "/mcp/listening";
 
 #[nest_rs_mcp::mcp(path = "/mcp/listening")]
 #[derive(Clone, Default)]
-struct ListeningTools;
+struct ListeningTool;
 
 #[nest_rs_mcp::tools]
-impl ListeningTools {
+impl ListeningTool {
     #[tool(description = "Answers at once.")]
     #[public]
     async fn ping(&self) -> Result<String, nest_rs_mcp::McpError> {
@@ -80,7 +80,7 @@ impl ListeningTools {
 }
 
 #[module(imports = [crate::open_mcp()], providers = [
-    ListeningTools])]
+    ListeningTool])]
 struct ListeningModule;
 
 /// The standalone `GET` stream has no end of its own: it ends cleanly at the

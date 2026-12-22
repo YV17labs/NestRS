@@ -83,10 +83,10 @@ type ByNameAuthn = AuthnGuard<ByName>;
 
 #[mcp(path = "/mcp/owned")]
 #[derive(Clone, Default)]
-struct OwnedTools;
+struct OwnedTool;
 
 #[tools]
-impl OwnedTools {
+impl OwnedTool {
     #[tool(description = "Answers at once.")]
     async fn ping(&self) -> Result<String, McpError> {
         Ok("pong".to_owned())
@@ -96,10 +96,10 @@ impl OwnedTools {
 /// The same path, on the endpoint an app opened.
 #[mcp(path = "/mcp/owned")]
 #[derive(Clone, Default)]
-struct OpenedTools;
+struct OpenedTool;
 
 #[tools]
-impl OpenedTools {
+impl OpenedTool {
     #[tool(description = "Answers at once.")]
     #[public]
     async fn ping(&self) -> Result<String, McpError> {
@@ -108,13 +108,13 @@ impl OpenedTools {
 }
 
 #[module(
-    providers = [ByName, ByNameAuthn, OwnedTools, OwnedTasks, GlobalGuards<(ByNameAuthn,)>],
+    providers = [ByName, ByNameAuthn, OwnedTool, OwnedTasksTool, GlobalGuards<(ByNameAuthn,)>],
 )]
 struct GatedModule;
 
 #[module(
     imports = [crate::open_mcp()],
-    providers = [ByName, ByNameAuthn, OpenedTools, GlobalGuards<(ByNameAuthn,)>],
+    providers = [ByName, ByNameAuthn, OpenedTool, GlobalGuards<(ByNameAuthn,)>],
 )]
 struct PublicModule;
 
@@ -410,7 +410,7 @@ async fn a_principal_naming_no_subject_is_refused_a_session() {
         max_concurrent_sessions: 1,
         ..McpConfig::default()
     })],
-    providers = [ByName, ByNameAuthn, OwnedTools, GlobalGuards<(ByNameAuthn,)>],
+    providers = [ByName, ByNameAuthn, OwnedTool, GlobalGuards<(ByNameAuthn,)>],
 )]
 struct OnePlaceModule;
 
@@ -477,7 +477,7 @@ async fn a_session_a_public_endpoint_stored_is_refused_to_every_caller_of_a_gate
 }
 
 const TASKS: &str = "/mcp/owned-tasks";
-task_host!(OwnedTasks, "/mcp/owned-tasks", "start");
+task_host!(OwnedTasksTool, "/mcp/owned-tasks", "start");
 
 /// `method` on the task `task` names, through `session` as `named`.
 async fn on_task(app: &TestApp, session: &str, named: &str, method: &str, task: &str) -> String {
@@ -672,7 +672,7 @@ impl SessionStore for BoundStore {
     providers = [
         ByName,
         ByNameAuthn,
-        OwnedTools,
+        OwnedTool,
         GlobalGuards<(ByNameAuthn,)>,
         BoundStore as dyn SessionStore,
     ],

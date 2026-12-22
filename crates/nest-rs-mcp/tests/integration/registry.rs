@@ -264,10 +264,10 @@ const PROMPTS: &str = "/mcp/prompts";
 
 #[mcp(path = "/mcp/prompts")]
 #[derive(Clone, Default)]
-struct OpeningPrompts;
+struct OpeningPromptTool;
 
 #[tools]
-impl OpeningPrompts {
+impl OpeningPromptTool {
     /// Open a note.
     #[prompt]
     #[public]
@@ -281,10 +281,10 @@ impl OpeningPrompts {
 
 #[mcp(path = "/mcp/prompts")]
 #[derive(Clone, Default)]
-struct ClosingPrompts;
+struct ClosingPromptTool;
 
 #[tools]
-impl ClosingPrompts {
+impl ClosingPromptTool {
     /// Close a note.
     #[prompt]
     #[public]
@@ -296,7 +296,7 @@ impl ClosingPrompts {
     }
 }
 
-#[module(imports = [crate::open_mcp()], providers = [OpeningPrompts, ClosingPrompts])]
+#[module(imports = [crate::open_mcp()], providers = [OpeningPromptTool, ClosingPromptTool])]
 struct PromptsApp;
 
 /// rmcp's refusal of a prompt its host does not declare is no answer for the
@@ -371,9 +371,9 @@ fn opening_note() -> Result<GetPromptResult, McpError> {
 
 const NOTES: &str = "/mcp/notes";
 
-prompt_host!(NotesOpening, "/mcp/notes", opening, opening_note());
+prompt_host!(NotesOpeningTool, "/mcp/notes", opening, opening_note());
 prompt_host!(
-    NotesClosing,
+    NotesClosingTool,
     "/mcp/notes",
     closing,
     the_note_is_gone("closing")
@@ -383,9 +383,9 @@ prompt_host!(
 /// cannot read it, so its own listing says what it serves.
 #[mcp(path = "/mcp/notes")]
 #[derive(Clone)]
-struct DraftNotes;
+struct DraftNotesTool;
 
-impl ServerHandler for DraftNotes {
+impl ServerHandler for DraftNotesTool {
     fn get_info(&self) -> ServerConfig {
         ServerConfig::new(ServerCapabilities::builder().enable_prompts().build())
     }
@@ -416,7 +416,7 @@ impl ServerHandler for DraftNotes {
     }
 }
 
-#[module(imports = [crate::open_mcp()], providers = [NotesOpening, NotesClosing, DraftNotes])]
+#[module(imports = [crate::open_mcp()], providers = [NotesOpeningTool, NotesClosingTool, DraftNotesTool])]
 struct NotesApp;
 
 const NOTES_REVERSED: &str = "/mcp/notes-reversed";
@@ -496,16 +496,16 @@ async fn a_prompt_is_answered_by_the_host_declaring_it_whatever_it_answers() {
 }
 
 const TASKS: &str = "/mcp/tasks";
-task_host!(FirstTasks, "/mcp/tasks", "start_first");
-task_host!(SecondTasks, "/mcp/tasks", "start_second");
+task_host!(FirstTasksTool, "/mcp/tasks", "start_first");
+task_host!(SecondTasksTool, "/mcp/tasks", "start_second");
 
-#[module(imports = [crate::open_mcp()], providers = [FirstTasks, SecondTasks])]
+#[module(imports = [crate::open_mcp()], providers = [FirstTasksTool, SecondTasksTool])]
 struct TasksApp;
 
 const LONE_TASKS: &str = "/mcp/lone-tasks";
-task_host!(LoneTasks, "/mcp/lone-tasks", "start_lone");
+task_host!(LoneTasksTool, "/mcp/lone-tasks", "start_lone");
 
-#[module(imports = [crate::open_mcp()], providers = [LoneTasks])]
+#[module(imports = [crate::open_mcp()], providers = [LoneTasksTool])]
 struct LoneTasksApp;
 
 /// rmcp's `TaskManager` refuses a task it does not hold as `unknown task:
@@ -634,15 +634,23 @@ macro_rules! serving_hosts {
 }
 
 const SERVING_LAST: &str = "/mcp/serving-last";
-serving_hosts!("/mcp/serving-last", ServingNoneFirst, ServingAllLast);
+serving_hosts!(
+    "/mcp/serving-last",
+    ServingNoneFirstTool,
+    ServingAllLastTool
+);
 
-#[module(imports = [crate::open_mcp()], providers = [ServingNoneFirst, ServingAllLast])]
+#[module(imports = [crate::open_mcp()], providers = [ServingNoneFirstTool, ServingAllLastTool])]
 struct ServingLastApp;
 
 const SERVING_FIRST: &str = "/mcp/serving-first";
-serving_hosts!("/mcp/serving-first", ServingNoneLast, ServingAllFirst);
+serving_hosts!(
+    "/mcp/serving-first",
+    ServingNoneLastTool,
+    ServingAllFirstTool
+);
 
-#[module(imports = [crate::open_mcp()], providers = [ServingAllFirst, ServingNoneLast])]
+#[module(imports = [crate::open_mcp()], providers = [ServingAllFirstTool, ServingNoneLastTool])]
 struct ServingFirstApp;
 
 /// A host that does not serve a method (`-32601`) never answers for one that
@@ -661,7 +669,7 @@ async fn a_host_serving_no_method_never_answers_for_one_serving_it() {
             .iter()
             .map(|meta| meta.host())
             .collect::<Vec<_>>(),
-        ["ServingAllFirst", "ServingNoneLast"],
+        ["ServingAllFirstTool", "ServingNoneLastTool"],
     );
     for (app, path) in [
         (&serving_last, SERVING_LAST),
@@ -1753,10 +1761,10 @@ macro_rules! note_host {
     };
 }
 
-note_host!(FirstNotes, "first");
-note_host!(SecondNotes, "second");
+note_host!(FirstNotesTool, "first");
+note_host!(SecondNotesTool, "second");
 
-#[module(providers = [FirstNotes, SecondNotes])]
+#[module(providers = [FirstNotesTool, SecondNotesTool])]
 struct ClashingTemplateModule;
 
 /// The first host to find a row would answer for every URI the template
@@ -1774,7 +1782,7 @@ async fn a_duplicate_resource_template_on_one_path_fails_boot() {
         "the failure names the contested template: {err}",
     );
     assert!(
-        err.contains("FirstNotes") && err.contains("SecondNotes"),
+        err.contains("FirstNotesTool") && err.contains("SecondNotesTool"),
         "…and both owning providers: {err}",
     );
 }
@@ -2161,10 +2169,10 @@ impl Tag {
 
 #[mcp(path = "/mcp/tagged")]
 #[derive(Clone, Default)]
-struct TaggedTwiceTools;
+struct TaggedTwiceTool;
 
 #[tools]
-impl TaggedTwiceTools {
+impl TaggedTwiceTool {
     /// Answer with a constant.
     #[tool]
     #[public]
@@ -2175,7 +2183,7 @@ impl TaggedTwiceTools {
     }
 }
 
-#[module(imports = [crate::open_mcp()], providers = [TaggedTwiceTools])]
+#[module(imports = [crate::open_mcp()], providers = [TaggedTwiceTool])]
 struct TaggedTwiceModule;
 
 /// Every operation's site is composed at the boot's wiring step, so one that
@@ -2194,7 +2202,7 @@ async fn two_values_of_one_hidden_type_on_a_tool_fail_the_boot_naming_it_and_the
         .find_map(|cause| cause.downcast_ref::<nest_rs_core::DuplicateMetaError>())
         .unwrap_or_else(|| panic!("the site's own refusal: {refused:#}"));
     assert_eq!(duplicate.type_name, std::any::type_name::<Tag>());
-    assert_eq!(duplicate.declared_on, "TaggedTwiceTools::ping");
+    assert_eq!(duplicate.declared_on, "TaggedTwiceTool::ping");
 }
 
 /// A host the boot never served over HTTP still has its endpoint checked: two
@@ -2233,7 +2241,10 @@ async fn each_operation_mounts_on_a_line_of_its_own() {
             )
         })
         .collect();
-    for (host, method) in [("OpeningPrompts", "opening"), ("ClosingPrompts", "closing")] {
+    for (host, method) in [
+        ("OpeningPromptTool", "opening"),
+        ("ClosingPromptTool", "closing"),
+    ] {
         assert!(
             mounted.contains(&(
                 Some(host.to_owned()),
@@ -2591,15 +2602,15 @@ mod posture {
         );
     }
 
-    #[module(providers = [UndeclaredTool2])]
+    #[module(providers = [SecondUndeclaredTool])]
     struct ClosedUndeclaredModule;
 
     #[mcp(path = "/mcp/closed")]
     #[derive(Clone, Default)]
-    struct UndeclaredTool2;
+    struct SecondUndeclaredTool;
 
     #[tools]
-    impl UndeclaredTool2 {
+    impl SecondUndeclaredTool {
         /// Stated none.
         #[tool]
         async fn covered(&self) -> Result<String, McpError> {
@@ -2621,15 +2632,15 @@ mod posture {
             .assert_status(nest_rs_http::StatusCode::UNAUTHORIZED);
     }
 
-    #[module(imports = [crate::open_mcp()], providers = [PublicTool2])]
+    #[module(imports = [crate::open_mcp()], providers = [SecondPublicTool])]
     struct OpenedPublicModule;
 
     #[mcp(path = "/mcp/opened")]
     #[derive(Clone, Default)]
-    struct PublicTool2;
+    struct SecondPublicTool;
 
     #[tools]
-    impl PublicTool2 {
+    impl SecondPublicTool {
         /// Open.
         #[tool]
         #[public]

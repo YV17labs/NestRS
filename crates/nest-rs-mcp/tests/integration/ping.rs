@@ -17,10 +17,10 @@ const PINGED: &str = "/mcp/pinged";
 
 #[nest_rs_mcp::mcp(path = "/mcp/pinged")]
 #[derive(Clone, Default)]
-struct PingedTools;
+struct PingedTool;
 
 #[nest_rs_mcp::tools]
-impl PingedTools {
+impl PingedTool {
     #[tool(description = "Answers at once.")]
     #[public]
     async fn echo(&self) -> Result<String, nest_rs_mcp::McpError> {
@@ -28,7 +28,7 @@ impl PingedTools {
     }
 }
 
-#[module(imports = [crate::open_mcp()], providers = [PingedTools])]
+#[module(imports = [crate::open_mcp()], providers = [PingedTool])]
 struct PingedModule;
 
 const INTERVAL: Duration = Duration::from_secs(20);

@@ -37,7 +37,7 @@ impl Guard for Recorder {
         );
         assert!(
             view.host()
-                .is_some_and(|host| host.ends_with("::NotesHost")),
+                .is_some_and(|host| host.ends_with("::NotesTool")),
             "the view names its host type",
         );
         self.seen.lock().expect("touched here alone").push(format!(
@@ -109,10 +109,10 @@ struct Note {
 #[mcp(path = "/mcp/notes")]
 #[use_guards(Recorder)]
 #[derive(Clone, Default)]
-struct NotesHost;
+struct NotesTool;
 
 #[tools]
-impl NotesHost {
+impl NotesTool {
     #[resources]
     #[public]
     async fn notes(&self) -> Result<Vec<Resource>, McpError> {
@@ -159,7 +159,7 @@ impl NotesHost {
 
 #[module(
     imports = [crate::open_mcp()],
-    providers = [NotesHost, Recorder, Closed, RequestViews]
+    providers = [NotesTool, Recorder, Closed, RequestViews]
 )]
 struct NotesModule;
 
@@ -403,10 +403,10 @@ impl GuardFor<nest_rs_mcp::McpView> for NeverProvided {}
 
 #[mcp(path = "/mcp/orphan-resource")]
 #[derive(Clone, Default)]
-struct OrphanResourceHost;
+struct OrphanResourceTool;
 
 #[tools]
-impl OrphanResourceHost {
+impl OrphanResourceTool {
     /// A resource whose guard nothing provides.
     #[resource(template = "orphan://{id}")]
     #[public]
@@ -416,7 +416,7 @@ impl OrphanResourceHost {
     }
 }
 
-#[module(imports = [crate::open_mcp()], providers = [OrphanResourceHost])]
+#[module(imports = [crate::open_mcp()], providers = [OrphanResourceTool])]
 struct OrphanResourceModule;
 
 #[tokio::test]
@@ -448,10 +448,10 @@ const TAGS: &str = "/mcp/tags";
 
 #[mcp(path = "/mcp/tags")]
 #[derive(Clone, Default)]
-struct TagsHost;
+struct TagsTool;
 
 #[tools]
-impl TagsHost {
+impl TagsTool {
     /// One tag, read off its slug.
     #[resource(template = "tag://{slug}")]
     #[public]
@@ -460,17 +460,17 @@ impl TagsHost {
     }
 }
 
-#[module(imports = [crate::open_mcp()], providers = [TagsHost])]
+#[module(imports = [crate::open_mcp()], providers = [TagsTool])]
 struct TagsModule;
 
 const DRAFTS: &str = "/mcp/drafts";
 
 #[mcp(path = "/mcp/drafts")]
 #[derive(Clone, Default)]
-struct DraftsHost;
+struct DraftsTool;
 
 #[tools]
-impl DraftsHost {
+impl DraftsTool {
     /// A draft, read off a variable its body leaves unused.
     #[resource(template = "draft://{_id}")]
     #[public]
@@ -479,7 +479,7 @@ impl DraftsHost {
     }
 }
 
-#[module(imports = [crate::open_mcp()], providers = [DraftsHost])]
+#[module(imports = [crate::open_mcp()], providers = [DraftsTool])]
 struct DraftsModule;
 
 /// A parameter named to say its body leaves it unused binds its variable as any

@@ -665,10 +665,10 @@ const INTERCEPTED: &str = "/mcp/intercepted";
 #[mcp(path = "/mcp/intercepted")]
 #[use_interceptors(Around)]
 #[derive(Clone, Default)]
-struct InterceptedTools;
+struct InterceptedTool;
 
 #[tools]
-impl InterceptedTools {
+impl InterceptedTool {
     /// Answer with a constant.
     #[tool]
     #[public]
@@ -686,7 +686,7 @@ impl InterceptedTools {
     }
 }
 
-#[module(imports = [crate::open_mcp()], providers = [InterceptedTools, Around, AroundLog])]
+#[module(imports = [crate::open_mcp()], providers = [InterceptedTool, Around, AroundLog])]
 struct InterceptedModule;
 
 #[tokio::test]
@@ -832,10 +832,10 @@ const LEDGER: &str = "/mcp/ledger";
 
 #[mcp(path = "/mcp/ledger")]
 #[derive(Clone, Default)]
-struct LedgerTools;
+struct LedgerTool;
 
 #[tools]
-impl LedgerTools {
+impl LedgerTool {
     /// Charge the account — the ledger refuses it.
     #[tool]
     #[public]
@@ -852,7 +852,7 @@ impl LedgerTools {
     }
 }
 
-#[module(imports = [crate::open_mcp()], providers = [LedgerTools, LedgerConflict])]
+#[module(imports = [crate::open_mcp()], providers = [LedgerTool, LedgerConflict])]
 struct LedgerModule;
 
 #[tokio::test]
@@ -902,10 +902,10 @@ const ALIASED_LEDGER: &str = "/mcp/aliased-ledger";
 
 #[mcp(path = "/mcp/aliased-ledger")]
 #[derive(Clone, Default)]
-struct AliasedLedgerTools;
+struct AliasedLedgerTool;
 
 #[tools]
-impl AliasedLedgerTools {
+impl AliasedLedgerTool {
     /// Report the balance through the alias.
     #[tool]
     #[public]
@@ -937,7 +937,7 @@ impl AliasedLedgerTools {
     }
 }
 
-#[module(imports = [crate::open_mcp()], providers = [AliasedLedgerTools, LedgerConflict])]
+#[module(imports = [crate::open_mcp()], providers = [AliasedLedgerTool, LedgerConflict])]
 struct AliasedLedgerModule;
 
 /// A `Result` behind an alias answers as the one spelled out, whatever error
@@ -1093,10 +1093,10 @@ const VAULT: &str = "/mcp/vault";
 #[use_exception_filters(SealedAtHost)]
 #[use_interceptors(AroundHost)]
 #[derive(Clone, Default)]
-struct VaultTools;
+struct VaultTool;
 
 #[tools]
-impl VaultTools {
+impl VaultTool {
     /// Open the vault, under a filter and an interceptor of its own.
     #[tool]
     #[public]
@@ -1118,10 +1118,10 @@ const BARE_VAULT: &str = "/mcp/bare-vault";
 
 #[mcp(path = "/mcp/bare-vault")]
 #[derive(Clone, Default)]
-struct BareVaultTools;
+struct BareVaultTool;
 
 #[tools]
-impl BareVaultTools {
+impl BareVaultTool {
     /// Open the vault under the app's layers alone.
     #[tool]
     #[public]
@@ -1131,7 +1131,7 @@ impl BareVaultTools {
 }
 
 #[module(imports = [crate::open_mcp()], providers = [
-    VaultTools, BareVaultTools, SealedAtMethod, SealedAtHost, SealedAtApp,
+    VaultTool, BareVaultTool, SealedAtMethod, SealedAtHost, SealedAtApp,
     ScopeLog, AroundApp, AroundHost, AroundMethod,
 ])]
 struct VaultModule;

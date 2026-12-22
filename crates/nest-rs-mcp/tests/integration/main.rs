@@ -437,7 +437,7 @@ pub(crate) async fn read_to_end(stream: &mut TcpStream) -> String {
     String::from_utf8_lossy_owned(rest)
 }
 
-/// Where [`WritingTools`] is served.
+/// Where [`WritingTool`] is served.
 pub(crate) const WRITING: &str = "/mcp/writing";
 
 /// How often `tick` writes to its session.
@@ -452,9 +452,9 @@ pub(crate) const WAIT: Duration = Duration::from_secs(80);
 /// session is gone; `wait` answers after [`WAIT`].
 #[nest_rs_mcp::mcp(path = "/mcp/writing")]
 #[derive(Clone, Default)]
-pub(crate) struct WritingTools;
+pub(crate) struct WritingTool;
 
-impl nest_rs_mcp::ServerHandler for WritingTools {
+impl nest_rs_mcp::ServerHandler for WritingTool {
     fn get_info(&self) -> nest_rs_mcp::ServerConfig {
         nest_rs_mcp::ServerConfig::new(
             nest_rs_mcp::model::ServerCapabilities::builder()
@@ -520,7 +520,7 @@ impl nest_rs_mcp::ServerHandler for WritingTools {
     }
 }
 
-#[nest_rs_core::module(imports = [crate::open_mcp()], providers = [WritingTools])]
+#[nest_rs_core::module(imports = [crate::open_mcp()], providers = [WritingTool])]
 pub(crate) struct WritingModule;
 
 /// [`WritingModule`] served under `config`, the event streams' keep-alive off:

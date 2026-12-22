@@ -69,10 +69,10 @@ impl Interceptor for Tenancy {
 
 #[mcp(path = "/mcp/ambient")]
 #[derive(Clone, Default)]
-struct WhoamiTools;
+struct WhoamiTool;
 
 #[tools]
-impl WhoamiTools {
+impl WhoamiTool {
     /// Say what the operation runs under: its trace, its caller, its tenant.
     #[tool]
     #[public]
@@ -86,7 +86,7 @@ impl WhoamiTools {
 }
 
 #[module(providers = [
-    WhoamiTools,
+    WhoamiTool,
     Attaching,
     Tenancy,
     EndpointGuards<McpView, (Attaching,)>,
@@ -259,10 +259,10 @@ mod parameter {
 
     #[mcp(path = "/mcp/ctx")]
     #[derive(Clone, Default)]
-    struct CtxTools;
+    struct CtxTool;
 
     #[tools]
-    impl CtxTools {
+    impl CtxTool {
         /// Say who is calling.
         #[tool]
         #[public]
@@ -297,7 +297,7 @@ mod parameter {
     #[module(providers = [
         CallerGuard,
         AuthorGuard,
-        CtxTools,
+        CtxTool,
         EndpointGuards<McpView, (CallerGuard,)>,
     ])]
     struct CtxModule;
@@ -472,10 +472,10 @@ mod needed_principal {
 
     #[mcp(path = "/mcp/named")]
     #[derive(Clone, Default)]
-    struct NamedTools;
+    struct NamedTool;
 
     #[tools]
-    impl NamedTools {
+    impl NamedTool {
         /// Say who the credential names.
         #[tool]
         #[public]
@@ -488,7 +488,7 @@ mod needed_principal {
     #[module(providers = [
         CallerGuard,
         Identifies,
-        NamedTools,
+        NamedTool,
         EndpointGuards<McpView, (CallerGuard,)>,
     ])]
     struct NamedModule;

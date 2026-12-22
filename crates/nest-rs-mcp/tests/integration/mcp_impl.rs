@@ -465,12 +465,12 @@ impl Default for Shelf {
 
 #[mcp(path = "/mcp/impl-witness/borrowing")]
 #[derive(Clone, Default)]
-struct BorrowingTools {
+struct BorrowingTool {
     shelf: Shelf,
 }
 
 #[tools]
-impl BorrowingTools {
+impl BorrowingTool {
     /// Say where the stock sits.
     #[tool]
     #[public]
@@ -506,7 +506,7 @@ impl BorrowingTools {
     }
 }
 
-#[module(imports = [crate::open_mcp()], providers = [BorrowingTools])]
+#[module(imports = [crate::open_mcp()], providers = [BorrowingTool])]
 struct BorrowingModule;
 
 #[tokio::test]
@@ -547,7 +547,7 @@ const FRAGMENTS: &str = "/mcp/impl-witness/fragments";
 
 #[mcp(path = "/mcp/impl-witness/fragments")]
 #[derive(Clone, Default)]
-struct FragmentTools {
+struct FragmentTool {
     shelf: Shelf,
 }
 
@@ -556,7 +556,7 @@ struct FragmentTools {
 macro_rules! declare_fragment_tools {
     ($($operations:tt)*) => {
         #[tools]
-        impl FragmentTools {
+        impl FragmentTool {
             $($operations)*
         }
     };
@@ -613,7 +613,7 @@ declare_fragment_tools! {
     }
 }
 
-#[module(imports = [crate::open_mcp()], providers = [FragmentTools])]
+#[module(imports = [crate::open_mcp()], providers = [FragmentTool])]
 struct FragmentModule;
 
 #[tokio::test]

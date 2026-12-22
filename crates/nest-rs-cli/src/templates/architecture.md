@@ -305,9 +305,9 @@ word — pick the domain word (`programs`, not `apps`; `sign_in`, not `oauth`);
 
 ```
 structure   apps  crates  features  src  bin  tests
-roles       mod  module  service  controller  resolver  gateway  tool
-            processor  tasks  listener  indicator  guard  strategy  pipe
-            config  interceptor  exception_filter
+roles       mod  lib  main  module  service  controller  resolver  gateway
+            tool  processor  tasks  listener  indicator  guard  strategy
+            pipe  config  interceptor  exception_filter
             entity  error  constants  testing
 singulars   dto  command  event  input  subject
 plurals     services  entities  dtos  commands  inputs  guards

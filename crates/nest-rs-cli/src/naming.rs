@@ -536,6 +536,8 @@ mod tests {
             ("apps", "structure"),
             ("crates", "structure"),
             ("bin", "structure"),
+            ("lib", "roles"),
+            ("main", "roles"),
             ("service", "roles"),
             ("module", "roles"),
             ("entity", "roles"),
@@ -564,7 +566,9 @@ mod tests {
         assert_eq!(reserved_category("filter"), None);
         assert!(validate_not_reserved("apps").is_err());
         assert!(validate_not_reserved("programs").is_ok());
-        assert!(validate_feature_name("bin").is_err());
+        for name in ["bin", "lib", "main"] {
+            assert!(validate_feature_name(name).is_err(), "{name}");
+        }
     }
 
     /// The rules file spells a word of two parts in snake case, and the kebab
@@ -581,6 +585,8 @@ mod tests {
             ("GUARDS", "guards"),
             ("Inputs", "inputs"),
             ("BIN", "bin"),
+            ("LIB", "lib"),
+            ("Main", "main"),
             ("OAuth", "oauth"),
             ("OAUTH", "oauth"),
         ] {

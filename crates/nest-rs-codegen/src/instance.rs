@@ -25,6 +25,8 @@ pub const RESERVED_VOCABULARY: &[&str] = &[
     "bin",
     "tests",
     "mod",
+    "lib",
+    "main",
     "module",
     "service",
     "controller",
@@ -163,6 +165,8 @@ mod tests {
             parse_quote!(ExceptionFilter),
             parse_quote!(Guards),
             parse_quote!(Bin),
+            parse_quote!(Lib),
+            parse_quote!(Main),
             parse_quote!(GUARDS),
             parse_quote!(OAuth),
         ] {

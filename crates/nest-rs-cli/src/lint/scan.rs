@@ -558,6 +558,8 @@ mod tests {
         ("posts/http/config.rs", &["#[config] pub struct PostsHttpConfig;", "pub struct HttpV2Config;"], "`HttpV2Config` ends in `Config` and carries no `#[config]` => name it `PostHttpV2Options` — a struct nested in a config is vocabulary"),
         ("billing/invoices/config.rs", &["#[config] pub struct BillingInvoicesConfig;", "pub struct InvoiceRetryConfig;"], "`InvoiceRetryConfig` ends in `Config` and carries no `#[config]` => name it `InvoiceRetry` — a struct nested in a config is vocabulary"),
         ("audio/config.rs", &["#[config] pub struct AudioConfig;", "pub struct AudioRetry;", "pub struct AudioRetryOptions;", "pub struct RetryConfig;"], "`RetryConfig` ends in `Config` and carries no `#[config]` => name it `AudioRetryOptionsV2` — a struct nested in a config is vocabulary"),
+        ("audio/config.rs", &["#[config] pub struct AudioConfig;", "#[config] pub struct LibConfig;"], "`LibConfig` does not open with `Audio`, its module's word => name it `AudioLibConfig` in `audio_lib/config.rs` — a word of its own takes a file of its own"),
+        ("@apps/api/src/status/controller.rs", &["#[controller] pub struct MainController;"], "`MainController` does not open with `Status`, its module's word => name it `StatusController` — a name's first word is its module"),
     ];
 
     /// Read with the imports each writes alone.

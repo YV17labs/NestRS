@@ -286,6 +286,22 @@ mod tests {
                     "Bearer error_description=\"no resource_metadata here\", {POINTER}"
                 )],
             ),
+            (
+                &[
+                    r#"Bearer realm="a", Bearer realm="b""#,
+                    r#"Bearer realm="c""#,
+                ],
+                vec![
+                    format!(r#"Bearer realm="a", {POINTER}, Bearer realm="b", {POINTER}"#),
+                    format!(r#"Bearer realm="c", {POINTER}"#),
+                ],
+            ),
+            (
+                &[r#"Bearer resource_metadata="https://other.example/x", Bearer realm="b""#],
+                vec![format!(
+                    r#"Bearer resource_metadata="https://other.example/x", Bearer realm="b", {POINTER}"#
+                )],
+            ),
         ] {
             let res = refused(StatusCode::UNAUTHORIZED, sent);
             assert_eq!(stamped(res, Vec::new()), expected, "{sent:?}");
@@ -359,8 +375,8 @@ mod tests {
         const EDGE: &str = "Bearer error=\"insufficient_scope\", scope=\"posts:write\"";
         const BASIC: &str = "Basic realm=\"api\"";
         const ELSEWHERE: &str = "Bearer resource_metadata=\"https://other.example/x\"";
-        let whole =
-            format!("Bearer error=\"insufficient_scope\", {POINTER}, scope=\"posts:write\"");
+        let step_up = format!(r#"error="insufficient_scope", {POINTER}, scope="posts:write""#);
+        let whole = format!("Bearer {step_up}");
         for (sent, expected) in [
             (&[EDGE][..], vec![format!("{EDGE}, {POINTER}")]),
             (
@@ -380,6 +396,22 @@ mod tests {
                 vec![BASIC.to_owned(), format!("{EDGE}, {POINTER}")],
             ),
             (&[ELSEWHERE], vec![ELSEWHERE.to_owned()]),
+            (
+                &[
+                    r#"Bearer realm="a", Bearer realm="b""#,
+                    r#"Bearer realm="c""#,
+                ],
+                vec![
+                    format!(r#"Bearer realm="a", {step_up}, Bearer realm="b", {step_up}"#),
+                    format!(r#"Bearer realm="c", {step_up}"#),
+                ],
+            ),
+            (
+                &[r#"Bearer resource_metadata="https://other.example/x", Bearer realm="b""#],
+                vec![format!(
+                    r#"Bearer resource_metadata="https://other.example/x", Bearer realm="b", {step_up}"#
+                )],
+            ),
             (&[], vec![whole]),
         ] {
             let mut res = refused(StatusCode::FORBIDDEN, sent);
@@ -454,6 +486,29 @@ mod tests {
             [RICHER],
             "this resource's scopes go with its own document",
         );
+    }
+
+    /// A list may be spaced otherwise than this writes one (RFC 9110 §5.6.1), so
+    /// a value written again without a gain would show.
+    #[test]
+    fn a_value_that_gains_nothing_leaves_as_the_bytes_it_was() {
+        for (untouched, stands) in [
+            (r#"Basic  realm="api" ,charset="UTF-8""#, false),
+            (
+                r#"Bearer  resource_metadata="https://other.example/x" ,"#,
+                true,
+            ),
+        ] {
+            let res = refused(StatusCode::UNAUTHORIZED, &[untouched]);
+            assert_eq!(stamped(res, Vec::new()), [untouched]);
+
+            let mut res = refused(StatusCode::FORBIDDEN, &[untouched]);
+            res.extensions_mut()
+                .insert(RequiredScopes::new([POSTS_WRITE]));
+            let left = stamped(res, Vec::new());
+            assert_eq!(left[0], untouched);
+            assert_eq!(left.len(), if stands { 1 } else { 2 }, "{left:?}");
+        }
     }
 
     #[test]

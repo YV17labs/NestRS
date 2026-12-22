@@ -1,8 +1,12 @@
+use std::sync::Mutex;
+
+use nest_rs_core::client_operation::ClientOperation;
+use nest_rs_mail::MailConfig;
 use nest_rs_testing::{LogCapture, TestAuthority};
 
-use super::{booted, certificate, dialling, signing_in};
+use super::{SHORT, booted, certificate, dialling, signing_in};
 use crate::WELCOME;
-use crate::smtp_peer::SmtpPeer;
+use crate::smtp_peer::{MESSAGE, SmtpPeer};
 
 /// The headers of a message, before the blank line ending them.
 fn headers(data: &str) -> &str {
@@ -71,4 +75,71 @@ async fn a_blind_copy_is_a_recipient_no_header_names() {
     assert!(head.contains("Reply-To: help@acme.test"), "{head}");
     assert!(!accepted.data.contains("eve"), "{}", accepted.data);
     assert!(!head.to_lowercase().contains("bcc"), "{head}");
+}
+
+/// What the recorder was handed of each operation: its histogram, its name, its
+/// attributes and its class where it failed.
+type Recorded = (String, String, Vec<(String, String)>, Option<String>);
+
+static RECORDED: Mutex<Vec<Recorded>> = Mutex::new(Vec::new());
+
+fn capture(operation: &ClientOperation<'_>) {
+    RECORDED.lock().expect("lock").push((
+        operation.duration().name().to_owned(),
+        operation.name().to_owned(),
+        operation
+            .attributes()
+            .iter()
+            .map(|(key, value)| ((*key).to_owned(), value.to_string()))
+            .collect(),
+        operation.error_type().map(str::to_owned),
+    ));
+}
+
+#[tokio::test]
+async fn each_send_is_a_client_operation_named_for_the_mail_and_its_server() {
+    nest_rs_core::__private::set_client_recorder(capture, true);
+    let authority = TestAuthority::new();
+    let peer = SmtpPeer::implicit_tls(&certificate(&authority)).await;
+    let config = MailConfig {
+        connect_timeout: SHORT / 2,
+        command_timeout: SHORT / 2,
+        send_timeout: SHORT,
+        ..dialling(&peer, &authority)
+    };
+    let (_app, mailer) = booted(config).await;
+    let mail = || WELCOME.to("ada@home.test").expect("a mail");
+    mailer.send(mail()).await.expect("accepted");
+    peer.answers("RCPT", "550 5.1.1 never");
+    mailer.send(mail()).await.expect_err("refused");
+    peer.falls_silent("MAIL");
+    mailer.send(mail()).await.expect_err("silent");
+    peer.answers("DATA", "words");
+    mailer.send(mail()).await.expect_err("unreadable");
+    peer.falls_silent(MESSAGE);
+    mailer
+        .send(mail())
+        .await
+        .expect_err("cut by the whole bound");
+
+    let recorded = std::mem::take(&mut *RECORDED.lock().expect("lock"));
+    let classes: Vec<_> = recorded
+        .iter()
+        .map(|(.., class)| class.as_deref())
+        .collect();
+    assert_eq!(
+        classes,
+        [None, Some("550"), Some("timeout"), Some("_OTHER"), None]
+    );
+    for (histogram, name, attributes, _) in &recorded {
+        assert_eq!(histogram, "smtp.client.operation.duration");
+        assert_eq!(name, "send WelcomeMail");
+        assert_eq!(
+            *attributes,
+            [
+                ("server.address".to_owned(), "localhost".to_owned()),
+                ("server.port".to_owned(), peer.port().to_string()),
+            ]
+        );
+    }
 }

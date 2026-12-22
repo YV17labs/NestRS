@@ -3,13 +3,15 @@ use std::time::Duration;
 
 use nest_rs_config::{
     Bound, BoundedSetting, ClientTls, Config, ConfigError, ConfigField as _, ConfigService,
-    DurationBounds, Environment, Field, Floor, Namespaced, Setting, config, endpoint_shown,
+    CountBounds, DurationBounds, Environment, Field, Floor, Namespaced, Setting, config,
+    endpoint_shown,
 };
 use nest_rs_core::Secret;
 
 use crate::Mailbox;
 use crate::backend::{Backend, Security};
 
+const DEFAULT_MAX_CONNECTIONS: u32 = 5;
 const DEFAULT_CONNECT_TIMEOUT_SECS: u64 = 5;
 const DEFAULT_COMMAND_TIMEOUT_SECS: u64 = 10;
 const DEFAULT_SEND_TIMEOUT_SECS: u64 = 15;
@@ -45,6 +47,10 @@ pub struct MailConfig {
     /// system's, and the certificate presented to it, read from
     /// `<PREFIX>_MAIL__TLS_CA_CERT`, `TLS_CERT` and `TLS_KEY`.
     pub tls: ClientTls,
+    /// The most connections open to the server at once, reused from mail to mail;
+    /// one more mail waits for one within its own bound. Read from
+    /// `<PREFIX>_MAIL__MAX_CONNECTIONS`, from 1 to 100; defaults to 5.
+    pub max_connections: u32,
     /// The most a connection to the server waits to open, and its TLS handshake
     /// again. Read from `<PREFIX>_MAIL__CONNECT_TIMEOUT_SECS`; defaults to 5s, and
     /// is refused at or past [`send_timeout`](Self::send_timeout).
@@ -69,6 +75,7 @@ impl fmt::Debug for MailConfig {
             .field("username", &self.username)
             .field("password", &self.password)
             .field("tls", &self.tls)
+            .field("max_connections", &self.max_connections)
             .field("connect_timeout", &self.connect_timeout)
             .field("command_timeout", &self.command_timeout)
             .field("send_timeout", &self.send_timeout)
@@ -84,6 +91,7 @@ impl Default for MailConfig {
             username: Secret::new(String::new()),
             password: Secret::new(String::new()),
             tls: ClientTls::default(),
+            max_connections: DEFAULT_MAX_CONNECTIONS,
             connect_timeout: Duration::from_secs(DEFAULT_CONNECT_TIMEOUT_SECS),
             command_timeout: Duration::from_secs(DEFAULT_COMMAND_TIMEOUT_SECS),
             send_timeout: Duration::from_secs(DEFAULT_SEND_TIMEOUT_SECS),
@@ -116,6 +124,7 @@ impl Config for MailConfig {
             username: resolve_credential(username, base.username)?,
             password: resolve_credential(password, base.password)?,
             tls: ClientTls::overlay(env, "TLS", base.tls)?,
+            max_connections: Self::MAX_CONNECTIONS.read(env, base.max_connections)?,
             connect_timeout: Self::CONNECT_TIMEOUT.read(env, base.connect_timeout)?,
             command_timeout: Self::COMMAND_TIMEOUT.read(env, base.command_timeout)?,
             send_timeout: Self::SEND_TIMEOUT.read(env, base.send_timeout)?,
@@ -140,6 +149,18 @@ impl MailConfig {
     pub const USERNAME: Field = Field::new("USERNAME", "MailConfig::username");
     /// [`password`](Self::password)'s key and path.
     pub const PASSWORD: Field = Field::new("PASSWORD", "MailConfig::password");
+    /// The pool's size, bound to [`max_connections`](Self::max_connections).
+    pub const MAX_CONNECTIONS: BoundedSetting<u32> = BoundedSetting::new(
+        CountBounds::new(
+            Bound::new(1, "with none, no mail leaves"),
+            Bound::new(
+                100,
+                "a mail server refuses a client opening more at once, and mail sent by the \
+                 hundred is the queue's",
+            ),
+        ),
+        Field::new("MAX_CONNECTIONS", "MailConfig::max_connections"),
+    );
     /// The dial's bound, bound to [`connect_timeout`](Self::connect_timeout).
     pub const CONNECT_TIMEOUT: BoundedSetting<Duration> = BoundedSetting::new(
         DurationBounds::secs(
@@ -183,6 +204,7 @@ impl MailConfig {
     /// The transport this config names, once every refusal the read makes holds
     /// for one built in code too.
     pub(crate) fn backend(&self) -> nest_rs_config::Result<Backend> {
+        Self::MAX_CONNECTIONS.check(Self::NAMESPACE, self.max_connections)?;
         Self::CONNECT_TIMEOUT.check(Self::NAMESPACE, self.connect_timeout)?;
         Self::COMMAND_TIMEOUT.check(Self::NAMESPACE, self.command_timeout)?;
         self.checked(&ConfigService::for_namespace(Self::NAMESPACE))?
@@ -299,6 +321,7 @@ fn refuse_smtp_settings(env: &ConfigService) -> nest_rs_config::Result<()> {
         "TLS_CA_CERT",
         "TLS_CERT",
         "TLS_KEY",
+        MailConfig::MAX_CONNECTIONS.field().key(),
     ] {
         if let Some(set) = env.setting(key)? {
             return Err(set.refuse(UNREAD));
@@ -492,6 +515,7 @@ mod tests {
             for (key, value) in [
                 ("USERNAME", "s3cr3t"),
                 ("PASSWORD", "s3cr3t"),
+                ("MAX_CONNECTIONS", "3"),
                 ("CONNECT_TIMEOUT_SECS", "3"),
                 ("COMMAND_TIMEOUT_SECS", "3"),
             ] {
@@ -508,6 +532,18 @@ mod tests {
                 assert!(!refused.contains("s3cr3t"), "{refused}");
             }
         });
+    }
+
+    #[test]
+    fn the_pool_holds_one_connection_to_a_hundred() {
+        let from = ("FROM", "no-reply@acme.test");
+        assert_eq!(read(&[from]).expect("the default").max_connections, 5);
+        for held in ["1", "100"] {
+            read(&[from, ("MAX_CONNECTIONS", held)]).expect(held);
+        }
+        for refused in ["0", "101"] {
+            read(&[from, ("MAX_CONNECTIONS", refused)]).expect_err(refused);
+        }
     }
 
     #[test]

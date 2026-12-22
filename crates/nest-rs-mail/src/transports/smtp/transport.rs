@@ -3,10 +3,15 @@ use lettre::address::Envelope;
 use lettre::message::SinglePart;
 use nest_rs_config::Surface;
 use nest_rs_core::async_trait;
+use nest_rs_core::client_operation::{
+    ClientValue, PendingClientOperation, SERVER_ADDRESS, SERVER_PORT, is_recorded_here,
+};
+use nest_rs_core::duration_histogram::{DurationHistogram, MetricAttribute};
+use url::Host;
 
 use super::dialer::SmtpDialer;
 use super::error::SmtpError;
-use super::session::SmtpSession;
+use super::pool::SmtpPool;
 use crate::backend::{Security, SmtpServer};
 use crate::{MailConfig, MailDelivery, MailError, MailTransport, Mailbox};
 
@@ -20,28 +25,55 @@ nest_rs_core::inventory::submit! {
 const PLAINTEXT_OPEN: &str = "the mail server is reached in plaintext outside a dev profile: its \
      credentials and every mail travel unencrypted";
 
+/// Every mail handed to a mail server, from the wait for a connection to the
+/// server's answer.
+const SMTP_CLIENT_OPERATION_DURATION: DurationHistogram = DurationHistogram::new(
+    "smtp.client.operation.duration",
+    "Duration of mail transactions sent to the mail server.",
+    &[
+        0.01, 0.05, 0.1, 0.25, 0.5, 1.0, 2.5, 5.0, 10.0, 30.0, 60.0, 300.0, 600.0,
+    ],
+    &[
+        MetricAttribute::bounded(SERVER_ADDRESS),
+        MetricAttribute::bounded(SERVER_PORT),
+    ],
+);
+
 /// The transport an SMTP URL names.
 pub(crate) struct SmtpTransport {
-    dialer: SmtpDialer,
+    pool: SmtpPool,
+    /// The server, as an operation names it.
+    address: String,
+    port: u16,
 }
 
 impl SmtpTransport {
     pub(crate) fn new(server: SmtpServer, config: &MailConfig) -> nest_rs_config::Result<Self> {
         warn_when_open(&server);
         Ok(Self {
-            dialer: SmtpDialer::new(server, config)?,
+            address: match &server.host {
+                Host::Domain(name) => name.clone(),
+                Host::Ipv4(address) => address.to_string(),
+                Host::Ipv6(address) => address.to_string(),
+            },
+            port: server.port,
+            pool: SmtpPool::new(SmtpDialer::new(server, config)?, config.max_connections),
         })
     }
 
-    async fn hand_over(&self, mail: &Message) -> Result<(), SmtpError> {
-        let mut session = SmtpSession::open(&self.dialer).await?;
-        let sent = session.send(mail).await;
-        if session.is_usable() {
-            // The mail's own outcome is known: a goodbye left unanswered changes
-            // nothing of it.
-            session.quit().await.ok();
-        }
-        sent
+    /// The operation a send of `mail` is recorded as, started now; nothing where
+    /// nothing would record it.
+    fn pending(&self, mail: &str) -> Option<PendingClientOperation> {
+        is_recorded_here().then(|| {
+            PendingClientOperation::start(
+                &SMTP_CLIENT_OPERATION_DURATION,
+                format!("send {mail}"),
+                &[
+                    (SERVER_ADDRESS, ClientValue::Text(&self.address)),
+                    (SERVER_PORT, ClientValue::Integer(i64::from(self.port))),
+                ],
+            )
+        })
     }
 }
 
@@ -49,7 +81,18 @@ impl SmtpTransport {
 impl MailTransport for SmtpTransport {
     async fn deliver(&self, delivery: &MailDelivery) -> Result<(), MailError> {
         let mail = rendered(delivery)?;
-        Ok(self.hand_over(&mail).await?)
+        let pending = self.pending(delivery.message().name());
+        let sent = self.pool.send(&mail).await;
+        if let Some(pending) = pending {
+            let class = sent.as_ref().err().map(SmtpError::class);
+            pending.ended(&[], class.as_deref());
+        }
+        Ok(sent?)
+    }
+
+    async fn close(&self) -> Result<(), MailError> {
+        self.pool.close().await;
+        Ok(())
     }
 
     fn name(&self) -> &'static str {

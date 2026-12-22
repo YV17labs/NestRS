@@ -389,7 +389,7 @@ const UNKNOWN_METHOD_SPAN: &str = "HTTP";
 
 /// The class of an operation that never answered because its wait ran out,
 /// whichever client timed it.
-const TIMEOUT: &str = "timeout";
+pub const TIMEOUT: &str = "timeout";
 
 /// One HTTP request this process sends, from just before it leaves to its
 /// answer: what carries the unit of work's W3C Trace Context onto it and

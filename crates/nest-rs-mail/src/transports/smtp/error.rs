@@ -1,9 +1,12 @@
+use std::borrow::Cow;
 use std::error::Error as _;
 use std::fmt;
 use std::io;
 use std::time::Duration;
 
 use lettre::transport::smtp::response::Response;
+use nest_rs_core::client_operation::TIMEOUT;
+use nest_rs_core::operation_log::OTHER;
 
 use crate::MailError;
 
@@ -62,7 +65,7 @@ pub(super) enum SmtpError {
 /// A server's refusal: its reply code, and its enhanced one where it gave one.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) struct Refusal {
-    pub(super) code: u16,
+    code: u16,
     /// RFC 3463's, three numbers of the reply's own class: `5.1.1`.
     enhanced: Option<String>,
 }
@@ -170,6 +173,33 @@ impl SmtpError {
         match lost {
             Some(kind) => Self::Lost { step, kind },
             None => Self::Unreadable { step },
+        }
+    }
+
+    /// Whether the server gave the connection up before it took anything of the
+    /// mail, as one does to a connection left idle.
+    pub(super) const fn is_given_up(&self) -> bool {
+        match self {
+            Self::Lost {
+                step: Step::Mail, ..
+            } => true,
+            Self::Refused {
+                step: Step::Mail,
+                refusal,
+            } => refusal.closes(),
+            _ => false,
+        }
+    }
+
+    /// The class a failed send is recorded under: the server's code, a wait of
+    /// the transport's own run out, else the conventions' `_OTHER`.
+    pub(super) fn class(&self) -> Cow<'static, str> {
+        match self {
+            Self::Refused { refusal, .. } | Self::Recipients { refusal, .. } => {
+                Cow::Owned(refusal.code.to_string())
+            }
+            Self::Unanswered { .. } => Cow::Borrowed(TIMEOUT),
+            _ => Cow::Borrowed(OTHER),
         }
     }
 

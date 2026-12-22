@@ -1,81 +1,107 @@
 error[E0119]: conflicting implementations of trait `Discoverable` for type `InjectableController`
-  --> tests/integration/diagnostics/http/routes_on_a_struct_of_no_edge.rs:58:1
+  --> tests/integration/diagnostics/http/routes_on_a_struct_of_no_edge.rs:76:1
    |
-54 | #[injectable]
+72 | #[injectable]
    | ------------- first implementation here
 ...
-58 | #[routes]
+76 | #[routes]
    | ^^^^^^^^^ conflicting implementation for `InjectableController`
    |
    = note: this error originates in the attribute macro `routes` (in Nightly builds, run with -Z macro-backtrace for more info)
 
 error[E0119]: conflicting implementations of trait `Discoverable` for type `NotesTools`
-  --> tests/integration/diagnostics/http/routes_on_a_struct_of_no_edge.rs:80:1
+  --> tests/integration/diagnostics/http/routes_on_a_struct_of_no_edge.rs:98:1
    |
-67 | #[mcp(path = "/mcp/notes")]
+85 | #[mcp(path = "/mcp/notes")]
    | --------------------------- first implementation here
 ...
-80 | #[crud(service = NotesService)]
+98 | #[crud(service = NotesService)]
    | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ conflicting implementation for `NotesTools`
    |
    = note: this error originates in the attribute macro `::nest_rs::http::routes` (in Nightly builds, run with -Z macro-backtrace for more info)
 
 error[E0277]: `BareCrudController` is no `#[controller]` struct, which `#[routes]` and `nest_rs::http::crud` generate routes for: on a `#[resolver]`, write `use nest_rs::graphql::crud;`
-  --> tests/integration/diagnostics/http/routes_on_a_struct_of_no_edge.rs:52:6
+  --> tests/integration/diagnostics/http/routes_on_a_struct_of_no_edge.rs:53:6
    |
-52 | impl BareCrudController {}
+53 | impl BareCrudController {}
    |      ^^^^^^^^^^^^^^^^^^ the host of these routes is no `#[controller]`
    |
 help: the trait `nest_rs::http::__private::ControllerHost` is not implemented for `BareCrudController`
-  --> tests/integration/diagnostics/http/routes_on_a_struct_of_no_edge.rs:49:1
+  --> tests/integration/diagnostics/http/routes_on_a_struct_of_no_edge.rs:50:1
    |
-49 | struct BareCrudController;
+50 | struct BareCrudController;
    | ^^^^^^^^^^^^^^^^^^^^^^^^^
    = note: an edge's two halves go together: `#[controller]` on the struct with `#[routes]` or HTTP's `#[crud]` on its impl block, `#[resolver]` with `#[operations]` or GraphQL's `#[crud]`
 
 error[E0277]: `NotesTools` is no `#[controller]` struct, which `#[routes]` and `nest_rs::http::crud` generate routes for: on a `#[resolver]`, write `use nest_rs::graphql::crud;`
-  --> tests/integration/diagnostics/http/routes_on_a_struct_of_no_edge.rs:81:6
+  --> tests/integration/diagnostics/http/routes_on_a_struct_of_no_edge.rs:99:6
    |
-81 | impl NotesTools {}
+99 | impl NotesTools {}
    |      ^^^^^^^^^^ the host of these routes is no `#[controller]`
    |
 help: the trait `nest_rs::http::__private::ControllerHost` is not implemented for `NotesTools`
-  --> tests/integration/diagnostics/http/routes_on_a_struct_of_no_edge.rs:68:1
+  --> tests/integration/diagnostics/http/routes_on_a_struct_of_no_edge.rs:86:1
    |
-68 | struct NotesTools;
+86 | struct NotesTools;
    | ^^^^^^^^^^^^^^^^^
    = note: an edge's two halves go together: `#[controller]` on the struct with `#[routes]` or HTTP's `#[crud]` on its impl block, `#[resolver]` with `#[operations]` or GraphQL's `#[crud]`
 
 error[E0277]: `BareController` is no `#[controller]` struct, which `#[routes]` and `nest_rs::http::crud` generate routes for: on a `#[resolver]`, write `use nest_rs::graphql::crud;`
-  --> tests/integration/diagnostics/http/routes_on_a_struct_of_no_edge.rs:41:6
+  --> tests/integration/diagnostics/http/routes_on_a_struct_of_no_edge.rs:42:6
    |
-41 | impl BareController {
+42 | impl BareController {
    |      ^^^^^^^^^^^^^^ the host of these routes is no `#[controller]`
    |
 help: the trait `nest_rs::http::__private::ControllerHost` is not implemented for `BareController`
-  --> tests/integration/diagnostics/http/routes_on_a_struct_of_no_edge.rs:38:1
+  --> tests/integration/diagnostics/http/routes_on_a_struct_of_no_edge.rs:39:1
    |
-38 | struct BareController;
+39 | struct BareController;
    | ^^^^^^^^^^^^^^^^^^^^^
    = note: an edge's two halves go together: `#[controller]` on the struct with `#[routes]` or HTTP's `#[crud]` on its impl block, `#[resolver]` with `#[operations]` or GraphQL's `#[crud]`
 
-error[E0277]: `InjectableController` is no `#[controller]` struct, which `#[routes]` and `nest_rs::http::crud` generate routes for: on a `#[resolver]`, write `use nest_rs::graphql::crud;`
-  --> tests/integration/diagnostics/http/routes_on_a_struct_of_no_edge.rs:59:6
+error[E0277]: `EmptyController` is no `#[controller]` struct, which `#[routes]` and `nest_rs::http::crud` generate routes for: on a `#[resolver]`, write `use nest_rs::graphql::crud;`
+  --> tests/integration/diagnostics/http/routes_on_a_struct_of_no_edge.rs:58:6
    |
-59 | impl InjectableController {
+58 | impl EmptyController {}
+   |      ^^^^^^^^^^^^^^^ the host of these routes is no `#[controller]`
+   |
+help: the trait `nest_rs::http::__private::ControllerHost` is not implemented for `EmptyController`
+  --> tests/integration/diagnostics/http/routes_on_a_struct_of_no_edge.rs:55:1
+   |
+55 | struct EmptyController;
+   | ^^^^^^^^^^^^^^^^^^^^^^
+   = note: an edge's two halves go together: `#[controller]` on the struct with `#[routes]` or HTTP's `#[crud]` on its impl block, `#[resolver]` with `#[operations]` or GraphQL's `#[crud]`
+
+error[E0277]: `CompiledOutController` is no `#[controller]` struct, which `#[routes]` and `nest_rs::http::crud` generate routes for: on a `#[resolver]`, write `use nest_rs::graphql::crud;`
+  --> tests/integration/diagnostics/http/routes_on_a_struct_of_no_edge.rs:63:6
+   |
+63 | impl CompiledOutController {
+   |      ^^^^^^^^^^^^^^^^^^^^^ the host of these routes is no `#[controller]`
+   |
+help: the trait `nest_rs::http::__private::ControllerHost` is not implemented for `CompiledOutController`
+  --> tests/integration/diagnostics/http/routes_on_a_struct_of_no_edge.rs:60:1
+   |
+60 | struct CompiledOutController;
+   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   = note: an edge's two halves go together: `#[controller]` on the struct with `#[routes]` or HTTP's `#[crud]` on its impl block, `#[resolver]` with `#[operations]` or GraphQL's `#[crud]`
+
+error[E0277]: `InjectableController` is no `#[controller]` struct, which `#[routes]` and `nest_rs::http::crud` generate routes for: on a `#[resolver]`, write `use nest_rs::graphql::crud;`
+  --> tests/integration/diagnostics/http/routes_on_a_struct_of_no_edge.rs:77:6
+   |
+77 | impl InjectableController {
    |      ^^^^^^^^^^^^^^^^^^^^ the host of these routes is no `#[controller]`
    |
 help: the trait `nest_rs::http::__private::ControllerHost` is not implemented for `InjectableController`
-  --> tests/integration/diagnostics/http/routes_on_a_struct_of_no_edge.rs:56:1
+  --> tests/integration/diagnostics/http/routes_on_a_struct_of_no_edge.rs:74:1
    |
-56 | struct InjectableController;
+74 | struct InjectableController;
    | ^^^^^^^^^^^^^^^^^^^^^^^^^^^
    = note: an edge's two halves go together: `#[controller]` on the struct with `#[routes]` or HTTP's `#[crud]` on its impl block, `#[resolver]` with `#[operations]` or GraphQL's `#[crud]`
 
 warning: unreachable call
-  --> tests/integration/diagnostics/http/routes_on_a_struct_of_no_edge.rs:70:1
+  --> tests/integration/diagnostics/http/routes_on_a_struct_of_no_edge.rs:88:1
    |
-70 | #[tools]
+88 | #[tools]
    | ^^^^^^^^
    | |
    | unreachable call

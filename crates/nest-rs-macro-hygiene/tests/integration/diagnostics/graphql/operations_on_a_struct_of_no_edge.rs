@@ -1,14 +1,16 @@
 //! GraphQL's `#[operations]` and `#[crud]` on a struct no `#[resolver]` decorates: one
 //! error for the block, at the type it names, and none at the module listing the
-//! struct. On one another decorator registers, `#[injectable]` or `#[mcp]`, rustc
-//! adds its own `E0119`: two decorators each register it, which only coherence sees.
+//! struct, whatever the block declares: no operation, or ones a `#[cfg]` keeps or
+//! compiles out. On one another decorator registers, `#[injectable]` or `#[mcp]`,
+//! rustc adds its own `E0119`: two decorators each register it, which only
+//! coherence sees.
 
 use nest_rs::core::{injectable, module};
 use nest_rs::graphql::async_graphql::SimpleObject;
 use nest_rs::graphql::async_graphql::futures_util::stream::{self, Stream};
 use nest_rs::graphql::{crud, operations};
 use nest_rs::mcp::{mcp, tools};
-use nest_rs::seaorm::CrudService;
+use nest_rs::seaorm::{Creatable, CrudService};
 
 mod note {
     use nest_rs::seaorm::{expose, sea_orm};
@@ -21,6 +23,8 @@ mod note {
         #[sea_orm(primary_key, auto_increment = false)]
         #[expose]
         pub id: Uuid,
+        #[expose(input(create))]
+        pub title: String,
     }
 
     #[derive(Copy, Clone, Debug, EnumIter, DeriveRelation)]
@@ -35,6 +39,10 @@ struct NotesService;
 
 impl CrudService for NotesService {
     type Entity = note::Entity;
+}
+
+impl Creatable for NotesService {
+    type Create = note::CreateNote;
 }
 
 #[derive(SimpleObject)]
@@ -70,6 +78,66 @@ struct BareCrudResolver;
 #[crud(service = NotesService)]
 impl BareCrudResolver {}
 
+struct EmptyResolver;
+
+#[operations]
+impl EmptyResolver {}
+
+struct GatedResolver;
+
+#[operations]
+impl GatedResolver {
+    #[cfg(all())]
+    #[query]
+    #[public]
+    async fn gated(&self) -> i32 {
+        1
+    }
+
+    #[cfg(any())]
+    #[mutation]
+    #[public]
+    async fn compiled_out(&self) -> i32 {
+        1
+    }
+}
+
+struct AttributedResolver;
+
+#[operations]
+impl AttributedResolver {
+    #[cfg_attr(all(), cfg(all()), cfg(not(any())))]
+    #[query]
+    #[public]
+    async fn attributed(&self) -> i32 {
+        1
+    }
+}
+
+struct CompiledOutResolver;
+
+#[operations]
+impl CompiledOutResolver {
+    #[cfg(any())]
+    #[query]
+    #[public]
+    async fn compiled_out(&self) -> i32 {
+        1
+    }
+}
+
+struct HandWrittenResolver;
+
+#[crud(service = NotesService, ops = [create])]
+impl HandWrittenResolver {
+    #[cfg(any())]
+    #[mutation]
+    #[public]
+    async fn create_hand_written(&self) -> i32 {
+        1
+    }
+}
+
 #[injectable]
 #[derive(Default)]
 struct InjectableResolver;
@@ -99,7 +167,17 @@ impl NotesTools {
 #[crud(service = NotesService)]
 impl NotesTools {}
 
-#[module(providers = [BareResolver, BareCrudResolver, InjectableResolver, NotesTools])]
+#[module(providers = [
+    BareResolver,
+    BareCrudResolver,
+    EmptyResolver,
+    GatedResolver,
+    AttributedResolver,
+    CompiledOutResolver,
+    HandWrittenResolver,
+    InjectableResolver,
+    NotesTools,
+])]
 struct NotesModule;
 
 fn main() {}

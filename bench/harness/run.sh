@@ -12,7 +12,8 @@
 # A result takes its name once whole, in place of the provider's earlier one: a
 # run that ends before that, by a signal too, leaves every file of <results-dir> as
 # it was.
-# One run at a time on a machine: a second one is refused before its build.
+# One run at a time on a machine, or in a container: a second one is refused before its
+# build, and `just build` beside a run too.
 # Ctrl-Z suspends nothing from the first boot on: start the run with `&` to keep the
 # terminal.
 # The SUT is pinned to BENCH_SUT_CPUS, the load generator to BENCH_LOAD_CPUS —
@@ -191,10 +192,8 @@ end() {
 # fail_with <failure> <log> — ends the run on the last lines of what failed.
 fail_with() { echo "$1 — $2:"; tail -20 "$2"; exit 1; }
 
-# Two runs at once would share cores, and rebuild a binary the other has yet to boot.
-# Refused before the cleanup is set, which would drop what the first one is writing.
-exec 9>/tmp/nestrs-bench.lock
-flock -n 9 || { echo "FAIL — another run is in progress on this machine: wait for its end"; exit 1; }
+# Before the cleanup is set, which would drop what a run in progress is writing.
+source "$BENCH_DIR/harness/lock.sh"
 
 # What ends a run from outside: a closed terminal, Ctrl-C, Ctrl-\, and `kill` or
 # `timeout`.
@@ -230,6 +229,10 @@ tmp="$(mktemp -d)"
 # Where `start` and `migrate` read what `build` makes: a target directory the caller's
 # environment or cargo's config names would leave them an earlier binary.
 export CARGO_TARGET_DIR="$PROVIDER_DIR/target"
+# A build that still writes elsewhere (cargo's `build.target`) then leaves nothing to boot.
+for command in "$migrate_cmd" "$start_cmd"; do
+  [[ $command != target/* ]] || rm -f "$PROVIDER_DIR/${command%% *}"
+done
 echo "=== $id — build"
 (cd "$PROVIDER_DIR" && eval "$build_cmd") >"$tmp/build.log" 2>&1 9>&- \
   || fail_with "BUILD FAILED" "$tmp/build.log"

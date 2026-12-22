@@ -331,8 +331,9 @@ row.
 ## 2026-12-22 — the decorators and Publish pages
 
 `/decorators/` opens each family on one of its members in use, then keeps a row
-for each of the 78; `/publish/` runs the demo, then deploys it a command at a
-time. Every page of nestrs.dev now has the shape.
+for 75 of the 78; `#[resilient]`, `#[config]` and `#[api]`, each alone in its
+family, have a paragraph. `/publish/` runs the demo, then installs it with one
+command. Every page of nestrs.dev now has the shape.
 
 - **A decorator's refusals stand on the page its row links.** `/decorators/`
   states the rules every decorator shares, and each capability's `What fails if
@@ -340,4 +341,8 @@ time. Every page of nestrs.dev now has the shape.
   fifteen pages, and drift.
 - **`/publish/`'s chart commands are rendered, never installed**: each `--set`
   key is one `values.yaml` holds, and `helm template` accepts the command as the
-  page builds it.
+  page prints it, the one `demo/charts/demo/ci/render.sh` renders and both
+  READMEs show.
+- **The install is one command, and its words are not cut to a budget**: an
+  Ingress with no certificate, or no trusted proxy behind it, is a deployment
+  that fails after the page called it done.

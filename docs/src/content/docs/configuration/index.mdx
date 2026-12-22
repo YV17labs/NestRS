@@ -1240,7 +1240,8 @@ Error: invalid value for NESTRS_POSTS__PAGE_SIZE: does not parse as u32
 | A field named for its unit, `cache_ttl_secs` | a compile error: ``field `cache_ttl_secs` names a unit: a duration is a `Duration` named for what it bounds, `cache_ttl` `` |
 | No `namespace`, a tuple struct, or a field whose name holds `__` | a compile error saying what to name |
 | `bounds` on a type no range holds | a compile error listing the types one reads |
-| A field read two ways, or a key on the struct that belongs to a field | a compile error saying where the key goes |
+| A field read two ways | a compile error: one reader is enough |
+| A field's key written on the struct | a compile error saying where the key goes |
 
 ## Going further
 

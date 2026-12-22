@@ -49,13 +49,15 @@ A snippet titled *(from the demo)* is Publish's own code, at the path it names.
 All five open one database, and `api` pushes the jobs `worker` runs through Valkey. An app
 checks a token with `auth`'s public key, without calling it.
 
-Every app reads the workspace's `.env` files, then [its
+In development and in a test, an app reads the workspace's `.env` files, then [its
 own](/configuration/#an-apps-own-files), `apps/<app>/.env`: its port, and the audience a
-token must name.
+token must name. `nestrs run start api` and a deployment run the production profile, which
+reads no app's own file; the chart sets both instead.
 
 ## Deploy it
 
-One image holds every binary, and a Helm chart runs each app from it. Run these commands
+One image holds every binary, and a Helm chart runs each app from it. You bring a cluster
+with an Ingress controller, a Postgres, two Valkeys and an S3 bucket. Run these commands
 from the repository's root.
 
 ### Building the image
@@ -83,30 +85,62 @@ development run accepts. Production reads neither: an app checking tokens refuse
 boot until you name yours.
 </Aside>
 
+### Registering the clients
+
+A program asks `auth` for a token as a client you registered. Save yours as `clients.json`:
+
+```json
+[
+  {
+    "client_id": "reports",
+    "client_secret": "a long random value",
+    "payload": { "org_id": "018f0000-0000-7000-8000-000000000000", "roles": ["user"] },
+    "scopes": ["posts:read"],
+    "resources": ["https://api.example.com"]
+  }
+]
+```
+
+`payload` gives its token an org and a role, and `resources` lists the apps it may call.
+
+### Getting a certificate
+
+The chart serves every hostname over HTTPS, from a TLS Secret you create. Make one from a
+certificate covering the four hostnames:
+
+```bash
+kubectl create secret tls publish-tls --cert=publish.crt --key=publish.key
+```
+
+With [cert-manager](https://cert-manager.io), skip that command and the
+`ingress.tls.secretName` flag below, and name your issuer. It then fills a Secret per app,
+such as `demo-api-tls`:
+
+```yaml title="charts/demo/values.yaml"
+ingress:
+  annotations:
+    cert-manager.io/cluster-issuer: letsencrypt
+```
+
 ### Installing the chart
 
-One command installs everything, shown in two halves. The first names your image and each
-public app's hostname:
+Put your own values in this command, and the bucket's credentials in the two shell
+variables it reads:
 
 ```bash
 helm upgrade --install demo demo/charts/demo \
   --set image.repository=registry.example.com/publish \
   --set image.tag=1.0.0 \
   --set ingress.enabled=true \
+  --set ingress.className=nginx \
+  --set ingress.tls.secretName=publish-tls \
   --set apps.auth.host=auth.example.com \
   --set apps.api.host=api.example.com \
   --set apps.assistant.host=assistant.example.com \
-  --set apps.live.host=live.example.com
-```
-
-Do not run it yet: the chart refuses to install without the secrets.
-
-### Passing the secrets
-
-The second adds these flags to the same command:
-
-```bash
-helm upgrade --install demo demo/charts/demo \
+  --set apps.live.host=live.example.com \
+  --set config.HTTP__TRUSTED_PROXIES=10.42.0.0/16 \
+  --set config.STORAGE__URL=s3://publish \
+  --set config.STORAGE__ENDPOINT=https://s3.example.com \
   --set secrets.SEAORM__URL="postgres://user:pass@db:5432/nestrs" \
   --set secrets.REDIS__URL="rediss://redis:6379" \
   --set secrets.REDIS__TRANSCODES__URL="rediss://cache:6379" \
@@ -117,10 +151,20 @@ helm upgrade --install demo demo/charts/demo \
   --set-file secrets.OAUTH__SERVER__CLIENTS=clients.json
 ```
 
-`clients.json` lists the clients `auth` registers, each with its `client_id`,
-`client_secret`, `payload`, `scopes` and `resources`. An app receives only the secrets it
-reads, so `auth` alone holds the signing key. To bring your own Secret, set
-`apps.<name>.existingSecret`.
+| Setting | What to give it |
+|---|---|
+| `ingress.enabled` | `true` publishes each app with a hostname; off by default, nothing outside the cluster reaches them |
+| `ingress.className` | your controller's class; empty, the cluster's default one |
+| `config.HTTP__TRUSTED_PROXIES` | the addresses your controller's pods take, so an app sees each caller's own address behind them ([rate limits](/throttler/#trusting-a-proxy) count on it) |
+| `config.STORAGE__URL` | your bucket; the default is `s3://nestrs`, in `us-east-1` |
+| `config.STORAGE__ENDPOINT` | your S3 server; on AWS, leave it out and set `config.STORAGE__REGION` |
+| `secrets.REDIS__URL` | the Valkey holding the jobs, which must never evict (`noeviction`) |
+| `secrets.REDIS__TRANSCODES__URL` | another one, free to evict: it holds records that expire |
+
+The *Required* list of
+[`values.yaml`](https://github.com/YV17labs/NestRS/blob/HEAD/demo/charts/demo/values.yaml)
+names every secret and the apps reading it: `auth` alone receives the signing key. To bring
+your own Secret, set `apps.<name>.existingSecret`.
 
 ### Declaring an app
 
@@ -171,17 +215,17 @@ says why one replica always stays.
 
 ## Feature map
 
-| Feature (`crates/features/`) | Publish role |
-|------------------------------|--------------|
-| `posts` | Blog articles — `api` (HTTP, org + author scoped) |
-| `users` | Authors and editors — `api` |
-| `orgs` | Publications / tenants — `api` |
-| `sign_in` | Password and social sign-in, token issuance — `auth` |
-| `chat` | Live comments — `live` |
-| `notifications` | Notifications — `api`, `live`, `worker` |
-| `audit` | The audit trail on writes — `api` |
-| `audio` | Media attachments + queue/schedule hooks |
-| `authn` / `authz` | JWT verification and row-level policy — `api`, not the tutorial blog |
+| Feature (`crates/features/`) | Publish role | Used by |
+|---|---|---|
+| `posts` | Blog articles, scoped to their org and author | `api` (HTTP, GraphQL), `assistant` |
+| `users` | Authors and editors | `api` (HTTP, GraphQL), `live`, `assistant`, `auth` for sign-in |
+| `orgs` | Publications, the tenants | `api` (HTTP, GraphQL) |
+| `sign_in` | Password and social sign-in, token issuance | `auth` |
+| `chat` | Live comments | `live` |
+| `notifications` | Notifications | `api`, `live`, `worker` |
+| `audit` | The audit trail on writes | `api` |
+| `audio` | Media attachments and their transcoding | `api` (HTTP, schedule), `assistant`, `worker` |
+| `authn` / `authz` | Token verification and row-level policy | `api`, `assistant`, `live` |
 
 ## What fails if you get it wrong
 
@@ -190,6 +234,9 @@ says why one replica always stays.
 | Left out a required secret or hostname | the install is refused, naming each one and the apps that need it |
 | Set a secret no app reads | the install is refused, naming the key |
 | Gave a social provider one of its two credentials | the install is refused, naming the missing one |
+| Enabled the Ingress with no TLS Secret behind it | the controller answers with a certificate of its own, which browsers refuse: [create the Secret](#getting-a-certificate) |
+| Left `ingress.className` out, in a cluster with no default class | no controller serves the Ingresses, and no hostname answers |
+| Left `config.HTTP__TRUSTED_PROXIES` out behind an Ingress | every caller counts as one: the eleventh sign-in of a minute answers `429`, whoever sends it |
 
 ## Going further
 

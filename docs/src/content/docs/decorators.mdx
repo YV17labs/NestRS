@@ -7,9 +7,12 @@ A decorator is any attribute you write: a macro you import, or a mark another on
 such as `#[get]`, which needs no `use`. Each family below opens on one in use, then lists
 its members and the page holding each.
 
-A key a decorator does not take, or a place it does not go, is a compile error naming what
-to write instead. One of your own can read its keys and word its errors the same way:
-[Writing a decorator](/extending/#shipping-a-decorator).
+A key a decorator does not take is a compile error naming what to write instead. One of
+your own can word its errors the same way: [Writing a
+decorator](/extending/#shipping-a-decorator).
+
+A mark works only under the decorator that reads it. Elsewhere, most of them get Rust's own
+`cannot find attribute`: put that decorator, `#[routes]` for `#[get]`, on the `impl` block.
 
 ## DI and lifecycle
 
@@ -136,8 +139,8 @@ and its impl block (`#[routes]`, `#[operations]`, `#[messages]`, `#[tools]`). A 
 the whole host goes on the struct. A worker's host has no struct decorator of its own, so
 its layers go on the impl block.
 
-A decorator on an impl block takes no argument, `#[crud]` apart, and goes on the type's own
-`impl`, never a trait's. The methods it reads borrow `self` and take no type parameter.
+A decorator on an impl block takes no argument, `#[crud]` apart. All but `#[dataloader]`
+refuse a trait's `impl`, and the methods they read borrow `self` and take no type parameter.
 `#[hooks]`, `#[processor]`, `#[scheduled]`, `#[listeners]` and `#[indicators]` run on a
 provider built once, so a request-scoped or transient one does not compile.
 
@@ -338,7 +341,7 @@ impl PostsTool {
 | `#[tools]` | impl block | Holds the methods the rows below mark | [Declaring tools](/mcp/#declaring-tools) |
 | `#[tool]` | method | Serves a tool, described for the model | [Declaring tools](/mcp/#declaring-tools) |
 | `#[prompt]` | method | Serves a prompt | [Declaring a prompt](/mcp/#declaring-a-prompt) |
-| `#[resource]` | method | Reads the URIs its `template` matches; `bind` loads the row | [Reading a resource](/mcp/#reading-a-resource) |
+| `#[resource]` | method | Reads the URIs its `template` matches; `bind` on its `#[authorize]` loads the row | [Reading a resource](/mcp/#reading-a-resource) |
 | `#[resources]` | method | Lists the resources, one method per host | [Listing resources](/mcp/#listing-resources) |
 
 ## Health

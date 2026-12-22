@@ -47,9 +47,11 @@ jq -n \
   --arg nestrs "$(crate_version nest-rs)" \
   --arg sea_orm "$(crate_version sea-orm)" \
   --arg nestjs "$(npm_version @nestjs/core)" \
+  --arg drizzle_orm "$(npm_version drizzle-orm)" \
+  --arg pg "$(npm_version pg)" \
   --argjson database "${2:-null}" \
   '{date: $date, host: $host, cpu: $cpu, cores: $cores, kernel: $kernel,
     toolchain: {rustc: $rustc, node: $node, oha: $oha},
-    versions: ({nestrs: $nestrs, sea_orm: $sea_orm, nestjs: $nestjs}
+    versions: ({nestrs: $nestrs, sea_orm: $sea_orm, nestjs: $nestjs, drizzle_orm: $drizzle_orm, pg: $pg}
       | with_entries(select(.value != ""))),
     database: $database}'

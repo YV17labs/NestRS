@@ -1039,21 +1039,25 @@ chain to the store.
 ### Security
 
 - **A WebSocket gateway's sockets sit in a registry of its own, which no other
-  gateway's push reaches.** Every gateway without a namespace shared one
-  registry, so a gateway open to visitors sat beside gateways behind a guard,
-  and a broadcast or a room emit crossed the two postures both ways. Each
-  gateway now holds its sockets, rooms and connection numbers in
-  `WsServer<TheGateway>`, and a provider reaches them only by naming the
-  gateway. A connection's id answers only in the registry that issued it, a
-  handle is typed by its gateway and lent for its unit alone, and
-  `WsClient::emit` files a refused row's line naming its event
+  gateway's push reaches.** On 7.x every gateway without a namespace shares one
+  registry. Before that line's patch, a gateway open to visitors sat there
+  beside gateways behind a guard, and a broadcast or a room emit crossed the two
+  postures both ways; the patch refuses that mix at boot, and gateways
+  identifying their callers by different guards still share it. Each gateway now
+  holds its sockets, rooms and connection numbers in `WsServer<TheGateway>`, and
+  a provider reaches them only by naming the gateway. A connection's id answers
+  only in the registry that issued it, a handle is typed by its gateway and lent
+  for its unit alone, and `WsClient::emit` files a refused row's line naming its
+  event
   ([Isolating each gateway's sockets](https://nestrs.dev/main/ws/#isolating-each-gateways-sockets)).
   **Breaking:** `nest_rs::ws::Global`, `WsServer`'s default type parameter,
   `#[gateway(namespace = …)]`, `Registry` and `WsClient::registry()` are gone,
   `WsNamespaces` is `WsRegistries`, a handler takes `&WsClient<Self>`, which is
   no longer `Clone`, `ConnId` is no longer a `u64` and `WsView::client()` is
   gone; a broadcast that counted on another gateway's sockets reaches its own
-  gateway's alone (upgrading, step 19).
+  gateway's alone, and a connection's number, its text and `Peer::connection`
+  included, no longer tells apart the connections of gateways that shared a
+  registry (upgrading, step 19).
 
 - **A presigned `PUT` signs a `Put`'s user metadata**, each entry beside its
   type, and `PresignedRequest::headers` lists every one for the uploader to
@@ -1249,3 +1253,9 @@ chain to the store.
 - A run-together name (`<PREFIX>_HTTP_PORT`) is no longer answered with a variable
   only a reader over a custom source, a test's `with_vars` included, or the check of
   a seeded config asked for: setting that variable changed nothing.
+- A push through `WsClient::for_test` files no shed-frame line. A handler or a hook
+  tested on its own pushed into an outbox closed from the start, so each `emit` and
+  `broadcast`, and each `to` a room it had joined, filed `server→client frames shed:
+  recipient outbox full (slow/dead client)` at `warn` on `nest_rs::ws`, and a test
+  asserting that its handler warns of nothing failed. The answers are unchanged,
+  `Ok(false)` and `Ok(0)`.

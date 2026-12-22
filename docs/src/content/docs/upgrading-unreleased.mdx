@@ -11,7 +11,7 @@ published release.
 
 In each block, `-` is the published 7.x and `+` the unreleased changes. Most entries are
 compile errors. Steps 7 to 11, 13, 15, 16 and 18, part of step 3 and one entry each of
-steps 14, 17 and 19 change behaviour alone, so no compiler sends you there.
+steps 14 and 17 and two of step 19 change behaviour alone, so no compiler sends you there.
 
 ## 1. Move the manifest
 
@@ -876,7 +876,8 @@ One push reaches one gateway, so push once through each:
 +self.notifications.broadcast("notice", &notice)?;
 ```
 
-No compile error: a single push reaches fewer sockets, and its count drops.
+No compile error: a single push reaches fewer sockets, and its count drops. Gateways that
+named one marker are each pushed to as well.
 
 **What to search for:** `broadcast(`
 
@@ -892,6 +893,20 @@ A `ConnId` is a type of its own, answered by its gateway alone:
 Nothing builds one from a number.
 
 **What to search for:** `client.id()`
+
+### Keying a map by a connection
+
+A number counts from `0` in each gateway, so key what spans gateways by the id itself:
+
+```diff lang="rust" title="crates/features/src/chat/ws/sessions.rs"
+-sessions: HashMap<String, Session>, // by client.id().to_string()
++sessions: HashMap<ConnId, Session>, // by client.id()
+```
+
+No compile error: the first connection of each gateway is `0`, so one's entry overwrites the
+other's. In a layer, put the path `cx.served_address()` names beside `cx.peer()`'s `connection`.
+
+**What to search for:** `client.id().to_string()`, `cx.peer()`
 
 ### Pushing later by its id
 
@@ -981,6 +996,7 @@ The old name is `E0432`.
 | The boot refuses a storage credential | [Step 16](#16-say-what-signs-your-store) |
 | A presigned upload answers `500` | [Step 17](#17-upload-with-a-put) |
 | The boot stops at a config read by hand | [Step 18](#18-build-a-hand-reader-for-the-namespace-it-fills) |
+| One connection reads another gateway's session | [Step 19](#19-name-the-gateway-whose-sockets-you-push-to) |
 | A broadcast reaches fewer sockets | [Step 19](#19-name-the-gateway-whose-sockets-you-push-to) |
 
 ## Going further

@@ -214,7 +214,7 @@ async fn a_handle_made_outside_a_connection_reaches_no_socket_of_its_gateway() {
         .await;
     assert!(
         matches!(reply, WsReply::Reply(ref sent) if *sent == 0),
-        "the handle's registry holds its own connection alone, which drops: {reply:?}",
+        "no connection sits in the handle's registry: {reply:?}",
     );
 
     member.expect_silence(QUIET).await;

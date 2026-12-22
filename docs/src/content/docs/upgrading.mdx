@@ -3135,7 +3135,8 @@ A row judged for one caller answers no other:
 ```
 
 No compile error: it is dropped, with `a wire row answered a caller it was not judged for` at
-`error`. A cached wire row answers `500`.
+`error`. `emit` on a `WsClient` kept from another connection refuses it too, with `Err`. A cached
+wire row answers `500`.
 
 **What to search for:** `.broadcast(`
 
@@ -4147,6 +4148,22 @@ An entity a router resolves has its own decorator:
 refuses unless `federation_sdl` is `Surface::Open`.
 
 **What to search for:** `#[graphql(entity)]`, `GraphqlContextSeed {`
+
+### Giving visitors' sockets a registry of their own
+
+A push reaches every socket of its registry, so a gateway open to visitors takes a marker:
+
+```diff lang="rust" title="crates/features/src/posts/ws/gateway.rs"
+-#[gateway(path = "/feed")] // open to visitors, beside a gateway behind a guard
+-server: Arc<WsServer>,
++#[gateway(path = "/feed", namespace = FeedNs)] // pub struct FeedNs;
++server: Arc<WsServer<FeedNs>>,
+```
+
+The boot refuses one registry holding both, naming the two gateways. Every gateway open to the
+same visitors may name the marker, and each provider pushing to their sockets injects its registry.
+
+**What to search for:** `#[gateway(path`, `Arc<WsServer>`
 
 ### Answering a WebSocket failure
 
@@ -5441,6 +5458,7 @@ jobs and stay.
 | The boot refuses what a hand-built `HttpTransport` holds | Pin a value its variable would accept |
 | The boot refuses a protected resource's URI | Drop its userinfo, and use `https` in production |
 | The boot refuses a credential or a missing database | Fix the variable it names |
+| The boot refuses two gateways sharing one connection registry | Give the open one [a marker](#giving-visitors-sockets-a-registry-of-their-own) |
 | An MCP session answers `404` after the upgrade | Open a new one: [step 16](#reopening-an-mcp-session) |
 | An interceptor or a filter runs around jobs and messages | Read the edge from `cx.edge()`: [step 10](#10-move-every-layer-onto-the-unit-context) |
 | An operation line reads `error` where it read `ok` | Nothing: an aliased `Result` counts now |

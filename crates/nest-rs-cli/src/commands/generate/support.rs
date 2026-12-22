@@ -185,7 +185,7 @@ fn to_write(edge: &Import, beside: &[Import]) -> String {
 }
 
 /// `a`, `a and b`, `a, b and c`.
-fn sentence<S: Borrow<str>>(items: &[S]) -> String {
+pub(super) fn sentence<S: Borrow<str>>(items: &[S]) -> String {
     match items {
         [] => String::new(),
         [one] => one.borrow().to_owned(),

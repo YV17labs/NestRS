@@ -561,7 +561,7 @@ fn an_adapter_never_declares_at_the_port_a_type_it_names_already() {
         ),
         (
             "events",
-            &[("facts.rs", "pub struct PostChangedEvent;\n")][..],
+            &[("facts.rs", "pub type PostChangedEvent = u8;\n")][..],
             "mod facts;\npub use facts::PostChangedEvent;\n",
             "PostChangedEvent",
             "posts/facts.rs",
@@ -804,21 +804,52 @@ fn g_events_listens_for_the_fact_its_port_publishes() {
 
 #[test]
 fn g_events_writes_its_own_event_beside_facts_it_cannot_choose_from() {
-    let two = format!("{PUBLISHED}\n#[derive(Clone)]\npub struct PostDeletedEvent;\n");
-    for source in [
-        two.as_str(),
-        "pub struct PostPublishedEvent {\n    pub id: String,\n}\n",
+    const DELETED: &str = "#[derive(Clone)]\npub struct PostDeletedEvent;\n";
+    let two = format!("{PUBLISHED}\n{DELETED}");
+    let uncloned = "pub struct PostPublishedEvent {\n    pub id: String,\n}\n";
+    let event = "mod event;\npub use event::*;\n";
+    for (files, lines, facts) in [
+        (
+            &[("event.rs", two.as_str())][..],
+            event,
+            &["PostPublishedEvent", "PostDeletedEvent"][..],
+        ),
+        (
+            &[("event.rs", uncloned)][..],
+            event,
+            &["PostPublishedEvent"][..],
+        ),
+        (
+            &[
+                ("post_deleted_event.rs", DELETED),
+                ("post_published_event.rs", PUBLISHED),
+            ][..],
+            "mod post_deleted_event;\nmod post_published_event;\n\
+             pub use post_deleted_event::PostDeletedEvent;\n\
+             pub use post_published_event::PostPublishedEvent;\n",
+            &["PostDeletedEvent", "PostPublishedEvent"][..],
+        ),
+        (
+            &[("post_published_event.rs", uncloned)][..],
+            "mod post_published_event;\npub use post_published_event::PostPublishedEvent;\n",
+            &["PostPublishedEvent"][..],
+        ),
+        (
+            &[("event.rs", "//! What the port publishes.\n")][..],
+            event,
+            &[][..],
+        ),
     ] {
         let dir = tempfile::tempdir().unwrap();
-        let port = port_holding(
-            dir.path(),
-            &[("event.rs", source)],
-            "mod event;\npub use event::*;\n",
-        );
+        let port = port_holding(dir.path(), files, lines);
 
         let printed = run_ok(dir.path(), &["g", "events", "posts"]);
 
-        assert_eq!(fs::read_to_string(port.join("event.rs")).unwrap(), source);
+        for (file, source) in files {
+            assert_eq!(fs::read_to_string(port.join(file)).unwrap(), *source);
+        }
+        let given = files.iter().any(|(file, _)| *file == "event.rs");
+        assert_eq!(port.join("event.rs").exists(), given, "{lines}");
         let written = fs::read_to_string(port.join("post_changed_event.rs")).unwrap();
         assert!(written.contains("pub struct PostChangedEvent"), "{written}");
         let index = fs::read_to_string(port.join("mod.rs")).unwrap();
@@ -835,7 +866,48 @@ fn g_events_writes_its_own_event_beside_facts_it_cannot_choose_from() {
                 && printed.contains("crates/features/src/posts/mod.rs"),
             "{printed}"
         );
+        for fact in facts {
+            assert!(printed.contains(&format!("`{fact}`")), "{fact}: {printed}");
+        }
+        assert_eq!(
+            printed.contains("read no type named `…Event`"),
+            facts.is_empty(),
+            "{printed}"
+        );
         run_ok(dir.path(), &["lint"]);
+    }
+}
+
+/// A second event of that name would leave the port two facts, one never published.
+#[test]
+fn g_events_refuses_its_port_s_own_fact_no_listener_can_take() {
+    for (file, source, lines) in [
+        (
+            "facts.rs",
+            "pub struct PostChangedEvent;\n",
+            "mod facts;\npub use facts::PostChangedEvent;\n",
+        ),
+        (
+            "event.rs",
+            "#[derive(Clone)]\nstruct PostChangedEvent;\n",
+            "mod event;\n",
+        ),
+    ] {
+        let dir = tempfile::tempdir().unwrap();
+        port_holding(dir.path(), &[(file, source)], lines);
+        let before = files_under(dir.path());
+
+        let refused = run_err(dir.path(), &["g", "events", "posts"]);
+
+        for said in [
+            "no listener under",
+            "`PostChangedEvent`",
+            "Clone",
+            &format!("posts/{file}"),
+        ] {
+            assert!(refused.contains(said), "`{said}`: {refused}");
+        }
+        assert_eq!(files_under(dir.path()), before, "a refusal writes nothing");
     }
 }
 

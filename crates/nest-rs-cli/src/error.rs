@@ -271,6 +271,20 @@ pub enum CliError {
         path: PathBuf,
     },
 
+    /// A port's own `<Entity>ChangedEvent`, which no listener of its can take.
+    #[error(
+        "`{feature}` declares its fact `{event}` in {}, which no listener under \
+         `{feature}/events/` can take — derive `Clone` on it, with no generic parameter, make it \
+         `pub` and re-export it from `{feature}/mod.rs`, or rename it, and its file where that \
+         is named for it, then re-run",
+        path.display()
+    )]
+    FactUntaken {
+        feature: String,
+        event: String,
+        path: PathBuf,
+    },
+
     /// A file the command reads or writes, named with what it was doing.
     #[error("cannot {action} `{}`", path.display())]
     File {

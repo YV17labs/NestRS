@@ -3,7 +3,9 @@
 //! and the queue the port declares, the fact it publishes, its indexes and the names
 //! they hold. Read with `syn` over every file the port's module tree declares, as the
 //! compiler reads it, since a `use` tree names a file by more spellings than a text
-//! search follows. An item under `#[cfg(test)]` is not in it.
+//! search follows. An item under `#[cfg(test)]` is not in it; one under any other
+//! `#[cfg]` is, and a build leaving it out refuses the adapter that names it. No code
+//! reads such a condition.
 
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
@@ -223,32 +225,78 @@ impl Port {
     }
 
     /// The fact the port publishes: the one named for it in any of its files, else the
-    /// only one its `event` and `<fact>_event` modules declare; `None` for none or several.
-    pub(super) fn fact(&self, names: &Names) -> Option<FactPort> {
+    /// only one its `event` and `<fact>_event` modules declare; `None` where they declare
+    /// none or several. Refused where the one named for it is one no listener can take.
+    pub(super) fn fact(&self, names: &Names) -> CliResult<Option<FactPort>> {
         let listener =
             [Transport::Events.folder(), Transport::Events.handler_mod()].map(str::to_owned);
-        let mut in_an_event_module = Vec::new();
-        for module in &self.modules {
-            for event in module.items.iter().filter_map(published) {
-                let Some(from) = self.reached(&event, &module.path, &listener) else {
-                    continue;
-                };
-                let fact = FactPort {
-                    from: self.spelled(from),
-                    file: module.file.clone(),
-                    event,
-                };
-                if fact.event == names.event() {
-                    return Some(fact);
+        let mut facts: Vec<FactPort> = Vec::new();
+        let mut untaken = None;
+        for (module, Published { event, carried }) in self.declared_facts(names) {
+            let named_for_it = event == names.event();
+            let from = self.reached(&event, &module.path, &listener);
+            let Some(from) = from.filter(|_| carried) else {
+                if named_for_it {
+                    untaken = Some(&module.file);
                 }
-                let of_events = |first: &String| first == "event" || first.ends_with("_event");
-                if module.path.first().is_some_and(of_events) {
-                    in_an_event_module.push(fact);
-                }
+                continue;
+            };
+            let fact = FactPort {
+                from: self.spelled(from),
+                file: module.file.clone(),
+                event,
+            };
+            if named_for_it {
+                return Ok(Some(fact));
+            }
+            // Declared once for each of two builds, it is one fact.
+            let again = |held: &FactPort| held.event == fact.event && held.from == fact.from;
+            if !facts.iter().any(again) {
+                facts.push(fact);
             }
         }
-        let [alone] = <[FactPort; 1]>::try_from(in_an_event_module).ok()?;
-        Some(alone)
+        if let Ok([alone]) = <[FactPort; 1]>::try_from(facts) {
+            return Ok(Some(alone));
+        }
+        match untaken {
+            Some(path) => Err(CliError::FactUntaken {
+                feature: self.name.clone(),
+                event: names.event(),
+                path: path.clone(),
+            }),
+            None => Ok(None),
+        }
+    }
+
+    /// The name of each fact the port declares, once, whether or not a listener can take it.
+    pub(super) fn facts(&self, names: &Names) -> Vec<String> {
+        let mut named: Vec<String> = Vec::new();
+        for (_, Published { event, .. }) in self.declared_facts(names) {
+            if !named.contains(&event) {
+                named.push(event);
+            }
+        }
+        named
+    }
+
+    /// Each fact the port declares with the module holding it, in module order: every one
+    /// its `event` and `<fact>_event` modules declare, and the one named for the port in any
+    /// of its files.
+    fn declared_facts(&self, names: &Names) -> Vec<(&Module, Published)> {
+        let of_events = |first: &String| first == "event" || first.ends_with("_event");
+        let mut facts = Vec::new();
+        for module in &self.modules {
+            let in_events = module.path.first().is_some_and(of_events);
+            facts.extend(
+                module
+                    .items
+                    .iter()
+                    .filter_map(published)
+                    .filter(|fact| in_events || fact.event == names.event())
+                    .map(|fact| (module, fact)),
+            );
+        }
+        facts
     }
 
     /// The first module on the way to `declared_in`, the port's own first, that the module
@@ -417,9 +465,15 @@ impl Port {
     }
 }
 
-/// The fact `item` declares, by its name: a struct or an enum called for one, which a
-/// listener can take.
-fn published(item: &Item) -> Option<String> {
+/// A type declared for a fact, by its name.
+struct Published {
+    event: String,
+    /// Whether the bus carries it: `Clone`, and one type.
+    carried: bool,
+}
+
+/// The fact `item` declares: a struct or an enum called for one.
+fn published(item: &Item) -> Option<Published> {
     let (ident, generics, attributes) = match item {
         Item::Struct(item) => (&item.ident, &item.generics, &item.attrs),
         Item::Enum(item) => (&item.ident, &item.generics, &item.attrs),
@@ -442,7 +496,10 @@ fn published(item: &Item) -> Option<String> {
                 .filter_map(|path| path.segments.last())
                 .any(|last| last.ident == "Clone")
     });
-    (named && cloned && generics.params.is_empty()).then_some(name)
+    named.then(|| Published {
+        carried: cloned && generics.params.is_empty(),
+        event: name,
+    })
 }
 
 /// What `item` declares by name, and how far it is seen.
@@ -1118,6 +1175,19 @@ mod tests {
                 )),
             ),
             (
+                command(
+                    "#[cfg(feature = \"billing\")]\nmod command;\n\
+                     #[cfg(feature = \"billing\")]\npub use command::*;\n",
+                    PUBLISH,
+                ),
+                Some((
+                    "PostsQueue",
+                    Some("PublishCommand"),
+                    "crate::posts",
+                    "command.rs",
+                )),
+            ),
+            (
                 in_a_folder("mod commands;\n"),
                 Some((
                     "PostsQueue",
@@ -1409,6 +1479,8 @@ mod tests {
         let two = format!("{PUBLISHED}#[derive(Clone)]\npub struct PostDeletedEvent;\n");
         let exported = "mod event;\npub use event::*;\n";
         let inline = format!("pub mod event {{\n{PUBLISHED}}}\n");
+        let of_two_builds = format!("#[cfg(unix)]\n{PUBLISHED}#[cfg(not(unix))]\n{PUBLISHED}");
+        let beside_an_untaken = format!("{PUBLISHED}pub struct PostChangedEvent;\n");
         let published = |from, file| Some(("PostPublishedEvent", from, file));
         for (files, expected) in [
             (
@@ -1463,6 +1535,28 @@ mod tests {
                 ],
                 None,
             ),
+            (
+                vec![("mod.rs", exported), ("event.rs", of_two_builds.as_str())],
+                published("crate::posts", "event.rs"),
+            ),
+            (
+                vec![
+                    (
+                        "mod.rs",
+                        "#[cfg(feature = \"billing\")]\nmod event;\n\
+                         #[cfg(feature = \"billing\")]\npub use event::*;\n",
+                    ),
+                    ("event.rs", PUBLISHED),
+                ],
+                published("crate::posts", "event.rs"),
+            ),
+            (
+                vec![
+                    ("mod.rs", exported),
+                    ("event.rs", beside_an_untaken.as_str()),
+                ],
+                published("crate::posts", "event.rs"),
+            ),
             // None the bus takes, or `events/` names.
             (
                 vec![
@@ -1511,7 +1605,7 @@ mod tests {
         ] {
             let (dir, port) = port(&files);
             assert_eq!(
-                port.fact(&Names::parse("posts")),
+                port.fact(&Names::parse("posts")).expect("no refusal"),
                 expected.map(|(event, from, file): (&str, &str, &str)| FactPort {
                     event: event.to_owned(),
                     from: from.to_owned(),
@@ -1519,6 +1613,62 @@ mod tests {
                 }),
                 "{files:?}"
             );
+        }
+    }
+
+    #[test]
+    fn a_port_s_own_fact_no_listener_can_take_is_refused_by_its_file() {
+        for source in [
+            "pub struct PostChangedEvent;\n",
+            "#[derive(Clone)]\npub struct PostChangedEvent<T>(pub T);\n",
+            "#[derive(Clone)]\nstruct PostChangedEvent;\n",
+        ] {
+            let (dir, port) = port(&[
+                ("mod.rs", "mod event;\npub use event::*;\n"),
+                ("event.rs", source),
+            ]);
+            let refused = port.fact(&Names::parse("posts")).expect_err("refused");
+            assert!(
+                matches!(&refused, CliError::FactUntaken { event, path, .. }
+                    if event == "PostChangedEvent" && *path == dir.path().join("event.rs")),
+                "{source}: {refused}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_port_s_facts_are_named_once_whether_or_not_a_listener_can_take_them() {
+        const PUBLISHED: &str = "#[derive(Clone)]\npub struct PostPublishedEvent;\n";
+        let event = "mod event;\n";
+        let every_shape = format!(
+            "{PUBLISHED}pub struct PostDeletedEvent;\n\
+             #[derive(Clone)]\nstruct PostHiddenEvent;\n\
+             #[derive(Clone)]\npub struct PostMovedEvent<T>(pub T);\n\
+             pub struct Event;\npub struct Posting;\n"
+        );
+        let of_two_builds = format!("#[cfg(unix)]\n{PUBLISHED}#[cfg(not(unix))]\n{PUBLISHED}");
+        for (index, file, source, expected) in [
+            (
+                event,
+                "event.rs",
+                every_shape.as_str(),
+                &[
+                    "PostPublishedEvent",
+                    "PostDeletedEvent",
+                    "PostHiddenEvent",
+                    "PostMovedEvent",
+                ][..],
+            ),
+            (
+                event,
+                "event.rs",
+                of_two_builds.as_str(),
+                &["PostPublishedEvent"][..],
+            ),
+            ("mod facts;\n", "facts.rs", PUBLISHED, &[][..]),
+        ] {
+            let (_dir, port) = port(&[("mod.rs", index), (file, source)]);
+            assert_eq!(port.facts(&Names::parse("posts")), expected, "{source}");
         }
     }
 

@@ -331,7 +331,7 @@ impl Names {
         format!("{}ChangedEvent", self.singular)
     }
 
-    /// Module of that fact's file beside a port's own `event` module.
+    /// Module of that fact's file beside the facts a port declares already.
     pub(crate) fn event_mod(&self) -> String {
         format!("{}_changed_event", self.table())
     }

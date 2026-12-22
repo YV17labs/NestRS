@@ -26,7 +26,7 @@ use super::cargo::{
 };
 use super::migration::{OUTBOX_MIGRATION, queue_framework_entry};
 use super::port::{CrudPort, FactPort, Port, QueuePort};
-use super::support::{Import, Wiring, data_layer, finish, wire_into_app, wiring_lines};
+use super::support::{Import, Wiring, data_layer, finish, sentence, wire_into_app, wiring_lines};
 use crate::commands::resolve_start;
 use crate::context::Context;
 use crate::error::{CliError, CliResult, read_if_exists};
@@ -82,7 +82,7 @@ pub(crate) fn run(transport: Transport, opts: AdapterOptions) -> CliResult<()> {
         None
     };
     let fact = if transport == Transport::Events {
-        port.fact(&names)
+        port.fact(&names)?
     } else {
         None
     };
@@ -221,7 +221,12 @@ pub(crate) fn run(transport: Transport, opts: AdapterOptions) -> CliResult<()> {
                 rel(&fact.file, &ws.root),
             ));
         } else {
-            let beside = port.child("event").is_some();
+            let facts: Vec<String> = port
+                .facts(&names)
+                .iter()
+                .map(|fact| format!("`{fact}`"))
+                .collect();
+            let beside = port.child("event").is_some() || !facts.is_empty();
             let module = if beside {
                 names.event_mod()
             } else {
@@ -229,11 +234,19 @@ pub(crate) fn run(transport: Transport, opts: AdapterOptions) -> CliResult<()> {
             };
             let file = feature_root.join(format!("{module}.rs"));
             port_step = beside.then(|| {
+                let found = if facts.is_empty() {
+                    "the port's `event` module, where this run read no type named `…Event`"
+                        .to_owned()
+                } else {
+                    format!("{}, which the port declares already", sentence(&facts))
+                };
                 format!(
-                    "`{event}` is written in {}, beside the port's `event` module: to listen \
-                     for one of the port's own facts, name it in `{listener}` and delete that \
+                    "`{event}` is written in {}, beside {found}: a listener takes one fact, \
+                     `Clone` and with no generic parameter, that `{}/events/` can name. To \
+                     listen for one of the port's own, name it in `{listener}` and delete that \
                      file and its two lines in {}.",
                     rel(&file, &ws.root),
+                    names.snake,
                     rel(&feature_root.join("mod.rs"), &ws.root),
                 )
             });

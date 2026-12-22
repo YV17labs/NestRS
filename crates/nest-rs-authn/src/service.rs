@@ -1213,6 +1213,32 @@ mod tests {
         }
     }
 
+    /// Bound to a protected resource, a service that signs takes its audience from the
+    /// binding, where `AUDIENCE` stands when it is set: held to the same rule.
+    #[test]
+    fn a_service_bound_to_a_resource_names_no_credential_in_its_tokens() {
+        let bound = |audience: &str| {
+            JwtService::bound(
+                JwtOptions::new(SECRET),
+                &ResourceBinding {
+                    audience: audience.into(),
+                    issuers: vec!["https://auth.example".into()],
+                },
+            )
+        };
+        let Err(refused) = bound("https://admin:s3cr3t@api.example") else {
+            panic!("every token it signs would name the credential");
+        };
+        let refused = nest_rs_core::error_message(&refused);
+        assert!(
+            refused.contains(&nest_rs_config::var_name("authn", "AUDIENCE"))
+                && refused.contains("userinfo"),
+            "{refused}"
+        );
+        assert!(!refused.contains("s3cr3t"), "{refused}");
+        assert!(bound("https://api.example").is_ok());
+    }
+
     /// RFC 7519 §2 lets `iss` be any string: one that is no URL holds no userinfo, nor
     /// does an `@` the parser reads in a path.
     #[test]

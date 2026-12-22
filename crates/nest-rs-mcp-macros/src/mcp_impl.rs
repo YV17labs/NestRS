@@ -1175,7 +1175,7 @@ fn operation_sites(self_ty: &Type, base: &syn::Ident, operations: &Operations) -
             method,
             address: quote!(#wire_name),
             posture: op.posture.site_posture(),
-            host_meta: HostMeta::Struct,
+            host_meta: HostMeta::Struct(&quote!(<#self_ty>)),
             method_meta: &op.metas,
             cfgs,
         });

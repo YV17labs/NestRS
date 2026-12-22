@@ -154,8 +154,9 @@ pub fn host_meta_fn(values: &[Expr]) -> TokenStream {
 /// Where a site's host-level values come from.
 #[non_exhaustive]
 pub enum HostMeta<'a> {
-    /// The host half's [`host_meta_fn`], on the struct.
-    Struct,
+    /// The host half's [`host_meta_fn`], on the struct: the path the impl half
+    /// calls it on.
+    Struct(&'a TokenStream),
     /// The impl block a provider pair decorates.
     Values(&'a [Expr]),
 }
@@ -215,7 +216,7 @@ pub fn handler_const(site: &HandlerSite<'_>) -> TokenStream {
     let host_name = host_name.unraw().to_string();
     let method_name = method.unraw().to_string();
     let host_values = match host_meta {
-        HostMeta::Struct => quote! { <#self_ty>::__nestrs_host_meta() },
+        HostMeta::Struct(host) => quote! { #host::__nestrs_host_meta() },
         HostMeta::Values(values) => boxed(values),
     };
     let method_values = boxed(method_meta);

@@ -539,7 +539,7 @@ fn expand(args: TokenStream, input: TokenStream) -> TokenStream {
             } else {
                 SitePosture::Gated
             },
-            host_meta: HostMeta::Struct,
+            host_meta: HostMeta::Struct(&host),
             method_meta: &metas,
             cfgs: &cfgs,
         }));
@@ -858,7 +858,7 @@ fn expand(args: TokenStream, input: TokenStream) -> TokenStream {
     // A provider a parameter resolves per request is checked like an `#[inject]`
     // one: an unimported `Scoped<T>` or bound service fails the boot.
     let injected_methods = injected_methods_with_layers(
-        &self_ty,
+        &host,
         &route_layers,
         routes_by_path
             .iter()
@@ -983,7 +983,7 @@ fn expand(args: TokenStream, input: TokenStream) -> TokenStream {
                             &#host::guard_specs(),
                         );
                         let __ctrl =
-                            ::std::sync::Arc::new(<#self_ty>::__nestrs_from_container(container));
+                            ::std::sync::Arc::new(#host::__nestrs_from_container(container));
                         #sse_resolve
                         // `[None]` for an unversioned controller: an empty list would unmount it.
                         let __versions: ::std::vec::Vec<::core::option::Option<&'static str>> =

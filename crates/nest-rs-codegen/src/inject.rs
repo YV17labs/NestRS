@@ -533,9 +533,12 @@ pub fn injected_optional_fns(
 /// of `resolved` — the services a method takes by reference from the
 /// container, a GraphQL field resolver's — is asked for.
 ///
+/// `host` is the path those functions are called on: `<Host>` for the inherent
+/// ones, or the trait an edge reads them through ([`host_trait_fns`]).
+///
 /// One function over one [`LayerDeps`], so a key never goes without its label.
 pub fn injected_methods_with_layers<'a>(
-    self_ty: &impl quote::ToTokens,
+    host: &impl quote::ToTokens,
     layers: &LayerDeps,
     params: impl IntoIterator<Item = Conditional<'a, Type>>,
     resolved: impl IntoIterator<Item = Conditional<'a, Type>>,
@@ -552,30 +555,30 @@ pub fn injected_methods_with_layers<'a>(
         (cfgs, carried_remedy(item, &key))
     });
     let remedies = remedies_body(
-        quote! { <#self_ty>::__nestrs_injected_remedies() },
+        quote! { #host::__nestrs_injected_remedies() },
         param_asks.chain(resolved_asks),
     );
     quote! {
         fn injected() -> ::std::vec::Vec<::core::any::TypeId> {
-            let mut __keys = <#self_ty>::__nestrs_injected();
+            let mut __keys = #host::__nestrs_injected();
             let __layers: ::std::vec::Vec<::core::any::TypeId> = ::std::vec![ #(#keys),* ];
             __keys.extend(__layers);
             __keys
         }
 
         fn injected_names() -> ::std::vec::Vec<&'static str> {
-            let mut __names = <#self_ty>::__nestrs_injected_names();
+            let mut __names = #host::__nestrs_injected_names();
             let __layers: ::std::vec::Vec<&'static str> = ::std::vec![ #(#labels),* ];
             __names.extend(__layers);
             __names
         }
 
         fn injected_optional() -> ::std::vec::Vec<::core::any::TypeId> {
-            <#self_ty>::__nestrs_injected_optional()
+            #host::__nestrs_injected_optional()
         }
 
         fn injected_optional_names() -> ::std::vec::Vec<&'static str> {
-            <#self_ty>::__nestrs_injected_optional_names()
+            #host::__nestrs_injected_optional_names()
         }
 
         #injected_per_request
@@ -596,6 +599,41 @@ pub fn injected_remedies_fn(remedies: &[TokenStream2]) -> TokenStream2 {
         #[doc(hidden)]
         pub fn __nestrs_injected_remedies() -> ::std::vec::Vec<::nest_rs_core::InjectedRemedy> {
             #body
+        }
+    }
+}
+
+/// The hidden functions an edge's struct half emits on its host, repeated in its
+/// impl of the edge's host trait (`ControllerHost`, `ResolverHost`): an impl half
+/// calling them through that trait is refused once on a struct it does not build.
+pub fn host_trait_fns() -> TokenStream2 {
+    quote! {
+        fn __nestrs_from_container(container: &::nest_rs_core::Container) -> Self {
+            Self::__nestrs_from_container(container)
+        }
+
+        fn __nestrs_host_meta() -> ::std::vec::Vec<::nest_rs_core::__private::MetaValue> {
+            Self::__nestrs_host_meta()
+        }
+
+        fn __nestrs_injected() -> ::std::vec::Vec<::core::any::TypeId> {
+            Self::__nestrs_injected()
+        }
+
+        fn __nestrs_injected_names() -> ::std::vec::Vec<&'static str> {
+            Self::__nestrs_injected_names()
+        }
+
+        fn __nestrs_injected_optional() -> ::std::vec::Vec<::core::any::TypeId> {
+            Self::__nestrs_injected_optional()
+        }
+
+        fn __nestrs_injected_optional_names() -> ::std::vec::Vec<&'static str> {
+            Self::__nestrs_injected_optional_names()
+        }
+
+        fn __nestrs_injected_remedies() -> ::std::vec::Vec<::nest_rs_core::InjectedRemedy> {
+            Self::__nestrs_injected_remedies()
         }
     }
 }
@@ -1025,7 +1063,7 @@ mod tests {
         let gated = [quote!(#[cfg(feature = "cache")])];
         let service: Type = parse_quote!(RedisConnection<Cache>);
         let emitted = injected_methods_with_layers(
-            &quote!(CacheController),
+            &quote!(<CacheController>),
             &layer_deps(std::iter::empty::<&Type>()),
             [Conditional {
                 cfgs: &gated,

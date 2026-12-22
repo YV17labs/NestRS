@@ -29,7 +29,9 @@ use crate::context::Context;
 use crate::error::{CliError, CliResult, read_if_exists};
 use crate::expose::{self, Exposure};
 use crate::naming::{Names, Transport};
-use crate::scaffold::{Renderer, Scaffold, Transform, ensure_lines, ensure_module_imports, rel};
+use crate::scaffold::{
+    Renderer, Scaffold, Transform, above_every_item, ensure_lines, ensure_module_imports, rel,
+};
 use crate::templates::adapter;
 
 pub(crate) struct AdapterOptions {
@@ -91,10 +93,10 @@ pub(crate) fn run(transport: Transport, opts: AdapterOptions) -> CliResult<()> {
     // names.
     let mut module_rs = r.render(module_tmpl);
     let guarded = auth::authz_for(transport);
-    if let Some(b) = guarded
-        && let Some(wired) = ensure_module_imports(&[(b.feature_path, b.module)])(&module_rs)
-    {
-        module_rs = wired;
+    if let Some(b) = guarded {
+        module_rs = ensure_module_imports(&[(b.feature_path, b.module)])(&module_rs)
+            .map_err(CliError::invalid_source(&dir.join("module.rs")))?
+            .unwrap_or(module_rs);
     }
     s.create(dir.join("module.rs"), module_rs);
     s.create(dir.join("mod.rs"), r.render(adapter::MOD));
@@ -315,7 +317,7 @@ fn flag_entity(
         )),
         Exposure::Whole => None,
         Exposure::Flagged(flagged) => {
-            s.edit(entity, Box::new(move |_| Some(flagged.clone())));
+            s.edit(entity, Box::new(move |_| Ok(Some(flagged.clone()))));
             None
         }
     })
@@ -356,20 +358,19 @@ pub(crate) fn adapter_renderer(
     }
 }
 
-/// `target` above everything in a port's `mod.rs` that declares none, then
-/// `lines` in place — one transform, since the file takes one edit.
+/// `target` above every item of a port's `mod.rs` that declares none, below its
+/// `//!`, and `lines` in place — one transform, since the file takes one edit.
 fn ensure_target_and_lines(target: Option<String>, lines: Vec<String>) -> Transform {
     let lines = ensure_lines(lines);
     Box::new(move |current: &str| {
+        let wired = lines(current)?;
         let declared = current
             .lines()
             .any(|line| line.trim_start().starts_with("pub const TARGET:"));
-        let targeted = target
-            .as_ref()
-            .filter(|_| !declared)
-            .map(|target| format!("{target}\n{current}"));
-        let base = targeted.as_deref().unwrap_or(current);
-        lines(base).or(targeted)
+        match target.as_ref().filter(|_| !declared) {
+            Some(target) => above_every_item(wired.as_deref().unwrap_or(current), target).map(Some),
+            None => Ok(wired),
+        }
     })
 }
 

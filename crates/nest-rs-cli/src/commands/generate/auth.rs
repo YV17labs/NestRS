@@ -101,9 +101,11 @@ pub(super) fn queue(
         s.create(src.join(path), body.to_string());
     }
 
-    let authz_mod =
-        ensure_lines(authz_decls)(auth::AUTHZ_MOD).unwrap_or_else(|| auth::AUTHZ_MOD.to_string());
-    s.create(src.join("authz/mod.rs"), authz_mod);
+    let index = src.join("authz/mod.rs");
+    let authz_mod = ensure_lines(authz_decls)(auth::AUTHZ_MOD)
+        .map_err(CliError::invalid_source(&index))?
+        .unwrap_or_else(|| auth::AUTHZ_MOD.to_string());
+    s.create(index, authz_mod);
 
     queue_secrets(s, &ws.root)
 }
@@ -212,7 +214,7 @@ fn queue_secrets(s: &mut Scaffold, root: &Path) -> CliResult<Secrets> {
         s.edit(
             path,
             Box::new(move |content: &str| {
-                (!content.contains(&marker)).then(|| format!("{content}{block}"))
+                Ok((!content.contains(&marker)).then(|| format!("{content}{block}")))
             }),
         );
     }
@@ -228,7 +230,7 @@ fn queue_secrets(s: &mut Scaffold, root: &Path) -> CliResult<Secrets> {
         if path.is_file() {
             s.edit_secret(
                 path,
-                Box::new(move |content: &str| Some(format!("{content}{block}"))),
+                Box::new(move |content: &str| Ok(Some(format!("{content}{block}")))),
             );
         } else {
             s.create(path, block.trim_start().to_owned());

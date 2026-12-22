@@ -138,16 +138,6 @@ pub(super) fn is_ident_char(c: char) -> bool {
     c.is_alphanumeric() || c == '_'
 }
 
-/// Whether a `mod.rs` already declares `name` as a child module, in any
-/// visibility.
-pub(super) fn declares_mod(source: &str, name: &str) -> bool {
-    let decl = format!("mod {name};");
-    source
-        .lines()
-        .map(str::trim)
-        .any(|line| line == decl || line.ends_with(&format!(" {decl}")))
-}
-
 /// The next step saying where `edge` went, for every generator's closing
 /// lines: the imports written beside it, or the ones to write by hand when
 /// no app was chosen.

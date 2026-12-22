@@ -322,7 +322,8 @@ fn generate_queue_adapter_puts_command_at_the_port() {
 }
 
 /// A port already holding its queue payloads keeps them: the generated one
-/// joins the folder's index and the port's re-exports.
+/// joins the folder's index and the port's re-exports, below declarations rustfmt
+/// broke over lines.
 #[test]
 fn generate_queue_adapter_adds_to_the_commands_a_port_already_holds() {
     let dir = tempfile::tempdir().unwrap();
@@ -335,48 +336,70 @@ fn generate_queue_adapter_adds_to_the_commands_a_port_already_holds() {
     fs::create_dir(&commands).unwrap();
     fs::write(
         commands.join("archive.rs"),
-        "pub struct ArchivePostCommand;\n",
+        "pub struct ArchivePostCommand;\npub struct ArchivedPost;\n",
     )
     .unwrap();
-    let index = ["mod archive;", "pub use archive::ArchivePostCommand;"];
+    let exported = "{\n    ArchivePostCommand,\n    ArchivedPost,\n};\n";
     fs::write(
         commands.join("mod.rs"),
-        format!("{}\n\n{}\n", index[0], index[1]),
+        format!("mod archive;\n\npub use archive::{exported}"),
     )
     .unwrap();
     let port = feature.join("mod.rs");
     let written = fs::read_to_string(&port).unwrap();
     fs::write(
         &port,
-        format!("mod commands;\n{written}pub use commands::ArchivePostCommand;\n"),
+        format!("mod commands;\n{written}pub use commands::{exported}"),
     )
     .unwrap();
 
     run_ok(dir.path(), &["g", "queue", "posts", "-p", path]);
 
     let commands_mod = fs::read_to_string(commands.join("mod.rs")).unwrap();
-    for line in index.into_iter().chain(["mod process_post;"]) {
-        assert_eq!(
-            commands_mod.lines().filter(|l| *l == line).count(),
-            1,
-            "`{line}` stands once:\n{commands_mod}"
-        );
-    }
     let mod_rs = fs::read_to_string(&port).unwrap();
-    assert_eq!(mod_rs.matches("mod commands;").count(), 1, "{mod_rs}");
-    for exported in ["ArchivePostCommand", "ProcessPostCommand", "PostsQueue"] {
-        for index in [&commands_mod, &mod_rs] {
-            assert!(
-                index
-                    .lines()
-                    .any(|l| l.starts_with("pub use ") && l.contains(exported)),
-                "{exported} is re-exported:\n{index}"
-            );
+    for (index, modules) in [
+        (&commands_mod, ["archive", "process_post"]),
+        (&mod_rs, ["commands", "queue"]),
+    ] {
+        let (declared, bound) = index_of(index);
+        let once = |all: &[String], name: &str| all.iter().filter(|n| *n == name).count() == 1;
+        for module in modules {
+            assert!(once(&declared, module), "`{module}` once:\n{index}");
+        }
+        for name in [
+            "ArchivePostCommand",
+            "ArchivedPost",
+            "ProcessPostCommand",
+            "PostsQueue",
+        ] {
+            assert!(once(&bound, name), "`{name}` once:\n{index}");
         }
     }
     for line in written.lines().filter(|l| !l.is_empty()) {
         assert!(mod_rs.contains(line), "`{line}` is kept:\n{mod_rs}");
     }
+}
+
+/// The modules an index declares, and the names its `use` trees bind.
+fn index_of(source: &str) -> (Vec<String>, Vec<String>) {
+    fn bind(tree: &syn::UseTree, out: &mut Vec<String>) {
+        match tree {
+            syn::UseTree::Path(step) => bind(&step.tree, out),
+            syn::UseTree::Name(name) => out.push(name.ident.to_string()),
+            syn::UseTree::Rename(renamed) => out.push(renamed.rename.to_string()),
+            syn::UseTree::Glob(_) => {}
+            syn::UseTree::Group(group) => group.items.iter().for_each(|tree| bind(tree, out)),
+        }
+    }
+    let (mut modules, mut bound) = (Vec::new(), Vec::new());
+    for item in syn::parse_file(source).expect("parses").items {
+        match item {
+            syn::Item::Mod(module) => modules.push(module.ident.to_string()),
+            syn::Item::Use(import) => bind(&import.tree, &mut bound),
+            _ => {}
+        }
+    }
+    (modules, bound)
 }
 
 /// The `#[queue]` marker is the destination a typed `push` takes, so it is

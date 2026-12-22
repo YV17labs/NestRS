@@ -19,7 +19,7 @@ use super::adapter::{adapter_renderer, templates_for};
 use super::cargo::{ensure_features_deps, ensure_workspace_deps, entity_deps};
 use super::migration::{refuse_reserved, repeated_by};
 use super::promotion::Promotion;
-use super::support::{declares_mod, finish};
+use super::support::finish;
 use crate::column::{self, Column, table_name};
 use crate::commands::resolve_start;
 use crate::context::{Context, NestrsWorkspace};
@@ -133,17 +133,12 @@ pub(crate) fn run(opts: EntityOptions) -> CliResult<()> {
         .with("columns", column::fields(&[Column::placeholder()]));
     let mut s = Scaffold::new();
 
-    // Read up front: `ensure_lines` compares verbatim, so an existing
-    // `pub mod entities;` would gain a duplicate `mod entities;`.
     let mod_rs = root.join("mod.rs");
-    let mod_src = read_if_exists(&mod_rs)?.unwrap_or_default();
     let mut port_lines = Vec::new();
 
     let file = match &placement {
         Placement::Lone => {
-            if !declares_mod(&mod_src, "entity") {
-                port_lines.push("mod entity;".to_owned());
-            }
+            port_lines.push("mod entity;".to_owned());
             port_lines.push("pub use entity::*;".to_owned());
             root.join("entity.rs")
         }
@@ -159,9 +154,7 @@ pub(crate) fn run(opts: EntityOptions) -> CliResult<()> {
             } else {
                 s.create(index, r.render(entity::ENTITIES_MOD));
             }
-            if !declares_mod(&mod_src, "entities") {
-                port_lines.push("mod entities;".to_owned());
-            }
+            port_lines.push("mod entities;".to_owned());
             // The module, not a glob: two entities re-exported flat would collide on
             // `Entity`, `Model` and `Column`.
             port_lines.push(format!("pub use entities::{stem};"));
@@ -271,7 +264,8 @@ impl Retirement {
         let retired = self.lines.clone();
         let declare = ensure_lines(port_lines);
         let index: Transform = Box::new(move |current: &str| {
-            let kept: Vec<&str> = current
+            let declared = declare(current)?.unwrap_or_else(|| current.to_owned());
+            let kept: Vec<&str> = declared
                 .lines()
                 .filter(|line| !retired.iter().any(|r| line.trim() == r))
                 .collect();
@@ -279,12 +273,12 @@ impl Retirement {
             if current.ends_with('\n') {
                 kept.push('\n');
             }
-            Some(declare(&kept).unwrap_or(kept))
+            Ok(Some(kept))
         });
         s.edit(mod_rs, index);
         for (handler, on_entity) in &self.regated {
             let on_entity = on_entity.clone();
-            s.edit(handler, Box::new(move |_| Some(on_entity.clone())));
+            s.edit(handler, Box::new(move |_| Ok(Some(on_entity.clone()))));
         }
     }
 }
@@ -487,14 +481,5 @@ mod tests {
             Target::parse("posts/"),
             Err(CliError::InvalidFeatureName(_))
         ));
-    }
-
-    #[test]
-    fn a_module_declaration_is_recognised_in_any_visibility() {
-        assert!(declares_mod("mod entities;\n", "entities"));
-        assert!(declares_mod("pub mod entities;\n", "entities"));
-        assert!(declares_mod("pub(crate) mod entities;\n", "entities"));
-        assert!(!declares_mod("mod entity;\n", "entities"));
-        assert!(!declares_mod("pub use entities::post;\n", "entities"));
     }
 }

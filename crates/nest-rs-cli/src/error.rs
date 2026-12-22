@@ -210,6 +210,16 @@ pub enum CliError {
     #[error("cannot edit the manifest `{}`, {reason}", path.display())]
     InvalidManifest { path: PathBuf, reason: String },
 
+    /// A Rust source a generator edits that `syn` does not read: a line added over a
+    /// guess could land inside a declaration.
+    #[error("cannot edit the source `{}`, line {line}", path.display())]
+    InvalidSource {
+        path: PathBuf,
+        line: usize,
+        #[source]
+        source: syn::Error,
+    },
+
     /// A migration's name, or the table a migration, a resource or an entity
     /// writes, taking the framework's `nestrs_` prefix for a migration the
     /// framework does not ship.
@@ -270,6 +280,16 @@ impl CliError {
     /// `map_err`.
     pub(crate) fn invalid_port_file(path: &Path) -> impl FnOnce(syn::Error) -> Self {
         move |source| Self::InvalidPortFile {
+            path: path.to_path_buf(),
+            line: source.span().start().line,
+            source,
+        }
+    }
+
+    /// The [`CliError::InvalidSource`] `syn`'s refusal of an edited `path` becomes, for a
+    /// `map_err`.
+    pub(crate) fn invalid_source(path: &Path) -> impl FnOnce(syn::Error) -> Self {
+        move |source| Self::InvalidSource {
             path: path.to_path_buf(),
             line: source.span().start().line,
             source,

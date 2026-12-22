@@ -482,11 +482,11 @@ fn framework_named(name: &str, table: &str) -> CliResult<Option<&'static Framewo
 fn regenerate(lib: String, framework: Option<&'static FrameworkMigration>) -> Transform {
     Box::new(move |current: &str| {
         if framework.is_some_and(|f| f.listed_in(current)) {
-            return None;
+            return Ok(None);
         }
         let mut registered = Registered::read(&lib, current);
         registered.framework.extend(framework);
-        Some(render_migrator(&registered))
+        Ok(Some(render_migrator(&registered)))
     })
 }
 

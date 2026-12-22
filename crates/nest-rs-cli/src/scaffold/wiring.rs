@@ -1,22 +1,30 @@
 //! Idempotent source edits — the "auto-wiring" half of the scaffolder.
 //!
-//! Each function returns a [`Transform`]: given a file's current text it
-//! returns `Some(new_text)` when it changed something, or `None` when the
-//! wiring is already present (re-running a generator is a no-op). All
-//! transforms are anchored on the shapes our own templates emit, never on a
-//! full Rust parse.
+//! Each function returns a [`Transform`]: given a file's current text it answers
+//! `Some(new_text)` when it changed something, `None` when the wiring is already
+//! present (re-running a generator is a no-op), and `syn`'s refusal of a source
+//! that does not parse. What a file declares, and the line each declaration ends
+//! on, are read off its syntax; the list in `imports = [ … ]` alone is anchored on
+//! the shapes our own templates emit.
 
-/// A pure, idempotent rewrite of a file's contents.
-pub(crate) type Transform = Box<dyn Fn(&str) -> Option<String> + Send + Sync>;
+use std::mem::discriminant;
+
+use syn::spanned::Spanned;
+use syn::{Ident, Item, UseTree};
+
+/// A pure, idempotent rewrite of a file's contents, refused where it edits a
+/// source that does not parse.
+pub(crate) type Transform = Box<dyn Fn(&str) -> syn::Result<Option<String>> + Send + Sync>;
 
 /// Ensure a single `mod`/`pub mod`/`use` declaration line is present.
 pub(crate) fn ensure_decl(line: &str) -> Transform {
     ensure_lines(vec![line.to_string()])
 }
 
-/// Ensure several declaration lines are present in one pass — one `edit` per
-/// file, since two would clobber each other. Each line is inserted after the last
-/// existing line sharing its leading keyword.
+/// Ensure several `mod` and `use` lines are present in one pass — one `edit` per
+/// file, since two would clobber each other. What the file does not make already
+/// lands below the last whole declaration of its kind, else below the last `mod`
+/// or `use`, else at the end.
 pub(crate) fn ensure_lines(new_lines: Vec<String>) -> Transform {
     let new_lines: Vec<String> = new_lines
         .into_iter()
@@ -26,19 +34,20 @@ pub(crate) fn ensure_lines(new_lines: Vec<String>) -> Transform {
         let mut lines: Vec<String> = content.lines().map(str::to_string).collect();
         let mut changed = false;
         for line in &new_lines {
-            if lines.iter().any(|l| l.trim() == line) {
-                continue;
+            let file = parse(&lines)?;
+            let new: Item = syn::parse_str(line)?;
+            let kind = discriminant(&new);
+            let at = end_of_last(&file, |item| {
+                is_declaration(item) && discriminant(item) == kind
+            })
+            .or_else(|| end_of_last(&file, is_declaration))
+            .unwrap_or(lines.len());
+            for (below, declaration) in lacking(&file, line, &new).into_iter().enumerate() {
+                lines.insert(at + below, declaration);
+                changed = true;
             }
-            let group = leading_keyword(line);
-            let insert_at = lines
-                .iter()
-                .rposition(|l| leading_keyword(l) == group)
-                .map(|i| i + 1)
-                .unwrap_or(lines.len());
-            lines.insert(insert_at, line.clone());
-            changed = true;
         }
-        changed.then(|| rejoin(&lines, content))
+        Ok(changed.then(|| rejoin(&lines, content)))
     })
 }
 
@@ -55,32 +64,27 @@ pub(crate) fn ensure_module_imports(imports: &[(&str, &str)]) -> Transform {
         .collect();
     Box::new(move |content: &str| {
         let mut lines: Vec<String> = content.lines().map(str::to_string).collect();
-        let changed = imports.iter().fold(false, |changed, (use_line, ident)| {
-            insert_module_import(&mut lines, use_line, ident) || changed
-        });
-
-        changed.then(|| rejoin(&lines, content))
+        let mut changed = false;
+        for (use_line, ident) in &imports {
+            changed |= insert_module_import(&mut lines, use_line, ident)?;
+        }
+        Ok(changed.then(|| rejoin(&lines, content)))
     })
 }
 
 /// One import into `lines`, in place. `true` when it wrote something.
-fn insert_module_import(lines: &mut Vec<String>, use_line: &str, ident: &str) -> bool {
+fn insert_module_import(lines: &mut Vec<String>, use_line: &str, ident: &str) -> syn::Result<bool> {
     let mut changed = false;
 
-    // 1. The `use` import at the top of the file, with the imports of its crate.
-    if !lines.iter().any(|l| l.trim() == use_line) {
-        let same_crate = format!("{}::", use_line.split("::").next().unwrap_or(use_line));
-        let insert_at = lines
-            .iter()
-            .rposition(|l| l.trim_start().starts_with(&same_crate))
-            .or_else(|| {
-                lines
-                    .iter()
-                    .rposition(|l| l.trim_start().starts_with("use "))
-            })
-            .map(|i| i + 1)
-            .unwrap_or(0);
-        lines.insert(insert_at, use_line.to_owned());
+    // 1. The `use` import, below the last of its crate's, else below the last.
+    let file = parse(lines)?;
+    let new: Item = syn::parse_str(use_line)?;
+    let of_its_crate = |item: &Item| root_of(item).is_some_and(|root| Some(root) == root_of(&new));
+    let at = end_of_last(&file, of_its_crate)
+        .or_else(|| end_of_last(&file, |item| matches!(item, Item::Use(_))))
+        .unwrap_or_else(|| top(&file));
+    for import in lacking(&file, use_line, &new) {
+        lines.insert(at, import);
         changed = true;
     }
 
@@ -103,21 +107,119 @@ fn insert_module_import(lines: &mut Vec<String>, use_line: &str, ident: &str) ->
         Some(_) => {}
     }
 
-    changed
+    Ok(changed)
 }
 
-/// Two grouping buckets: module declarations (`mod`/`pub mod`) sit together,
-/// imports (`use`/`pub use`) sit together — so a new `pub mod` lands with the
-/// `mod`s (before the `use`s), not appended at the end of the file.
-fn leading_keyword(line: &str) -> &'static str {
-    let t = line.trim_start();
-    if t.starts_with("pub mod ") || t.starts_with("mod ") {
-        "mod"
-    } else if t.starts_with("pub use ") || t.starts_with("use ") {
-        "use"
-    } else {
-        ""
+fn parse(lines: &[String]) -> syn::Result<syn::File> {
+    syn::parse_file(&lines.join("\n"))
+}
+
+/// What of `new`, the declaration `line` spells, `file` does not make already:
+/// nothing for a module of its name, whatever the visibility, and for a `use` the
+/// paths no `use` names yet, `line` itself where that is all of them.
+fn lacking(file: &syn::File, line: &str, new: &Item) -> Vec<String> {
+    let whole = || vec![line.to_owned()];
+    match new {
+        Item::Mod(new) => {
+            let made = file
+                .items
+                .iter()
+                .any(|item| matches!(item, Item::Mod(held) if held.ident == new.ident));
+            if made { Vec::new() } else { whole() }
+        }
+        Item::Use(new) => {
+            let mut held = Vec::new();
+            for item in &file.items {
+                if let Item::Use(item) = item {
+                    paths(&item.tree, "", &mut held);
+                }
+            }
+            let mut named = Vec::new();
+            paths(&new.tree, "", &mut named);
+            let all = named.len();
+            named.retain(|path| !held.contains(path));
+            if named.len() == all {
+                return whole();
+            }
+            let visibility = line.split("use ").next().unwrap_or_default();
+            named
+                .iter()
+                .map(|path| format!("{visibility}use {path};"))
+                .collect()
+        }
+        _ => whole(),
     }
+}
+
+/// Each path a `use` tree names, spelled whole, a leading `self::` read as the
+/// file's own module.
+fn paths(tree: &UseTree, above: &str, out: &mut Vec<String>) {
+    match tree {
+        UseTree::Path(step) if above.is_empty() && step.ident == "self" => {
+            paths(&step.tree, above, out);
+        }
+        UseTree::Path(step) => paths(&step.tree, &format!("{above}{}::", step.ident), out),
+        UseTree::Name(name) => out.push(format!("{above}{}", name.ident)),
+        UseTree::Rename(renamed) => {
+            out.push(format!("{above}{} as {}", renamed.ident, renamed.rename));
+        }
+        UseTree::Glob(_) => out.push(format!("{above}*")),
+        UseTree::Group(group) => {
+            for tree in &group.items {
+                paths(tree, above, out);
+            }
+        }
+    }
+}
+
+/// A `use`, or a module in a file of its own: an inline module is a body.
+fn is_declaration(item: &Item) -> bool {
+    match item {
+        Item::Mod(module) => module.content.is_none(),
+        Item::Use(_) => true,
+        _ => false,
+    }
+}
+
+/// The line the last item of `file` that `joins` names ends on.
+fn end_of_last(file: &syn::File, joins: impl Fn(&Item) -> bool) -> Option<usize> {
+    let last = file.items.iter().rfind(|item| joins(item))?;
+    Some(last.span().end().line)
+}
+
+/// The first word a `use` opens with, its crate's.
+fn root_of(item: &Item) -> Option<&Ident> {
+    match item {
+        Item::Use(import) => match &import.tree {
+            UseTree::Path(step) => Some(&step.ident),
+            _ => None,
+        },
+        _ => None,
+    }
+}
+
+/// The line `file`'s own `//!` and inner attributes end on, above which no item
+/// compiles.
+fn top(file: &syn::File) -> usize {
+    file.attrs
+        .last()
+        .map_or(0, |attribute| attribute.span().end().line)
+}
+
+/// `content` with `block` above every item, below the file's `//!` and inner
+/// attributes.
+pub(crate) fn above_every_item(content: &str, block: &str) -> syn::Result<String> {
+    let at = top(&syn::parse_file(content)?);
+    let head: usize = content.split_inclusive('\n').take(at).map(str::len).sum();
+    let (head, rest) = content.split_at(head);
+    if head.is_empty() {
+        return Ok(format!("{block}\n{rest}"));
+    }
+    Ok(format!(
+        "{}\n\n{block}\n{}",
+        head.trim_end(),
+        rest.trim_start_matches('\n')
+    ))
 }
 
 /// Line range `[start..=end]` where `start` is the line containing
@@ -201,13 +303,17 @@ mod tests {
     fn ensure_decl_groups_and_is_idempotent() {
         let src = "mod module;\nmod service;\n\npub use module::Foo;\n";
         let t = ensure_decl("pub mod http;");
-        let out = t(src).expect("inserts");
+        let out = t(src).expect("parses").expect("inserts");
         assert!(out.contains("pub mod http;"));
         // grouped after `mod` decls, before the blank line / pub use
         let idx_mod = out.find("pub mod http;").unwrap();
         let idx_use = out.find("pub use module::Foo;").unwrap();
         assert!(idx_mod < idx_use);
-        assert!(ensure_decl("pub mod http;")(&out).is_none());
+        assert!(
+            ensure_decl("pub mod http;")(&out)
+                .expect("parses")
+                .is_none()
+        );
     }
 
     #[test]
@@ -215,21 +321,21 @@ mod tests {
         let src = "use nest_rs_core::module;\nuse nest_rs_http::HttpModule;\n\n#[module(\n    imports = [\n        HttpModule,\n    ],\n)]\npub struct AppModule;\n";
         let one =
             || ensure_module_imports(&[("features::posts::PostsHttpModule", "PostsHttpModule")]);
-        let out = one()(src).expect("inserts");
+        let out = one()(src).expect("parses").expect("inserts");
         assert!(out.contains("use features::posts::PostsHttpModule;"));
         assert!(out.contains("        PostsHttpModule,"));
         // entry sits inside the imports array, before the closing bracket
         let entry = out.find("PostsHttpModule,").unwrap();
         let close = out.find("    ],").unwrap();
         assert!(entry < close);
-        assert!(one()(&out).is_none());
+        assert!(one()(&out).expect("parses").is_none());
     }
 
     #[test]
     fn ensure_module_import_single_line_block() {
         let src = "use nest_rs_http::HttpModule;\n\n#[module(imports = [HttpModule])]\npub struct AppModule;\n";
         let t = ensure_module_imports(&[("crate::posts::PostsHttpModule", "PostsHttpModule")]);
-        let out = t(src).expect("inserts");
+        let out = t(src).expect("parses").expect("inserts");
         assert!(out.contains("PostsHttpModule"));
         assert!(out.contains("use crate::posts::PostsHttpModule;"));
     }
@@ -247,13 +353,13 @@ mod tests {
             ),
         ] {
             let t = || ensure_module_imports(&[("nest_rs::events::EventsModule", "EventsModule")]);
-            let out = t()(src).expect("inserts");
+            let out = t()(src).expect("parses").expect("inserts");
             assert!(
                 out.contains("use nest_rs::core::module;\nuse nest_rs::events::EventsModule;\n"),
                 "beside the imports of its crate: {out}",
             );
             assert!(out.contains(opened), "{out}");
-            assert!(t()(&out).is_none(), "idempotent: {out}");
+            assert!(t()(&out).expect("parses").is_none(), "idempotent: {out}");
         }
     }
 
@@ -264,11 +370,134 @@ mod tests {
             ("features::authn::AuthnModule", "AuthnModule"),
             ("features::authz::AuthzModule", "AuthzModule"),
         ];
-        let out = ensure_module_imports(&pairs)(src).expect("inserts");
+        let out = ensure_module_imports(&pairs)(src)
+            .expect("parses")
+            .expect("inserts");
         for (use_path, ident) in pairs {
             assert!(out.contains(&format!("use {use_path};")), "{out}");
             assert!(out.contains(&format!("        {ident},")), "{out}");
         }
-        assert!(ensure_module_imports(&pairs)(&out).is_none(), "idempotent");
+        assert!(
+            ensure_module_imports(&pairs)(&out)
+                .expect("parses")
+                .is_none(),
+            "idempotent"
+        );
+    }
+
+    fn edited(transform: Transform, source: &str) -> Option<String> {
+        transform(source).expect("parses")
+    }
+
+    #[test]
+    fn a_declaration_lands_below_the_whole_one_before_it() {
+        let source = "mod commands;\nmod service;\n\npub use service::PostsService;\n\
+                      pub use commands::{\n    ArchivePostCommand,\n    ArchivedPost,\n};\n\n\
+                      #[cfg(test)]\nmod tests {\n    use super::*;\n    mod nested;\n}\n";
+        let added = ensure_lines(vec![
+            "pub mod http;".to_owned(),
+            "pub use http::PostsHttpModule;".to_owned(),
+        ]);
+        assert_eq!(
+            edited(added, source).as_deref(),
+            Some(
+                "mod commands;\nmod service;\npub mod http;\n\npub use service::PostsService;\n\
+                 pub use commands::{\n    ArchivePostCommand,\n    ArchivedPost,\n};\n\
+                 pub use http::PostsHttpModule;\n\n\
+                 #[cfg(test)]\nmod tests {\n    use super::*;\n    mod nested;\n}\n"
+            )
+        );
+    }
+
+    #[test]
+    fn a_declaration_the_file_makes_is_not_written_again() {
+        for (line, source) in [
+            ("mod commands;", "pub(crate) mod commands;\n"),
+            ("mod entities;", "pub mod entities;\n"),
+            ("pub mod queue;", "mod queue {}\n"),
+            (
+                "pub use commands::{PostsQueue, ProcessPostCommand};",
+                "pub use commands::{\n    ArchivePostCommand,\n    PostsQueue,\n    ProcessPostCommand,\n};\n",
+            ),
+            (
+                "pub use http::PostsHttpModule;",
+                "pub use self::http::PostsHttpModule;\n",
+            ),
+        ] {
+            assert_eq!(edited(ensure_decl(line), source), None, "{line}");
+        }
+        assert_eq!(
+            edited(
+                ensure_module_imports(&[("nest_rs::events::EventsModule", "EventsModule")]),
+                "use nest_rs::{core::module, events::EventsModule};\n\n\
+                 #[module(imports = [EventsModule])]\npub struct PostsModule;\n",
+            ),
+            None
+        );
+        assert_eq!(
+            edited(
+                ensure_decl("pub use commands::{ProcessPostCommand, PostsQueue};"),
+                "mod commands;\npub use commands::PostsQueue;\n",
+            )
+            .as_deref(),
+            Some(
+                "mod commands;\npub use commands::PostsQueue;\npub use commands::ProcessPostCommand;\n"
+            ),
+            "the rest of a group made in part"
+        );
+    }
+
+    #[test]
+    fn an_import_lands_below_the_whole_import_before_it() {
+        let source = "use nest_rs::{\n    core::module,\n    http::HttpModule,\n};\n\n\
+                      #[module(imports = [HttpModule])]\npub struct AppModule;\n";
+        assert_eq!(
+            edited(
+                ensure_module_imports(&[("features::posts::PostsHttpModule", "PostsHttpModule")]),
+                source,
+            )
+            .as_deref(),
+            Some(
+                "use nest_rs::{\n    core::module,\n    http::HttpModule,\n};\n\
+                 use features::posts::PostsHttpModule;\n\n\
+                 #[module(imports = [HttpModule, PostsHttpModule])]\npub struct AppModule;\n"
+            )
+        );
+    }
+
+    #[test]
+    fn nothing_lands_above_a_file_s_inner_doc() {
+        let source =
+            "//! Posts.\n\n#[module(providers = [PostsService])]\npub struct PostsModule;\n";
+        let imported = edited(
+            ensure_module_imports(&[("nest_rs::events::EventsModule", "EventsModule")]),
+            source,
+        )
+        .expect("inserts");
+        assert!(
+            imported.starts_with("//! Posts.\nuse nest_rs::events::EventsModule;\n"),
+            "{imported}"
+        );
+
+        let target = "pub const TARGET: &str = \"features::posts\";\n";
+        assert_eq!(
+            above_every_item("//! Posts.\n\nmod service;\n", target).expect("parses"),
+            format!("//! Posts.\n\n{target}\nmod service;\n")
+        );
+        assert_eq!(
+            above_every_item("mod service;\n", target).expect("parses"),
+            format!("{target}\nmod service;\n")
+        );
+    }
+
+    #[test]
+    fn a_source_that_does_not_parse_is_refused_at_its_line() {
+        for transform in [
+            ensure_decl("mod entity;"),
+            ensure_module_imports(&[("nest_rs::events::EventsModule", "EventsModule")]),
+        ] {
+            let refused = transform("mod service;\n\nfn half(\n").expect_err("does not parse");
+            assert_eq!(refused.span().start().line, 3, "{refused}");
+        }
     }
 }

@@ -214,7 +214,9 @@ impl Scaffold {
                 } => {
                     let current = fs::read_to_string(&from)
                         .map_err(CliError::file(FileAction::Read, &from))?;
-                    let contents = transform(&current).unwrap_or(current);
+                    let contents = transform(&current)
+                        .map_err(CliError::invalid_source(&from))?
+                        .unwrap_or(current);
                     report.moved.push((from.clone(), to.clone()));
                     planned.push(PlannedWrite::Write { path: to, contents });
                     planned.push(PlannedWrite::Remove { path: from });
@@ -227,7 +229,9 @@ impl Scaffold {
                     let current = fs::read_to_string(&path)
                         .map_err(CliError::file(FileAction::Read, &path))?;
                     let edited = match &edit {
-                        Edit::Text(transform) => transform(&current),
+                        Edit::Text(transform) => {
+                            transform(&current).map_err(CliError::invalid_source(&path))?
+                        }
                         Edit::Manifest(manifest) => manifest.apply(&current).map_err(|reason| {
                             CliError::InvalidManifest {
                                 path: path.clone(),
@@ -495,7 +499,7 @@ mod tests {
         let mut s = Scaffold::new();
         s.edit_secret(
             &f,
-            Box::new(|content: &str| Some(format!("{content}# a key\nAPP_KEY=s3cr3t\n"))),
+            Box::new(|content: &str| Ok(Some(format!("{content}# a key\nAPP_KEY=s3cr3t\n")))),
         );
         let report = s.apply(true).unwrap();
 
@@ -509,8 +513,9 @@ mod tests {
         let from = dir.path().join("entity.rs");
         let to = dir.path().join("entities/post.rs");
         fs::write(&from, "use super::service::PostsService;\n").unwrap();
-        let deepen =
-            || -> Transform { Box::new(|c: &str| Some(c.replace("super::", "super::super::"))) };
+        let deepen = || -> Transform {
+            Box::new(|c: &str| Ok(Some(c.replace("super::", "super::super::"))))
+        };
 
         let mut s = Scaffold::new();
         s.move_to(&from, &to, deepen());
@@ -542,7 +547,7 @@ mod tests {
         s.move_to(
             &from,
             dir.path().join("entities/post.rs"),
-            Box::new(|_| None),
+            Box::new(|_| Ok(None)),
         );
         s.edit(&edited, ensure_decl("mod entities;"));
         s.create(dir.path().join("fresh/new.rs"), "x");
@@ -604,7 +609,7 @@ mod tests {
 
         let mut s = Scaffold::new();
         s.create(dir.path().join("new.rs"), "x");
-        s.move_to(&from, &to, Box::new(|_| None));
+        s.move_to(&from, &to, Box::new(|_| Ok(None)));
         assert!(matches!(
             s.apply(false).unwrap_err(),
             CliError::AlreadyExists(_)

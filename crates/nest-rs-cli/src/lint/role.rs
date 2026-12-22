@@ -650,7 +650,91 @@ struct Named<'a> {
     first: String,
 }
 
+/// What the law asks of `name`, neither remedy a name its file declares already.
 fn home(name: &str, role: Role, place: &Place, beside: Beside<'_>) -> Answer {
+    let free = |home: &Home| home.name == name || !beside.taken.contains(&home.name.as_str());
+    let Answer { home, second } = asked(name, role, place, beside);
+    let second = second.filter(|second| free(&second.home));
+    if free(&home) {
+        return Answer { home, second };
+    }
+    let home = second.map_or_else(
+        || elsewhere(name, role, place, beside, free),
+        |second| second.home,
+    );
+    Answer { home, second: None }
+}
+
+/// The remedy of `name` where its file declares each name asked of it: the port for one
+/// saying no edge, a module of its own for one a module holds once, else the next version
+/// of its module's word. Each is what the law asks of a name alone, so taking it passes.
+fn elsewhere(
+    name: &str,
+    role: Role,
+    place: &Place,
+    beside: Beside<'_>,
+    free: impl Fn(&Home) -> bool,
+) -> Home {
+    let alone = Beside {
+        taken: &[],
+        ..beside
+    };
+    let settled = |name: &str, place: &Place| home(name, role, place, alone).home;
+    let (word, shape) = (role.word(), role.shape());
+    let core = name.strip_suffix(word).unwrap_or(name);
+    let first = place.words(role).first().map(|first| pascal(first));
+    let host = matches!(shape, Shape::Host(_));
+
+    if place.edge.is_some() && !host {
+        let port = Place {
+            edge: None,
+            ..place.clone()
+        };
+        let home = settled(name, &port);
+        if free(&home) {
+            return home;
+        }
+    }
+    let word_of_its_own = names_a_module(core);
+    if !core.is_empty() && (host || shape == Shape::Stem && word_of_its_own) {
+        let own = if word_of_its_own {
+            core.to_owned()
+        } else {
+            format!("{}{core}", first.as_deref().unwrap_or_default())
+        };
+        let home = settled(&format!("{own}{word}"), &place.of_its_own(&own));
+        if free(&home) {
+            return home;
+        }
+    }
+    let mut version = 1;
+    loop {
+        let numbered = match version {
+            1 => String::new(),
+            _ => format!("V{version}"),
+        };
+        let home = if role == Role::ArgumentPipe {
+            // What it does to the type it is named for, as `ParseUuid` is.
+            settled(&format!("Parse{core}{numbered}"), place)
+        } else {
+            let next = format!("{}{numbered}", first.as_deref().unwrap_or(core));
+            // A module holds one of these, so the next one is another module's.
+            let own = first.is_some() && matches!(shape, Shape::Stem | Shape::Service);
+            let place = if own {
+                place.of_its_own(&next)
+            } else {
+                place.clone()
+            };
+            settled(&format!("{next}{word}"), &place)
+        };
+        if free(&home) {
+            return home;
+        }
+        version += 1;
+    }
+}
+
+fn asked(name: &str, role: Role, place: &Place, beside: Beside<'_>) -> Answer {
     if role == Role::ArgumentPipe {
         let bare = name
             .strip_suffix(role.word())
@@ -816,8 +900,8 @@ impl Named<'_> {
                     alone,
                 );
                 let here = home(&format!("{rest}{infix}{version}{word}"), role, place, alone).home;
-                let second = (!self.taken(&here.name)).then_some((here.name, here.path));
-                return Answer::new(there.home.name, there.home.path).or(second);
+                return Answer::new(there.home.name, there.home.path)
+                    .or(Some((here.name, here.path)));
             }
             _ => {}
         }
@@ -839,8 +923,7 @@ impl Named<'_> {
                 return Answer::new(name, in_role_file);
             }
             let here = format!("{first}{infix}{word}");
-            let second = (!lead && !place.in_plural_of(role) && !self.taken(&here))
-                .then_some((here, in_role_file));
+            let second = (!lead && !place.in_plural_of(role)).then_some((here, in_role_file));
             return Answer::new(name, in_a_file_of_its_own(&core)).or(second);
         }
 
@@ -853,7 +936,7 @@ impl Named<'_> {
         }
         let right = format!("{first}{infix}{word}");
         let taken = right != self.name && self.taken(&right);
-        let second = (!taken).then(|| (right.clone(), in_role_file.clone()));
+        let second = Some((right.clone(), in_role_file.clone()));
         if matches!(role, Role::Indicator | Role::Service)
             && let Some(outer) = place.outer(&core)
         {
@@ -991,8 +1074,9 @@ fn fact(name: &str, role: Role, place: &Place, mark: Option<&str>, home: &Home) 
             noun,
         };
     }
+    let words = place.words(role);
     if matches!(shape, Shape::Stem | Shape::Service | Shape::Layer)
-        || shape == Shape::Provider && home.name != name
+        || shape == Shape::Provider && (home.name != name || opens(core, &words))
     {
         if let Some(edge) = place.edge
             && said != Some(edge)
@@ -1018,7 +1102,6 @@ fn fact(name: &str, role: Role, place: &Place, mark: Option<&str>, home: &Home) 
         return Fact::RepeatsItsFolder { shown };
     }
 
-    let words = place.words(role);
     let named_for_its_module = opens(core, &words);
     if named_for_its_module && host {
         return Fact::MoreThanItsModule { alone: true, moves };

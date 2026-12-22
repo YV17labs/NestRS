@@ -164,7 +164,8 @@ error is logged. `env.parse` refuses the same way, saying the type it expected
 and dropping the parser's own reason, which may quote its input. A URL is shown
 through `nest_rs::config::endpoint_shown`, which keeps its scheme, host, port
 and path and leaves out the userinfo, query and fragment a credential travels
-in.
+in. A URL holding an `@` after its host is shown by its scheme alone: a password
+whose `/` is not percent-encoded reads as a host and a path.
 
 **A credential is a `Secret`.** Type a field holding a password, a key or a
 URL that carries one as `nest_rs::core::Secret<String>`: its `Debug` prints

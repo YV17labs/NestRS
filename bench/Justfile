@@ -13,6 +13,7 @@ build:
     set -euo pipefail
     source harness/lock.sh
     (cd sut/nestrs && cargo build --release --locked --workspace)
+    (cd sut/laravel-rust && cargo build --release --locked && cp .env.example .env && cargo run --release --locked -- key:generate --force)
     (cd sut/nestjs-node && npm ci && npm run build)
 
 # Boot each SUT over a database of its own, check it against the contract golden files, stop it.

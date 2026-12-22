@@ -21,6 +21,11 @@ curl -fsSL "https://github.com/open-telemetry/opentelemetry-collector-releases/r
   | sudo tar -xz -C /usr/local/bin otelcol
 ```
 
+The machine's cargo must name no build target: neither `CARGO_BUILD_TARGET` nor
+a `build.target` in a cargo configuration. With one, cargo writes the Rust
+contestants outside `target/release/`, where a run looks for them, so
+`just build` or the run stops and no result is written.
+
 Optional but recommended for stable numbers: pin the CPU governor —
 `sudo cpupower frequency-set -g performance` — and make sure nothing else
 runs on the box (no cron-heavy agents, no other services).

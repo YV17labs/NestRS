@@ -6,7 +6,9 @@ promised until a release's changelog lists it. Each item starts only once the ow
 
 Last reviewed **2026-12-03**, against two references and their registries on that day: NestJS 12.6.3 on npm, and
 Laravel Rust 0.1.5 on crates.io (`laravel-rust`, MIT, in beta since 2026-12-01). The review of 2026-11-17 read NestJS
-alone, and named it 12.1 where npm held 12.5.1.
+alone, and named it 12.1 where npm held 12.5.1. On 2026-12-22 the registries alone were read again: NestJS 12.7.6 and
+Laravel Rust 0.5.0. An item names the version it was written against, and both references are read again when it starts
+(§ 6).
 
 **Each item is delivered when it is done**: one item, one release, then the next. An item's changes are built side by
 side; items follow one another in the order § 5 gives.
@@ -36,9 +38,9 @@ New capabilities arrive as minors. [The semver policy](https://nestrs.dev/semver
 - a field of a `#[config]` struct, built over `..Default::default()`.
 
 **Every item in § 5 but item 11 is additive.** Each one is a new crate, or new features of an existing one, with new
-variables and new `nestrs_*` tables. None of them changes something 7.0 already exposes; item 15, the benchmark, touches
-no API at all. Item 11 replaces `sea-orm`, a public dependency, so it lands in a major (§ 2). The others build on
-extension points 7.0 already has, checked in the code on 2026-11-17:
+variables and new `nestrs_*` tables. None of them changes something 7.0 already exposes. Item 11 replaces `sea-orm`, a
+public dependency, so it lands in a major (§ 2). The others build on extension points 7.0 already has, checked in the
+code on 2026-11-17:
 
 | Seam in 7.0 | Where | What it carries |
 |---|---|---|
@@ -58,55 +60,38 @@ extension points 7.0 already has, checked in the code on 2026-11-17:
 
 A public dependency is one whose vocabulary an app writes in its own code (`.claude/decisions/public-dependencies.md`). Its
 next major can only land in a NestRS major, and the README promises exactly that. **These libraries' release clocks are the
-latest a major can come; a better design brings it sooner.** The table is their state on 2026-11-18.
+latest a major can come; a better design brings it sooner.** The table is their state on 2026-12-22.
 
-| Library | 7.0 pins | Next major | Recent pace | What an app writes in it |
+| Library | `main` pins | Next major | Recent pace | What an app writes in it |
 |---|---|---|---|---|
-| `redis` | `=1.8` | **2.0.0-rc.3** (rc.1 on 2026-10-24, rc.3 on 2026-11-14); no date given for the final | 1.0 in December 2025 | `RedisConnection` implements its `ConnectionLike` |
+| `redis` | `=1.8` | **2.0.0-rc.6** (rc.1 on 2026-10-24, rc.6 on 2026-12-12); no date given for the final (point 1) | 1.0 in December 2025 | `RedisConnection` implements its `ConnectionLike` |
 | `async-graphql` | `=7.2` | 8.0.0-rc.5, unchanged since 2026-04-21 (point 2) | 7.0 in January 2024; last stable release on 2026-01-20 | resolvers, derives, `Context` |
-| `rmcp` | 3.11 | none on its roadmap | 1.0, 2.0 and 3.0 between March and July 2026, the last with the MCP `2026-07-28` rewrite | MCP tool and model types |
+| `rmcp` | 3.12 | none on its roadmap | 1.0, 2.0 and 3.0 between March and July 2026, the last with the MCP `2026-07-28` rewrite | MCP tool and model types |
 | `validator` | 0.21 | its next minor (a `0.x`) | 0.20 in January 2025, 0.21 in July 2026 | `#[validate(…)]` |
 | `reqwest` | 0.13 | its next minor (a `0.x`) | 0.12 in 2024, 0.13 in December 2025 | the client an app builds; `ReqwestError` reads its `Response`, says its `StatusCode` and converts its `Error` |
 | `reqwest-middleware` | 0.5 | its next minor (a `0.x`) | about once a year | `ReqwestMiddleware` and `ResilienceMiddleware` implement its `Middleware`; `ReqwestError` converts its error |
 | `rustls`, `tokio-rustls` | 0.23, 0.26 | 0.24 in development builds, no release candidate | — | `nest-rs-testing` alone |
 | `sea-orm` | `=2.0` | — (item 11 replaces sea-orm) | 1.0 in 2024, 2.0 in July 2026 | entities, `Repo`'s builder |
-| `chrono` | 0.4 | none: declared unmaintained (RUSTSEC-2026-0543), with no release to move to (point 3) | 0.4.45 in June 2026 | the instants `nest_rs::seaorm::now` and an entity's timestamps hold |
+| `chrono` | 0.4 | none: declared unmaintained (RUSTSEC-2026-0543); item 11 moves to jiff (point 3) | 0.4.46 in December 2026 | the instants `nest_rs::seaorm::now` and an entity's timestamps hold |
 | `syn` | 3.0 | none in sight | 2.0 in 2023, 3.0 in July 2026 | a decorator crate, through `nest-rs-codegen`'s root |
 | `tokio`, `serde`, `http`, `tracing`, `schemars`, `uuid` | — | none in sight | stable for years | — |
 
-**Settled before 7.0 is published.** A public dependency's major is free until the first publish
-(`public-dependencies.md`), and what the semver policy does not say before then, it cannot say after. The first two
-points apply that file's rule of 2026-11-18: a release ships when it is tagged, on each public dependency's latest
-stable major, and no release candidate holds it.
+**What waits for the next major**:
 
-1. **`redis` 2.0 is taken only if it is final before the tag**; tagged first, 7.0 ships on 1.8 and 2.0 waits for
-   the next NestRS major. Built against rc.3, `nest-rs-redis` already passes every topology's suite, so a final release out first is
-   a pin and its gates away. Shipping early has a gain: 6.x queue users do not compile on Rust 1.100 until 7.0 ships
-   (`queue-redis-streams.md`). Past 2.0, a NestRS command API in place of implementing redis's `ConnectionLike` would
-   turn redis majors into NestRS minors, at the price of the vocabulary an app writes today.
-2. **`async-graphql` 8 waits for the next NestRS major.** rc.5 cannot be taken: one failing nullable field answers `data: null` for
-   the whole response, and it still requires the `lru` RUSTSEC-2026-0253 names, so the advisory's ignore stays either
-   way (`.claude/upstream/async-graphql.md`). 7.2.1 crosses the twelve-month freshness bar on 2027-01-20 if nothing
-   ships before.
-3. **`chrono` stays in the published major**: `time` would change how REST spells an instant and still leave chrono in every app with
-   migrations; jiff, the next NestRS major's target, waits for sea-orm and sqlx to carry it (`public-dependencies.md`, 2026-11-18).
-4. **7.0 builds on rmcp 3.11 and jsonwebtoken 12**, the latest of each. `rmcp` is a smaller risk than its count of
-   majors suggests: its majors followed the protocol's rewrite, 3.x passes the `2025-11-25` and `2026-07-28` conformance
-   suites, `nest-rs-mcp` serves both, and the specification now keeps a deprecated feature for at least twelve months.
-5. **An exported telemetry name promises what its convention does**: one from a convention in development follows it,
-   its rename a minor named in the changelog (`semver.md`, 2026-11-18).
-6. **Every crate builds from its package before any is published**: `publish.yml` runs `cargo package` first.
-7. **The public surface added since 2026-10-31 was audited**, and the three items that would have frozen a mistake
-   moved (changelog, *Tier 1 holds what a developer writes*).
-8. **A GraphQL id is `ID` and a timestamp `DateTime` at every position, an instant spelled once on every edge**
-   (`a-column-reads-in-one-type.md`).
+1. **`redis` 2.0**, once it is final: 7.0 shipped on 1.8, since no release candidate holds a release
+   (`public-dependencies.md`, 2026-11-18). `nest-rs-redis` passed every topology's suite against rc.3. A NestRS command
+   API in place of implementing redis's `ConnectionLike` would then turn redis majors into NestRS minors, at the price of
+   the vocabulary an app writes today.
+2. **`async-graphql` 8.** rc.5 cannot be taken: one failing nullable field answers `data: null` for the whole response,
+   and it still requires the `lru` RUSTSEC-2026-0253 names, so the advisory's ignore stays either way
+   (`.claude/upstream/async-graphql.md`). 7.2.1 crosses the twelve-month freshness bar on 2027-01-20 if nothing ships
+   before.
+3. **`chrono`'s successor, jiff**, comes with item 11: sea-orm and sqlx do not carry it, and `time` would change how REST
+   spells an instant (`public-dependencies.md`, 2026-11-18).
 
 **A major takes everything only a break can**: the dependency's move, what a minor deprecated, each listed under its
 changelog's *Deprecated*, and every design compatibility held back, each with its upgrading entry. It ships when it is
-ready (`semver.md`, 2026-11-18). The unreleased line (`changelog/unreleased.md`) holds the breaks taken so far. The first
-design it takes is built: `#[operations]` keeps every attribute a developer writes on a GraphQL operation on the
-developer's method, where the published release handed them to the field it generates, so a decorator, an instrument reading the method's own
-`self` or an app's own attribute works there as on every other handler.
+ready (`semver.md`, 2026-11-18). The unreleased line (`changelog/unreleased.md`) holds the breaks taken so far.
 
 What async-graphql 8 would require was measured against rc.5 on 2026-11-18. GraphQL Playground is gone upstream, so the
 `playground` setting and its variable become GraphiQL's. Every `DataLoader` a `#[dataloader]` builds takes a `Spawn` and
@@ -119,8 +104,9 @@ foreign error compiles again in a resolver, so the refusal nestrs holds at compi
 
 ### NestJS 12
 
-Between 2026-08-21 and 2026-12-02, NestJS published nineteen new first-party packages, none past `0.x`, and moved its
-core from 12.0 to 12.6. These map to what NestRS already ships:
+Between 2026-08-21 and 2026-12-02, NestJS published nineteen new first-party packages and moved its core from 12.0 to
+12.6. On 2026-12-22 most of them are `1.x`; `observe`, `store-kit` and `skills` are still `0.x`. These map to what NestRS
+already ships:
 
 | NestJS package | NestRS today |
 |---|---|
@@ -129,15 +115,15 @@ core from 12.0 to 12.6. These map to what NestRS already ships:
 | `@nestjs/authorization` | `nest-rs-authz`: abilities, row-level filtering, per-field masking, on every edge |
 | `@nestjs/outbox` | the queue's transactional push: a push inside a unit commits with it, and a relay files it (`transactional-outbox.md`) |
 | `@nestjs/http-client` | the app's own `reqwest` client with `nest_rs::reqwest::ReqwestMiddleware` (trace context and client spans), `nest_rs::reqwest::ReqwestError` the error of a call made with it, and `nest_rs::resilience::ResilienceMiddleware` for its timeouts and retries |
-| `@nestjs/resilience` | `nest-rs-resilience`, unreleased (`changelog/unreleased.md`): `#[resilient(field)]` on the method making the call, on a provider as on a handler of every edge but a WebSocket connection hook, a scheduled tick included, with nine keys checked by the compiler — `idempotent` where it may be sent again, `timeout` and `retries`, `retry_if`, `retry_ok_if` and `record_if` to classify an answer (left out, an `Err` is read by the class it carries), `fallback` and `fallback_if` for the method answering in its place, `cancel` for the attempt's token — each attempt of an idempotent or fallback method in a savepoint of the unit's transaction, under a named policy per dependency: a timeout per attempt within the unit's deadline, retries when the caller declares the call idempotent, a count-window circuit breaker with an age, a series of probes, a state read and a switch by hand, a bulkhead bounding its waiters, and an outbound token bucket — every refusal a `503` with the `Retry-After` it knows, events readable in code, reads and instruments on the meter, its state per process |
+| `@nestjs/resilience` | `nest-rs-resilience`, unreleased: `#[resilient]` on the method making the call, on every edge, for a timeout, retries, a circuit breaker, a bulkhead, a rate limit and a fallback, under a named policy per dependency (`docs/src/content/docs/resilience/index.mdx`) |
 | `@nestjs/platform-node` (core 12.3) | the HTTP server of NestRS's own, on hyper (`.claude/decisions/http-server.md`) |
 | `@nestjs/store-kit` | the framework's tables, named `nestrs_<pattern>`, with migrations the CLI registers by reserved name; item 11 gives every capability that keeps rows one store to write |
 | `@nestjs/skills` | `nestrs new` writes an `AGENTS.md` and the `CLAUDE.md` importing it; nestrs.dev publishes `llms.txt` for each documented line, under that line's path; `nestrs docs` prints an agent the docs of the release its app builds, offline, and the `AGENTS.md` sends it there |
 | core 12.2 to 12.6, a bound on every buffer and every wait | every wait the framework owns is bounded (`.claude/rules/container.md`): a WebSocket message is 64 KiB by default against their 1 MiB |
 
-### Laravel Rust 0.1
+### Laravel Rust
 
-Its docs hold 67 pages in eleven categories. These map to what NestRS already ships:
+Its docs held 67 pages in eleven categories at 0.1.5. These map to what NestRS already ships:
 
 | Laravel Rust | NestRS today |
 |---|---|
@@ -157,6 +143,7 @@ Its docs hold 67 pages in eleven categories. These map to what NestRS already sh
 | Testing | `nest-rs-testing`: `TestApp` on the real module, against real services |
 | Docs per version, a version select | nestrs.dev: the latest release at the bare URL, `main` and every older major under their own path behind a banner, each built from its branch (`docs-line-per-branch.md`) |
 | Docs that show each idea: a short text, then its example, on two menu levels | nestrs.dev: one page per capability, an example per idea, on two menu levels (`docs-an-example-per-idea.md`) |
+| A benchmark of its own | `bench/`: a Laravel Rust provider serves every tier of the contract (`bench/contract/CONTRACT.md`); no figure is published |
 
 What it ships and NestRS does not is § 5's: mail (item 4), notifications (16), a cache (17), a front end's first hour
 (18), sessions, email verification and password reset (8), encryption (19), durable workflows (10), MySQL and MariaDB
@@ -207,7 +194,7 @@ Effort is in engineering hours, review and gates included. It is a guess calibra
 |---|---|---|---|---|---|
 | 2 | Distributed locks | `nest-rs-locks`, plus Valkey and SeaORM bindings | 25–40 h | — | Proposed |
 | 3 | Storage, completed | `nest-rs-storage` | 10–20 h | — | Proposed |
-| 4 | Mail | `nest-rs-mail` | 25–40 h | — | Accepted |
+| 4 | Mail | `nest-rs-mail` | 25–40 h | — | In progress, `feat/mail-is-sent-from-a-unit` |
 | 5 | Idempotency keys | `nest-rs-idempotency`, plus Valkey and SeaORM bindings | 30–50 h | — | Proposed |
 | 6 | Webhooks | `nest-rs-webhooks` | 40–60 h | item 5 helps | Proposed |
 | 7 | Internationalization | `nest-rs-i18n` | 30–50 h | — | Proposed |
@@ -216,28 +203,26 @@ Effort is in engineering hours, review and gates included. It is a guess calibra
 | 10 | Durable workflows | `nest-rs-workflows` | 100–180 h | item 2 helps | Proposed |
 | 11 | An ORM of our own | `nest-rs-orm`, `nest-rs-orm-macros`; `nest-rs-database` gains the connection and the engines | 250–400 h | — | Accepted |
 | 12 | A second engine: MySQL and MariaDB | `nest-rs-database` | 80–130 h | item 11 | Accepted |
-| 15 | The benchmark races Laravel Rust | `bench/` | 15–25 h | — | In progress, `feat/bench-contract-reads-a-database` |
 | 16 | Notifications | `nest-rs-notifications` | 40–70 h | item 4; item 11 for its in-app channel | Proposed |
 | 17 | Cache | `nest-rs-cache`, plus a Valkey binding | 30–50 h | — | Proposed |
 | 18 | Front ends in the workspace | `nest-rs-static-files`, `nest-rs-cli` | 30–50 h | — | Proposed |
 | 19 | A key ring and encrypted columns | `nest-rs-core`, `nest-rs-orm` | 25–40 h | item 11 | Proposed |
 
-Item 4's status moved on 2026-12-03, when the owner named mail first among what NestRS lacks. The owner named
-notifications and front ends too: items 16 and 18 stay `Proposed` until the questions their sections list are answered.
+Items 16 and 18 were asked for by the owner on 2026-12-03, and stay `Proposed` until the questions their sections list are
+answered.
 
 ### The order
 
 The items are numbered as they were written down, and built in this order:
 
-1. **The benchmark** (15): no number exists against Laravel Rust, and none may be claimed before one is measured
-   (`AGENTS.md`, *How we work*).
-2. **What keeps no row**: mail (4), notifications but for its in-app channel (16), cache (17), front ends (18). None
-   waits for item 11.
-3. **The ORM** (11), whose investigation is read-only and runs beside steps 1 and 2, then **MySQL and MariaDB** (12).
+1. **Mail** (4), which keeps no row.
+2. **The ORM** (11), whose investigation is read-only and runs beside mail, then **MySQL and MariaDB** (12). The owner
+   moved it up on 2026-12-22: every item that keeps rows waits for it.
+3. **What keeps no row either**: notifications but for its in-app channel (16), cache (17), front ends (18).
 4. **What keeps rows**, each writing its store once, on item 11: the key ring (19), locks (2), idempotency keys (5),
    webhooks (6), authentication flows (8), the in-app notification channel (16), workflows (10).
-5. **Storage completed (3), internationalization (7) and language models (9)** keep no row either and wait for nothing:
-   each is taken when an app asks for it.
+5. **Storage completed (3), internationalization (7) and language models (9)** keep no row and wait for nothing: each is
+   taken when an app asks for it.
 
 `nest-rs-orm` and `nest-rs-orm-macros` are the owner's names (2026-12-02).
 
@@ -245,8 +230,7 @@ Every crate name follows `.claude/rules/naming.md`. The shared word is the marke
 one exists and off the word both references share otherwise (`notifications`, `cache`), as `storage-port-by-url.md` did
 for `nest-rs-storage`. A new crate's name is the owner's to confirm.
 
-Both references ship these at `0.x` — NestJS's packages at `0.0.x`, Laravel Rust whole at `0.1.x` — so their APIs will
-move. Ours is held to semver from its first release: each design is settled before it ships, not iterated in public.
+Ours are held to semver from their first release: each design is settled before it ships, not iterated in public.
 
 ### 2. Distributed locks — `nest-rs-locks`
 
@@ -288,7 +272,7 @@ move. Ours is held to semver from its first release: each design is settled befo
 
 ### 4. Mail — `nest-rs-mail`
 
-- **NestJS**: `@nestjs/mail` 0.0.2 ([docs](https://docs.nestjs.com/application/mail)). It offers typed mail classes,
+- **NestJS**: `@nestjs/mail` 1.0.1 ([docs](https://docs.nestjs.com/application/mail)). It offers typed mail classes,
   templates escaped by default with a derived text part and locale variants, SMTP (TLS, AUTH, pool, DKIM), a file
   transport for development, an in-memory transport with assertions for tests, and sending after the commit through the
   outbox.
@@ -310,7 +294,7 @@ move. Ours is held to semver from its first release: each design is settled befo
   recipient is refused, so a retry never sends twice (NestJS); the subject on the declaration and the preview (Laravel
   Rust).
 - **History**: a mail module was declined on 2026-10-08, when NestJS had none. The owner reopened it on 2026-11-17 and
-  said yes on 2026-12-03.
+  said yes on 2026-12-03, and confirmed the crate's name on 2026-12-22.
 
 ### 5. Idempotency keys — `nest-rs-idempotency`
 
@@ -491,20 +475,9 @@ move. Ours is held to semver from its first release: each design is settled befo
   - MariaDB's `max_statement_time` bounds every statement, MySQL's `max_execution_time` a `SELECT` alone: a write there
     is bounded by the client, which stops it on the server (`KILL QUERY`), proved by a test;
   - DDL commits implicitly, so a migration that fails halfway stays half applied: the migration runner and the docs say
-    so.
+    so;
+  - the benchmark's two database tiers then read MySQL too, on every provider (`bench/contract/CONTRACT.md`).
 - **History**: the owner said yes on 2026-12-02.
-
-### 15. The benchmark races Laravel Rust — `bench/`
-
-- **Laravel Rust**: a benchmark of its own (`laravel/laravel-framework-benchmarking-2026`): a JSON API of two routes on
-  MySQL, against Rocket, Beego, Rails, Django and Laravel's PHP framework, on its own cloud.
-- **Today**: `bench/` races NestJS alone, on eight tiers, two of them reading Postgres.
-- **What it serves**: a claim about Laravel Rust that was measured, on one contract, on a machine the report names.
-- **Constraints**:
-  - a provider written as their docs teach, on their fastest documented option (`bench/README.md`, *Principles*);
-  - the database tiers read Postgres, and MySQL once item 12 ships;
-  - a number is published with its environment, and only by the owner.
-- **History**: the owner said yes on 2026-12-22.
 
 ### 16. Notifications — `nest-rs-notifications`
 

@@ -1,0 +1,11 @@
+name = "laravel"
+variant = "rust"
+runtime = "rust"
+port = 3120
+# The build makes the application's key in an untracked `.env`: none is tracked. `cargo run`, not the
+# binary's path: a caller's cargo configuration may write it outside `target/release/`.
+build = "cargo build --release --locked && cp .env.example .env && cargo run --release --locked -- key:generate --force"
+migrate = "target/release/sut-laravel-rust migrate --force"
+database_url_var = "DATABASE_URL"
+database_pool_var = "DB_MAX_CONNECTIONS"
+start = "target/release/sut-laravel-rust"

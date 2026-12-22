@@ -12,6 +12,7 @@ updates:
       - /
       - /demo
       - /bench/sut/nestrs
+      - /bench/sut/laravel-rust
     schedule:
       interval: weekly
     open-pull-requests-limit: 0

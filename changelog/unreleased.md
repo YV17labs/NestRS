@@ -697,6 +697,12 @@ is given, over verified TLS, and drops it at its end; a result names the server,
 pool and the rows it read
 ([The database](https://github.com/YV17labs/NestRS/blob/main/bench/contract/CONTRACT.md#the-database)).
 
+#### The benchmark gains a Laravel Rust provider
+
+`bench/sut/laravel-rust` serves every tier of the contract, from Laravel's own starter.
+A developer runs it on their own machine, like every other provider
+([Runtime posture](https://github.com/YV17labs/NestRS/blob/main/bench/contract/CONTRACT.md#runtime-posture)).
+
 ### Changed
 
 - **The queue's documentation is one page per capability.**

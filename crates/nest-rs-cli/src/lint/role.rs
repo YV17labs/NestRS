@@ -1230,8 +1230,8 @@ fn vacancy(place: &Place, declared: &[&str], exports_fn: bool) -> Option<&'stati
 mod tests {
     use nest_rs_codegen::__private::pair::{ALL, PairKind};
 
-    use super::super::evidence::paired;
     use super::*;
+    use crate::lint::evidence::paired;
     use crate::naming::reserved_category;
 
     /// The lint finds a host by the word its decorator is written with: one a

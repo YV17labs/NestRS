@@ -191,8 +191,8 @@ fn abbreviates(short: &str, long: &str) -> bool {
 mod tests {
     use std::collections::BTreeMap;
 
-    use super::super::{Fact, Holder, Home};
     use super::*;
+    use crate::lint::{Fact, Holder, Home};
 
     #[test]
     fn a_word_reaches_its_own_inflections_compounds_and_abbreviation() {

@@ -992,7 +992,7 @@ mod graphql {
         fn a_write_a_field_grant_refuses_names_the_inputs_field_under_its_extensions() {
             use crate::error::tests::{user, users_input};
 
-            let refused = super::super::write_refused("insert", "users", &["handle", "id"]);
+            let refused = crate::error::write_refused("insert", "users", &["handle", "id"]);
             let error = crud_write_error::<user::Entity>(users_input)(refused.into());
 
             assert_eq!(error.message, "forbidden");
@@ -1094,8 +1094,8 @@ mod http {
         use nest_rs_core::code;
         use nest_rs_http::{Response, StatusCode};
 
-        use super::super::{RepoError, ServiceError};
         use super::*;
+        use crate::error::{RepoError, ServiceError};
 
         /// A value breaking its type's rules answers what the edge's own check
         /// of it answers, whoever checks it.
@@ -1138,7 +1138,7 @@ mod http {
         fn a_crud_500_emits_the_cause_and_the_mapped_statuses_do_not() {
             let logs = nest_rs_testing::LogCapture::install();
 
-            let mapped = crud_error(super::super::RepoError::outside_create_scope());
+            let mapped = crud_error(RepoError::outside_create_scope());
             assert_eq!(mapped.status(), StatusCode::FORBIDDEN);
             let taken = crud_error(crate::error::tests::taken_email().into());
             assert_eq!(taken.status(), StatusCode::CONFLICT);
@@ -1286,7 +1286,7 @@ mod http {
         async fn a_write_a_field_grant_refuses_names_the_inputs_field_under_errors() {
             use crate::error::tests::{user, users_input};
 
-            let refused = super::super::write_refused("update", "users", &["handle", "id"]);
+            let refused = crate::error::write_refused("update", "users", &["handle", "id"]);
             let (status, ct, body) = body_json_of(crud_write_error::<user::Entity>(users_input)(
                 refused.into(),
             ))
@@ -1304,7 +1304,7 @@ mod http {
                 assert!(!body.to_string().contains(withheld), "{withheld} in {body}");
             }
 
-            let only_the_services = super::super::write_refused("update", "users", &["id"]);
+            let only_the_services = crate::error::write_refused("update", "users", &["id"]);
             let (status, _, body) = body_json_of(crud_write_error::<user::Entity>(users_input)(
                 only_the_services.into(),
             ))

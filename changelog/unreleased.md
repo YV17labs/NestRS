@@ -1035,6 +1035,24 @@ chain to the store.
   namespace, one whose variables it did read included: build the reader for the
   config's own, or declare the instance and read it with `read_for` (upgrading,
   step 18).
+- **`#[expose]` refuses a key nothing reads**, at the key, naming what to add or
+  drop: `service` and `complex` without `graphql`; `input` on the primary key, on
+  a column `timestamps` stamps at that write or on an `ignore`d field; `validate`
+  on a field no input carries; `default` and `nullable` on an `ignore`d field; an
+  empty `input()` or `validate()`. A rule that checked nothing read as one that
+  ran.
+  ([Declaring an entity](https://nestrs.dev/main/seaorm/#declaring-an-entity))
+  **Breaking** for an entity writing one, `nestrs g resource` having written
+  `service` with no `graphql` (upgrading, step 20). `complex` without the flag, and
+  `input` or `default` on an `ignore`d field, did not compile already, and are now
+  told so at the key.
+- **`#[routes]` refuses Rust's `#[deprecated]` under a `#[cfg_attr]` too**, naming
+  `#[api(deprecated = "YYYY-MM-DD")]`, where only the plain attribute was refused.
+  ([Deprecating a route](https://nestrs.dev/main/openapi/#deprecating-a-route))
+  **Breaking** for a handler carrying one (upgrading, step 21).
+- `nestrs g resource` names no service on the entity it writes, and
+  `nestrs g graphql` writes `service = …` beside the `graphql` flag, the one that
+  reads it, where the entity names none.
 
 ### Security
 
@@ -1259,3 +1277,25 @@ chain to the store.
   recipient outbox full (slow/dead client)` at `warn` on `nest_rs::ws`, and a test
   asserting that its handler warns of nothing failed. The answers are unchanged,
   `Ok(false)` and `Ok(0)`.
+- Static files answer `404` for a socket or a device as for a FIFO, and open none of
+  them: a socket answered `500`, and a request for a FIFO released the process
+  waiting to write to it. A directory the process may enter but not list answers its
+  `index.html`, where it answered `500`.
+  ([What is never served](https://nestrs.dev/main/static-files/#what-is-never-served))
+- A `#[crud]` on the other edge's struct — `nest_rs::http::crud` on a `#[resolver]`,
+  `nest_rs::graphql::crud` on a `#[controller]` — is refused in one sentence naming
+  the import to write, where rustc's errors named the macro's hidden items.
+- `nestrs g graphql` flags an entity whose `#[expose(...)]` is written by its path or
+  under a `#[cfg_attr]`, each header of it, and leaves one that a build already
+  flags, naming the lines that take its condition; it said the file held none and
+  asked for a second `#[expose]`, which breaks the entity. An `#[expose(...)]` over
+  the entity's `Model` that does not parse refuses the run, naming the file and the
+  line, where the run wrote into it.
+  ([Adding an edge to a port](https://nestrs.dev/main/cli/#adding-an-edge-to-a-port))
+- The next steps of `nestrs g feature` and `nestrs g entity` name no generator the
+  workspace refuses. `nestrs g entity` reads the registered migrations for it, so a
+  `crates/migrations/src/lib.rs` that cannot be read refuses the run, and nothing is
+  written.
+  ([Adding an entity](https://nestrs.dev/main/cli/#adding-an-entity))
+- The architecture rules a scaffold writes say that the process's variables, never a
+  `.env` file, overlay a `for_root` pin, and that `#[module]` refuses a turbofish.

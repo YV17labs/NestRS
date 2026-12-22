@@ -1,7 +1,8 @@
 //! **Resource** templates — a DB-backed CRUD slice (`g resource`).
 //!
-//! An `#[expose]` entity, a `CrudService`, and a `#[crud]` HTTP controller
-//! behind the app's guards — the `demo/crates/features/src/orgs/` shape.
+//! [`entity::ENTITY`](super::entity::ENTITY), a `CrudService`, and a `#[crud]`
+//! HTTP controller behind the app's guards — the `demo/crates/features/src/orgs/`
+//! shape.
 //!
 //! **The guards are load-bearing**: `Repo` filters every read by the ambient
 //! `Ability`, which only an `AbilityGuard` installs, so an unguarded DB-backed
@@ -18,35 +19,6 @@ pub use module::{{module}};
 pub use service::{{service}};
 
 pub use http::{{http_module}};
-"#;
-
-pub(crate) const ENTITY: &str = r#"use nest_rs::seaorm::expose;
-use sea_orm::entity::prelude::*;
-
-// `soft_delete` + `timestamps` match the three columns this table's migration
-// creates, and the `users/` exemplar. `soft_delete` makes DELETE stamp
-// `deleted_at` and hides a stamped row from `Repo`'s reads; drop it for a
-// resource that should really erase rows. `timestamps` emits the
-// `ActiveModelBehavior`, so the resource must not also write an empty one.
-#[expose(
-    name = "{{entity}}",
-    service = super::service::{{service}},
-    soft_delete,
-    timestamps
-)]
-#[sea_orm::model]
-#[derive(Clone, Debug, DeriveEntityModel)]
-#[sea_orm(table_name = "{{table}}")]
-pub struct Model {
-    #[sea_orm(primary_key, auto_increment = false)]
-    #[expose]
-    pub id: Uuid,
-{{columns}}    #[expose]
-    pub created_at: DateTimeWithTimeZone,
-    #[expose]
-    pub updated_at: DateTimeWithTimeZone,
-    pub deleted_at: Option<DateTimeWithTimeZone>,
-}
 "#;
 
 pub(crate) const SERVICE: &str = r#"use nest_rs::core::injectable;

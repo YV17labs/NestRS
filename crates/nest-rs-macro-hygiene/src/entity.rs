@@ -38,7 +38,8 @@ pub struct Model {
     pub id: Uuid,
     #[expose(
         input(create, update),
-        validate(length(min = 1), custom(function = "not_a_placeholder"))
+        validate(length(min = 1), custom(function = "not_a_placeholder")),
+        complexity = 5
     )]
     pub body: String,
     #[expose(nullable)]

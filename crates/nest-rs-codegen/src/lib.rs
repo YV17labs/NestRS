@@ -118,7 +118,7 @@ pub mod __private {
         duplicate_argument, key_as_written, missing_argument, needs_a_value, one_role_per_method,
         require_str_lit, site, takes_value, unknown_argument, unknown_value,
     };
-    pub use crate::attrs::{Conditional, cfg_attrs, field_attrs, is_written};
+    pub use crate::attrs::{Conditional, cfg_attrs, field_attrs, written_attr};
     pub use crate::capability::guard_capability_bounds;
     pub use crate::casing::{camel_case, singular};
     pub use crate::crud::{

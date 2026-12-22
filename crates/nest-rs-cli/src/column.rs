@@ -8,6 +8,8 @@
 use heck::{ToSnakeCase, ToUpperCamelCase};
 use syn::{Fields, GenericArgument, Item, PathArguments, Type};
 
+use crate::expose::names_expose;
+
 /// What a column holds, by the word the command line spells it with — the
 /// words Rails' and Phoenix's generators share, each mapped onto the type
 /// SeaORM's prelude names and the `ColumnDef` method creating its column.
@@ -550,12 +552,8 @@ pub(crate) fn read_model(file: &syn::File) -> Option<ModelColumns> {
     let Fields::Named(fields) = &model.fields else {
         return None;
     };
-    let exposed = model.attrs.iter().any(|attr| {
-        attr.path()
-            .segments
-            .last()
-            .is_some_and(|last| last.ident == "expose")
-    });
+    // One under a `#[cfg_attr]` seeds the key in its build alone, so the default stays.
+    let exposed = model.attrs.iter().any(|attr| names_expose(attr.path()));
     let fields: Vec<(String, Field)> = fields
         .named
         .iter()
@@ -895,7 +893,7 @@ mod tests {
         .expect("every type");
         let entity = crate::scaffold::Renderer::new(&crate::naming::Names::parse("posts"))
             .with("columns", fields(&columns))
-            .render(crate::templates::resource::ENTITY);
+            .render(crate::templates::entity::ENTITY);
 
         let read = read_model_of(&entity);
 
@@ -976,22 +974,37 @@ mod tests {
         assert!(!builder.contains(".auto_increment()"), "{builder}");
     }
 
-    /// A `Uuid` key is seeded by the `#[expose]` over its `Model`; with none,
-    /// its migration defaults it to `uuidv7()`, as nothing else fills it.
+    /// A `Uuid` key is seeded by the `#[expose]` over its `Model`, written plainly or by
+    /// its path; with none, or with each under a `#[cfg_attr]`, its migration defaults it
+    /// to `uuidv7()`, as nothing else fills it in every build.
     #[test]
     fn a_uuid_key_no_expose_seeds_defaults_to_uuidv7() {
         let key = "#[sea_orm(primary_key, auto_increment = false)] pub id: Uuid,";
-        let (internal, _) = builder_of(&format!("pub struct Model {{ {key} }}"));
+        let under = |headers: &str| {
+            let (builder, _) = builder_of(&format!("{headers} pub struct Model {{ {key} }}"));
+            builder
+        };
+        let internal = under("");
         assert!(
             internal.contains(
                 "                    .col(\n                        ColumnDef::new(Widget::Id)\n                            .uuid()\n                            .not_null()\n                            .primary_key()\n                            .default(Expr::cust(\"uuidv7()\")),\n                    )\n"
             ),
             "{internal}"
         );
-        let (exposed, _) = builder_of(&format!(
-            "#[expose(name = \"Widget\")] pub struct Model {{ {key} }}"
-        ));
-        assert!(!exposed.contains("uuidv7"), "{exposed}");
+        for in_one_build in [
+            r#"#[cfg_attr(feature = "api", expose(name = "Widget"))]"#,
+            r#"#[cfg_attr(unix, nest_rs::seaorm::expose(name = "Widget"))] #[cfg_attr(not(unix), expose(name = "Widget"))]"#,
+        ] {
+            let builder = under(in_one_build);
+            assert!(builder.contains("uuidv7"), "{in_one_build}: {builder}");
+        }
+        for seeded in [
+            r#"#[expose(name = "Widget")]"#,
+            r#"#[nest_rs::seaorm::expose(name = "Widget")]"#,
+        ] {
+            let builder = under(seeded);
+            assert!(!builder.contains("uuidv7"), "{seeded}: {builder}");
+        }
         let entity = crate::scaffold::Renderer::new(&crate::naming::Names::parse("widgets"))
             .with("columns", fields(&[Column::placeholder()]))
             .render(crate::templates::entity::ENTITY);

@@ -302,6 +302,21 @@ fn repeated<'a>(mods: &'a [String], names: &Names) -> Option<(&'a str, Option<St
     })
 }
 
+/// The registered migration `names` would repeat, if any: what `g migration`
+/// refuses it for.
+pub(crate) fn repeated_by(ws: &NestrsWorkspace, names: &Names) -> CliResult<Option<Repeated>> {
+    let lib = read_if_exists(&ws.migrations_lib())?.unwrap_or_default();
+    Ok(
+        repeated(&read_migration_mods(&lib), names).map(|(taken, table)| {
+            let path = ws.migrations_root().join(format!("{taken}.rs"));
+            Repeated {
+                path: path.trim_prefix(&ws.root).to_path_buf(),
+                table,
+            }
+        }),
+    )
+}
+
 /// Queue the app's migration `names` with its `body`: its file, and its
 /// registration in `lib.rs` and `migrator.rs` — the crates themselves on a
 /// workspace without them, whose root manifest gains `deps`, the caller's one
@@ -323,14 +338,10 @@ pub(crate) fn queue_migration(
     } else {
         std::fs::read_to_string(&lib_path).map_err(CliError::file(FileAction::Read, &lib_path))?
     };
-    let mods = read_migration_mods(&lib);
-    if let Some((taken, table)) = repeated(&mods, names) {
-        let path = ws.migrations_root().join(format!("{taken}.rs"));
-        return Err(refuse(Repeated {
-            path: path.trim_prefix(&ws.root).to_path_buf(),
-            table,
-        }));
+    if let Some(taken) = repeated_by(ws, names)? {
+        return Err(refuse(taken));
     }
+    let mods = read_migration_mods(&lib);
 
     let date = chrono::Utc::now().format("%Y%m%d").to_string();
     let seq = next_seq(&mods, &date);

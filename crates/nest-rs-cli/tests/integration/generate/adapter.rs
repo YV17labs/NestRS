@@ -6,8 +6,15 @@ use crate::harness::{
     assigned, files_under, move_service_into_a_folder, run_err, run_ok, scaffolded_var,
     write_fake_app, write_fake_migrations_crate, write_fake_workspace,
 };
+use std::collections::BTreeMap;
 use std::fs;
+use std::path::{Path, PathBuf};
 use std::process::Command;
+
+/// The header `nestrs g resource posts` writes over its entity, and the entity's file.
+const HEADER: &str = r#"#[expose(name = "Post", soft_delete, timestamps)]"#;
+const ENTITY: &str = "crates/features/src/posts/entity.rs";
+const SERVICE: &str = "crates/features/src/posts/service.rs";
 
 #[test]
 fn generate_http_adapter_wires_feature_mod() {
@@ -719,7 +726,19 @@ fn generate_graphql_over_a_resource_emits_the_crud_form_and_its_endpoint_guards(
 
     // The entity has to *be* a GraphQL object for the resolver to return it.
     let entity = fs::read_to_string(src.join("posts/entity.rs")).unwrap();
-    assert!(entity.contains("#[expose(\n    graphql,\n"), "{entity}");
+    assert!(
+        entity.contains(
+            r#"#[expose(
+    name = "Post",
+    service = crate::posts::PostsService,
+    graphql,
+    soft_delete,
+    timestamps,
+)]
+"#
+        ),
+        "{entity}"
+    );
     assert!(
         entity.lines().all(|line| line == line.trim_end()),
         "no trailing space for `cargo fmt --check` to refuse: {entity}"
@@ -1357,47 +1376,13 @@ fn generate_graphql_flags_the_entity_its_crud_service_names_inside_a_folder() {
     let port = dir.path().join("crates/features/src/posts");
     let post = fs::read_to_string(port.join("entities/post.rs")).unwrap();
     assert!(post.contains("graphql,"), "{post}");
+    assert!(
+        post.contains("service = crate::posts::PostsService,"),
+        "{post}"
+    );
     let comment = fs::read_to_string(port.join("entities/comment.rs")).unwrap();
     assert!(!comment.contains("graphql"), "{comment}");
     assert!(!port.join("subject.rs").exists());
-}
-
-/// The line of a run's next steps naming the `graphql` flag: under `Next steps:`,
-/// above what the authz adapter's rationale says.
-fn the_flag_s_next_step(printed: &str) -> &str {
-    let step = printed
-        .lines()
-        .find(|line| line.contains("#[expose(graphql)]"))
-        .unwrap_or_else(|| panic!("the run names the flag: {printed}"));
-    let at = printed.find(step).unwrap();
-    let steps = printed.find("Next steps:").unwrap();
-    assert!(steps < at, "under `Next steps:`: {printed}");
-    if let Some(rationale) = printed.find("Also created") {
-        assert!(at < rationale, "above the rationale: {printed}");
-    }
-    step
-}
-
-/// A `CrudService` whose entity the generator cannot follow to a file is not
-/// skipped in silence: the run says what the developer writes.
-#[test]
-fn generate_graphql_names_the_flag_it_could_not_write() {
-    let dir = tempfile::tempdir().unwrap();
-    write_fake_workspace(dir.path());
-    let path = dir.path().to_str().unwrap();
-    run_ok(dir.path(), &["g", "resource", "posts", "-p", path]);
-    let port = dir.path().join("crates/features/src/posts");
-    let service = fs::read_to_string(port.join("service.rs")).unwrap();
-    fs::write(
-        port.join("service.rs"),
-        service.replace("use super::entity::{", "use other::place::{"),
-    )
-    .unwrap();
-
-    let printed = run_ok(dir.path(), &["g", "graphql", "posts", "-p", path]);
-
-    let step = the_flag_s_next_step(&printed);
-    assert!(step.contains("posts/service.rs"), "{step}");
 }
 
 /// An adapter flags inside its own port: a `CrudService` over another port's entity
@@ -1425,42 +1410,140 @@ fn generate_graphql_over_another_port_s_entity_flags_neither_port() {
         let entity = fs::read_to_string(features.join(port).join("entity.rs")).unwrap();
         assert!(!entity.contains("graphql"), "{port}: {entity}");
     }
-    let step = the_flag_s_next_step(&printed);
-    assert!(step.contains("comments/service.rs"), "{step}");
+    assert!(
+        printed.lines().any(|line| {
+            line == "  crates/features/src/comments/service.rs names an entity this run could \
+                     not follow to its file: add `#[expose(graphql)]` to the entity, which the \
+                     `#[crud]` resolver needs."
+        }),
+        "{printed}"
+    );
 }
 
-/// An entity file holding no `#[expose(` has nothing to flag, which is not its being
-/// flagged already: the first takes the next step, naming the file, and the second
-/// takes none.
+/// Every file under `root` by its path below it, as text.
+fn sources_under(root: &Path) -> BTreeMap<PathBuf, String> {
+    files_under(root)
+        .into_iter()
+        .map(|(file, bytes)| (file, String::from_utf8(bytes).unwrap()))
+        .collect()
+}
+
+/// `nestrs g graphql posts` over `files`, written in a workspace of their own: what it
+/// prints under `Next steps:`, and every file it leaves.
+fn graphql_over(files: &BTreeMap<PathBuf, String>) -> (String, BTreeMap<PathBuf, String>) {
+    let dir = tempfile::tempdir().unwrap();
+    for (file, source) in files {
+        let file = dir.path().join(file);
+        fs::create_dir_all(file.parent().unwrap()).unwrap();
+        fs::write(file, source).unwrap();
+    }
+    let printed = run_ok(dir.path(), &["g", "graphql", "posts"]);
+    let (_, steps) = printed.split_once("\nNext steps:\n").unwrap();
+    (steps.to_owned(), sources_under(dir.path()))
+}
+
+/// What the entity's `#[expose]` says decides one file, the entity's own, and at most one
+/// next step: every other file, and every other line under `Next steps:`, is the run's
+/// over the entity it flags.
 #[test]
-fn generate_graphql_tells_an_entity_with_no_expose_from_one_already_flagged() {
+fn generate_graphql_is_one_run_whatever_the_entity_s_expose_says() {
     let dir = tempfile::tempdir().unwrap();
     write_fake_workspace(dir.path());
-    let path = dir.path().to_str().unwrap();
-    run_ok(dir.path(), &["g", "resource", "posts", "-p", path]);
-    let entity = dir.path().join("crates/features/src/posts/entity.rs");
-    let generated = fs::read_to_string(&entity).unwrap();
-    let flagged = generated.replacen("#[expose(\n", "#[expose(\n    graphql,\n", 1);
-    assert_ne!(flagged, generated);
-    fs::write(&entity, flagged).unwrap();
+    write_fake_app(dir.path(), "api");
+    run_ok(dir.path(), &["g", "resource", "posts"]);
+    let generated = sources_under(dir.path());
+    let (steps, written) = graphql_over(&generated);
+    for file in [
+        "Cargo.toml",
+        "apps/api/src/module.rs",
+        "crates/features/Cargo.toml",
+        "crates/features/src/authz/graphql/module.rs",
+        "crates/features/src/authz/mod.rs",
+        ENTITY,
+        "crates/features/src/posts/graphql/resolver.rs",
+        "crates/features/src/posts/mod.rs",
+    ] {
+        let path = Path::new(file);
+        assert_ne!(
+            written.get(path),
+            generated.get(path),
+            "the run writes {file}"
+        );
+    }
+    let (granted, rest) = steps.split_once("grants them all.\n").unwrap();
 
-    let printed = run_ok(dir.path(), &["g", "graphql", "posts", "-p", path]);
+    for (file, from, to, step) in [
+        (
+            ENTITY,
+            HEADER,
+            r#"#[expose(name = "Post", graphql, soft_delete, timestamps)]"#,
+            None,
+        ),
+        (
+            ENTITY,
+            HEADER,
+            r#"#[cfg_attr(unix, expose(name = "Post", graphql, soft_delete, timestamps))]
+#[cfg_attr(not(unix), expose(name = "Post", graphql, soft_delete, timestamps))]"#,
+            None,
+        ),
+        (
+            ENTITY,
+            HEADER,
+            r#"#[cfg_attr(
+    not(feature = "graphql"),
+    expose(name = "Post", soft_delete, timestamps)
+)]
+#[cfg_attr(
+    feature = "graphql",
+    expose(name = "Post", service = crate::posts::PostsService, graphql, soft_delete, timestamps)
+)]"#,
+            Some(
+                "crates/features/src/posts/entity.rs names `graphql` only under a condition: put \
+                 that condition, as a `#[cfg]`, on `pub mod graphql;` and \
+                 `pub use graphql::PostsGraphqlModule;` in crates/features/src/posts/mod.rs, or \
+                 the features crate does not compile without it.",
+            ),
+        ),
+        (
+            ENTITY,
+            "#[expose(name = \"Post\", soft_delete, timestamps)]\n",
+            "",
+            Some(
+                "crates/features/src/posts/entity.rs holds no `#[expose(...)]` for this run to \
+                 flag: add `#[expose(graphql)]` to the entity, which the `#[crud]` resolver needs.",
+            ),
+        ),
+        (
+            SERVICE,
+            "use super::entity::{",
+            "use other::place::{",
+            Some(
+                "crates/features/src/posts/service.rs names an entity this run could not follow \
+                 to its file: add `#[expose(graphql)]` to the entity, which the `#[crud]` \
+                 resolver needs.",
+            ),
+        ),
+    ] {
+        let mut files = generated.clone();
+        let source = files.get_mut(Path::new(file)).unwrap();
+        let edited = source.replace(from, to);
+        assert_ne!(edited, *source, "{from}");
+        *source = edited;
 
-    assert!(!printed.contains("#[expose(graphql)]"), "{printed}");
+        let (printed, left) = graphql_over(&files);
 
-    let dir = tempfile::tempdir().unwrap();
-    write_fake_workspace(dir.path());
-    let path = dir.path().to_str().unwrap();
-    run_ok(dir.path(), &["g", "resource", "posts", "-p", path]);
-    let entity = dir.path().join("crates/features/src/posts/entity.rs");
-    let bare = "pub struct Model;\n";
-    fs::write(&entity, bare).unwrap();
-
-    let printed = run_ok(dir.path(), &["g", "graphql", "posts", "-p", path]);
-
-    assert_eq!(fs::read_to_string(&entity).unwrap(), bare);
-    let step = the_flag_s_next_step(&printed);
-    assert!(step.contains("posts/entity.rs"), "{step}");
+        let mut expected = written.clone();
+        for kept in [ENTITY, file] {
+            expected.insert(PathBuf::from(kept), files[Path::new(kept)].clone());
+        }
+        assert_eq!(left, expected, "{to}");
+        let step = step.map_or_default(|step| format!("  {step}\n"));
+        assert_eq!(
+            printed,
+            format!("{granted}grants them all.\n{step}{rest}"),
+            "{to}"
+        );
+    }
 }
 
 /// A port file that does not parse says nothing of what the port holds, so no
@@ -1498,6 +1581,42 @@ fn an_adapter_refuses_a_port_file_that_does_not_parse() {
     }
 }
 
+/// An entity whose `#[expose(...)]` does not parse says nothing of the schema it is in,
+/// so nothing is written into it: the run names the file and the line, and leaves the
+/// tree as it found it.
+#[test]
+fn generate_graphql_refuses_an_entity_whose_expose_does_not_parse() {
+    for (broken, stopped) in [
+        (r#"#[expose(name = "Post" soft_delete, timestamps)]"#, 0),
+        (
+            r#"#[cfg_attr(unix expose(name = "Post", soft_delete, timestamps))]"#,
+            0,
+        ),
+        (
+            "#[cfg_attr(\n    feature = \"graphql\"\n    expose(name = \"Post\", graphql, soft_delete, timestamps),\n)]",
+            2,
+        ),
+    ] {
+        let dir = tempfile::tempdir().unwrap();
+        write_fake_workspace(dir.path());
+        run_ok(dir.path(), &["g", "resource", "posts"]);
+        let entity = dir.path().join(ENTITY);
+        let source = fs::read_to_string(&entity).unwrap().replace(HEADER, broken);
+        let (before_header, _) = source.split_once(broken).unwrap();
+        let line = before_header.lines().count() + 1 + stopped;
+        fs::write(&entity, source).unwrap();
+        let before = files_under(dir.path());
+
+        let refused = run_err(dir.path(), &["g", "graphql", "posts"]);
+
+        assert!(
+            refused.contains(&format!("posts/entity.rs`, line {line}: ")),
+            "{broken}: {refused}"
+        );
+        assert_eq!(files_under(dir.path()), before, "a refusal writes nothing");
+    }
+}
+
 /// `architecture.md` allows `services/`: a `CrudService` there reads as one, so
 /// the port takes the `#[crud]` template under the service's own name, and no
 /// `#[subject]`.
@@ -1521,6 +1640,10 @@ fn an_adapter_reads_a_crud_service_in_the_services_folder() {
     assert!(!port.join("subject.rs").exists());
     let entity = fs::read_to_string(port.join("entity.rs")).unwrap();
     assert!(entity.contains("graphql,"), "{entity}");
+    assert!(
+        entity.contains("service = crate::posts::ArticlesService,"),
+        "{entity}"
+    );
     let tool = fs::read_to_string(port.join("mcp/tool.rs")).unwrap();
     assert!(tool.contains("ArticlesService"), "{tool}");
 }
@@ -1536,13 +1659,11 @@ fn an_adapter_reads_a_crud_service_wherever_the_port_declares_it() {
     run_ok(dir.path(), &["g", "resource", "posts", "-p", path]);
     let port = dir.path().join("crates/features/src/posts");
     fs::rename(port.join("service.rs"), port.join("store.rs")).unwrap();
-    for file in ["mod.rs", "entity.rs"] {
-        let moved = fs::read_to_string(port.join(file))
-            .unwrap()
-            .replace("mod service;", "mod store;")
-            .replace("service::PostsService", "store::PostsService");
-        fs::write(port.join(file), moved).unwrap();
-    }
+    let index = fs::read_to_string(port.join("mod.rs"))
+        .unwrap()
+        .replace("mod service;", "mod store;")
+        .replace("service::PostsService", "store::PostsService");
+    fs::write(port.join("mod.rs"), index).unwrap();
 
     run_ok(dir.path(), &["g", "graphql", "posts", "-p", path]);
 
@@ -1554,6 +1675,10 @@ fn an_adapter_reads_a_crud_service_wherever_the_port_declares_it() {
     assert!(!port.join("subject.rs").exists());
     let entity = fs::read_to_string(port.join("entity.rs")).unwrap();
     assert!(entity.contains("graphql,"), "{entity}");
+    assert!(
+        entity.contains("service = crate::posts::PostsService,"),
+        "{entity}"
+    );
 }
 
 /// A file no `mod` declares is no part of the crate, as the compiler reads it:

@@ -228,8 +228,8 @@ nestrs g graphql posts --app blog
 
 That writes `crates/features/src/posts/graphql/{resolver.rs,module.rs,mod.rs}`
 — the `#[crud]` resolver, and the module listing it — and the
-GraphQL authz module under `authz/graphql/`, flags the entity
-`#[expose(graphql)]`, and wires `PostsGraphqlModule` into `blog`. Restart, and
+GraphQL authz module under `authz/graphql/`, flags the entity `graphql` and names
+its service beside it, and wires `PostsGraphqlModule` into `blog`. Restart, and
 `POST /graphql`, carrying the same bearer your `curl`s do, answers through the
 same ability your HTTP routes go through — a plain token reads, an admin's
 writes:

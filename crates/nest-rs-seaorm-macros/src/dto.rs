@@ -176,7 +176,7 @@ pub(crate) fn emit(model: &ResourceModel) -> TokenStream2 {
     }
     let width = keys.len();
 
-    let complex = if model.graphql && model.complex {
+    let complex = if model.graphql && model.is_complex() {
         quote! { #[graphql(complex)] }
     } else {
         quote! {}

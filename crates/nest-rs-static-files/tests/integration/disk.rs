@@ -135,20 +135,19 @@ async fn a_large_file_is_streamed_whole_and_in_part() {
 }
 
 #[cfg(unix)]
+fn fifo(path: &std::path::Path) {
+    let path = std::ffi::CString::new(path.as_os_str().as_encoded_bytes()).unwrap();
+    // SAFETY: a NUL-terminated path the call only reads.
+    #[expect(unsafe_code, reason = "std has no mkfifo")]
+    let made = unsafe { libc::mkfifo(path.as_ptr(), 0o600) };
+    assert_eq!(made, 0, "mkfifo");
+}
+
+#[cfg(unix)]
 #[tokio::test]
 async fn a_fifo_under_the_root_is_no_file_and_never_blocks() {
     let dir = site();
-    let fifo = std::ffi::CString::new(
-        dir.path()
-            .join("assets/pipe")
-            .into_os_string()
-            .into_encoded_bytes(),
-    )
-    .unwrap();
-    // SAFETY: a NUL-terminated path the call only reads.
-    #[expect(unsafe_code, reason = "std has no mkfifo")]
-    let made = unsafe { libc::mkfifo(fifo.as_ptr(), 0o600) };
-    assert_eq!(made, 0, "mkfifo");
+    fifo(&dir.path().join("assets/pipe"));
     let app = serve(dir.path(), StaticFilesConfig::default()).await;
 
     let answered = tokio::time::timeout(
@@ -166,17 +165,7 @@ async fn an_index_that_is_no_file_is_no_index_and_never_blocks() {
     let dir = site();
     std::fs::create_dir_all(dir.path().join("nested/index.html")).unwrap();
     std::fs::create_dir_all(dir.path().join("piped")).unwrap();
-    let fifo = std::ffi::CString::new(
-        dir.path()
-            .join("piped/index.html")
-            .into_os_string()
-            .into_encoded_bytes(),
-    )
-    .unwrap();
-    // SAFETY: a NUL-terminated path the call only reads.
-    #[expect(unsafe_code, reason = "std has no mkfifo")]
-    let made = unsafe { libc::mkfifo(fifo.as_ptr(), 0o600) };
-    assert_eq!(made, 0, "mkfifo");
+    fifo(&dir.path().join("piped/index.html"));
     let app = serve(dir.path(), StaticFilesConfig::default()).await;
     let logs = LogCapture::install();
 
@@ -191,4 +180,121 @@ async fn an_index_that_is_no_file_is_no_index_and_never_blocks() {
     }
     let escapes = logs.find(nest_rs_static_files::TARGET, ESCAPED);
     assert!(escapes.is_empty(), "{:#?}", logs.events());
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn a_socket_under_the_root_is_no_file() {
+    use std::os::unix::net::UnixListener;
+
+    let dir = site();
+    std::fs::create_dir_all(dir.path().join("bound")).unwrap();
+    let _asset = UnixListener::bind(dir.path().join("assets/app.sock")).unwrap();
+    let _index = UnixListener::bind(dir.path().join("bound/index.html")).unwrap();
+    let app = serve(dir.path(), StaticFilesConfig::default()).await;
+    let logs = LogCapture::install();
+
+    for path in ["/assets/app.sock", "/bound"] {
+        assert!(
+            is_problem_404(app.http().get(path).send().await).await,
+            "{path} is a socket"
+        );
+    }
+    assert!(
+        logs.events().iter().all(|event| event.level != "error"),
+        "{:#?}",
+        logs.events()
+    );
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn a_request_for_a_fifo_never_opens_it() {
+    use std::fs::OpenOptions;
+    use std::os::unix::fs::OpenOptionsExt;
+    use std::sync::mpsc;
+    use std::time::Duration;
+
+    let dir = site();
+    let pipe = dir.path().join("assets/pipe");
+    fifo(&pipe);
+    let app = serve(dir.path(), StaticFilesConfig::default()).await;
+    let (opened, released) = mpsc::channel();
+    let writer = std::thread::spawn({
+        let pipe = pipe.clone();
+        move || {
+            let end = OpenOptions::new().write(true).open(pipe);
+            opened.send(end.is_ok()).unwrap();
+        }
+    });
+
+    for _ in 0..20 {
+        for request in [
+            app.http().get("/assets/pipe"),
+            app.http().head("/assets/pipe"),
+        ] {
+            assert!(is_problem_404(request.send().await).await);
+        }
+    }
+    assert!(
+        released.recv_timeout(Duration::from_millis(50)).is_err(),
+        "a request opened the FIFO and released its writer"
+    );
+
+    let _reader = OpenOptions::new()
+        .read(true)
+        .custom_flags(libc::O_NONBLOCK)
+        .open(&pipe)
+        .unwrap();
+    assert_eq!(released.recv_timeout(Duration::from_secs(5)), Ok(true));
+    writer.join().unwrap();
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn a_directory_that_may_be_entered_but_not_listed_answers_its_index() {
+    use std::fs::{Permissions, set_permissions};
+    use std::os::unix::fs::PermissionsExt;
+
+    let dir = site();
+    let docs = dir.path().join("docs");
+    set_permissions(&docs, Permissions::from_mode(0o311)).unwrap();
+    let app = serve(dir.path(), StaticFilesConfig::default()).await;
+
+    let resp = app.http().get("/docs").send().await;
+    set_permissions(&docs, Permissions::from_mode(0o755)).unwrap();
+    resp.assert_status_is_ok();
+    assert!(text(resp).await.contains("<title>Publish docs</title>"));
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn what_the_deployment_got_wrong_answers_500_and_is_reported() {
+    use std::fs::{Permissions, set_permissions};
+    use std::os::unix::fs::{PermissionsExt, symlink};
+
+    let dir = site();
+    write(dir.path(), "shut/index.html", "<p>shut</p>\n");
+    for file in ["assets/app.js", "shut/index.html"] {
+        set_permissions(dir.path().join(file), Permissions::from_mode(0o000)).unwrap();
+        assert!(
+            std::fs::File::open(dir.path().join(file)).is_err(),
+            "{file} must refuse the process: this test cannot run as root"
+        );
+    }
+    symlink(dir.path().join("there"), dir.path().join("back")).unwrap();
+    symlink(dir.path().join("back"), dir.path().join("there")).unwrap();
+    let app = serve(dir.path(), StaticFilesConfig::default()).await;
+
+    for path in ["/assets/app.js", "/shut", "/back"] {
+        let logs = LogCapture::install();
+        let answered = app.http().get(path).send().await.0.status();
+        assert_eq!(
+            answered,
+            nest_rs_http::StatusCode::INTERNAL_SERVER_ERROR,
+            "{path}"
+        );
+        let line = logs.expect_one(nest_rs_http::target::HTTP, "request failed");
+        assert_eq!(line.level, "error", "{path}");
+    }
 }

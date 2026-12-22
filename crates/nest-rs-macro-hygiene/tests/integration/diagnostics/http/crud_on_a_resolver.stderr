@@ -1,0 +1,25 @@
+error[E0277]: `NotesResolver` is no `#[controller]` struct, which `#[routes]` and `nest_rs::http::crud` generate routes for: on a `#[resolver]`, write `use nest_rs::graphql::crud;`
+  --> tests/integration/diagnostics/http/crud_on_a_resolver.rs:45:6
+   |
+45 | impl NotesResolver {}
+   |      ^^^^^^^^^^^^^ the host of these routes is no `#[controller]`
+   |
+help: the trait `nest_rs::http::__private::ControllerHost` is not implemented for `NotesResolver`
+  --> tests/integration/diagnostics/http/crud_on_a_resolver.rs:39:1
+   |
+39 | struct NotesResolver {
+   | ^^^^^^^^^^^^^^^^^^^^
+   = note: an edge's two halves go together: `#[controller]` on the struct with `#[routes]` or HTTP's `#[crud]` on its impl block, `#[resolver]` with `#[operations]` or GraphQL's `#[crud]`
+
+error[E0277]: `EmptyResolver` is no `#[controller]` struct, which `#[routes]` and `nest_rs::http::crud` generate routes for: on a `#[resolver]`, write `use nest_rs::graphql::crud;`
+  --> tests/integration/diagnostics/http/crud_on_a_resolver.rs:51:6
+   |
+51 | impl EmptyResolver {}
+   |      ^^^^^^^^^^^^^ the host of these routes is no `#[controller]`
+   |
+help: the trait `nest_rs::http::__private::ControllerHost` is not implemented for `EmptyResolver`
+  --> tests/integration/diagnostics/http/crud_on_a_resolver.rs:48:1
+   |
+48 | struct EmptyResolver;
+   | ^^^^^^^^^^^^^^^^^^^^
+   = note: an edge's two halves go together: `#[controller]` on the struct with `#[routes]` or HTTP's `#[crud]` on its impl block, `#[resolver]` with `#[operations]` or GraphQL's `#[crud]`

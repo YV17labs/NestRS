@@ -977,6 +977,72 @@ The old name is `E0432`.
 
 **What to search for:** `WsNamespaces`
 
+## 20. Drop the `#[expose]` keys nothing reads
+
+A key `#[expose]` read and then dropped said the entity did what it did not. Each is
+now a compile error at the key, naming what to add or drop.
+
+### Naming a service beside `graphql`
+
+`service` is where the entity's GraphQL loaders are emitted, so it goes with the flag:
+
+```diff lang="rust" title="crates/features/src/posts/entity.rs"
+-#[expose(name = "Post", service = super::service::PostsService, timestamps)]
++#[expose(name = "Post", timestamps)]
+```
+
+Nothing was emitted on it. `nestrs g resource` wrote the key, so every entity it
+generated holds it; one that names `graphql` keeps it.
+
+**What to search for:** `service = super::service::`
+
+### Taking the key and the stamps off an input
+
+No generated input sets the primary key, and `timestamps` writes its columns over what
+an input carries:
+
+```diff lang="rust" title="crates/features/src/posts/entity.rs"
+-#[expose(input(create))] pub id: Uuid,
++#[expose] pub id: Uuid,
+```
+
+The value was decoded and dropped. A key the caller chooses is taken by a `CreateModel`
+of your own, and `created_at` may stay in `input(update)`.
+
+**What to search for:** `input(` over `id`, `created_at` and `updated_at`
+
+### Validating a column an input carries
+
+A rule is checked on an input, so its column is in one:
+
+```diff lang="rust" title="crates/features/src/posts/entity.rs"
+-#[expose(validate(length(min = 1)))] pub slug: String,
++#[expose(input(create), validate(length(min = 1)))] pub slug: String,
+```
+
+The rule checked nothing: drop it where no client writes the column. Drop as well a rule
+on a relation, `validate` and `nullable` on an `ignore`d field, and an empty `input()` or
+`validate()`.
+
+**What to search for:** `#[expose(validate(`, `input()`, `#[sea_orm(ignore)]`
+
+## 21. Deprecate a route for its clients
+
+### Dating the deprecation
+
+A route is deprecated from a date its clients read:
+
+```diff lang="rust" title="crates/features/src/posts/http/controller.rs"
+-#[cfg_attr(feature = "next", deprecated)]
++#[api(deprecated = "2026-10-08")]
+```
+
+`#[routes]` refuses Rust's attribute under a condition as it does the plain one, which
+told no client anything. The key marks the operation in the document and sends the
+[`Deprecation` header](/openapi/#deprecating-a-route).
+
+**What to search for:** `cfg_attr` holding `deprecated` on a handler
+
 ## What fails if you get it wrong
 
 | What you see | Step |
@@ -998,6 +1064,8 @@ The old name is `E0432`.
 | The boot stops at a config read by hand | [Step 18](#18-build-a-hand-reader-for-the-namespace-it-fills) |
 | One connection reads another gateway's session | [Step 19](#19-name-the-gateway-whose-sockets-you-push-to) |
 | A broadcast reaches fewer sockets | [Step 19](#19-name-the-gateway-whose-sockets-you-push-to) |
+| The build stops at a key of an `#[expose]` | [Step 20](#20-drop-the-expose-keys-nothing-reads) |
+| The build stops at a handler's `#[cfg_attr(…, deprecated)]` | [Step 21](#21-deprecate-a-route-for-its-clients) |
 
 ## Going further
 

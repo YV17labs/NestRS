@@ -501,8 +501,8 @@ A database error is never an empty batch.
 
 **Relations resolve themselves.** A `belongs_to` or `has_many` field marked
 `#[expose]` on an exposed entity becomes a GraphQL field resolved by a
-dataloader that `#[expose(name = "…", service = <Path>)]` emits on the owning
-service, reached from the inverse side without naming the other service. Every
+dataloader that `#[expose(name = "…", service = <Path>, graphql)]` emits on the
+owning service, reached from the inverse side without naming the other service. Every
 batch goes through `Repo::scoped(Action::Read)`, so row filtering applies, and
 builds each wire row judged for the caller (*The wire row*).
 The serving adapter imports the target's module, and a schema serving a

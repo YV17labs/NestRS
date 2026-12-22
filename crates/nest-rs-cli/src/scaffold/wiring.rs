@@ -106,50 +106,6 @@ fn insert_module_import(lines: &mut Vec<String>, use_line: &str, ident: &str) ->
     changed
 }
 
-/// The first and last line of an entity's **struct-level** attribute: its own
-/// `#[expose(` starts a line at column 0, while every field-level one is indented.
-fn expose_span(content: &str) -> Option<(usize, usize)> {
-    let at = content.lines().position(|l| l.starts_with("#[expose("))?;
-    let end = content
-        .lines()
-        .skip(at)
-        .position(|l| l.trim_end().ends_with(")]"))?;
-    Some((at, at + end))
-}
-
-/// Whether `content` holds the attribute [`ensure_expose_graphql`] flags, which a
-/// transform leaving a file unchanged would not tell from its being flagged already.
-pub(crate) fn declares_expose(content: &str) -> bool {
-    expose_span(content).is_some()
-}
-
-/// Turn on `#[expose(graphql)]` for an entity that does not carry it, so a
-/// resolver can name it as its output type.
-pub(crate) fn ensure_expose_graphql() -> Transform {
-    Box::new(move |content: &str| {
-        let (at, end) = expose_span(content)?;
-        let mut lines: Vec<String> = content.lines().map(str::to_string).collect();
-        if lines[at..=end].iter().any(|l| {
-            l.split(|c: char| !c.is_alphanumeric())
-                .any(|w| w == "graphql")
-        }) {
-            return None;
-        }
-        if lines[at].trim_end() == "#[expose(" {
-            // rustfmt leaves this attribute as written and refuses a trailing
-            // space, so the flag takes a line of its own.
-            let indent: String = lines[at + 1]
-                .chars()
-                .take_while(|c| c.is_whitespace())
-                .collect();
-            lines.insert(at + 1, format!("{indent}graphql,"));
-        } else {
-            lines[at] = lines[at].replacen("#[expose(", "#[expose(graphql, ", 1);
-        }
-        Some(rejoin(&lines, content))
-    })
-}
-
 /// Two grouping buckets: module declarations (`mod`/`pub mod`) sit together,
 /// imports (`use`/`pub use`) sit together — so a new `pub mod` lands with the
 /// `mod`s (before the `use`s), not appended at the end of the file.
@@ -299,42 +255,6 @@ mod tests {
             assert!(out.contains(opened), "{out}");
             assert!(t()(&out).is_none(), "idempotent: {out}");
         }
-    }
-
-    #[test]
-    fn ensure_expose_graphql_flags_the_entity_not_its_fields() {
-        let src = "use nest_rs::seaorm::expose;\n\n#[expose(name = \"Post\", service = super::service::PostsService)]\n#[sea_orm::model]\npub struct Model {\n    #[expose(input(create, update))]\n    pub name: String,\n}\n";
-        let out = ensure_expose_graphql()(src).expect("flags the entity");
-        assert!(
-            out.contains("#[expose(graphql, name = \"Post\""),
-            "the struct-level attribute carries the flag: {out}"
-        );
-        assert!(
-            out.contains("    #[expose(input(create, update))]"),
-            "a field attribute is left alone: {out}"
-        );
-        assert!(ensure_expose_graphql()(&out).is_none(), "idempotent");
-    }
-
-    #[test]
-    fn ensure_expose_graphql_flags_the_resource_entity_on_a_line_of_its_own() {
-        let src = crate::templates::resource::ENTITY;
-        let out = ensure_expose_graphql()(src).expect("flags the entity");
-        assert!(
-            out.contains("#[expose(\n    graphql,\n    name = \"{{entity}}\","),
-            "the flag opens the attribute's argument lines: {out}"
-        );
-        assert!(
-            out.lines().all(|line| line == line.trim_end()),
-            "no line ends in a space rustfmt refuses: {out}"
-        );
-        assert!(ensure_expose_graphql()(&out).is_none(), "idempotent");
-    }
-
-    #[test]
-    fn ensure_expose_graphql_leaves_a_multiline_attribute_that_has_it() {
-        let src = "#[expose(\n    name = \"User\",\n    service = super::service::UsersService,\n    graphql,\n)]\npub struct Model;\n";
-        assert!(ensure_expose_graphql()(src).is_none());
     }
 
     #[test]

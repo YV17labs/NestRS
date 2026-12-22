@@ -176,9 +176,11 @@ impl CrudDeclaration {
             .find_map(|(named, api, _)| (*named == op).then_some(api))
     }
 
-    /// Where `api(…)` was written, if it was.
-    pub fn api_written(&self) -> Option<Span> {
-        self.api_written
+    /// Take `api(…)` off the declaration, for an edge whose operations it documents
+    /// none of: where it was written, if it was.
+    pub fn take_api(&mut self) -> Option<Span> {
+        self.api.clear();
+        self.api_written.take()
     }
 
     /// Resolve which ops to generate beside the block's own methods —
@@ -624,6 +626,22 @@ mod tests {
     fn the_service_alone_generates_all_five_ops() {
         let cfg = parse(quote! { service = UsersService }).expect("the service alone parses");
         assert_eq!(resolve(&cfg).expect("resolves"), ALL);
+    }
+
+    #[test]
+    fn an_api_taken_off_the_declaration_configures_no_op() {
+        let mut cfg = parse(quote! {
+            service = UsersService, ops = [list], api(get(summary = "Get a user"))
+        })
+        .expect("parses");
+        assert!(resolve(&cfg).is_err(), "`ops` leaves `get` out");
+
+        assert!(cfg.take_api().is_some());
+
+        assert!(cfg.api(CrudOp::Get).is_none());
+        let ops = resolve(&cfg).expect("no key is left to configure an op");
+        assert!(ops.list && !ops.get);
+        assert!(cfg.take_api().is_none());
     }
 
     #[test]

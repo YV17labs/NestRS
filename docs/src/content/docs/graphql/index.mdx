@@ -1819,6 +1819,8 @@ At compile time:
 - A subscription's `Result` under another name (`GqlResult<impl Stream<…>>`), and
   an item or an entity's answer borrowed through `&'a self` (`E0261`).
 - A composite primary key on an exposed relation.
+- `nest_rs::http::crud` on a `#[resolver]`'s impl block, refused naming
+  `nest_rs::graphql::crud`.
 - `Code::new("conflict")` in a `const`, or a `Problem` whose status is no `4xx` nor
   `5xx`.
 

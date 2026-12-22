@@ -17,12 +17,12 @@ use std::path::{Path, PathBuf};
 
 use super::adapter::{adapter_renderer, templates_for};
 use super::cargo::{ensure_features_deps, ensure_workspace_deps, entity_deps};
-use super::migration::refuse_reserved;
+use super::migration::{refuse_reserved, repeated_by};
 use super::promotion::Promotion;
 use super::support::{declares_mod, finish};
 use crate::column::{self, Column, table_name};
 use crate::commands::resolve_start;
-use crate::context::Context;
+use crate::context::{Context, NestrsWorkspace};
 use crate::error::{CliError, CliResult, read_if_exists};
 use crate::naming::{Names, Transport};
 use crate::scaffold::{
@@ -78,6 +78,26 @@ impl Target {
     /// so `user_identities` lands as `user_identity.rs` beside `user.rs`.
     fn stem(&self) -> String {
         self.entity.table()
+    }
+}
+
+/// What a next step would name a generator for, and the workspace holds already, so
+/// that generator would refuse it.
+struct Existing {
+    /// Whether the feature has its `graphql/` adapter.
+    graphql: bool,
+    /// The registered migration creating the entity's table, relative to the
+    /// workspace root.
+    migration: Option<PathBuf>,
+}
+
+impl Existing {
+    fn read(ws: &NestrsWorkspace, root: &Path, entity: &Names) -> CliResult<Self> {
+        let create = Names::parse(&format!("create_{}", entity.snake));
+        Ok(Self {
+            graphql: root.join(Transport::Graphql.folder()).exists(),
+            migration: repeated_by(ws, &create)?.map(|repeated| repeated.path),
+        })
     }
 }
 
@@ -168,6 +188,7 @@ pub(crate) fn run(opts: EntityOptions) -> CliResult<()> {
     );
     s.edit_manifest(ws.features_cargo(), ensure_features_deps(deps));
 
+    let existing = Existing::read(&ws, &root, &target.entity)?;
     finish(
         s,
         opts.dry_run,
@@ -178,7 +199,7 @@ pub(crate) fn run(opts: EntityOptions) -> CliResult<()> {
             target.feature.snake
         ),
     )?;
-    print_next_steps(&target, &placement, &stem, retirement.as_ref());
+    print_next_steps(&target, &placement, &stem, retirement.as_ref(), &existing);
     Ok(())
 }
 
@@ -321,6 +342,7 @@ fn print_next_steps(
     placement: &Placement,
     stem: &str,
     retirement: Option<&Retirement>,
+    existing: &Existing,
 ) {
     let feature = &target.feature.snake;
     let (file, type_path) = match placement {
@@ -367,27 +389,46 @@ fn print_next_steps(
         println!();
     }
     println!("Next steps:");
-    println!(
-        "  1. Fill in `{file}` columns, then:  nestrs g migration create_{}",
-        target.entity.snake
-    );
-    println!("  2. Link it to its service — `#[expose]` names none, because a `CrudService`");
-    match placement {
-        Placement::Lone => {
-            println!("     owns exactly one entity and this feature has no such service yet. Once");
+    match &existing.migration {
+        Some(migration) => {
+            println!("  1. Fill in `{file}` columns as the migration");
             println!(
-                "     `{}` implements it, add above:",
-                target.feature.service()
-            );
-            println!();
-            println!(
-                "       service = super::service::{},",
-                target.feature.service()
+                "     `{}` creates them: it is registered already.",
+                migration.display()
             );
         }
+        None => println!(
+            "  1. Fill in `{file}` columns, then:  nestrs g migration create_{}",
+            target.entity.snake
+        ),
+    }
+    match placement {
+        Placement::Lone => {
+            let service = target.feature.service();
+            println!("  2. Give it its service: `{service}` implementing `CrudService`, its");
+            println!(
+                "     `type Entity` this one. For GraphQL, the entity's `#[expose(...)]` then takes"
+            );
+            if existing.graphql {
+                println!(
+                    "     `graphql, service = crate::{feature}::{service}`: add it by hand, since the"
+                );
+                println!("     feature has its `graphql/` adapter already.");
+            } else {
+                println!("     `graphql, service = crate::{feature}::{service}`, which");
+                println!(
+                    "     `nestrs g graphql {feature}` writes, run once the service implements it."
+                );
+            }
+        }
         Placement::Folder | Placement::Promote { .. } => {
-            println!("     owns exactly one entity and this feature's already owns another. Add");
-            println!("     `service = …` above once this entity has a service of its own.");
+            println!(
+                "  2. Give it a service of its own: a `CrudService` owns exactly one entity, and"
+            );
+            println!(
+                "     this feature's already owns another. For GraphQL its `#[expose]` names that"
+            );
+            println!("     service beside the flag: `graphql, service = …`.");
         }
     }
     println!();

@@ -22,9 +22,10 @@ mod resolver;
 /// # Expands to
 ///
 /// The original struct, a hidden constructor and the hidden helpers
-/// `#[operations]` reads the struct's injected keys and layers back through,
-/// and a resolver-membership descriptor: a resolver listed in no
-/// reachable module's `providers` is left out of the schema with a boot `warn`.
+/// `#[operations]` reads the struct's injected keys back through, a hidden trait
+/// impl it reads the struct's layers through, and a resolver-membership
+/// descriptor: a resolver listed in no reachable module's `providers` is left out
+/// of the schema with a boot `warn`.
 #[proc_macro_attribute]
 pub fn resolver(args: TokenStream, input: TokenStream) -> TokenStream {
     ::nest_rs_codegen::reroot(resolver::resolver(args, input).into()).into()

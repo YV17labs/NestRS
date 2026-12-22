@@ -193,14 +193,11 @@ pub mod __private {
 ///
 /// ```
 /// # use nest_rs_seaorm::expose;
-/// # mod service {
-/// #     pub struct UsersService;
-/// # }
 /// # mod user {
 /// #     use super::*;
 /// #     use nest_rs_core::Secret;
 /// #     use sea_orm::entity::prelude::*;
-/// #[expose(name = "User", service = super::service::UsersService)]
+/// #[expose(name = "User")]
 /// #[sea_orm::model]
 /// # #[derive(Clone, Debug, PartialEq, DeriveEntityModel)]
 /// # #[sea_orm(table_name = "users")]
@@ -333,8 +330,9 @@ pub mod __private {
 ///
 /// Add the `graphql` flag, with this crate's `graphql` feature, and the DTO is
 /// also a GraphQL object, its `#[expose]`d relations resolved through
-/// dataloaders (`graphql::RelatedTo`); without the flag the entity crate
-/// compiles no GraphQL at all:
+/// dataloaders (`graphql::RelatedTo`) emitted on the `service` it names, a key
+/// only that flag reads; without the flag the entity crate compiles no GraphQL at
+/// all:
 ///
 /// ```
 /// # use nest_rs_seaorm::expose;
@@ -344,7 +342,7 @@ pub mod __private {
 /// # mod rest {
 /// #     use super::*;
 /// #     use sea_orm::entity::prelude::*;
-/// #[expose(name = "Item", service = super::service::ItemsService)]
+/// #[expose(name = "Item")]
 /// #     #[derive(Clone, Debug, PartialEq, DeriveEntityModel)]
 /// #     #[sea_orm(table_name = "items")]
 /// #     pub struct Model {

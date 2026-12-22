@@ -108,3 +108,27 @@ write `SeaOrmDatabaseModule` under a `#[crud]` handler and `RedisQueueModule`
 under a processor, alone, and the scanner that read a root to tell whether it
 opens the default instance went with the pair it wrote. A root's own lines stay,
 a pinned resource among them, so the root still holds every choice it makes.
+
+## 2026-12-22 — an entity's condition is the developer's
+
+`g graphql` read the first `#[expose(...)]` standing at the start of a line, so an
+entity writing its header once per build, each under a `#[cfg_attr]`, or by its path,
+was said to hold none, and its developer told to add a second.
+
+Adopted:
+
+- **Every header over the `Model` is read, and each flagged where none is.**
+- **An entity one build already flags is left as written**, and one next step names the
+  two lines of the port's `mod.rs` that take its condition.
+
+Refused:
+
+- **Writing the `#[cfg]` on the adapter's lines.** Which app turns the condition on is
+  the developer's to say, so it is no step the generator could have taken.
+- **Flagging the header a build is kept out of GraphQL with**: a line written to keep
+  that build closed.
+- **Reading the attribute by hand, token by token**, which three reviews each found
+  misreading a shape or unproven, where `syn` already parses the same file.
+
+Held by the unit tests of `crates/nest-rs-cli/src/expose.rs`, and the integration test
+comparing every run of `g graphql` whole against the one over the generated entity.

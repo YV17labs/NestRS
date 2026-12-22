@@ -26,8 +26,9 @@ mod trusted_proxy;
 ///
 /// # Expands to
 ///
-/// The item unchanged, plus an inherent `impl` carrying the consts, a hidden
-/// constructor and the `#[doc(hidden)]` helpers `#[routes]` reads.
+/// The item unchanged, plus an inherent `impl` carrying the consts and a hidden
+/// constructor, and a hidden trait impl `#[routes]` reads the path, the versions
+/// and the class-level layers through.
 #[proc_macro_attribute]
 pub fn controller(args: TokenStream, input: TokenStream) -> TokenStream {
     ::nest_rs_codegen::reroot(controller::controller(args, input).into()).into()
@@ -73,7 +74,8 @@ pub fn controller(args: TokenStream, input: TokenStream) -> TokenStream {
 /// - `#[api(summary, description, tags(...), response, multipart,
 ///   response_content_type, error(...), deprecated)]` — OpenAPI facets;
 ///   `deprecated = "YYYY-MM-DD"` also stamps the `Deprecation` header (RFC 9745)
-///   on every answer. Rust's own `#[deprecated]` on a handler is refused.
+///   on every answer. Rust's own `#[deprecated]` on a handler is refused, plain
+///   or under a `#[cfg_attr]`.
 ///
 /// The schema of a `Json<T>` request body is recorded into the route's
 /// `HttpRouteMeta` (`T: nest_rs_http::schemars::JsonSchema`), and so is the

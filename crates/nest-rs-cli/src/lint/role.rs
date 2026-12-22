@@ -8,7 +8,7 @@ use std::path::{Path, PathBuf};
 use super::finding::{Breach, Fact, Home, Second};
 use crate::context::NestrsWorkspace;
 use crate::error::{CliError, CliResult, FileAction};
-use crate::naming::{Names, Transport, reserved_category, to_kebab};
+use crate::naming::{Names, Transport, to_kebab, validate_feature_name};
 
 /// What a type is, which its name's last word says.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -499,8 +499,15 @@ fn norm(name: &str) -> String {
         .collect()
 }
 
+/// `name` as a path writes it, `OAuth` the one word its family's paths spell.
 fn snake(name: &str) -> String {
-    to_kebab(name).replace('-', "_")
+    let words = format!("-{}-", to_kebab(name)).replace("-o-auth-", "-oauth-");
+    words.trim_matches('-').replace('-', "_")
+}
+
+/// Whether a module may be called `word`, as a generator would let it.
+fn names_a_module(word: &str) -> bool {
+    validate_feature_name(word).is_ok()
 }
 
 fn pascal(name: &str) -> String {
@@ -725,10 +732,7 @@ impl Named<'_> {
                 .words
                 .iter()
                 .any(|word| norm(&singular(word)) == norm(core));
-            if !core.is_empty()
-                && !singular_of_its_module
-                && reserved_category(&snake(core)).is_none()
-            {
+            if !singular_of_its_module && names_a_module(core) {
                 let own = place.of_its_own(core).at(folder, &[&file]);
                 return Answer::new(right, here).or_its_own_module(kept, own);
             }
@@ -859,8 +863,8 @@ impl Named<'_> {
             return Answer::new(name, in_a_file_of_its_own(&core)).or(second);
         }
         if taken && !core.is_empty() {
-            // A reserved word names no module: it goes behind this one's.
-            if reserved_category(&snake(&core)).is_some() {
+            // A word no module takes goes behind this one's.
+            if !names_a_module(&core) {
                 core.insert_str(0, first);
             }
             let own = place.of_its_own(&core).at(place.edge, &[&role.file()]);
@@ -1126,6 +1130,7 @@ mod tests {
     use nest_rs_codegen::__private::pair::{ALL, PairKind};
 
     use super::*;
+    use crate::naming::reserved_category;
 
     /// The lint finds a host by the word its decorator is written with: one a
     /// pair renames is found here, before the lint goes blind to an edge.

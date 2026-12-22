@@ -7,7 +7,9 @@
 
 # --- image --------------------------------------------------------------------
 image:
-  repository: ghcr.io/yv17labs/nestrs
+  # Yours, built from demo/Dockerfile and pushed: nothing publishes one, so empty
+  # refuses the render.
+  repository: ""
   # Empty ⇒ the chart's appVersion. Pin a digest or an immutable tag in prod.
   tag: ""
   pullPolicy: IfNotPresent

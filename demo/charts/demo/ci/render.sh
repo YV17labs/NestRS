@@ -20,8 +20,10 @@ hosts=(
   --set apps.assistant.host=assistant.example.com
   --set apps.live.host=live.example.com
 )
+# Nothing publishes the image, so every render but the one proving that names one.
+named_image=(--set image.repository=registry.example.com/publish)
 settings=(
-  --set image.repository=registry.example.com/publish
+  "${named_image[@]}"
   --set image.tag=1.0.0
   --set ingress.enabled=true
   --set ingress.className=nginx
@@ -221,6 +223,11 @@ if renders "the signing key is in every pod's checksum" "${install[@]}" --set-fi
   done
 fi
 
+# --- an image nobody named --------------------------------------------------------
+refuses "no image refuses, saying how to build it" \
+  'demo: `image\.repository` is empty.*`docker build -f demo/Dockerfile -t registry\.example\.com/publish:1\.0\.0 \.`.*`image\.repository=registry\.example\.com/publish`' \
+  "${hosts[@]}" "${line_secrets[@]}"
+
 # --- each key an app requires refuses the install --------------------------------
 for entry in \
   "SEAORM__URL:api assistant auth live worker migrate" \
@@ -234,12 +241,12 @@ for entry in \
   key="${entry%%:*}"
   for app in ${entry#*:}; do
     without "$key"
-    refuses "no $key refuses $app" "$(needs $key $app)" "${hosts[@]}" "${secrets[@]}"
+    refuses "no $key refuses $app" "$(needs $key $app)" "${named_image[@]}" "${hosts[@]}" "${secrets[@]}"
   done
 done
 
-refuses "no hostname refuses auth" "$(needs SIGN_IN__RESOURCES auth)" "${line_secrets[@]}"
-refuses "no hostname refuses the assistant's resource" "$(needs OAUTH__RESOURCE__RESOURCE assistant)" "${line_secrets[@]}"
+refuses "no hostname refuses auth" "$(needs SIGN_IN__RESOURCES auth)" "${named_image[@]}" "${line_secrets[@]}"
+refuses "no hostname refuses the assistant's resource" "$(needs OAUTH__RESOURCE__RESOURCE assistant)" "${named_image[@]}" "${line_secrets[@]}"
 refuses "no issuer's hostname refuses the assistant" "$(needs OAUTH__RESOURCE__AUTHORIZATION_SERVERS assistant)" \
   "${install[@]}" --set apps.auth.host=
 for app in api auth live; do
@@ -249,7 +256,7 @@ for app in api auth live; do
 done
 renders "an audience pinned on live stands for its hostname" "${install[@]}" --set apps.live.host= \
   --set apps.live.config.AUTHN__AUDIENCE=https://live.example.com || true
-renders "pinned settings stand for the hostnames" "${line_secrets[@]}" \
+renders "pinned settings stand for the hostnames" "${named_image[@]}" "${line_secrets[@]}" \
   --set config.SIGN_IN__RESOURCES=https://api.example.com \
   --set config.OAUTH__RESOURCE__RESOURCE=https://assistant.example.com \
   --set config.OAUTH__RESOURCE__AUTHORIZATION_SERVERS=https://auth.example.com \
@@ -262,14 +269,14 @@ refuses "an empty secret is no secret" "$(needs REDIS__URL api)" "${install[@]}"
 
 # --- a value the chart cannot see is no refusal ----------------------------------
 without OAUTH__SERVER__CLIENTS
-renders "a key handed through extraEnv is seen" "${hosts[@]}" "${secrets[@]}" \
+renders "a key handed through extraEnv is seen" "${named_image[@]}" "${hosts[@]}" "${secrets[@]}" \
   --set apps.auth.extraEnv[0].name=NESTRS_OAUTH__SERVER__CLIENTS \
   --set apps.auth.extraEnv[0].valueFrom.secretKeyRef.name=clients \
   --set apps.auth.extraEnv[0].valueFrom.secretKeyRef.key=clients.json || true
 without AUTHN__PRIVATE_KEY
-renders "a key read from a file is seen" "${hosts[@]}" "${secrets[@]}" \
+renders "a key read from a file is seen" "${named_image[@]}" "${hosts[@]}" "${secrets[@]}" \
   --set apps.auth.config.AUTHN__PRIVATE_KEY_FILE=/vault/secrets/signing.pem || true
-if renders "a Secret of your own replaces the chart's for every app" "${hosts[@]}" --set defaults.existingSecret=mine; then
+if renders "a Secret of your own replaces the chart's for every app" "${named_image[@]}" "${hosts[@]}" --set defaults.existingSecret=mine; then
   secrets_are
   for app in api assistant auth live worker; do
     reads "Deployment/demo-$app" mine
@@ -277,9 +284,9 @@ if renders "a Secret of your own replaces the chart's for every app" "${hosts[@]
   done
   reads Job/demo-migrate mine
 fi
-renders "a blank secrets beside a Secret of your own" "${hosts[@]}" --set defaults.existingSecret=mine --set secrets=null || true
+renders "a blank secrets beside a Secret of your own" "${named_image[@]}" "${hosts[@]}" --set defaults.existingSecret=mine --set secrets=null || true
 without AUTHN__PRIVATE_KEY OAUTH__SERVER__CLIENTS
-auth_own=("${hosts[@]}" "${secrets[@]}" --set apps.auth.existingSecret=auth-own)
+auth_own=("${named_image[@]}" "${hosts[@]}" "${secrets[@]}" --set apps.auth.existingSecret=auth-own)
 if renders "one app brings its own Secret" "${auth_own[@]}"; then
   secrets_are demo-api demo-assistant demo-live demo-migrate demo-worker
   reads Deployment/demo-auth auth-own
@@ -290,7 +297,7 @@ fi
 refuses "a secret no app reads refuses" "secrets.SIGN_IN__TYPO reaches no app" "${install[@]}" --set secrets.SIGN_IN__TYPO=x
 refuses "a secret only an app with its own Secret reads refuses" "secrets.OAUTH__SERVER__CLIENTS reaches no app" \
   "${install[@]}" --set apps.auth.existingSecret=auth-own
-refuses "the chart-wide existingSecret is refused naming its place" "defaults.existingSecret" "${hosts[@]}" --set existingSecret=mine
+refuses "the chart-wide existingSecret is refused naming its place" "defaults.existingSecret" "${named_image[@]}" "${hosts[@]}" --set existingSecret=mine
 
 # --- a social provider is whole or absent -----------------------------------------
 if renders "a provider named whole is on" "${install[@]}" \

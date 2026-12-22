@@ -311,6 +311,9 @@ whose apps would refuse to boot on what it renders (`demo.validateReads`).
 {{- if hasKey .Values "existingSecret" -}}
 {{- fail "demo: `existingSecret` is set per app, so that each app holds only what it reads: `apps.<app>.existingSecret` hands one app a Secret of yours, `defaults.existingSecret` hands every app the same one." -}}
 {{- end -}}
+{{- if not .Values.image.repository -}}
+{{- fail "demo: `image.repository` is empty, and nothing publishes this image: build it from the repository's root with `docker build -f demo/Dockerfile -t registry.example.com/publish:1.0.0 .`, push it, and set `image.repository=registry.example.com/publish` and `image.tag=1.0.0`." -}}
+{{- end -}}
 {{- range $app, $_ := .Values.apps -}}
 {{- $cfg := fromYaml (include "demo.appConfig" (dict "ctx" $ "app" $app)) -}}
 {{- if not (has $cfg.kind (list "deployment" "job")) -}}

@@ -406,15 +406,15 @@ impl Place {
     }
 
     /// `core` read for an edge's word at its end: what stands before it, the
-    /// edge, and the version that followed it. A word that is the end of the
-    /// module's, the crate's or the file's own name is no edge's.
+    /// edge, and the version that followed it. A word that ends the module's or
+    /// the crate's own name is no edge's; nor, but for the edge the file stands
+    /// in, is one its plural folder's file spells.
     fn says<'a>(&self, core: &'a str, role: Role) -> (&'a str, Option<Transport>, &'a str) {
         let unsaid = (core, None, "");
-        if self.in_plural_of(role) && norm(&self.stem) == norm(core)
-            || role == Role::Service && self.edge.is_none()
-        {
+        if role == Role::Service && self.edge.is_none() {
             return unsaid;
         }
+        let named_by_its_file = self.in_plural_of(role) && norm(&self.stem) == norm(core);
         let package = (self.tree != Tree::Features).then(|| {
             let package = self.package.as_str();
             let package = package.strip_prefix("nestrs-").unwrap_or(package);
@@ -433,11 +433,12 @@ impl Place {
                 let Some(rest) = word.strip_suffix(edge.module_infix()) else {
                     continue;
                 };
-                let its_own = names.iter().any(|name| {
-                    name.ends_with(edge.folder())
-                        && (norm(word) == *name
-                            || self.edge != Some(edge) && norm(word).ends_with(name.as_str()))
-                });
+                let its_own = named_by_its_file && self.edge != Some(edge)
+                    || names.iter().any(|name| {
+                        name.ends_with(edge.folder())
+                            && (norm(word) == *name
+                                || self.edge != Some(edge) && norm(word).ends_with(name.as_str()))
+                    });
                 if !its_own {
                     return (rest, Some(edge), version);
                 }

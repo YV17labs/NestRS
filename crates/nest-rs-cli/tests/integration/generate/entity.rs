@@ -310,17 +310,23 @@ fn generate_entity_refuses_an_entity_or_an_index_no_mod_declares() {
 
 #[test]
 fn generate_entity_refuses_an_entities_module_it_cannot_join() {
-    for (lines, files, form) in [
+    for ((lines, files, form), beside_a_lone_entity) in [
         ("mod entities {\n    pub mod post;\n}\n", &[][..], "inline"),
         (
             "#[path = \"rows/mod.rs\"]\nmod entities;\n",
             &[("rows/mod.rs", "pub mod post;\n"), ("rows/post.rs", "")][..],
             "under a `#[path]`",
         ),
-    ] {
+    ]
+    .into_iter()
+    .flat_map(|case| [(case, false), (case, true)])
+    {
         let dir = tempfile::tempdir().unwrap();
         write_fake_workspace(dir.path());
         run_ok(dir.path(), &["g", "feature", "posts"]);
+        if beside_a_lone_entity {
+            run_ok(dir.path(), &["g", "entity", "posts"]);
+        }
         let feature = dir.path().join("crates/features/src/posts");
         for (file, source) in files {
             let file = feature.join(file);

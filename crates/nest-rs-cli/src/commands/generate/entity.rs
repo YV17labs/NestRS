@@ -310,7 +310,10 @@ fn as_generated(file: &Path, written: &str) -> CliResult<bool> {
 /// scaffold refuses by the file that stands.
 fn placement(port: &Port, root: &Path, feature: &Names) -> CliResult<Placement> {
     let lone = root.join("entity.rs");
-    if port.index("entity") == Some(lone.as_path()) {
+    // An `entities` no run can write into is refused by the line declaring it, which a
+    // promotion would turn into a second `mod entities;`.
+    let unwritable = port.declares("entities") && port.index("entities").is_none();
+    if !unwritable && port.index("entity") == Some(lone.as_path()) {
         return Ok(Placement::Promote {
             // The existing entity's new file name, read from its own `table_name`: the
             // feature's singular is wrong once someone renamed it.

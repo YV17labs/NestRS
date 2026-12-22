@@ -393,19 +393,19 @@ fi
 # accepted <spans|log_records|metric_points> — what the collector has taken so
 # far, off its own counters.
 accepted() {
-  curl -s http://127.0.0.1:8888/metrics \
+  curl -sS http://127.0.0.1:8888/metrics \
     | awk -v m="^otelcol_receiver_accepted_$1" '$0 ~ m {n += $NF} END {print n + 0}'
 }
-# The signal the gate waits for: spans where traces export, else log records
-# where logs do, else metric points, which a reader exports once a minute and
-# the SUT's exit flushes.
+# The signal the gate waits for, and the seconds past which none is coming: spans
+# where traces export, a batch every 5 s; else log records where logs do, one every
+# second; else metric points, which a reader first sends 60 s after the SUT starts.
 case " $exported_env " in
   *" OTEL_TRACES_EXPORTER=none "*)
     case " $exported_env " in
-      *" OTEL_LOGS_EXPORTER=none "*) gate=metric_points ;;
-      *) gate=log_records ;;
+      *" OTEL_LOGS_EXPORTER=none "*) gate=metric_points within=90 ;;
+      *) gate=log_records within=15 ;;
     esac ;;
-  *) gate=spans ;;
+  *) gate=spans within=15 ;;
 esac
 if [ -n "$exported_env" ]; then
   command -v otelcol >/dev/null \
@@ -426,20 +426,20 @@ if [ -n "$exported_env" ]; then
     sleep 0.01
   done
   boot $exported_env
-  if [ "$gate" != metric_points ]; then
-    # A batch processor sends every 5 s (spans) or 1 s (log records); fifteen
-    # seconds without one is a hang.
-    for i in $(seq 1 1500); do [ "$(accepted $gate)" -gt 0 ] && break; sleep 0.01; done
-    [ "$(accepted $gate)" -gt 0 ] || { echo "FAIL t1-exported — the collector took no $gate from the SUT"; exit 1; }
-    echo "PASS t1-exported /hello — the collector takes the SUT's $gate"
-  fi
+  # Before the measurement, metrics alone too: a SUT killed at its exit has flushed
+  # nothing, and a gate read after it would cost the run every figure.
+  deadline=$((SECONDS + within)) taken=0
+  while [ "$taken" = 0 ]; do
+    [ "$SECONDS" -le "$deadline" ] \
+      || { echo "FAIL t1-exported — the collector took no $gate from the SUT within ${within}s"; exit 1; }
+    sleep 0.1
+    # In an assignment of its own, so a collector that no longer answers ends the run.
+    taken=$(accepted "$gate")
+  done
+  echo "PASS t1-exported /hello — the collector takes the SUT's $gate"
   measure_tier t1-exported /hello
   # After the SUT's exit, which flushes what its batch and its reader still held.
   stop
-  if [ "$gate" = metric_points ]; then
-    [ "$(accepted metric_points)" -gt 0 ] || { echo "FAIL t1-exported — the collector took no metric_points from the SUT"; exit 1; }
-    echo "PASS t1-exported /hello — the collector took the SUT's metric_points, at its exit"
-  fi
   # What the SDK's own queues refused, read before the console is erased.
   dropped dropped_span_count >"$tmp/t1-exported.spans_dropped"
   dropped dropped_logs_count >"$tmp/t1-exported.log_records_dropped"

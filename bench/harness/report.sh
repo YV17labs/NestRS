@@ -10,6 +10,9 @@ files=("$DIR"/*.json)
 [ -e "${files[0]}" ] || { echo "no provider results in $DIR"; exit 1; }
 # A result's name, alike wherever the report gives one.
 id='def id: [.provider, .variant, .label // empty] | join("-");'
+# Refused or cut short, it leaves no report: an earlier one would be read beside
+# results it does not render.
+trap 'rm -f "$out"' EXIT
 # One report, one database: two figures read from two databases compare nothing.
 # What each client negotiated is its own.
 if [ "$(jq -s '[.[].fingerprint.database // empty | del(.tls.protocol, .tls.cipher)] | unique | length' "${files[@]}")" -gt 1 ]; then
@@ -72,6 +75,7 @@ fi
   echo "without its fingerprint is not a result — see \`../../README.md\` for the"
   echo "protocol and its limits."
 } >"$out"
+trap - EXIT
 
 echo "wrote $out"
 cat "$out"

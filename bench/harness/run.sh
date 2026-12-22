@@ -394,6 +394,8 @@ tier_json() { # runs[] + medians, straight from oha's own JSON, and the tier's R
 # Through a file, never an argument: Linux caps one argument at 128 KiB, which
 # a provider's tiers of oha runs outgrow.
 for tier in "${measured[@]}"; do tier_json "$tier"; done | jq -s 'add // {}' >"$tmp/tiers.json"
+# A report already there was rendered without this result.
+rm -f "$RESULTS_DIR/REPORT.md"
 jq -n \
   --arg name "$name" --arg variant "$variant" --arg label "${BENCH_LABEL:-}" --arg runtime "$runtime" \
   --argjson fingerprint "$fingerprint" \

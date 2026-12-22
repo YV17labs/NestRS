@@ -36,10 +36,9 @@ New capabilities arrive as minors. [The semver policy](https://nestrs.dev/semver
 - a field of a `#[config]` struct, built over `..Default::default()`.
 
 **Every item in § 5 but item 11 is additive.** Each one is a new crate, or new features of an existing one, with new
-variables and new `nestrs_*` tables. None of them changes something 7.0 already exposes; items 14 and 15, the docs and
-the benchmark, touch no API at all. Item 11 replaces `sea-orm`, a
-public dependency, so it lands in a major (§ 2). The others build on extension points 7.0 already has, checked in the
-code on 2026-11-17:
+variables and new `nestrs_*` tables. None of them changes something 7.0 already exposes; item 15, the benchmark, touches
+no API at all. Item 11 replaces `sea-orm`, a public dependency, so it lands in a major (§ 2). The others build on
+extension points 7.0 already has, checked in the code on 2026-11-17:
 
 | Seam in 7.0 | Where | What it carries |
 |---|---|---|
@@ -157,6 +156,7 @@ Its docs hold 67 pages in eleven categories. These map to what NestRS already sh
 | Logging, tracing | `tracing`, and OTLP for logs, traces and metrics |
 | Testing | `nest-rs-testing`: `TestApp` on the real module, against real services |
 | Docs per version, a version select | nestrs.dev: the latest release at the bare URL, `main` and every older major under their own path behind a banner, each built from its branch (`docs-line-per-branch.md`) |
+| Docs that show each idea: a short text, then its example, on two menu levels | nestrs.dev: one page per capability, an example per idea, on two menu levels (`docs-an-example-per-idea.md`) |
 
 What it ships and NestRS does not is § 5's: mail (item 4), notifications (16), a cache (17), a front end's first hour
 (18), sessions, email verification and password reset (8), encryption (19), durable workflows (10), MySQL and MariaDB
@@ -216,30 +216,27 @@ Effort is in engineering hours, review and gates included. It is a guess calibra
 | 10 | Durable workflows | `nest-rs-workflows` | 100–180 h | item 2 helps | Proposed |
 | 11 | An ORM of our own | `nest-rs-orm`, `nest-rs-orm-macros`; `nest-rs-database` gains the connection and the engines | 250–400 h | — | Accepted |
 | 12 | A second engine: MySQL and MariaDB | `nest-rs-database` | 80–130 h | item 11 | Accepted |
-| 14 | Docs: the decorators page and the Publish page take an example per idea | `docs/` | 3–6 h | — | In progress |
 | 15 | The benchmark races Laravel Rust | `bench/` | 15–25 h | — | Proposed |
 | 16 | Notifications | `nest-rs-notifications` | 40–70 h | item 4; item 11 for its in-app channel | Proposed |
 | 17 | Cache | `nest-rs-cache`, plus a Valkey binding | 30–50 h | — | Proposed |
 | 18 | Front ends in the workspace | `nest-rs-static-files`, `nest-rs-cli` | 30–50 h | — | Proposed |
 | 19 | A key ring and encrypted columns | `nest-rs-core`, `nest-rs-orm` | 25–40 h | item 11 | Proposed |
 
-Item 4's status moved on 2026-12-03, when the owner named mail first among what NestRS lacks, and item 14 was
-accepted the same day. The owner named notifications and front ends too: items 16 and 18 stay `Proposed` until the
-questions their sections list are answered.
+Item 4's status moved on 2026-12-03, when the owner named mail first among what NestRS lacks. The owner named
+notifications and front ends too: items 16 and 18 stay `Proposed` until the questions their sections list are answered.
 
 ### The order
 
 The items are numbered as they were written down, and built in this order:
 
-1. **The docs' last two pages** (14): every other page has the shape a later item writes its own into.
-2. **The benchmark** (15): no number exists against Laravel Rust, and none may be claimed before one is measured
+1. **The benchmark** (15): no number exists against Laravel Rust, and none may be claimed before one is measured
    (`AGENTS.md`, *How we work*).
-3. **What keeps no row**: mail (4), notifications but for its in-app channel (16), cache (17), front ends (18). None
+2. **What keeps no row**: mail (4), notifications but for its in-app channel (16), cache (17), front ends (18). None
    waits for item 11.
-4. **The ORM** (11), whose investigation is read-only and runs beside steps 1 to 3, then **MySQL and MariaDB** (12).
-5. **What keeps rows**, each writing its store once, on item 11: the key ring (19), locks (2), idempotency keys (5),
+3. **The ORM** (11), whose investigation is read-only and runs beside steps 1 and 2, then **MySQL and MariaDB** (12).
+4. **What keeps rows**, each writing its store once, on item 11: the key ring (19), locks (2), idempotency keys (5),
    webhooks (6), authentication flows (8), the in-app notification channel (16), workflows (10).
-6. **Storage completed (3), internationalization (7) and language models (9)** keep no row either and wait for nothing:
+5. **Storage completed (3), internationalization (7) and language models (9)** keep no row either and wait for nothing:
    each is taken when an app asks for it.
 
 `nest-rs-orm` and `nest-rs-orm-macros` are the owner's names (2026-12-02).
@@ -496,17 +493,6 @@ move. Ours is held to semver from its first release: each design is settled befo
   - DDL commits implicitly, so a migration that fails halfway stays half applied: the migration runner and the docs say
     so.
 - **History**: the owner said yes on 2026-12-02.
-
-### 14. Docs: the decorators page and the Publish page take an example per idea — `docs/`
-
-- **Today**: every other page holds one capability or one subject and shows an example per idea
-  (`docs-an-example-per-idea.md`). `/decorators/` and `/publish/` keep the text they had before.
-- **What it serves**: a reader finds a decorator beside the snippet using it, and runs then deploys the demo a command
-  at a time.
-- **Constraints**:
-  - `/decorators/` names all 78 decorators and opens each family on a snippet;
-  - `/publish/` keeps its `#deploy-it` anchor, and holds one row per command.
-- **History**: the owner said yes on 2026-12-03, and named Laravel's docs the model.
 
 ### 15. The benchmark races Laravel Rust — `bench/`
 

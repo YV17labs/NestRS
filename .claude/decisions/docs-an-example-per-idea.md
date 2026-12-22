@@ -1,9 +1,9 @@
 # A docs page shows an example per idea
 
-The owner said yes on 2026-12-03 (`ROADMAP.md`, item 14) to rewriting nestrs.dev
-so a reader meets code before prose: every idea a page states comes with the
-example that shows it, and a capability is one page a reader reads top to
-bottom (`docs/STYLE.md`, goal rule 2 and § D.1).
+The owner said yes on 2026-12-03 to rewriting nestrs.dev so a reader meets code
+before prose: every idea a page states comes with the example that shows it, and
+a capability is one page a reader reads top to bottom (`docs/STYLE.md`, goal
+rule 2 and § D.1).
 
 **The measure that decided it**, taken on 2026-12-14: 227 pages held 315,000
 words of prose in 1,067 code blocks, 295 words between two blocks, where the
@@ -284,8 +284,7 @@ Fifteen root and guide pages became fourteen, and the site holds 91 pages.
 once with its page; `/why-not-axum/` joined `/why/`, which says when a bare
 router is enough; the NestJS guide is one page; and Laravel has its own, in the
 same shape: one controller on both sides, an equivalence table, a section per
-habit that changes, what fails. `/decorators/` and `/publish/` keep their earlier
-text: `ROADMAP.md`, item 14, holds the two.
+habit that changes, what fails.
 
 - **An upgrade guide is numbered H2 steps, one H3 a break**, each a before and
   after with what to search for (`docs/STYLE.md` § B, T-UPGRADE). They replace
@@ -328,3 +327,22 @@ row.
   and the security index first: a change of its own on each.
 - An entry's old side is held by the names it searches for, not compiled: a 6.1
   project built entry by entry closes it.
+
+## 2026-12-22 — the decorators and Publish pages
+
+`/decorators/` opens each family on one of its members in use, then keeps a row
+for 75 of the 78; `#[resilient]`, `#[config]` and `#[api]`, each alone in its
+family, have a paragraph. `/publish/` runs the demo, then installs it with one
+command. Every page of nestrs.dev now has the shape.
+
+- **A decorator's refusals stand on the page its row links.** `/decorators/`
+  states the rules every decorator shares, and each capability's `What fails if
+  you get it wrong` what its own refuse: one list of them all would restate
+  fifteen pages, and drift.
+- **`/publish/`'s chart commands are rendered, never installed**: each `--set`
+  key is one `values.yaml` holds, and `helm template` accepts the command as the
+  page prints it, the one `demo/charts/demo/ci/render.sh` renders and both
+  READMEs show.
+- **The install is one command, and its words are not cut to a budget**: an
+  Ingress with no certificate, or no trusted proxy behind it, is a deployment
+  that fails after the page called it done.

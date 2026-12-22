@@ -303,7 +303,8 @@ pub enum PostStatus {
 }
 ```
 
-It derives `Serialize`, `Deserialize` and `JsonSchema`, and
+It goes on an enum whose variants carry nothing, and holds at least one: any other type
+does not compile. It derives `Serialize`, `Deserialize` and `JsonSchema`, and
 `async_graphql::Enum` under its `graphql` key, through the framework's own
 copies, so your manifest names neither `schemars` nor `async-graphql`. The key
 needs the `graphql` feature, and a build without it says so: drop it for an enum
@@ -1648,6 +1649,11 @@ pins a base the process's variables overlay, never a `.env` file's
 | Left `SeaOrmDatabaseModule` out under a `#[crud]` host, a bound subject or a GraphQL-exposed service | the boot refuses, naming the module |
 | Left `AuthzModule` out of an adapter whose controller binds `AuthzGuard` | the boot refuses, naming the guard ([what fails if you get it wrong](/fundamentals/request-lifecycle/#what-fails-if-you-get-it-wrong)) |
 | Wrote an `#[expose]` key nothing reads, such as `service` without `graphql` | the build fails at the key, naming what to add or drop |
+| Put `#[expose]` on an enum or a tuple struct | the build fails: a column's enum takes `#[wire_enum]`, and a `Model` names its fields |
+| Wrote `timestamps` with no `created_at` column | the build fails, naming the column to add |
+| Left `from` out of a `belongs_to` | the build fails on the relation, naming the `#[sea_orm(from = "...")]` it needs |
+| Named in `from` a column the entity lacks or does not expose | the build fails, naming the column |
+| Gave `#[crud]` an empty `ops`, an operation it does not know, an `api(…)` for one `ops` leaves out, or a field's name as `service` | the build fails, naming what to write |
 | Wrote the `graphql` flag in a build without the `graphql` feature | the build fails, naming the feature and the manifest line adding it |
 | Gave credentials, a database or TLS Postgres refuses | the boot fails at once, naming `<PREFIX>_SEAORM__URL` and the SQLSTATE |
 | Named a certificate file this process cannot read | the boot fails at once, naming where it is set |

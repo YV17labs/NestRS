@@ -491,6 +491,7 @@ profile`. Writing the document there is said at `warn` too
 | no file is written, and the boot says `OpenAPI document not written: the documentation is disabled` | `EMIT` open with `ENABLED` closed | open both, or neither |
 | the committed-document test fails after a route change | the file predates the change | run the app once under a development profile and commit the diff |
 | a response typed `unknown` in a client | a handler building its own `Response` | declare `#[api(response = T)]` |
+| the build stops on `#[api]` | an unknown key, an `error` status outside `4xx` and `5xx`, a `response_content_type` that is no media type, or `multipart` beside a `Json` body | write what the error names |
 
 ## Going further
 

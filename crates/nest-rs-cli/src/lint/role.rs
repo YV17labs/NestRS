@@ -901,6 +901,7 @@ impl Named<'_> {
         } else {
             self.core
         };
+        let core = if core.is_empty() { &self.first } else { core };
         if !self.words.is_empty() && !opens(core, &self.words) {
             let whole = format!("{core}{word}");
             let path = place.at(place.edge, &[&format!("{}.rs", snake(&whole))]);

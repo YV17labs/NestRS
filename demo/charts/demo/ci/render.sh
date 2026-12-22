@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# The chart's lint and render cases: what each app's Secret holds, and what the chart
-# refuses at install because an app would not run on it. Needs helm 4 and yq 4 (mikefarah's).
+# The chart's lint and render cases: what each app's Secret holds, what the chart refuses
+# at install because an app would not run on it, and what its notes warn of. Needs helm 4 and yq 4 (mikefarah's).
 set -euo pipefail
 
 chart="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -28,7 +28,6 @@ settings=(
   --set ingress.enabled=true
   --set ingress.className=nginx
   --set ingress.tls.secretName=publish-tls
-  --set config.HTTP__TRUSTED_PROXIES=10.42.0.0/16
   --set config.STORAGE__URL=s3://publish
   --set config.STORAGE__ENDPOINT=https://s3.example.com
 )
@@ -63,8 +62,9 @@ without() {
 
 without
 line_secrets=("${secrets[@]}")
-# The line the READMEs print.
-install=("${settings[@]}" "${hosts[@]}" "${line_secrets[@]}")
+# The line the READMEs print, first without its trusted proxies.
+untrusted=("${settings[@]}" "${hosts[@]}" "${line_secrets[@]}")
+install=("${untrusted[@]}" --set config.HTTP__TRUSTED_PROXIES=10.42.0.0/16)
 
 fail() {
   echo "FAIL $current: $*"
@@ -99,6 +99,28 @@ refuses() {
     echo "ok   $current"
   else
     fail "refused without saying: $pattern — $(cat "$work/err.txt")"
+  fi
+}
+
+# notes <case> <apps> <helm args…>: the notes an install prints, on one line in
+# $work/notes.txt, warn of no trusted proxies for exactly these apps, comma-separated.
+# `helm template` prints no notes; a client dry run does, reading no cluster.
+notes() {
+  current="$1"
+  local want="$2" got
+  shift 2
+  if ! helm install demo "$chart" --dry-run=client "$@" > "$work/out.yaml" 2> "$work/err.txt"; then
+    fail "refused: $(cat "$work/err.txt")"
+    return
+  fi
+  sed -n '/^NOTES:$/,$p' "$work/out.yaml" | tr -s ' \n' ' ' > "$work/notes.txt"
+  got="$(sed -n 's/.*The chart sees no HTTP__TRUSTED_PROXIES for \([^:]*\):.*/\1/p' "$work/notes.txt")"
+  if [ ! -s "$work/notes.txt" ]; then
+    fail "the install prints no notes"
+  elif [ "$got" = "$want" ]; then
+    echo "ok   $current"
+  else
+    fail "the notes warn for [$got], expected [$want]"
   fi
 }
 
@@ -372,6 +394,18 @@ refuses "a setting handed under both spellings refuses" "- SEAORM__URL, handed t
   "${install[@]}" --set apps.api.config.SEAORM__URL_FILE=/vault/database-url
 refuses "a derived setting handed to one app as a file refuses" "- OAUTH__RESOURCE__RESOURCE, handed to apps\.assistant both as" \
   "${install[@]}" --set apps.assistant.config.OAUTH__RESOURCE__RESOURCE_FILE=/vault/resource
+
+# --- the trusted proxies, which have no default, are in the notes ---------------------
+notes "an Ingress with no trusted proxy is noted" "api, assistant, auth, live" "${untrusted[@]}"
+grep -qF 'Set `config.HTTP__TRUSTED_PROXIES` to the range the controller'"'"'s pods take, such as 10.42.0.0/16: https://nestrs.dev/http/#trusting-a-proxy' \
+  "$work/notes.txt" || fail "the notes name neither the value to set nor its page"
+notes "an empty list is noted" "api, assistant, auth, live" "${untrusted[@]}" --set config.HTTP__TRUSTED_PROXIES=
+notes "the install line is not noted" "" "${install[@]}"
+notes "a list read from a file is not noted" "" "${untrusted[@]}" --set config.HTTP__TRUSTED_PROXIES_FILE=/etc/proxies
+notes "no Ingress is not noted" "" "${untrusted[@]}" --set ingress.enabled=false
+notes "a list in one app's config or extraEnv is noted for the others" "assistant, live" "${untrusted[@]}" \
+  --set apps.api.config.HTTP__TRUSTED_PROXIES=10.42.0.0/16 \
+  --set apps.auth.extraEnv[0].name=NESTRS_HTTP__TRUSTED_PROXIES --set apps.auth.extraEnv[0].value=10.42.0.0/16
 
 if [ "$failures" -gt 0 ]; then
   echo "$failures case(s) failed"

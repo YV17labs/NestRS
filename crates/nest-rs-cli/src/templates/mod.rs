@@ -904,6 +904,7 @@ mod tests {
             assert!(passage.contains("never a `.env` file's"), "{passage}");
         }
         assert!(words(body).contains("holds by refusing the turbofish"));
+        assert!(words(body).contains("the loader reads it for every namespace no `for_root` pins"));
     }
 
     /// The words `text` hands to `` `nestrs docs <word>` ``, the placeholder

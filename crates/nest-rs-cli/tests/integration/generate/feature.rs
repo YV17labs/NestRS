@@ -14,7 +14,10 @@ fn generate_feature_creates_port_and_wires_lib() {
     );
     assert_reference_resolves_where_the_reader_is(&stdout);
     assert!(
-        stdout.contains("nestrs g entity posts") && !stdout.contains("nestrs g resource"),
+        stdout
+            .lines()
+            .any(|line| line == "  DB-backed?        nestrs g entity posts")
+            && !stdout.contains("nestrs g resource"),
         "`g resource` refuses the feature just written: {stdout}"
     );
     run_ok(

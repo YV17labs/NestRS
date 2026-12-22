@@ -436,10 +436,12 @@ if [ -n "$compressed_env" ]; then
   measure_tier t5-compressed /large -H "$COMPRESSED"
   stop
 fi
-# accepted <spans|log_records|metric_points> — what the collector has taken so
-# far, off its own counters.
+# accepted <spans|log_records|metric_points> <seconds> — what the collector has taken so
+# far, off its own counters; given up on past those seconds, by a line naming the port,
+# which curl's own does not for a timeout.
 accepted() {
-  curl -sS http://127.0.0.1:8888/metrics \
+  curl -sS -m "$2" -w '%{onerror}%{stderr}FAIL t1-exported — the collector does not answer on %{url}\n' \
+    http://127.0.0.1:8888/metrics \
     | awk -v m="^otelcol_receiver_accepted_$1" '$0 ~ m {n += $NF} END {print n + 0}'
 }
 # The signal the gate waits for, and the seconds past which none is coming: spans
@@ -461,11 +463,13 @@ if [ -n "$exported_env" ]; then
   # nothing, and a gate read after it would cost the run every figure.
   deadline=$((SECONDS + within)) taken=0
   while [ "$taken" = 0 ]; do
-    [ "$SECONDS" -le "$deadline" ] \
+    remaining=$((deadline - SECONDS))
+    [ "$remaining" -ge 0 ] \
       || { echo "FAIL t1-exported — the collector took no $gate from the SUT within ${within}s"; exit 1; }
     sleep 0.1
     # In an assignment of its own, so a collector that no longer answers ends the run.
-    taken=$(accepted "$gate")
+    # One second at least: curl reads 0 as no bound.
+    taken=$(accepted "$gate" $((remaining + 1)))
   done
   echo "PASS t1-exported /hello — the collector takes the SUT's $gate"
   measure_tier t1-exported /hello
@@ -474,9 +478,9 @@ if [ -n "$exported_env" ]; then
   # What the SDK's own queues refused, read before the console is erased.
   dropped dropped_span_count >"$tmp/t1-exported.spans_dropped"
   dropped dropped_logs_count >"$tmp/t1-exported.log_records_dropped"
-  accepted spans >"$tmp/t1-exported.spans"
-  accepted log_records >"$tmp/t1-exported.log_records"
-  accepted metric_points >"$tmp/t1-exported.metric_points"
+  accepted spans "$ANSWER_WITHIN" >"$tmp/t1-exported.spans"
+  accepted log_records "$ANSWER_WITHIN" >"$tmp/t1-exported.log_records"
+  accepted metric_points "$ANSWER_WITHIN" >"$tmp/t1-exported.metric_points"
   # Alive still, it has held its port since it was up: every count read there is its own.
   kill -0 "$collector" 2>/dev/null || fail_with "COLLECTOR DIED" "$tmp/otelcol.log"
   end "$collector" || true

@@ -48,7 +48,7 @@ graphql = [
 health = ["dep:nest-rs-health"]
 # The queue port's transactional outbox in the app's Postgres: `SeaOrmOutbox`,
 # which `SeaOrmDatabaseModule` binds as `dyn OutboxStore` beside the relay's
-# `OutboxModule`, and `OutboxMigration`, which creates its table. The
+# `QueueOutboxModule`, and `OutboxMigration`, which creates its table. The
 # umbrella's `queue` feature forwards it, so an app binding a database and a
 # queue backend files a job pushed inside a transaction after its commit.
 queue = ["dep:nest-rs-queue", "dep:sea-orm-migration", "dep:futures-util"]
@@ -123,7 +123,7 @@ tokio-util.workspace = true
 async-graphql = { workspace = true, optional = true, features = ["uuid", "chrono"] }
 nest-rs-graphql = { workspace = true, optional = true }
 nest-rs-health = { workspace = true, optional = true }
-# Behind `queue`: the relay's `OutboxModule`, which the binding imports beside
+# Behind `queue`: the relay's `QueueOutboxModule`, which the binding imports beside
 # the store it binds.
 nest-rs-queue = { workspace = true, optional = true }
 # Behind `schedule`: the `dyn OccurrenceLock` seam the lock binding declares,

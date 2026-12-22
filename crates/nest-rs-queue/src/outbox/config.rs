@@ -1,4 +1,4 @@
-//! [`OutboxConfig`] — the settings of the port's [`OutboxRelay`](crate::OutboxRelay).
+//! [`QueueOutboxConfig`] — the settings of the port's [`OutboxRelay`](crate::OutboxRelay).
 //! Namespace `queue__outbox`: the relay is the port's on every backend, so its
 //! settings survive a backend or a data driver swap
 //! (`.claude/decisions/port-config-namespace.md`).
@@ -51,10 +51,10 @@ const BATCH_SIZE: CountBounds = CountBounds::new(
 );
 
 /// The relay's settings, set through `<PREFIX>_QUEUE__OUTBOX__*` or pinned
-/// through [`OutboxModule::for_root`](crate::OutboxModule::for_root).
+/// through [`QueueOutboxModule::for_root`](crate::QueueOutboxModule::for_root).
 #[config(namespace = "queue__outbox")]
 #[derive(Clone, Debug)]
-pub struct OutboxConfig {
+pub struct QueueOutboxConfig {
     /// How long the relay waits for a commit to wake it before it looks for
     /// due records anyway — one a failed pass rescheduled, one another
     /// replica's unit wrote. Read from
@@ -75,7 +75,7 @@ pub struct OutboxConfig {
     pub stall_warning: Duration,
 }
 
-impl Default for OutboxConfig {
+impl Default for QueueOutboxConfig {
     fn default() -> Self {
         Self {
             sweep_interval: Duration::from_secs(1),
@@ -90,12 +90,12 @@ mod tests {
     use super::*;
     use nest_rs_config::{Config, ConfigService, Namespaced, Result};
 
-    fn read(vars: &[(&str, &str)]) -> Result<OutboxConfig> {
-        read_over(vars, OutboxConfig::default())
+    fn read(vars: &[(&str, &str)]) -> Result<QueueOutboxConfig> {
+        read_over(vars, QueueOutboxConfig::default())
     }
 
-    fn read_over(vars: &[(&str, &str)], base: OutboxConfig) -> Result<OutboxConfig> {
-        OutboxConfig::from_env(
+    fn read_over(vars: &[(&str, &str)], base: QueueOutboxConfig) -> Result<QueueOutboxConfig> {
+        QueueOutboxConfig::from_env(
             &ConfigService::with_vars("queue__outbox", vars.iter().copied()),
             base,
         )
@@ -103,7 +103,7 @@ mod tests {
 
     #[test]
     fn the_namespace_is_the_ports_word_then_the_outboxs() {
-        assert_eq!(OutboxConfig::NAMESPACE, "queue__outbox");
+        assert_eq!(QueueOutboxConfig::NAMESPACE, "queue__outbox");
     }
 
     #[test]
@@ -116,7 +116,7 @@ mod tests {
 
     #[test]
     fn every_field_reads_its_variable_over_the_pinned_base() {
-        let pinned = OutboxConfig {
+        let pinned = QueueOutboxConfig {
             sweep_interval: Duration::from_millis(250),
             batch_size: 10,
             stall_warning: Duration::from_secs(60),
@@ -158,9 +158,9 @@ mod tests {
                 "{key}={refused}: {error}"
             );
         }
-        let pinned = OutboxConfig {
+        let pinned = QueueOutboxConfig {
             batch_size: ENQUEUE_BATCH + 1,
-            ..OutboxConfig::default()
+            ..QueueOutboxConfig::default()
         };
         let error = read_over(&[], pinned).expect_err("a pin is held to the same range");
         assert!(

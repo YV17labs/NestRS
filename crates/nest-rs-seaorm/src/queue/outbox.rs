@@ -16,7 +16,7 @@ use nest_rs_core::ContainerBuilder;
 use nest_rs_database::{
     ClaimedRecord, OutboxClaim, OutboxError, OutboxKept, OutboxRecord, OutboxStore,
 };
-use nest_rs_queue::OutboxModule;
+use nest_rs_queue::QueueOutboxModule;
 use sea_orm::{
     ConnectionTrait, DatabaseConnection, DatabaseTransaction, DbBackend, DbErr, ExecResult,
     Statement, TransactionTrait, Value,
@@ -351,12 +351,12 @@ pub(crate) fn collect(builder: ContainerBuilder) -> ContainerBuilder {
                 Ok(store as Arc<dyn OutboxStore>)
             },
         )
-        .import::<OutboxModule>()
+        .import::<QueueOutboxModule>()
 }
 
 /// The binding's `register`: the relay's module, imported in both phases.
 pub(crate) fn register(builder: ContainerBuilder) -> ContainerBuilder {
-    builder.import::<OutboxModule>()
+    builder.import::<QueueOutboxModule>()
 }
 
 #[cfg(test)]

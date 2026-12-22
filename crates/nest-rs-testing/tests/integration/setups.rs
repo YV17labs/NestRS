@@ -20,7 +20,7 @@ use nest_rs_oauth_client::{OAuthClientConfig, OAuthClientModule};
 use nest_rs_oauth_resource::{OAuthResourceConfig, OAuthResourceModule};
 use nest_rs_oauth_server::{OAuthServerConfig, OAuthServerModule, RegisteredClient};
 use nest_rs_openapi::{OpenApiConfig, OpenApiModule};
-use nest_rs_queue::{OutboxConfig, OutboxModule, QueueConfig, QueueModule};
+use nest_rs_queue::{QueueConfig, QueueModule, QueueOutboxConfig, QueueOutboxModule};
 use nest_rs_redis::{RedisConfig, RedisModule, RedisQueueConfig, RedisQueueModule};
 use nest_rs_resilience::{ResilienceConfig, ResilienceModule};
 use nest_rs_seaorm::{SeaOrmConfig, SeaOrmDatabaseModule, SeaOrmModule};
@@ -265,8 +265,8 @@ imported_twice!(
 imported_twice!(
     outbox,
     seeds = unseeded,
-    bare = [OutboxModule],
-    pinned = [OutboxModule::for_root(OutboxConfig::default())],
+    bare = [QueueOutboxModule],
+    pinned = [QueueOutboxModule::for_root(QueueOutboxConfig::default())],
 );
 
 imported_twice!(

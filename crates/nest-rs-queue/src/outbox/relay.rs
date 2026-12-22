@@ -36,11 +36,11 @@ use crate::envelope::Envelope;
 use crate::jobs::__private::producer_of;
 use crate::producer::refuse_what_no_push_may_carry;
 use crate::{
-    BACKEND_TIMEOUT, ENQUEUE_BATCH, JobId, JobProducer, Jobs, OutboxConfig, PushOptions,
-    QueueError, QueueName, TARGET,
+    BACKEND_TIMEOUT, ENQUEUE_BATCH, JobId, JobProducer, Jobs, PushOptions, QueueError, QueueName,
+    QueueOutboxConfig, TARGET,
 };
 
-/// The transport [`OutboxModule`](crate::OutboxModule) attaches: it files the
+/// The transport [`QueueOutboxModule`](crate::QueueOutboxModule) attaches: it files the
 /// jobs units wrote into the [`OutboxStore`] a data driver bound, on the
 /// [`JobProducer`] a queue backend bound, and idles when either is missing.
 ///
@@ -51,7 +51,7 @@ use crate::{
 /// [`BACKEND_TIMEOUT`] plus the settle.
 #[derive(Default)]
 pub struct OutboxRelay {
-    config: OutboxConfig,
+    config: QueueOutboxConfig,
     /// What `serve` drains, once `configure` found a store and a backend.
     ready: Option<Ready>,
 }
@@ -79,7 +79,7 @@ impl Transport for OutboxRelay {
     }
 
     async fn configure(&mut self, container: &Container) -> anyhow::Result<()> {
-        if let Some(config) = container.get::<OutboxConfig>() {
+        if let Some(config) = container.get::<QueueOutboxConfig>() {
             self.config = (*config).clone();
         }
         self.ready = armed(container).await?;
@@ -156,7 +156,7 @@ pub async fn arm_outbox(container: &Container) -> anyhow::Result<()> {
 /// already said its records are stalled.
 struct Relaying {
     ready: Ready,
-    config: OutboxConfig,
+    config: QueueOutboxConfig,
     stalled: bool,
 }
 

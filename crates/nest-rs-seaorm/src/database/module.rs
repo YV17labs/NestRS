@@ -26,7 +26,7 @@ use crate::{SeaOrmConfig, SeaOrmUnitOfWork};
 ///
 /// Under the `queue` feature it also keeps the queue port's outbox:
 /// `queue::SeaOrmOutbox` as `dyn OutboxStore`, written by
-/// every unit's transaction, and the relay's `OutboxModule`, which files what
+/// every unit's transaction, and the relay's `QueueOutboxModule`, which files what
 /// a committed unit wrote on whichever queue backend the app binds.
 pub struct SeaOrmDatabaseModule;
 
@@ -226,7 +226,7 @@ mod tests {
         );
         assert!(
             app.container()
-                .get::<nest_rs_queue::OutboxConfig>()
+                .get::<nest_rs_queue::QueueOutboxConfig>()
                 .is_some(),
             "the relay's settings are read for it"
         );

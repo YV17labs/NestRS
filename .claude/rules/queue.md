@@ -115,7 +115,7 @@ promises more; this is how the Redis backend keeps it, on Redis Streams
   held are the one script, so there is no order between them to get wrong.
 - **A push inside a transaction is filed after its commit, at least once.**
   The data driver writes it into the caller's transaction, and the port's
-  relay (`OutboxRelay`, attached by the `OutboxModule` the driver's binding
+  relay (`OutboxRelay`, attached by the `QueueOutboxModule` the driver's binding
   imports) claims what committed, files it, then settles; dying between a
   call and its settle, it sends the record again, which the id contract above
   files once while the job is held and the handler's idempotency covers once

@@ -456,3 +456,32 @@ back, by the `DbErr` `ServiceError::Db` held, by the one boxed in `AtomicError::
 and `OutboxError::Database`, by `retry_on_conflict`'s answer and by `EphemeralDatabase`'s
 report; none prints it now. `ServiceError::Db` holds a `RepoError`, so its view of a
 `DbErr` is gone; the driver's `SafeLink` stays for a `DbErr` a chain still holds.
+
+## 2026-12-22 — an exporter is handed an error value said
+
+The console said an error value through `error_message`; the exports did not. Seen on
+7.0.4 with the error Postgres answers a value it cannot read as a uuid, recorded as
+`error = &e as &(dyn Error + 'static)`: the line said `database error 22P02`, and the
+value was in `exception.message`, `exception.stacktrace`, the field and its `.chain` in
+the trace export, in `exception.message` in the log export, and in the attribute of a
+duration keyed by that field in the metrics export. Writing each source's `Display` is
+what a vendor should do with a foreign error; what an error may say is this framework's
+rule, so it is applied before the vendor's layer.
+
+- **Decided**: `SaidErrors` wraps the trace layer and the log bridge, and hands each an
+  error value as a `SaidChain`: `error_message`'s sentence, then each cause said alone,
+  down to the link a driver claims. It stays an error value, so the vendors' mapping of
+  the field is theirs. An event or a span holding none is handed on as it was filed. A
+  late record holding one, on a span the registry does not hold, is not handed on.
+- **A duration is keyed by a class**: an error value keys it `_OTHER`, or as the member
+  of a known set its sentence equals (`unit_durations.rs`).
+- **The stderr line** written before a subscriber exists says an error value as the
+  console does.
+- **Refused**: an error with no source in its place, which empties the stack trace; text
+  in the field's place, which loses the exception attributes; a span or log processor,
+  where the error is text already.
+
+**The limits, stated:** an error turned into text before a layer reads it (`error = %e`,
+`?e`, `#[instrument(err)]`) says its own words on the console and in the exports alike,
+held by review. `LogCapture`, which exports nothing, reads an error value by its own
+`Display` on 7.x.

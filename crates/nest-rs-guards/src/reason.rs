@@ -60,7 +60,10 @@ mod tests {
                 code::UNAUTHENTICATED,
             ),
             (
-                Denial::invalid_credential("the token expired", "invalid_token"),
+                Denial::invalid_credential(
+                    "the token expired",
+                    crate::BearerErrorCode::INVALID_TOKEN,
+                ),
                 "unauthenticated",
                 code::UNAUTHENTICATED,
             ),

@@ -14,6 +14,7 @@ use std::time::Duration;
 
 use nest_rs_core::__private::{OpaqueCause, shorten};
 use nest_rs_core::{Problem, ToProblem};
+use nest_rs_guards::BearerErrorCode;
 use nest_rs_http::{HeaderValue, IntoResponse, Response, ResponseError, StatusCode, header};
 
 use nest_rs_http::challenge::NoBearerChallenge;
@@ -342,13 +343,13 @@ impl AuthError {
     ///
     /// A caller who presented nothing gets no code (§3); a token presented and
     /// refused is §3.1's `invalid_token`.
-    pub fn error_code(&self) -> Option<&'static str> {
+    pub fn error_code(&self) -> Option<BearerErrorCode> {
         match self {
             // Nothing was presented, so there is nothing to report on.
             AuthError::MissingCredentials => None,
             // Not a credential signal at all — a 503 carries no challenge.
             AuthError::Unavailable { .. } => None,
-            _ => Some(nest_rs_http::challenge::INVALID_TOKEN),
+            _ => Some(BearerErrorCode::INVALID_TOKEN),
         }
     }
 

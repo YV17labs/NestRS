@@ -16,8 +16,8 @@ use nest_rs_core::{
     Edge, Interceptor, Layer, Next, Outcome, UnitContext, async_trait, interceptor,
 };
 use nest_rs_guards::__private::is_scope_token;
-use nest_rs_guards::RequiredScopes;
-use nest_rs_http::challenge::{BEARER, INSUFFICIENT_SCOPE, NoBearerChallenge};
+use nest_rs_guards::{BearerErrorCode, RequiredScopes};
+use nest_rs_http::challenge::{BEARER, NoBearerChallenge};
 use nest_rs_http::{HeaderValue, HttpView, Response, StatusCode, header};
 
 use crate::metadata::ProtectedResourceMetadata;
@@ -170,7 +170,10 @@ fn carries_step_up(res: &Response) -> bool {
     existing
         .get(..BEARER.len())
         .is_some_and(|scheme| scheme.eq_ignore_ascii_case(BEARER))
-        && existing.contains(&format!(r#"error="{INSUFFICIENT_SCOPE}""#))
+        && existing.contains(&format!(
+            r#"error="{}""#,
+            BearerErrorCode::INSUFFICIENT_SCOPE
+        ))
 }
 
 #[cfg(test)]

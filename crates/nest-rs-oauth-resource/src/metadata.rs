@@ -2,6 +2,7 @@
 //! serves, and the `WWW-Authenticate` challenge that points at it.
 
 use nest_rs_guards::__private::is_scope_token;
+use nest_rs_guards::BearerErrorCode;
 use nest_rs_http::__private::{DocumentedAnswer, DocumentedPayload};
 use nest_rs_http::challenge::BEARER;
 use nest_rs_http::schemars::JsonSchema;
@@ -152,7 +153,7 @@ impl ProtectedResourceMetadata {
             } else {
                 required
             },
-            Some("insufficient_scope"),
+            Some(BearerErrorCode::INSUFFICIENT_SCOPE),
         )
     }
 }
@@ -178,7 +179,11 @@ fn split_resource(resource: &str) -> (&str, &str) {
 
 /// Assemble a `WWW-Authenticate: Bearer …` value, `error` first as in the MCP
 /// authorization spec's examples.
-fn build_challenge(metadata_url: &str, scopes: &[String], error: Option<&str>) -> String {
+fn build_challenge(
+    metadata_url: &str,
+    scopes: &[String],
+    error: Option<BearerErrorCode>,
+) -> String {
     let mut params = Vec::with_capacity(3);
     if let Some(error) = error {
         params.push(format!("error=\"{error}\""));

@@ -7,7 +7,7 @@
 use crate::AlwaysUnauthorized;
 use nest_rs_authn::{AuthnConfig, AuthnModule};
 use nest_rs_core::{Layer, async_trait, injectable, module};
-use nest_rs_guards::{Denial, GlobalGuards, Guard, GuardFor};
+use nest_rs_guards::{BearerErrorCode, Denial, GlobalGuards, Guard, GuardFor};
 use nest_rs_http::challenge::{BEARER, NoBearerChallenge};
 use nest_rs_http::{StatusCode, header};
 use nest_rs_http::{controller, routes};
@@ -393,7 +393,10 @@ impl Guard for ExpiredCredential {
 
     async fn check_http(&self, _cx: &mut nest_rs_core::UnitContext<'_>) -> Result<(), Denial> {
         // What `AuthnGuard` returns for an expired token.
-        Err(Denial::invalid_credential("invalid token", "invalid_token"))
+        Err(Denial::invalid_credential(
+            "invalid token",
+            BearerErrorCode::INVALID_TOKEN,
+        ))
     }
 
     async fn check(&self, _cx: &mut nest_rs_core::UnitContext<'_>) -> Result<(), Denial> {

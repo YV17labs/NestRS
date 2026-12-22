@@ -11,9 +11,7 @@ use std::sync::Arc;
 
 use nest_rs_core::MissingAmbientError;
 
-/// RFC 6750 §3.1's code for a token too narrow for the operation — the one
-/// `nest_rs_http::challenge::INSUFFICIENT_SCOPE` writes on the challenge.
-const INSUFFICIENT_SCOPE: &str = "insufficient_scope";
+use crate::BearerErrorCode;
 
 /// What a [`Guard`](crate::Guard) returns on rejection: a class, the sentence
 /// the client reads, and what the edge files beside it — the
@@ -44,7 +42,7 @@ pub(crate) enum Class {
     Unauthorized,
     /// 401 — a credential was presented and rejected, with the RFC 6750 §3.1
     /// code saying why.
-    InvalidCredential { code: &'static str },
+    InvalidCredential { code: BearerErrorCode },
     /// 403 — the caller may not perform this operation.
     Forbidden,
     /// 403 — the token is valid but too narrow (RFC 6750 §3.1).
@@ -73,12 +71,15 @@ impl Denial {
     }
 
     /// A `401` for a credential that was **presented and rejected**, with the
-    /// RFC 6750 §3.1 code saying why — `invalid_token` for every credential this
-    /// framework rejects. Use it rather than [`unauthorized`](Self::unauthorized)
+    /// RFC 6750 §3.1 code saying why — [`BearerErrorCode::INVALID_TOKEN`] for every
+    /// credential this framework rejects. Use it rather than [`unauthorized`](Self::unauthorized)
     /// whenever a credential actually arrived: a request with no credential is
     /// told no reason (RFC 6750 §3), so a client can tell "refresh and retry"
     /// from "start discovery".
-    pub fn invalid_credential(message: impl Into<Cow<'static, str>>, code: &'static str) -> Self {
+    pub fn invalid_credential(
+        message: impl Into<Cow<'static, str>>,
+        code: BearerErrorCode,
+    ) -> Self {
         Self::of(Class::InvalidCredential { code }, message)
     }
 
@@ -167,10 +168,10 @@ impl Denial {
     /// The RFC 6750 §3.1 error code this denial reports on the
     /// `WWW-Authenticate` challenge, or `None` when the specification says to
     /// report none.
-    pub fn bearer_error(&self) -> Option<&'static str> {
+    pub fn bearer_error(&self) -> Option<BearerErrorCode> {
         match self.class {
             Class::InvalidCredential { code } => Some(code),
-            Class::InsufficientScope { .. } => Some(INSUFFICIENT_SCOPE),
+            Class::InsufficientScope { .. } => Some(BearerErrorCode::INSUFFICIENT_SCOPE),
             _ => None,
         }
     }
@@ -396,7 +397,10 @@ mod tests {
     #[test]
     fn a_scope_denial_names_rfc_6750s_code() {
         let denial = Denial::insufficient_scope(["posts:write"], "a narrower token");
-        assert_eq!(denial.bearer_error(), Some("insufficient_scope"));
+        assert_eq!(
+            denial.bearer_error(),
+            Some(BearerErrorCode::INSUFFICIENT_SCOPE)
+        );
         assert_eq!(denial.required_scopes(), ["posts:write".to_owned()]);
     }
 }

@@ -73,10 +73,11 @@ mod tests {
     #[test]
     fn every_denial_names_the_code_of_its_class() {
         use nest_rs_guards::__private::denial_code;
+        use nest_rs_guards::BearerErrorCode;
 
         for denial in [
             Denial::unauthorized("missing bearer token"),
-            Denial::invalid_credential("the token expired", "invalid_token"),
+            Denial::invalid_credential("the token expired", BearerErrorCode::INVALID_TOKEN),
             Denial::forbidden("not yours"),
             Denial::insufficient_scope(["posts:write"], "narrow"),
             Denial::rate_limited(30, "slow down"),

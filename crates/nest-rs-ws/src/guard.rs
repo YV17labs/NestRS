@@ -475,13 +475,14 @@ mod tests {
     #[test]
     fn every_denial_names_its_class_and_an_internal_one_answers_opaquely() {
         use nest_rs_guards::__private::denial_code;
+        use nest_rs_guards::BearerErrorCode;
 
         crate::testing::assert_opaque(&denial_to_ws_error(Denial::internal(
             "redis at 10.0.3.7 refused",
         )));
         for denial in [
             Denial::unauthorized("missing bearer token"),
-            Denial::invalid_credential("the token expired", "invalid_token"),
+            Denial::invalid_credential("the token expired", BearerErrorCode::INVALID_TOKEN),
             Denial::forbidden("not yours"),
             Denial::insufficient_scope(["posts:write"], "narrow"),
             Denial::rate_limited(30, "slow down"),

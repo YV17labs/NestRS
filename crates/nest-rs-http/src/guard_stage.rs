@@ -22,7 +22,7 @@ use nest_rs_guards::__private::{
     NeededPrincipal, RefusalMark, Refused, denial_code, denial_of, identifying_guard, produces,
     required_principal_absent,
 };
-use nest_rs_guards::{Denial, Guard, RequiredScopes};
+use nest_rs_guards::{BearerErrorCode, Denial, Guard, RequiredScopes};
 
 use crate::ambient::RejectedCredential;
 use crate::problem::ProblemDetails;
@@ -440,7 +440,7 @@ pub(crate) fn denial_response(denial: &Denial) -> Response {
     // status: `insufficient_scope` lives at `403`, and `bearer_error` is already
     // `None` wherever no challenge is due.
     match denial.bearer_error() {
-        Some(crate::challenge::INSUFFICIENT_SCOPE) => {
+        Some(BearerErrorCode::INSUFFICIENT_SCOPE) => {
             crate::challenge::stamp_insufficient_scope(&mut response, denial.required_scopes());
         }
         Some(code) => crate::challenge::stamp_bearer_error(&mut response, code),
@@ -515,6 +515,32 @@ mod tests {
         assert_eq!(json["detail"], "missing bearer token");
     }
 
+    /// RFC 9110 §11.6.1 requires a challenge on a `401`; RFC 6750 §3 names a code
+    /// where a credential was presented, and none where none was.
+    #[test]
+    fn a_401_carries_one_challenge_whether_or_not_its_denial_names_a_code() {
+        const STEP_UP: BearerErrorCode = BearerErrorCode::new("insufficient_user_authentication");
+        for (denial, challenge) in [
+            (Denial::unauthorized("no credential"), "Bearer"),
+            (
+                Denial::invalid_credential("the token expired", BearerErrorCode::INVALID_TOKEN),
+                r#"Bearer error="invalid_token""#,
+            ),
+            (
+                Denial::invalid_credential("sign in again", STEP_UP),
+                r#"Bearer error="insufficient_user_authentication""#,
+            ),
+        ] {
+            let response = denial_to_http_response(denial);
+            let challenges: Vec<_> = response
+                .headers()
+                .get_all(header::WWW_AUTHENTICATE)
+                .iter()
+                .collect();
+            assert_eq!(challenges, [challenge]);
+        }
+    }
+
     /// Every denial's document carries the code its class is known by on
     /// every edge, an insufficient scope's included, which its `403` alone
     /// would name `FORBIDDEN`.
@@ -522,7 +548,7 @@ mod tests {
     async fn every_denial_names_the_code_its_class_is_known_by() {
         for denial in [
             Denial::unauthorized("missing bearer token"),
-            Denial::invalid_credential("the token expired", "invalid_token"),
+            Denial::invalid_credential("the token expired", BearerErrorCode::INVALID_TOKEN),
             Denial::forbidden("not yours"),
             Denial::insufficient_scope(["posts:write"], "narrow"),
             Denial::rate_limited(30, "slow down"),
@@ -573,7 +599,7 @@ mod tests {
         );
         assert_eq!(
             Denial::insufficient_scope(["posts:write"], "narrow").bearer_error(),
-            Some(crate::challenge::INSUFFICIENT_SCOPE),
+            Some(BearerErrorCode::INSUFFICIENT_SCOPE),
             "the denial names the code the challenge writes",
         );
         assert_eq!(

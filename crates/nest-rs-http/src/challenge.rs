@@ -2,24 +2,11 @@
 
 use http::{HeaderValue, header};
 use nest_rs_guards::__private::is_scope_token;
+use nest_rs_guards::BearerErrorCode;
 
 use crate::response::Response;
-use crate::response_header::set_response_header;
 
 pub use crate::problem::BEARER;
-
-/// RFC 6750 §3.1's `invalid_request` — the request is malformed as a
-/// credential-bearing request (a repeated parameter, more than one method used
-/// to transmit the token).
-pub const INVALID_REQUEST: &str = "invalid_request";
-
-/// RFC 6750 §3.1's `invalid_token` — a credential arrived and was refused
-/// (expired, malformed, revoked, or wrong signature).
-pub const INVALID_TOKEN: &str = "invalid_token";
-
-/// RFC 6750 §3.1's `insufficient_scope` — the credential verified but does not
-/// carry the scope the operation requires.
-pub const INSUFFICIENT_SCOPE: &str = "insufficient_scope";
 
 /// Mark a `401` as no resource challenge, by inserting it into the response's
 /// extensions.
@@ -36,9 +23,8 @@ pub struct NoBearerChallenge;
 
 /// Render `Bearer error="<code>"` — the minimal conformant challenge.
 ///
-/// `code` is always a constant from §3.1's closed set, never caller data, so
-/// nothing in it needs escaping.
-fn bearer_error(code: &str) -> String {
+/// A code's grammar holds nothing a quoted string escapes.
+fn bearer_error(code: BearerErrorCode) -> String {
     format!(r#"{BEARER} error="{code}""#)
 }
 
@@ -47,14 +33,13 @@ fn bearer_error(code: &str) -> String {
 ///
 /// `why` is quoted verbatim, so it must be a message the framework composed:
 /// a `"` in it would end the parameter early.
-pub fn bearer_error_described(code: &str, why: &str) -> String {
+pub fn bearer_error_described(code: BearerErrorCode, why: &str) -> String {
     format!(r#"{BEARER} error="{code}", error_description="{why}""#)
 }
 
 /// Write `WWW-Authenticate: Bearer error="<code>"` onto a refusal, replacing
-/// whatever stood there; a code no header carries is said at `error` and
-/// leaves the response as it was.
-pub fn stamp_bearer_error(res: &mut Response, code: &str) {
+/// whatever stood there.
+pub fn stamp_bearer_error(res: &mut Response, code: BearerErrorCode) {
     stamp_bearer_error_on(res.headers_mut(), code);
 }
 
@@ -65,12 +50,13 @@ pub fn stamp_bearer_error(res: &mut Response, code: &str) {
 /// and files a `warn` naming the set: the scopes are the rule's own literals.
 pub(crate) fn stamp_insufficient_scope(res: &mut Response, scopes: &[String]) {
     if scopes.is_empty() {
-        stamp_bearer_error(res, INSUFFICIENT_SCOPE);
+        stamp_bearer_error(res, BearerErrorCode::INSUFFICIENT_SCOPE);
         return;
     }
     if scopes.iter().all(|scope| is_scope_token(scope))
         && let Ok(value) = HeaderValue::try_from(format!(
-            r#"{BEARER} error="{INSUFFICIENT_SCOPE}", scope="{}""#,
+            r#"{}, scope="{}""#,
+            bearer_error(BearerErrorCode::INSUFFICIENT_SCOPE),
             scopes.join(" ")
         ))
     {
@@ -82,12 +68,15 @@ pub(crate) fn stamp_insufficient_scope(res: &mut Response, scopes: &[String]) {
         scopes = scopes.join(" "),
         "a required scope is not a scope-token; the challenge is sent without its scope attribute",
     );
-    stamp_bearer_error(res, INSUFFICIENT_SCOPE);
+    stamp_bearer_error(res, BearerErrorCode::INSUFFICIENT_SCOPE);
 }
 
 /// [`stamp_bearer_error`] on a head's headers, whichever response holds them.
-pub(crate) fn stamp_bearer_error_on(headers: &mut http::HeaderMap, code: &str) {
-    set_response_header(headers, header::WWW_AUTHENTICATE, &bearer_error(code));
+pub(crate) fn stamp_bearer_error_on(headers: &mut http::HeaderMap, code: BearerErrorCode) {
+    // A code of the grammar always encodes.
+    let challenge = HeaderValue::try_from(bearer_error(code))
+        .unwrap_or_else(|_| HeaderValue::from_static(BEARER));
+    headers.insert(header::WWW_AUTHENTICATE, challenge);
 }
 
 #[cfg(test)]
@@ -134,21 +123,6 @@ mod tests {
             assert_eq!(filed.level, "warn");
             assert_eq!(filed.field("scopes"), Some(refused.join(" ")));
         }
-    }
-
-    #[test]
-    fn a_code_no_header_carries_leaves_no_challenge_and_is_said() {
-        let logs = LogCapture::install();
-        let mut res = Response::builder().finish();
-        stamp_bearer_error(&mut res, "invalid\ntoken");
-
-        assert!(res.headers().get(header::WWW_AUTHENTICATE).is_none());
-        let filed = logs.expect_one(
-            crate::target::HTTP,
-            "a response header is not a valid header value; the answer goes without it",
-        );
-        assert_eq!(filed.level, "error");
-        assert_eq!(filed.field("header").as_deref(), Some("www-authenticate"));
     }
 
     /// No scope to name is no malformed one: the bare challenge, filed nowhere.

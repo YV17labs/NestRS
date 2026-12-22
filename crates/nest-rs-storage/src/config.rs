@@ -1,6 +1,6 @@
 use std::time::Duration;
 
-use nest_rs_config::__private::{RetiredKey, RetiredKeys};
+use nest_rs_config::__private::{RetiredKey, RetiredKeys, value_carries_userinfo};
 use nest_rs_config::{
     Bound, BoundedSetting, ClientTls, Config, ConfigError, ConfigField, ConfigService,
     DurationBounds, Environment, Field, Floor, Namespaced, Setting, Surface, config,
@@ -45,8 +45,8 @@ pub struct StorageConfig {
     /// process — development and tests alone, since a restart loses it. A
     /// prefix confines every key under it.
     pub url: String,
-    /// S3 only: an S3-compatible server's endpoint (`https://rustfs:9000`);
-    /// `None` ⇒ AWS's own.
+    /// S3 only: an S3-compatible server's endpoint (`https://rustfs:9000`), free of
+    /// userinfo, which every presigned URL would hand on; `None` ⇒ AWS's own.
     pub endpoint: Option<String>,
     /// S3 only: the region requests are signed for.
     #[validate(length(min = 1, message = "must not be empty"))]
@@ -254,6 +254,12 @@ impl StorageConfig {
             return Ok(backend);
         }
         refuse_tls(&env, self.endpoint.as_deref(), &self.tls)?;
+        if self.endpoint.as_deref().is_some_and(value_carries_userinfo) {
+            return Err(ConfigError::parse(
+                env.var_name(Self::ENDPOINT.key()),
+                HANDS_USERINFO,
+            ));
+        }
         for (key, value) in [
             (Self::ACCESS_KEY.key(), &self.access_key),
             (Self::SECRET_KEY.key(), &self.secret_key),
@@ -317,9 +323,14 @@ fn refuse_s3_settings(env: &ConfigService) -> nest_rs_config::Result<()> {
     Ok(())
 }
 
+/// Why an endpoint carrying userinfo is refused: object_store signs a URL over the
+/// endpoint whole.
+const HANDS_USERINFO: &str = "carries userinfo, which every presigned URL would hand the client \
+                              it is given to — name the host alone";
+
 /// Refuse a plain-`http://` endpoint when plain HTTP is disallowed:
 /// `object_store`'s `with_allow_http` gates transfers only, never presigning.
-/// A blank endpoint is AWS's own.
+/// Refuse one carrying userinfo too. A blank endpoint is AWS's own.
 fn resolve_endpoint(
     env: &ConfigService,
     setting: Option<Setting>,
@@ -341,11 +352,18 @@ fn resolve_endpoint(
         Some(setting) if is_plaintext(&setting.value) && !allow_http => {
             Err(setting.refuse(reason(&setting.value)))
         }
+        Some(setting) if value_carries_userinfo(&setting.value) => {
+            Err(setting.refuse(HANDS_USERINFO))
+        }
         Some(setting) => Ok(Some(setting.value)),
         None => match base {
             Some(base) if is_plaintext(&base) && !allow_http => Err(ConfigError::parse(
                 env.var_name(StorageConfig::ENDPOINT.key()),
                 reason(&base),
+            )),
+            Some(base) if value_carries_userinfo(&base) => Err(ConfigError::parse(
+                env.var_name(StorageConfig::ENDPOINT.key()),
+                HANDS_USERINFO,
             )),
             base => Ok(base.filter(|endpoint| !endpoint.trim().is_empty())),
         },
@@ -1230,5 +1248,57 @@ mod tests {
                 prefix: object_store::path::Path::default(),
             }
         );
+    }
+
+    /// object_store signs a URL over the endpoint whole, so its userinfo would leave
+    /// in every presigned URL.
+    #[test]
+    fn an_endpoint_carrying_a_credential_is_refused_however_the_bucket_is_addressed() {
+        let addressing = |path_style: bool| StorageConfig {
+            force_path_style: path_style,
+            ..paired()
+        };
+        let read = |endpoint: &str, path_style: bool| {
+            let env = ConfigService::with_vars("storage", [("ENDPOINT", endpoint)]);
+            StorageConfig::from_env(&env, addressing(path_style)).map(drop)
+        };
+        let holding = |endpoint: &str, path_style: bool| StorageConfig {
+            endpoint: Some(endpoint.into()),
+            ..addressing(path_style)
+        };
+        let pinned = |endpoint: &str, path_style: bool| {
+            StorageConfig::from_env(&unset(), holding(endpoint, path_style)).map(drop)
+        };
+        let in_code =
+            |endpoint: &str, path_style: bool| holding(endpoint, path_style).backend().map(drop);
+        for path_style in [true, false] {
+            for endpoint in [
+                "https://user:s3cr3t@minio:9000",
+                "https://s3cr3t@minio:9000",
+            ] {
+                for refused in [
+                    read(endpoint, path_style),
+                    pinned(endpoint, path_style),
+                    in_code(endpoint, path_style),
+                ] {
+                    let said = refused.expect_err(endpoint).to_string();
+                    assert!(
+                        said.contains(&format!(
+                            "invalid value for {}:",
+                            nest_rs_config::var_name("storage", "ENDPOINT")
+                        )) && said.contains("presigned"),
+                        "path_style={path_style}: {said}"
+                    );
+                    assert!(!said.contains("s3cr3t"), "{said}");
+                }
+            }
+            for taken in [
+                read("https://minio:9000", path_style),
+                pinned("https://minio:9000", path_style),
+                in_code("https://minio:9000", path_style),
+            ] {
+                taken.expect("the host alone");
+            }
+        }
     }
 }

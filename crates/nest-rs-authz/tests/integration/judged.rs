@@ -829,7 +829,7 @@ struct ListenerPushes {
 /// Builds the joined member's wire row where the listener runs, and pushes it to
 /// every connection.
 #[injectable]
-struct JoinedListeners {
+struct JoinedListener {
     #[inject]
     server: Arc<nest_rs_ws::WsServer<JoinsGateway>>,
     #[inject]
@@ -837,7 +837,7 @@ struct JoinedListeners {
 }
 
 #[listeners]
-impl JoinedListeners {
+impl JoinedListener {
     #[on_event]
     async fn on_member_joined(&self, event: MemberJoined) {
         let refused = self
@@ -872,7 +872,7 @@ impl JoinsGateway {
         GlobalGuards<(RoleGuard,)>,
         JoinsGateway,
         ListenerPushes,
-        JoinedListeners,
+        JoinedListener,
     ],
 )]
 struct JoinsWsModule;

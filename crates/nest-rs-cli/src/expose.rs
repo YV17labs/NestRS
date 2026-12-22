@@ -111,9 +111,10 @@ fn condition(input: ParseStream<'_>) -> syn::Result<()> {
     }
     let list;
     parenthesized!(list in input);
-    match name.unraw().to_string().as_str() {
+    let predicate = name.unraw().to_string();
+    match predicate.as_str() {
         "all" | "any" => list.parse_terminated(condition, Token![,]).map(drop),
-        "not" => alone(&list, condition),
+        "not" => alone(&list, &predicate, condition),
         "target" => list
             .parse_terminated(
                 |pair| {
@@ -123,17 +124,21 @@ fn condition(input: ParseStream<'_>) -> syn::Result<()> {
                 Token![,],
             )
             .map(drop),
-        "version" => alone(&list, text),
+        "version" => alone(&list, &predicate, text),
         _ => Err(syn::Error::new(
             name.span(),
-            format!("`{name}` is no predicate a `#[cfg_attr]` condition takes a list after"),
+            format!(
+                "`{predicate}(…)` stands inside the condition of the `#[cfg_attr]`, where a list \
+                 follows `all`, `any`, `not`, `target` or `version` alone"
+            ),
         )),
     }
 }
 
-/// Read past the one argument a predicate takes.
+/// Read past the one argument `predicate` takes.
 fn alone(
     list: ParseStream<'_>,
+    predicate: &str,
     argument: fn(ParseStream<'_>) -> syn::Result<()>,
 ) -> syn::Result<()> {
     argument(list)?;
@@ -141,7 +146,9 @@ fn alone(
     if list.is_empty() {
         Ok(())
     } else {
-        Err(list.error("this predicate takes one argument"))
+        Err(list.error(format!(
+            "expected the `)` closing `{predicate}(…)`, which takes one argument"
+        )))
     }
 }
 
@@ -507,6 +514,32 @@ mod tests {
             let refused = flag(&source, "crate::posts::PostsService")
                 .expect_err(&format!("rustc refuses {attribute}"));
             assert_eq!(refused.span().start().line, line, "{attribute}: {refused}");
+        }
+    }
+
+    #[test]
+    fn a_condition_closed_in_the_wrong_place_is_told_what_stands_there() {
+        for (attribute, sentence) in [
+            (
+                "#[cfg_attr(all(unix, expose(name = \"Post\")))]",
+                "`expose(…)` stands inside the condition of the `#[cfg_attr]`, where a list \
+                 follows `all`, `any`, `not`, `target` or `version` alone",
+            ),
+            (
+                "#[cfg_attr(not(unix expose(name = \"Post\")), derive(Debug))]",
+                "expected the `)` closing `not(…)`, which takes one argument",
+            ),
+            (
+                "#[cfg_attr(version(\"1.90\", \"1.91\"), expose(name = \"Post\"))]",
+                "expected the `)` closing `version(…)`, which takes one argument",
+            ),
+        ] {
+            let refused = flag(
+                &format!("{attribute}\npub struct Model;\n"),
+                "crate::posts::PostsService",
+            )
+            .expect_err(attribute);
+            assert_eq!(refused.to_string(), sentence, "{attribute}");
         }
     }
 

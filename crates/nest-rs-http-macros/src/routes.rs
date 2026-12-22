@@ -35,7 +35,7 @@ struct RouteHandler {
     /// The `http::Method` constant the route answers (`GET`).
     method: syn::Ident,
     wrapper: syn::Ident,
-    /// The `Deprecation` header value Rust's `#[deprecated]` on the method states.
+    /// The `Deprecation` header value `#[api(deprecated = "…")]` states.
     deprecation_header: Option<String>,
     /// Whether the verb was `#[sse]`.
     is_sse: bool,

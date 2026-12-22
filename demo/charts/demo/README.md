@@ -10,11 +10,19 @@ names its binary. Adding one is an entry in `apps`, not a template.
 openssl genpkey -algorithm ed25519 -out signing.pem
 openssl pkey -in signing.pem -pubout -out verifying.pem
 
-helm install demo demo/charts/demo \
+helm upgrade --install demo demo/charts/demo \
+  --set image.repository=registry.example.com/publish \
+  --set image.tag=1.0.0 \
+  --set ingress.enabled=true \
+  --set ingress.className=nginx \
+  --set ingress.tls.secretName=publish-tls \
   --set apps.auth.host=auth.example.com \
   --set apps.api.host=api.example.com \
   --set apps.assistant.host=assistant.example.com \
   --set apps.live.host=live.example.com \
+  --set config.HTTP__TRUSTED_PROXIES=10.42.0.0/16 \
+  --set config.STORAGE__URL=s3://publish \
+  --set config.STORAGE__ENDPOINT=https://s3.example.com \
   --set secrets.SEAORM__URL="postgres://user:pass@db:5432/nestrs" \
   --set secrets.REDIS__URL="rediss://redis:6379" \
   --set secrets.REDIS__TRANSCODES__URL="rediss://cache:6379" \
@@ -24,6 +32,21 @@ helm install demo demo/charts/demo \
   --set-file secrets.AUTHN__PUBLIC_KEY=verifying.pem \
   --set-file secrets.OAUTH__SERVER__CLIENTS=clients.json
 ```
+
+The image is the one you built from that Dockerfile and pushed. `ingress.enabled` publishes
+each app with a hostname over HTTPS, through the controller `ingress.className` names, or
+the cluster's default one when empty. Its certificate is a TLS Secret you create, covering
+the four hostnames:
+
+```bash
+kubectl create secret tls publish-tls --cert=publish.crt --key=publish.key
+```
+
+With cert-manager, leave `ingress.tls.secretName` out and name your issuer in
+`ingress.annotations`, as `cert-manager.io/cluster-issuer`: it fills one Secret per app,
+`<release>-<app>-tls`. `HTTP__TRUSTED_PROXIES` lists the addresses the controller's pods
+take: left out, every caller has the controller's address, so all share one rate limit.
+On AWS, leave `STORAGE__ENDPOINT` out and set `config.STORAGE__REGION`.
 
 The secrets are the *Required* list in [`values.yaml`](values.yaml): a cluster's own services, the
 object store's credentials, the signing keypair, and `clients.json`, the array of clients

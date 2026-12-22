@@ -152,11 +152,19 @@ behind a Service, or a job that runs to completion before them:
 openssl genpkey -algorithm ed25519 -out signing.pem
 openssl pkey -in signing.pem -pubout -out verifying.pem
 
-helm install demo charts/demo \
+helm upgrade --install demo charts/demo \
+  --set image.repository=registry.example.com/publish \
+  --set image.tag=1.0.0 \
+  --set ingress.enabled=true \
+  --set ingress.className=nginx \
+  --set ingress.tls.secretName=publish-tls \
   --set apps.auth.host=auth.example.com \
   --set apps.api.host=api.example.com \
   --set apps.assistant.host=assistant.example.com \
   --set apps.live.host=live.example.com \
+  --set config.HTTP__TRUSTED_PROXIES=10.42.0.0/16 \
+  --set config.STORAGE__URL=s3://publish \
+  --set config.STORAGE__ENDPOINT=https://s3.example.com \
   --set secrets.SEAORM__URL="postgres://user:pass@db:5432/nestrs" \
   --set secrets.REDIS__URL="rediss://redis:6379" \
   --set secrets.REDIS__TRANSCODES__URL="rediss://cache:6379" \
@@ -166,6 +174,10 @@ helm install demo charts/demo \
   --set-file secrets.AUTHN__PUBLIC_KEY=verifying.pem \
   --set-file secrets.OAUTH__SERVER__CLIENTS=clients.json
 ```
+
+The image is the one built above, pushed to your registry. The
+[chart's README](charts/demo/README.md) says what each Ingress, proxy and store setting is
+for, and how to make the `publish-tls` certificate Secret.
 
 The secrets are the *Required* list in [`values.yaml`](charts/demo/values.yaml): a cluster's own services, the
 object store's credentials, the signing keypair, and `clients.json`, the array of clients

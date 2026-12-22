@@ -212,6 +212,18 @@ async fn a_socket_under_the_root_is_no_file() {
     assert_no_error(&logs);
 }
 
+/// `/dev/tty` refuses an open by a process with no controlling terminal, as CI's is.
+#[cfg(unix)]
+#[tokio::test]
+async fn a_device_under_the_root_is_no_file() {
+    let app = serve(std::path::Path::new("/dev"), StaticFilesConfig::default()).await;
+    let logs = LogCapture::install();
+
+    let answered = app.http().get("/tty").send().await;
+    assert!(is_problem_404(answered).await);
+    assert_no_error(&logs);
+}
+
 /// A process waiting to write to a FIFO, which any open of its other end releases.
 #[cfg(unix)]
 struct WaitingWriter {

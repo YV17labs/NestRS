@@ -1,7 +1,7 @@
-//! [`ResourceChallenge`] — stamps the OAuth challenge onto every refusal an
+//! [`ResourceChallenge`] — completes the `Bearer` challenge of every refusal an
 //! HTTP unit answers: the RFC 9728 discovery pointer on a `401`, and the RFC
-//! 6750 `insufficient_scope` challenge on a `403` whose token was merely too
-//! narrow.
+//! 6750 `insufficient_scope` step-up on a `403` whose token was merely too
+//! narrow. What else the refusal's `WWW-Authenticate` holds leaves as it was.
 //!
 //! It runs at the unit stage of every HTTP unit, where each `401` converges — a
 //! guard's denial, the MCP fallback, rmcp, a handler, what the router answers.
@@ -112,18 +112,10 @@ impl ResourceChallenge {
                  attribute",
             );
         }
-        let challenge = self.metadata.insufficient_scope_challenge(&required);
-        match HeaderValue::from_str(&challenge) {
-            Ok(value) => {
-                res.headers_mut().insert(header::WWW_AUTHENTICATE, value);
-            }
-            // Unreachable: the boot checked the pointer, and a scope outside the
-            // grammar is left out. The challenge stays out of the line, as above.
-            Err(error) => tracing::error!(
-                target: crate::TARGET,
-                %error,
-                "insufficient-scope challenge is not a valid header value",
-            ),
+        let owed = self.metadata.insufficient_scope_challenge(&required);
+        let headers = res.headers_mut();
+        if !complete(headers, &owed) {
+            write(headers, &owed);
         }
     }
 }
@@ -381,6 +373,38 @@ mod tests {
         );
     }
 
+    /// The step-up joins what a handler or the edge wrote, as the pointer does.
+    #[test]
+    fn a_scope_denial_completes_the_bearer_challenge_standing_and_drops_no_other() {
+        const EDGE: &str = "Bearer error=\"insufficient_scope\", scope=\"posts:write\"";
+        const BASIC: &str = "Basic realm=\"api\"";
+        const ELSEWHERE: &str = "Bearer resource_metadata=\"https://other.example/x\"";
+        let whole =
+            format!("Bearer error=\"insufficient_scope\", {POINTER}, scope=\"posts:write\"");
+        for (sent, expected) in [
+            (&[EDGE][..], vec![format!("{EDGE}, {POINTER}")]),
+            (
+                &["Bearer realm=\"café\""],
+                vec![format!(
+                    "Bearer realm=\"café\", error=\"insufficient_scope\", {POINTER}, \
+                     scope=\"posts:write\""
+                )],
+            ),
+            (&[BASIC], vec![BASIC.to_owned(), whole.clone()]),
+            (
+                &[BASIC, EDGE],
+                vec![BASIC.to_owned(), format!("{EDGE}, {POINTER}")],
+            ),
+            (&[ELSEWHERE], vec![ELSEWHERE.to_owned()]),
+            (&[], vec![whole]),
+        ] {
+            let mut res = refused(StatusCode::FORBIDDEN, sent);
+            res.extensions_mut()
+                .insert(RequiredScopes::new(["posts:write"]));
+            assert_eq!(stamped(res, Vec::new()), expected, "{sent:?}");
+        }
+    }
+
     /// A scope outside the grammar is said once: here for a `403` built by
     /// hand, never again where the edge stamped the step-up and said it.
     #[test]
@@ -403,8 +427,17 @@ mod tests {
             &["Bearer error=\"insufficient_scope\", realm=\"café\""],
             &["Basic realm=\"api\"", "Bearer error=\"insufficient_scope\""],
         ] {
-            let challenge = challenge_for(outside(said)).expect("a step-up challenge");
-            assert!(challenge.contains("resource_metadata="), "{challenge}");
+            let expected: Vec<String> = said
+                .iter()
+                .map(|&line| {
+                    if line.starts_with(BEARER) {
+                        format!("{line}, {POINTER}")
+                    } else {
+                        line.to_owned()
+                    }
+                })
+                .collect();
+            assert_eq!(stamped(outside(said), Vec::new()), expected);
         }
 
         let event = logs.expect_one(crate::TARGET, LEFT_OUT);

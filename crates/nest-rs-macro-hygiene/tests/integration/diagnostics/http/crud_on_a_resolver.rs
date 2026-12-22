@@ -1,11 +1,11 @@
-//! HTTP's `#[crud]` generates routes, which a `#[resolver]` struct cannot
-//! mount: refused at the impl block's type, naming GraphQL's `#[crud]`.
+//! HTTP's `#[crud]` and `#[routes]` generate routes, which a `#[resolver]` struct
+//! cannot mount: each refused at the impl block's type, naming GraphQL's `#[crud]`.
 
 use std::sync::Arc;
 
 use nest_rs::core::injectable;
 use nest_rs::graphql::resolver;
-use nest_rs::http::crud;
+use nest_rs::http::{crud, routes};
 use nest_rs::seaorm::CrudService;
 
 mod note {
@@ -43,5 +43,11 @@ struct NotesResolver {
 
 #[crud(service = NotesService, ops = [get])]
 impl NotesResolver {}
+
+#[resolver]
+struct EmptyResolver;
+
+#[routes]
+impl EmptyResolver {}
 
 fn main() {}

@@ -979,13 +979,13 @@ pub mod tools {
 
     #[mcp(path = "/mcp/hygiene-resilient")]
     #[derive(Clone)]
-    pub struct HygieneResilientTools {
+    pub struct HygieneResilientTool {
         #[inject]
         upstream: Arc<ResiliencePolicy>,
     }
 
     #[tools]
-    impl HygieneResilientTools {
+    impl HygieneResilientTool {
         /// Preview a link under the upstream's policy.
         #[tool]
         #[public]

@@ -335,7 +335,8 @@ whose apps would refuse to boot on what it renders (`demo.validateReads`).
 {{- end -}}
 {{- if and .Values.ingress.enabled .Values.ingress.tls.enabled (not .Values.ingress.tls.secretName) -}}
 {{- $annotations := default dict .Values.ingress.annotations -}}
-{{- if not (or (index $annotations "cert-manager.io/issuer") (index $annotations "cert-manager.io/cluster-issuer")) -}}
+{{- $default := eq (toString (index $annotations "kubernetes.io/tls-acme")) "true" -}}
+{{- if not (or $default (index $annotations "cert-manager.io/issuer") (index $annotations "cert-manager.io/cluster-issuer")) -}}
 {{- fail "demo: `ingress.tls.enabled` serves each hostname with a certificate, and nothing here provides one, so the controller would answer with its own, which browsers refuse. Name the TLS Secret you created in `ingress.tls.secretName`, or have cert-manager create one per app by naming your issuer in `ingress.annotations`, as `cert-manager.io/issuer` or `cert-manager.io/cluster-issuer`." -}}
 {{- end -}}
 {{- end -}}

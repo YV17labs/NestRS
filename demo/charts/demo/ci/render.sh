@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # The chart's lint and render cases: what each app's Secret holds, what the chart refuses
-# at install because an app would not run on it, and what its notes warn of. Needs helm 4 and yq 4 (mikefarah's).
+# at install because an app would not run on it, and what its notes warn of. Needs helm 4
+# and yq 4 (mikefarah's).
 set -euo pipefail
 
 chart="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -260,9 +261,12 @@ no_certificate='demo: `ingress\.tls\.enabled` .*`ingress\.tls\.secretName`.*`cer
 refuses "neither a TLS Secret nor an issuer refuses" "$no_certificate" "${install[@]}" --set ingress.tls.secretName=
 refuses "an annotation naming no issuer refuses" "$no_certificate" "${install[@]}" --set ingress.tls.secretName= \
   --set-string 'ingress.annotations.nginx\.ingress\.kubernetes\.io/ssl-redirect=true' \
-  --set 'ingress.annotations.cert-manager\.io/issuer='
+  --set 'ingress.annotations.cert-manager\.io/issuer=' \
+  --set-string 'ingress.annotations.kubernetes\.io/tls-acme=false'
 renders "a namespaced issuer's annotation stands for the TLS Secret" "${install[@]}" --set ingress.tls.secretName= \
   --set 'ingress.annotations.cert-manager\.io/issuer=letsencrypt' || true
+renders "cert-manager's default issuer stands for the TLS Secret" "${install[@]}" --set ingress.tls.secretName= \
+  --set-string 'ingress.annotations.kubernetes\.io/tls-acme=true' || true
 if renders "an Ingress without TLS needs no certificate" "${install[@]}" --set ingress.tls.secretName= --set ingress.tls.enabled=false; then
   ingresses_are {api,assistant,auth,live}.example.com=nginx/
 fi

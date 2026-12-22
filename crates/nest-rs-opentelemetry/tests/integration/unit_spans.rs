@@ -7,6 +7,11 @@ use nest_rs_core::__private::field;
 use nest_rs_core::{AmbientValue, Correlation, async_trait, injectable, module};
 use nest_rs_http::{HttpModule, Request, controller, routes};
 use nest_rs_testing::TestApp;
+use opentelemetry_proto::tonic::collector::trace::v1::ExportTraceServiceRequest;
+use opentelemetry_proto::tonic::common::v1::KeyValue;
+use opentelemetry_proto::tonic::common::v1::any_value::Value;
+use opentelemetry_proto::tonic::trace::v1::Span;
+use prost::Message as _;
 
 use crate::otlp::{Collector, Received, trace_exports, trusting};
 
@@ -177,6 +182,46 @@ fn a_line_the_console_filter_closes_leaves_no_event_on_its_units_span() {
             .any(|export| export.holds("probe work noted") || export.holds(NOTED_BECAUSE)),
         "the `info` line stayed out: {exports:?}",
     );
+}
+
+/// The probe's unit as the collector decoded it: traces exported alone under
+/// a console filtered to `warn`, `vars` over that, `file` run inside the unit.
+pub(crate) fn probe_unit_filing(vars: &[(&str, &str)], file: impl FnOnce()) -> Span {
+    let collector = Collector::serving();
+    let mut set = vec![
+        ("RUST_LOG", "warn"),
+        ("OTEL_METRICS_EXPORTER", "none"),
+        ("OTEL_LOGS_EXPORTER", "none"),
+    ];
+    set.extend_from_slice(vars);
+    let otel = trusting(&collector, &set);
+
+    let unit = nestrs_unit_probe::open(&Correlation::minted(None));
+    unit.in_scope(file);
+    drop(unit);
+    drop(otel);
+
+    let exports = trace_exports(&collector);
+    exports
+        .iter()
+        .flat_map(|export| {
+            ExportTraceServiceRequest::decode(export.body.as_slice())
+                .expect("an OTLP/protobuf trace export")
+                .resource_spans
+        })
+        .flat_map(|resource| resource.scope_spans)
+        .flat_map(|scope| scope.spans)
+        .find(|span| span.name == nestrs_unit_probe::WORK.name())
+        .unwrap_or_else(|| panic!("the unit's span was exported: {exports:?}"))
+}
+
+/// The string `attributes` hold under `key`.
+pub(crate) fn string_under<'a>(attributes: &'a [KeyValue], key: &str) -> Option<&'a str> {
+    let held = attributes.iter().find(|attribute| attribute.key == key)?;
+    match held.value.as_ref()?.value.as_ref()? {
+        Value::StringValue(said) => Some(said),
+        _ => None,
+    }
 }
 
 /// An app's `info` span, and a library's, under a console filter that quiets

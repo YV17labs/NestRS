@@ -5,14 +5,14 @@ _default:
 
 # Formatting and clippy over the nestrs SUT, warnings refused
 lint:
-    cd sut/nestrs && cargo fmt --check && cargo clippy --locked --all-targets -- -D warnings
+    cd sut/nestrs && cargo fmt --all --check && cargo clippy --locked --workspace --all-targets -- -D warnings
 
 # Build every SUT (release / production build).
 build:
-    cd sut/nestrs && cargo build --release --locked
+    cd sut/nestrs && cargo build --release --locked --workspace
     cd sut/nestjs-node && npm ci && npm run build
 
-# Boot each SUT, check it against the contract golden files, stop it.
+# Boot each SUT over a database of its own, check it against the contract golden files, stop it.
 conformance:
     #!/usr/bin/env bash
     set -euo pipefail

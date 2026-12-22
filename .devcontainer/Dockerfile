@@ -16,7 +16,7 @@ ARG YQ_VERSION
 
 RUN apt-get update \
  && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
-      mold build-essential cmake clang perl pkg-config libssl-dev curl ca-certificates shellcheck \
+      mold build-essential cmake clang perl pkg-config libssl-dev curl ca-certificates shellcheck postgresql-client \
  && rm -rf /var/lib/apt/lists/*
 
 RUN apt-get update \

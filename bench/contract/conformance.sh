@@ -5,6 +5,9 @@
 #
 # BENCH_TIERS=t0,t1 checks those tiers alone — a commit that predates a tier.
 #
+# T6 and T7 answer from the rows of dataset.sql, which run.sh loads: against a
+# SUT started by hand, load them first.
+#
 # Exit 0 = the SUT may be benchmarked. Any mismatch prints the diff and exits 1.
 set -euo pipefail
 
@@ -42,6 +45,7 @@ check() {
   fi
   if ! cmp -s "$GOLDEN/$golden" "$body"; then
     echo "FAIL $tier $path — body differs from golden/$golden:"
+    cmp "$GOLDEN/$golden" "$body" || true
     diff <(od -c "$GOLDEN/$golden" | head -20) <(od -c "$body" | head -20) | head -10 || true
     fail=1; return
   fi
@@ -59,6 +63,18 @@ refused() {
   esac
 }
 
+# missing <tier> <path> — the id of no row answers 404.
+missing() {
+  local tier="$1" path="$2" status
+  wanted "$tier" || return 0
+  status=$(curl -sS -o /dev/null -w '%{http_code}' "$BASE$path" || echo "000")
+  if [ "$status" = "404" ]; then
+    echo "PASS $tier $path — 404 for an id no row holds"
+  else
+    echo "FAIL $tier $path — status $status for an id no row holds (want 404)"; fail=1
+  fi
+}
+
 check t0 /ping text/plain t0-ping.txt
 check t1 /hello application/json t1-hello.json
 check t2 /layered application/json t1-hello.json -H "$BEARER"
@@ -66,5 +82,8 @@ refused t2 /layered
 check t3 /stream text/plain t3-stream.txt
 check t4 /echo application/json t1-hello.json -X POST -H 'Content-Type: application/json' --data-raw "$ECHO_BODY"
 check t5 /large application/json t5-large.json
+check t6 /chirps application/json t6-chirps.json
+check t7 /chirps/01980000-0001-7000-8000-0000000000c8 application/json t7-chirp.json
+missing t7 /chirps/01980000-0001-7000-8000-000000000000
 
 exit "$fail"

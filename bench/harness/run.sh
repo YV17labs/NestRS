@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
-# Process-mode bench runner — builds ONE SUT, gates it on the contract, then
-# measures every tier with oha and writes <results-dir>/<provider>.json.
+# Process-mode bench runner — builds ONE SUT, makes the database its
+# provider.toml names, gates it on the contract, then measures every tier with
+# oha and writes <results-dir>/<provider>.json.
 #
 #   usage: run.sh <sut-dir> [results-dir]
 #
@@ -25,6 +26,22 @@
 #                                             set, it is asked for, BENCH_TIERS
 #                                             or not)
 #
+# The database a run reads is set here and nowhere else, alike for every
+# provider (CONTRACT.md, "The database"): a provider.toml names the variables
+# its framework reads (`database_url_var`, `database_pool_var`), never a value.
+#   BENCH_DB_SERVER=postgres://nestrs:nestrs@postgres:5432
+#                                            (the server alone, its role a
+#                                             superuser: the run makes the
+#                                             database `bench` there, refuses
+#                                             one already there, drops its own)
+#   BENCH_DB_CA=/usr/local/share/ca-certificates/nestrs-development.crt
+#                                            (the authority every client
+#                                             verifies its certificate against)
+#   BENCH_DB_POOL=10                         (the most connections a SUT holds)
+#   BENCH_DB_CPUS=all                        (the cores the server runs on, read
+#                                             from it and refused where they
+#                                             differ; "all" compares nothing)
+#
 # Beside the contract's tiers, a provider measures the variants its
 # provider.toml declares (CONTRACT.md, "Variants"), each in a boot of its own:
 #   h2c = "true"               t1 over HTTP/2 with prior knowledge
@@ -44,10 +61,22 @@ DURATION="${BENCH_DURATION:-15}"
 CONNECTIONS="${BENCH_CONNECTIONS:-64}"
 SUT_CPUS="${BENCH_SUT_CPUS:-0}"
 LOAD_CPUS="${BENCH_LOAD_CPUS:-1-3}"
+DB_SERVER="${BENCH_DB_SERVER:-postgres://nestrs:nestrs@postgres:5432}"
+DB_CA="${BENCH_DB_CA:-/usr/local/share/ca-certificates/nestrs-development.crt}"
+DB_POOL="${BENCH_DB_POOL:-10}"
+DB_CPUS="${BENCH_DB_CPUS:-all}"
+# Not tunables: the run's own database, and the one way any client here reaches
+# the server, its certificate and its name verified.
+DB_NAME=bench
+DB_TLS="sslmode=verify-full&sslrootcert=$DB_CA"
+server_alone='^postgres(ql)?://[^/?#[:space:]]+$'
+[[ $DB_SERVER =~ $server_alone ]] \
+  || { echo "FAIL BENCH_DB_SERVER — write the server alone, postgres://<role>:<password>@<host>:<port>"; exit 1; }
 
 ECHO_BODY='{"message":"Hello World"}'
 BEARER='Authorization: Bearer bench'
 COMPRESSED='Accept-Encoding: gzip, br'
+CHIRP=/chirps/01980000-0001-7000-8000-0000000000c8
 
 manifest="$PROVIDER_DIR/provider.toml"
 val() { sed -n "s/^$1 *= *\"\{0,1\}\([^\"]*\)\"\{0,1\}\$/\1/p" "$manifest" | head -1; }
@@ -58,6 +87,23 @@ exported_env=${BENCH_EXPORTED_ENV-$(val exported_env)}
 if [ -n "${BENCH_TIERS:-}" ]; then
   h2c=""; quiet_env=""; compressed_env=""; exported_env=${BENCH_EXPORTED_ENV-}
 fi
+migrate_cmd=$(val migrate)
+database_url_var=$(val database_url_var); database_pool_var=$(val database_pool_var)
+# What the SUT and its migrations are told of the database: nothing for a
+# provider naming none, as at a commit that predates the database tiers.
+database_env=()
+if [ -n "$migrate_cmd$database_url_var$database_pool_var" ]; then
+  if [ -z "$migrate_cmd" ] || [ -z "$database_url_var" ] || [ -z "$database_pool_var" ]; then
+    echo "FAIL $manifest — a provider reading a database names migrate, database_url_var and database_pool_var"
+    exit 1
+  fi
+  database_env=("$database_url_var=$DB_SERVER/$DB_NAME?$DB_TLS" "$database_pool_var=$DB_POOL")
+fi
+# wanted <tier> — whether BENCH_TIERS (all when unset) names the tier, or the one a variant measures.
+wanted() { [ -z "${BENCH_TIERS:-}" ] || [[ ",$BENCH_TIERS," == *",${1%%-*},"* ]]; }
+# Whether this run covers a tier that reads the database.
+reads_database=""
+if [ ${#database_env[@]} -gt 0 ] && { wanted t6 || wanted t7; }; then reads_database=1; fi
 id="$name-$variant${BENCH_LABEL:+-$BENCH_LABEL}"
 base="http://127.0.0.1:$port"
 
@@ -66,12 +112,23 @@ pin() { # pin <cpuset> <cmd...> — "all" means no pinning
   if [ "$cpus" = "all" ]; then "$@"; else taskset -c "$cpus" "$@"; fi
 }
 
+# sql <database> -c <statement> | -f <file> — what the run itself asks the server, rows unaligned.
+sql() {
+  PGOPTIONS='-c client_min_messages=warning' \
+    psql -X -q -A -t -v ON_ERROR_STOP=1 -d "$DB_SERVER/$1?$DB_TLS" "${@:2}"
+}
+
 tmp="$(mktemp -d)"
 pid=""
 collector=""
+database_made=""
 cleanup() {
   if [ -n "$pid" ]; then kill "$pid" 2>/dev/null || true; wait "$pid" 2>/dev/null || true; fi
   if [ -n "$collector" ]; then kill "$collector" 2>/dev/null || true; wait "$collector" 2>/dev/null || true; fi
+  if [ -n "$database_made" ]; then
+    sql postgres -c "DROP DATABASE IF EXISTS $DB_NAME WITH (FORCE)" \
+      || echo "the database $DB_NAME is still on BENCH_DB_SERVER: drop it before the next run"
+  fi
   rm -rf "$tmp"
 }
 trap cleanup EXIT
@@ -79,6 +136,21 @@ trap cleanup EXIT
 echo "=== $id — build"
 (cd "$PROVIDER_DIR" && eval "$build_cmd") >"$tmp/build.log" 2>&1 \
   || { echo "BUILD FAILED — $tmp/build.log:"; tail -20 "$tmp/build.log"; exit 1; }
+
+# ── The run's database: made here, its tables by the provider's migrations ───
+if [ ${#database_env[@]} -gt 0 ]; then
+  echo "=== $id — database"
+  command -v psql >/dev/null || { echo "FAIL database — no psql on PATH (RUNBOOK.md, Prerequisites)"; exit 1; }
+  server_cpus=$(sql postgres -c "SELECT (regexp_match(pg_read_file('/proc/self/status'), 'Cpus_allowed_list:\s+(\S+)'))[1]")
+  [ "$DB_CPUS" = "all" ] || [ "$DB_CPUS" = "$server_cpus" ] \
+    || { echo "FAIL database — the server runs on core(s) $server_cpus, BENCH_DB_CPUS says $DB_CPUS (RUNBOOK.md, The database)"; exit 1; }
+  # Never dropped first: one already there is another run's, or a killed run's.
+  sql postgres -c "CREATE DATABASE $DB_NAME" \
+    || { echo "FAIL database — $DB_NAME was not created on BENCH_DB_SERVER; where it already exists, another run holds it or a killed one left it (RUNBOOK.md, The database)"; exit 1; }
+  database_made=1
+  (cd "$PROVIDER_DIR" && env "${database_env[@]}" sh -c "$migrate_cmd") >"$tmp/migrate.log" 2>&1 \
+    || { echo "MIGRATE FAILED — $tmp/migrate.log:"; tail -20 "$tmp/migrate.log"; exit 1; }
+fi
 
 rss() { awk '/VmRSS/{print $2}' "/proc/$pid/status"; }
 
@@ -88,9 +160,9 @@ boot() {
   local t0 i
   t0=$(date +%s%N)
   if [ "$SUT_CPUS" = "all" ]; then
-    (cd "$PROVIDER_DIR" && exec env NODE_ENV=production "$@" sh -c "exec $start_cmd") >"$tmp/sut.log" 2>&1 &
+    (cd "$PROVIDER_DIR" && exec env NODE_ENV=production "${database_env[@]}" "$@" sh -c "exec $start_cmd") >"$tmp/sut.log" 2>&1 &
   else
-    (cd "$PROVIDER_DIR" && exec taskset -c "$SUT_CPUS" env NODE_ENV=production "$@" sh -c "exec $start_cmd") >"$tmp/sut.log" 2>&1 &
+    (cd "$PROVIDER_DIR" && exec taskset -c "$SUT_CPUS" env NODE_ENV=production "${database_env[@]}" "$@" sh -c "exec $start_cmd") >"$tmp/sut.log" 2>&1 &
   fi
   pid=$!
   booted_ms=""
@@ -120,7 +192,7 @@ measured=()
 measure_tier() {
   local tier="$1" path="$2" i
   shift 2
-  if [ -n "${BENCH_TIERS:-}" ] && [[ ",$BENCH_TIERS," != *",${tier%%-*},"* ]]; then return 0; fi
+  wanted "$tier" || return 0
   echo "=== $id — $tier: warmup ${WARMUP}s + ${RUNS}×${DURATION}s @ ${CONNECTIONS} conns"
   pin "$LOAD_CPUS" oha -z "${WARMUP}s" -c "$CONNECTIONS" --no-tui --output-format json "$@" "$base$path" \
     >"$tmp/$tier-warmup.json"
@@ -141,7 +213,30 @@ rss_idle=$(rss)
 
 # ── Conformance gate — a non-conforming SUT is never measured ────────────────
 echo "=== $id — conformance gate"
+if [ -n "$reads_database" ]; then
+  # Over empty tables first: an answer that is no read is told there.
+  empty=$(curl -sS "$base/chirps" || true)
+  [ "$empty" = "[]" ] \
+    || { echo "FAIL database /chirps — answered ${empty:0:80} over empty tables (want [])"; exit 1; }
+  echo "PASS database /chirps — [] over empty tables"
+  sql "$DB_NAME" -f "$BENCH_DIR/contract/dataset.sql"
+fi
 bash "$BENCH_DIR/contract/conformance.sh" "$base"
+if [ -n "$reads_database" ]; then
+  # As many at once as a measured run, so the SUT opens all its pool lets it.
+  curl -sS --parallel --parallel-immediate --parallel-max "$CONNECTIONS" -o /dev/null \
+    -w '%{http_code}\n' "$base/chirps?n=[1-256]" >"$tmp/burst" || true
+  [ "$(sort -u "$tmp/burst")" = "200" ] \
+    || { echo "FAIL database /chirps — 256 requests, $CONNECTIONS at once, were not all answered 200"; exit 1; }
+  held=$(sql postgres -c "SELECT count(*), count(*) FILTER (WHERE ssl), max(version)
+    FROM pg_stat_activity JOIN pg_stat_ssl USING (pid)
+    WHERE datname = '$DB_NAME' AND backend_type = 'client backend'")
+  IFS='|' read -r open encrypted tls_protocol <<<"$held"
+  if [ "$open" -lt 1 ] || [ "$encrypted" != "$open" ] || [ "$open" -gt "$DB_POOL" ]; then
+    echo "FAIL database — $open connection(s) for a pool of $DB_POOL, $encrypted over TLS"; exit 1
+  fi
+  echo "PASS database — $open connection(s) for a pool of $DB_POOL, each over $tls_protocol"
+fi
 if [ "$h2c" = "true" ]; then
   [ "$(curl -s --http2-prior-knowledge -o /dev/null -w '%{http_version}' "$base/hello")" = "2" ] \
     || { echo "FAIL h2c — the SUT declares h2c and answered /hello over another version"; exit 1; }
@@ -157,6 +252,8 @@ measure_tier t2 /layered -H "$BEARER"
 measure_tier t3 /stream
 measure_tier t4 /echo -m POST -T application/json -d "$ECHO_BODY"
 measure_tier t5 /large
+measure_tier t6 /chirps
+measure_tier t7 "$CHIRP"
 if [ "$h2c" = "true" ]; then measure_tier t1-h2c /hello --http-version 2; fi
 rss_loaded=$(rss)
 stop

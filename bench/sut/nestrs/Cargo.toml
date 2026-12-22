@@ -1,24 +1,39 @@
-[package]
-name = "sut-nestrs"
+[workspace]
+members = ["crates/migrations"]
+
+[workspace.package]
 version = "1.0.0"
 edition = "2024"
 rust-version = "1.100"
+
+[workspace.dependencies]
+anyhow = "1.0"
+# One line, exactly as a user installs it: `nest-rs` with the two features
+# `nestrs new` writes, the app adding `opentelemetry` as a generated app does.
+# This SUT measures the product we ship, so it is wired the way we tell people
+# to wire it: naming `nest-rs-core`/`-http`/`-guards`/… individually would
+# benchmark an install shape that no longer exists.
+nest-rs = { path = "../../../crates/nest-rs", features = ["http", "seaorm"] }
+schemars = "1.2"
+sea-orm = { version = "2.0", default-features = false, features = ["sqlx-postgres", "runtime-tokio", "macros", "with-uuid", "with-chrono"] }
+sea-orm-migration = { version = "2.0", features = ["sqlx-postgres", "runtime-tokio"] }
+serde = { version = "1.0", features = ["derive"] }
+
+[package]
+name = "sut-nestrs"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
 publish = false
 
-[workspace]
-
 [dependencies]
-# One line, exactly as a user installs it — `cargo add nest-rs --features
-# http,opentelemetry`, the two a `nestrs new` app links. This SUT measures the
-# product we ship, so it is wired the way we tell people to wire it: naming
-# `nest-rs-core`/`-http`/`-guards`/… individually would benchmark an install
-# shape that no longer exists.
-nest-rs = { path = "../../../crates/nest-rs", features = ["http", "opentelemetry"] }
-anyhow = "1.0"
+anyhow.workspace = true
+nest-rs = { workspace = true, features = ["opentelemetry"] }
+sea-orm.workspace = true
 # `serde`/`schemars` stay: `dto.rs` writes those derives itself; the handler's
 # `Json` is `nest_rs::http`'s.
-serde = { version = "1.0", features = ["derive"] }
-schemars = "1.2"
+serde.workspace = true
+schemars.workspace = true
 
 [profile.release]
 opt-level = 3

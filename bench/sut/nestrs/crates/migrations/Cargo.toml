@@ -1,0 +1,12 @@
+[package]
+name = "migrations"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish = false
+
+[dependencies]
+anyhow.workspace = true
+nest-rs.workspace = true
+sea-orm.workspace = true
+sea-orm-migration.workspace = true

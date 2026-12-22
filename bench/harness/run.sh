@@ -7,8 +7,8 @@
 #
 # Protocol per tier: warmup (thrown away) → BENCH_RUNS measured runs → medians,
 # and the SUT's RSS once the tier's last run ends. One request of a measured run
-# refused, dropped or left hanging ends the script, as a load cut short does, and
-# no result is written.
+# refused, dropped or left hanging ends the script, as a load cut short or a
+# database server that stops answering does, and no result is written.
 # A result takes its name once whole, in place of the provider's earlier one: a
 # run that ends before that, by Ctrl-C too, leaves every file of <results-dir> as
 # it was.
@@ -104,8 +104,9 @@ ECHO_BODY='{"message":"Hello World"}'
 BEARER='Authorization: Bearer bench'
 COMPRESSED='Accept-Encoding: gzip, br'
 CHIRP=/chirps/01980000-0001-7000-8000-0000000000c8
-# The seconds a request sent under load has to be answered in. No tunable: every
-# result was held to the same bound.
+# The seconds a request under load has to be answered in, the database server to
+# answer a statement, and a process told to stop to exit. No tunable: every result
+# was held to the same bound.
 ANSWER_WITHIN=30
 
 manifest="$PROVIDER_DIR/provider.toml"
@@ -151,11 +152,29 @@ pin() { # pin <cpuset> <cmd...> — "all" means no pinning
 }
 
 # sql <database> -c <statement> | -f <file> — what the run itself asks the server,
-# rows unaligned. In a session of its own, which Ctrl-C does not reach: interrupted,
+# rows unaligned; it never prompts, and is given up on past ANSWER_WITHIN. `timeout`
+# runs psql in a process group of its own, which Ctrl-C does not reach: interrupted,
 # psql may fail a statement the server carried out.
 sql() {
-  PGOPTIONS='-c client_min_messages=warning' \
-    setsid -w psql -X -q -A -t -v ON_ERROR_STOP=1 -d "$DB_SERVER/$1?$DB_TLS" "${@:2}"
+  local status=0
+  PGOPTIONS='-c client_min_messages=warning' timeout -k 5 "$ANSWER_WITHIN" \
+    psql -X -w -q -A -t -v ON_ERROR_STOP=1 -d "$DB_SERVER/$1?$DB_TLS" "${@:2}" || status=$?
+  case "$status" in
+    124 | 137) echo "FAIL database — BENCH_DB_SERVER did not answer within ${ANSWER_WITHIN}s" >&2 ;;
+  esac
+  return "$status"
+}
+
+# end <pid> — SIGTERM, then SIGKILL past ANSWER_WITHIN, as an orchestrator does;
+# returns its exit status.
+end() {
+  local deadline=$((SECONDS + ANSWER_WITHIN))
+  kill "$1" 2>/dev/null || true
+  while kill -0 "$1" 2>/dev/null; do
+    [ "$SECONDS" -le "$deadline" ] || kill -KILL "$1" 2>/dev/null || true
+    sleep 0.01
+  done
+  wait "$1" 2>/dev/null
 }
 
 tmp="$(mktemp -d)"
@@ -163,13 +182,16 @@ pid=""
 collector=""
 database_made=""
 cleanup() {
-  if [ -n "$pid" ]; then kill "$pid" 2>/dev/null || true; wait "$pid" 2>/dev/null || true; fi
-  if [ -n "$collector" ]; then kill "$collector" 2>/dev/null || true; wait "$collector" 2>/dev/null || true; fi
+  # From here nothing cuts it short or starts it over, what it runs included.
+  trap '' INT
+  if [ -n "$pid" ]; then end "$pid" || true; fi
+  if [ -n "$collector" ]; then end "$collector" || true; fi
+  rm -rf "$tmp" "$result.partial" || true
   if [ -n "$database_made" ]; then
+    # On stderr: a signal under load finds stdout still on the load's own file.
     sql postgres -c "DROP DATABASE IF EXISTS $DB_NAME WITH (FORCE)" \
-      || echo "the database $DB_NAME is still on BENCH_DB_SERVER: drop it before the next run"
+      || echo "the database $DB_NAME may still be on BENCH_DB_SERVER: drop it before the next run" >&2
   fi
-  rm -rf "$tmp" "$result.partial"
 }
 trap cleanup EXIT
 # oha takes Ctrl-C as the end of its load and exits 0, after which bash goes on
@@ -196,7 +218,7 @@ if [ ${#database_env[@]} -gt 0 ]; then
   trap interrupt INT
   [ -z "$interrupted" ] || interrupt
   [ -n "$database_made" ] \
-    || { echo "FAIL database — $DB_NAME was not created on BENCH_DB_SERVER; where it already exists, another run holds it or a killed one left it (RUNBOOK.md, The database)"; exit 1; }
+    || { echo "FAIL database — BENCH_DB_SERVER did not say it made $DB_NAME; where it holds one, another run is using it, or a run killed or left unanswered made it (RUNBOOK.md, The database)"; exit 1; }
   (cd "$PROVIDER_DIR" && env "${database_env[@]}" sh -c "$migrate_cmd") >"$tmp/migrate.log" 2>&1 \
     || { echo "MIGRATE FAILED — $tmp/migrate.log:"; tail -20 "$tmp/migrate.log"; exit 1; }
 fi
@@ -225,8 +247,12 @@ boot() {
   echo "SUT never answered on $base/ping"; exit 1
 }
 
-# stop — end the SUT as an orchestrator does; sets `sut_exit`, its status.
-stop() { kill "$pid"; sut_exit=0; wait "$pid" 2>/dev/null || sut_exit=$?; pid=""; }
+# stop — end the SUT; sets `sut_exit`, its status.
+stop() {
+  sut_exit=0; end "$pid" || sut_exit=$?
+  pid=""
+  [ "$sut_exit" != 137 ] || echo "the SUT was killed: it had not exited ${ANSWER_WITHIN}s after SIGTERM"
+}
 
 # dropped <field> — the count the SDK's shutdown line carries on the SUT's
 # console, where its exit ends: 0 where it filed none, as it files none for an
@@ -301,10 +327,14 @@ if [ -n "$reads_database" ]; then
     echo "FAIL database — $open connection(s) for a pool of $DB_POOL, $encrypted over TLS"; exit 1
   fi
   echo "PASS database — $open connection(s) for a pool of $DB_POOL, each over $tls_protocol"
-  database=$(jq -n --arg server "$(sql "$DB_NAME" -c 'SHOW server_version')" --arg cpus "$server_cpus" \
+  # In an assignment of its own: inside jq's arguments `set -e` sees no failure, and
+  # a version the server never gave would be written as an empty one.
+  counted=$(sql "$DB_NAME" -c "SELECT current_setting('server_version'),
+    (SELECT count(*) FROM authors), (SELECT count(*) FROM chirps)")
+  IFS='|' read -r server_version authors chirps <<<"$counted"
+  database=$(jq -n --arg server "$server_version" --arg cpus "$server_cpus" \
     --argjson pool "$DB_POOL" --arg protocol "$tls_protocol" --arg cipher "$tls_cipher" \
-    --argjson authors "$(sql "$DB_NAME" -c 'SELECT count(*) FROM authors')" \
-    --argjson chirps "$(sql "$DB_NAME" -c 'SELECT count(*) FROM chirps')" \
+    --argjson authors "$authors" --argjson chirps "$chirps" \
     --arg sha256 "$(sha256sum "$BENCH_DIR/contract/dataset.sql" | cut -d' ' -f1)" \
     '{server: $server, cpus: $cpus, pool: $pool,
       tls: {mode: "verify-full", protocol: $protocol, cipher: $cipher},
@@ -412,7 +442,7 @@ if [ -n "$exported_env" ]; then
   accepted spans >"$tmp/t1-exported.spans"
   accepted log_records >"$tmp/t1-exported.log_records"
   accepted metric_points >"$tmp/t1-exported.metric_points"
-  kill "$collector"; wait "$collector" 2>/dev/null || true; collector=""
+  end "$collector" || true; collector=""
 fi
 
 # ── Assemble provider result ─────────────────────────────────────────────────

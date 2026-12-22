@@ -64,10 +64,13 @@ fn generate_http_adapter_binds_the_guards_and_bootstraps_their_auth() {
         src.join("authz/ability.rs").is_file(),
         "the guards' adapter lands"
     );
-    assert!(
-        printed.contains("Also created the auth adapter"),
-        "{printed}"
-    );
+    for line in [
+        "Also created the auth adapter",
+        "`crates/features/src/dev_token/`, its `mod` line in `lib.rs`",
+        "`DevTokenHttpModule` import",
+    ] {
+        assert!(printed.contains(line), "{line}: {printed}");
+    }
 }
 
 #[test]
@@ -288,7 +291,7 @@ fn generate_queue_adapter_puts_command_at_the_port() {
 
     let feature = dir.path().join("crates/features/src/posts");
 
-    let command_rs = fs::read_to_string(feature.join("command.rs")).unwrap();
+    let command_rs = fs::read_to_string(feature.join("commands/process_post.rs")).unwrap();
     assert!(command_rs.contains("pub struct ProcessPostCommand"));
 
     let processor_rs = fs::read_to_string(feature.join("queue/processor.rs")).unwrap();
@@ -305,10 +308,10 @@ fn generate_queue_adapter_puts_command_at_the_port() {
     assert!(!processor_rs.contains("pub struct ProcessPostCommand"));
 
     let mod_rs = fs::read_to_string(feature.join("mod.rs")).unwrap();
-    assert!(mod_rs.contains("mod command;"));
+    assert!(mod_rs.contains("mod commands;"));
     let command_export = mod_rs
         .lines()
-        .find(|l| l.starts_with("pub use command::"))
+        .find(|l| l.starts_with("pub use commands::"))
         .expect("the port re-exports its command");
     assert!(
         command_export.contains("ProcessPostCommand") && command_export.contains("PostsQueue"),
@@ -316,6 +319,64 @@ fn generate_queue_adapter_puts_command_at_the_port() {
     );
     assert!(mod_rs.contains("pub mod queue;"));
     assert!(mod_rs.contains("PostsQueueModule"));
+}
+
+/// A port already holding its queue payloads keeps them: the generated one
+/// joins the folder's index and the port's re-exports.
+#[test]
+fn generate_queue_adapter_adds_to_the_commands_a_port_already_holds() {
+    let dir = tempfile::tempdir().unwrap();
+    write_fake_workspace(dir.path());
+    let path = dir.path().to_str().unwrap();
+    run_ok(dir.path(), &["g", "feature", "posts", "-p", path]);
+
+    let feature = dir.path().join("crates/features/src/posts");
+    let commands = feature.join("commands");
+    fs::create_dir(&commands).unwrap();
+    fs::write(
+        commands.join("archive.rs"),
+        "pub struct ArchivePostCommand;\n",
+    )
+    .unwrap();
+    let index = ["mod archive;", "pub use archive::ArchivePostCommand;"];
+    fs::write(
+        commands.join("mod.rs"),
+        format!("{}\n\n{}\n", index[0], index[1]),
+    )
+    .unwrap();
+    let port = feature.join("mod.rs");
+    let written = fs::read_to_string(&port).unwrap();
+    fs::write(
+        &port,
+        format!("mod commands;\n{written}pub use commands::ArchivePostCommand;\n"),
+    )
+    .unwrap();
+
+    run_ok(dir.path(), &["g", "queue", "posts", "-p", path]);
+
+    let commands_mod = fs::read_to_string(commands.join("mod.rs")).unwrap();
+    for line in index.into_iter().chain(["mod process_post;"]) {
+        assert_eq!(
+            commands_mod.lines().filter(|l| *l == line).count(),
+            1,
+            "`{line}` stands once:\n{commands_mod}"
+        );
+    }
+    let mod_rs = fs::read_to_string(&port).unwrap();
+    assert_eq!(mod_rs.matches("mod commands;").count(), 1, "{mod_rs}");
+    for exported in ["ArchivePostCommand", "ProcessPostCommand", "PostsQueue"] {
+        for index in [&commands_mod, &mod_rs] {
+            assert!(
+                index
+                    .lines()
+                    .any(|l| l.starts_with("pub use ") && l.contains(exported)),
+                "{exported} is re-exported:\n{index}"
+            );
+        }
+    }
+    for line in written.lines().filter(|l| !l.is_empty()) {
+        assert!(mod_rs.contains(line), "`{line}` is kept:\n{mod_rs}");
+    }
 }
 
 /// The `#[queue]` marker is the destination a typed `push` takes, so it is
@@ -330,7 +391,7 @@ fn generate_queue_adapter_declares_the_queue_marker_at_the_port() {
     run_ok(dir.path(), &["g", "queue", "posts", "-p", path]);
 
     let feature = dir.path().join("crates/features/src/posts");
-    let command_rs = fs::read_to_string(feature.join("command.rs")).unwrap();
+    let command_rs = fs::read_to_string(feature.join("commands/process_post.rs")).unwrap();
     assert!(
         command_rs.contains("#[queue(name = \"posts\", job = ProcessPostCommand)]")
             && command_rs.contains("pub struct PostsQueue;"),

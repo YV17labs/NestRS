@@ -28,7 +28,7 @@ use crate::commands::resolve_start;
 use crate::context::Context;
 use crate::error::{CliError, CliResult, read_if_exists};
 use crate::expose::{self, Exposure};
-use crate::naming::{Names, Transport, command_file};
+use crate::naming::{Names, Transport};
 use crate::scaffold::{Renderer, Scaffold, Transform, ensure_lines, ensure_module_imports, rel};
 use crate::templates::adapter;
 
@@ -128,16 +128,27 @@ pub(crate) fn run(transport: Transport, opts: AdapterOptions) -> CliResult<()> {
     // they live at the port; re-exporting the marker keeps the typed
     // `push(Q, job, ..)` reachable from outside the private `queue::processor`.
     if transport == Transport::Queue {
+        let commands = feature_root.join("commands");
+        let module = names.command_mod();
+        let exports = format!("{{{}, {}}}", names.command(), names.queue());
         s.create(
-            feature_root.join(command_file(&opts.name, 1)),
+            commands.join(format!("{module}.rs")),
             r.render(adapter::QUEUE_COMMAND),
         );
-        port_lines.push("mod command;".to_string());
-        port_lines.push(format!(
-            "pub use command::{{{}, {}}};",
-            names.command(),
-            names.queue()
-        ));
+        let index = commands.join("mod.rs");
+        if index.exists() {
+            s.edit(
+                index,
+                ensure_lines(vec![
+                    format!("mod {module};"),
+                    format!("pub use {module}::{exports};"),
+                ]),
+            );
+        } else {
+            s.create(index, r.render(adapter::COMMANDS_MOD));
+            port_lines.push("mod commands;".to_string());
+        }
+        port_lines.push(format!("pub use commands::{exports};"));
     }
     // An event is a published fact, so it too is port vocabulary, with no plural
     // folder: `events/` is the edge. Its bus is the port's import, since the

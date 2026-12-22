@@ -340,6 +340,12 @@ impl Names {
         format!("Process{}Command", self.singular)
     }
 
+    /// Module of the queue payload's file, `commands/<module>.rs`: the payload's
+    /// name without its role word, which the folder says.
+    pub(crate) fn command_mod(&self) -> String {
+        format!("process_{}", self.table())
+    }
+
     /// `Users<Transport>Module`, e.g. `UsersHttpModule`.
     pub(crate) fn module_for(&self, transport: Transport) -> String {
         format!("{}{}Module", self.pascal, transport.module_infix())
@@ -400,24 +406,6 @@ pub(crate) fn migration_subject(raw: &str) -> Names {
     } else {
         Names::parse(&tokens.join("_"))
     }
-}
-
-/// Placement for a boundary object at the feature **port**: one lives in
-/// `<role>.rs`; two or more in `<role>s/<stem>_<role>.rs`, re-exported flat by
-/// `<role>s/mod.rs`. `stem` is the snake_case type name without the role suffix
-/// (`LoginDto` → `login`).
-fn port_role_file(role: &str, stem: &str, total: usize) -> String {
-    if total <= 1 {
-        format!("{role}.rs")
-    } else {
-        format!("{role}s/{stem}_{role}.rs")
-    }
-}
-
-/// File holding an **imperative queue payload**, at the port: one →
-/// `command.rs`, 2+ → `commands/<stem>_command.rs`.
-pub(crate) fn command_file(stem: &str, total: usize) -> String {
-    port_role_file("command", stem, total)
 }
 
 pub(crate) fn to_kebab(raw: &str) -> String {
@@ -573,10 +561,12 @@ mod tests {
     /// scaffold's clippy refuses (`module_inception`).
     #[test]
     fn every_file_a_generator_writes_at_a_port_takes_a_word_no_port_may_take() {
-        for stem in ["module", "service", "entity", "command", "event", "subject"] {
+        for stem in [
+            "module", "service", "entity", "commands", "event", "subject",
+        ] {
             assert!(
                 validate_feature_name(stem).is_err(),
-                "a generator writes `<port>/{stem}.rs`, so no port may be `{stem}`",
+                "a generator writes `{stem}` at a port, so no port may be `{stem}`",
             );
         }
     }
@@ -736,15 +726,12 @@ mod tests {
     }
 
     #[test]
-    fn command_file_layout_mirrors_the_dto_rule() {
-        assert_eq!(command_file("transcode", 1), "command.rs");
-        assert_eq!(
-            command_file("transcode", 2),
-            "commands/transcode_command.rs"
-        );
-        assert_eq!(
-            command_file("generate_media_variant", 2),
-            "commands/generate_media_variant_command.rs"
-        );
+    fn a_queue_payloads_file_drops_the_word_its_folder_says() {
+        for (port, module) in [
+            ("posts", "process_post"),
+            ("blog_posts", "process_blog_post"),
+        ] {
+            assert_eq!(Names::parse(port).command_mod(), module);
+        }
     }
 }

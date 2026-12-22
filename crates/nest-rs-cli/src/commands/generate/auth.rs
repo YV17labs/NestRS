@@ -61,6 +61,7 @@ pub(super) fn lib_decls() -> Vec<String> {
     [
         "pub mod authn;",
         "pub mod authz;",
+        "pub mod dev_token;",
         "pub use authn::{Claims, Role, Subject};",
     ]
     .map(str::to_owned)
@@ -78,14 +79,20 @@ pub(super) fn queue(
 ) -> CliResult<Secrets> {
     let src = ws.features_root();
 
-    const FILES: [(&str, &str); 10] = [
+    const FILES: [(&str, &str); 13] = [
         ("authn/claims.rs", auth::AUTHN_CLAIMS),
+        ("authn/guard.rs", auth::AUTHN_GUARD),
         ("authn/mod.rs", auth::AUTHN_MOD),
         ("authn/module.rs", auth::AUTHN_MODULE),
         ("authn/strategy.rs", auth::AUTHN_STRATEGY),
-        ("authn/http/mod.rs", auth::AUTHN_HTTP_MOD),
-        ("authn/http/controller.rs", auth::AUTHN_HTTP_CONTROLLER),
-        ("authn/http/module.rs", auth::AUTHN_HTTP_MODULE),
+        ("dev_token/mod.rs", auth::DEV_TOKEN_MOD),
+        ("dev_token/dto.rs", auth::DEV_TOKEN_DTO),
+        ("dev_token/http/mod.rs", auth::DEV_TOKEN_HTTP_MOD),
+        (
+            "dev_token/http/controller.rs",
+            auth::DEV_TOKEN_HTTP_CONTROLLER,
+        ),
+        ("dev_token/http/module.rs", auth::DEV_TOKEN_HTTP_MODULE),
         ("authz/ability.rs", auth::AUTHZ_ABILITY),
         ("authz/guard.rs", auth::AUTHZ_GUARD),
         ("authz/module.rs", auth::AUTHZ_MODULE),
@@ -283,15 +290,16 @@ pub(super) fn print_bootstrapped(secrets: &Secrets) {
     println!();
     println!("It includes `POST /auth/dev-token`, which mints a token with no credential so");
     println!("your guarded routes are callable at once. It refuses to boot outside");
-    println!("development and test: delete `crates/features/src/authn/http/`, and its");
-    println!("`AuthnHttpModule` import, when you write the real login route.");
+    println!("development and test: when you write the real login route, delete");
+    println!("`crates/features/src/dev_token/`, its `mod` line in `lib.rs` and the app's");
+    println!("`DevTokenHttpModule` import.");
 }
 
 /// The app import `g auth` wires: the development token route, the one edge it
 /// serves. The authn and authz ports reach the app through every adapter that
 /// binds their guards, which imports them where the access graph checks it.
 pub(super) fn app_import() -> Import {
-    Import::new("features::authn::AuthnHttpModule")
+    Import::new("features::dev_token::DevTokenHttpModule")
 }
 
 pub(super) fn exists(ws: &NestrsWorkspace) -> bool {
@@ -426,8 +434,9 @@ fn print_next_steps(secrets: &Secrets, wiring: &Wiring, edge: &Import) {
     }
     println!("     Every adapter binding the guards imports AuthnModule or AuthzModule itself.");
     println!("  3. `POST /auth/dev-token` mints a bearer token to call your guarded routes");
-    println!("     with. It refuses to boot outside development and test — delete");
-    println!("     `crates/features/src/authn/http/` when you write the real login.");
+    println!("     with. It refuses to boot outside development and test — when you write the");
+    println!("     real login, delete `crates/features/src/dev_token/`, its `mod` line in");
+    println!("     `lib.rs` and the app's `DevTokenHttpModule` import.");
     for (i, line) in secrets.lines().iter().enumerate() {
         let lead = if i == 0 { "  4. " } else { "     " };
         println!("{lead}{line}");

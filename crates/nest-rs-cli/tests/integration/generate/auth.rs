@@ -12,10 +12,17 @@ fn generate_auth_scaffolds_the_adapter_once() {
     let dir = tempfile::tempdir().unwrap();
     write_fake_workspace(dir.path());
 
-    run_ok(
+    let printed = run_ok(
         dir.path(),
         &["g", "auth", "-p", dir.path().to_str().unwrap()],
     );
+    for deleted in [
+        "`crates/features/src/dev_token/`",
+        "`mod` line",
+        "`DevTokenHttpModule` import",
+    ] {
+        assert!(printed.contains(deleted), "{deleted}: {printed}");
+    }
 
     let src = dir.path().join("crates/features/src");
     let ability = fs::read_to_string(src.join("authz/ability.rs")).unwrap();
@@ -29,6 +36,13 @@ fn generate_auth_scaffolds_the_adapter_once() {
     let guard = fs::read_to_string(src.join("authz/guard.rs")).unwrap();
     assert!(guard.contains("AbilityGuard<AuthzAbility>"));
 
+    let authn = |file: &str| fs::read_to_string(src.join("authn").join(file)).unwrap();
+    assert!(
+        authn("guard.rs").contains("pub type AuthnGuard")
+            && !authn("strategy.rs").contains("AuthnGuard"),
+        "a guard stands in the guard's file, not beside the strategy it runs"
+    );
+
     // A claims role is no column: `Role`'s `#[wire_enum]` is core's, so the adapter
     // turns no ORM on.
     let claims = fs::read_to_string(src.join("authn/claims.rs")).unwrap();
@@ -39,11 +53,12 @@ fn generate_auth_scaffolds_the_adapter_once() {
     let lib = fs::read_to_string(src.join("lib.rs")).unwrap();
     assert!(lib.contains("pub mod authn;"));
     assert!(lib.contains("pub mod authz;"));
+    assert!(lib.contains("pub mod dev_token;"));
     assert!(lib.contains("pub use authn::{Claims, Role, Subject};"));
 
     // The dev token route is `#[public]` by necessity; the boot refusal keeps it
     // out of production.
-    let controller = fs::read_to_string(src.join("authn/http/controller.rs")).unwrap();
+    let controller = fs::read_to_string(src.join("dev_token/http/controller.rs")).unwrap();
     assert!(
         controller.contains("#[post(\"/dev-token\")]") && controller.contains("#[public]"),
         "the development token route is what a scaffolded app calls its guarded routes with: \
@@ -58,18 +73,24 @@ fn generate_auth_scaffolds_the_adapter_once() {
         "the controller binds the framework's gate, so the refusal travels with the route: \
          {controller}"
     );
-    let module = fs::read_to_string(src.join("authn/http/module.rs")).unwrap();
+    let module = fs::read_to_string(src.join("dev_token/http/module.rs")).unwrap();
     assert!(
         module.contains("providers = [DevelopmentOnlyGuard, DevTokenController]"),
         "the module lists the gate, so the boot refusal runs wherever the route is served: \
          {module}"
     );
-    for written_by_hand in ["authn/http/audit.rs", "authn/http/guard.rs"] {
+    for written_by_hand in ["dev_token/http/audit.rs", "dev_token/http/guard.rs"] {
         assert!(
             !src.join(written_by_hand).exists(),
             "{written_by_hand} is the framework's now"
         );
     }
+    let dto = fs::read_to_string(src.join("dev_token/dto.rs")).unwrap();
+    assert!(dto.contains("pub struct DevTokenDto"), "{dto}");
+    assert!(
+        !src.join("authn/http").exists(),
+        "the development route is its own module, deleted whole"
+    );
 
     let second = Command::new(env!("CARGO_BIN_EXE_nestrs"))
         .args(["g", "auth", "-p", dir.path().to_str().unwrap()])
@@ -91,9 +112,9 @@ fn generate_auth_wires_the_route_it_serves_into_the_app() {
 
     let module = fs::read_to_string(app.join("src/module.rs")).unwrap();
     assert!(
-        module.contains("use features::authn::AuthnHttpModule;")
-            && module.contains("AuthnHttpModule,"),
-        "the imports array must list AuthnHttpModule: {module}"
+        module.contains("use features::dev_token::DevTokenHttpModule;")
+            && module.contains("DevTokenHttpModule,"),
+        "the imports array must list DevTokenHttpModule: {module}"
     );
     for ident in ["AuthnModule", "AuthzModule"] {
         assert!(
@@ -217,7 +238,7 @@ fn generate_auth_dev_token_route_answers_the_framework_s_token_response() {
 
     let controller = fs::read_to_string(
         dir.path()
-            .join("crates/features/src/authn/http/controller.rs"),
+            .join("crates/features/src/dev_token/http/controller.rs"),
     )
     .unwrap();
     assert!(
@@ -250,8 +271,8 @@ fn generate_auth_claims_name_a_subject_of_either_kind() {
     write_fake_workspace(dir.path());
     run_ok(dir.path(), &["g", "auth"]);
 
-    let authn = dir.path().join("crates/features/src/authn");
-    let claims = fs::read_to_string(authn.join("claims.rs")).unwrap();
+    let src = dir.path().join("crates/features/src");
+    let claims = fs::read_to_string(src.join("authn/claims.rs")).unwrap();
     assert!(
         claims.contains("pub sub: Subject,")
             && claims.contains("User(Uuid),")
@@ -271,7 +292,7 @@ fn generate_auth_claims_name_a_subject_of_either_kind() {
         !claims.contains("impl PrincipalIdentity") && !claims.contains("impl AmbientValue"),
         "the derive writes both impls, so the claims write neither:\n{claims}"
     );
-    let controller = fs::read_to_string(authn.join("http/controller.rs")).unwrap();
+    let controller = fs::read_to_string(src.join("dev_token/http/controller.rs")).unwrap();
     assert!(
         controller.contains("sub: Subject::User("),
         "the development token names a user:\n{controller}"
@@ -287,13 +308,13 @@ fn generate_auth_tokens_name_the_client_they_were_issued_to() {
     write_fake_workspace(dir.path());
     run_ok(dir.path(), &["g", "auth"]);
 
-    let authn = dir.path().join("crates/features/src/authn");
-    let claims = fs::read_to_string(authn.join("claims.rs")).unwrap();
+    let src = dir.path().join("crates/features/src");
+    let claims = fs::read_to_string(src.join("authn/claims.rs")).unwrap();
     assert!(
         claims.contains("    pub client_id: String,\n"),
         "every token names its client:\n{claims}"
     );
-    let controller = fs::read_to_string(authn.join("http/controller.rs")).unwrap();
+    let controller = fs::read_to_string(src.join("dev_token/http/controller.rs")).unwrap();
     assert!(
         controller.contains("client_id: \"dev-token\".to_owned(),"),
         "the development token names the route's client:\n{controller}"

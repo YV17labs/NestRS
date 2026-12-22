@@ -229,7 +229,8 @@ pub(crate) const QUEUE_COMMAND: &str = r#"use nest_rs::queue::queue;
 use serde::{Deserialize, Serialize};
 
 /// Imperative payload for the `{{kebab}}` queue — "do this work", handled by one
-/// processor. Rename it to the action it commands (e.g. `GenerateMediaVariantCommand`).
+/// processor. Rename it to the action it commands, and its file with it
+/// (`GenerateMediaVariantCommand` in `commands/generate_media_variant.rs`).
 ///
 /// Plain `serde` derives rather than `#[input]`, and the difference is not
 /// stylistic: `#[input]` carries `deny_unknown_fields`, which is right at an
@@ -249,6 +250,12 @@ pub struct {{command}} {
 /// `jobs: Arc<Jobs>`; it answers the job's `PushReceipt`.
 #[queue(name = "{{kebab}}", job = {{command}})]
 pub struct {{queue}};
+"#;
+
+/// The index of a port's queue payloads, each in a file of its own.
+pub(crate) const COMMANDS_MOD: &str = r#"mod {{command_mod}};
+
+pub use {{command_mod}}::{{{command}}, {{queue}}};
 "#;
 
 pub(crate) const SCHEDULE_TASKS: &str = r#"use std::sync::Arc;

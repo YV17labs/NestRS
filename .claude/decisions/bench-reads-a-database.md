@@ -1,7 +1,7 @@
 # The benchmark contract reads a database the harness makes
 
 Settled on 2026-12-22, the owner having asked for the race against Laravel Rust
-(`ROADMAP.md`, item 15), whose own benchmark reads one. T6 answers a list with its
+(`ROADMAP.md`, § 3, *Laravel Rust*), whose own benchmark reads one. T6 answers a list with its
 relation, T7 one row by its key (`bench/contract/CONTRACT.md`, *The database*).
 
 - **The harness composes the one URL**, `sslmode=verify-full` and the authority's file

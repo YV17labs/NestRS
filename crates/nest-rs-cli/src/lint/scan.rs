@@ -1,10 +1,10 @@
 use std::path::{Path, PathBuf};
 
 use super::evidence::Source;
-use super::role::{Package, Place, Role, judge};
+use super::role::{Package, Place, Role, judge, readings};
 use super::{Breach, Finding};
 use crate::error::CliResult;
-use crate::naming::{Names, reserved_category, to_kebab};
+use crate::naming::{reserved_category, to_kebab};
 
 /// Directories a scan never descends into: sea-orm fixes migration filenames to
 /// `m<date>_<name>`.
@@ -133,13 +133,11 @@ fn is_a_slot(path: &Path, stem: &str, source: &Source) -> bool {
         return false;
     }
 
-    // A folder also reaches its singular, read by the singularizer a generator
-    // names a port's types with: `cities/subject.rs` holds `City`.
-    let singular = Names::parse(folder).table();
+    // A folder also reaches its singular: `cities/subject.rs` holds `City`.
+    let folders = readings(folder);
     let mut subject: Vec<&str> = stem.split('_').collect();
     if folder != "src" {
-        subject.extend(folder.split('_'));
-        subject.extend(singular.split('_'));
+        subject.extend(folders.iter().flat_map(|folder| folder.split('_')));
     }
     let paired = source.vocabulary.iter().any(|ty| {
         words_of(ty)
@@ -542,6 +540,20 @@ mod tests {
         ("posts/schedule/tasks.rs", &["#[injectable] pub struct PostsTasks; #[scheduled] impl PostsTasks {}", "#[injectable] pub struct PostsNightlyTask; #[scheduled] impl PostsNightlyTask {}"], "`PostsNightlyTask` carries `#[scheduled]` and does not end in `Tasks` => name it `PostsNightlyTasks` — a name's last word is its file"),
         ("posts/guard.rs", &["pub struct Fence; impl Guard for Fence {}", "pub struct Moat; impl Guard for Moat {}"], "`Fence` implements `Guard` and does not end in `Guard` => name it `FenceGuard` in `posts/guards/fence.rs`, or `PostGuard` here — a name's last word is its file\n`Moat` implements `Guard` and does not end in `Guard` => name it `MoatGuard` in `posts/guards/moat.rs` — a name's last word is its file"),
         ("audio/config.rs", &["#[config] pub struct AudioConfig;", "pub struct RetryConfig;", "pub struct AudioRetryConfig;"], "`RetryConfig` ends in `Config` and carries no `#[config]` => name it `AudioRetry` — a struct nested in a config is vocabulary\n`AudioRetryConfig` ends in `Config` and carries no `#[config]` => name it `AudioRetryOptions` — a struct nested in a config is vocabulary"),
+        ("courses/dto.rs", &["pub struct CourseDto;"], ""),
+        ("courses/guard.rs", &["pub struct CourseGuard; impl Guard for CourseGuard {}"], ""),
+        ("courses/store.rs", &["pub struct CourseStore;"], ""),
+        ("courses/event.rs", &["pub struct CourseChangedEvent;"], ""),
+        ("releases/dto.rs", &["pub struct ReleaseDto;"], ""),
+        ("caches/store.rs", &["pub struct CacheStore;"], ""),
+        ("movies/guard.rs", &["pub struct MovieGuard; impl Guard for MovieGuard {}"], ""),
+        ("heroes/dto.rs", &["pub struct HeroDto;"], ""),
+        ("shelves/dto.rs", &["pub struct ShelfDto;"], ""),
+        ("sales_people/dto.rs", &["pub struct SalesPersonDto;"], ""),
+        ("school/courses/dto.rs", &["pub struct SchoolCourseDto;"], ""),
+        ("movies/guard.rs", &["pub struct ApiKeyGuard; impl Guard for ApiKeyGuard {}"], "`ApiKeyGuard` does not open with `Movies`, its module's word => move it to `movies/guards/api_key.rs`, or name it `MoviesGuard` — a word of its own takes a file of its own"),
+        ("heroes/guard.rs", &["pub struct ApiKeyGuard; impl Guard for ApiKeyGuard {}"], "`ApiKeyGuard` does not open with `Heroes`, its module's word => move it to `heroes/guards/api_key.rs`, or name it `HeroesGuard` — a word of its own takes a file of its own"),
+        ("courses/http/controller.rs", &["#[controller] pub struct CourseController;"], "`CourseController` does not open with `Courses`, its module's word => name it `CoursesController` — a name's first word is its module"),
     ];
 
     /// Read with the imports each writes alone.

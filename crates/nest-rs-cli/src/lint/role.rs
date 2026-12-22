@@ -404,8 +404,9 @@ impl Place {
             _ if matches!(role, Role::Module | Role::Config) => vec![joined, inner],
             Shape::Host(_) | Shape::Stem | Shape::Service => vec![inner, joined],
             Shape::Layer | Shape::Payload | Shape::Input | Shape::Provider => {
-                let read = singular(&inner);
-                vec![subject(&inner), inner, read, singular(&joined), joined]
+                let mut words = vec![subject(&inner)];
+                words.extend([inner, joined].iter().flat_map(|word| readings(word)));
+                words
             }
         }
     }
@@ -464,7 +465,8 @@ impl Place {
             .iter()
             .map(String::as_str)
             .chain(package)
-            .flat_map(|name| [norm(name), norm(&singular(name))])
+            .flat_map(readings)
+            .map(|name| norm(&name))
             .collect();
         let (unversioned, version) = split_version(core);
         for (word, version) in [(core, ""), (unversioned, version)] {
@@ -521,36 +523,83 @@ fn singular(folder: &str) -> String {
     Names::parse(folder).table()
 }
 
+/// `folder`, and every singular it may be the plural of: an ending spells several
+/// (`categories` and `movies`, `boxes` and `courses`), so a name passes by any.
+pub(super) fn readings(folder: &str) -> Vec<String> {
+    const ENDINGS: [(&str, &str); 13] = [
+        ("s", ""),
+        ("ses", "s"),
+        ("ses", "sis"),
+        ("xes", "x"),
+        ("zes", "z"),
+        ("zzes", "z"),
+        ("ches", "ch"),
+        ("shes", "sh"),
+        ("oes", "o"),
+        ("ves", "f"),
+        ("ves", "fe"),
+        ("ices", "ix"),
+        ("ices", "ex"),
+    ];
+    const IRREGULAR: [(&str, &str); 3] = [
+        ("children", "child"),
+        ("criteria", "criterion"),
+        ("people", "person"),
+    ];
+    let (before, last) = folder.split_at(folder.rfind('_').map_or(0, |at| at + 1));
+    let regular = ENDINGS
+        .iter()
+        .filter(|_| !last.ends_with("ss"))
+        .filter_map(|(plural, one)| Some(format!("{}{one}", last.strip_suffix(plural)?)));
+    let irregular = IRREGULAR
+        .iter()
+        .filter(|(plural, _)| *plural == last)
+        .map(|(_, one)| (*one).to_owned());
+    [folder.to_owned(), singular(folder)]
+        .into_iter()
+        .chain(regular.chain(irregular).map(|one| format!("{before}{one}")))
+        .collect()
+}
+
 /// The word a remedy opens a name with: `folder`'s singular, or `folder` itself where
-/// the generator's reading of it may be no word (`statu`, `analytic`, `cours`).
+/// the generator's reading of it may be no word (`statu`, `analytic`, `cours`, `movy`).
 fn subject(folder: &str) -> String {
-    const NO_PLURAL: [&str; 21] = [
+    const MISREAD: [&str; 30] = [
         "alias",
         "analytics",
         "atlas",
         "bias",
+        "calories",
         "canvas",
         "chaos",
+        "cookies",
         "dns",
         "economics",
         "gas",
         "graphics",
+        "hoodies",
         "https",
+        "knives",
         "kudos",
         "lens",
         "logistics",
+        "movies",
         "news",
         "physics",
+        "pies",
+        "selfies",
         "series",
         "sms",
         "species",
         "statistics",
+        "ties",
         "tls",
+        "zombies",
     ];
     let last = folder.rsplit('_').next().unwrap_or(folder);
     let ends = |endings: &[&str]| endings.iter().any(|ending| last.ends_with(ending));
-    let misread = NO_PLURAL.contains(&last)
-        || ends(&["us", "is"])
+    let misread = MISREAD.contains(&last)
+        || ends(&["us", "is", "oes", "lves"])
         || ends(&["ses", "zes", "ches"]) && !ends(&["sses", "tches", "nches", "rches"]);
     if misread {
         folder.to_owned()
@@ -831,7 +880,8 @@ impl Named<'_> {
             let singular_of_its_module = self
                 .words
                 .iter()
-                .any(|word| norm(&singular(word)) == norm(core));
+                .flat_map(|word| readings(word))
+                .any(|word| norm(&word) == norm(core));
             if !singular_of_its_module && names_a_module(core) {
                 let own = place.of_its_own(core).at(folder, &[&file]);
                 return Answer::new(right, here).or_its_own_module(kept, own);
@@ -1268,6 +1318,44 @@ mod tests {
             assert!(given.contains(&Some(role)), "no pair gives {role:?}");
         }
         assert!(!given.contains(&None), "a pair gives no role: {given:?}");
+    }
+
+    #[test]
+    fn a_plural_is_read_in_every_singular_it_may_spell() {
+        for (folder, word) in [
+            ("posts", "post"),
+            ("categories", "category"),
+            ("movies", "movie"),
+            ("boxes", "box"),
+            ("dishes", "dish"),
+            ("courses", "course"),
+            ("licenses", "license"),
+            ("houses", "house"),
+            ("purchases", "purchase"),
+            ("databases", "database"),
+            ("caches", "cache"),
+            ("statuses", "status"),
+            ("sizes", "size"),
+            ("quizzes", "quiz"),
+            ("buses", "bus"),
+            ("heroes", "hero"),
+            ("shoes", "shoe"),
+            ("shelves", "shelf"),
+            ("knives", "knife"),
+            ("archives", "archive"),
+            ("analyses", "analysis"),
+            ("order_people", "order_person"),
+            ("children", "child"),
+            ("indices", "index"),
+            ("address", "address"),
+        ] {
+            assert!(
+                readings(folder).iter().any(|read| read == word),
+                "`{folder}`: {:?}",
+                readings(folder)
+            );
+        }
+        assert!(!readings("names").contains(&"nam".to_owned()));
     }
 
     /// A module named for a role would make its folder read as that role's:

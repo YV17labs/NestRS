@@ -1,5 +1,6 @@
 use std::path::{Path, PathBuf};
 
+use super::climb::climbs;
 use super::evidence::Source;
 use super::role::{Package, Place, Role, judge, readings};
 use super::{Breach, Finding};
@@ -15,23 +16,24 @@ const SKIPPED: &[&str] = &["target", ".git", "node_modules", "migrations"];
 /// `checked` tells an empty finding list apart from a walk that read nothing.
 #[derive(Debug, Default)]
 pub struct Scan {
-    /// Files read that declare a type, an alias included.
+    /// Files the naming law judges: those declaring a type, an alias included.
     pub checked: usize,
     /// Every type whose name and file do not lead to each other, and every file
-    /// that declares no type of its role, or nothing its stem reaches: by path,
-    /// then in source order.
+    /// that declares no type of its role, or nothing its stem reaches, and every
+    /// path climbing more than one level: by file, its names before its paths.
     pub findings: Vec<Finding>,
     /// Every file or directory the walk could not read, with the system's
     /// answer: a file left unread is a file left unjudged.
     pub unreadable: Vec<(PathBuf, std::io::Error)>,
-    /// Every file the rules would judge that Rust's parser refuses, relative to
+    /// Every file the rules would read that Rust's parser refuses, relative to
     /// the root the scan was given, with where it stopped: a file left unparsed
     /// is a file left unjudged.
     pub unparsable: Vec<(PathBuf, syn::Error)>,
 }
 
 /// Walk every `src/` file under `root` and read each type's name against the
-/// file it stands in. A workspace's root manifest that does not read fails it.
+/// file it stands in, and each path against the module it stands in. A
+/// workspace's root manifest that does not read fails it.
 pub fn scan(root: &Path) -> CliResult<Scan> {
     let mut out = Scan::default();
     walk(root, root, None, &mut out)?;
@@ -92,24 +94,28 @@ fn inspect(path: &Path, root: &Path, package: &Package, out: &mut Scan) {
     let relative = path.trim_prefix(root);
     // Rust's own parser, not a scan: this crate ships a `pub struct` inside a
     // template string.
-    let source = match syn::parse_file(&source) {
-        Ok(file) => Source::read(&file),
+    let file = match syn::parse_file(&source) {
+        Ok(file) => file,
         Err(refused) => {
             out.unparsable.push((relative.to_path_buf(), refused));
             return;
         }
     };
-    if source.types.is_empty() {
-        return;
-    }
-    out.checked += 1;
 
-    let mut breaches = judge(&place, &source);
-    if breaches.is_empty() && is_a_slot(path, &place.stem, &source) {
-        breaches.push(Breach::Slot {
-            declared: source.vocabulary,
-        });
+    let mut breaches = Vec::new();
+    if place.names_a_type() {
+        let source = Source::read(&file);
+        if !source.types.is_empty() {
+            out.checked += 1;
+            breaches = judge(&place, &source);
+            if breaches.is_empty() && is_a_slot(path, &place.stem, &source) {
+                breaches.push(Breach::Slot {
+                    declared: source.vocabulary,
+                });
+            }
+        }
     }
+    breaches.extend(climbs(&file, place.module_path()));
     out.findings
         .extend(breaches.into_iter().map(|breach| Finding {
             path: relative.to_path_buf(),
@@ -218,6 +224,44 @@ mod tests {
         std::fs::create_dir_all(&src).unwrap();
         std::fs::write(src.join(name), body).unwrap();
         scan(dir).unwrap()
+    }
+
+    #[test]
+    fn a_climbing_path_is_refused_in_every_source_but_a_test_s() {
+        for (file, rooted) in [
+            ("lib.rs", Some("crate::Above")),
+            ("main.rs", Some("crate::Above")),
+            ("posts/mod.rs", Some("crate::posts::Above")),
+            ("posts/entity.rs", Some("crate::posts::entity::Above")),
+            (
+                "posts/entities/mod.rs",
+                Some("crate::posts::entities::Above"),
+            ),
+            (
+                "posts/entities/post.rs",
+                Some("crate::posts::entities::post::Above"),
+            ),
+            ("posts/constants.rs", Some("crate::posts::constants::Above")),
+            ("testing.rs", None),
+            ("posts/tests.rs", None),
+            ("posts/tests/post.rs", None),
+            ("bin/seed.rs", None),
+        ] {
+            let scan = scan_tree(&BTreeMap::from([(
+                format!("crates/features/src/{file}"),
+                vec!["mod a { mod b { use super::super::Above; } }".to_owned()],
+            )]));
+            let paths: Vec<&str> = scan
+                .findings
+                .iter()
+                .map(|finding| match &finding.breach {
+                    Breach::Climb { rooted, .. } => rooted.as_str(),
+                    other => panic!("{file}: {other:?}"),
+                })
+                .collect();
+            assert_eq!(paths, Vec::from_iter(rooted), "{file}");
+            assert_eq!(scan.checked, 0, "{file}");
+        }
     }
 
     #[test]
@@ -740,7 +784,7 @@ mod tests {
                         home,
                         second.as_ref().map(|second| &second.home),
                     )),
-                    Breach::Slot { .. } | Breach::Vacant { .. } => None,
+                    Breach::Slot { .. } | Breach::Vacant { .. } | Breach::Climb { .. } => None,
                 })
                 .collect();
             let firsts = (!remedies.is_empty()).then_some(None);

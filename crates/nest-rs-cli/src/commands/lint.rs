@@ -2,7 +2,7 @@ use std::collections::BTreeSet;
 use std::path::PathBuf;
 
 use crate::error::{CliError, CliResult, FileAction};
-use crate::lint::scan;
+use crate::lint::{Breach, Finding, scan};
 
 use super::resolve_start;
 
@@ -11,7 +11,8 @@ pub(crate) struct LintOptions {
 }
 
 /// Read every `src/` file under the given root and report each name that does
-/// not lead to its file, and each file whose stem reaches nothing it declares.
+/// not lead to its file, each file whose stem reaches nothing it declares, and
+/// each path climbing more than one level.
 ///
 /// A caller that wants the findings as data calls [`crate::lint::scan`].
 pub(crate) fn run(opts: LintOptions) -> CliResult<()> {
@@ -28,7 +29,8 @@ pub(crate) fn run(opts: LintOptions) -> CliResult<()> {
     }
     if scan.findings.is_empty() && scan.unparsable.is_empty() {
         println!(
-            "  every one of the {} files checked is named for what it declares",
+            "  every one of the {} files checked is named for what it declares, \
+             and no path climbs more than one level",
             scan.checked,
         );
         return Ok(());
@@ -51,15 +53,26 @@ pub(crate) fn run(opts: LintOptions) -> CliResult<()> {
         );
         println!();
     }
+    let (paths, names): (Vec<&Finding>, Vec<&Finding>) = scan
+        .findings
+        .iter()
+        .partition(|finding| matches!(finding.breach, Breach::Climb { .. }));
     let mut failed = Vec::new();
-    let n = scan.findings.len();
+    let n = names.len();
     if n > 0 {
-        let files: BTreeSet<_> = scan.findings.iter().map(|f| &f.path).collect();
+        let files: BTreeSet<_> = names.iter().map(|f| &f.path).collect();
         failed.push(format!(
             "{n} {} the naming law in {} of the {} files checked",
             if n == 1 { "name breaks" } else { "names break" },
             files.len(),
             scan.checked,
+        ));
+    }
+    let n = paths.len();
+    if n > 0 {
+        failed.push(format!(
+            "{n} {} more than one level",
+            if n == 1 { "path climbs" } else { "paths climb" },
         ));
     }
     let unparsable = scan.unparsable.len();

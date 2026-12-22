@@ -5,7 +5,7 @@
 use std::collections::BTreeMap;
 
 use syn::ext::IdentExt;
-use syn::{Attribute, Item, UseTree, Visibility};
+use syn::{Attribute, Item, Meta, UseTree, Visibility};
 
 use super::role::{Declared, Evidence, Role};
 use crate::naming::Transport;
@@ -272,8 +272,16 @@ fn declared_by(item: &Item) -> Option<(String, bool)> {
 
 /// Whether `attr` is `#[cfg(test)]`, written so.
 pub(crate) fn is_cfg_test(attr: &Attribute) -> bool {
-    attr.path().is_ident("cfg")
-        && attr
+    gates_on_test(&attr.meta)
+}
+
+/// Whether `meta`, an attribute's, is `cfg(test)`.
+pub(super) fn gates_on_test(meta: &Meta) -> bool {
+    let Meta::List(list) = meta else {
+        return false;
+    };
+    list.path.is_ident("cfg")
+        && list
             .parse_args::<syn::Path>()
             .is_ok_and(|predicate| predicate.is_ident("test"))
 }

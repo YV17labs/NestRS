@@ -428,6 +428,7 @@ fn the_gated_adapters_compile_over_a_port_keeping_its_entities_in_a_folder() {
     ] {
         nestrs(&workspace, args, &[]);
     }
+    nestrs(&workspace, &["lint"], &[]);
     patch_to_working_tree(&workspace);
 
     if let Err(stderr) = cargo_check(&workspace) {

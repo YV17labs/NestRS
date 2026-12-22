@@ -97,12 +97,14 @@ pub enum Command {
         path: Option<PathBuf>,
     },
 
-    /// Check that every name leads to its file.
+    /// Check that every name leads to its file and no path climbs two levels.
     ///
     /// A controller, a guard, a module or a service is refused where its last
     /// word, its file, its edge or its first word is another's, and so is any
     /// file whose stem reaches nothing it declares. Each refusal prints the
     /// right name, or the right path below `src/`.
+    ///
+    /// A `super::super::` path is refused with the `crate::` path to write.
     #[command(verbatim_doc_comment)]
     Lint {
         /// Project directory to inspect (default: current directory).

@@ -1,6 +1,6 @@
-//! `nestrs lint` — the naming rule, as the command a project's CI runs.
+//! `nestrs lint` — the names and the paths, as the command a project's CI runs.
 //!
-//! The rule is unit-tested beside its code; these prove the exit codes a CI
+//! The rules are unit-tested beside their code; these prove the exit codes a CI
 //! depends on.
 
 use std::fs;
@@ -43,7 +43,14 @@ fn a_tree_named_for_what_it_declares_exits_zero() {
         "stdout: {}",
         String::from_utf8_lossy(&out.stdout)
     );
-    assert!(String::from_utf8_lossy(&out.stdout).contains("1 files checked"));
+    let said = String::from_utf8_lossy(&out.stdout);
+    assert!(
+        said.contains(
+            "  every one of the 1 files checked is named for what it declares, \
+             and no path climbs more than one level\n"
+        ),
+        "{said}"
+    );
 }
 
 #[test]
@@ -74,6 +81,57 @@ fn a_name_that_does_not_lead_to_its_file_fails_the_command() {
         counted.contains("1 name breaks the naming law in 1 of the 1 files checked"),
         "{counted}"
     );
+}
+
+/// An entity's file answers for no name, and for its paths all the same.
+#[test]
+fn a_path_climbing_two_levels_fails_the_command_with_the_path_to_write() {
+    let dir = project(&[(
+        "posts/entities/post.rs",
+        "#[expose(\n    name = \"Post\",\n    service = super::super::service::PostsService,\n)]\n\
+         pub struct Model;",
+    )]);
+    let out = lint(&dir);
+
+    assert!(!out.status.success(), "a printed lint nobody's CI can fail");
+    let said = String::from_utf8_lossy(&out.stdout);
+    assert!(
+        said.contains(
+            "  crates/features/src/posts/entities/post.rs:3\n    \
+             `super::super::service::PostsService` climbs 2 levels\n    \
+             write `crate::posts::service::PostsService` — a path climbs one level at most\n"
+        ),
+        "{said}"
+    );
+    let counted = String::from_utf8_lossy(&out.stderr);
+    assert!(
+        counted.contains("1 path climbs more than one level"),
+        "{counted}"
+    );
+    assert!(!counted.contains("naming law"), "{counted}");
+}
+
+#[test]
+fn names_and_paths_are_counted_apart() {
+    let dir = project(&[(
+        "posts/principal.rs",
+        "use super::super::Above;\nuse super::super::Beside;\npub struct DeskOperator;",
+    )]);
+    let out = lint(&dir);
+
+    assert!(!out.status.success(), "a printed lint nobody's CI can fail");
+    let counted = String::from_utf8_lossy(&out.stderr);
+    assert!(
+        counted.contains(
+            "1 name breaks the naming law in 1 of the 1 files checked; \
+             2 paths climb more than one level"
+        ),
+        "{counted}"
+    );
+    let said = String::from_utf8_lossy(&out.stdout);
+    let name = said.find("DeskOperator").expect("the name is refused");
+    let path = said.find("climbs 2 levels").expect("the path is refused");
+    assert!(name < path, "a file's names come before its paths: {said}");
 }
 
 /// A file the rule reads and Rust's parser refuses is a file it could not

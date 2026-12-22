@@ -360,24 +360,30 @@ impl Place {
         role.plural().is_some() && self.plural.as_deref() == role.plural() && self.stem != "mod"
     }
 
-    /// Whether the file is one no rule reads: Rust's own, Cargo's `src/bin/`, and
-    /// what holds no role by its table.
+    /// Whether the file is one no rule reads: a test's, and Cargo's `src/bin/`.
     pub(super) fn is_unread(&self) -> bool {
-        const UNREAD: [&str; 8] = [
-            "lib",
-            "main",
-            "build",
-            "testing",
-            "tests",
-            "inventory",
-            "constants",
-            "entity",
-        ];
         let mut folders = self.below.rsplit('/').skip(1);
-        UNREAD.contains(&self.stem.as_str())
-            || self.plural.as_deref() == Some("entities")
+        matches!(self.stem.as_str(), "testing" | "tests")
             || self.below.starts_with("bin/")
             || folders.any(|folder| folder == "tests")
+    }
+
+    /// Whether the file's name answers for what it declares: Rust's own does not, nor
+    /// what holds no role by its table.
+    pub(super) fn names_a_type(&self) -> bool {
+        const NAMELESS: [&str; 6] = ["lib", "main", "build", "inventory", "constants", "entity"];
+        !NAMELESS.contains(&self.stem.as_str()) && self.plural.as_deref() != Some("entities")
+    }
+
+    /// The module the file is, from its crate's root: empty for the root's own file.
+    pub(super) fn module_path(&self) -> Vec<String> {
+        let mut module: Vec<String> = self.below.split('/').map(str::to_owned).collect();
+        module.pop();
+        let is_root = module.is_empty() && matches!(self.stem.as_str(), "lib" | "main");
+        if self.stem != "mod" && !is_root {
+            module.push(self.stem.clone());
+        }
+        module
     }
 
     /// The role its file, or its plural folder, is named for.

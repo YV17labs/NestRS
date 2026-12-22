@@ -15,7 +15,7 @@ pub enum PostStatus {
 
 #[expose(
     name = "Post",
-    service = super::super::service::PostsService,
+    service = crate::posts::PostsService,
     graphql,
     soft_delete,
     timestamps

@@ -4,7 +4,11 @@
 //!
 //! What no role names is held in one shape: a stem that reaches **nothing** the
 //! file declares, a file named for a slot rather than a subject.
+//!
+//! A path climbs one level at most, read in every source, those whose name the law
+//! asks nothing of included.
 
+mod climb;
 mod evidence;
 mod finding;
 mod role;

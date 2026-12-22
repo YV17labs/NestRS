@@ -13,7 +13,7 @@ pub enum UserRole {
 
 #[expose(
     name = "User",
-    service = super::super::service::UsersService,
+    service = crate::users::UsersService,
     graphql,
     soft_delete,
     timestamps

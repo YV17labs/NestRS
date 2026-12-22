@@ -1,7 +1,8 @@
 use std::fmt;
 use std::path::PathBuf;
 
-/// One name that does not lead to its file, or one file that leads to no name.
+/// One name that does not lead to its file, one file that leads to no name, or one
+/// path that climbs too far.
 ///
 /// Carries the halves rather than a rendered sentence, so a caller never
 /// parses English.
@@ -13,7 +14,7 @@ pub struct Finding {
     pub breach: Breach,
 }
 
-/// What a file breaks of the naming law.
+/// What a file breaks: the naming law, or the one level a path climbs at most.
 #[derive(Debug)]
 pub enum Breach {
     /// A vocabulary file whose stem reaches nothing it declares.
@@ -40,6 +41,17 @@ pub enum Breach {
         home: Home,
         /// Another such pair, where the type may as well be meant for it.
         second: Option<Box<Second>>,
+    },
+    /// A path climbing two levels or more.
+    Climb {
+        /// The line it opens on, counted from one.
+        line: usize,
+        /// How many `super` it opens with.
+        levels: usize,
+        /// The path as written, a group shown as `{…}`.
+        written: String,
+        /// The same path from the crate's root.
+        rooted: String,
     },
 }
 
@@ -180,7 +192,11 @@ impl Finding {
 
 impl fmt::Display for Finding {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "{}\n    ", self.path.display())?;
+        write!(f, "{}", self.path.display())?;
+        if let Breach::Climb { line, .. } = &self.breach {
+            write!(f, ":{line}")?;
+        }
+        f.write_str("\n    ")?;
         match &self.breach {
             Breach::Slot { declared } => write!(
                 f,
@@ -211,6 +227,16 @@ impl fmt::Display for Finding {
                     None => Ok(()),
                 }
             }
+            Breach::Climb {
+                levels,
+                written,
+                rooted,
+                ..
+            } => write!(
+                f,
+                "`{written}` climbs {levels} levels\n    \
+                 write `{rooted}` — a path climbs one level at most",
+            ),
         }
     }
 }

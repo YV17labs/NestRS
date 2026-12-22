@@ -13,6 +13,12 @@ id='def id: [.provider, .variant, .label // empty] | join("-");'
 # Refused or cut short, it leaves no report: an earlier one would be read beside
 # results it does not render.
 trap 'rm -f "$out"' EXIT
+# jq reads an empty file as no value at all, so its provider would be missing
+# from the report with nothing said.
+for f in "${files[@]}"; do
+  jq -es 'any(.tiers | length > 0)' "$f" >/dev/null \
+    || { echo "$f holds no result, so $DIR makes no report"; exit 1; }
+done
 # One report, one database: two figures read from two databases compare nothing.
 # What each client negotiated is its own.
 if [ "$(jq -s '[.[].fingerprint.database // empty | del(.tls.protocol, .tls.cipher)] | unique | length' "${files[@]}")" -gt 1 ]; then

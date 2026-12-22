@@ -223,7 +223,8 @@ pub(crate) fn validate_feature_name(raw: &str) -> Result<(), String> {
         ));
     }
     validate_not_reserved(&snake)?;
-    Ok(())
+    // `OAuth` splits as `o_auth`, and is the family's word all the same.
+    validate_not_reserved(&trimmed.to_lowercase().replace('-', "_"))
 }
 
 /// The keywords edition 2024, the scaffold's, reserves beyond those `syn`
@@ -337,7 +338,15 @@ impl Names {
 
     /// SQL table name — singular snake (`users` → `user`, `blog_posts` → `blog_post`).
     pub(crate) fn table(&self) -> String {
-        to_kebab(&self.singular).replace('-', "_")
+        // `pascal` writes one capital a word, so a run of them is words of one letter.
+        let mut out = String::new();
+        for ch in self.singular.chars() {
+            if ch.is_uppercase() && !out.is_empty() {
+                out.push('_');
+            }
+            out.extend(ch.to_lowercase());
+        }
+        out
     }
 
     /// Create form derived from the entity (`CreatePost`), bare: it is the
@@ -426,9 +435,12 @@ pub(crate) fn migration_subject(raw: &str) -> Names {
     }
 }
 
+/// `raw` in kebab case, a run of capitals one word (`GUARDS`, `HTTPServer`), as
+/// `#[instance]` splits an ident.
 pub(crate) fn to_kebab(raw: &str) -> String {
+    let chars: Vec<char> = raw.chars().collect();
     let mut out = String::new();
-    for (i, ch) in raw.chars().enumerate() {
+    for (i, &ch) in chars.iter().enumerate() {
         if ch.is_whitespace() || ch == '_' {
             if !out.ends_with('-') && !out.is_empty() {
                 out.push('-');
@@ -436,7 +448,10 @@ pub(crate) fn to_kebab(raw: &str) -> String {
             continue;
         }
         if ch.is_uppercase() {
-            if i > 0 && !out.ends_with('-') {
+            let in_a_run = i > 0
+                && chars[i - 1].is_uppercase()
+                && !chars.get(i + 1).is_some_and(|next| next.is_lowercase());
+            if i > 0 && !in_a_run && !out.ends_with('-') {
                 out.push('-');
             }
             out.extend(ch.to_lowercase());
@@ -561,11 +576,42 @@ mod tests {
             ("exception-filter", "exception_filter"),
             ("ExceptionFilter", "exception_filter"),
             ("exception_filters", "exception_filters"),
+            ("EXCEPTION_FILTER", "exception_filter"),
+            ("EXCEPTION-FILTER", "exception_filter"),
+            ("GUARDS", "guards"),
+            ("Inputs", "inputs"),
+            ("BIN", "bin"),
+            ("OAuth", "oauth"),
+            ("OAUTH", "oauth"),
         ] {
             let refused = validate_feature_name(name).expect_err(name);
             assert!(refused.contains(&format!("`{word}`")), "{name}: {refused}");
         }
         assert!(validate_feature_name("filter").is_ok());
+    }
+
+    /// A run of capitals is one word, as `#[instance]` reads an ident; the words of a
+    /// table are the name's own, one of a single letter included.
+    #[test]
+    fn a_run_of_capitals_is_one_word_and_a_letter_between_two_is_another() {
+        for (raw, snake, table) in [
+            ("ORDERS", "orders", "order"),
+            ("HTTPServer", "http_server", "http_server"),
+            ("BlogPosts", "blog_posts", "blog_post"),
+            ("a_b_tests", "a_b_tests", "a_b_test"),
+            ("x_y", "x_y", "x_y"),
+        ] {
+            let names = Names::parse(raw);
+            assert_eq!(names.snake, snake, "{raw}");
+            assert_eq!(names.table(), table, "{raw}");
+        }
+        for ident in ["GUARDS", "HTTPServer", "ReadReplica", "ExceptionFilter"] {
+            assert_eq!(
+                Names::parse(ident).snake,
+                nest_rs_codegen::snake_case(ident),
+                "{ident}"
+            );
+        }
     }
 
     /// A family's first level is its members': a product module there would

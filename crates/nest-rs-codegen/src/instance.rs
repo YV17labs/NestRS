@@ -104,9 +104,14 @@ pub fn instance_name(ident: &Ident) -> Result<String, String> {
              an instance's name holds no `__` and neither starts nor ends with `_`"
         ));
     }
-    if RESERVED_VOCABULARY.contains(&name.as_str()) {
+    // `OAuth` reads `o_auth`, and is the family's word all the same.
+    let in_one_case = written.to_lowercase();
+    if let Some(word) = RESERVED_VOCABULARY
+        .iter()
+        .find(|word| **word == name || **word == in_one_case)
+    {
         return Err(format!(
-            "#[instance]: `{written}` reads `{name}`, a word the layout reserves — as a \
+            "#[instance]: `{written}` reads `{word}`, a word the layout reserves — as a \
              namespace segment it would read as a binding's or a folder's; name the instance \
              for what it holds"
         ));
@@ -158,6 +163,8 @@ mod tests {
             parse_quote!(ExceptionFilter),
             parse_quote!(Guards),
             parse_quote!(Bin),
+            parse_quote!(GUARDS),
+            parse_quote!(OAuth),
         ] {
             let refused = instance_name(&ident).unwrap_err();
             assert!(refused.contains("a word the layout reserves"), "{refused}");

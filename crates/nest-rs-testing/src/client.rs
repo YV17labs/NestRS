@@ -133,7 +133,7 @@ pub struct TestRequestBuilder<'a> {
 
 impl TestRequestBuilder<'_> {
     /// Appends the header `name: value`, keeping any value already set under
-    /// that name.
+    /// that name. The value is sent as its bytes, text outside ASCII included.
     ///
     /// # Panics
     ///
@@ -153,12 +153,9 @@ impl TestRequestBuilder<'_> {
     /// # }
     /// ```
     #[must_use]
-    pub fn header<V>(mut self, name: impl AsRef<str>, value: V) -> Self
-    where
-        V: TryInto<HeaderValue>,
-    {
+    pub fn header(mut self, name: impl AsRef<str>, value: impl AsRef<[u8]>) -> Self {
         let name = header_name(name.as_ref());
-        let value = value.try_into().unwrap_or_else(|_| {
+        let value = HeaderValue::from_bytes(value.as_ref()).unwrap_or_else(|_| {
             panic!("the value given for the `{name}` header is not a valid header value")
         });
         self.head = self.head.header(name, value);
@@ -360,6 +357,15 @@ mod tests {
         let message = panic.downcast_ref::<String>().expect("a formatted panic");
         assert!(message.contains("`authorization` header"), "{message}");
         assert!(!message.contains("secret"), "{message}");
+    }
+
+    #[tokio::test]
+    async fn a_header_is_sent_as_its_bytes_text_outside_ascii_included() {
+        let client =
+            echoing(|req| String::from_utf8_lossy(req.headers()["x-city"].as_bytes()).into_owned());
+
+        let resp = client.get("/").header("x-city", "Orléans").send().await;
+        resp.assert_text("Orléans").await;
     }
 
     #[tokio::test]

@@ -63,6 +63,7 @@ use nest_rs_ws::WsEnvelope;
 use serde_json::Value;
 use tokio::net::TcpStream;
 use tokio_tungstenite::tungstenite::client::IntoClientRequest;
+use tokio_tungstenite::tungstenite::handshake::client::Request;
 use tokio_tungstenite::tungstenite::protocol::CloseFrame;
 use tokio_tungstenite::tungstenite::{Error as ClientError, Message as ClientMessage};
 use tokio_tungstenite::{MaybeTlsStream, WebSocketStream};
@@ -182,16 +183,18 @@ impl WsApp {
 /// the socket inherits.
 pub struct WsSocketBuilder {
     url: String,
-    headers: Vec<(String, String)>,
+    headers: Vec<(String, Vec<u8>)>,
     timeout: Duration,
 }
 
 impl WsSocketBuilder {
     /// Set a header on the **upgrade request**, where a gateway's
-    /// connection-level guards run.
+    /// connection-level guards run. The value is sent as its bytes, text outside
+    /// ASCII included.
     #[must_use]
-    pub fn header(mut self, name: &str, value: impl Into<String>) -> Self {
-        self.headers.push((name.to_string(), value.into()));
+    pub fn header(mut self, name: impl AsRef<str>, value: impl AsRef<[u8]>) -> Self {
+        self.headers
+            .push((name.as_ref().to_owned(), value.as_ref().to_vec()));
         self
     }
 
@@ -230,6 +233,15 @@ impl WsSocketBuilder {
     /// Open the socket, reporting a refused handshake as an error: the
     /// transport already listens, so the first attempt is the only one.
     pub async fn try_connect(self) -> Result<WsSocket> {
+        let (stream, _) = tokio_tungstenite::connect_async(self.request()?).await?;
+        Ok(WsSocket {
+            stream,
+            timeout: self.timeout,
+        })
+    }
+
+    /// The upgrade request, every header set on it.
+    fn request(&self) -> Result<Request> {
         let mut request = self
             .url
             .as_str()
@@ -240,16 +252,12 @@ impl WsSocketBuilder {
                 nest_rs_http::HeaderName::from_bytes(name.as_bytes())
                     .with_context(|| format!("`{name}` is not a header name"))?,
                 // A test header is often a credential: named, never quoted.
-                value.parse().with_context(|| {
+                nest_rs_http::HeaderValue::from_bytes(value).with_context(|| {
                     format!("header `{name}` holds a value that is not a header value")
                 })?,
             );
         }
-        let (stream, _) = tokio_tungstenite::connect_async(request).await?;
-        Ok(WsSocket {
-            stream,
-            timeout: self.timeout,
-        })
+        Ok(request)
     }
 }
 
@@ -442,7 +450,7 @@ mod tests {
     async fn a_header_value_that_cannot_be_sent_is_named_by_its_header() {
         let refused = WsSocketBuilder {
             url: "ws://127.0.0.1:9/socket".to_owned(),
-            headers: vec![("authorization".to_owned(), "Bearer s3cr3t\n".to_owned())],
+            headers: vec![("authorization".to_owned(), b"Bearer s3cr3t\n".to_vec())],
             timeout: DEFAULT_TIMEOUT,
         }
         .try_connect()
@@ -455,5 +463,18 @@ mod tests {
             "{sentence}"
         );
         assert!(!sentence.contains("s3cr3t"), "{sentence}");
+    }
+
+    #[test]
+    fn an_upgrade_carries_a_header_as_its_bytes_text_outside_ascii_included() {
+        let request = WsSocketBuilder {
+            url: "ws://127.0.0.1:9/socket".to_owned(),
+            headers: Vec::new(),
+            timeout: DEFAULT_TIMEOUT,
+        }
+        .header("x-city", "Orléans")
+        .request()
+        .expect("text outside ASCII is a header value");
+        assert_eq!(request.headers()["x-city"].as_bytes(), "Orléans".as_bytes());
     }
 }

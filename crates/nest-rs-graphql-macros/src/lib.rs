@@ -21,11 +21,11 @@ mod resolver;
 ///
 /// # Expands to
 ///
-/// The original struct, a hidden constructor and the hidden helpers
-/// `#[operations]` reads the struct's injected keys back through, a hidden trait
-/// impl it reads the struct's layers through, and a resolver-membership
-/// descriptor: a resolver listed in no reachable module's `providers` is left out
-/// of the schema with a boot `warn`.
+/// The original struct, its hidden constructor and helpers, a hidden trait impl
+/// `#[operations]` and `#[crud]` read the struct through — its layers, its
+/// `#[meta]` values, how it is built and what that injects — and a
+/// resolver-membership descriptor: a resolver listed in no reachable module's
+/// `providers` is left out of the schema with a boot `warn`.
 #[proc_macro_attribute]
 pub fn resolver(args: TokenStream, input: TokenStream) -> TokenStream {
     ::nest_rs_codegen::reroot(resolver::resolver(args, input).into()).into()
@@ -147,11 +147,13 @@ pub fn operations(args: TokenStream, input: TokenStream) -> TokenStream {
 ///
 /// # Expands to
 ///
-/// A hidden alias per type the operations name, read off the service, and a
-/// hidden function reaching it through the resolver's field; the
-/// missing operation methods — each delegating to the entity's `CrudService`
-/// and declaring `#[authorize(Action, Entity)]` — prepended to the impl block,
-/// then the whole block re-emitted under `#[operations]`.
+/// A hidden alias of the service, read off the block's host so that one no
+/// `#[resolver]` decorates is refused there; one per type the operations name,
+/// read off that alias; a hidden function reaching the service through the
+/// resolver's field; and the missing operation methods — each delegating to the
+/// entity's `CrudService` and declaring `#[authorize(Action, Entity)]` —
+/// prepended to the impl block, then the whole block re-emitted under
+/// `#[operations]`.
 #[proc_macro_attribute]
 pub fn crud(args: TokenStream, input: TokenStream) -> TokenStream {
     ::nest_rs_codegen::__private::reroot_as("`#[crud]`", crud::entry(args, input).into()).into()

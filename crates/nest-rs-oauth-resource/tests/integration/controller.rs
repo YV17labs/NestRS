@@ -46,10 +46,10 @@ impl PostsController {
 /// Stands in for the authorization server's metadata endpoint, answering only the
 /// third URL of the discovery order, so a client must fall through the first two.
 #[controller(path = "/stub-as")]
-struct StubAuthorizationServer;
+struct StubAuthorizationServerController;
 
 #[routes]
-impl StubAuthorizationServer {
+impl StubAuthorizationServerController {
     #[get("/.well-known/openid-configuration")]
     #[public]
     async fn metadata(&self) -> nest_rs_http::Json<Value> {
@@ -83,7 +83,7 @@ fn resource() -> OAuthResourceConfig {
         AuthnModule::for_root(authn()),
         OAuthResourceModule::for_root(resource()),
     ],
-    providers = [PostsController, StubAuthorizationServer, AlwaysUnauthorized],
+    providers = [PostsController, StubAuthorizationServerController, AlwaysUnauthorized],
 )]
 struct DiscoveryApp;
 

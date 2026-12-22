@@ -554,6 +554,10 @@ mod tests {
         ("movies/guard.rs", &["pub struct ApiKeyGuard; impl Guard for ApiKeyGuard {}"], "`ApiKeyGuard` does not open with `Movies`, its module's word => move it to `movies/guards/api_key.rs`, or name it `MoviesGuard` — a word of its own takes a file of its own"),
         ("heroes/guard.rs", &["pub struct ApiKeyGuard; impl Guard for ApiKeyGuard {}"], "`ApiKeyGuard` does not open with `Heroes`, its module's word => move it to `heroes/guards/api_key.rs`, or name it `HeroesGuard` — a word of its own takes a file of its own"),
         ("courses/http/controller.rs", &["#[controller] pub struct CourseController;"], "`CourseController` does not open with `Courses`, its module's word => name it `CoursesController` — a name's first word is its module"),
+        ("posts/http/config.rs", &["#[config] pub struct PostsHttpConfig;", "pub struct RetryHttpConfig;", "pub struct RetryConfig;"], "`RetryHttpConfig` ends in `Config` and carries no `#[config]` => name it `PostRetryHttpOptions` — a struct nested in a config is vocabulary\n`RetryConfig` ends in `Config` and carries no `#[config]` => name it `PostRetry` — a struct nested in a config is vocabulary"),
+        ("posts/http/config.rs", &["#[config] pub struct PostsHttpConfig;", "pub struct HttpV2Config;"], "`HttpV2Config` ends in `Config` and carries no `#[config]` => name it `PostHttpV2Options` — a struct nested in a config is vocabulary"),
+        ("billing/invoices/config.rs", &["#[config] pub struct BillingInvoicesConfig;", "pub struct InvoiceRetryConfig;"], "`InvoiceRetryConfig` ends in `Config` and carries no `#[config]` => name it `InvoiceRetry` — a struct nested in a config is vocabulary"),
+        ("audio/config.rs", &["#[config] pub struct AudioConfig;", "pub struct AudioRetry;", "pub struct AudioRetryOptions;", "pub struct RetryConfig;"], "`RetryConfig` ends in `Config` and carries no `#[config]` => name it `AudioRetryOptionsV2` — a struct nested in a config is vocabulary"),
     ];
 
     /// Read with the imports each writes alone.

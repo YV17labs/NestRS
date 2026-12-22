@@ -891,39 +891,36 @@ impl Named<'_> {
     }
 
     /// The name a struct nested in a module's config takes, `None` for any other type: the
-    /// module's singular then its word, `Options` behind it where that would say an edge
-    /// or is declared beside it.
+    /// module's singular then its word, its edge's kept, and `Options` behind it where that
+    /// would say an edge or is taken in its file.
     fn nested(&self) -> Option<String> {
         if self.role != Role::Config || self.beside.decorated || self.core.is_empty() {
             return None;
         }
-        let module = self.words.first()?;
-        let core = match self.place.says(self.core, self.role) {
+        let (module, core) = (self.words.first()?, self.core);
+        let named_for = match self.place.says(core, self.role) {
             (rest, Some(edge), version) if Some(edge) == self.place.edge => {
                 format!("{rest}{version}")
             }
-            _ => self.core.to_owned(),
+            _ => core.to_owned(),
         };
-        if self.is_the_module(&core) {
+        if self.is_the_module(&named_for) {
             return None;
         }
-        let core = if core.is_empty() {
-            self.core
-        } else {
-            core.as_str()
-        };
-        let subject = subject(module);
-        let opened = opens(core, std::slice::from_ref(&subject)) || opens(core, &self.words);
+        let opened = self.words.iter().any(|word| opens(core, &readings(word)));
         let name = if opened {
             core.to_owned()
         } else {
-            format!("{}{core}", pascal(&subject))
+            format!("{}{core}", pascal(&subject(module)))
         };
         let says_an_edge = self.place.says(&name, self.role).1.is_some();
         let options = format!("{name}Options");
-        [(!says_an_edge).then_some(name), Some(options)]
+        let numbered = (2..).map(|version| format!("{options}V{version}"));
+        (!says_an_edge)
+            .then_some(name)
             .into_iter()
-            .flatten()
+            .chain([options.clone()])
+            .chain(numbered)
             .find(|name| !self.taken(name))
     }
 

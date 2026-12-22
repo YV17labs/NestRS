@@ -9,6 +9,6 @@
 
 mod config;
 mod error;
-mod guard;
-mod strategy;
+mod guards;
+mod strategies;
 mod token;

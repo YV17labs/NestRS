@@ -1,4 +1,4 @@
-//! Covers `src/guard.rs` — a client a token endpoint refuses reads RFC 6749
+//! Covers `src/guards/client_authentication.rs` — a client a token endpoint refuses reads RFC 6749
 //! §5.2's answer, by the method it attempted, whatever route binds the guard.
 //!
 //! Booted, because the refusal must survive the guard stage and the transport:

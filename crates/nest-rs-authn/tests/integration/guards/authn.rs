@@ -1,4 +1,4 @@
-//! Covers `src/guard.rs`.
+//! Covers `src/guards/authn.rs`.
 //!
 //! The guard runs through the HTTP edge's guard stage, as the unit a route of
 //! each posture declares. `AUTHENTICATE_TIMEOUT` is driven over a strategy that

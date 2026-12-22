@@ -11,14 +11,13 @@
 mod algorithm;
 mod config;
 mod credentials;
-mod development;
 mod error;
-mod guard;
+mod guards;
 mod jwks;
 mod module;
 mod password;
 mod principal_identity;
-mod service;
+mod services;
 mod strategies;
 
 use base64::Engine as _;

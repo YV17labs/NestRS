@@ -9,8 +9,8 @@ use nest_rs_config::{Config, ConfigModule, ConfigSetup};
 use nest_rs_core::{Collecting, ContainerBuilder, Discoverable, Module, Registering, Unnamed};
 
 use crate::config::OAuthServerConfig;
-use crate::guard::ClientGuard;
-use crate::strategy::ClientSecretBasicStrategy;
+use crate::guards::ClientGuard;
+use crate::strategies::ClientSecretBasicStrategy;
 
 /// The authorization server's registry, for an app that issues tokens: the
 /// typed import `OAuthServerModule<P>` reads [`OAuthServerConfig<P>`] from

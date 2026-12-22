@@ -1,4 +1,4 @@
-//! Covers `src/development.rs` — a test process, which `TestApp` declares,
+//! Covers `src/guards/development_only.rs` — a test process, which `TestApp` declares,
 //! boots an app listing the guard and serves the route it guards; a deployed
 //! one refuses the boot of an app listing it, and a request the guard reaches
 //! outside development is refused.

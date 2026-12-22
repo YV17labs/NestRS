@@ -9,7 +9,7 @@
 //!    infrastructure.
 //! 2. Mounts `GET /.well-known/oauth-protected-resource` (RFC 9728 §3),
 //!    declared `#[public]`.
-//! 3. Attaches [`ResourceChallenge`], so every `401` carries `resource_metadata`.
+//! 3. Attaches [`OAuthResourceChallengeInterceptor`], so every `401` carries `resource_metadata`.
 //!
 //! The endpoint and the challenge ride the HTTP transport it imports bare.
 //!
@@ -36,7 +36,7 @@ use nest_rs_http::HttpModule;
 
 use crate::config::OAuthResourceConfig;
 use crate::controller::OAuthResourceController;
-use crate::interceptor::ResourceChallenge;
+use crate::interceptor::OAuthResourceChallengeInterceptor;
 use crate::metadata::ProtectedResourceMetadata;
 
 /// DI module for the RFC 9728 discovery surface. Imported bare, it reads
@@ -49,7 +49,7 @@ use crate::metadata::ProtectedResourceMetadata;
         HttpModule,
         OAuthResourceWiring,
     ],
-    providers = [OAuthResourceController, ResourceChallenge],
+    providers = [OAuthResourceController, OAuthResourceChallengeInterceptor],
 )]
 pub struct OAuthResourceModule;
 

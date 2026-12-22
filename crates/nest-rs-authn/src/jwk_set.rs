@@ -191,7 +191,7 @@ mod tests {
 
     /// Every algorithm a JWK Set may verify.
     fn all() -> Vec<Algorithm> {
-        crate::algorithm::algorithms_of(crate::service::JWKS_FAMILIES).collect()
+        crate::algorithm::algorithms_of(crate::services::JWKS_FAMILIES).collect()
     }
 
     /// Key material that decodes: selection never runs a signature.

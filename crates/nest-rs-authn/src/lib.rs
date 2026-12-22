@@ -35,10 +35,9 @@ mod algorithm;
 mod binding;
 mod config;
 mod credentials;
-mod development;
 mod ephemeral_signing_key;
 mod error;
-mod guard;
+mod guards;
 mod jwk_set;
 mod jwks;
 mod module;
@@ -46,16 +45,15 @@ mod password;
 mod principal;
 mod registered_claim;
 pub mod scope;
-mod service;
+mod services;
 mod strategies;
 mod strategy;
 
 pub use algorithm::Algorithm;
 pub use config::AuthnConfig;
 pub use credentials::{basic_credentials, bearer_token};
-pub use development::DevelopmentOnlyGuard;
 pub use error::{AuthError, CredentialError, PasswordError, SignError, UnknownAlgorithmError};
-pub use guard::AuthnGuard;
+pub use guards::{AuthnGuard, DevelopmentOnlyGuard};
 pub use jwks::{
     JWKS_CONNECT_TIMEOUT, JWKS_DEFAULT_MAX_AGE, JWKS_FETCH_TIMEOUT, JWKS_MAX_AGE_CEILING,
     JWKS_MAX_BYTES, JWKS_REFRESH_FLOOR, JWKS_RETRY_AFTER_CEILING, JWKS_STALE_CEILING,
@@ -122,7 +120,7 @@ pub use module::{AuthnModule, AuthnSetup};
 pub use nest_rs_authn_macros::PrincipalIdentity;
 pub use password::{burn_verify, hash_password, verify_password};
 pub use principal::PrincipalIdentity;
-pub use service::{JwtKey, JwtOptions, JwtService};
+pub use services::{JwtKey, JwtOptions, JwtService};
 pub use strategies::JwtStrategy;
 pub use strategy::{AUTHENTICATE_TIMEOUT, Strategy};
 
@@ -133,10 +131,10 @@ pub mod __private {
 
     pub use crate::binding::ResourceBinding;
     pub use crate::ephemeral_signing_key::EphemeralSigningKey;
-    pub use crate::guard::{Verdict, authenticate, check_unit};
+    pub use crate::guards::{Verdict, authenticate, check_unit};
     pub use crate::principal::{
         Actor, ActorField, ActorRefusal, IdentifierAnswer, IdentifierProbe, ScopeList, Tenant,
         TenantField, TenantRefusal, scope_list,
     };
-    pub use crate::service::{forger, sign_unchecked};
+    pub use crate::services::{forger, sign_unchecked};
 }

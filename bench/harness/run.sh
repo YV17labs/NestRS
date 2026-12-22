@@ -107,9 +107,9 @@ ECHO_BODY='{"message":"Hello World"}'
 BEARER='Authorization: Bearer bench'
 COMPRESSED='Accept-Encoding: gzip, br'
 CHIRP=/chirps/01980000-0001-7000-8000-0000000000c8
-# The seconds a request under load has to be answered in, the database server to
-# answer a statement, and a process told to stop to exit. No tunable: every result
-# was held to the same bound.
+# The seconds a process the run starts has to be up in, a request under load to be
+# answered in, the database server to answer a statement, and a process told to stop
+# to exit. No tunable: every result was held to the same bound.
 ANSWER_WITHIN=30
 
 manifest="$PROVIDER_DIR/provider.toml"
@@ -253,24 +253,25 @@ holds() {
   [[ $listening == *"pid=$1,"* ]]
 }
 
-# boot [env K=V...] — spawn the SUT pinned and wait for its own first 200 on /ping;
-# sets `pid` and `booted_ms` (spawn → first 200).
+# boot [env K=V...] — spawn the SUT pinned and wait for its own first 200 on /ping, given
+# up on past ANSWER_WITHIN; sets `pid` and `booted_ms` (spawn → first 200).
 boot() {
-  local t0 i
-  t0=$(date +%s%N)
+  local t0 deadline remaining
+  t0=$(date +%s%N) deadline=$((SECONDS + ANSWER_WITHIN))
   (cd "$PROVIDER_DIR" && detach "$SUT_CPUS" env NODE_ENV=production "${database_env[@]}" "$@" sh -c "exec $start_cmd") >"$tmp/sut.log" 2>&1 &
   pid=$!
   booted_ms=""
-  for i in $(seq 1 3000); do
-    # Bounded: a stopped process still takes the connection, and never answers.
-    if [ "$(curl -s -m "$ANSWER_WITHIN" -o /dev/null -w '%{http_code}' "$base/ping" 2>/dev/null)" = "200" ]; then
+  while remaining=$((deadline - SECONDS)) && [ "$remaining" -gt 0 ]; do
+    # Given what remains, never 0, which curl reads as no bound: a stopped process still takes
+    # the connection. The exit code beside the status: a 200 hung mid-body is still a 200.
+    if [ "$(curl -s -m "$remaining" -o /dev/null -w '%{http_code} %{exitcode}' "$base/ping" 2>/dev/null)" = "200 0" ]; then
       booted_ms=$(( ($(date +%s%N) - t0) / 1000000 ))
       holds "$pid" "$port" && return
     fi
     kill -0 "$pid" 2>/dev/null || fail_with "SUT DIED" "$tmp/sut.log"
     sleep 0.01
   done
-  echo "SUT never answered 200 on $base/ping from the process \`start\` launches (a wrapper must exec its server)"; exit 1
+  fail_with "SUT never answered 200 on $base/ping within ${ANSWER_WITHIN}s, from the process \`start\` launches (a wrapper must exec its server)" "$tmp/sut.log"
 }
 
 # stop — end the SUT; sets `sut_exit`, its status.
@@ -280,19 +281,19 @@ stop() {
 }
 
 # boot_collector — spawn the collector on the load's cores and wait until it listens on its
-# two ports (otelcol.yaml); sets `collector`.
+# two ports (otelcol.yaml), given up on past ANSWER_WITHIN; sets `collector`.
 boot_collector() {
-  local i
+  local deadline=$((SECONDS + ANSWER_WITHIN))
   command -v otelcol >/dev/null \
     || { echo "FAIL t1-exported — no otelcol on PATH (RUNBOOK.md, Prerequisites)"; exit 1; }
   (detach "$LOAD_CPUS" otelcol --config "$BENCH_DIR/harness/otelcol.yaml") >"$tmp/otelcol.log" 2>&1 &
   collector=$!
-  for i in $(seq 1 1000); do
+  while [ "$SECONDS" -lt "$deadline" ]; do
     holds "$collector" 4318 && holds "$collector" 8888 && return
     kill -0 "$collector" 2>/dev/null || fail_with "COLLECTOR DIED" "$tmp/otelcol.log"
     sleep 0.01
   done
-  echo "COLLECTOR never listened on 4318 and 8888"; exit 1
+  fail_with "COLLECTOR never listened on 4318 and 8888 within ${ANSWER_WITHIN}s" "$tmp/otelcol.log"
 }
 
 # dropped <field> — the count the SDK's shutdown line carries on the SUT's

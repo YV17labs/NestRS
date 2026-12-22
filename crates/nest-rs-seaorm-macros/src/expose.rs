@@ -10,46 +10,24 @@ pub(crate) fn expose(args: TokenStream, item: TokenStream) -> TokenStream {
         Ok(item) => item,
         Err(err) => return err.to_compile_error().into(),
     };
-    let mut model = match attr::parse(args.into(), &mut item) {
+    let model = match attr::parse(args.into(), &mut item) {
         Ok(model) => model,
         Err(err) => return err.to_compile_error().into(),
     };
 
+    #[cfg(not(feature = "graphql"))]
     if model.graphql {
-        #[cfg(not(feature = "graphql"))]
-        {
-            return nest_rs_codegen::__private::refused_without(
-                "`#[expose(..., graphql)]`",
-                "nest_rs_graphql",
+        return nest_rs_codegen::__private::refused_without(
+            "`#[expose(..., graphql)]`",
+            "nest_rs_graphql",
+        )
+        .unwrap_or_else(|| {
+            syn::Error::new_spanned(
+                &model.source_ident,
+                "`#[expose(..., graphql)]` requires the `graphql` feature on `nest-rs-seaorm`",
             )
-            .unwrap_or_else(|| {
-                syn::Error::new_spanned(
-                    &model.source_ident,
-                    "`#[expose(..., graphql)]` requires the `graphql` feature on `nest-rs-seaorm`",
-                )
-                .to_compile_error()
-            })
-            .into();
-        }
-    } else if model.has_auto_relations() {
-        return syn::Error::new_spanned(
-            &model.source_ident,
-            "an exposed SeaORM relation requires `#[expose(..., graphql)]` on the entity — use scalar FK columns for HTTP-only entities, or leave the relation unexposed (no `#[expose]`)",
-        )
-        .to_compile_error()
-        .into();
-    }
-
-    if model.graphql && !model.complex && model.has_auto_relations() {
-        model.complex = true;
-    }
-
-    if model.complex && !model.graphql {
-        return syn::Error::new_spanned(
-            &model.source_ident,
-            "`#[expose(complex)]` requires `graphql` — the wire DTO has no GraphQL object shape",
-        )
-        .to_compile_error()
+            .to_compile_error()
+        })
         .into();
     }
 

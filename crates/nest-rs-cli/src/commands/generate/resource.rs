@@ -23,7 +23,7 @@ use crate::context::{Context, TargetApp};
 use crate::error::{CliError, CliResult, read_if_exists};
 use crate::naming::Names;
 use crate::scaffold::{Renderer, Scaffold, ensure_decl, ensure_lines};
-use crate::templates::resource;
+use crate::templates::{entity, resource};
 
 pub(crate) struct ResourceOptions {
     pub name: String,
@@ -63,7 +63,7 @@ pub(crate) fn run(opts: ResourceOptions) -> CliResult<()> {
     };
     let scaffolded_auth = bootstrapped.is_some();
 
-    s.create(root.join("entity.rs"), r.render(resource::ENTITY));
+    s.create(root.join("entity.rs"), r.render(entity::ENTITY));
     s.create(root.join("service.rs"), r.render(resource::SERVICE));
     s.create(root.join("module.rs"), r.render(resource::MODULE));
     s.create(root.join("mod.rs"), r.render(resource::MOD));

@@ -1,11 +1,7 @@
 use nest_rs::seaorm::expose;
 use sea_orm::entity::prelude::*;
 
-#[expose(
-    name = "Notification",
-    service = super::service::NotificationsService,
-    timestamps
-)]
+#[expose(name = "Notification", timestamps)]
 #[sea_orm::model]
 #[derive(Clone, Debug, DeriveEntityModel)]
 #[sea_orm(table_name = "notification")]

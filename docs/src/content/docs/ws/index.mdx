@@ -1315,6 +1315,8 @@ namespace's home on the [environment reference](/configuration/env-reference/):
 - `#[gateway(namespace = …)]` does not compile: `` #[gateway] `namespace` is gone: a gateway's sockets sit in a registry of its own, which no other gateway's push reaches — drop the key, and inject `Arc<WsServer<TheGateway>>` where a provider pushes to them ``.
 - A `#[messages]` method taking `&WsClient` with no gateway, or another gateway's
   `&WsClient<Other>`, does not compile, naming `&WsClient<Self>`.
+- An event that is no string literal, one event or one hook on two methods, a hook
+  returning a value, and a list as `version` do not compile.
 - Two gateways on one path and version fail the boot, naming both.
 - A guard, an interceptor, a filter, a pipe, a `#[meta]` or a posture beside
   `#[on_connect]` or `#[on_disconnect]` is a named compile error.

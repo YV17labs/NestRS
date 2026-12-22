@@ -719,7 +719,7 @@ chain to the store.
   [Authentication](https://nestrs.dev/main/authn/) holds the JWT strategy,
   signing, passwords and their tests;
   [Authorization](https://nestrs.dev/main/authz/) the policy, the row filter,
-  the by-id binding, masking, scopes and every edge; the
+  the by-id binding, masking, scopes, every edge and a policy's tests; the
   [OAuth 2.0 client](https://nestrs.dev/main/oauth-client/),
   [authorization server](https://nestrs.dev/main/oauth-server/) and
   [resource server](https://nestrs.dev/main/oauth-resource/) one role each;
@@ -729,7 +729,7 @@ chain to the store.
   and `nestrs docs` follows the same redirects.
 - **The testing documentation is one page.**
   [Testing](https://nestrs.dev/main/testing/) holds the harness, from the first
-  boot to a policy's tests, and
+  boot to what must be refused, and
   [indexes each capability's own tests](https://nestrs.dev/main/testing/#testing-a-capability).
   Every earlier testing route redirects to it, and `nestrs docs` follows the same
   redirects.
@@ -780,6 +780,20 @@ chain to the store.
   for the seam, and [Rate limiting on Valkey](https://nestrs.dev/main/redis-throttler/)
   holds the Valkey store. Every earlier `/rate-limiting/…`, `/health/…` and
   `/opentelemetry/…` route redirects to the page that holds its text now, and
+  `nestrs docs` follows the same redirects.
+- **The pages a reader starts from are short, an example per idea.**
+  [Coming from Laravel](https://nestrs.dev/main/coming-from-laravel/) is new, and
+  [Coming from NestJS](https://nestrs.dev/main/coming-from-nestjs/) is one page.
+  [Batteries included](https://nestrs.dev/main/batteries-included/) replaces
+  `/packages/`: every umbrella feature once, with its page.
+  [Why NestRS](https://nestrs.dev/main/why/) holds what `/why-not-axum/` said.
+  Each upgrade guide, [from 6.x](https://nestrs.dev/main/upgrading/),
+  [to the unreleased changes](https://nestrs.dev/main/upgrading-unreleased/) and
+  [for the queues](https://nestrs.dev/main/queue/upgrading/), gives every break
+  as a before and after with what to search for.
+  [Decorators](https://nestrs.dev/main/decorators/) opens each family on code
+  using it, and [Publish](https://nestrs.dev/main/publish/) runs the demo, then
+  deploys it a command at a time. Every earlier route redirects, and
   `nestrs docs` follows the same redirects.
 - **An upload takes a `Put`.** `Storage::put_bytes(key, bytes, &put)`,
   `put_stream(key, &put, stream)` and `presign_put(key, &put, expires)` take
@@ -1024,25 +1038,47 @@ chain to the store.
   namespace, one whose variables it did read included: build the reader for the
   config's own, or declare the instance and read it with `read_for` (upgrading,
   step 18).
+- **`#[expose]` refuses a key nothing reads**, at the key, naming what to add or
+  drop: `service` and `complex` without `graphql`; `input` on the primary key, on
+  a column `timestamps` stamps at that write or on an `ignore`d field; `validate`
+  on a field no input carries; `default` and `nullable` on an `ignore`d field; an
+  empty `input()` or `validate()`. A rule that checked nothing read as one that
+  ran.
+  ([Declaring an entity](https://nestrs.dev/main/seaorm/#declaring-an-entity))
+  **Breaking** for an entity writing one, `nestrs g resource` having written
+  `service` with no `graphql` (upgrading, step 20). `complex` without the flag, and
+  `input` or `default` on an `ignore`d field, did not compile already, and are now
+  told so at the key.
+- **`#[routes]` refuses Rust's `#[deprecated]` under a `#[cfg_attr]` too**, naming
+  `#[api(deprecated = "YYYY-MM-DD")]`, where only the plain attribute was refused.
+  ([Deprecating a route](https://nestrs.dev/main/openapi/#deprecating-a-route))
+  **Breaking** for a handler carrying one (upgrading, step 21).
+- `nestrs g resource` names no service on the entity it writes, and
+  `nestrs g graphql` writes `service = …` beside the `graphql` flag, the one that
+  reads it, where the entity names none.
 
 ### Security
 
 - **A WebSocket gateway's sockets sit in a registry of its own, which no other
-  gateway's push reaches.** Every gateway without a namespace shared one
-  registry, so a gateway open to visitors sat beside gateways behind a guard,
-  and a broadcast or a room emit crossed the two postures both ways. Each
-  gateway now holds its sockets, rooms and connection numbers in
-  `WsServer<TheGateway>`, and a provider reaches them only by naming the
-  gateway. A connection's id answers only in the registry that issued it, a
-  handle is typed by its gateway and lent for its unit alone, and
-  `WsClient::emit` files a refused row's line naming its event
+  gateway's push reaches.** On 7.x every gateway without a namespace shares one
+  registry. Before that line's patch, a gateway open to visitors sat there
+  beside gateways behind a guard, and a broadcast or a room emit crossed the two
+  postures both ways; the patch refuses that mix at boot, and gateways
+  identifying their callers by different guards still share it. Each gateway now
+  holds its sockets, rooms and connection numbers in `WsServer<TheGateway>`, and
+  a provider reaches them only by naming the gateway. A connection's id answers
+  only in the registry that issued it, a handle is typed by its gateway and lent
+  for its unit alone, and `WsClient::emit` files a refused row's line naming its
+  event
   ([Isolating each gateway's sockets](https://nestrs.dev/main/ws/#isolating-each-gateways-sockets)).
   **Breaking:** `nest_rs::ws::Global`, `WsServer`'s default type parameter,
   `#[gateway(namespace = …)]`, `Registry` and `WsClient::registry()` are gone,
   `WsNamespaces` is `WsRegistries`, a handler takes `&WsClient<Self>`, which is
   no longer `Clone`, `ConnId` is no longer a `u64` and `WsView::client()` is
   gone; a broadcast that counted on another gateway's sockets reaches its own
-  gateway's alone (upgrading, step 19).
+  gateway's alone, and a connection's number, its text and `Peer::connection`
+  included, no longer tells apart the connections of gateways that shared a
+  registry (upgrading, step 19).
 
 - **A presigned `PUT` signs a `Put`'s user metadata**, each entry beside its
   type, and `PresignedRequest::headers` lists every one for the uploader to
@@ -1238,3 +1274,31 @@ chain to the store.
 - A run-together name (`<PREFIX>_HTTP_PORT`) is no longer answered with a variable
   only a reader over a custom source, a test's `with_vars` included, or the check of
   a seeded config asked for: setting that variable changed nothing.
+- A push through `WsClient::for_test` files no shed-frame line. A handler or a hook
+  tested on its own pushed into an outbox closed from the start, so each `emit` and
+  `broadcast`, and each `to` a room it had joined, filed `server→client frames shed:
+  recipient outbox full (slow/dead client)` at `warn` on `nest_rs::ws`, and a test
+  asserting that its handler warns of nothing failed. The answers are unchanged,
+  `Ok(false)` and `Ok(0)`.
+- Static files answer `404` for a socket or a device as for a FIFO, and open none of
+  them: a socket answered `500`, and a request for a FIFO released the process
+  waiting to write to it. A directory the process may enter but not list answers its
+  `index.html`, where it answered `500`.
+  ([What is never served](https://nestrs.dev/main/static-files/#what-is-never-served))
+- A `#[crud]` on the other edge's struct — `nest_rs::http::crud` on a `#[resolver]`,
+  `nest_rs::graphql::crud` on a `#[controller]` — is refused in one sentence naming
+  the import to write, where rustc's errors named the macro's hidden items.
+- `nestrs g graphql` flags an entity whose `#[expose(...)]` is written by its path or
+  under a `#[cfg_attr]`, each header of it, and leaves one that a build already
+  flags, naming the lines that take its condition; it said the file held none and
+  asked for a second `#[expose]`, which breaks the entity. An `#[expose(...)]` over
+  the entity's `Model` that does not parse refuses the run, naming the file and the
+  line, where the run wrote into it.
+  ([Adding an edge to a port](https://nestrs.dev/main/cli/#adding-an-edge-to-a-port))
+- The next steps of `nestrs g feature` and `nestrs g entity` name no generator the
+  workspace refuses. `nestrs g entity` reads the registered migrations for it, so a
+  `crates/migrations/src/lib.rs` that cannot be read refuses the run, and nothing is
+  written.
+  ([Adding an entity](https://nestrs.dev/main/cli/#adding-an-entity))
+- The architecture rules a scaffold writes say that the process's variables, never a
+  `.env` file, overlay a `for_root` pin, and that `#[module]` refuses a turbofish.

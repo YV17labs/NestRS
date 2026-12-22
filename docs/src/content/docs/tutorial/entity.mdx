@@ -123,12 +123,7 @@ use sea_orm::entity::prelude::*;
 // `deleted_at` and hides a stamped row from `Repo`'s reads; drop it for a
 // resource that should really erase rows. `timestamps` emits the
 // `ActiveModelBehavior`, so the resource must not also write an empty one.
-#[expose(
-    name = "Post",
-    service = super::service::PostsService,
-    soft_delete,
-    timestamps
-)]
+#[expose(name = "Post", soft_delete, timestamps)]
 #[sea_orm::model]
 #[derive(Clone, Debug, DeriveEntityModel)]
 #[sea_orm(table_name = "post")]
@@ -172,9 +167,7 @@ Its flags declare the behaviour the columns imply. `timestamps` stamps
 entity's `ActiveModelBehavior`, so the file carries none of its own.
 `soft_delete` turns `DELETE` into a stamp on `deleted_at` and hides a stamped
 row from `Repo`'s reads; drop it, and the column, for a resource whose rows are
-really erased. `service = super::service::PostsService` names the service
-that owns the entity, which an exposed relation or another feature's loader
-reaches it through.
+really erased.
 
 ## Read the field-level attributes
 

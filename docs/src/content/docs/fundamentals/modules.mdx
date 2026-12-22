@@ -31,6 +31,8 @@ decorator already says the edge.
 | `providers = [...]` | structs this module builds: services, controllers, guards | registered into the flat container, each by one module |
 | `imports = [...]` | other modules, by type or by `Module::for_root(x)` | their providers become injectable here |
 
+Any other key does not compile, nor does a provider listed twice or a generic struct.
+
 ### Starting with an adapter and a root
 
 `nestrs new blog` writes the shape every app keeps. The handler lives in the

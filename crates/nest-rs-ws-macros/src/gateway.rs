@@ -169,7 +169,8 @@ pub(crate) fn gateway(args: TokenStream, input: TokenStream) -> TokenStream {
             pub fn __nestrs_registry(
                 __container: &::nest_rs_core::Container,
             ) -> ::std::sync::Arc<::nest_rs_ws::WsServer<Self>> {
-                // Unreachable once booted: the access graph refuses a missing registry.
+                // The access graph refuses a missing registry before this, but for a gateway a
+                // module registers by hand, which it does not see.
                 ::nest_rs_core::Container::get::<::nest_rs_ws::WsServer<Self>>(__container).expect(
                     "WebSocket gateway requires its connection registry — add `WsModule` to a \
                      module's `imports`; it provides each gateway's",

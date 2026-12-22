@@ -20,6 +20,16 @@ hosts=(
   --set apps.assistant.host=assistant.example.com
   --set apps.live.host=live.example.com
 )
+settings=(
+  --set image.repository=registry.example.com/publish
+  --set image.tag=1.0.0
+  --set ingress.enabled=true
+  --set ingress.className=nginx
+  --set ingress.tls.secretName=publish-tls
+  --set config.HTTP__TRUSTED_PROXIES=10.42.0.0/16
+  --set config.STORAGE__URL=s3://publish
+  --set config.STORAGE__ENDPOINT=https://s3.example.com
+)
 # `@` reads the value from a file, as `--set-file` does.
 secret_values=(
   SEAORM__URL=postgres://user:pass@db:5432/nestrs
@@ -52,7 +62,7 @@ without() {
 without
 line_secrets=("${secrets[@]}")
 # The line the READMEs print.
-install=("${hosts[@]}" "${line_secrets[@]}")
+install=("${settings[@]}" "${hosts[@]}" "${line_secrets[@]}")
 
 fail() {
   echo "FAIL $current: $*"
@@ -138,6 +148,12 @@ configmap() {
   yq ea "select(.kind == \"ConfigMap\") | .data[\"NESTRS_$1\"] // \"\"" "$work/out.yaml"
 }
 
+# ingresses: each Ingress of the last render as host=class/TLS Secret, sorted onto one line.
+# `yq` alone, a document at a time: `ea` would cross every host with every class.
+ingresses() {
+  yq 'select(.kind == "Ingress") | .spec.rules[0].host + "=" + (.spec.ingressClassName // "") + "/" + (.spec.tls[0].secretName // "")' "$work/out.yaml" | words
+}
+
 # needs <key> <app>: the pattern of the refusal's line naming a setting an app cannot run without.
 needs() {
   echo "- $1, which [a-z., ]*apps\\.$2[ ,]"
@@ -173,6 +189,24 @@ if renders "the install line renders" "${install[@]}"; then
   for app in api assistant auth worker; do
     [ "$(annotation "demo-$app" checksum/secret)" = "$checksum" ] || fail "demo-$app's checksum/secret is not every pod's one"
   done
+  image="$(yq ea 'select(.kind == "Deployment" or .kind == "Job") | .spec.template.spec.containers[0].image' "$work/out.yaml" | words | tr ' ' '\n' | uniq)"
+  [ "$image" = registry.example.com/publish:1.0.0 ] || fail "the workloads run [$image], expected the one image named"
+  got="$(ingresses)"
+  want="$(printf '%s.example.com=nginx/publish-tls\n' api assistant auth live | words)"
+  [ "$got" = "$want" ] || fail "Ingresses [$got], expected [$want]"
+  # Every Deployment reads the ConfigMap (`reads` above), so each app trusts the same proxies.
+  [ "$(configmap HTTP__TRUSTED_PROXIES)" = 10.42.0.0/16 ] || fail "no app is handed the trusted proxies"
+  [ "$(configmap STORAGE__URL)" = s3://publish ] || fail "the bucket is not the one named"
+  [ "$(configmap STORAGE__ENDPOINT)" = https://s3.example.com ] || fail "the store's endpoint is not the one named"
+fi
+
+if renders "an issuer's annotation leaves each app its own TLS Secret" "${install[@]}" --set ingress.tls.secretName= \
+  --set 'ingress.annotations.cert-manager\.io/cluster-issuer=letsencrypt'; then
+  got="$(ingresses)"
+  want="$(for app in api assistant auth live; do echo "$app.example.com=nginx/demo-$app-tls"; done | words)"
+  [ "$got" = "$want" ] || fail "Ingresses [$got], expected [$want]"
+  [ "$(yq ea 'select(.kind == "Ingress") | .metadata.annotations["cert-manager.io/cluster-issuer"]' "$work/out.yaml" | words)" \
+    = "letsencrypt letsencrypt letsencrypt letsencrypt " ] || fail "an Ingress names no issuer"
 fi
 
 # A pod's annotations are read where its Secret is not: a hash of live's Secret alone, the

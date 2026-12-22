@@ -334,7 +334,7 @@ ${behaviour}`, { label: `read:${slug}`, phase: 'Document', schema: FINDINGS, ...
 ${listed(untrue)}`)
   }
 
-  const gate = await build('gate', 'Gate', `Your branch is reviewed and documented. Run the gate: flock ${LIVE_LOCK} just ci${[...plan.files].some(f => source(f).startsWith('demo/')) ? `, then demo's own from ${MOUNT}/${tree}/demo: just lint, then flock ${LIVE_LOCK} just test` : ''}. A red check is this change's: fix its cause, commit, and run the gate again until it is green; report done only then, with each command's summary line. Once green, remove the worktree's target directories (rm -rf target demo/target, in the container), and leave the worktree and its branch.`)
+  const gate = await build('gate', 'Gate', `Your branch is reviewed and documented. Run the gate: flock ${LIVE_LOCK} just ci${[...plan.files].some(f => source(f).startsWith('demo/')) ? `, then demo's own from ${MOUNT}/${tree}/demo: just lint, then flock ${LIVE_LOCK} just test unit and flock ${LIVE_LOCK} just test e2e (a bare just test there lists its recipes and runs nothing; just lint needs this tree's own nestrs first on PATH, from cargo build -p nest-rs-cli)` : ''}. A red check is this change's: fix its cause, commit, and run the gate again until it is green; report done only then, with each command's summary line. Once green, remove the worktree's target directories (rm -rf target demo/target, in the container), and leave the worktree and its branch.`)
   if (!gate || !gate.done) return { ...outcome, status: 'red' }
   return { ...outcome, status: 'ready', head: gate.head, left_out: plan.left_out, behaviour }
 }

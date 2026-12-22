@@ -1,14 +1,19 @@
-//! **Entity** template — one `#[expose]`d SeaORM entity (`g entity`).
+//! **Entity** template — one `#[expose]`d SeaORM entity, what `g resource` and
+//! `g entity` both write.
 //!
-//! [`resource::ENTITY`](super::resource::ENTITY) without `service = …`: a
-//! `CrudService` owns exactly one entity and `g entity` writes no service, so the
-//! link is the developer's to declare. The file names no `super::` path, so it
-//! compiles at `entity.rs` or in `entities/`; `nestrs g migration
+//! It names no `service`: the key goes beside `graphql`, and `g graphql` writes
+//! both on the entity the port's service names. It names no `super::` path
+//! either, so it compiles at `entity.rs` or in `entities/`; `nestrs g migration
 //! create_<name>` reads its columns off it.
 
 pub(crate) const ENTITY: &str = r#"use nest_rs::seaorm::expose;
 use sea_orm::entity::prelude::*;
 
+// `soft_delete` + `timestamps` match the three columns this table's migration
+// creates, and the `users/` exemplar. `soft_delete` makes DELETE stamp
+// `deleted_at` and hides a stamped row from `Repo`'s reads; drop it for a
+// resource that should really erase rows. `timestamps` emits the
+// `ActiveModelBehavior`, so the resource must not also write an empty one.
 #[expose(name = "{{entity}}", soft_delete, timestamps)]
 #[sea_orm::model]
 #[derive(Clone, Debug, DeriveEntityModel)]

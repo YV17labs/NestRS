@@ -3,23 +3,38 @@ title: The Publish workspace
 description: One fictional product — a multi-tenant publishing platform — told through five apps that share features and never call each other over RPC.
 ---
 
-import { Aside, CardGrid, LinkCard } from '@astrojs/starlight/components';
+import { Aside } from '@astrojs/starlight/components';
 
-**Publish** is the story the NestRS monorepo tells. Not a crate name — a
-**multi-tenant publishing platform**: publications (orgs), authors (users),
-posts, live comments, background jobs, and an MCP assistant for drafting.
-Several binaries, one workspace, shared `crates/features/`, no chatty RPC
-between deployables — [a modular monolith, deployed per workload](/why/#a-modular-monolith-deployed-per-workload),
-at full size.
+**Publish** is the finished product these docs draw their snippets from: a multi-tenant
+publishing platform, with publications, authors, posts, live comments and background jobs.
+Its five apps share one `crates/features/` and never call each other over RPC:
 
-**Three names run through every page of these docs, and this is the whole
-map.** `hello` is the one-route binary `nestrs new` writes, `blog` is what the
-[tutorial](/tutorial/) builds on top of it, and **Publish** is the finished
-workspace every reference page draws its `users`, `orgs`, `posts` and `audio`
-snippets from. The first two you scaffold in your own workspace with
-`nestrs new`; only Publish is hosted in
-[this repository](https://github.com/YV17labs/NestRS/tree/HEAD/demo). A
-snippet naming `posts` is Publish's unless the page says otherwise.
+```bash
+git clone https://github.com/YV17labs/NestRS
+```
+
+Open it in its dev container, which holds Postgres, Valkey and the object store, then
+start each app in a terminal of its own:
+
+```bash
+cd demo
+nestrs run db up            # applies the migrations
+nestrs run dev auth         # issues tokens, on :3001
+nestrs run dev api          # REST and GraphQL, on :3002
+nestrs run dev assistant    # MCP, on :3003
+nestrs run dev live         # WebSockets, on :3004
+nestrs run dev worker       # runs the jobs, health on :3005
+```
+
+## The three workspaces of these docs
+
+| Name | What it is | Where it lives |
+|---|---|---|
+| `hello` | The one-route app of [Getting started](/getting-started/) | Your machine, by `nestrs new hello` |
+| `blog` | The app the [tutorial](/tutorial/) builds | Your machine, by `nestrs new blog` |
+| Publish | The workspace the reference pages quote | [`demo/`](https://github.com/YV17labs/NestRS/tree/HEAD/demo), in the clone |
+
+A snippet titled *(from the demo)* is Publish's own code, at the path it names.
 
 ## The apps
 
@@ -31,46 +46,101 @@ snippet naming `posts` is Publish's unless the page says otherwise.
 | [`live`](/ws/) | 3004 | Live comments and notifications | WebSockets |
 | [`worker`](/queue/) | 3005 | Async jobs — notifications, audio queue | Queue, Schedule, HTTP (health only) |
 
-```bash
-git clone https://github.com/YV17labs/NestRS && cd NestRS/demo
-nestrs run db up            # Postgres — api + auth
-nestrs run dev auth         # issuer on :3001
-nestrs run dev api          # resource server on :3002
-nestrs run dev live         # WebSockets on :3004
-nestrs run dev assistant    # MCP on :3003
-nestrs run dev worker       # jobs, health on :3005 — needs Redis
-```
+All five open one database, and `api` pushes the jobs `worker` runs through Valkey. An app
+checks a token with `auth`'s public key, without calling it.
 
-`api` and `auth` share the same database and the `features`
-crate; the worker shares Redis with the API's queue producer. Tokens are
-self-contained JWTs — the API verifies with a public key, never calls the
-issuer over HTTP.
-
-Every app reads the workspace's `.env` files, and what is one app's alone sits
-in its own `apps/<app>/.env`: its port, the audience it requires — its own
-origin, so a token minted for one app is refused by the others. `auth`'s
-`.env.development` and `.env.test` add the signing key, the registered clients
-and the resources a sign-in may name
-([an app's own files](/configuration/#an-apps-own-files)).
+In development and in a test, an app reads the workspace's `.env` files, then [its
+own](/configuration/#an-apps-own-files), `apps/<app>/.env`: its port, and the audience a
+token must name. `nestrs run start api` and a deployment run the production profile, which
+reads no app's own file; the chart sets both instead.
 
 ## Deploy it
 
-The workspace ships a container and a Helm chart. One image holds every binary,
-so a Deployment's `command` is the whole difference between the five apps —
-[`demo/Dockerfile`](https://github.com/YV17labs/NestRS/blob/HEAD/demo/Dockerfile)
-builds it, and the chart under
-[`demo/charts/demo/`](https://github.com/YV17labs/NestRS/tree/HEAD/demo/charts/demo)
-deploys it.
+One image holds every binary, and a Helm chart runs each app from it. You bring a cluster
+with an Ingress controller, a Postgres, two Valkeys and an S3 bucket. Run these commands
+from the repository's root.
+
+### Building the image
+
+[`demo/Dockerfile`](https://github.com/YV17labs/NestRS/blob/HEAD/demo/Dockerfile) builds
+the five apps and the migrations together:
+
+```bash
+docker build -f demo/Dockerfile -t registry.example.com/publish:1.0.0 .
+docker push registry.example.com/publish:1.0.0
+```
+
+### Generating the keys
+
+`auth` signs tokens with the private key, and the public one checks them:
 
 ```bash
 openssl genpkey -algorithm ed25519 -out signing.pem
 openssl pkey -in signing.pem -pubout -out verifying.pem
+```
 
-helm install demo demo/charts/demo \
+<Aside type="caution">
+The demo's own keys and client secret are committed, so anyone can mint a token a
+development run accepts. Production reads neither: an app checking tokens refuses its
+boot until you name yours.
+</Aside>
+
+### Registering the clients
+
+A program asks `auth` for a token as a client you registered. Save yours as `clients.json`:
+
+```json
+[
+  {
+    "client_id": "reports",
+    "client_secret": "a long random value",
+    "payload": { "org_id": "018f0000-0000-7000-8000-000000000000", "roles": ["user"] },
+    "scopes": ["posts:read"],
+    "resources": ["https://api.example.com"]
+  }
+]
+```
+
+`payload` gives its token an org and a role, and `resources` lists the apps it may call.
+
+### Getting a certificate
+
+The chart serves every hostname over HTTPS, from a TLS Secret you create. Make one from a
+certificate covering the four hostnames:
+
+```bash
+kubectl create secret tls publish-tls --cert=publish.crt --key=publish.key
+```
+
+With [cert-manager](https://cert-manager.io), skip that command and the
+`ingress.tls.secretName` flag below, and name your issuer. It then fills a Secret per app,
+such as `demo-api-tls`:
+
+```yaml title="charts/demo/values.yaml"
+ingress:
+  annotations:
+    cert-manager.io/cluster-issuer: letsencrypt
+```
+
+### Installing the chart
+
+Put your own values in this command, and the bucket's credentials in the two shell
+variables it reads:
+
+```bash
+helm upgrade --install demo demo/charts/demo \
+  --set image.repository=registry.example.com/publish \
+  --set image.tag=1.0.0 \
+  --set ingress.enabled=true \
+  --set ingress.className=nginx \
+  --set ingress.tls.secretName=publish-tls \
   --set apps.auth.host=auth.example.com \
   --set apps.api.host=api.example.com \
   --set apps.assistant.host=assistant.example.com \
   --set apps.live.host=live.example.com \
+  --set config.HTTP__TRUSTED_PROXIES=10.42.0.0/16 \
+  --set config.STORAGE__URL=s3://publish \
+  --set config.STORAGE__ENDPOINT=https://s3.example.com \
   --set secrets.SEAORM__URL="postgres://user:pass@db:5432/nestrs" \
   --set secrets.REDIS__URL="rediss://redis:6379" \
   --set secrets.REDIS__TRANSCODES__URL="rediss://cache:6379" \
@@ -81,30 +151,24 @@ helm install demo demo/charts/demo \
   --set-file secrets.OAUTH__SERVER__CLIENTS=clients.json
 ```
 
-The secrets are the *Required* list in [`values.yaml`](https://github.com/YV17labs/NestRS/blob/HEAD/demo/charts/demo/values.yaml): a cluster's own services, the
-object store's credentials, the signing keypair, and `clients.json`, the array of clients
-`auth` registers, each with its `client_id`, `client_secret`, `payload`, `scopes` and
-`resources`. The chart derives the cross-app URLs from the hostnames, and each app's
-audience from its own. Leave out a secret, or the hostname of `api`, `assistant`, `auth`
-or `live`, and the install is refused, naming each setting and the apps that cannot run
-without it: an app reading one refuses its boot without it, but for the signing key,
-without which `auth` boots and its token endpoint answers `500`. An app kept off the
-Ingress pins its `AUTHN__AUDIENCE` in its own `config` instead. Social sign-in stays optional: a provider is on once
-a deployment names its `CLIENT_ID` and `CLIENT_SECRET`, and one of the two alone is
-refused like a missing secret.
+| Setting | What to give it |
+|---|---|
+| `ingress.enabled` | `true` publishes each app with a hostname; off by default, nothing outside the cluster reaches them |
+| `ingress.className` | your controller's class; empty, the cluster's default one |
+| `config.HTTP__TRUSTED_PROXIES` | the addresses your controller's pods take, so an app sees each caller's own address behind them ([rate limits](/throttler/#trusting-a-proxy) count on it) |
+| `config.STORAGE__URL` | your bucket; the default is `s3://nestrs`, in `us-east-1` |
+| `config.STORAGE__ENDPOINT` | your S3 server; on AWS, leave it out and set `config.STORAGE__REGION` |
+| `secrets.REDIS__URL` | the Valkey holding the jobs, which must never evict (`noeviction`) |
+| `secrets.REDIS__TRANSCODES__URL` | another one, free to evict: it holds records that expire |
 
-Each app has a Secret of its own, holding the keys of `secrets` it reads and no other:
-`auth`'s signing key and registered clients reach `auth` alone, and the migration job holds
-the database URL. What an app reads is its `reads` in `values.yaml`, read off its modules; a
-key no app reads refuses the install. A key changed rolls every app reading a Secret the
-chart writes, under one checksum of them all: a pod is read where a Secret is not, and a
-checksum of one app's Secret alone would test a guess at the secret it holds. To bring your
-own, `apps.<name>.existingSecret` hands one app a Secret of yours in place of the chart's,
-and `defaults.existingSecret` every app the same one.
+The *Required* list of
+[`values.yaml`](https://github.com/YV17labs/NestRS/blob/HEAD/demo/charts/demo/values.yaml)
+names every secret and the apps reading it: `auth` alone receives the signing key. To bring
+your own Secret, set `apps.<name>.existingSecret`.
 
-Every app is declared in one map, and `kind` says what it becomes in the
-cluster. Migrations are an app like the others — the same image, another binary
-— rendered as a job that runs to completion before any deployment is updated.
+### Declaring an app
+
+An app is one entry of a map, and `kind` says what it becomes in the cluster:
 
 ```yaml title="charts/demo/values.yaml"
 apps:
@@ -113,83 +177,71 @@ apps:
   worker:    { bin: worker, port: 3005 }
 ```
 
-Set the hostnames rather than the URLs. The apps address each other by URL —
-the issuer a token is signed by, the audience each app requires, the resource
-identifier discovery serves, the resources a sign-in may be minted a token for
-— and each of those is some app's public origin, so the chart derives them from
-`apps.<name>.host`. Each app requires its own origin as a token's audience, so
-a token minted for one is refused by the others, and the signing key reaches
-`auth` alone.
+The migrations finish before any other app is updated. An app of yours also lists the
+secrets it needs under `reads`.
 
-Each app's pod sleeps five seconds in a `preStop` hook before its `SIGTERM`, so
-it leaves its Service while it still listens, and the 35-second grace holds that
-sleep and the framework's way down — see
-[leaving the load balancer first](/fundamentals/shutdown/#leaving-the-load-balancer-first).
+### Setting the hostnames
 
-Scaling the queue worker is the one decision the chart does not make for you.
-Each `#[process]` method runs at most its declared `concurrency` per pod — one
-unless it says otherwise — and Publish's processors are I/O, an S3 round-trip or
-one INSERT, so a pod draining thousands of jobs sits near 0% CPU and a
-CPU-driven autoscaler never fires. Queue depth is the signal that moves with the
-work, and [KEDA](https://keda.sh) is what reads it: the chart ships a trigger on
-each queue's `nestrs:queue:{<queue>}:jobs` stream, disabled until you turn it on.
+Set an app's hostname, never the URLs built from it:
+
+```yaml title="charts/demo/values.yaml"
+apps:
+  api:
+    host: api.example.com
+```
+
+The chart derives the tokens' issuer and the audience each app requires, so a token minted
+for one app is refused by the others.
+
+### Scaling the worker
+
+Publish's jobs wait on the network, so the CPU stays idle under a full queue: its length
+says when to add a replica. Install [KEDA](https://keda.sh), which reads it, and turn it
+on:
+
+```yaml title="charts/demo/values.yaml"
+keda:
+  redis:
+    address: redis:6379
+apps:
+  worker:
+    keda:
+      enabled: true
+```
+
 The chart's
 [README](https://github.com/YV17labs/NestRS/tree/HEAD/demo/charts/demo#scaling-the-queue-worker)
-carries the trade-offs, including why replicas stop at one rather than zero.
-
-<Aside type="caution">
-The demo's keypair and its client's secret are committed on purpose, so anyone
-with the repository can mint tokens a development run accepts. Only the
-development and test profiles read them: under production, an app verifying
-tokens refuses its boot until it names its own. Generate your own before
-deploying any of this, and pass it through `secrets`.
-</Aside>
-
-## How the docs use Publish
-
-Three entry points — two learning paths (CLI) and one hosted reference (this repo):
-
-<CardGrid>
-  <LinkCard title="Getting started" href="/getting-started/" description="nestrs new hello — Hello World in 30 seconds (your workspace, not this clone)." />
-  <LinkCard title="Fundamentals" href="/fundamentals/" description="blog step ① — a feature adapter and a root, then modules and providers vocabulary." />
-  <LinkCard title="Tutorial" href="/tutorial/" description="nestrs new blog — build posts (HTTP + DB) in your own apps/blog/." />
-</CardGrid>
-
-- **Getting started** and the **tutorial** scaffold `hello` and `blog` with the
-  CLI — reproducible in any workspace, not checked into this repo.
-- **Fundamentals** walks **`blog` step ①** — a feature adapter and the root importing it
-  (vocabulary only). The tutorial builds the composed layout from page 1 onward.
-- **Reference pages** (HTTP, GraphQL, queue, MCP, …) point at the matching
-  Publish app above — the complex example you clone and explore.
-
-<Aside type="tip">
-The fullest running composition is
-[`apps/api/`](https://github.com/YV17labs/NestRS/tree/HEAD/demo/apps/api)
-(users, orgs, audio, schedule, queue producer). The tutorial feature exemplar
-lives in
-[`crates/features/src/posts/`](https://github.com/YV17labs/NestRS/tree/HEAD/demo/crates/features/src/posts).
-Copy
-[`crates/features/src/users/`](https://github.com/YV17labs/NestRS/tree/HEAD/demo/crates/features/src/users)
-before inventing a second pattern.
-</Aside>
+says why one replica always stays.
 
 ## Feature map
 
-| Feature (`crates/features/`) | Publish role |
-|------------------------------|--------------|
-| `posts` | Blog articles — `api` (HTTP, org + author scoped) |
-| `users` | Authors and editors — `api` |
-| `orgs` | Publications / tenants — `api` |
-| `sign_in` | Password and social sign-in, token issuance — `auth` |
-| `chat` | Live comments — `live` |
-| `notifications` | Notifications — `api`, `live`, `worker` |
-| `audit` | The audit trail on writes — `api` |
-| `audio` | Media attachments + queue/schedule hooks |
-| `authn` / `authz` | JWT verification and row-level policy — `api`, not the tutorial blog |
+| Feature (`crates/features/`) | Publish role | Used by |
+|---|---|---|
+| `posts` | Blog articles, scoped to their org and author | `api` (HTTP, GraphQL), `assistant` |
+| `users` | Authors and editors | `api` (HTTP, GraphQL), `live`, `assistant`, `auth` for sign-in |
+| `orgs` | Publications, the tenants | `api` (HTTP, GraphQL) |
+| `sign_in` | Password and social sign-in, token issuance | `auth` |
+| `chat` | Live comments | `live` |
+| `notifications` | Notifications | `api`, `live`, `worker` |
+| `audit` | The audit trail on writes | `api` |
+| `audio` | Media attachments and their transcoding | `api` (HTTP, schedule), `assistant`, `worker` |
+| `authn` / `authz` | Token verification and row-level policy | `api`, `assistant`, `live` |
+
+## What fails if you get it wrong
+
+| What you did | What you see |
+|---|---|
+| Left out a required secret or hostname | the install is refused, naming each one and the apps that need it |
+| Set a secret no app reads | the install is refused, naming the key |
+| Gave a social provider one of its two credentials | the install is refused, naming the missing one |
+| Enabled the Ingress with no TLS Secret behind it | the controller answers with a certificate of its own, which browsers refuse: [create the Secret](#getting-a-certificate) |
+| Left `ingress.className` out, in a cluster with no default class | no controller serves the Ingresses, and no hostname answers |
+| Left `config.HTTP__TRUSTED_PROXIES` out behind an Ingress | every caller counts as one: the eleventh sign-in of a minute answers `429`, whoever sends it |
 
 ## Going further
 
-- [Split deployment](/security/split-deployment/) —
-  why auth is a separate binary.
+- [Split deployment](/security/split-deployment/) — why `auth` is its own binary.
 - [Build a feature end to end](/tutorial/) — scaffold your own `apps/blog/`.
-- [Testing](/testing/#laying-out-a-suite) — every Publish app ships `tests/e2e/main.rs`.
+- [Leaving the load balancer first](/fundamentals/shutdown/#leaving-the-load-balancer-first)
+  — a pod stops with no request lost.
+- [Testing](/testing/#laying-out-a-suite) — each app's suite.

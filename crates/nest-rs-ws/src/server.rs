@@ -17,10 +17,10 @@ use tokio::sync::mpsc::Sender;
 
 use crate::envelope::WsEnvelope;
 
-/// Identifies one live connection of a [`WsServer`]: issued on connect, never
-/// handed out again, and answered by the registry that issued it alone — any
-/// other finds no connection under it. No number, text or decoded payload makes
-/// one.
+/// Identifies one connection in the [`WsServer`] that issued it: never handed out
+/// again, and answered by that registry alone — any other finds no connection
+/// under it, as its own does once the connection closed, or for the id of a
+/// [`WsClient::for_test`]. No number, text or decoded payload makes one.
 ///
 /// ```compile_fail,E0277
 /// let id = nest_rs_ws::ConnId::from(7);
@@ -64,8 +64,8 @@ pub struct ConnId {
 }
 
 impl ConnId {
-    /// The number its registry gave this connection and no other, counted from
-    /// `0`: what a log line, a span or a client is shown.
+    /// The number its registry gave this id and no other, counted from `0`:
+    /// what a log line, a span or a client is shown.
     pub fn number(self) -> u64 {
         self.number
     }
@@ -172,11 +172,15 @@ impl<G: 'static> nest_rs_core::CarriesRemedy for WsServer<G> {
 }
 
 impl<G: 'static> WsServer<G> {
-    pub(crate) fn connect(&self, outbox: Sender<Frame>) -> ConnId {
-        let id = ConnId {
+    fn issue(&self) -> ConnId {
+        ConnId {
             registry: self.serial,
             number: self.next.fetch_add(1, Ordering::Relaxed),
-        };
+        }
+    }
+
+    pub(crate) fn connect(&self, outbox: Sender<Frame>) -> ConnId {
+        let id = self.issue();
         self.conns.lock().insert(
             id,
             Conn {
@@ -285,7 +289,7 @@ impl<G: 'static> WsServer<G> {
         let sent = conns
             .get(&id)
             .is_some_and(|conn| conn.outbox.try_send(frame.into()).is_ok());
-        // A registered connection that couldn't take the frame has a full outbox.
+        // Still registered, so shed: its outbox is full, or its writer closed it.
         if conns.contains_key(&id) && !sent {
             warn_if_shed(event, "direct", 0, 1);
         }
@@ -377,14 +381,12 @@ impl<G: 'static> WsClient<G> {
         Self { id, server }
     }
 
-    /// A handle on a connection of a registry of `G` made here, which no
-    /// container holds and no socket is served from, for calling
-    /// [`Gateway::dispatch`](crate::Gateway::dispatch) or a hook in a test.
-    /// Sends drop (return `0` / `false`).
+    /// A handle for calling [`Gateway::dispatch`](crate::Gateway::dispatch) or a
+    /// hook in a test, on a registry of `G` made here, which no container holds and
+    /// no connection sits in: what it sends reaches no one (`0` / `false`).
     pub fn for_test() -> Self {
         let server = Arc::new(WsServer::<G>::default());
-        let (tx, _rx) = tokio::sync::mpsc::channel(1);
-        let id = server.connect(tx);
+        let id = server.issue();
         Self { id, server }
     }
 
@@ -786,24 +788,81 @@ mod tests {
     }
 
     #[test]
-    #[expect(
-        clippy::let_underscore_must_use,
-        reason = "the test proves an emit into a dropped outbox does not panic; its result is not the point"
-    )]
-    fn ws_client_for_test_yields_a_dropable_outbox() {
+    fn what_a_tests_client_sends_reaches_no_one_and_files_no_line() {
+        let logs = nest_rs_testing::LogCapture::install();
         let client = WsClient::<Detached>::for_test();
-        let _ = client.emit("hello", &"world");
-        let _ = client.id();
+        client.join("lobby");
+
+        let sent = "for no one";
+        assert!(!client.emit("hello", &sent).expect("serializes"));
+        assert_eq!(client.to("lobby", "hello", &sent).expect("serializes"), 0);
+        assert_eq!(client.broadcast("hello", &sent).expect("serializes"), 0);
+        client.leave("lobby");
+        assert!(logs.events().is_empty(), "{:#?}", logs.events());
+    }
+
+    #[test]
+    fn a_tests_client_is_the_first_of_a_registry_of_its_own() {
+        let first = WsClient::<Detached>::for_test().id();
+        let second = WsClient::<Detached>::for_test().id();
+
+        assert_eq!([first, second].map(ConnId::number), [0, 0]);
+        assert_ne!(first, second);
+    }
+
+    #[test]
+    fn a_tests_client_still_refuses_what_does_not_serialize() {
+        let logs = nest_rs_testing::LogCapture::install();
+        let client = WsClient::<Detached>::for_test();
+        let unwritable = HashMap::from([((1, 2), "a JSON key is a string")]);
+
+        assert!(client.emit("tick", &unwritable).is_err());
+        assert!(client.to("lobby", "tick", &unwritable).is_err());
+        assert!(client.broadcast("tick", &unwritable).is_err());
+        assert!(logs.events().is_empty(), "{:#?}", logs.events());
+    }
+
+    #[test]
+    fn a_tests_client_files_the_line_of_a_row_that_refuses_naming_the_event() {
+        let client = WsClient::<Detached>::for_test();
+
+        assert!(client.emit("direct", &Refusing).is_err());
+        assert!(client.to("lobby", "room", &Refusing).is_err());
+        assert!(client.broadcast("broadcast", &Refusing).is_err());
+        assert_eq!(
+            *RECORDED.lock(),
+            ["direct", "room", "broadcast"].map(|event| Some(event.to_owned())),
+        );
+    }
+
+    /// Asserts that `logs` holds one shed line, for `tick`, with these values.
+    #[track_caller]
+    fn assert_shed_line(logs: &nest_rs_testing::LogCapture, kind: &str, sent: usize, shed: usize) {
+        let event = logs.expect_one(
+            "nest_rs::ws",
+            "server→client frames shed: recipient outbox full (slow/dead client)",
+        );
+        assert_eq!(event.level, "warn");
+        assert_eq!(event.field("event").as_deref(), Some("tick"));
+        assert_eq!(event.field("kind").as_deref(), Some(kind));
+        assert_eq!(event.field("sent"), Some(sent.to_string()));
+        assert_eq!(event.field("shed"), Some(shed.to_string()));
+    }
+
+    /// An outbox that refuses the next frame, and the receiver keeping it open.
+    fn full_outbox() -> (Sender<Frame>, Receiver<Frame>) {
+        let (tx, rx) = tokio::sync::mpsc::channel(1);
+        tx.try_send(Frame::from("occupied"))
+            .expect("the first frame fits");
+        (tx, rx)
     }
 
     #[test]
     fn a_full_outbox_reports_the_frames_it_dropped_rather_than_losing_them_silently() {
         let logs = nest_rs_testing::LogCapture::install();
         let server = WsServer::<Detached>::default();
-        let (tx, _rx) = tokio::sync::mpsc::channel::<Frame>(1);
-        let id = server.connect(tx.clone());
-        tx.try_send(Frame::from("occupied"))
-            .expect("the first frame fits");
+        let (tx, _rx) = full_outbox();
+        let id = server.connect(tx);
 
         assert!(
             !server
@@ -811,14 +870,49 @@ mod tests {
                 .expect("the payload serializes"),
             "a full outbox sheds the frame",
         );
+        assert_shed_line(&logs, "direct", 0, 1);
+    }
 
-        let event = logs.expect_one(
-            "nest_rs::ws",
-            "server→client frames shed: recipient outbox full (slow/dead client)",
-        );
-        assert_eq!(event.level, "warn");
-        assert_eq!(event.field("event").as_deref(), Some("tick"));
-        assert_eq!(event.field("kind").as_deref(), Some("direct"));
-        assert_eq!(event.field("shed").as_deref(), Some("1"));
+    #[test]
+    fn an_outbox_closed_under_a_registered_connection_files_the_shed_line_for_every_push() {
+        type Push = fn(&WsServer<Detached>, ConnId) -> Result<usize, serde_json::Error>;
+        let pushes: [(&str, Push); 3] = [
+            ("direct", |server, id| {
+                server.emit(id, "tick", &1).map(usize::from)
+            }),
+            ("room", |server, _| server.emit_to("lobby", "tick", &1)),
+            ("broadcast", |server, _| server.broadcast("tick", &1)),
+        ];
+
+        for (kind, push) in pushes {
+            let logs = nest_rs_testing::LogCapture::install();
+            let server = WsServer::<Detached>::default();
+            let id = server.connect(unbounded_channel().0);
+            server.join(id, "lobby");
+
+            assert_eq!(push(&server, id).expect("serializes"), 0, "{kind}");
+            assert_shed_line(&logs, kind, 0, 1);
+        }
+    }
+
+    #[test]
+    fn a_push_to_several_reports_how_many_took_the_frame_and_how_many_shed_it() {
+        type Push = fn(&WsServer<Detached>) -> Result<usize, serde_json::Error>;
+        let pushes: [(&str, Push); 2] = [
+            ("room", |server| server.emit_to("lobby", "tick", &1)),
+            ("broadcast", |server| server.broadcast("tick", &1)),
+        ];
+
+        for (kind, push) in pushes {
+            let logs = nest_rs_testing::LogCapture::install();
+            let server = WsServer::<Detached>::default();
+            let outboxes = [unbounded_channel(), unbounded_channel(), full_outbox()];
+            for (tx, _) in &outboxes {
+                server.join(server.connect(tx.clone()), "lobby");
+            }
+
+            assert_eq!(push(&server).expect("serializes"), 2, "{kind}");
+            assert_shed_line(&logs, kind, 2, 1);
+        }
     }
 }

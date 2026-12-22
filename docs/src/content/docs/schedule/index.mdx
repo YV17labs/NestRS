@@ -468,6 +468,10 @@ error: #[cron]: "every monday" is not a cron expression: Invalid pattern: Patter
 | two jobs under one `Host::method` in one app | the boot fails, naming where each was declared |
 | two jobs firing once under one `key` in one app | the boot fails, naming both |
 | an invalid cron literal or `tz` name | a compile error |
+| a cron step written `5/5` | a compile error asking for `*/5` or a range, `5-59/5` |
+| an interval or a `timeout` with no unit, or of zero | a compile error listing the units |
+| a `timeout` past `"24h"`, or `replicas` other than `"each"` and `"one"` | a compile error saying what the key takes |
+| `retries`, `concurrency`, `throttle` or `queue` on a trigger | a compile error saying why a tick has none |
 | an invalid `CronExpression` | the boot fails, naming the job and the value |
 
 ## Going further

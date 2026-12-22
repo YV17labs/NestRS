@@ -15,6 +15,8 @@ use nest_rs_codegen::__private::{
     impl_self_ident, parse_crud_args, resource_noun, unit_of_work_required,
 };
 
+use crate::controller::controller_host;
+
 pub(crate) fn entry(args: TokenStream, input: TokenStream) -> TokenStream {
     let item = match pair::HTTP.parse_operations(input.into()) {
         Ok(item) => item,
@@ -296,9 +298,10 @@ fn by_id_path_check(self_ty: &syn::Type, ops: GeneratedOps) -> Option<TokenStrea
          `#[controller]` path names parameters of its own — mount the resource under a path \
          naming none, or write {ops} by hand",
     );
+    let host = controller_host(self_ty);
     Some(quote! {
         const _: () = ::core::assert!(
-            <#self_ty>::__nestrs_controller_path_parameters() == 0,
+            #host::PATH_PARAMETERS == 0,
             #message,
         );
     })

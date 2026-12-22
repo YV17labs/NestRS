@@ -193,7 +193,7 @@ validation, the unit of work's transaction, and the service; the
 <Aside type="tip">
 The rest of the negative-path matrix — `403` across tenants, a failed write that
 rolls back — lives in [`api`](/testing/#testing-what-must-be-refused), and field
-masking in [the policy's tests](/testing/#asserting-the-fields-a-grant-leaves), once
+masking in [the policy's tests](/authz/#asserting-the-fields-a-grant-leaves), once
 row-level policy is in play. Copy those patterns when you wire
 [`users`](/tutorial/authorization/); `blog` grants one blanket rule, so it has no
 cross-tenant case to assert yet.

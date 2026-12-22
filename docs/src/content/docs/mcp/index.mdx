@@ -1298,6 +1298,8 @@ Bounds are on the [environment reference](/configuration/env-reference/#mcp--pre
 - A resource's answer borrowing through `&'a self`, such as `Json<&'a str>`, is
   rustc's `E0261`: the answer's type is read outside the method.
 - A tool with neither a `description` nor a doc comment does not compile.
+- A `#[resource]` with no `template`, `#[resources]` in a block with no `#[resource]`
+  to read what it lists, and an operation returning no `Result` do not compile.
 - `version`, `instructions` or another server field on a host, and a layer beside
   a hand-written host, do not compile.
 - A deployment reached under a real hostname answers `403` until

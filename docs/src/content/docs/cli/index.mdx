@@ -297,7 +297,7 @@ has none. The rest follows the edge, and whether the port's service implements
 | Edge | On either port | Over a `CrudService` port |
 |---|---|---|
 | `g http` | `#[use_guards(AuthnGuard, AuthzGuard)]` on the controller, with `AuthzModule` imported; an opening is a `#[public]` you write | `#[crud(service = …)]` in the route's place, and `SeaOrmDatabaseModule` at the root |
-| `g graphql` | `AuthzGraphqlModule`, written under `crates/features/src/authz/`, without which `/graphql` runs with no ability; one query under `#[authorize(Read, …)]` ([Granting a generated operation](#granting-a-generated-operation)), behind `#[use_guards(AuthzGuard)]` alone, since `AuthnGuard` checks HTTP requests only and a resolver refuses it at compile time | `#[crud(service = …)]` in the query's place, `SeaOrmDatabaseModule` at the root, and the `graphql` flag on the service's entity with the crate features that flag needs ([Leaving GraphQL out](/seaorm/#leaving-graphql-out)) |
+| `g graphql` | `AuthzGraphqlModule`, written under `crates/features/src/authz/`, without which `/graphql` runs with no ability; one query under `#[authorize(Read, …)]` ([Granting a generated operation](#granting-a-generated-operation)), behind `#[use_guards(AuthzGuard)]` alone, since `AuthnGuard` checks HTTP requests only and a resolver refuses it at compile time | `#[crud(service = …)]` in the query's place, `SeaOrmDatabaseModule` at the root, and on the service's entity the `graphql` flag, with `service = …` beside it where the entity names none, and the crate features that flag needs ([Leaving GraphQL out](/seaorm/#leaving-graphql-out)) |
 | `g ws` | the same two guards on the gateway, with `AuthzModule` imported and no authz module of its own; they run at the upgrade and cover its messages | a message broadcasting an empty list until you write its read |
 | `g mcp` | `AuthzMcpModule`, written under `crates/features/src/authz/`, without which `/mcp` denies every call; one tool under `#[authorize(Read, …)]`, behind that module's guards alone | a tool answering `[]` until you write its read |
 | `g queue` | the command and its `#[queue]` marker at the port, `RedisQueueModule` at the root, and [the outbox's migration](/queue/#pushing-inside-a-transaction) in `crates/migrations`, where the workspace keeps that crate, which `nestrs run db up` applies | the same |
@@ -312,9 +312,15 @@ line.
 The port's service is read wherever its module tree declares it: `service.rs`,
 `services/` or a provider's file beside them, and a file no `mod` declares is
 not read, as the compiler reads none. When the service leads to no file of the
-port, or that file holds no `#[expose(...)]`, the next steps say so and the
-`graphql` flag is yours to add. A port file that does not parse refuses the run,
-naming its line, and nothing is written.
+port, or that file holds no `#[expose(...)]`, the next steps say so, and the
+`graphql` flag is yours to add, with the `service` it reads. A port file that does
+not parse, or an `#[expose(...)]` over the entity that `g graphql` cannot read,
+refuses the run, naming its line, and nothing is written.
+
+An entity writing its `#[expose(...)]` [once per build](/seaorm/#leaving-graphql-out),
+each under a `#[cfg_attr]`, is flagged in each. Where one of them names `graphql`
+already and another does not, the entity is left as written, and the next steps
+name the two lines of the port's `mod.rs` that take its condition.
 
 ### Adding an entity
 
@@ -329,12 +335,23 @@ A feature with none gets `posts/entity.rs`, one with `posts/entities/` a file
 there. Growing into the second shape moves `entity.rs` to `entities/post.rs`,
 rewrites `super::` paths, SeaORM's strings included, and keeps
 `crate::posts::Entity` naming it; a reference it cannot rewrite with certainty
-refuses the run, naming its file and line. The entity names no service, whose
-`#[expose(service = …)]` line the next steps spell.
+refuses the run, naming its file and line.
+
+The entity names no service and carries no `graphql`. `nestrs g graphql <feature>`
+writes both on one entity, the one the feature's service implements `CrudService`
+for, wherever it moved; in a feature that has its `graphql/` adapter already, the
+next steps spell the line to add by hand. A further entity takes a service
+of its own, since a `CrudService` owns one entity, and `g graphql` leaves it
+alone: you write `graphql, service = …` in its `#[expose(...)]`, naming that
+service.
+
+Where a registered migration creates the table, the next steps name its file
+instead of `g migration`. A `crates/migrations/src/lib.rs` that is there and
+cannot be read refuses the run, naming it, and nothing is written.
 
 An adapter generated afterwards reads the same shape: `g mcp` and `g graphql`
 gate on `crate::posts::Entity`, the first entity, with no `#[subject]` beside
-it. `g graphql` flags the entity your `CrudService` names, wherever it moved.
+it.
 
 ### Adding the auth adapter
 

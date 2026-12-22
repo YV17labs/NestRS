@@ -1,0 +1,490 @@
+---
+title: Coming from Laravel
+description: Map Laravel's vocabulary onto NestRS, from a route and a policy to a queued job and an artisan command.
+---
+
+A controller, a service it is given, a policy that decides: the pieces keep their
+jobs. Here is a controller publishing a post in Laravel:
+
+```php title="app/Http/Controllers/PostController.php"
+class PostController extends Controller
+{
+    public function __construct(private PostService $posts) {}
+
+    public function publish(Post $post): PostResource
+    {
+        Gate::authorize('update', $post);
+
+        return new PostResource($this->posts->publish($post));
+    }
+}
+```
+
+And the same action in NestRS:
+
+```rust title="crates/features/src/posts/http/controller.rs (from the demo, abridged)"
+use std::sync::Arc;
+
+use nest_rs::authz::Update;
+use nest_rs::http::{Json, Result, controller, crud};
+use nest_rs::seaorm::Authorized;
+
+use super::interceptor::PostAuditInterceptor;
+use crate::authn::AuthnGuard;
+use crate::authz::AuthzGuard;
+use crate::posts::{Entity as PostEntity, Post, PostAuthorGuard, PostError, PostsService};
+
+#[controller(path = "/posts")]
+#[use_guards(AuthnGuard, AuthzGuard)]
+#[use_interceptors(PostAuditInterceptor)]
+pub struct PostsController {
+    #[inject]
+    svc: Arc<PostsService>,
+}
+// …
+impl PostsController {
+    #[post("/{id}/publish")]
+    #[authorize(Update, bind = PostsService)]
+    #[use_guards(PostAuthorGuard)]
+    // …
+    async fn publish(&self, post: Authorized<Update, PostEntity>) -> Result<Json<Post>, PostError> {
+        Ok(Json(self.svc.publish(post.into_inner()).await?))
+    }
+}
+```
+
+`#[authorize(Update, bind = PostsService)]` loads the row and runs the policy
+before the body: a post the caller may not update answers `403`.
+
+## The equivalence table
+
+| Laravel | NestRS |
+|---|---|
+| `Route::get('/posts/{post}')` | `#[get("/{id}")]` in a [`#[routes]` impl](/http/#declaring-a-route) |
+| `Route::apiResource` | [`#[crud]`](/seaorm/#generating-crud) |
+| a controller class | `#[controller]`, listed in a [module's `providers`](/fundamentals/modules/) |
+| constructor injection | an [`#[inject]` field](/fundamentals/providers/) |
+| a service provider's `register`, `boot` | `#[module]`, [`#[on_module_init]`](/fundamentals/lifecycle/) |
+| `bind(Contract::class, Impl::class)` | [`Impl as dyn Contract`](/fundamentals/providers/#hiding-the-implementation-behind-a-trait) |
+| a facade, `app()` | an injected field [the boot checks](/fundamentals/providers/#the-access-graph) |
+| middleware | a guard, an interceptor or a pipe, [by role](/fundamentals/request-lifecycle/#where-a-middleware-lands) |
+| `FormRequest` | an [`#[input]` struct](/pipes/#validating-input) taken as `Json<T>` |
+| an Eloquent model, `#[Fillable]` or `$fillable` | [an entity](/seaorm/#declaring-an-entity) under `#[expose]`, `input(create, update)` |
+| `#[Hidden]` or `$hidden`, an API resource | no `#[expose]`, or the policy's [`.fields`](/authz/#masking-a-reply) |
+| a global scope | [a grant's `.when`](/authz/#filtering-rows) |
+| route model binding | [`#[authorize(Update, bind = PostsService)]`](/authz/#binding-a-route-to-a-row) |
+| a policy, `Gate::define` | one [`AbilityFactory`](/authz/#writing-the-policy) |
+| `DB::transaction` | [the unit of work](/database/#units-of-work), and `atomic` |
+| `SoftDeletes` | [`soft_delete`](/seaorm/#soft-deleting-rows) |
+| a migration | [a SeaORM migration](/cli/#writing-a-migration) |
+| a seeder | the workspace's [`seed` binary](/cli/#running-tasks) |
+| a `ShouldQueue` job | [`#[queue]`](/queue/#pushing-jobs) and `#[process]` |
+| `dispatch()`, `->delay()` | [`push`, `push_with`](/queue/#pushing-from-a-service) |
+| `->afterCommit()` | the default [inside a unit](/queue/#pushing-inside-a-transaction) |
+| `#[Tries(3)]` or `$tries = 3` | [`retries = 2`](/queue/#setting-the-retry-budget), the attempts after the first |
+| `failed_jobs` | [the dead letter](/queue/#retries-and-failure) |
+| the scheduler | [`#[cron]`, `#[every]`](/schedule/#declaring-jobs) |
+| `onOneServer()` | [`replicas = "one"`](/schedule/#firing-once-across-replicas) |
+| an event, its listener | `emit`, [`#[on_event]`](/events/#listening) |
+| broadcasting | [a WebSocket gateway](/ws/#pushing-from-a-service) |
+| `Storage::disk()` | [`Storage`](/storage/) |
+| the `throttle` middleware | [`ThrottlerGuard`](/throttler/) |
+| `Http::get()` | your `reqwest` client under [`ReqwestMiddleware`](/reqwest/) |
+| Socialite | [`SocialModule`](/social/) |
+| Passport's client credentials grant | [the token endpoint](/oauth-server/), which holds no other grant |
+| Sanctum | [a bearer strategy](/authn/) |
+| `config()` | [a `#[config]` struct](/configuration/) |
+| `Log::info()` | [`tracing::info!`](/logging/) |
+| an exception's `render()` | [`ToProblem`](/http/#errors) |
+
+## Serving a request
+
+### Registering a route
+
+There is no routes file. A module lists the controller, and the app imports the
+module:
+
+```rust title="crates/features/src/posts/http/module.rs (from the demo)"
+use nest_rs::core::module;
+
+use super::controller::PostsController;
+use super::interceptor::PostAuditInterceptor;
+use crate::authz::AuthzModule;
+use crate::posts::PostsModule;
+
+#[module(
+    imports = [PostsModule, AuthzModule],
+    providers = [PostsController, PostAuditInterceptor],
+)]
+pub struct PostsHttpModule;
+```
+
+The boot files a `mounted` line for each route.
+
+### Validating a form
+
+The rules sit on the type, and the handler takes it:
+
+```rust title="crates/features/src/posts/http/controller.rs"
+use nest_rs::core::input;
+use nest_rs::http::{Json, Result, routes};
+// …
+
+#[input]
+pub struct SchedulePostDto {
+    #[validate(length(min = 1, max = 120))]
+    pub title: String,
+    #[validate(url)]
+    pub cover: Option<String>,
+}
+
+#[routes]
+impl PostsController {
+    #[post("/schedule")]
+    #[authorize(Create, PostEntity)]
+    async fn schedule(&self, Json(form): Json<SchedulePostDto>) -> Result<()> { /* … */ }
+}
+```
+
+A field that breaks a rule answers `400` with the list of failures, before the
+body runs.
+
+## Working with data
+
+### Declaring a model
+
+One struct declares the table, the inputs and the wire type:
+
+```rust title="crates/features/src/posts/entities/post.rs (from the demo, abridged)"
+#[expose(
+    name = "Post",
+    service = super::super::service::PostsService,
+    graphql,
+    soft_delete,
+    timestamps
+)]
+#[sea_orm::model]
+#[derive(Clone, Debug, DeriveEntityModel)]
+#[sea_orm(table_name = "post")]
+pub struct Model {
+    // …
+    #[expose(input(create, update), validate(length(min = 1)))]
+    pub title: String,
+    // …
+    pub deleted_at: Option<DateTimeWithTimeZone>,
+    // …
+    #[sea_orm(belongs_to, from = "author_id", to = "id")]
+    #[expose]
+    pub author: HasOne<crate::users::Entity>,
+}
+```
+
+A client may send `title`. It never sees `deleted_at`, which carries no `#[expose]`.
+
+### Querying rows
+
+`Repo` starts from the rows the caller may read:
+
+```rust title="crates/features/src/posts/service.rs"
+use nest_rs::authz::Action;
+use nest_rs::seaorm::{Repo, ServiceError};
+use sea_orm::ColumnTrait;
+
+use super::entities::post::{Column, Entity as Posts, Model};
+// …
+
+impl PostsService {
+    pub async fn by_title(&self, title: &str) -> Result<Option<Model>, ServiceError> {
+        let row = Repo::<Posts>::scoped(Action::Read)
+            .filter(Column::Title.eq(title))
+            .one()
+            .await?;
+        Ok(row)
+    }
+}
+```
+
+Your filter narrows the policy's, and never replaces it.
+
+### Writing a policy
+
+One file answers for every model:
+
+```rust title="crates/features/src/authz/ability.rs (from the demo, abridged)"
+use nest_rs::authz::{AbilityBuilder, AbilityFactory, Action};
+use nest_rs::core::injectable;
+// …
+use crate::Claims;
+// …
+use crate::users as user;
+
+#[injectable]
+pub struct AuthzAbility;
+
+impl AbilityFactory for AuthzAbility {
+    type Actor = Claims;
+
+    fn define(&self, actor: &Claims, ab: &mut AbilityBuilder) {
+        if actor.is_admin() {
+            // …
+        } else {
+            ab.can(Action::Read, user::Entity)
+                .when(|p| p.eq(user::Column::OrgId, actor.org_id))
+                .fields([user::Column::Id, user::Column::Name]);
+            // …
+        }
+        // …
+    }
+}
+```
+
+The same policy filters the query, gates the write and leaves the other columns `null`
+in the reply.
+
+### Committing two writes together
+
+A mutating request is already one transaction. `atomic` makes a group of writes stand
+or fall together inside it, or in a transaction of its own on a `GET`, which has none:
+
+```rust title="crates/features/src/users/service.rs (from the demo, abridged)"
+let provisioned: Result<entity::Model, ServiceError> = atomic(async {
+    let user = match Repo::<Users>::insert_unscoped_or_existing(
+        active,
+        [entity::Column::Email],
+    )
+    .await?
+    {
+        Insertion::New(user) => {
+            // …
+            user
+        }
+        Insertion::Existing(user) => user,
+    };
+    self.link_identity(user.id, identity).await?;
+    Ok(user)
+})
+.await;
+```
+
+An `Err` rolls both back, and the request carries on.
+
+## Working in the background
+
+### Dispatching a job
+
+A queue is a type naming its payload:
+
+```rust title="crates/features/src/audio/command.rs (from the demo)"
+use nest_rs::queue::{Queue, queue};
+use serde::{Deserialize, Serialize};
+use uuid::Uuid;
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct TranscodeCommand {
+    pub file: Uuid,
+}
+
+#[queue(name = "audio", job = TranscodeCommand)]
+pub struct AudioQueue;
+```
+
+A service pushes through the injected `Arc<Jobs>`:
+
+```rust title="crates/features/src/audio/service.rs (from the demo)"
+pub async fn enqueue_transcode(&self, file: Uuid) -> Result<(), AudioError> {
+    self.jobs
+        .push(AudioQueue, TranscodeCommand { file })
+        .await?;
+    tracing::debug!(target: crate::audio::TARGET, queue = AUDIO_QUEUE, "enqueued transcode job");
+    Ok(())
+}
+```
+
+### Running a worker
+
+The processor reads the queue:
+
+```rust title="crates/features/src/audio/queue/processor.rs (from the demo)"
+#[processor]
+impl AudioProcessor {
+    #[process(queue = AudioQueue, retries = 3, concurrency = 4)]
+    async fn transcode(&self, job: TranscodeCommand) -> Result<()> {
+        self.svc.transcode(job.file).await?;
+        Ok(())
+    }
+}
+```
+
+The worker is an app of its own, on the same features:
+
+```bash
+nestrs run dev worker
+```
+
+### Scheduling a task
+
+A task is a method and its period:
+
+```rust title="crates/features/src/audio/schedule/tasks.rs (from the demo, abridged)"
+#[scheduled]
+impl AudioTasks {
+    #[every("5s", replicas = "one")]
+    async fn enqueue_transcode(&self) -> Result<()> {
+        // …
+        self.svc.seed_and_enqueue().await?;
+        Ok(())
+    }
+    // …
+    #[cron(CronExpression::EVERY_MINUTE, replicas = "each")]
+    async fn heartbeat(&self) -> Result<()> {
+        // …
+    }
+}
+```
+
+The process holds the clock, and `replicas = "one"` fires once across them all.
+
+### Firing an event
+
+An event is a plain struct:
+
+```rust title="crates/features/src/posts/event.rs (from the demo)"
+use super::entities::post::Model;
+
+#[derive(Clone)]
+pub struct PostPublishedEvent {
+    pub post: Model,
+}
+```
+
+A listener names it as its parameter:
+
+```rust title="crates/features/src/posts/events/listener.rs"
+use nest_rs::events::listeners;
+// …
+
+#[listeners]
+impl PostsListener {
+    #[on_event]
+    async fn on_post_published(&self, event: PostPublishedEvent) -> anyhow::Result<()> {
+        self.search.index(&event.post).await?;
+        Ok(())
+    }
+}
+```
+
+It runs once the emitter's transaction has committed.
+
+## Working at the command line
+
+### Finding the artisan command
+
+`nestrs g` generates and `nestrs run` runs a task:
+
+```bash
+nestrs g http posts
+nestrs run db up
+```
+
+| `php artisan` | `nestrs` |
+|---|---|
+| `serve` | `nestrs run dev api` |
+| `make:controller` | `nestrs g http posts` |
+| `make:model` | `nestrs g entity posts` |
+| `make:migration` | `nestrs g migration add_slug` |
+| `make:job` | `nestrs g queue posts` |
+| `make:event` | `nestrs g events posts` |
+| `migrate` | `nestrs run db up` |
+| `migrate:rollback` | `nestrs run db down` |
+| `migrate:fresh` | `nestrs run db fresh` |
+| `migrate:status` | `nestrs run db status` |
+| `db:seed` | `nestrs run db seed` |
+| `queue:work` | `nestrs run dev worker` |
+| `route:list` | the `mounted` lines of a boot, on `nest_rs::routes` |
+| `test` | `nestrs run test` |
+
+## Testing an app
+
+### Calling a route
+
+`TestApp` boots the app's own module and holds a client over it:
+
+```rust title="apps/api/tests/e2e/users.rs"
+use api::ApiModule;
+use features::Role;
+use features::testing::{ORG_ID, claims, client};
+use nest_rs::http::header;
+use nest_rs::testing::TestApp;
+
+#[tokio::test]
+async fn users_list_returns_a_page() {
+    let app = TestApp::builder()
+        .module::<ApiModule>()
+        .ephemeral_database::<migrations::Migrator>()
+        .ephemeral_signing_key()
+        .build()
+        .await
+        .unwrap();
+    let bearer = app.bearer(&claims(ORG_ID, Role::Admin, client()));
+
+    app.http()
+        .get("/users")
+        .header(header::AUTHORIZATION, &bearer)
+        .send()
+        .await
+        .assert_status_is_ok();
+}
+```
+
+`ephemeral_database` migrates a database for this test and drops it after.
+
+### Running a job in a test
+
+Where `Queue::fake()` stood, a test runs the worker itself:
+
+```rust title="apps/worker/tests/e2e/module.rs (from the demo)"
+let worker = HeadlessApp::builder()
+    .module::<WorkerModule>()
+    .ephemeral_database::<migrations::Migrator>()
+    .provide(RedisDatabase::WorkerRuns.config())
+    .build_headless()
+    .await
+    .expect("WorkerModule boots against the throwaway database and its own Redis database");
+let queue = worker
+    .spawn_transport(QueueWorker::new())
+    .await
+    .expect("WorkerModule's QueueWorker configures against Redis");
+```
+
+Push a job, then read what it wrote.
+
+## What runs differently
+
+| Here | What it changes for you |
+|---|---|
+| The app is a built binary. | A change is compiled; `nestrs run dev` does it on save. |
+| One process serves many requests. | A value of one request lives in [its unit](/fundamentals/execution-context/#what-a-unit-carries), never in a service's field. |
+| Wiring is checked at boot. | A missing dependency stops the start, not a request. |
+| Routes are closed by default. | One no guard covers refuses the boot, unless it is `#[public]`. |
+| The database is Postgres. | Queues, schedules and rate limits share Valkey. |
+
+## What you bring yourself
+
+Mail, a cache, sessions, views and translations have no module here. Each is a
+provider of your own over the crate you choose, opened and closed with the app
+([Extending](/extending/)).
+
+## What fails if you get it wrong
+
+| What you forgot | Where its error is |
+|---|---|
+| a guard on a route | [The request lifecycle](/fundamentals/request-lifecycle/#what-fails-if-you-get-it-wrong) |
+| the import a provider comes from | [The access graph](/fundamentals/providers/#the-access-graph) |
+| a backend for a queue | [A dependency nothing provides](/fundamentals/providers/#a-dependency-nothing-provides) |
+
+## Going further
+
+- [Tutorial](/tutorial/): a blog, from an empty folder to a tested API.
+- [Batteries included](/batteries-included/): every capability, with its page.
+- [Authorization](/authz/): the policy that filters, gates and masks.
+- [Getting started](/getting-started/): install the CLI and run your first app.

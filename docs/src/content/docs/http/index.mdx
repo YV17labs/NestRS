@@ -268,13 +268,13 @@ use nest_rs::http::{Json, Path, Result};
 use uuid::Uuid;
 
 #[input]
-struct RenamePost { title: String }
+struct RenamePostDto { title: String }
 
 #[output]
 struct Post { id: Uuid, title: String }
 
 #[put("/posts/{id}/title")]
-async fn rename(&self, id: Path<Uuid>, Json(body): Json<RenamePost>) -> Result<Json<Post>> {
+async fn rename(&self, id: Path<Uuid>, Json(body): Json<RenamePostDto>) -> Result<Json<Post>> {
     Ok(Json(self.svc.rename(*id, body.title).await?))
 }
 ```
@@ -1814,9 +1814,16 @@ error: #[get] `/{*rest}/meta`: `{*rest}` comes last — a catch-all takes the re
 | Symptom | Cause | Fix |
 |---|---|---|
 | the build stops on a handler argument | a pattern binding two names, `Path((a, b))` | bind the extractor whole and destructure in the body |
+| the build says a type `is not a handler parameter` | an argument no extractor reads | take it through one, such as `Json<T>` or `Path<T>`, or inject it as a field |
+| the build stops on `#[controller]` | no `path`, or one version listed twice | write `path = "/posts"`, and each version once |
+| the build says a second method `would never run` | two methods on one verb and path in a version | give one its own path, or merge the two |
+| the build says `a method declares exactly one verb` | two verbs on one method | write one method per verb |
+| the build stops on `#[http_code]`, `#[redirect]` or `#[response_header]` | the method is outside `#[routes]`, or an `#[sse]` route, whose status and headers are fixed | move it to a route that answers once |
+| the build stops on `#[input]` | an enum or a tuple struct under it | name the struct's fields; an enum takes `#[wire_enum]` |
 | a route answers `500`, filing `a handler reads path parameters its route cannot bind` | the handler reads more or fewer parameters than the route declares | bind every parameter, or read them through a struct |
 | the boot fails naming `<PREFIX>_HTTP__DEFAULT_VERSION` | the default names a version no controller declares | declare it with `#[controller(version = …)]`, or unset it |
 | the build stops on `#[version]` | a version the controller never declared | add it to the controller's list |
+| the build says a struct is no `#[resolver]` | `nest_rs::graphql::crud` imported beside a `#[controller]` | `use nest_rs::http::crud;` |
 | the boot fails with `invalid CORS config` | `*` in a list beside `credentials` | list the values, or turn `credentials` off |
 | the boot fails naming the other half of the TLS pair | one half of the pair set, or both spellings of one half | set the cert and the key, one spelling each |
 | the boot fails naming `<PREFIX>_HTTP__TRUSTED_PROXIES` | an entry that is no address or range, a `/0`, or bits past the prefix | list each proxy by its address or its range |

@@ -285,9 +285,11 @@ deprecation: @1791417600
 
 The operation is `deprecated: true`, a generated client marks it `@deprecated`,
 and every answer, a guard's refusal included, carries the RFC 9745 header; a
-handler's `Err` is rendered past the route and carries none. A version string is a
-compile error, and so is Rust's own `#[deprecated]` on a handler or a controller,
-naming `#[api(deprecated = "…")]` on the handler.
+handler's `Err` is rendered past the route and carries none.
+
+A version string is a compile error. So is Rust's own `#[deprecated]` on a
+controller, and on a handler, plain or under a `#[cfg_attr]`: the error names
+`#[api(deprecated = "…")]` on the handler.
 
 ### Reading a field a grant may withhold
 
@@ -489,6 +491,7 @@ profile`. Writing the document there is said at `warn` too
 | no file is written, and the boot says `OpenAPI document not written: the documentation is disabled` | `EMIT` open with `ENABLED` closed | open both, or neither |
 | the committed-document test fails after a route change | the file predates the change | run the app once under a development profile and commit the diff |
 | a response typed `unknown` in a client | a handler building its own `Response` | declare `#[api(response = T)]` |
+| the build stops on `#[api]` | an unknown key, an `error` status outside `4xx` and `5xx`, a `response_content_type` that is no media type, or `multipart` beside a `Json` body | write what the error names |
 
 ## Going further
 

@@ -399,6 +399,8 @@ shows.
 | no `EventsModule` anywhere in the tree | no bus: every `#[listeners]` provider stays inert, each named at `warn` |
 | a listener whose module the app does not import | inert, said at `debug` or `warn` |
 | `#[use_guards]` beside `#[on_event]` | a compile error naming why |
+| `retries` on `#[on_event]` | a compile error: the keys are `timeout` and `transactional` |
+| A `timeout` of zero | a compile error giving the duration's format, such as `30s` |
 | an event emitted from a factory's task before the listeners are wired | dropped, said at `warn`: `event emitted before the listeners were wired: dropped` |
 | emitting before your own transaction commits | the dispatch follows the unit around you, never your transaction |
 

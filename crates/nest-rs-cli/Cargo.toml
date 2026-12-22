@@ -35,7 +35,8 @@ getrandom.workspace = true
 # counts and a parser does not, and this crate ships such a string.
 syn.workspace = true
 # `span-locations`: the line a refused port file is named by, which syn's error
-# carries only through proc-macro2's span.
+# carries only through proc-macro2's span, and the bytes an entity's `#[expose]`
+# stands at, which `g graphql` writes into.
 proc-macro2 = { workspace = true, features = ["span-locations"] }
 # Compiles the docs folder into the binary: the pages `nestrs docs` prints.
 rust-embed.workspace = true

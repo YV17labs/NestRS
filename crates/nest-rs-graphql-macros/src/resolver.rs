@@ -23,11 +23,11 @@ use nest_rs_codegen::__private::{
     forwarded_idents, from_container_method, guard_capability_bounds, handler_const, host_meta_fn,
     host_runtime_entry, impl_self_ident, injected_keys_with_layers, injected_methods_with_layers,
     injected_names_with_layers, injected_optional_fns, injected_remedies_fn, injects_impls,
-    interceptor_specs, is_written, key_as_written, layer_deps, mixed_site_ident, no_row_answered,
+    interceptor_specs, key_as_written, layer_deps, mixed_site_ident, no_row_answered,
     no_tail_decoded, normalize_forwarded_args, nth_generic_type, one_role_per_method, piped_input,
     reject_meta_on_operations, return_type, scoped_specs, shared_receiver, site_items, site_ref,
     spelled, tail_param, take_posture, takes_value, type_label, unit_of_work_required,
-    unknown_argument, validate_argument, withheld,
+    unknown_argument, validate_argument, withheld, written_attr,
 };
 
 pub(crate) fn resolver(args: TokenStream, input: TokenStream) -> TokenStream {
@@ -102,7 +102,7 @@ fn reject_resolver_args(args: &TokenStream2) -> syn::Result<()> {
 }
 
 /// `#[resolver]` on the struct: construction + provider-scope layer
-/// declarations, read back by `#[operations]` through `__nestrs_resolver_*_specs()`.
+/// declarations, read back by `#[operations]` through `ResolverHost`.
 fn resolver_struct(mut item: ItemStruct) -> TokenStream {
     let Layers {
         guards,
@@ -195,23 +195,21 @@ fn resolver_struct(mut item: ItemStruct) -> TokenStream {
             #injected_optional
 
             #injected_remedies
+        }
 
-            #[doc(hidden)]
-            pub fn __nestrs_resolver_guard_specs()
-                -> ::std::vec::Vec<::nest_rs_guards::__private::GuardSpec>
-            {
+        #[diagnostic::do_not_recommend]
+        impl #impl_generics ::nest_rs_graphql::__private::ResolverHost for #name #ty_generics
+        #where_clause
+        {
+            fn guard_specs() -> ::std::vec::Vec<::nest_rs_guards::__private::GuardSpec> {
                 #guard_specs
             }
 
-            #[doc(hidden)]
-            pub fn __nestrs_resolver_interceptor_specs()
-                -> ::std::vec::Vec<::nest_rs_core::__private::InterceptorSpec>
-            {
+            fn interceptor_specs() -> ::std::vec::Vec<::nest_rs_core::__private::InterceptorSpec> {
                 #interceptor_specs
             }
 
-            #[doc(hidden)]
-            pub fn __nestrs_resolver_exception_filter_specs()
+            fn exception_filter_specs()
                 -> ::std::vec::Vec<::nest_rs_core::__private::ExceptionFilterSpec>
             {
                 #exception_filter_specs
@@ -221,6 +219,12 @@ fn resolver_struct(mut item: ItemStruct) -> TokenStream {
         #descriptor
     }
     .into()
+}
+
+/// `self_ty`, an impl block's own tokens, read through the trait `#[resolver]`
+/// implements on it: a host that is no resolver is refused at the type written.
+pub(crate) fn resolver_host(self_ty: &Type) -> TokenStream2 {
+    quote!(<#self_ty as ::nest_rs_graphql::__private::ResolverHost>)
 }
 
 /// `#[authorize(Action, Subject)]` or `#[public(Action, Subject)]` parsed off an
@@ -634,6 +638,7 @@ fn field_site(site: &FieldSite<'_>) -> TokenStream2 {
         ambient,
     } = site;
     let class_gated = gate.is_some();
+    let host = resolver_host(self_ty);
     let (host_interceptors, host_exception_filters, global) = match kind {
         ChainSite::Field => (
             quote!(::std::vec::Vec::new()),
@@ -641,8 +646,8 @@ fn field_site(site: &FieldSite<'_>) -> TokenStream2 {
             quote!(::nest_rs_core::__private::GlobalLayers::NONE),
         ),
         ChainSite::Operation | ChainSite::Entity => (
-            quote!(<#self_ty>::__nestrs_resolver_interceptor_specs()),
-            quote!(<#self_ty>::__nestrs_resolver_exception_filter_specs()),
+            quote!(#host::interceptor_specs()),
+            quote!(#host::exception_filter_specs()),
             quote!(::nest_rs_graphql::__private::ROOT_FIELD),
         ),
     };
@@ -663,7 +668,7 @@ fn field_site(site: &FieldSite<'_>) -> TokenStream2 {
             build: quote!(::nest_rs_graphql::__private::field_guard_stage),
             declaration: quote! {
                 ::nest_rs_graphql::__private::FieldGuards {
-                    host: <#self_ty>::__nestrs_resolver_guard_specs(),
+                    host: #host::guard_specs(),
                     method: #method_guards,
                     force: #force,
                     site: #site_kind,
@@ -1010,6 +1015,7 @@ fn resolver_impl(item: ItemImpl) -> TokenStream {
 /// The mandatory-posture check is security-load-bearing.
 fn resolver_impl_inner(mut item: ItemImpl) -> syn::Result<TokenStream2> {
     let self_ty = item.self_ty.clone();
+    let host = resolver_host(&self_ty);
 
     let base = impl_self_ident(&self_ty, "#[operations]")?;
 
@@ -1740,6 +1746,9 @@ fn resolver_impl_inner(mut item: ItemImpl) -> syn::Result<TokenStream2> {
 
         #capability_bounds
 
+        // A block declaring no operation reads its struct nowhere else.
+        const _: bool = #host::SERVES_ROUTES;
+
         #crossings
 
         #(#bound_entities)*
@@ -2022,10 +2031,7 @@ const GRAPHQL: &str = "graphql";
 /// method for its Rust callers, and its one caller is the field `#[operations]`
 /// generates, while a client reads a field's deprecation off the schema.
 fn refuse_deprecated_method(attrs: &[Attribute]) -> syn::Result<()> {
-    match attrs
-        .iter()
-        .find(|attr| is_written(std::slice::from_ref(*attr), "deprecated"))
-    {
+    match written_attr(attrs, "deprecated") {
         Some(attr) => Err(syn::Error::new_spanned(
             attr,
             "`#[deprecated]` on an `#[operations]` method deprecates Rust code, whose only caller \

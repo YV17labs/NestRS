@@ -60,7 +60,7 @@ fn print_next_steps(names: &Names) {
         "                    nestrs g graphql|ws|queue|schedule|mcp|events {}",
         names.kebab
     );
-    println!("  DB-backed CRUD?   nestrs g resource {}", names.kebab);
+    println!("  DB-backed?        nestrs g entity {}", names.kebab);
     // The exemplar lives in the framework repo, not in the workspace this just
     // wrote.
     println!(

@@ -1,7 +1,10 @@
 //! `nestrs g entity` — one entity in an existing feature: where it lands, what
 //! it deliberately does not name, and the layout it refuses to make ambiguous.
 
-use crate::harness::{files_under, run_err, run_ok, write_fake_workspace};
+use crate::harness::{
+    files_under, migration_named, run_err, run_ok, write_fake_migrations_crate,
+    write_fake_workspace,
+};
 use std::fs;
 use std::process::Command;
 
@@ -24,6 +27,14 @@ fn write_feature_with_entities_folder(root: &std::path::Path, feature: &str) {
             "pub use entities::post::*;\npub use module::",
         );
     fs::write(dir.join("mod.rs"), mod_rs).unwrap();
+}
+
+/// The first two next steps `nestrs g entity` prints: the columns, then the service and
+/// what GraphQL takes.
+fn columns_and_service(printed: &str) -> &str {
+    let (_, steps) = printed.split_once("\nNext steps:\n").unwrap();
+    let (steps, _) = steps.split_once("\n\n  3. ").unwrap();
+    steps
 }
 
 #[test]
@@ -71,8 +82,30 @@ fn generate_entity_writes_the_lone_entity_and_wires_the_port() {
     );
 }
 
-/// `#[expose(service = …)]` is left out: `g entity` writes no service, and a
-/// plain port's service is no `CrudService`.
+/// One entity's text, whichever generator writes it.
+#[test]
+fn generate_entity_writes_the_entity_generate_resource_writes() {
+    let entity_after = |runs: &[&[&str]]| {
+        let dir = tempfile::tempdir().unwrap();
+        write_fake_workspace(dir.path());
+        for args in runs {
+            run_ok(dir.path(), args);
+        }
+        fs::read_to_string(dir.path().join("crates/features/src/posts/entity.rs")).unwrap()
+    };
+
+    let by_resource = entity_after(&[&["g", "resource", "posts"]]);
+    let by_entity = entity_after(&[&["g", "feature", "posts"], &["g", "entity", "posts"]]);
+
+    assert_eq!(by_entity, by_resource);
+    assert!(
+        by_resource.contains("\n#[expose(name = \"Post\", soft_delete, timestamps)]\n"),
+        "{by_resource}"
+    );
+}
+
+/// `#[expose(service = …)]` is left out: the key goes beside `graphql`, and
+/// `g graphql` writes both.
 #[test]
 fn generate_entity_names_no_service_it_could_not_name_truthfully() {
     let dir = tempfile::tempdir().unwrap();
@@ -88,18 +121,75 @@ fn generate_entity_names_no_service_it_could_not_name_truthfully() {
         !entity.contains("service ="),
         "the entity names no service: {entity}",
     );
-    assert!(
-        stdout.contains("service = super::service::PostsService"),
-        "…and the next steps name the link to add: {stdout}",
-    );
-    assert!(
-        stdout.contains("nestrs g migration create_posts"),
-        "…plus the migration for the columns it declares: {stdout}",
+    assert_eq!(
+        columns_and_service(&stdout),
+        r#"  1. Fill in `crates/features/src/posts/entity.rs` columns, then:  nestrs g migration create_posts
+  2. Give it its service: `PostsService` implementing `CrudService`, its
+     `type Entity` this one. For GraphQL, the entity's `#[expose(...)]` then takes
+     `graphql, service = crate::posts::PostsService`, which
+     `nestrs g graphql posts` writes, run once the service implements it."#,
+        "{stdout}"
     );
     assert!(
         stdout.contains("ab.can(nest_rs::authz::Action::Manage, crate::posts::Entity);"),
         "…plus the ability grant its reads need: {stdout}",
     );
+}
+
+/// Where the `graphql/` adapter or the table's migration is there already, the step
+/// says what is left to do in place of a command the generator would refuse.
+#[test]
+fn a_next_step_names_no_generator_the_workspace_refuses() {
+    let dir = tempfile::tempdir().unwrap();
+    write_fake_workspace(dir.path());
+    write_fake_migrations_crate(dir.path());
+    let path = dir.path().to_str().unwrap();
+    let on_posts = ["g", "graphql", "posts", "-p", path];
+    let creating_posts = ["g", "migration", "create_posts", "-p", path];
+    run_ok(dir.path(), &["g", "feature", "posts", "-p", path]);
+    run_ok(dir.path(), &on_posts);
+    run_ok(dir.path(), &creating_posts);
+    let (stem, _) = migration_named(dir.path(), "create_posts");
+
+    let printed = run_ok(dir.path(), &["g", "entity", "posts", "-p", path]);
+
+    assert_eq!(
+        columns_and_service(&printed),
+        format!(
+            r#"  1. Fill in `crates/features/src/posts/entity.rs` columns as the migration
+     `crates/migrations/src/{stem}.rs` creates them: it is registered already.
+  2. Give it its service: `PostsService` implementing `CrudService`, its
+     `type Entity` this one. For GraphQL, the entity's `#[expose(...)]` then takes
+     `graphql, service = crate::posts::PostsService`: add it by hand, since the
+     feature has its `graphql/` adapter already."#
+        ),
+        "{printed}"
+    );
+    assert!(
+        !printed.contains("nestrs g graphql") && !printed.contains("nestrs g migration"),
+        "{printed}"
+    );
+    run_err(dir.path(), &on_posts);
+    run_err(dir.path(), &creating_posts);
+}
+
+/// A directory in its place stands for any registry the process cannot read.
+#[test]
+fn a_migrations_registry_that_cannot_be_read_refuses_the_entity() {
+    let dir = tempfile::tempdir().unwrap();
+    write_fake_workspace(dir.path());
+    let path = dir.path().to_str().unwrap();
+    run_ok(dir.path(), &["g", "feature", "posts", "-p", path]);
+    fs::create_dir_all(dir.path().join("crates/migrations/src/lib.rs")).unwrap();
+    let before = files_under(dir.path());
+
+    let refused = run_err(dir.path(), &["g", "entity", "posts", "-p", path]);
+
+    assert!(
+        refused.contains("crates/migrations/src/lib.rs"),
+        "{refused}"
+    );
+    assert_eq!(files_under(dir.path()), before, "nothing is written");
 }
 
 #[test]
@@ -166,11 +256,28 @@ fn generate_entity_moves_the_lone_entity_beside_the_second() {
     write_fake_workspace(dir.path());
     let path = dir.path().to_str().unwrap();
     run_ok(dir.path(), &["g", "resource", "posts", "-p", path]);
+    let feature = dir.path().join("crates/features/src/posts");
+    let read = |file: &str| fs::read_to_string(feature.join(file)).unwrap();
+    let generated = read("entity.rs");
+    let linked = generated.replacen(
+        "#[expose(name = \"Post\", soft_delete, timestamps)]",
+        "#[expose(\n    name = \"Post\",\n    service = super::service::PostsService,\n    graphql,\n    soft_delete,\n    timestamps\n)]",
+        1,
+    );
+    assert_ne!(linked, generated);
+    fs::write(feature.join("entity.rs"), linked).unwrap();
 
     let printed = run_ok(dir.path(), &["g", "entity", "posts/comments", "-p", path]);
 
-    let feature = dir.path().join("crates/features/src/posts");
-    let read = |file: &str| fs::read_to_string(feature.join(file)).unwrap();
+    assert_eq!(
+        columns_and_service(&printed),
+        r#"  1. Fill in `crates/features/src/posts/entities/comment.rs` columns, then:  nestrs g migration create_comments
+  2. Give it a service of its own: a `CrudService` owns exactly one entity, and
+     this feature's already owns another. For GraphQL its `#[expose]` names that
+     service beside the flag: `graphql, service = …`."#,
+        "{printed}"
+    );
+
     assert!(!feature.join("entity.rs").exists());
     let moved = read("entities/post.rs");
     assert!(

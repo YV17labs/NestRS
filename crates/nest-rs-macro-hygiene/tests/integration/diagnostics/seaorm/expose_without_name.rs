@@ -4,7 +4,7 @@
 use nest_rs::seaorm::expose;
 use sea_orm::entity::prelude::*;
 
-#[expose(service = ThingsService)]
+#[expose(service = ThingsService, graphql)]
 #[derive(Clone, Debug, PartialEq, DeriveEntityModel)]
 #[sea_orm(table_name = "things")]
 pub struct Model {

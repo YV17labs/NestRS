@@ -882,6 +882,31 @@ mod tests {
         );
     }
 
+    /// A pinned base is read under the process's variables alone, and `#[module]`
+    /// refuses a turbofish: a rule saying otherwise sends the reader to a `.env`
+    /// line nothing reads, or to a module that does not compile.
+    #[test]
+    fn the_shipped_rules_say_what_overlays_a_pin_and_what_a_turbofish_meets() {
+        let words = |text: &str| text.split_whitespace().collect::<Vec<_>>().join(" ");
+        let body = super::shared::AGENTS_BODY;
+        let on_a_pin: Vec<String> = body
+            .split("\n\n")
+            .flat_map(|block| match block.trim_start().starts_with('|') {
+                true => block.lines().map(words).collect(),
+                false => vec![words(block)],
+            })
+            .filter(|passage| passage.contains("for_root") && passage.contains("overlay"))
+            .collect();
+
+        // Finding none reads exactly like finding nothing wrong.
+        assert!(on_a_pin.len() >= 2, "{on_a_pin:#?}");
+        for passage in &on_a_pin {
+            assert!(passage.contains("never a `.env` file's"), "{passage}");
+        }
+        assert!(words(body).contains("holds by refusing the turbofish"));
+        assert!(words(body).contains("the loader reads it for every namespace no `for_root` pins"));
+    }
+
     /// The words `text` hands to `` `nestrs docs <word>` ``, the placeholder
     /// `<page>` aside.
     fn pages_sent_to(text: &str) -> Vec<&str> {

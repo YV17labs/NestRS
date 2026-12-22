@@ -127,7 +127,7 @@ relations and what crosses the wire once, and it *is* the wire contract:
 use nest_rs::seaorm::{expose, sea_orm};
 use sea_orm::entity::prelude::*;
 
-#[expose(name = "Post", service = super::service::PostsService)]
+#[expose(name = "Post")]
 #[sea_orm::model]
 #[derive(Clone, Debug, DeriveEntityModel)]
 #[sea_orm(table_name = "post")]
@@ -151,9 +151,9 @@ resolves every `sea_orm::` path, those SeaORM's derives emit included. A block
 of this page opening on `use sea_orm::…` takes that import, or the `sea-orm`
 manifest line `nestrs g resource` writes.
 
-The entity of a whole resource adds its relations, the lifecycle flags and
-`graphql`, a flag taking the `graphql` feature ([leaving GraphQL
-out](#leaving-graphql-out)):
+The entity of a whole resource adds its relations, the lifecycle flags, and
+`graphql` with the `service` it reads. That flag takes the `graphql` feature
+([leaving GraphQL out](#leaving-graphql-out)):
 
 ```rust title="crates/features/src/posts/entity.rs"
 use nest_rs::seaorm::expose;
@@ -213,27 +213,27 @@ stream, fails to compile at its type: ``a row crosses no wire``.
 What stays yours is a body serializing a row by hand:
 `serde_json::to_value(&row)`, a push, a DTO holding the row in a field.
 
-The header takes one required value, one near-required path and bare flags:
+The header takes one required value, one path `graphql` reads, and bare flags:
 
 | Key | What it does |
 |---|---|
 | `name = "Post"` | **Required.** Names the wire type, the GraphQL object and the OpenAPI schema; `<Entity as Exposed>::Wire` is what a `#[crud]` operation answers |
-| `service = …` | The service owning the entity, where its loaders are emitted. Required once the entity exposes a relation, or another feature needs its loader; left out of a read-only exposure with none |
+| `service = …` | The service owning the entity, where its loaders are emitted. Read under `graphql`, and a compile error without it; required once the entity exposes a relation, or another feature needs its loader |
 | `graphql` | Emits the GraphQL object and inputs, and resolves exposed relations through dataloaders |
 | `timestamps` | Stamps `created_at` on insert, and `updated_at` on every save when the entity has one: an append-only entity has none |
 | `soft_delete` | A delete sets `deleted_at`, and `Repo`'s reads [hide the row](#soft-deleting-rows). Takes a `deleted_at: Option<DateTimeWithTimeZone>` column and no other type |
-| `complex` | Forces `#[graphql(complex)]` on the wire type; set for you when a relation is exposed |
+| `complex` | Forces `#[graphql(complex)]` on the wire type; set for you when a relation is exposed. Read under `graphql`, and a compile error without it |
 
 Each field declares what it opens:
 
 | Attribute | Where | What it does |
 |---|---|---|
 | `#[expose]` | any column | read-only on the wire; with none, hidden from every transport |
-| `#[expose(input(create, update))]` | a scalar column | in the inputs named, and on the wire: a writable field is always readable |
-| `#[expose(validate(…))]` | an input column | a [`validator`](https://docs.rs/validator) rule on the input's field |
+| `#[expose(input(create, update))]` | a scalar column, but the key and [a stamped one](#stamping-timestamps) | in the inputs named, and on the wire: a writable field is always readable |
+| `#[expose(validate(…))]` | a column an input carries | a [`validator`](https://docs.rs/validator) rule on the input's field |
 | `#[expose(default = …)]` | a column no create input carries | the value an insert leaving it unset stores |
 | `#[expose(nullable)]` | a column of a type with no null | a grant on `Read` may withhold it: the field is nullable in every schema |
-| `#[expose(complexity = …)]` | a field or a relation | its [GraphQL cost](/graphql/#scoring-a-field-yourself) |
+| `#[expose(complexity = …)]` | a field or a relation | its [GraphQL cost](/graphql/#scoring-a-field-yourself), read under `graphql` and accepted without it |
 | `#[expose(via = "…")]` | a `HasMany` | which of the child's foreign keys it follows, when two reach this parent |
 
 ### Exposing a column
@@ -303,7 +303,8 @@ pub enum PostStatus {
 }
 ```
 
-It derives `Serialize`, `Deserialize` and `JsonSchema`, and
+It goes on an enum whose variants carry nothing, and holds at least one: any other type
+does not compile. It derives `Serialize`, `Deserialize` and `JsonSchema`, and
 `async_graphql::Enum` under its `graphql` key, through the framework's own
 copies, so your manifest names neither `schemars` nor `async-graphql`. The key
 needs the `graphql` feature, and a build without it says so: drop it for an enum
@@ -340,6 +341,10 @@ index-friendly. `timestamps` stamps one instant, so a fresh row's two times are
 equal. The client reads the first three and writes none; `deleted_at` is
 server-side state, never a field.
 
+`input` on a column `timestamps` stamps at that write is a compile error, as it
+is on [the key](#taking-input). `created_at`, stamped on insert alone, may still
+be in an update input.
+
 <Aside type="caution">
 SeaORM takes exactly **one** `ActiveModelBehavior` per entity, which
 `timestamps` emits. Write your own beside it and the impls collide; without the
@@ -352,12 +357,7 @@ its own too, and its migration defaults the key to `uuidv7()`.
 The flag is opt-in, since a join table or a lookup is better hard-deleted:
 
 ```rust title="crates/features/src/posts/entity.rs"
-#[expose(
-    name = "Post",
-    service = super::service::PostsService,
-    soft_delete,
-    timestamps,
-)]
+#[expose(name = "Post", soft_delete, timestamps)]
 pub struct Model {
     // …
     #[expose]
@@ -445,7 +445,7 @@ Leave the `graphql` flag off the header, and the macro writes the wire type and
 the inputs alone:
 
 ```rust title="crates/features/src/posts/entity.rs"
-#[expose(name = "Post", service = super::service::PostsService)]
+#[expose(name = "Post")]
 // no `graphql` flag — wire DTO + CRUD inputs only
 pub struct Model {
     #[expose]
@@ -455,18 +455,39 @@ pub struct Model {
 ```
 
 An **exposed** relation without the flag is a compile error: expose the foreign
-key's column, or leave the relation unexposed. When the schema is wanted, the
-feature comes back:
+key's column, or leave the relation unexposed. A `service` without it is refused
+too, so the key goes with the flag. When the schema is wanted, the feature comes
+back:
 
 ```bash
 cargo add nest-rs --features seaorm,graphql
 ```
 
-and the flag with it:
+and the flag with it, beside the service:
 
 ```rust title="crates/features/src/posts/entity.rs"
 #[expose(name = "Post", service = super::service::PostsService, graphql)]
 ```
+
+A crate whose GraphQL is a Cargo feature of its own writes the header twice, each
+under a `#[cfg_attr]`, and the fields once, `complexity` included:
+
+```rust title="crates/features/src/posts/entity.rs"
+#[cfg_attr(not(feature = "graphql"), expose(name = "Post"))]
+#[cfg_attr(
+    feature = "graphql",
+    expose(name = "Post", graphql, service = super::service::PostsService)
+)]
+#[sea_orm::model]
+// …
+pub struct Model {
+    // …
+    #[expose(input(create, update), complexity = 5)]
+    pub body: String,
+}
+```
+
+Such an entity exposes no relation, which the build without the flag refuses.
 
 ## Taking input
 
@@ -486,6 +507,10 @@ it takes no `Dto` suffix. It is validated at whichever edge decodes it, so a
 service never sees an invalid one, by the rules of the
 [`validator`](https://docs.rs/validator) crate: `length`, `email`, `range`,
 `url`. A relation is no input: take its foreign-key column, `org_id`.
+
+A rule on a column no input carries is a compile error, since nothing would check
+it. So is `input` on the primary key, which no generated input sets: a key the
+caller chooses is taken by a `CreateModel` of your own.
 
 ### Validating with a rule of your own
 
@@ -515,8 +540,8 @@ pub status: PostStatus,
 ```
 
 Every insert through `Repo` leaving the column unset stores it. On a column the
-create input carries, on the primary key or on one `timestamps` stamps, it is a
-compile error.
+create input carries, on the primary key, on one `timestamps` stamps or on an
+`ignore`d field, it is a compile error.
 
 ### Filling the tenant from the grant
 
@@ -868,8 +893,9 @@ returning `Created<Json<T>>`
 ### Mounting the GraphQL twin
 
 A resolver takes the GraphQL edge's own `#[crud]`, `nest_rs::graphql::crud`, in
-place of the controller's `nest_rs::http::crud`. It derives its names from the
-resource:
+place of the controller's `nest_rs::http::crud`: either one on the other edge's
+struct is a compile error naming the import to write. It derives its names from
+the resource:
 
 ```rust title="crates/features/src/users/graphql/resolver.rs (from the demo)"
 use std::sync::Arc;
@@ -1622,6 +1648,12 @@ pins a base the process's variables overlay, never a `.env` file's
 |---|---|
 | Left `SeaOrmDatabaseModule` out under a `#[crud]` host, a bound subject or a GraphQL-exposed service | the boot refuses, naming the module |
 | Left `AuthzModule` out of an adapter whose controller binds `AuthzGuard` | the boot refuses, naming the guard ([what fails if you get it wrong](/fundamentals/request-lifecycle/#what-fails-if-you-get-it-wrong)) |
+| Wrote an `#[expose]` key nothing reads, such as `service` without `graphql` | the build fails at the key, naming what to add or drop |
+| Put `#[expose]` on an enum or a tuple struct | the build fails: a column's enum takes `#[wire_enum]`, and a `Model` names its fields |
+| Wrote `timestamps` with no `created_at` column | the build fails, naming the column to add |
+| Left `from` out of a `belongs_to` | the build fails on the relation, naming the `#[sea_orm(from = "...")]` it needs |
+| Named in `from` a column the entity lacks or does not expose | the build fails, naming the column |
+| Gave `#[crud]` an empty `ops`, an operation it does not know, an `api(…)` for one `ops` leaves out, or a field's name as `service` | the build fails, naming what to write |
 | Wrote the `graphql` flag in a build without the `graphql` feature | the build fails, naming the feature and the manifest line adding it |
 | Gave credentials, a database or TLS Postgres refuses | the boot fails at once, naming `<PREFIX>_SEAORM__URL` and the SQLSTATE |
 | Named a certificate file this process cannot read | the boot fails at once, naming where it is set |

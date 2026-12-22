@@ -3,88 +3,146 @@ title: Decorators
 description: Every decorator NestRS ships, grouped by concern, with a one-line summary and a link to the page where it lives.
 ---
 
-This page is the index of every decorator the framework ships, grouped
-by concern. Skim the table for the one you need, click through to the
-page that explains it in context. Each row says where the decorator
-goes (struct, impl block, method, field) so you can confirm the
-position without leaving the page.
+A decorator is any attribute you write: a macro you import, or a mark another one reads,
+such as `#[get]`, which needs no `use`. Each family below opens on one in use, then lists
+its members and the page holding each.
 
-**What counts as a decorator here: everything you write.** That is the whole
-inclusion rule, and it is wider than "an attribute macro". Roughly half the
-rows below — `#[get]`, `#[query]`, `#[public]`, `#[on_module_init]` — are
-inert tokens an orchestrator reads (`#[routes]`, `#[operations]`, `#[hooks]`),
-not macros of their own, and they need no import. What decides a row is
-whether you type it, not how the compiler resolves it. A decorator of your
-own reads its keys and words its refusals as these do, on the kit
-[Writing a decorator](/extending/#shipping-a-decorator) walks through.
+A key a decorator does not take is a compile error naming what to write instead. One of
+your own can word its errors the same way: [Writing a
+decorator](/extending/#shipping-a-decorator).
+
+A mark works only under the decorator that reads it. Elsewhere, most of them get Rust's own
+`cannot find attribute`: put that decorator, `#[routes]` for `#[get]`, on the `impl` block.
 
 ## DI and lifecycle
 
+```rust title="crates/features/src/users/service.rs (from the demo)"
+#[hooks]
+impl UsersService {
+    #[on_application_shutdown]
+    async fn report(&self) -> Result<()> {
+        let count = Repo::<Users>::scoped(Action::Read).count().await?;
+        tracing::debug!(target: crate::users::TARGET, count, "users present at shutdown");
+        Ok(())
+    }
+}
+```
+
 | Decorator | Goes on | Summary | Read more |
 |---|---|---|---|
-| `#[module]` | struct | Composes a binary: lists `providers` it owns and `imports` it depends on | [Modules](/fundamentals/modules/) |
-| `#[nest_rs::main]` | `main` function | Installs the panic hook, publishes the `.env` cascade and captures the binary's name, version and description (`AppIdentity`, which OpenAPI's `info`, MCP's `serverInfo` and OpenTelemetry's `service.name` default to) before `main`, builds the runtime, and ends the process within the shutdown budget; written in full, never a bare `#[main]`, which `use tokio::main;` would make tokio's | [Shutdown](/fundamentals/shutdown/) |
-| `#[injectable]` | struct | Marks a provider built from the container, with optional `scope = request \| transient` | [Providers](/fundamentals/providers/), [Scopes](/fundamentals/providers/#scopes) |
-| `#[inject]` | field | Resolves the field from the container by its type, at construction; takes no argument | [Providers](/fundamentals/providers/) |
-| `#[instance]` | unit struct | Declares a marker naming one instance of a resource the app opens more than once; its name is the ident in snake case | [Instances](/fundamentals/providers/#instances) |
-| `#[hooks]` | impl block | Orchestrates lifecycle methods on a provider | [Lifecycle](/fundamentals/lifecycle/) |
+| `#[module]` | struct | Lists the `providers` it owns and the `imports` it needs | [Modules](/fundamentals/modules/) |
+| `#[nest_rs::main]` | `main` function | Builds the runtime, reads `.env`, bounds the shutdown; written in full | [Shutdown](/fundamentals/shutdown/) |
+| `#[injectable]` | struct | Marks a provider the container builds, optionally with a `scope` | [Providers](/fundamentals/providers/), [Scopes](/fundamentals/providers/#scopes) |
+| `#[inject]` | field | Fills the field from the container, by its type; takes no argument | [Providers](/fundamentals/providers/) |
+| `#[instance]` | unit struct | Names one instance of a resource you open several times | [Instances](/fundamentals/providers/#instances) |
+| `#[hooks]` | impl block | Holds a provider's lifecycle methods | [Lifecycle](/fundamentals/lifecycle/) |
 | `#[on_module_init]` | method | Runs once after wiring, before serving | [Lifecycle](/fundamentals/lifecycle/) |
-| `#[on_application_bootstrap]` | method | Runs once after every module init, before serving | [Lifecycle](/fundamentals/lifecycle/) |
-| `#[on_module_destroy]` | method | Runs on shutdown after transports stop | [Lifecycle](/fundamentals/lifecycle/) |
-| `#[before_application_shutdown]` | method | Runs on shutdown once every module-destroy hook has run | [Lifecycle](/fundamentals/lifecycle/) |
-| `#[on_application_shutdown]` | method | Runs last during shutdown, best-effort | [Lifecycle](/fundamentals/lifecycle/) |
+| `#[on_application_bootstrap]` | method | Runs once every module init has run, before serving | [Lifecycle](/fundamentals/lifecycle/) |
+| `#[on_module_destroy]` | method | Runs at shutdown, once the transports stopped | [Lifecycle](/fundamentals/lifecycle/) |
+| `#[before_application_shutdown]` | method | Runs once every module-destroy hook has run | [Lifecycle](/fundamentals/lifecycle/) |
+| `#[on_application_shutdown]` | method | Runs last | [Lifecycle](/fundamentals/lifecycle/) |
 
 ## HTTP
 
+```rust title="crates/features/src/orgs/http/controller.rs (from the demo)"
+use std::sync::Arc;
+
+use nest_rs::http::{controller, crud};
+
+use crate::authn::AuthnGuard;
+use crate::authz::AuthzGuard;
+use crate::orgs::OrgsService;
+
+#[controller(path = "/orgs")]
+#[use_guards(AuthnGuard, AuthzGuard)]
+pub struct OrgsController {
+    #[inject]
+    svc: Arc<OrgsService>,
+}
+
+#[crud(service = OrgsService)]
+impl OrgsController {}
+```
+
+`#[crud]`, listed under [Resource](#resource), writes this controller's routes. By hand,
+`#[routes]` takes its place:
+
 | Decorator | Goes on | Summary | Read more |
 |---|---|---|---|
-| `#[controller]` | struct | Mounts the struct as a controller with a base path and optional `version` | [Declaring a route](/http/#declaring-a-route) |
-| `#[routes]` | impl block | Wires methods to HTTP routes and emits the route table | [Declaring a route](/http/#declaring-a-route) |
-| `#[get]` `#[post]` `#[put]` `#[patch]` `#[delete]` | method | Binds the method to an HTTP verb at the given path | [Declaring a route](/http/#declaring-a-route) |
-| `#[sse]` | method | Binds a `GET` that answers a `text/event-stream`, with the keep-alive and the connection ceiling | [Sending server-sent events](/http/#sending-server-sent-events) |
-| `#[http_code]` | method | Overrides the default response status code | [Fixing the status on the route](/http/#fixing-the-status-on-the-route) |
-| `#[response_header]` | method | Sets a response header, `set-cookie` appended (repeatable) | [Setting a response header](/http/#setting-a-response-header) |
-| `#[redirect]` | method | Issues a redirect and discards the handler payload | [Redirecting](/http/#redirecting) |
-| `#[no_pipes]` | method | Runs no global pipe over the route's body, the app's pool included | [Opting a route out](/pipes/#opting-a-route-out) |
-| `#[version]` | method | Narrows a route to one of the controller's declared versions | [Versioning](/http/#versioning) |
+| `#[controller]` | struct | Mounts a controller at a `path`, optionally under a `version` | [Declaring a route](/http/#declaring-a-route) |
+| `#[routes]` | impl block | Holds the methods the rows below mark | [Declaring a route](/http/#declaring-a-route) |
+| `#[get]` `#[post]` `#[put]` `#[patch]` `#[delete]` | method | Serves an HTTP method at a path | [Declaring a route](/http/#declaring-a-route) |
+| `#[sse]` | method | Serves a `GET` that answers an event stream | [Sending server-sent events](/http/#sending-server-sent-events) |
+| `#[http_code]` | method | Sets the success status | [Fixing the status on the route](/http/#fixing-the-status-on-the-route) |
+| `#[response_header]` | method | Sets a response header (repeatable) | [Setting a response header](/http/#setting-a-response-header) |
+| `#[redirect]` | method | Answers a redirect | [Redirecting](/http/#redirecting) |
+| `#[no_pipes]` | method | Runs no global pipe over the route's body | [Opting a route out](/pipes/#opting-a-route-out) |
+| `#[version]` | method | Narrows a route to some of its controller's versions | [Versioning](/http/#versioning) |
 
 ## Layers and posture
 
-One set for every edge: a host is a controller, a resolver, a gateway, an MCP
-host or a worker's impl block, and a method one of its handlers.
+A posture says who may call a method: `#[authorize]` or `#[public]`. One set serves every
+edge, where a host is a controller, a resolver, a gateway, an MCP host or a worker's impl
+block:
+
+```rust title="crates/features/src/posts/http/controller.rs (from the demo, abridged)"
+#[post("/{id}/publish")]
+#[authorize(Update, bind = PostsService)]
+#[use_guards(PostAuthorGuard)]
+// …
+async fn publish(&self, post: Authorized<Update, PostEntity>) -> Result<Json<Post>, PostError> {
+    Ok(Json(self.svc.publish(post.into_inner()).await?))
+}
+```
 
 | Decorator | Goes on | Summary | Read more |
 |---|---|---|---|
-| `#[use_guards]` | host or method | Binds container-resolved guards, first listed outermost | [Guards](/guards/) |
-| `#[force_guards]` | method | Binds a guard and re-runs it though a broader scope already ran it — the opt-out from dedup | [Guards](/guards/#re-running-a-guard-on-purpose) |
-| `#[use_pipes]` | host or method | Binds global pipes to an HTTP or WebSocket site, beside the app's pool | [Binding to one controller or route](/pipes/#binding-to-one-controller-or-route) |
-| `#[use_interceptors]` | host or method | Binds interceptors at the handler stage, after the guards | [Interceptors](/fundamentals/interceptors/) |
-| `#[use_exception_filters]` | host or method | Binds exception filters — a typed catch, or every error with `dyn Error + Send + Sync`; the method's tried first | [Error handling](/fundamentals/exception-filters/#exception-filters) |
-| `#[interceptor(stage = unit)]` | struct | Makes a struct an interceptor its module's import brings around the guards of every unit; at the handler stage, an app-wide one is the root's `GlobalInterceptors<(…)>` | [Interceptors](/fundamentals/interceptors/#running-at-the-unit-stage) |
-| `#[derive(Layer)]` | struct | Implements `Layer` for a guard, an interceptor, an exception filter or a global pipe, so the type writes only its family's trait | [Guards](/guards/) |
-| `#[layer]` | struct, beside `#[derive(Layer)]` | `priority = …` orders the layer within one site of its stage, lower first | [Interceptors](/fundamentals/interceptors/) |
-| `#[meta]` | host or method | Declares typed metadata, the method's over its host's (repeatable); read back by a layer through `cx.reflector()` | [Execution context](/fundamentals/execution-context/#reading-what-the-site-declared) |
-| `#[public]` | method | Access posture: the unit admits a caller with no credential — guards relax; bare it reads nothing a grant guards, and `#[public(Action, Subject)]` gates and reads on that caller's ability, as `#[authorize]` does; refused at boot where the request's guards would turn one away | [Opening a read to visitors](/authz/#opening-a-read-to-visitors) |
-| `#[authorize]` | method | Access posture: gates the unit by ability (`Action`, `Subject`) and, on an entity, opens its reads under the caller's ability, each wire row judged for that caller; `bind = Service` also loads the row an id names into an `Authorized<Action, E>` parameter, on a route, a GraphQL operation or an MCP `#[resource]` | [Authorization](/authz/), [Binding a route to a row](/authz/#binding-a-route-to-a-row) |
-| `#[subject]` | unit struct | Declares a capability no table holds as an authorization subject: a rule grants it whole, a posture naming it gates on every edge and opens the unit's reads to the caller's ability | [Subjects no table holds](/authz/#subjects-no-table-holds) |
+| `#[public]` | method | Admits a caller with no credential; may name an action and subject | [Opening a read to visitors](/authz/#opening-a-read-to-visitors) |
+| `#[authorize]` | method | Gates the call on an ability; `bind` also loads its row | [Authorization](/authz/), [Binding a route to a row](/authz/#binding-a-route-to-a-row) |
+| `#[subject]` | unit struct | Declares a capability no table holds, for a posture to name | [Subjects no table holds](/authz/#subjects-no-table-holds) |
+| `#[use_guards]` | host or method | Binds guards, run in the order you list them | [Guards](/guards/) |
+| `#[force_guards]` | method | Runs a guard again though a broader scope ran it | [Guards](/guards/#re-running-a-guard-on-purpose) |
+| `#[use_pipes]` | host or method | Binds global pipes to an HTTP or WebSocket site | [Binding to one controller or route](/pipes/#binding-to-one-controller-or-route) |
+| `#[use_interceptors]` | host or method | Binds interceptors, run after the guards | [Interceptors](/fundamentals/interceptors/) |
+| `#[use_exception_filters]` | host or method | Binds exception filters, the method's tried first | [Error handling](/fundamentals/exception-filters/#exception-filters) |
+| `#[meta]` | host or method | Attaches a typed value a layer reads (repeatable) | [Execution context](/fundamentals/execution-context/#reading-what-the-site-declared) |
+| `#[derive(Layer)]` | struct | Marks your guard, interceptor, exception filter or global pipe | [Guards](/guards/) |
+| `#[layer]` | struct, beside `#[derive(Layer)]` | Orders the layer in its site by `priority`, lower first | [Interceptors](/fundamentals/interceptors/) |
+| `#[interceptor(stage = unit)]` | struct | Runs your interceptor around the guards of every call | [Interceptors](/fundamentals/interceptors/#running-at-the-unit-stage) |
 
 ## Authentication
 
+```rust title="crates/features/src/authn/claims.rs (from the demo, abridged)"
+#[derive(Debug, Clone, Serialize, Deserialize, PrincipalIdentity)]
+pub struct Claims {
+    #[principal(actor)]
+    pub sub: Subject,
+    pub client_id: String,
+    #[principal(tenant)]
+    pub org_id: Uuid,
+    pub roles: Vec<Role>,
+    #[principal(scopes)]
+    // …
+    pub scopes: Vec<String>,
+}
+```
+
 | Decorator | Goes on | Summary | Read more |
 |---|---|---|---|
-| `#[derive(PrincipalIdentity)]` | struct | Makes a claims type a principal: implements `PrincipalIdentity` and `AmbientValue` off the fields `#[principal]` marks | [Claims](/authn/#claims--your-shape-your-business-rules) |
-| `#[principal]` | field | Marks the role its field plays — `actor` (required), `tenant` or `scopes` — each played by one field | [Claims](/authn/#claims--your-shape-your-business-rules) |
+| `#[derive(PrincipalIdentity)]` | struct | Makes your claims type a principal, the caller a guard identified | [Claims](/authn/#claims--your-shape-your-business-rules) |
+| `#[principal]` | field | Names the field's role: `actor` (required), `tenant` or `scopes` | [Claims](/authn/#claims--your-shape-your-business-rules) |
 
 ## Layer attributes, pair by pair
 
-One grammar holds every decorator pair: each layer attribute is taken where
-its edge runs that family, and anywhere else it is a compile error that says
-why — never a layer that silently never runs. The WebSocket `#[on_connect]` /
-`#[on_disconnect]` hooks run outside any site: they refuse a `#[meta]` (no layer
-runs around a hook to read it), a guard (the upgrade's guards admitted the
-socket), a pipe (a hook has no payload) and a posture (no gate stands before a
-hook, so it reads nothing a grant guards), and run no interceptor or exception
-filter yet.
+Most hosts are a pair: a struct (`#[controller]`, `#[resolver]`, `#[gateway]`, `#[mcp]`)
+and its impl block (`#[routes]`, `#[operations]`, `#[messages]`, `#[tools]`). A layer for
+the whole host goes on the struct. A worker's host has no struct decorator of its own, so
+its layers go on the impl block.
+
+A decorator on an impl block takes no argument, `#[crud]` apart. All but `#[dataloader]`
+refuse a trait's `impl`, and the methods they read borrow `self` and take no type parameter.
+`#[hooks]`, `#[processor]`, `#[scheduled]`, `#[listeners]` and `#[indicators]` run on a
+provider built once, so a request-scoped or transient one does not compile.
 
 | Attribute | HTTP | GraphQL | WebSockets | MCP | Queue, schedule, events | Hooks, indicators |
 |---|---|---|---|---|---|---|
@@ -95,111 +153,285 @@ filter yet.
 | `#[use_exception_filters]` | struct, method | struct, method | struct, method; not yet on a connection hook | struct, method | impl block, method | — |
 | `#[meta]` | struct, method | struct, method | struct, method; — on a connection hook | struct, method | impl block, method | — |
 
-**Not yet** marks a family the edge does not run yet: the compiler refuses it
-today, as a silent no-op would be worse, and the edge takes it once it runs it.
-`#[use_filters]` is refused at every pair, naming `#[use_exception_filters]`,
-whose catch-all replaced it.
+A dash is a compile error saying why, never a layer that silently does not run, and so is
+**not yet**, which marks a family that edge does not run so far. A connection hook is
+`#[on_connect]` or `#[on_disconnect]`; it runs outside any message, so it takes no posture
+either. `#[use_filters]` is refused everywhere, naming `#[use_exception_filters]`.
 
 ## Wire types
 
+```rust title="crates/features/src/users/dto.rs (from the demo)"
+use nest_rs::core::output;
+use uuid::Uuid;
+
+#[output]
+pub struct PersonDto {
+    pub id: Uuid,
+    pub name: String,
+}
+```
+
 | Decorator | Goes on | Summary | Read more |
 |---|---|---|---|
-| `#[input]` | struct | Shorthand for a DTO an edge decodes: `Serialize` + `Deserialize` + `Validate` + `JsonSchema` + `deny_unknown_fields` | [Accepting a JSON body](/http/#accepting-a-json-body) |
-| `#[output]` | struct, enum | Shorthand for a DTO an edge only sends: `Serialize` + `JsonSchema` | [Returning JSON](/http/#returning-json) |
-| `#[wire_enum]` | enum | Carries the wire derives for an enum both decoded and sent, a column's or a claims role, and under `graphql` its `Enum` | [Enum columns](/seaorm/#enum-columns) |
+| `#[input]` | struct | Marks a type you receive: validated, unknown fields refused | [Accepting a JSON body](/http/#accepting-a-json-body) |
+| `#[output]` | struct, enum | Marks a type you only send | [Returning JSON](/http/#returning-json) |
+| `#[wire_enum]` | enum | Marks an enum you receive and send; `graphql` adds GraphQL | [Enum columns](/seaorm/#enum-columns) |
 
-One decorator per shape, one definition — an HTTP body, a GraphQL input, a queue
-payload, a WS message and a tool's arguments all take them, from one path:
-`nest_rs::core`, which `nest_rs::prelude` carries too.
+An HTTP body, a GraphQL input, a queue payload, a WebSocket message and a tool's arguments
+all take the same three, from `nest_rs::core` or the prelude.
 
 ## GraphQL
 
+```rust title="crates/features/src/posts/graphql/resolver.rs (from the demo, abridged)"
+#[resolver]
+#[use_guards(AuthzGuard)]
+pub struct PostsResolver {
+    #[inject]
+    svc: Arc<PostsService>,
+    #[inject]
+    bus: Arc<EventBus>,
+}
+
+#[crud(service = PostsService, ops = [list, get])]
+impl PostsResolver {
+    #[mutation]
+    #[authorize(Update, bind = PostsService)]
+    #[use_guards(PostAuthorGuard)]
+    async fn publish_post(&self, post: Authorized<Update, PostEntity>) -> Result<Post, PostError> {
+        self.svc.publish(post.into_inner()).await
+    }
+    // …
+}
+```
+
 | Decorator | Goes on | Summary | Read more |
 |---|---|---|---|
-| `#[resolver]` | struct | Marks a resolver provider and declares its resolver-scope guards, interceptors and exception filters | [GraphQL](/graphql/) |
-| `#[operations]` | impl block | Orchestrates the block's `#[query]` / `#[mutation]` / `#[subscription]` / `#[entity]` / `#[field_resolver]` methods | [GraphQL](/graphql/) |
-| `#[query]` | method | Root query operation; requires an access posture (`#[authorize(…)]`, `#[public(…)]` or `#[public]`) | [Queries and mutations](/graphql/#writing-a-query-or-a-mutation) |
-| `#[mutation]` | method | Root mutation operation; requires an access posture (`#[authorize(…)]`, `#[public(…)]` or `#[public]`) | [Queries and mutations](/graphql/#writing-a-query-or-a-mutation) |
-| `#[subscription]` | method | Root subscription over graphql-ws; same posture, gated at subscribe, each item judged for its subscriber | [Subscriptions](/graphql/#streaming-with-subscriptions) |
-| `#[entity]` | method | Federation entity resolver — the router resolves it by reference through `_entities`; same mandatory posture, and its arguments are the `@key` | [Federation](/graphql/#serving-a-subgraph) |
-| `#[field_resolver]` | method | Custom field resolver on a wire type; takes no posture attribute | [Field resolvers](/graphql/#adding-a-computed-field) |
-| `#[dataloader]` | impl block on service | Batches a method into a request-scoped DataLoader | [Writing a custom loader](/seaorm/#writing-a-custom-loader) |
+| `#[resolver]` | struct | Marks a resolver and holds its layers | [GraphQL](/graphql/) |
+| `#[operations]` | impl block | Holds the methods the five rows below mark | [Writing operations](/graphql/#writing-operations) |
+| `#[query]` | method | Serves a root query; requires a posture | [Queries and mutations](/graphql/#writing-a-query-or-a-mutation) |
+| `#[mutation]` | method | Serves a root mutation; requires a posture | [Queries and mutations](/graphql/#writing-a-query-or-a-mutation) |
+| `#[subscription]` | method | Streams a root subscription; requires a posture | [Subscriptions](/graphql/#streaming-with-subscriptions) |
+| `#[entity]` | method | Resolves a federation entity by its key; requires a posture | [Federation](/graphql/#serving-a-subgraph) |
+| `#[field_resolver]` | method | Computes one field of a type; takes no posture | [Field resolvers](/graphql/#adding-a-computed-field) |
+| `#[dataloader]` | impl block on a service | Batches a method's lookups within one request | [Writing a custom loader](/seaorm/#writing-a-custom-loader) |
 
 ## WebSockets
 
+```rust title="crates/features/src/chat/ws/gateway.rs (from the demo, abridged)"
+#[gateway(path = "/ws")]
+#[use_guards(AuthnGuard, AuthzGuard)]
+pub struct ChatGateway {
+    #[inject]
+    svc: Arc<ChatService>,
+}
+
+#[messages]
+impl ChatGateway {
+    #[on_connect]
+    async fn joined(&self, client: &WsClient<Self>) {
+        client.join("lobby");
+        self.svc.connected();
+    }
+    // …
+    #[subscribe_message("history")]
+    async fn history(&self) -> Vec<ChatMessageDto> {
+        self.svc.history()
+    }
+    // …
+}
+```
+
 | Decorator | Goes on | Summary | Read more |
 |---|---|---|---|
-| `#[gateway]` | struct | Mounts a WebSocket gateway at a path on the HTTP transport | [WebSockets](/ws/) |
-| `#[messages]` | impl block | Binds gateway message handlers and lifecycle hooks | [Handling messages](/ws/#handling-messages) |
-| `#[subscribe_message]` | method | Handles one event in the `{ event, data }` envelope | [Handling messages](/ws/#handling-messages) |
-| `#[on_connect]` | method | Runs after the socket upgrades | [Running code at connect and disconnect](/ws/#running-code-at-connect-and-disconnect) |
-| `#[on_disconnect]` | method | Runs after the socket closes | [Running code at connect and disconnect](/ws/#running-code-at-connect-and-disconnect) |
+| `#[gateway]` | struct | Mounts a WebSocket gateway at a `path` | [WebSockets](/ws/) |
+| `#[messages]` | impl block | Holds the methods the rows below mark | [Handling messages](/ws/#handling-messages) |
+| `#[subscribe_message]` | method | Handles one event, named by its string | [Handling messages](/ws/#handling-messages) |
+| `#[on_connect]` | method | Runs once the socket is open | [Running code at connect and disconnect](/ws/#running-code-at-connect-and-disconnect) |
+| `#[on_disconnect]` | method | Runs once the socket closed | [Running code at connect and disconnect](/ws/#running-code-at-connect-and-disconnect) |
 
 ## Queue
 
+```rust title="crates/features/src/audio/queue/processor.rs (from the demo, abridged)"
+#[injectable]
+pub struct AudioProcessor {
+    #[inject]
+    svc: Arc<AudioService>,
+}
+
+#[processor]
+impl AudioProcessor {
+    #[process(queue = AudioQueue, retries = 3, concurrency = 4)]
+    async fn transcode(&self, job: TranscodeCommand) -> Result<()> {
+        self.svc.transcode(job.file).await?;
+        Ok(())
+    }
+}
+// …
+```
+
 | Decorator | Goes on | Summary | Read more |
 |---|---|---|---|
-| `#[queue]` | unit struct | Declares a queue's wire name and payload type in one artifact both producer and consumer import | [Queue](/queue/) |
-| `#[processor]` | impl block | Orchestrates queue consumers on a provider | [Queue](/queue/) |
-| `#[process]` | method | Binds the method to a queue with a `retries` budget, a per-replica `concurrency`, a deployment-wide `throttle`, an attempt's `timeout` and `transactional` settling; the method may take an `Attempt` and a `Checkpoint<_>` beside its job | [Queue](/queue/) |
+| `#[queue]` | unit struct | Names a queue and the type of its jobs | [Declaring a queue](/queue/#declaring-a-queue) |
+| `#[processor]` | impl block | Holds a provider's `#[process]` methods | [Processing jobs](/queue/#processing-jobs) |
+| `#[process]` | method | Runs a queue's jobs, with its retries, concurrency and timeout | [Processing jobs](/queue/#processing-jobs) |
 
 ## Schedule
 
+```rust title="crates/features/src/audio/schedule/tasks.rs (from the demo, abridged)"
+#[scheduled]
+impl AudioTasks {
+    #[every("5s", replicas = "one")]
+    async fn enqueue_transcode(&self) -> Result<()> {
+        // …
+        self.svc.seed_and_enqueue().await?;
+        Ok(())
+    }
+    // …
+}
+```
+
 | Decorator | Goes on | Summary | Read more |
 |---|---|---|---|
-| `#[scheduled]` | impl block | Orchestrates scheduled methods on a provider | [Schedule](/schedule/) |
-| `#[every]` | method | Fires the method on a fixed interval, optional `timeout`, `transactional`, `replicas` and `key` | [Schedule](/schedule/) |
-| `#[cron]` | method | Fires the method on a cron expression, optional `timeout`, `tz`, `transactional`, `replicas` and `key` | [Schedule](/schedule/) |
-| `#[after]` | method | Fires the method once after a delay from boot, optional `timeout` and `transactional` | [Schedule](/schedule/) |
+| `#[scheduled]` | impl block | Holds the methods the rows below mark | [Declaring jobs](/schedule/#declaring-jobs) |
+| `#[every]` | method | Fires at a fixed interval | [Declaring jobs](/schedule/#declaring-jobs) |
+| `#[cron]` | method | Fires on a cron expression, in UTC or its `tz` | [Writing a cron expression](/schedule/#writing-a-cron-expression) |
+| `#[after]` | method | Fires once, that long after boot | [Declaring jobs](/schedule/#declaring-jobs) |
 
 ## Events
 
+```rust title="crates/features/src/posts/events/listener.rs"
+use nest_rs::events::listeners;
+// …
+
+#[listeners]
+impl PostsListener {
+    #[on_event]
+    async fn on_post_published(&self, event: PostPublishedEvent) -> anyhow::Result<()> {
+        self.search.index(&event.post).await?;
+        Ok(())
+    }
+}
+```
+
 | Decorator | Goes on | Summary | Read more |
 |---|---|---|---|
-| `#[listeners]` | impl block | Orchestrates event listeners on a provider | [Events](/events/) |
-| `#[on_event]` | method | Subscribes the method to its second-parameter event type, each call a unit of work of its own, optional `timeout` and `transactional` | [Events](/events/) |
+| `#[listeners]` | impl block | Holds a provider's `#[on_event]` methods | [Listening](/events/#listening) |
+| `#[on_event]` | method | Runs on each event of its parameter's type | [Listening](/events/#listening) |
 
 ## MCP
 
+```rust title="crates/features/src/posts/mcp/tool.rs (from the demo, abridged)"
+#[tools]
+impl PostsTool {
+    // …
+    #[resource(
+        template = "post://{id}",
+        description = "One post the caller is allowed to read, as JSON."
+    )]
+    #[authorize(Read, bind = PostsService)]
+    async fn post(&self, post: Authorized<Read, PostEntity>) -> Result<Json<Post>, ServiceError> {
+        Ok(Json(Post::from(&post.into_inner())))
+    }
+}
+```
+
 | Decorator | Goes on | Summary | Read more |
 |---|---|---|---|
-| `#[mcp]` | struct | Mounts an MCP endpoint over HTTP, at `/mcp` or a declared path | [MCP](/mcp/) |
-| `#[tools]` | impl block | Serves the block's `#[tool]`, `#[prompt]`, `#[resource]` and `#[resources]` methods, deriving the advertised capabilities | [MCP](/mcp/) |
-| `#[tool]` | method | Exposes the method as an MCP tool; `description = "…"`, or the doc comment as a fallback | [MCP](/mcp/) |
-| `#[prompt]` | method | Exposes the method as an MCP prompt; `description = "…"`, or the doc comment as a fallback | [MCP](/mcp/#declaring-a-prompt) |
-| `#[resource]` | method | Reads the URIs an RFC 6570 `template = "…"` writes, each variable a typed argument, or under `bind = Service` the row it names; `description = "…"`, or the doc comment as a fallback | [MCP](/mcp/#reading-a-resource) |
-| `#[resources]` | method | Answers `resources/list`, one per host | [MCP](/mcp/#listing-resources) |
+| `#[mcp]` | struct | Mounts an MCP endpoint, at `/mcp` or its own `path` | [MCP](/mcp/) |
+| `#[tools]` | impl block | Holds the methods the rows below mark | [Declaring tools](/mcp/#declaring-tools) |
+| `#[tool]` | method | Serves a tool, described for the model | [Declaring tools](/mcp/#declaring-tools) |
+| `#[prompt]` | method | Serves a prompt | [Declaring a prompt](/mcp/#declaring-a-prompt) |
+| `#[resource]` | method | Reads the URIs its `template` matches; `bind` on its `#[authorize]` loads the row | [Reading a resource](/mcp/#reading-a-resource) |
+| `#[resources]` | method | Lists the resources, one method per host | [Listing resources](/mcp/#listing-resources) |
 
 ## Health
 
+```rust title="crates/features/src/upstream/health/indicator.rs"
+use nest_rs::core::anyhow;
+use nest_rs::health::indicators;
+// …
+
+#[indicators]
+impl UpstreamHealthIndicator {
+    #[readiness]
+    async fn upstream(&self) -> anyhow::Result<()> {
+        self.client.ping().await?;
+        Ok(())
+    }
+}
+```
+
 | Decorator | Goes on | Summary | Read more |
 |---|---|---|---|
-| `#[indicators]` | impl block | Orchestrates health checks on a provider | [Writing an indicator](/health/#writing-an-indicator) |
-| `#[liveness]` | method | Binds the method to the liveness probe | [Writing an indicator](/health/#writing-an-indicator) |
-| `#[readiness]` | method | Binds the method to the readiness probe | [Writing an indicator](/health/#writing-an-indicator) |
-| `#[startup]` | method | Binds the method to the startup probe | [Writing an indicator](/health/#writing-an-indicator) |
+| `#[indicators]` | impl block | Holds the methods the rows below mark | [Writing an indicator](/health/#writing-an-indicator) |
+| `#[liveness]` | method | Answers the liveness probe | [Writing an indicator](/health/#writing-an-indicator) |
+| `#[readiness]` | method | Answers the readiness probe | [Writing an indicator](/health/#writing-an-indicator) |
+| `#[startup]` | method | Answers the startup probe | [Writing an indicator](/health/#writing-an-indicator) |
 
 ## Resilience
 
-| Decorator | Goes on | Summary | Read more |
-|---|---|---|---|
-| `#[resilient]` | method | Runs an `async fn`'s body under the policy a field holds: once, or `idempotent` again after a timeout or an `Err` that `retry_if` takes, or with no `retry_if` one whose class is the dependency failing or that says none. Keys: `timeout`, and beside `idempotent` `retries`, `retry_if` and `retry_ok_if`, in place of the policy's or to say which answer is sent again; `record_if` for which `Err` is a failure in the breaker, in place of its class; `fallback` and `fallback_if` for the method answering in place of the error a run ends on; `cancel` for the attempt's `CancellationToken` in the body | [Resilience](/resilience/), [What counts as a failure](/resilience/#what-counts-as-a-failure) |
+`#[resilient]` runs an `async fn` under the policy a field holds: a timeout, retries, a
+breaker. [Resilience](/resilience/) lists its keys.
+
+```rust title="crates/features/src/posts/service.rs"
+// …
+#[resilient(upstream, idempotent)]
+pub async fn preview(&self, post: Uuid) -> Result<String, ResilienceError<ReqwestError>> {
+    let url = format!("{}/previews/{post}", self.config.upstream_url);
+    Ok(reqwest::get(url).await?.error_for_status()?.text().await?)
+}
+```
 
 ## Config
 
-| Decorator | Goes on | Summary | Read more |
-|---|---|---|---|
-| `#[config]` | struct | Marks a struct as a namespaced configuration loaded from env and files | [Configuration](/configuration/) |
+`#[config]` fills a struct from the environment, here from
+`<PREFIX>_AUDIO__SYNTHETIC_SEED`. [Configuration](/configuration/) holds the rest.
+
+```rust title="crates/features/src/audio/config.rs (from the demo, abridged)"
+#[config(namespace = "audio")]
+#[derive(Clone, Default)]
+pub struct AudioConfig {
+    pub synthetic_seed: Surface,
+}
+// …
+```
 
 ## Resource
 
+```rust title="crates/features/src/posts/entities/post.rs (from the demo, abridged)"
+#[expose(
+    name = "Post",
+    service = super::super::service::PostsService,
+    graphql,
+    soft_delete,
+    timestamps
+)]
+#[sea_orm::model]
+#[derive(Clone, Debug, DeriveEntityModel)]
+#[sea_orm(table_name = "post")]
+pub struct Model {
+    #[sea_orm(primary_key, auto_increment = false)]
+    #[expose]
+    pub id: Uuid,
+    // …
+}
+```
+
 | Decorator | Goes on | Summary | Read more |
 |---|---|---|---|
-| `#[expose]` | struct + field | Exposes a SeaORM entity to GraphQL and OpenAPI from one declaration | [Declaring an entity](/seaorm/#declaring-an-entity) |
-| `#[crud]` | impl block | Generates standard CRUD operations on a controller or resolver | [Generating CRUD](/seaorm/#generating-crud) |
+| `#[expose]` | struct and field | Publishes an entity's columns; one without it never leaves | [Declaring an entity](/seaorm/#declaring-an-entity) |
+| `#[crud]` | impl block | Generates list, get, create, update and delete | [Generating CRUD](/seaorm/#generating-crud) |
 
 ## OpenAPI
 
-| Decorator | Goes on | Summary | Read more |
-|---|---|---|---|
-| `#[api]` | method | Enriches the OpenAPI operation with summary, description, and tags | [OpenAPI](/openapi/) |
+`#[api]` adds to a route's entry in the document what its signature cannot say.
+[OpenAPI](/openapi/#describing-an-operation) lists its keys.
+
+```rust title="crates/features/src/sign_in/http/controller.rs (from the demo, abridged)"
+#[post("/login")]
+// …
+#[api(summary = "Sign in with email and password", tags("Auth"))]
+async fn login(&self, Json(input): Json<LoginDto>) -> Result<AccessTokenResponse> {
+    // …
+}
+```

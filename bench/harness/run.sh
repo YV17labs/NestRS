@@ -6,9 +6,9 @@
 #   usage: run.sh <sut-dir> [results-dir]
 #
 # Protocol per tier: warmup (thrown away) → BENCH_RUNS measured runs → medians,
-# and the SUT's RSS once the tier's last run ends. One request of a measured run
-# refused, dropped or left hanging ends the script, as a load cut short or a
-# database server that stops answering does, and no result is written.
+# and the SUT's RSS once the tier's last run ends. No result is written where a
+# measured run holds a request answered otherwise than 200, or not at all, where a
+# load was cut short, or where the database server stops answering at the gate.
 # A result takes its name once whole, in place of the provider's earlier one: a
 # run that ends before that, by a signal too, leaves every file of <results-dir> as
 # it was.
@@ -163,10 +163,8 @@ pin() {
 # comes: Node takes one it was started ignoring.
 detach() { pin "$1" setsid "${@:2}"; }
 
-# sql <database> -c <statement> | -f <file> — what the run itself asks the server,
-# rows unaligned; it never prompts, and is given up on past ANSWER_WITHIN. `timeout`
-# runs psql in a process group of its own, which Ctrl-C does not reach: interrupted,
-# psql may fail a statement the server carried out.
+# sql <database> -c <statement> | -f <file> — what the run itself asks the server. Ctrl-C does
+# not reach psql in `timeout`'s process group: it may fail a statement the server carried out.
 sql() {
   local status=0
   PGOPTIONS='-c client_min_messages=warning' timeout -k 5 "$ANSWER_WITHIN" \
@@ -214,17 +212,14 @@ cleanup() {
   for child in $(jobs -p) $pid $collector; do end "$child" || true; done
   rm -rf "$tmp" "$result.partial" || true
   if [ -n "$database_made" ]; then
-    # On stderr: a signal under load finds stdout still on the load's own file.
+    # On stderr: a signal may find stdout on one of the run's own files.
     sql postgres -c "DROP DATABASE IF EXISTS $DB_NAME WITH (FORCE)" \
       || echo "the database $DB_NAME may still be on BENCH_DB_SERVER: drop it before the next run" >&2
   fi
 }
 trap cleanup EXIT
-# oha takes Ctrl-C as the end of its load and exits 0, after which bash goes on but
-# for a trap. Bash also waits for the command under way, a CREATE DATABASE included,
-# only for a signal that has one. The script dies of it, so a loop around it ends too.
-# The signal is sent by the `kill` program, in bash's place: bash itself ignores
-# SIGQUIT once its trap is gone.
+# The script dies of the signal, so a loop around it ends too. The `kill` program sends it:
+# bash itself ignores SIGQUIT once its trap is gone.
 interrupt() { cleanup; trap - EXIT "$1"; exec kill -"$1" $$; }
 for signal in "${ENDING_SIGNALS[@]}"; do
   # shellcheck disable=SC2064 # expanded now: each trap names its own signal
@@ -290,7 +285,7 @@ boot() {
 stop() {
   sut_exit=0; end "$pid" || sut_exit=$?
   pid=""
-  [ "$sut_exit" != 137 ] || echo "the SUT was killed: it had not exited ${ANSWER_WITHIN}s after SIGTERM"
+  [ "$sut_exit" != 137 ] || echo "the SUT died of SIGKILL: this run sends it ${ANSWER_WITHIN}s after SIGTERM, the kernel when memory runs out"
 }
 
 # boot_collector — spawn the collector on the load's cores and wait until it listens on its
@@ -322,7 +317,7 @@ dropped() {
 
 # load <seconds> <url> <json> [oha args...] — that long a load, as oha's JSON: `-w`
 # and `-t` so every request sent is in it, the last waited for, a hung one given
-# up on. Interrupted, oha exits 0 all the same: its own clock says it was whole.
+# up on. Interrupted, oha exits 0 all the same: its own clock says whether it was whole.
 load() {
   (pin "$LOAD_CPUS" oha -z "${1}s" -w -t "${ANSWER_WITHIN}s" -c "$CONNECTIONS" --no-tui --output-format json "${@:4}" "$2") >"$3"
   jq -e --argjson asked "$1" '.summary.total >= $asked' "$3" >/dev/null \

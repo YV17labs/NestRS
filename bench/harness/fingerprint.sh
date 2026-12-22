@@ -16,7 +16,7 @@ if [ -z "$cpu_model" ] || [ "$cpu_model" = "-" ]; then
   cpu_model="${vendor:-unknown} $(uname -m)"
 fi
 
-# Each read stands alone in an assignment: `set -e` does not see one that fails
+# These reads stand alone in an assignment: `set -e` does not see one that fails
 # inside another command's arguments.
 host=$(hostname -s)
 # What the binary links, as cargo says it: a Cargo.lock also names crates that

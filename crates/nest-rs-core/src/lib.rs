@@ -135,6 +135,7 @@ mod factory_inputs;
 mod fenced;
 mod handler;
 mod host_runtime;
+mod http_token;
 mod identifier;
 mod injected_factory;
 mod injects;
@@ -290,6 +291,7 @@ pub mod __private {
     pub use crate::host_runtime::{
         HostMount, HostRuntime, RegisteredHost, RuntimeModule, import_host_runtime,
     };
+    pub use crate::http_token::{is_http_token, is_tchar};
     pub use crate::injected_factory::InjectedFactory;
     pub use crate::injects::Injects;
     pub use crate::instance::{InstanceDeclaration, InstanceSeal, instance_phrase, typed_import};

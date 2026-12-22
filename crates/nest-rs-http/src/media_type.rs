@@ -3,6 +3,8 @@
 
 use std::borrow::Cow;
 
+use nest_rs_core::__private::is_tchar;
+
 /// Optional whitespace (RFC 9110 §5.6.3).
 const OWS: [char; 2] = [' ', '\t'];
 
@@ -106,10 +108,7 @@ fn parameter(text: &str) -> Result<(Parameter<'_>, &str), Unparsed> {
 
 /// The `token` `text` starts with (RFC 9110 §5.6.2), and what follows it.
 fn token(text: &str) -> Result<(&str, &str), Unparsed> {
-    let len = text
-        .bytes()
-        .take_while(|byte| byte.is_ascii_alphanumeric() || b"!#$%&'*+-.^_`|~".contains(byte))
-        .count();
+    let len = text.bytes().take_while(|&byte| is_tchar(byte)).count();
     match text.split_at(len) {
         ("", _) => Err(Unparsed),
         read => Ok(read),

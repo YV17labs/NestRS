@@ -212,13 +212,15 @@ other. An [`#[sse]`](/http/#sending-server-sent-events) route needs no key, and
 
 `Header<T>` binds headers as a DTO, each property an `in: header` parameter:
 
-```rust title="crates/features/src/notifications/http/controller.rs"
+```rust title="crates/features/src/notifications/dtos/stream_resume.rs"
 #[input]
 pub struct StreamResumeDto {
     #[serde(rename = "Last-Event-ID")]
     pub last_event_id: Option<u32>,
 }
+```
 
+```rust title="crates/features/src/notifications/http/controller.rs"
 #[sse("/events")]
 async fn events(&self, resume: Header<StreamResumeDto>) -> SseStream { /* ... */ }
 ```

@@ -29,14 +29,14 @@ use nest_rs::authz::Update;
 use nest_rs::http::{Json, Result, controller, crud};
 use nest_rs::seaorm::Authorized;
 
-use super::interceptor::PostAuditInterceptor;
+use super::interceptor::PostAuditHttpInterceptor;
 use crate::authn::AuthnGuard;
 use crate::authz::AuthzGuard;
 use crate::posts::{Entity as PostEntity, Post, PostAuthorGuard, PostError, PostsService};
 
 #[controller(path = "/posts")]
 #[use_guards(AuthnGuard, AuthzGuard)]
-#[use_interceptors(PostAuditInterceptor)]
+#[use_interceptors(PostAuditHttpInterceptor)]
 pub struct PostsController {
     #[inject]
     svc: Arc<PostsService>,
@@ -108,13 +108,13 @@ module:
 use nest_rs::core::module;
 
 use super::controller::PostsController;
-use super::interceptor::PostAuditInterceptor;
+use super::interceptor::PostAuditHttpInterceptor;
 use crate::authz::AuthzModule;
 use crate::posts::PostsModule;
 
 #[module(
     imports = [PostsModule, AuthzModule],
-    providers = [PostsController, PostAuditInterceptor],
+    providers = [PostsController, PostAuditHttpInterceptor],
 )]
 pub struct PostsHttpModule;
 ```
@@ -125,10 +125,8 @@ The boot files a `mounted` line for each route.
 
 The rules sit on the type, and the handler takes it:
 
-```rust title="crates/features/src/posts/http/controller.rs"
+```rust title="crates/features/src/posts/dtos/schedule_post.rs"
 use nest_rs::core::input;
-use nest_rs::http::{Json, Result, routes};
-// …
 
 #[input]
 pub struct SchedulePostDto {
@@ -137,6 +135,13 @@ pub struct SchedulePostDto {
     #[validate(url)]
     pub cover: Option<String>,
 }
+```
+
+```rust title="crates/features/src/posts/http/controller.rs"
+use nest_rs::http::{Json, Result, routes};
+
+use crate::posts::SchedulePostDto;
+// …
 
 #[routes]
 impl PostsController {
@@ -274,7 +279,7 @@ An `Err` rolls both back, and the request carries on.
 
 A queue is a type naming its payload:
 
-```rust title="crates/features/src/audio/command.rs (from the demo)"
+```rust title="crates/features/src/audio/commands/transcode.rs (from the demo)"
 use nest_rs::queue::{Queue, queue};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;

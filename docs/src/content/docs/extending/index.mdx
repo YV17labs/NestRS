@@ -104,16 +104,17 @@ anywhere in `imports`. Two fail the boot naming both and the port's
 
 ### Naming an implementation by type
 
-The implementation is named in an alias, and the generic host is instantiated
-with it:
+The implementation is named in an alias, `pub type AuthnStrategy = JwtStrategy<Claims>`,
+and the generic host is instantiated with it:
 
-```rust title="crates/features/src/authn/strategy.rs"
-pub type AuthnStrategy = JwtStrategy<Claims>;
+```rust title="crates/features/src/authn/guard.rs (from the demo)"
+use super::strategy::AuthnStrategy;
+
 pub type AuthnGuard = nest_rs::authn::AuthnGuard<AuthnStrategy>;
 ```
 
 Two instantiations are two types, so nothing is contested and no namespace is
-needed: the mode NestRS uses most, as `AbilityGuard<F>` and `EndpointGuards<V, G>`.
+needed: the mode NestRS uses most, as `AuthzGuard<F>` and `EndpointGuards<V, G>`.
 
 ### Activating a member by configuration
 

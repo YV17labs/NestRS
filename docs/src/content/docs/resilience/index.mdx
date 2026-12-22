@@ -243,14 +243,14 @@ An error of your own says its class through `ToProblem`:
 use nest_rs::core::{Problem, ToProblem, code};
 
 #[derive(Debug, thiserror::Error)]
-pub enum NoPreview {
+pub enum PreviewError {
     #[error("the upstream knows no such post")]
     Unknown,
     #[error("the upstream is still rendering")]
     Rendering,
 }
 
-impl ToProblem for NoPreview {
+impl ToProblem for PreviewError {
     fn to_problem(&self) -> Option<Problem> {
         Some(match self {
             Self::Unknown => Problem::new(404, code::NOT_FOUND),
@@ -270,14 +270,14 @@ read, which counts as a failure.
 `Ok`, a dependency answering "not ready yet" as a success:
 
 ```rust title="crates/features/src/posts/service.rs"
-#[resilient(upstream, idempotent, retry_if = NoPreview::transient)]
-pub async fn render(&self, post: Uuid) -> Result<String, ResilienceError<NoPreview>> { /* … */ }
+#[resilient(upstream, idempotent, retry_if = PreviewError::transient)]
+pub async fn render(&self, post: Uuid) -> Result<String, ResilienceError<PreviewError>> { /* … */ }
 
 #[resilient(upstream, idempotent, retry_ok_if = |progress| *progress < 100)]
-pub async fn progress(&self, post: Uuid) -> Result<u32, ResilienceError<NoPreview>> { /* … */ }
+pub async fn progress(&self, post: Uuid) -> Result<u32, ResilienceError<PreviewError>> { /* … */ }
 ```
 
-`NoPreview::transient` is a `fn(&self) -> bool`. A closure also reads `self` and the
+`PreviewError::transient` is a `fn(&self) -> bool`. A closure also reads `self` and the
 arguments. Once the retries are spent, the last answer is the method's.
 
 ### Choosing what the breaker counts
@@ -285,8 +285,8 @@ arguments. Once the retries are spent, the last answer is the method's.
 `record_if` says which `Err` is a failure in the breaker:
 
 ```rust title="crates/features/src/posts/service.rs"
-#[resilient(upstream, record_if = NoPreview::failed)]
-pub async fn render(&self, post: Uuid) -> Result<String, ResilienceError<NoPreview>> { /* … */ }
+#[resilient(upstream, record_if = PreviewError::failed)]
+pub async fn render(&self, post: Uuid) -> Result<String, ResilienceError<PreviewError>> { /* … */ }
 ```
 
 A key written decides its axis alone: what is sent again still reads the class here.

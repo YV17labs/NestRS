@@ -10,14 +10,19 @@ import { Aside } from '@astrojs/starlight/components';
 An MCP server is a `#[mcp]` struct whose `#[tools]` block declares what a model
 may call. An app importing its module serves it at `/mcp` on the HTTP port:
 
-```rust title="crates/features/src/hello/mcp/tool.rs"
-use nest_rs::mcp::{McpError, Parameters, mcp, tools};
+```rust title="crates/features/src/hello/dto.rs"
 use nest_rs::core::input;
 
 #[input]
-pub struct HelloParams {
+pub struct HelloDto {
     pub name: String,
 }
+```
+
+```rust title="crates/features/src/hello/mcp/tool.rs"
+use nest_rs::mcp::{McpError, Parameters, mcp, tools};
+
+use crate::hello::HelloDto;
 
 #[mcp]
 #[derive(Clone, Default)]
@@ -27,14 +32,14 @@ pub struct HelloTool;
 impl HelloTool {
     #[tool(description = "Say hello to someone by name.")]
     #[public]
-    async fn hello(&self, Parameters(params): Parameters<HelloParams>) -> Result<String, McpError> {
+    async fn hello(&self, Parameters(params): Parameters<HelloDto>) -> Result<String, McpError> {
         Ok(format!("Hello, {}!", params.name))
     }
 }
 ```
 
 [schemars](https://docs.rs/schemars) derives the input schema the client reads
-from `HelloParams`, and the endpoint's capabilities are derived from the roles
+from `HelloDto`, and the endpoint's capabilities are derived from the roles
 its methods take. Every operation — a tool call, a prompt fetch, a resource
 read — runs in the caller's request scope, as a unit of work of its own, under
 the ability the request's guards attached. The file names no rmcp item, no
@@ -316,6 +321,9 @@ beside `<PREFIX>_MCP__ALLOWED_HOSTS`.
 Each `#[tool]` method is its own callable, sharing what the struct injects:
 
 ```rust title="crates/features/src/posts/mcp/tool.rs"
+use crate::posts::{LatestPostsDto, PostSlugDto, PostsService, ServiceError, post};
+// …
+
 #[mcp(path = "/mcp/posts")]
 #[derive(Clone)]
 pub struct PostsTool {
@@ -329,7 +337,7 @@ impl PostsTool {
     #[public(Read, post::Entity)]
     async fn latest_titles(
         &self,
-        Parameters(p): Parameters<LatestParams>,
+        Parameters(p): Parameters<LatestPostsDto>,
     ) -> Result<String, ServiceError> {
         let titles = self.svc.latest_titles(p.limit).await?;
         Ok(titles.join("\n"))
@@ -339,7 +347,7 @@ impl PostsTool {
     #[public(Read, post::Entity)]
     async fn post_summary(
         &self,
-        Parameters(p): Parameters<SlugParams>,
+        Parameters(p): Parameters<PostSlugDto>,
     ) -> Result<String, ServiceError> {
         let post = self.svc.by_slug(&p.slug).await?;
         Ok(post.summary())
@@ -348,7 +356,8 @@ impl PostsTool {
 ```
 
 The client sees two tools, `latest_titles` and `post_summary`, both on the
-injected `PostsService`. Each answers a `String` it wrote rather than a row, so
+injected `PostsService`. Each takes its arguments as a type of its own, a file each in
+`posts/dtos/` ([Validating arguments](#validating-arguments)), and answers a `String` it wrote rather than a row, so
 what it copies out of a row is its own line.
 
 ### Describing a tool
@@ -374,7 +383,7 @@ impl HelloTool {
     /// Say hello to someone by name.
     #[tool]
     #[public]
-    async fn hello(&self, Parameters(params): Parameters<HelloParams>) -> Result<String, McpError> {
+    async fn hello(&self, Parameters(params): Parameters<HelloDto>) -> Result<String, McpError> {
         Ok(format!("Hello, {}!", params.name))
     }
 }
@@ -387,7 +396,7 @@ the compiler evaluates to spaces fails the build with the same sentence.
 
 `#[input]` carries the `validator` derive, so a rule is one attribute:
 
-```rust title="crates/features/src/posts/dtos/search_posts_dto.rs"
+```rust title="crates/features/src/posts/dtos/search_posts.rs"
 use nest_rs::core::input;
 
 #[derive(Debug)]
@@ -608,7 +617,7 @@ An operation declares the layers a route does, and a layer reads it through
 
 ```rust title="crates/features/src/posts/mcp/tool.rs"
 #[mcp(path = "/mcp/posts")]
-#[use_interceptors(ToolMetrics)]
+#[use_interceptors(MetricsInterceptor)]
 #[derive(Clone)]
 pub struct PostsTool {
     #[inject]
@@ -619,7 +628,7 @@ pub struct PostsTool {
 impl PostsTool {
     #[tool(description = "Publish the caller's open draft under its slug.")]
     #[authorize(Create, post::Entity)]
-    #[use_exception_filters(SlugTakenFilter)]
+    #[use_exception_filters(PostPublishExceptionFilter)]
     async fn publish_draft(&self, draft: Scoped<Draft>) -> Result<String, PublishError> {
         self.svc.publish(&draft).await
     }
@@ -627,7 +636,7 @@ impl PostsTool {
 ```
 
 `cx.switch_to::<McpView>()` answers the JSON-RPC method, the router serving it,
-the tool, prompt or template it names, and its host. `SlugTakenFilter` reads
+the tool, prompt or template it names, and its host. `PostPublishExceptionFilter` reads
 `PublishError` as its type and may answer a problem; a filter answers what the
 client reads, never whether the operation failed, so its unit of work rolls back
 either way.

@@ -131,9 +131,9 @@ its module's name for its slug (`/logging/`, for `nest_rs::core::logging`) and h
   | a **framework path** | the fence shows the framework's own surface, or its use | `nest_rs::pipes::Pipe` |
   | a short **lowercase label** | the fence spans several files, or is not code you write | `from the macro expansion` |
 
-  A path title obeys the architecture rules like any other path — `src/users/graphql/resolver.rs`,
-  never `src/users/resolver.rs` — because a title is the one place a page states the layout it is
-  teaching.
+  A path title obeys the architecture rules like any other path, and the types of its block lead to
+  it — `src/users/graphql/resolver.rs`, never `src/users/resolver.rs` — because a title is the one
+  place a page states the layout it is teaching.
 
   **Every path is workspace-shaped. There is no standalone path in the docs.** `nestrs new`
   produces a workspace by default — `crates/features/` plus thin `apps/*` — and that is the
@@ -224,7 +224,7 @@ and no `(from the demo)` marker, which is what tells it from a quote.
 
 **The one escape — a concept with no canon home.** Some pages teach a shape the Publish universe
 has no feature for: the app's own claims module, an external service you depend on. Those name a
-**neutral placeholder** rather than a second product (`identity`, which is also what `nestrs g
+**neutral placeholder** rather than a second product (`authn`, which is also what `nestrs g
 auth` scaffolds; `upstream` for a third-party dependency). The test is whether the canon *could*
 have carried it: a pure calculation, a CRUD slice or a migration walkthrough always can, so it
 takes `posts` / `users` / `orgs` and inventing a name there is the violation this rule names. It

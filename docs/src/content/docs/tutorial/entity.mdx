@@ -47,6 +47,7 @@ cannot take leaves nothing half-written:
 - crates/features/src/
   - authn/ the token side of the guards
   - authz/ the policy side, `ability.rs`
+  - dev_token/ the development token route, deleted the day you write the real login
   - posts/
     - entity.rs
     - service.rs
@@ -63,11 +64,11 @@ cannot take leaves nothing half-written:
   - migrator.rs edited
 </FileTree>
 
-Four things arrived that you did not name. `authn/` and `authz/` are the
+Five things arrived that you did not name. `authn/` and `authz/` are the
 **auth adapter**: the generated controller binds `AuthnGuard` and
 `AuthzGuard`, two types your workspace defines rather than the framework, and
-`nestrs g resource` writes them when the workspace has none — with a
-development-only `POST /auth/dev-token` route and an HS256 secret drawn into
+`nestrs g resource` writes them when the workspace has none. `dev_token/` serves
+`POST /auth/dev-token`, in development only, and an HS256 secret is drawn into
 the git-ignored `.env.local` (and another, the suites', into `.env.test`).
 [Expose over HTTP](/tutorial/http/) reads them. The migration creates the
 table the entity declares, column for column. The test is the resource's round

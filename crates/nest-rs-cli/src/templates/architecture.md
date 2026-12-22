@@ -156,7 +156,8 @@ product's stem never takes a family's word (`oauth`): that first level is its
 members' alone, so a product module there reads as one of them in every path,
 target and variable — the product names its own domain. One
 namespace, one type; `Config` names a `#[config]` only (a nested struct is
-vocabulary, `HttpTls`); seeding (`App::builder().provide`) is for hermetic
+vocabulary, `HttpTls`: the module's singular then its word, with `Options`
+behind a word that is an edge's, `AudioQueueOptions`); seeding (`App::builder().provide`) is for hermetic
 tests, and pins the value, never the checks a read one passes. A pinned base
 supersedes a bare import; two fail the boot
 (`ContestedDeclarationError`).
@@ -263,8 +264,9 @@ edge or first word is another's; a file repeating its plural folder's word; a
 role file declaring no type of its role; and a vocabulary file whose stem
 reaches nothing it declares, where a word shared through the folder or its
 singular, an inflection (`scope.rs` holds `Scoped`), a function's namespace
-(`consume::attempt`) and `inventory.rs` pass. A queue marker, a sibling's word
-and a vocabulary file's exact pairing are review's.
+(`consume::attempt`) and `inventory.rs` pass. It reads no test and nothing under
+`src/bin/`. A queue marker, a sibling's word and a vocabulary file's exact
+pairing are review's.
 
 ## Precedence — when a type carries a primitive role *and* logic
 

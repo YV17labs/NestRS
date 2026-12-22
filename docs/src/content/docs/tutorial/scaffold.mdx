@@ -158,7 +158,7 @@ there ([an app's own files](/configuration/#an-apps-own-files)).
 feature modules and lets each own its providers; what a root provides itself
 is app-wide — the
 [reference root](https://github.com/YV17labs/NestRS/blob/HEAD/demo/apps/api/src/module.rs)
-lists one, `GlobalInterceptors<(AuditInterceptor,)>`, the audit trail around every
+lists one, `GlobalInterceptors<(AuditHttpInterceptor,)>`, the audit trail around every
 route it serves. Note the
 two `BlogModule`s: this one is the app's composition root, and
 `features::blog::BlogModule` is the feature's own. Two crates, no collision —

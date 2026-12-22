@@ -188,7 +188,7 @@ The callback's guard is the framework's strategy over your `SocialSignIn`:
 
 ```rust title="crates/features/src/sign_in/http/guard.rs (from the demo, abridged)"
 // …
-pub type SocialGuard = AuthnGuard<SocialStrategy<SignInService>>;
+pub type SignInHttpGuard = AuthnGuard<SocialStrategy<SignInService>>;
 ```
 
 ```rust title="crates/features/src/sign_in/http/controller.rs (from the demo, abridged)"
@@ -214,7 +214,7 @@ impl SignInController {
     }
 
     #[get("/social/{provider}/callback")]
-    #[use_guards(ThrottlerGuard, SocialGuard)]
+    #[use_guards(ThrottlerGuard, SignInHttpGuard)]
     // … #[meta(…)], #[api(…)]
     async fn social_callback(&self, caller: Ambient<Caller>) -> Result<AccessTokenResponse> {
         Ok(self.svc.issue(
@@ -229,7 +229,7 @@ impl SignInController {
 ```
 
 The module listing the controller lists the strategy and its guard beside it,
-`SocialStrategy<SignInService>` and `SocialGuard`.
+`SocialStrategy<SignInService>` and `SignInHttpGuard`.
 
 ## Asking the provider for more
 

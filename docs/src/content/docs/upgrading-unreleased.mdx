@@ -1,6 +1,6 @@
 ---
 title: Upgrading to the unreleased changes
-description: "The breaks since the last release, one before and after each: manifest, GraphQL, errors, drivers, data, storage, config, WebSockets, scopes and timings."
+description: "The breaks since the last release, one before and after each: manifest, GraphQL, errors, data, storage, config, WebSockets, scopes, timings and names."
 tableOfContents:
   maxHeadingLevel: 2
 ---
@@ -10,9 +10,9 @@ breaks so far, in the order to take them, and starts from a project building on 
 published release.
 
 In each block, `-` is the published 7.x and `+` the unreleased changes. Most entries are
-compile errors. Steps 7 to 11, 13, 15, 16, 18 and 28, part of step 3, one entry each of
-steps 14 and 17 and two each of steps 19 and 26 change behaviour alone, so no compiler
-sends you there.
+compile errors. Steps 7 to 11, 13, 15, 16, 18, 28 and 31, part of step 3, one entry each
+of steps 14, 17 and 29 and two each of steps 19 and 26 change behaviour alone, so no
+compiler sends you there.
 
 ## 1. Move the manifest
 
@@ -328,10 +328,10 @@ Undeclared, the reads are withheld and `current_ability()` answers `None`. Write
 [interceptor](/fundamentals/interceptors/) shapes the response:
 
 ```diff lang="rust" title="crates/features/src/posts/http/interceptor.rs"
--impl RouteResponseShaper for PostEnvelope {
+-impl RouteResponseShaper for PostEnvelopeHttpInterceptor {
 -    fn capture(req: &Request) -> Option<Box<dyn ResponseShaping>> { … }
 +#[async_trait]
-+impl Interceptor for PostEnvelope {
++impl Interceptor for PostEnvelopeHttpInterceptor {
 +    async fn intercept(&self, cx: &mut UnitContext<'_>, next: Next<'_>) -> Outcome { … }
  }
 ```
@@ -1281,6 +1281,243 @@ after.
 **What to search for:** an `@` in `<PREFIX>_AUTHN__ISSUER`, `<PREFIX>_AUTHN__AUDIENCE` and
 `<PREFIX>_OAUTH__SERVER__CLIENTS`, and in `JwtOptions` and `RegisteredClient::new(`
 
+## 29. Take the framework's new names
+
+A type's last word is now its file and its first its module, in the framework as in your
+app ([Reading a name](/architecture/#reading-a-name)). No old name is kept as an alias.
+
+### Aliasing the authorization guard
+
+The framework's guard now has the name of your alias, so the alias writes its path in
+full:
+
+```diff lang="rust" title="crates/features/src/authz/guard.rs"
+-use nest_rs::authz::AbilityGuard;
+-
+ use crate::authz::AuthzAbility;
+
+-pub type AuthzGuard = AbilityGuard<AuthzAbility>;
++pub type AuthzGuard = nest_rs::authz::AuthzGuard<AuthzAbility>;
+```
+
+Imported beside the alias, it is `E0255`.
+
+**What to search for:** `AbilityGuard`
+
+### Replacing the old names
+
+Then search for each name on the left, whole words only, and write the one on the right:
+
+| 7.x | Now |
+|---|---|
+| `nest_rs::authz::AbilityGuard` | `nest_rs::authz::AuthzGuard` |
+| `nest_rs::authz::ColumnsRefused` | `nest_rs::authz::ColumnsRefusedError` |
+| `nest_rs::core::JobTimedOut` | `nest_rs::core::JobTimeoutError` |
+| `nest_rs::database::Unhonoured` | `nest_rs::database::UnhonouredError` |
+| `nest_rs::http::NotATrustedProxy` | `nest_rs::http::TrustedProxyError` |
+| `nest_rs::queue::OutboxModule` | `nest_rs::queue::QueueOutboxModule` |
+| `nest_rs::queue::OutboxConfig` | `nest_rs::queue::QueueOutboxConfig` |
+| `nest_rs::queue::OutboxSetup` | `nest_rs::queue::QueueOutboxSetup` |
+| `nest_rs::redis::RedisThrottler` | `nest_rs::redis::RedisThrottlerStore` |
+| `nest_rs::throttler::InMemoryThrottler` | `nest_rs::throttler::InMemoryThrottlerStore` |
+
+```diff lang="rust" title="crates/features/src/upload/service.rs"
+-use nest_rs::core::JobTimedOut;
++use nest_rs::core::JobTimeoutError;
+```
+
+The old name is `E0432` or `E0433`. No path, method or variable changes with it, and the
+variant `Settlement::Unhonoured` keeps its name.
+
+**What to search for:** each name of the left column
+
+### Reading the new names in a log
+
+A line names the guard, the layer or the store by its type, so a filter on the old name
+matches nothing:
+
+```diff lang="text" title="stdout"
+-guard="AbilityGuard<AuthzAbility>"
++guard="AuthzGuard<AuthzAbility>"
+```
+
+Three more change the same way: `ServerTiming` is now `ServerTimingInterceptor`,
+`ResourceChallenge` is now `OAuthResourceChallengeInterceptor`, and a throttler's failure
+names `RedisThrottlerStore`.
+
+**What to search for:** `AbilityGuard`, `ServerTiming`, `ResourceChallenge`,
+`RedisThrottler`, `InMemoryThrottler` in your alerts and dashboards
+
+## 30. Rename what took a newly reserved word
+
+`bin`, `lib`, `main`, `indicator`, `exception_filter`, `exception_filters`, `guards`,
+`interceptors`, `input` and `inputs` join
+[the words a module may not take](/architecture/#what-a-folder-may-not-be-called), and an
+`#[instance]` may take none of them either. `filter` left the list.
+
+### Renaming a module
+
+A module you have keeps building; the generators refuse its name. Take the domain's word:
+
+```diff lang="rust" title="crates/features/src/lib.rs"
+-pub mod inputs;
++pub mod uploads;
+```
+
+Its folder and its types follow: `inputs/` becomes `uploads/`, and `InputsModule` becomes
+`UploadsModule`.
+
+**What to search for:** `pub mod` over one of these words in
+`crates/features/src/lib.rs`
+
+### Renaming an instance
+
+An instance's name is a segment of its variables, so both move:
+
+```diff lang="rust" title="apps/api/src/module.rs"
+ #[instance]
+-pub struct Main;
++pub struct Sessions;
+```
+
+`<PREFIX>_REDIS__MAIN__URL` becomes `<PREFIX>_REDIS__SESSIONS__URL` in the same
+deployment. The old one does not compile: `` `Main` reads `main`, a word the layout
+reserves ``. The main connection needs no name: import `RedisModule` bare, and it reads
+`<PREFIX>_REDIS__URL`. `#[instance] struct OAuth` is refused too, as the family's word in
+another case.
+
+**What to search for:** `#[instance]`
+
+## 31. Move each type to the file its name gives
+
+`nestrs lint` now reads every type's name, and your `lint` recipe runs it. Four of the
+names the published generators wrote are refused. The build itself takes every name it
+took before.
+
+### Copying the new rules into `AGENTS.md`
+
+Your project's `AGENTS.md` still holds the old rules, and a coding agent follows them. On a
+clean tree, this replaces its sections from `## Names` to `## Transfer objects` with those
+of a fresh project:
+
+```bash
+fresh=$(mktemp -d) && nestrs new blog -o "$fresh"
+{ sed '/^## Names/,$d' AGENTS.md
+  sed -n '/^## Names/,/^## Access posture/p' "$fresh/blog/AGENTS.md" | sed '$d'
+  sed -n '/^## Access posture/,$p' AGENTS.md; } > AGENTS.md.new && mv AGENTS.md.new AGENTS.md
+```
+
+Read the diff: a rule of your own in those sections goes back by hand.
+
+**What to search for:** `## Naming tables` in `AGENTS.md`
+
+### Moving the guard out of `strategy.rs`
+
+`AuthnGuard` takes a file of its own, `authn/guard.rs`, which `authn/mod.rs` declares and
+re-exports:
+
+```diff lang="rust" title="crates/features/src/authn/module.rs"
+-use super::strategy::{AuthnGuard, AuthnStrategy};
++use super::guard::AuthnGuard;
++use super::strategy::AuthnStrategy;
+```
+
+Nothing outside `authn/` moves with it.
+
+**What to search for:** `strategy::AuthnGuard`
+
+### Giving the development token route its module
+
+Move `authn/http/` to `dev_token/http/`, and `DevTokenDto` to `dev_token/dto.rs`. Rename
+`AuthnHttpModule` to `DevTokenHttpModule`, declare `pub mod dev_token;` in `lib.rs`, and
+change the app's import:
+
+```diff lang="rust" title="apps/hello/src/module.rs"
+-use features::authn::AuthnHttpModule;
++use features::dev_token::DevTokenHttpModule;
+```
+
+`POST /auth/dev-token` answers as before. A project whose real login is written deletes
+the folder instead.
+
+**What to search for:** `AuthnHttpModule`, `DevTokenDto`
+
+### Dropping the suffix a folder already says
+
+A file of `dtos/` or `commands/` is named without `_dto` or `_command`. The type keeps its
+suffix:
+
+```diff lang="rust" title="crates/features/src/posts/dtos/mod.rs"
+-mod rename_post_dto;
++mod rename_post;
+
+-pub use rename_post_dto::RenamePostDto;
++pub use rename_post::RenamePostDto;
+```
+
+On a clean tree, this renames every one of them and its two lines in `mod.rs`:
+
+```bash
+git ls-files 'crates/features/src/*/dtos/*_dto.rs' 'crates/features/src/*/commands/*_command.rs' |
+while read -r file; do
+  dir=${file%/*} old=$(basename "$file" .rs)
+  new=${old%_*}
+  git mv "$file" "$dir/$new.rs"
+  perl -pi -e "s/\b$old\b/$new/g" "$dir/mod.rs"
+done
+```
+
+A stem that is a Rust keyword is then written by hand, `mod r#match;`.
+
+**What to search for:** `_dto.rs`, `_command.rs`
+
+### Reading what is refused
+
+With the entries above done, run `nestrs lint`, take each remedy left, and run it again
+until it passes. On a project the published generators wrote, untouched, it prints:
+
+```console
+$ nestrs lint
+nestrs lint
+
+  crates/features/src/authn/http/controller.rs
+    `DevTokenDto` stands in `controller.rs`
+    move it to `authn/dtos/dev_token.rs` — a name's last word is its file
+
+  crates/features/src/authn/http/controller.rs
+    `DevTokenController` does not open with `Authn`, its module's word
+    name it `AuthnController`, or move it to a module of its own, `dev_token/http/controller.rs` — a name's first word is its module
+
+  crates/features/src/authn/strategy.rs
+    `AuthnGuard` stands in `strategy.rs`
+    move it to `authn/guard.rs` — a name's last word is its file
+
+  crates/features/src/posts/command.rs
+    `ProcessPostCommand` does not open with `Post`, its module's word
+    move it to `posts/commands/process_post.rs` — a word of its own takes a file of its own
+
+error: 4 names break the naming law in 3 of the 23 files checked
+```
+
+`mod.rs` keeps re-exporting the type, so a move changes no import outside its folder.
+
+**What to search for:** nothing; the lint names every file
+
+### Renaming a controller
+
+A controller's `operationId`s and its default tag in the
+[OpenAPI document](/openapi/) are read off its name:
+
+```diff lang="rust" title="crates/features/src/posts/http/controller.rs"
+-pub struct ArticlesController {
++pub struct PostsController {
+```
+
+`articles_list` becomes `posts_list`: commit the new document, and regenerate your clients
+in the same change.
+
+**What to search for:** `operationId` in the diff of your committed document
+
 ## What fails if you get it wrong
 
 | What you see | Step |
@@ -1310,6 +1547,11 @@ after.
 | Every token answers `401` once the resource is respelled | [Step 26](#26-percent-encode-the-uris-your-app-publishes) |
 | The boot refuses a documentation, policy or terms URL | [Step 26](#26-percent-encode-the-uris-your-app-publishes) |
 | The boot says a setting carries userinfo | [Step 28](#28-drop-the-credential-from-a-url-others-are-handed) |
+| The build says `AuthzGuard` is defined twice | [Step 29](#29-take-the-frameworks-new-names) |
+| A log filter on a guard or a layer matches nothing | [Step 29](#29-take-the-frameworks-new-names) |
+| The build says an `#[instance]` takes a word the layout reserves | [Step 30](#30-rename-what-took-a-newly-reserved-word) |
+| `nestrs lint` refuses names it let through | [Step 31](#31-move-each-type-to-the-file-its-name-gives) |
+| A generated client lost its methods | [Step 31](#31-move-each-type-to-the-file-its-name-gives) |
 
 ## Going further
 

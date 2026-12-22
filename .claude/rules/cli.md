@@ -68,8 +68,12 @@ generator's. **What a port holds is read off its source, as the compiler reads i
 `CrudService` in any file the port's module tree declares, the
 file of the port its `type Entity` leads to (`entity.rs`, `entities/<stem>.rs`), a
 flat `Entity` from `mod.rs`; what the source leads nowhere, or to no attribute to
-flag, is the run's next step, and a source or a manifest that does not parse
-refuses the run by its line, never a skip in silence. A grant a next step prints names its subject by
+flag, is the run's next step, and a source or a manifest that does not parse, one a
+line is added to included, refuses the run by its line, never a skip in silence.
+**One reader, `Port`, answers what a port holds**, for every adapter and for
+`g entity`: a contract the port declares is taken, never written twice, and a run
+leaves each module one file, joining none no `mod` declares
+(`decisions/generator-wires-its-app.md`). A grant a next step prints names its subject by
 the path `authz/ability.rs` resolves. `g entity` retires a subject holding the
 entity's name, which its re-export would shadow, while it is what the generator wrote —
 the operations gated on it re-gated on the entity, which fails closed, and
@@ -121,8 +125,10 @@ assertions are not that proof: they read a wrong import as readily as a right on
 **`nestrs lint` reads what a path and a source show, under `src/` alone, and
 every generator's output passes it**: the scaffold suite lints each tree it
 compiles, before a developer's line is added, so a template naming a type its
-file does not lead to fails there. A remedy it prints, taken, leaves that type
-nothing to refuse (`lint/role.rs`).
+file does not lead to fails there. It makes up no name: a remedy is the
+law's, and taken leaves that type nothing to refuse, but where the refusal says
+which other type of the file holds the name (`lint/role.rs`,
+`decisions/a-name-finds-its-file.md`).
 
 **A generator wires what it wrote into the app that serves it**, from
 anywhere in the workspace, writing in one edit every import its code needs

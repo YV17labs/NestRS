@@ -678,6 +678,17 @@ be used; a `static` store reads none of them.
 Thanks to HatemSaadallah, whose pull request (#35) brought the AWS default
 chain to the store.
 
+#### `nestrs lint` holds a name to its file
+
+`nestrs lint` reads every type a file declares and refuses a controller, a guard, a
+module, a config, a service, an indicator or any other role whose last word is not its
+role, or whose file, edge or first word is another's, and a file of a plural folder that
+says the folder's word again. Each refusal prints the name to take or the path to move to,
+and says which type holds that name where another does.
+([Checking the names](https://nestrs.dev/main/cli/#checking-the-names))
+**Breaking** for a project running it, the published scaffold's `lint` recipe among them:
+four of the names the published generators wrote are refused (upgrading, step 31).
+
 #### The benchmark contract reads a database
 
 `bench/` gains two tiers over Postgres: T6 answers the 50 newest chirps with their
@@ -1099,6 +1110,34 @@ pool and the rows it read
   `http` the app resolves.
   ([Sending a request](https://nestrs.dev/main/testing/#sending-a-request))
   **Breaking** for an integer, written as its text (upgrading, step 27).
+- **A name holds what it takes to find its file and to tell it from its siblings, and
+  nothing more**, in the framework, the demo and what the generators write. Ten public
+  types take the name their file gives: `AuthzGuard` for `AbilityGuard`,
+  `ColumnsRefusedError`, `JobTimeoutError` for `JobTimedOut`, `UnhonouredError`,
+  `TrustedProxyError` for `NotATrustedProxy`, `QueueOutboxModule`, `QueueOutboxConfig`,
+  `QueueOutboxSetup`, `RedisThrottlerStore` and `InMemoryThrottlerStore`. Two interceptors
+  are named for theirs on the boot's lines: `ServerTimingInterceptor` and
+  `OAuthResourceChallengeInterceptor`.
+  ([Reading a name](https://nestrs.dev/main/architecture/#reading-a-name))
+  **Breaking** for code naming one, and for a log filter on a `guard`, a `layer` or a
+  throttler's failure (upgrading, step 29).
+- **`bin`, `lib`, `main`, `indicator`, `exception_filter`, `exception_filters`, `guards`,
+  `interceptors`, `input` and `inputs` are reserved words**, refused in any case for a
+  module and for an `#[instance]`, and `filter` is one no longer.
+  ([What a folder may not be called](https://nestrs.dev/main/architecture/#what-a-folder-may-not-be-called))
+  **Breaking** for an `#[instance]` holding one, or `OAuth` (upgrading, step 30).
+- **`nestrs g auth` writes `authn/guard.rs` and a module of its own for the development
+  token route**, `dev_token/`, whose `DevTokenHttpModule` the app imports; the route is
+  unchanged. `nestrs g queue` writes its payload in `commands/`, and a generated listener's
+  method is named for its event, `on_post_changed`.
+  ([Adding the auth adapter](https://nestrs.dev/main/cli/#adding-the-auth-adapter))
+- **`nestrs g queue` drains the queue its port declares, and `nestrs g events` listens for
+  the event its port publishes**, writing neither again.
+  ([Taking the contract a port declares](https://nestrs.dev/main/cli/#taking-the-contract-a-port-declares))
+- **`nestrs g entity` writes into the layout the port's `mod.rs` declares**, `entity.rs` or
+  `entities/`, and no generator gives a module a second file or joins one no `mod` line
+  declares: the run refuses, naming the file.
+  ([Adding an entity](https://nestrs.dev/main/cli/#adding-an-entity))
 
 ### Security
 
@@ -1385,6 +1424,9 @@ pool and the rows it read
   the entity's `Model` that does not parse refuses the run, naming the file and the
   line, where the run wrote into it.
   ([Adding an edge to a port](https://nestrs.dev/main/cli/#adding-an-edge-to-a-port))
+- A line a generator adds lands below the whole declaration before it. It landed inside a
+  `use` group broken over several lines, or above a file's `//!`, and the tree no longer
+  compiled. A source it would edit that does not parse refuses the run, by file and line.
 - The next steps of `nestrs g feature` and `nestrs g entity` name no generator the
   workspace refuses. `nestrs g entity` reads the registered migrations for it, so a
   `crates/migrations/src/lib.rs` that cannot be read refuses the run, and nothing is

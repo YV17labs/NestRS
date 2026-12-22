@@ -49,7 +49,7 @@ it. The HTTP adapter of `posts` imports the authorization module:
 ```rust title="crates/features/src/posts/http/module.rs (from the demo, abridged)"
 #[module(
     imports = [PostsModule, AuthzModule],
-    providers = [PostsController, PostAuditInterceptor],
+    providers = [PostsController, PostAuditHttpInterceptor],
 )]
 pub struct PostsHttpModule;
 ```
@@ -109,7 +109,7 @@ Return `Ok(())` to let the unit through, and a
 [`Denial`](https://docs.rs/nest-rs-guards/latest/nest_rs_guards/struct.Denial.html)
 to refuse it:
 
-```rust title="crates/features/src/posts/guard.rs"
+```rust title="crates/features/src/rate_limit/guard.rs"
 use nest_rs::core::{Layer, UnitContext, async_trait, injectable};
 use nest_rs::guards::{Denial, Guard, GuardFor};
 use nest_rs::http::HttpView;
@@ -241,7 +241,7 @@ A route's [OpenAPI document](/openapi/) lists what its whole chain can refuse it
 with. The default is `401` and `403`, and nothing on a `#[public]` route, so a
 guard answering anything else says so:
 
-```rust title="crates/features/src/posts/guard.rs"
+```rust title="crates/features/src/rate_limit/guard.rs"
 impl Guard for RateLimitGuard {
     // …
     fn denial_statuses(&self, _public: bool) -> &'static [u16] {
@@ -268,7 +268,7 @@ A status the edge answers too, a body it cannot decode, keeps its problem
 document beside that one. Of the framework's guards, `AuthnGuard` declares a
 `503` on every route and a `401` off a `#[public]` one,
 `ClientAuthenticationGuard` a `400`, a `401` and a `503`, and `ThrottlerGuard` a
-`429`. The ability guard declares none: a masked route lists its own `403`.
+`429`. `AuthzGuard` declares none: a masked route lists its own `403`.
 
 ## Binding a guard
 
@@ -276,7 +276,7 @@ A guard is written once and bound where it should run:
 
 | Scope | Binding |
 |-------|---------|
-| The app | `GlobalGuards<(RequireApiKey,)>` in the providers of the module the app boots |
+| The app | `GlobalGuards<(ApiKeyGuard,)>` in the providers of the module the app boots |
 | A controller, resolver, gateway or MCP host | `#[use_guards(AuthnGuard, AuthzGuard)]` on the struct; a resolver binds `AuthzGuard` alone, [authenticated at the request](#declaring-the-edges-a-guard-checks) |
 | A method | `#[use_guards(AdminGuard)]` beside its verb, `#[query]`, `#[subscribe_message]` or `#[tool]` |
 
@@ -311,12 +311,12 @@ runs the same one:
 
 ```rust title="apps/blog/src/module.rs"
 use nest_rs::guards::GlobalGuards;
-use features::api_key::RequireApiKey;
+use features::api_key::ApiKeyGuard;
 use nest_rs::core::module;
 
 #[module(
     imports = [/* … */],
-    providers = [GlobalGuards<(RequireApiKey,)>],
+    providers = [GlobalGuards<(ApiKeyGuard,)>],
 )]
 pub struct BlogModule;
 ```
@@ -457,13 +457,13 @@ an MCP tool: they find it by its name, and refuse an alias at compile time.
 `#[public]` strips no guard. It tells them a caller with no credential is
 admitted, and each decides what that means for it:
 
-```rust title="crates/features/src/posts/guard.rs"
+```rust title="crates/features/src/partner/guard.rs"
 use nest_rs::core::{Posture, UnitContext, async_trait};
 use nest_rs::guards::{Denial, Guard};
 use nest_rs::guards::GuardPhase;
 
 #[async_trait]
-impl Guard for ApiKeyGuard {
+impl Guard for PartnerGuard {
     fn phase(&self) -> GuardPhase {
         GuardPhase::Authentication
     }
@@ -490,7 +490,7 @@ a token that is there, and `AuthzGuard` builds the visitor's rules; what a
 A policy per route, such as its roles, is a typed value `#[meta(...)]` declares
 on the method or on the controller:
 
-```rust title="crates/features/src/posts/http/controller.rs"
+```rust title="crates/features/src/admin/http/controller.rs"
 #[controller(path = "/admin")]
 #[use_guards(AuthnGuard, RolesGuard)]
 #[meta(Roles(&["admin"]))]
@@ -535,7 +535,7 @@ back for the handler. This one checks a
 [Standard Webhooks](https://www.standardwebhooks.com/) signature within a
 five-minute replay window:
 
-```rust title="crates/features/src/upstream/guard.rs"
+```rust title="crates/features/src/upstream/http/guard.rs"
 use std::sync::Arc;
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -549,13 +549,13 @@ use crate::upstream::UpstreamConfig;
 
 #[injectable]
 #[derive(Layer)]
-pub struct WebhookSignature {
+pub struct UpstreamSignatureHttpGuard {
     #[inject]
     config: Arc<UpstreamConfig>,
 }
 
 #[async_trait]
-impl Guard for WebhookSignature {
+impl Guard for UpstreamSignatureHttpGuard {
     async fn check(&self, cx: &mut UnitContext<'_>) -> Result<(), Denial> {
         if self.config.webhook_secret.is_empty() {
             return Err(Denial::internal("no webhook secret is configured"));
@@ -601,7 +601,7 @@ impl Guard for WebhookSignature {
     }
 }
 
-impl GuardFor<HttpView> for WebhookSignature {}
+impl GuardFor<HttpView> for UpstreamSignatureHttpGuard {}
 ```
 
 `hmac::verify` compares in constant time, and the guard fails closed without a
@@ -610,7 +610,7 @@ authentication guard, since the signature stands in for a token:
 
 ```rust title="crates/features/src/upstream/http/controller.rs"
 #[post("/webhooks")]
-#[use_guards(WebhookSignature)]
+#[use_guards(UpstreamSignatureHttpGuard)]
 #[public]
 async fn receive(&self, body: RawBody) -> Result<()> {
     self.svc.receive(&body).await
@@ -673,7 +673,7 @@ impl<V: UnitView> GuardFor<V> for PostAuthorGuard {}
 ```
 
 A guard for one edge names its view, `impl GuardFor<GraphqlView> for
-RequireAdmin {}`. Bound where it declares nothing, it does not compile:
+AdminGuard {}`. Bound where it declares nothing, it does not compile:
 
 ```console
 $ cargo check -p features
@@ -698,7 +698,7 @@ Override `check_http` where the request differs from the unit: the guard answers
 in its protocol's words, or what it reads exists on the request alone. `check`
 then admits the units that request carries, in one visible line:
 
-```rust title="apps/api/src/guard.rs"
+```rust title="crates/features/src/api_key/guard.rs"
 use nest_rs::core::{Layer, UnitContext, async_trait, injectable};
 use nest_rs::guards::{Denial, Guard, GuardFor};
 use nest_rs::http::HttpView;
@@ -706,10 +706,10 @@ use nest_rs::guards::GuardPhase;
 
 #[injectable]
 #[derive(Layer)]
-pub struct RequireApiKey;
+pub struct ApiKeyGuard;
 
 #[async_trait]
-impl Guard for RequireApiKey {
+impl Guard for ApiKeyGuard {
     fn phase(&self) -> GuardPhase {
         GuardPhase::Authentication
     }
@@ -727,15 +727,15 @@ impl Guard for RequireApiKey {
     }
 }
 
-impl GuardFor<HttpView> for RequireApiKey {}
+impl GuardFor<HttpView> for ApiKeyGuard {}
 ```
 
 [The pool](#binding-to-the-whole-app) calls both entries, each at its own stages.
 A pooled guard writing only `check` decides wherever either is called, and
-`RequireApiKey` where `check_http` is: nothing reads the key at a request [no
+`ApiKeyGuard` where `check_http` is: nothing reads the key at a request [no
 guard stage meets](#limits), such as one to a public `/mcp`.
 One deciding on a principal decides in
-`check_http` too, and admits there by posture alone, as `ApiKeyGuard` does above: a
+`check_http` too, and admits there by posture alone, as `PartnerGuard` does above: a
 route never runs `check`, and `Posture::InBand` leaves the decision to each operation.
 
 The framework's own write both entries. `ThrottlerGuard` counts the `/mcp` request
@@ -744,7 +744,7 @@ much as a tool, by [its own caller](/throttler/#what-a-bucket-counts).
 `AuthnGuard` authenticates the request, then refuses with a `401` each gated
 operation no principal reached.
 
-`RequireApiKey` checks that a key is there; compare
+`ApiKeyGuard` checks that a key is there; compare
 it in constant time before trusting it.
 
 ## Testing
@@ -834,7 +834,7 @@ the fields of its `mounted` line, with the `reason` of `with_reason` and, as
 
 - [The request lifecycle](/fundamentals/request-lifecycle/) — where guards run
   among pipes, interceptors and exception filters.
-- [Authorization](/authz/) — `AuthnGuard`, `AbilityGuard` and
+- [Authorization](/authz/) — `AuthnGuard`, `AuthzGuard` and
   the chain they compose into.
 - [Pipes](/pipes/) — what converts and validates the input once a
   guard let it in.

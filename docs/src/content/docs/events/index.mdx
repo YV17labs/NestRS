@@ -113,7 +113,9 @@ pub struct PostPublishedEvent {
 ```
 
 No trait and no derive beyond `Clone`: every listener whose parameter is
-`PostPublishedEvent` subscribes to it.
+`PostPublishedEvent` subscribes to it. `nestrs g events posts` writes one for the event
+the port publishes, or the event too where it publishes none
+([Taking the contract a port declares](/cli/#taking-the-contract-a-port-declares)).
 
 ### Emitting from a service
 
@@ -132,7 +134,7 @@ pub struct PostsService {
 impl PostsService {
     pub async fn publish(&self, model: Model) -> Result<Post, PostError> {
         // …
-        let receipt = self.jobs.push(NotifyQueue, notification).await?;
+        let receipt = self.jobs.push(NotificationsQueue, notification).await?;
         // …
         let post = Post::from(&published);
         self.bus.emit(PostPublishedEvent { post: published }).await;
@@ -261,10 +263,10 @@ block's and the method's:
 
 ```rust title="crates/features/src/posts/events/listener.rs"
 #[listeners]
-#[use_interceptors(IndexingMetrics)]
+#[use_interceptors(MetricsInterceptor)]
 impl PostsListener {
     #[on_event]
-    #[use_exception_filters(SearchUnavailableFilter)]
+    #[use_exception_filters(SearchExceptionFilter)]
     async fn on_post_published(&self, event: PostPublishedEvent) -> anyhow::Result<()> {
         self.search.index(&event.post).await
     }

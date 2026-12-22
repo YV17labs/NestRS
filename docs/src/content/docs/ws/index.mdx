@@ -227,7 +227,7 @@ handler taking no payload accepts `null` or a missing `data`.
 
 The payload is an `#[input]`, decoded through the edge's own reader:
 
-```rust title="crates/features/src/chat/dtos/send_message_dto.rs (from the demo, abridged)"
+```rust title="crates/features/src/chat/dtos/send_message.rs (from the demo, abridged)"
 use nest_rs::core::input;
 
 #[input]
@@ -253,7 +253,7 @@ error frame.
 
 A `#[validate]` rule on a field runs as the payload decodes:
 
-```rust title="crates/features/src/chat/dtos/send_message_dto.rs"
+```rust title="crates/features/src/chat/dtos/send_message.rs"
 use nest_rs::core::input;
 
 #[input]
@@ -368,8 +368,8 @@ use nest_rs::ws::{gateway, messages};
 
 #[gateway(path = "/ws")]
 #[use_guards(AuthnGuard, AuthzGuard)]
-#[use_interceptors(Timing)]
-#[use_exception_filters(MutedFilter)]
+#[use_interceptors(TimingInterceptor)]
+#[use_exception_filters(ChatMutedExceptionFilter)]
 pub struct ChatGateway {
     #[inject]
     svc: Arc<ChatService>,
@@ -676,7 +676,7 @@ on `nest_rs::authz`.
 `#[public]` means a caller with no credential is admitted, the line a gateway
 open on purpose writes:
 
-```rust title="crates/features/src/posts/ws/gateway.rs"
+```rust title="crates/features/src/feed/ws/gateway.rs"
 #[gateway(path = "/feed")]
 pub struct FeedGateway;
 
@@ -712,13 +712,13 @@ use crate::chat::ChatService;
 
 #[injectable]
 #[derive(Layer)]
-pub struct MutedGuard {
+pub struct ChatMutedWsGuard {
     #[inject]
     svc: Arc<ChatService>,
 }
 
 #[async_trait]
-impl Guard for MutedGuard {
+impl Guard for ChatMutedWsGuard {
     async fn check(&self, cx: &mut UnitContext<'_>) -> Result<(), Denial> {
         let caller = cx.require::<Claims>()?;
         if self.svc.is_muted(&caller.sub).await {
@@ -736,7 +736,7 @@ impl Guard for MutedGuard {
     }
 }
 
-impl GuardFor<WsView> for MutedGuard {}
+impl GuardFor<WsView> for ChatMutedWsGuard {}
 ```
 
 The boot refuses a gateway whose upgrade attaches no `Claims`, which the guard
@@ -931,7 +931,7 @@ Each gateway holds its sockets, its rooms and its connection numbers in a
 registry of its own, keyed by its type, with nothing to declare. A gateway open
 to visitors beside one behind a guard writes nothing more:
 
-```rust title="crates/features/src/posts/ws/gateway.rs"
+```rust title="crates/features/src/feed/ws/gateway.rs"
 #[gateway(path = "/feed")]
 pub struct FeedGateway;
 

@@ -153,9 +153,10 @@ are what it writes.
 
 ## Naming is the pillar
 
-A name and its path say the same thing, and a name is judged in its set.
-`.claude/rules/naming.md` holds the principles for every name;
-`.claude/rules/architecture.md` applies them to modules, files and types.
+A name holds what it takes to find its file and to tell it from its siblings,
+and nothing more, and it is judged in its set. `.claude/rules/naming.md` holds
+the principles for every name; `.claude/rules/architecture.md` applies them to
+modules, files and types, each role with its name and its file.
 
 ## Hard "no" — security and data
 

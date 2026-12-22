@@ -98,7 +98,7 @@ use features::users::{UsersGraphqlModule, UsersHttpModule};
         UsersGraphqlModule,
         // …
     ],
-    providers = [GlobalInterceptors<(AuditInterceptor,)>],
+    providers = [GlobalInterceptors<(AuditHttpInterceptor,)>],
 )]
 pub struct ApiModule;
 ```
@@ -138,7 +138,7 @@ both.
 Binaries meet in the queue and the database, never through RPC. What crosses is a
 type both sides compile:
 
-```rust title="crates/features/src/audio/command.rs (from the demo)"
+```rust title="crates/features/src/audio/commands/transcode.rs (from the demo)"
 use nest_rs::queue::{Queue, queue};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
@@ -227,7 +227,7 @@ pub async fn publish(&self, model: Model) -> Result<Post, PostError> {
         .await
         .map_err(ServiceError::from)?;
     // …
-    let receipt = self.jobs.push(NotifyQueue, notification).await?;
+    let receipt = self.jobs.push(NotificationsQueue, notification).await?;
 
     self.publications
         .create(publication::ActiveModel {

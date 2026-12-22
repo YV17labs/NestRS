@@ -243,7 +243,7 @@ the boot naming the variable.
 `Query<T>` decodes the query string into an `#[input]` type, as `result` does
 above with this one:
 
-```rust title="crates/features/src/audio/dtos/transcode_dto.rs (from the demo)"
+```rust title="crates/features/src/audio/dtos/transcode.rs (from the demo)"
 use nest_rs::core::input;
 use uuid::Uuid;
 
@@ -262,20 +262,25 @@ expected, never the value.
 
 `Json<T>` parses the body into `T`:
 
+```rust title="crates/features/src/posts/dtos/rename_post.rs"
+use nest_rs::core::input;
+
+#[input]
+pub struct RenamePostDto {
+    pub title: String,
+}
+```
+
 ```rust title="crates/features/src/posts/http/controller.rs"
-use nest_rs::core::{input, output};
 use nest_rs::http::{Json, Path, Result};
 use uuid::Uuid;
 
-#[input]
-struct RenamePostDto { title: String }
-
-#[output]
-struct Post { id: Uuid, title: String }
+use crate::posts::{Post, RenamePostDto};
 
 #[put("/posts/{id}/title")]
 async fn rename(&self, id: Path<Uuid>, Json(body): Json<RenamePostDto>) -> Result<Json<Post>> {
-    Ok(Json(self.svc.rename(*id, body.title).await?))
+    let post = self.svc.rename(*id, body.title).await?;
+    Ok(Json(Post::from(&post)))
 }
 ```
 
@@ -302,22 +307,25 @@ any other decode failure is the server's opaque `500`.
 Every extractor holds its value to the [validator](https://docs.rs/validator)
 rules the type declares:
 
-```rust title="crates/features/src/users/http/controller.rs"
-use nest_rs::http::{Created, Json, Result};
+```rust title="crates/features/src/users/dtos/create_user.rs"
 use nest_rs::core::input;
 
 #[input]
-struct CreateUser {
+pub struct CreateUserDto {
     #[validate(length(min = 1))]
-    name: String,
+    pub name: String,
     #[validate(email)]
-    email: String,
+    pub email: String,
 }
 ```
 
 ```rust title="crates/features/src/users/http/controller.rs"
+use nest_rs::http::{Created, Json, Result};
+
+use crate::users::{CreateUserDto, User};
+
 #[post("/users")]
-async fn create(&self, Json(body): Json<CreateUser>) -> Result<Created<Json<User>>> {
+async fn create(&self, Json(body): Json<CreateUserDto>) -> Result<Created<Json<User>>> {
     let user = self.svc.create(body).await?;
     Ok(Created::at(user.id, Json(User::from(&user))))
 }
@@ -350,19 +358,23 @@ a compile error naming `FromRequest` rather than a parameter skipping its rules.
 
 `Header<T>` is the header-map twin of `Query<T>`, a field per header:
 
+```rust title="crates/features/src/notifications/dtos/stream_resume.rs"
+use nest_rs::core::input;
+
+#[input]
+pub struct StreamResumeDto {
+    #[serde(rename = "Last-Event-ID")]
+    pub last_event_id: Option<u32>,
+}
+```
+
 ```rust title="crates/features/src/notifications/http/controller.rs"
 use nest_rs::http::{Header, SseStream};
-use serde::Deserialize;
-use schemars::JsonSchema;
 
-#[derive(Deserialize, JsonSchema)]
-struct StreamResume {
-    #[serde(rename = "Last-Event-ID")]
-    last_event_id: Option<u32>,
-}
+use crate::notifications::StreamResumeDto;
 
 #[sse("/events")]
-async fn events(&self, resume: Header<StreamResume>) -> SseStream {
+async fn events(&self, resume: Header<StreamResumeDto>) -> SseStream {
     self.svc.stream_from(resume.into_inner().last_event_id)
 }
 ```
@@ -483,7 +495,7 @@ Peak memory is one multipart chunk and one object-store part, whatever the file'
 size, where `field.bytes()` would hold the whole part. The form's parts are
 declared for the document by a type of their own:
 
-```rust title="crates/features/src/audio/dtos/direct_upload_dto.rs (from the demo)"
+```rust title="crates/features/src/audio/dtos/direct_upload.rs (from the demo)"
 use schemars::JsonSchema;
 
 #[derive(Debug, Clone, JsonSchema)]
@@ -552,13 +564,18 @@ alias of `Ambient<T>` or `Scoped<T>` is a compile error saying to write it out.
 
 `Scoped<T>` reads a provider built once per request:
 
-```rust title="crates/features/src/posts/http/controller.rs"
+```rust title="crates/features/src/posts/per_request_audit.rs"
 use nest_rs::core::injectable;
-use nest_rs::core::Scoped;
-use nest_rs::http::Json;
 
 #[injectable(scope = request)]
 pub struct PerRequestAudit { /* ... */ }
+```
+
+```rust title="crates/features/src/posts/http/controller.rs"
+use nest_rs::core::Scoped;
+use nest_rs::http::Json;
+
+use crate::posts::{PerRequestAudit, Post};
 
 #[get("/posts")]
 async fn list(&self, audit: Scoped<PerRequestAudit>) -> Json<Vec<Post>> {
@@ -578,18 +595,23 @@ With no scoped factory for `T` it falls back to the singleton, which plain
 
 `Json<T>` serializes `T` and sets `Content-Type: application/json; charset=utf-8`:
 
-```rust title="crates/features/src/users/http/controller.rs"
+```rust title="crates/features/src/users/dtos/greet_reply.rs"
 use nest_rs::core::output;
-use nest_rs::http::Json;
 
 #[output]
-struct GreetReply {
-    greeting: String,
+pub struct GreetReplyDto {
+    pub greeting: String,
 }
+```
+
+```rust title="crates/features/src/users/http/controller.rs"
+use nest_rs::http::Json;
+
+use crate::users::GreetReplyDto;
 
 #[get("/me")]
-async fn me(&self) -> Json<GreetReply> {
-    Json(GreetReply { greeting: self.svc.greeting() })
+async fn me(&self) -> Json<GreetReplyDto> {
+    Json(GreetReplyDto { greeting: self.svc.greeting() })
 }
 ```
 

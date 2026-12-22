@@ -127,7 +127,7 @@ belongs to the org of the post that was published — a fact the post names, in
 an org the publish was already scoped to — so its payload carries it, declared
 at the feature port beside the queue:
 
-```rust title="crates/features/src/notifications/command.rs (from the demo)"
+```rust title="crates/features/src/notifications/commands/notify.rs (from the demo)"
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct NotifyCommand {
     pub org_id: Uuid,
@@ -135,7 +135,7 @@ pub struct NotifyCommand {
 }
 
 #[queue(name = "notifications", job = NotifyCommand)]
-pub struct NotifyQueue;
+pub struct NotificationsQueue;
 ```
 
 The processor reaches no data itself; it hands the job to its service:
@@ -143,7 +143,7 @@ The processor reaches no data itself; it hands the job to its service:
 ```rust title="crates/features/src/notifications/queue/processor.rs (from the demo)"
 #[processor]
 impl NotificationsProcessor {
-    #[process(queue = NotifyQueue, retries = 3)]
+    #[process(queue = NotificationsQueue, retries = 3)]
     async fn notify(&self, job: NotifyCommand) -> Result<()> {
         self.svc.persist(job).await?;
         Ok(())

@@ -39,3 +39,11 @@ there is one to deprecate a route.
 **Refused:** calling the method under `allow(deprecated)`, the change's first
 design: the wrapper silences the lint, as the entry above refused for a route, and a
 deprecation meant for a client never reaches the schema.
+
+## 2026-12-22 — a handler's is refused under a `#[cfg_attr]` too
+
+`#[routes]` refused the attribute written plainly and read past one under a
+`#[cfg_attr]`, which warned on the framework's own call and told no client. Both are
+refused now, through the finder GraphQL's operations read. A controller struct's own
+`#[cfg_attr]` is rustc's to expand first, so there the refusal follows the condition:
+one that does not hold leaves nothing to refuse.

@@ -168,7 +168,7 @@ document is always `Cache-Control: no-cache`, and every other file too until
 | a `%` that is no escape, bytes that are not UTF-8 | `400` |
 | a link leading out of the root or onto a hidden name | `404`, each file resolved through its links |
 | a directory | its `index.html`, or `404`; never a listing |
-| a path resolving to neither a regular file nor a directory: a FIFO, a socket, a device | never its bytes; a FIFO is `404` like a name that is not there, opened without waiting for a writer |
+| a path resolving to neither a regular file nor a directory: a FIFO, a socket, a device | `404`, like a name that is not there, and never opened |
 | an unlisted extension | `application/octet-stream`, which the edge's `nosniff` makes the browser believe |
 
 A refused climb out of the root and a link leaving it are logged at `warn` on

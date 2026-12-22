@@ -24,6 +24,7 @@ use std::collections::BTreeMap;
 use std::fmt::Debug;
 use std::sync::{Arc, Mutex, PoisonError};
 
+use nest_rs_core::__private::{BRIDGED_TARGET, is_bridged};
 use nest_rs_core::duration_histogram::MetricAttribute;
 use nest_rs_core::operation_log::Unit;
 use tracing::field::{Field, Visit};
@@ -36,7 +37,8 @@ use tracing_subscriber::registry::Registry;
 #[derive(Clone, Debug)]
 #[non_exhaustive]
 pub struct CapturedEvent {
-    /// The event's target — `nest_rs::orm`, `features::users`, …
+    /// The event's target — `nest_rs::orm`, `features::users`, … — and for a
+    /// record of the `log` crate its own, as its line names it.
     pub target: String,
     /// The event's `name:`, which an OTLP log bridge exports as `event.name`;
     /// `tracing` defaults it to `event <file>:<line>`.
@@ -46,7 +48,8 @@ pub struct CapturedEvent {
     /// The `message` field: the constant event name, never interpolated data.
     pub message: String,
     /// Every other field, formatted with `Debug` (so a `%`/`?` value reads the
-    /// way it does in the JSON output, minus the quoting).
+    /// way it does in the JSON output, minus the quoting), and an error value as
+    /// [`error_message`](fn@nest_rs_core::error_message) says it.
     pub fields: BTreeMap<String, String>,
     /// The `trace_id` the line renders, read off the ambient context as the
     /// formatters read it; `None` outside a unit of work. Never in `fields`.
@@ -333,12 +336,17 @@ where
         let mut visitor = FieldVisitor::default();
         event.record(&mut visitor);
         let meta = event.metadata();
+        let bridged = is_bridged(meta.target(), meta.name());
+        let target = match visitor.fields.get(BRIDGED_TARGET) {
+            Some(target) if bridged => target.clone(),
+            _ => meta.target().to_owned(),
+        };
         let correlation = nest_rs_core::__private::current_correlation();
         self.events
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .push(CapturedEvent {
-                target: meta.target().to_string(),
+                target,
                 name: meta.name().to_string(),
                 level: meta.level().as_str().to_lowercase(),
                 message: visitor.message.unwrap_or_default(),
@@ -375,6 +383,10 @@ impl FieldVisitor {
 impl Visit for FieldVisitor {
     fn record_str(&mut self, field: &Field, value: &str) {
         self.put(field, value.to_string());
+    }
+
+    fn record_error(&mut self, field: &Field, value: &(dyn std::error::Error + 'static)) {
+        self.put(field, nest_rs_core::error_message(value));
     }
 
     fn record_debug(&mut self, field: &Field, value: &dyn Debug) {
@@ -432,5 +444,41 @@ mod tests {
             !inside.fields.contains_key("trace_id"),
             "the ids ride beside the fields, never inside them: {inside:#?}",
         );
+    }
+
+    #[test]
+    fn an_error_value_reads_as_its_line_says_it() {
+        #[derive(Debug, thiserror::Error)]
+        #[error("the write failed")]
+        struct Failed(#[source] std::io::Error);
+
+        let logs = LogCapture::install();
+        let failed = Failed(std::io::Error::other("disk full"));
+        tracing::warn!(
+            target: "features::orders",
+            error = &failed as &(dyn std::error::Error + 'static),
+            "order refused",
+        );
+
+        let event = logs.expect_one("features::orders", "order refused");
+        assert_eq!(
+            event.field("error"),
+            Some(nest_rs_core::error_message(&failed))
+        );
+    }
+
+    /// Filed as `tracing-log` files one.
+    #[test]
+    fn a_log_crates_record_is_found_under_the_target_its_line_names() {
+        let logs = LogCapture::install();
+        tracing::warn!(
+            name: "log event",
+            target: "log",
+            { log.target = "third_party::client" },
+            "connection reset",
+        );
+
+        logs.expect_one("third_party::client", "connection reset");
+        assert!(logs.find("log", "connection reset").is_empty());
     }
 }

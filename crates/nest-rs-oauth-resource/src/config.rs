@@ -5,6 +5,7 @@ use nest_rs_config::__private::{RetiredKey, RetiredKeys, is_loopback};
 use nest_rs_config::{Environment, Namespaced, config};
 use nest_rs_core::__private::is_uri_byte;
 use nest_rs_guards::__private::is_scope_token;
+use nest_rs_http::__private::CanonicalHost;
 
 use crate::metadata::ProtectedResourceMetadata;
 use nest_rs_authn::AuthError;
@@ -42,7 +43,7 @@ pub struct OAuthResourceConfig {
     /// The canonical URI clients name in their RFC 8707 `resource` parameter, and
     /// the `aud` tokens must carry, compared as written. Required, and refused at
     /// boot unless absolute with a host, free of userinfo and fragment, written in
-    /// RFC 3986's characters (any other percent-encoded, as UTF-8 in the path, a
+    /// RFC 3986's characters (any other percent-encoded, as UTF-8 in the path, but a
     /// host in its `xn--` form) and `https`: plain `http` only on loopback under a
     /// declared development or test `<PREFIX>_ENV`. A trailing slash is legal, and
     /// warned.
@@ -266,8 +267,15 @@ fn validate_canonical_uri(
     if !uri.bytes().all(is_uri_byte) {
         return Err(refused(
             "it holds a character RFC 3986 gives no URI (a space, a quote, a control character, \
-             one outside ASCII): percent-encode it, or write an internationalized host in its \
-             `xn--` form",
+             one outside ASCII): percent-encode it in the path or the query, and write an \
+             internationalized host in its `xn--` form",
+        ));
+    }
+    // The MCP allowlist admits the resource's host as this reads it.
+    if CanonicalHost::of(uri).is_none() {
+        return Err(refused(
+            "no request can name its host: write an internationalized one in its `xn--` form, \
+             never percent-encoded",
         ));
     }
     if uri.len() > 1 && uri.ends_with('/') {
@@ -690,6 +698,31 @@ mod tests {
         ] {
             resource(uri).into_metadata().expect(uri);
             issuers(&[TRUSTED, uri]).into_metadata().expect(uri);
+        }
+    }
+
+    /// RFC 3986 §3.2.2 lets a host be percent-encoded, and no request names one
+    /// so: refused by its setting, before the MCP allowlist reads the host.
+    #[test]
+    fn a_host_no_request_names_is_refused_by_its_setting() {
+        const ENCODED: &str = "https://caf%C3%A9.example.com";
+        for (config, setting) in [
+            (resource(ENCODED), "RESOURCE"),
+            (issuers(&[ENCODED]), "AUTHORIZATION_SERVERS"),
+        ] {
+            let refused = config
+                .into_metadata()
+                .map_err(|e| nest_rs_core::error_message(&e))
+                .expect_err(setting);
+            assert!(
+                refused.contains(&nest_rs_config::var_name(
+                    OAuthResourceConfig::NAMESPACE,
+                    setting
+                )),
+                "{refused}"
+            );
+            assert!(refused.contains("`xn--`"), "{refused}");
+            assert!(!refused.contains("caf"), "{refused}");
         }
     }
 

@@ -6,8 +6,9 @@ relation, T7 one row by its key (`bench/contract/CONTRACT.md`, *The database*).
 
 - **The harness composes the one URL**, `sslmode=verify-full` and the authority's file
   in it: no setting weakens it, and no provider is measured over another transport.
-- **What a result says is read from the server**: its cores, compared with what the
-  operator declared, its version, its connections after a burst and their encryption.
+- **What a result says of the server is read from it**: its version, its connections'
+  encryption and its cores, compared with what the operator declared. The gate counts
+  those connections after a burst, against the pool.
 - **One `dataset.sql` fills every provider's tables**, and the goldens are derived from
   its formulae, so no provider's answer is another's reference.
 - **One app per provider serves every tier**, as a product would.
@@ -29,7 +30,7 @@ relation, T7 one row by its key (`bench/contract/CONTRACT.md`, *The database*).
 - **A core set declared and not checked**: it proves nothing of the run.
 - **Dropping a `bench` already there**: it is another run's, or not ours to delete.
 - **A compose file of the bench's own**: the dev container's Postgres is the server.
-- **Singular tables and a soft delete**: neither is what `nestrs g` writes and these two
-  reads would use.
+- **The singular table names and the soft delete `nestrs g` writes**: one schema serves
+  every provider, and no tier deletes, so the delete's filter would cost nestrs alone.
 - **TypeORM first**: a second NestJS provider under the same contract, should the choice
   of Drizzle be contested.

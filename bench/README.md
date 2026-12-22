@@ -8,7 +8,7 @@ framework — it knows a **contract** and a set of **providers**.
 bench/
 ├── contract/        # the spec: CONTRACT.md + golden bytes + dataset.sql + conformance.sh
 ├── sut/<provider>/  # one self-described SUT per framework×variant
-├── harness/         # run.sh (measure) · fingerprint.sh · report.sh
+├── harness/         # run.sh (measure) · lock.sh · fingerprint.sh · report.sh
 ├── results/         # local, fingerprinted runs + generated REPORT.md (git-ignored)
 └── Justfile         # front door: just build | conformance | bench | report
 ```
@@ -43,12 +43,13 @@ just bench          # full run → results/<date>-<host>/ + REPORT.md
 just bench-one nestrs
 ```
 
-A developer runs these, on their own machine: no CI workflow builds, checks or
-measures anything here. `just conformance` and `just bench` need Postgres and
+A developer runs these, on their own machine: no CI workflow builds, boots or
+measures a SUT. `just conformance` and `just bench` need Postgres and
 `psql`, which the dev container has once rebuilt from its Dockerfile, and `just bench`
 the other tools of [RUNBOOK.md](RUNBOOK.md#1-prerequisites). Each run makes the
-database `bench` on that server and drops it. A machine and a server take one run at
-a time: a second is refused.
+database `bench` on that server and drops it. One run at a time: a second on the same
+machine is refused before its build, and one from elsewhere on the same server where it
+finds `bench` there.
 
 Protocol per tier: **warmup (thrown away) → N timed runs → medians**.
 SUT and load generator are pinned to disjoint CPU sets (`taskset`), so
@@ -88,7 +89,7 @@ That is the whole interface — the harness globs `sut/*/provider.toml`.
 ## Modes and limits — read before quoting numbers
 
 - **Process mode** (the scripts above) is what runs in the devcontainer.
-  Numbers from a shared/virtualized host (Docker Desktop VM, CI runner)
+  Numbers from a shared/virtualized host (a Docker Desktop VM)
   are for harness development and relative sanity checks — **not for
   publication**. Published runs happen on a dedicated Linux host.
 - **Docker mode**: each SUT ships a `Dockerfile` (the deployable

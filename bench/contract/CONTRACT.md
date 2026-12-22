@@ -19,6 +19,8 @@ inside the framework — is identical.
 | T3 | `GET /stream` | `200`, `text/plain`, body `chunk\n` × 16, written as 16 chunks | A streamed body: the per-frame cost |
 | T4 | `POST /echo`, body `{"message":"Hello World"}` (`application/json`) | `200`, `application/json`, the body echoed | Reading and decoding a request body |
 | T5 | `GET /large` | `200`, `application/json`, 1 000 items `{"id":n,"message":"Hello World"}` | Writing a large body (34 891 bytes) |
+| T6 | `GET /chirps` | `200`, `application/json`, the 50 newest chirps by id, each with its author (17 606 bytes) | Reading a list and its relation from Postgres |
+| T7 | `GET /chirps/{id}` | `200`, `application/json`, that chirp with its author; `404` for an id no row holds | Reading one row by its key, with its relation |
 
 Bodies are compared **byte for byte** against `golden/`. Golden files
 carry no trailing newline. The media type must match (`text/plain` /
@@ -42,9 +44,40 @@ carry no trailing newline. The media type must match (`text/plain` /
 - **T4** — the framework's own body binding into a DTO and its JSON
   path back; no validation on either side.
 - **T5** — T1's depth, the 1 000 items built by the injected service.
+- **T6, T7** — router → controller instantiated by the DI container →
+  injected service → the framework's own data layer, as its database docs
+  teach it → its standard JSON path. Every request reads the database and
+  nothing is cached; how many queries an ORM sends is its own.
 
 Stack depth cannot be verified by `conformance.sh` — it is enforced by
 review of the SUT source, which is deliberately small enough to read.
+
+## The database
+
+Two tables, every column not null and no index but the keys:
+
+| Table | Columns |
+|---|---|
+| `authors` | `id` uuid key, `username` text, `created_at`, `updated_at` |
+| `chirps` | `id` uuid key, `text` text, `author_id` uuid referencing `authors`, `created_at`, `updated_at` |
+
+An instant's column is typed as each framework types it. Each provider's own
+migration makes the tables, and `dataset.sql` alone fills them.
+
+The database, its rows, the pool, the server's cores and the TLS mode are the
+harness's: the same for every provider, and recorded in each result. A provider
+names only the variables its framework reads them from. The server keeps its
+own defaults and runs on the SUT's host.
+
+Before anything is measured, the gate asks for `/chirps` over empty tables (`[]`),
+then for the golden bodies over the dataset, then counts the connections the
+server holds after a burst: no more than the pool, every one over TLS.
+
+**Authorization**: the contract holds no account, so both routes are open, each
+in its framework's own way. nestrs declares each read (`#[public(Read, …)]`)
+behind its `AuthzGuard`, whose visitor rules grant `Read` on the two entities,
+so every query carries that scope. NestJS binds no guard: a route without one is
+open.
 
 ## Runtime posture
 
@@ -53,8 +86,9 @@ review of the SUT source, which is deliberately small enough to read.
 - Framework defaults **as scaffolded by each framework's own CLI** —
   no tuning, no middleware removed or added beyond what the scaffold
   ships. A NestJS SUT is `nest new --skip-tests --no-observe` as
-  generated, plus the `hello` module, controller and service that
-  `nest generate` writes, its adapter swapped for the `NodeAdapter` the
+  generated, plus the `hello` and `chirps` modules, controllers and services
+  that `nest generate` writes and the `db/` files NestJS's Drizzle page shows,
+  its adapter swapped for the `NodeAdapter` the
   way NestJS's HTTP adapters page shows (`npm i @nestjs/platform-node`,
   `new NodeAdapter()` passed to `NestFactory.create`). That adapter
   answers a string as `text/plain`, so T0 carries no header of its own.
@@ -66,8 +100,11 @@ review of the SUT source, which is deliberately small enough to read.
   as its `exported` variant sets one. Logging stays as each framework ships
   it: NestJS writes boot lines only, and nestrs writes its access line — one
   line per request at `info` — which its `quiet` variant turns off.
-- No reverse proxy, no TLS, no compression: neither framework compresses
-  by default.
+- No reverse proxy, no compression, which neither framework does by default,
+  and no TLS on the port the load reaches. The connection to Postgres is always
+  TLS, the server's certificate and name verified.
+- Cold start reads differently: nestrs dials Postgres at boot, node-postgres at
+  its first query.
 
 ## Variants
 
@@ -85,7 +122,8 @@ provider that does not declare it has no number for it.
 The gate checks a variant before it is measured: `h2c` answers `/hello` over
 HTTP/2, `compressed` answers `/large` with a `Content-Encoding`, `exported`
 hands the collector what it exports: a span, else a log record, else a metric
-point, read once the SUT has exited, since its reader exports once a minute.
+point, waited for before the measurement: up to 15 s, or 90 s for metrics alone,
+whose reader exports once a minute.
 An exported tier also records the spans, log records and metric points the
 collector took, the requests its warmup and runs sent, and the spans and log
 records the SDK's queues dropped, as the SDK counts them on the SUT's console
@@ -94,6 +132,8 @@ hold, and the share it kept is read beside the figure it cost.
 
 ## Adding a tier
 
-A new tier is a new golden file + a table row here + one route per SUT.
+A new tier is a new golden file + a table row here + one route per SUT. A tier
+that reads rows takes them from `dataset.sql`, and its golden is derived from the
+formulae there, never copied from a provider's answer.
 It exists only once every current provider passes it — a tier no
 provider implements yet is dead spec.

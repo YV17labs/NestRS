@@ -216,7 +216,7 @@ Effort is in engineering hours, review and gates included. It is a guess calibra
 | 10 | Durable workflows | `nest-rs-workflows` | 100–180 h | item 2 helps | Proposed |
 | 11 | An ORM of our own | `nest-rs-orm`, `nest-rs-orm-macros`; `nest-rs-database` gains the connection and the engines | 250–400 h | — | Accepted |
 | 12 | A second engine: MySQL and MariaDB | `nest-rs-database` | 80–130 h | item 11 | Accepted |
-| 15 | The benchmark races Laravel Rust | `bench/` | 15–25 h | — | Proposed |
+| 15 | The benchmark races Laravel Rust | `bench/` | 15–25 h | — | In progress, `feat/bench-contract-reads-a-database` |
 | 16 | Notifications | `nest-rs-notifications` | 40–70 h | item 4; item 11 for its in-app channel | Proposed |
 | 17 | Cache | `nest-rs-cache`, plus a Valkey binding | 30–50 h | — | Proposed |
 | 18 | Front ends in the workspace | `nest-rs-static-files`, `nest-rs-cli` | 30–50 h | — | Proposed |
@@ -498,12 +498,13 @@ move. Ours is held to semver from its first release: each design is settled befo
 
 - **Laravel Rust**: a benchmark of its own (`laravel/laravel-framework-benchmarking-2026`): a JSON API of two routes on
   MySQL, against Rocket, Beego, Rails, Django and Laravel's PHP framework, on its own cloud.
-- **Today**: `bench/` races NestJS alone, on six tiers that reach no database.
+- **Today**: `bench/` races NestJS alone, on eight tiers, two of them reading Postgres.
 - **What it serves**: a claim about Laravel Rust that was measured, on one contract, on a machine the report names.
 - **Constraints**:
   - a provider written as their docs teach, on their fastest documented option (`bench/README.md`, *Principles*);
-  - a database tier joins the contract, on Postgres first and on MySQL once item 12 ships;
+  - the database tiers read Postgres, and MySQL once item 12 ships;
   - a number is published with its environment, and only by the owner.
+- **History**: the owner said yes on 2026-12-22.
 
 ### 16. Notifications — `nest-rs-notifications`
 

@@ -565,7 +565,7 @@ struct Heard {
 }
 
 #[nest_rs_core::injectable]
-struct HeardListeners {
+struct HeardListener {
     #[inject]
     heard: Arc<Heard>,
 }
@@ -574,7 +574,7 @@ struct HeardListeners {
 struct Announced(&'static str);
 
 #[nest_rs_events::listeners]
-impl HeardListeners {
+impl HeardListener {
     #[on_event]
     async fn on_announced(&self, event: Announced) {
         self.heard
@@ -587,7 +587,7 @@ impl HeardListeners {
 
 #[module(
     imports = [nest_rs_events::EventsModule],
-    providers = [Heard, HeardListeners],
+    providers = [Heard, HeardListener],
 )]
 struct HeardModule;
 

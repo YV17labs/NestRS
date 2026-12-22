@@ -238,13 +238,13 @@ impl OutboxController {
 struct NoteAsked;
 
 #[injectable]
-struct NotingListeners {
+struct NotingListener {
     #[inject]
     jobs: Arc<Jobs>,
 }
 
 #[listeners]
-impl NotingListeners {
+impl NotingListener {
     #[on_event]
     async fn pushes_a_note(&self, _: NoteAsked) -> anyhow::Result<()> {
         self.jobs.push(NoteQueue, Note { n: 7 }).await?;
@@ -254,7 +254,7 @@ impl NotingListeners {
 
 #[module(
     imports = [SeaOrmDatabaseModule, EventsModule],
-    providers = [OutboxController, NotingListeners],
+    providers = [OutboxController, NotingListener],
 )]
 struct OutboxAppModule;
 

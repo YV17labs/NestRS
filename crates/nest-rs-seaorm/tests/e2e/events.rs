@@ -95,10 +95,10 @@ struct OnThePoolAsked {
 
 #[injectable]
 #[derive(Default)]
-struct WritingListeners;
+struct WritingListener;
 
 #[listeners]
-impl WritingListeners {
+impl WritingListener {
     #[on_event]
     async fn writes_two_rows(&self, event: TwoRowsAsked) -> anyhow::Result<()> {
         insert(event.table).await?;
@@ -114,7 +114,7 @@ impl WritingListeners {
     }
 }
 
-#[module(imports = [EventsModule], providers = [WritingListeners])]
+#[module(imports = [EventsModule], providers = [WritingListener])]
 struct WritingModule;
 
 #[tokio::test]
@@ -199,7 +199,7 @@ impl ChainProbe {
 }
 
 #[injectable]
-struct ChainListeners {
+struct ChainListener {
     #[inject]
     bus: Arc<EventBus>,
     #[inject]
@@ -207,7 +207,7 @@ struct ChainListeners {
 }
 
 #[listeners]
-impl ChainListeners {
+impl ChainListener {
     #[on_event]
     async fn on_published(&self, event: Published) -> anyhow::Result<()> {
         insert(event.table).await?;
@@ -229,7 +229,7 @@ impl ChainListeners {
     }
 }
 
-#[module(imports = [EventsModule], providers = [ChainProbe, ChainListeners])]
+#[module(imports = [EventsModule], providers = [ChainProbe, ChainListener])]
 struct ChainModule;
 
 #[tokio::test]
@@ -277,10 +277,10 @@ struct StallAsked {
 
 #[injectable]
 #[derive(Default)]
-struct StallingListeners;
+struct StallingListener;
 
 #[listeners]
-impl StallingListeners {
+impl StallingListener {
     #[on_event(timeout = "1s")]
     async fn writes_then_stalls(&self, event: StallAsked) -> anyhow::Result<()> {
         insert(event.table).await?;
@@ -289,7 +289,7 @@ impl StallingListeners {
     }
 }
 
-#[module(imports = [EventsModule], providers = [StallingListeners])]
+#[module(imports = [EventsModule], providers = [StallingListener])]
 struct StallingModule;
 
 #[tokio::test]
@@ -342,10 +342,10 @@ struct RowAsked {
 
 #[injectable]
 #[derive(Default)]
-struct RepoListeners;
+struct RepoListener;
 
 #[listeners]
-impl RepoListeners {
+impl RepoListener {
     #[on_event]
     async fn writes_through_repo(&self, event: RowAsked) -> anyhow::Result<()> {
         Repo::<off_every_unit::Entity>::insert_unscoped(off_every_unit::ActiveModel::default())
@@ -364,7 +364,7 @@ impl RepoListeners {
         SeaOrmDatabaseModule,
         EventsModule,
     ],
-    providers = [RepoListeners],
+    providers = [RepoListener],
 )]
 struct BoundModule;
 
@@ -452,14 +452,14 @@ impl nest_rs_core::ToProblem for Refund {
 }
 
 #[injectable]
-struct ResilientListeners {
+struct ResilientListener {
     #[inject]
     upstream: Arc<ResiliencePolicy>,
     attempts: std::sync::atomic::AtomicU32,
 }
 
 #[listeners]
-impl ResilientListeners {
+impl ResilientListener {
     /// One row through `Repo`, then the call the event says, under the
     /// policy's timeout, which only a hang reaches.
     #[on_event]
@@ -523,7 +523,7 @@ impl ResilientListeners {
             ..ResilienceConfig::default()
         }),
     ],
-    providers = [ResilientListeners],
+    providers = [ResilientListener],
 )]
 struct ResilientModule;
 

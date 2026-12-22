@@ -232,7 +232,7 @@ struct TxnProbe {
 }
 
 #[nest_rs_core::injectable]
-struct TxnListeners {
+struct TxnListener {
     #[inject]
     probe: std::sync::Arc<TxnProbe>,
 }
@@ -241,7 +241,7 @@ struct TxnListeners {
 struct Recorded;
 
 #[nest_rs_events::listeners]
-impl TxnListeners {
+impl TxnListener {
     #[on_event]
     async fn on_recorded(&self, _event: Recorded) {
         let ran_on = match nest_rs_seaorm::__private::current_executor() {
@@ -258,7 +258,7 @@ impl TxnListeners {
 
 #[module(
     imports = [nest_rs_events::EventsModule],
-    providers = [TxnProbe, TxnListeners],
+    providers = [TxnProbe, TxnListener],
 )]
 struct TxnEventsModule;
 

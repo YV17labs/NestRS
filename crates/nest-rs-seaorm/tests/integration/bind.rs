@@ -139,10 +139,10 @@ const PATH: &str = "/mcp/bound";
 
 #[mcp(path = "/mcp/bound")]
 #[derive(Clone, Default)]
-struct BoundTools;
+struct BoundTool;
 
 #[tools]
-impl BoundTools {
+impl BoundTool {
     /// A note, loaded and authorized.
     #[resource(template = "note://{id}")]
     #[authorize(Read, bind = NotesService)]
@@ -166,7 +166,7 @@ impl BoundTools {
     }
 }
 
-#[module(providers = [NotesService, RoleGrants, BoundTools, EndpointGuards<McpView, (RoleGrants,)>])]
+#[module(providers = [NotesService, RoleGrants, BoundTool, EndpointGuards<McpView, (RoleGrants,)>])]
 struct BoundModule;
 
 /// A binding whose every unit commits, on no database.
@@ -339,7 +339,7 @@ async fn a_statement_cancelled_at_its_bound_answers_unavailable_filed_at_warn() 
     );
 }
 
-#[module(providers = [RoleGrants, BoundTools, EndpointGuards<McpView, (RoleGrants,)>])]
+#[module(providers = [RoleGrants, BoundTool, EndpointGuards<McpView, (RoleGrants,)>])]
 struct UnimportedServiceModule;
 
 #[tokio::test]
@@ -356,7 +356,7 @@ async fn a_bound_service_no_module_provides_refuses_the_boot() {
     assert!(said.contains("NotesService"), "{said}");
 }
 
-#[module(providers = [NotesService, RoleGrants, BoundTools, EndpointGuards<McpView, (RoleGrants,)>])]
+#[module(providers = [NotesService, RoleGrants, BoundTool, EndpointGuards<McpView, (RoleGrants,)>])]
 struct NoBindingModule;
 
 #[tokio::test]
@@ -389,10 +389,10 @@ const VISITED_PATH: &str = "/mcp/visited";
 
 #[mcp(path = "/mcp/visited")]
 #[derive(Clone, Default)]
-struct VisitedTools;
+struct VisitedTool;
 
 #[tools]
-impl VisitedTools {
+impl VisitedTool {
     /// A note a caller with no credential reads, loaded and judged by its grant.
     #[resource(template = "note://{id}")]
     #[public(Read, bind = NotesService)]
@@ -408,7 +408,7 @@ impl VisitedTools {
 
 #[module(
     imports = [McpModule::for_root(McpAccess::Public)],
-    providers = [NotesService, VisitorGrants, VisitorGuard, VisitedTools],
+    providers = [NotesService, VisitorGrants, VisitorGuard, VisitedTool],
 )]
 struct VisitedModule;
 

@@ -1,3 +1,4 @@
+pub mod ensure_token_is_valid;
 mod handle_inertia_requests;
 
 use laravel::http::{Next, middleware};

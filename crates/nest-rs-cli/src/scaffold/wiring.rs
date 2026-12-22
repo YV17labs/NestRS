@@ -6,6 +6,10 @@
 //! transforms are anchored on the shapes our own templates emit, never on a
 //! full Rust parse.
 
+use std::ops::Range;
+
+use proc_macro2::{Delimiter, Group, TokenStream, TokenTree};
+
 /// A pure, idempotent rewrite of a file's contents.
 pub(crate) type Transform = Box<dyn Fn(&str) -> Option<String> + Send + Sync>;
 
@@ -106,21 +110,73 @@ fn insert_module_import(lines: &mut Vec<String>, use_line: &str, ident: &str) ->
     changed
 }
 
-/// The first and last line of an entity's **struct-level** attribute: its own
-/// `#[expose(` starts a line at column 0, while every field-level one is indented.
-fn expose_span(content: &str) -> Option<(usize, usize)> {
-    let at = content.lines().position(|l| l.starts_with("#[expose("))?;
-    let end = content
-        .lines()
-        .skip(at)
-        .position(|l| l.trim_end().ends_with(")]"))?;
-    Some((at, at + end))
+/// An entity's **struct-level** `#[expose(...)]`, a field's sitting inside the
+/// struct's braces. Read as tokens, where a comment, a string and a path are never
+/// taken for a key.
+struct ExposeAttribute {
+    /// What stands between its parentheses.
+    inner: Range<usize>,
+    /// Each argument's key, and its text up to the comma closing it.
+    arguments: Vec<(String, Range<usize>)>,
+}
+
+impl ExposeAttribute {
+    fn read(content: &str) -> Option<Self> {
+        let tokens: Vec<TokenTree> = content.parse::<TokenStream>().ok()?.into_iter().collect();
+        let list = tokens.windows(2).find_map(|pair| match pair {
+            [TokenTree::Punct(pound), TokenTree::Group(attribute)] if pound.as_char() == '#' => {
+                expose_list(attribute)
+            }
+            _ => None,
+        })?;
+        let inner = list.span_open().byte_range().end..list.span_close().byte_range().start;
+        let mut arguments = Vec::new();
+        let mut from = inner.start;
+        let mut key = None;
+        // A path's generics are no group of their own, so their commas are told by depth.
+        let mut depth = 0_i32;
+        for token in list.stream() {
+            match &token {
+                TokenTree::Punct(p) if p.as_char() == ',' && depth == 0 => {
+                    let comma = p.span().byte_range();
+                    arguments.extend(key.take().map(|key| (key, from..comma.start)));
+                    from = comma.end;
+                    continue;
+                }
+                TokenTree::Punct(p) if p.as_char() == '<' => depth += 1,
+                TokenTree::Punct(p) if p.as_char() == '>' => depth -= 1,
+                _ => {}
+            }
+            key.get_or_insert_with(|| token.to_string());
+        }
+        arguments.extend(key.map(|key| (key, from..inner.end)));
+        Some(Self { inner, arguments })
+    }
+
+    /// Where the argument `key` stands among them, when it is written.
+    fn position(&self, key: &str) -> Option<usize> {
+        self.arguments.iter().position(|(named, _)| named == key)
+    }
+}
+
+/// The argument list of `attribute`, an attribute's brackets, when it is an
+/// `expose(...)`.
+fn expose_list(attribute: &Group) -> Option<Group> {
+    let mut inside = attribute.stream().into_iter();
+    match (inside.next()?, inside.next()?) {
+        (TokenTree::Ident(name), TokenTree::Group(list))
+            if name == "expose" && list.delimiter() == Delimiter::Parenthesis =>
+        {
+            Some(list)
+        }
+        _ => None,
+    }
 }
 
 /// Whether `content` holds the attribute [`ensure_expose_graphql`] flags, which a
 /// transform leaving a file unchanged would not tell from its being flagged already.
 pub(crate) fn declares_expose(content: &str) -> bool {
-    expose_span(content).is_some()
+    ExposeAttribute::read(content).is_some()
 }
 
 /// Turn on `#[expose(graphql)]` for an entity that does not carry it, so a
@@ -128,66 +184,43 @@ pub(crate) fn declares_expose(content: &str) -> bool {
 /// its dataloaders are emitted on, where the attribute names none.
 pub(crate) fn ensure_expose_graphql(service: String) -> Transform {
     Box::new(move |content: &str| {
-        let (at, end) = expose_span(content)?;
-        let mut lines: Vec<String> = content.lines().map(str::to_string).collect();
-        let named = |key: &str| {
-            lines[at..=end]
-                .iter()
-                .flat_map(|line| line.split(['(', ',']))
-                .any(|argument| key_of(argument) == key)
-        };
-        if named("graphql") {
+        let attribute = ExposeAttribute::read(content)?;
+        if attribute.position("graphql").is_some() {
             return None;
         }
+        let names_service = attribute.position("service").is_some();
         let mut added = vec!["graphql".to_string()];
-        if !named("service") {
+        if !names_service {
             added.insert(0, format!("service = {service}"));
         }
-        if lines[at].trim_end() == "#[expose(" {
+        let written = &content[attribute.inner.clone()];
+        let flagged = match written.split_once('\n') {
             // rustfmt leaves this attribute as written and refuses a trailing
             // space, so each argument takes a line of its own.
-            let indent: String = lines[at + 1]
-                .chars()
-                .take_while(|c| c.is_whitespace())
-                .collect();
-            let opened: Vec<String> = added.iter().map(|a| format!("{indent}{a},")).collect();
-            lines.splice(at + 1..at + 1, opened);
-        } else if at == end && added.len() == 2 {
-            // `service`'s path is the one argument that may hold a comma, and this
-            // attribute names none.
-            let written = lines[at].trim_end();
-            let written = written.strip_prefix("#[expose(")?.strip_suffix(")]")?;
-            let mut arguments: Vec<String> = written
-                .split(',')
-                .map(|argument| argument.trim().to_string())
-                .filter(|argument| !argument.is_empty())
-                .collect();
-            let after_name = usize::from(
-                arguments
-                    .first()
-                    .is_some_and(|first| key_of(first) == "name"),
-            );
-            arguments.splice(after_name..after_name, added);
-            let opened: Vec<String> = std::iter::once("#[expose(".to_string())
-                .chain(arguments.iter().map(|argument| format!("    {argument},")))
-                .chain(std::iter::once(")]".to_string()))
-                .collect();
-            lines.splice(at..=at, opened);
-        } else {
-            lines[at] =
-                lines[at].replacen("#[expose(", &format!("#[expose({}, ", added.join(", ")), 1);
-        }
-        Some(rejoin(&lines, content))
+            Some((opening, lines)) if opening.trim().is_empty() => {
+                let indent: String = lines
+                    .chars()
+                    .take_while(|c| c.is_whitespace() && *c != '\n')
+                    .collect();
+                let opened: String = added.iter().map(|a| format!("{indent}{a},\n")).collect();
+                format!("{opening}\n{opened}{lines}")
+            }
+            None if !names_service => {
+                let mut arguments: Vec<String> = attribute
+                    .arguments
+                    .iter()
+                    .map(|(_, text)| content[text.clone()].trim().to_string())
+                    .collect();
+                let after_name = attribute.position("name").map_or(0, |name| name + 1);
+                arguments.splice(after_name..after_name, added);
+                let opened: String = arguments.iter().map(|a| format!("    {a},\n")).collect();
+                format!("\n{opened}")
+            }
+            _ => format!("{}, {written}", added.join(", ")),
+        };
+        let Range { start, end } = attribute.inner;
+        Some(format!("{}{flagged}{}", &content[..start], &content[end..]))
     })
-}
-
-/// The key an argument opens with: its leading identifier.
-fn key_of(argument: &str) -> &str {
-    let argument = argument.trim_start();
-    let end = argument
-        .find(|c: char| !c.is_ascii_alphanumeric() && c != '_')
-        .unwrap_or(argument.len());
-    &argument[..end]
 }
 
 /// Two grouping buckets: module declarations (`mod`/`pub mod`) sit together,
@@ -397,6 +430,37 @@ mod tests {
             over_posts()(src).as_deref(),
             Some(
                 "#[expose(\n    graphql,\n    name = \"Post\",\n    service = super::graphql::PostsService,\n)]\npub struct Model;\n"
+            )
+        );
+    }
+
+    #[test]
+    fn ensure_expose_graphql_reads_no_word_inside_a_value_or_a_comment() {
+        for (src, flagged) in [
+            (
+                "#[expose(name = \"Post\", service = PostsService::<Reads, graphql::Writes>)]\npub struct Model;\n",
+                "#[expose(graphql, name = \"Post\", service = PostsService::<Reads, graphql::Writes>)]\npub struct Model;\n",
+            ),
+            (
+                "#[expose(\n    // http today, graphql later (see #[expose(graphql)])]\n    name = \"Post\",\n)]\npub struct Model;\n",
+                "#[expose(\n    service = crate::posts::PostsService,\n    graphql,\n    // http today, graphql later (see #[expose(graphql)])]\n    name = \"Post\",\n)]\npub struct Model;\n",
+            ),
+            (
+                "#[expose(name = \"Post\")] // no graphql, yet\npub struct Model;\n",
+                "#[expose(\n    name = \"Post\",\n    service = crate::posts::PostsService,\n    graphql,\n)] // no graphql, yet\npub struct Model;\n",
+            ),
+        ] {
+            assert_eq!(over_posts()(src).as_deref(), Some(flagged), "{src}");
+        }
+    }
+
+    #[test]
+    fn ensure_expose_graphql_writes_the_two_keys_after_the_name_wherever_it_stands() {
+        let src = "#[expose(soft_delete, name = \"Post\", timestamps)]\npub struct Model;\n";
+        assert_eq!(
+            over_posts()(src).as_deref(),
+            Some(
+                "#[expose(\n    soft_delete,\n    name = \"Post\",\n    service = crate::posts::PostsService,\n    graphql,\n    timestamps,\n)]\npub struct Model;\n"
             )
         );
     }

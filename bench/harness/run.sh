@@ -149,20 +149,18 @@ id="$name-$variant${BENCH_LABEL:+-$BENCH_LABEL}"
 result="$RESULTS_DIR/$id.json"
 base="http://127.0.0.1:$port"
 
-pin() { # pin <cpuset> <cmd...> — "all" means no pinning
-  local cpus="$1"; shift
-  if [ "$cpus" = "all" ]; then "$@"; else taskset -c "$cpus" "$@"; fi
-}
-
-# detach <cpuset> <cmd...> — the command in place of the subshell calling it, so `$!`
-# is the command: pinned as `pin` does, and in a session of its own, where no signal of
-# the terminal comes, since Node takes one it was started ignoring. Killed outright,
-# this script runs no trap: the kernel then kills the command with it.
-detach() {
+# pin <cpuset> <cmd...> — the command in place of the subshell calling it, so `$!` is the
+# command, on those cores ("all": on any). Killed outright, this script runs no trap: the
+# kernel then kills the command with it.
+pin() {
   local cpus="$1"; shift
   [ "$cpus" = "all" ] || set -- taskset -c "$cpus" "$@"
-  exec setsid setpriv --pdeathsig KILL "$@"
+  exec setpriv --pdeathsig KILL "$@"
 }
+
+# detach <cpuset> <cmd...> — `pin`, and a session of its own, where no signal of the terminal
+# comes: Node takes one it was started ignoring.
+detach() { pin "$1" setsid "${@:2}"; }
 
 # sql <database> -c <statement> | -f <file> — what the run itself asks the server,
 # rows unaligned; it never prompts, and is given up on past ANSWER_WITHIN. `timeout`
@@ -309,7 +307,7 @@ dropped() {
 # and `-t` so every request sent is in it, the last waited for, a hung one given
 # up on. Interrupted, oha exits 0 all the same: its own clock says it was whole.
 load() {
-  pin "$LOAD_CPUS" oha -z "${1}s" -w -t "${ANSWER_WITHIN}s" -c "$CONNECTIONS" --no-tui --output-format json "${@:4}" "$2" >"$3"
+  (pin "$LOAD_CPUS" oha -z "${1}s" -w -t "${ANSWER_WITHIN}s" -c "$CONNECTIONS" --no-tui --output-format json "${@:4}" "$2") >"$3"
   jq -e --argjson asked "$1" '.summary.total >= $asked' "$3" >/dev/null \
     || { echo "FAIL $2 — the load ended after $(jq .summary.total "$3")s of the ${1}s asked"; exit 1; }
 }

@@ -1,7 +1,7 @@
-# bench — NestJS vs NestRS, under one contract
+# bench — several frameworks, under one contract
 
-A framework-agnostic harness that measures **idiomatic NestJS** against
-**idiomatic NestRS** on identical HTTP scenarios. The harness knows no
+A framework-agnostic harness that measures NestRS, NestJS and Laravel Rust,
+each **idiomatic**, on identical HTTP scenarios. The harness knows no
 framework — it knows a **contract** and a set of **providers**.
 
 ```
@@ -27,7 +27,8 @@ bench/
 3. **Compare against the opponent's best case.** NestJS runs on its
    `NodeAdapter` (`@nestjs/platform-node`, straight on `node:http`), the
    adapter its own docs recommend since 12.3 and measure ahead of Express
-   and Fastify; a future provider enters on its own fastest documented
+   and Fastify. Laravel Rust enters on its starter and its Deployment page,
+   nothing added. A future provider enters on its own fastest documented
    option.
 4. **A number without its environment is not a result.** Every result
    embeds the machine fingerprint (CPU, kernel, toolchains, resolved
@@ -78,10 +79,10 @@ contract's T0–T7 and the variants a provider declares (`t1-h2c`, `t1-quiet`,
    framework reads. They are names, never values, which the harness sets
    ([The database](contract/CONTRACT.md#the-database)). `start` is the server
    itself, or a wrapper that `exec`s it.
-2. Start from the framework's own CLI scaffold, kept whole, and implement
-   the contract idiomatically (routes, DI, service — with the CLI's
-   generators where it has them, as its own docs teach). Pass
-   `just conformance`.
+2. Start from the framework's own CLI scaffold, kept whole but for the files
+   that instruct agents or run CI, and implement the contract idiomatically
+   (routes, DI, service — with the CLI's generators where it has them, as its
+   own docs teach). Pass `just conformance`.
 3. Add a `Dockerfile` for containerized runs.
 
 That is the whole interface — the harness globs `sut/*/provider.toml`.
@@ -96,7 +97,8 @@ That is the whole interface — the harness globs `sut/*/provider.toml`.
   artifact — also what makes image size and cold start comparable).
   The Dockerfiles are authored but not yet exercised in the
   devcontainer (no Docker daemon inside); the docker-mode runner comes
-  with the first published run.
+  with the first published run. What an image takes from its run is said in its
+  Dockerfile, Laravel Rust's naming the host it is reached at.
 - Load generator is **oha** (Rust). For published numbers, cross-check
   with **k6** (Go, neutral) so the tool choice isn't an attack surface.
 - The database runs on the SUT's host, and no tier writes to it. Every tier runs

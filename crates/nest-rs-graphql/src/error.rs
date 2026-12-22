@@ -35,7 +35,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 use async_graphql::{Error, ErrorExtensions, PathSegment, ServerError};
 use nest_rs_core::__private::{Withheld, caught_problem};
 use nest_rs_core::{Failure, Problem, ServedAddress, ToProblem, code};
-use nest_rs_guards::Denial;
+use nest_rs_guards::{Denial, Scope};
 use nest_rs_pipes::PipeError;
 
 use crate::redact::unheld_data;
@@ -155,7 +155,13 @@ pub fn denial_to_graphql_error(denial: Denial) -> Error {
 
     let code = denial_code(&denial).as_str();
     let scopes = denial.required_scopes();
-    let required = (!scopes.is_empty()).then(|| scopes.to_vec());
+    let required = (!scopes.is_empty()).then(|| {
+        scopes
+            .iter()
+            .copied()
+            .map(Scope::as_str)
+            .collect::<Vec<_>>()
+    });
     let retry_after = denial.retry_after_secs();
     let error = Error::new(client_message(&denial)).extend_with(move |_, e| {
         e.set(CODE_EXTENSION, code);
@@ -571,7 +577,7 @@ mod tests {
             (Denial::unauthorized("no token"), "UNAUTHENTICATED"),
             (Denial::forbidden("not yours"), "FORBIDDEN"),
             (
-                Denial::insufficient_scope(["posts:write"], "too narrow"),
+                Denial::insufficient_scope([Scope::new("posts:write")], "too narrow"),
                 "INSUFFICIENT_SCOPE",
             ),
             (Denial::rate_limited(7, "slow down"), "RATE_LIMITED"),
@@ -580,7 +586,7 @@ mod tests {
             assert_eq!(extensions["code"], code, "{extensions}");
         }
         let scoped = extensions(&denial_to_graphql_error(Denial::insufficient_scope(
-            ["posts:write"],
+            [Scope::new("posts:write")],
             "too narrow",
         )));
         assert_eq!(scoped["requiredScopes"], serde_json::json!(["posts:write"]));

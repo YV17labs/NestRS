@@ -5,10 +5,11 @@
 //! the path the caller addressed, read off the edge by whichever tail answered
 //! the `Created`.
 
-use http::{HeaderValue, Uri, header::LOCATION};
+use http::{Uri, header::LOCATION};
 
 use crate::request::Request;
 use crate::response::Response;
+use crate::response_header::set_response_header;
 
 /// The URI the caller addressed, captured at the transport edge before any
 /// rewrite in front of the router.
@@ -53,13 +54,13 @@ pub(crate) fn set_created_location(resp: &mut Response, collection_path: &str, i
     }
     let location =
         crate::transport::join_path(collection_path, &crate::router::percent_encoded(id));
-    if let Ok(value) = HeaderValue::from_str(&location) {
-        resp.headers_mut().insert(LOCATION, value);
-    }
+    set_response_header(resp.headers_mut(), LOCATION, &location);
 }
 
 #[cfg(test)]
 mod tests {
+    use http::HeaderValue;
+
     use super::*;
 
     const ID: &str = "018f3f9c-0000-7000-8000-000000000001";
@@ -99,6 +100,18 @@ mod tests {
         ] {
             assert_eq!(location_of_id("/orgs", id), location, "{id}");
         }
+    }
+
+    /// The bytes of the path are the caller's, a UTF-8 path included, which
+    /// `HeaderValue::from_str` refuses since `http` 1.6.
+    #[test]
+    fn the_location_spells_the_collection_path_as_its_caller_did() {
+        let mut resp = Response::builder().finish();
+        set_created_location(&mut resp, "/boards/café/cards", ID);
+        assert_eq!(
+            resp.headers().get(LOCATION).map(HeaderValue::as_bytes),
+            Some(format!("/boards/café/cards/{ID}").as_bytes())
+        );
     }
 
     #[test]

@@ -13,7 +13,7 @@ use async_trait::async_trait;
 use nest_rs_authn::{AUTHENTICATE_TIMEOUT, AuthError, AuthnGuard, PrincipalIdentity, Strategy};
 use nest_rs_core::__private::{HandlerDeclaration, MetaLevels, declare_handler, install_pending};
 use nest_rs_core::{Ambient, AmbientValue, Handler, Posture, injectable, module};
-use nest_rs_guards::{Denial, Guard};
+use nest_rs_guards::{BearerErrorCode, Denial, Guard};
 use nest_rs_http::__private::{RejectedCredential, attached, attached_pending, check_request};
 use nest_rs_http::{HttpConfig, HttpModule, RawBody, Request, StatusCode, controller, routes};
 use nest_rs_testing::{LogCapture, TestApp};
@@ -193,10 +193,7 @@ async fn an_in_band_request_still_verifies_a_presented_credential() {
         .await
         .expect_err("a rejected credential is refused on an in-band endpoint");
     assert_eq!(denial.http_status(), 401);
-    assert_eq!(
-        denial.bearer_error(),
-        Some(nest_rs_http::challenge::INVALID_TOKEN)
-    );
+    assert_eq!(denial.bearer_error(), Some(BearerErrorCode::INVALID_TOKEN));
 }
 
 /// What a route's document lists for the guard is what it answers: every

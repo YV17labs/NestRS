@@ -10,7 +10,9 @@ use crate::response::{IntoResponse, Response};
 ///
 /// The target is `<the path the caller addressed>?first=N&after=CURSOR`, a
 /// relative reference, so a global prefix and a version survive and the
-/// client-controlled `Host` is never named; the last page carries none.
+/// client-controlled `Host` is never named; the last page carries none. It
+/// replaces one the body's own response set; a path no header carries leaves
+/// the answer with none, said at `error`.
 /// Whoever answers it — a route, a self-mount's entry, a route registered by
 /// hand — has the header written, and `#[routes]` documents the `Link` and the
 /// body off the return type, an alias included.

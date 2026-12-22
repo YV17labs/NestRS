@@ -433,10 +433,6 @@ impl Selected {
 }
 
 /// How an operation's unit ended, which decides how it settles.
-#[expect(
-    clippy::large_enum_variant,
-    reason = "one per operation, moved to its settle and back: boxing would allocate where a move does not"
-)]
 enum Answered {
     /// It executed. Each root field that answered `null` for an error already
     /// rolled back alone, so the unit commits what the answer reports — unless

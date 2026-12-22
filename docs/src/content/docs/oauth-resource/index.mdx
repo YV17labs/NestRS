@@ -51,7 +51,12 @@ A resource server with no key to verify with fails the boot as `AuthnModule` doe
 naming the `<PREFIX>_AUTHN__*` variables that give it one — never a server that
 accepts nothing, or anything. The resource and each issuer are absolute `https` URIs
 naming a host, with no userinfo and no fragment; anything else fails the boot, naming
-the variable and never the value. Plain `http` is spared on `localhost`, `127.0.0.1`
+the variable and never the value.
+
+Both are written in RFC 3986's characters: percent-encode any other in the path or
+the query (`/caf%C3%A9`, `%25` for a `%`), and write an internationalized host in its
+`xn--` form. A token's `aud` and `iss` are compared with that spelling, so give the
+authorization server the same one. Plain `http` is spared on `localhost`, `127.0.0.1`
 or `[::1]` in a declared development or test profile (`<PREFIX>_ENV`) alone, so a
 local loop runs without a certificate while staging and production speak `https`,
 loopback included.
@@ -111,7 +116,9 @@ NESTRS_OAUTH__RESOURCE__RESOURCE=https://api.example.com/mcp
 
 The unsuffixed URL stays served for the bare-origin case and for clients that skip
 the challenge; a tail that is not this resource's path answers `404` rather than
-claiming an identity the deployment does not have.
+claiming an identity the deployment does not have. A percent-encoded path is served at
+the URL the challenge advertises, and one whose escapes are not UTF-8 fails the boot,
+since no route could serve it.
 
 ## What a token is checked against
 
@@ -174,6 +181,20 @@ scope a rule requires but the metadata document omits is a dead end — the clie
 is told to request something discovery never names — so the framework reports it
 at `warn` (`reason="scope_not_advertised"`) on each such refusal; declaring the set
 once and handing it to both sides is what stops it happening.
+
+### Completing a challenge of your own
+
+A handler or a guard may write its own `WWW-Authenticate`. Each `Bearer` challenge in
+it, on a `401` or on a `403` refusing a scope, gains the parameters it does not name:
+
+```diff lang="http"
+-WWW-Authenticate: Bearer scope="posts:read", Basic realm="api"
++WWW-Authenticate: Bearer scope="posts:read", resource_metadata="https://api.example.com/.well-known/oauth-protected-resource", Basic realm="api"
+```
+
+Your own `scope` or `realm` stands, and a challenge of another scheme leaves as you
+wrote it. To write a challenge whole, name `resource_metadata` in it: nothing is
+added. A `401` challenging for other schemes alone gains nothing either.
 
 ## Testing
 
@@ -259,6 +280,9 @@ scope set they advertise when `SCOPES_SUPPORTED` is unset. Bounds are on the
 - **No key to verify with** fails the boot naming the `<PREFIX>_AUTHN__*` variables.
 - **A resource or issuer that is not an `https` URI naming a host** fails the boot
   naming the variable, never the value.
+- **One holding a character RFC 3986 gives no URI**, a `%` that opens no escape or a
+  percent-encoded host fails it the same way, as does a resource whose path's escapes
+  are not UTF-8.
 - **An `<PREFIX>_AUTHN__ISSUER` the document does not advertise** fails the boot
   naming both variables.
 - **`ALLOW_ANY_AUDIENCE` beside the module** fails the boot.

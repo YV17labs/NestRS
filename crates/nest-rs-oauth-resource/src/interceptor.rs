@@ -1,25 +1,24 @@
-//! [`ResourceChallenge`] — stamps the OAuth challenge onto every refusal an
+//! [`ResourceChallenge`] — completes the `Bearer` challenge of every refusal an
 //! HTTP unit answers: the RFC 9728 discovery pointer on a `401`, and the RFC
-//! 6750 `insufficient_scope` challenge on a `403` whose token was merely too
-//! narrow.
+//! 6750 `insufficient_scope` step-up on a `403` whose token was merely too
+//! narrow. What else the refusal's `WWW-Authenticate` holds leaves as it was.
 //!
 //! It runs at the unit stage of every HTTP unit, where each `401` converges — a
 //! guard's denial, the MCP fallback, rmcp, a handler, what the router answers.
 //! GraphQL answers `200` + `UNAUTHENTICATED`, so a GraphQL client discovers
 //! through the well-known document instead.
 
-use std::borrow::Cow;
 use std::sync::Arc;
 
 use nest_rs_core::operation_log::Unit;
 use nest_rs_core::{
     Edge, Interceptor, Layer, Next, Outcome, UnitContext, async_trait, interceptor,
 };
-use nest_rs_guards::__private::is_scope_token;
-use nest_rs_guards::RequiredScopes;
-use nest_rs_http::challenge::{BEARER, INSUFFICIENT_SCOPE, NoBearerChallenge};
-use nest_rs_http::{HeaderValue, HttpView, Response, StatusCode, header};
+use nest_rs_guards::{RequiredScopes, Scope};
+use nest_rs_http::challenge::{BEARER, NoBearerChallenge};
+use nest_rs_http::{HeaderMap, HeaderValue, HttpView, Response, StatusCode, header};
 
+use crate::challenge::Challenge;
 use crate::metadata::ProtectedResourceMetadata;
 
 /// Infra interceptor brought by
@@ -50,53 +49,23 @@ impl Interceptor for ResourceChallenge {
 
 impl ResourceChallenge {
     fn stamp(&self, res: &mut Response) {
-        if res.status() == StatusCode::FORBIDDEN {
-            return self.stamp_insufficient_scope(res);
+        match res.status() {
+            StatusCode::UNAUTHORIZED => self.stamp_discovery(res),
+            StatusCode::FORBIDDEN => self.stamp_insufficient_scope(res),
+            _ => {}
         }
-        if res.status() != StatusCode::UNAUTHORIZED {
-            return;
-        }
+    }
+
+    /// The `401` half: where a client obtains the token it lacks (RFC 9728
+    /// §5.1). One challenging for other schemes alone asks for no bearer token.
+    fn stamp_discovery(&self, res: &mut Response) {
         if res.extensions().get::<NoBearerChallenge>().is_some() {
             return;
         }
-        // Never touch a non-`Bearer` scheme or a challenge already carrying the
-        // pointer; otherwise merge the pointer in, keeping RFC 6750 §3.1's `error`.
-        let merged = match res.headers().get(header::WWW_AUTHENTICATE) {
-            // Nothing written yet (the guard-denial path): the full challenge,
-            // with the RFC 6750 §3.1 code the guard recorded on the request.
-            None => Cow::Borrowed(self.metadata.challenge()),
-            Some(existing) => {
-                let Ok(existing) = existing.to_str() else {
-                    return;
-                };
-                let existing = existing.trim();
-                let is_bearer = existing
-                    .get(..BEARER.len())
-                    .is_some_and(|scheme| scheme.eq_ignore_ascii_case(BEARER));
-                if !is_bearer || existing.contains("resource_metadata") {
-                    return;
-                }
-                let params = existing[BEARER.len()..].trim_start().trim_end_matches(',');
-                if params.is_empty() {
-                    Cow::Borrowed(self.metadata.challenge())
-                } else {
-                    // `challenge()` is `Bearer <params>`: this response's params go first.
-                    let pointer = self.metadata.challenge()[BEARER.len()..].trim_start();
-                    Cow::Owned(format!("{BEARER} {params}, {pointer}"))
-                }
-            }
-        };
-        match HeaderValue::from_str(&merged) {
-            Ok(value) => {
-                res.headers_mut().insert(header::WWW_AUTHENTICATE, value);
-            }
-            // Unreachable: every component was character-checked at boot. The
-            // challenge stays out of the line: its pointer holds the resource's URI.
-            Err(error) => tracing::error!(
-                target: crate::TARGET,
-                %error,
-                "protected resource challenge is not a valid header value",
-            ),
+        let owed = self.metadata.challenge();
+        let headers = res.headers_mut();
+        if !complete(headers, owed) && !headers.contains_key(header::WWW_AUTHENTICATE) {
+            write(headers, owed);
         }
     }
 
@@ -110,16 +79,16 @@ impl ResourceChallenge {
         if required.is_empty() {
             return;
         }
-        let required = required.as_slice().to_vec();
+        let required = required.as_slice();
 
         // A required scope the document never advertises is a dead end for the
         // client; this is the one place both halves are known.
         let advertised = self.metadata.scopes_supported();
         if !advertised.is_empty() {
-            let unadvertised: Vec<&str> = required
+            let unadvertised: Vec<Scope> = required
                 .iter()
-                .filter(|scope| !advertised.contains(scope))
-                .map(String::as_str)
+                .copied()
+                .filter(|scope| !advertised.iter().any(|known| known == scope))
                 .collect();
             if !unadvertised.is_empty() {
                 tracing::warn!(
@@ -132,70 +101,116 @@ impl ResourceChallenge {
             }
         }
 
-        // The scopes are the rule's literals, never a client's value; the edge
-        // filed this line already where it stamped the step-up itself.
-        if !required.iter().all(|scope| is_scope_token(scope)) && !carries_step_up(res) {
-            tracing::warn!(
-                target: crate::TARGET,
-                scopes = required.join(" "),
-                "a required scope is not a scope-token; the challenge is sent without its scope \
-                 attribute",
-            );
-        }
-        let challenge = self.metadata.insufficient_scope_challenge(&required);
-        match HeaderValue::from_str(&challenge) {
-            Ok(value) => {
-                res.headers_mut().insert(header::WWW_AUTHENTICATE, value);
-            }
-            // Unreachable: the boot checked the pointer, and a scope outside the
-            // grammar is left out. The challenge stays out of the line, as above.
-            Err(error) => tracing::error!(
-                target: crate::TARGET,
-                %error,
-                "insufficient-scope challenge is not a valid header value",
-            ),
+        let owed = self.metadata.insufficient_scope_challenge(required);
+        let headers = res.headers_mut();
+        if !complete(headers, &owed) {
+            write(headers, &owed);
         }
     }
 }
 
-/// Whether `res` already carries RFC 6750 §3.1's `insufficient_scope` challenge.
-fn carries_step_up(res: &Response) -> bool {
-    let Some(Ok(existing)) = res
-        .headers()
-        .get(header::WWW_AUTHENTICATE)
-        .map(HeaderValue::to_str)
-    else {
+/// Gives each `Bearer` challenge standing in `headers` the parameters of `owed`
+/// it does not name, and says whether one stands. One naming its own
+/// `resource_metadata` is whole: the scopes of this resource go with its own
+/// document, never with another's.
+fn complete(headers: &mut HeaderMap, owed: &str) -> bool {
+    let header::Entry::Occupied(values) = headers.entry(header::WWW_AUTHENTICATE) else {
         return false;
     };
-    existing
-        .get(..BEARER.len())
-        .is_some_and(|scheme| scheme.eq_ignore_ascii_case(BEARER))
-        && existing.contains(&format!(r#"error="{INSUFFICIENT_SCOPE}""#))
+    let owed = Challenge::listed(owed.as_bytes());
+    let mut stands = false;
+    for value in values {
+        let mut listed = Challenge::listed(value.as_bytes());
+        let mut gains = false;
+        for challenge in listed.iter_mut().filter(|challenge| challenge.is(BEARER)) {
+            stands = true;
+            if !challenge.names(b"resource_metadata") {
+                challenge.complete(&owed);
+                gains = true;
+            }
+        }
+        if gains && let Some(completed) = header_value(&Challenge::written(&listed)) {
+            *value = completed;
+        }
+    }
+    stands
+}
+
+/// Adds `owed` to `headers` as a value of its own, beside any standing.
+fn write(headers: &mut HeaderMap, owed: &str) {
+    if let Some(value) = header_value(owed.as_bytes()) {
+        headers.append(header::WWW_AUTHENTICATE, value);
+    }
+}
+
+/// `challenge` as a header's value, from its bytes. One no header carries is
+/// said and stays out of the line: its pointer holds the resource's URI.
+fn header_value(challenge: &[u8]) -> Option<HeaderValue> {
+    match HeaderValue::from_bytes(challenge) {
+        Ok(value) => Some(value),
+        Err(error) => {
+            tracing::error!(
+                target: crate::TARGET,
+                error = %nest_rs_core::error_message(&error),
+                "protected resource challenge is not a valid header value",
+            );
+            None
+        }
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
+    const POSTS_WRITE: Scope = Scope::new("posts:write");
+
+    /// The `resource_metadata` parameter of [`stamped`]'s resource.
+    const POINTER: &str =
+        "resource_metadata=\"https://api.example.com/.well-known/oauth-protected-resource\"";
+
     fn challenge_for(res: Response) -> Option<String> {
         challenge_advertising(res, Vec::new())
     }
 
-    fn challenge_advertising(mut res: Response, scopes_supported: Vec<String>) -> Option<String> {
+    fn challenge_advertising(res: Response, scopes_supported: Vec<String>) -> Option<String> {
+        let left = stamped(res, scopes_supported);
+        assert!(left.len() < 2, "one value at most: {left:?}");
+        left.first()
+            .map(|value| value.to_str().expect("ascii").to_owned())
+    }
+
+    /// Every value `res` leaves with under the name, as it stands.
+    fn stamped(mut res: Response, scopes_supported: Vec<String>) -> Vec<HeaderValue> {
         let metadata = ProtectedResourceMetadata::new(
             "https://api.example.com".into(),
             vec!["https://auth.example.com".into()],
             scopes_supported,
             vec!["header".into()],
             Default::default(),
-        );
+        )
+        .expect("the path decodes");
         ResourceChallenge {
             metadata: Arc::new(metadata),
         }
         .stamp(&mut res);
         res.headers()
-            .get(header::WWW_AUTHENTICATE)
-            .map(|v| v.to_str().expect("ascii").to_owned())
+            .get_all(header::WWW_AUTHENTICATE)
+            .iter()
+            .cloned()
+            .collect()
+    }
+
+    /// A refusal holding each of `challenges` as a line of its own.
+    fn refused(code: StatusCode, challenges: &[&str]) -> Response {
+        let mut res = status(code);
+        for challenge in challenges {
+            res.headers_mut().append(
+                header::WWW_AUTHENTICATE,
+                HeaderValue::from_bytes(challenge.as_bytes()).expect("a header value"),
+            );
+        }
+        res
     }
 
     fn status(code: StatusCode) -> Response {
@@ -204,15 +219,125 @@ mod tests {
 
     #[test]
     fn a_bare_bearer_challenge_is_upgraded_to_carry_the_pointer() {
-        let mut res = status(StatusCode::UNAUTHORIZED);
-        res.headers_mut()
-            .insert(header::WWW_AUTHENTICATE, HeaderValue::from_static("Bearer"));
-        assert_eq!(
-            challenge_for(res).as_deref(),
-            Some(
-                "Bearer resource_metadata=\"https://api.example.com/.well-known/oauth-protected-resource\""
+        let res = refused(StatusCode::UNAUTHORIZED, &["Bearer"]);
+        assert_eq!(challenge_for(res), Some(format!("Bearer {POINTER}")));
+    }
+
+    /// RFC 9110 §5.6.4: a quoted string may hold text outside ASCII, a `realm`
+    /// an app writes, in UTF-8 or in Latin-1.
+    #[test]
+    fn a_bearer_challenge_quoting_text_outside_ascii_keeps_its_bytes_and_gains_the_pointer() {
+        for held in [
+            "Bearer realm=\"café\"".as_bytes(),
+            b"Bearer realm=\"caf\xe9\"".as_slice(),
+        ] {
+            let mut res = status(StatusCode::UNAUTHORIZED);
+            res.headers_mut().insert(
+                header::WWW_AUTHENTICATE,
+                HeaderValue::from_bytes(held).expect("a header value"),
+            );
+            let expected = [held, b", ".as_slice(), POINTER.as_bytes()].concat();
+            assert_eq!(
+                stamped(res, Vec::new()),
+                [HeaderValue::from_bytes(&expected).expect("a header value")],
+            );
+        }
+    }
+
+    /// RFC 9110 §11.6.1: a value lists several challenges, and a refusal holds
+    /// several values.
+    #[test]
+    fn the_pointer_joins_each_bearer_challenge_a_list_holds() {
+        for (sent, expected) in [
+            (
+                &["Bearer realm=\"api\", Basic realm=\"api\""][..],
+                vec![format!(
+                    "Bearer realm=\"api\", {POINTER}, Basic realm=\"api\""
+                )],
             ),
-        );
+            (
+                &["Bearer, Basic realm=\"api\""],
+                vec![format!("Bearer {POINTER}, Basic realm=\"api\"")],
+            ),
+            (
+                &["Basic realm=\"api\", charset=\"UTF-8\", Bearer error=\"invalid_token\""],
+                vec![format!(
+                    "Basic realm=\"api\", charset=\"UTF-8\", Bearer error=\"invalid_token\", \
+                     {POINTER}"
+                )],
+            ),
+            (
+                &["Basic realm=\"api\"", "Bearer"],
+                vec![
+                    "Basic realm=\"api\"".to_owned(),
+                    format!("Bearer {POINTER}"),
+                ],
+            ),
+            (
+                &["Bearer", "Basic realm=\"api\""],
+                vec![
+                    format!("Bearer {POINTER}"),
+                    "Basic realm=\"api\"".to_owned(),
+                ],
+            ),
+            (
+                &["Bearer error_description=\"no resource_metadata here\""],
+                vec![format!(
+                    "Bearer error_description=\"no resource_metadata here\", {POINTER}"
+                )],
+            ),
+            (
+                &[
+                    r#"Bearer realm="a", Bearer realm="b""#,
+                    r#"Bearer realm="c""#,
+                ],
+                vec![
+                    format!(r#"Bearer realm="a", {POINTER}, Bearer realm="b", {POINTER}"#),
+                    format!(r#"Bearer realm="c", {POINTER}"#),
+                ],
+            ),
+            (
+                &[r#"Bearer resource_metadata="https://other.example/x", Bearer realm="b""#],
+                vec![format!(
+                    r#"Bearer resource_metadata="https://other.example/x", Bearer realm="b", {POINTER}"#
+                )],
+            ),
+        ] {
+            let res = refused(StatusCode::UNAUTHORIZED, sent);
+            assert_eq!(stamped(res, Vec::new()), expected, "{sent:?}");
+        }
+    }
+
+    /// RFC 9110 §11.2: a challenge names a parameter once, in any case.
+    #[test]
+    fn a_parameter_the_challenge_names_is_named_once_and_keeps_its_value() {
+        const SCOPE: &str = "scope=\"posts:read posts:write\"";
+        for (sent, expected) in [
+            (
+                "Bearer scope=\"posts:read\"",
+                format!("Bearer scope=\"posts:read\", {POINTER}"),
+            ),
+            (
+                "Bearer error=\"invalid_token\", Scope=\"audit\"",
+                format!("Bearer error=\"invalid_token\", Scope=\"audit\", {POINTER}"),
+            ),
+            (
+                "Bearer error=\"invalid_token\"",
+                format!("Bearer error=\"invalid_token\", {POINTER}, {SCOPE}"),
+            ),
+            (
+                "Bearer error_description=\"scope=audit\"",
+                format!("Bearer error_description=\"scope=audit\", {POINTER}, {SCOPE}"),
+            ),
+            (
+                "Bearer, DPoP scope=\"audit\"",
+                format!("Bearer {POINTER}, {SCOPE}, DPoP scope=\"audit\""),
+            ),
+        ] {
+            let res = refused(StatusCode::UNAUTHORIZED, &[sent]);
+            let advertised = vec!["posts:read".into(), "posts:write".into()];
+            assert_eq!(stamped(res, advertised), [expected], "{sent}");
+        }
     }
 
     #[test]
@@ -230,7 +355,7 @@ mod tests {
     fn a_scope_denial_names_the_error_and_the_missing_scope() {
         let mut res = status(StatusCode::FORBIDDEN);
         res.extensions_mut()
-            .insert(RequiredScopes::new(["posts:write"]));
+            .insert(RequiredScopes::new([POSTS_WRITE]));
         let challenge = challenge_for(res).expect("a scope denial carries a challenge");
 
         assert!(
@@ -239,40 +364,61 @@ mod tests {
         );
         assert!(challenge.contains("scope=\"posts:write\""), "{challenge}");
         assert!(
-            challenge.contains(
-                "resource_metadata=\"https://api.example.com/.well-known/oauth-protected-resource\""
-            ),
+            challenge.contains(POINTER),
             "the step-up challenge points at the same document as the 401: {challenge}",
         );
     }
 
-    /// A scope outside the grammar is said once: here for a `403` built by
-    /// hand, never again where the edge stamped the step-up and said it.
+    /// The step-up joins what a handler or the edge wrote, as the pointer does.
     #[test]
-    fn a_scope_outside_the_grammar_is_said_where_no_edge_said_it() {
-        const LEFT_OUT: &str = "a required scope is not a scope-token; the challenge is sent \
-                                without its scope attribute";
-        let outside = || {
-            let mut res = status(StatusCode::FORBIDDEN);
+    fn a_scope_denial_completes_the_bearer_challenge_standing_and_drops_no_other() {
+        const EDGE: &str = "Bearer error=\"insufficient_scope\", scope=\"posts:write\"";
+        const BASIC: &str = "Basic realm=\"api\"";
+        const ELSEWHERE: &str = "Bearer resource_metadata=\"https://other.example/x\"";
+        let step_up = format!(r#"error="insufficient_scope", {POINTER}, scope="posts:write""#);
+        let whole = format!("Bearer {step_up}");
+        for (sent, expected) in [
+            (&[EDGE][..], vec![format!("{EDGE}, {POINTER}")]),
+            (
+                &["Bearer error=\"insufficient_scope\""],
+                vec![whole.clone()],
+            ),
+            (
+                &["Bearer realm=\"café\""],
+                vec![format!(
+                    "Bearer realm=\"café\", error=\"insufficient_scope\", {POINTER}, \
+                     scope=\"posts:write\""
+                )],
+            ),
+            (&[BASIC], vec![BASIC.to_owned(), whole.clone()]),
+            (
+                &[BASIC, EDGE],
+                vec![BASIC.to_owned(), format!("{EDGE}, {POINTER}")],
+            ),
+            (&[ELSEWHERE], vec![ELSEWHERE.to_owned()]),
+            (
+                &[
+                    r#"Bearer realm="a", Bearer realm="b""#,
+                    r#"Bearer realm="c""#,
+                ],
+                vec![
+                    format!(r#"Bearer realm="a", {step_up}, Bearer realm="b", {step_up}"#),
+                    format!(r#"Bearer realm="c", {step_up}"#),
+                ],
+            ),
+            (
+                &[r#"Bearer resource_metadata="https://other.example/x", Bearer realm="b""#],
+                vec![format!(
+                    r#"Bearer resource_metadata="https://other.example/x", Bearer realm="b", {step_up}"#
+                )],
+            ),
+            (&[], vec![whole]),
+        ] {
+            let mut res = refused(StatusCode::FORBIDDEN, sent);
             res.extensions_mut()
-                .insert(RequiredScopes::new(["posts write"]));
-            res
-        };
-
-        let logs = nest_rs_testing::LogCapture::install();
-        let hand_built = challenge_for(outside()).expect("a step-up challenge");
-        assert!(!hand_built.contains("scope=\""), "{hand_built}");
-
-        let mut stamped = outside();
-        stamped.headers_mut().insert(
-            header::WWW_AUTHENTICATE,
-            HeaderValue::from_static("Bearer error=\"insufficient_scope\""),
-        );
-        let challenge = challenge_for(stamped).expect("a step-up challenge");
-        assert!(challenge.contains("resource_metadata="), "{challenge}");
-
-        let event = logs.expect_one(crate::TARGET, LEFT_OUT);
-        assert_eq!(event.level, "warn");
+                .insert(RequiredScopes::new([POSTS_WRITE]));
+            assert_eq!(stamped(res, Vec::new()), expected, "{sent:?}");
+        }
     }
 
     #[test]
@@ -280,9 +426,7 @@ mod tests {
         assert!(challenge_for(status(StatusCode::FORBIDDEN)).is_none());
 
         let mut empty = status(StatusCode::FORBIDDEN);
-        empty
-            .extensions_mut()
-            .insert(RequiredScopes::new(Vec::<String>::new()));
+        empty.extensions_mut().insert(RequiredScopes::new([]));
         assert!(
             challenge_for(empty).is_none(),
             "an empty requirement would render as `scope=\"\"`",
@@ -293,7 +437,7 @@ mod tests {
     fn a_scope_denial_does_not_disturb_the_401_path() {
         let mut res = status(StatusCode::UNAUTHORIZED);
         res.extensions_mut()
-            .insert(RequiredScopes::new(["posts:write"]));
+            .insert(RequiredScopes::new([POSTS_WRITE]));
         let challenge = challenge_for(res).expect("still a 401 challenge");
         assert!(
             !challenge.contains("insufficient_scope"),
@@ -305,7 +449,7 @@ mod tests {
     fn an_advertised_scope_and_an_unadvertised_one_both_reach_the_client() {
         let mut res = status(StatusCode::FORBIDDEN);
         res.extensions_mut()
-            .insert(RequiredScopes::new(["posts:admin"]));
+            .insert(RequiredScopes::new([Scope::new("posts:admin")]));
         let challenge = challenge_advertising(res, vec!["posts:read".into()])
             .expect("the challenge is emitted regardless");
         assert!(challenge.contains("scope=\"posts:admin\""), "{challenge}");
@@ -313,28 +457,70 @@ mod tests {
 
     #[test]
     fn a_foreign_scheme_is_never_replaced() {
-        let mut res = status(StatusCode::UNAUTHORIZED);
-        res.headers_mut().insert(
-            header::WWW_AUTHENTICATE,
-            HeaderValue::from_static("Basic realm=\"admin\""),
-        );
-        assert_eq!(challenge_for(res).as_deref(), Some("Basic realm=\"admin\""));
+        for foreign in ["Basic realm=\"admin\"", "BearerToken realm=\"admin\""] {
+            let res = refused(StatusCode::UNAUTHORIZED, &[foreign]);
+            assert_eq!(stamped(res, Vec::new()), [foreign]);
+        }
+    }
+
+    /// RFC 9110 §5.6.1: a list may hold empty elements.
+    #[test]
+    fn an_empty_element_a_challenge_ends_on_is_left_out() {
+        for sent in ["Bearer realm=\"api\" ,", "Bearer realm=\"api\", ,"] {
+            let res = refused(StatusCode::UNAUTHORIZED, &[sent]);
+            assert_eq!(
+                stamped(res, Vec::new()),
+                [format!("Bearer realm=\"api\", {POINTER}")],
+                "{sent}",
+            );
+        }
     }
 
     #[test]
     fn a_richer_bearer_challenge_is_left_intact() {
-        let mut res = status(StatusCode::UNAUTHORIZED);
-        res.headers_mut().insert(
-            header::WWW_AUTHENTICATE,
-            HeaderValue::from_static(
-                "Bearer error=\"invalid_token\", resource_metadata=\"https://other.example/x\"",
+        const RICHER: &str =
+            "Bearer error=\"invalid_token\", resource_metadata=\"https://other.example/x\"";
+        let res = refused(StatusCode::UNAUTHORIZED, &[RICHER]);
+        assert_eq!(
+            stamped(res, vec!["posts:read".into()]),
+            [RICHER],
+            "this resource's scopes go with its own document",
+        );
+    }
+
+    /// A list may be spaced otherwise than this writes one (RFC 9110 §5.6.1), so
+    /// a value written again without a gain would show.
+    #[test]
+    fn a_value_that_gains_nothing_leaves_as_the_bytes_it_was() {
+        for (untouched, stands) in [
+            (r#"Basic  realm="api" ,charset="UTF-8""#, false),
+            (
+                r#"Bearer  resource_metadata="https://other.example/x" ,"#,
+                true,
             ),
+        ] {
+            let res = refused(StatusCode::UNAUTHORIZED, &[untouched]);
+            assert_eq!(stamped(res, Vec::new()), [untouched]);
+
+            let mut res = refused(StatusCode::FORBIDDEN, &[untouched]);
+            res.extensions_mut()
+                .insert(RequiredScopes::new([POSTS_WRITE]));
+            let left = stamped(res, Vec::new());
+            assert_eq!(left[0], untouched);
+            assert_eq!(left.len(), if stands { 1 } else { 2 }, "{left:?}");
+        }
+    }
+
+    #[test]
+    fn a_challenge_no_header_carries_is_said_and_never_quoted() {
+        let logs = nest_rs_testing::LogCapture::install();
+        assert_eq!(header_value(b"Bearer realm=\"client-sent\n\""), None);
+        let event = logs.expect_one(
+            crate::TARGET,
+            "protected resource challenge is not a valid header value",
         );
-        assert!(
-            challenge_for(res)
-                .expect("kept")
-                .contains("https://other.example/x"),
-        );
+        assert_eq!(event.level, "error");
+        assert!(!event.quotes("client-sent"), "{event:#?}");
     }
 
     #[test]

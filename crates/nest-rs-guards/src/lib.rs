@@ -100,6 +100,7 @@
 #![warn(missing_docs)]
 #![doc(test(attr(deny(warnings), allow(dead_code, unused_variables))))]
 
+mod bearer_error_code;
 mod chain;
 mod denial;
 mod guard;
@@ -110,6 +111,7 @@ mod scope;
 mod stage;
 mod validate;
 
+pub use bearer_error_code::BearerErrorCode;
 pub use denial::Denial;
 pub use guard::{Guard, GuardFor, GuardPhase, PrincipalClaim};
 pub use registry::{GlobalGuardList, GlobalGuards};

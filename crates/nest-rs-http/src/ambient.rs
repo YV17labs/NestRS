@@ -5,7 +5,7 @@ use std::any::TypeId;
 
 use http::{Extensions, StatusCode};
 use nest_rs_core::{Ambient, AmbientValue};
-use nest_rs_guards::Denial;
+use nest_rs_guards::{BearerErrorCode, Denial};
 
 use crate::problem::ProblemDetails;
 use crate::response::{IntoResponse, Response};
@@ -26,7 +26,7 @@ pub struct RejectedCredential {
     /// The RFC 6750 §3.1 error code this rejection reports on the
     /// `WWW-Authenticate` challenge, or `None` when §3 says to report none —
     /// which is the case for a request that carried no credentials at all.
-    pub bearer_error: Option<&'static str>,
+    pub bearer_error: Option<BearerErrorCode>,
 }
 
 /// The reason a guard's refusal names when it answers a credential a `#[public]`
@@ -46,7 +46,7 @@ impl RejectedCredential {
     /// client-safe message and its RFC 6750 §3.1 error code beside it.
     pub fn of<P: 'static>(
         client_message: impl Into<String>,
-        bearer_error: Option<&'static str>,
+        bearer_error: Option<BearerErrorCode>,
     ) -> Self {
         Self {
             principal: TypeId::of::<P>(),
@@ -177,25 +177,29 @@ mod tests {
         );
     }
 
+    /// Every challenge `response` answers with.
+    fn challenges(response: &Response) -> Vec<&str> {
+        response
+            .headers()
+            .get_all(http::header::WWW_AUTHENTICATE)
+            .iter()
+            .map(|challenge| challenge.to_str().expect("ASCII"))
+            .collect()
+    }
+
     #[tokio::test]
     async fn a_rejected_credential_turns_the_missing_principal_into_the_deferred_401() {
         let mut req = Request::builder().finish();
         req.extensions_mut()
             .insert(RejectedCredential::of::<Principal>(
                 "authentication failed",
-                Some(crate::challenge::INVALID_TOKEN),
+                Some(BearerErrorCode::INVALID_TOKEN),
             ));
         let err = extract(req).await.err().expect("credential was rejected");
         assert_eq!(err.status(), StatusCode::UNAUTHORIZED);
         let response = err.into_response();
         // RFC 6750 §3: a Bearer `401` carries the challenge with §3.1's code.
-        assert_eq!(
-            response
-                .headers()
-                .get(http::header::WWW_AUTHENTICATE)
-                .and_then(|v| v.to_str().ok()),
-            Some(r#"Bearer error="invalid_token""#),
-        );
+        assert_eq!(challenges(&response), [r#"Bearer error="invalid_token""#]);
         let body = response.into_body().into_bytes().await.expect("body");
         let json: serde_json::Value = serde_json::from_slice(&body).expect("json");
         assert_eq!(json["status"], 401);
@@ -214,15 +218,7 @@ mod tests {
             ));
         let err = extract(req).await.err().expect("credential was rejected");
         assert_eq!(err.status(), StatusCode::UNAUTHORIZED);
-        let challenge = err
-            .into_response()
-            .headers()
-            .get(http::header::WWW_AUTHENTICATE)
-            .and_then(|v| v.to_str().ok())
-            .map(str::to_owned)
-            .expect("a 401 always carries a challenge");
-        assert_eq!(challenge, "Bearer");
-        assert!(!challenge.contains("error="));
+        assert_eq!(challenges(&err.into_response()), ["Bearer"]);
     }
 
     #[tokio::test]
@@ -236,7 +232,7 @@ mod tests {
         req.extensions_mut()
             .insert(RejectedCredential::of::<SomethingElse>(
                 "authentication failed",
-                Some(crate::challenge::INVALID_TOKEN),
+                Some(BearerErrorCode::INVALID_TOKEN),
             ));
         let err = extract(req).await.err().expect("no guard attached it");
         assert_eq!(

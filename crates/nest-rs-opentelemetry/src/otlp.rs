@@ -438,6 +438,7 @@ fn build_reading(
                 SdkLoggerProvider::builder()
                     .with_resource(resource)
                     .with_log_processor(crate::unit_records::UnitRecords)
+                    .with_log_processor(crate::bridged_records::BridgedRecords)
                     .with_batch_exporter(log_exporter)
                     .build(),
             )

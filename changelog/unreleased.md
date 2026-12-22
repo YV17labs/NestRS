@@ -1056,6 +1056,33 @@ chain to the store.
 - `nestrs g resource` names no service on the entity it writes, and
   `nestrs g graphql` writes `service = …` beside the `graphql` flag, the one that
   reads it, where the entity names none.
+- **A Server-Timing metric's name is a `MetricName`**, a constant checked as it
+  compiles, which `Timings::record` and `Timings::record_with_desc` take: a name
+  that was no header token was dropped from the header with nothing said, and every
+  recorded entry now reaches it.
+  ([Recording a sub-step](https://nestrs.dev/main/server-timing/#recording-a-sub-step))
+  **Breaking** for every call naming a string (upgrading, step 23).
+- **A required scope is a `Scope` on every edge**: `Denial::insufficient_scope`,
+  `RequiredScopes::new` and `ProtectedResourceMetadata::insufficient_scope_challenge`
+  take one, and `Denial::required_scopes`, `RequiredScopes::as_slice` and
+  `Ability::missing_scopes` answer one. A string outside RFC 6749 §3.3's grammar was
+  left out of the challenge with a `warn`, which is gone with the case it said.
+  ([Refusing with a status](https://nestrs.dev/main/guards/#refusing-with-a-status))
+  **Breaking** for a guard or a test naming a scope as text (upgrading, step 25).
+- **The protected resource and its issuers are written in RFC 3986's characters.** The
+  boot refuses, naming the setting and never the value, a character no URI holds, a
+  `%` that opens no escape and a percent-encoded host, and a resource whose path's
+  escapes are not UTF-8, which no route could serve. `Problem::with_type` refuses such
+  a `%` too, as the `const` compiles.
+  ([Wire it in](https://nestrs.dev/main/oauth-resource/#wire-it-in))
+  **Breaking** for a deployment setting such a URI, whose authorization server mints
+  the new spelling with it, and for such a `type` (upgrading, step 26).
+- **The test kit takes a header's value as its bytes**: `TestRequestBuilder::header`,
+  `TestResponse::assert_header`, `TestResponse::assert_header_all` and
+  `WsSocketBuilder::header` send and compare text outside ASCII, whatever release of
+  `http` the app resolves.
+  ([Sending a request](https://nestrs.dev/main/testing/#sending-a-request))
+  **Breaking** for an integer, written as its text (upgrading, step 27).
 
 ### Security
 
@@ -1186,6 +1213,26 @@ chain to the store.
   `with_detail("…")`, a decode of its own text
   `Problem::from(DecodeError::from(e))`, and a `ResponseError` whose `Display`
   was the client's implements `ToProblem`.
+- **An error value leaves in the trace and the log exports as its line says it.** An
+  error recorded as a value (`error = &e as &(dyn std::error::Error + 'static)`) was
+  exported with each cause's own `Display`, so a driver's error or a decode failure
+  sent the collector the value it quotes. The exports, and a line written on stderr
+  before the subscriber stands, now say what `nest_rs::core::error_message` says.
+  ([A failed span says why](https://nestrs.dev/main/opentelemetry/#a-failed-span-says-why))
+- **A duration is never keyed by what an error says.** An error value recorded in a
+  field keying a unit's duration, `error.type` included, was exported as a metric
+  attribute by its own `Display`, the value it quotes included, each sentence a series
+  of its own: it keys the duration as `_OTHER`, or as the member it names of a
+  `MetricAttribute::known` set.
+  ([What the framework records on its own](https://nestrs.dev/main/opentelemetry/#what-the-framework-records-on-its-own))
+- **A bearer challenge's error code is a `BearerErrorCode`**, held to RFC 6750 §3's
+  grammar as the constant compiles, where any string rode the challenge: one outside
+  ASCII left raw, and one holding a `"` ended the parameter early. A `401` answered
+  from a denial always carries one challenge, the bare `Bearer` where no code is named.
+  ([Naming why a credential was refused](https://nestrs.dev/main/guards/#naming-why-a-credential-was-refused))
+  **Breaking:** `Denial::invalid_credential`, `stamp_bearer_error` and
+  `bearer_error_described` take one, `Denial::bearer_error` and `AuthError::error_code`
+  answer one, and `nest_rs::http::challenge` declares no code (upgrading, step 24).
 - **A config read through a reader built in another case runs the retired-key
   refusal.** `ConfigService::for_namespace("HTTP")` read `http`'s variables and
   skipped the check on the keys 7.0 retired, so a `<PREFIX>_HTTP__HSTS` still set
@@ -1308,3 +1355,30 @@ chain to the store.
   ([Adding an entity](https://nestrs.dev/main/cli/#adding-an-entity))
 - The architecture rules a scaffold writes say that the process's variables, never a
   `.env` file, overlay a `for_root` pin, and that `#[module]` refuses a turbofish.
+- The RFC 9728 pointer joins each `Bearer` challenge an app writes on a `401`, wherever a
+  list or another header line holds it, each parameter named once and the app's own
+  `scope` kept. It landed in the last challenge of the list, whatever its scheme, wrote
+  `scope` twice, dropped the header's other lines, and was left out where a quoted string
+  held text outside ASCII or the word `resource_metadata`. A scope refusal completes the
+  challenges standing in the same way, where it replaced the header; its parameters now
+  read `error`, `scope`, `resource_metadata`.
+  ([Completing a challenge of your own](https://nestrs.dev/main/oauth-resource/#completing-a-challenge-of-your-own))
+- A percent-encoded resource, or one with a slash before its query, is served at the URL
+  its challenge advertises, where it answered `404`.
+  ([Serving a resource with a path](https://nestrs.dev/main/oauth-resource/#serving-a-resource-with-a-path))
+- A created resource's `Location` and a list's `Link` are written for a path outside
+  ASCII, in the caller's spelling, where `http` 1.6 dropped them in silence. One no
+  header carries is said at `error` on `nest_rs::http`, naming the header, and leaves
+  none standing, the body's own included.
+- A Server-Timing description outside ASCII leaves whole, where `http` 1.6 refused it
+  and the whole header with it.
+- A record of the `log` crate is exported under its own target, as its line names it,
+  where every one left under the target `log`.
+  ([Logs](https://nestrs.dev/main/opentelemetry/#logs))
+- The JSON console writes an integer as the exported record types it: a number where 64
+  signed bits hold it, and a string of its digits past them. A `u128`, a duration in
+  `_ms` among them, was a string whatever its size, and a `u64` a number whatever its
+  size.
+  ([Picking text or JSON](https://nestrs.dev/main/logging/#picking-text-or-json))
+- `LogCapture` reads an error value as its line says it, its causes included, and a
+  record of the `log` crate under the target its line names.

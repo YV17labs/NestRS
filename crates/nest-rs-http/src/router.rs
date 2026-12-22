@@ -280,7 +280,7 @@ const HEX: &[u8; 16] = b"0123456789ABCDEF";
 
 /// `raw` with each `%XX` escape decoded once, an escape that is not one left
 /// as written; `None` when the bytes are not UTF-8.
-fn percent_decoded(raw: &str) -> Option<Cow<'_, str>> {
+pub fn percent_decoded(raw: &str) -> Option<Cow<'_, str>> {
     if !raw.contains('%') {
         return Some(Cow::Borrowed(raw));
     }

@@ -187,7 +187,7 @@ fn a_line_the_console_filter_closes_leaves_no_event_on_its_units_span() {
 
 /// The probe's unit as the collector decoded it: traces exported alone under
 /// a console filtered to `warn`, `vars` over that, `file` run inside the unit.
-fn probe_unit_filing(vars: &[(&str, &str)], file: impl FnOnce()) -> Span {
+pub(crate) fn probe_unit_filing(vars: &[(&str, &str)], file: impl FnOnce()) -> Span {
     let collector = Collector::serving();
     let mut set = vec![
         ("RUST_LOG", "warn"),
@@ -217,7 +217,7 @@ fn probe_unit_filing(vars: &[(&str, &str)], file: impl FnOnce()) -> Span {
 }
 
 /// The string `attributes` hold under `key`.
-fn string_under<'a>(attributes: &'a [KeyValue], key: &str) -> Option<&'a str> {
+pub(crate) fn string_under<'a>(attributes: &'a [KeyValue], key: &str) -> Option<&'a str> {
     let held = attributes.iter().find(|attribute| attribute.key == key)?;
     match held.value.as_ref()?.value.as_ref()? {
         Value::StringValue(said) => Some(said),

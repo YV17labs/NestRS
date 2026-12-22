@@ -10,6 +10,10 @@ use std::time::Instant;
 use nest_rs_opentelemetry::{FLUSH_TIMEOUT, OpenTelemetry, OpenTelemetryConfig, TARGET};
 use nest_rs_testing::{LogCapture, TestAuthority, TestCertificate};
 use opentelemetry_otlp::{OTEL_EXPORTER_OTLP_ENDPOINT, OTEL_EXPORTER_OTLP_TIMEOUT};
+use opentelemetry_proto::tonic::collector::logs::v1::ExportLogsServiceRequest;
+use opentelemetry_proto::tonic::common::v1::any_value::Value;
+use opentelemetry_proto::tonic::logs::v1::LogRecord;
+use prost::Message as _;
 use tempfile::TempDir;
 use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
 
@@ -198,6 +202,45 @@ pub(crate) fn trace_exports(collector: &Collector) -> Vec<Received> {
 /// Every export of logs `collector` read.
 pub(crate) fn log_exports(collector: &Collector) -> Vec<Received> {
     received_on(collector, "/v1/logs")
+}
+
+/// The logs exported, the traces and the metrics not.
+pub(crate) const LOGS_ALONE: [(&str, &str); 2] = [
+    ("OTEL_TRACES_EXPORTER", "none"),
+    ("OTEL_METRICS_EXPORTER", "none"),
+];
+
+/// The record `collector` received for the line whose body is `line`, under
+/// the name of the instrumentation scope it left in.
+pub(crate) fn scoped_record_of(collector: &Collector, line: &str) -> (String, LogRecord) {
+    let exports = log_exports(collector);
+    exports
+        .iter()
+        .flat_map(|export| {
+            ExportLogsServiceRequest::decode(export.body.as_slice())
+                .expect("an OTLP/protobuf log export")
+                .resource_logs
+        })
+        .flat_map(|resource| resource.scope_logs)
+        .flat_map(|scoped| {
+            let scope = scoped.scope.map(|scope| scope.name).unwrap_or_default();
+            scoped
+                .log_records
+                .into_iter()
+                .map(move |record| (scope.clone(), record))
+        })
+        .find(|(_, record)| {
+            matches!(
+                record.body.as_ref().and_then(|body| body.value.as_ref()),
+                Some(Value::StringValue(body)) if body == line
+            )
+        })
+        .unwrap_or_else(|| panic!("the line was exported: {exports:?}"))
+}
+
+/// [`scoped_record_of`]'s record alone.
+pub(crate) fn record_of(collector: &Collector, line: &str) -> LogRecord {
+    scoped_record_of(collector, line).1
 }
 
 /// Every export `collector` read on `path`.

@@ -13,7 +13,9 @@ use crate::response::{IntoResponse, Response};
 /// The location is `<the path the caller addressed>/<id>`, an absolute-path
 /// reference, so a global prefix and a version survive and the
 /// client-controlled `Host` is never named; the id is percent-encoded as one
-/// path segment, and one that is empty, `.` or `..` writes no `Location`.
+/// path segment, and one that is empty, `.` or `..` writes no `Location`. It
+/// replaces one the body's own response set; a path no header carries leaves
+/// the answer with none, said at `error`.
 /// Whoever answers it — a route, a self-mount's entry, a route registered by
 /// hand — has the header written, and `#[routes]` documents the status, the
 /// `Location` and the body off the return type, an alias included.

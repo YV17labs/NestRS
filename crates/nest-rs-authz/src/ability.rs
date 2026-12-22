@@ -7,6 +7,7 @@ use std::collections::{HashMap, HashSet};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, LazyLock, Mutex, PoisonError};
 
+use nest_rs_guards::Scope;
 use sea_orm::sea_query::Condition;
 use sea_orm::{EntityTrait, IdenStatic, Value};
 
@@ -224,7 +225,7 @@ pub struct Ability {
     /// `403`.
     ///
     /// [`RuleSpec::requires_scope`]: crate::RuleSpec::requires_scope
-    withheld: HashMap<(Action, TypeId), Vec<Vec<String>>>,
+    withheld: HashMap<(Action, TypeId), Vec<Vec<Scope>>>,
     visitor: bool,
 }
 
@@ -254,7 +255,7 @@ impl Ability {
 
     /// Record that a grant was withheld for lack of `scopes`. The grant itself
     /// is never added — a withheld grant must not widen anything.
-    pub(crate) fn withhold(&mut self, action: Action, subject: TypeId, scopes: Vec<String>) {
+    pub(crate) fn withhold(&mut self, action: Action, subject: TypeId, scopes: Vec<Scope>) {
         self.withheld
             .entry((action, subject))
             .or_default()
@@ -280,7 +281,7 @@ impl Ability {
     /// and a granted one can coexist. Empty means the refusal was not about scope
     /// — a denial no `when` narrows among them, which no scope lifts, or an
     /// action no grant would open.
-    pub fn missing_scopes(&self, action: Action, subject: TypeId) -> Vec<String> {
+    pub fn missing_scopes(&self, action: Action, subject: TypeId) -> Vec<Scope> {
         if self.denied_outright(action, subject) {
             return Vec::new();
         }
@@ -298,12 +299,12 @@ impl Ability {
 
     /// [`missing_scopes`](Self::missing_scopes) at a site gated on `Manage`, no
     /// denial barring it.
-    fn missing_scopes_of_every_action(&self, subject: TypeId) -> Vec<String> {
+    fn missing_scopes_of_every_action(&self, subject: TypeId) -> Vec<Scope> {
         let widest = self
             .withheld
             .get(&(Action::Manage, subject))
             .and_then(|grants| fewest(grants.iter()));
-        let mut choices: Vec<&[Vec<String>]> = Vec::new();
+        let mut choices: Vec<&[Vec<Scope>]> = Vec::new();
         let mut needs_the_wildcard = false;
         for action in Action::CONCRETE {
             if self.can_class(action, subject) {
@@ -805,7 +806,7 @@ impl Ability {
 }
 
 /// The set asking for fewest scopes among `grants`, the first of those asking as many.
-fn fewest<'a>(grants: impl Iterator<Item = &'a Vec<String>>) -> Option<&'a Vec<String>> {
+fn fewest<'a>(grants: impl Iterator<Item = &'a Vec<Scope>>) -> Option<&'a Vec<Scope>> {
     grants.min_by_key(|grant| grant.len())
 }
 
@@ -816,11 +817,11 @@ const COVER_STEPS: usize = 1024;
 /// The smallest union of one set from each of `choices`, each scope once, in the
 /// order the choices and their scopes come: each choice's fewest first, replaced only
 /// by a union asking for strictly fewer.
-fn smallest_cover(choices: &[&[Vec<String>]]) -> Vec<String> {
-    fn extend<'a>(
-        choices: &[&'a [Vec<String>]],
-        held: &mut Vec<&'a String>,
-        best: &mut Vec<&'a String>,
+fn smallest_cover(choices: &[&[Vec<Scope>]]) -> Vec<Scope> {
+    fn extend(
+        choices: &[&[Vec<Scope>]],
+        held: &mut Vec<Scope>,
+        best: &mut Vec<Scope>,
         steps: &mut usize,
     ) {
         let Some((&first, rest)) = choices.split_first() else {
@@ -835,7 +836,7 @@ fn smallest_cover(choices: &[&[Vec<String>]]) -> Vec<String> {
             }
             *steps += 1;
             let before = held.len();
-            for scope in grant {
+            for &scope in grant {
                 if !held.contains(&scope) {
                     held.push(scope);
                 }
@@ -849,14 +850,14 @@ fn smallest_cover(choices: &[&[Vec<String>]]) -> Vec<String> {
 
     let mut best = Vec::new();
     for grant in choices.iter().filter_map(|&grants| fewest(grants.iter())) {
-        for scope in grant {
+        for &scope in grant {
             if !best.contains(&scope) {
                 best.push(scope);
             }
         }
     }
     extend(choices, &mut Vec::new(), &mut best, &mut 0);
-    best.into_iter().cloned().collect()
+    best
 }
 
 /// The rule-map keys a concrete `action` reads: its own, then the wildcard's. A
@@ -894,8 +895,6 @@ fn predicate_of<E: EntityTrait>(predicate: &(dyn Any + Send + Sync)) -> Option<&
 
 #[cfg(test)]
 mod tests {
-    use nest_rs_guards::Scope;
-
     use super::*;
     use crate::predicate::PredicateBuilder;
 
@@ -1594,7 +1593,7 @@ mod tests {
             scoped
                 .intersection(&reading.build().unwrap())
                 .missing_scopes(Action::Read, posts()),
-            ["posts:read"],
+            [Scope::new("posts:read")],
         );
         assert!(
             scoped
@@ -2063,7 +2062,7 @@ mod tests {
         assert!(!ability.can_class(Action::Manage, posts()));
         assert_eq!(
             ability.missing_scopes(Action::Manage, posts()),
-            ["posts:admin"],
+            [Scope::new("posts:admin")],
             "it opens all four at once, so nothing else is needed",
         );
     }
@@ -2084,7 +2083,7 @@ mod tests {
         assert!(!ability.can_class(Action::Manage, posts()));
         assert_eq!(
             ability.missing_scopes(Action::Manage, posts()),
-            ["posts:purge"],
+            [Scope::new("posts:purge")],
             "`Delete` is all it lacks, and the wildcard's grant is the wider of the two",
         );
     }
@@ -2106,7 +2105,7 @@ mod tests {
         assert!(!ability.can_class(Action::Manage, posts()));
         assert_eq!(
             ability.missing_scopes(Action::Manage, posts()),
-            ["posts:write", "posts:purge"],
+            [Scope::new("posts:write"), Scope::new("posts:purge")],
             "each needed, together sufficient, none twice, none already held",
         );
     }
@@ -2132,7 +2131,7 @@ mod tests {
         assert!(!ability.can_class(Action::Manage, posts()));
         assert_eq!(
             ability.missing_scopes(Action::Manage, posts()),
-            ["posts:write"],
+            [Scope::new("posts:write")],
             "`posts:write` alone opens `Read` and `Update`",
         );
     }
@@ -2141,13 +2140,13 @@ mod tests {
     /// what it names past the bound still lifts every action.
     #[test]
     fn a_cover_search_past_its_bound_keeps_a_set_lifting_every_choice() {
-        let per_action: Vec<Vec<Vec<String>>> = Vec::from_fn(4, |action| {
+        let per_action: Vec<Vec<Vec<Scope>>> = Vec::from_fn(4, |action| {
             (0..40)
-                .map(|at| vec![format!("a{action}:{at}")])
-                .chain([vec!["shared".to_owned()]])
+                .map(|at| vec![Scope::new(format!("a{action}:{at}").leak())])
+                .chain([vec![Scope::new("shared")]])
                 .collect()
         });
-        let choices: Vec<&[Vec<String>]> = per_action.iter().map(Vec::as_slice).collect();
+        let choices: Vec<&[Vec<Scope>]> = per_action.iter().map(Vec::as_slice).collect();
         let named = smallest_cover(&choices);
         for grants in &choices {
             assert!(
@@ -2159,7 +2158,7 @@ mod tests {
         }
         assert_eq!(
             named,
-            ["a0:0", "a1:0", "a2:0", "a3:0"],
+            ["a0:0", "a1:0", "a2:0", "a3:0"].map(Scope::new),
             "the bound met before the last grants, so each action's first stands",
         );
     }
@@ -2179,7 +2178,7 @@ mod tests {
 
         assert_eq!(
             ability.missing_scopes(Action::Manage, posts()),
-            ["posts:owner"]
+            [Scope::new("posts:owner")]
         );
     }
 
@@ -2200,7 +2199,7 @@ mod tests {
 
         assert_eq!(
             ability.missing_scopes(Action::Read, posts()),
-            ["posts:write"]
+            [Scope::new("posts:write")]
         );
     }
 
@@ -2240,7 +2239,10 @@ mod tests {
         let both = withheld_beside(|b| {
             b.can(Action::Read, post::Entity);
         });
-        assert_eq!(both.missing_scopes(Action::Read, posts()), ["posts:admin"]);
+        assert_eq!(
+            both.missing_scopes(Action::Read, posts()),
+            [Scope::new("posts:admin")]
+        );
         assert!(
             both.missing_scopes(Action::Create, posts()).is_empty(),
             "the scope alone would not grant it",
@@ -2257,11 +2259,11 @@ mod tests {
         });
         assert_eq!(
             both.missing_scopes(Action::Manage, posts()),
-            ["posts:admin"]
+            [Scope::new("posts:admin")]
         );
         assert_eq!(
             both.missing_scopes(Action::Delete, posts()),
-            ["posts:admin"]
+            [Scope::new("posts:admin")]
         );
 
         let both = withheld_beside(|b| {
@@ -2270,7 +2272,7 @@ mod tests {
         });
         assert_eq!(
             both.missing_scopes(Action::Create, posts()),
-            ["posts:admin"],
+            [Scope::new("posts:admin")],
             "the other side's denial of `Read` leaves `Create` to the scope",
         );
         assert!(both.missing_scopes(Action::Read, posts()).is_empty());
@@ -2296,7 +2298,10 @@ mod tests {
                 .unwrap()
                 .intersection(&reading.build().unwrap());
 
-            assert_eq!(both.missing_scopes(Action::Read, posts()), ["posts:read"]);
+            assert_eq!(
+                both.missing_scopes(Action::Read, posts()),
+                [Scope::new("posts:read")]
+            );
         }
     }
 

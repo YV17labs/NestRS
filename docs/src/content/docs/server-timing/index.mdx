@@ -14,10 +14,13 @@ use std::sync::Arc;
 use std::time::Instant;
 
 use nest_rs::http::{Json, Request, Result, controller, routes};
-use nest_rs::server_timing::Timings;
+use nest_rs::server_timing::{MetricName, Timings};
 
 use crate::media::MediaService;
 use crate::posts::{Post, PostsService};
+
+const DB: MetricName = MetricName::new("db");
+const COVERS: MetricName = MetricName::new("covers");
 
 #[controller(path = "/posts")]
 pub struct PostsController {
@@ -35,11 +38,11 @@ impl PostsController {
 
         let started = Instant::now();
         let posts = self.posts_svc.feed().await?;
-        timings.record("db", started.elapsed());
+        timings.record(DB, started.elapsed());
 
         let started = Instant::now();
         let posts = self.media_svc.with_cover_urls(posts).await?;
-        timings.record_with_desc("covers", "object-store lookup", started.elapsed());
+        timings.record_with_desc(COVERS, "object-store lookup", started.elapsed());
 
         Ok(Json(posts))
     }
@@ -105,28 +108,34 @@ The demo's `GET /posts` records nothing, so it carries the total alone.
 
 ### Recording a sub-step
 
-`record` takes a name and a duration:
+`record` takes a
+[`MetricName`](https://docs.rs/nest-rs-server-timing/latest/nest_rs_server_timing/struct.MetricName.html),
+declared once as a constant, and a duration:
 
 ```rust title="crates/features/src/posts/http/controller.rs"
+const DB: MetricName = MetricName::new("db");
+// …
 let started = Instant::now();
 let posts = self.posts_svc.feed().await?;
-timings.record("db", started.elapsed());
+timings.record(DB, started.elapsed());
 ```
 
-The name is a header token: no space, no comma. Entries reach the header in the
-order they were recorded.
+The name is a header token, no space and no comma, checked as the constant
+compiles. Entries reach the header in the order they were recorded.
 
 ### Describing a sub-step
 
-`record_with_desc` adds a description between the name and the duration:
+What varies from one request to the next is a description, which
+`record_with_desc` takes between the name and the duration:
 
 ```rust title="crates/features/src/posts/http/controller.rs"
-timings.record_with_desc("covers", "object-store lookup", started.elapsed());
+timings.record_with_desc(COVERS, "object-store lookup", started.elapsed());
 ```
 
 The list at the top of this page then answers `db`, then `covers` with its
 description, before `total`. DevTools shows `desc` as a tooltip. Any string is
-accepted: the formatter quotes and escapes it.
+accepted: the formatter quotes and escapes it, and writes a control character as
+a space.
 
 ### Recording where the header is off
 
@@ -239,8 +248,8 @@ reads are on the [environment reference](/configuration/env-reference/).
 
 ## What fails if you get it wrong
 
-- A name that is no header token (`record("db read", …)`) is dropped from the
-  header, and the rest of it, `total` included, still goes out.
+- A name that is no header token (`MetricName::new("db read")`) does not compile
+  in a `const`, and panics naming the grammar where it is built at run time.
 - A value of `<PREFIX>_SERVER_TIMING__ENABLED` that is no boolean fails the
   boot, naming the variable; it never falls back to the profile.
 - A dashboard reading the header in a deployment that never set the variable

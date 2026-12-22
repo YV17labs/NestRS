@@ -1284,10 +1284,10 @@ mod mcp {
     #[mcp(path = "/mcp/rated")]
     #[use_guards(ThrottlerGuard)]
     #[derive(Clone, Default)]
-    struct RatedPrompt;
+    struct RatedPromptTool;
 
     #[tools]
-    impl RatedPrompt {
+    impl RatedPromptTool {
         /// A prompt named as the tool, at the same endpoint.
         #[prompt]
         #[public]
@@ -1320,10 +1320,10 @@ mod mcp {
     #[mcp(path = "/mcp/rated")]
     #[use_guards(ThrottlerGuard)]
     #[derive(Clone, Default)]
-    struct RatedResource;
+    struct RatedResourceTool;
 
     #[tools]
-    impl RatedResource {
+    impl RatedResourceTool {
         /// One memo, by the id its URI carries.
         #[resource(template = "memo://{id}")]
         #[public]
@@ -1344,7 +1344,7 @@ mod mcp {
             nest_rs_mcp::McpModule::for_root(nest_rs_mcp::McpAccess::Public),
             ThrottlerModule::for_root(generous()),
         ],
-        providers = [RatedTool, RatedPrompt, OtherTool],
+        providers = [RatedTool, RatedPromptTool, OtherTool],
     )]
     struct KindsMcpModule;
 
@@ -1353,7 +1353,7 @@ mod mcp {
             nest_rs_mcp::McpModule::for_root(nest_rs_mcp::McpAccess::Public),
             ThrottlerModule::for_root(generous()),
         ],
-        providers = [RatedResource],
+        providers = [RatedResourceTool],
     )]
     struct ResourcesMcpModule;
 
@@ -1397,30 +1397,30 @@ mod mcp {
         meta: MetaLevels::default,
     });
 
-    /// `RatedPrompt::tick`, the prompt named as the tool.
-    static PROMPT: Handler = declare_handler::<RatedPrompt>(HandlerDeclaration {
+    /// `RatedPromptTool::tick`, the prompt named as the tool.
+    static PROMPT: Handler = declare_handler::<RatedPromptTool>(HandlerDeclaration {
         unit: nest_rs_mcp::unit::OPERATION,
-        host_name: "RatedPrompt",
+        host_name: "RatedPromptTool",
         method: "tick",
         address: "tick",
         posture: Posture::Public,
         meta: MetaLevels::default,
     });
 
-    /// `RatedResource::memo`, the read, addressed by its template.
-    static MEMO: Handler = declare_handler::<RatedResource>(HandlerDeclaration {
+    /// `RatedResourceTool::memo`, the read, addressed by its template.
+    static MEMO: Handler = declare_handler::<RatedResourceTool>(HandlerDeclaration {
         unit: nest_rs_mcp::unit::OPERATION,
-        host_name: "RatedResource",
+        host_name: "RatedResourceTool",
         method: "memo",
         address: TEMPLATE,
         posture: Posture::Public,
         meta: MetaLevels::default,
     });
 
-    /// `RatedResource::memos`, the listing, addressed by its method.
-    static MEMOS: Handler = declare_handler::<RatedResource>(HandlerDeclaration {
+    /// `RatedResourceTool::memos`, the listing, addressed by its method.
+    static MEMOS: Handler = declare_handler::<RatedResourceTool>(HandlerDeclaration {
         unit: nest_rs_mcp::unit::OPERATION,
-        host_name: "RatedResource",
+        host_name: "RatedResourceTool",
         method: "memos",
         address: "memos",
         posture: Posture::Public,

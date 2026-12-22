@@ -71,8 +71,8 @@ fn generate_entity_writes_the_lone_entity_and_wires_the_port() {
     );
 }
 
-/// `#[expose(service = …)]` is left out: `g entity` writes no service, and a
-/// plain port's service is no `CrudService`.
+/// `#[expose(service = …)]` is left out: the key goes beside `graphql`, and
+/// `g graphql` writes both.
 #[test]
 fn generate_entity_names_no_service_it_could_not_name_truthfully() {
     let dir = tempfile::tempdir().unwrap();
@@ -89,8 +89,9 @@ fn generate_entity_names_no_service_it_could_not_name_truthfully() {
         "the entity names no service: {entity}",
     );
     assert!(
-        stdout.contains("service = super::service::PostsService"),
-        "…and the next steps name the link to add: {stdout}",
+        stdout.contains("nestrs g graphql posts")
+            && !stdout.contains("service = super::service::PostsService"),
+        "…and the next steps name what writes the link: {stdout}",
     );
     assert!(
         stdout.contains("nestrs g migration create_posts"),
@@ -166,11 +167,19 @@ fn generate_entity_moves_the_lone_entity_beside_the_second() {
     write_fake_workspace(dir.path());
     let path = dir.path().to_str().unwrap();
     run_ok(dir.path(), &["g", "resource", "posts", "-p", path]);
+    let feature = dir.path().join("crates/features/src/posts");
+    let read = |file: &str| fs::read_to_string(feature.join(file)).unwrap();
+    let generated = read("entity.rs");
+    let linked = generated.replacen(
+        "#[expose(name = \"Post\", soft_delete, timestamps)]",
+        "#[expose(\n    name = \"Post\",\n    service = super::service::PostsService,\n    graphql,\n    soft_delete,\n    timestamps\n)]",
+        1,
+    );
+    assert_ne!(linked, generated);
+    fs::write(feature.join("entity.rs"), linked).unwrap();
 
     let printed = run_ok(dir.path(), &["g", "entity", "posts/comments", "-p", path]);
 
-    let feature = dir.path().join("crates/features/src/posts");
-    let read = |file: &str| fs::read_to_string(feature.join(file)).unwrap();
     assert!(!feature.join("entity.rs").exists());
     let moved = read("entities/post.rs");
     assert!(

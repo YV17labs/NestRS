@@ -371,23 +371,27 @@ fn print_next_steps(
         "  1. Fill in `{file}` columns, then:  nestrs g migration create_{}",
         target.entity.snake
     );
-    println!("  2. Link it to its service — `#[expose]` names none, because a `CrudService`");
     match placement {
         Placement::Lone => {
-            println!("     owns exactly one entity and this feature has no such service yet. Once");
             println!(
-                "     `{}` implements it, add above:",
+                "  2. Give it its service: `{}` implementing `CrudService`, its",
                 target.feature.service()
             );
-            println!();
             println!(
-                "       service = super::service::{},",
-                target.feature.service()
+                "     `type Entity` this one. `#[expose]` names a service beside `graphql` alone,"
+            );
+            println!(
+                "     where its loaders are emitted: `nestrs g graphql {feature}` writes both."
             );
         }
         Placement::Folder | Placement::Promote { .. } => {
-            println!("     owns exactly one entity and this feature's already owns another. Add");
-            println!("     `service = …` above once this entity has a service of its own.");
+            println!(
+                "  2. Give it a service of its own: a `CrudService` owns exactly one entity, and"
+            );
+            println!(
+                "     this feature's already owns another. For GraphQL its `#[expose]` names that"
+            );
+            println!("     service beside the flag: `graphql, service = …`.");
         }
     }
     println!();

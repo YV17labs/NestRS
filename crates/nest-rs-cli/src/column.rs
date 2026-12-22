@@ -895,7 +895,7 @@ mod tests {
         .expect("every type");
         let entity = crate::scaffold::Renderer::new(&crate::naming::Names::parse("posts"))
             .with("columns", fields(&columns))
-            .render(crate::templates::resource::ENTITY);
+            .render(crate::templates::entity::ENTITY);
 
         let read = read_model_of(&entity);
 

@@ -719,7 +719,19 @@ fn generate_graphql_over_a_resource_emits_the_crud_form_and_its_endpoint_guards(
 
     // The entity has to *be* a GraphQL object for the resolver to return it.
     let entity = fs::read_to_string(src.join("posts/entity.rs")).unwrap();
-    assert!(entity.contains("#[expose(\n    graphql,\n"), "{entity}");
+    assert!(
+        entity.contains(
+            r#"#[expose(
+    name = "Post",
+    service = crate::posts::PostsService,
+    graphql,
+    soft_delete,
+    timestamps,
+)]
+"#
+        ),
+        "{entity}"
+    );
     assert!(
         entity.lines().all(|line| line == line.trim_end()),
         "no trailing space for `cargo fmt --check` to refuse: {entity}"
@@ -1357,6 +1369,10 @@ fn generate_graphql_flags_the_entity_its_crud_service_names_inside_a_folder() {
     let port = dir.path().join("crates/features/src/posts");
     let post = fs::read_to_string(port.join("entities/post.rs")).unwrap();
     assert!(post.contains("graphql,"), "{post}");
+    assert!(
+        post.contains("service = crate::posts::PostsService,"),
+        "{post}"
+    );
     let comment = fs::read_to_string(port.join("entities/comment.rs")).unwrap();
     assert!(!comment.contains("graphql"), "{comment}");
     assert!(!port.join("subject.rs").exists());
@@ -1440,13 +1456,14 @@ fn generate_graphql_tells_an_entity_with_no_expose_from_one_already_flagged() {
     run_ok(dir.path(), &["g", "resource", "posts", "-p", path]);
     let entity = dir.path().join("crates/features/src/posts/entity.rs");
     let generated = fs::read_to_string(&entity).unwrap();
-    let flagged = generated.replacen("#[expose(\n", "#[expose(\n    graphql,\n", 1);
+    let flagged = generated.replacen("#[expose(", "#[expose(graphql, ", 1);
     assert_ne!(flagged, generated);
-    fs::write(&entity, flagged).unwrap();
+    fs::write(&entity, &flagged).unwrap();
 
     let printed = run_ok(dir.path(), &["g", "graphql", "posts", "-p", path]);
 
     assert!(!printed.contains("#[expose(graphql)]"), "{printed}");
+    assert_eq!(fs::read_to_string(&entity).unwrap(), flagged);
 
     let dir = tempfile::tempdir().unwrap();
     write_fake_workspace(dir.path());
@@ -1521,6 +1538,10 @@ fn an_adapter_reads_a_crud_service_in_the_services_folder() {
     assert!(!port.join("subject.rs").exists());
     let entity = fs::read_to_string(port.join("entity.rs")).unwrap();
     assert!(entity.contains("graphql,"), "{entity}");
+    assert!(
+        entity.contains("service = crate::posts::ArticlesService,"),
+        "{entity}"
+    );
     let tool = fs::read_to_string(port.join("mcp/tool.rs")).unwrap();
     assert!(tool.contains("ArticlesService"), "{tool}");
 }
@@ -1536,13 +1557,11 @@ fn an_adapter_reads_a_crud_service_wherever_the_port_declares_it() {
     run_ok(dir.path(), &["g", "resource", "posts", "-p", path]);
     let port = dir.path().join("crates/features/src/posts");
     fs::rename(port.join("service.rs"), port.join("store.rs")).unwrap();
-    for file in ["mod.rs", "entity.rs"] {
-        let moved = fs::read_to_string(port.join(file))
-            .unwrap()
-            .replace("mod service;", "mod store;")
-            .replace("service::PostsService", "store::PostsService");
-        fs::write(port.join(file), moved).unwrap();
-    }
+    let index = fs::read_to_string(port.join("mod.rs"))
+        .unwrap()
+        .replace("mod service;", "mod store;")
+        .replace("service::PostsService", "store::PostsService");
+    fs::write(port.join("mod.rs"), index).unwrap();
 
     run_ok(dir.path(), &["g", "graphql", "posts", "-p", path]);
 
@@ -1554,6 +1573,10 @@ fn an_adapter_reads_a_crud_service_wherever_the_port_declares_it() {
     assert!(!port.join("subject.rs").exists());
     let entity = fs::read_to_string(port.join("entity.rs")).unwrap();
     assert!(entity.contains("graphql,"), "{entity}");
+    assert!(
+        entity.contains("service = crate::posts::PostsService,"),
+        "{entity}"
+    );
 }
 
 /// A file no `mod` declares is no part of the crate, as the compiler reads it:

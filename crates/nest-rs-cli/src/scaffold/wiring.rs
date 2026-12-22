@@ -124,30 +124,70 @@ pub(crate) fn declares_expose(content: &str) -> bool {
 }
 
 /// Turn on `#[expose(graphql)]` for an entity that does not carry it, so a
-/// resolver can name it as its output type.
-pub(crate) fn ensure_expose_graphql() -> Transform {
+/// resolver can name it as its output type, and name `service` beside it, the path
+/// its dataloaders are emitted on, where the attribute names none.
+pub(crate) fn ensure_expose_graphql(service: String) -> Transform {
     Box::new(move |content: &str| {
         let (at, end) = expose_span(content)?;
         let mut lines: Vec<String> = content.lines().map(str::to_string).collect();
-        if lines[at..=end].iter().any(|l| {
-            l.split(|c: char| !c.is_alphanumeric())
-                .any(|w| w == "graphql")
-        }) {
+        let named = |key: &str| {
+            lines[at..=end]
+                .iter()
+                .flat_map(|line| line.split(['(', ',']))
+                .any(|argument| key_of(argument) == key)
+        };
+        if named("graphql") {
             return None;
+        }
+        let mut added = vec!["graphql".to_string()];
+        if !named("service") {
+            added.insert(0, format!("service = {service}"));
         }
         if lines[at].trim_end() == "#[expose(" {
             // rustfmt leaves this attribute as written and refuses a trailing
-            // space, so the flag takes a line of its own.
+            // space, so each argument takes a line of its own.
             let indent: String = lines[at + 1]
                 .chars()
                 .take_while(|c| c.is_whitespace())
                 .collect();
-            lines.insert(at + 1, format!("{indent}graphql,"));
+            let opened: Vec<String> = added.iter().map(|a| format!("{indent}{a},")).collect();
+            lines.splice(at + 1..at + 1, opened);
+        } else if at == end && added.len() == 2 {
+            // `service`'s path is the one argument that may hold a comma, and this
+            // attribute names none.
+            let written = lines[at].trim_end();
+            let written = written.strip_prefix("#[expose(")?.strip_suffix(")]")?;
+            let mut arguments: Vec<String> = written
+                .split(',')
+                .map(|argument| argument.trim().to_string())
+                .filter(|argument| !argument.is_empty())
+                .collect();
+            let after_name = usize::from(
+                arguments
+                    .first()
+                    .is_some_and(|first| key_of(first) == "name"),
+            );
+            arguments.splice(after_name..after_name, added);
+            let opened: Vec<String> = std::iter::once("#[expose(".to_string())
+                .chain(arguments.iter().map(|argument| format!("    {argument},")))
+                .chain(std::iter::once(")]".to_string()))
+                .collect();
+            lines.splice(at..=at, opened);
         } else {
-            lines[at] = lines[at].replacen("#[expose(", "#[expose(graphql, ", 1);
+            lines[at] =
+                lines[at].replacen("#[expose(", &format!("#[expose({}, ", added.join(", ")), 1);
         }
         Some(rejoin(&lines, content))
     })
+}
+
+/// The key an argument opens with: its leading identifier.
+fn key_of(argument: &str) -> &str {
+    let argument = argument.trim_start();
+    let end = argument
+        .find(|c: char| !c.is_ascii_alphanumeric() && c != '_')
+        .unwrap_or(argument.len());
+    &argument[..end]
 }
 
 /// Two grouping buckets: module declarations (`mod`/`pub mod`) sit together,
@@ -301,40 +341,64 @@ mod tests {
         }
     }
 
+    /// The path `g graphql posts` names beside the flag.
+    fn over_posts() -> Transform {
+        ensure_expose_graphql("crate::posts::PostsService".to_string())
+    }
+
     #[test]
     fn ensure_expose_graphql_flags_the_entity_not_its_fields() {
         let src = "use nest_rs::seaorm::expose;\n\n#[expose(name = \"Post\", service = super::service::PostsService)]\n#[sea_orm::model]\npub struct Model {\n    #[expose(input(create, update))]\n    pub name: String,\n}\n";
-        let out = ensure_expose_graphql()(src).expect("flags the entity");
+        let out = over_posts()(src).expect("flags the entity");
         assert!(
-            out.contains("#[expose(graphql, name = \"Post\""),
-            "the struct-level attribute carries the flag: {out}"
+            out.contains(
+                "#[expose(graphql, name = \"Post\", service = super::service::PostsService)]"
+            ),
+            "the struct-level attribute gains the flag alone: {out}"
         );
         assert!(
             out.contains("    #[expose(input(create, update))]"),
             "a field attribute is left alone: {out}"
         );
-        assert!(ensure_expose_graphql()(&out).is_none(), "idempotent");
+        assert!(over_posts()(&out).is_none(), "idempotent");
     }
 
     #[test]
-    fn ensure_expose_graphql_flags_the_resource_entity_on_a_line_of_its_own() {
-        let src = crate::templates::resource::ENTITY;
-        let out = ensure_expose_graphql()(src).expect("flags the entity");
+    fn ensure_expose_graphql_opens_the_generated_entity_one_argument_per_line() {
+        let out = over_posts()(crate::templates::entity::ENTITY).expect("flags the entity");
         assert!(
-            out.contains("#[expose(\n    graphql,\n    name = \"{{entity}}\","),
-            "the flag opens the attribute's argument lines: {out}"
+            out.contains(
+                "#[expose(\n    name = \"{{entity}}\",\n    service = crate::posts::PostsService,\n    graphql,\n    soft_delete,\n    timestamps,\n)]\n"
+            ),
+            "the flag and the service it reads follow the name: {out}"
         );
         assert!(
             out.lines().all(|line| line == line.trim_end()),
             "no line ends in a space rustfmt refuses: {out}"
         );
-        assert!(ensure_expose_graphql()(&out).is_none(), "idempotent");
+        assert!(over_posts()(&out).is_none(), "idempotent");
     }
 
     #[test]
-    fn ensure_expose_graphql_leaves_a_multiline_attribute_that_has_it() {
-        let src = "#[expose(\n    name = \"User\",\n    service = super::service::UsersService,\n    graphql,\n)]\npub struct Model;\n";
-        assert!(ensure_expose_graphql()(src).is_none());
+    fn ensure_expose_graphql_leaves_an_attribute_that_has_it() {
+        for src in [
+            "#[expose(\n    name = \"User\",\n    service = super::service::UsersService,\n    graphql,\n)]\npub struct Model;\n",
+            "#[expose(\n    name = \"User\",\n    graphql\n)]\npub struct Model;\n",
+            "#[expose(name = \"User\", graphql)]\npub struct Model;\n",
+        ] {
+            assert!(over_posts()(src).is_none(), "{src}");
+        }
+    }
+
+    #[test]
+    fn ensure_expose_graphql_reads_the_key_and_no_path_holding_the_word() {
+        let src = "#[expose(\n    name = \"Post\",\n    service = super::graphql::PostsService,\n)]\npub struct Model;\n";
+        assert_eq!(
+            over_posts()(src).as_deref(),
+            Some(
+                "#[expose(\n    graphql,\n    name = \"Post\",\n    service = super::graphql::PostsService,\n)]\npub struct Model;\n"
+            )
+        );
     }
 
     #[test]

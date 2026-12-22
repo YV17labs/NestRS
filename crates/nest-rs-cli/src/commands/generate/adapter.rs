@@ -164,7 +164,7 @@ pub(crate) fn run(transport: Transport, opts: AdapterOptions) -> CliResult<()> {
     let mut unflagged = None;
     if is_graphql && let Some(crud) = &port.crud {
         deps.extend(graphql_port_deps());
-        unflagged = flag_entity(&mut s, crud, &ws.root)?;
+        unflagged = flag_entity(&mut s, &names, crud, &ws.root)?;
     }
     if scaffolded_auth {
         deps.extend(auth_deps());
@@ -262,10 +262,16 @@ pub(crate) fn run(transport: Transport, opts: AdapterOptions) -> CliResult<()> {
     Ok(())
 }
 
-/// Queue `#[expose(graphql)]`, which makes the entity `crud` names a GraphQL object;
-/// when it cannot take it, what the next step says of why: an `edit` on a missing
-/// path would fail the whole transaction, and one finding no attribute writes nothing.
-fn flag_entity(s: &mut Scaffold, crud: &CrudPort, base: &Path) -> CliResult<Option<String>> {
+/// Queue `#[expose(graphql)]`, which makes the entity `crud` names a GraphQL object,
+/// and beside it the entity's service; when it cannot take them, what the next step
+/// says of why: an `edit` on a missing path would fail the whole transaction, and one
+/// finding no attribute writes nothing.
+fn flag_entity(
+    s: &mut Scaffold,
+    names: &Names,
+    crud: &CrudPort,
+    base: &Path,
+) -> CliResult<Option<String>> {
     let source = match &crud.entity {
         Some(entity) => read_if_exists(entity)?,
         None => None,
@@ -282,7 +288,10 @@ fn flag_entity(s: &mut Scaffold, crud: &CrudPort, base: &Path) -> CliResult<Opti
             rel(entity, base)
         )));
     }
-    s.edit(entity, ensure_expose_graphql());
+    s.edit(
+        entity,
+        ensure_expose_graphql(format!("crate::{}::{}", names.snake, crud.service)),
+    );
     Ok(None)
 }
 

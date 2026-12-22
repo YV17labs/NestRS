@@ -13,6 +13,7 @@ set -euo pipefail
 
 BASE="${1:?usage: conformance.sh <base-url>}"
 GOLDEN="$(cd "$(dirname "${BASH_SOURCE[0]}")/golden" && pwd)"
+source "$(dirname "${BASH_SOURCE[0]}")/tiers.sh"
 TMP="$(mktemp -d)"
 trap 'rm -rf "$TMP"' EXIT
 
@@ -20,11 +21,6 @@ ECHO_BODY='{"message":"Hello World"}'
 BEARER='Authorization: Bearer bench'
 
 fail=0
-
-# wanted <tier> — whether BENCH_TIERS (all when unset) names the tier.
-wanted() {
-  [ -z "${BENCH_TIERS:-}" ] || [[ ",$BENCH_TIERS," == *",$1,"* ]]
-}
 
 # check <tier> <path> <content-type> <golden> [curl args...]
 check() {

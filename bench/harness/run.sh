@@ -27,8 +27,11 @@
 #                                             commit that predates a tier)
 #   BENCH_EXPORTED_ENV="K=V K=V"             (the exported variant's environment
 #                                             for this run, over the manifest's;
-#                                             set, it is asked for, BENCH_TIERS
-#                                             or not)
+#                                             set, it is asked for under
+#                                             BENCH_TIERS too, which then names
+#                                             t1, the tier it measures)
+#   GATE_ONLY=1                              (stops after the gate: nothing is
+#                                             measured, no result is written)
 #
 # The database a run reads is set here and nowhere else, alike for every
 # provider (CONTRACT.md, "The database"): a provider.toml names the variables
@@ -90,6 +93,10 @@ server_alone='^postgres(ql)?://([^/?#@[:space:]]+@)?[^/?#@%,:[:space:]][^/?#@%,[
 ca_path='^/[A-Za-z0-9._/-]+$'
 [[ $DB_CA =~ $ca_path ]] \
   || { echo "FAIL BENCH_DB_CA — write an absolute path, of letters, digits, '.', '_', '-' and '/' alone"; exit 1; }
+# Read as 0, `true` would measure, and replace the results already there.
+[[ ${GATE_ONLY:-0} =~ ^[01]$ ]] \
+  || { echo "FAIL GATE_ONLY — write 1 to stop after the gate, 0 to measure"; exit 1; }
+source "$BENCH_DIR/contract/tiers.sh"
 
 ECHO_BODY='{"message":"Hello World"}'
 BEARER='Authorization: Bearer bench'
@@ -108,6 +115,9 @@ exported_env=${BENCH_EXPORTED_ENV-$(val exported_env)}
 if [ -n "${BENCH_TIERS:-}" ]; then
   h2c=""; quiet_env=""; compressed_env=""; exported_env=${BENCH_EXPORTED_ENV-}
 fi
+# Were its tier left out, the variant would be booted and never measured.
+[ -z "$exported_env" ] || wanted t1 \
+  || { echo "FAIL BENCH_EXPORTED_ENV — its variant measures t1: name t1 in BENCH_TIERS too"; exit 1; }
 migrate_cmd=$(val migrate)
 database_url_var=$(val database_url_var); database_pool_var=$(val database_pool_var)
 # What the SUT and its migrations are told of the database: nothing for a
@@ -120,8 +130,6 @@ if [ -n "$migrate_cmd$database_url_var$database_pool_var" ]; then
   fi
   database_env=("$database_url_var=$DB_SERVER/$DB_NAME?$DB_TLS" "$database_pool_var=$DB_POOL")
 fi
-# wanted <tier> — whether BENCH_TIERS (all when unset) names the tier, or the one a variant measures.
-wanted() { [ -z "${BENCH_TIERS:-}" ] || [[ ",$BENCH_TIERS," == *",${1%%-*},"* ]]; }
 # Whether this run covers a tier that reads the database, which is then the
 # run's own: over one it did not make, the result would say nothing of it.
 reads_database=""
@@ -391,8 +399,6 @@ if [ -n "$exported_env" ]; then
 fi
 
 # ── Assemble provider result ─────────────────────────────────────────────────
-[ ${#measured[@]} -gt 0 ] \
-  || { echo "FAIL BENCH_TIERS — it names no tier of the contract, so nothing was measured"; exit 1; }
 tier_json() { # runs[] + medians, straight from oha's own JSON, and the tier's RSS
   local spans=null requests=null records=null points=null spans_dropped=null records_dropped=null
   if [ -f "$tmp/$1.spans" ]; then # an exported tier: what the collector took of what was sent

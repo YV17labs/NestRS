@@ -1,8 +1,9 @@
 use std::path::{Path, PathBuf};
 
 use super::evidence::Source;
-use super::role::{Place, Role, judge};
+use super::role::{Package, Place, Role, judge};
 use super::{Breach, Finding};
+use crate::error::CliResult;
 use crate::naming::{Names, reserved_category, to_kebab};
 
 /// Directories a scan never descends into: sea-orm fixes migration filenames to
@@ -30,23 +31,23 @@ pub struct Scan {
 }
 
 /// Walk every `src/` file under `root` and read each type's name against the
-/// file it stands in.
-pub fn scan(root: &Path) -> Scan {
+/// file it stands in. A workspace's root manifest that does not read fails it.
+pub fn scan(root: &Path) -> CliResult<Scan> {
     let mut out = Scan::default();
-    walk(root, root, false, &mut out);
+    walk(root, root, None, &mut out)?;
     out.findings.sort_by(|a, b| a.path.cmp(&b.path));
     out.unparsable.sort_by(|a, b| a.0.cmp(&b.0));
-    out
+    Ok(out)
 }
 
-/// `in_src` is carried down: only source is judged, and a `tests/` tree names
-/// its files for the `src/` concern they cover.
-fn walk(dir: &Path, root: &Path, in_src: bool, out: &mut Scan) {
+/// `package` is carried down from the innermost `src/` entered: only source is judged, and a
+/// `tests/` tree names its files for the `src/` concern they cover.
+fn walk(dir: &Path, root: &Path, package: Option<&Package>, out: &mut Scan) -> CliResult<()> {
     let entries = match std::fs::read_dir(dir) {
         Ok(entries) => entries,
         Err(e) => {
             out.unreadable.push((dir.to_path_buf(), e));
-            return;
+            return Ok(());
         }
     };
     for entry in entries {
@@ -65,16 +66,20 @@ fn walk(dir: &Path, root: &Path, in_src: bool, out: &mut Scan) {
         // really lives, once.
         if entry.file_type().is_ok_and(|t| t.is_dir()) {
             if !SKIPPED.contains(&name) && !name.starts_with('.') {
-                walk(&path, root, in_src || name == "src", out);
+                let entered = (name == "src").then(|| Package::of(&path)).transpose()?;
+                walk(&path, root, entered.as_ref().or(package), out)?;
             }
-        } else if in_src && name.ends_with(".rs") {
-            inspect(&path, root, out);
+        } else if let Some(package) = package
+            && name.ends_with(".rs")
+        {
+            inspect(&path, root, package, out);
         }
     }
+    Ok(())
 }
 
-fn inspect(path: &Path, root: &Path, out: &mut Scan) {
-    let Some(place) = Place::of(path).filter(|place| !place.is_unread()) else {
+fn inspect(path: &Path, root: &Path, package: &Package, out: &mut Scan) {
+    let Some(place) = Place::of(path, package).filter(|place| !place.is_unread()) else {
         return;
     };
     let source = match std::fs::read_to_string(path) {
@@ -214,7 +219,7 @@ mod tests {
         let src = dir.join("src");
         std::fs::create_dir_all(&src).unwrap();
         std::fs::write(src.join(name), body).unwrap();
-        scan(dir)
+        scan(dir).unwrap()
     }
 
     #[test]
@@ -263,7 +268,7 @@ mod tests {
         let at = dir.join("src").join(folder);
         std::fs::create_dir_all(&at).unwrap();
         std::fs::write(at.join(name), body).unwrap();
-        scan(dir)
+        scan(dir).unwrap()
     }
 
     #[test]
@@ -491,14 +496,16 @@ mod tests {
         })
     }
 
+    /// The root manifest that makes `apps/` and `crates/features/` a nestrs workspace's.
+    const WORKSPACE: &str = "[workspace]\nmembers = [\"crates/*\", \"apps/*\"]\n";
+
     fn scan_tree(files: &BTreeMap<String, Vec<String>>) -> Scan {
         let dir = tempfile::tempdir().unwrap();
         for (path, chunks) in files {
-            let file = dir.path().join(path);
-            std::fs::create_dir_all(file.parent().unwrap()).unwrap();
-            std::fs::write(file, chunks.join("\n")).unwrap();
+            write(dir.path(), &[(path, &chunks.join("\n"))]);
         }
-        let scan = scan(dir.path());
+        write(dir.path(), &[("Cargo.toml", WORKSPACE)]);
+        let scan = scan(dir.path()).unwrap();
         assert!(scan.unparsable.is_empty(), "{:?}", scan.unparsable);
         scan
     }
@@ -617,20 +624,69 @@ mod tests {
         assert!(left.is_empty(), "{}", left.join("\n"));
     }
 
-    /// Where a file stands is read off its absolute path, so a scan given any
-    /// folder above `src/` refuses the same names in the same words.
+    /// `source` at each of `files` under `root`.
+    fn write(root: &Path, files: &[(&str, &str)]) {
+        for (path, source) in files {
+            let file = root.join(path);
+            std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+            std::fs::write(file, source).unwrap();
+        }
+    }
+
+    const MISNAMED: &[(&str, &str)] = &[
+        (
+            "apps/nestrs-foo/src/module.rs",
+            "#[nest_rs::core::module]\npub struct FooModule;",
+        ),
+        (
+            "crates/features/src/orders/http/controller.rs",
+            "#[nest_rs::http::controller]\npub struct OrderController;",
+        ),
+    ];
+
+    /// A folder called `apps` or `features` is anyone's: the first word of a name is asked
+    /// where a nestrs workspace holds the crate.
+    #[test]
+    fn a_crate_is_an_app_by_its_workspace_s_manifest_alone() {
+        for (manifest, refused) in [
+            (None, 0),
+            (Some("[workspace]\nmembers = [\"apps/*\"]\n"), 0),
+            (Some(WORKSPACE), 2),
+        ] {
+            let dir = tempfile::tempdir().unwrap();
+            write(dir.path(), MISNAMED);
+            if let Some(manifest) = manifest {
+                write(dir.path(), &[("Cargo.toml", manifest)]);
+            }
+            let scan = scan(dir.path()).unwrap();
+            assert_eq!(scan.checked, 2);
+            assert_eq!(
+                scan.findings.len(),
+                refused,
+                "{manifest:?}: {:?}",
+                scan.findings
+            );
+        }
+    }
+
+    #[test]
+    fn a_root_manifest_that_does_not_parse_fails_the_scan() {
+        let dir = tempfile::tempdir().unwrap();
+        write(dir.path(), MISNAMED);
+        write(dir.path(), &[("Cargo.toml", "[half")]);
+        let refused = scan(dir.path()).unwrap_err().to_string();
+        assert!(refused.contains("Cargo.toml"), "{refused}");
+    }
+
+    /// Where a file stands is read off its own folders and its workspace's manifest, so a
+    /// scan given any folder above `src/` refuses the same names in the same words.
     #[test]
     fn a_scan_answers_the_same_from_any_folder_above_the_source() {
         let dir = tempfile::tempdir().unwrap();
-        let source = dir.path().join("crates/features/src/orders/http");
-        std::fs::create_dir_all(&source).unwrap();
-        std::fs::write(
-            source.join("controller.rs"),
-            "#[nest_rs::http::controller]\npub struct OrderController;",
-        )
-        .unwrap();
+        write(dir.path(), &MISNAMED[1..]);
+        write(dir.path(), &[("Cargo.toml", WORKSPACE)]);
         let said = |root: &Path| {
-            let scan = scan(root);
+            let scan = scan(root).unwrap();
             let [finding] = scan.findings.as_slice() else {
                 panic!("one name refused: {:?}", scan.findings);
             };

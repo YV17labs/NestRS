@@ -15,7 +15,7 @@ pub(crate) struct LintOptions {
 ///
 /// A caller that wants the findings as data calls [`crate::lint::scan`].
 pub(crate) fn run(opts: LintOptions) -> CliResult<()> {
-    let scan = scan(&resolve_start(opts.path));
+    let scan = scan(&resolve_start(opts.path))?;
 
     println!("nestrs lint");
     println!();

@@ -2,9 +2,12 @@
 //! should have, and a type is refused exactly where it differs from what is
 //! written, so a remedy taken leaves nothing to refuse.
 
-use std::path::{Component, Path};
+use std::ffi::OsStr;
+use std::path::{Path, PathBuf};
 
 use super::finding::{Breach, Fact, Home, Second};
+use crate::context::NestrsWorkspace;
+use crate::error::{CliError, CliResult, FileAction};
 use crate::naming::{Names, Transport, reserved_category, to_kebab};
 
 /// What a type is, which its name's last word says.
@@ -216,13 +219,53 @@ impl Role {
     }
 }
 
-/// Which workspace folder a file's crate stands in, so whether its module's
-/// word is asked.
+/// What a crate is to its workspace, so whether its module's word is asked.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Tree {
     App,
     Features,
     Other,
+}
+
+/// A crate's `src/`, and what its workspace makes of it.
+pub(super) struct Package {
+    /// As the walk spells it, which each of its files' paths opens with.
+    src: PathBuf,
+    name: String,
+    tree: Tree,
+}
+
+impl Package {
+    /// The crate whose sources stand in `src`: an app or the features crate where the
+    /// folder holding `apps/` or `crates/` is a nestrs workspace's root, whatever the
+    /// folders are called. A root manifest that does not read fails the scan, naming it.
+    pub(super) fn of(src: &Path) -> CliResult<Self> {
+        let whole = std::fs::canonicalize(src).map_err(CliError::file(FileAction::Resolve, src))?;
+        let mut above = whole.ancestors().skip(1);
+        let named = |folder: Option<&Path>| {
+            folder
+                .and_then(Path::file_name)
+                .and_then(OsStr::to_str)
+                .unwrap_or_default()
+                .to_owned()
+        };
+        let name = named(above.next());
+        let container = named(above.next());
+        let tree = match (container.as_str(), name.as_str()) {
+            ("apps", _) => Tree::App,
+            ("crates", "features") => Tree::Features,
+            _ => Tree::Other,
+        };
+        let of_a_workspace = match above.next() {
+            Some(root) if tree != Tree::Other => NestrsWorkspace::at(root)?.is_some(),
+            _ => false,
+        };
+        Ok(Self {
+            src: src.to_path_buf(),
+            name,
+            tree: if of_a_workspace { tree } else { Tree::Other },
+        })
+    }
 }
 
 /// Where a file stands, read off its path.
@@ -240,32 +283,15 @@ pub(super) struct Place {
 }
 
 impl Place {
-    /// `None` for a path with no `src` folder above it. The path is made
-    /// absolute first: the answer is the same from any folder above `src/`.
-    pub(super) fn of(path: &Path) -> Option<Self> {
-        let absolute = std::path::absolute(path).ok()?;
-        let mut parts: Vec<&str> = Vec::new();
-        for component in absolute.components() {
-            match component {
-                Component::Normal(part) => parts.push(part.to_str()?),
-                Component::ParentDir => {
-                    parts.pop();
-                }
-                Component::Prefix(_) | Component::RootDir | Component::CurDir => {}
-            }
-        }
+    /// Where `path`, a file below `package`'s `src/`, stands. `None` for a name that is no
+    /// UTF-8.
+    pub(super) fn of(path: &Path, package: &Package) -> Option<Self> {
+        let relative = path.strip_prefix(&package.src).ok()?;
+        let parts: Vec<&str> = relative.iter().map(OsStr::to_str).collect::<Option<_>>()?;
         let (file, folders) = parts.split_last()?;
-        let src = folders.iter().rposition(|part| *part == "src")?;
-        let package = src.checked_sub(1).map_or("", |at| folders[at]);
-        let container = src.checked_sub(2).map_or("", |at| folders[at]);
-        let tree = match (container, package) {
-            ("apps", _) => Tree::App,
-            ("crates", "features") => Tree::Features,
-            _ => Tree::Other,
-        };
-
-        let mut module: Vec<String> = folders[src + 1..].iter().map(|f| f.to_string()).collect();
-        let below = parts[src + 1..].join("/");
+        let tree = package.tree;
+        let mut module: Vec<String> = folders.iter().map(|f| (*f).to_owned()).collect();
+        let below = parts.join("/");
         let holds_a_role = |folder: &str| folder == "entities" || Role::of_plural(folder).is_some();
         let (edge, plural, stray);
         let first_edge = module
@@ -293,7 +319,7 @@ impl Place {
             stray,
             stem: file.strip_suffix(".rs")?.to_owned(),
             tree,
-            package: package.to_owned(),
+            package: package.name.clone(),
             below,
         })
     }

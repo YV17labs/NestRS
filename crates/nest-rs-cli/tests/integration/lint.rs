@@ -17,6 +17,11 @@ fn project(files: &[(&str, &str)]) -> TempDir {
         fs::create_dir_all(file.parent().unwrap()).unwrap();
         fs::write(file, body).unwrap();
     }
+    fs::write(
+        dir.path().join("Cargo.toml"),
+        "[workspace]\nmembers = [\"crates/*\", \"apps/*\"]\n",
+    )
+    .unwrap();
     dir
 }
 
@@ -87,5 +92,21 @@ fn a_file_that_does_not_parse_fails_the_command_naming_where() {
     assert!(
         said.contains("crates/features/src/connection.rs:2:8"),
         "the file, then the delimiter it left open: {said}"
+    );
+}
+
+/// Whether the first word of a name is asked depends on that manifest, so one the
+/// command cannot read leaves every file under it unjudged.
+#[test]
+fn a_root_manifest_that_does_not_parse_fails_the_command_naming_it() {
+    let dir = project(&[("connection.rs", "pub struct RedisConnection;")]);
+    fs::write(dir.path().join("Cargo.toml"), "[half").unwrap();
+    let out = lint(&dir);
+
+    let said = String::from_utf8_lossy(&out.stderr);
+    assert!(!out.status.success(), "{said}");
+    assert!(
+        said.contains("cannot parse `") && said.contains("Cargo.toml"),
+        "{said}"
     );
 }

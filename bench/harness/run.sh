@@ -105,9 +105,14 @@ if [ -n "$migrate_cmd$database_url_var$database_pool_var" ]; then
 fi
 # wanted <tier> — whether BENCH_TIERS (all when unset) names the tier, or the one a variant measures.
 wanted() { [ -z "${BENCH_TIERS:-}" ] || [[ ",$BENCH_TIERS," == *",${1%%-*},"* ]]; }
-# Whether this run covers a tier that reads the database.
+# Whether this run covers a tier that reads the database, which is then the
+# run's own: over one it did not make, the result would say nothing of it.
 reads_database=""
-if [ ${#database_env[@]} -gt 0 ] && { wanted t6 || wanted t7; }; then reads_database=1; fi
+if wanted t6 || wanted t7; then
+  reads_database=1
+  [ ${#database_env[@]} -gt 0 ] \
+    || { echo "FAIL t6, t7 — $manifest names no database for them to read; name the tiers it serves in BENCH_TIERS"; exit 1; }
+fi
 database=null
 id="$name-$variant${BENCH_LABEL:+-$BENCH_LABEL}"
 base="http://127.0.0.1:$port"

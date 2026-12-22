@@ -133,8 +133,10 @@ impl ExposeAttribute {
         let mut arguments = Vec::new();
         let mut from = inner.start;
         let mut key = None;
-        // A path's generics are no group of their own, so their commas are told by depth.
+        // A path's generics are no group of their own, so their commas are told by depth,
+        // which the `>` of a `->` between them does not close.
         let mut depth = 0_i32;
+        let mut after_dash = false;
         for token in list.stream() {
             match &token {
                 TokenTree::Punct(p) if p.as_char() == ',' && depth == 0 => {
@@ -144,9 +146,10 @@ impl ExposeAttribute {
                     continue;
                 }
                 TokenTree::Punct(p) if p.as_char() == '<' => depth += 1,
-                TokenTree::Punct(p) if p.as_char() == '>' => depth -= 1,
+                TokenTree::Punct(p) if p.as_char() == '>' && !after_dash => depth -= 1,
                 _ => {}
             }
+            after_dash = matches!(&token, TokenTree::Punct(p) if p.as_char() == '-');
             key.get_or_insert_with(|| token.to_string());
         }
         arguments.extend(key.map(|key| (key, from..inner.end)));
@@ -418,6 +421,7 @@ mod tests {
             "#[expose(\n    name = \"User\",\n    service = super::service::UsersService,\n    graphql,\n)]\npub struct Model;\n",
             "#[expose(\n    name = \"User\",\n    graphql\n)]\npub struct Model;\n",
             "#[expose(name = \"User\", graphql)]\npub struct Model;\n",
+            "#[expose(name = \"User\", service = UsersService::<fn() -> u8>, graphql)]\npub struct Model;\n",
         ] {
             assert!(over_posts()(src).is_none(), "{src}");
         }
@@ -440,6 +444,10 @@ mod tests {
             (
                 "#[expose(name = \"Post\", service = PostsService::<Reads, graphql::Writes>)]\npub struct Model;\n",
                 "#[expose(graphql, name = \"Post\", service = PostsService::<Reads, graphql::Writes>)]\npub struct Model;\n",
+            ),
+            (
+                "#[expose(name = \"Post\", service = PostsService::<fn(Reads) -> Writes, graphql::Sink>)]\npub struct Model;\n",
+                "#[expose(graphql, name = \"Post\", service = PostsService::<fn(Reads) -> Writes, graphql::Sink>)]\npub struct Model;\n",
             ),
             (
                 "#[expose(\n    // http today, graphql later (see #[expose(graphql)])]\n    name = \"Post\",\n)]\npub struct Model;\n",

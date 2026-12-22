@@ -71,6 +71,9 @@ impl PostsController {
 }
 ```
 
+An `Arc` field with no `#[inject]` does not compile, nor does a controller or a resolver
+injecting one type twice.
+
 The port owns the service:
 
 ```rust title="crates/features/src/posts/module.rs"
@@ -347,6 +350,9 @@ pub struct CacheService {
 #[module(imports = [RedisModule<Cache>], providers = [CacheService])]
 pub struct CatalogModule;
 ```
+
+It goes on a unit struct with no generics, takes no argument, and is named for what it
+holds, never by a [reserved word](/architecture/#naming-a-module-with-a-reserved-word).
 
 The marker's ident in snake case goes after the vendor in the variables,
 `<PREFIX>_REDIS__CACHE__*`

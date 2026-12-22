@@ -20,6 +20,9 @@ It installs the `SIGINT` and `SIGTERM` handlers before the body runs, so the
 operating system's silent kill never happens. The runtime is the one `#[tokio::main]`
 builds, sized by `TOKIO_WORKER_THREADS`, with no `tokio` line in your manifest.
 
+It goes on an `async fn` and takes no argument. Write it in full: a bare `#[main]`
+under `use tokio::main;` is tokio's.
+
 ## The way down
 
 A process past its grace period dies without a line, skipping the hooks still to

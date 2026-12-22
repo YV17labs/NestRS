@@ -1814,6 +1814,7 @@ At compile time:
 
 - A `?` on a foreign error (`E0277`), or `AuthnGuard` bound on a resolver.
 - `#[deprecated]` on an operation, or two roles on one method.
+- A `&Context` parameter anywhere but first after `&self`.
 - An `#[entity]` with no argument, with `bind`, with `key = "…"` or with a
   `#[graphql(…)]` of its own, and `#[graphql(entity)]` beside another role.
 - A subscription's `Result` under another name (`GqlResult<impl Stream<…>>`), and

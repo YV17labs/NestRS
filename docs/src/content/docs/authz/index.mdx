@@ -1939,6 +1939,11 @@ The `403`, `404` and `400` a by-id route answers across tenants are asserted on
 - **An `#[authorize]` tool on an opened `/mcp`** fails the boot, the refusal naming
   what lifts it: `#[public(Read, Entity)]`, which keeps the gate on the visitor's
   grants, or not opening the endpoint ([MCP tools](#mcp-tools)).
+- **A posture that cannot be read** stops the build: one written twice,
+  `#[authorize]` beside `#[public]`, an action that does not come first, a type that
+  is neither an entity nor a `#[subject]`, or an `#[sse]` route naming an entity.
+- **`#[subject]` on anything but a unit struct with no generics** stops the build,
+  and so does an argument on it.
 - **A malformed visitor rule.** A rule whose relation predicate cannot be lowered
   fails ability construction, and the guard answers `500` rather than install a
   degraded ability, the fail-closed behaviour the authenticated branch has.

@@ -495,9 +495,9 @@ jq -n \
     cold_start_ms: $cold, rss_idle_kb: $rss_idle, rss_loaded_kb: $rss_loaded,
     tiers: $tiers[0]}' \
   >"$result.partial"
-# A rename, so a write cut short leaves the earlier result whole. The report goes
-# last: one already there was rendered without this result.
-mv -f "$result.partial" "$result"
-rm -f "$RESULTS_DIR/REPORT.md"
+# A rename, so a write cut short leaves the earlier result whole. The report already
+# there was rendered without this result: it goes in the same command, which no
+# signal parts.
+(trap '' "${ENDING_SIGNALS[@]}"; mv -f "$result.partial" "$result" && rm -f "$RESULTS_DIR/REPORT.md")
 
 echo "=== $id — done → $result"

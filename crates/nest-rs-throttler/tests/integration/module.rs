@@ -19,7 +19,7 @@ mod guard_outside_for_root {
     use nest_rs_core::{App, AppBuilder, MissingDependencyError, injectable, module};
     use nest_rs_guards::GlobalGuards;
     use nest_rs_throttler::{
-        InMemoryThrottler, Throttle, ThrottlerGuard, ThrottlerModule, ThrottlerStore,
+        InMemoryThrottlerStore, Throttle, ThrottlerGuard, ThrottlerModule, ThrottlerStore,
     };
 
     /// The dependency `app` is refused on, having been told to import the port.
@@ -47,7 +47,7 @@ mod guard_outside_for_root {
     async fn a_guard_listed_in_providers_without_for_root_fails_the_boot_naming_the_policy() {
         let dependency = dependency_told_the_import(
             App::builder()
-                .provide_dyn::<dyn ThrottlerStore>(Arc::new(InMemoryThrottler::new()))
+                .provide_dyn::<dyn ThrottlerStore>(Arc::new(InMemoryThrottlerStore::new()))
                 .module::<GuardAsProviderModule>(),
         )
         .await;

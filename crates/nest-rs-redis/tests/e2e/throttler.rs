@@ -1,9 +1,9 @@
-//! The cross-process [`RedisThrottler`] store against a real Redis: **one
-//! budget shared across `RedisThrottler` instances**, i.e. across app replicas.
+//! The cross-process [`RedisThrottlerStore`] against a real Redis: **one
+//! budget shared across `RedisThrottlerStore` instances**, i.e. across app replicas.
 
 use std::time::Duration;
 
-use nest_rs_redis::RedisThrottler;
+use nest_rs_redis::RedisThrottlerStore;
 use nest_rs_throttler::{Throttle, ThrottlerStore};
 
 use crate::{connect, unique_key};
@@ -20,7 +20,7 @@ fn bucket(subject: &str) -> String {
 async fn a_hit_counts_in_the_bucket_named_for_its_subject() {
     let limit = Throttle::new(5, Duration::from_secs(30));
     let conn = connect().await;
-    let store = RedisThrottler::new(conn.clone());
+    let store = RedisThrottlerStore::new(conn.clone());
     let subject = unique_key("layout");
 
     for _ in 0..2 {
@@ -49,7 +49,7 @@ async fn a_hit_counts_in_the_bucket_named_for_its_subject() {
 async fn allows_up_to_the_limit_then_denies_with_a_retry_after() {
     // A generous window so the counter can't roll over mid-test.
     let limit = Throttle::new(3, Duration::from_secs(30));
-    let store = RedisThrottler::new(connect().await);
+    let store = RedisThrottlerStore::new(connect().await);
     let key = unique_key("cap");
 
     for n in 1..=3 {
@@ -78,7 +78,7 @@ async fn a_hit_in_a_windows_last_millisecond_opens_the_next() {
     // far below any round trip to Valkey.
     let denials_it_fits = 10_000;
     let conn = connect().await;
-    let store = RedisThrottler::new(conn.clone());
+    let store = RedisThrottlerStore::new(conn.clone());
     for round in 0..20 {
         let subject = unique_key("last-millisecond");
         let _: () = redis::cmd("SET")
@@ -110,7 +110,7 @@ async fn a_hit_in_a_windows_last_millisecond_opens_the_next() {
 #[tokio::test]
 async fn distinct_keys_have_independent_budgets() {
     let limit = Throttle::new(1, Duration::from_secs(30));
-    let store = RedisThrottler::new(connect().await);
+    let store = RedisThrottlerStore::new(connect().await);
     let key_a = unique_key("indep-a");
     let key_b = unique_key("indep-b");
 
@@ -131,8 +131,8 @@ async fn distinct_keys_have_independent_budgets() {
 #[tokio::test]
 async fn the_budget_is_shared_across_store_instances() {
     let limit = Throttle::new(2, Duration::from_secs(30));
-    let replica_a = RedisThrottler::new(connect().await);
-    let replica_b = RedisThrottler::new(connect().await);
+    let replica_a = RedisThrottlerStore::new(connect().await);
+    let replica_b = RedisThrottlerStore::new(connect().await);
     let key = unique_key("shared");
 
     assert!(
@@ -245,7 +245,7 @@ mod module {
         let said = format!("{refused:#}");
         assert!(
             said.contains(&nest_rs_config::var_name("throttler", "PSEUDONYM_KEY"))
-                && said.contains("RedisThrottler"),
+                && said.contains("RedisThrottlerStore"),
             "{said}"
         );
     }
@@ -311,7 +311,7 @@ async fn a_store_that_cannot_count_answers_its_error_and_says_nothing() {
         .await
         .expect("bound the probe key's lifetime");
 
-    let store = RedisThrottler::new(conn);
+    let store = RedisThrottlerStore::new(conn);
     let refused = store
         .hit(&key, limit)
         .await
@@ -351,7 +351,7 @@ async fn a_user_created_as_the_rate_limiting_page_says_counts_and_denies() {
     let conn = nest_rs_redis::RedisConnection::connect(&config)
         .await
         .expect("the page's user passes the boot's proof");
-    let store = RedisThrottler::new(conn);
+    let store = RedisThrottlerStore::new(conn);
     let limit = Throttle::new(2, Duration::from_secs(30));
     let subject = unique_key("acl");
 

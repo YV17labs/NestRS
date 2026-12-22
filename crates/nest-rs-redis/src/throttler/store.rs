@@ -1,8 +1,8 @@
-//! [`RedisThrottler`] — a cross-process rate-limit store backing the
+//! [`RedisThrottlerStore`] — a cross-process rate-limit store backing the
 //! `nest-rs-throttler` [`ThrottlerGuard`](nest_rs_throttler::ThrottlerGuard), enabled by the `throttler` feature.
 //!
 //! Same fixed-window semantics as the in-process
-//! [`InMemoryThrottler`](nest_rs_throttler::InMemoryThrottler), but the counter
+//! [`InMemoryThrottlerStore`](nest_rs_throttler::InMemoryThrottlerStore), but the counter
 //! lives in Redis, so N replicas of an app share **one** budget per client,
 //! advanced by one atomic Lua script.
 //!
@@ -56,16 +56,16 @@ end
 return {count, ttl}
 ";
 
-/// Redis-backed [`ThrottlerStore`]. Construct via [`RedisThrottler::new`] or let
+/// Redis-backed [`ThrottlerStore`]. Construct via [`RedisThrottlerStore::new`] or let
 /// [`RedisThrottlerModule`](crate::RedisThrottlerModule) wire it over the shared
 /// [`RedisConnection`]. It counts and nothing else — which limit applies is the
 /// port's policy, carried by the guard. `I` is the instance it counts on.
-pub struct RedisThrottler<I = Unnamed> {
+pub struct RedisThrottlerStore<I = Unnamed> {
     conn: RedisConnection<I>,
     script: RedisScript,
 }
 
-impl<I: Instance> RedisThrottler<I> {
+impl<I: Instance> RedisThrottlerStore<I> {
     /// `conn` is the app's shared Redis connection (reused, not reopened —
     /// every hit goes over its multiplexed socket, bounded by its budget).
     pub fn new(conn: RedisConnection<I>) -> Self {
@@ -85,7 +85,7 @@ impl<I: Instance> RedisThrottler<I> {
 }
 
 #[async_trait]
-impl<I: Instance> ThrottlerStore for RedisThrottler<I> {
+impl<I: Instance> ThrottlerStore for RedisThrottlerStore<I> {
     async fn hit(&self, key: &str, limit: Throttle) -> Result<Decision, ThrottlerStoreError> {
         // Redis refuses an expiry whose instant overflows its `i64` milliseconds,
         // which `Throttle::new` lets a window reach.
@@ -117,7 +117,7 @@ impl<I: Instance> ThrottlerStore for RedisThrottler<I> {
 /// The store's type path, its instance argument added for a named one only, so
 /// an app with one Redis reads the spelling it always has.
 fn store_name<I: Instance>() -> &'static str {
-    let named = std::any::type_name::<RedisThrottler<I>>();
+    let named = std::any::type_name::<RedisThrottlerStore<I>>();
     if I::NAME.is_empty() {
         named.split_once('<').map_or(named, |(bare, _)| bare)
     } else {
@@ -148,11 +148,11 @@ mod tests {
     fn the_default_instance_s_store_is_named_by_its_bare_path_and_a_named_one_s_by_its_instance() {
         assert_eq!(
             store_name::<Unnamed>(),
-            "nest_rs_redis::throttler::store::RedisThrottler"
+            "nest_rs_redis::throttler::store::RedisThrottlerStore"
         );
         assert_eq!(
             store_name::<Cache>(),
-            std::any::type_name::<RedisThrottler<Cache>>()
+            std::any::type_name::<RedisThrottlerStore<Cache>>()
         );
         assert!(
             store_name::<Cache>().ends_with("::Cache>"),

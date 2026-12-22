@@ -1,4 +1,4 @@
-//! `RedisThrottler` (`src/throttler/store.rs`) under the throttler's guard,
+//! `RedisThrottlerStore` (`src/throttler/store.rs`) under the throttler's guard,
 //! over a Redis that stops: the store answers its error and says nothing, the
 //! guard denies for the window and files the one line.
 
@@ -142,7 +142,7 @@ async fn a_redis_that_stops_denies_with_one_line_from_the_guard_and_none_from_th
     assert_eq!(said.field("reason").as_deref(), Some("store_failed"));
     assert!(
         said.field("error")
-            .is_some_and(|chain| chain.contains("the throttler store `RedisThrottler` failed")),
+            .is_some_and(|chain| chain.contains("the throttler store `RedisThrottlerStore` failed")),
         "{:?}",
         said.fields,
     );

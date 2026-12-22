@@ -136,7 +136,7 @@ mod reason {
 /// [`ThrottlerConfig`](crate::ThrottlerConfig)'s limit.
 ///
 /// The store is the bound `Arc<dyn ThrottlerStore>`:
-/// [`InMemoryThrottler`](crate::InMemoryThrottler) by default, or a shared
+/// [`InMemoryThrottlerStore`](crate::InMemoryThrottlerStore) by default, or a shared
 /// store when its module is imported instead.
 ///
 #[doc = concat!("[throttler#metering-the-request-that-carries-an-operation]: https://nestrs.dev/", env!("CARGO_PKG_VERSION_MAJOR"), ".x/throttler/#metering-the-request-that-carries-an-operation")]
@@ -902,7 +902,7 @@ mod tests {
     async fn connections_refused_past_the_store_s_capacity_cost_no_other_caller_its_bucket() {
         let once_an_hour = Throttle::new(1, Duration::from_secs(60 * 60));
         let guard = ThrottlerGuard::new(
-            Arc::new(crate::InMemoryThrottler::new()),
+            Arc::new(crate::InMemoryThrottlerStore::new()),
             once_an_hour,
             None,
         )

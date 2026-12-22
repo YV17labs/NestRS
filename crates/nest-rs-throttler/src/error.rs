@@ -58,7 +58,10 @@ mod tests {
     fn a_store_reads_as_it_names_itself_less_any_path() {
         for (store, said) in [
             ("memcached", "memcached"),
-            ("a::b::RedisThrottler<c::Cache>", "RedisThrottler<Cache>"),
+            (
+                "a::b::RedisThrottlerStore<c::Cache>",
+                "RedisThrottlerStore<Cache>",
+            ),
         ] {
             assert_eq!(
                 UncountedError::Panicked { store }.to_string(),

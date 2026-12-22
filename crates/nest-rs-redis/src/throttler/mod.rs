@@ -6,4 +6,4 @@ mod module;
 mod store;
 
 pub use module::RedisThrottlerModule;
-pub use store::RedisThrottler;
+pub use store::RedisThrottlerStore;

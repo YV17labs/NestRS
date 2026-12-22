@@ -79,13 +79,13 @@ impl ThrottlerStore for PseudonymStore {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::InMemoryThrottler;
+    use crate::InMemoryThrottlerStore;
 
     const KEY: &str = "a pseudonym key of at least 32 bytes, for tests";
 
     fn keyed(key: &str) -> PseudonymStore {
         PseudonymStore {
-            inner: Arc::new(InMemoryThrottler::new()),
+            inner: Arc::new(InMemoryThrottlerStore::new()),
             key: hmac::Key::new(hmac::HMAC_SHA256, key.as_bytes()),
         }
     }
@@ -109,7 +109,7 @@ mod tests {
 
     #[test]
     fn an_in_process_store_is_counted_in_as_it_is() {
-        let store: Arc<dyn ThrottlerStore> = Arc::new(InMemoryThrottler::new());
+        let store: Arc<dyn ThrottlerStore> = Arc::new(InMemoryThrottlerStore::new());
         let wrapped = PseudonymStore::wrap(Arc::clone(&store), None).expect("needs no key");
         assert!(Arc::ptr_eq(&store, &wrapped));
     }

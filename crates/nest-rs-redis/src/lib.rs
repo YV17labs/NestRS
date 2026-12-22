@@ -90,5 +90,5 @@ pub use queue::{RedisQueueConfig, RedisQueueModule, RedisQueueProducer, RedisQue
 #[cfg(feature = "schedule")]
 pub use schedule::{RedisOccurrenceLock, RedisScheduleModule};
 #[cfg(feature = "throttler")]
-pub use throttler::{RedisThrottler, RedisThrottlerModule};
+pub use throttler::{RedisThrottlerModule, RedisThrottlerStore};
 pub use topology::RedisTopology;

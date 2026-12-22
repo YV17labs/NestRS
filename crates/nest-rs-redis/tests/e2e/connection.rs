@@ -10,7 +10,7 @@
 use std::sync::Arc;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-use nest_rs_redis::{RedisConfig, RedisConnection, RedisError, RedisThrottler, RedisTopology};
+use nest_rs_redis::{RedisConfig, RedisConnection, RedisError, RedisThrottlerStore, RedisTopology};
 use nest_rs_testing::LogCapture;
 use nest_rs_throttler::{Throttle, ThrottlerStore};
 
@@ -278,7 +278,7 @@ const LIMIT: Throttle = Throttle::new(1_000_000, Duration::from_secs(60));
 )]
 async fn every_holder_answers(
     conn: &RedisConnection,
-    throttler: &RedisThrottler,
+    throttler: &RedisThrottlerStore,
     key: &str,
 ) -> Result<(), &'static str> {
     // A count that failed, or a denial under a limit nothing reaches, is Redis
@@ -311,7 +311,7 @@ async fn the_connection_answers_again_once_redis_drops_it() {
     crate::flush(&mut conn.clone())
         .await
         .expect("start from an empty database");
-    let throttler = RedisThrottler::new(conn.clone());
+    let throttler = RedisThrottlerStore::new(conn.clone());
     let key = crate::unique_key("reconnect");
 
     every_holder_answers(&conn, &throttler, &key)

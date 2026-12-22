@@ -1,6 +1,6 @@
 //! [`ThrottlerModule`] — the port's own seam: the policy
 //! ([`ThrottlerConfig`], `<PREFIX>_THROTTLER__*`), the [`ThrottlerGuard`] that
-//! applies it, and the in-process [`InMemoryThrottler`] as the default
+//! applies it, and the in-process [`InMemoryThrottlerStore`] as the default
 //! `dyn ThrottlerStore`, which a vendor binding the app imports supersedes.
 
 use std::sync::Arc;
@@ -12,7 +12,7 @@ use nest_rs_core::{
 
 use crate::config::ThrottlerConfig;
 use crate::guard::{CountingStore, ThrottlerGuard};
-use crate::store::{InMemoryThrottler, ThrottlerStore};
+use crate::store::{InMemoryThrottlerStore, ThrottlerStore};
 use crate::throttle::Throttle;
 
 /// One sentence for the three things a guard nothing built can miss: a host
@@ -67,7 +67,7 @@ impl Module for ThrottlerModule {
         // An *ordinary* factory, so a vendor binding's declared one supersedes it
         // wherever the two fall in `imports`.
         let builder = builder.provide_factory::<Arc<dyn ThrottlerStore>, _, _>(|_| async {
-            Ok(Arc::new(InMemoryThrottler::new()) as Arc<dyn ThrottlerStore>)
+            Ok(Arc::new(InMemoryThrottlerStore::new()) as Arc<dyn ThrottlerStore>)
         });
         // A provider of its own, so a guard built by any other path fails the boot
         // naming `Throttle` rather than running 60/minute in silence.

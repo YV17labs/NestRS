@@ -1,4 +1,4 @@
-//! Public-API exercise for `Throttle` + `InMemoryThrottler` keyed by client.
+//! Public-API exercise for `Throttle` + `InMemoryThrottlerStore` keyed by client.
 #![allow(
     clippy::unwrap_used,
     clippy::expect_used,

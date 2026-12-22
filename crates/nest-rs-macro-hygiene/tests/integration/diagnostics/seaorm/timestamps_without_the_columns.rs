@@ -5,7 +5,7 @@
 use nest_rs::seaorm::expose;
 use sea_orm::entity::prelude::*;
 
-#[expose(name = "Thing", service = ThingsService, timestamps)]
+#[expose(name = "Thing", timestamps)]
 #[derive(Clone, Debug, PartialEq, DeriveEntityModel)]
 #[sea_orm(table_name = "things")]
 pub struct Model {

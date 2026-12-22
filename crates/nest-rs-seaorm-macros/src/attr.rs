@@ -128,11 +128,12 @@ pub(crate) struct ResourceModel {
     pub update_ident: Ident,
     pub fields: Vec<ResourceField>,
     /// Path to the entity's service, used as the receiver of auto-generated
-    /// `#[dataloader]` impls. Required when any exposed relation is present.
+    /// `#[dataloader]` impls. Read under `graphql` alone, and required there once
+    /// a relation is exposed.
     pub service: Option<Path>,
-    /// Emit `#[graphql(complex)]` on the output: `complex`, or implied by an
-    /// exposed relation.
-    pub complex: bool,
+    /// The `complex` key as written: the app adds fields of its own to the
+    /// GraphQL object.
+    pub complex: Option<Ident>,
     /// When set, emit GraphQL surface types (SimpleObject, loaders, relations).
     pub graphql: bool,
     /// `soft_delete`'s tombstone: the `Column` variant of `deleted_at`, which a
@@ -150,12 +151,70 @@ impl ResourceModel {
     pub(crate) fn has_auto_relations(&self) -> bool {
         self.fields.iter().any(|f| f.read && f.relation.is_some())
     }
+
+    /// Whether the output takes `#[graphql(complex)]`: `complex`, or implied by an
+    /// exposed relation.
+    pub(crate) fn is_complex(&self) -> bool {
+        self.complex.is_some() || self.has_auto_relations()
+    }
+
+    /// Refuse what only `graphql` reads, on an entity without it.
+    fn refuse_graphql_keys(&self) -> syn::Result<()> {
+        if self.has_auto_relations() {
+            return Err(syn::Error::new_spanned(
+                &self.source_ident,
+                "an exposed SeaORM relation requires `#[expose(..., graphql)]` on the entity — use scalar FK columns for HTTP-only entities, or leave the relation unexposed (no `#[expose]`)",
+            ));
+        }
+        if let Some(service) = &self.service {
+            return Err(refusal(
+                service,
+                "service",
+                "the entity's dataloaders are emitted on it, and only under `graphql` — add \
+                 `graphql`, or drop `service`",
+            ));
+        }
+        if let Some(complex) = &self.complex {
+            return Err(refusal(
+                complex,
+                "complex",
+                "it opens the GraphQL object to your own fields, and only `graphql` emits one — \
+                 add `graphql`, or drop `complex`",
+            ));
+        }
+        match self.fields.iter().find_map(|f| f.complexity.as_ref()) {
+            Some(complexity) => Err(refusal(
+                complexity,
+                "complexity",
+                "it weighs the field in the GraphQL schema, which only `graphql` on the `Model` \
+                 emits — add `graphql` there, or drop `complexity`",
+            )),
+            None => Ok(()),
+        }
+    }
+}
+
+/// The refusal of `key` at `at`, for what makes it read by nothing.
+fn refusal(at: &impl ToTokens, key: &str, why: &str) -> syn::Error {
+    syn::Error::new_spanned(at, format!("{}: {why}", site("expose", Some(key))))
+}
+
+/// The refusal of an input's `kind` on a column `timestamps` writes on that save.
+fn stamped(at: &impl ToTokens, kind: &str) -> syn::Error {
+    refusal(
+        at,
+        "input",
+        &format!(
+            "`timestamps` stamps this column with the save's instant, over what an input \
+             carries — drop `{kind}`, or drop `timestamps`"
+        ),
+    )
 }
 
 pub(crate) fn parse(args: TokenStream2, item: &mut ItemStruct) -> syn::Result<ResourceModel> {
     let mut name: Option<String> = None;
     let mut service: Option<Path> = None;
-    let mut complex = false;
+    let mut complex: Option<Ident> = None;
     let mut graphql = false;
     let mut soft_delete = false;
     let mut timestamps = false;
@@ -174,7 +233,7 @@ pub(crate) fn parse(args: TokenStream2, item: &mut ItemStruct) -> syn::Result<Re
                     )
                 })?);
             }
-            "complex" => complex = true,
+            "complex" => complex = Some(arg.ident().clone()),
             "graphql" => graphql = true,
             "soft_delete" => soft_delete = true,
             "timestamps" => timestamps = true,
@@ -219,6 +278,8 @@ pub(crate) fn parse(args: TokenStream2, item: &mut ItemStruct) -> syn::Result<Re
         let mut via: Option<LitStr> = None;
         let mut default: Option<Expr> = None;
         let mut nullable: Option<Ident> = None;
+        let mut input_key: Option<Ident> = None;
+        let mut validate_key: Option<Ident> = None;
         let mut is_pk = false;
         let mut is_belongs_to = false;
         let mut is_has_many = false;
@@ -276,23 +337,40 @@ pub(crate) fn parse(args: TokenStream2, item: &mut ItemStruct) -> syn::Result<Re
         FIELD.parse2(written, |arg| {
             match arg.key() {
                 "input" => {
-                    for kind in listed(
+                    let kinds = listed(
                         &arg,
                         "a list of `create` and `update`, e.g. `input(create, update)`",
-                    )? {
+                    )?;
+                    if kinds.is_empty() {
+                        return Err(syn::Error::new_spanned(
+                            arg.ident(),
+                            format!(
+                                "{} declares nothing — drop it for a column the client only \
+                                 reads, or list `create` and `update`",
+                                site("expose", Some("input()")),
+                            ),
+                        ));
+                    }
+                    input_key = Some(arg.ident().clone());
+                    for kind in kinds {
                         match ungrouped_expr(&kind) {
-                            Expr::Path(p) if p.path.is_ident("create") => in_create = true,
+                            Expr::Path(p) if p.path.is_ident("create") => {
+                                if timestamps && (ident == "created_at" || ident == "updated_at") {
+                                    return Err(stamped(p, "create"));
+                                }
+                                in_create = true;
+                            }
                             Expr::Path(p) if p.path.is_ident("update") => {
                                 if soft_delete && ident == "deleted_at" {
-                                    return Err(syn::Error::new_spanned(
+                                    return Err(refusal(
                                         p,
-                                        format!(
-                                            "{}: `soft_delete` stamps this column on a delete, \
-                                             which alone writes it — drop `update`, or drop \
-                                             `soft_delete`",
-                                            site("expose", Some("input")),
-                                        ),
+                                        "input",
+                                        "`soft_delete` stamps this column on a delete, which \
+                                         alone writes it — drop `update`, or drop `soft_delete`",
                                     ));
+                                }
+                                if timestamps && ident == "updated_at" {
+                                    return Err(stamped(p, "update"));
                                 }
                                 in_update = true;
                             }
@@ -324,6 +402,17 @@ pub(crate) fn parse(args: TokenStream2, item: &mut ItemStruct) -> syn::Result<Re
                     }
                     let content;
                     syn::parenthesized!(content in input);
+                    if content.is_empty() {
+                        return Err(syn::Error::new_spanned(
+                            arg.ident(),
+                            format!(
+                                "{} declares nothing — drop it, or list the `validator` rules \
+                                 you want",
+                                site("expose", Some("validate()")),
+                            ),
+                        ));
+                    }
+                    validate_key = Some(arg.ident().clone());
                     validate.push(content.parse()?);
                 }
                 // A literal int or an expression string async-graphql parses,
@@ -433,6 +522,24 @@ pub(crate) fn parse(args: TokenStream2, item: &mut ItemStruct) -> syn::Result<Re
             ));
         }
 
+        if let Some(input) = &input_key {
+            let refused = if is_pk {
+                Some(
+                    "the primary key is seeded on insert — a `Uuid` key with a v7 UUID, any \
+                     other by the database — and names its row on an update, so no generated \
+                     input sets it: drop `input`, and take a key the caller chooses through a \
+                     `CreateModel` of your own",
+                )
+            } else if ignored {
+                Some("an `ignore`d field is no column, so no write stores it — drop `input`")
+            } else {
+                None
+            };
+            if let Some(refused) = refused {
+                return Err(refusal(input, "input", refused));
+            }
+        }
+
         if let Some(default) = &default {
             let refused = if is_pk {
                 Some(
@@ -441,6 +548,8 @@ pub(crate) fn parse(args: TokenStream2, item: &mut ItemStruct) -> syn::Result<Re
                 )
             } else if relation.is_some() {
                 Some("a relation is no column — set its foreign key column's `default` instead")
+            } else if ignored {
+                Some("an `ignore`d field is no column, so no insert stores it — drop `default`")
             } else if in_create {
                 Some(
                     "the create input carries this column, so the insert always holds its \
@@ -455,10 +564,7 @@ pub(crate) fn parse(args: TokenStream2, item: &mut ItemStruct) -> syn::Result<Re
                 None
             };
             if let Some(refused) = refused {
-                return Err(syn::Error::new_spanned(
-                    default,
-                    format!("{}: {refused}", site("expose", Some("default"))),
-                ));
+                return Err(refusal(default, "default", refused));
             }
         }
 
@@ -473,16 +579,36 @@ pub(crate) fn parse(args: TokenStream2, item: &mut ItemStruct) -> syn::Result<Re
                     "a relation is no column — declare its foreign key column `nullable` \
                      instead",
                 )
+            } else if ignored {
+                Some("an `ignore`d field is no column, so no grant withholds it — drop `nullable`")
             } else if crate::lifecycle::is_option_type(&ty) {
                 Some("an `Option` column already answers `null` where a grant withholds it")
             } else {
                 None
             };
             if let Some(refused) = refused {
-                return Err(syn::Error::new_spanned(
-                    nullable,
-                    format!("{}: {refused}", site("expose", Some("nullable"))),
-                ));
+                return Err(refusal(nullable, "nullable", refused));
+            }
+        }
+
+        if let Some(validate) = &validate_key {
+            let refused = if relation.is_some() {
+                Some("a relation is no column — validate its foreign key column instead")
+            } else if in_create || in_update {
+                None
+            } else if is_pk || ignored {
+                Some(
+                    "a rule is checked on an input, and no generated input carries this field — \
+                     drop `validate`",
+                )
+            } else {
+                Some(
+                    "a rule is checked on an input, and no input carries this column — drop \
+                     `validate`, or add the column to one with `input(...)`",
+                )
+            };
+            if let Some(refused) = refused {
+                return Err(refusal(validate, "validate", refused));
             }
         }
 
@@ -533,7 +659,7 @@ pub(crate) fn parse(args: TokenStream2, item: &mut ItemStruct) -> syn::Result<Re
     }
     let updated_at = timestamps && fields.iter().any(|f| f.ident == "updated_at");
 
-    Ok(ResourceModel {
+    let model = ResourceModel {
         source_ident,
         output_ident: name_ident.clone(),
         create_ident: format_ident!("Create{}", name_ident),
@@ -545,7 +671,11 @@ pub(crate) fn parse(args: TokenStream2, item: &mut ItemStruct) -> syn::Result<Re
         deleted_at,
         timestamps,
         updated_at,
-    })
+    };
+    if !model.graphql {
+        model.refuse_graphql_keys()?;
+    }
+    Ok(model)
 }
 
 /// `#[expose(name = "User")]`'s value: the type the wire DTO is declared as,
@@ -803,5 +933,180 @@ mod tests {
         let unstamped = expose(quote!(name = "Thing"), quote!(update))
             .expect("an update input on a deleted_at no soft delete stamps is built");
         assert_eq!(field(&unstamped, "deleted_at"), Some((false, true)));
+    }
+
+    /// `#[expose(#header)]` over a `Model` holding `fields`.
+    fn exposed(header: TokenStream2, fields: TokenStream2) -> syn::Result<ResourceModel> {
+        let mut model: ItemStruct = parse_quote! { pub struct Model { #fields } };
+        parse(header, &mut model)
+    }
+
+    #[test]
+    fn a_key_nothing_reads_is_refused_naming_what_to_add_or_drop() {
+        let column = quote! { #[expose] pub name: String, };
+        let cases = [
+            (
+                quote!(name = "Thing", service = ThingsService),
+                column.clone(),
+                "#[expose] `service`: the entity's dataloaders are emitted on it, and only under \
+                 `graphql` — add `graphql`, or drop `service`",
+            ),
+            (
+                quote!(name = "Thing", complex),
+                column,
+                "#[expose] `complex`: it opens the GraphQL object to your own fields, and only \
+                 `graphql` emits one — add `graphql`, or drop `complex`",
+            ),
+            (
+                quote!(name = "Thing"),
+                quote! { #[expose(complexity = 5)] pub name: String, },
+                "#[expose] `complexity`: it weighs the field in the GraphQL schema, which only \
+                 `graphql` on the `Model` emits — add `graphql` there, or drop `complexity`",
+            ),
+            (
+                quote!(name = "Thing"),
+                quote! { #[sea_orm(primary_key)] #[expose(input(create))] pub id: i32, },
+                "#[expose] `input`: the primary key is seeded on insert — a `Uuid` key with a v7 \
+                 UUID, any other by the database — and names its row on an update, so no \
+                 generated input sets it: drop `input`, and take a key the caller chooses \
+                 through a `CreateModel` of your own",
+            ),
+            (
+                quote!(name = "Thing", timestamps),
+                quote! { #[expose(input(create))] pub created_at: DateTimeWithTimeZone, },
+                "#[expose] `input`: `timestamps` stamps this column with the save's instant, over \
+                 what an input carries — drop `create`, or drop `timestamps`",
+            ),
+            (
+                quote!(name = "Thing", timestamps),
+                quote! {
+                    pub created_at: DateTimeWithTimeZone,
+                    #[expose(input(create))]
+                    pub updated_at: DateTimeWithTimeZone,
+                },
+                "#[expose] `input`: `timestamps` stamps this column with the save's instant, over \
+                 what an input carries — drop `create`, or drop `timestamps`",
+            ),
+            (
+                quote!(name = "Thing", timestamps),
+                quote! {
+                    pub created_at: DateTimeWithTimeZone,
+                    #[expose(input(update))]
+                    pub updated_at: DateTimeWithTimeZone,
+                },
+                "#[expose] `input`: `timestamps` stamps this column with the save's instant, over \
+                 what an input carries — drop `update`, or drop `timestamps`",
+            ),
+            (
+                quote!(name = "Thing"),
+                quote! { #[sea_orm(ignore)] #[expose(input(create))] pub total: i32, },
+                "#[expose] `input`: an `ignore`d field is no column, so no write stores it — drop \
+                 `input`",
+            ),
+            (
+                quote!(name = "Thing"),
+                quote! { #[sea_orm(ignore)] #[expose(default = 0)] pub total: i32, },
+                "#[expose] `default`: an `ignore`d field is no column, so no insert stores it — \
+                 drop `default`",
+            ),
+            (
+                quote!(name = "Thing"),
+                quote! { #[sea_orm(ignore)] #[expose(nullable)] pub total: i32, },
+                "#[expose] `nullable`: an `ignore`d field is no column, so no grant withholds it — \
+                 drop `nullable`",
+            ),
+            (
+                quote!(name = "Thing"),
+                quote! { #[expose(validate(email))] pub email: String, },
+                "#[expose] `validate`: a rule is checked on an input, and no input carries this \
+                 column — drop `validate`, or add the column to one with `input(...)`",
+            ),
+            (
+                quote!(name = "Thing"),
+                quote! {
+                    #[sea_orm(primary_key)]
+                    #[expose(validate(length(min = 1)))]
+                    pub id: String,
+                },
+                "#[expose] `validate`: a rule is checked on an input, and no generated input \
+                 carries this field — drop `validate`",
+            ),
+            (
+                quote!(name = "Thing"),
+                quote! {
+                    #[sea_orm(ignore)]
+                    #[expose(validate(length(min = 1)))]
+                    pub label: String,
+                },
+                "#[expose] `validate`: a rule is checked on an input, and no generated input \
+                 carries this field — drop `validate`",
+            ),
+            (
+                quote!(name = "Thing", graphql, service = ThingsService),
+                quote! {
+                    #[sea_orm(belongs_to, from = "org_id", to = "id")]
+                    #[expose(validate(length(min = 1)))]
+                    pub org: HasOne<crate::orgs::Entity>,
+                },
+                "#[expose] `validate`: a relation is no column — validate its foreign key column \
+                 instead",
+            ),
+            (
+                quote!(name = "Thing"),
+                quote! { #[expose(input())] pub name: String, },
+                "#[expose] `input()` declares nothing — drop it for a column the client only \
+                 reads, or list `create` and `update`",
+            ),
+            (
+                quote!(name = "Thing"),
+                quote! { #[expose(input(create), validate())] pub name: String, },
+                "#[expose] `validate()` declares nothing — drop it, or list the `validator` rules \
+                 you want",
+            ),
+        ];
+        for (header, fields, sentence) in cases {
+            let site = format!("#[expose({header})] {fields}");
+            match exposed(header, fields) {
+                Ok(_) => panic!("built: {site}"),
+                Err(refused) => assert_eq!(refused.to_string(), sentence, "{site}"),
+            }
+        }
+    }
+
+    #[test]
+    fn a_key_something_reads_is_built() {
+        let column = quote! { #[expose] pub name: String, };
+        for (header, fields) in [
+            (
+                quote!(name = "Thing", service = ThingsService, graphql),
+                column.clone(),
+            ),
+            (quote!(name = "Thing", complex, graphql), column),
+            (
+                quote!(name = "Thing", graphql),
+                quote! { #[expose(complexity = 5)] pub name: String, },
+            ),
+            (
+                quote!(name = "Thing"),
+                quote! { #[expose(input(create), validate(email))] pub email: String, },
+            ),
+            (
+                quote!(name = "Thing"),
+                quote! { #[expose(input(update), validate(email))] pub email: String, },
+            ),
+            (
+                quote!(name = "Thing", timestamps),
+                quote! { #[expose(input(update))] pub created_at: DateTimeWithTimeZone, },
+            ),
+            (
+                quote!(name = "Thing"),
+                quote! { #[expose(input(create))] pub created_at: DateTimeWithTimeZone, },
+            ),
+        ] {
+            let site = format!("#[expose({header})] {fields}");
+            if let Err(refused) = exposed(header, fields) {
+                panic!("{site}: {refused}");
+            }
+        }
     }
 }

@@ -3,7 +3,7 @@
 
 use nest_rs::seaorm::expose;
 
-#[expose(name = "Thing", service = ThingsService)]
+#[expose(name = "Thing")]
 #[derive(Clone, Debug, PartialEq)]
 pub struct Model(pub sea_orm::prelude::Uuid);
 

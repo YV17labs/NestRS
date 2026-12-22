@@ -1,5 +1,5 @@
-error: `#[expose(complex)]` requires `graphql` — the wire DTO has no GraphQL object shape
-  --> tests/integration/diagnostics/seaorm/complex_without_graphql.rs:11:12
-   |
-11 | pub struct Model {
-   |            ^^^^^
+error: #[expose] `complex`: it opens the GraphQL object to your own fields, and only `graphql` emits one — add `graphql`, or drop `complex`
+ --> tests/integration/diagnostics/seaorm/complex_without_graphql.rs:8:26
+  |
+8 | #[expose(name = "Thing", complex)]
+  |                          ^^^^^^^

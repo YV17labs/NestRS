@@ -6,7 +6,7 @@ use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
 
 use super::evidence::Source;
-use super::finding::{Breach, Fact, Home, Second};
+use super::finding::{Breach, Fact, Holder, Home, Second};
 use crate::context::NestrsWorkspace;
 use crate::error::{CliError, CliResult, FileAction};
 use crate::naming::{Names, Transport, to_kebab, validate_feature_name};
@@ -665,8 +665,7 @@ pub(super) struct Evidence {
 /// What the rest of the file says of one type.
 #[derive(Clone, Copy)]
 struct Beside<'a> {
-    /// Every name the file declares or imports, and each one a remedy gave another of its
-    /// types: no remedy offers one of them.
+    /// Every name the file declares, and each one a remedy gave another of its types.
     taken: &'a [String],
     /// Whether the file holds another type of the role.
     sibling: bool,
@@ -683,14 +682,14 @@ struct Answer {
 impl Answer {
     fn new(name: String, path: String) -> Self {
         Self {
-            home: Home { name, path },
+            home: Home::new(name, path),
             second: None,
         }
     }
 
     fn or(mut self, second: Option<(String, String)>) -> Self {
         self.second = second.map(|(name, path)| Second {
-            home: Home { name, path },
+            home: Home::new(name, path),
             own_module: false,
         });
         self
@@ -698,7 +697,7 @@ impl Answer {
 
     fn or_its_own_module(mut self, name: String, path: String) -> Self {
         self.second = Some(Second {
-            home: Home { name, path },
+            home: Home::new(name, path),
             own_module: true,
         });
         self
@@ -720,87 +719,17 @@ struct Named<'a> {
     first: String,
 }
 
-/// What the law asks of `name`, neither remedy a name taken in its file.
+/// What the law asks of `name`. A second remedy whose name another type of the file takes is
+/// none, and one whose name is free stands alone where the first's is taken.
 fn home(name: &str, role: Role, place: &Place, beside: Beside<'_>) -> Answer {
     let free = |home: &Home| home.name == name || !beside.taken.contains(&home.name);
     let Answer { home, second } = asked(name, role, place, beside);
-    let second = second.filter(|second| free(&second.home));
-    if free(&home) {
-        return Answer { home, second };
-    }
-    let home = second.map_or_else(
-        || elsewhere(name, role, place, beside, free),
-        |second| second.home,
-    );
-    Answer { home, second: None }
-}
-
-/// The remedy of `name` where its file declares each name asked of it: the port for one
-/// saying no edge, a module of its own for one a module holds once, else the next version
-/// of its module's word. Each is what the law asks of a name alone, so taking it passes.
-fn elsewhere(
-    name: &str,
-    role: Role,
-    place: &Place,
-    beside: Beside<'_>,
-    free: impl Fn(&Home) -> bool,
-) -> Home {
-    let alone = Beside {
-        taken: &[],
-        ..beside
-    };
-    let settled = |name: &str, place: &Place| home(name, role, place, alone).home;
-    let (word, shape) = (role.word(), role.shape());
-    let core = core_of(name, role);
-    let first = place.words(role).first().map(|first| pascal(first));
-    let host = matches!(shape, Shape::Host(_));
-
-    if place.edge.is_some() && !host {
-        let port = Place {
-            edge: None,
-            ..place.clone()
-        };
-        let home = settled(name, &port);
-        if free(&home) {
-            return home;
-        }
-    }
-    let word_of_its_own = names_a_module(core);
-    if !core.is_empty() && (host || shape == Shape::Stem && word_of_its_own) {
-        let own = if word_of_its_own {
-            core.to_owned()
-        } else {
-            format!("{}{core}", first.as_deref().unwrap_or_default())
-        };
-        let home = settled(&format!("{own}{word}"), &place.of_its_own(&own));
-        if free(&home) {
-            return home;
-        }
-    }
-    let mut version = 1;
-    loop {
-        let numbered = match version {
-            1 => String::new(),
-            _ => format!("V{version}"),
-        };
-        let home = if role == Role::ArgumentPipe {
-            // What it does to the type it is named for, as `ParseUuid` is.
-            settled(&format!("Parse{core}{numbered}"), place)
-        } else {
-            let next = format!("{}{numbered}", first.as_deref().unwrap_or(core));
-            // A module holds one of these, so the next one is another module's.
-            let own = first.is_some() && matches!(shape, Shape::Stem | Shape::Service);
-            let place = if own {
-                place.of_its_own(&next)
-            } else {
-                place.clone()
-            };
-            settled(&format!("{next}{word}"), &place)
-        };
-        if free(&home) {
-            return home;
-        }
-        version += 1;
+    match second.filter(|second| free(&second.home)) {
+        Some(second) if !free(&home) => Answer {
+            home: second.home,
+            second: None,
+        },
+        second => Answer { home, second },
     }
 }
 
@@ -914,14 +843,11 @@ impl Named<'_> {
             format!("{}{core}", pascal(&subject(module)))
         };
         let says_an_edge = self.place.says(&name, self.role).1.is_some();
-        let options = format!("{name}Options");
-        let numbered = (2..).map(|version| format!("{options}V{version}"));
-        (!says_an_edge)
-            .then_some(name)
-            .into_iter()
-            .chain([options.clone()])
-            .chain(numbered)
-            .find(|name| !self.taken(name))
+        Some(if says_an_edge || self.taken(&name) {
+            format!("{name}Options")
+        } else {
+            name
+        })
     }
 
     /// A role several edges may hold: a module, a config, an indicator, a
@@ -1221,7 +1147,10 @@ pub(super) fn judge(place: &Place, source: &Source) -> Vec<Breach> {
 
     let declared: Vec<&str> = source.types.iter().map(|ty| ty.name.as_str()).collect();
     let mut taken: Vec<String> = declared.iter().map(|name| (*name).to_owned()).collect();
-    taken.extend(source.imported.iter().cloned());
+    let imported = |home: &Home| {
+        let path = source.imported.get(&home.name)?;
+        (home.path == place.below).then(|| Holder::Import(path.join("::")))
+    };
 
     // A name is given once a file: every first remedy before any second.
     let mut breaches = Vec::new();
@@ -1233,11 +1162,16 @@ pub(super) fn judge(place: &Place, source: &Source) -> Vec<Breach> {
                 .any(|&(other, held_as, ..)| held_as == role && other != name),
             decorated: mark.is_some(),
         };
-        let Answer { home, second } = home(name, role, place, beside);
+        let Answer { mut home, second } = home(name, role, place, beside);
         if home.name == name && home.path == place.below {
             continue;
         }
         if home.name != name {
+            home.holder = if taken.contains(&home.name) {
+                Some(Holder::Type)
+            } else {
+                imported(&home)
+            };
             taken.push(home.name.clone());
         }
         breaches.push(Breach::Name {
@@ -1245,7 +1179,7 @@ pub(super) fn judge(place: &Place, source: &Source) -> Vec<Breach> {
             below: place.below.clone(),
             fact: fact(name, role, place, mark, &home),
             home,
-            second,
+            second: second.map(Box::new),
         });
     }
     for breach in &mut breaches {
@@ -1254,7 +1188,10 @@ pub(super) fn judge(place: &Place, source: &Source) -> Vec<Breach> {
         };
         let given = |home: &Home| home.name != *name && taken.contains(&home.name);
         second.take_if(|second| given(&second.home));
-        taken.extend(second.iter().map(|second| second.home.name.clone()));
+        if let Some(second) = second {
+            second.home.holder = imported(&second.home);
+            taken.push(second.home.name.clone());
+        }
     }
 
     if breaches.is_empty()

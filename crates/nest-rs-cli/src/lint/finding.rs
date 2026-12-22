@@ -39,7 +39,7 @@ pub enum Breach {
         /// The name and the file that lead to each other.
         home: Home,
         /// Another such pair, where the type may as well be meant for it.
-        second: Option<Second>,
+        second: Option<Box<Second>>,
     },
 }
 
@@ -50,6 +50,27 @@ pub struct Home {
     pub name: String,
     /// Its file, below `src/`.
     pub path: String,
+    /// What holds that name already in the file the type stands in, if anything.
+    pub holder: Option<Holder>,
+}
+
+impl Home {
+    pub(super) fn new(name: String, path: String) -> Self {
+        Self {
+            name,
+            path,
+            holder: None,
+        }
+    }
+}
+
+/// What holds, in a type's file, the name a remedy gives it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Holder {
+    /// Another type: the one declaring it, or the one an earlier remedy gives it.
+    Type,
+    /// An import, by the path it stands for.
+    Import(String),
 }
 
 /// The second remedy of a breach.
@@ -184,7 +205,7 @@ impl fmt::Display for Finding {
                 second,
             } => {
                 write!(f, "`{name}` {fact}\n    ")?;
-                write_remedy(f, name, below, home, second.as_ref())?;
+                write_remedy(f, name, below, home, second.as_deref())?;
                 match fact.clause() {
                     Some(clause) => write!(f, " — {clause}"),
                     None => Ok(()),
@@ -207,17 +228,35 @@ fn write_remedy(
         (true, false) => write!(f, "name it `{}`", home.name)?,
         (false, _) => write!(f, "move it to `{}`", home.path)?,
     }
+    write_holder(f, home)?;
     let Some(Second { home, own_module }) = second else {
         return Ok(());
     };
-    let Home { name: other, path } = home;
+    let Home {
+        name: other, path, ..
+    } = home;
     match (*own_module, other == name, path == below) {
-        (true, true, _) => write!(f, ", or move it to a module of its own, `{path}`"),
-        (true, false, _) => write!(f, ", or name it `{other}` in a module of its own, `{path}`"),
-        (false, true, _) => write!(f, ", or move it to `{path}`"),
-        (false, false, false) => write!(f, ", or name it `{other}` in `{path}`"),
-        (false, false, true) if renames && moves => write!(f, ", or `{other}` here"),
-        (false, false, true) => write!(f, ", or name it `{other}`"),
+        (true, true, _) => write!(f, ", or move it to a module of its own, `{path}`")?,
+        (true, false, _) => write!(f, ", or name it `{other}` in a module of its own, `{path}`")?,
+        (false, true, _) => write!(f, ", or move it to `{path}`")?,
+        (false, false, false) => write!(f, ", or name it `{other}` in `{path}`")?,
+        (false, false, true) if renames && moves => write!(f, ", or `{other}` here")?,
+        (false, false, true) => write!(f, ", or name it `{other}`")?,
+    }
+    write_holder(f, home)
+}
+
+/// What taking the name asks beside it, where the type's file holds it already.
+fn write_holder(f: &mut fmt::Formatter<'_>, home: &Home) -> fmt::Result {
+    match &home.holder {
+        Some(Holder::Type) => f.write_str(
+            ", a name another type of this file takes: merge the two, or tell them apart",
+        ),
+        Some(Holder::Import(path)) => write!(
+            f,
+            ", the file's import of that name written in full at each use (`{path}`)"
+        ),
+        None => Ok(()),
     }
 }
 

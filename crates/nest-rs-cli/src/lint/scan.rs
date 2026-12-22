@@ -185,7 +185,7 @@ fn abbreviates(short: &str, long: &str) -> bool {
 mod tests {
     use std::collections::BTreeMap;
 
-    use super::super::{Fact, Home};
+    use super::super::{Fact, Holder, Home};
     use super::*;
 
     #[test]
@@ -491,21 +491,20 @@ mod tests {
         ("@crates/nestrs-foo/src/queue/processor.rs", &["pub struct FooQueueProcessor; #[processor] impl FooQueueProcessor {}"], "`FooQueueProcessor` says its edge twice => name it `FooProcessor` — a processor is the `queue` edge's alone"),
         ("@crates/nestrs-foo/src/http/service.rs", &["#[injectable] pub struct FooService;"], "`FooService` stands in `http/` and does not say so => name it `FooHttpService` — any edge may hold a service, so its name says which"),
         ("statuses/service.rs", &["#[injectable] pub struct StatusService;"], "`StatusService` does not open with `Statuses`, its module's word => move it to `statuses/services/status.rs`, or name it `StatusesService` — a word of its own takes a file of its own"),
-        ("posts/pipes/slug.rs", &["pub struct Slug;", "pub struct SlugPipe; impl Pipe for SlugPipe {}"], "`SlugPipe` is an argument's pipe, which `Piped<…>` already says => name it `ParseSlug` in `posts/pipes/parse_slug.rs`"),
-        ("posts/pipes/slug.rs", &["pub struct Slug;", "pub struct ParseSlug;", "pub struct SlugPipe; impl Pipe for SlugPipe {}"], "`SlugPipe` is an argument's pipe, which `Piped<…>` already says => name it `ParseSlugV2` in `posts/pipes/parse_slug_v2.rs`"),
-        ("posts/http/controller.rs", &["#[controller] pub struct PostsController;", "#[controller] pub struct PostsHttpController;"], "`PostsHttpController` says its edge twice => move it to `posts_http/http/controller.rs` — a controller is the `http` edge's alone"),
-        ("posts/http/controller.rs", &["#[controller] pub struct PostsController;", "#[controller] pub struct HttpController;"], "`HttpController` says its edge twice => name it `PostsHttpController` in `posts_http/http/controller.rs` — a controller is the `http` edge's alone"),
-        ("posts/http/controller.rs", &["#[controller] pub struct PostsController;", "#[controller] pub struct Controller;"], "`Controller` does not open with `Posts`, its module's word => name it `PostsV2Controller` — a name's first word is its module"),
+        ("posts/pipes/slug.rs", &["pub struct Slug;", "pub struct SlugPipe; impl Pipe for SlugPipe {}"], "`SlugPipe` is an argument's pipe, which `Piped<…>` already says => name it `Slug`, a name another type of this file takes: merge the two, or tell them apart"),
+        ("posts/http/controller.rs", &["#[controller] pub struct PostsController;", "#[controller] pub struct PostsHttpController;"], "`PostsHttpController` says its edge twice => name it `PostsController`, a name another type of this file takes: merge the two, or tell them apart — a controller is the `http` edge's alone"),
+        ("posts/http/controller.rs", &["#[controller] pub struct PostsController;", "#[controller] pub struct HttpController;"], "`HttpController` says its edge twice => name it `PostsController`, a name another type of this file takes: merge the two, or tell them apart — a controller is the `http` edge's alone"),
+        ("posts/http/controller.rs", &["#[controller] pub struct PostsController;", "#[controller] pub struct Controller;"], "`Controller` does not open with `Posts`, its module's word => name it `PostsController`, a name another type of this file takes: merge the two, or tell them apart — a name's first word is its module"),
         ("posts/http/controller.rs", &["#[controller] pub struct PostsController;", "#[controller] pub struct PostsAdminController;", "#[controller] pub struct AdminController;"], "`AdminController` does not open with `Posts`, its module's word => move it to `admin/http/controller.rs` — a word of its own takes a file of its own"),
-        ("@crates/nestrs-foo/src/queue/processor.rs", &["pub struct FooProcessor; #[processor] impl FooProcessor {}", "pub struct FooQueueProcessor; #[processor] impl FooQueueProcessor {}"], "`FooQueueProcessor` says its edge twice => move it to `foo_queue/queue/processor.rs` — a processor is the `queue` edge's alone"),
-        ("audit/http/interceptor.rs", &["pub struct AuditHttpInterceptor; impl Interceptor for AuditHttpInterceptor {}", "pub struct AuditInterceptor; impl Interceptor for AuditInterceptor {}"], "`AuditInterceptor` stands in `http/` and does not say so => move it to `audit/interceptor.rs` — any edge may hold an interceptor, so its name says which"),
-        ("posts/http/module.rs", &["#[module] pub struct PostsHttpModule;", "#[module] pub struct PostsModule;"], "`PostsModule` stands in `http/` and does not say so => move it to `posts/module.rs` — any edge may hold a module, so its name says which"),
-        ("posts/http/module.rs", &["#[module] pub struct PostsHttpModule;", "#[module] pub struct HttpModule;"], "`HttpModule` does not open with `Posts`, its module's word => name it `PostsV2HttpModule` in `posts_v2/http/module.rs` — a word of its own takes a file of its own"),
-        ("posts/http/service.rs", &["#[injectable] pub struct PostsHttpService;", "#[injectable] pub struct PostsService;"], "`PostsService` stands in `http/` and does not say so => move it to `posts/service.rs` — any edge may hold a service, so its name says which"),
-        ("posts/http/client.rs", &["pub struct PostHttpClient;", "pub struct PostClient;"], "`PostClient` stands in `http/` and does not say so => move it to `posts/client.rs` — any edge may hold a client, so its name says which"),
-        ("posts/guard.rs", &["pub struct PostGuard; impl Guard for PostGuard {}", "pub struct Post; impl Guard for Post {}"], "`Post` implements `Guard` and does not end in `Guard` => name it `PostV2Guard` — a name's last word is its file"),
+        ("@crates/nestrs-foo/src/queue/processor.rs", &["pub struct FooProcessor; #[processor] impl FooProcessor {}", "pub struct FooQueueProcessor; #[processor] impl FooQueueProcessor {}"], "`FooQueueProcessor` says its edge twice => name it `FooProcessor`, a name another type of this file takes: merge the two, or tell them apart — a processor is the `queue` edge's alone"),
+        ("audit/http/interceptor.rs", &["pub struct AuditHttpInterceptor; impl Interceptor for AuditHttpInterceptor {}", "pub struct AuditInterceptor; impl Interceptor for AuditInterceptor {}"], "`AuditInterceptor` stands in `http/` and does not say so => name it `AuditHttpInterceptor`, a name another type of this file takes: merge the two, or tell them apart — any edge may hold an interceptor, so its name says which"),
+        ("posts/http/module.rs", &["#[module] pub struct PostsHttpModule;", "#[module] pub struct PostsModule;"], "`PostsModule` stands in `http/` and does not say so => name it `PostsHttpModule`, a name another type of this file takes: merge the two, or tell them apart — any edge may hold a module, so its name says which"),
+        ("posts/http/module.rs", &["#[module] pub struct PostsHttpModule;", "#[module] pub struct HttpModule;"], "`HttpModule` does not open with `Posts`, its module's word => name it `PostsHttpModule`, a name another type of this file takes: merge the two, or tell them apart — a name's first word is its module"),
+        ("posts/http/service.rs", &["#[injectable] pub struct PostsHttpService;", "#[injectable] pub struct PostsService;"], "`PostsService` stands in `http/` and does not say so => name it `PostsHttpService`, a name another type of this file takes: merge the two, or tell them apart — any edge may hold a service, so its name says which"),
+        ("posts/http/client.rs", &["pub struct PostHttpClient;", "pub struct PostClient;"], "`PostClient` stands in `http/` and does not say so => name it `PostHttpClient`, a name another type of this file takes: merge the two, or tell them apart — any edge may hold a client, so its name says which"),
+        ("posts/guard.rs", &["pub struct PostGuard; impl Guard for PostGuard {}", "pub struct Post; impl Guard for Post {}"], "`Post` implements `Guard` and does not end in `Guard` => name it `PostGuard`, a name another type of this file takes: merge the two, or tell them apart — a name's last word is its file"),
         ("posts/guard.rs", &["pub struct FenceGuard;", "pub struct Fence; impl Guard for Fence {}"], "`FenceGuard` does not open with `Post`, its module's word => move it to `posts/guards/fence.rs` — a word of its own takes a file of its own\n`Fence` implements `Guard` and does not end in `Guard` => name it `PostGuard` — a name's last word is its file"),
-        ("@crates/nestrs-foo/src/interceptor.rs", &["pub struct FooInterceptor; impl Interceptor for FooInterceptor {}", "pub struct Foo; impl Interceptor for Foo {}"], "`Foo` implements `Interceptor` and does not end in `Interceptor` => name it `FooV2Interceptor` — a name's last word is its file"),
+        ("@crates/nestrs-foo/src/interceptor.rs", &["pub struct FooInterceptor; impl Interceptor for FooInterceptor {}", "pub struct Foo; impl Interceptor for Foo {}"], "`Foo` implements `Interceptor` and does not end in `Interceptor` => name it `FooInterceptor`, a name another type of this file takes: merge the two, or tell them apart — a name's last word is its file"),
         ("status/guard.rs", &["pub struct ApiKeyGuard; impl Guard for ApiKeyGuard {}"], "`ApiKeyGuard` does not open with `Status`, its module's word => move it to `status/guards/api_key.rs`, or name it `StatusGuard` — a word of its own takes a file of its own"),
         ("analytics/guard.rs", &["pub struct ApiKeyGuard; impl Guard for ApiKeyGuard {}"], "`ApiKeyGuard` does not open with `Analytics`, its module's word => move it to `analytics/guards/api_key.rs`, or name it `AnalyticsGuard` — a word of its own takes a file of its own"),
         ("sms/guard.rs", &["pub struct ApiKeyGuard; impl Guard for ApiKeyGuard {}"], "`ApiKeyGuard` does not open with `Sms`, its module's word => move it to `sms/guards/api_key.rs`, or name it `SmsGuard` — a word of its own takes a file of its own"),
@@ -557,9 +556,12 @@ mod tests {
         ("posts/http/config.rs", &["#[config] pub struct PostsHttpConfig;", "pub struct RetryHttpConfig;", "pub struct RetryConfig;"], "`RetryHttpConfig` ends in `Config` and carries no `#[config]` => name it `PostRetryHttpOptions` — a struct nested in a config is vocabulary\n`RetryConfig` ends in `Config` and carries no `#[config]` => name it `PostRetry` — a struct nested in a config is vocabulary"),
         ("posts/http/config.rs", &["#[config] pub struct PostsHttpConfig;", "pub struct HttpV2Config;"], "`HttpV2Config` ends in `Config` and carries no `#[config]` => name it `PostHttpV2Options` — a struct nested in a config is vocabulary"),
         ("billing/invoices/config.rs", &["#[config] pub struct BillingInvoicesConfig;", "pub struct InvoiceRetryConfig;"], "`InvoiceRetryConfig` ends in `Config` and carries no `#[config]` => name it `InvoiceRetry` — a struct nested in a config is vocabulary"),
-        ("audio/config.rs", &["#[config] pub struct AudioConfig;", "pub struct AudioRetry;", "pub struct AudioRetryOptions;", "pub struct RetryConfig;"], "`RetryConfig` ends in `Config` and carries no `#[config]` => name it `AudioRetryOptionsV2` — a struct nested in a config is vocabulary"),
+        ("audio/config.rs", &["#[config] pub struct AudioConfig;", "pub struct AudioRetry;", "pub struct AudioRetryOptions;", "pub struct RetryConfig;"], "`RetryConfig` ends in `Config` and carries no `#[config]` => name it `AudioRetryOptions`, a name another type of this file takes: merge the two, or tell them apart — a struct nested in a config is vocabulary"),
         ("audio/config.rs", &["#[config] pub struct AudioConfig;", "#[config] pub struct LibConfig;"], "`LibConfig` does not open with `Audio`, its module's word => name it `AudioLibConfig` in `audio_lib/config.rs` — a word of its own takes a file of its own"),
         ("@apps/api/src/status/controller.rs", &["#[controller] pub struct MainController;"], "`MainController` does not open with `Status`, its module's word => name it `StatusController` — a name's first word is its module"),
+        ("@crates/nestrs-foo/src/controller.rs", &["#[controller] pub struct Controller;", "#[controller] pub struct HttpController;"], "`HttpController` says its edge twice => name it `Controller`, a name another type of this file takes: merge the two, or tell them apart — a controller is the `http` edge's alone"),
+        ("@crates/nestrs-foo/src/http/controller.rs", &["#[controller] pub struct Controller;", "#[controller] pub struct HttpController;"], "`HttpController` says its edge twice => name it `Controller`, a name another type of this file takes: merge the two, or tell them apart — a controller is the `http` edge's alone"),
+        ("audio/config.rs", &["#[config] pub struct AudioConfig;", "#[config] pub struct AudioBinConfig;", "#[config] pub struct BinConfig;"], "`AudioBinConfig` says more than its module => move it to `audio_bin/config.rs` — a word of its own takes a file of its own\n`BinConfig` does not open with `Audio`, its module's word => name it `AudioBinConfig` in `audio_bin/config.rs`, a name another type of this file takes: merge the two, or tell them apart — a word of its own takes a file of its own"),
     ];
 
     /// Read with the imports each writes alone.
@@ -569,7 +571,12 @@ mod tests {
         ("posts/rails.rs", &["use nest_rs::core::*;", "pub trait Guard {}", "pub struct Rails; impl Guard for Rails {}"], ""),
         ("posts/guard.rs", &["use nest_rs::guards::Guard as Fw;", "pub struct Fence; impl Fw for Fence {}"], "`Fence` implements `Guard` and does not end in `Guard` => name it `FenceGuard` in `posts/guards/fence.rs`, or `PostGuard` here — a name's last word is its file"),
         ("posts/guard.rs", &["use nest_rs::guards;", "pub struct Fence; impl guards::Guard for Fence {}"], "`Fence` implements `Guard` and does not end in `Guard` => name it `FenceGuard` in `posts/guards/fence.rs`, or `PostGuard` here — a name's last word is its file"),
-        ("posts/guard.rs", &["use nest_rs::guards::Guard;", "use crate::authors::PostGuard;", "pub struct Fence; impl Guard for Fence {}"], "`Fence` implements `Guard` and does not end in `Guard` => name it `FenceGuard` in `posts/guards/fence.rs` — a name's last word is its file"),
+        ("posts/guard.rs", &["use nest_rs::guards::Guard;", "use crate::authors::PostGuard;", "pub struct Fence; impl Guard for Fence {}"], "`Fence` implements `Guard` and does not end in `Guard` => name it `FenceGuard` in `posts/guards/fence.rs`, or `PostGuard` here, the file's import of that name written in full at each use (`crate::authors::PostGuard`) — a name's last word is its file"),
+        ("posts/guard.rs", &["use nest_rs::guards::Guard;", "use crate::authors::FenceGuard;", "pub struct Fence; impl Guard for Fence {}"], "`Fence` implements `Guard` and does not end in `Guard` => name it `FenceGuard` in `posts/guards/fence.rs`, or `PostGuard` here — a name's last word is its file"),
+        ("authn/module.rs", &["use nest_rs::core::module;", "use nest_rs::authn::AuthnModule;", "#[module] pub struct AuthModule;"], "`AuthModule` does not open with `Authn`, its module's word => name it `AuthnModule`, the file's import of that name written in full at each use (`nest_rs::authn::AuthnModule`) — a name's first word is its module"),
+        ("@apps/hello/src/module.rs", &["use nest_rs::core::module;", "use features::hello::HelloModule;", "#[module] pub struct AppModule;"], "`AppModule` does not open with `Hello`, its module's word => name it `HelloModule`, the file's import of that name written in full at each use (`features::hello::HelloModule`) — a name's first word is its module"),
+        ("posts/http/controller.rs", &["use nest_rs::http::controller;", "use crate::feeds::PostsController;", "#[controller] pub struct AdminController;"], "`AdminController` does not open with `Posts`, its module's word => name it `PostsController`, the file's import of that name written in full at each use (`crate::feeds::PostsController`), or move it to a module of its own, `admin/http/controller.rs` — a name's first word is its module"),
+        ("posts/http/controller.rs", &["use nest_rs::http::controller;", "use crate::feeds::PostsController;", "#[controller] pub struct PostsAdminController;"], "`PostsAdminController` says more than its module and stands alone in its file => name it `PostsController`, the file's import of that name written in full at each use (`crate::feeds::PostsController`), or move it to a module of its own, `posts_admin/http/controller.rs` — a name holds what it takes, and nothing more"),
     ];
 
     /// Each row's file and its chunks, the framework's glob first where the row
@@ -629,16 +636,20 @@ mod tests {
         assert!(wrong.is_empty(), "{}", wrong.join("\n"));
     }
 
-    /// Taking a remedy never declares or imports a name twice in the file it is offered for,
-    /// the other types' remedies taken with it.
+    /// A name another type of the file declares, or an earlier refusal gave, is said to be
+    /// held, and one the file imports is given with the path to write in its place.
     #[test]
-    fn no_remedy_offers_a_name_the_file_takes() {
+    fn a_remedy_says_what_holds_the_name_it_gives() {
         for (path, chunks, _) in rows() {
-            let taken: Vec<&str> = chunks
+            let (_, below) = path.split_once("/src/").unwrap();
+            let imported: BTreeMap<&str, &str> =
+                chunks.iter().filter_map(|chunk| binds(chunk)).collect();
+            let mut given: Vec<String> = chunks
                 .iter()
-                .filter_map(|chunk| declares(chunk).or_else(|| binds(chunk)))
+                .filter_map(|chunk| declares(chunk))
+                .map(str::to_owned)
                 .collect();
-            let mut given: Vec<String> = Vec::new();
+            let (mut firsts, mut seconds) = (Vec::new(), Vec::new());
             for finding in scan_tree(&BTreeMap::from([(path.clone(), chunks.clone())])).findings {
                 let Breach::Name {
                     name, home, second, ..
@@ -646,27 +657,40 @@ mod tests {
                 else {
                     continue;
                 };
-                let offered = std::iter::once(home).chain(second.map(|second| second.home));
-                for offered in offered
-                    .map(|home| home.name)
-                    .filter(|offered| *offered != name)
-                {
-                    assert!(
-                        !taken.contains(&offered.as_str()) && !given.contains(&offered),
-                        "{path} {chunks:?}: `{name}` is offered `{offered}`",
-                    );
-                    given.push(offered);
+                seconds.extend(second.map(|second| (name.clone(), second.home, true)));
+                firsts.push((name, home, false));
+            }
+            for (name, home, is_second) in firsts.into_iter().chain(seconds) {
+                if home.name == name {
+                    continue;
                 }
+                let held = given.contains(&home.name);
+                assert!(
+                    !(held && is_second),
+                    "{path} {chunks:?}: `{name}`, {home:?}"
+                );
+                let expected = if held {
+                    Some(Holder::Type)
+                } else {
+                    imported
+                        .get(home.name.as_str())
+                        .filter(|_| home.path == below)
+                        .map(|import| Holder::Import((*import).to_owned()))
+                };
+                assert_eq!(home.holder, expected, "{path} {chunks:?}: `{name}`");
+                given.push(home.name);
             }
         }
     }
 
-    /// The name a `use` chunk binds, a glob's aside.
-    fn binds(chunk: &str) -> Option<&str> {
+    /// The name a `use` chunk binds and the path it stands for, a glob's aside.
+    fn binds(chunk: &str) -> Option<(&str, &str)> {
         let path = chunk.strip_prefix("use ")?.strip_suffix(';')?;
-        path.rsplit(|c| !is_word(c))
-            .next()
-            .filter(|name| !name.is_empty())
+        let (path, name) = match path.split_once(" as ") {
+            Some(renamed) => renamed,
+            None => (path, path.rsplit("::").next()?),
+        };
+        (name != "*").then_some((name, path))
     }
 
     fn is_word(c: char) -> bool {
@@ -697,7 +721,8 @@ mod tests {
     }
 
     /// Take every first remedy of a file together, then each second one with
-    /// the others' first: what was taken is refused no more.
+    /// the others' first: what was taken is refused no more. A remedy whose name another
+    /// type takes is no remedy to take.
     #[test]
     fn every_remedy_taken_leaves_nothing_to_refuse() {
         let mut left = Vec::new();
@@ -728,6 +753,7 @@ mod tests {
                         let second = second.filter(|_| in_second == Some(at));
                         (*name, second.unwrap_or(home))
                     })
+                    .filter(|(_, home)| home.holder != Some(Holder::Type))
                     .collect();
                 let imports = chunks.iter().filter(|chunk| chunk.starts_with("use "));
                 let mut files: BTreeMap<String, Vec<String>> = BTreeMap::new();

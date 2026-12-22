@@ -11,5 +11,5 @@ mod role;
 mod scan;
 
 pub(crate) use evidence::{is_cfg_test, is_test_only};
-pub use finding::{Breach, Fact, Finding, Home, Second};
+pub use finding::{Breach, Fact, Finding, Holder, Home, Second};
 pub use scan::{Scan, scan};

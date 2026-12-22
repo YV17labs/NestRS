@@ -71,6 +71,11 @@ impl Visit for Line {
         }
     }
 
+    fn record_error(&mut self, field: &Field, value: &(dyn std::error::Error + 'static)) {
+        let message = crate::error_message(value);
+        self.record_debug(field, &format_args!("{message}"));
+    }
+
     fn record_debug(&mut self, field: &Field, value: &dyn fmt::Debug) {
         if field.name() == "message" {
             self.message.push_str(&format!("{:?}", LineSafe(value)));
@@ -134,6 +139,36 @@ mod tests {
         assert_eq!(
             lines,
             [r#"nestrs: skipped malformed lines path=./.env\nnestrs: forged skipped=2"#]
+        );
+    }
+
+    #[test]
+    fn an_error_value_is_said_with_its_causes_and_without_the_value_it_quotes() {
+        #[derive(Debug, thiserror::Error)]
+        #[error("the settings were not read")]
+        struct NotRead(#[source] std::io::Error);
+
+        let lines = rendered(|| {
+            let failed = NotRead(std::io::Error::other("no such file"));
+            tracing::warn!(
+                target: "nest_rs::fixture",
+                error = &failed as &(dyn std::error::Error + 'static),
+                "falling back",
+            );
+            let undecoded = serde_json::from_str::<u64>("\"sk_live\"").expect_err("no u64");
+            tracing::warn!(
+                target: "nest_rs::fixture",
+                error = &undecoded as &(dyn std::error::Error + 'static),
+                "skipped a line",
+            );
+        });
+
+        assert_eq!(
+            lines,
+            [
+                "nestrs: falling back error=the settings were not read: no such file",
+                "nestrs: skipped a line error=invalid type: a string, expected u64 at line 1 column 9",
+            ]
         );
     }
 

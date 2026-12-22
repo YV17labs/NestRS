@@ -12,11 +12,12 @@
 //! unit's `error.type`, which `operation_span!` declares on every unit, keys it
 //! besides.
 
+use std::error::Error;
 use std::fmt;
 use std::time::Instant;
 
 use nest_rs_core::duration_histogram::{DurationHistogram, MetricAttribute};
-use nest_rs_core::operation_log::Unit;
+use nest_rs_core::operation_log::{OTHER, Unit};
 use opentelemetry::{KeyValue, StringValue, Value};
 use opentelemetry_sdk::metrics::SdkMeterProvider;
 use opentelemetry_semantic_conventions::attribute::ERROR_TYPE;
@@ -204,6 +205,18 @@ impl Visit for Timing {
         }
     }
 
+    // tracing's default hands an error to `record_debug` as it displays itself,
+    // a value it quotes included.
+    fn record_error(&mut self, field: &Field, value: &(dyn Error + 'static)) {
+        let Some((at, attribute)) = self.slot(field) else {
+            return;
+        };
+        let class = attribute
+            .and_then(|attribute| attribute.known_value(&nest_rs_core::error_message(value)))
+            .unwrap_or(OTHER);
+        self.keyed[at] = Some(Value::String(StringValue::from(class)));
+    }
+
     fn record_i64(&mut self, field: &Field, value: i64) {
         self.scalar(field, Value::I64(value));
     }
@@ -226,7 +239,6 @@ impl Visit for Timing {
 #[cfg(test)]
 mod tests {
     use nest_rs_core::Correlation;
-    use nest_rs_core::operation_log::OTHER;
     use nestrs_unit_probe::{CODE, STEP, TIMED_DURATION, VERB};
     use opentelemetry_sdk::metrics::data::{
         AggregatedMetrics, Metric, MetricData, ResourceMetrics,
@@ -316,6 +328,65 @@ mod tests {
         assert_eq!(
             points(&exported, TIMED_DURATION.name()),
             vec![(attributes(&[(STEP, "fetch"), (VERB, OTHER)]), 1)],
+        );
+    }
+
+    /// Refused, saying what it was handed.
+    #[derive(Debug, thiserror::Error)]
+    #[error("{0}")]
+    struct Refused(&'static str);
+
+    /// Read as it displays itself, each error value would open a series of its
+    /// own and carry what it quotes out of the process.
+    #[test]
+    fn an_error_value_keys_the_duration_as_other_never_by_what_it_displays() {
+        let exported = recorded(|| {
+            for said in [
+                "duplicate key: (ada@example.com) already exists",
+                "duplicate key: (bob@example.com) already exists",
+            ] {
+                let span =
+                    nestrs_unit_probe::open_timed(&Correlation::minted(None), "fetch", "read");
+                let refused: &(dyn Error + 'static) = &Refused(said);
+                span.record(CODE, refused);
+                span.record(ERROR_TYPE, refused);
+            }
+        });
+
+        assert_eq!(
+            points(&exported, TIMED_DURATION.name()),
+            vec![(
+                attributes(&[
+                    (STEP, "fetch"),
+                    (VERB, "read"),
+                    (CODE, OTHER),
+                    (ERROR_TYPE, OTHER),
+                ]),
+                2
+            )],
+        );
+        assert!(!format!("{exported:?}").contains("example.com"));
+    }
+
+    #[test]
+    fn an_error_value_in_a_known_attribute_keys_the_duration_as_the_member_it_says() {
+        let exported = recorded(|| {
+            for said in ["write", "anything-a-caller-sends"] {
+                let span =
+                    nestrs_unit_probe::open_timed(&Correlation::minted(None), "fetch", "read");
+                let refused: &(dyn Error + 'static) = &Refused(said);
+                span.record(VERB, refused);
+            }
+        });
+
+        let mut keyed = points(&exported, TIMED_DURATION.name());
+        keyed.sort();
+        assert_eq!(
+            keyed,
+            vec![
+                (attributes(&[(STEP, "fetch"), (VERB, OTHER)]), 1),
+                (attributes(&[(STEP, "fetch"), (VERB, "write")]), 1),
+            ],
         );
     }
 

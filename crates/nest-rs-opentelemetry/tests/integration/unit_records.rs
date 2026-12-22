@@ -8,43 +8,13 @@ use nest_rs_core::{Correlation, RequestContinuation, module};
 use nest_rs_http::{HttpConfig, HttpModule, HttpSetup};
 use nest_rs_testing::TestApp;
 use opentelemetry::trace::TraceContextExt as _;
-use opentelemetry_proto::tonic::collector::logs::v1::ExportLogsServiceRequest;
-use opentelemetry_proto::tonic::common::v1::any_value::Value;
 use opentelemetry_proto::tonic::logs::v1::LogRecord;
-use prost::Message as _;
 use tracing_opentelemetry::OpenTelemetrySpanExt as _;
 
-use crate::otlp::{Collector, log_exports, trusting};
+use crate::otlp::{Collector, LOGS_ALONE, record_of, trusting};
 
 /// The body of the line each test files inside its unit.
 const LINE: &str = "a line filed in the unit";
-
-/// The logs exported, the traces and the metrics not.
-const LOGS_ALONE: [(&str, &str); 2] = [
-    ("OTEL_TRACES_EXPORTER", "none"),
-    ("OTEL_METRICS_EXPORTER", "none"),
-];
-
-/// The record `collector` received for the line whose body is `line`.
-fn record_of(collector: &Collector, line: &str) -> LogRecord {
-    let exports = log_exports(collector);
-    exports
-        .iter()
-        .flat_map(|export| {
-            ExportLogsServiceRequest::decode(export.body.as_slice())
-                .expect("an OTLP/protobuf log export")
-                .resource_logs
-        })
-        .flat_map(|resource| resource.scope_logs)
-        .flat_map(|scope| scope.log_records)
-        .find(|record| {
-            matches!(
-                record.body.as_ref().and_then(|body| body.value.as_ref()),
-                Some(Value::StringValue(body)) if body == line
-            )
-        })
-        .unwrap_or_else(|| panic!("the line was exported: {exports:?}"))
-}
 
 /// The unit's correlation, what `file` returned inside it, and the record of
 /// the line it filed, with `vars` over an export to a collector.

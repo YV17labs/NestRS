@@ -267,6 +267,7 @@ nest-rs-resilience-macros = { version = "=7.0.0", path = "crates/nest-rs-resilie
 nest-rs-testing = { version = "=7.0.0", path = "crates/nest-rs-testing" }
 nest-rs-storage = { version = "=7.0.0", path = "crates/nest-rs-storage" }
 nest-rs-mail = { version = "=7.0.0", path = "crates/nest-rs-mail" }
+nest-rs-mail-macros = { version = "=7.0.0", path = "crates/nest-rs-mail-macros" }
 nest-rs-static-files = { version = "=7.0.0", path = "crates/nest-rs-static-files" }
 nest-rs-ws = { version = "=7.0.0", path = "crates/nest-rs-ws" }
 nest-rs-ws-macros = { version = "=7.0.0", path = "crates/nest-rs-ws-macros" }

@@ -42,6 +42,8 @@ pub mod instance;
 pub mod lifecycle;
 #[cfg(feature = "events")]
 pub mod listener;
+#[cfg(feature = "mail")]
+pub mod mail;
 pub mod module;
 pub mod never;
 pub mod operator;

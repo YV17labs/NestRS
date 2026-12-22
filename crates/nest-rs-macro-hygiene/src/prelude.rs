@@ -73,6 +73,16 @@ pub mod graphql {
     }
 }
 
+#[cfg(feature = "mail")]
+pub mod mail {
+    use nest_rs::prelude::*;
+
+    #[mail(subject = "Welcome", text = "Hello {name}")]
+    pub struct PreludeMail {
+        pub name: String,
+    }
+}
+
 #[cfg(feature = "mcp")]
 pub mod mcp {
     use nest_rs::prelude::*;

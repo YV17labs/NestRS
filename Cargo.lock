@@ -3097,11 +3097,23 @@ name = "nest-rs-mail"
 version = "7.0.0"
 dependencies = [
  "lettre",
+ "nest-rs-core",
+ "nest-rs-mail-macros",
  "nest-rs-testing",
  "serde",
  "serde_json",
  "thiserror 2.0.21",
  "url",
+]
+
+[[package]]
+name = "nest-rs-mail-macros"
+version = "7.0.0"
+dependencies = [
+ "nest-rs-codegen",
+ "proc-macro2",
+ "quote",
+ "syn 3.0.10",
 ]
 
 [[package]]

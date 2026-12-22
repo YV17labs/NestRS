@@ -1,0 +1,137 @@
+//! The fields a mail's literal writes, read off its placeholders.
+
+use nest_rs_codegen::__private::site;
+use syn::LitStr;
+
+/// The names `literal`, the value of `key`, writes, in order, each once; a
+/// placeholder that names no field is handed to `refuse`.
+///
+/// Only what `format_args!` would accept and a mail cannot is refused: a brace
+/// left open is its own error, at the literal.
+pub(crate) fn written(
+    key: &str,
+    literal: &LitStr,
+    mut refuse: impl FnMut(syn::Error),
+) -> Vec<String> {
+    let mut names: Vec<String> = Vec::new();
+    for placeholder in placeholders(&literal.value()) {
+        let (name, spec) = placeholder.split_once(':').unwrap_or((placeholder, ""));
+        let name = name.trim();
+        let site = site("mail", Some(key));
+        if name.chars().all(|c| c.is_ascii_digit()) {
+            refuse(syn::Error::new(
+                literal.span(),
+                format!(
+                    "{site} writes `{{{name}}}`, which names no field: a mail writes its \
+                     struct's fields by name, as `{{author}}`"
+                ),
+            ));
+        } else if !names.iter().any(|known| known == name) {
+            names.push(name.to_owned());
+        }
+        if takes_an_argument(spec) {
+            refuse(syn::Error::new(
+                literal.span(),
+                format!(
+                    "{site} takes a width or a precision from an argument, which a mail has \
+                     none of: write it in place, as `{{title:10}}`"
+                ),
+            ));
+        }
+    }
+    names
+}
+
+/// What stands between each pair of braces of a format string, `{{` and `}}`
+/// being braces of its text.
+fn placeholders(format: &str) -> Vec<&str> {
+    let mut found = Vec::new();
+    let mut rest = format;
+    while let Some(open) = rest.find('{') {
+        let after = &rest[open + 1..];
+        if let Some(escaped) = after.strip_prefix('{') {
+            rest = escaped;
+            continue;
+        }
+        let Some(close) = after.find('}') else { break };
+        found.push(&after[..close]);
+        rest = &after[close + 1..];
+    }
+    found
+}
+
+/// Whether a format spec reads its width or its precision off an argument,
+/// `width$` or `.*`; a `$` or a `*` that fills is neither.
+fn takes_an_argument(spec: &str) -> bool {
+    let mut chars = spec.chars();
+    let filled = chars.next().is_some() && matches!(chars.next(), Some('<' | '^' | '>'));
+    let sized = if filled { chars.as_str() } else { spec };
+    sized.contains(['$', '*'])
+}
+
+#[cfg(test)]
+mod tests {
+    use proc_macro2::Span;
+
+    use super::*;
+
+    fn read(format: &str) -> (Vec<String>, Vec<String>) {
+        let mut refused = Vec::new();
+        let names = written("text", &LitStr::new(format, Span::call_site()), |refusal| {
+            refused.push(refusal.to_string());
+        });
+        (names, refused)
+    }
+
+    #[test]
+    fn each_field_written_is_read_once_in_order() {
+        for (format, names) in [
+            ("", &[][..]),
+            ("no field", &[]),
+            ("{{author}} }}{{", &[]),
+            ("{title} by {author}, {title:>10}", &["title", "author"]),
+            ("{{{title}}}", &["title"]),
+            ("{ title :?}", &["title"]),
+            ("{title:$>8}{author:*^8}", &["title", "author"]),
+            ("{title} {author", &["title"]),
+        ] {
+            assert_eq!(
+                read(format),
+                (names.iter().map(|n| (*n).to_owned()).collect(), vec![]),
+                "{format}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_placeholder_reading_an_argument_is_refused() {
+        for (format, said) in [
+            ("{}", "writes `{}`, which names no field"),
+            ("{:>8}", "writes `{}`, which names no field"),
+            ("{12}", "writes `{12}`, which names no field"),
+            (
+                "{title:width$}",
+                "takes a width or a precision from an argument",
+            ),
+            (
+                "{title:.prec$}",
+                "takes a width or a precision from an argument",
+            ),
+            (
+                "{title:.*}",
+                "takes a width or a precision from an argument",
+            ),
+            (
+                "{title:->width$}",
+                "takes a width or a precision from an argument",
+            ),
+        ] {
+            let (_, refused) = read(format);
+            assert_eq!(refused.len(), 1, "{format}: {refused:?}");
+            assert!(
+                refused[0].starts_with(&format!("#[mail] `text` {said}")),
+                "{format}: {refused:?}"
+            );
+        }
+    }
+}

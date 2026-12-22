@@ -366,6 +366,9 @@ pub mod prelude {
     #[cfg(feature = "health")]
     pub use nest_rs_health::indicators;
 
+    #[cfg(feature = "mail")]
+    pub use nest_rs_mail::mail;
+
     #[cfg(feature = "mcp")]
     pub use nest_rs_mcp::{mcp, tools};
 

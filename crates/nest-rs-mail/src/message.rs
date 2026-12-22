@@ -63,7 +63,7 @@ struct Stored {
 /// The mail `name` declares, written to `address`.
 pub fn addressed(
     name: &str,
-    address: Mailbox,
+    address: impl TryInto<Mailbox, Error: Into<MailError>>,
     subject: String,
     text: String,
 ) -> Result<MailMessage, MailError> {
@@ -71,7 +71,7 @@ pub fn addressed(
         v: FORMAT,
         mail: name.to_owned(),
         from: None,
-        to: address,
+        to: address.try_into().map_err(Into::into)?,
         cc: Vec::new(),
         bcc: Vec::new(),
         reply_to: None,

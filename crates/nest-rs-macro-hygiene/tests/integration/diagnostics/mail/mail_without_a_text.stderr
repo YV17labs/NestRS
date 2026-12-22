@@ -1,0 +1,7 @@
+error: #[mail] requires `text` — write `text = "Hello {author}"`
+ --> tests/integration/diagnostics/mail/mail_without_a_text.rs:5:1
+  |
+5 | #[mail(subject = "Hello")]
+  | ^^^^^^^^^^^^^^^^^^^^^^^^^^
+  |
+  = note: this error originates in the attribute macro `mail` (in Nightly builds, run with -Z macro-backtrace for more info)

@@ -1,0 +1,9 @@
+error: invalid format string: expected `}` but string was terminated
+ --> tests/integration/diagnostics/mail/mail_unbalanced_brace.rs:5:48
+  |
+5 | #[mail(subject = "Hello", text = "Hello {author")]
+  |                                         -      ^ expected `}` in format string
+  |                                         |
+  |                                         because of this opening brace
+  |
+  = note: if you intended to print `{`, you can escape it using `{{`

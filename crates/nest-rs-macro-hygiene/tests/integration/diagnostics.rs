@@ -17,6 +17,7 @@
     feature = "graphql",
     feature = "health",
     feature = "http",
+    feature = "mail",
     feature = "mcp",
     feature = "oauth-resource",
     feature = "queue",
@@ -42,6 +43,7 @@ fn every_decorator_refuses_in_the_words_pinned() {
     t.compile_fail("tests/integration/diagnostics/graphql/*.rs");
     t.compile_fail("tests/integration/diagnostics/health/*.rs");
     t.compile_fail("tests/integration/diagnostics/http/*.rs");
+    t.compile_fail("tests/integration/diagnostics/mail/*.rs");
     t.compile_fail("tests/integration/diagnostics/mcp/*.rs");
     t.compile_fail("tests/integration/diagnostics/oauth/resource/*.rs");
     t.compile_fail("tests/integration/diagnostics/queue/*.rs");
@@ -92,6 +94,7 @@ fn an_exposed_entity_names_the_feature_its_graphql_key_needs() {
     feature = "graphql",
     feature = "health",
     feature = "http",
+    feature = "mail",
     feature = "mcp",
     feature = "oauth-resource",
     feature = "queue",

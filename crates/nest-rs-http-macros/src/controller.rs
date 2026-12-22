@@ -1,6 +1,5 @@
 //! `#[controller]` — struct decorator: construction, `PATH`/`VERSIONS`, and the
-//! `ControllerHost` impl `#[routes]` reads the path, the versions and the
-//! controller-level layer specs through.
+//! `ControllerHost` impl `#[routes]` and `#[crud]` read the struct through.
 
 use nest_rs_codegen::__private::pair;
 use proc_macro::TokenStream;

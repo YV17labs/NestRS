@@ -72,7 +72,7 @@ impl Source {
                         "config" => Some(Role::Config),
                         "interceptor" => Some(Role::Interceptor),
                         "injectable" if service => Some(Role::Service),
-                        _ => host_of(decorator),
+                        _ => paired(decorator),
                     }),
                 );
             }
@@ -125,7 +125,7 @@ impl Source {
             self.give(&name, implemented);
         } else if !name.ends_with(Role::Service.word()) {
             // A service carrying a hook, a listener or a tick stays one.
-            self.give(&name, imports.decorators(&item.attrs, host_of));
+            self.give(&name, imports.decorators(&item.attrs, paired));
         }
     }
 
@@ -224,8 +224,11 @@ impl Imports {
     }
 }
 
-/// The host `#[<decorator>]` makes of a type.
-fn host_of(decorator: &str) -> Option<Role> {
+/// What `#[<decorator>]`, which a pair declares its host by, makes of a type.
+pub(super) fn paired(decorator: &str) -> Option<Role> {
+    if decorator == "indicators" {
+        return Some(Role::Indicator);
+    }
     Transport::ALL
         .into_iter()
         .find(|transport| transport.host_decorator() == decorator)

@@ -1208,33 +1208,36 @@ fn vacancy(place: &Place, declared: &[&str], exports_fn: bool) -> Option<&'stati
 
 #[cfg(test)]
 mod tests {
-    use std::collections::BTreeSet;
-
     use nest_rs_codegen::__private::pair::{ALL, PairKind};
 
+    use super::super::evidence::paired;
     use super::*;
     use crate::naming::reserved_category;
 
     /// The lint finds a host by the word its decorator is written with: one a
     /// pair renames is found here, before the lint goes blind to an edge.
     #[test]
-    fn every_edge_is_found_by_the_decorator_its_pair_declares() {
-        let declared: BTreeSet<String> = ALL
+    fn every_pair_gives_its_host_a_role() {
+        let given: Vec<Option<Role>> = ALL
             .iter()
-            .filter(|pair| !matches!(pair.kind(), PairKind::Hooks | PairKind::Indicators))
+            .filter(|pair| !matches!(pair.kind(), PairKind::Hooks))
             .map(|pair| {
-                if pair.on_a_provider() {
-                    pair.operations().to_owned()
+                let decorator = if pair.on_a_provider() {
+                    pair.operations()
                 } else {
-                    pair.host().to_owned()
-                }
+                    pair.host()
+                };
+                paired(decorator.trim_matches(['#', '[', ']']))
             })
             .collect();
-        let read: BTreeSet<String> = Transport::ALL
-            .iter()
-            .map(|edge| format!("#[{}]", edge.host_decorator()))
-            .collect();
-        assert_eq!(read, declared);
+        for role in Transport::ALL
+            .map(Role::Host)
+            .into_iter()
+            .chain([Role::Indicator])
+        {
+            assert!(given.contains(&Some(role)), "no pair gives {role:?}");
+        }
+        assert!(!given.contains(&None), "a pair gives no role: {given:?}");
     }
 
     /// A module named for a role would make its folder read as that role's:

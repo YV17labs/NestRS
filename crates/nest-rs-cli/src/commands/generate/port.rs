@@ -392,7 +392,7 @@ fn queue_arguments(input: ParseStream<'_>) -> syn::Result<(String, Type)> {
 
 /// The source at `path`, `None` when it is absent; one that does not parse refuses
 /// the run.
-pub(super) fn parse(path: &Path) -> CliResult<Option<syn::File>> {
+fn parse(path: &Path) -> CliResult<Option<syn::File>> {
     read_if_exists(path)?
         .map(|source| syn::parse_file(&source).map_err(CliError::invalid_port_file(path)))
         .transpose()

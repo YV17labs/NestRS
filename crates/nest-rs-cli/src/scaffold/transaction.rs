@@ -278,7 +278,7 @@ impl Scaffold {
 
 /// The file a module written at `target` would meet: `target` itself, or the other form
 /// rustc reads that module by, `<name>.rs` beside `<name>/mod.rs`.
-fn standing(target: &Path) -> Option<PathBuf> {
+pub(crate) fn standing(target: &Path) -> Option<PathBuf> {
     if target.exists() {
         return Some(target.to_path_buf());
     }

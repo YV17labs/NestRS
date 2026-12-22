@@ -9,7 +9,7 @@ mod wiring;
 
 pub(crate) use manifest::ManifestEdit;
 pub(crate) use render::Renderer;
-pub(crate) use transaction::{Scaffold, rel, rustfmt, rustfmt_source};
+pub(crate) use transaction::{Scaffold, rel, rustfmt, rustfmt_source, standing};
 pub(crate) use wiring::{
     Transform, above_every_item, ensure_decl, ensure_lines, ensure_module_imports, in_its_own_file,
 };

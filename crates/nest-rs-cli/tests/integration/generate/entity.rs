@@ -171,6 +171,17 @@ fn a_next_step_names_no_generator_the_workspace_refuses() {
     );
     run_err(dir.path(), &on_posts);
     run_err(dir.path(), &creating_posts);
+
+    // The edge in a file of its own, over a port with no subject.
+    run_ok(dir.path(), &["g", "feature", "tags", "-p", path]);
+    let tags = dir.path().join("crates/features/src/tags");
+    fs::write(tags.join("graphql.rs"), "").unwrap();
+    declare(&tags, "mod graphql;\n");
+    let printed = run_ok(dir.path(), &["g", "entity", "tags", "-p", path]);
+    assert!(
+        printed.contains("add it by hand") && !printed.contains("nestrs g graphql"),
+        "{printed}"
+    );
 }
 
 /// A directory in its place stands for any registry the process cannot read.
@@ -245,6 +256,90 @@ fn generate_entity_joins_a_feature_that_already_keeps_entities_in_a_folder() {
         1,
         "the module is declared once, not once per entity: {mod_rs}",
     );
+}
+
+#[test]
+fn generate_entity_joins_an_entities_rs_index() {
+    let dir = tempfile::tempdir().unwrap();
+    write_fake_workspace(dir.path());
+    run_ok(dir.path(), &["g", "feature", "posts"]);
+    let feature = dir.path().join("crates/features/src/posts");
+    fs::create_dir_all(feature.join("entities")).unwrap();
+    fs::write(feature.join("entities.rs"), "pub mod post;\n").unwrap();
+    fs::write(feature.join("entities/post.rs"), "").unwrap();
+    declare(&feature, "mod entities;\n");
+
+    run_ok(dir.path(), &["g", "entity", "posts/comments"]);
+
+    assert!(feature.join("entities/comment.rs").is_file());
+    let index = fs::read_to_string(feature.join("entities.rs")).unwrap();
+    assert_eq!(index, "pub mod comment;\npub mod post;\n");
+    assert!(!feature.join("entities/mod.rs").exists());
+    assert!(!feature.join("entity.rs").exists());
+}
+
+/// `lines` below what `feature`'s `mod.rs` holds.
+fn declare(feature: &std::path::Path, lines: &str) {
+    let index = feature.join("mod.rs");
+    let written = fs::read_to_string(&index).unwrap();
+    fs::write(index, format!("{written}{lines}")).unwrap();
+}
+
+/// A port its crate does not declare is one no build reads.
+#[test]
+fn generate_entity_declares_its_port_in_the_features_crate() {
+    let dir = tempfile::tempdir().unwrap();
+    write_fake_workspace(dir.path());
+    run_ok(dir.path(), &["g", "feature", "posts"]);
+    let lib = dir.path().join("crates/features/src/lib.rs");
+    let declared = fs::read_to_string(&lib).unwrap();
+    let undeclared = declared.replace("pub mod posts;\n", "");
+    assert_ne!(undeclared, declared);
+    fs::write(&lib, undeclared).unwrap();
+
+    run_ok(dir.path(), &["g", "entity", "posts"]);
+
+    let wired = fs::read_to_string(&lib).unwrap();
+    assert_eq!(wired.matches("pub mod posts;").count(), 1, "{wired}");
+}
+
+/// An edge the developer laid out by hand may gate on the subject in words no generator
+/// reads, so the subject stays until they move it.
+#[test]
+fn generate_entity_leaves_a_subject_an_edge_laid_out_by_hand_may_name() {
+    let dir = tempfile::tempdir().unwrap();
+    write_fake_workspace(dir.path());
+    run_ok(dir.path(), &["g", "feature", "posts"]);
+    run_ok(dir.path(), &["g", "mcp", "posts"]);
+    let feature = dir.path().join("crates/features/src/posts");
+    fs::write(feature.join("graphql.rs"), "").unwrap();
+    declare(&feature, "mod graphql;\n");
+
+    let refused_leaving_all = || {
+        let before = files_under(dir.path());
+        let refused = run_err(dir.path(), &["g", "entity", "posts"]);
+        assert!(
+            refused.contains("crates/features/src/posts/graphql.rs"),
+            "{refused}"
+        );
+        assert_eq!(files_under(dir.path()), before, "a refusal writes nothing");
+    };
+    refused_leaving_all();
+
+    // The handler a generator wrote, left beside it, is one no build reads.
+    let graphql = tempfile::tempdir().unwrap();
+    write_fake_workspace(graphql.path());
+    run_ok(graphql.path(), &["g", "feature", "posts"]);
+    run_ok(graphql.path(), &["g", "graphql", "posts"]);
+    fs::create_dir_all(feature.join("graphql")).unwrap();
+    fs::copy(
+        graphql
+            .path()
+            .join("crates/features/src/posts/graphql/resolver.rs"),
+        feature.join("graphql/resolver.rs"),
+    )
+    .unwrap();
+    refused_leaving_all();
 }
 
 /// A module holds either one `entity.rs` or an `entities/` folder, so a second

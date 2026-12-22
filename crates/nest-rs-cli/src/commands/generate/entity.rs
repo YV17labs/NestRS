@@ -5,7 +5,9 @@
 //! The positional is the feature; the optional `/<name>` tail names the entity
 //! when the feature's singular is not it (`g entity posts/comment` ⇒ `Comment`).
 //! No entity yet ⇒ the lone `entity.rs`; an `entities/` folder ⇒ one more file in
-//! it. A lone `entity.rs` becoming the first of several moves into `entities/`
+//! it, declared by its index, `entities/mod.rs` or `entities.rs`. What else the port
+//! holds is read off its module tree ([`Port`]), as an adapter reads it. A lone
+//! `entity.rs` becoming the first of several moves into `entities/`
 //! in the same transaction ([`Promotion`]), its paths rewritten — or the run is
 //! refused naming the reference it cannot rewrite with certainty. A port whose
 //! `#[subject]`, written by `g graphql|mcp`, holds the entity's name has it
@@ -18,6 +20,7 @@ use std::path::{Path, PathBuf};
 use super::adapter::{adapter_renderer, templates_for};
 use super::cargo::{ensure_features_deps, ensure_workspace_deps, entity_deps};
 use super::migration::{refuse_reserved, repeated_by};
+use super::port::Port;
 use super::promotion::Promotion;
 use super::support::finish;
 use crate::column::{self, Column, table_name};
@@ -26,7 +29,7 @@ use crate::context::{Context, NestrsWorkspace};
 use crate::error::{CliError, CliResult, read_if_exists};
 use crate::naming::{Names, Transport};
 use crate::scaffold::{
-    Renderer, Scaffold, Transform, ensure_decl, ensure_lines, rel, rustfmt_source,
+    Renderer, Scaffold, Transform, ensure_decl, ensure_lines, rel, rustfmt_source, standing,
 };
 use crate::templates::{entity, feature};
 
@@ -92,10 +95,11 @@ struct Existing {
 }
 
 impl Existing {
-    fn read(ws: &NestrsWorkspace, root: &Path, entity: &Names) -> CliResult<Self> {
+    fn read(ws: &NestrsWorkspace, root: &Path, port: &Port, entity: &Names) -> CliResult<Self> {
+        let edge = Transport::Graphql.folder();
         let create = Names::parse(&format!("create_{}", entity.snake));
         Ok(Self {
-            graphql: root.join(Transport::Graphql.folder()).exists(),
+            graphql: root.join(edge).exists() || port.child(edge).is_some(),
             migration: repeated_by(ws, &create)?.map(|repeated| repeated.path),
         })
     }
@@ -114,18 +118,19 @@ pub(crate) fn run(opts: EntityOptions) -> CliResult<()> {
     }
 
     let root = ws.feature_root(&target.feature.snake);
+    let port = Port::read(&root, &target.feature)?;
     let placement = placement(&root, &target.feature)?;
     if let Placement::Promote { moved } = &placement
         && *moved == target.stem()
     {
         return Err(CliError::AlreadyExists(root.join("entity.rs")));
     }
-    let retirement =
-        if placement == Placement::Lone && subject_declares(&root, &target.entity.entity())? {
-            Some(Retirement::read(&root, &ws.root, &target.feature)?)
-        } else {
-            None
-        };
+    let retirement = if placement == Placement::Lone && port.holds_subject(&target.entity.entity())
+    {
+        Some(Retirement::read(&root, &ws.root, &port, &target.feature)?)
+    } else {
+        None
+    };
     let stem = target.stem();
 
     let r = Renderer::new(&target.entity)
@@ -149,11 +154,10 @@ pub(crate) fn run(opts: EntityOptions) -> CliResult<()> {
         }
         Placement::Folder => {
             let index = root.join("entities/mod.rs");
-            if index.is_file() {
-                s.edit(index, ensure_decl(&format!("pub mod {stem};")));
-            } else {
-                s.create(index, r.render(entity::ENTITIES_MOD));
-            }
+            match standing(&index) {
+                Some(index) => s.edit(index, ensure_decl(&format!("pub mod {stem};"))),
+                None => s.create(index, r.render(entity::ENTITIES_MOD)),
+            };
             port_lines.push("mod entities;".to_owned());
             // The module, not a glob: two entities re-exported flat would collide on
             // `Entity`, `Model` and `Column`.
@@ -180,8 +184,12 @@ pub(crate) fn run(opts: EntityOptions) -> CliResult<()> {
         ensure_workspace_deps(deps.clone()),
     );
     s.edit_manifest(ws.features_cargo(), ensure_features_deps(deps));
+    s.edit(
+        ws.features_lib(),
+        ensure_decl(&format!("pub mod {};", target.feature.snake)),
+    );
 
-    let existing = Existing::read(&ws, &root, &target.entity)?;
+    let existing = Existing::read(&ws, &root, &port, &target.entity)?;
     finish(
         s,
         opts.dry_run,
@@ -209,10 +217,10 @@ struct Retirement {
 }
 
 impl Retirement {
-    /// What retiring `feature`'s subject takes, read off the port at `root`;
-    /// refused, naming the file, when the subject, its lines in `mod.rs` or a
-    /// handler gated on it is no longer what the generator wrote.
-    fn read(root: &Path, ws_root: &Path, feature: &Names) -> CliResult<Self> {
+    /// What retiring `feature`'s subject takes, read off its `port` at `root`;
+    /// refused, naming the file, when the subject, its lines in `mod.rs` or an
+    /// edge gating operations on it is no longer what the generator wrote.
+    fn read(root: &Path, ws_root: &Path, port: &Port, feature: &Names) -> CliResult<Self> {
         let name = feature.entity();
         let edited = |file: &Path| CliError::SubjectEdited {
             feature: feature.snake.clone(),
@@ -222,8 +230,9 @@ impl Retirement {
 
         let subject = root.join("subject.rs");
         let written = Renderer::new(feature).render(feature::SUBJECT);
-        if !as_generated(&subject, &written)? {
-            return Err(edited(&subject));
+        let held = port.child("subject").unwrap_or(&subject);
+        if held != subject || !as_generated(&subject, &written)? {
+            return Err(edited(held));
         }
         let lines = [
             "mod subject;".to_owned(),
@@ -239,9 +248,13 @@ impl Retirement {
 
         let mut regated = Vec::new();
         for transport in [Transport::Graphql, Transport::Mcp] {
-            let handler = root.join(transport.folder()).join(transport.handler_file());
-            if !handler.is_file() {
+            let Some(held) = port.child(transport.folder()) else {
                 continue;
+            };
+            let folder = root.join(transport.folder());
+            let handler = folder.join(transport.handler_file());
+            if held != folder.join("mod.rs") || !handler.is_file() {
+                return Err(edited(held));
             }
             let (template, _) = templates_for(transport, false);
             let on_subject = adapter_renderer(feature, transport, false, false).render(template);
@@ -303,7 +316,8 @@ fn placement(root: &Path, feature: &Names) -> CliResult<Placement> {
             moved: existing_stem(&lone)?.unwrap_or_else(|| feature.table()),
         });
     }
-    if root.join("entities").is_dir() {
+    let folder = root.join("entities");
+    if folder.is_dir() || standing(&folder.join("mod.rs")).is_some() {
         return Ok(Placement::Folder);
     }
     Ok(Placement::Lone)
@@ -316,19 +330,6 @@ fn existing_stem(entity_rs: &Path) -> CliResult<Option<String>> {
         return Ok(None);
     };
     Ok(table_name(&source))
-}
-
-/// Whether the port's `subject.rs`, written by `g graphql|mcp` over a port with
-/// no entity, declares `name`: a lone entity's glob re-export of its wire type
-/// would then lose to the subject's explicit one, with no error.
-fn subject_declares(root: &Path, name: &str) -> CliResult<bool> {
-    Ok(
-        super::port::parse(&root.join("subject.rs"))?.is_some_and(|file| {
-            file.items
-                .iter()
-                .any(|item| matches!(item, syn::Item::Struct(s) if s.ident == name))
-        }),
-    )
 }
 
 fn print_next_steps(

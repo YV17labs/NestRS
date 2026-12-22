@@ -548,23 +548,23 @@ mod tests {
         let from = dir.path().join("entity.rs");
         let to = dir.path().join("entities/post.rs");
         fs::write(&from, "use super::service::PostsService;\n").unwrap();
-        let deepen = || -> Transform {
-            Box::new(|c: &str| Ok(Some(c.replace("super::", "super::super::"))))
+        let rooted = || -> Transform {
+            Box::new(|c: &str| Ok(Some(c.replace("super::", "crate::posts::"))))
         };
 
         let mut s = Scaffold::new();
-        s.move_to(&from, &to, deepen());
+        s.move_to(&from, &to, rooted());
         let report = s.apply(true).unwrap();
         assert_eq!(report.moved, vec![(from.clone(), to.clone())]);
         assert!(from.is_file() && !to.exists(), "a dry run moves nothing");
 
         let mut s = Scaffold::new();
-        s.move_to(&from, &to, deepen());
+        s.move_to(&from, &to, rooted());
         s.apply(false).unwrap();
         assert!(!from.exists());
         assert_eq!(
             fs::read_to_string(&to).unwrap(),
-            "use super::super::service::PostsService;\n"
+            "use crate::posts::service::PostsService;\n"
         );
     }
 

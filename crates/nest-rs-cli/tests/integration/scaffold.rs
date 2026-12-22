@@ -389,15 +389,35 @@ fn the_auth_adapters_compile_with_the_orm_off() {
 /// A port that grew `entities/` takes the adapters gating an operation, over either
 /// port shape: `crate::<port>::Entity` still names its first entity, the `#[expose]`
 /// the port's `CrudService` reads takes the `graphql` flag, and no `#[subject]` lands
-/// beside them.
+/// beside them. What the first entity reached through `super` before the move, and what
+/// it kept to the feature, still compile after it.
 #[test]
 fn the_gated_adapters_compile_over_a_port_keeping_its_entities_in_a_folder() {
     let dir = tempfile::tempdir().expect("a temp dir");
     nestrs(dir.path(), &["new", "acme"], &[]);
     let workspace = dir.path().join("acme");
+    nestrs(&workspace, &["g", "resource", "posts"], &[]);
+    let posts = workspace.join("crates/features/src/posts");
+    let entity = read(&posts, "entity.rs");
+    let linked = entity.replacen(
+        "#[expose(name = \"Post\", soft_delete, timestamps)]",
+        "#[expose(name = \"Post\", service = super::service::PostsService, soft_delete, timestamps)]",
+        1,
+    );
+    assert_ne!(linked, entity);
+    std::fs::write(
+        posts.join("entity.rs"),
+        format!("{linked}\npub(super) const LABEL: &str = \"post\";\n"),
+    )
+    .expect("the entity is writable");
+    let index = read(&posts, "mod.rs");
+    std::fs::write(
+        posts.join("mod.rs"),
+        format!("{index}\nconst _: &str = entity::LABEL;\n"),
+    )
+    .expect("the index is writable");
     for args in [
-        &["g", "resource", "posts"][..],
-        &["g", "entity", "posts/comments"],
+        &["g", "entity", "posts/comments"][..],
         &["g", "graphql", "posts"],
         &["g", "mcp", "posts"],
         &["g", "feature", "notes"],

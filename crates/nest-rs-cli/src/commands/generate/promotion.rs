@@ -1,6 +1,6 @@
 //! A feature's lone `entity.rs` becoming the first file of `entities/`, when
-//! `g entity` adds a second: the [`Promotion`] moves it, deepens its own
-//! `super::` paths by the level it gains, and rewrites every path in the
+//! `g entity` adds a second: the [`Promotion`] moves it, writes each
+//! `super::` path climbing out of it from the crate's root, and rewrites every path in the
 //! feature naming the `entity` module — or refuses, naming the first
 //! reference it cannot rewrite with certainty.
 //!
@@ -37,8 +37,8 @@ enum Uncertain {
     UnreachedPath,
     /// `pub mod entity;`: the module is named from outside the feature.
     VisibleModule,
-    /// An inline module in the moved file, whose `super::` the move would
-    /// deepen past it.
+    /// An inline module in the moved file, whose `super::` counts from it, not
+    /// from the feature.
     InlineModule,
 }
 
@@ -51,9 +51,7 @@ impl Uncertain {
                 "a path to an `entity` module the move cannot place from this file"
             }
             Self::VisibleModule => "a visible `entity` module, which other modules may name",
-            Self::InlineModule => {
-                "an inline module, whose `super::` paths would be deepened past it"
-            }
+            Self::InlineModule => "an inline module, whose `super::` paths count from it",
         }
     }
 }
@@ -100,7 +98,11 @@ impl Promotion {
             edits.push((path, depth));
         }
 
-        let moved = self.transform(1, Some(deepen));
+        let promotion = self.clone();
+        let moved: Transform = Box::new(move |current: &str| {
+            let out = promotion.rooted(&promotion.rewritten(current, 1));
+            Ok((out != current).then_some(out))
+        });
         s.move_to(&from, self.destination(), moved);
         for (path, depth) in edits {
             if depth == 0 {
@@ -123,27 +125,27 @@ impl Promotion {
                     }),
                 );
             } else {
-                s.edit(path, self.transform(depth, None));
+                s.edit(path, self.transform(depth));
             }
         }
         Ok(())
     }
 
-    /// A transform rewriting a file at `depth`, then `then` over the result.
-    fn transform(&self, depth: usize, then: Option<fn(&str) -> String>) -> Transform {
+    /// A transform rewriting a file at `depth`.
+    fn transform(&self, depth: usize) -> Transform {
         let promotion = self.clone();
         Box::new(move |current: &str| {
-            let rewritten = promotion
-                .rewrite(current, depth)
-                .ok()
-                .flatten()
-                .unwrap_or_else(|| current.to_owned());
-            let out = match then {
-                Some(f) => f(&rewritten),
-                None => rewritten,
-            };
+            let out = promotion.rewritten(current, depth);
             Ok((out != current).then_some(out))
         })
+    }
+
+    /// `source`, a file at `depth`, as [`Self::rewrite`] leaves it.
+    fn rewritten(&self, source: &str, depth: usize) -> String {
+        self.rewrite(source, depth)
+            .ok()
+            .flatten()
+            .unwrap_or_else(|| source.to_owned())
     }
 
     fn refusal(&self, path: &Path, line: usize, why: Uncertain) -> CliError {
@@ -181,7 +183,8 @@ impl Promotion {
     }
 
     /// Every path naming the feature's `entity` module from a file `depth`
-    /// modules below the feature, pointed at `entities::<stem>`.
+    /// modules below the feature, pointed at `entities::<stem>`, from the crate's root
+    /// where it climbs more than one level.
     fn rewrite(&self, source: &str, depth: usize) -> Result<Option<String>, (usize, Uncertain)> {
         let mut out = String::with_capacity(source.len());
         let mut last = 0;
@@ -201,7 +204,18 @@ impl Promotion {
                         n => segments.len() == n && segments.iter().all(|s| *s == "super"),
                     };
                 if certain {
-                    out.push_str(&source[last..at]);
+                    let climbs = !crate_path && segments.len() > 1;
+                    let from = if climbs {
+                        at - "super::".len() * segments.len()
+                    } else {
+                        at
+                    };
+                    out.push_str(&source[last..from]);
+                    if climbs {
+                        out.push_str("crate::");
+                        out.push_str(&self.feature);
+                        out.push_str("::");
+                    }
                     out.push_str("entities::");
                     out.push_str(&self.stem);
                     last = at + "entity".len();
@@ -219,6 +233,32 @@ impl Promotion {
         }
         out.push_str(&source[last..]);
         Ok(Some(out))
+    }
+
+    /// `source`, the moved file's, with each path climbing out of it written from the
+    /// crate's root, and `pub(super)` kept pointing at the feature.
+    fn rooted(&self, source: &str) -> String {
+        let source = source.replace("pub(super)", "pub(in super)");
+        let feature = format!("crate::{}", self.feature);
+        let mut out = String::with_capacity(source.len());
+        let mut last = 0;
+        for at in words(&source, "super") {
+            let (end, levels) = climb(&source, at);
+            let root = match levels {
+                1 => feature.as_str(),
+                2 => "crate",
+                _ => continue,
+            };
+            let opens = !source[..at].ends_with("::");
+            let a_path = source[end..].starts_with("::") || source[..at].ends_with("pub(in ");
+            if opens && a_path {
+                out.push_str(&source[last..at]);
+                out.push_str(root);
+                last = end;
+            }
+        }
+        out.push_str(&source[last..]);
+        out
     }
 }
 
@@ -275,6 +315,18 @@ fn path_before(source: &str, at: usize) -> Vec<&str> {
     segments
 }
 
+/// Where the run of `super` opening at `at` ends, and how many it holds.
+fn climb(source: &str, at: usize) -> (usize, usize) {
+    let (mut end, mut levels) = (at + "super".len(), 1);
+    while let Some(rest) = source[end..].strip_prefix("::super")
+        && !rest.starts_with(is_ident_char)
+    {
+        levels += 1;
+        end += "::super".len();
+    }
+    (end, levels)
+}
+
 /// Whether the line holding `at` is a `use` declaration, in any visibility.
 fn in_use_line(source: &str, at: usize) -> bool {
     let start = source[..at].rfind('\n').map_or(0, |i| i + 1);
@@ -298,26 +350,6 @@ fn inline_module(source: &str) -> Option<usize> {
     })
 }
 
-/// Every `super::` path one level deeper, and `pub(super)` kept pointing at
-/// the feature: the moved file sits one module further from it.
-fn deepen(source: &str) -> String {
-    let source = source.replace("pub(super)", "pub(in super::super)");
-    let mut out = String::with_capacity(source.len());
-    let mut last = 0;
-    for at in words(&source, "super") {
-        let first_of_run = !source[..at].ends_with("::");
-        let in_path = source[at + "super".len()..].starts_with("::");
-        let already_deepened = source[..at].ends_with("pub(in ");
-        if first_of_run && in_path && !already_deepened {
-            out.push_str(&source[last..at]);
-            out.push_str("super::");
-            last = at;
-        }
-    }
-    out.push_str(&source[last..]);
-    out
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -327,27 +359,19 @@ mod tests {
     }
 
     #[test]
-    fn the_moved_file_reaches_the_feature_one_level_up() {
+    fn the_moved_file_writes_its_paths_from_the_crate_s_root() {
         let source = "#[expose(name = \"Post\", service = super::service::PostsService)]\n\
                       use super::super::orgs::Entity;\n\
                       pub(super) fn helper() {}\n\
+                      pub(in super::super) fn shared() {}\n\
                       #[sea_orm(belongs_to = \"super::author::Entity\")]\n";
-        let deepened = deepen(source);
-        assert!(
-            deepened.contains("service = super::super::service::PostsService"),
-            "{deepened}"
-        );
-        assert!(
-            deepened.contains("use super::super::super::orgs::Entity;"),
-            "{deepened}"
-        );
-        assert!(
-            deepened.contains("pub(in super::super) fn helper"),
-            "{deepened}"
-        );
-        assert!(
-            deepened.contains("\"super::super::author::Entity\""),
-            "{deepened}"
+        assert_eq!(
+            promotion().rooted(source),
+            "#[expose(name = \"Post\", service = crate::posts::service::PostsService)]\n\
+             use crate::orgs::Entity;\n\
+             pub(in crate::posts) fn helper() {}\n\
+             pub(in crate) fn shared() {}\n\
+             #[sea_orm(belongs_to = \"crate::posts::author::Entity\")]\n"
         );
     }
 
@@ -362,7 +386,7 @@ mod tests {
         assert_eq!(
             promotion().rewrite(controller, 2).unwrap().as_deref(),
             Some(
-                "use super::super::entities::post::Model;\nuse crate::posts::entities::post::Column;\n"
+                "use crate::posts::entities::post::Model;\nuse crate::posts::entities::post::Column;\n"
             )
         );
     }

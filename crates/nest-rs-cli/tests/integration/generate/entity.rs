@@ -450,7 +450,7 @@ fn generate_entity_leaves_a_subject_an_edge_laid_out_by_hand_may_name() {
 
 /// A module holds either one `entity.rs` or an `entities/` folder, so a second
 /// entity moves the first into `entities/`, in the same run: its `super::`
-/// paths gain the level it gains, and every path naming it follows.
+/// paths are written from the crate's root, and every path naming it follows.
 #[test]
 fn generate_entity_moves_the_lone_entity_beside_the_second() {
     let dir = tempfile::tempdir().unwrap();
@@ -482,8 +482,8 @@ fn generate_entity_moves_the_lone_entity_beside_the_second() {
     assert!(!feature.join("entity.rs").exists());
     let moved = read("entities/post.rs");
     assert!(
-        moved.contains("service = super::super::service::PostsService"),
-        "the moved entity reaches its service one level up: {moved}"
+        moved.contains("service = crate::posts::service::PostsService"),
+        "the moved entity reaches its service from the crate's root: {moved}"
     );
     let entities = read("entities/mod.rs");
     for line in ["pub mod post;", "pub mod comment;"] {

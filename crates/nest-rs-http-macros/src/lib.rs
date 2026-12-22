@@ -26,8 +26,9 @@ mod trusted_proxy;
 ///
 /// # Expands to
 ///
-/// The item unchanged, plus an inherent `impl` carrying the consts, a hidden
-/// constructor and the `#[doc(hidden)]` helpers `#[routes]` reads.
+/// The item unchanged, plus an inherent `impl` carrying the consts and a hidden
+/// constructor, and a hidden trait impl `#[routes]` reads the path, the versions
+/// and the class-level layers through.
 #[proc_macro_attribute]
 pub fn controller(args: TokenStream, input: TokenStream) -> TokenStream {
     ::nest_rs_codegen::reroot(controller::controller(args, input).into()).into()

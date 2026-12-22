@@ -29,14 +29,31 @@ use async_graphql::{
     CacheControl, ContainerType, Context, ContextSelectionSet, ObjectType, OutputType, Positioned,
     Response, SDLExportOptions, Schema, ServerResult, SubscriptionType, Value,
 };
-use nest_rs_core::__private::Site;
+use nest_rs_core::__private::{ExceptionFilterSpec, InterceptorSpec, Site};
 use nest_rs_core::anyhow;
 use nest_rs_core::{Container, InertHost, ReachableProviders, UngatedDiscoveryError};
+use nest_rs_guards::__private::GuardSpec;
 
 use crate::config::GraphqlConfig;
 
 /// What the resolver registry holds, as a refusal to read it ungated names it.
 pub(crate) const RESOLVERS: &str = "GraphQL resolver";
+
+/// What `#[resolver]` says of its struct, read back by `#[operations]`: its own
+/// layers.
+#[diagnostic::on_unimplemented(
+    message = "`{Self}` is no `#[resolver]` struct, which `#[operations]` and `nest_rs::graphql::crud` generate fields for: on a `#[controller]`, write `use nest_rs::http::crud;`",
+    label = "the host of these fields is no `#[resolver]`",
+    note = "an edge's two halves go together: `#[controller]` on the struct with `#[routes]` or HTTP's `#[crud]` on its impl block, `#[resolver]` with `#[operations]` or GraphQL's `#[crud]`"
+)]
+pub trait ResolverHost {
+    /// Its `#[use_guards(...)]`.
+    fn guard_specs() -> Vec<GuardSpec>;
+    /// Its `#[use_interceptors(...)]`.
+    fn interceptor_specs() -> Vec<InterceptorSpec>;
+    /// Its `#[use_exception_filters(...)]`.
+    fn exception_filter_specs() -> Vec<ExceptionFilterSpec>;
+}
 
 /// Which root a resolver's methods contribute to.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]

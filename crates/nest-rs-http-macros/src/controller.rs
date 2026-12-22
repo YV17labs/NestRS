@@ -1,11 +1,12 @@
-//! `#[controller]` — struct decorator: construction, `PATH`/`VERSIONS` and the
-//! controller-level layer specs `#[routes]` reads.
+//! `#[controller]` — struct decorator: construction, `PATH`/`VERSIONS`, and the
+//! `ControllerHost` impl `#[routes]` reads the path, the versions and the
+//! controller-level layer specs through.
 
 use nest_rs_codegen::__private::pair;
 use proc_macro::TokenStream;
 use proc_macro2::TokenStream as TokenStream2;
 use quote::quote;
-use syn::LitStr;
+use syn::{LitStr, Type};
 
 use nest_rs_codegen::__private::layers::{LayerScope, Layers, take_layers};
 use nest_rs_codegen::__private::versioning;
@@ -105,13 +106,6 @@ pub(crate) fn controller(args: TokenStream, input: TokenStream) -> TokenStream {
             /// `#[controller(version = …)]`. Empty if unversioned.
             pub const VERSIONS: &'static [&'static str] = #versions_slice;
 
-            /// How many parameters the controller's path names, read by
-            /// `#[routes]` and `#[crud]` where a route reads its id.
-            #[doc(hidden)]
-            pub const fn __nestrs_controller_path_parameters() -> usize {
-                #path_parameters
-            }
-
             #from_container
 
             #host_meta
@@ -129,34 +123,29 @@ pub(crate) fn controller(args: TokenStream, input: TokenStream) -> TokenStream {
             #injected_optional
 
             #injected_remedies
+        }
 
-            /// Controller-level `#[use_interceptors(...)]`, read by `#[routes]`.
-            #[doc(hidden)]
-            pub fn __nestrs_controller_interceptor_specs()
-                -> ::std::vec::Vec<::nest_rs_core::__private::InterceptorSpec>
-            {
-                #interceptor_specs
-            }
+        #[diagnostic::do_not_recommend]
+        impl #impl_generics ::nest_rs_http::__private::ControllerHost for #name #ty_generics
+        #where_clause
+        {
+            const PATH: &'static str = #path_lit;
+            const VERSIONS: &'static [&'static str] = #versions_slice;
+            const PATH_PARAMETERS: usize = #path_parameters;
 
-            /// Controller-level `#[use_guards(...)]`, read by `#[routes]`.
-            #[doc(hidden)]
-            pub fn __nestrs_controller_guard_specs()
-                -> ::std::vec::Vec<::nest_rs_guards::__private::GuardSpec>
-            {
+            fn guard_specs() -> ::std::vec::Vec<::nest_rs_guards::__private::GuardSpec> {
                 #guard_specs
             }
 
-            /// Controller-level `#[use_pipes(...)]`, read by `#[routes]`.
-            #[doc(hidden)]
-            pub fn __nestrs_controller_pipe_specs()
-                -> ::std::vec::Vec<::nest_rs_http::__private::PipeSpec>
-            {
+            fn interceptor_specs() -> ::std::vec::Vec<::nest_rs_core::__private::InterceptorSpec> {
+                #interceptor_specs
+            }
+
+            fn pipe_specs() -> ::std::vec::Vec<::nest_rs_http::__private::PipeSpec> {
                 #pipe_specs
             }
 
-            /// Controller-level `#[use_exception_filters(...)]`, read by `#[routes]`.
-            #[doc(hidden)]
-            pub fn __nestrs_controller_exception_filter_specs()
+            fn exception_filter_specs()
                 -> ::std::vec::Vec<::nest_rs_core::__private::ExceptionFilterSpec>
             {
                 #exception_filter_specs
@@ -164,6 +153,12 @@ pub(crate) fn controller(args: TokenStream, input: TokenStream) -> TokenStream {
         }
     }
     .into()
+}
+
+/// `self_ty`, an impl block's own tokens, read through the trait `#[controller]`
+/// implements on it: a host that is no controller is refused at the type written.
+pub(crate) fn controller_host(self_ty: &Type) -> TokenStream2 {
+    quote!(<#self_ty as ::nest_rs_http::__private::ControllerHost>)
 }
 
 const CONTROLLER: nest_rs_codegen::Grammar =

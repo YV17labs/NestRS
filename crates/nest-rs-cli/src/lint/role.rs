@@ -333,8 +333,8 @@ impl Place {
         role.plural().is_some() && self.plural.as_deref() == role.plural() && self.stem != "mod"
     }
 
-    /// Whether the file is one no rule reads: Rust's own, and what holds no
-    /// role by its table.
+    /// Whether the file is one no rule reads: Rust's own, Cargo's `src/bin/`, and
+    /// what holds no role by its table.
     pub(super) fn is_unread(&self) -> bool {
         const UNREAD: [&str; 8] = [
             "lib",
@@ -349,6 +349,7 @@ impl Place {
         let mut folders = self.below.rsplit('/').skip(1);
         UNREAD.contains(&self.stem.as_str())
             || self.plural.as_deref() == Some("entities")
+            || self.below.starts_with("bin/")
             || folders.any(|folder| folder == "tests")
     }
 
@@ -768,8 +769,12 @@ impl Named<'_> {
             return Answer::new(name, in_a_file_of_its_own(&core)).or(second);
         }
         if taken && !core.is_empty() {
+            // A reserved word names no module: it goes behind this one's.
+            if reserved_category(&snake(&core)).is_some() {
+                core.insert_str(0, first);
+            }
             let own = place.of_its_own(&core).at(place.edge, &[&role.file()]);
-            return Answer::new(name, own);
+            return Answer::new(format!("{core}{infix}{word}"), own);
         }
         Answer::new(right, in_role_file)
     }

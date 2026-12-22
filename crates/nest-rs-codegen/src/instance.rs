@@ -22,6 +22,7 @@ pub const RESERVED_VOCABULARY: &[&str] = &[
     "crates",
     "features",
     "src",
+    "bin",
     "tests",
     "mod",
     "module",
@@ -156,6 +157,7 @@ mod tests {
             parse_quote!(Service),
             parse_quote!(ExceptionFilter),
             parse_quote!(Guards),
+            parse_quote!(Bin),
         ] {
             let refused = instance_name(&ident).unwrap_err();
             assert!(refused.contains("a word the layout reserves"), "{refused}");

@@ -304,7 +304,7 @@ word — pick the domain word (`programs`, not `apps`; `sign_in`, not `oauth`);
 `nestrs new` and `nestrs generate` refuse them.
 
 ```
-structure   apps  crates  features  src  tests
+structure   apps  crates  features  src  bin  tests
 roles       mod  module  service  controller  resolver  gateway  tool
             processor  tasks  listener  indicator  guard  strategy  pipe
             config  interceptor  exception_filter

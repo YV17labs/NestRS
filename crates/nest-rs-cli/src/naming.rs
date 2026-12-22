@@ -520,6 +520,7 @@ mod tests {
         for (word, category) in [
             ("apps", "structure"),
             ("crates", "structure"),
+            ("bin", "structure"),
             ("service", "roles"),
             ("module", "roles"),
             ("entity", "roles"),
@@ -548,6 +549,7 @@ mod tests {
         assert_eq!(reserved_category("filter"), None);
         assert!(validate_not_reserved("apps").is_err());
         assert!(validate_not_reserved("programs").is_ok());
+        assert!(validate_feature_name("bin").is_err());
     }
 
     /// The rules file spells a word of two parts in snake case, and the kebab

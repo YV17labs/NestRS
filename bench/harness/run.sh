@@ -254,7 +254,7 @@ rss_idle=$(rss)
 echo "=== $id — conformance gate"
 if [ -n "$reads_database" ]; then
   # Over empty tables first: an answer that is no read is told there.
-  empty=$(curl -sS "$base/chirps" || true)
+  empty=$(curl -sS "$base/chirps" || echo " cut short")
   [ "$empty" = "[]" ] \
     || { echo "FAIL database /chirps — answered ${empty:0:80} over empty tables (want [])"; exit 1; }
   echo "PASS database /chirps — [] over empty tables"
@@ -262,11 +262,12 @@ if [ -n "$reads_database" ]; then
 fi
 bash "$BENCH_DIR/contract/conformance.sh" "$base"
 if [ -n "$reads_database" ]; then
-  # As many at once as a measured run, so the SUT opens all its pool lets it.
+  # As many at once as a measured run, so the SUT opens all its pool lets it. The
+  # exit code beside the status: a 200 whose body hangs or is cut is still a 200.
   curl -sS --parallel --parallel-immediate --parallel-max "$CONNECTIONS" --max-time "$ANSWER_WITHIN" \
-    -o /dev/null -w '%{http_code}\n' "$base/chirps?n=[1-256]" >"$tmp/burst" || true
-  [ "$(sort -u "$tmp/burst")" = "200" ] \
-    || { echo "FAIL database /chirps — 256 requests, $CONNECTIONS at once, were not all answered 200"; exit 1; }
+    -o /dev/null -w '%{http_code} %{exitcode}\n' "$base/chirps?n=[1-256]" >"$tmp/burst" || true
+  [ "$(sort -u "$tmp/burst")" = "200 0" ] \
+    || { echo "FAIL database /chirps — 256 requests, $CONNECTIONS at once, were not all answered 200, whole and within ${ANSWER_WITHIN}s"; exit 1; }
   held=$(sql postgres -c "SELECT count(*), count(*) FILTER (WHERE ssl), max(version), max(cipher)
     FROM pg_stat_activity JOIN pg_stat_ssl USING (pid)
     WHERE datname = '$DB_NAME' AND backend_type = 'client backend'")

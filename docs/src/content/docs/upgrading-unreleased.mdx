@@ -1043,6 +1043,28 @@ told no client anything. The key marks the operation in the document and sends t
 
 **What to search for:** `cfg_attr` holding `deprecated` on a handler
 
+## 22. Keep `#[operations]` on a resolver
+
+### Moving a block that compiled to nothing
+
+Move an `#[operations]` block onto a `#[resolver]` struct, or delete it when it is empty:
+
+```diff lang="rust" title="crates/features/src/posts/graphql/resolver.rs"
+ #[operations]
+-impl PostsController {
++impl PostsResolver {
+     #[cfg(feature = "beta")]
+     #[query]
+     #[public]
+     async fn post_count(&self) -> i32 {
+```
+
+With `beta` off, the block compiled on a controller with no `#[routes]`, or on a gateway with no
+`#[messages]`, and served nothing. The build now stops at the type it names, whatever the block
+declares, and GraphQL's `#[crud]` follows.
+
+**What to search for:** `#[operations]`, `graphql::crud`
+
 ## What fails if you get it wrong
 
 | What you see | Step |
@@ -1066,6 +1088,7 @@ told no client anything. The key marks the operation in the document and sends t
 | A broadcast reaches fewer sockets | [Step 19](#19-name-the-gateway-whose-sockets-you-push-to) |
 | The build stops at a key of an `#[expose]` | [Step 20](#20-drop-the-expose-keys-nothing-reads) |
 | The build stops at a handler's `#[cfg_attr(…, deprecated)]` | [Step 21](#21-deprecate-a-route-for-its-clients) |
+| The build says a struct is no `#[resolver]` | [Step 22](#22-keep-operations-on-a-resolver) |
 
 ## Going further
 

@@ -208,6 +208,7 @@ Effort is in engineering hours, review and gates included. It is a guess calibra
 | 18 | Front ends in the workspace | `nest-rs-static-files`, `nest-rs-cli` | 30–50 h | — | Proposed |
 | 19 | A key ring and encrypted columns | `nest-rs-core`, `nest-rs-orm` | 25–40 h | item 11 | Proposed |
 | 20 | Speed, tier by tier | `bench/`, and the crates it points at | — | item 11 | Accepted |
+| 21 | Less to write, simpler to look at | the crates that own each decorator | — | item 11 for a part | Accepted |
 
 Items 16 and 18 were asked for by the owner on 2026-12-03, and stay `Proposed` until the questions their sections list are
 answered.
@@ -216,7 +217,7 @@ answered.
 
 The items are numbered as they were written down, and built in this order:
 
-1. **Mail** (4), which keeps no row.
+1. **Mail** (4), which keeps no row, and beside it **less to write** (21), but for the part the ORM settles.
 2. **The ORM** (11), whose investigation is read-only and runs beside mail, then **speed, tier by tier** (20), then
    **MySQL and MariaDB** (12). The owner moved the ORM up on 2026-12-22: every item that keeps rows waits for it.
 3. **What keeps no row either**: notifications but for its in-app channel (16), cache (17), front ends (18).
@@ -564,6 +565,27 @@ Ours are held to semver from their first release: each design is settled before 
   - the benchmark runs on a developer's machine, never in CI, and only the owner publishes a figure.
 - **Open**: its size, known once the tiers are measured with the ORM in.
 - **History**: the owner asked for it on 2026-12-22, to start once item 11 is in.
+
+### 21. Less to write, simpler to look at
+
+- **References**: Laravel Rust, which writes `Inject<T>` for a dependency and `.with(…)` for a relation, and NestJS, whose
+  constructor takes a service by its type alone. The benchmark holds the same small app written with each.
+- **What it serves**: the fourth value of `AGENTS.md`, elegance. A developer who has never seen NestRS reads the code
+  once and says what it does, and writes only what they decide.
+- **To build, before item 11**:
+  - `Inject<T>` in place of `#[inject]` over an `Arc<T>`;
+  - `#[capability]` in place of `#[subject]`, a word that names the caller in a token's `sub`;
+  - a path that climbs one level at most, held by `nestrs lint`;
+  - guards written the same way on every edge, and the modules every app copies kept by the framework;
+  - `#[throttle]` in place of `#[meta(Throttle::…)]`, `replicas = one` without quotes, a one-call `main`;
+  - an error nobody described answered opaquely through `?` alone, and a log line that names no target;
+  - an interceptor or an exception filter bound on an edge it does not serve refused at compile time;
+  - `nestrs lint` run over the framework's own crates.
+- **To build with item 11**: an entity under the name the app writes, a relation loaded by one call, an authorized row
+  and its answer each said once, a tenant said once in a policy, one spelling for an action.
+- **Constraints**: exposure stays explicit, rows stay filtered, an authorization stays declared in sight, and no compile
+  error that protects a developer today is lost.
+- **History**: the owner asked for it on 2026-12-22, and agreed to `Inject<T>` and `#[capability]` by name.
 
 ### Candidates
 

@@ -72,10 +72,10 @@ impl Guard for ChallengeGuard {
 impl GuardFor<HttpView> for ChallengeGuard {}
 
 #[controller(path = "/h")]
-struct HandlerScope;
+struct HandlerScopeController;
 
 #[routes]
-impl HandlerScope {
+impl HandlerScopeController {
     #[get("/guarded")]
     #[use_guards(DenyGuard)]
     async fn guarded(&self) -> &'static str {
@@ -91,10 +91,10 @@ impl HandlerScope {
 
 #[controller(path = "/c")]
 #[use_guards(DenyGuard)]
-struct ControllerScope;
+struct ControllerScopeController;
 
 #[routes]
-impl ControllerScope {
+impl ControllerScopeController {
     #[get("/one")]
     async fn one(&self) -> &'static str {
         "unreachable"
@@ -106,7 +106,7 @@ impl ControllerScope {
     }
 }
 
-#[module(providers = [DenyGuard, HandlerScope, ControllerScope])]
+#[module(providers = [DenyGuard, HandlerScopeController, ControllerScopeController])]
 struct ScopeModule;
 
 #[tokio::test]
@@ -136,10 +136,10 @@ async fn guard_on_a_controller_protects_every_route() {
 }
 
 #[controller(path = "/g")]
-struct PublicEverywhere;
+struct PublicEverywhereController;
 
 #[routes]
-impl PublicEverywhere {
+impl PublicEverywhereController {
     #[get("/a")]
     #[public]
     async fn a(&self) -> &'static str {
@@ -153,7 +153,7 @@ impl PublicEverywhere {
     }
 }
 
-#[module(providers = [DenyGuard, PublicEverywhere])]
+#[module(providers = [DenyGuard, PublicEverywhereController])]
 struct PublicModule;
 
 #[module(imports = [PublicModule], providers = [GlobalGuards<(DenyGuard,)>])]
@@ -318,10 +318,10 @@ async fn global_guard_redeclared_per_method_is_deduped_to_one_execution() {
 }
 
 #[controller(path = "/order")]
-struct OrderScope;
+struct OrderScopeController;
 
 #[routes]
-impl OrderScope {
+impl OrderScopeController {
     // First listed runs first (outermost): authn (401) before authz (403).
     #[get("/x")]
     #[use_guards(ChallengeGuard, DenyGuard)]
@@ -330,7 +330,7 @@ impl OrderScope {
     }
 }
 
-#[module(providers = [ChallengeGuard, DenyGuard, OrderScope])]
+#[module(providers = [ChallengeGuard, DenyGuard, OrderScopeController])]
 struct OrderModule;
 
 #[tokio::test]
@@ -380,10 +380,10 @@ impl Guard for PublicAwareGuard {
 impl GuardFor<HttpView> for PublicAwareGuard {}
 
 #[controller(path = "/pub")]
-struct PublicScope;
+struct PublicScopeController;
 
 #[routes]
-impl PublicScope {
+impl PublicScopeController {
     // Handler fn names generate module-global types, so they are unique across
     // the file.
     #[get("/open")]
@@ -398,7 +398,7 @@ impl PublicScope {
     }
 }
 
-#[module(providers = [PublicAwareGuard, PublicScope])]
+#[module(providers = [PublicAwareGuard, PublicScopeController])]
 struct PublicBypassModule;
 
 #[module(imports = [PublicBypassModule], providers = [GlobalGuards<(PublicAwareGuard,)>])]
@@ -450,10 +450,10 @@ impl Guard for NoPhaseGuard {
 impl GuardFor<HttpView> for NoPhaseGuard {}
 
 #[controller(path = "/no-phase")]
-struct NoPhaseScope;
+struct NoPhaseScopeController;
 
 #[routes]
-impl NoPhaseScope {
+impl NoPhaseScopeController {
     #[get("/x")]
     #[use_guards(NoPhaseGuard)]
     async fn under_no_phase(&self) -> &'static str {
@@ -461,7 +461,7 @@ impl NoPhaseScope {
     }
 }
 
-#[module(providers = [NoPhaseGuard, NoPhaseScope])]
+#[module(providers = [NoPhaseGuard, NoPhaseScopeController])]
 struct NoPhaseModule;
 
 #[tokio::test]
@@ -477,10 +477,10 @@ async fn a_route_under_a_guard_declaring_no_phase_refuses_the_boot() {
 }
 
 #[controller(path = "/declared")]
-struct DeclaredPhaseScope;
+struct DeclaredPhaseScopeController;
 
 #[routes]
-impl DeclaredPhaseScope {
+impl DeclaredPhaseScopeController {
     #[get("/identifies")]
     #[use_guards(SessionGuard)]
     async fn under_authentication(&self) -> &'static str {
@@ -494,7 +494,7 @@ impl DeclaredPhaseScope {
     }
 }
 
-#[module(providers = [SessionGuard, PolicyGuard, DeclaredPhaseScope])]
+#[module(providers = [SessionGuard, PolicyGuard, DeclaredPhaseScopeController])]
 struct DeclaredPhaseModule;
 
 /// The refusal reads the phase a guard declares, never what it checks: both guards
@@ -570,10 +570,10 @@ impl nest_rs_core::Module for PublicStatusPageModule {
 }
 
 #[controller(path = "/under-the-pool")]
-struct UnderThePoolScope;
+struct UnderThePoolScopeController;
 
 #[routes]
-impl UnderThePoolScope {
+impl UnderThePoolScopeController {
     #[get("/route")]
     async fn under_the_pool(&self) -> &'static str {
         "unreachable"
@@ -582,7 +582,7 @@ impl UnderThePoolScope {
 
 #[module(
     imports = [PublicStatusPageModule],
-    providers = [UnderThePoolScope, GlobalGuards<(DenyGuard,)>],
+    providers = [UnderThePoolScopeController, GlobalGuards<(DenyGuard,)>],
 )]
 struct NoGuardStageUnderADenyingPool;
 
@@ -660,17 +660,17 @@ impl GuardFor<HttpView> for TenantGuard {}
 
 #[controller(path = "/ctx")]
 #[use_guards(TenantGuard)]
-struct CtxScope;
+struct CtxScopeController;
 
 #[routes]
-impl CtxScope {
+impl CtxScopeController {
     #[get("/whoami")]
     async fn whoami(&self, tenant: Ambient<Tenant>) -> String {
         tenant.into_inner().0
     }
 }
 
-#[module(providers = [TenantGuard, CtxScope])]
+#[module(providers = [TenantGuard, CtxScopeController])]
 struct CtxModule;
 
 #[tokio::test]
@@ -735,10 +735,10 @@ async fn a_guard_attached_context_on_the_graphql_request_is_read_by_a_resolver()
 }
 
 #[controller(path = "/ctx-bare")]
-struct CtxUnguarded;
+struct CtxUnguardedController;
 
 #[routes]
-impl CtxUnguarded {
+impl CtxUnguardedController {
     #[get("/whoami")]
     #[public]
     async fn bare_whoami(&self, tenant: Ambient<Tenant>) -> String {
@@ -746,7 +746,7 @@ impl CtxUnguarded {
     }
 }
 
-#[module(providers = [CtxUnguarded])]
+#[module(providers = [CtxUnguardedController])]
 struct CtxUnguardedModule;
 
 #[tokio::test]
@@ -821,10 +821,10 @@ impl Guard for PolicyGuard {
 impl GuardFor<HttpView> for PolicyGuard {}
 
 #[controller(path = "/misordered")]
-struct MisorderedScope;
+struct MisorderedScopeController;
 
 #[routes]
-impl MisorderedScope {
+impl MisorderedScopeController {
     #[get("/x")]
     #[use_guards(PolicyGuard, SessionGuard)]
     async fn x(&self) -> &'static str {
@@ -832,7 +832,7 @@ impl MisorderedScope {
     }
 }
 
-#[module(providers = [SessionGuard, PolicyGuard, MisorderedScope])]
+#[module(providers = [SessionGuard, PolicyGuard, MisorderedScopeController])]
 struct MisorderedModule;
 
 #[tokio::test]
@@ -846,7 +846,7 @@ async fn a_route_whose_method_scope_lists_authorization_first_fails_the_boot_nam
         "the refusal names both guards: {chain}",
     );
     assert!(
-        chain.contains("GET /misordered/x") && chain.contains("MisorderedScope"),
+        chain.contains("GET /misordered/x") && chain.contains("MisorderedScopeController"),
         "…and the route they are misordered on, its whole path and its controller: {chain}",
     );
 }
@@ -906,10 +906,10 @@ impl Guard for FreshSessionGuard {
 impl GuardFor<HttpView> for FreshSessionGuard {}
 
 #[controller(path = "/replayed")]
-struct ReplayedScope;
+struct ReplayedScopeController;
 
 #[routes]
-impl ReplayedScope {
+impl ReplayedScopeController {
     #[get("/x")]
     #[force_guards(FreshSessionGuard)]
     async fn x(&self) -> &'static str {
@@ -917,7 +917,7 @@ impl ReplayedScope {
     }
 }
 
-#[module(providers = [FreshSessionGuard, PolicyGuard, ReplayedScope])]
+#[module(providers = [FreshSessionGuard, PolicyGuard, ReplayedScopeController])]
 struct ReplayedModule;
 
 #[module(imports = [ReplayedModule], providers = [GlobalGuards<(FreshSessionGuard, PolicyGuard)>])]

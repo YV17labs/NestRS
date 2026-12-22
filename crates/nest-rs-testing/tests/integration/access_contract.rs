@@ -240,16 +240,16 @@ impl MaybeDirectoryResolver {
 
 #[mcp]
 #[derive(Clone)]
-struct MaybeDirectoryTools {
+struct MaybeDirectoryTool {
     #[inject]
     _directory: Option<Arc<Directory>>,
 }
 
 #[tool_router(allow_empty)]
-impl MaybeDirectoryTools {}
+impl MaybeDirectoryTool {}
 
 #[tool_handler]
-impl ServerHandler for MaybeDirectoryTools {}
+impl ServerHandler for MaybeDirectoryTool {}
 
 #[module(providers = [MaybeDirectoryController])]
 struct MaybeDirectoryHttpModule;
@@ -260,7 +260,7 @@ struct MaybeDirectoryWsModule;
 #[module(providers = [MaybeDirectoryResolver])]
 struct MaybeDirectoryGraphqlModule;
 
-#[module(providers = [MaybeDirectoryTools])]
+#[module(providers = [MaybeDirectoryTool])]
 struct MaybeDirectoryMcpModule;
 
 #[module(imports = [DirectoryModule, MaybeDirectoryHttpModule])]
@@ -302,7 +302,7 @@ async fn an_edge_hosts_optional_dependency_another_reached_module_provides_needs
             built_boot_error::<MaybeDirectoryGraphqlRoot>("a resolver's optional dependency").await,
         ),
         (
-            "MaybeDirectoryTools",
+            "MaybeDirectoryTool",
             built_boot_error::<MaybeDirectoryMcpRoot>("an MCP host's optional dependency").await,
         ),
     ] {
@@ -555,16 +555,16 @@ impl ShelfResolver {
 
 #[mcp]
 #[derive(Clone)]
-struct ShelfTools {
+struct ShelfTool {
     #[inject]
     _shelf: Arc<Shelf<Archive>>,
 }
 
 #[tool_router(allow_empty)]
-impl ShelfTools {}
+impl ShelfTool {}
 
 #[tool_handler]
-impl ServerHandler for ShelfTools {}
+impl ServerHandler for ShelfTool {}
 
 #[module(providers = [ShelfService])]
 struct ShelfServiceModule;
@@ -578,7 +578,7 @@ struct ShelfWsModule;
 #[module(providers = [ShelfResolver])]
 struct ShelfGraphqlModule;
 
-#[module(providers = [ShelfTools])]
+#[module(providers = [ShelfTool])]
 struct ShelfMcpModule;
 
 #[tokio::test]
@@ -596,7 +596,7 @@ async fn every_host_injecting_a_type_that_carries_its_remedy_is_told_that_line()
             "ShelfController",
             "ShelfGateway",
             "ShelfResolver",
-            "ShelfTools",
+            "ShelfTool",
         ]),
     );
 }
@@ -638,10 +638,10 @@ impl ShelfPerRequestResolver {
 
 #[mcp]
 #[derive(Clone)]
-struct ShelfPerRequestTools;
+struct ShelfPerRequestTool;
 
 #[nest_rs_mcp::tools]
-impl ShelfPerRequestTools {
+impl ShelfPerRequestTool {
     /// Read the shelf.
     #[tool]
     #[public]
@@ -682,7 +682,7 @@ struct ShelfPerRequestWsModule;
 #[module(providers = [ShelfPerRequestResolver])]
 struct ShelfPerRequestGraphqlModule;
 
-#[module(providers = [ShelfPerRequestTools])]
+#[module(providers = [ShelfPerRequestTool])]
 struct ShelfPerRequestMcpModule;
 
 #[module(providers = [ShelvedBookResolver])]
@@ -702,7 +702,7 @@ async fn every_parameter_reaching_a_type_that_carries_its_remedy_is_told_that_li
             "ShelfPerRequestController",
             "ShelfPerRequestGateway",
             "ShelfPerRequestResolver",
-            "ShelfPerRequestTools",
+            "ShelfPerRequestTool",
             "ShelvedBookResolver",
         ]),
     );

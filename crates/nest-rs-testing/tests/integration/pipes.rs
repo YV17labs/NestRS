@@ -47,10 +47,10 @@ impl GlobalPipe for StripPassword {
 }
 
 #[controller(path = "/global")]
-struct GlobalScope;
+struct GlobalScopeController;
 
 #[routes]
-impl GlobalScope {
+impl GlobalScopeController {
     #[post("/echo")]
     #[public]
     async fn echo_global(&self, body: Json<Value>) -> Json<Value> {
@@ -60,10 +60,10 @@ impl GlobalScope {
 
 #[controller(path = "/ctrl")]
 #[use_pipes(StripPassword)]
-struct ControllerScope;
+struct ControllerScopeController;
 
 #[routes]
-impl ControllerScope {
+impl ControllerScopeController {
     #[post("/echo")]
     #[public]
     async fn echo_ctrl(&self, body: Json<Value>) -> Json<Value> {
@@ -72,10 +72,10 @@ impl ControllerScope {
 }
 
 #[controller(path = "/method")]
-struct MethodScope;
+struct MethodScopeController;
 
 #[routes]
-impl MethodScope {
+impl MethodScopeController {
     #[post("/echo")]
     #[public]
     #[use_pipes(StripPassword)]
@@ -85,10 +85,10 @@ impl MethodScope {
 }
 
 #[controller(path = "/no-pipes")]
-struct NoPipesScope;
+struct NoPipesScopeController;
 
 #[routes]
-impl NoPipesScope {
+impl NoPipesScopeController {
     #[post("/echo")]
     #[public]
     #[no_pipes]
@@ -98,10 +98,10 @@ impl NoPipesScope {
 }
 
 #[controller(path = "/dup-global-method")]
-struct DupGlobalMethod;
+struct DupGlobalMethodController;
 
 #[routes]
-impl DupGlobalMethod {
+impl DupGlobalMethodController {
     #[post("/echo")]
     #[public]
     #[use_pipes(StripPassword)]
@@ -112,10 +112,10 @@ impl DupGlobalMethod {
 
 #[controller(path = "/dup-ctrl-method")]
 #[use_pipes(StripPassword)]
-struct DupCtrlMethod;
+struct DupCtrlMethodController;
 
 #[routes]
-impl DupCtrlMethod {
+impl DupCtrlMethodController {
     #[post("/echo")]
     #[public]
     #[use_pipes(StripPassword)]
@@ -154,10 +154,10 @@ impl GlobalPipe for RecordingPipe {
 }
 
 #[controller(path = "/recorded")]
-struct RecordedScope;
+struct RecordedScopeController;
 
 #[routes]
-impl RecordedScope {
+impl RecordedScopeController {
     #[post("/echo/{id}")]
     #[public]
     #[use_pipes(RecordingPipe)]
@@ -168,14 +168,14 @@ impl RecordedScope {
 
 #[module(providers = [
     RecordingPipe,
-    RecordedScope,
+    RecordedScopeController,
     StripPassword,
-    GlobalScope,
-    ControllerScope,
-    MethodScope,
-    NoPipesScope,
-    DupGlobalMethod,
-    DupCtrlMethod,
+    GlobalScopeController,
+    ControllerScopeController,
+    MethodScopeController,
+    NoPipesScopeController,
+    DupGlobalMethodController,
+    DupCtrlMethodController,
 ])]
 struct PipesModule;
 

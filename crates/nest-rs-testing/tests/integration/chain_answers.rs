@@ -120,10 +120,10 @@ struct TextArgs {
 
 #[mcp]
 #[derive(Clone, Default)]
-struct ChainTools;
+struct ChainTool;
 
 #[tools]
-impl ChainTools {
+impl ChainTool {
     /// Calls the partner.
     #[tool]
     #[public]
@@ -176,7 +176,7 @@ fn open_mcp() -> nest_rs_mcp::McpSetup {
 
 #[module(
     imports = [GraphqlModule, WsModule, open_mcp()],
-    providers = [ChainController, ChainResolver, ChainTools, ChainGateway],
+    providers = [ChainController, ChainResolver, ChainTool, ChainGateway],
 )]
 struct EveryEdgeModule;
 

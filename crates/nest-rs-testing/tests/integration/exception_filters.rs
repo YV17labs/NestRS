@@ -96,10 +96,10 @@ impl ExceptionFilter for CatchAll {
 }
 
 #[controller(path = "/global")]
-struct GlobalScope;
+struct GlobalScopeController;
 
 #[routes]
-impl GlobalScope {
+impl GlobalScopeController {
     #[get("/domain")]
     #[public]
     async fn fail_domain_global(&self) -> nest_rs_http::Result<&'static str> {
@@ -121,10 +121,10 @@ impl GlobalScope {
 
 #[controller(path = "/ctrl")]
 #[use_exception_filters(DomainErrorFilter)]
-struct ControllerScope;
+struct ControllerScopeController;
 
 #[routes]
-impl ControllerScope {
+impl ControllerScopeController {
     #[get("/domain")]
     #[public]
     async fn fail_domain_ctrl(&self) -> nest_rs_http::Result<&'static str> {
@@ -136,10 +136,10 @@ impl ControllerScope {
 }
 
 #[controller(path = "/method")]
-struct MethodScope;
+struct MethodScopeController;
 
 #[routes]
-impl MethodScope {
+impl MethodScopeController {
     #[get("/domain")]
     #[public]
     #[use_exception_filters(DomainErrorFilter)]
@@ -152,10 +152,10 @@ impl MethodScope {
 }
 
 #[controller(path = "/dup-global-method")]
-struct DupGlobalMethod;
+struct DupGlobalMethodController;
 
 #[routes]
-impl DupGlobalMethod {
+impl DupGlobalMethodController {
     #[get("/domain")]
     #[public]
     #[use_exception_filters(DomainErrorFilter)]
@@ -169,10 +169,10 @@ impl DupGlobalMethod {
 
 #[controller(path = "/dup-ctrl-method")]
 #[use_exception_filters(DomainErrorFilter)]
-struct DupCtrlMethod;
+struct DupCtrlMethodController;
 
 #[routes]
-impl DupCtrlMethod {
+impl DupCtrlMethodController {
     #[get("/domain")]
     #[public]
     #[use_exception_filters(DomainErrorFilter)]
@@ -187,10 +187,10 @@ impl DupCtrlMethod {
 /// `Result<T, DomainError>` straight out of the handler, no hand-built
 /// `HttpError`.
 #[controller(path = "/ordinary")]
-struct OrdinaryRaise;
+struct OrdinaryRaiseController;
 
 #[routes]
-impl OrdinaryRaise {
+impl OrdinaryRaiseController {
     #[get("/filtered")]
     #[public]
     #[use_exception_filters(DomainErrorFilter)]
@@ -208,10 +208,10 @@ impl OrdinaryRaise {
 /// A catch-all on the controller, a typed filter on one route.
 #[controller(path = "/closest")]
 #[use_exception_filters(CatchAll)]
-struct ClosestScope;
+struct ClosestScopeController;
 
 #[routes]
-impl ClosestScope {
+impl ClosestScopeController {
     #[get("/typed")]
     #[public]
     #[use_exception_filters(DomainErrorFilter)]
@@ -233,13 +233,13 @@ impl ClosestScope {
 #[module(providers = [
     DomainErrorFilter,
     CatchAll,
-    GlobalScope,
-    ControllerScope,
-    MethodScope,
-    DupGlobalMethod,
-    DupCtrlMethod,
-    OrdinaryRaise,
-    ClosestScope,
+    GlobalScopeController,
+    ControllerScopeController,
+    MethodScopeController,
+    DupGlobalMethodController,
+    DupCtrlMethodController,
+    OrdinaryRaiseController,
+    ClosestScopeController,
 ])]
 struct ExceptionFiltersModule;
 

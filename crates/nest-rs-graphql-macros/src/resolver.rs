@@ -16,18 +16,18 @@ use syn::{
 use nest_rs_codegen::__private::layers::{LayerScope, Layers, take_layers};
 use nest_rs_codegen::__private::{
     AUTHORIZED_NEEDS_BIND, BIND_NEEDS_AUTHORIZED, BIND_TAKES, Conditional, DispatchKeys,
-    HandlerSite, HostBorrow, HostMeta, HostMount, InjectableBody, SiteGuards, SiteItems,
+    HandlerSite, HostBorrow, HostFns, HostMeta, HostMount, InjectableBody, SiteGuards, SiteItems,
     SitePosture, TailParam, VersionedEdge, ambient_type_ids, answer_span, authorized_entity,
     await_if_async, build_injectable_body, camel_case, cfg_attrs, concrete_signature,
     exception_filter_specs, field_attrs, force_guard_typeids, forwarded_arg_idents,
     forwarded_idents, from_container_method, guard_capability_bounds, handler_const, host_meta_fn,
-    host_runtime_entry, impl_self_ident, injected_keys_with_layers, injected_methods_with_layers,
-    injected_names_with_layers, injected_optional_fns, injected_remedies_fn, injects_impls,
-    interceptor_specs, key_as_written, layer_deps, mixed_site_ident, no_row_answered,
-    no_tail_decoded, normalize_forwarded_args, nth_generic_type, one_role_per_method, piped_input,
-    reject_meta_on_operations, return_type, scoped_specs, shared_receiver, site_items, site_ref,
-    spelled, tail_param, take_posture, takes_value, type_label, unit_of_work_required,
-    unknown_argument, validate_argument, withheld, written_attr,
+    host_runtime_entry, host_trait_fns, impl_self_ident, injected_keys_with_layers,
+    injected_methods_with_layers, injected_names_with_layers, injected_optional_fns,
+    injected_remedies_fn, injects_impls, interceptor_specs, key_as_written, layer_deps,
+    mixed_site_ident, no_row_answered, no_tail_decoded, normalize_forwarded_args, nth_generic_type,
+    one_role_per_method, piped_input, reject_meta_on_operations, return_type, scoped_specs,
+    shared_receiver, site_items, site_ref, spelled, tail_param, take_posture, takes_value,
+    type_label, unit_of_work_required, unknown_argument, validate_argument, withheld, written_attr,
 };
 
 pub(crate) fn resolver(args: TokenStream, input: TokenStream) -> TokenStream {
@@ -167,6 +167,7 @@ fn resolver_struct(mut item: ItemStruct) -> TokenStream {
     };
 
     let residency = pair::GRAPHQL.host_residency(&name, &item.generics);
+    let host_fns = host_trait_fns();
 
     quote! {
         #item
@@ -214,6 +215,8 @@ fn resolver_struct(mut item: ItemStruct) -> TokenStream {
             {
                 #exception_filter_specs
             }
+
+            #host_fns
         }
 
         #descriptor
@@ -1015,9 +1018,9 @@ fn resolver_impl(item: ItemImpl) -> TokenStream {
 /// The mandatory-posture check is security-load-bearing.
 fn resolver_impl_inner(mut item: ItemImpl) -> syn::Result<TokenStream2> {
     let self_ty = item.self_ty.clone();
-    let host = resolver_host(&self_ty);
 
     let base = impl_self_ident(&self_ty, "#[operations]")?;
+    let host = HostFns::Edge(resolver_host(&self_ty));
 
     if !item.generics.params.is_empty() {
         return Err(syn::Error::new_spanned(
@@ -1207,7 +1210,7 @@ fn resolver_impl_inner(mut item: ItemImpl) -> syn::Result<TokenStream2> {
                 method: &method_name,
                 address: quote!(#field),
                 posture: SitePosture::Gated,
-                host_meta: HostMeta::Struct,
+                host_meta: HostMeta::Struct(&host),
                 method_meta: &[],
                 cfgs: &cfgs,
             }));
@@ -1231,7 +1234,7 @@ fn resolver_impl_inner(mut item: ItemImpl) -> syn::Result<TokenStream2> {
                 method: deleg,
                 injected,
                 loaders,
-            } = field_method(&self_ty, &deleg_attrs, &sig)?;
+            } = field_method(&self_ty, &host, &deleg_attrs, &sig)?;
             field_dep_types.extend(injected.into_iter().map(|dep| (cfgs.clone(), dep)));
             field_needs.push(field_served(&self_ty, &parent_ty, &field, &cfgs));
             field_needs.extend(
@@ -1291,7 +1294,7 @@ fn resolver_impl_inner(mut item: ItemImpl) -> syn::Result<TokenStream2> {
                 } else {
                     SitePosture::Gated
                 },
-                host_meta: HostMeta::Struct,
+                host_meta: HostMeta::Struct(&host),
                 method_meta: &metas,
                 cfgs: &cfgs,
             }));
@@ -1644,6 +1647,7 @@ fn resolver_impl_inner(mut item: ItemImpl) -> syn::Result<TokenStream2> {
     let query_block = root_object(
         &query_obj,
         &self_ty,
+        &host,
         &query_methods,
         RootKind::Query,
         &entity_claims,
@@ -1651,6 +1655,7 @@ fn resolver_impl_inner(mut item: ItemImpl) -> syn::Result<TokenStream2> {
     let mutation_block = root_object(
         &mutation_obj,
         &self_ty,
+        &host,
         &mutation_methods,
         RootKind::Mutation,
         &[],
@@ -1658,6 +1663,7 @@ fn resolver_impl_inner(mut item: ItemImpl) -> syn::Result<TokenStream2> {
     let subscription_block = root_object(
         &subscription_obj,
         &self_ty,
+        &host,
         &subscription_methods,
         RootKind::Subscription,
         &[],
@@ -1689,7 +1695,7 @@ fn resolver_impl_inner(mut item: ItemImpl) -> syn::Result<TokenStream2> {
     // A provider a `Scoped<T>` parameter resolves per request is checked like
     // an `#[inject]`ed one.
     let injected_methods = injected_methods_with_layers(
-        &self_ty,
+        &host,
         &layers,
         scoped_params
             .iter()
@@ -1745,9 +1751,6 @@ fn resolver_impl_inner(mut item: ItemImpl) -> syn::Result<TokenStream2> {
         }
 
         #capability_bounds
-
-        // A block declaring no operation reads its struct nowhere else.
-        const _: bool = #host::SERVES_ROUTES;
 
         #crossings
 
@@ -1881,6 +1884,7 @@ fn loader_args(sig: &Signature) -> Vec<(Ident, Type)> {
 /// guard attached.
 fn field_method(
     self_ty: &Type,
+    host: &HostFns,
     deleg_attrs: &[Attribute],
     sig: &Signature,
 ) -> syn::Result<FieldMethod> {
@@ -1967,6 +1971,7 @@ fn field_method(
     let where_clause = &sig.generics.where_clause;
     let output = wrapper_output(sig);
     let site = site_ref(self_ty, method_name);
+    let resolver = host.call("from_container", Some(quote!(__container)));
     let site_kind = ChainSite::Field.path();
     let tail_prelude = tail_bindings(&tail);
     let validate_prelude = validate_args(gql_args.iter().copied(), &[]);
@@ -1998,7 +2003,7 @@ fn field_method(
                 #(#tail_prelude)*
                 #(#validate_prelude)*
                 #(#dep_bindings)*
-                let __resolver = <#self_ty>::__nestrs_from_container(__container);
+                let __resolver = #resolver;
                 #call
             })
             .await
@@ -2148,6 +2153,7 @@ const ENTITY_ROLE: &str = "entity";
 fn root_object(
     obj: &Ident,
     self_ty: &Type,
+    host: &HostFns,
     methods: &[TokenStream2],
     kind: RootKind,
     entity_claims: &[TokenStream2],
@@ -2165,6 +2171,7 @@ fn root_object(
     let variant = kind.variant();
     let fake_type = kind.fake_type();
     let member = kind.member();
+    let resolver = host.call("from_container", Some(quote!(__c)));
     quote! {
         #[allow(non_camel_case_types)]
         pub struct #obj(::std::sync::Arc<#self_ty>);
@@ -2184,7 +2191,7 @@ fn root_object(
                 type_info: |__r| __r.#fake_type::<#obj>(),
                 build: |__c| ::nest_rs_graphql::__private::GraphqlRootMember::#member(
                     ::std::boxed::Box::new(
-                        #obj(::std::sync::Arc::new(<#self_ty>::__nestrs_from_container(__c)))
+                        #obj(::std::sync::Arc::new(#resolver))
                     ),
                 ),
             }

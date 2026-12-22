@@ -1285,9 +1285,15 @@ chain to the store.
   waiting to write to it. A directory the process may enter but not list answers its
   `index.html`, where it answered `500`.
   ([What is never served](https://nestrs.dev/main/static-files/#what-is-never-served))
-- A `#[crud]` on the other edge's struct — `nest_rs::http::crud` on a `#[resolver]`,
-  `nest_rs::graphql::crud` on a `#[controller]` — is refused in one sentence naming
-  the import to write, where rustc's errors named the macro's hidden items.
+- A `#[crud]`, a `#[routes]` or an `#[operations]` on a struct its edge does not
+  decorate — `nest_rs::http::crud` on a `#[resolver]`, `nest_rs::graphql::crud` on a
+  `#[controller]`, either edge's block on a bare struct — is one error at the type the
+  block names, saying the import or the decorator to write, whatever the block
+  declares and its service offers; rustc's errors named the macro's hidden items. On
+  an `#[injectable]` or `#[mcp]` struct, rustc's own `E0119` stays beside it.
+  **Breaking** for an `#[operations]` block, or GraphQL's `#[crud]`, left with no
+  operation on a controller or a gateway: it compiled and served nothing (upgrading,
+  step 22).
 - `nestrs g graphql` flags an entity whose `#[expose(...)]` is written by its path or
   under a `#[cfg_attr]`, each header of it, and leaves one that a build already
   flags, naming the lines that take its condition; it said the file held none and

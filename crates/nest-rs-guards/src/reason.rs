@@ -69,7 +69,7 @@ mod tests {
             ),
             (Denial::forbidden("not yours"), "forbidden", code::FORBIDDEN),
             (
-                Denial::insufficient_scope(["posts:write"], "narrow"),
+                Denial::insufficient_scope([crate::Scope::new("posts:write")], "narrow"),
                 "insufficient_scope",
                 code::INSUFFICIENT_SCOPE,
             ),

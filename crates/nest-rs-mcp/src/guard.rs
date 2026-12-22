@@ -36,6 +36,8 @@ pub fn denial_to_mcp_error(denial: Denial) -> McpError {
 
 #[cfg(test)]
 mod tests {
+    use nest_rs_guards::Scope;
+
     use super::*;
 
     /// What an unavailable dependency's refusal said of it stays on the server;
@@ -79,7 +81,7 @@ mod tests {
             Denial::unauthorized("missing bearer token"),
             Denial::invalid_credential("the token expired", BearerErrorCode::INVALID_TOKEN),
             Denial::forbidden("not yours"),
-            Denial::insufficient_scope(["posts:write"], "narrow"),
+            Denial::insufficient_scope([Scope::new("posts:write")], "narrow"),
             Denial::rate_limited(30, "slow down"),
             Denial::unavailable(Some(7), "store at 10.0.0.1 down"),
             Denial::internal("redis at 10.0.3.7 refused"),
@@ -95,7 +97,10 @@ mod tests {
 
     #[test]
     fn a_denial_names_its_class_by_the_code_a_problem_carries() {
-        let error = denial_to_mcp_error(Denial::insufficient_scope(["posts:write"], "narrow"));
+        let error = denial_to_mcp_error(Denial::insufficient_scope(
+            [Scope::new("posts:write")],
+            "narrow",
+        ));
         let json = serde_json::to_value(&error).expect("serializes");
         assert_eq!(json["data"]["code"], "INSUFFICIENT_SCOPE");
         assert_eq!(

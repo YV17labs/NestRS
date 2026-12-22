@@ -466,7 +466,7 @@ pub(crate) fn denial_response(denial: &Denial) -> Response {
 /// emits a challenge for it.
 fn required_scopes(denial: &Denial) -> Option<RequiredScopes> {
     let required = denial.required_scopes();
-    (!required.is_empty()).then(|| RequiredScopes::new(required.to_vec()))
+    (!required.is_empty()).then(|| RequiredScopes::new(required.iter().copied()))
 }
 
 #[cfg(test)]
@@ -476,9 +476,12 @@ mod tests {
     use nest_rs_core::__private::{HandlerDeclaration, MetaLevels, declare_handler, meta_value};
     use nest_rs_core::async_trait;
     use nest_rs_core::{ChallengeScheme, Layer, LayerSite, Posture, UnitContext};
+    use nest_rs_guards::Scope;
 
     use super::*;
     use crate::endpoint::{BoxEndpoint, Endpoint};
+
+    const POSTS_WRITE: Scope = Scope::new("posts:write");
 
     /// The guards of a composed chain, as `check_request` takes them.
     fn erased(
@@ -550,7 +553,7 @@ mod tests {
             Denial::unauthorized("missing bearer token"),
             Denial::invalid_credential("the token expired", BearerErrorCode::INVALID_TOKEN),
             Denial::forbidden("not yours"),
-            Denial::insufficient_scope(["posts:write"], "narrow"),
+            Denial::insufficient_scope([POSTS_WRITE], "narrow"),
             Denial::rate_limited(30, "slow down"),
             Denial::unavailable(Some(7), "store at 10.0.0.1 down"),
             Denial::internal("redis at 10.0.3.7 refused"),
@@ -587,7 +590,7 @@ mod tests {
         // The transport edge is what turns these into the RFC 6750 challenge;
         // losing them here would leave a client a bare 403 it cannot act on.
         let resp = denial_to_http_response(Denial::insufficient_scope(
-            ["posts:write"],
+            [POSTS_WRITE],
             "this token may not write posts",
         ));
         assert_eq!(resp.status(), StatusCode::FORBIDDEN);
@@ -595,10 +598,10 @@ mod tests {
             resp.extensions()
                 .get::<RequiredScopes>()
                 .map(RequiredScopes::as_slice),
-            Some(["posts:write".to_owned()].as_slice()),
+            Some([POSTS_WRITE].as_slice()),
         );
         assert_eq!(
-            Denial::insufficient_scope(["posts:write"], "narrow").bearer_error(),
+            Denial::insufficient_scope([POSTS_WRITE], "narrow").bearer_error(),
             Some(BearerErrorCode::INSUFFICIENT_SCOPE),
             "the denial names the code the challenge writes",
         );
@@ -613,10 +616,7 @@ mod tests {
     async fn a_scope_denial_naming_nothing_is_an_ordinary_forbidden() {
         // A deployment may refuse without naming its internals; `scope=""`
         // would be a malformed challenge, so the edge must see no marker.
-        let resp = denial_to_http_response(Denial::insufficient_scope(
-            Vec::<String>::new(),
-            "forbidden",
-        ));
+        let resp = denial_to_http_response(Denial::insufficient_scope([], "forbidden"));
         assert_eq!(resp.status(), StatusCode::FORBIDDEN);
         assert!(resp.extensions().get::<RequiredScopes>().is_none());
     }

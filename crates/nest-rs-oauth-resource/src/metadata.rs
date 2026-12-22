@@ -1,8 +1,7 @@
 //! [`ProtectedResourceMetadata`] — the RFC 9728 document this deployment
 //! serves, and the `WWW-Authenticate` challenge that points at it.
 
-use nest_rs_guards::__private::is_scope_token;
-use nest_rs_guards::BearerErrorCode;
+use nest_rs_guards::{BearerErrorCode, Scope};
 use nest_rs_http::__private::{DocumentedAnswer, DocumentedPayload, percent_decoded};
 use nest_rs_http::challenge::BEARER;
 use nest_rs_http::schemars::JsonSchema;
@@ -90,7 +89,7 @@ impl ProtectedResourceMetadata {
         let resource_path = percent_decoded(path.strip_prefix('/').unwrap_or(path))?
             .trim_end_matches('/')
             .to_owned();
-        let challenge = build_challenge(&metadata_url, &scopes_supported, None);
+        let challenge = build_challenge(&metadata_url, &scopes_supported.join(" "), None);
         Some(Self {
             resource,
             authorization_servers,
@@ -146,16 +145,16 @@ impl ProtectedResourceMetadata {
 
     /// The `WWW-Authenticate` value for a `403` whose token is valid but too
     /// narrow: RFC 6750 §3.1's `insufficient_scope`, the pointer, and `scope`
-    /// naming `required` — left out when one of them is not an RFC 6749 §3.3
-    /// `scope-token`, which the quoted attribute could not carry.
-    pub fn insufficient_scope_challenge(&self, required: &[String]) -> String {
+    /// naming `required`.
+    pub fn insufficient_scope_challenge(&self, required: &[Scope]) -> String {
+        let scope = if required.is_empty() {
+            self.scopes_supported.join(" ")
+        } else {
+            required.join(" ")
+        };
         build_challenge(
             &self.metadata_url,
-            if required.is_empty() {
-                &self.scopes_supported
-            } else {
-                required
-            },
+            &scope,
             Some(BearerErrorCode::INSUFFICIENT_SCOPE),
         )
     }
@@ -182,18 +181,14 @@ fn split_resource(resource: &str) -> (&str, &str) {
 
 /// Assemble a `WWW-Authenticate: Bearer …` value, `error` first as in the MCP
 /// authorization spec's examples.
-fn build_challenge(
-    metadata_url: &str,
-    scopes: &[String],
-    error: Option<BearerErrorCode>,
-) -> String {
+fn build_challenge(metadata_url: &str, scope: &str, error: Option<BearerErrorCode>) -> String {
     let mut params = Vec::with_capacity(3);
     if let Some(error) = error {
         params.push(format!("error=\"{error}\""));
     }
     params.push(format!("resource_metadata=\"{metadata_url}\""));
-    if !scopes.is_empty() && scopes.iter().all(|scope| is_scope_token(scope)) {
-        params.push(format!("scope=\"{}\"", scopes.join(" ")));
+    if !scope.is_empty() {
+        params.push(format!("scope=\"{scope}\""));
     }
     format!("{BEARER} {}", params.join(", "))
 }
@@ -320,33 +315,13 @@ mod tests {
     #[test]
     fn an_insufficient_scope_challenge_names_the_error_and_the_missing_scope() {
         let challenge = meta("https://api.example.com", &["posts:read"])
-            .insufficient_scope_challenge(&["posts:write".to_owned()]);
+            .insufficient_scope_challenge(&[Scope::new("posts:write")]);
         assert_eq!(
             challenge,
             "Bearer error=\"insufficient_scope\", \
              resource_metadata=\"https://api.example.com/.well-known/oauth-protected-resource\", \
              scope=\"posts:write\"",
         );
-    }
-
-    /// A quote would end the attribute early and a space split one scope in
-    /// two: a required set outside RFC 6749 §3.3's grammar is not said at all.
-    #[test]
-    fn an_insufficient_scope_challenge_leaves_out_a_scope_outside_the_grammar() {
-        let meta = meta("https://api.example.com", &["posts:read"]);
-        for refused in [
-            &["posts\"write"][..],
-            &["posts write"],
-            &["posts:write", ""],
-        ] {
-            let required: Vec<String> = refused.iter().map(|&scope| scope.to_owned()).collect();
-            assert_eq!(
-                meta.insufficient_scope_challenge(&required),
-                "Bearer error=\"insufficient_scope\", \
-                 resource_metadata=\"https://api.example.com/.well-known/oauth-protected-resource\"",
-                "{refused:?}",
-            );
-        }
     }
 
     #[test]

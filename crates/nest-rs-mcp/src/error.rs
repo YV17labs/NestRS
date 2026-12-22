@@ -61,7 +61,7 @@ use nest_rs_core::__private::{
     RefusedAnswer, SaidFailure, Withheld, caught_problem, find_in_chain,
 };
 use nest_rs_core::{Code, Failure, Handler, Problem, ServedAddress, ToProblem, code};
-use nest_rs_guards::Denial;
+use nest_rs_guards::{Denial, Scope};
 use nest_rs_pipes::PipeError;
 use rmcp::ErrorData as McpError;
 use rmcp::model::ErrorCode;
@@ -215,7 +215,7 @@ pub(crate) struct ClassData<'a> {
     pub(crate) code: Code,
     pub(crate) problem_type: Option<(&'static str, &'static str)>,
     pub(crate) reason: Option<&'static str>,
-    pub(crate) required_scopes: &'a [String],
+    pub(crate) required_scopes: &'a [Scope],
     pub(crate) retry_after_secs: Option<u32>,
     pub(crate) errors: Option<&'a serde_json::Value>,
 }
@@ -245,7 +245,14 @@ impl ClassData<'_> {
             members.insert("reason".to_owned(), reason.into());
         }
         if !self.required_scopes.is_empty() {
-            members.insert("requiredScopes".to_owned(), self.required_scopes.into());
+            members.insert(
+                "requiredScopes".to_owned(),
+                self.required_scopes
+                    .iter()
+                    .copied()
+                    .map(Scope::as_str)
+                    .collect(),
+            );
         }
         if let Some(seconds) = self.retry_after_secs {
             members.insert("retryAfterSeconds".to_owned(), seconds.into());

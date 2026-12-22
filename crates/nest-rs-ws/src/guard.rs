@@ -153,7 +153,12 @@ pub fn denial_to_ws_error(denial: Denial) -> WsError {
         return WsError::internal();
     }
     WsError {
-        required_scopes: denial.required_scopes().into(),
+        required_scopes: denial
+            .required_scopes()
+            .iter()
+            .copied()
+            .map(String::from)
+            .collect(),
         retry_after_secs: denial.retry_after_secs(),
         server_failure: (denial.http_status() >= 500).then(Box::default),
         ..WsError::classed(client_message(&denial), denial_code(&denial))
@@ -475,7 +480,7 @@ mod tests {
     #[test]
     fn every_denial_names_its_class_and_an_internal_one_answers_opaquely() {
         use nest_rs_guards::__private::denial_code;
-        use nest_rs_guards::BearerErrorCode;
+        use nest_rs_guards::{BearerErrorCode, Scope};
 
         crate::testing::assert_opaque(&denial_to_ws_error(Denial::internal(
             "redis at 10.0.3.7 refused",
@@ -484,7 +489,7 @@ mod tests {
             Denial::unauthorized("missing bearer token"),
             Denial::invalid_credential("the token expired", BearerErrorCode::INVALID_TOKEN),
             Denial::forbidden("not yours"),
-            Denial::insufficient_scope(["posts:write"], "narrow"),
+            Denial::insufficient_scope([Scope::new("posts:write")], "narrow"),
             Denial::rate_limited(30, "slow down"),
             Denial::unavailable(Some(7), "store at 10.0.0.1 down"),
             Denial::internal("redis at 10.0.3.7 refused"),
@@ -499,7 +504,7 @@ mod tests {
         }
         assert_eq!(
             serde_json::to_value(denial_to_ws_error(Denial::insufficient_scope(
-                ["posts:write"],
+                [Scope::new("posts:write")],
                 "narrow",
             )))
             .expect("a frame"),

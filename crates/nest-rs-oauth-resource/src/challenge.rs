@@ -59,16 +59,11 @@ impl<'a> Challenge<'a> {
         self.scheme.eq_ignore_ascii_case(scheme.as_bytes())
     }
 
-    /// What the parameter `name` holds, the quotes around it aside.
-    pub(crate) fn parameter(&self, name: &[u8]) -> Option<&'a [u8]> {
-        self.parameters.iter().find_map(|&parameter| {
+    /// Whether it names the parameter `name`, in any case (RFC 9110 §11.2).
+    pub(crate) fn names(&self, name: &[u8]) -> bool {
+        self.parameters.iter().any(|&parameter| {
             let (held, rest) = token(parameter);
-            let value = rest.strip_prefix(b"=")?.trim_ascii_start();
-            let quoted = value
-                .strip_prefix(b"\"")
-                .and_then(|value| value.strip_suffix(b"\""));
-            held.eq_ignore_ascii_case(name)
-                .then_some(quoted.unwrap_or(value))
+            rest.starts_with(b"=") && held.eq_ignore_ascii_case(name)
         })
     }
 
@@ -76,7 +71,7 @@ impl<'a> Challenge<'a> {
     /// challenge names one once, whatever its case (RFC 9110 §11.2).
     pub(crate) fn complete(&mut self, owed: &[Self]) {
         for &parameter in owed.iter().flat_map(|owed| &owed.parameters) {
-            if self.parameter(token(parameter).0).is_none() {
+            if !self.names(token(parameter).0) {
                 self.parameters.push(parameter);
             }
         }
@@ -166,11 +161,8 @@ mod tests {
         let [challenge] = listed.as_slice() else {
             panic!("one challenge, got {}", listed.len());
         };
-        assert_eq!(challenge.parameter(b"scope"), Some(b"a b".as_slice()));
-        assert_eq!(
-            challenge.parameter(b"error"),
-            Some(b"invalid_token".as_slice())
-        );
-        assert_eq!(challenge.parameter(b"realm"), None);
+        assert!(challenge.names(b"scope"));
+        assert!(challenge.names(b"error"));
+        assert!(!challenge.names(b"realm"));
     }
 }

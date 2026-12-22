@@ -14,8 +14,7 @@ use nest_rs_core::operation_log::Unit;
 use nest_rs_core::{
     Edge, Interceptor, Layer, Next, Outcome, UnitContext, async_trait, interceptor,
 };
-use nest_rs_guards::__private::is_scope_token;
-use nest_rs_guards::{BearerErrorCode, RequiredScopes};
+use nest_rs_guards::{RequiredScopes, Scope};
 use nest_rs_http::challenge::{BEARER, NoBearerChallenge};
 use nest_rs_http::{HeaderMap, HeaderValue, HttpView, Response, StatusCode, header};
 
@@ -80,16 +79,16 @@ impl ResourceChallenge {
         if required.is_empty() {
             return;
         }
-        let required = required.as_slice().to_vec();
+        let required = required.as_slice();
 
         // A required scope the document never advertises is a dead end for the
         // client; this is the one place both halves are known.
         let advertised = self.metadata.scopes_supported();
         if !advertised.is_empty() {
-            let unadvertised: Vec<&str> = required
+            let unadvertised: Vec<Scope> = required
                 .iter()
-                .filter(|scope| !advertised.contains(scope))
-                .map(String::as_str)
+                .copied()
+                .filter(|scope| !advertised.iter().any(|known| known == scope))
                 .collect();
             if !unadvertised.is_empty() {
                 tracing::warn!(
@@ -102,17 +101,7 @@ impl ResourceChallenge {
             }
         }
 
-        // The scopes are the rule's literals, never a client's value; the edge
-        // filed this line already where it stamped the step-up itself.
-        if !required.iter().all(|scope| is_scope_token(scope)) && !carries_step_up(res) {
-            tracing::warn!(
-                target: crate::TARGET,
-                scopes = required.join(" "),
-                "a required scope is not a scope-token; the challenge is sent without its scope \
-                 attribute",
-            );
-        }
-        let owed = self.metadata.insufficient_scope_challenge(&required);
+        let owed = self.metadata.insufficient_scope_challenge(required);
         let headers = res.headers_mut();
         if !complete(headers, &owed) {
             write(headers, &owed);
@@ -135,7 +124,7 @@ fn complete(headers: &mut HeaderMap, owed: &str) -> bool {
         let mut gains = false;
         for challenge in listed.iter_mut().filter(|challenge| challenge.is(BEARER)) {
             stands = true;
-            if challenge.parameter(b"resource_metadata").is_none() {
+            if !challenge.names(b"resource_metadata") {
                 challenge.complete(&owed);
                 gains = true;
             }
@@ -170,20 +159,11 @@ fn header_value(challenge: &[u8]) -> Option<HeaderValue> {
     }
 }
 
-/// Whether `res` already carries RFC 6750 §3.1's `insufficient_scope`
-/// challenge, in whichever value.
-fn carries_step_up(res: &Response) -> bool {
-    let step_up = BearerErrorCode::INSUFFICIENT_SCOPE.as_str().as_bytes();
-    res.headers()
-        .get_all(header::WWW_AUTHENTICATE)
-        .iter()
-        .flat_map(|value| Challenge::listed(value.as_bytes()))
-        .any(|challenge| challenge.is(BEARER) && challenge.parameter(b"error") == Some(step_up))
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    const POSTS_WRITE: Scope = Scope::new("posts:write");
 
     /// The `resource_metadata` parameter of [`stamped`]'s resource.
     const POINTER: &str =
@@ -359,7 +339,7 @@ mod tests {
     fn a_scope_denial_names_the_error_and_the_missing_scope() {
         let mut res = status(StatusCode::FORBIDDEN);
         res.extensions_mut()
-            .insert(RequiredScopes::new(["posts:write"]));
+            .insert(RequiredScopes::new([POSTS_WRITE]));
         let challenge = challenge_for(res).expect("a scope denial carries a challenge");
 
         assert!(
@@ -384,6 +364,10 @@ mod tests {
         for (sent, expected) in [
             (&[EDGE][..], vec![format!("{EDGE}, {POINTER}")]),
             (
+                &["Bearer error=\"insufficient_scope\""],
+                vec![whole.clone()],
+            ),
+            (
                 &["Bearer realm=\"café\""],
                 vec![format!(
                     "Bearer realm=\"café\", error=\"insufficient_scope\", {POINTER}, \
@@ -400,48 +384,9 @@ mod tests {
         ] {
             let mut res = refused(StatusCode::FORBIDDEN, sent);
             res.extensions_mut()
-                .insert(RequiredScopes::new(["posts:write"]));
+                .insert(RequiredScopes::new([POSTS_WRITE]));
             assert_eq!(stamped(res, Vec::new()), expected, "{sent:?}");
         }
-    }
-
-    /// A scope outside the grammar is said once: here for a `403` built by
-    /// hand, never again where the edge stamped the step-up and said it.
-    #[test]
-    fn a_scope_outside_the_grammar_is_said_where_no_edge_said_it() {
-        const LEFT_OUT: &str = "a required scope is not a scope-token; the challenge is sent \
-                                without its scope attribute";
-        let outside = |challenges: &[&str]| {
-            let mut res = refused(StatusCode::FORBIDDEN, challenges);
-            res.extensions_mut()
-                .insert(RequiredScopes::new(["posts write"]));
-            res
-        };
-
-        let logs = nest_rs_testing::LogCapture::install();
-        let hand_built = challenge_for(outside(&[])).expect("a step-up challenge");
-        assert!(!hand_built.contains("scope=\""), "{hand_built}");
-
-        for said in [
-            &["Bearer error=\"insufficient_scope\""][..],
-            &["Bearer error=\"insufficient_scope\", realm=\"café\""],
-            &["Basic realm=\"api\"", "Bearer error=\"insufficient_scope\""],
-        ] {
-            let expected: Vec<String> = said
-                .iter()
-                .map(|&line| {
-                    if line.starts_with(BEARER) {
-                        format!("{line}, {POINTER}")
-                    } else {
-                        line.to_owned()
-                    }
-                })
-                .collect();
-            assert_eq!(stamped(outside(said), Vec::new()), expected);
-        }
-
-        let event = logs.expect_one(crate::TARGET, LEFT_OUT);
-        assert_eq!(event.level, "warn");
     }
 
     #[test]
@@ -449,9 +394,7 @@ mod tests {
         assert!(challenge_for(status(StatusCode::FORBIDDEN)).is_none());
 
         let mut empty = status(StatusCode::FORBIDDEN);
-        empty
-            .extensions_mut()
-            .insert(RequiredScopes::new(Vec::<String>::new()));
+        empty.extensions_mut().insert(RequiredScopes::new([]));
         assert!(
             challenge_for(empty).is_none(),
             "an empty requirement would render as `scope=\"\"`",
@@ -462,7 +405,7 @@ mod tests {
     fn a_scope_denial_does_not_disturb_the_401_path() {
         let mut res = status(StatusCode::UNAUTHORIZED);
         res.extensions_mut()
-            .insert(RequiredScopes::new(["posts:write"]));
+            .insert(RequiredScopes::new([POSTS_WRITE]));
         let challenge = challenge_for(res).expect("still a 401 challenge");
         assert!(
             !challenge.contains("insufficient_scope"),
@@ -474,7 +417,7 @@ mod tests {
     fn an_advertised_scope_and_an_unadvertised_one_both_reach_the_client() {
         let mut res = status(StatusCode::FORBIDDEN);
         res.extensions_mut()
-            .insert(RequiredScopes::new(["posts:admin"]));
+            .insert(RequiredScopes::new([Scope::new("posts:admin")]));
         let challenge = challenge_advertising(res, vec!["posts:read".into()])
             .expect("the challenge is emitted regardless");
         assert!(challenge.contains("scope=\"posts:admin\""), "{challenge}");

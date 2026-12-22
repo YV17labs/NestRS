@@ -7,7 +7,7 @@
 use crate::AlwaysUnauthorized;
 use nest_rs_authn::{AuthnConfig, AuthnModule};
 use nest_rs_core::{Layer, async_trait, injectable, module};
-use nest_rs_guards::{BearerErrorCode, Denial, GlobalGuards, Guard, GuardFor};
+use nest_rs_guards::{BearerErrorCode, Denial, GlobalGuards, Guard, GuardFor, Scope};
 use nest_rs_http::challenge::{BEARER, NoBearerChallenge};
 use nest_rs_http::{StatusCode, header};
 use nest_rs_http::{controller, routes};
@@ -21,7 +21,7 @@ const RESOURCE: &str = "http://localhost";
 const SECRET: &str = "transport-parity-secret-0123456789";
 
 /// The scope the step-up guard below demands, and the one the scoped deployment advertises.
-const REQUIRED: &str = "posts:write";
+const REQUIRED: Scope = Scope::new("posts:write");
 
 /// What the `401` challenge must be, on every transport that can carry one.
 fn expected() -> String {
@@ -275,107 +275,9 @@ async fn a_scope_the_document_never_advertises_is_reported_at_warn() {
     );
     assert_eq!(
         event.field("scopes").as_deref(),
-        Some(REQUIRED),
+        Some(REQUIRED.as_str()),
         "the event names the scope that is missing from the document, got {:?}",
         event.fields,
-    );
-}
-
-// A scope outside RFC 6749 §3.3's grammar: scopes come from a guard, not the
-// config checked at boot, so the challenge leaves the attribute out and says so.
-
-/// A scope carrying a space, which would read as two scopes in the attribute.
-const OUTSIDE_THE_GRAMMAR: &str = "posts write";
-
-/// What the operator reads when the challenge goes without its scopes.
-const LEFT_OUT: &str =
-    "a required scope is not a scope-token; the challenge is sent without its scope attribute";
-
-#[injectable]
-#[derive(Default, Layer)]
-struct ScopeOutsideTheGrammar;
-
-#[async_trait]
-impl Guard for ScopeOutsideTheGrammar {
-    fn phase(&self) -> nest_rs_guards::GuardPhase {
-        nest_rs_guards::GuardPhase::Authorization
-    }
-
-    async fn check_http(&self, _cx: &mut nest_rs_core::UnitContext<'_>) -> Result<(), Denial> {
-        Err(Denial::insufficient_scope(
-            [OUTSIDE_THE_GRAMMAR],
-            "forbidden",
-        ))
-    }
-
-    async fn check(&self, _cx: &mut nest_rs_core::UnitContext<'_>) -> Result<(), Denial> {
-        Ok(())
-    }
-}
-
-impl GuardFor<nest_rs_http::HttpView> for ScopeOutsideTheGrammar {}
-
-#[controller(path = "/malformed")]
-#[use_guards(ScopeOutsideTheGrammar)]
-struct MalformedScopeController;
-
-#[routes]
-impl MalformedScopeController {
-    #[get("/")]
-    async fn index(&self) -> &'static str {
-        "never reached"
-    }
-}
-
-#[module(
-    imports = [authn(), scoped_resource_server()],
-    providers = [MalformedScopeController, ScopeOutsideTheGrammar],
-)]
-struct MalformedScopeServer;
-
-#[tokio::test]
-async fn a_scope_outside_the_grammar_leaves_the_attribute_out_and_is_reported() {
-    let logs = nest_rs_testing::LogCapture::install();
-    let app = TestApp::for_module::<MalformedScopeServer>()
-        .await
-        .expect("boots — the scope is the guard's, not the config's");
-
-    let resp = app.http().get("/malformed").send().await;
-    resp.assert_status(StatusCode::FORBIDDEN);
-    assert_eq!(
-        challenge(&resp.0),
-        format!(
-            "Bearer error=\"insufficient_scope\", resource_metadata=\"{RESOURCE}{WELL_KNOWN_PATH}\""
-        ),
-        "the step-up challenge still points at the document, without the scope it cannot carry",
-    );
-
-    let said: Vec<_> = logs
-        .events()
-        .into_iter()
-        .filter(|event| event.message == LEFT_OUT)
-        .collect();
-    let [event] = said.as_slice() else {
-        panic!("one refusal files one line: {said:#?}");
-    };
-    assert_eq!(
-        (event.target.as_str(), event.level.as_str()),
-        (nest_rs_http::target::HTTP, "warn"),
-        "the edge stamped the guard's step-up and said it",
-    );
-    assert_eq!(
-        event.field("scopes").as_deref(),
-        Some(OUTSIDE_THE_GRAMMAR),
-        "the line names the rule's scopes, got {:?}",
-        event.fields,
-    );
-    assert!(
-        logs.events()
-            .iter()
-            .filter(|event| event.target == nest_rs_oauth_resource::TARGET)
-            .all(|event| event.field("challenge").is_none()),
-        "no line carries the challenge, whose pointer holds the resource's URI: {:#?}",
-        logs.events(),
     );
 }
 

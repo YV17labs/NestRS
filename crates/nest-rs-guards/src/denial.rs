@@ -11,7 +11,7 @@ use std::sync::Arc;
 
 use nest_rs_core::MissingAmbientError;
 
-use crate::BearerErrorCode;
+use crate::{BearerErrorCode, Scope};
 
 /// What a [`Guard`](crate::Guard) returns on rejection: a class, the sentence
 /// the client reads, and what the edge files beside it — the
@@ -46,7 +46,7 @@ pub(crate) enum Class {
     /// 403 — the caller may not perform this operation.
     Forbidden,
     /// 403 — the token is valid but too narrow (RFC 6750 §3.1).
-    InsufficientScope { required: Vec<String> },
+    InsufficientScope { required: Vec<Scope> },
     /// 429 — rate limit exceeded.
     RateLimited { retry_after_secs: u32 },
     /// 503 — something the guard depends on did not answer.
@@ -93,11 +93,28 @@ impl Denial {
     /// them (RFC 6750 §3's `scope`), and reaches the client as the
     /// `insufficient_scope` challenge. Empty is legal — a deployment may refuse
     /// without naming its internals — and then it renders as a plain `403`.
+    ///
+    /// ```
+    /// use nest_rs_guards::{Denial, Scope};
+    ///
+    /// const POSTS_WRITE: Scope = Scope::new("posts:write");
+    ///
+    /// let denial = Denial::insufficient_scope([POSTS_WRITE], "this token may not write posts");
+    /// assert_eq!(denial.required_scopes(), [POSTS_WRITE]);
+    /// ```
+    ///
+    /// A string is no scope, so no denial names one outside RFC 6749 §3.3's grammar:
+    ///
+    /// ```compile_fail,E0271
+    /// use nest_rs_guards::Denial;
+    ///
+    /// let denial = Denial::insufficient_scope(["posts write"], "this token may not write posts");
+    /// ```
     pub fn insufficient_scope(
-        required: impl IntoIterator<Item = impl Into<String>>,
+        required: impl IntoIterator<Item = Scope>,
         message: impl Into<Cow<'static, str>>,
     ) -> Self {
-        let required = required.into_iter().map(Into::into).collect();
+        let required = required.into_iter().collect();
         Self::of(Class::InsufficientScope { required }, message)
     }
 
@@ -191,7 +208,7 @@ impl Denial {
     /// The scopes the refused operation needs, every one of them — empty for
     /// every denial that is not about scope, and for an insufficient-scope one
     /// that names none.
-    pub fn required_scopes(&self) -> &[String] {
+    pub fn required_scopes(&self) -> &[Scope] {
         match &self.class {
             Class::InsufficientScope { required } => required,
             _ => &[],
@@ -396,11 +413,11 @@ mod tests {
 
     #[test]
     fn a_scope_denial_names_rfc_6750s_code() {
-        let denial = Denial::insufficient_scope(["posts:write"], "a narrower token");
+        let denial = Denial::insufficient_scope([Scope::new("posts:write")], "a narrower token");
         assert_eq!(
             denial.bearer_error(),
             Some(BearerErrorCode::INSUFFICIENT_SCOPE)
         );
-        assert_eq!(denial.required_scopes(), ["posts:write".to_owned()]);
+        assert_eq!(denial.required_scopes(), [Scope::new("posts:write")]);
     }
 }

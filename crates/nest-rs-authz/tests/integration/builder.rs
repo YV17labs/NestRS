@@ -380,7 +380,7 @@ fn a_capability_a_token_was_not_granted_names_the_scope_it_lacks() {
     assert!(!ability.can_class(Action::Manage, exporting));
     assert_eq!(
         ability.missing_scopes(Action::Manage, exporting),
-        ["reports:export"],
+        [Scope::new("reports:export")],
         "the refusal names what a wider token would carry",
     );
 }

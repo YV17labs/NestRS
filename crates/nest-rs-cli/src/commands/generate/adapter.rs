@@ -27,11 +27,9 @@ use super::support::{Import, Wiring, data_layer, finish, wire_into_app, wiring_l
 use crate::commands::resolve_start;
 use crate::context::Context;
 use crate::error::{CliError, CliResult, read_if_exists};
+use crate::expose::{self, Exposure};
 use crate::naming::{Names, Transport, command_file};
-use crate::scaffold::{
-    Renderer, Scaffold, Transform, declares_expose, ensure_expose_graphql, ensure_lines,
-    ensure_module_imports, exposes_graphql_in_part, rel,
-};
+use crate::scaffold::{Renderer, Scaffold, Transform, ensure_lines, ensure_module_imports, rel};
 use crate::templates::adapter;
 
 pub(crate) struct AdapterOptions {
@@ -264,9 +262,10 @@ pub(crate) fn run(transport: Transport, opts: AdapterOptions) -> CliResult<()> {
 
 /// Queue `#[expose(graphql)]`, which makes the entity `crud` names a GraphQL object,
 /// and beside it the entity's service. Answers the next step it leaves, if any: for an
-/// entity it cannot flag, since an `edit` on a missing path would fail the whole
-/// transaction and one finding no attribute writes nothing, and for one a build keeps
-/// out of the schema, where the adapter this run writes does not compile.
+/// entity it cannot follow to a file or finds no attribute over, and for one a build
+/// keeps out of the schema, where the adapter this run writes does not compile. An
+/// `#[expose(...)]` that does not parse refuses the run: what it says of the schema
+/// cannot be told from its saying nothing.
 fn flag_entity(
     s: &mut Scaffold,
     names: &Names,
@@ -288,27 +287,27 @@ fn flag_entity(
             rel(&crud.file, base)
         )));
     };
-    if !declares_expose(&source) {
-        return Ok(by_hand(format!(
+    let service = format!("crate::{}::{}", names.snake, crud.service);
+    let found = expose::flag(&source, &service).map_err(CliError::invalid_port_file(entity))?;
+    Ok(match found {
+        Exposure::Absent => by_hand(format!(
             "{} holds no `#[expose(...)]` for this run to flag",
             rel(entity, base)
-        )));
-    }
-    if exposes_graphql_in_part(&source) {
-        return Ok(Some(format!(
+        )),
+        Exposure::InPart => Some(format!(
             "{} names `graphql` only under a condition: put that condition, as a `#[cfg]`, on \
              `pub mod graphql;` and `pub use graphql::{};` in crates/features/src/{}/mod.rs, or \
              the features crate does not compile without it.",
             rel(entity, base),
             names.module_for(Transport::Graphql),
             names.snake,
-        )));
-    }
-    s.edit(
-        entity,
-        ensure_expose_graphql(format!("crate::{}::{}", names.snake, crud.service)),
-    );
-    Ok(None)
+        )),
+        Exposure::Whole => None,
+        Exposure::Flagged(flagged) => {
+            s.edit(entity, Box::new(move |_| Some(flagged.clone())));
+            None
+        }
+    })
 }
 
 /// What an adapter for `transport` over `names`' port is written with: the

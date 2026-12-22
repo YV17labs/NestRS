@@ -47,6 +47,7 @@ mod commands;
 mod context;
 mod docs;
 mod dotenv;
+mod expose;
 mod naming;
 mod port;
 mod repository;

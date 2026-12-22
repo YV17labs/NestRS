@@ -9,6 +9,10 @@ use crate::harness::{
 use std::fs;
 use std::process::Command;
 
+/// The header `nestrs g resource posts` writes over its entity, and the entity's file.
+const HEADER: &str = r#"#[expose(name = "Post", soft_delete, timestamps)]"#;
+const ENTITY: &str = "crates/features/src/posts/entity.rs";
+
 #[test]
 fn generate_http_adapter_wires_feature_mod() {
     let dir = tempfile::tempdir().unwrap();
@@ -1551,6 +1555,34 @@ fn an_adapter_refuses_a_port_file_that_does_not_parse() {
         assert!(
             refused.contains(broken) && refused.contains(&format!("line {line}")),
             "`{broken}`, line {line}: {refused}"
+        );
+        assert_eq!(files_under(dir.path()), before, "a refusal writes nothing");
+    }
+}
+
+/// An entity whose `#[expose(...)]` does not parse says nothing of the schema it is in,
+/// so nothing is written into it: the run names the file and the line, and leaves the
+/// tree as it found it.
+#[test]
+fn generate_graphql_refuses_an_entity_whose_expose_does_not_parse() {
+    for broken in [
+        r#"#[expose(name = "Post" soft_delete, timestamps)]"#,
+        r#"#[cfg_attr(unix expose(name = "Post", soft_delete, timestamps))]"#,
+    ] {
+        let dir = tempfile::tempdir().unwrap();
+        write_fake_workspace(dir.path());
+        run_ok(dir.path(), &["g", "resource", "posts"]);
+        let entity = dir.path().join(ENTITY);
+        let source = fs::read_to_string(&entity).unwrap().replace(HEADER, broken);
+        let line = source.lines().position(|line| line == broken).unwrap() + 1;
+        fs::write(&entity, source).unwrap();
+        let before = files_under(dir.path());
+
+        let refused = run_err(dir.path(), &["g", "graphql", "posts"]);
+
+        assert!(
+            refused.contains(&format!("posts/entity.rs`, line {line}: ")),
+            "{broken}: {refused}"
         );
         assert_eq!(files_under(dir.path()), before, "a refusal writes nothing");
     }

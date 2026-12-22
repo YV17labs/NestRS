@@ -226,6 +226,9 @@ for signal in "${ENDING_SIGNALS[@]}"; do
 done
 tmp="$(mktemp -d)"
 
+# Where `start` and `migrate` read what `build` makes: a target directory the caller's
+# environment or cargo's config names would leave them an earlier binary.
+export CARGO_TARGET_DIR="$PROVIDER_DIR/target"
 echo "=== $id — build"
 (cd "$PROVIDER_DIR" && eval "$build_cmd") >"$tmp/build.log" 2>&1 \
   || fail_with "BUILD FAILED" "$tmp/build.log"
